@@ -42,3 +42,12 @@ describe('onboarding skill: a later export of an imported year', () => {
     expect(body).toMatch(/Never undo the\s+first import to re-import the year/)
   })
 })
+
+describe('onboarding skill: a move from Björn Lundén', () => {
+  it('asks gnubok_connect_migration how, instead of promising a connection', () => {
+    const body = onboardingSkill.body
+    expect(body).not.toMatch(/Björn Lundén[^\n]*\(API-connected systems\)/)
+    expect(body).toContain('BL Administration: Arkiv → Export → SIE (bokföring)')
+    expect(body).toContain('Lundify: Inställningar → Export')
+  })
+})

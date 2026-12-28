@@ -38,13 +38,6 @@ export interface ForaMarkupIssue {
   message: string
 }
 
-/** Upper-cases and trims a typed code ("fok306834 " is FOK306834); empty is null. */
-export function normalizeForaFokId(value: string | null | undefined): string | null {
-  if (value === null || value === undefined) return null
-  const trimmed = value.trim().toUpperCase()
-  return trimmed === '' ? null : trimmed
-}
-
 /** True when the update names a key the markup rules read. */
 export function touchesForaMarkup(patch: Record<string, unknown>): boolean {
   return 'fora_fok_id' in patch || 'fora_fok_start_date' in patch || 'employment_type' in patch

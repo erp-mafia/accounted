@@ -85,6 +85,9 @@ describe('gnubok_year_end_readiness: registration', () => {
     // The previous program's underlag are still coming in: it ends by itself,
     // and the message says how far it has come.
     'underlag_fetch_unfinished',
+    // Only books with internredovisning meet it, and tools/list has no room:
+    // the message names the accounts, the amount and what to book.
+    'class_9_not_zero',
   ])
 
   it('maps the company lock date codes to the company_lock_date kind', () => {
@@ -94,6 +97,10 @@ describe('gnubok_year_end_readiness: registration', () => {
 
   it('maps the PERIOD_LOCKED readiness code to the period_locked kind', () => {
     expect(YEAR_END_BLOCKER_KIND.PERIOD_LOCKED).toBe('period_locked')
+  })
+
+  it('maps class 9 off zero to the class_9_not_zero kind', () => {
+    expect(YEAR_END_BLOCKER_KIND.CLASS_9_NOT_ZERO).toBe('class_9_not_zero')
   })
 
   // Both directions of a prior result on the result account share one kind

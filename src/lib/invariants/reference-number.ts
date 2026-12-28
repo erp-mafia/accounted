@@ -31,3 +31,17 @@ export function descriptionMentionsReference(
   const spaced = [...needle].map((ch) => ch.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')).join('\\s*')
   return new RegExp(`(?<!\\d)${spaced}(?!\\d)`, 'i').test(description)
 }
+
+/**
+ * What stands where there is no reference. BIS Billing 3 says to write NA as
+ * the order number of an invoice that has a sales order reference but no
+ * purchase order reference. Here it is none in the buyer's reference as well,
+ * however it is spelled, and so are a lone hyphen or zero, None and null.
+ */
+const NO_REFERENCE = /^(n[\s./\\-]*a\.?|0+|none|null|[^\p{L}\p{N}]+)$/iu
+
+/** The order number, reference or article number a document states, trimmed. Null when it only says that there is none. */
+export function statedReference(value: unknown): string | null {
+  const reference = typeof value === 'string' ? value.trim() : ''
+  return reference && !NO_REFERENCE.test(reference) ? reference : null
+}

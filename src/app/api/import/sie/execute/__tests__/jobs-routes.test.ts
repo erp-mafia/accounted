@@ -212,14 +212,14 @@ describe('durable SIE HTTP boundaries',()=>{
     })
     expect(submit).not.toHaveBeenCalled()
   })
-  it('returns actionable bilingual 400 for financial use of class 9 through the real submission validator', async () => {
+  it('returns actionable bilingual 400 for financial use of class 0 through the real submission validator', async () => {
     vi.stubEnv('SIE_IMPORT_JOBS', 'true')
     const actual = await vi.importActual<typeof import('@/lib/import/sie-jobs')>('@/lib/import/sie-jobs')
     submit.mockImplementationOnce(actual.submitSIEJob)
     const form = new FormData()
     form.set('file', new File(['#SIETYP 4\n#RAR 0 20260101 20261231\n' +
-      '#VER A 1 20260201 "Sale"\n{\n#TRANS 1930 {} 100\n#TRANS 9999 {} -100\n}'], 'custom.se'))
-    form.set('mappings', JSON.stringify(['1930', '9999'].map(number => ({
+      '#VER A 1 20260201 "Sale"\n{\n#TRANS 1930 {} 100\n#TRANS 0999 {} -100\n}'], 'custom.se'))
+    form.set('mappings', JSON.stringify(['1930', '0999'].map(number => ({
       sourceAccount: number, targetAccount: number, sourceName: 'Account', targetName: 'Account',
       confidence: 1, matchType: 'manual', isOverride: true,
     }))))
@@ -229,7 +229,7 @@ describe('durable SIE HTTP boundaries',()=>{
       code: 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
       message: expect.stringContaining('1000-8999'), message_en: expect.stringContaining('1000-8999'),
       // The offending accounts ride along so the client can name them (desk crm#63).
-      details: { account_numbers: ['9999'] },
+      details: { account_numbers: ['0999'] },
     })
     expect(supabase.from).not.toHaveBeenCalled()
     expect(supabase.storage.from).not.toHaveBeenCalled()

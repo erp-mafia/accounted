@@ -227,7 +227,40 @@ describe('POST /api/import/opening-balance/execute', () => {
     expect((body.error as unknown as { code: string }).code).toBe('OB_PNL_ACCOUNT')
   })
 
-  it('creates journal entry on success', async () => {
+  it('returns 400 for a class 9 account entered by hand, and books nothing', async () => {
+    enqueue({
+      data: {
+        id: PERIOD_ID,
+        company_id: 'company-1',
+        is_closed: false,
+        locked_at: null,
+        opening_balances_set: false,
+        period_start: '2026-01-01',
+      },
+    })
+    // existing-IB check: no pointer, no posted IB
+    enqueue({ data: { opening_balances_set: false, opening_balance_entry_id: null, opening_balance_entry: null } })
+    enqueue({ data: [] })
+
+    const res = await POST(makeRequest({
+      fiscal_period_id: PERIOD_ID,
+      lines: [
+        { account_number: '9030', debit_amount: 50000, credit_amount: 0 },
+        { account_number: '2081', debit_amount: 0, credit_amount: 50000 },
+      ],
+      without_file: true,
+    }), { params: Promise.resolve({}) })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('OB_NON_BALANCE_SHEET_ACCOUNT')
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['from a file', {}, 'Ingående balanser (Excel-import)'],
+    ['entered by hand', { without_file: true }, 'Ingående balanser'],
+  ])('creates journal entry on success: %s', async (_name, extra, description) => {
     // Fiscal period query
     enqueue({
       data: {
@@ -252,7 +285,7 @@ describe('POST /api/import/opening-balance/execute', () => {
       user_id: 'user-1',
       fiscal_period_id: PERIOD_ID,
       entry_date: '2026-01-01',
-      description: 'Ingående balanser (Excel-import)',
+      description,
       source_type: 'opening_balance',
       voucher_series: 'A',
       voucher_number: 1,
@@ -272,6 +305,7 @@ describe('POST /api/import/opening-balance/execute', () => {
         { account_number: '1930', debit_amount: 50000, credit_amount: 0 },
         { account_number: '2099', debit_amount: 0, credit_amount: 50000 },
       ],
+      ...extra,
     }))
     const { status, body } = await parseJsonResponse(res)
 
@@ -289,6 +323,7 @@ describe('POST /api/import/opening-balance/execute', () => {
       expect.objectContaining({
         fiscal_period_id: PERIOD_ID,
         entry_date: '2026-01-01',
+        description,
         source_type: 'opening_balance',
         voucher_series: 'A',
       }),

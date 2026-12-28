@@ -317,7 +317,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
         <AgentAvatar
           avatarId={agentIdentity.avatarId}
           size="xs"
-          alt={agentIdentity.displayName ?? 'Assistent'}
+          alt={agentIdentity.displayName ?? tNav('assistant')}
           className={className}
         />
       )
@@ -433,6 +433,8 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
   const badgeFor = (item: NavGateFlags): number | null => {
     const href = item.href
     if (cockpitMode) return null
+    // Hem as an overview counts nothing itself: the number is the Inkorg's, on the row under it.
+    if (href === '/' && navGate.hemOverviewEnabled) return null
     if (href === '/') return needCount !== null && needCount > 0 ? needCount : null
     if (item.requiresDecisionInbox) return inboxDecisions !== null && inboxDecisions > 0 ? inboxDecisions : null
     if (href === '/pending') return pendingOpsCount > 0 ? pendingOpsCount : null

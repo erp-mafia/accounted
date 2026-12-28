@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { registerBrandingService } from '@/lib/branding/service'
 import { eventBus } from '@/lib/events/bus'
 
 const mocks = vi.hoisted(() => ({
@@ -105,6 +106,9 @@ describe('MCP spec revision 2026-07-28', () => {
       expect(result?.cacheScope).toBe('private')
       const meta = result?._meta as Record<string, Record<string, unknown>>
       expect(meta['io.modelcontextprotocol/serverInfo'].name).toBe('gnubok')
+      expect(meta['io.modelcontextprotocol/serverInfo'].icons).toEqual([
+        { src: expect.stringMatching(/^https?:\/\/.+\/icons\/icon-192\.png$/) },
+      ])
       expect(result?.instructions).toContain('gnubok_search_tools')
     })
   })
@@ -322,6 +326,44 @@ describe('MCP spec revision 2026-07-28', () => {
       expect((result?.serverInfo as Record<string, unknown>).name).toBe('gnubok')
       const capabilities = result?.capabilities as Record<string, unknown>
       expect(capabilities.extensions).toMatchObject({ 'io.modelcontextprotocol/ui': {} })
+    })
+
+    // serverInfo.icons came with 2025-11-25: a client from before it gets the
+    // fields it always got, one that names that revision also gets the icon.
+    it.each([
+      ['2024-11-05', false],
+      ['2025-06-18', false],
+      [undefined, false],
+      ['2025-11-25', true],
+      ['2026-07-28', true],
+    ])('sends the app icon to a client that speaks %s: %s', async (protocolVersion, hasIcon) => {
+      const { result } = await readBody(
+        mcpRequest('initialize', {
+          protocolVersion,
+          capabilities: {},
+          clientInfo: { name: 'test', version: '1.0.0' },
+        })
+      )
+      const serverInfo = result?.serverInfo as Record<string, unknown>
+      expect(Object.keys(serverInfo)).toEqual(
+        hasIcon ? ['name', 'title', 'version', 'icons'] : ['name', 'title', 'version']
+      )
+    })
+
+    it('connects without an icon when the app address is not a URL', async () => {
+      registerBrandingService({ appUrl: 'not a url' })
+      try {
+        const { result } = await readBody(
+          mcpRequest('initialize', {
+            protocolVersion: '2025-11-25',
+            capabilities: {},
+            clientInfo: { name: 'test', version: '1.0.0' },
+          })
+        )
+        expect(result?.serverInfo).not.toHaveProperty('icons')
+      } finally {
+        registerBrandingService({})
+      }
     })
 
     it('negotiates an initialize requesting 2026-07-28 down to the handshake default', async () => {

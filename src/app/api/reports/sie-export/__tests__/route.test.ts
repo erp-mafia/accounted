@@ -147,7 +147,7 @@ describe('GET /api/reports/sie-export', () => {
     expect(res.status).toBe(409)
     const { body } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
     expect(body.error.code).toBe('SIE_IMPORT_UNFINISHED')
-    expect(body.error.message).toMatch(/^En SIE-import för företaget är inte klar än\./)
+    expect(body.error.message).toMatch(/^En SIE-import för företaget är inte klar ännu\./)
   })
 
   it('answers any other failure 500 SIE_EXPORT_FAILED', async () => {

@@ -69,3 +69,20 @@ export async function hasOwnEntry(supabase: SupabaseClient, companyId: string): 
   if ((await bookedHereDate(supabase, companyId, 'newest')) !== null) return true
   return (await firstMailedFileDate(supabase, companyId)) !== null
 }
+
+/**
+ * How many of the company's own verifikat were booked at or after `since`
+ * (ISO instant). A mailed SIE file's are left out: they were booked in the
+ * system that mailed them. Throws on a failed read, as above.
+ */
+export async function countOwnEntriesSince(supabase: SupabaseClient, companyId: string, since: string): Promise<number> {
+  const { count, error } = await supabase
+    .from('journal_entries')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .in('status', [...BOOKED_STATUSES])
+    .not('source_type', 'in', `(${NOT_OWN_SOURCES.join(',')})`)
+    .gte('committed_at', since)
+  if (error) throw dbError(error, 'own vouchers count failed')
+  return count ?? 0
+}

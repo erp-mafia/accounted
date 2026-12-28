@@ -69,7 +69,7 @@ export const GET = withRouteContext('report.supplier_ledger.pdf', async (request
     return fileResponse(new Uint8Array(pdfBuffer), { filename: filename, contentType: 'application/pdf' })
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera leverantörsreskontra' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa leverantörsreskontran' },
       { status: 500 }
     )
   }

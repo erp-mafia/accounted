@@ -33,12 +33,12 @@ import {
   type CategorizeMatchedTransactionOpts,
 } from '@/lib/transactions/categorize-core'
 import { fetchExchangeRate, isExchangeRateTemporarilyUnavailable } from '@/lib/currency/riksbanken'
-import { matchPairs, setItemIgnored, unmatchLink } from '@/lib/reconciliation/actions'
+import { matchPairs, setItemIgnored, unmatchLink, type SkippedPair } from '@/lib/reconciliation/actions'
 import { ReconciliationSignoffError, signOffAccount } from '@/lib/reconciliation/signoff'
 import { bookResidualAndLink, ReconciliationResidualError } from '@/lib/reconciliation/residual'
 import { SKATTEKONTO_ACCOUNT_KEY } from '@/lib/reconciliation/schemas'
 import { SkattekontoLinkError } from '@/lib/skatteverket/skattekonto-link'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, isSwedishUserMessage } from '@/lib/errors/get-error-message'
 import { createCustomer, PERSONAL_NUMBER_CIPHERTEXT_RE, updateCustomer } from '@/lib/customers/customer-commands'
 import { toCustomerRecord } from '@/lib/customers/customer-record'
 import {
@@ -52,6 +52,7 @@ import {
   type IssuableInvoice,
   type IssueRefusal,
 } from '@/lib/invoices/issue-and-book-invoice'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { findCardCashAccount } from '@/lib/cash-accounts/load-card-ledgers'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import {
@@ -73,6 +74,8 @@ import type { AttestDecisionBatch } from '@/lib/supplier-invoices/attest-decisio
 import { CreditSupplierInvoiceInputSchema, creditSupplierInvoice } from '@/lib/supplier-invoices/credit'
 import { claimInboxItemOrReverseEntry, readInboxItemBookingState } from '@/lib/documents/inbox-item-claim'
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
+import { hasOreToRound } from '@/lib/bookkeeping/invoice-rounding'
+import { equalOre } from '@/lib/money'
 import { firstVoucherSeries, resolveReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
@@ -88,7 +91,7 @@ import { PackageSwitchParamsSchema, switchCompanyPackage } from '@/lib/suggestio
 import { createGrantFromOperation, revokeGrantFromOperation } from '@/lib/grants/commit'
 import { CreateGrantParamsSchema, GRANT_OPERATION_TYPES, RevokeGrantParamsSchema } from '@/lib/grants/types'
 import { grantsEnabled } from '@/lib/grants/flag'
-import { withAddedAccounts, type ApprovalProgress } from './added-accounts-answer'
+import { sentence, withAddedAccounts, type ApprovalProgress } from './added-accounts-answer'
 import { runInOperationCommit } from './commit-scope'
 import { recordOperationDecision } from '@/lib/suggestion-log/operation'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
@@ -161,6 +164,7 @@ import {
 } from '@/lib/supplier-invoices/register-booked'
 import { bookCustomerBankMatch } from '@/lib/invoices/book-customer-bank-match'
 import { bankRowAlreadyBookedMessages } from '@/lib/errors/match-si-tx-already-booked'
+import { bookedPaymentsToLink, type BookedPaymentToLink } from '@/lib/invoices/booked-payment-link'
 import { findDuplicatePaymentCandidatesForInvoice } from '@/lib/invoices/duplicate-payment-candidates'
 import {
   linkSupplierInvoiceToVoucher,
@@ -179,7 +183,7 @@ import {
   documentHeldElsewhereReasonSv,
   isDocumentImmutabilityRefusal,
 } from '@/lib/documents/link-holder'
-import { linkDocumentCopyToVoucher, linkDocumentToVoucher, type LinkDocumentRefusal } from '@/lib/documents/link-document'
+import { linkBookedUnderlag, linkDocumentCopyToVoucher, linkDocumentToVoucher, type LinkDocumentRefusal } from '@/lib/documents/link-document'
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
@@ -190,6 +194,7 @@ import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operation
 import { bookingReviewLimitCovers } from '@/lib/booking-review/operation-gate'
 import { stagedBookingReview } from '@/lib/pending-operations/staged-booking-review'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
+import { storedDeductionBuyers, withDeductionBuyers } from '@/lib/invoices/deduction-buyers-stored'
 import { sendInvoiceToDigitalMailbox } from '@/lib/invoices/digital-mailbox-send'
 import { createDimensionValue } from '@/lib/dimensions/registry-service'
 import { SIEJobDatabaseError, SIEJobValidationError, submitSIEJob } from '@/lib/import/sie-jobs'
@@ -202,10 +207,13 @@ import {
   AccountsNotInChartError,
   BookingReviewLimitError,
   BookingReviewRequiredError,
+  BookkeepingDatabaseError,
+  DimensionValidationError,
   isBookkeepingError,
   ACCOUNTS_NOT_IN_CHART,
   BOOKKEEPING_DATABASE_ERROR,
 } from '@/lib/bookkeeping/errors'
+import { DIMENSION_VALIDATION_FAILED, type DimensionValidationIssue } from '@/lib/bookkeeping/dimension-errors'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import { applyPaymentLinkToInvoice } from '@/lib/extensions/payment-links'
 import {
@@ -218,6 +226,7 @@ import {
 import { maskPersonnummerInText } from '@/lib/salary/personnummer-format'
 import { PartialCommitError } from '@/lib/pending-operations/errors'
 import { fixableRefusalFor } from './fixable-refusals'
+import { approveFirstRefusal, unregisteredValues, valuesMissingIn, type MissingDimensionValue } from './approve-first'
 import { getEmailService, type EmailService } from '@/lib/email/service'
 import { sendOutcome } from '@/lib/email/send-outcome'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
@@ -249,6 +258,7 @@ import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import { convertToInvoice } from '@/lib/invoices/convert-to-invoice'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
+  releaseInvoiceDelivery,
   reserveInvoiceDelivery,
   sendTrackedInvoiceEmail,
   type TrackedInvoiceEmailInput,
@@ -292,7 +302,9 @@ import {
   type InvoiceWriteInput,
   type InvoiceWriteItemInput,
 } from '@/lib/invoices/build-invoice-write'
+import { storedVatOverride } from '@/lib/invoices/invoice-vat-override'
 import { deleteDraftInvoice } from '@/lib/invoices/delete-draft-invoice'
+import { invoiceDisplayNumber } from '@/lib/invoices/display'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
 import { replaceInvoiceItems } from '@/lib/invoices/replace-invoice-items'
 import {
@@ -333,6 +345,7 @@ import type {
   CreateJournalEntryLineInput,
   JournalEntrySourceType,
   FiscalPeriod,
+  StoredDeductionBuyer,
 } from '@/types'
 import { hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
@@ -525,6 +538,41 @@ function readFailureKeepsPending(error: unknown, companyId: string, read: string
     errorCode: 'TRANSIENT_ERROR',
     status: 503,
     returnToPending: true,
+  }
+}
+
+/**
+ * The reads createDraftEntry makes before it writes the draft, and the period
+ * lookup in front of it. Only a posting that starts with its draft may ask:
+ * after an earlier write the same failure says nothing about that write.
+ */
+const READS_BEFORE_DRAFT: ReadonlySet<string> = new Set([
+  'find_fiscal_period',
+  'load_fiscal_period',
+  'resolve_account_ids',
+  'resolve_voucher_series',
+])
+
+function failedBeforeDraft(err: unknown): err is BookkeepingDatabaseError {
+  return err instanceof BookkeepingDatabaseError && READS_BEFORE_DRAFT.has(err.operation)
+}
+
+/**
+ * The answer when what a refused proposal misses is created by proposals
+ * that still wait (./approve-first.ts), else null and the refusal stands.
+ * Only for a refusal made before any write. A read that fails here leaves the
+ * proposal pending: whether it was only early is not known.
+ */
+async function approveFirstResult(
+  supabase: SupabaseClient,
+  companyId: string,
+  readMissing: () => Promise<MissingDimensionValue[] | null> | MissingDimensionValue[] | null,
+): Promise<ExecutorResult | null> {
+  try {
+    const missing = await readMissing()
+    return missing ? await approveFirstRefusal(supabase, companyId, missing) : null
+  } catch (err) {
+    return readFailureKeepsPending(err, companyId, 'approve_first')
   }
 }
 
@@ -935,7 +983,7 @@ async function commitCategorizeTransaction(
   ) {
     return {
       error:
-        'Ogiltigt account_override i den stagade operationen (förväntade 4 siffror). ' +
+        'Ogiltigt account_override i förslaget (ska vara fyra siffror). ' +
         'Avvisa operationen och stagea om kategoriseringen.',
       status: 400,
     }
@@ -1940,6 +1988,14 @@ async function commitRetagLineDimensions(
   const echoedFailures = failed.slice(0, 20)
   const refused = everyRetagRefused(outcome.data)
   if (refused) {
+    // No line was written. The database refused a line for a code that no
+    // value has yet: the proposal that creates it may still wait.
+    if (failed.some((failure) => failure.reason === 'refused')) {
+      const early = await approveFirstResult(supabase, companyId, () =>
+        unregisteredValues(supabase, companyId, validated.dimensions),
+      )
+      if (early) return early
+    }
     return {
       error: refused.messageSv,
       errorCode: 'DIMENSION_RETAG_FAILED',
@@ -2544,7 +2600,7 @@ async function commitUpdateInvoice(
   const { data: existing, error: fetchError } = await supabase
     .from('invoices')
     .select(
-      'id, status, invoice_number, journal_entry_id, is_self_billed, credited_invoice_id, quote_status, customer_id, document_type, invoice_date, due_date, delivery_date, currency, your_reference, our_reference, invoice_marking, notes, payment_link_url, payment_link_auto, ore_rounding, default_dimensions, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country',
+      'id, status, invoice_number, journal_entry_id, is_self_billed, credited_invoice_id, quote_status, customer_id, document_type, invoice_date, due_date, delivery_date, currency, your_reference, our_reference, invoice_marking, notes, payment_link_url, payment_link_auto, ore_rounding, default_dimensions, deduction_total, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country, vat_registration_id',
     )
     .eq('id', invoiceId)
     .eq('company_id', companyId)
@@ -2645,10 +2701,19 @@ async function commitUpdateInvoice(
     deduction_housing_designation: firstDeduction?.housing_designation ?? undefined,
     deduction_apartment_number: firstDeduction?.apartment_number ?? undefined,
     deduction_brf_org_number: firstDeduction?.brf_org_number ?? undefined,
+    // Sealed at staging; omitted keeps the draft's buyers.
+    deduction_buyers: changes.deduction_buyers,
     default_dimensions:
       changes.default_dimensions ??
       ((existing.default_dimensions as Record<string, string> | null) ?? {}),
     items: itemsInput,
+  }
+
+  let existingDeductionBuyers: StoredDeductionBuyer[] | null
+  try {
+    existingDeductionBuyers = storedDeductionBuyers(await withDeductionBuyers(supabase, companyId, existing))
+  } catch (buyersError) {
+    return readFailureKeepsPending(buyersError as { code?: string; message: string }, companyId, 'invoices')
   }
 
   const build = await buildInvoiceWriteData({
@@ -2665,12 +2730,10 @@ async function commitUpdateInvoice(
           last4: existing.deduction_personnummer_last4 ?? null,
         }
       : null,
+    existingDeductionBuyers,
     // A draft that stated its own VAT treatment (#2906) keeps it: this
     // operation does not carry the fields.
-    existingVatOverride: {
-      vat_treatment: existing.vat_treatment_override ?? null,
-      delivery_country: existing.delivery_country ?? null,
-    },
+    existingVatOverride: storedVatOverride(existing),
   })
   if (!build.ok) {
     if ('dbError' in build) {
@@ -2736,11 +2799,28 @@ async function commitUpdateInvoice(
   }
 }
 
+/**
+ * Whether the lines an approver was shown round the payment of an invoice with
+ * öre to whole kronor (params.ore_rounding): lines that do not say showed the
+ * exact amount. Undefined when there are no öre to round, no lines could be
+ * shown, or they were shown for another total (a draft changed since): the
+ * payment is then booked as from any other door.
+ */
+function shownOreRounding(
+  invoice: Pick<Invoice, 'currency' | 'total'>,
+  params: Record<string, unknown>,
+  preview: Record<string, unknown> | null | undefined,
+): boolean | undefined {
+  if (!hasOreToRound(invoice) || !preview?.journal_entry_preview) return undefined
+  return equalOre(Number(preview.total), Number(invoice.total)) ? params.ore_rounding === true : undefined
+}
+
 async function commitMarkInvoicePaid(
   supabase: SupabaseClient,
   userId: string,
   companyId: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  preview?: Record<string, unknown> | null,
 ): Promise<ExecutorResult> {
   const invoiceId = params.invoice_id as string
   const paymentDate = (params.payment_date as string) || todayIsoStockholm()
@@ -2807,16 +2887,33 @@ async function commitMarkInvoicePaid(
       }
       if (candidates.length > 0) {
         // Reason-aware wording: a row that is already a verifikat must not be
-        // "matched" (that books the money twice); it must be corrected.
+        // "matched" (that books the money twice). When that verifikat is this
+        // payment, the invoice is linked to it; else it is corrected.
         const alreadyBooked = candidates.some((c) => c.match_reason === 'already_booked')
+        let toLink: BookedPaymentToLink[]
+        try {
+          toLink = await bookedPaymentsToLink(supabase, companyId, invoice as Invoice, candidates)
+        } catch (err) {
+          return readFailureKeepsPending(err, companyId, 'journal_entries')
+        }
+        if (toLink.length > 0) {
+          const named = toLink.map((v) => v.voucher).join(' eller ')
+          return {
+            error:
+              `Betalningen för faktura ${invoiceDisplayNumber(invoice)} ser redan ut att vara bokförd från banken, på verifikat ${named}. ` +
+              `Inget är dubbelbokfört: bokför inte betalningen igen och vänd inte verifikatet, utan koppla fakturan till det ` +
+              `(gnubok_link_invoice_to_voucher). Kör om med allow_duplicate=true bara om det verkligen är en separat betalning.`,
+            status: 409,
+          }
+        }
         return {
           error: alreadyBooked
             ? `Möjlig dubbelbokning: banktransaktionen som ser ut att vara betalningen för faktura ` +
-              `${invoice.invoice_number} är redan bokförd som en egen verifikation. Bokför inte betalningen ` +
+              `${invoiceDisplayNumber(invoice)} är redan bokförd som en egen verifikation. Bokför inte betalningen ` +
               `igen: rätta dubbelbokföringen i stället (vänd en av verifikationerna med storno och koppla underlaget ` +
               `till den som blir kvar). Kör om med allow_duplicate=true bara om det verkligen är en separat betalning.`
             : `Möjlig dubbelbetalning: en obokförd banktransaktion ser ut att vara betalningen för faktura ` +
-              `${invoice.invoice_number}. Matcha banktransaktionen mot fakturan (gnubok_match_transaction_to_invoice) ` +
+              `${invoiceDisplayNumber(invoice)}. Matcha banktransaktionen mot fakturan (gnubok_match_transaction_to_invoice) ` +
               `i stället för att bokföra en separat betalning. Om det verkligen rör sig om en annan betalning, ` +
               `kör om med allow_duplicate=true.`,
           status: 409,
@@ -2855,6 +2952,7 @@ async function commitMarkInvoicePaid(
     entityType,
     settlementAccountNumber,
     paymentSource: 'manual',
+    oreRoundingShown: shownOreRounding(invoice as Invoice, params, preview),
     // The override goes in the behandlingshistorik with the voucher it produced.
     ...(params.allow_duplicate === true ? { duplicateGuardBypass: { user_id: userId, actor_type: 'user' as const } } : {}),
   })
@@ -3015,13 +3113,34 @@ function creditNoteSendRefusal(invoice: Pick<Invoice, 'status' | 'credited_invoi
   return { error: `${entry?.message_sv ?? code}${agentStep}`, errorCode: code, status: 409 }
 }
 
+/** What the issue of an invoice reads before it asks anything of it: its VAT registration, the company's method. */
+const UNREAD_BEFORE_ISSUE: ReadonlySet<string> = new Set([
+  'INVOICE_VAT_REGISTRATION_UNREADABLE',
+  ACCOUNTING_METHOD_UNREADABLE,
+  ACCOUNTING_METHOD_MISSING,
+])
+
+/**
+ * One of those reads failed, so nothing was asked of the invoice and nothing
+ * was written: the proposal keeps waiting for another try. Every other
+ * refusal is an answer and closes it.
+ */
+function unreadBeforeIssue(code: string): Pick<ExecutorResult, 'returnToPending'> {
+  return UNREAD_BEFORE_ISSUE.has(code) ? { returnToPending: true } : {}
+}
+
 /** A refused issue as the executors answer it. */
 function issueRefusalResult(refusal: IssueRefusal, currency: Invoice['currency']): ExecutorResult {
   if (refusal.code === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING') {
     return { error: describeMissingInvoicePaymentAccount(currency).sv, errorCode: refusal.code, status: 400 }
   }
   const entry = getErrorEntry(refusal.code)
-  return { error: entry?.message_sv ?? refusal.code, errorCode: refusal.code, status: entry?.httpStatus ?? 400 }
+  return {
+    error: entry?.message_sv ?? refusal.code,
+    errorCode: refusal.code,
+    status: entry?.httpStatus ?? 400,
+    ...unreadBeforeIssue(refusal.code),
+  }
 }
 
 /**
@@ -3196,7 +3315,7 @@ async function commitSendCreditNote(
     deliveryId = await reserveInvoiceDelivery({ supabase, companyId, userId, invoiceId: creditNote.id })
   } catch (err) {
     log.error('failed to reserve credit note delivery (agent send)', err as Error, { companyId, invoiceId: creditNote.id })
-    return { error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.', status: 500 }
+    return { error: 'Utskicksinformationen kunde inte sparas. Inget mejl skickades.', status: 500 }
   }
 
   const items = ((creditNote.items ?? []) as InvoiceItem[]).sort((a, b) => a.sort_order - b.sort_order)
@@ -3211,6 +3330,9 @@ async function commitSendCreditNote(
     company,
     originalInvoiceNumber,
     paymentAccountRequired: invoiceRequiresPaymentAccount(creditNote),
+  }).catch(async (err: unknown) => {
+    await releaseInvoiceDelivery({ companyId, userId, deliveryId })
+    throw err
   })
   const filename = invoicePdfFilename({
     companyName: company.company_name,
@@ -3239,11 +3361,13 @@ async function commitSendCreditNote(
       extraAttachments: extraAttachments.value,
     })
   } catch (err) {
+    // Thrown before the email was handed over. Once captured, nothing is released.
+    await releaseInvoiceDelivery({ companyId, userId, deliveryId })
     log.error('failed to persist credit note delivery snapshot before agent send', err as Error, {
       companyId,
       invoiceId: creditNote.id,
     })
-    return { error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.', status: 500 }
+    return { error: 'Utskicksinformationen kunde inte sparas. Inget mejl skickades.', status: 500 }
   }
   const outcome = sendOutcome(result)
   if (outcome === 'refused') return { error: `Failed to send email: ${result.error}`, status: 500 }
@@ -3360,7 +3484,9 @@ async function commitSendInvoice(
     }
   }
   ;(invoice as Invoice).payment_details = payeeSnapshot.payee
-  const refused = issuable(invoice as Invoice, company as CompanySettings)
+  const refused =
+    issuable(invoice as Invoice, company as CompanySettings)
+    ?? (await registrationIssueRefusal(supabase, companyId, invoice as Invoice))
   if (refused) return issueRefusalResult(refused, invoice.currency)
 
   const recipients = resolveInvoiceEmailRecipients({
@@ -3448,7 +3574,7 @@ async function commitSendInvoice(
       userId,
       invoiceId,
     })
-    return { error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.', status: 500 }
+    return { error: 'Utskicksinformationen kunde inte sparas. Inget mejl skickades.', status: 500 }
   }
 
   try {
@@ -3585,7 +3711,7 @@ async function commitSendInvoice(
       invoiceId,
     })
     return issuedButNotDelivered({
-      error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.',
+      error: 'Utskicksinformationen kunde inte sparas. Inget mejl skickades.',
       status: 500,
     })
   }
@@ -3785,7 +3911,7 @@ async function commitBulkSendInvoices(
       left: ids.length - stopped,
     })
     const notSent: ExecutorResult = {
-      error: getErrorEntry('ACTIVE_COMPANY_CHANGED')?.message_sv ?? 'Aktivt företag har bytts i en annan flik.',
+      error: getErrorEntry('ACTIVE_COMPANY_CHANGED')?.message_sv ?? 'Du har bytt företag i en annan flik.',
       errorCode: 'ACTIVE_COMPANY_CHANGED',
       status: 409,
     }
@@ -3817,7 +3943,8 @@ async function commitMarkInvoiceSent(
   supabase: SupabaseClient,
   userId: string,
   companyId: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  preview?: Record<string, unknown> | null,
 ): Promise<ExecutorResult> {
   const invoiceId = params.invoice_id as string
   // The kontantfaktura (crm#1281), staged by gnubok_mark_invoice_as_sent with
@@ -3869,7 +3996,12 @@ async function commitMarkInvoiceSent(
     invoice: invoice as IssuableInvoice,
     settings: settings as CompanySettings,
     log,
-    paidAtIssue: paidAtIssue ? { settlementAccountNumber: paidAtIssue.account_number } : null,
+    paidAtIssue: paidAtIssue
+      ? {
+          settlementAccountNumber: paidAtIssue.account_number,
+          oreRoundingShown: shownOreRounding(invoice as Invoice, params, preview),
+        }
+      : null,
   })
   if (!issued.ok) {
     switch (issued.errorCode) {
@@ -3910,6 +4042,7 @@ async function commitMarkInvoiceSent(
           errorCode: issued.errorCode,
           status: entry?.httpStatus ?? 400,
           ...(issued.errorCode === 'VOUCHER_POSTED_NOT_LINKED' ? { data: issued.details } : {}),
+          ...unreadBeforeIssue(issued.errorCode),
         }
       }
     }
@@ -4445,7 +4578,7 @@ async function commitLinkDocumentsToVouchers(
       return { error: skipped[0].reason, errorCode: 'TRANSIENT_ERROR', status: 503, returnToPending: true }
     }
     return {
-      error: `Inga bilagor kunde länkas (${skipped.length} hoppades över). Första orsak: ${skipped[0]?.reason ?? 'okänd'}`,
+      error: `Inga bilagor kunde kopplas (${skipped.length} hoppades över). Första orsak: ${skipped[0]?.reason ?? 'okänd'}`,
       status: 409,
     }
   }
@@ -4972,7 +5105,7 @@ async function commitApproveSupplierInvoice(
   if (!outcome.ok) {
     const entry = getErrorEntry(outcome.code)
     if (outcome.code === 'SI_APPROVE_NOT_REGISTERED' && (outcome.details as { reason?: string } | undefined)?.reason === 'race') {
-      return { error: 'Fakturan godkändes av någon annan medan operationen väntade', status: 409 }
+      return { error: 'Fakturan godkändes av någon annan medan förslaget väntade', status: 409 }
     }
     return { error: entry?.message_sv ?? outcome.code, status: entry?.httpStatus ?? 400, errorCode: outcome.code }
   }
@@ -5046,11 +5179,15 @@ function inboxConversionFailure(
     log.error('Failed to register a supplier invoice from the inbox', { inboxItemId, error: outcome.error })
     return { error: 'Failed to create supplier invoice', status: 500 }
   }
+  // Its own English stays in data, as registeredOperationFailure keeps it: the
+  // registry's for the code may say something else (book an invoice that is to
+  // be deleted), and the approval answers both from there (commitRefusalAnswer).
+  const ownEnglish = outcome.messageSv && outcome.messageEn ? { message_en: outcome.messageEn } : null
   return {
     error: outcome.messageSv ?? siCreateInvalidInputMessages(outcome.details)?.message_en ?? entry.message_sv,
     errorCode: outcome.code,
     status: entry.httpStatus,
-    ...(outcome.details ? { data: outcome.details } : {}),
+    ...(outcome.details || ownEnglish ? { data: { ...(outcome.details ?? {}), ...ownEnglish } } : {}),
   }
 }
 
@@ -5344,11 +5481,13 @@ async function commitConvertInvoice(
     if (result.code === 'INVOICE_NUMBER_SERIES_BEHIND') {
       return { error: result.messageSv, errorCode: result.code, status: 409 }
     }
-    const entry = getErrorEntry(result.code)
+    const { code } = result.code === 'INVOICE_CONVERT_REFUSED' ? result.refusal : result
+    const entry = getErrorEntry(code)
     return {
-      error: entry?.message_sv ?? result.code,
-      errorCode: result.code,
+      error: entry?.message_sv ?? code,
+      errorCode: code,
       status: entry?.httpStatus ?? 400,
+      ...unreadBeforeIssue(code),
     }
   }
 
@@ -5510,7 +5649,13 @@ async function commitCreateVoucher(
   // caller can post a voucher without first calling list_fiscal_periods.
   let fiscalPeriodId = params.fiscal_period_id as string | undefined
   if (!fiscalPeriodId) {
-    const resolved = await fiscalPeriodForBooking(supabase, companyId, entryDate)
+    let resolved: string | null
+    try {
+      resolved = await fiscalPeriodForBooking(supabase, companyId, entryDate)
+    } catch (err) {
+      if (failedBeforeDraft(err)) return readFailureKeepsPending(err, companyId, err.operation)
+      throw err
+    }
     if (!resolved) {
       return {
         error: `Inget öppet räkenskapsår täcker datumet ${entryDate}. ${CREATE_FISCAL_YEAR_SV}, eller välj ett annat datum. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
@@ -5613,14 +5758,7 @@ async function commitCreateVoucher(
     try {
       existingIb = await findExistingOpeningBalance(supabase, companyId, fiscalPeriodId)
     } catch (err) {
-      log.warn('create_voucher: existing-IB check failed, refusing the IB', {
-        fiscalPeriodId,
-        error: err instanceof Error ? err.message : String(err),
-      })
-      return {
-        error: 'Det gick inte att kontrollera om räkenskapsåret redan har en ingående balans. Försök igen.',
-        status: 500,
-      }
+      return readFailureKeepsPending(err, companyId, 'existing_opening_balance')
     }
     if (existingIb) {
       return {
@@ -5664,7 +5802,7 @@ async function commitCreateVoucher(
   if (inboxItemId) {
     const booking = await readInboxItemBookingState(supabase, companyId, inboxItemId)
     if (booking.state === 'error') {
-      return { error: 'Det gick inte att läsa underlaget. Försök igen.', status: 500 }
+      return readFailureKeepsPending(booking.error, companyId, 'inbox_item')
     }
     if (booking.state === 'missing') {
       return { error: `Inbox item ${inboxItemId} not found for this company.`, status: 404 }
@@ -5748,6 +5886,7 @@ async function commitCreateVoucher(
     })
   )?.series
 
+  let posted = false
   try {
     // Posting port (step 2i): while POSTING_EVENTS is on, the voucher's
     // event (the kind its source type names; agent_proposed_user_approved,
@@ -5780,6 +5919,7 @@ async function commitCreateVoucher(
       // rejects anything else (migrations 20260420120001, 20260618120001).
       commitMethod: opts.commitMethod ?? 'user_accept',
     })
+    posted = true
     if (voucherGuard?.ok) {
       await recordVoucherWarningsAcknowledged({
         companyId,
@@ -5860,7 +6000,7 @@ async function commitCreateVoucher(
     const documentId = params.document_id as string | undefined
     if (inboxItemId && documentId) {
       try {
-        await linkToJournalEntry(supabase, companyId, documentId, entry.id, linkBasisColumns('user_created'))
+        await linkBookedUnderlag(supabase, companyId, documentId, entry.id, linkBasisColumns('user_created'))
       } catch (linkDocErr) {
         log.warn('Failed to attach inbox document to new voucher', {
           documentId,
@@ -5898,6 +6038,7 @@ async function commitCreateVoucher(
       },
     }
   } catch (err) {
+    if (!posted && failedBeforeDraft(err)) return readFailureKeepsPending(err, companyId, err.operation)
     return failUnlessBookkeepingError(err, 'Failed to create voucher', 500)
   }
 }
@@ -5959,7 +6100,7 @@ async function commitCorrectEntry(
   }
   if (original.status !== 'posted') {
     return {
-      error: `Endast bokförda verifikationer kan rättas. Aktuell status: ${original.status}. Drafts redigeras direkt.`,
+      error: `Endast bokförda verifikationer kan rättas. Aktuell status: ${original.status}. Utkast ändras direkt.`,
       status: 409,
     }
   }
@@ -6551,7 +6692,7 @@ async function commitCreateEmployee(
       const detailMessage =
         (result.details?.message as string | undefined) ?? entry?.message_sv
       return {
-        error: detailMessage ?? `Kunde inte skapa anställd: ${result.code}`,
+        error: detailMessage ?? `Den anställda kunde inte läggas till: ${result.code}`,
         status: entry?.httpStatus ?? 500,
       }
     }
@@ -6589,7 +6730,7 @@ async function commitUpdateEmployee(
       const detailMessage =
         (result.details?.message as string | undefined) ?? entry?.message_sv
       return {
-        error: detailMessage ?? `Kunde inte uppdatera anställd: ${result.code}`,
+        error: detailMessage ?? `Den anställda kunde inte uppdateras: ${result.code}`,
         status: entry?.httpStatus ?? 500,
       }
     }
@@ -6816,7 +6957,7 @@ async function commitSetEmployeeOpeningBalances(
   try {
     const parsed = OpeningBalancesBulkSchema.safeParse({ items })
     if (!parsed.success) {
-      return { error: 'Ogiltiga ingående saldon i den godkända operationen', status: 400 }
+      return { error: 'Ogiltiga ingående saldon i det godkända förslaget', status: 400 }
     }
     const { setOpeningBalancesBulk } = await import('@/lib/salary/opening-balances')
     const result = await setOpeningBalancesBulk(supabase, {
@@ -6903,7 +7044,7 @@ async function requireSkatteverketServices<T extends object>(keys: ReadonlyArray
   const services = (await extensionRegistry.get('skatteverket'))?.services as Partial<T> | undefined
   if (!services || keys.some((key) => !services[key])) {
     throw new SkatteverketRecoverableError(
-      'Skatteverket-integrationen är inte tillgänglig.',
+      'Kopplingen till Skatteverket är inte tillgänglig.',
       'EXTENSION_DISABLED',
       503,
     )
@@ -7115,6 +7256,29 @@ async function commitBulkBookInboxItems(
   }
 }
 
+const UUID_IN_TEXT = UUID_RE.source.slice(1, -1) // without its anchors
+/** An id in a skip's sentence: bare, or first in brackets that list several. */
+const SKIPPED_ID = new RegExp(`\\s*\\(${UUID_IN_TEXT}[^)]*\\)|\\s+${UUID_IN_TEXT}`, 'gi')
+
+/** A read or a write that failed: a Swedish label, then the database's own text. */
+const FAILED_CALL = /^Kunde inte [^:]+: ([^]+)$/
+
+/** Why one pair was skipped, for a person: its own sentence, never the database's English. */
+function skipReason(message: string): string {
+  const reason = message.replace(SKIPPED_ID, '')
+  const own = FAILED_CALL.exec(reason)?.[1] ?? reason
+  return isSwedishUserMessage(own) ? sentence(reason) : 'Kopplingen stannade på ett tekniskt fel.'
+}
+
+/**
+ * Why an approval linked nothing, for the person who gave it: each reason
+ * once, without ids. The code is the refusal's own, and data.skipped holds
+ * every pair with its code, its ids and its full message for a client.
+ */
+function nothingLinked(skipped: SkippedPair[]): string {
+  return ['Ingen koppling kunde göras.', ...new Set(skipped.map((pair) => skipReason(pair.message)))].join(' ')
+}
+
 /**
  * reconciliation_match: link the staged pairs on one account through the
  * same service the page and the v1 API use. Every pair is re-validated at
@@ -7153,7 +7317,7 @@ async function commitReconciliationMatch(
   const settled = result.settled ?? []
   if (result.applied.length + settled.length === 0) {
     return {
-      error: `Ingen koppling kunde göras: ${result.skipped.map((s) => s.code).join(', ')}`,
+      error: nothingLinked(result.skipped),
       errorCode: result.skipped[0]?.code,
       status: 409,
       data: { account_key: accountKey, applied: result.applied, skipped: result.skipped },
@@ -7708,7 +7872,7 @@ async function commitPendingOperationInner(
         result = await commitCreateTransaction(supabase, userId, companyId, pendingOp.params, pendingOp.id)
         break
       case 'mark_invoice_paid':
-        result = await commitMarkInvoicePaid(supabase, userId, companyId, pendingOp.params)
+        result = await commitMarkInvoicePaid(supabase, userId, companyId, pendingOp.params, pendingOp.preview_data)
         break
       case 'send_invoice':
         result = await commitSendInvoice(supabase, userId, companyId, pendingOp.params, opts.userEmail)
@@ -7720,7 +7884,7 @@ async function commitPendingOperationInner(
         })
         break
       case 'mark_invoice_sent':
-        result = await commitMarkInvoiceSent(supabase, userId, companyId, pendingOp.params)
+        result = await commitMarkInvoiceSent(supabase, userId, companyId, pendingOp.params, pendingOp.preview_data)
         break
       case 'match_transaction_invoice':
         result = await commitMatchTransactionInvoice(supabase, userId, companyId, pendingOp.params)
@@ -7995,6 +8159,26 @@ async function commitPendingOperationInner(
         operation_status: 'pending',
       }
     }
+    // A line tagged with a value the register lacks, refused before the
+    // verifikat's draft is written: when waiting proposals create every such
+    // value, this one was only early and waits for them.
+    if (err instanceof DimensionValidationError) {
+      const early = await approveFirstResult(supabase, companyId, () => valuesMissingIn(err.issues))
+      if (early) {
+        await supabase
+          .from('pending_operations')
+          .update({ status: 'pending' })
+          .eq('id', pendingOp.id)
+        return {
+          status: 'failed',
+          error: early.error,
+          http_status: early.status,
+          ...(early.errorCode ? { code: early.errorCode } : {}),
+          ...(early.data ? { data: early.data } : {}),
+          operation_status: 'pending',
+        }
+      }
+    }
     // Recoverable Skatteverket failure (extension disabled, no connection,
     // rate-limited, still processing). Same contract as accounts-not-in-chart:
     // release the claim back to 'pending' so the user can fix the connection/
@@ -8042,7 +8226,7 @@ async function commitPendingOperationInner(
     // audit/debug. 'failed': the approval did not go through, which is no
     // person's verdict on the proposal.
     const resolvedAt = new Date().toISOString()
-    const { data: ended } = await supabase
+    const { data: ended, error: rejectWriteError } = await supabase
       .from('pending_operations')
       .update({
         status: 'rejected',
@@ -8053,7 +8237,15 @@ async function commitPendingOperationInner(
       .eq('id', pendingOp.id)
       .select('id')
       .maybeSingle()
-    if (ended) {
+    if (rejectWriteError) {
+      // As for a returned refusal below: the recovery sweep ends the row.
+      log.error('failed to mark pending_operation rejected (left in committing)', rejectWriteError, {
+        pendingOperationId: pendingOp.id,
+        operationType: pendingOp.operation_type,
+        companyId,
+        executorError: message,
+      })
+    } else if (ended) {
       await emitProposalsResolved([pendingOp], { status: 'rejected', resolved_at: resolvedAt, rejection_category: 'failed' }, userId)
     }
     return {
@@ -8062,6 +8254,13 @@ async function commitPendingOperationInner(
       http_status: isBkErr ? 400 : 500,
       operation_status: 'rejected',
     }
+  }
+
+  // The same refusal answered by a register check instead of thrown by the
+  // booking (a supplier's default dimensions), also before any write.
+  if (result.errorCode === DIMENSION_VALIDATION_FAILED && !result.partialPostedIds && Array.isArray(result.data?.issues)) {
+    const issues = result.data.issues as DimensionValidationIssue[]
+    result = (await approveFirstResult(supabase, companyId, () => valuesMissingIn(issues))) ?? result
   }
 
   if (result.error) {
@@ -8154,17 +8353,28 @@ async function commitPendingOperationInner(
         (result.errorCode === 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE' ||
           result.errorCode === 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH'))
     ) {
-      await supabase
+      const { error: releaseError } = await supabase
         .from('pending_operations')
         .update({ status: 'pending' })
         .eq('id', pendingOp.id)
+      if (releaseError) {
+        // The read that failed and this write share a database: the row may
+        // still be 'committing', so the answer does not call it pending.
+        log.error('failed to release pending_operation to pending (left in committing)', releaseError, {
+          pendingOperationId: pendingOp.id,
+          operationType: pendingOp.operation_type,
+          companyId,
+          executorError: result.error,
+          executorErrorCode: result.errorCode ?? null,
+        })
+      }
       return {
         status: 'failed',
         error: result.error,
         http_status: result.status,
         ...(result.errorCode ? { code: result.errorCode } : {}),
         ...(result.data && Object.keys(result.data).length > 0 ? { data: result.data } : {}),
-        operation_status: 'pending',
+        ...(releaseError ? {} : { operation_status: 'pending' as const }),
       }
     }
     const isAutoReject = result.status === 404 || result.status === 409

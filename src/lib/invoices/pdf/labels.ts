@@ -77,12 +77,15 @@ export const PDF_LABELS = {
     discountLine: (percent: number) => `Rabatt ${percent} %`,
     // Totals
     subtotal: 'Delsumma:',
-    net: (rate: number) => `Netto ${rate}%:`,
-    vatRow: (rate: number) => `Moms ${rate}%:`,
+    // Another country's rate can have a decimal (France: 5.5 % and 2.1 %).
+    rate: (rate: number) => String(rate).replace('.', ','),
+    net: (rate: string) => `Netto ${rate}%:`,
+    vatRow: (rate: string) => `Moms ${rate}%:`,
     rounding: 'Öresavrundning:',
     deductionRow: 'Skattereduktion ROT/RUT:',
     deductionInfoHeading: 'Underlag för skattereduktion',
     deductionPersonnummer: 'Personnummer:',
+    deductionPerBuyer: 'Avdrag per köpare:',
     deductionHousingDesignation: 'Fastighetsbeteckning:',
     deductionApartmentNumber: 'Lägenhetsnummer:',
     deductionWorkType: 'Arbete:',
@@ -178,12 +181,14 @@ export const PDF_LABELS = {
     colTotalInclVat: 'Amount\nincl. VAT',
     discountLine: (percent: number) => `Discount ${percent}%`,
     subtotal: 'Subtotal:',
-    net: (rate: number) => `Net ${rate}%:`,
-    vatRow: (rate: number) => `VAT ${rate}%:`,
+    rate: (rate: number) => String(rate),
+    net: (rate: string) => `Net ${rate}%:`,
+    vatRow: (rate: string) => `VAT ${rate}%:`,
     rounding: 'Rounding:',
     deductionRow: 'ROT/RUT tax reduction:',
     deductionInfoHeading: 'Tax reduction details',
     deductionPersonnummer: 'Personnummer:',
+    deductionPerBuyer: 'Reduction per buyer:',
     deductionHousingDesignation: 'Property designation:',
     deductionApartmentNumber: 'Apartment number:',
     deductionWorkType: 'Service type:',
@@ -255,7 +260,7 @@ export function localizeVatNotice(text: string, lang: PdfLang): string {
 // locales: references Skatteverket's fakturamodell directly, which is a
 // statutory Swedish concept and has no formal English equivalent.
 export const DEDUCTION_LABOR_ONLY_NOTICE =
-  'Endast arbetskostnad har inkluderats i underlaget för ROT/RUT-avdrag enligt Skatteverkets fakturamodell.'
+  'Bara arbetskostnaden är medräknad i underlaget för ROT/RUT-avdrag enligt Skatteverkets fakturamodell.'
 
 // Grön teknik counterpart, Swedish-only for the same reason. Skatteverket
 // gives the reduction "för kostnaden för arbete och material", while

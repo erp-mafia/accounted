@@ -42,7 +42,7 @@ export function partitionByClaim<T extends Pick<StoredAccount, 'claimed_by_compa
  * uses: the account picker, the connection's details in settings, and the
  * check below for a connection worth resuming (crm#1097). The details used to
  * split by claim alone, so a card account that only mirrors the main account
- * showed up there as an account that "Synkas ej", with a balance of its own
+ * showed up there as an account that "Hämtas inte", with a balance of its own
  * and a place in the count, while the picker never offers it: a person
  * reading the details went looking for a way to switch it on or remove it,
  * and there was none to find.

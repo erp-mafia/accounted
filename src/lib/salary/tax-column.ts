@@ -40,10 +40,6 @@ export function taxColumnOptions(year: number): TaxColumnOption[] {
   ]
 }
 
-export function getTaxColumnOption(value: number, year: number): TaxColumnOption | undefined {
-  return taxColumnOptions(year).find((o) => o.value === value)
-}
-
 /**
  * Whether the person had turned the year's age limit when the year began; null
  * when the number gives no possible birth year.

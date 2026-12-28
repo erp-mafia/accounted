@@ -46,7 +46,7 @@ import {
 } from '@/lib/payments/bank-account'
 import { loadDebtor } from '@/lib/payments/orders/debtor'
 import { BANK_REFUSED_END_STATUSES } from '@/lib/payments/orders/failed-payments'
-import { salariesLookingPaid } from '@/lib/payments/orders/salary-looks-paid'
+import { salariesLookingPaid, type SalaryPayment } from '@/lib/payments/orders/salary-looks-paid'
 import { openPaymentsDoor } from '@/lib/payments/orders/switched-on'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { bankPaymentAccountProblem } from '@/lib/payments/swedbank'
@@ -197,13 +197,14 @@ export function salaryPaymentReference(year: number, month: number): string {
 }
 
 /**
- * The day each salary's exact amount left the paying account, by employee, for
- * those whose did. Advisory: a failed read leaves the days out, never the preview.
+ * The day each salary's exact amount left the paying account (any of the
+ * company's, when it names none), by employee, for those whose did. Advisory: a
+ * failed read leaves the days out, never the preview.
  */
-async function salariesThatLeftAccount(
-  { supabase, companyId, log }: OperationContext,
+export async function salariesThatLeftAccount(
+  { supabase, companyId, log }: Pick<OperationContext, 'supabase' | 'companyId' | 'log'>,
   salaryRunId: string,
-  payment: Pick<PaymentOrderRow, 'cash_account_id' | 'requested_execution_date'>,
+  payment: Pick<SalaryPayment, 'cash_account_id' | 'requested_execution_date'>,
   payees: ReadonlyArray<{ employee_id: string; amount: number }>,
 ): Promise<Map<string, string>> {
   const notMadeYet = payees.map((payee) => ({ ...payment, ...payee, id: payee.employee_id, salary_run_id: salaryRunId, created_at: new Date().toISOString() }))
@@ -221,7 +222,7 @@ async function salariesThatLeftAccount(
  * bank or by a person: the pay may have left another way since. One a person
  * cancelled before the bank had it is as if it was never made.
  */
-async function anyEndedUnpaid({ supabase, companyId }: OperationContext, salaryRunId: string, employeeIds: readonly string[]): Promise<boolean> {
+export async function anyEndedUnpaid({ supabase, companyId }: Pick<OperationContext, 'supabase' | 'companyId'>, salaryRunId: string, employeeIds: readonly string[]): Promise<boolean> {
   const { data, error } = await supabase
     .from('payment_orders')
     .select('employee_id, status, provider_payment_id')

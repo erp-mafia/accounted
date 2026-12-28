@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { chunkSIEEntries, exceedsSIEEntryLimits, hashSIEPayload, resumedSIEState, SIE_LIMITS, sieRetryDelaySeconds } from '../sie-job-contract'
+import { chunkSIEEntries, exceedsSIEEntryLimits, hashSIEPayload, SIE_LIMITS } from '../sie-job-contract'
 
 describe('durable SIE import boundaries', () => {
-  it('resumes a committed middle chunk without finalizing the unfinished file', () => {
-    expect(resumedSIEState('vouchers', 7, 30)).toBe('running')
-    expect(resumedSIEState('vouchers', 30, 30)).toBe('finalizing')
-    expect(resumedSIEState('undo', 30, 30)).toBe('undoing')
-    expect(resumedSIEState('prepare', 0, 0)).toBe('preparing')
-  })
 
   it('bounds line-heavy vouchers without splitting a voucher', () => {
     const entries = [800, 800, 800].map((count, i) => ({ sourceId: `A${i}`, lines: Array(count).fill({ account: '1930' }) }))
@@ -52,10 +46,5 @@ describe('durable SIE import boundaries', () => {
     expect(hashSIEPayload({ account: '1930', amount: 10 })).toBe(hashSIEPayload({ amount: 10, account: '1930' }))
     expect(hashSIEPayload({ account: '1930', amount: 10 })).not.toBe(hashSIEPayload({ account: '1940', amount: 10 }))
     expect(hashSIEPayload([1, 2])).not.toBe(hashSIEPayload([2, 1]))
-  })
-
-  it('backs off exhausted retries rather than retrying a poisoned job every minute', () => {
-    expect([1, 2, 3, 4].map(sieRetryDelaySeconds)).toEqual([15, 30, 60, 120])
-    expect(sieRetryDelaySeconds(100)).toBe(3600)
   })
 })

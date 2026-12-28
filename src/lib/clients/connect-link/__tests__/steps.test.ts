@@ -9,7 +9,7 @@ vi.mock('@/lib/entitlements/has-capability', () => ({ hasCapability: vi.fn() }))
 vi.mock('@/lib/skatteverket/enabled', () => ({ isSkatteverketEnabled: vi.fn() }))
 vi.mock('@/lib/skatteverket/ombud-access', () => ({ getSkatteverketOmbudAppointment: vi.fn(), isSkatteverketOmbudEnabled: vi.fn() }))
 
-import { defaultSteps, isClientLinkStep, linkFinished, orderSteps, stepState, type CompanyConnections } from '../steps'
+import { defaultSteps, linkFinished, orderSteps, stepState, type CompanyConnections } from '../steps'
 
 const NOTHING: CompanyConnections = { bank: 'open', skatteverket: 'open', kivra: 'open' }
 const ALL: CompanyConnections = { bank: 'connected', skatteverket: 'appointed', kivra: 'active' }
@@ -17,8 +17,6 @@ const ALL: CompanyConnections = { bank: 'connected', skatteverket: 'appointed', 
 describe('orderSteps', () => {
   it('puts the steps in page order, each once, and drops what is not a step', () => {
     expect(orderSteps(['kivra', 'bank', 'kyc', 'bank', 'nonsense'])).toEqual(['kyc', 'bank', 'kivra'])
-    expect(isClientLinkStep('skatteverket')).toBe(true)
-    expect(isClientLinkStep('kundkannedom')).toBe(false)
   })
 })
 

@@ -26,7 +26,7 @@ export interface ChartPlan {
  * Only mapped accounts count: syncMappedAccounts inserts targets, and the
  * import refuses to run while any account is unmapped. An unmapped source is
  * therefore neither "läggs till" nor "finns redan"; it stays in the card's
- * "Ej mappade" count until the user creates it or maps it.
+ * "Inte kopplade" count until the user creates it or maps it.
  *
  * Counts targets, not sources, so two sources remapped onto one target count
  * once, the same way the insert pass dedupes.

@@ -74,6 +74,7 @@ export async function loadCapitalView(ctx: OperationContext) {
         counter_account: c.counter_account,
         journal_entry_id: c.journal_entry_id,
         status: c.status,
+        origin: c.origin,
         note: c.note,
       }
     }),

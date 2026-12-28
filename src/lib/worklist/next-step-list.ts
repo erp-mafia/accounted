@@ -609,8 +609,3 @@ export function exactTransactionIds(list: NextStepList): string[] {
   const koppla = list.groups.find((entry) => entry.group === 'koppla')?.rows ?? []
   return koppla.flatMap((row) => (row.exact && row.subject.kind === 'to_book' && row.subject.row.transactionId ? [row.subject.row.transactionId] : []))
 }
-
-/** How many rows wait for the person: every group, På väg left out. */
-export function nextStepCount(list: NextStepList): number {
-  return list.groups.reduce((sum, entry) => sum + entry.rows.length, 0)
-}

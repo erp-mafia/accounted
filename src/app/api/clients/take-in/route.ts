@@ -108,7 +108,7 @@ async function byraManager(
     return {
       response: errorResponseFromCode('FORBIDDEN', log, {
         requestId,
-        messageSv: 'Endast byråns ägare och administratörer kan ta in bolag.',
+        messageSv: 'Endast byråns ägare och administratörer kan lägga till bolag.',
         messageEn: "Only the byrå's owners and admins can take in companies.",
       }),
     }

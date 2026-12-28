@@ -1,9 +1,10 @@
 /**
  * /api/v1/companies/{companyId}/journal-entries: list + create draft.
  *
- * GET   : cursor-paginated list with filters (fiscal_period_id, status, date range).
- *         Cursor on (created_at DESC, id ASC). ?include=lines puts each
- *         entry's lines on it, the rows GET /{id} returns.
+ * GET   : cursor-paginated list with filters (fiscal_period_id, status, date
+ *         range, the original series and number). Cursor on (created_at DESC,
+ *         id ASC). ?include=lines puts each entry's lines on it, the rows
+ *         GET /{id} returns.
  * POST  : create a draft verifikation. Idempotent (mandatory Idempotency-Key).
  *         Dry-runnable. The draft has no voucher number until you call
  *         /commit, so a draft that's never committed produces no löpnummer gap
@@ -30,6 +31,7 @@ import { readV1JsonBody } from '@/lib/api/v1/body'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { ownsFiscalPeriod } from '@/lib/api/v1/owns-fiscal-period'
+import { NO_SOURCE_VOUCHER, SourceVoucherShape } from '@/lib/api/v1/source-voucher'
 import { CreateApiJournalEntrySchema } from '@/lib/api/schemas'
 import { validateBalance } from '@/lib/bookkeeping/engine'
 import { manualVoucherBusinessEvent } from '@/lib/bookkeeping/ledger-business-events'
@@ -48,8 +50,9 @@ const JE_LINE_COLUMNS =
   'id, account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, exchange_rate, tax_code, dimensions, cost_center, project, sort_order'
 const JE_COLUMNS =
   'id, fiscal_period_id, voucher_series, voucher_number, entry_date, description, status, source_type, source_id, notes, reverses_id, reversed_by_id, correction_of_id, created_at, updated_at'
+const JE_LIST_COLUMNS = `${JE_COLUMNS}, source_voucher_series, source_voucher_number`
 
-const JournalEntryStatus = z.enum(['draft', 'posted', 'cancelled'])
+const JournalEntryStatus = z.enum(['draft', 'posted', 'reversed', 'cancelled'])
 
 const JournalEntrySummary = z.object({
   id: z.string().uuid(),
@@ -81,6 +84,7 @@ const JournalEntryLine = z.object({
 })
 
 const JournalEntryListItem = JournalEntrySummary.extend({
+  ...SourceVoucherShape,
   lines: z
     .array(JournalEntryLine.extend({ sort_order: z.number().int() }))
     .optional()
@@ -104,7 +108,7 @@ const ListFilters = z.object({
     .optional()
     .describe('Only entries in this fiscal period (id from GET /fiscal-periods).'),
   status: JournalEntryStatus.optional().describe(
-    'draft, posted or cancelled. Default: every status except cancelled.',
+    'draft, posted, reversed or cancelled. Default: every status except cancelled.',
   ),
   date_from: z
     .string()
@@ -116,11 +120,45 @@ const ListFilters = z.object({
     .regex(ISO_DATE_RE, ISO_DATE_MESSAGE)
     .optional()
     .describe('YYYY-MM-DD. Entries whose entry_date is on or before this date.'),
+  source_voucher_series: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Only entries whose original series is exactly this, as the imported file writes it (case-sensitive).'),
+  source_voucher_number: z
+    // Number() reads '' and ' ' as 0, a number a verifikat can have, and '0x1F' as 31: digits only.
+    .preprocess((value) => (typeof value === 'string' && !/^\d+$/.test(value) ? NaN : value), z.coerce.number().int().min(0).max(2_147_483_647))
+    .optional()
+    .describe('Only entries with this original number. Numbers restart every fiscal year: combine with fiscal_period_id and source_voucher_series.'),
   include: z
     .enum(['lines'])
     .optional()
     .describe('lines: each entry carries its lines (account, amounts, text, currency, tax code, dimensions), the same rows GET /{id} returns. Default: the header only.'),
 })
+
+/**
+ * The PostgREST filters the list needs. The constraint names the methods only:
+ * checking their full signatures against a PostgrestFilterBuilder makes tsc
+ * give up (TS2589), the same reason lib/deadlines/open.ts does this.
+ */
+interface EntryFilterQuery {
+  eq(column: string, value: unknown): EntryFilterQuery
+  neq(column: string, value: unknown): EntryFilterQuery
+  gte(column: string, value: unknown): EntryFilterQuery
+  lte(column: string, value: unknown): EntryFilterQuery
+}
+
+/** Narrows a `journal_entries` query to what the request asks for. */
+function filterEntries<Q extends { [K in keyof EntryFilterQuery]: unknown }>(query: Q, filters: z.infer<typeof ListFilters>): Q {
+  let q = query as unknown as EntryFilterQuery
+  if (filters.fiscal_period_id) q = q.eq('fiscal_period_id', filters.fiscal_period_id)
+  q = filters.status ? q.eq('status', filters.status) : q.neq('status', 'cancelled')
+  if (filters.date_from) q = q.gte('entry_date', filters.date_from)
+  if (filters.date_to) q = q.lte('entry_date', filters.date_to)
+  if (filters.source_voucher_series !== undefined) q = q.eq('source_voucher_series', filters.source_voucher_series)
+  if (filters.source_voucher_number !== undefined) q = q.eq('source_voucher_number', filters.source_voucher_number)
+  return q as unknown as Q
+}
 
 const ListQuery = ListFilters.extend(PaginationQueryShape)
 
@@ -130,9 +168,9 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/journal-entries',
   summary: 'List journal entries (verifikationer).',
   description:
-    'Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (newest-booked first; the `entry_date` column is the verifikationsdatum and is filterable via ?date_from / ?date_to but is not the sort key). Filters: fiscal_period_id, status, date_from, date_to. Excludes status=cancelled by default; pass status=cancelled to inspect storno-cancelled drafts. ?include=lines returns each entry with its lines, so a whole period reads page by page instead of one GET /{id} per verifikat.',
+    'Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (newest-booked first; the `entry_date` column is the verifikationsdatum and is filterable via ?date_from / ?date_to but is not the sort key). Filters: fiscal_period_id, status, date_from, date_to, source_voucher_series, source_voucher_number. Excludes status=cancelled by default; pass status=cancelled to inspect storno-cancelled drafts. source_voucher_series and source_voucher_number are the series and number an imported entry had in the system it came from; voucher_series and voucher_number are its own here. ?include=lines returns each entry with its lines, so a whole period reads page by page instead of one GET /{id} per verifikat.',
   useWhen:
-    'You need to walk the verifikationsserie for a period (audit, SIE export, gap detection) or list recent activity for a UI. With ?include=lines: every verifikat of a period with its lines, such as an audit or a sync of a full year.',
+    'You need to walk the verifikationsserie for a period (audit, SIE export, gap detection) or list recent activity for a UI. With ?include=lines: every verifikat of a period with its lines, such as an audit or a sync of a full year. After a move from another system: the original series and number of every verifikat beside its id, to check the move or link its documents.',
   doNotUseFor:
     'Reading a single verifikation with its decision receipts and links (use GET /{id}). Reading lines without the header (no separate endpoint: they ride in /{id}, or here with ?include=lines).',
   pitfalls: [
@@ -140,6 +178,9 @@ registerEndpoint({
     'voucher_number=0 indicates a draft that has not been committed. Posted entries always have voucher_number > 0.',
     'Ordering is by created_at (when the verifikat was booked), not entry_date. A backdated verifikat appears where it was booked: filter on ?date_from / ?date_to when you need entry_date ranges, and walk the whole cursor chain when you need a full period.',
     'Cursor pagination: pass ?cursor=<next_cursor> from the previous response. A stale or tampered cursor is ignored and the first page is returned again.',
+    'To match a moved year on its original numbers, wait until its import has completed, then walk ?fiscal_period_id=<id>&limit=100 to the last page and read source_voucher_series and source_voucher_number beside id, or add both as filters to look one up in that year. Numbers restart every fiscal year, so the key is fiscal_period_id, series and number together. Compare entry_date too before you act on a match: a file can use one number for two verifikat of the same year. Never match on voucher_number: that is the number here, often the same but not always.',
+    'Leave status out when you match on original numbers. A number with a posted row is that verifikat. One with only a reversed row was imported and has since been corrected, reversed or undone here: the reversed row is the imported verifikat, and its storno and rättelse carry no original number. With both, the reversed row is from an import that was undone. A number with no row is not in the books: the import leaves out a verifikat with no amounts (its finished operation counts what it left out in result.details.skippedVouchers), and an append one it takes for a duplicate.',
+    `source_voucher_number ${NO_SOURCE_VOUCHER} When a file used a number twice in one series, the first verifikat has it, and the description of the other ends with it ("A5 i filen, numret upprepas"). source_voucher_series is null too when the file gave no series.`,
     'include takes only `lines`; any other value is 400 VALIDATION_ERROR. Without it the entries carry no `lines` key at all, which is not the same as an entry with no lines. The lines carry no decision_receipts or links: those stay on GET /{id}.',
     'With include=lines, limit counts entries, not lines. On the hosted service the platform refuses a response over its size limit before it reaches you (a plain-text error, no error envelope): when a page of entries with many lines fails that way, ask for the same cursor again with a smaller limit.',
   ],
@@ -155,7 +196,22 @@ registerEndpoint({
           description: 'Levfaktura 2026-1234, Office Depot AB (ankomstnr 42)',
           status: 'posted',
           source_type: 'supplier_invoice_registered',
+          source_voucher_series: null,
+          source_voucher_number: null,
           created_at: '2026-05-13T15:00:00Z',
+        },
+        {
+          id: '7d21…',
+          fiscal_period_id: '5b0c…',
+          voucher_series: 'A',
+          voucher_number: 47,
+          entry_date: '2025-03-04',
+          description: 'Hyra mars',
+          status: 'posted',
+          source_type: 'import',
+          source_voucher_series: 'A',
+          source_voucher_number: 31,
+          created_at: '2026-05-11T09:20:00Z',
         },
       ],
       meta: { request_id: 'req_…', api_version: '2026-05-12', next_cursor: null },
@@ -182,6 +238,8 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
       status: url.searchParams.get('status') ?? undefined,
       date_from: url.searchParams.get('date_from') ?? undefined,
       date_to: url.searchParams.get('date_to') ?? undefined,
+      source_voucher_series: url.searchParams.get('source_voucher_series') ?? undefined,
+      source_voucher_number: url.searchParams.get('source_voucher_number') ?? undefined,
       include: url.searchParams.get('include') ?? undefined,
     })
     if (!fr.success) return v1ValidationError(ctx, fr.error)
@@ -197,22 +255,13 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
     // looped on the newest page forever. entry_date is still on every row
     // and ?date_from / ?date_to filter on it. Same anchor as the
     // transactions list.
-    let query = ctx.supabase
+    let query = filterEntries(ctx.supabase
       .from('journal_entries')
-      .select(includeLines ? `${JE_COLUMNS}, lines:journal_entry_lines(${JE_LINE_COLUMNS})` : JE_COLUMNS)
-      .eq('company_id', ctx.companyId!)
+      .select(JE_LIST_COLUMNS)
+      .eq('company_id', ctx.companyId!), filters)
       .order('created_at', { ascending: false })
       .order('id', { ascending: true })
       .limit(limit + 1)
-
-    if (filters.fiscal_period_id) query = query.eq('fiscal_period_id', filters.fiscal_period_id)
-    if (filters.status) {
-      query = query.eq('status', filters.status)
-    } else {
-      query = query.neq('status', 'cancelled')
-    }
-    if (filters.date_from) query = query.gte('entry_date', filters.date_from)
-    if (filters.date_to) query = query.lte('entry_date', filters.date_to)
 
     if (decoded) {
       // Keyset on (created_at DESC, id ASC): created_at moves backward,
@@ -234,26 +283,41 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
       description: string
       status: string
       source_type: string
+      source_voucher_series: string | null
+      source_voucher_number: number | null
       created_at: string
       lines?: Array<{ sort_order: number | null } & Record<string, unknown>> | null
     } & Record<string, unknown>
 
     const rows = ((data ?? []) as unknown) as Row[]
     let trimmed = rows.slice(0, limit)
-    if (includeLines) {
-      // The embed holds at most one PostgREST page of lines per entry; a
-      // larger verifikat is read again in full, as GET /{id} does.
-      try {
-        trimmed = await Promise.all(trimmed.map((r) => withAllLines(ctx.supabase, r, JE_LINE_COLUMNS)))
-      } catch (err) {
-        return v1ErrorResponse(err, ctx.log, { requestId: ctx.requestId })
-      }
-    }
     const hasMore = rows.length > limit
     const last = trimmed[trimmed.length - 1]
     const nextCursor = hasMore && last
       ? encodeDefaultCursor({ id: last.id, created_at: last.created_at })
       : null
+
+    if (includeLines && trimmed.length > 0) {
+      // The page is cut first, and its entries are read again with their lines.
+      // Embedded in the query above, the lines of every entry it matches are
+      // built before the sort and the limit: on the first page of a year, all
+      // of the year's. An entry that no longer matches is left out.
+      const { data: whole, error: wholeError } = await filterEntries(ctx.supabase
+        .from('journal_entries')
+        .select(`${JE_LIST_COLUMNS}, lines:journal_entry_lines(${JE_LINE_COLUMNS})`)
+        .eq('company_id', ctx.companyId!)
+        .in('id', trimmed.map((r) => r.id)), filters)
+      if (wholeError) return v1ErrorResponse(wholeError, ctx.log, { requestId: ctx.requestId })
+      const byId = new Map(((whole ?? []) as unknown as Row[]).map((r) => [r.id, r]))
+      // The embed holds at most one PostgREST page of lines per entry; a
+      // larger verifikat is read again in full, as GET /{id} does.
+      try {
+        trimmed = await Promise.all(
+          trimmed.flatMap((r) => byId.get(r.id) ?? []).map((r) => withAllLines(ctx.supabase, r, JE_LINE_COLUMNS)))
+      } catch (err) {
+        return v1ErrorResponse(err, ctx.log, { requestId: ctx.requestId })
+      }
+    }
 
     return paginated(
       trimmed.map((r) => ({
@@ -265,6 +329,8 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
         description: r.description,
         status: r.status,
         source_type: r.source_type,
+        source_voucher_series: r.source_voucher_series,
+        source_voucher_number: r.source_voucher_number,
         created_at: r.created_at,
         ...(includeLines
           ? { lines: [...(r.lines ?? [])].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)) }

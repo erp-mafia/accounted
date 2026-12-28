@@ -56,7 +56,7 @@ export const chartOfAccountsResource: McpResource = {
         '4': { label: 'Material- och varukostnader', accounts: byClass[4] ?? [] },
         '5': { label: 'Övriga externa rörelseutgifter', accounts: byClass[5] ?? [] },
         '6': { label: 'Övriga externa rörelseutgifter (forts.)', accounts: byClass[6] ?? [] },
-        '7': { label: 'Personalkostnader', accounts: byClass[7] ?? [] },
+        '7': { label: 'Personalkostnader, avskrivningar m.m.', accounts: byClass[7] ?? [] },
         '8': { label: 'Finansiella poster', accounts: byClass[8] ?? [] },
       },
     }

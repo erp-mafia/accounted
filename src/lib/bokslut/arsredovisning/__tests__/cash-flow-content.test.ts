@@ -73,7 +73,7 @@ describe('cashFlowContentIssues', () => {
     // The finding as preflight states it, from the rows the document prints.
     expect(issues[0].message).toBe(k3CashFlowOpeningGap(k3CashFlowInput(value)!))
     expect(issues[0].message).toMatch(/\(185\s000 kr\).*\(190\s000 kr\)/)
-    expect(issues[0].remediation).toContain('Korrigera ingående balanser')
+    expect(issues[0].remediation).toContain('Rätta ingående balanser')
     expect(issues[0].remediation).toContain('kan utelämnas')
     expect(cashFlowContentIssues(report(statement, forbidden))[0].remediation).not.toContain('utelämnas')
     // Without a printed comparison year there is nothing to compare.

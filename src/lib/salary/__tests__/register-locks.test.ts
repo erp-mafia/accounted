@@ -1297,7 +1297,7 @@ describe('registerRefusalMessageSv', () => {
       'api',
     )
     expect(text).toBe(
-      'Den anställde har timlön, så VAB och föräldraledighet 2026-10-19 till 2026-10-20 drar inget från lönen i en senare körning. ' +
+      'Den anställda har timlön, så VAB och föräldraledighet 2026-10-19 till 2026-10-20 drar inget från lönen i en senare körning. ' +
         'Frånvaron påverkade lönen i perioden då den var, och frånvarouppgiften hör inte till en senare arbetsgivardeklaration.',
     )
   })
@@ -1325,11 +1325,11 @@ describe('registerRefusalMessageSv', () => {
     const november = { salary_run_id: 'run-nov', status: 'draft', period_year: 2026, period_month: 11 }
     const base = { carried_to_run_id: 'run-nov', late_dates: ['2026-10-19'], salary_run: november, period_salary_run: october }
     expect(registerRefusalMessageSv('SALARY_REGISTER_LATE_DAY_REFUSED', { ...base, reason: 'pay_type_changed' }, 'dashboard')).toBe(
-      'Den anställde hade en annan lönetyp (månadslön eller timlön) i lönekörning 2026-10 (bokförd) än på lönekörning 2026-11 (utkast). ' +
+      'Den anställda hade en annan lönetyp (månadslön eller timlön) i lönekörning 2026-10 (bokförd) än på lönekörning 2026-11 (utkast). ' +
         'Dagarna 2026-10-19 kan då inte räknas om i en senare körning: lägg in skillnaden som en egen rad på lönebeskedet.',
     )
     expect(registerRefusalMessageSv('SALARY_REGISTER_LATE_DAY_REFUSED', { ...base, reason: 'not_paid_then' }, 'dashboard')).toBe(
-      'Den anställde fick ingen lön i lönekörning 2026-10 (bokförd), så det finns inget utbetalt för dagarna 2026-10-19 att dra av i efterhand.',
+      'Den anställda fick ingen lön i lönekörning 2026-10 (bokförd), så det finns inget utbetalt för dagarna 2026-10-19 att dra av i efterhand.',
     )
   })
 

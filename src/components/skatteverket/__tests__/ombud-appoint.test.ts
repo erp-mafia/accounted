@@ -103,7 +103,7 @@ describe('requestOmbudDeepLink', () => {
   })
 
   it("passes the server's refusal on as the person's message", async () => {
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Systemanslutningen är inte aktiverad i denna miljö.' }), { status: 503 }))
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Systemanslutningen är inte aktiverad i den här installationen.' }), { status: 503 }))
     const link = await requestOmbudDeepLink('sv')
     expect(link.ok).toBe(false)
     expect(!link.ok && link.error).toBeTruthy()

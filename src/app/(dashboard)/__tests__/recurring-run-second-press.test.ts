@@ -19,13 +19,13 @@ import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-di
 import RecurringInvoicesPage from '../invoices/recurring/page'
 
 /** A schedule that ran in October. The server creates an invoice for a press that names its last run, and loses the first answer. */
-async function opened() {
+async function opened(row: { auto_send?: boolean; next_run_date?: string } = {}) {
   let lastRun = '2026-10-06T07:00:00+00:00'
   let created = 0
   let lose = true
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (init?.method !== 'POST') {
-      return json(200, { data: [{ id: 's-1', name: 'Serviceavtal', status: 'active', interval_months: 1, day_of_month: 6, next_run_date: '2026-12-06', generated_count: 2, last_run_at: lastRun, last_run_warning: null, items: [] }] })
+      return json(200, { data: [{ id: 's-1', name: 'Serviceavtal', status: 'active', interval_months: 1, day_of_month: 6, next_run_date: '2026-12-06', generated_count: 2, last_run_at: lastRun, last_run_warning: null, items: [], ...row }] })
     }
     const { expected_last_run_at: seen } = JSON.parse(String(init.body ?? '{}')) as { expected_last_run_at?: string | null }
     if (seen !== undefined && seen !== lastRun) return json(409, { error: { code: 'RECURRING_RUN_IN_PROGRESS', message: 'Ingen ny faktura skapades.' } })
@@ -84,5 +84,15 @@ it('a person who has seen the invoice can make another from the row', async () =
   await yes()
   expect(created()).toBe(2)
   expect(confirm().open).toBe(false)
+  await page.unmount()
+})
+
+it.each([
+  [{ auto_send: true, next_run_date: '2999-01-06' }, 'run_now_confirm_sends run_now_confirm_keeps'],
+  [{ auto_send: false, next_run_date: '2020-01-06' }, 'run_now_confirm_draft run_now_confirm_replaces'],
+])('the confirm says what this schedule will do (%o)', async (row, said) => {
+  const { page, confirm, runNow } = await opened(row)
+  await runNow()
+  expect(confirm().description).toBe(said)
   await page.unmount()
 })

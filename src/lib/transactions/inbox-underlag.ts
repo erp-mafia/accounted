@@ -40,7 +40,9 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { paymentUnderlagByEntry } from '@/lib/core/documents/payment-underlag'
 import { claimInboxItemForEntry } from '@/lib/documents/inbox-item-claim'
+import { copyUnderlagOffSpentEntry } from '@/lib/documents/link-document'
 import { createLogger } from '@/lib/logger'
+import { PAGE_SIZE } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 import { linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import { pairInboxItems } from '@/lib/inkorg/pairs'
@@ -123,22 +125,38 @@ export async function resolveVoucherLinkedEntryIds(
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>()
   if (txIds.length === 0) return map
-  const { data: links, error: linkError } = await readInChunks(txIds, (part) =>
-    supabase
-      .from('transaction_voucher_links')
-      .select('transaction_id, journal_entry_id')
-      .in('transaction_id', part)
-      .eq('company_id', companyId),
-  )
-  if (linkError) {
-    log.error('Failed to resolve voucher links for booked-entry lookup', {
-      company_id: companyId,
-      error: linkError.message,
+  // A row split over several verifikat resolves to the first link the table
+  // answers, with no order asked for: the underlag already on a split row went
+  // onto that verifikat, and another one here would read it as another
+  // verifikat's. One split row may hold more links than one answer does and
+  // crowd the other rows out of it, so the rows a full answer left out are
+  // asked for again without the ones it resolved.
+  let unresolved = txIds
+  while (unresolved.length > 0) {
+    let full = false
+    const { data: links, error: linkError } = await readInChunks(unresolved, async (part) => {
+      const answer = await supabase
+        .from('transaction_voucher_links')
+        .select('transaction_id, journal_entry_id')
+        .in('transaction_id', part)
+        .eq('company_id', companyId)
+      if ((answer.data ?? []).length >= PAGE_SIZE) full = true
+      return answer
     })
-    return map
-  }
-  for (const link of (links ?? []) as Array<{ transaction_id: string; journal_entry_id: string }>) {
-    if (!map.has(link.transaction_id)) map.set(link.transaction_id, link.journal_entry_id)
+    if (linkError) {
+      log.error('Failed to resolve voucher links for booked-entry lookup', {
+        company_id: companyId,
+        error: linkError.message,
+      })
+      return map
+    }
+    for (const link of links as Array<{ transaction_id: string; journal_entry_id: string }>) {
+      if (!map.has(link.transaction_id)) map.set(link.transaction_id, link.journal_entry_id)
+    }
+    const left = unresolved.filter((id) => !map.has(id))
+    // A full answer resolves at least one row, so this ends.
+    if (!full || left.length === unresolved.length) break
+    unresolved = left
   }
   return map
 }
@@ -331,10 +349,11 @@ export async function lockedJournalEntryIds(
  * Anchor one document to the verifikat, with the guard semantics every
  * booking path shares: a document already pointing at THIS verifikat is a
  * no-op (a same-value rewrite would trip the period-lock trigger), a document
- * anchored to ANOTHER verifikat is never stolen, a superseded version is
- * never anchored, and a failed link is reported so the caller can withhold
- * any consumed-stamp. Returns true when the document ends up referencing the
- * verifikat. `linkBasis` is why it does (document_attachments.link_basis).
+ * anchored to ANOTHER verifikat is never stolen (when that one is reversed
+ * the verifikat gets a copy of it, copyUnderlagOffSpentEntry), a superseded
+ * version is never anchored, and a failed link is reported so the caller can
+ * withhold any consumed-stamp. Returns true when the document, or its copy,
+ * ends up referencing the verifikat. `linkBasis` is why it does (document_attachments.link_basis).
  */
 async function anchorDocumentToJournalEntry(
   supabase: SupabaseClient,
@@ -366,6 +385,20 @@ async function anchorDocumentToJournalEntry(
   if (currentDocEntryId === journalEntryId) return true
   if (currentDocEntryId !== null) {
     // Anchored to another verifikat: preserved, never stolen (BFL 5 kap 6-7 §).
+    // One a storno took out of the books keeps it too, and this one, which
+    // books the purchase now, gets a copy.
+    try {
+      if (await copyUnderlagOffSpentEntry(supabase, companyId, documentId, journalEntryId, linkBasisColumnsFor(linkBasis))) return true
+    } catch (err) {
+      log.error('Failed to copy underlag from a reversed verifikat', {
+        ...logContext,
+        document_id: documentId,
+        document_journal_entry_id: currentDocEntryId,
+        journal_entry_id: journalEntryId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return false
+    }
     log.warn('Document already anchored to another verifikat; leaving it', {
       ...logContext,
       document_id: documentId,

@@ -427,12 +427,30 @@ describe('reopen_closed_fiscal_year: the owner reopens a year closed with a boks
     await refused(personal, teammate)
   })
 
-  it('keeps the answer to who may reopen inside the database', async () => {
-    const { rows } = await getPool().query<{ role: string; allowed: boolean }>(
-      `SELECT r.role, has_function_privilege(r.role, 'public.fiscal_year_reopener(uuid, uuid)', 'EXECUTE') AS allowed
-         FROM unnest(ARRAY['anon', 'authenticated']) AS r(role)`,
+  it('keeps the gate and the answer to who may reopen inside the database', async () => {
+    const { rows } = await getPool().query<{ fn: string; role: string; allowed: boolean }>(
+      `SELECT f.fn, r.role, has_function_privilege(r.role, f.fn, 'EXECUTE') AS allowed
+         FROM unnest(ARRAY[
+                'public.fiscal_year_reopener(uuid, uuid)',
+                'public.fiscal_year_reopen_snapshot(uuid, uuid)'
+              ]) AS f(fn)
+        CROSS JOIN unnest(ARRAY['anon', 'authenticated']) AS r(role)`,
     )
-    expect(rows.map((row) => row.allowed)).toEqual([false, false])
+    expect(rows).toHaveLength(4)
+    expect(rows.filter((row) => row.allowed)).toEqual([])
+  })
+
+  it('reaches no year of another company', async () => {
+    const mine = await seed()
+    const other = await seed()
+    // The caller's own company named together with the other company's year.
+    const mixed = { ...mine, closedId: other.closedId }
+    await withUserContext(mine.ownerId, async (client) => {
+      expect(await eligibility(client, other)).toEqual({ ok: false, code: 'FISCAL_YEAR_REOPEN_FORBIDDEN' })
+      expect(await reopen(client, other)).toEqual({ ok: false, code: 'FISCAL_YEAR_REOPEN_FORBIDDEN' })
+      expect(await eligibility(client, mixed)).toEqual({ ok: false, code: 'FISCAL_YEAR_REOPEN_NOT_FOUND' })
+      expect(await reopen(client, mixed)).toEqual({ ok: false, code: 'FISCAL_YEAR_REOPEN_NOT_FOUND' })
+    })
   })
 
   it('refuses every other company admin and member', async () => {
@@ -539,6 +557,23 @@ describe('reopen_closed_fiscal_year: the årsredovisning and the books built on 
   })
 })
 
+/** An annual report in the registry's shape. */
+const registered = (year: number, registrationDate: string | undefined = `${year + 1}-06-20T00:00:00`) => ({
+  title: 'Årsredovisning',
+  periodStart: `${year}-01-01T00:00:00`,
+  periodEnd: `${year}-12-31T00:00:00`,
+  registrationDate,
+  isInterimReport: false,
+})
+/** One as a snapshot held it: a title and no date. */
+const UNDATED = { title: 'Årsredovisning' }
+const INTERIM_2025 = {
+  title: 'Delårsrapport', periodStart: '2025-01-01T00:00:00', periodEnd: '2025-06-30T00:00:00',
+  registrationDate: '2025-08-20T00:00:00', isInterimReport: true,
+}
+/** The registry's latest key figures, which carry their period in Unix seconds. */
+const figuresTo = (date: string) => ({ financials: { periodEnd: Date.parse(date) / 1000 } })
+
 describe('reopen_closed_fiscal_year: Bolagsverket, read from the TIC snapshot', () => {
   it('refuses when an annual report for the year (or a later one) is registered', async () => {
     const s = await seed()
@@ -560,6 +595,73 @@ describe('reopen_closed_fiscal_year: Bolagsverket, read from the TIC snapshot', 
       { title: 'Delårsrapport', periodStart: '2025-01-01T00:00:00', periodEnd: '2025-12-31T00:00:00', isInterimReport: true },
     ]))
     expect(await blockerCodes(s)).toEqual([])
+  })
+
+  it.each<[string, unknown[]]>([
+    ['below the dated ones', [registered(2024), registered(2023), UNDATED, UNDATED, UNDATED]],
+    ['between two dated ones', [registered(2024), UNDATED, registered(2022), UNDATED]],
+    ['below a report registered on the last day of the year', [registered(2024, '2025-12-31T00:00:00'), registered(2023), UNDATED]],
+    ['below a year that is listed twice', [registered(2024), registered(2024), registered(2023), UNDATED]],
+    ['below an interim report of the year', [INTERIM_2025, registered(2024), registered(2023), UNDATED]],
+  ])('reopens the year when an undated report can only be an older one: %s', async (_label, reports) => {
+    const s = await seed()
+    await setRegistry(s.companyId, snapshot(reports, figuresTo('2024-12-31')))
+    await withUserContext(s.ownerId, async (client) => {
+      expect(await eligibility(client, s)).toMatchObject({ ok: true, eligible: true, blockers: [] })
+      expect(await reopen(client, s)).toMatchObject({ ok: true, resumed: false })
+      const { rows: [period] } = await client.query(
+        `SELECT is_closed, locked_at FROM public.fiscal_periods WHERE id = $1`, [s.closedId],
+      )
+      expect(period).toEqual({ is_closed: false, locked_at: null })
+    })
+  })
+
+  const OLD_FIGURES = figuresTo('2024-12-31')
+  it.each<[string, unknown[], Record<string, unknown>]>([
+    ['no report is dated', [UNDATED], OLD_FIGURES],
+    ['listed above the year before', [UNDATED, registered(2024), registered(2023), UNDATED], OLD_FIGURES],
+    ['the year before is not dated', [registered(2023), registered(2022), UNDATED], OLD_FIGURES],
+    ['only an interim report ends the day before the year', [{ ...registered(2024), isInterimReport: true }, registered(2023), UNDATED], OLD_FIGURES],
+    ['the year before was registered after the year had ended', [registered(2024, '2026-01-01T00:00:00'), UNDATED, registered(2023)], OLD_FIGURES],
+    ['the year before has no registration date', [{ ...registered(2024), registrationDate: null }, registered(2023), UNDATED], OLD_FIGURES],
+    ['the year before has a registration date that cannot be read', [registered(2024, 'okänt'), registered(2023), UNDATED], OLD_FIGURES],
+    ['one dated year does not show which way the list runs', [registered(2024), registered(2024), UNDATED], OLD_FIGURES],
+    ['the list runs oldest first', [registered(2023), registered(2024), UNDATED], OLD_FIGURES],
+    ['the list runs both ways', [registered(2024), registered(2022), registered(2023), UNDATED], OLD_FIGURES],
+    ['an interim report is out of order', [registered(2024), INTERIM_2025, registered(2023), UNDATED], OLD_FIGURES],
+    ['the latest figures are from the year', [registered(2024), registered(2023), UNDATED], figuresTo('2025-12-31')],
+    ['there are no figures', [registered(2024), registered(2023), UNDATED], { financials: null }],
+    ['the figures have a period that cannot be read', [registered(2024), registered(2023), UNDATED], { financials: { periodEnd: '2024-12-31' } }],
+    ['a period start and no end', [registered(2024), registered(2023), { ...UNDATED, periodStart: '2025-01-01T00:00:00' }], OLD_FIGURES],
+    ['a registration date and no period', [registered(2024), registered(2023), { ...UNDATED, registrationDate: '2026-03-02T00:00:00' }], OLD_FIGURES],
+    ['a registration date that cannot be read', [registered(2024), registered(2023), { ...UNDATED, registrationDate: '02/03/2026' }], OLD_FIGURES],
+    ['an arrival date and no period', [registered(2024), registered(2023), { ...UNDATED, arrivalDate: '2026-03-02T00:00:00' }], OLD_FIGURES],
+    ['a period end that cannot be read', [registered(2024), registered(2023), { ...UNDATED, periodEnd: 'okänt' }], OLD_FIGURES],
+  ])('refuses, and opens nothing, when an undated report can be the year\'s own: %s', async (_label, reports, figures) => {
+    const s = await seed()
+    await setRegistry(s.companyId, snapshot(reports, figures))
+    await withUserContext(s.ownerId, async (client) => {
+      const blockers = [{ code: 'registry_unavailable' }]
+      expect(await eligibility(client, s)).toMatchObject({ ok: true, eligible: false, blockers })
+      expect(await reopen(client, s)).toEqual({ ok: false, code: 'FISCAL_YEAR_REOPEN_INELIGIBLE', blockers })
+      const { rows: [period] } = await client.query(
+        `SELECT is_closed, locked_at IS NOT NULL AS locked FROM public.fiscal_periods WHERE id = $1`, [s.closedId],
+      )
+      expect(period).toEqual({ is_closed: true, locked: true })
+    })
+  })
+
+  const ENDS_INSIDE = {
+    ...registered(2025, '2026-02-10T00:00:00'), periodStart: '2024-09-01T00:00:00', periodEnd: '2025-08-31T00:00:00',
+  }
+  it.each<[string, unknown[]]>([
+    ['the year\'s own, beside undated ones', [registered(2025), registered(2024), UNDATED]],
+    ['one that ends inside the year', [ENDS_INSIDE, registered(2024), registered(2023)]],
+    ['one that ends inside the year, beside undated ones', [ENDS_INSIDE, registered(2024), registered(2023), UNDATED]],
+  ])('refuses on a registered annual report: %s', async (_label, reports) => {
+    const s = await seed()
+    await setRegistry(s.companyId, snapshot(reports, OLD_FIGURES))
+    expect(await blockerCodes(s)).toEqual(['annual_report_registered'])
   })
 
   it('fails closed when the registry state cannot be read with confidence', async () => {

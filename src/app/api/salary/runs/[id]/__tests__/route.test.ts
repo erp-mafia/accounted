@@ -139,7 +139,22 @@ describe('DELETE /api/salary/runs/[id]', () => {
     ])
   })
 
-  it('answers 409 with the registry code when late days carried to the draft refuse its delete', async () => {
+  it.each([
+    {
+      held: 'late days carried to it',
+      constraint: 'salary_absence_days_carried_to_run_fkey',
+      table: 'salary_absence_days',
+      code: 'SALARY_RUN_DELETE_BLOCKED_BY_LATE_DAYS',
+      sentence: 'sent kända dagar',
+    },
+    {
+      held: 'its cancelled bank payment',
+      constraint: 'fk_payment_orders_salary_run',
+      table: 'payment_orders',
+      code: 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT',
+      sentence: 'en bankbetalning har skapats för den',
+    },
+  ])('answers 409 with the registry code when a draft is held by $held', async ({ constraint, table, code, sentence }) => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     vi.mocked(requireAuth).mockResolvedValue({
       user: mockUser as never,
@@ -153,8 +168,7 @@ describe('DELETE /api/salary/runs/[id]', () => {
         data: null,
         error: {
           code: '23503',
-          message:
-            'update or delete on table "salary_runs" violates foreign key constraint "salary_absence_days_carried_to_run_fkey" on table "salary_absence_days"',
+          message: `update or delete on table "salary_runs" violates foreign key constraint "${constraint}" on table "${table}"`,
           details: null,
           hint: null,
         },
@@ -166,9 +180,9 @@ describe('DELETE /api/salary/runs/[id]', () => {
     const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; details: Record<string, unknown> } }>(response)
 
     expect(status).toBe(409)
-    expect(body.error.code).toBe('SALARY_RUN_DELETE_BLOCKED_BY_LATE_DAYS')
-    expect(body.error.message).toContain('sent kända dagar')
-    expect(body.error.details).toMatchObject({ salary_run_id: RUN_1, referenced_by: 'salary_absence_days' })
+    expect(body.error.code).toBe(code)
+    expect(body.error.message).toContain(sentence)
+    expect(body.error.details).toMatchObject({ salary_run_id: RUN_1, referenced_by: table })
   })
 
   it('still answers 500 for a database failure that is not a refused delete', async () => {
@@ -525,6 +539,66 @@ describe('GET /api/salary/runs/[id] — additive detail fields', () => {
 
     expect(status).toBe(503)
     expect(body.error.code).toBe('TRANSIENT_ERROR')
+  })
+
+  describe('the AGI of the month marked as filed outside Accounted', () => {
+    const BOOKED = { ...GET_RUN, status: 'booked', is_correction: false, paid_at: '2026-07-24T08:00:00+00:00' }
+    const DEADLINE_ROW = {
+      id: '5c1f0000-0000-4000-8000-0000000000d1',
+      status: 'upcoming',
+      is_completed: true,
+      completed_at: '2026-08-10T12:00:00+00:00',
+      status_changed_at: '2026-08-11T07:00:00+00:00',
+    }
+
+    async function read(run: Record<string, unknown>, deadlines: { data: unknown; error?: unknown }) {
+      const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+      authed(supabase)
+      enqueueMany([
+        { data: run },
+        { data: [] }, // employees
+        { data: null }, // settings
+        { data: null }, // no previous booked run
+        { data: [] }, // deliveries
+        deadlines,
+      ])
+      const response = await GET(
+        createMockRequest(`/api/salary/runs/${RUN_2}`),
+        createMockRouteParams({ id: RUN_2 }),
+      )
+      const answer = await parseJsonResponse<{ data: { agi_filing_mark: unknown }; error: { code: string } }>(response)
+      return { ...answer, asked: findCalls('deadlines', 'eq') }
+    }
+
+    it('a booked run carries the mark on the deadline of its payout month', async () => {
+      const { status, body, asked } = await read({ ...BOOKED, payment_date: '2026-08-05' }, { data: [DEADLINE_ROW] })
+      expect(status).toBe(200)
+      expect(body.data.agi_filing_mark).toEqual({
+        deadline_id: DEADLINE_ROW.id,
+        marked: true,
+        completed_at: DEADLINE_ROW.completed_at,
+      })
+      expect(asked).toContainEqual(['tax_period', '2026-08'])
+      expect(asked).toContainEqual(['company_id', 'company-1'])
+    })
+
+    it.each([
+      ['a run not booked yet', { ...BOOKED, status: 'paid' }],
+      ['a correction, which declares the month anew,', { ...BOOKED, is_correction: true }],
+    ])('%s has none, and no deadline is read', async (_which, run) => {
+      const { body, asked } = await read(run, { data: [DEADLINE_ROW] })
+      expect(body.data.agi_filing_mark).toBeNull()
+      expect(asked).toEqual([])
+    })
+
+    it('fails when the deadline cannot be read, instead of showing the AGI as not filed', async () => {
+      const { status, body } = await read(BOOKED, {
+        data: null,
+        error: { message: 'canceling statement due to statement timeout', code: '57014' },
+      })
+      expect(status).toBe(503)
+      expect(body.error.code).toBe('TRANSIENT_ERROR')
+    })
   })
 
   it('returns previous_run null on the first-ever run', async () => {

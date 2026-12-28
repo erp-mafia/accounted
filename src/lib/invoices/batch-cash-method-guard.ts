@@ -5,6 +5,7 @@ import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { buildInvoiceCashLines } from '@/lib/bookkeeping/invoice-lines'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { ORE_ROUNDING_SETTLEMENT_MAX, equalOre, isZeroOre, roundOre } from '@/lib/money'
 import type { EntityType, Invoice } from '@/types'
 
@@ -94,17 +95,18 @@ export async function findCashMethodUnbookedAllocations(
   for (const part of chunk(customerIds, ID_READ_CHUNK)) {
     const { data, error } = await supabase
       .from('invoices')
-      .select('id, invoice_number, journal_entry_id')
+      .select('id, invoice_number, external_invoice_number, journal_entry_id')
       .in('id', part)
       .eq('company_id', companyId)
     if (error) return { ok: false, error }
     for (const row of (data ?? []) as {
       id: string
       invoice_number: string | null
+      external_invoice_number: string | null
       journal_entry_id: string | null
     }[]) {
       if (!row.journal_entry_id) {
-        unbooked.push({ kind: 'customer_invoice', id: row.id, invoice_number: row.invoice_number })
+        unbooked.push({ kind: 'customer_invoice', id: row.id, invoice_number: invoiceNumberOf(row) })
       }
     }
   }

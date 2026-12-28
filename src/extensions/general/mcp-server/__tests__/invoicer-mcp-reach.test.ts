@@ -123,6 +123,7 @@ function reachOf(name: string) {
 const invoicer: McpCompanyContext = {
   companyId: COMPANY_ID,
   companyName: 'Test AB',
+  orgNumber: null,
   role: 'invoicer',
   isDefault: true,
   keyAccess: 'write',

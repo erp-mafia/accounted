@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
   directorySupplierDefault,
-  preselectedSupplierTypeForCountry,
   rcBasisSupplierDefaults,
   supplierCardDefault,
 } from '../rc-basis-supplier-default'
@@ -11,27 +10,6 @@ import { coerceSupplyType, rcGapClassification } from '../rc-basis-gap-classific
 // Where Korrigera starts the supplier type of an FK004 row (crm#1431): a
 // service from another EU country is ruta 21 (4535), from outside the EU
 // ruta 22 (4531), ML 6 kap. 34 §. Unknown starts on nothing.
-
-describe('preselectedSupplierTypeForCountry', () => {
-  it.each([
-    ['US', 'non_eu_business'],
-    ['GB', 'non_eu_business'],
-    ['NO', 'non_eu_business'],
-    ['IE', 'eu_business'],
-    ['DE', 'eu_business'],
-    ['EL', 'eu_business'],
-    ['ie', 'eu_business'],
-  ])('%s starts on %s', (country, type) => {
-    expect(preselectedSupplierTypeForCountry(country)).toBe(type)
-  })
-
-  it.each([['SE'], ['Sverige'], [null], [''], ['not a country']])(
-    'starts on nothing for %s (Sweden is asked, unknown is asked)',
-    (country) => {
-      expect(preselectedSupplierTypeForCountry(country)).toBeNull()
-    },
-  )
-})
 
 describe('supplierCardDefault', () => {
   it('reads the card country first', () => {

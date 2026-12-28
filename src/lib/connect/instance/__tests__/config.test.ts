@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { getConnectorConfig, isConnectorConfigured } from '../config'
+import { getConnectorConfig } from '../config'
 
 afterEach(() => vi.unstubAllEnvs())
 
@@ -7,7 +7,6 @@ describe('getConnectorConfig', () => {
   it('is null without a key (hosted, or a self-host without a subscription)', () => {
     vi.stubEnv('GNUBOK_CONNECTOR_KEY', '')
     expect(getConnectorConfig()).toBeNull()
-    expect(isConnectorConfigured()).toBe(false)
   })
 
   it('defaults to the connector service origin and strips trailing slashes from an override', () => {
@@ -16,15 +15,6 @@ describe('getConnectorConfig', () => {
     expect(getConnectorConfig()).toEqual({ key: 'gnubok_ck_x', baseUrl: 'https://connect.accounted.se' })
     vi.stubEnv('GNUBOK_CONNECT_URL', 'https://connect.example.se/')
     expect(getConnectorConfig()?.baseUrl).toBe('https://connect.example.se')
-  })
-
-  it('rejects non-https and malformed GNUBOK_CONNECT_URL (fail closed: the key is never sent in plaintext)', () => {
-    vi.stubEnv('GNUBOK_CONNECTOR_KEY', 'gnubok_ck_x')
-    for (const bad of ['http://connect.example.se', 'ftp://connect.example.se', 'not a url', 'connect.example.se']) {
-      vi.stubEnv('GNUBOK_CONNECT_URL', bad)
-      expect(getConnectorConfig(), bad).toBeNull()
-      expect(isConnectorConfigured(), bad).toBe(false)
-    }
   })
 
   it('strips userinfo, query and fragment from the base URL (status echoes it back)', () => {

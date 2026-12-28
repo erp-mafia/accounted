@@ -4,6 +4,13 @@ import { useTranslations, useLocale } from 'next-intl'
 import { useState, useCallback, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import {
@@ -18,6 +25,7 @@ import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import {
   BackspaceIcon,
+  EllipsisHorizontalIcon,
   LockClosedIcon,
   LockOpenIcon,
   PencilIcon,
@@ -248,8 +256,10 @@ export function FiscalYearsManager() {
           const canCorrectStart =
             canManage && status !== 'open' && p.id === earliestId && !p.opening_balance_entry_id
           const canDelete = p.id === earliestCandidateId && earliestPostedCount === 0
+          const canChangeOpen = canManage && status === 'open'
+          const hasMenu = canChangeOpen || canCorrectStart || canDelete
           return (
-            <div key={p.id} className="flex flex-col items-start gap-3 border-b-hairline px-1 py-3 sm:flex-row sm:items-center">
+            <div key={p.id} className="group flex flex-col items-start gap-3 border-b-hairline px-1 py-3 sm:flex-row sm:items-center">
               <div className="min-w-0 flex-1">
                 <span className="text-sm font-medium">{fiscalYearShortName(p.name)}</span>
                 <span className="ml-2 text-sm text-muted-foreground tabular-nums">
@@ -265,100 +275,89 @@ export function FiscalYearsManager() {
                     {closedExternally ? t('fy_status_closed_external') : t(`fy_status_${status}`)}
                   </Badge>
                 )}
-                {/* Ändra is offered on open years only, like Lås and
-                    Nollställ: the PATCH route refuses locked and closed years,
-                    and the row already carries that chip. The one exception
-                    is Rätta startdatum on the first year, below. */}
+                {/* One action per row, the one that moves the year on (Lås,
+                    Lås upp, Öppna igen); what is done once or never sits
+                    under the row's menu. */}
                 {canManage && status === 'open' && (
-                  <Button
-                    variant="outline"
-                    className="text-muted-foreground hover:text-foreground"
-                    disabled={isMutating}
-                    onClick={() => openEdit(p, 'edit')}
-                  >
-                    <PencilIcon className="h-4 w-4" />
-                    {t('fy_action_edit')}
-                  </Button>
-                )}
-                {canCorrectStart && (
-                  <Button
-                    variant="outline"
-                    className="text-muted-foreground hover:text-foreground"
-                    disabled={isMutating}
-                    onClick={() => openEdit(p, 'start')}
-                  >
-                    <PencilIcon className="h-4 w-4" />
-                    {t('fy_action_correct_start')}
-                  </Button>
-                )}
-                {canManage && status === 'open' && (
-                  <Button
-                    variant="outline"
-                    className="text-muted-foreground hover:text-foreground"
-                    loading={isMutating}
-                    onClick={() => handleLock(p)}
-                  >
+                  <Button variant="row" loading={isMutating} onClick={() => handleLock(p)}>
                     {!isMutating && <LockClosedIcon className="h-4 w-4" />}
                     {t('fy_action_lock')}
                   </Button>
                 )}
-                {canManage && status === 'open' && (
-                  <Button
-                    variant="outline"
-                    className="text-destructive hover:text-destructive"
-                    disabled={isMutating}
-                    onClick={() => setResetTarget(p)}
-                  >
-                    <BackspaceIcon className="h-4 w-4" />
-                    {t('fy_action_reset')}
-                  </Button>
-                )}
-                {canDelete && (
-                  <Button
-                    variant="ghost"
-                    className="text-destructive hover:text-destructive"
-                    loading={isMutating}
-                    disabled={!canWrite}
-                    title={lockedTitle}
-                    onClick={() => handleDelete(p)}
-                  >
-                    {!isMutating && <TrashIcon className="h-4 w-4" />}
-                    {t('fy_action_delete')}
-                  </Button>
-                )}
                 {canManage && status === 'locked' && (
-                  <Button
-                    variant="outline"
-                    className="text-muted-foreground hover:text-foreground"
-                    loading={isMutating}
-                    onClick={() => handleUnlock(p)}
-                  >
+                  <Button variant="row" loading={isMutating} onClick={() => handleUnlock(p)}>
                     {!isMutating && <LockOpenIcon className="h-4 w-4" />}
                     {t('fy_action_unlock')}
                   </Button>
                 )}
                 {canReopen && (
-                  <Button
-                    variant="outline"
-                    className="text-muted-foreground hover:text-foreground"
-                    loading={isMutating}
-                    onClick={() => handleReopen(p)}
-                  >
+                  <Button variant="row" loading={isMutating} onClick={() => handleReopen(p)}>
                     {!isMutating && <LockOpenIcon className="h-4 w-4" />}
                     {t('fy_action_reopen')}
                   </Button>
                 )}
                 {canReopenClosed && (
-                  <Button
-                    variant="outline"
-                    className="text-muted-foreground hover:text-foreground"
-                    disabled={isMutating}
-                    onClick={() => setReopenTarget(p)}
-                  >
+                  <Button variant="row" disabled={isMutating} onClick={() => setReopenTarget(p)}>
                     <LockOpenIcon className="h-4 w-4" />
                     {t('fy_action_reopen')}
                   </Button>
                 )}
+                {hasMenu ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted-foreground hover:text-foreground"
+                        disabled={isMutating}
+                        aria-label={t('fy_more_actions', { name: fiscalYearShortName(p.name) })}
+                      >
+                        <EllipsisHorizontalIcon className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {/* Ändra is offered on open years only, like Lås and
+                          Nollställ: the PATCH route refuses locked and closed
+                          years, and the row already carries that chip. The
+                          one exception is Rätta startdatum on the first year. */}
+                      {canChangeOpen && (
+                        <DropdownMenuItem onSelect={() => openEdit(p, 'edit')}>
+                          <PencilIcon className="h-4 w-4" />
+                          {t('fy_action_edit')}
+                        </DropdownMenuItem>
+                      )}
+                      {canCorrectStart && (
+                        <DropdownMenuItem onSelect={() => openEdit(p, 'start')}>
+                          <PencilIcon className="h-4 w-4" />
+                          {t('fy_action_correct_start')}
+                        </DropdownMenuItem>
+                      )}
+                      {(canChangeOpen || canCorrectStart) && (canChangeOpen || canDelete) && <DropdownMenuSeparator />}
+                      {canChangeOpen && (
+                        <DropdownMenuItem
+                          className="text-destructive focus:text-destructive"
+                          onSelect={() => setResetTarget(p)}
+                        >
+                          <BackspaceIcon className="h-4 w-4" />
+                          {t('fy_action_reset')}
+                        </DropdownMenuItem>
+                      )}
+                      {canDelete && (
+                        <DropdownMenuItem
+                          className="text-destructive focus:text-destructive"
+                          disabled={!canWrite}
+                          title={lockedTitle}
+                          onSelect={() => handleDelete(p)}
+                        >
+                          <TrashIcon className="h-4 w-4" />
+                          {t('fy_action_delete')}
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : canManage ? (
+                  <span className="w-7 shrink-0" aria-hidden="true" />
+                ) : null}
               </div>
             </div>
           )

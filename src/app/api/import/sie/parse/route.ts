@@ -7,7 +7,7 @@ import {
   calculateFileHash,
 } from '@/lib/import/sie-parser'
 import { getMappingStats } from '@/lib/import/account-mapper'
-import { suggestSIEMappings } from '@/lib/import/sie-preview-mappings'
+import { class9YearsOf, suggestSIEMappings } from '@/lib/import/sie-preview-mappings'
 import { planChartChanges } from '@/lib/import/chart-plan'
 import { scanSieForCp1252Artifacts, formatSieArtifactWarning } from '@/lib/import/sie-artifact-scan'
 import {
@@ -150,6 +150,7 @@ export const POST = withRouteContext(
       preview.archivedOnlyAccounts = archivedOnlyAccounts
       preview.unusedAccounts = unusedAccounts
       preview.unusedOwnAccounts = unusedOwnAccounts
+      preview.class9Years = class9YearsOf(parsed)
       preview.accountCount = parsed.accounts.length - excludedSystemAccounts.length
 
       // The mapping stats above score the file against the BAS reference. A

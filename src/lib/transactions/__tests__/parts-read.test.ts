@@ -77,6 +77,14 @@ describe('readTransactionParts', () => {
     expect(parts[2]!.suggested_invoice).toBeNull()
   })
 
+  it("names a self-billed invoice by the customer's number", async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [stored(1, { suggested_invoice_id: 'inv-1', suggestion_reason: 'amount_only' })] })
+    enqueue({ data: [{ id: 'inv-1', invoice_number: null, external_invoice_number: 'S2263', remaining_amount: 500, currency: 'SEK', status: 'sent', customer: { name: 'Kund AB' } }] })
+    const [part] = await readTransactionParts(supabase as never, 'company-1', 'tx-1')
+    expect(part!.suggested_invoice).toMatchObject({ invoice_id: 'inv-1', invoice_number: 'S2263' })
+  })
+
   it('labels a supplier invoice without its own number by its arrival number', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [stored(1, { amount: '-300.00', suggested_supplier_invoice_id: 'si-1', suggestion_reason: 'amount_only' })] })

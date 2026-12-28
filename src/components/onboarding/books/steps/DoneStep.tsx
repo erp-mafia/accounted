@@ -13,6 +13,8 @@ import { AI_CLIENTS } from '@/lib/onboarding/ai-clients'
 import { yearsOfBooks } from '@/lib/onboarding/books-years'
 import { unfinishedBank } from '@/lib/bank-sync/company-bank-state'
 import { booksVerdict, hasBankFeed } from '@/lib/onboarding/checklist'
+import { BRANCH_PROVIDERS } from '@/lib/onboarding-journey/branch'
+import { moreYearsHref } from '@/lib/providers/more-years-link'
 import { AI_TASK_LABEL_KEY, aiTaskHref, foundTasksStartOpen, listAiTasks, type AiTaskCategory } from '@/lib/worklist/ai-task'
 import type { WorklistCounts } from '@/lib/worklist/types'
 import { AiTaskAction } from '@/components/dashboard/AiTaskAction'
@@ -20,6 +22,7 @@ import { InkText } from '@/components/onboarding/journey/ink'
 import { Confetti } from '../ui/Confetti'
 import { AgentChips } from '../ui/AgentChips'
 import { FactsImport } from '../ui/FactsImport'
+import { CHANGE_LINK_CLASS } from '../ui/Sentence'
 import { useAiConnection } from '../ui/use-ai-connection'
 import { usePaletteLabel } from '@/components/theme/use-palette-label'
 import type { BooksCtx } from '../context'
@@ -37,6 +40,8 @@ async function fetchWorklistCounts(): Promise<WorklistCounts> {
  * agent chips, then what the app already found to do (open when bank rows
  * wait to be booked, otherwise folded until asked; each row opens the page
  * in the app or hands the row to a connected agent), and the door to Hem.
+ * A history longer than one run may fetch gets a line under the card with the
+ * way to the rest of its years.
  *
  * The sources arrangement shows the card and the door only: its AI step has
  * the chips, and Hem names the first thing to do, so the found rows are not
@@ -123,6 +128,7 @@ export function DoneStep({ ctx, onLeave, leaving }: {
   }
   const modeKey = theme === 'dark' ? 'theme_dark' : theme === 'light' ? 'theme_light' : 'theme_system'
   rows.push([t('card_look'), `${paletteLabel} · ${tCommon(modeKey)}`, true])
+  const { yearsLeft } = state
   const next = findings?.skv.nextDeadlines[0]
   if (next) rows.push([t('card_next'), `${t(`deadline_${next.type}`)} ${formatDateLong(next.dueDate)}`])
 
@@ -143,6 +149,18 @@ export function DoneStep({ ctx, onLeave, leaving }: {
           ))}
         </dl>
       </div>
+
+      {yearsLeft ? (
+        <p className="found-note">
+          {t('done_years_left', {
+            count: yearsLeft.count,
+            provider: BRANCH_PROVIDERS.find((p) => p.id === yearsLeft.provider)?.name ?? t('provider_generic'),
+          })}{' '}
+          <Button variant="link" className={CHANGE_LINK_CLASS} disabled={leaving} onClick={() => onLeave('done', moreYearsHref(yearsLeft.provider))}>
+            {t('done_years_left_action')}
+          </Button>
+        </p>
+      ) : null}
 
       {!sourcesFlow && (
         <>

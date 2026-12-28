@@ -21,7 +21,8 @@ export interface ApprovalProgress {
   bookingUnknown: boolean
 }
 
-const sentence = (text: string): string => (/[.!?]$/.test(text) ? text : `${text}.`)
+/** The text with the full stop it may lack, so that another sentence can follow. */
+export const sentence = (text: string): string => (/[.!?]$/.test(text) ? text : `${text}.`)
 
 export function withAddedAccounts(result: CommitResult, progress: ApprovalProgress): CommitResult {
   const { addedAccounts } = progress

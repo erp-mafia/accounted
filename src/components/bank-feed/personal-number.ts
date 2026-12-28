@@ -15,8 +15,3 @@ export function normalizePersonalNumber(raw: string, now: Date = new Date()): st
   const full = expandPersonnummerTo12(trimmed, now)
   return full && validatePersonnummer(full).valid ? full : null
 }
-
-/** Whether the field has anything in it that is not yet a valid number (shown as a hint, not an error, while typing). */
-export function personalNumberIncomplete(raw: string, now: Date = new Date()): boolean {
-  return raw.trim().length > 0 && normalizePersonalNumber(raw, now) === null
-}

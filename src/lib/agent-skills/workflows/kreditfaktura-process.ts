@@ -1,4 +1,5 @@
 import type { Skill } from '../types'
+import { CORRECTION_BEHIND_A_LOCK, VAT_OF_CORRECTION_BEHIND_A_LOCK } from '../correction-behind-a-lock'
 
 const body = `# Kreditfaktura: Accounted
 
@@ -65,7 +66,8 @@ The credit note has not reached the customer yet: approval books it and delivers
 
 - **A credit lands in today's period, not the original's.** The seller reduces utgående moms in the period of the kreditfaktura; the buyer reduces ingående moms in the same period. So a credit for an invoice in an already-declared, locked or closed period is still fine: it does not touch the old period, and the old momsdeklaration is not amended. Never try to back-date a credit.
 - **Wrong moms on the invoice** (for example Swedish moms on a sale that was omvänd betalningsskyldighet): a valid kreditfaktura is a prerequisite for the seller to adjust the moms. Credit, then reissue correctly. If the facts behind the new VAT treatment (customer's VAT number, place of supply) are unclear, stop and ask.
-- **A rättelse (\`gnubok_correct_entry\`) or storno (\`gnubok_reverse_journal_entry\`) books in the original entry's period.** If that period is locked or closed, the write is refused. Do not unlock it yourself and do not work around it by booking elsewhere without the user's decision. If the original period's momsdeklaration is already submitted and the rättelse changes moms, the filed declaration no longer matches the books: that is a human decision (correcting the declaration with Skatteverket). Hand it over.
+- **A rättelse (\`gnubok_correct_entry\`) or storno (\`gnubok_reverse_journal_entry\`) books in the original entry's period while that period is open.** If its momsdeklaration is already submitted and the rättelse changes moms, the filed declaration no longer matches the books: that is a human decision (correcting the declaration with Skatteverket). Hand it over.
+- **Behind a lock:** ${CORRECTION_BEHIND_A_LOCK} It is still the user's decision, so ask before you stage it. ${VAT_OF_CORRECTION_BEHIND_A_LOCK}
 
 ## Step 5: Refunds and the bank row afterwards
 

@@ -35,6 +35,8 @@ interface Membership {
   archived: boolean
   name?: string
   displayName?: string | null
+  orgNumber?: string | null
+  settingsOrgNumber?: string | null
 }
 
 /** A client that answers company_members as PostgREST would, the embedded filter included. */
@@ -58,7 +60,8 @@ function fakeDb(membership: Membership | null, failure: { message: string } | nu
           companies: {
             archived_at: membership.archived ? '2026-05-01T00:00:00Z' : null,
             name: membership.name ?? 'Bolaget AB',
-            company_settings: { company_name: membership.displayName ?? null },
+            org_number: membership.orgNumber ?? null,
+            company_settings: { company_name: membership.displayName ?? null, org_number: membership.settingsOrgNumber ?? null },
           },
         },
         error: null,
@@ -187,6 +190,7 @@ describe('readLiveMembership', () => {
     await expect(read({ role: 'member', archived: false, name: 'Bolaget AB', displayName: 'Bolaget' })).resolves.toEqual({
       role: 'member',
       companyName: 'Bolaget',
+      orgNumber: null,
     })
   })
 
@@ -194,6 +198,17 @@ describe('readLiveMembership', () => {
     await expect(read({ role: 'owner', archived: false, name: 'Bolaget AB', displayName: '  ' })).resolves.toEqual({
       role: 'owner',
       companyName: 'Bolaget AB',
+      orgNumber: null,
+    })
+  })
+
+  it('answers the number the settings hold, else the company row\'s', async () => {
+    const live = { role: 'owner', archived: false }
+    await expect(read({ ...live, orgNumber: '5560000001', settingsOrgNumber: '5560125790' })).resolves.toMatchObject({
+      orgNumber: '5560125790',
+    })
+    await expect(read({ ...live, orgNumber: '5560125790', settingsOrgNumber: ' ' })).resolves.toMatchObject({
+      orgNumber: '5560125790',
     })
   })
 

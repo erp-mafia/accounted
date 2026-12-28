@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CustomerType } from '@/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readSmallBusinessExemption, smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
+import { NO_VAT_STATEMENT } from '@/lib/invoices/invoice-vat-override'
 import {
   deriveInvoiceVatHeader,
   resolveInvoiceVatRules,
@@ -38,7 +39,9 @@ export const DRAFT_VAT_CUSTOMER_FIELDS = [
 /**
  * The invoices whose VAT header follows their customer: open drafts that are
  * neither a credit note (it follows the invoice it credits) nor self-billed
- * (the counterparty's document). The caller adds the customer filter.
+ * (the counterparty's document), nor made under a VAT registration in another
+ * country (it states its kind of sale, and issuing it checks that against the
+ * customer: registrationIssueRefusal). The caller adds the customer filter.
  */
 function followingDrafts<Columns extends string>(supabase: SupabaseClient, companyId: string, columns: Columns) {
   return supabase
@@ -48,6 +51,7 @@ function followingDrafts<Columns extends string>(supabase: SupabaseClient, compa
     .eq('status', 'draft')
     .is('credited_invoice_id', null)
     .eq('is_self_billed', false)
+    .is('vat_registration_id', null)
 }
 
 /**
@@ -152,6 +156,7 @@ export async function syncDraftVatHeadersForCustomer(
       const stated = draft.vat_treatment_override != null || draft.delivery_country != null
       const resolved = stated
         ? resolveInvoiceVatRules(current, {
+            ...NO_VAT_STATEMENT,
             vat_treatment: draft.vat_treatment_override,
             delivery_country: draft.delivery_country,
           })

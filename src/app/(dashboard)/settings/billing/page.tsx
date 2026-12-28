@@ -1,7 +1,11 @@
+import { getTranslations } from 'next-intl/server'
 import { BillingSettingsContent } from '@/components/settings/sections/BillingSettingsContent'
 import { UPGRADE_REASON_PARAM, parseUpgradeReason } from '@/lib/entitlements/upgrade-reason'
 
-export const metadata = { title: 'Abonnemang' }
+export async function generateMetadata() {
+  const t = await getTranslations('nav')
+  return { title: t('subscription') }
+}
 
 // ?from=<reason> is set by a gated section that sent the person here (the
 // assistant without the plan that carries it). Matched against a fixed list;

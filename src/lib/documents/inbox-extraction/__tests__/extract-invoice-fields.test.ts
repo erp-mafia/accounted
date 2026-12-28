@@ -544,6 +544,20 @@ describe('extractInvoiceFields', () => {
     expect(data.confidence).toBe(1)
   })
 
+  it('keeps the supplier and the total when one row has no amount', async () => {
+    const row = { description: 'Er referens: Anna', quantity: 1, unitPrice: null, lineTotal: null, vatRate: null, accountSuggestion: null }
+    mockCreate.mockReturnValueOnce(aiResponse({ ...VALID_RESULT, lineItems: [row, ...VALID_RESULT.lineItems] }))
+    const { data, failure } = await extractInvoiceFields({
+      buffer: Buffer.from('%PDF'),
+      mimeType: 'application/pdf',
+      fileName: 'faktura.pdf',
+    })
+    expect(failure).toBeUndefined()
+    expect(data.supplier.name).toBe('Anthropic, PBC')
+    expect(data.totals.total).toBe(6.25)
+    expect(data.lineItems.map((line) => line.description)).not.toContain('Er referens: Anna')
+  })
+
   it('parses a response wrapped in bare ``` fences', async () => {
     mockCreate.mockReturnValueOnce(
       aiResponse('```\n' + JSON.stringify(VALID_RESULT) + '\n```')
@@ -930,6 +944,52 @@ describe('extractInvoiceFields', () => {
     })
     expect(data.supplier.name).toBe('Anthropic, PBC')
     expect(data.invoice.creditedInvoiceNumber).toBeNull()
+  })
+
+  it("reads the buyer's order number and the article number of each line", async () => {
+    const line = VALID_RESULT.lineItems[0]
+    mockCreate.mockReturnValueOnce(
+      aiResponse({
+        ...VALID_RESULT,
+        invoice: { ...VALID_RESULT.invoice, purchaseOrderNumber: 'PO-1042' },
+        lineItems: [{ ...line, articleNumber: 'KP-A4' }, { ...line, articleNumber: null }, line, { ...line, articleNumber: 4711 }],
+      })
+    )
+    const { data } = await extractInvoiceFields({
+      buffer: Buffer.from('%PDF'),
+      mimeType: 'application/pdf',
+      fileName: 'faktura.pdf',
+    })
+    expect(data.invoice.purchaseOrderNumber).toBe('PO-1042')
+    // A line without one, or with one that is no text, is still a line.
+    expect(data.lineItems.map((item) => item.articleNumber)).toEqual(['KP-A4', null, undefined, null])
+
+    // What is printed where there is none is no number, and neither is one that is no text. The reading stands.
+    for (const purchaseOrderNumber of ['N/A', 4711]) {
+      mockCreate.mockReturnValueOnce(aiResponse({ ...VALID_RESULT, invoice: { ...VALID_RESULT.invoice, purchaseOrderNumber }, lineItems: [{ ...line, articleNumber: '-' }] }))
+      const none = (await extractInvoiceFields({ buffer: Buffer.from('%PDF'), mimeType: 'application/pdf', fileName: 'faktura.pdf' })).data
+      expect([none.invoice.purchaseOrderNumber, none.lineItems[0]?.articleNumber]).toEqual([null, null])
+    }
+  })
+
+  it("tells the model whose order number and article number to read, and that the seller's own order number is neither", async () => {
+    mockCreate.mockReturnValueOnce(aiResponse(VALID_RESULT))
+    await extractInvoiceFields({
+      buffer: Buffer.from('%PDF'),
+      mimeType: 'application/pdf',
+      fileName: 'faktura.pdf',
+    })
+    const call = mockCreate.mock.calls[0][0]
+    const system: string =
+      typeof call.system === 'string'
+        ? call.system
+        : call.system.map((block: { text: string }) => block.text).join('\n')
+    expect(system).toContain("- purchaseOrderNumber: the number of the BUYER's purchase order")
+    expect(system).toContain("The seller's own order number is never it")
+    // A webshop calls its own number yours. It stays the receipt's number.
+    expect(system).toContain("On a webshop's receipt or order confirmation the number of the order is the shop's own")
+    expect(system).toContain('never the purchaseOrderNumber, but the invoiceNumber when the document has no other')
+    expect(system).toContain("- articleNumber: the SELLER's number for the article on that line")
   })
 
   it('still parses cached outputs from before the classification fields existed', async () => {
@@ -1361,8 +1421,18 @@ describe('markBuyerElsewhere', () => {
     expect(markBuyerElsewhere(withBuyer({ orgNumber: '559012-3450', vatNumber: 'SE556677889901' }), own).buyerIsOtherCompany).toBeUndefined()
   })
 
-  it('reads only numbers: a name, a person, an unreadable number or no buyer leaves the document as it is', () => {
-    expect(markBuyerElsewhere(withBuyer({ name: 'Helt Annat AB' }), own).buyerIsOtherCompany).toBeUndefined()
+  it('marks one whose buyer is named as plainly another company, with no number on it', () => {
+    expect(markBuyerElsewhere(withBuyer({ name: 'Helt Annat AB' }), own).buyerIsOtherCompany).toBe(true)
+  })
+
+  it('leaves a name the company is known by, a person, an unreadable number or no buyer as it is', () => {
+    // The company's own name read with a letter wrong, its spaces moved or its form left out is the company's.
+    expect(markBuyerElsewhere(withBuyer({ name: 'Testbrnad AB' }), own).buyerIsOtherCompany).toBeUndefined()
+    expect(markBuyerElsewhere(withBuyer({ name: 'Test brand AB' }), own).buyerIsOtherCompany).toBeUndefined()
+    expect(markBuyerElsewhere(withBuyer({ name: 'Testbrand' }), own).buyerIsOtherCompany).toBeUndefined()
+    expect(markBuyerElsewhere(withBuyer({ name: 'Anna Andersson' }), own).buyerIsOtherCompany).toBeUndefined()
+    // A number that is no org number at all does not let the name decide either.
+    expect(markBuyerElsewhere(withBuyer({ name: 'Helt Annat AB', orgNumber: '559012-3451' }), own).buyerIsOtherCompany).toBeUndefined()
     // A personnummer is the owner's own private purchase as often as anyone's: not another company.
     expect(markBuyerElsewhere(withBuyer({ orgNumber: '850709-9800' }), own).buyerIsOtherCompany).toBeUndefined()
     expect(markBuyerElsewhere(withBuyer({ orgNumber: '559012-3451' }), own).buyerIsOtherCompany).toBeUndefined()

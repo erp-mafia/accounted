@@ -18,6 +18,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 import { localeFromCookieHeader } from '@/i18n/config'
 import { toError } from '@/lib/errors/to-error'
+import { withoutAnswersToBookedPayments } from '@/lib/questions/payment-answers'
 
 const log = createLogger('api.agent.invoke')
 
@@ -156,7 +157,7 @@ export async function POST(request: Request) {
   if (!getAiStatus().assistantAvailable) {
     return NextResponse.json(
       {
-        error: 'Assistenten är inte konfigurerad på den här installationen.',
+        error: 'Assistenten är inte inställd i den här installationen.',
         code: 'ai_unconfigured',
       },
       { status: 503 },
@@ -358,6 +359,9 @@ async function loadProfileSummary(
   return (data?.profile_summary as string | null) ?? null
 }
 
+/** Memory rows read before the cap: the most one read returns, three times the largest company today. */
+const MEMORY_ROWS_READ = 1000
+
 async function loadRankedMemory(
   supabase: Awaited<ReturnType<typeof createClient>>,
   companyId: string,
@@ -365,13 +369,14 @@ async function loadRankedMemory(
 ): Promise<{ content: string; kind: string }[]> {
   const { data } = await supabase
     .from('agent_memory')
-    .select('content, kind, relevance_score, last_accessed_at')
+    .select('id, content, kind, source_ref, is_pinned, relevance_score, last_accessed_at')
     .eq('company_id', companyId)
     .eq('is_active', true)
     .order('relevance_score', { ascending: false })
     .order('last_accessed_at', { ascending: false, nullsFirst: false })
-    .limit(cap)
-  return (data ?? []).map((r: { content: string; kind: string }) => ({
+    .limit(MEMORY_ROWS_READ)
+  // The cap is taken after the answers to booked payments are left out, so they never crowd out a lasting fact.
+  return (await withoutAnswersToBookedPayments(supabase, companyId, data ?? [])).slice(0, cap).map((r) => ({
     content: r.content,
     kind: r.kind,
   }))

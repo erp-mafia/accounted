@@ -670,44 +670,14 @@ export async function pushMileageToSalaryRun(
   const summaries = summarizeTrips(trips, config)
   const totalAmount = round2(summaries.reduce((sum, s) => sum + s.amount, 0))
 
-  // Claim the trips BEFORE inserting the salary lines: a retry after a
-  // partial failure would otherwise insert the mileage_taxfree items twice
-  // for the same trips (double pay). A lost claim reverts and reports.
-  const tripIds = trips.map((t) => t.id)
-  const { data: claimed, error: claimError } = await supabase
-    .from('mileage_trips')
-    .update({ status: 'booked', salary_run_id: params.runId })
-    .eq('company_id', companyId)
-    .eq('status', 'draft')
-    .in('id', tripIds)
-    .select('id')
-  if (claimError) {
-    throw new Error(`Failed to claim mileage trips: ${claimError.message}`)
-  }
-  const claimedIds = (claimed ?? []).map((row) => row.id as string)
-  /** Hands the claimed trips back to draft; true when that write went through. */
-  const revertClaim = async (): Promise<boolean> => {
-    if (claimedIds.length === 0) return true
-    const { error } = await supabase
-      .from('mileage_trips')
-      .update({ status: 'draft', salary_run_id: null })
-      .eq('company_id', companyId)
-      .eq('status', 'booked')
-      .is('journal_entry_id', null)
-      .in('id', claimedIds)
-    return !error
-  }
-  if (claimedIds.length !== tripIds.length) {
-    await revertClaim()
-    return { ok: false, code: 'CLAIM_LOST' }
-  }
-
   const invalidated = await invalidateRunCalculation(supabase, companyId, { salaryRunEmployeeId: sre.id })
   if (invalidated) {
-    await revertClaim()
     throw new Error(`Failed to invalidate the salary run's calculation: ${invalidated.details.message}`)
   }
 
+  // Each line names its trips: the insert books them onto the run in the same
+  // statement, every trip or none, and deleting the line frees them again
+  // (salary_line_claims_mileage_trips, salary_line_releases_mileage_trips).
   const { error: itemError } = await whileRunOpen(supabase.from('salary_line_items').insert(
     summaries.map((s, index) => ({
       salary_run_employee_id: sre.id,
@@ -720,13 +690,13 @@ export async function pushMileageToSalaryRun(
       ...payslipLineFlags('mileage_taxfree'),
       account_number: MILEAGE_TAXFREE_ACCOUNT,
       sort_order: 100 + index,
+      source_mileage_trip_ids: trips.filter((t) => t.vehicle_type === s.vehicle_type).map((t) => t.id),
     })),
   ))
   if (itemError) {
-    const released = await revertClaim()
-    // Approved since the check above: as that check answers it, once the
-    // trips are free again for another run.
-    if (released && runNoLongerOpen(itemError)) return { ok: false, code: 'RUN_NOT_EDITABLE' }
+    // Approved since the check above, or a trip booked since the read.
+    if (runNoLongerOpen(itemError)) return { ok: false, code: 'RUN_NOT_EDITABLE' }
+    if (itemError.message === 'MILEAGE_TRIPS_CHANGED') return { ok: false, code: 'CLAIM_LOST' }
     throw new Error(`Failed to add mileage line items: ${itemError.message}`)
   }
   await invalidateRunCalculationAgain(supabase, companyId, { salaryRunEmployeeId: sre.id })

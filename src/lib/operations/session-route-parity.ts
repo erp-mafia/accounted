@@ -310,8 +310,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
 
   // ── Accruals (periodiseringar) ─────────────────────────────────────
   'POST /api/bookkeeping/fiscal-periods/:id/accruals': covered(
-    ['gnubok_propose_accruals', 'gnubok_create_voucher', `POST ${V}/journal-entries`],
-    'proposal is read-only and an MCP tool only; posting goes through a generic voucher on either door',
+    [`GET ${V}/fiscal-periods/:id/accruals-proposal`, 'gnubok_propose_accruals', 'gnubok_create_voucher', `POST ${V}/journal-entries`],
+    'the proposal is read-only; posting goes through a generic voucher on either door',
   ),
   'POST /api/bookkeeping/accruals/:id/dissolve': gap('P3', 'dissolve an accrual schedule early'),
   'POST /api/bookkeeping/accruals/post-due': gap('P3', 'manual trigger of the daily accrual run (list via gnubok_list_accrual_schedules)'),
@@ -422,6 +422,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     'an owner or administrator says a downloaded KU31 or KU20 file was never filed, so the next file sends no borttag for what it carried; the files themselves are downloaded in the app only',
   ),
   'POST /api/bolaget/capital/contributions': covered([`POST ${V}/shareholder-contributions`, 'gnubok_create_shareholder_contribution']),
+  'POST /api/bolaget/capital/contributions/:id/cancel': gap(
+    'P3',
+    'takes one entered as already booked, by mistake, out of the register; it posted nothing',
+  ),
   'POST /api/bolaget/capital/changes': covered([`POST ${V}/capital-changes`, 'gnubok_create_capital_change']),
   'POST /api/bolaget/capital/changes/:id/book': covered([`POST ${V}/capital-changes/:id/book`, 'gnubok_book_capital_change']),
   // Bolaget owner tax: K10 underlag, owner loans, KU20 (lib/operations/bolaget-owner-tax.ts).
@@ -565,7 +569,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/import/suppliers/execute': covered([`POST ${V}/suppliers/bulk-create`, 'gnubok_create_supplier'], 'the tool takes one supplier per call'),
   'POST /api/import/articles/parse': uiOnly(PREVIEW),
   'POST /api/import/articles/match': uiOnly(PREVIEW),
-  'POST /api/import/articles/execute': covered(['gnubok_create_article'], 'one article per call, no bulk'),
+  'POST /api/import/articles/execute': covered(
+    [`POST ${V}/articles/bulk-create`, `POST ${V}/articles/bulk-update`, 'gnubok_create_article'],
+    'the tool takes one article per call',
+  ),
   'POST /api/import/employees/parse': uiOnly(PREVIEW),
   'POST /api/import/employees/execute': covered(
     [`POST ${V}/employees`, 'gnubok_create_employee', `PUT ${V}/employees/opening-balances`],
@@ -597,7 +604,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     '"Skicka aldrig påminnelser" on a customer; joins PATCH /api/v1/customers/:id when reminders leave the dark launch (accounted#104)',
   ),
   'POST /api/articles': covered([`POST ${V}/articles`, 'gnubok_create_article']),
-  'PATCH /api/articles/:id': covered(['gnubok_update_article']),
+  'PATCH /api/articles/:id': covered([`PATCH ${V}/articles/:id`, 'gnubok_update_article']),
   'DELETE /api/articles/:id': gap('P3'),
   'POST /api/sales-orders': covered(['gnubok_create_sales_order']),
   'PATCH /api/sales-orders/:id': gap('P3', 'edit a draft kundorder'),
@@ -854,6 +861,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/expense-claims/submitters/:id': uiOnly(PRIVILEGE),
   'DELETE /api/expense-claims/submitters/:id': uiOnly(PRIVILEGE),
   'POST /api/expense-claims/payouts': covered([`POST ${V}/expense-claims/payouts`, 'gnubok_record_expense_payout']),
+  'POST /api/expense-claims/payouts/link': covered([`POST ${V}/expense-claims/payouts/link`, 'gnubok_link_expense_payout']),
+  'POST /api/expense-claims/payouts/:id/unlink': gap('P3', 'taking back the link of utlägg to a verifikat, dashboard first; the rule sits in release_expense_payout_links, so a door only stages it'),
   'POST /api/expense-claims/suggest-template': uiOnly(PREVIEW),
   'POST /api/mileage/trips': covered([`POST ${V}/mileage-trips`, 'gnubok_log_mileage_trip']),
   'PATCH /api/mileage/trips/:id': gap('P3'),
@@ -1027,8 +1036,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     'new version with new_version + confirm_previous_not_approved; no MCP door builds payment files',
   ),
   'POST /api/salary/runs/:id/payment/pay-via-bank': covered(
-    ['gnubok_prepare_salary_payments'],
-    'staged; for a paid or booked run the person approving in the app confirms the pay has not left another way (the route takes confirmed_unpaid, the tool never does); no v1 endpoint; approving and signing the drafts are the supplier payments\' doors',
+    [`POST ${V}/salary-runs/:id/payment-orders`, 'gnubok_prepare_salary_payments'],
+    'for a paid or booked run both doors stage, and the person approving in the app confirms the pay has not left another way (the route takes confirmed_unpaid, neither door does); approving and signing the drafts are the supplier payments\' doors',
   ),
   'POST /api/salary/runs/:id/payment/earlier-pay': uiOnly("a person's word on how much an employee has got of a salary that bank payments made here did not pay, which decides what a correction pays: never an agent's; every door that pays the correction refuses until it is given (SALARY_RUN_EARLIER_PAY_UNKNOWN)"),
   'POST /api/salary/runs/:id/payslips/send': covered([`POST ${V}/salary-runs/:id/send-payslips`, 'gnubok_send_payslips']),
@@ -1501,5 +1510,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 186 -> 185: cancelling an open payment signing link has its doors.
  * 185 -> 186: Koppla till verifikat on an unbooked supplier invoice, the
  * dialog first; an agent registers a new invoice against the verifikat.
+ * 186 -> 187: taking an aktieägartillskott entered as already booked out of
+ * the register again, the app first.
+ * 187 -> 188: Koppla bort on utlägg linked to a verifikat, the payouts list
+ * first; linking them has its doors.
  */
-export const GAP_CEILING = 186
+export const GAP_CEILING = 188

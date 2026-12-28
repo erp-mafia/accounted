@@ -34,7 +34,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
+import { BookkeepingDatabaseError, CannotReverseNonPostedError, EntryAlreadyReversedError } from '@/lib/bookkeeping/errors'
 import { eventBus } from '@/lib/events/bus'
 import { createTableMockSupabase } from '@/tests/helpers'
 import type { CreateJournalEntryInput, TrialBalanceRow } from '@/types'
@@ -57,6 +57,7 @@ vi.mock('../result-appropriation-service', () => ({
 }))
 vi.mock('../period-service', () => ({
   lockPeriod: vi.fn(),
+  unlockPeriod: vi.fn(),
   closePeriod: vi.fn(),
   countUnbookedInPeriod: vi.fn(async () => ({ untriaged: 0, businessUnbooked: 0 })),
   createNextPeriod: vi.fn(),
@@ -426,6 +427,8 @@ describe('year-end close engine input (posting port parity)', () => {
 
 describe('year-end close: the balansdag revaluation turned back on the next year\'s first day (accounted#58)', () => {
   const REVALUATION = '00000000-0000-4000-8000-0000000e0f01'
+  const REVERSAL = '00000000-0000-4000-8000-0000000e0f02'
+  const NOT_ZEROED = { rows: [...BALANCE_ROWS, ...RESULT_ROWS], isBalanced: true, totalDebit: 0, totalCredit: 0 } as never
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -434,11 +437,15 @@ describe('year-end close: the balansdag revaluation turned back on the next year
     eventBus.clear()
   })
 
-  /** One aktiebolag close whose step 2 posted a revaluation; every engine call in order. */
-  async function closeWithRevaluation() {
+  /**
+   * One aktiebolag close whose step 2 posted a revaluation; every engine call
+   * that went through, in order. `closingPostedAt`: when the closing entry the
+   * year holds as the close stops was posted; the revaluation was at 10:00.
+   */
+  async function closeWithRevaluation(opts: { closingPostedAt?: string } = {}) {
     const { executeCurrencyRevaluation } = await import('@/lib/bookkeeping/currency-revaluation')
     vi.mocked(executeCurrencyRevaluation).mockResolvedValueOnce({
-      entry: { id: REVALUATION },
+      entry: { id: REVALUATION, committed_at: '2026-02-01T10:00:00Z' },
       preview: { items: [], lines: [], closingRates: {}, totalGain: 500, totalLoss: 0, netEffect: 500 },
     } as never)
     const calls: Array<[string, string]> = []
@@ -469,7 +476,12 @@ describe('year-end close: the balansdag revaluation turned back on the next year
     }
     const { supabase } = createTableMockSupabase({
       fiscal_periods: (chain: Chain) => ({ data: periods[eqOf(chain, 'id') as string] ?? null }),
-      journal_entries: { data: [], count: 0 },
+      journal_entries: (chain: Chain) => {
+        if (eqOf(chain, 'source_id') === REVALUATION) return { data: [{ id: REVERSAL, fiscal_period_id: NEXT }] }
+        const since = chain.find((c) => c.method === 'gte' && c.args[0] === 'committed_at')?.args[1] as string | undefined
+        const closing = since !== undefined && opts.closingPostedAt !== undefined && opts.closingPostedAt >= since
+        return { data: closing ? [{ id: 'je-year_end' }] : [], count: 0 }
+      },
       company_settings: { data: { entity_type: 'aktiebolag', accounting_method: 'accrual' } },
       invoices: { data: [] },
       supplier_invoices: { data: [] },
@@ -505,7 +517,70 @@ describe('year-end close: the balansdag revaluation turned back on the next year
 
     await expect(run()).rejects.toThrow('locked through')
 
-    expect(calls).toEqual([['reverseEntry', REVALUATION]])
+    expect(calls).toEqual([['reverseEntry', REVALUATION], ['reverseEntry', REVERSAL]])
+  })
+
+  it('a close stopped after its closing entry stornoes the entry, the revaluation and its återföring, in that order', async () => {
+    const { calls, run } = await closeWithRevaluation()
+    vi.mocked(generateTrialBalance).mockResolvedValue(NOT_ZEROED)
+
+    await expect(run()).rejects.toThrow('går inte jämnt ut')
+
+    expect(calls).toEqual([
+      ['createJournalEntry', 'year_end'],
+      ['reverseEntry', 'je-year_end'],
+      ['reverseEntry', REVALUATION],
+      ['reverseEntry', REVERSAL],
+    ])
+  })
+
+  it('a closing entry the engine refuses takes the revaluation back, and the refusal is what the caller gets', async () => {
+    const { calls, run } = await closeWithRevaluation()
+    mockedCreate.mockRejectedValueOnce(new BookkeepingDatabaseError('commit_entry', 'statement timeout', '57014'))
+
+    await expect(run()).rejects.toMatchObject({ pgCode: '57014' })
+
+    expect(calls).toEqual([['reverseEntry', REVALUATION], ['reverseEntry', REVERSAL]])
+  })
+
+  it('leaves the revaluation standing with a closing entry whose storno failed: that entry moved the result with it', async () => {
+    const { calls, run } = await closeWithRevaluation({ closingPostedAt: '2026-02-01T10:00:01Z' })
+    vi.mocked(generateTrialBalance).mockResolvedValue(NOT_ZEROED)
+    mockedReverse.mockRejectedValueOnce(new Error('statement timeout'))
+
+    await expect(run()).rejects.toThrow('går inte jämnt ut')
+
+    expect(calls).toEqual([['createJournalEntry', 'year_end']])
+  })
+
+  it("leaves the revaluation standing when another close has posted the year's closing entry", async () => {
+    const { calls, run } = await closeWithRevaluation({ closingPostedAt: '2026-02-01T10:00:01Z' })
+    mockedCreate.mockRejectedValueOnce(new BookkeepingDatabaseError('commit_entry', 'YEAR_END_CLOSING_ALREADY_POSTED', 'PT409'))
+
+    await expect(run()).rejects.toThrow('i en annan körning')
+
+    expect(calls).toEqual([])
+  })
+
+  it('takes the revaluation back beside a closing entry posted before it, which cannot hold it', async () => {
+    const { syncCurrencyRevaluationReversals } = await import('@/lib/bookkeeping/currency-revaluation')
+    vi.mocked(syncCurrencyRevaluationReversals).mockRejectedValueOnce(new Error('Bookkeeping is locked through 2026-02-28'))
+    const { calls, run } = await closeWithRevaluation({ closingPostedAt: '2026-02-01T09:00:00Z' })
+
+    await expect(run()).rejects.toThrow('locked through')
+
+    expect(calls).toEqual([['reverseEntry', REVALUATION], ['reverseEntry', REVERSAL]])
+  })
+
+  it('leaves the återföring standing with a revaluation whose storno failed', async () => {
+    const { calls, run } = await closeWithRevaluation()
+    mockedCreate.mockRejectedValueOnce(new BookkeepingDatabaseError('commit_entry', 'statement timeout', '57014'))
+    mockedReverse.mockRejectedValueOnce(new Error('statement timeout'))
+
+    await expect(run()).rejects.toMatchObject({ pgCode: '57014' })
+
+    expect(mockedReverse).toHaveBeenCalledOnce()
+    expect(calls).toEqual([])
   })
 
   it("reads the next year's opening figures once the year is locked and before it is closed", async () => {
@@ -523,5 +598,84 @@ describe('year-end close: the balansdag revaluation turned back on the next year
     expect(lockPeriod).toHaveBeenCalledExactlyOnceWith(expect.anything(), COMPANY, USER, CLOSING, { closingEntryPosted: true })
     expect(closePeriod).not.toHaveBeenCalled()
     expect(calls.map(([, what]) => what)).not.toContain('opening_balance')
+  })
+
+  /** The result accounts net to zero at the check after the closing entry, and no longer once the year is locked. */
+  async function closeChangedBeforeTheLock() {
+    const { closePeriod, lockPeriod, unlockPeriod } = await import('../period-service')
+    const close = await closeWithRevaluation()
+    const read = vi.mocked(generateTrialBalance).getMockImplementation()!
+    vi.mocked(generateTrialBalance).mockImplementation(async (...args) =>
+      vi.mocked(lockPeriod).mock.calls.length > 0 ? NOT_ZEROED : read(...args),
+    )
+    return { ...close, closePeriod, unlockPeriod }
+  }
+
+  it('does not close a locked year whose result accounts no longer net to zero, and takes the close back', async () => {
+    const { calls, run, closePeriod, unlockPeriod } = await closeChangedBeforeTheLock()
+
+    await expect(run()).rejects.toThrow('går inte jämnt ut')
+
+    expect(closePeriod).not.toHaveBeenCalled()
+    expect(unlockPeriod).toHaveBeenCalledExactlyOnceWith(expect.anything(), COMPANY, USER, CLOSING)
+    expect(calls).toEqual([
+      ['createJournalEntry', 'year_end'],
+      ['reverseEntry', 'je-year_end'],
+      ['reverseEntry', REVALUATION],
+      ['reverseEntry', REVERSAL],
+    ])
+  })
+
+  it('a lock that is refused takes the closing entry and the revaluation back, and unlocks nothing', async () => {
+    const { closePeriod, lockPeriod, unlockPeriod } = await import('../period-service')
+    const { calls, run } = await closeWithRevaluation()
+    vi.mocked(lockPeriod).mockRejectedValueOnce(new Error('Period is already locked'))
+
+    await expect(run()).rejects.toThrow('already locked')
+
+    expect(unlockPeriod).not.toHaveBeenCalled()
+    expect(closePeriod).not.toHaveBeenCalled()
+    expect(calls).toEqual([
+      ['createJournalEntry', 'year_end'],
+      ['reverseEntry', 'je-year_end'],
+      ['reverseEntry', REVALUATION],
+      ['reverseEntry', REVERSAL],
+    ])
+  })
+
+  it('a closing entry stornoed by somebody else already still lets the revaluation be taken back', async () => {
+    const { calls, run } = await closeChangedBeforeTheLock()
+    mockedReverse.mockRejectedValueOnce(new CannotReverseNonPostedError('reversed'))
+
+    await expect(run()).rejects.toThrow('går inte jämnt ut')
+
+    expect(mockedReverse.mock.calls[0]![3]).toBe('je-year_end')
+    expect(calls).toEqual([
+      ['createJournalEntry', 'year_end'],
+      ['reverseEntry', REVALUATION],
+      ['reverseEntry', REVERSAL],
+    ])
+  })
+
+  it("a revaluation that answers already stornoed, with no storno posted, keeps its återföring", async () => {
+    const { calls, run } = await closeWithRevaluation()
+    mockedCreate.mockRejectedValueOnce(new BookkeepingDatabaseError('commit_entry', 'statement timeout', '57014'))
+    mockedReverse.mockRejectedValueOnce(new EntryAlreadyReversedError())
+
+    await expect(run()).rejects.toMatchObject({ pgCode: '57014' })
+
+    expect(mockedReverse).toHaveBeenCalledOnce()
+    expect(calls).toEqual([])
+  })
+
+  it('a year that cannot be unlocked again keeps its closing entry, and is still not closed', async () => {
+    const { calls, run, closePeriod, unlockPeriod } = await closeChangedBeforeTheLock()
+    vi.mocked(unlockPeriod).mockRejectedValueOnce(new Error('statement timeout'))
+    mockedReverse.mockRejectedValueOnce(new Error('Cannot write to locked/closed fiscal period'))
+
+    await expect(run()).rejects.toThrow('går inte jämnt ut')
+
+    expect(closePeriod).not.toHaveBeenCalled()
+    expect(calls).toEqual([['createJournalEntry', 'year_end']])
   })
 })

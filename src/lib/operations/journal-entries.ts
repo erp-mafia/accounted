@@ -24,6 +24,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { z } from 'zod'
 import { AcknowledgedWarningsSchema, CreateJournalEntrySchema, InlineRattelseLineSchema } from '@/lib/api/schemas'
 import { isoDateSchema } from '@/lib/invariants/zod'
+import { linkPaymentToInvoiceStep, type PaymentUnderlagOnInvoices } from '@/lib/invoices/voucher-open-invoice-warning'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import {
   correctJournalEntryMetadata,
@@ -647,14 +648,17 @@ export const journalEntriesPostDraft = defineOperation({
       preview: (_input, { draft_fingerprint: _pinned, ...shown }) => shown,
       extras: (_input, preview) => ({
         periodDate: typeof preview.entry_date === 'string' ? preview.entry_date : undefined,
-        next: {
-          description: 'After approval, confirm the verifikat with gnubok_query_journal.',
-          tool: 'gnubok_query_journal',
-        },
+        next: preview.underlag_on_invoices
+          ? linkPaymentToInvoiceStep(preview.underlag_on_invoices as PaymentUnderlagOnInvoices)
+          : {
+              description: 'After approval, confirm the verifikat with gnubok_query_journal.',
+              tool: 'gnubok_query_journal',
+            },
         // Advisory, as on gnubok_create_voucher (the approver decides): a
         // verifikat somebody typed for a received handling needs that
-        // handling as its underlag (BFL 5 kap 6 §).
-        ...(preview.source_type === 'manual' && preview.document_attached === false
+        // handling as its underlag (BFL 5 kap 6 §). The payment of an
+        // invoice that holds its underlag has it there.
+        ...(preview.source_type === 'manual' && preview.document_attached === false && !preview.underlag_on_invoices
           ? {
               complianceNote:
                 'No underlag attached (document_attached: false). For a received handling, BFL 5 kap 6§ requires the document itself to serve as the verifikation: link it to the posted verifikat with gnubok_link_document_to_voucher.',

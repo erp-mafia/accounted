@@ -103,7 +103,6 @@ import {
   ROT_RUT_LIST_FILTERS,
   matchesRotRutListFilter,
   parseRotRutListFilter,
-  payoutDialogTypeFor,
   rotRutListStateOf,
   type RotRutListFilter,
   type RotRutListState,
@@ -152,9 +151,6 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { invoiceRowStatus } from '@/lib/invoices/status-display'
 import { todayIsoStockholm, isPastDue } from '@/lib/dates/iso'
 
-const RotRutPayoutDialog = dynamic(
-  () => import('@/components/invoices/RotRutPayoutDialog'),
-)
 // "Skicka till inkasso (N)" opens on a click: loaded then, not with the list.
 const BulkHandoverDialog = dynamic(() => import('@/components/collections/BulkHandoverDialog').then((m) => m.BulkHandoverDialog))
 // "Bokför och skicka (N)" opens on a click: loaded then, not with the list.
@@ -476,27 +472,17 @@ export default function InvoicesPage() {
   // "Ny faktura" (and offert, proforma, självfaktura, copy) is its own page,
   // the one-screen editor at /invoices/new. Old links that opened the list's
   // dialog (?new=1, ?quote=1, ?copy=<id>: bookmarks, agent intents) are
-  // rewritten to it.
-  const legacyEditorHref = legacyListEditorHref(searchParams)
+  // rewritten to it. The ROT/RUT file dialog (?rot-rut=1) opens on its own page.
+  const legacyHref = searchParams.has('rot-rut')
+    ? '/invoices/rot-rut?new=1'
+    : legacyListEditorHref(searchParams)
   useEffect(() => {
-    if (legacyEditorHref) router.replace(legacyEditorHref)
-  }, [legacyEditorHref, router])
-  const showRotRutPayout = searchParams.has('rot-rut')
-  // Open/close handlers rewrite only their own keys: a hardcoded '/invoices'
-  // would destroy the ?status= view write-back (and any other params) every
-  // time a dialog opens or closes.
-  const invoicesUrl = (mutate: (params: URLSearchParams) => void) => {
-    const params = new URLSearchParams(searchParams.toString())
-    mutate(params)
-    const qs = params.toString()
-    return qs ? `${listPath}?${qs}` : listPath
-  }
+    if (legacyHref) router.replace(legacyHref)
+  }, [legacyHref, router])
   const openNewInvoice = () => router.push(newEditorHref())
   const openNewSelfBilled = () => router.push(newEditorHref({ type: 'self_billed' }))
   const openNewQuote = () => router.push(newEditorHref({ type: 'quote' }))
   const openNewProforma = () => router.push(newEditorHref({ type: 'proforma' }))
-  const closeRotRutPayout = () =>
-    router.replace(invoicesUrl((p) => p.delete('rot-rut')), { scroll: false })
 
   // Begäran om utbetalning (Lag 2009:194 8 §) only concerns companies selling
   // ROT/RUT-eligible work to consumers, so the action stays out of the header
@@ -504,7 +490,7 @@ export default function InvoicesPage() {
   // (the payout can never precede that invoice), or once ROT/RUT is opted into
   // in tax settings. Not scoped to the fiscal-year filter: a payout is claimed
   // the year after payment, so last year's invoices are exactly the relevant
-  // ones. ?rot-rut=1 keeps working regardless, so nothing is unreachable.
+  // ones.
   const showRotRutAction =
     !isQuotesList &&
     (rotRutEnabled ||
@@ -526,15 +512,6 @@ export default function InvoicesPage() {
         invoice.status !== 'cancelled' &&
         isPastDue(invoice.due_date, today),
     ))
-  // An installer who only invoices grön teknik lands on its list, not an
-  // empty ROT one.
-  // Every year's deduction invoices decide the dialog, not only the year on
-  // screen (an invoice without deduction lines adds nothing either way).
-  const rotRutPayoutType = useMemo(
-    () => payoutDialogTypeFor(registerFacts?.deductionLines.length ? registerFacts.deductionLines : invoices),
-    [invoices, registerFacts],
-  )
-
   // Invoice-register coverage (see lib/reports/invoice-register-coverage.ts):
   // a migrated or backfilled company has invoices that live only as verifikat,
   // so this list looks complete for periods it doesn't cover. One quiet attn
@@ -1287,7 +1264,7 @@ export default function InvoicesPage() {
             label: t('create_recurring'),
             icon: ArrowPathRoundedSquareIcon,
             description: t('create_recurring_desc'),
-            onSelect: () => router.push('/invoices/recurring'),
+            onSelect: () => router.push('/invoices/recurring?new=1'),
           } satisfies SplitButtonOption,
         ]
       : []),
@@ -1464,13 +1441,11 @@ export default function InvoicesPage() {
             {!isQuotesList && recurringEnabled && (
               <DropdownMenuItem onSelect={() => router.push('/invoices/recurring')}>
                 <ArrowPathRoundedSquareIcon className="h-4 w-4" />
-                {t('create_recurring')}
+                {t('recurring_list')}
               </DropdownMenuItem>
             )}
             {showRotRutAction && (
-              // The ROT/RUT overview (begäran, beslut, utbetalning, nekat
-              // belopp) has its own page; the file dialog still opens from
-              // ?rot-rut=1 here for existing links and the Att göra rows.
+              // Begäran, beslut, utbetalning and nekat belopp have their own page.
               <DropdownMenuItem onSelect={() => router.push('/invoices/rot-rut')}>
                 <DocumentArrowDownIcon className="h-4 w-4" />
                 {t('rot_rut_payout_action')}
@@ -1669,9 +1644,23 @@ export default function InvoicesPage() {
             description={t(isQuotesList ? 'quotes_empty_year_description' : 'empty_year_description')}
             onScopeChange={resetPaging}
           />
+        ) : rotRutFilter !== 'all' && searchScopedInvoices.some((invoice) => matchesTab(invoice, activeTab)) ? (
+          // The Skattereduktion filter hides them, so clearing it is the way on.
+          <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
+            <span>{t('rot_rut_filter_empty', { filter: t(rotRutFilterLabelKey(rotRutFilter)) })}</span>
+            <Button
+              variant="link"
+              onClick={() => {
+                setRotRutFilter('all')
+                resetPaging()
+              }}
+            >
+              {t('rot_rut_filter_clear')}
+            </Button>
+          </div>
         ) : (
           <DataListEmpty
-            icon={isQuotesList ? <DocumentTextIcon className="h-5 w-5" /> : <DocumentTextIcon className="h-5 w-5" />}
+            icon={<DocumentTextIcon className="h-5 w-5" />}
             title={t(
               isQuotesList
                 ? 'no_quotes_title'
@@ -2022,17 +2011,6 @@ export default function InvoicesPage() {
           shown={visibleCount}
           total={lineTotal}
           onMore={() => setVisibleCount((count) => count + SHOW_MORE_STEP)}
-        />
-      )}
-
-      {showRotRutPayout && (
-        <RotRutPayoutDialog
-          open
-          canWrite={canWrite}
-          initialType={rotRutPayoutType}
-          onOpenChange={(open) => {
-            if (!open) closeRotRutPayout()
-          }}
         />
       )}
 

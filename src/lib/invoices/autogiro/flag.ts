@@ -10,11 +10,7 @@
  * An enabled `autogiro` row in company_features (lib/company-features) opens
  * it for that company too.
  */
-import { companyFeatureOn, companyFeatureRollout } from '@/lib/company-features/rollout'
-
-export function autogiroRollout(): 'all' | string[] {
-  return companyFeatureRollout('autogiro')
-}
+import { companyFeatureOn } from '@/lib/company-features/rollout'
 
 /** Whether this company can set up Autogiro and write files for Bankgirot. */
 export function isAutogiroEnabled(companyId: string | null | undefined): boolean {

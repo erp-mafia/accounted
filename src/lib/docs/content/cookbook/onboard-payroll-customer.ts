@@ -150,13 +150,16 @@ curl -X PUT "https://app.accounted.se/api/v1/companies/$COMPANY_ID/employees/$EM
 
 Karensavdrag, sjuklön dag 2-14, day 15+ (Försäkringskassan), återinsjuknande and högriskskydd are derived from the dates; nothing to configure.
 
-**Worked days** for hourly staff, and for OB/shift premiums on anyone:
+**Worked days** for hourly staff, and for OB/shift premiums on anyone. A day with a break, or with two shifts, lists each shift in \`shifts\`: the time between them is not worked and gets no OB.
 
 \`\`\`bash
 curl -X PUT "https://app.accounted.se/api/v1/companies/$COMPANY_ID/employees/$EMPLOYEE_ID/worked-days" \\
   -H "Authorization: Bearer gnubok_sk_..." -H "Content-Type: application/json" \\
   -d '{ "days": [
-    { "work_date": "2026-08-03", "hours": 8, "start_time": "07:00", "end_time": "15:30" },
+    { "work_date": "2026-08-03", "hours": 8, "shifts": [
+      { "start_time": "07:00", "end_time": "11:30" },
+      { "start_time": "12:00", "end_time": "15:30" }
+    ] },
     { "work_date": "2026-08-04", "hours": 6.5, "start_time": "16:00", "end_time": "22:30" }
   ] }'
 \`\`\`

@@ -51,6 +51,26 @@ describe('proposeDraftSendLines', () => {
     expect(revenue({ vatTreatment: 'export' })).toEqual(['3305', '', '10000'])
   })
 
+  it('books a row under a VAT registration in another country on the accounts it is saved with', () => {
+    const under = (item: Partial<DraftVoucherInput['items'][number]>) =>
+      amounts(
+        proposeDraftSendLines(
+          input({ vatTreatment: 'foreign_registration', items: [{ line_type: 'product', quantity: 1, unit_price: 1000, ...item }] }),
+        ),
+      )
+    expect(under({ vat_rate: 0, revenue_account: '3112', vat_account: null })).toEqual([
+      ['1510', '1000', ''],
+      ['3112', '', '1000'],
+    ])
+    expect(under({ vat_rate: 25, revenue_account: '3110', vat_account: '2680' })).toEqual([
+      ['1510', '1250', ''],
+      ['3110', '', '1000'],
+      ['2680', '', '250'],
+    ])
+    // Without its accounts there is nothing to show, and nothing is guessed.
+    expect(under({ vat_rate: 25 })).toEqual([])
+  })
+
   it('splits revenue and VAT per rate', () => {
     const lines = proposeDraftSendLines(
       input({
@@ -250,6 +270,29 @@ describe('proposeDraftCashLines (kontantfaktura, crm#1281)', () => {
     expect(byAccount['1510']).toBeUndefined()
     expect(byAccount['1513'].debit_amount).toBeGreaterThan(0)
     expect(byAccount['1930'].debit_amount + byAccount['1513'].debit_amount).toBe(1250)
+  })
+
+  it('under kontantmetoden shows the first step of a ROT row: what the customer paid, with its öre, and no 1513', () => {
+    // 550 + 137,50 moms, 30 % ROT in whole kronor (206): the customer pays 688 - 206.
+    const row = { line_type: 'product' as const, quantity: 1, unit_price: 550, vat_rate: 25, deduction_type: 'rot' as const, work_type: 'bygg' }
+    const lines = cash(proposeDraftCashLines(input({ items: [row], oreRounding: true }), '1930', { deferDeductionShare: true }))
+    expect(lines).toEqual([
+      ['1930', 482, 0],
+      ['3001', 0, 385.2],
+      ['2611', 0, 96.3],
+      ['3740', 0, 0.5],
+    ])
+  })
+
+  it("shows the form's öresavrundning on 3740, as the payment at issue books it", () => {
+    // 2000 + 450 net, 612,50 moms: 3 062,50 is paid with 3 063.
+    expect(cash(proposeDraftCashLines(input({ oreRounding: true }), '1930'))).toEqual([
+      ['1930', 3063, 0],
+      ['3001', 0, 2450],
+      ['2611', 0, 612.5],
+      ['3740', 0, 0.5],
+    ])
+    expect(cash(proposeDraftCashLines(input({ oreRounding: false }), '1930'))[0]).toEqual(['1930', 3062.5, 0])
   })
 
   it('shows nothing for a foreign currency or without a priced row', () => {

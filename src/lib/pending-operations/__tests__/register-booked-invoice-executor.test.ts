@@ -55,7 +55,7 @@ function books(voucherStatus = 'posted') {
     // The atomic claim, then the terminal status write.
     pending_operations: { data: { id: 'op-1' } },
     customers: { data: { id: CUSTOMER_ID, name: 'Testkund AB', email: null } },
-    company_settings: { data: { invoice_prefix: null, next_invoice_number: 2001, send_invoice_reminders: true, accounting_method: 'accrual' } },
+    company_settings: { data: { invoice_prefix: null, next_invoice_number: 2001, send_invoice_reminders: true, accounting_method: 'accrual', entity_type: 'aktiebolag' } },
     journal_entries: {
       data: { id: VOUCHER_ID, voucher_series: 'B', voucher_number: 45, entry_date: '2026-03-02', description: 'Kundfaktura 1023', status: voucherStatus, source_type: 'import' },
     },

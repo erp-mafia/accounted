@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { buildMappingTargets } from '../lib/mapping-targets'
-import { suggestMappings, validateMappings, isValidBASRange } from '@/lib/import/account-mapper'
+import { suggestMappings, isValidBASRange } from '@/lib/import/account-mapper'
 import { classifyAccount } from '@/lib/bookkeeping/account-classifier'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 
@@ -47,7 +47,6 @@ describe('guided import: resolving a source account the target chart lacks', () 
     expect(mapping.targetAccount).toBe('4599')
     expect(mapping.targetName).toBe('Justering inköp')
     expect(mapping.matchType).toBe('bas_range')
-    expect(validateMappings([mapping]).valid).toBe(true)
   })
 
   // The other route to the same screen: an account referenced by #TRANS/#IB
@@ -59,7 +58,6 @@ describe('guided import: resolving a source account the target chart lacks', () 
 
     expect(mapping.targetAccount).toBe('4599')
     expect(mapping.matchType).toBe('bas_range')
-    expect(validateMappings([mapping]).valid).toBe(true)
   })
 
   // The type the created account gets is derived from the number range by
@@ -78,7 +76,6 @@ describe('guided import: resolving a source account the target chart lacks', () 
 
     expect(mapping.targetAccount).toBe('')
     expect(isValidBASRange('9100')).toBe(false)
-    expect(validateMappings([mapping])).toMatchObject({ valid: false, unmappedAccounts: ['9100'] })
   })
 
   // A company that already renamed the account keeps its own row as the

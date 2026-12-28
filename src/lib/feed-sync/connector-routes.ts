@@ -40,8 +40,8 @@ const RATE_LIMIT_DISCONNECT = { maxRequests: 10, windowMs: 60_000 }
  */
 export const MANUAL_SYNC_BUDGET_MS = 240_000
 
-const LOCKED_MESSAGE = 'En synkronisering pågår redan. Försök igen om en stund.'
-const SYNC_FAILED_MESSAGE = 'Synkroniseringen misslyckades. Försök igen.'
+const LOCKED_MESSAGE = 'En hämtning pågår redan. Försök igen om en stund.'
+const SYNC_FAILED_MESSAGE = 'Hämtningen misslyckades. Försök igen.'
 
 /** What every connector's sync answers; extra counts pass through to the panel. */
 export interface FeedSyncSummary {

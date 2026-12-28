@@ -1,5 +1,13 @@
 import { isUnsafeUrlError, safeFetch } from '@/lib/http/safe-fetch'
-import type { ShopifyOrder, ShopifyOrderTransaction, ShopifyPayout, ShopifyShopInfo } from '../types'
+import type {
+  ShopifyMoneyBag,
+  ShopifyOrder,
+  ShopifyOrderTransaction,
+  ShopifyPayout,
+  ShopifyRefundPart,
+  ShopifyShopInfo,
+  ShopifyTaxLine,
+} from '../types'
 import { sleep } from '@/lib/utils'
 
 /**
@@ -248,6 +256,13 @@ export async function createShopifySession(
 
 /** GraphQL error code Shopify uses for a missing scope or a protected-data refusal. */
 const ACCESS_DENIED_CODE = 'ACCESS_DENIED'
+const THROTTLED_CODE = 'THROTTLED'
+/** Codes of a request the shop never answered: throttled to the end, or refused by our own URL guards. */
+const NO_ANSWER_CODES: ReadonlySet<string> = new Set([
+  THROTTLED_CODE,
+  INVALID_SHOP_DOMAIN_CODE,
+  UNSAFE_SHOP_URL_CODE,
+])
 
 interface GraphQLErrorShape {
   message?: string
@@ -330,9 +345,9 @@ async function requestGraphQL<T>(
     } | null
 
     if (body?.errors && body.errors.length > 0) {
-      const throttled = body.errors.some((e) => e.extensions?.code === 'THROTTLED')
+      const throttled = body.errors.some((e) => e.extensions?.code === THROTTLED_CODE)
       if (throttled && attempt < RETRY_DELAYS_MS.length) {
-        lastError = new ShopifyApiError('Shopify API throttled', 0, 'THROTTLED')
+        lastError = new ShopifyApiError('Shopify API throttled', 0, THROTTLED_CODE)
         await sleep(RETRY_DELAYS_MS[attempt])
         continue
       }
@@ -376,8 +391,8 @@ async function requestGraphQL<T>(
  * lines, line items and shipping lines carry the booking underlag (per-rate
  * VAT, line snapshot). cancelledAt says the store cancelled the order; it
  * needs no scope beyond read_orders, so both queries ask for it. Refunds come
- * inline (plain list, not a connection), so no per-order follow-up requests
- * are needed.
+ * inline (plain list, not a connection); the lines of a refund are read apart,
+ * and only where its VAT split needs them (listRefundParts).
  *
  * Shopify counts addresses as protected customer data (the protected field
  * "Address", level 2, covering billing and shipping alike). A store that
@@ -668,6 +683,127 @@ export async function listOrderTransactions(
       if (!node?.legacyResourceId || !Array.isArray(node.transactions)) continue
       if (node.transactions.length > SHOPIFY_TRANSACTIONS_PER_ORDER) continue
       read.set(node.legacyResourceId, node.transactions)
+    }
+  }
+  return read
+}
+
+/** Refunded product lines read per refund; a refund with more is left unread. */
+export const SHOPIFY_REFUND_LINES_PAGE = 25
+/** Refunded shipping lines read per refund. */
+export const SHOPIFY_REFUND_SHIPPING_LINES_PAGE = 5
+/**
+ * Refunds per request. Each costs about 65 points (the refund, 2 + 25 lines
+ * and 2 + 5 shipping lines, each with the order line it returns), so five stay
+ * near 325, far from the 1000-point ceiling.
+ */
+export const SHOPIFY_REFUNDS_PER_REQUEST = 5
+
+const REFUND_PARTS_QUERY = `
+query RefundParts($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on Refund {
+      legacyResourceId
+      refundLineItems(first: ${SHOPIFY_REFUND_LINES_PAGE}) {
+        pageInfo { hasNextPage }
+        nodes {
+          subtotalSet { shopMoney { amount currencyCode } }
+          totalTaxSet { shopMoney { amount currencyCode } }
+          lineItem { taxLines { ratePercentage priceSet { shopMoney { amount currencyCode } } } }
+        }
+      }
+      refundShippingLines(first: ${SHOPIFY_REFUND_SHIPPING_LINES_PAGE}) {
+        pageInfo { hasNextPage }
+        nodes {
+          subtotalAmountSet { shopMoney { amount currencyCode } }
+          taxAmountSet { shopMoney { amount currencyCode } }
+          shippingLine { taxLines { ratePercentage priceSet { shopMoney { amount currencyCode } } } }
+        }
+      }
+    }
+  }
+}`
+
+/**
+ * An error on one refund, or on its lines, leaves that refund unread, not the
+ * request failed: a refund Shopify cannot answer for must not stop the feed.
+ */
+const REFUND_PART_FIELDS = ['nodes'] as const
+
+interface RefundPartsNode {
+  legacyResourceId?: string
+  refundLineItems?: {
+    pageInfo: { hasNextPage: boolean }
+    nodes: Array<{
+      subtotalSet: ShopifyMoneyBag
+      totalTaxSet: ShopifyMoneyBag
+      lineItem: { taxLines: ShopifyTaxLine[] }
+    }>
+  } | null
+  refundShippingLines?: {
+    pageInfo: { hasNextPage: boolean }
+    nodes: Array<{
+      subtotalAmountSet: ShopifyMoneyBag
+      taxAmountSet: ShopifyMoneyBag
+      shippingLine: { taxLines: ShopifyTaxLine[] }
+    }>
+  } | null
+}
+
+/**
+ * The lines the given refunds (numeric ids) take back, keyed by refund id:
+ * which goods and shipping were returned, with the VAT Shopify paid back on
+ * each. A refund missing from the map was not read (deleted since, more lines
+ * than one page, or an error on its lines); the caller leaves its VAT split
+ * to a person.
+ *
+ * Needs read_orders only, which the orders page just used. A request Shopify
+ * answers with an error code (ACCESS_DENIED, too costly, an error of its own)
+ * leaves its refunds unread: listed again it may answer the same, and one
+ * refund would hold up every order after it. ACCESS_DENIED must not surface
+ * either way, for the reason listOrderTransactions gives. No answer (network,
+ * HTTP status, NO_ANSWER_CODES) throws, so the page is listed again.
+ */
+export async function listRefundParts(
+  session: ShopifySession,
+  refundIds: readonly string[],
+): Promise<Map<string, ShopifyRefundPart[]>> {
+  const read = new Map<string, ShopifyRefundPart[]>()
+  for (let start = 0; start < refundIds.length; start += SHOPIFY_REFUNDS_PER_REQUEST) {
+    const ids = refundIds
+      .slice(start, start + SHOPIFY_REFUNDS_PER_REQUEST)
+      .map((id) => `gid://shopify/Refund/${id}`)
+    let data: { nodes: Array<RefundPartsNode | null> }
+    try {
+      data = (
+        await requestGraphQL<{ nodes: Array<RefundPartsNode | null> }>(
+          session,
+          REFUND_PARTS_QUERY,
+          { ids },
+          REFUND_PART_FIELDS,
+        )
+      ).data
+    } catch (error) {
+      if (error instanceof ShopifyApiError && error.code !== null && !NO_ANSWER_CODES.has(error.code)) continue
+      throw error
+    }
+    for (const node of data.nodes ?? []) {
+      const goods = node?.refundLineItems
+      const shipping = node?.refundShippingLines
+      if (!node?.legacyResourceId || !goods || !shipping) continue
+      if (goods.pageInfo.hasNextPage || shipping.pageInfo.hasNextPage) continue
+      read.set(node.legacyResourceId, [
+        ...goods.nodes.map((line) => ({
+          subtotalSet: line.subtotalSet,
+          taxSet: line.totalTaxSet,
+          taxLines: line.lineItem.taxLines,
+        })),
+        ...shipping.nodes.map((line) => ({
+          subtotalSet: line.subtotalAmountSet,
+          taxSet: line.taxAmountSet,
+          taxLines: line.shippingLine.taxLines,
+        })),
+      ])
     }
   }
   return read

@@ -29,8 +29,9 @@
  * account backfill.
  */
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { roundOre } from '@/lib/money'
+import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { backfillStandardBASAccounts } from '@/lib/bookkeeping/account-backfill'
+import { isSupplierInvoiceRoundingItem } from '@/lib/bookkeeping/supplier-invoice-rounding-item'
 import {
   coerceDimensionsBag,
   dimensionsBagKey,
@@ -48,12 +49,16 @@ import { reverseChargeAccountRefusal } from '@/lib/supplier-invoices/create'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import {
+  foreignRegistrationVat,
   groupReverseChargeByRate,
+  isForeignRegistrationPurchase,
   reverseChargeDeductionRowConflict,
   reverseChargeDeductionShareOf,
   reverseChargeNonDeductibleVat,
 } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
-import type { SupplierInvoiceItem } from '@/types'
+import { swedishAccountRefusal } from '@/lib/supplier-invoices/vat-registration'
+import { isSelfAssessedPurchase, type RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
+import type { Currency, SupplierInvoiceItem, VatTreatment } from '@/types'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -65,6 +70,8 @@ interface InvoiceRow {
   currency?: string | null
   exchange_rate?: number | string | null
   reverse_charge?: boolean | null
+  vat_treatment: VatTreatment
+  registration_purchase?: RegistrationPurchase | null
 }
 
 interface ItemRow {
@@ -212,7 +219,7 @@ export async function moveSupplierInvoiceItemAccount(
 
   const { data: invoice, error: invoiceError } = await supabase
     .from('supplier_invoices')
-    .select('id, status, registration_journal_entry_id, default_dimensions, currency, exchange_rate, reverse_charge')
+    .select('id, status, registration_journal_entry_id, default_dimensions, currency, exchange_rate, reverse_charge, vat_treatment, registration_purchase')
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -264,16 +271,46 @@ export async function moveSupplierInvoiceItemAccount(
       details: { ...accountRefusal.details, field: 'account_number', supplier_invoice_item_id: itemId },
     }
   }
+  // A purchase reported in another country cannot move to an account the
+  // Swedish momsdeklaration reads: the same refusal as at registration.
+  const foreignPurchase = isForeignRegistrationPurchase(inv)
+  const swedishAccount = foreignPurchase
+    ? await swedishAccountRefusal(supabase, companyId, [{ account_number: accountNumber }])
+    : null
+  if (swedishAccount) {
+    return {
+      ...swedishAccount,
+      details: { ...swedishAccount.details, field: 'account_number', supplier_invoice_item_id: itemId },
+    }
+  }
 
-  // A reverse-charge line that deducts only part of its fiktiv moms booked
-  // the rest on its cost line (reverseChargeNonDeductibleVat): the move takes
-  // it along, and an account that reports ruta 20-24 itself cannot carry it,
-  // the same refusal as at registration (reverseChargeDeductionRefusal).
-  const invoiceItems = chart ? await reverseChargeInvoiceItems(ctx, supplierInvoiceId) : null
+  const selfAssessedAbroad = foreignPurchase && inv.registration_purchase != null && isSelfAssessedPurchase(inv.registration_purchase)
+  // There the öresavrundning is the one row without VAT of its own, and which
+  // rows have it was settled when the invoice was saved: a row that moved onto
+  // or off its account would be credited otherwise than it was booked.
+  const isRounding = (account: string) =>
+    isSupplierInvoiceRoundingItem({ account_number: account, vat_rate: 0 }, Number(row.line_total), inv.currency ?? 'SEK')
+  if (selfAssessedAbroad && isRounding(row.account_number) !== isRounding(accountNumber)) {
+    return {
+      ok: false,
+      code: 'SI_VAT_REGISTRATION_ROW_VAT',
+      details: { field: 'account_number', reason: 'rounding_row', account_number: accountNumber, supplier_invoice_item_id: itemId },
+      messageSv: `Öresavrundningen har ingen moms, men det har fakturans andra rader. Raden kan därför inte flyttas ${isRounding(accountNumber) ? 'till' : 'från'} konto ${ORE_ROUNDING_ACCOUNT}.`,
+      messageEn: `The rounding line carries no VAT and the invoice's other lines do, so this line cannot move ${isRounding(accountNumber) ? 'to' : 'from'} account ${ORE_ROUNDING_ACCOUNT}.`,
+    }
+  }
+
+  // A line that deducts only part of the moms the company assesses itself
+  // booked the rest on its cost line (reverseChargeNonDeductibleVat): the move
+  // takes it along, and under Swedish reverse charge an account that reports
+  // ruta 20-24 itself cannot carry it, the same refusal as at registration
+  // (reverseChargeDeductionRefusal).
+  const selfAssessed = chart !== null || selfAssessedAbroad
+  const invoiceItems = selfAssessed ? await selfAssessedInvoiceItems(ctx, supplierInvoiceId) : null
   const deducting = invoiceItems?.find((item) => item.id === itemId)
   // The row read above must be among them: a move that cannot see its own
   // row's share would move the net alone and leave the rest behind.
-  if (chart && (!invoiceItems || !deducting)) return { ok: false, code: 'SI_ITEM_ACCOUNT_UPDATE_FAILED' }
+  if (selfAssessed && (!invoiceItems || !deducting)) return { ok: false, code: 'SI_ITEM_ACCOUNT_UPDATE_FAILED' }
   if (
     chart &&
     deducting &&
@@ -307,11 +344,18 @@ export async function moveSupplierInvoiceItemAccount(
     try {
       const exchangeRate = inv.exchange_rate == null ? null : Number(inv.exchange_rate)
       bookedSek = toSekOrThrow(Number(row.line_total), inv.currency ?? 'SEK', exchangeRate)
-      if (chart && invoiceItems && deducting) {
-        const nonDeductible = reverseChargeNonDeductibleVat(
-          groupReverseChargeByRate(invoiceItems, chart, (item) => item.account_number, inv.currency ?? 'SEK', exchangeRate),
-        )
-        bookedSek = roundOre(bookedSek + (nonDeductible.byItem.get(deducting) ?? 0))
+      if (invoiceItems && deducting) {
+        const nonDeductible = chart
+          ? reverseChargeNonDeductibleVat(
+              groupReverseChargeByRate(invoiceItems, chart, (item) => item.account_number, inv.currency ?? 'SEK', exchangeRate),
+            ).byItem
+          : foreignRegistrationVat(
+              { currency: (inv.currency ?? 'SEK') as Currency, registration_purchase: inv.registration_purchase },
+              invoiceItems,
+              exchangeRate,
+              '',
+            ).nonDeductible
+        bookedSek = roundOre(bookedSek + (nonDeductible.get(deducting) ?? 0))
       }
     } catch (err) {
       if (!(err instanceof SupplierInvoiceFxRateMissingError)) throw err
@@ -413,14 +457,14 @@ export async function moveSupplierInvoiceItemAccount(
 }
 
 /**
- * Every row of a reverse-charge invoice, as the registration booked them:
- * the share of one row's fiktiv moms it does not deduct is computed with its
- * rate group (reverseChargeNonDeductibleVat). Read whole (all columns, past
+ * Every row of an invoice whose moms the company assesses itself, as the
+ * registration booked them: the share of one row's moms it does not deduct is
+ * computed with its rate group (reverseChargeNonDeductibleVat). Read whole (all columns, past
  * PostgREST's row cap), so a release whose migration is still on its way
  * reads what the table has. Null when the read fails: the caller then
  * refuses rather than move a line short.
  */
-async function reverseChargeInvoiceItems(
+async function selfAssessedInvoiceItems(
   ctx: OperationContext,
   supplierInvoiceId: string,
 ): Promise<SupplierInvoiceItem[] | null> {

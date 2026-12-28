@@ -6,6 +6,7 @@
 import { createEvents, type EventAttributes, type DateArray } from 'ics'
 import type { Deadline, Invoice } from '@/types'
 import { stockholmWallTimeToUtc } from '@/lib/dates/iso'
+import { invoiceDisplayNumber } from '@/lib/invoices/display'
 
 export interface FeedOptions {
   includeTaxDeadlines: boolean
@@ -132,7 +133,7 @@ function generateInvoiceEvents(invoices: Invoice[]): EventAttributes[] {
 
     const event: EventAttributes = {
       uid: getEventUID('invoice', invoice.id),
-      title: `Faktura #${invoice.invoice_number} - ${customerName}`,
+      title: `Faktura #${invoiceDisplayNumber(invoice)} - ${customerName}`,
       start: dateToArray(invoice.due_date),
       duration: { days: 1 },
       description: formatInvoiceDescription(invoice),

@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
+// A supplier's own open credit is read in its own module, tested in
+// supplier-open-credit.test.ts; no voucher here registers one.
+vi.mock('@/lib/invoices/supplier-open-credit', () => ({ openCreditRegistrationIds: vi.fn(async () => new Set()) }))
 // The registration-first rule (defer_invoice_booking) has its own suites
 // (registration-first.test.ts and the deferred-door tests); here no invoice
 // needs its registration booked first.

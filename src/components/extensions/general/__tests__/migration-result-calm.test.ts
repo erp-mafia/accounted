@@ -92,7 +92,7 @@ describe('a finished import whose noted records all came in', () => {
   it('says when a verifikat may belong to another invoice too, instead of that none was found', () => {
     const text = words(result(review([issue({ error_code: 'MIGRATION_REGISTRATION_AMBIGUOUS' })], { missing: 0, noted: 1 }), everyRecordIn))
     expect(text).toContain('Verifikatet kan höra till fler än en faktura, så vi lät bli att koppla. Titta om samma faktura finns två gånger.')
-    expect(text).not.toContain('inget säkert verifikat')
+    expect(text).not.toContain('inget verifikat som säkert')
   })
 
   it('points a paid invoice at the verifikat it already has, by the names on that page', () => {

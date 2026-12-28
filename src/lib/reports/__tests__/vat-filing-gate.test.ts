@@ -296,7 +296,7 @@ describe('rcBasisGapAdvisoryFinding', () => {
     // collective rättelse) or moms-only corrections: the message names neither.
     expect(message).toContain('basbeloppet finns i ett annat verifikat i perioden')
     expect(message).toContain('markera varningen som granskad')
-    expect(message).toContain('Korrigera inte verifikationerna i listan')
+    expect(message).toContain('Rätta inte verifikationerna i listan')
     expect(message).toContain('räknas basbeloppet två gånger')
     expect(message).not.toMatch(/[\u2013\u2014]/)
     expect(rcBasisGapAdvisoryFinding(1).status).toBe('WARNING')
@@ -351,8 +351,8 @@ describe('rcBasisGapFinding', () => {
   it('uses singular and plural Swedish wording', () => {
     expect(rcBasisGapFinding(1).message).toContain('1 verifikation i perioden')
     expect(rcBasisGapFinding(5).message).toContain('5 verifikationer i perioden')
-    expect(rcBasisGapFinding(1).message).toContain('Korrigera verifikationen')
-    expect(rcBasisGapFinding(5).message).toContain('Korrigera verifikationerna')
+    expect(rcBasisGapFinding(1).message).toContain('Rätta verifikationen')
+    expect(rcBasisGapFinding(5).message).toContain('Rätta verifikationerna')
   })
 
 })

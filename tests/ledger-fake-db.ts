@@ -217,7 +217,7 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
   const periodOf = (companyId: unknown, periodId: unknown) =>
     rowsOf('fiscal_periods').find((p) => p.id === periodId && p.company_id === companyId)
 
-  /** Port of result_closing_entry_ids (migration 20261219153000). */
+  /** Port of result_closing_entry_ids (migration 20261226130500). */
   function resultClosingEntryIds(companyId: unknown, periodId: unknown): string[] {
     const period = periodOf(companyId, periodId)
     if (!period) return []
@@ -226,6 +226,7 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
     if (linked) ids.add(String(linked.id))
     const isResult = (account: string) => account >= '3' && account < '9'
     const isEquity = (account: string) => ['2099', '2019', '2069'].includes(account)
+    const isInternal = (account: string) => /^9\d{3}$/.test(account)
     const byEntry = linesByEntry()
     const periodEnd = String(period.period_end)
     const closingDays = periodEnd.endsWith('-02-29') ? [periodEnd, `${periodEnd.slice(0, 4)}-02-28`] : [periodEnd]
@@ -235,7 +236,7 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
       const accounts = (byEntry.get(entry.id) ?? []).map((line) => String(line.account_number))
       if (accounts.length === 0) continue
       if (
-        accounts.every((a) => isResult(a) || isEquity(a)) &&
+        accounts.every((a) => isResult(a) || isInternal(a) || isEquity(a)) &&
         accounts.some(isEquity) &&
         accounts.some(isResult)
       ) {

@@ -450,51 +450,32 @@ export async function createDebitFile(
   const total = roundOre(ready.reduce((sum, d) => sum + d.amount, 0))
   const dates = ready.map((d) => d.debit_date).sort()
 
-  // The debits first: the one-live-debit index refuses an invoice another
-  // request wrote a moment ago, before any file exists.
-  const { data: inserted, error: debitError } = await supabase
-    .from('autogiro_debits')
-    .insert(
-      ready.map((d) => ({
-        company_id: companyId,
-        invoice_id: d.invoice_id,
-        mandate_id: d.mandate_id,
-        payer_number: d.payer_number,
-        amount: d.amount,
-        debit_date: d.debit_date,
-        reference: d.reference,
-        status: 'sent',
-      })),
-    )
-    .select('id')
-  if (debitError) {
-    if ((debitError as { code?: string }).code === '23505') return { ok: false, code: 'AUTOGIRO_DEBIT_ALREADY_LIVE' }
-    throw debitError
-  }
-  const debitIds = ((inserted ?? []) as Array<{ id: string }>).map((r) => r.id)
-
+  // The file and its debits in one step (create_autogiro_debit_file): a debit
+  // without its file can neither be uploaded nor withdrawn. The one-live-debit
+  // index refuses an invoice another request wrote a moment ago, file and all.
   const filename = `autogiro-betalningar-${input.today}.txt`
-  const { data: file, error: fileError } = await supabase
-    .from('autogiro_files')
-    .insert({
-      company_id: companyId,
-      direction: 'to_bankgirot',
-      kind: 'debits',
+  const { data: fileId, error } = await supabase.rpc('create_autogiro_debit_file', {
+    p_company_id: companyId,
+    p_user_id: userId,
+    p_file: {
       filename,
       file_hash: sha256(content),
       content,
       summary: { debits: ready.length, total, first_date: dates[0], last_date: dates[dates.length - 1] },
-      created_by: userId,
-    })
-    .select('id')
-    .single()
-  if (fileError) {
-    await supabase.from('autogiro_debits').update({ status: 'cancelled', status_text: AUTOGIRO_STATUS_TEXT.withdrawn }).in('id', debitIds)
-    throw fileError
+    },
+    p_debits: ready.map((d) => ({
+      invoice_id: d.invoice_id,
+      mandate_id: d.mandate_id,
+      payer_number: d.payer_number,
+      amount: d.amount,
+      debit_date: d.debit_date,
+      reference: d.reference,
+    })),
+  })
+  if (error) {
+    if (error.code === '23505') return { ok: false, code: 'AUTOGIRO_DEBIT_ALREADY_LIVE' }
+    throw error
   }
-  const fileId = (file as { id: string }).id
-  const { error: linkError } = await supabase.from('autogiro_debits').update({ file_id: fileId }).in('id', debitIds).eq('company_id', companyId)
-  if (linkError) throw linkError
 
   return { ok: true, file: { id: fileId, filename }, debits: ready.length, total, skipped }
 }

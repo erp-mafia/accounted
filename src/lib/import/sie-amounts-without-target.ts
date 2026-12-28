@@ -169,5 +169,5 @@ export function sieAmountsWithoutTargetSentence(rows: readonly SIEAccountWithout
   const one = rows.length === 1
   return `${one ? 'Ett konto' : `${rows.length} konton`} med belopp i SIE-filen saknar målkonto: ${named}${more}. ` +
     'Utan målkonto kan beloppen varken bokföras eller stämmas av mot bokföringen. ' +
-    `Välj målkonto för ${one ? 'kontot' : 'kontona'} i kontomappningen och starta importen igen.`
+    `Välj målkonto för ${one ? 'kontot' : 'kontona'} i kontokopplingen och starta importen igen.`
 }

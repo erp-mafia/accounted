@@ -1883,7 +1883,7 @@ const SWITCH_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör ka
 const SWITCH_ADMIN_MESSAGE_EN = 'Only the company\'s owner or an administrator can turn bank accounts on and off.'
 /** Also sent as the refusal's issue: an English reader gets the sentence from there, not the code's general one. */
 const LAST_ACCOUNT = {
-  message_sv: 'Det här är det enda konto som hämtas från banken. Koppla bort banken om inget konto ska hämtas.',
+  message_sv: 'Det här är det enda konto som hämtas från banken. Koppla från banken om inget konto ska hämtas.',
   message_en: 'This is the only account fetched from the bank. Disconnect the bank if no account should be fetched.',
 }
 /** The code's own text asks the reader to open the account picker again, which a switch does not have. */

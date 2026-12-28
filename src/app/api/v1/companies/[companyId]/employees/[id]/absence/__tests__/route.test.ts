@@ -229,6 +229,66 @@ describe('PUT /api/v1/companies/:companyId/employees/:id/absence', () => {
     expect((await res.json()).data.preview).toMatchObject({ count: 1, days: [{ hours: 10 }] })
   })
 
+  it('says why a sick Saturday registered nothing, for real and on a dry run', async () => {
+    for (const query of ['', '?dry_run=true']) {
+      const mock = createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        employees: { data: { id: EMPLOYEE_ID }, error: null },
+      })
+      mockServiceClient.mockReturnValue(mock.supabase)
+      const res = await putAbsence(
+        makeRequest(
+          `https://x.test/api/v1/companies/${COMPANY_ID}/employees/${EMPLOYEE_ID}/absence${query}`,
+          { method: 'PUT', body: JSON.stringify({ from: '2026-03-07', to: '2026-03-07', absence_type: 'sick' }) },
+        ),
+        absenceParams(COMPANY_ID, EMPLOYEE_ID),
+      )
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect((query ? body.data.preview : body.data).count).toBe(0)
+      expect(body.meta.warnings).toEqual([
+        expect.objectContaining({
+          code: 'ABSENCE_WEEKENDS_SKIPPED',
+          message_en: 'No absence was registered: every date is a Saturday or Sunday (2026-03-07), and weekends are skipped.',
+          details: { skipped_dates: ['2026-03-07'] },
+          remediation: expect.objectContaining({ args: { include_weekends: true } }),
+        }),
+      ])
+      expect(mock.findCall('salary_absence_days', 'upsert')).toBeUndefined()
+    }
+  })
+
+  it('names the weekend it left out of a longer range, and nothing when there is none', async () => {
+    const put = async (to: string, more: Record<string, unknown> = {}) => {
+      mockServiceClient.mockReturnValue(
+        createTableMockSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          employees: { data: { id: EMPLOYEE_ID }, error: null },
+        }).supabase,
+      )
+      const res = await putAbsence(
+        makeRequest(
+          `https://x.test/api/v1/companies/${COMPANY_ID}/employees/${EMPLOYEE_ID}/absence?dry_run=true`,
+          { method: 'PUT', body: JSON.stringify({ ...validBody, to, ...more }) },
+        ),
+        absenceParams(COMPANY_ID, EMPLOYEE_ID),
+      )
+      return res.json()
+    }
+    const overWeekend = await put('2026-03-09')
+    expect(overWeekend.data.preview.count).toBe(6)
+    expect(overWeekend.meta.warnings[0].details).toEqual({ skipped_dates: ['2026-03-07', '2026-03-08'] })
+    expect((await put('2026-03-06')).meta.warnings).toBeUndefined()
+
+    // Asked for, it is no news: unless it leaves nothing to register.
+    const weekdaysOnly = await put('2026-03-09', { include_weekends: false })
+    expect(weekdaysOnly.data.preview.count).toBe(6)
+    expect(weekdaysOnly.meta.warnings).toBeUndefined()
+    const saturday = await put('2026-03-07', { from: '2026-03-07', include_weekends: false })
+    expect(saturday.data.preview.count).toBe(0)
+    expect(saturday.meta.warnings[0].code).toBe('ABSENCE_WEEKENDS_SKIPPED')
+  })
+
   it('rejects from > to with 400', async () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({

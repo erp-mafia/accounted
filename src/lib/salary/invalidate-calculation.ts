@@ -287,6 +287,8 @@ const CALCULATION_EMPLOYEE_COLUMNS = [
   'vaxa_stod_end',
   'regional_support',
   'sports_compensation',
+  'foreign_social_insurance_from',
+  'foreign_social_insurance_to',
 ] as const
 
 /** True when the write changes a column the calculation reads: a form saves every field, changed or not. */

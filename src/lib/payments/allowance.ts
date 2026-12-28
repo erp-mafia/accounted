@@ -165,16 +165,15 @@ function escapeHtml(value: string): string {
  * Fler betalningar. A company with a payer (lib/usage/paying.ts) opens the
  * charge for payments above what is included at once: the dialog stated the
  * price, and the click is the acceptance (openBankPaymentsCharge). The
- * request is still stored, handled, and support gets a notice. A company
- * without a payer, or one whose charge is already open (it is at the safety
- * ceiling), asks: the request is stored and support is mailed with what an
+ * request is still stored, handled, and support is not mailed: nothing is
+ * left to do. A company without a payer, or one whose charge is already
+ * open (it is at the safety ceiling), asks: the request is stored and support is mailed with what an
  * operator needs to decide (company, org number, who asked, this month's
  * usage, the number wanted and the message), refused while the company has
  * an open request younger than a day. Written as the service role: a
  * browser session cannot write either table. When the mail of a request
  * cannot be sent the row is removed again, so the person can try later
- * instead of waiting on a request nobody saw; the notice of an opened charge
- * is best effort, since nothing waits on it.
+ * instead of waiting on a request nobody saw.
  */
 export async function requestMoreBankPayments(
   service: SupabaseClient,
@@ -239,8 +238,7 @@ export async function requestMoreBankPayments(
   }
 
   // Asked, not opened: no payer (a subscription is needed first), or the charge is open and the safety ceiling is reached.
-  const footer = 'Höj taket i company_bank_payment_allowances och sätt handled_at på förfrågan.'
-  const result = await emailService.sendEmail(allowanceMail(actor, companyRow, usage, input, row.id, footer, 'Fler betalningar'))
+  const result = await emailService.sendEmail(allowanceMail(actor, companyRow, usage, input, row.id))
   if (!result.success) {
     actor.log.error('bank payment allowance request mail failed', new Error(result.error ?? 'unknown'), { requestId: row.id })
     const { error: removeError } = await service.from('bank_payment_allowance_requests').delete().eq('id', row.id).eq('company_id', actor.companyId)
@@ -257,8 +255,7 @@ export async function requestMoreBankPayments(
  * who clicked. An open row at an older, lower price (one that no longer
  * covers today's) is closed first: one open row per company and kind. The
  * request is stored as handled, together with any earlier one still open,
- * the people who decide about the charge get a receipt, and support gets a
- * notice.
+ * and the people who decide about the charge get a receipt.
  */
 async function openBankPaymentsCharge(
   service: SupabaseClient,
@@ -311,19 +308,6 @@ async function openBankPaymentsCharge(
 
   await sendUsageChargeReceipt(service, actor, 'on', { kind: 'bank_payment', included: usage.included_payments, unitPriceOre: usage.unit_price_ore }, payer)
 
-  // A notice, not a question: the charge is open whatever happens to the mail.
-  try {
-    const emailService = await getEmailService()
-    if (emailService.isConfigured()) {
-      const companyRow = await readCompanyLabel(service, actor.companyId)
-      const footer = `Avgiften öppnades direkt: ${formatOre(usage.unit_price_ore)} st över ${usage.included_payments} i månaden. Inget att göra.`
-      const result = await emailService.sendEmail(allowanceMail(actor, companyRow, usage, input, row.id, footer, 'Fler betalningar öppnade'))
-      if (!result.success) actor.log.warn('bank payment charge notice not sent', { requestId: row.id, error: result.error ?? 'unknown' })
-    }
-  } catch (error) {
-    actor.log.warn('bank payment charge notice not sent', { requestId: row.id, error: error instanceof Error ? error.message : String(error) })
-  }
-
   const after = await getBankPaymentsUsage(service, actor.companyId)
   return { ok: true, data: { request_id: row.id, created_at: row.created_at, opened: true, usage: after }, created: true }
 }
@@ -341,9 +325,8 @@ function allowanceMail(
   usage: BankPaymentsUsage,
   input: AllowanceRequestInput,
   requestId: string,
-  footer: string,
-  what: string,
 ) {
+  const footer = 'Höj taket i company_bank_payment_allowances och sätt handled_at på förfrågan.'
   const lines: Array<[string, string]> = [
     ['Företag', companyRow?.name ?? '(namn saknas)'],
     ['Organisationsnummer', companyRow?.org_number ?? '(saknas)'],
@@ -360,7 +343,7 @@ function allowanceMail(
   }<hr /><p>${escapeHtml(footer)}</p>`
   return {
     to: getSupportRecipientEmail(),
-    subject: `[${getBranding().appName.toLowerCase()} bankbetalningar] ${what}: ${companyRow?.name ?? actor.companyId}`,
+    subject: `[${getBranding().appName.toLowerCase()} bankbetalningar] Fler betalningar: ${companyRow?.name ?? actor.companyId}`,
     html,
     text,
     replyTo: actor.email ?? undefined,

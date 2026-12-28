@@ -11,7 +11,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 /**
  * POST /api/documents/[id]/admission  { decision: 'admit' | 'discard', reason? }
- * The answer to "Är du säker på att det här rör bolaget?". Admit records a
+ * The answer to "Är du säker på att det här gäller bolaget?". Admit records a
  * human classification (relevance relevant, keeping the model's type),
  * starts retention and queues the extraction; discard removes the held file, which never became
  * räkenskapsinformation. Only held documents can be discarded here.

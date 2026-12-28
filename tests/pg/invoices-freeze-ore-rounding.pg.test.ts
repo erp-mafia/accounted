@@ -86,6 +86,18 @@ describe('invoices.ore_rounding freezes at issue (pg)', () => {
     expect(await roundingOf(draft)).toBe(true)
   })
 
+  it('keeps a choice written by the statement that issues it', async () => {
+    const a = await seedCompany()
+    await insertSettings(a.companyId, a.userId, false)
+    const draft = await insertInvoice({ companyId: a.companyId, userId: a.userId })
+    await getPool().query(`UPDATE public.invoices SET status = 'sent', ore_rounding = true WHERE id = $1`, [draft])
+    expect(await roundingOf(draft)).toBe(true)
+
+    // Its booking was refused: put back, the draft follows the company again.
+    await getPool().query(`UPDATE public.invoices SET status = 'draft', ore_rounding = NULL WHERE id = $1`, [draft])
+    expect(await roundingOf(draft)).toBeNull()
+  })
+
   it('nobody rewrites the choice on an issued invoice', async () => {
     const a = await seedCompany()
     await insertSettings(a.companyId, a.userId, true)

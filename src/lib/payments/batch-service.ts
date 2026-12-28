@@ -45,6 +45,7 @@ import { formatPayeeLabel, type SupplierPayee, type SupplierPayeeSource } from '
 import { holdFor, loadPayeeHolds, type PayeeAlertState } from './payee-alerts'
 import type { StatedPayeeSource } from './payee-change'
 import { isOpenPaymentOrder, OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES } from './orders/status'
+import { supplierInvoicesLookingPaid, type SupplierPaidSign } from './orders/supplier-looks-paid'
 import { loadOpenProviderHandoffs, type OpenProviderHandoff } from './provider-handoffs'
 import {
   debitedBankgiro,
@@ -453,6 +454,8 @@ export interface BatchPreviewLine {
   reference: { type: 'ocr' | 'invoice_number'; value: string }
   warnings: BatchItemWarning[]
   active_batch_id: string | null
+  /** The bank rows the invoice looks paid by already (supplierInvoicesLookingPaid); empty when none does. */
+  looks_paid: SupplierPaidSign[]
 }
 
 export interface BatchPreview {
@@ -503,7 +506,7 @@ export async function previewSupplierPaymentBatch(
     companyAttestsFor(supabase, companyId, rows),
   ])
 
-  const eligible: BatchPreviewLine[] = []
+  const eligible: Array<Omit<BatchPreviewLine, 'looks_paid'>> = []
   const excluded: BatchPreview['excluded'] = []
 
   for (const id of input.ids) {
@@ -551,10 +554,15 @@ export async function previewSupplierPaymentBatch(
   }
 
   const total = sumOre(eligible.map((line) => line.amount))
+  const looksPaid = await supplierInvoicesLookingPaid(
+    supabase,
+    companyId,
+    eligible.map((line) => ({ supplier_invoice_id: line.id, amount: line.amount })),
+  )
 
   return {
     format: resolutionFormat(debtorResolution),
-    eligible,
+    eligible: eligible.map((line) => ({ ...line, looks_paid: looksPaid.get(line.id) ?? [] })),
     excluded,
     total,
     debtor_ok: debtorResolution.ok,

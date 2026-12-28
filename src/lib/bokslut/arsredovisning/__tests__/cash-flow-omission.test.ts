@@ -161,8 +161,12 @@ describe('cashFlowOmissionIssues', () => {
     expect(confirmation.remediation).toContain(`"${sv.annualReportNotes.cashflow_confirm}"`)
     expect(classicPage).toContain("{tNotes('cashflow_confirm')}")
     // The one-page view saves both with the texts.
-    for (const issue of [required, confirmation]) expect(issue.remediation).toContain('"Spara texten"')
-    expect(classicPage).toContain('Spara texten')
+    // The button reads its label from the catalogue: the remediation names it
+    // by the Swedish label the one-page view shows.
+    for (const issue of [required, confirmation]) {
+      expect(issue.remediation).toContain(`"${sv.annualReportStudio.classic_save_text}"`)
+    }
+    expect(classicPage).toContain("{tStudio('classic_save_text')}")
   })
 
   it('warns when the confirmation is missing', () => {

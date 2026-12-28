@@ -78,6 +78,7 @@ export function AutoLogoutToggle() {
   return (
     <SettingsRow
       label={t('auto_logout_label')}
+      htmlFor="auto-logout"
       help={t('auto_logout_description')}
     >
       <Switch
@@ -86,9 +87,6 @@ export function AutoLogoutToggle() {
         onCheckedChange={(value) => void handleChange(value)}
         disabled={loading || saving}
       />
-      <label htmlFor="auto-logout" className="cursor-pointer text-sm">
-        {t('auto_logout_switch_label')}
-      </label>
       <RowFailure className="basis-full">{failure}</RowFailure>
     </SettingsRow>
   )

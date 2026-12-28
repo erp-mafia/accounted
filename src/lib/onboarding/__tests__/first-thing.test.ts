@@ -15,6 +15,7 @@ function input(over: Partial<FirstThingInput> = {}): FirstThingInput {
     hasBankFeed: true,
     hasImportedBooks: false,
     hasTransactions: true,
+    bookedToday: 0,
     companyCreatedAt: '2026-11-10T08:00:00Z',
     today: '2026-11-25',
     closed: false,
@@ -228,5 +229,30 @@ describe('isNewCompany', () => {
 
   it('rejects unparseable dates', () => {
     expect(isNewCompany('nope', '2026-11-25')).toBe(false)
+  })
+})
+
+describe('pickFirstThing: the end of a day the bank rows were booked on', () => {
+  it('says so while only papers are left, and names them as what comes after', () => {
+    const picked = pickFirstThing(input({ bookedToday: 14, counts: counts({ verifikat_missing_document: 8, inbox_document: 2, suggestion: 1 }) }))
+    expect(picked?.kind).toBe('caught_up')
+    expect(picked?.after.map((task) => task.category)).toEqual(['inbox_document', 'verifikat_missing_document'])
+    expect(pickFirstThing(input({ bookedToday: 1 }))?.kind).toBe('caught_up')
+  })
+
+  it('opens on the papers again the next day', () => {
+    expect(pickFirstThing(input({ counts: counts({ verifikat_missing_document: 8 }) }))?.kind).toBe('find_receipts')
+  })
+
+  it('never says it while something else needs the person', () => {
+    expect(pickFirstThing(input({ bookedToday: 14, counts: counts({ pending_operations: 1 }) }))?.kind).toBe('approve_proposals')
+    expect(pickFirstThing(input({ bookedToday: 14, counts: counts({ book_transaction: 3 }) }))?.kind).toBe('book_bank_rows')
+    expect(pickFirstThing(input({ bookedToday: 14, counts: counts({ payment_failed: 1 }) }))).toBeNull()
+    expect(pickFirstThing(input({ bookedToday: 14, counts: counts({ overdue_invoice: 1, verifikat_missing_document: 8 }) }))?.kind).toBe('find_receipts')
+  })
+
+  it('says the bank rows are the last of it only when nothing but papers is left after them', () => {
+    expect(pickFirstThing(input({ counts: counts({ book_transaction: 3, suggested_match: 2, verifikat_missing_document: 8 }) }))?.last).toBe(true)
+    expect(pickFirstThing(input({ counts: counts({ book_transaction: 3, supplier_invoice_approval: 1 }) }))?.last).toBe(false)
   })
 })

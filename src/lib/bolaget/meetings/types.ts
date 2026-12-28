@@ -35,16 +35,6 @@ export const DECISION_KINDS = [
 ] as const
 export type DecisionKind = (typeof DECISION_KINDS)[number]
 
-/** Decisions a later wave books or registers (capital events); this wave only stores their terms. */
-export const CAPITAL_DECISION_KINDS: readonly DecisionKind[] = [
-  'utdelning',
-  'nyemission',
-  'fondemission',
-  'minskning',
-  'optioner',
-  'aterbetalning_villkorat_tillskott',
-]
-
 /** Adopted decisions a person registers in Bolaget › Kapital, where they are booked and filed. */
 export const KAPITAL_DECISION_KINDS: readonly DecisionKind[] = [
   'utdelning',

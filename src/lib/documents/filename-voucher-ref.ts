@@ -176,3 +176,99 @@ export function parseVoucherRefFromFileName(fileName: string): ParsedFileNameRef
 
   return null
 }
+
+/** Whether a source series has a digit in its own name (`TR11`, `1A`). */
+export function isSeriesWithDigit(series: string): boolean {
+  return /\d/.test(series)
+}
+
+/**
+ * How a source verifikat is written for a person. A series that ends in a digit
+ * is kept apart from the number: `TR11` + 1 is `TR11-1`, never `TR111`.
+ */
+export function sourceRefText(series: string | null, number: number): string {
+  return series && /\d$/.test(series) ? `${series}-${number}` : `${series ?? ''}${number}`
+}
+
+function hasLetter(series: string | null): boolean {
+  return series !== null && /\D/.test(series)
+}
+
+/** What can be ahead of the reference, the least first: nothing, a year, a year and a `ver` word. */
+const NOISE_RES = ['', YEAR_NOISE, `${YEAR_NOISE}${VER_NOISE}`].map((noise) => new RegExp(`^${noise}`, 'i'))
+
+/** What follows a series in a name: `-1`, ` - 1`, `-1_kvitto`. */
+const SEPARATED_NUMBER_RE = /^[-_. ]+(\d{1,7})(?:[-_. ].*)?$/
+/** The number written straight after the series: `1`, `1_kvitto`. */
+const JOINED_NUMBER_RE = /^(\d{1,7})(?:[-_. ].*)?$/
+
+/**
+ * Whether `TR13-1` read as TR 13 can be number 1 of a series TR13 the year does
+ * not have: the import may have left out all of it. Asked only when the year
+ * numbers TR in other places (`TR11`) and a second number follows the first.
+ */
+function canBeNumberedSeries(ref: ParsedFileNameRef, names: string[], withDigit: string[]): boolean {
+  if (ref.series === null) return false
+  const twoNumbers = new RegExp(`^${ref.series}[-_. ]?\\d{1,7}[-_. ]+(?:[A-ZÅÄÖ]+[-_. ]*)?\\d{1,7}(?:[-_. ]|$)`)
+  const numbered = new RegExp(`^${ref.series}[-_. ]*\\d`)
+  return withDigit.some((series) => numbered.test(series)) && names.some((name) => twoNumbers.test(name))
+}
+
+/**
+ * Every verifikat a filename can mean in a year whose series are known.
+ *
+ * parseVoucherRefFromFileName takes a series to be letters only, because that
+ * is all a name on its own can show. Some systems number their series too, and
+ * then `TR11-1` is number 1 of series TR11, which that pattern reads as number
+ * 11 of series TR with `-1` trailing. Only the year's own series can tell the
+ * two apart, so `yearSeries` holds all of them, upper-cased, once at least one
+ * has a digit, and is empty otherwise: every name then reads as it always has.
+ *
+ * One reading left is the answer. Several are all returned and none is
+ * auto-selectable, even when just one of them finds a verifikat: the other may
+ * be a voucher the import skipped, and a wrong link is permanent. A null
+ * `yearSeries` is a year with too many series to read, where no name is.
+ */
+export function parseVoucherRefsFromFileName(
+  fileName: string,
+  yearSeries: ReadonlySet<string> | null,
+): ParsedFileNameRef[] {
+  const plain = parseVoucherRefFromFileName(fileName)
+  if (yearSeries === null) return plain ? [{ ...plain, autoSelectable: false }] : []
+  const stem = stripExtension(baseName(fileName))
+  const withDigit = [...yearSeries].filter(isSeriesWithDigit)
+  if (withDigit.length === 0 || DATE_PREFIX_RE.test(stem)) return plain ? [plain] : []
+
+  // `VER1A-5` is series VER1A as well as `ver` ahead of series 1A, so the name is
+  // read with and without what can be noise.
+  const names = [...new Set(NOISE_RES.map((noise) => stem.replace(noise, '').toUpperCase()))]
+  const readAs = (numberAfterSeries: RegExp): ParsedFileNameRef[] =>
+    names.flatMap((name) => withDigit.flatMap((series) => {
+      // `2024-10 450 kr` names no verifikat to go by: it stays for a person to place.
+      if (!name.startsWith(series) || (plain === null && !hasLetter(series))) return []
+      const number = Number(numberAfterSeries.exec(name.slice(series.length))?.[1])
+      if (!Number.isInteger(number) || number <= 0) return []
+      // `K10-2.pdf` is page two of a blankett as often as it is series K10, and
+      // `2024-10-450.pdf` a month and an amount as often as series 10.
+      const autoSelectable = hasLetter(series) && !COLLISION_REFS.has(series)
+      return [{ series, number, pattern: 'series_number', autoSelectable }]
+    }))
+
+  const separated = readAs(SEPARATED_NUMBER_RE)
+  // `TR111` can be TR 111 or TR11 1. Never read out of a bare number, which
+  // names no series at all.
+  const joined = readAs(JOINED_NUMBER_RE).filter((ref) => hasLetter(ref.series))
+  // A separator says where the series ends, so `TR11-1` is offered as TR11 1
+  // only. In a year that also has TR1 it can still be a second page of TR1 1:
+  // a person confirms it.
+  const numbered = (separated.length > 0 ? separated : joined)
+    .map((ref) => (joined.length > 0 ? { ...ref, autoSelectable: false } : ref))
+  if (numbered.length === 0) {
+    if (!plain) return []
+    return [canBeNumberedSeries(plain, names, withDigit) ? { ...plain, autoSelectable: false } : plain]
+  }
+
+  const plainIsPossible = plain !== null && (plain.series === null || yearSeries.has(plain.series))
+  const readings = plainIsPossible ? [plain, ...numbered] : numbered
+  return readings.length === 1 ? readings : readings.map((ref) => ({ ...ref, autoSelectable: false }))
+}

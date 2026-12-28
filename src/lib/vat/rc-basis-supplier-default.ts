@@ -50,14 +50,6 @@ export interface RcBasisSupplierDefault {
 /** A worklist row as the gap list route answers it: the scan's row and where its picker starts. */
 export type RcBasisGapWithDefault = RcBasisGap & { supplierDefault: RcBasisSupplierDefault | null }
 
-/** The supplier type a seller's country starts Korrigera on, or null for Sweden and an unknown country. */
-export function preselectedSupplierTypeForCountry(country: string | null | undefined): RcBasisPreselectedSupplierType | null {
-  const code = normalizeCountryCode(country)
-  if (!code) return null
-  const type = supplierTypeForRegion(regionOfCountry(code))
-  return type === 'swedish_business' ? null : type
-}
-
 type CardSupplierType = 'eu_business' | 'non_eu_business' | 'swedish_business'
 
 export interface RcBasisSupplierCard {

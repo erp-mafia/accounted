@@ -4,7 +4,7 @@ import { approvalDoorOf } from './approval-door'
 import type { DecisionReceipt } from './receipts'
 
 /**
- * "Därför bokades den så": a verifikat's decision receipts and commit actor,
+ * "Därför bokfördes den så": a verifikat's decision receipts and commit actor,
  * read into one summary line (who booked it, how, when) and a few detail
  * rows (decision, proposal, the agent's reason, grounds, what changed,
  * checks, policy). Pure and

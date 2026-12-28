@@ -16,7 +16,7 @@
     "dataPattern": "both",
     "hasOwnData": true,
     "readsCoreTables": ["document_attachments", "suppliers"],
-    "description": "Vidarebefordra leverantörsfakturor till en unik adress: dokumenten landar här med extraherade fält",
-    "longDescription": "Varje bolag får en unik fakturainkorg-adress. Fakturor som skickas dit fångas automatiskt och fält som org.nr, OCR, bankgiro, belopp och förfallodatum läses av med AI. Kräver AI-funktionen i din prenumeration."
+    "description": "Vidarebefordra leverantörsfakturor till en egen adress, så hamnar dokumenten här med uppgifterna avlästa",
+    "longDescription": "Varje bolag får en egen adress till fakturainkorgen. Fakturor som skickas dit tas emot automatiskt, och uppgifter som organisationsnummer, OCR, bankgiro, belopp och förfallodatum läses av med AI. Kräver att AI-funktionen ingår i ditt abonnemang."
   }
 }

@@ -33,9 +33,12 @@ import {
 import type { AccountMapping } from '@/lib/import/types'
 import { isLowConfidenceMapping, isValidBASRange, resolveAccountMatch, type AccountMatchKind } from '@/lib/import/account-mapper'
 import { ACCOUNT_TO_BOX } from '@/lib/vat/moms-box-mapping'
+import { isBasInternalAccount, OBS_ACCOUNT } from '@/lib/bookkeeping/result-account-ranges'
+import { CLASS_9_ACCOUNTS_NAMED, class9OffZero, class9RefusalOf, onObsAccount, type Class9Year } from '@/lib/import/sie-class9'
 import type { SourceChartSummary } from '@/lib/import/source-chart/apply-source-chart'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import { AttnLine } from '@/components/ui/attn-line'
+import { HelpPopover } from '@/components/ui/help-popover'
 import type { ImportNotice } from '@/lib/import/notices'
 import { isAccountNumber } from '@/lib/invariants/account-number'
 import type { BASAccount } from '@/types'
@@ -58,7 +61,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/info-tooltip'
-import { cn } from '@/lib/utils'
+import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { isNotVatRegistered, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
 
 interface AccountMappingStepProps {
@@ -87,6 +90,8 @@ interface AccountMappingStepProps {
    * says why the plain rates are not asked about.
    */
   vatRegistered?: VatRegistration
+  /** Every file's class 9 amounts (ImportPreview.class9Years): what keeping class 9 leaves in each year. */
+  class9Years?: Class9Year[]
   onContinue: () => void
   onBack: () => void
 }
@@ -94,6 +99,11 @@ interface AccountMappingStepProps {
 export type FilterType = 'all' | 'unmapped' | 'new_account' | 'vat_review' | 'low_confidence' | 'manual'
 
 const PAGE_SIZE = 50
+
+const kronor = (amount: number) => formatCurrency(amount, 'SEK', { minimumFractionDigits: 2 })
+
+const yearLabel = (year: Class9Year) =>
+  [year.start, year.end].filter((date) => date !== null).map((date) => formatDate(date)).join(' - ')
 
 function matchesFilter(m: AccountMapping, filter: FilterType, knownTargets: ReadonlySet<string>): boolean {
   switch (filter) {
@@ -206,6 +216,7 @@ export default function AccountMappingStep({
   onSourceChartSelected,
   sourceChart,
   vatRegistered,
+  class9Years,
   onContinue,
   onBack,
 }: AccountMappingStepProps) {
@@ -303,7 +314,19 @@ export default function AccountMappingStep({
     [mappings],
   )
 
-  const canContinue = stats.unmapped === 0 && stats.vatReview === 0
+  // Class 9 goes to 2999 unless the person chooses the account's own number (sie-class9.ts).
+  const class9OnObs = useMemo(
+    () => mappings.some((m) => m.targetAccount === OBS_ACCOUNT && isBasInternalAccount(m.sourceAccount)),
+    [mappings],
+  )
+
+  // Asked here and not only at submit: the choice is made here, and a file of
+  // several is refused before the first year is booked.
+  const class9Refused = useMemo(() => class9RefusalOf(mappings, class9Years ?? []), [mappings, class9Years])
+  // Said here too: what keeping class 9 leaves outside the result. It stops nothing.
+  const class9Left = useMemo(() => class9OffZero(mappings, class9Years ?? []), [mappings, class9Years])
+
+  const canContinue = stats.unmapped === 0 && stats.vatReview === 0 && !class9Refused
 
   // Group BAS accounts by class for the dropdown, and index the same accounts
   // by number so a closed picker can name its selection without the list.
@@ -342,9 +365,9 @@ export default function AccountMappingStep({
           {/* The gate on Continue, said where the step opens: its button and
               the bulk confirm sit below up to 50 table rows, which on a phone
               is several screens of scrolling before the way on is visible.
-              It yields to a chart file's own attention sentence (one per
-              page). */}
-          {stats.vatReview > 0 && stats.unmapped === 0 &&
+              It yields to a chart file's own attention sentence and to the
+              class 9 one (one per page). */}
+          {stats.vatReview > 0 && stats.unmapped === 0 && !class9Refused &&
             !sourceChart?.notices.some((notice) => notice.severity === 'action') && (
             stats.vatConfirmable > 0 ? (
               <AttnLine
@@ -415,6 +438,35 @@ export default function AccountMappingStep({
             <p className="text-sm text-muted-foreground">
               {t('unmapped_out_of_range_help', { accounts: unmappedAccounts.join(', ') })}
             </p>
+          )}
+
+          {class9Refused && (
+            <AttnLine>
+              {tStep(class9Refused.refusal.reason === 'opening_balance' ? 'class9_refused_opening' : 'class9_refused_partial', {
+                count: class9Refused.targets.length,
+                accounts: class9Refused.targets.slice(0, CLASS_9_ACCOUNTS_NAMED).join(', '),
+                more: Math.max(class9Refused.targets.length - CLASS_9_ACCOUNTS_NAMED, 0),
+                amount: kronor(class9Refused.refusal.reason === 'partial' ? class9Refused.refusal.net : 0),
+                year: yearLabel(class9Refused.year),
+              })}
+            </AttnLine>
+          )}
+
+          {class9Left.length > 0 && !class9Refused && (
+            <div className="text-sm text-muted-foreground">
+              {tStep('class9_off_zero', {
+                count: class9Left.length,
+                years: class9Left.map(({ year, net }) => `${yearLabel(year)}: ${kronor(net)}`).join(', '),
+              })}
+              <HelpPopover className="ml-2 inline-flex align-middle">{tStep('class9_off_zero_help')}</HelpPopover>
+            </div>
+          )}
+
+          {class9OnObs && !class9Refused && (
+            <div className="text-sm text-muted-foreground">
+              {tStep('class9_on_obs')}
+              <HelpPopover className="ml-2 inline-flex align-middle">{tStep('class9_keep_help')}</HelpPopover>
+            </div>
           )}
 
           {/* The source system's own momskoder, if the user has them.
@@ -834,7 +886,9 @@ export default function AccountMappingStep({
               ? tStep('continue_to_review')
               : stats.unmapped > 0
                 ? tStep('unmapped_remaining', { count: stats.unmapped })
-                : tStep('vat_review_remaining', { count: stats.vatReview })}
+                : class9Refused
+                  ? tStep('class9_refused_button')
+                  : tStep('vat_review_remaining', { count: stats.vatReview })}
             <ArrowRightIcon className="h-4 w-4" />
           </Button>
         </div>
@@ -845,10 +899,10 @@ export default function AccountMappingStep({
 
 /**
  * The "created on import" options a row can select: its own number (when
- * that is in the auto-create range and not already in the chart) and, if the
- * row currently points at some other target the list cannot name, that
- * target too, so the current value always renders. Ordered so the identity
- * option comes first.
+ * that is in the auto-create range or class 9, and not already in the chart)
+ * and, if the row currently points at some other target the list cannot name, that
+ * target too, so the current value always renders. A class 9 account can always
+ * go back to 2999. Ordered so the identity option comes first.
  */
 function createdOptionsFor(
   mapping: AccountMapping,
@@ -856,7 +910,8 @@ function createdOptionsFor(
   unnamed: (number: string) => string,
 ): Array<{ value: string; name: string }> {
   const options: Array<{ value: string; name: string }> = []
-  if (!knownTargets.has(mapping.sourceAccount) && isValidBASRange(mapping.sourceAccount)) {
+  if (!knownTargets.has(mapping.sourceAccount) &&
+    (isValidBASRange(mapping.sourceAccount) || isBasInternalAccount(mapping.sourceAccount))) {
     options.push({
       value: mapping.sourceAccount,
       name: mapping.sourceName || unnamed(mapping.sourceAccount),
@@ -871,6 +926,9 @@ function createdOptionsFor(
       value: mapping.targetAccount,
       name: mapping.targetName || unnamed(mapping.targetAccount),
     })
+  }
+  if (isBasInternalAccount(mapping.sourceAccount) && !knownTargets.has(OBS_ACCOUNT) && mapping.targetAccount !== OBS_ACCOUNT) {
+    options.push({ value: OBS_ACCOUNT, name: onObsAccount(mapping).targetName })
   }
   return options
 }
@@ -922,9 +980,10 @@ function TargetAccountSelect({
       onValueChange={(value) => {
         const account = accountByNumber.get(value)
         // A target outside the list is created on import under the file's
-        // name (the identity option) or the name the row already carries.
-        const createdName =
-          value === mapping.sourceAccount ? mapping.sourceName : mapping.targetName
+        // name (the identity option), as OBS-konto, or under the name the row
+        // already carries.
+        const createdName = value === mapping.sourceAccount ? mapping.sourceName
+          : value === OBS_ACCOUNT ? onObsAccount(mapping).targetName : mapping.targetName
         onMappingChange(
           mapping.sourceAccount,
           value === 'none' ? '' : value,

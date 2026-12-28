@@ -32,6 +32,7 @@ import { bookedEntryOf } from '@/lib/bookkeeping/booked-entry-of'
 import { readOrphanOutcome } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { resolveReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
+import { UNDERLAG_COUNTS_CHUNK } from '@/lib/core/documents/underlag-counts'
 import {
   claimInboxItemForEntry,
   readInboxItemBookingState,
@@ -94,6 +95,8 @@ export interface ExpenseClaimRow {
   expense_account: string
   liability_account: string
   document_id: string | null
+  /** The receipt, where the row was read with it. */
+  document?: { id: string; file_name: string } | null
   status: 'registered' | 'paid'
   journal_entry_id: string | null
   payout_batch_id: string | null
@@ -176,6 +179,8 @@ export type RegisterExpenseClaimResult =
         | 'INBOX_ITEM_PAIR_BOOKED'
       detail?: string
     }
+  /** A row, or the cost account, is the account the claim itself is credited on (planExpenseClaim). */
+  | { ok: false; code: 'LINE_ON_LIABILITY_ACCOUNT'; account: string; detail?: string }
   /** An earlier claim of the same inbox item has a posted verifikat the item does not name (standingClaimEntryOfItem). */
   | { ok: false; code: 'VOUCHER_POSTED_NOT_LINKED'; details: StandingClaimEntry; detail?: string }
   /** The claim and its verifikat stand, but their underlag was not settled on them. */
@@ -251,6 +256,15 @@ export async function planExpenseClaim(
     liability = '2820'
   }
   if (!claimantName) return { ok: false, code: 'CLAIMANT_REQUIRED' }
+
+  // The claim credits its liability account itself, once and with the whole
+  // amount, and the payout debits the same amount. Another row on that account
+  // moves what the books owe the person away from what they are paid: a cost
+  // row for the whole amount cancels the credit, and nothing is booked at all.
+  const takesLiabilityAccount = input.lines
+    ? input.lines.filter((l) => l.account_number === liability).length > 1
+    : input.expense_account === liability
+  if (takesLiabilityAccount) return { ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account: liability }
 
   // Custom lines: validate in claim currency before any conversion.
   if (input.lines) {
@@ -806,6 +820,56 @@ export interface ListExpenseClaimsOptions {
 export type ListedExpenseClaim = ExpenseClaimRow & ExpenseClaimPayoutState
 
 /**
+ * A claim registered without a receipt gets it on its verifikat, the one place
+ * to add it later; document_id is only written at registration. The first file
+ * attached there is then the claim's receipt, so the register stops saying it
+ * is missing. A struck link and an older version are not the verifikat's underlag.
+ */
+async function withVerifikatReceipts(
+  supabase: SupabaseClient,
+  companyId: string,
+  claims: ExpenseClaimRow[],
+): Promise<ExpenseClaimRow[]> {
+  const entryIds = claims.flatMap((claim) => (!claim.document_id && claim.journal_entry_id ? [claim.journal_entry_id] : []))
+  if (entryIds.length === 0) return claims
+  let attached: { id: string; file_name: string; journal_entry_id: string }[][]
+  try {
+    attached = await Promise.all(
+      chunk([...new Set(entryIds)], UNDERLAG_COUNTS_CHUNK).map((ids) =>
+        fetchAllRows<{ id: string; file_name: string; journal_entry_id: string }>(({ from, to }) =>
+          supabase
+            .from('document_attachments')
+            .select('id, file_name, journal_entry_id')
+            .eq('company_id', companyId)
+            .eq('is_current_version', true)
+            .is('link_struck_at', null)
+            .in('journal_entry_id', ids)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to),
+        ),
+      ),
+    )
+  } catch (lookupError) {
+    // The register is worth more than the marker: the claims are shown without it.
+    log.warn('receipts on the verifikat of claims could not be read', {
+      company_id: companyId,
+      cause: lookupError instanceof Error ? lookupError.message : String(lookupError),
+    })
+    return claims
+  }
+  const receiptOf = new Map<string, { id: string; file_name: string }>()
+  for (const { id, file_name, journal_entry_id } of attached.flat()) {
+    if (!receiptOf.has(journal_entry_id)) receiptOf.set(journal_entry_id, { id, file_name })
+  }
+  return claims.map((claim) =>
+    !claim.document_id && claim.journal_entry_id && receiptOf.has(claim.journal_entry_id)
+      ? { ...claim, document: receiptOf.get(claim.journal_entry_id) }
+      : claim,
+  )
+}
+
+/**
  * The register, newest expense first. Each claim says whether it waits for a
  * payout and, when it is on a payslip instead, which salary run repays it
  * (lib/salary/expense-claim-payout-state.ts), so no reader of the list
@@ -830,7 +894,7 @@ export async function listExpenseClaims(
   }).catch((error: Error) => {
     throw new Error(`Failed to list expense claims: ${error.message}`)
   })
-  return withExpenseClaimPayoutState(supabase, companyId, claims)
+  return withExpenseClaimPayoutState(supabase, companyId, await withVerifikatReceipts(supabase, companyId, claims))
 }
 
 export type DeleteExpenseClaimResult =

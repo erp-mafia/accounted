@@ -1,4 +1,5 @@
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -394,7 +395,7 @@ export async function previewCurrencyRevaluation(
       unconvertedFx.push({
         type: 'receivable',
         source_id: inv.id,
-        reference: inv.invoice_number ?? '',
+        reference: invoiceNumberOf(inv) ?? '',
         currency: inv.currency,
         amount_in_currency: outstanding,
       })
@@ -478,7 +479,7 @@ export async function previewCurrencyRevaluation(
     items.push({
       type: 'receivable',
       source_id: inv.id,
-      reference: inv.invoice_number ?? '',
+      reference: invoiceNumberOf(inv) ?? '',
       currency: inv.currency,
       amount_in_currency: amountInCurrency,
       original_rate: inv.exchange_rate,

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import type { AccountVatTreatment } from '@/lib/vat/account-vat-treatment'
 import { fortnoxVatCodeToTreatment } from '@/lib/providers/fortnox/vat-codes'
+import { rutorFromTotals } from '@/lib/reports/vat-declaration'
+import { dynamicVatAccountsFromRows } from '@/lib/reports/vat-revenue-accounts'
 import {
   applySourceVatCodes,
   applyVatTreatmentReview,
@@ -818,6 +820,41 @@ describe('a reverse-charge basis the file books on a separate pair (crm#1096)', 
     expect(defaults.get('5420')).toEqual({ treatment: null, rate: null })
     expect(defaults.get('6540')).toEqual({ treatment: 'reverse_charge_non_eu_services', rate: 0.25 })
     expect(defaults.get('6550')).toEqual({ treatment: 'reverse_charge_eu_services', rate: 0.25 })
+  })
+
+  it('from file to declaration: a contra account with its name misspelled leaves ruta 50 to the import basis', () => {
+    // One contra account, 4549, for an import's basis (4545) and an EU
+    // purchase's (4515). With a momskod of its own it took both out of ruta 50.
+    const parsed = parseSIEFile([
+      '#SIETYP 4', '#RAR 0 20260101 20261231',
+      '#KONTO 1930 "Bank"', '#KONTO 2614 "Utgående moms omvänd skattskyldighet"',
+      '#KONTO 2615 "Utgående moms import av varor"', '#KONTO 2645 "Beräknad ingående moms"',
+      '#KONTO 4011 "Varuinköp"', '#KONTO 4515 "Inköp av varor från annat EU-land, 25 %"',
+      '#KONTO 4545 "Import av varor, 25 % moms"', '#KONTO 4549 "Mottkonto beskattningsunderlag import"',
+      '#VER A 1 20260304 "Import"', '{',
+      '#TRANS 1930 {} -300', '#TRANS 4011 {} 300', '#TRANS 4545 {} 4000', '#TRANS 4549 {} -4000',
+      '#TRANS 2615 {} -1000', '#TRANS 2645 {} 1000', '}',
+      '#VER A 2 20260324 "Inköp EU"', '{',
+      '#TRANS 1930 {} -8000', '#TRANS 4011 {} 8000', '#TRANS 4515 {} 8000', '#TRANS 4549 {} -8000',
+      '#TRANS 2614 {} -2000', '#TRANS 2645 {} 2000', '}',
+    ].join('\n'))
+    const { mappings } = prepareSIEPreviewMappings(parsed, suggestMappings(parsed.accounts, BAS_REFERENCE))
+    const defaults = buildSIEVatDefaults(applyVatTreatmentReviewAll(enrichAccountMappingsWithVat(mappings, [])))
+    const totals = new Map<string, { debit: number; credit: number }>()
+    for (const { account, amount } of parsed.vouchers.flatMap((voucher) => voucher.lines)) {
+      const total = totals.get(account) ?? { debit: 0, credit: 0 }
+      totals.set(account, amount > 0
+        ? { ...total, debit: total.debit + amount }
+        : { ...total, credit: total.credit - amount })
+    }
+    const rutor = rutorFromTotals(totals, dynamicVatAccountsFromRows(parsed.accounts.map(({ number, name }) => ({
+      account_number: number,
+      account_name: name,
+      account_class: Number(number.charAt(0)),
+      default_vat_rate: defaults.get(number)?.rate ?? null,
+      default_vat_treatment: defaults.get(number)?.treatment ?? null,
+    }))))
+    expect(rutor).toMatchObject({ ruta20: 8000, ruta30: 2000, ruta50: 4000, ruta60: 1000, ruta48: 3000, ruta49: 0 })
   })
 })
 

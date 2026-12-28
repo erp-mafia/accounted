@@ -101,4 +101,26 @@ describe('buildCreditNoteFields', () => {
     const inherited = { ...original, ore_rounding: null }
     expect(buildCreditNoteFields(inherited, { originalReference: '1043', today: '2026-10-05' }).ore_rounding).toBeNull()
   })
+
+  it('credits an invoice under a VAT registration abroad under the same number, whatever it is today', () => {
+    const dutch = makeInvoice({
+      ...original,
+      vat_treatment: 'foreign_registration',
+      vat_treatment_override: 'reverse_charge_domestic',
+      moms_ruta: null,
+      reverse_charge_text: 'Btw verlegd / Reverse charge',
+      vat_registration_id: 'nl',
+      seller_vat_number: 'NL123456789B13',
+    })
+    expect(buildCreditNoteFields(dutch, { originalReference: '1043', today: '2026-10-05' })).toMatchObject({
+      vat_treatment: 'foreign_registration',
+      vat_treatment_override: 'reverse_charge_domestic',
+      moms_ruta: null,
+      reverse_charge_text: 'Btw verlegd / Reverse charge',
+      vat_registration_id: 'nl',
+      seller_vat_number: 'NL123456789B13',
+    })
+    // Any other credit note is written without naming the columns.
+    expect(buildCreditNoteFields(original, { originalReference: '1043', today: '2026-10-05' })).not.toHaveProperty('vat_registration_id')
+  })
 })

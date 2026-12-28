@@ -48,7 +48,7 @@ const LINES = [
   { account_number: '1510', description: 'Inbetalning kundfaktura F-1', debit: 0, credit: 812.4 },
 ]
 
-function stageWith(expected: unknown) {
+function stageWith(expected: unknown, invoice: Record<string, unknown> = {}) {
   mockExpected.mockResolvedValue(expected)
   const { supabase, enqueue, findCall } = createQueuedMockSupabase()
   enqueue({
@@ -63,6 +63,7 @@ function stageWith(expected: unknown) {
       id: INV_ID, invoice_number: 'F-1', status: 'sent', document_type: 'invoice', total: 812.4,
       paid_amount: 0, remaining_amount: 812.4, currency: 'SEK', invoice_date: '2026-09-01',
       customer: { name: 'Kund AB' },
+      ...invoice,
     },
     error: null,
   })
@@ -95,6 +96,15 @@ describe('gnubok_match_transaction_to_invoice: expected_lines on the staged prev
     expect(mockExpected.mock.calls[0][1]).toMatchObject({ id: TX_ID })
     expect(mockExpected.mock.calls[0][2]).toMatchObject({ id: INV_ID })
     expect(mockExpected.mock.calls[0][3]).toMatchObject({ ok: true })
+  })
+
+  it("names a self-billed invoice by the customer's number, in the title and the preview", async () => {
+    const { run, findCall } = stageWith(null, { invoice_number: null, external_invoice_number: 'S2263', is_self_billed: true })
+    await run
+
+    const inserted = findCall('pending_operations', 'insert')?.[0] as { title: string; preview_data: Record<string, unknown> }
+    expect(inserted.title).toBe('Matcha: BG INBET → S2263')
+    expect(inserted.preview_data).toMatchObject({ invoice_number: 'S2263' })
   })
 
   it('stages as before when the rows cannot be built', async () => {

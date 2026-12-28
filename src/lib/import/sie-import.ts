@@ -23,11 +23,13 @@ import type {
 } from './types'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput } from '@/types'
 import type { SIEPreparedEntry } from './sie-job-contract'
-import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
+import { ORE_ROUNDING_ACCOUNT, roundOre, sumOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { isResultatkonto } from '@/lib/bookkeeping/bas-data/result-accounts'
+import { isBasInternalAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { isResultClosingDay } from '@/lib/bookkeeping/result-closing-day'
 import { getMappingStats } from './account-mapper'
+import { class9MovementsOf, type Class9Movements } from './sie-class9'
 import {
   calculateFileHash,
   formatVoucherRef,
@@ -136,7 +138,7 @@ export function generateImportPreview(
             severity: 'info',
             line: 0,
             message:
-              'Ingående balanser härleds från föregående års utgående balans (#UB -1): filen saknar #IB-poster för aktuellt räkenskapsår.',
+              'Ingående balanser hämtas från föregående års utgående balans (#UB -1): filen saknar #IB-poster för aktuellt räkenskapsår.',
           },
         ]
       : parsed.issues,
@@ -467,7 +469,7 @@ async function checkFiscalYearShape(
         verdict: 'invalid',
         message:
           `${fileYear} omfattar ${issue.months} månader: ett räkenskapsår får vara högst 18 månader (BFL 3 kap.). ` +
-          `Kontrollera #RAR-raden i filen och exportera om från källsystemet med ett räkenskapsår per fil.`,
+          `Kontrollera #RAR-raden i filen och exportera om från det gamla programmet med ett räkenskapsår per fil.`,
       }
   }
 }
@@ -1325,9 +1327,9 @@ type ClosingLineLike = { account_number: string; debit_amount: number; credit_am
 /**
  * Net (debit - credit) per target account of the file's resultatavslut among
  * the vouchers the import books: dated when a closing is (isResultClosingDay),
- * every line on a result account (BAS class 3-8) or on the form's årets
- * resultat account, at least one of each. The shape result_closing_entry_ids
- * reads in the books.
+ * every line on a result account (BAS class 3-8), on class 9 or on the form's
+ * årets resultat account, at least one of the first and one of the last. The
+ * shape result_closing_entry_ids reads in the books.
  */
 export function resultClosingMovementsOf(
   entries: ReadonlyArray<{ date: string; lines: ReadonlyArray<ClosingLineLike> }>,
@@ -1339,7 +1341,7 @@ export function resultClosingMovementsOf(
   for (const entry of entries) {
     if (!isResultClosingDay(entry.date, fiscalYearEnd)) continue
     const accounts = entry.lines.map((line) => line.account_number)
-    const closingShaped = accounts.every((a) => a === resultAccount || isResultatkonto(a))
+    const closingShaped = accounts.every((a) => a === resultAccount || isResultatkonto(a) || isBasInternalAccount(a))
       && accounts.some((a) => a === resultAccount) && accounts.some(isResultatkonto)
     if (!closingShaped) continue
     for (const line of entry.lines) {
@@ -1364,7 +1366,7 @@ export function movementsBeforeResultClosing(
   resultClosing: ReadonlyMap<string, number>,
 ): Map<string, number> {
   const closingLines = [...resultClosing].filter(
-    ([account, amount]) => !isBalanceSheetAccount(account) && Math.abs(amount) >= 0.005,
+    ([account, amount]) => isResultatkonto(account) && Math.abs(amount) >= 0.005,
   )
   if (closingLines.length === 0) return imported
   const resBeforeClosing = closingLines.every(
@@ -1380,6 +1382,51 @@ export function movementsBeforeResultClosing(
 
 /** The reasons a voucher is left out that the omföringsverifikation answers for (an empty voucher moves nothing). */
 export const SIE_ADJUSTED_SKIP_REASONS: ReadonlySet<string> = new Set(['unbalanced', 'unmapped', 'single_line'])
+
+/** What the omföringsverifikation needs to know of the vouchers themselves (sourceVouchersOf). */
+export interface SIESourceVouchers {
+  /** Net (debit - credit) per target account of what the vouchers left out hold on accounts that have one. */
+  leftOut: ReadonlyMap<string, number>
+  /** What the file's vouchers are off balance by, each in absolute terms. */
+  offBalance: number
+}
+
+export function sourceVouchersOf(
+  vouchers: ReadonlyArray<Pick<SIEVoucher, 'lines'>>,
+  skipped: ReadonlyArray<{ sourceLines?: ReadonlyArray<{ account: string; amount: number }> }>,
+  accountMap: ReadonlyMap<string, string>,
+): SIESourceVouchers {
+  const leftOut = new Map<string, number>()
+  for (const { account, amount } of skipped.flatMap((voucher) => voucher.sourceLines ?? [])) {
+    const target = accountMap.get(account)
+    if (target) leftOut.set(target, roundOre((leftOut.get(target) ?? 0) + amount))
+  }
+  return { leftOut, offBalance: sumOre(vouchers.map(({ lines }) => Math.abs(sumOre(lines.map(({ amount }) => amount))))) }
+}
+
+/**
+ * What the omföringsverifikation books per account: the file's balances less
+ * what is booked. It is off balance by no more than the file's vouchers are,
+ * and some öre.
+ *
+ * When it is, #RES may not be from the same moment as #UB: a #RES from before
+ * the resultatavslut would book the whole year's result once more, against
+ * öresutjämning. The result accounts then make up for what the vouchers left
+ * out hold, where that does add up. movementsBeforeResultClosing finds the
+ * closing by its shape; this needs none, so it answers for one on another
+ * equity account, or that shares an account with another verifikat that day.
+ */
+function adjustmentPerAccount(
+  byBalances: ReadonlyMap<string, number>,
+  { leftOut, offBalance }: SIESourceVouchers,
+): ReadonlyMap<string, number> {
+  const addsUp = (amounts: ReadonlyMap<string, number>) => Math.abs(sumOre([...amounts.values()])) <= offBalance + 1
+  const byVouchers = new Map([
+    ...[...byBalances].filter(([account]) => !isResultatkonto(account)),
+    ...[...leftOut].filter(([account]) => isResultatkonto(account)),
+  ])
+  return !addsUp(byBalances) && addsUp(byVouchers) ? byVouchers : byBalances
+}
 
 /**
  * The file's balances as the import books its ingående balans and compares
@@ -1407,7 +1454,9 @@ export function sieBookedBalances(
  * movements will differ from the true account balances computed by the source
  * system. This function:
  *   1. Computes expected net movements from #UB (balance sheet) and #RES (result),
- *      separated by account class per Fix 8
+ *      separated by account class per Fix 8. Class 9 (internredovisning) is read
+ *      from the file's verifikat, the skipped ones included: SIE asks for no #IB,
+ *      #UB or #RES of it, and without one everything it booked would look wrong
  *   2. Compares against actual imported movements
  *   3. Books the per-account delta as a proper omföringsverifikation
  *
@@ -1427,6 +1476,10 @@ export function buildSIEMigrationAdjustmentEntry(
   skippedCount = skippedDetails.length,
   /** Net per target account of the file's resultatavslut among the imported vouchers (resultClosingMovementsOf). */
   resultClosing: Map<string, number> = new Map(),
+  /** Given by the job, whose `parsed` no longer holds the vouchers. */
+  class9: Class9Movements = class9MovementsOf(parsed),
+  /** Absent in a job that began before it was recorded. */
+  sourceVouchers?: SIESourceVouchers,
 ): { input: CreateJournalEntryInput | null; deltaAccounts: number; warnings: string[] } {
   const warnings: string[] = []
   const hasUB = parsed.closingBalances.some((b) => b.yearIndex === 0)
@@ -1441,13 +1494,19 @@ export function buildSIEMigrationAdjustmentEntry(
   // For P&L accounts (class 3-8): expectedMovement = RES (ignore IB/UB)
   const expectedMovements = new Map<string, number>()
 
+  // A class 9 account goes by its verifikat, except where it is booked on a
+  // result account and has a #RES: that one is compared as any other there.
+  const withResult = new Set(parsed.resultBalances.filter((b) => b.yearIndex === 0).map((b) => b.account))
+  const byVerifikat = (account: string, target: string) =>
+    isBasInternalAccount(account) && !(isResultatkonto(target) && withResult.has(account))
+
   // Process IB: only for balance sheet accounts. Effective set: explicit
   // #IB 0, or IB derived from #UB -1 (issue #675), so the expected BS
   // movement is UB(0) − UB(-1), the correct one-year movement, instead of
   // treating the whole opening balance as unexplained movement.
   for (const ib of getEffectiveOpeningBalances(parsed).balances) {
     const target = accountMap.get(ib.account)
-    if (!target) continue
+    if (!target || byVerifikat(ib.account, target)) continue
     if (!isBalanceSheetAccount(target)) {
       // P&L account appearing in IB: likely malformed SIE
       warnings.push(`P&L-konto ${ib.account} (→${target}) förekommer i #IB: ignoreras för resultaträkning`)
@@ -1459,7 +1518,7 @@ export function buildSIEMigrationAdjustmentEntry(
   // Process UB: only for balance sheet accounts
   for (const ub of parsed.closingBalances.filter((b) => b.yearIndex === 0)) {
     const target = accountMap.get(ub.account)
-    if (!target) continue
+    if (!target || byVerifikat(ub.account, target)) continue
     if (!isBalanceSheetAccount(target)) {
       warnings.push(`P&L-konto ${ub.account} (→${target}) förekommer i #UB: ignoreras för resultaträkning`)
       continue
@@ -1470,7 +1529,7 @@ export function buildSIEMigrationAdjustmentEntry(
   // Process RES: only for P&L accounts
   for (const res of parsed.resultBalances.filter((b) => b.yearIndex === 0)) {
     const target = accountMap.get(res.account)
-    if (!target) continue
+    if (!target || byVerifikat(res.account, target)) continue
     if (isBalanceSheetAccount(target)) {
       warnings.push(`Balanskonto ${res.account} (→${target}) förekommer i #RES: ignoreras för balansräkning`)
       continue
@@ -1485,16 +1544,24 @@ export function buildSIEMigrationAdjustmentEntry(
   // adjustment books it a second time (crm#1727).
   const comparedMovements = movementsBeforeResultClosing(expectedMovements, importedMovements, resultClosing)
 
+  // After the closing is found: it closes what #RES states, and class 9 mapped
+  // to the same result account is not in that.
+  for (const [account, amount] of Object.entries(class9)) {
+    const target = accountMap.get(account)
+    if (!target || !byVerifikat(account, target)) continue
+    expectedMovements.set(target, (expectedMovements.get(target) || 0) + amount)
+  }
+
   // Compute per-account delta: expected - imported
+  const deltas = new Map<string, number>()
+  for (const account of new Set([...expectedMovements.keys(), ...comparedMovements.keys()])) {
+    deltas.set(account, roundOre((expectedMovements.get(account) || 0) - (comparedMovements.get(account) || 0)))
+  }
+
   const lines: CreateJournalEntryLineInput[] = []
-  const allAccounts = new Set([...expectedMovements.keys(), ...comparedMovements.keys()])
   let deltaAccountCount = 0
 
-  for (const account of allAccounts) {
-    const expected = expectedMovements.get(account) || 0
-    const imported = comparedMovements.get(account) || 0
-    const delta = roundOre(expected - imported)
-
+  for (const [account, delta] of sourceVouchers ? adjustmentPerAccount(deltas, sourceVouchers) : deltas) {
     if (Math.abs(delta) < 0.01) continue
     deltaAccountCount++
 
@@ -1604,7 +1671,7 @@ export async function saveMappings(
   const resolvedUserId = userId ?? (await supabase.auth.getUser()).data.user?.id
   if (!resolvedUserId) {
     throw new Error(
-      'Kunde inte spara kontomappningar: user_id saknas. ' +
+      'Kunde inte spara kontokopplingar: user_id saknas. ' +
       'sie_account_mappings.user_id är NOT NULL utan default, och anropet ' +
       'kördes utan session (API-nyckel/MCP använder en cookie-lös ' +
       'service-klient). Skicka userId till saveMappings().'
@@ -1634,7 +1701,7 @@ export async function saveMappings(
 
     if (error) {
       throw new Error(
-        `Kunde inte spara kontomappningar: ${saved} av ` +
+        `Kunde inte spara kontokopplingar: ${saved} av ` +
         `${mappingsToSave.length} sparades innan felet ` +
         `(${error.code ?? 'okänd kod'}: ${error.message}).`
       )

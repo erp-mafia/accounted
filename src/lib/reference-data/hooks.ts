@@ -38,6 +38,7 @@ import type {
 } from '@/types'
 import type { DimensionDto } from '@/components/dimensions/types'
 import type { CashAccountWithBank } from '@/lib/cash-accounts/labels'
+import type { VatRegistrationDto } from '@/lib/vat/vat-registrations'
 import { refKeys } from './keys'
 import { isFirstLoadPending } from './first-load'
 import { missingKeepId, withKeptRow } from './keep-row'
@@ -52,6 +53,7 @@ import {
   fetchEmployees,
   fetchFiscalPeriods,
   fetchSuppliers,
+  fetchVatRegistrations,
   selectAccounts,
   type BookingTemplateWithUsage,
 } from './fetchers'
@@ -220,4 +222,18 @@ export function useArticles(
     ([, , inactive]) => fetchArticles(inactive),
   )
   return { articles: items, ...state }
+}
+
+/**
+ * The company's VAT registrations in other countries, archived ones included.
+ * `enabled: false` reads nothing, for a page that needs them on few documents.
+ */
+export function useVatRegistrations({ enabled = true }: { enabled?: boolean } = {}): ReferenceListState & {
+  registrations: VatRegistrationDto[]
+} {
+  const companyId = useActiveCompanyId()
+  const { items, ...state } = useReferenceList(refKeys.vatRegistrations(enabled ? companyId : null), () =>
+    fetchVatRegistrations(),
+  )
+  return { registrations: items, ...state }
 }

@@ -158,12 +158,6 @@ export function purchaseName(purchase: Pick<MissingPurchase, 'merchant_name' | '
   return purchase.merchant_name?.trim() || purchase.description?.trim() || null
 }
 
-/** The bank's own text, when it says something the name does not. */
-export function purchaseBankText(purchase: Pick<MissingPurchase, 'merchant_name' | 'description'>): string | null {
-  const text = purchase.description?.trim() || null
-  return text && text !== purchaseName(purchase) ? text : null
-}
-
 /**
  * How a purchase is shown: who it was (the bank's merchant name, else the
  * vendor its text names, else the text itself), the vendor for its mark, and

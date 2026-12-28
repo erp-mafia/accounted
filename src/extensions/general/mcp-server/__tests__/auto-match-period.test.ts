@@ -88,7 +88,7 @@ describe('gnubok_auto_match_period: dry run', () => {
       ]))
       // t2: below threshold (0.7 < 0.9)
       .mockReturnValueOnce(found([
-        { invoice: { id: 'i2', invoice_number: 'INV-2', total: 500, customer: { name: 'Foo' } }, confidence: 0.7, matchReason: 'Belopp matchar' },
+        { invoice: { id: 'i2', invoice_number: 'INV-2', total: 500, customer: { name: 'Foo' } }, confidence: 0.7, matchReason: 'Beloppet stämmer' },
       ]))
       // t3: no match
       .mockReturnValueOnce(found([]))
@@ -130,6 +130,25 @@ describe('gnubok_auto_match_period: dry run', () => {
     expect(loadInvoiceMatchPool).toHaveBeenCalledWith(supabase, 'company-1')
     expect(matchInvoiceCandidates).toHaveBeenCalledTimes(3)
     for (const call of vi.mocked(matchInvoiceCandidates).mock.calls) expect(call[1]).toBe(pool)
+  })
+
+  it("names a self-billed invoice by the customer's number: ours is null by design", async () => {
+    const supabase = makeTxMock([
+      { id: 't1', date: '2026-03-01', amount: 1000, currency: 'SEK', description: 'Pay 1', merchant_name: null, reference: null, journal_entry_id: null, invoice_id: null },
+    ])
+    vi.mocked(loadInvoiceMatchPool).mockResolvedValue({ invoices: [] })
+    vi.mocked(matchInvoiceCandidates).mockReturnValue(found([
+      {
+        invoice: { id: 'i1', invoice_number: null, external_invoice_number: 'S2263', total: 1000, customer: { name: 'Kund AB' } },
+        confidence: 0.95,
+        matchReason: 'Exakt belopp + kund',
+      },
+    ]))
+
+    const tool = tools.find((t) => t.name === 'gnubok_auto_match_period')!
+    const result = await tool.execute({ date_from: '2026-03-01', date_to: '2026-03-31', dry_run: true }, 'company-1', 'user-1', supabase)
+
+    expect(result).toMatchObject({ proposals: [{ decision: 'propose', invoice_id: 'i1', invoice_number: 'S2263' }] })
   })
 
   // A payment that fits two open invoices equally well names neither, at any

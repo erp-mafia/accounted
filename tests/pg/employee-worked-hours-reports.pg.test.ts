@@ -58,7 +58,19 @@ function freshDate(): string {
   return date.toISOString().slice(0, 10)
 }
 
-type Shift = { start: string; end: string } | null
+type Shift = { start: string; end: string; shifts?: Array<{ start_time: string; end_time: string }> } | null
+
+/** 08:00 to 16:00 with half an hour off from 12:00. */
+const WITH_BREAK = {
+  start: '08:00',
+  end: '16:00',
+  shifts: [
+    { start_time: '08:00:00', end_time: '12:00:00' },
+    { start_time: '12:30:00', end_time: '16:00:00' },
+  ],
+}
+
+const json = (shifts: unknown) => (shifts == null ? null : JSON.stringify(shifts))
 
 async function insertReport(
   workDate: string = freshDate(),
@@ -72,9 +84,9 @@ async function insertReport(
   const id = randomUUID()
   await getPool().query(
     `INSERT INTO public.employee_worked_hours_reports
-       (id, company_id, employee_id, login_id, requested_by, work_date, hours, start_time, end_time)
-     VALUES ($1, $2, $3, $4, $5, $6, 7.5, $7::time, $8::time)`,
-    [id, seed.companyId, by.employeeId, by.loginId, by.user, workDate, shift?.start ?? null, shift?.end ?? null],
+       (id, company_id, employee_id, login_id, requested_by, work_date, hours, start_time, end_time, shifts)
+     VALUES ($1, $2, $3, $4, $5, $6, 7.5, $7::time, $8::time, $9::jsonb)`,
+    [id, seed.companyId, by.employeeId, by.loginId, by.user, workDate, shift?.start ?? null, shift?.end ?? null, json(shift?.shifts)],
   )
   return { id, workDate }
 }
@@ -127,9 +139,9 @@ async function statusOf(id: string): Promise<{ status: string; decided_by: strin
 async function decide(
   client: PoolClient,
   args: { report: string; actor: string; action: string; claimedAt?: string | null },
-): Promise<{ status: string; decided_at: string; took_over: boolean; hours: number; start_time: string }> {
+): Promise<{ status: string; decided_at: string; took_over: boolean; hours: number; start_time: string; shifts: unknown }> {
   const { rows } = await client.query<{
-    result: { status: string; decided_at: string; took_over: boolean; hours: number; start_time: string }
+    result: { status: string; decided_at: string; took_over: boolean; hours: number; start_time: string; shifts: unknown }
   }>(`SELECT public.decide_employee_worked_hours_report($1, $2, $3, $4, $5::timestamptz) AS result`, [
     seed.companyId,
     args.report,
@@ -156,11 +168,17 @@ async function takenOverReport(shift?: Shift): Promise<{ id: string; workDate: s
   return report
 }
 
-async function insertWorkedDay(workDate: string, hours: number, start: string | null, end: string | null): Promise<string> {
+async function insertWorkedDay(
+  workDate: string,
+  hours: number,
+  start: string | null,
+  end: string | null,
+  shifts: unknown = null,
+): Promise<string> {
   const { rows } = await getPool().query<{ id: string }>(
-    `INSERT INTO public.salary_worked_days (company_id, employee_id, work_date, hours, start_time, end_time)
-     VALUES ($1, $2, $3, $4, $5::time, $6::time) RETURNING id`,
-    [seed.companyId, seed.employeeId, workDate, hours, start, end],
+    `INSERT INTO public.salary_worked_days (company_id, employee_id, work_date, hours, start_time, end_time, shifts)
+     VALUES ($1, $2, $3, $4, $5::time, $6::time, $7::jsonb) RETURNING id`,
+    [seed.companyId, seed.employeeId, workDate, hours, start, end, json(shifts)],
   )
   return rows[0].id
 }
@@ -333,6 +351,54 @@ describe('employee worked-hours reports (pg)', () => {
     expect(outcome.date).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_IMMUTABLE/)
     expect(outcome.halfShift).toMatch(/employee_worked_hours_reports_shift_pair/)
     expect(outcome.tooMany).toMatch(/employee_worked_hours_reports_hours_check/)
+  })
+
+  it('a report can say when the break was, held to its own start and end, and that does not change either', async () => {
+    const report = await insertReport(undefined, WITH_BREAK)
+    const { rows } = await getPool().query(`SELECT shifts FROM public.employee_worked_hours_reports WHERE id = $1`, [report.id])
+    expect(rows[0].shifts).toEqual(WITH_BREAK.shifts)
+
+    await expect(insertReport(undefined, { ...WITH_BREAK, end: '17:00' })).rejects.toThrow(/employee_worked_hours_reports_shifts_shape/)
+    await expect(insertReport(undefined, { ...WITH_BREAK, shifts: WITH_BREAK.shifts.slice(0, 1) })).rejects.toThrow(
+      /employee_worked_hours_reports_shifts_shape/,
+    )
+
+    const moved = JSON.stringify([
+      { start_time: '08:00:00', end_time: '13:00:00' },
+      { start_time: '13:30:00', end_time: '16:00:00' },
+    ])
+    for (const shifts of [moved, null]) {
+      const refused = await runAsServiceRole((client) =>
+        expectRefused(client, `UPDATE public.employee_worked_hours_reports SET shifts = $2::jsonb WHERE id = $1`, [report.id, shifts]),
+      )
+      expect(refused).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_IMMUTABLE/)
+    }
+  })
+
+  it('a decision answers the shifts, so approving writes the break where it was', async () => {
+    const [withBreak, without] = [await insertReport(undefined, WITH_BREAK), await insertReport()]
+    const claims = await runAsServiceRole(async (client) => [
+      await decide(client, { report: withBreak.id, actor: seed.member, action: 'claim' }),
+      await decide(client, { report: without.id, actor: seed.member, action: 'claim' }),
+    ])
+    expect(claims[0].shifts).toEqual(WITH_BREAK.shifts)
+    expect(claims[1].shifts).toBeNull()
+  })
+
+  it('a day is in the calendar as reported only with the same break', async () => {
+    // Reported with a break, registered without: another day, so the report can still be rejected.
+    const report = await takenOverReport(WITH_BREAK)
+    await lapseClaim(report.id)
+    const reject = () => runAsServiceRole((client) => expectRefused(client, rejectSql, [seed.companyId, report.id, seed.member]))
+    const day = await insertWorkedDay(report.workDate, 7.5, '08:00', '16:00', WITH_BREAK.shifts)
+    try {
+      expect(await reject()).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED/)
+      await getPool().query(`UPDATE public.salary_worked_days SET shifts = NULL WHERE id = $1`, [day])
+      const rejected = await runAsServiceRole((client) => decide(client, { report: report.id, actor: seed.member, action: 'reject' }))
+      expect(rejected.status).toBe('rejected')
+    } finally {
+      await getPool().query(`DELETE FROM public.salary_worked_days WHERE id = $1`, [day])
+    }
   })
 
   it('one report waits per employee and day; once withdrawn or decided the day takes a new one', async () => {

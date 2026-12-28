@@ -147,6 +147,20 @@ describe('gnubok_link_invoice_to_voucher: a stated share', () => {
     expect(inserted.title).not.toContain('av verifikatet')
   })
 
+  it("names a self-billed invoice by the customer's number, in the title and the preview", async () => {
+    const { supabase, findCall } = createTableMockSupabase({
+      invoices: { data: { ...invoiceRow, invoice_number: null, external_invoice_number: 'S2263', is_self_billed: true } },
+      pending_operations: { data: { id: 'op-link-1' } },
+    })
+    mockValidate.mockResolvedValue({ ...validated(1500, 0), arCreditAmount: 1500 })
+
+    await run(supabase)
+
+    const inserted = findCall('pending_operations', 'insert')![0] as { title: string; preview_data: Record<string, unknown> }
+    expect(inserted.title).toContain('→ faktura S2263')
+    expect(inserted.preview_data).toMatchObject({ invoice_number: 'S2263' })
+  })
+
   it('refuses a share that is not a number before validating or staging anything', async () => {
     const { supabase, findCall } = mockDb()
 

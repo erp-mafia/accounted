@@ -35,7 +35,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       .single()
 
     if (runError || !run) {
-      return NextResponse.json({ error: 'Lönekörning hittades inte' }, { status: 404 })
+      return NextResponse.json({ error: 'Lönekörningen hittades inte' }, { status: 404 })
     }
 
     // Booked/corrected runs return the ACTUAL posted verifikat instead of a

@@ -180,6 +180,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   delete_expense_claim: 'warning_delete_expense_claim',
   record_expense_payout: 'warning_record_expense_payout',
   match_expense_payout: 'warning_match_expense_payout',
+  link_expense_payout: 'warning_link_expense_payout',
   link_transaction_journal_entry: 'warning_link_transaction_journal_entry',
   match_batch_allocate: 'warning_match_batch_allocate',
   match_ready_supplier_payments: 'warning_match_ready_supplier_payments',
@@ -338,6 +339,10 @@ export function singleActionWarning(
   if (operationType === 'import_sie' && params?.on_existing_year) {
     return t('warning_import_sie_append')
   }
+  // A tillskott or repayment that is in the ledger already: nothing is booked.
+  if (operationType === 'create_shareholder_contribution' && params?.already_booked === true) {
+    return t('warning_create_shareholder_contribution_already_booked')
+  }
   const ledger = registerBookedLedgerOf(operationType, params)
   if (ledger) return t(REGISTER_BOOKED_SENTENCE_KEYS[ledger])
   // Payslips to a Kivra or Billo mailbox: the email link only for whoever it does not reach.
@@ -433,49 +438,29 @@ export function rowConsentSentence(
     : ''
 }
 
-/**
- * The bulk confirmation's line for registrations of already-booked invoices
- * (crm#1094): with the row's sentence, what tells a bulk approver that the
- * registrations cannot be undone.
- */
-export function registerBookedInvoiceBulkLine(count: number): string {
-  return count === 1
-    ? 'En redan bokförd faktura registreras i kundreskontran (inget bokförs, kan inte ångras).'
-    : `${count} redan bokförda fakturor registreras i kundreskontran (inget bokförs, kan inte ångras).`
-}
-
-/** registerBookedInvoiceBulkLine for the leverantörsreskontra. */
-export function registerBookedSupplierInvoiceBulkLine(count: number): string {
-  return count === 1
-    ? 'En redan bokförd leverantörsfaktura registreras i leverantörsreskontran (inget bokförs, kan inte ångras).'
-    : `${count} redan bokförda leverantörsfakturor registreras i leverantörsreskontran (inget bokförs, kan inte ångras).`
-}
-
 // Structured rejection categories. One canonical list: /pending's reject
-// dialog and the chat approval card's reject form render the same options
-// and store the same values (surfaced back to the agent via
-// gnubok_get_recent_rejections).
-export const REJECTION_CATEGORY_LABELS: Record<PendingOperationRejectionCategory, string> = {
-  wrong_category: 'Fel kategori / konto',
-  wrong_amount: 'Fel belopp',
-  duplicate: 'Dubblett',
-  wrong_period: 'Fel period',
-  other: 'Annat',
-}
+// dialog, the review chips and the chat approval card's reject form offer the
+// same options in this order and store the same values (surfaced back to the
+// agent via gnubok_get_recent_rejections).
+export const REJECTION_CATEGORIES: readonly PendingOperationRejectionCategory[] = [
+  'wrong_category',
+  'wrong_amount',
+  'duplicate',
+  'wrong_period',
+  'other',
+]
 
-// Rejections nobody made: shown on a resolved operation, never offered in a picker.
-const SYSTEM_REJECTION_LABELS: Record<PendingOperationSystemRejectionCategory, string> = {
-  expired: 'Utgick automatiskt',
-  superseded: 'Ersatt',
-  failed: 'Misslyckades vid godkännandet',
-}
-
-export function rejectionCategoryLabel(
+/**
+ * The pending.* message key that names a rejection category: a person's (the
+ * list above) or one nobody made (expired, superseded, failed: shown on a
+ * resolved operation, never offered in a picker). The words live in the
+ * catalogue so they follow the reader's language; this module is also read by
+ * the server, so it hands out the key and the screen translates it.
+ */
+export function rejectionCategoryKey(
   category: PendingOperationRejectionCategory | PendingOperationSystemRejectionCategory,
 ): string {
-  return category in REJECTION_CATEGORY_LABELS
-    ? REJECTION_CATEGORY_LABELS[category as PendingOperationRejectionCategory]
-    : SYSTEM_REJECTION_LABELS[category as PendingOperationSystemRejectionCategory]
+  return `rejection_${category}`
 }
 
 /**

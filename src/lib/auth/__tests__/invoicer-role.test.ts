@@ -77,6 +77,7 @@ describe('the invoicer allowlist', () => {
       'POST /api/sales-orders/[id]/create-invoice': 'scoped',
       'GET /api/settings': 'session',
       'POST /api/vat/validate': 'session',
+      'GET /api/vat/registrations': 'session',
       'GET /api/currency/rate': 'session',
     })
   })
@@ -131,8 +132,10 @@ describe('the invoicer allowlist', () => {
   })
 
   it('stays out of the books', () => {
+    // Of vat/: the check of a buyer's number, and the list of numbers from
+    // other countries an invoice can be made under. Nothing under that list.
     const forbidden =
-      /^\/api\/(salary|payslip|agi|bookkeeping|transactions|bank|reports|documents|arkiv|export|import|events|webhooks|v1|agent|supplier-invoices|payments|reconciliation|skatteverket|vat\/(?!validate))/
+      /^\/api\/(salary|payslip|agi|bookkeeping|transactions|bank|reports|documents|arkiv|export|import|events|webhooks|v1|agent|supplier-invoices|payments|reconciliation|skatteverket|vat\/(?!validate|registrations$))/
     for (const key of Object.keys(INVOICER_ROUTES)) {
       expect(key.split(' ')[1], key).not.toMatch(forbidden)
     }

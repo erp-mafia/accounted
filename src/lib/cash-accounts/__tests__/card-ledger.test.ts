@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import {
   CARD_LEDGER_ORDER,
   cardLedgerOfListedAccount,
-  cardLedgersOf,
   cardRowOfAccount,
   isCardCashAccount,
   isCardLedgerAccount,
@@ -22,21 +21,12 @@ describe('isCardLedgerAccount', () => {
   )
 })
 
-describe('isCardCashAccount / cardLedgersOf', () => {
+describe('isCardCashAccount', () => {
   it('reads a row without kind as a bank row', () => {
     expect(isCardCashAccount({})).toBe(false)
     expect(isCardCashAccount({ kind: 'bank' })).toBe(false)
     expect(isCardCashAccount({ kind: 'card' })).toBe(true)
     expect(isCardCashAccount(null)).toBe(false)
-  })
-
-  it('lists the card ledgers only', () => {
-    expect(cardLedgersOf([
-      { kind: 'bank', ledger_account: '1930' },
-      { kind: 'card', ledger_account: '2890' },
-      { ledger_account: '1686' },
-      { kind: 'card', ledger_account: '2899' },
-    ])).toEqual(['2890', '2899'])
   })
 })
 

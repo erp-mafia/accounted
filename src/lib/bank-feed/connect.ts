@@ -147,6 +147,20 @@ export function isUnknownToBank(error: unknown): boolean {
 }
 
 /**
+ * A read the bank refuses without saying why: Connect's refusal carrying the
+ * provider's UNEXPECTED_ERROR. In production this was the bank's 401 to a
+ * consent it no longer accepts, on two connections at two banks (31 refusals,
+ * 2026-12-16 to 12-24), and neither read again without a new consent. One
+ * such answer may still be passing, so the feed (./feed.ts) asks for a
+ * renewal first and ends the connection only once it has lasted.
+ */
+export function isUnexplainedRefusal(error: unknown): boolean {
+  return error instanceof BankFeedRefusedError
+    && error.code === 'CONNECTOR_AIS_REFUSED'
+    && error.providerCode?.trim().toUpperCase() === 'UNEXPECTED_ERROR'
+}
+
+/**
  * Our code for a refusal that names the X-AffiliatedASPSP-ID header: the bank
  * takes no request without one of its offices chosen (for #208). The provider
  * answers it as a bare FORMAT_ERROR with the reason only in its prose, and

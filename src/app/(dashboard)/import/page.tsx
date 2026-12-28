@@ -19,6 +19,7 @@ import Link from 'next/link'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -44,6 +45,7 @@ import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui
 import { getSettingsPanel } from '@/lib/extensions/settings-panel-registry'
 
 import type { OpeningBalanceParseResult, OpeningBalanceExecuteResult, DetectedColumns } from '@/lib/import/opening-balance/types'
+import type { EditableRow } from '@/components/import/OpeningBalanceRowEditor'
 
 
 import type { ImportExecuteOptions } from '@/components/import/ImportReviewStep'
@@ -52,7 +54,7 @@ import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { applyMappingOverride, getMappingStats, isLowConfidenceMapping, isValidBASRange } from '@/lib/import/account-mapper'
 import { decodeFileContent } from '@/lib/import/shared/encoding'
 import type { BankFileParseResult, BankFileFormatId, BankFileDuplicateInfo, GenericCSVColumnMapping } from '@/lib/import/bank-file/types'
-import type { BankFileExecuteOptions } from '@/components/import/BankFileConfirmStep'
+import type { BankFileExecuteOptions } from '@/components/import/BankFileReviewStep'
 import type { FileAccountMatch } from '@/lib/cash-accounts/file-account'
 import { isCardCashAccount } from '@/lib/cash-accounts/card-ledger'
 import { cardStatementPrintsPurchasesAsPlus, flipCardStatementSigns } from '@/lib/import/bank-file/card-statement'
@@ -64,7 +66,6 @@ import type { SkattekontoFileImportResult } from '@/components/import/Skattekont
 import type { IngestResult } from '@/types'
 import type {
   ImportWizardStep,
-  ParsedSIEFile,
   AccountMapping,
   ImportPreview,
   ImportResult,
@@ -91,6 +92,7 @@ import dynamic from 'next/dynamic'
 import { ImportDropZone, type ImportDropTarget } from '@/components/import/ImportDropZone'
 import { ImportRow, LogoChip } from '@/components/import/ImportRow'
 import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
+import { asksForMoreYears, MORE_YEARS_PARAM } from '@/lib/providers/more-years-link'
 import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import BankSyncStatusChip from '@/components/transactions/BankSyncStatusChip'
@@ -120,9 +122,8 @@ function ImportStepLoading() {
 }
 
 const BankFileUploadStep = dynamic(() => import('@/components/import/BankFileUploadStep'), { loading: ImportStepLoading })
-const BankFilePreviewStep = dynamic(() => import('@/components/import/BankFilePreviewStep'), { loading: ImportStepLoading })
 const BankFileColumnMappingStep = dynamic(() => import('@/components/import/BankFileColumnMappingStep'), { loading: ImportStepLoading })
-const BankFileConfirmStep = dynamic(() => import('@/components/import/BankFileConfirmStep'), { loading: ImportStepLoading })
+const BankFileReviewStep = dynamic(() => import('@/components/import/BankFileReviewStep'), { loading: ImportStepLoading })
 const BankFileResultStep = dynamic(() => import('@/components/import/BankFileResultStep'), { loading: ImportStepLoading })
 const BankDepositSpecStep = dynamic(() => import('@/components/import/BankDepositSpecStep'), { loading: ImportStepLoading })
 const KustomSettlementImport = dynamic(() => import('@/components/import/KustomSettlementImport'), { loading: ImportStepLoading })
@@ -151,21 +152,10 @@ const UnderlagImportWizard = dynamic(() => import('@/components/import/UnderlagI
 // Bank File Import Wizard Steps
 // ============================================================
 
-type BankFileStep = 'upload' | 'preview' | 'column_mapping' | 'confirm' | 'result'
+type BankFileStep = 'upload' | 'column_mapping' | 'review' | 'result'
 
-const BANK_STEPS: BankFileStep[] = ['upload', 'preview', 'confirm', 'result']
-const BANK_STEPS_WITH_MAPPING: BankFileStep[] = ['upload', 'column_mapping', 'confirm', 'result']
-// A card statement always shows the preview, after the mapping too: its sign
-// switch decides how every row lands.
-const CARD_STEPS_WITH_MAPPING: BankFileStep[] = ['upload', 'column_mapping', 'preview', 'confirm', 'result']
-
-const BANK_STEP_LABELS: Record<BankFileStep, string> = {
-  upload: 'Ladda upp',
-  preview: 'Förhandsgranskning',
-  column_mapping: 'Kolumnmappning',
-  confirm: 'Bekräfta',
-  result: 'Resultat',
-}
+const BANK_STEPS: BankFileStep[] = ['upload', 'review', 'result']
+const BANK_STEPS_WITH_MAPPING: BankFileStep[] = ['upload', 'column_mapping', 'review', 'result']
 
 function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
   onBack: () => void
@@ -174,7 +164,6 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
   /** Called once initialFile is being read. */
   onInitialFileTaken?: () => void
 }) {
-  const { toast } = useToast()
   const t = useTranslations('import')
   const tTx = useTranslations('transactions')
   const { company } = useCompany()
@@ -182,7 +171,7 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
 
   // The import's target: the bank (the file names its own account, or the
   // confirm step picks one) or one of the company's cards, chosen up front
-  // because a card statement's sign is flipped before the preview
+  // because a card statement's sign is flipped before the review
   // (lib/import/bank-file/card-statement.ts). ?account=<card id> preselects
   // it (the add-card dialog lands here).
   const { cashAccounts, isLoading: cashAccountsLoading } = useCashAccounts({ enabledOnly: true })
@@ -286,9 +275,7 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
     }
   }, [company?.id])
 
-  const steps = parseResult?.format === 'generic_csv'
-    ? (cardTarget ? CARD_STEPS_WITH_MAPPING : BANK_STEPS_WITH_MAPPING)
-    : BANK_STEPS
+  const steps = parseResult?.format === 'generic_csv' ? BANK_STEPS_WITH_MAPPING : BANK_STEPS
 
   // A card statement: preset the sign switch from the rows and check for
   // duplicates on the card's own ledger with the sign they will be stored with.
@@ -334,23 +321,22 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
           if (err.code === 'BANK_FILE_DUPLICATE') {
             const importedAt = err.details?.importedAt ? formatDate(err.details.importedAt) : null
             const count = typeof err.details?.importedCount === 'number' ? err.details.importedCount : null
-            const when = importedAt
-              ? ` ${importedAt}${count !== null ? ` (${count} transaktioner)` : ''}`
-              : ''
-            setBankErrorTitle('Filen är redan importerad')
-            setBankError(
-              `Den här filen är redan importerad${when}. Transaktionerna finns redan under Transaktioner. ` +
-                'Exportera en ny fil från banken om du vill lägga till fler transaktioner.'
-            )
+            const imported = importedAt
+              ? count !== null
+                ? t('bank_duplicate_imported_on_count', { date: importedAt, count })
+                : t('bank_duplicate_imported_on', { date: importedAt })
+              : t('bank_duplicate_imported')
+            setBankErrorTitle(t('bank_duplicate_title'))
+            setBankError(`${imported} ${t('bank_duplicate_advice')}`)
           } else if (err.code === 'BANK_FILE_SKATTEKONTO_DETECTED') {
             setSkattekontoDetected(true)
           } else if (err.code === 'BANK_FILE_DEPOSIT_SPEC_DETECTED') {
             setDepositSpecFile(file)
           } else {
-            setBankError(getErrorMessage(err) || 'Kunde inte läsa filen')
+            setBankError(getErrorMessage(err) || t('bank_upload_read_failed'))
           }
         } else {
-          setBankError(typeof err === 'string' ? err : 'Kunde inte läsa filen')
+          setBankError(typeof err === 'string' ? err : t('bank_upload_read_failed'))
         }
         return
       }
@@ -380,8 +366,8 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
         setDuplicateInfo(null)
         setBankStep('column_mapping')
       } else if (txCount > 0) {
-        // Fire-and-forget: the warning card/badges appear when the answer
-        // lands; the wizard never waits for it.
+        // Fire-and-forget: the duplicate marks appear when the answer lands;
+        // the wizard never waits for it.
         if (cardTarget) {
           checkCardStatement(data.data.parse_result)
         } else {
@@ -391,11 +377,7 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
             match?.ledger_account,
           )
         }
-        setBankStep('preview')
-        toast({
-          title: 'Fil analyserad',
-          description: `${txCount} transaktioner hittades`,
-        })
+        setBankStep('review')
       } else {
         // Format detected but no transactions parsed: surface the parser's
         // real issues when it produced any, so the user sees WHY (wrong
@@ -405,19 +387,19 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
           setBankError(
             parseIssues
               .slice(0, 5)
-              .map((issue) => (issue.row > 0 ? `Rad ${issue.row}: ${issue.message}` : issue.message))
+              .map((issue) => (issue.row > 0 ? t('bank_parse_issue_row', { row: issue.row, message: issue.message }) : issue.message))
               .join(' ')
           )
         } else {
-          setBankError('Filen kunde läsas men inga transaktioner hittades. Kontrollera att filen innehåller transaktionsdata och inte bara rubriker.')
+          setBankError(t('bank_no_transactions'))
         }
       }
     } catch (err) {
-      setBankError(err instanceof Error ? getErrorMessage(err) : 'Kunde inte läsa filen')
+      setBankError(err instanceof Error ? getErrorMessage(err) : t('bank_upload_read_failed'))
     } finally {
       setBankIsLoading(false)
     }
-  }, [toast, checkDuplicates, cardTarget, checkCardStatement])
+  }, [checkDuplicates, cardTarget, checkCardStatement, t])
 
   // A file handed over by the import page's drop zone. A company with cards
   // says what the file is for first: a card statement's signs are flipped
@@ -435,18 +417,12 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
     const { parseGenericCSV } = await import('@/lib/import/bank-file/formats/generic-csv')
     const result = parseGenericCSV(rawFileContent, mapping)
     setParsedResult(result)
-    // A card statement goes to the preview: its sign switch decides how
-    // every row lands.
-    if (cardTarget) {
-      checkCardStatement(result)
-      setBankStep('preview')
-      return
-    }
     // The generic path never re-hits the parse route, so this is its only
-    // duplicate check. Fire-and-forget: the confirm step renders immediately
-    // and the warning card appears when the answer lands.
-    void checkDuplicates(result.transactions, 'generic_csv')
-    setBankStep('confirm')
+    // duplicate check. Fire-and-forget: the review renders immediately and
+    // the duplicate marks appear when the answer lands.
+    if (cardTarget) checkCardStatement(result)
+    else void checkDuplicates(result.transactions, 'generic_csv')
+    setBankStep('review')
   }, [rawFileContent, checkDuplicates, cardTarget, checkCardStatement])
 
   const handleExecuteImport = useCallback(async (options: BankFileExecuteOptions) => {
@@ -485,17 +461,12 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
 
       setIngestResult(data.data)
       setBankStep('result')
-
-      toast({
-        title: 'Import genomförd',
-        description: `${data.data.imported} transaktioner importerades`,
-      })
     } catch (err) {
-      setBankError(err instanceof Error ? getErrorMessage(err) : 'Importen misslyckades')
+      setBankError(err instanceof Error ? getErrorMessage(err) : t('import_failed'))
     } finally {
       setBankIsLoading(false)
     }
-  }, [parseResult, filename, fileHash, toast])
+  }, [parseResult, filename, fileHash, t])
 
   const handleNewImport = () => {
     setBankStep('upload')
@@ -521,7 +492,7 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
       <ImportWizardRail
         steps={depositSpecFile ? [] : steps}
         current={bankStep}
-        label={(s) => BANK_STEP_LABELS[s]}
+        label={(s) => t(`file_step_${s}`)}
         onBack={onBack}
       />
 
@@ -585,25 +556,6 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
         />
       )}
 
-      {bankStep === 'preview' && parseResult && (
-        <BankFilePreviewStep
-          parseResult={parseResult}
-          duplicateInfo={duplicateInfo}
-          card={cardTarget ? { name: cardTarget.name ?? cardTarget.ledger_account, ledger_account: cardTarget.ledger_account } : null}
-          cardSignsFlipped={flipCardSigns}
-          onCardSignsFlippedChange={handleFlipCardSigns}
-          onContinue={() => {
-            // A card statement came through the mapping already.
-            if (parseResult.format === 'generic_csv' && !cardTarget) {
-              setBankStep('column_mapping')
-            } else {
-              setBankStep('confirm')
-            }
-          }}
-          onBack={() => setBankStep(parseResult.format === 'generic_csv' && cardTarget ? 'column_mapping' : 'upload')}
-        />
-      )}
-
       {bankStep === 'column_mapping' && (
         <BankFileColumnMappingStep
           rawFileContent={rawFileContent}
@@ -612,20 +564,19 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
         />
       )}
 
-      {bankStep === 'confirm' && parseResult && (
-        <BankFileConfirmStep
+      {bankStep === 'review' && parseResult && (
+        <BankFileReviewStep
           parseResult={parseResult}
           duplicateInfo={duplicateInfo}
           accountMatch={accountMatch}
           card={cardTarget ? { name: cardTarget.name ?? cardTarget.ledger_account, ledger_account: cardTarget.ledger_account } : null}
+          cardSignsFlipped={flipCardSigns}
+          onCardSignsFlippedChange={handleFlipCardSigns}
           error={bankError}
           onExecute={handleExecuteImport}
           onBack={() => {
-            if (parseResult.format === 'generic_csv' && !cardTarget) {
-              setBankStep('column_mapping')
-            } else {
-              setBankStep('preview')
-            }
+            setBankError(null)
+            setBankStep(parseResult.format === 'generic_csv' ? 'column_mapping' : 'upload')
           }}
           isLoading={bankIsLoading}
         />
@@ -647,15 +598,9 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
 // Skattekonto File Import Wizard
 // ============================================================
 
-type SkattekontoFileStep = 'upload' | 'preview' | 'result'
+type SkattekontoFileStep = 'upload' | 'review' | 'result'
 
-const SKATTEKONTO_STEPS: SkattekontoFileStep[] = ['upload', 'preview', 'result']
-
-const SKATTEKONTO_STEP_LABELS: Record<SkattekontoFileStep, string> = {
-  upload: 'Ladda upp',
-  preview: 'Förhandsgranskning',
-  result: 'Resultat',
-}
+const SKATTEKONTO_STEPS: SkattekontoFileStep[] = ['upload', 'review', 'result']
 
 function SkattekontoImportWizard({ onBack, initialFile, onInitialFileTaken }: {
   onBack: () => void
@@ -664,7 +609,6 @@ function SkattekontoImportWizard({ onBack, initialFile, onInitialFileTaken }: {
   /** Called once initialFile is being read. */
   onInitialFileTaken?: () => void
 }) {
-  const { toast } = useToast()
   const t = useTranslations('import')
 
   const [step, setStep] = useState<SkattekontoFileStep>('upload')
@@ -709,7 +653,7 @@ function SkattekontoImportWizard({ onBack, initialFile, onInitialFileTaken }: {
         setDuplicateIndexes(data.data.duplicate_row_indexes ?? [])
         setPromotionIndexes(data.data.promotion_row_indexes ?? [])
         setOrgNumberMismatch(Boolean(data.data.org_number_mismatch))
-        setStep('preview')
+        setStep('review')
       } catch (err) {
         setError(err instanceof Error ? getErrorMessage(err) : t('skattekonto_error_title'))
       } finally {
@@ -748,19 +692,12 @@ function SkattekontoImportWizard({ onBack, initialFile, onInitialFileTaken }: {
       }
       setImportResult(data.data)
       setStep('result')
-      toast({
-        title: t('skattekonto_result_title'),
-        description: t('skattekonto_result_summary', {
-          imported: data.data.imported,
-          duplicates: data.data.duplicates,
-        }),
-      })
     } catch (err) {
       setError(err instanceof Error ? getErrorMessage(err) : t('skattekonto_error_title'))
     } finally {
       setIsLoading(false)
     }
-  }, [parseResult, filename, fileHash, toast, t])
+  }, [parseResult, filename, fileHash, t])
 
   const handleNewImport = () => {
     setStep('upload')
@@ -780,7 +717,7 @@ function SkattekontoImportWizard({ onBack, initialFile, onInitialFileTaken }: {
       <ImportWizardRail
         steps={SKATTEKONTO_STEPS}
         current={step}
-        label={(s) => SKATTEKONTO_STEP_LABELS[s]}
+        label={(s) => t(`file_step_${s}`)}
         onBack={onBack}
       />
 
@@ -793,7 +730,7 @@ function SkattekontoImportWizard({ onBack, initialFile, onInitialFileTaken }: {
         />
       )}
 
-      {step === 'preview' && parseResult && (
+      {step === 'review' && parseResult && (
         <SkattekontoFilePreviewStep
           parseResult={parseResult}
           duplicateIndexes={duplicateIndexes}
@@ -805,9 +742,7 @@ function SkattekontoImportWizard({ onBack, initialFile, onInitialFileTaken }: {
         />
       )}
 
-      {step === 'preview' && error && (
-        <p className="text-sm text-destructive">{error}</p>
-      )}
+      {step === 'review' && error && <RowFailure>{error}</RowFailure>}
 
       {step === 'result' && importResult && (
         <SkattekontoFileResultStep result={importResult} onNewImport={handleNewImport} />
@@ -841,7 +776,7 @@ function batchRefusalText(batchT: ReturnType<typeof useTranslations<'import.sie_
 function SIEImportWizard({
   onBack,
   onOpenManualOpeningBalances,
-  initialFile,
+  initialFiles,
   onInitialFileTaken,
 }: {
   /** Back to the import choices: the rail's first crumb. */
@@ -851,9 +786,9 @@ function SIEImportWizard({
    * handing over the file being previewed so the import can resume after.
    */
   onOpenManualOpeningBalances?: (file: File | null) => void
-  /** A file to read straight away: the one previewed before the manual IB detour. */
-  initialFile?: File | null
-  /** Called once initialFile is being read, so a remount does not read it again. */
+  /** Files to read straight away: the ones dropped on the page, or the one previewed before the manual IB detour. */
+  initialFiles: File[]
+  /** Called once initialFiles are being read, so a remount does not read them again. */
   onInitialFileTaken?: () => void
 }) {
   const { toast } = useToast()
@@ -865,10 +800,8 @@ function SIEImportWizard({
   const [validationErrors, setValidationErrors] = useState<string[]>([])
   const [validationWarnings, setValidationWarnings] = useState<string[]>([])
   const [duplicateImportId, setDuplicateImportId] = useState<string | null>(null)
-  const isReplacing = false
 
   const [file, setFile] = useState<File | null>(null)
-  const [, setParsed] = useState<ParsedSIEFile | null>(null)
   const [mappings, setMappings] = useState<AccountMapping[]>([])
   const [basAccounts, setBasAccounts] = useState<BASAccount[]>([])
   const [preview, setPreview] = useState<ImportPreview | null>(null)
@@ -922,7 +855,6 @@ function SIEImportWizard({
   const flowT = useTranslations('import.sie_flow')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const stepLabel = (s: ImportWizardStep) => flowT(`step_${s}`)
-  const [, setSieAccounts] = useState<{ number: string; name: string }[]>([])
   const [isCreatingAccounts, setIsCreatingAccounts] = useState(false)
 
   // "Only the accounts the file uses" (#63): off by default, so the file's
@@ -954,13 +886,16 @@ function SIEImportWizard({
   }, [preview, leavesOutUnused, effectiveMappings])
 
   // Skip the mapping step when all accounts are already mapped and none is
-  // uncertain: the preview's "Granska mappningar" leads here for an uncertain
+  // uncertain: the preview's "Granska kopplingar" leads here for an uncertain
   // row, such as a used class 9 account suggested to 2999 (#2539).
   const hasUnmapped = effectiveMappings.some((m) => !m.targetAccount)
   const needsVatReview = effectiveMappings.some((m) =>
     m.requiresVatTreatmentReview && !m.vatTreatmentReviewed
   )
-  const showMappingStep = hasUnmapped || needsVatReview || effectiveMappings.some(isLowConfidenceMapping)
+  // Once opened it stays: the answers given there make every row certain, and
+  // the way back to them must not go with the last one.
+  const [mappingOpened, setMappingOpened] = useState(false)
+  const showMappingStep = mappingOpened || hasUnmapped || needsVatReview || effectiveMappings.some(isLowConfidenceMapping)
   const sieSteps: ImportWizardStep[] = showMappingStep
     ? ['upload', 'preview', 'mapping', 'review', 'result']
     : ['upload', 'preview', 'review', 'result']
@@ -994,27 +929,16 @@ function SIEImportWizard({
       if (details.importId && !filename) {
         setDuplicateImportId(details.importId)
       }
-      toast({
-        title: isPeriod ? flowT('duplicate_period_title') : flowT('duplicate_file_title'),
-        description: message,
-        variant: 'destructive',
-      })
     } else if (code === 'SIE_PARSE_VALIDATION_FAILED') {
       setErrorType('validation')
       setError(message)
       setValidationErrors(details.errors || [])
       setValidationWarnings(details.warnings || [])
-      toast({
-        title: flowT('validation_title'),
-        description: flowT('validation_description', { count: (details.errors || []).length }),
-        variant: 'destructive',
-      })
     } else {
       setErrorType('parse')
       setError(message)
-      toast({ title: flowT('parse_failed_title'), description: message, variant: 'destructive' })
     }
-  }, [toast, flowT, locale])
+  }, [locale])
 
   const showReadFailure = useCallback((err: unknown) => {
     const isNetworkError = err instanceof TypeError && (err.message === 'Failed to fetch' || err.message.includes('NetworkError'))
@@ -1023,13 +947,13 @@ function SIEImportWizard({
       : getErrorMessage(err, { locale })
     setErrorType(isNetworkError ? 'network' : 'parse')
     setError(message)
-    toast({ title: isNetworkError ? flowT('network_error_title') : flowT('error_title'), description: message, variant: 'destructive' })
-  }, [toast, flowT, locale])
+  }, [flowT, locale])
 
   // What the year already holds, and what to do with it, belong to the file
   // just read. Kept for the next file, they went with another year: a file
   // without an import was sent as a replacement of the one picked before it.
   const resetExistingYear = useCallback((mode: ExistingYearMode = 'append') => {
+    setMappingOpened(false)
     setDuplicateImportId(null); setExistingYearMode(mode); setAppendOnly(false)
     setIncludePossibleDuplicates(false); setSeriesMap({}); setAppendPlan(null)
   }, [])
@@ -1053,30 +977,16 @@ function SIEImportWizard({
         return
       }
 
-      setParsed({
-        header: data.parsed.header,
-        accounts: data.parsed.accounts,
-        openingBalances: [],
-        closingBalances: [],
-        resultBalances: [],
-        vouchers: [],
-        dimensions: [],
-        dimensionValues: [],
-        issues: data.parsed.issues,
-        stats: data.parsed.stats,
-      })
       setPreview(data.preview)
       if (data.existingImport?.id) setDuplicateImportId(data.existingImport.id)
       setAppendOnly(data.appendOnly === true)
       setIssues(data.parsed.issues)
-      setSieAccounts(data.parsed.accounts)
 
       const accounts = await fetchAccounts(false).catch(() => null) // null: the chart could not be read; the error below says so
       if (!accounts) {
         const message = flowT('chart_load_failed')
         setErrorType('parse')
         setError(message)
-        toast({ title: flowT('error_title'), description: message, variant: 'destructive' })
         return
       }
       setBasAccounts(accounts)
@@ -1089,20 +999,12 @@ function SIEImportWizard({
       setSourceChart(null)
 
       setStep('preview')
-
-      toast({
-        title: flowT('parsed_title'),
-        description: flowT('parsed_description', {
-          accounts: data.parsed.stats.totalAccounts,
-          vouchers: data.parsed.stats.totalVouchers,
-        }),
-      })
     } catch (err) {
       showReadFailure(err)
     } finally {
       setIsLoading(false)
     }
-  }, [toast, flowT, readSIEUpload, resetExistingYear, showParseRefusal, showReadFailure])
+  }, [flowT, readSIEUpload, resetExistingYear, showParseRefusal, showReadFailure])
 
   // Several files at once: a company's fiscal years, read one after another,
   // then reviewed once and imported oldest first (sie-batch.ts).
@@ -1142,7 +1044,6 @@ function SIEImportWizard({
         const message = batchRefusalText(batchT, plan.refusal)
         setErrorType('batch')
         setError(message)
-        toast({ title: batchT('refused_title'), description: message, variant: 'destructive' })
         return
       }
 
@@ -1151,7 +1052,6 @@ function SIEImportWizard({
         const message = flowT('chart_load_failed')
         setErrorType('parse')
         setError(message)
-        toast({ title: flowT('error_title'), description: message, variant: 'destructive' })
         return
       }
       const lead = plan.ordered[0]
@@ -1167,28 +1067,23 @@ function SIEImportWizard({
       setSourceChart(null)
 
       setStep('preview')
-
-      toast({
-        title: batchT('parsed_title', { count: plan.ordered.length }),
-        description: batchT('parsed_description'),
-      })
     } catch (err) {
       showReadFailure(err)
     } finally {
       setIsLoading(false)
     }
-  }, [toast, flowT, batchT, handleFileSelect, readSIEUpload, resetExistingYear, showParseRefusal, showReadFailure])
+  }, [flowT, batchT, handleFileSelect, readSIEUpload, resetExistingYear, showParseRefusal, showReadFailure])
 
   // Back from the manual opening balances (crm#1374): without this the file
   // was dropped and the year kept only its IB. Read again, the vouchers now
   // land on top of the IB just booked.
   const initialFileRead = useRef(false)
   useEffect(() => {
-    if (!initialFile || jobId || initialFileRead.current) return
+    if (initialFiles.length === 0 || jobId || initialFileRead.current) return
     initialFileRead.current = true
     onInitialFileTaken?.()
-    void handleFileSelect(initialFile)
-  }, [initialFile, jobId, onInitialFileTaken, handleFileSelect])
+    void handleFilesSelect(initialFiles)
+  }, [initialFiles, jobId, onInitialFileTaken, handleFilesSelect])
 
   const handleUndo = useCallback(async (importId:string) => {
     const response = await fetch('/api/import/sie/'+importId+'/action',{
@@ -1394,7 +1289,7 @@ function SIEImportWizard({
             unmapped: Math.max(0, prev.mappingStatus.unmapped - createdSet.size),
           },
           // The accounts just created now exist in the chart and are mapped
-          // to themselves: they move from "Ej mappade" to "Finns redan". They
+          // to themselves: they move from "Inte kopplade" to "Finns redan". They
           // were never in "Läggs till" (planChartChanges counts mapped targets
           // only), so that count and its sample stay as they are.
           chart: prev.chart
@@ -1421,9 +1316,7 @@ function SIEImportWizard({
     const yearToCreate = !options.createFiscalPeriod ? batch?.slice(1).find((f) => f.preview.fiscalYear?.verdict === 'create') : undefined
     if (yearToCreate) { setError(batchT('needs_fiscal_year', { filename: yearToCreate.filename })); return }
     if (!storagePath) {
-      const message = flowT('reupload_required')
-      setError(message)
-      toast({ title: flowT('import_aborted'), description: message, variant: 'destructive' })
+      setError(flowT('reupload_required'))
       return
     }
 
@@ -1456,9 +1349,7 @@ function SIEImportWizard({
         noteActiveCompanyChanged(data?.error?.code)
         // The route's sentence, its details and the reference for support.
         // The theater's last narration line is not the failing step.
-        const failure = describeImportResponseFailure({ status: res.status, body: data })
-        setError(formatImportFailure(failure))
-        toast({ title: flowT('import_aborted'), description: failure.message, variant: 'destructive' })
+        setError(formatImportFailure(describeImportResponseFailure({ status: res.status, body: data })))
         return
       }
       // A batch's later files go with the same answers (sie-batch.ts): a
@@ -1475,16 +1366,12 @@ function SIEImportWizard({
       showJob(data.data.importId)
     } catch (err) {
       const isNetworkError = err instanceof TypeError && (err.message === 'Failed to fetch' || err.message.includes('NetworkError'))
-      const msg = isNetworkError
-        ? flowT('connection_lost')
-        : getErrorMessage(err, { locale })
-      setError(msg)
-      toast({ title: flowT('import_aborted'), description: msg, variant: 'destructive' })
+      setError(isNetworkError ? flowT('connection_lost') : getErrorMessage(err, { locale }))
     } finally {
       setIsLoading(false)
       setBatchSending(false)
     }
-  }, [file, batch, batchT, effectiveMappings, leavesOutUnused, storagePath, existingYearMode, includePossibleDuplicates, seriesMap, duplicateImportId, showJob, toast, flowT, locale])
+  }, [file, batch, batchT, effectiveMappings, leavesOutUnused, storagePath, existingYearMode, includePossibleDuplicates, seriesMap, duplicateImportId, showJob, flowT, locale])
 
   // The next file of a batch, with the answers the review gave the first.
   // Read again first, now that the year before it is in the books, its
@@ -1530,17 +1417,17 @@ function SIEImportWizard({
     }
   }, [flowT, batchT, locale, resultAccounts])
 
-  const goToStep = (targetStep: ImportWizardStep) => { setStep(targetStep); setError(null); setValidationErrors([]); setValidationWarnings([]) }
+  const goToStep = (targetStep: ImportWizardStep) => { if (targetStep === 'mapping') setMappingOpened(true); setStep(targetStep); setError(null); setValidationErrors([]); setValidationWarnings([]) }
   const goBack = () => { const i = sieSteps.indexOf(step); if (i > 0) setStep(sieSteps[i - 1]) }
 
   const handleNewImport = () => {
     setBatch(null); setBatchProgress(null); setBatchResults([]); batchSubmission.current = null
     batchRun.current++; batchHandledJobs.current = new Set(); setBatchSending(false)
     showJob(null); resetExistingYear(); setStoragePath(null)
-    setStep('upload'); setFile(null); setParsed(null); setMappings([])
+    setStep('upload'); setFile(null); setMappings([])
     setPreview(null); setIssues([]); setImportResult(null); setError(null); setErrorType(undefined)
     setValidationErrors([]); setValidationWarnings([])
-    setSieAccounts([]); setIsCreatingAccounts(false); setTheaterModel(null); setOnlyUsedAccounts(false)
+    setIsCreatingAccounts(false); setTheaterModel(null); setOnlyUsedAccounts(false)
     sourceChartPick.current++; setSourceChart(null)
   }
 
@@ -1603,7 +1490,7 @@ function SIEImportWizard({
 
       {/* A batch's files over its one review; the manual IB detour below hands back one file, so a batch does not offer it. */}
       {batch && step !== 'upload' && <SIEBatchFiles files={batch} progress={step === 'result' ? batchProgress : null} />}
-      {step === 'upload' && <SIEUploadStep onFileSelect={handleFileSelect} onFilesSelect={handleFilesSelect} isLoading={isLoading} error={error} errorType={errorType} validationErrors={validationErrors} validationWarnings={validationWarnings} duplicateImportId={duplicateImportId} onReplace={handleReplace} isReplacing={isReplacing} />}
+      {step === 'upload' && <SIEUploadStep onFileSelect={handleFileSelect} onFilesSelect={handleFilesSelect} isLoading={isLoading} error={error} errorType={errorType} validationErrors={validationErrors} validationWarnings={validationWarnings} duplicateImportId={duplicateImportId} onReplace={handleReplace} />}
       {step === 'preview' && effectivePreview && (
         <SIEPreviewStep preview={effectivePreview} issues={issues} missingAccounts={missingAccounts}
           onlyUsedAccounts={unusedSourceAccounts.size > 0 ? { on: onlyUsedAccounts, onChange: setOnlyUsedAccounts,
@@ -1617,6 +1504,8 @@ function SIEImportWizard({
           onMappingChange={handleMappingChange} onVatTreatmentChange={handleVatTreatmentChange}
           onConfirmAllVatTreatments={handleConfirmAllVatTreatments}
           onSourceChartSelected={handleSourceChartSelected} sourceChart={sourceChart}
+          // An append books class 9 as the year has it, and its plan says so itself.
+          class9Years={duplicateImportId && existingYearMode === 'append' ? undefined : preview?.class9Years}
           vatRegistered={vatRegistered} onContinue={confirmVatReview} onBack={goBack} />
       )}
       {duplicateImportId && (step === 'mapping' || step === 'review') && (
@@ -1663,14 +1552,6 @@ function SIEImportWizard({
 
 type OpeningBalanceStep = 'upload' | 'column_mapping' | 'edit' | 'period' | 'result'
 
-const OB_STEP_LABELS: Record<OpeningBalanceStep, string> = {
-  upload: 'Ladda upp',
-  column_mapping: 'Kolumnmappning',
-  edit: 'Granska',
-  period: 'Period',
-  result: 'Resultat',
-}
-
 function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFile, onInitialFileTaken }: {
   onBack: () => void
   entityPicker: React.ReactNode
@@ -1681,7 +1562,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
   /** Called once initialFile is being read. */
   onInitialFileTaken?: () => void
 }) {
-  const { toast } = useToast()
+  const t = useTranslations('import')
   const { dialogProps, confirm } = useDestructiveConfirm()
   const router = useRouter()
 
@@ -1691,14 +1572,15 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
   const [obBankFormatHint, setObBankFormatHint] = useState<string | null>(null)
   const [obFile, setObFile] = useState<File | null>(null)
   const [parseResult, setParseResult] = useState<OpeningBalanceParseResult | null>(null)
-  const [editedRows, setEditedRows] = useState<{
-    id: string; account_number: string; account_name: string
-    debit_amount: number; credit_amount: number
-  }[]>([])
+  // The rows as the person left the edit step: back from the period step they
+  // are what it opens on again. Emptied by every new start.
+  const [editedRows, setEditedRows] = useState<EditableRow[]>([])
   const [executeResult, setExecuteResult] = useState<OpeningBalanceExecuteResult | null>(null)
 
-  // Determine steps: skip column mapping if confidence >= 0.8
-  const needsMapping = parseResult && parseResult.detected_columns.confidence < 0.8
+  // The columns are asked about when detection is unsure (below 0.8). Kept
+  // once asked: the re-read with the person's own columns answers confidence 1,
+  // and the step then left the rail and Tillbaka skipped it.
+  const [needsMapping, setNeedsMapping] = useState(false)
   const steps: OpeningBalanceStep[] = needsMapping
     ? ['upload', 'column_mapping', 'edit', 'period', 'result']
     : ['upload', 'edit', 'period', 'result']
@@ -1729,37 +1611,42 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
 
       const result: OpeningBalanceParseResult = data.data
       setParseResult(result)
+      setEditedRows([])
 
       if (result.rows.length === 0) {
         if (result.detected_bank_format) {
           // The file is a bank statement uploaded to the wrong importer (#918)
           setObBankFormatHint(result.detected_bank_format)
-          setObError(`Filen ser ut som ett kontoutdrag från ${result.detected_bank_format}, inte ingående balanser. Kontoutdrag importeras under "Banktransaktioner".`)
+          setObError(t('ob_is_bank_statement', { bank: result.detected_bank_format }))
         } else {
-          setObError('Inga konton med belopp hittades i filen. Kontrollera att filen innehåller kontonummer och belopp.')
+          setObError(t('ob_no_accounts'))
         }
         return
       }
 
-      toast({
-        title: 'Fil analyserad',
-        description: `${result.rows.length} konton hittades`,
-      })
-
-      // Skip column mapping if confidence >= 0.8
-      if (result.detected_columns.confidence < 0.8) {
-        setObStep('column_mapping')
-      } else {
-        setObStep('edit')
-      }
+      const unsure = result.detected_columns.confidence < 0.8
+      setNeedsMapping(unsure)
+      setObStep(unsure ? 'column_mapping' : 'edit')
     } catch (err) {
-      setObError(err instanceof Error ? getErrorMessage(err) : 'Kunde inte läsa filen')
+      setObError(err instanceof Error ? getErrorMessage(err) : t('ob_read_failed'))
     } finally {
       setObIsLoading(false)
     }
-  }, [toast])
+  }, [t])
 
   useInitialFile(initialFile, handleFileSelect, { onTaken: onInitialFileTaken })
+
+  // No file: the edit step opens on a blank row, and what was read from a file
+  // dropped before this is let go.
+  const handleStartWithoutFile = useCallback(() => {
+    setObError(null)
+    setObBankFormatHint(null)
+    setObFile(null)
+    setParseResult(null)
+    setEditedRows([])
+    setNeedsMapping(false)
+    setObStep('edit')
+  }, [])
 
   const handleColumnMappingConfirm = useCallback(async (columns: DetectedColumns) => {
     if (!obFile) return
@@ -1784,16 +1671,27 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
         return
       }
 
-      setParseResult(data.data)
+      // No rows with these columns: ask again. The edit step would open on the
+      // blank row of entry by hand, for a file.
+      const result: OpeningBalanceParseResult = data.data
+      if (result.rows.length === 0) {
+        setObError(t('ob_no_accounts'))
+        return
+      }
+
+      setParseResult(result)
+      setEditedRows([])
       setObStep('edit')
     } catch (err) {
-      setObError(err instanceof Error ? getErrorMessage(err) : 'Kunde inte läsa filen')
+      setObError(err instanceof Error ? getErrorMessage(err) : t('ob_read_failed'))
     } finally {
       setObIsLoading(false)
     }
-  }, [obFile])
+  }, [obFile, t])
 
-  const handleEditContinue = useCallback((rows: typeof editedRows) => {
+  const handleEditContinue = useCallback((rows: EditableRow[]) => {
+    // A refused booking was about the rows as they were.
+    setObError(null)
     setEditedRows(rows)
     setObStep('period')
   }, [])
@@ -1801,10 +1699,9 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
   const handleExecute = useCallback(async (fiscalPeriodId: string, replace: boolean) => {
     if (replace) {
       const ok = await confirm({
-        title: 'Ersätt ingående balanser?',
-        description:
-          'Det befintliga IB-verifikatet makuleras (stornas) och ett nytt bokförs med beloppen du angett. Detta går inte att ångra automatiskt.',
-        confirmLabel: 'Ersätt',
+        title: t('ob_replace_confirm_title'),
+        description: t('ob_replace_confirm_body'),
+        confirmLabel: t('ob_replace_confirm_action'),
         variant: 'warning',
       })
       if (!ok) return
@@ -1828,6 +1725,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
             debit_amount: r.debit_amount,
             credit_amount: r.credit_amount,
           })),
+          ...(obFile ? {} : { without_file: true }),
         }),
       })
 
@@ -1840,19 +1738,12 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
 
       setExecuteResult(data.data)
       setObStep('result')
-
-      if (data.data.success) {
-        toast({
-          title: replace ? 'Ingående balanser korrigerade' : 'Ingående balanser bokförda',
-          description: `${data.data.lines_created} kontorader skapades`,
-        })
-      }
     } catch (err) {
-      setObError(err instanceof Error ? getErrorMessage(err) : 'Importen misslyckades')
+      setObError(err instanceof Error ? getErrorMessage(err) : t('import_failed'))
     } finally {
       setObIsLoading(false)
     }
-  }, [editedRows, toast, confirm])
+  }, [editedRows, obFile, confirm, t])
 
   const handleNewImport = () => {
     setObStep('upload')
@@ -1866,18 +1757,19 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
 
   return (
     <div className="space-y-6">
-      <ImportWizardRail steps={steps} current={obStep} label={(s) => OB_STEP_LABELS[s]} onBack={onBack} />
+      <ImportWizardRail steps={steps} current={obStep} label={(s) => t(`file_step_${s}`)} onBack={onBack} />
       {entityPicker}
 
       {/* Step content */}
       {obStep === 'upload' && (
         <OpeningBalanceUploadStep
           onFileSelect={handleFileSelect}
+          onStartWithoutFile={handleStartWithoutFile}
           isLoading={obIsLoading}
           error={obError}
           errorAction={
             obBankFormatHint
-              ? { label: 'Importera banktransaktioner', onClick: () => router.push('/import?mode=bank') }
+              ? { label: t('ob_import_bank_file'), onClick: () => router.push('/import?mode=bank') }
               : undefined
           }
         />
@@ -1889,22 +1781,19 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
           previewRows={parseResult.preview_rows}
           detectedColumns={parseResult.detected_columns}
           onConfirm={handleColumnMappingConfirm}
-          onBack={() => setObStep('upload')}
+          onBack={() => { setObError(null); setObStep('upload') }}
+          isLoading={obIsLoading}
+          error={obError}
         />
       )}
 
-      {obStep === 'edit' && parseResult && (
+      {obStep === 'edit' && (
         <OpeningBalanceEditStep
-          rows={parseResult.rows}
-          notices={parseResult.notices ?? legacyNotices(parseResult.warnings)}
+          rows={editedRows.length > 0 ? editedRows : parseResult?.rows ?? []}
+          withoutFile={!obFile}
+          notices={parseResult ? parseResult.notices ?? legacyNotices(parseResult.warnings) : []}
           onContinue={handleEditContinue}
-          onBack={() => {
-            if (needsMapping) {
-              setObStep('column_mapping')
-            } else {
-              setObStep('upload')
-            }
-          }}
+          onBack={() => { setObError(null); setObStep(needsMapping ? 'column_mapping' : 'upload') }}
         />
       )}
 
@@ -2050,7 +1939,7 @@ type ImportMode = null | 'psd2' | 'stripe' | 'woocommerce' | 'shopify' | 'nyehan
 
 // Query params the URL sync effect turns into an open mode (and its
 // preselects). "Tillbaka till val" removes them.
-const DEEP_LINK_MODE_PARAMS = ['mode', 'migration', 'provider', 'entity']
+const DEEP_LINK_MODE_PARAMS = ['mode', 'migration', 'provider', MORE_YEARS_PARAM, 'entity']
 
 type ImportHistoryKind = 'sie' | 'bank' | 'register'
 
@@ -2113,16 +2002,14 @@ export default function ImportPage() {
   }, [companyId])
   const [initialProvider, setInitialProvider] = useState<string | null>(null)
   const [initialCsvEntity, setInitialCsvEntity] = useState<CsvDataEntity | null>(null)
-  // The file the drop zone took, on its way to the import that reads it.
-  const [droppedFile, setDroppedFile] = useState<File | null>(null)
+  // The files on their way to the import that reads them: what the drop zone
+  // took (several only for SIE), or the SIE file below once the user is back.
+  const [handedFiles, setHandedFiles] = useState<File[]>([])
+  const handedFile = handedFiles[0] ?? null
   // The SIE file previewed when the user left for the manual opening balances
-  // (#2082), and the same file once they come back to finish its import.
+  // (#2082): its import is finished when they come back.
   const [manualIbSieFile, setManualIbSieFile] = useState<File | null>(null)
-  const [resumeSieFile, setResumeSieFile] = useState<File | null>(null)
-  const clearHandedFile = useCallback(() => {
-    setResumeSieFile(null)
-    setDroppedFile(null)
-  }, [])
+  const clearHandedFile = useCallback(() => setHandedFiles([]), [])
   const searchParams = useSearchParams()
   const [historyKind, setHistoryKind] = useState<ImportHistoryKind>('sie')
   const [userId, setUserId] = useState('')
@@ -2199,8 +2086,7 @@ export default function ImportPage() {
     setInitialProvider(null)
     setInitialCsvEntity(null)
     setManualIbSieFile(null)
-    setResumeSieFile(null)
-    setDroppedFile(null)
+    setHandedFiles([])
     // A deep link also left the mode in the URL. Drop it, or the next
     // URL change re-runs the sync effect above and reopens the mode.
     const params = new URLSearchParams(searchParams.toString())
@@ -2211,9 +2097,9 @@ export default function ImportPage() {
     }
   }
 
-  // The drop zone chose the import: it opens with the file in hand.
-  const openFromDrop = useCallback((target: ImportDropTarget, file: File | null) => {
-    setDroppedFile(file)
+  // The drop zone chose the import: it opens with the files in hand.
+  const openFromDrop = useCallback((target: ImportDropTarget, files: File[]) => {
+    setHandedFiles(files)
     setInitialCsvEntity(target.mode === 'csv_data' ? target.entity : null)
     setMode(target.mode)
   }, [])
@@ -2467,27 +2353,27 @@ export default function ImportPage() {
           />
         )
       )}
-      {mode === 'kustom' && <KustomSettlementImport initialFile={droppedFile} onInitialFileTaken={clearHandedFile} />}
+      {mode === 'kustom' && <KustomSettlementImport initialFile={handedFile} onInitialFileTaken={clearHandedFile} />}
       {mode === 'api' && <ApiOrderStoresPanel />}
       {mode === 'bank' && (
-        <BankFileImportWizard onBack={backToChoices} initialFile={droppedFile} onInitialFileTaken={clearHandedFile} />
+        <BankFileImportWizard onBack={backToChoices} initialFile={handedFile} onInitialFileTaken={clearHandedFile} />
       )}
       {mode === 'skattekonto' && (
-        <SkattekontoImportWizard onBack={backToChoices} initialFile={droppedFile} onInitialFileTaken={clearHandedFile} />
+        <SkattekontoImportWizard onBack={backToChoices} initialFile={handedFile} onInitialFileTaken={clearHandedFile} />
       )}
       {/* The CSV/Excel wizard opens on "Ingående balanser" by default, which is
           exactly the manual path the SIE preview offers on an IB imbalance. */}
       {mode === 'sie' && <SIEImportWizard key={searchParams.get('job') ?? 'new'} onBack={backToChoices}
         onOpenManualOpeningBalances={(file) => { setManualIbSieFile(file); setMode('csv_data') }}
-        initialFile={resumeSieFile ?? droppedFile} onInitialFileTaken={clearHandedFile} />}
+        initialFiles={handedFiles} onInitialFileTaken={clearHandedFile} />}
       {mode === 'underlag' && <UnderlagImportWizard onBack={backToChoices} />}
       {mode === 'csv_data' && <CSVDataImportWizard initialEntity={initialCsvEntity} onBack={backToChoices}
-        initialFile={droppedFile} onInitialFileTaken={clearHandedFile}
+        initialFile={handedFile} onInitialFileTaken={clearHandedFile}
         onResumeSieImport={manualIbSieFile
-          ? () => { setResumeSieFile(manualIbSieFile); setManualIbSieFile(null); setMode('sie') }
+          ? () => { setHandedFiles([manualIbSieFile]); setManualIbSieFile(null); setMode('sie') }
           : undefined} />}
       {mode === 'migration' && (
-        <MigrationWizard userId={userId} initialProvider={initialProvider ?? undefined} />
+        <MigrationWizard userId={userId} initialProvider={initialProvider ?? undefined} moreYears={asksForMoreYears(searchParams)} />
       )}
     </div>
   )

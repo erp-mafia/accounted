@@ -1,6 +1,7 @@
 'use client'
 
 import { Fragment, useState, useEffect, useMemo } from 'react'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -18,11 +19,13 @@ import {
   DestructiveConfirmDialog,
   useDestructiveConfirm,
 } from '@/components/ui/destructive-confirm-dialog'
+import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatDate } from '@/lib/utils'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
   ArrowPathRoundedSquareIcon,
   ExclamationTriangleIcon,
@@ -165,7 +168,13 @@ export default function RecurringInvoicesPage() {
     await confirmAction(
       {
         title: t('run_now_confirm_title'),
-        description: t('run_now_confirm', { name: s.name }),
+        description: [
+          t(s.auto_send ? 'run_now_confirm_sends' : 'run_now_confirm_draft', { name: s.name }),
+          // The run route's own rule: a run date that is today or passed is the one this replaces.
+          t(s.next_run_date <= todayIsoStockholm() ? 'run_now_confirm_replaces' : 'run_now_confirm_keeps', {
+            date: formatDate(s.next_run_date),
+          }),
+        ].join(' '),
         confirmLabel: t('run_now'),
         variant: 'warning',
       },
@@ -180,7 +189,7 @@ export default function RecurringInvoicesPage() {
    */
   async function runSchedule(s: ScheduleRow): Promise<string | undefined> {
     setRunningId(s.id)
-    const { ok, status, result, lost } = await answerOf<{ data: { warning?: string | null } }>(
+    const { ok, status, result, lost } = await answerOf<{ data: { invoiceId?: string; autoSent?: boolean; warning?: string | null } }>(
       fetch(`/api/invoices/recurring/${s.id}/run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -196,10 +205,16 @@ export default function RecurringInvoicesPage() {
     // an invoice asks the person to check first.
     if (!ok) return `${t('run_now_failed_title')}: ${getErrorMessage(result, { locale, statusCode: status })}`
     const warning = result.data?.warning ?? undefined
+    const invoiceId = result.data?.invoiceId
     toast({
-      title: t('run_now_success_title'),
+      title: t(result.data?.autoSent ? 'run_now_sent_title' : 'run_now_draft_title'),
       description: warning,
       variant: warning ? 'destructive' : undefined,
+      action: invoiceId ? (
+        <ToastAction altText={t('run_now_show_invoice')} asChild>
+          <Link href={`/invoices/${invoiceId}`}>{t('run_now_show_invoice')}</Link>
+        </ToastAction>
+      ) : undefined,
     })
   }
 

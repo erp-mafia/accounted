@@ -43,9 +43,15 @@ export function canCopyInvoiceToCustomers(
   )
 }
 
-/** Whether the draft states its own VAT treatment or delivery country (#2906) instead of following its customer. */
-export function hasStatedVat(invoice: Partial<Pick<Invoice, 'vat_treatment_override' | 'delivery_country'>>): boolean {
-  return !!invoice.vat_treatment_override || !!invoice.delivery_country
+/**
+ * Whether the draft states its own VAT treatment or delivery country (#2906),
+ * or is made under a VAT registration in another country, instead of
+ * following its customer.
+ */
+export function hasStatedVat(
+  invoice: Partial<Pick<Invoice, 'vat_treatment_override' | 'delivery_country' | 'vat_registration_id'>>,
+): boolean {
+  return !!invoice.vat_treatment_override || !!invoice.delivery_country || !!invoice.vat_registration_id
 }
 
 export interface CopiedInvoiceDraft {

@@ -117,6 +117,25 @@ describe('generateCalendarFeed alarm and duration syntax (RFC 5545 3.3.6)', () =
     expect(ics).not.toMatch(DANGLING_T)
   })
 
+  it("names a self-billed invoice by the customer's number: ours is null by design", async () => {
+    const invoice = {
+      id: 'inv-1',
+      invoice_number: null,
+      external_invoice_number: 'S2263',
+      is_self_billed: true,
+      due_date: '2027-03-12',
+      total: 1250,
+      currency: 'SEK',
+      status: 'sent',
+      customer: { name: 'Kund AB' },
+    } as unknown as Invoice
+    const ics = await generateCalendarFeed(
+      { deadlines: [], invoices: [invoice] },
+      { includeTaxDeadlines: true, includeInvoices: true },
+    )
+    expect(ics).toContain('SUMMARY:Faktura #S2263 - Kund AB')
+  })
+
   it('writes deadline times as Swedish wall-clock times in UTC', async () => {
     const ics = await generateCalendarFeed(
       {

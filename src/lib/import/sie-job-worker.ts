@@ -10,9 +10,11 @@ import { applyMetadata, jobInput, prepareSIEJob, readCheckpoint, readSIEClosingB
 import { getSIEJob, runsSIEJobs, SIEJobValidationError } from './sie-jobs'
 import { isSIEJobUnresolved, sealedSIEFinalOrdinals, type SIEChunkResult, type SIEJob } from './sie-job-contract'
 import { getMappingStats } from './account-mapper'
-import { computeVoucherNumberRanges } from './sie-import'
-import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile,
-  SIEVoucher } from './types'
+import { yearClass9Mappings } from './sie-append'
+import { chosenClass9Accounts, usesClass9, type Class9Movements } from './sie-class9'
+import { computeVoucherNumberRanges, loadMappings } from './sie-import'
+import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile } from './types'
+import type { SIELearningVoucher } from '@/lib/bookkeeping/counterparty-templates'
 import { legacyNotices } from './notices'
 import { openingBalanceSplitRefusedNotice, type OpeningBalanceSplitRefusal } from './sie-object-balances'
 import { buildSIEAccountNames, buildSIEVatDefaults } from './account-sync'
@@ -22,6 +24,7 @@ import { booksMatchFilePreviousYear, continuityNotices, diagnoseCarriedForwardDi
   storedOpeningBalances } from './sie-continuity'
 import { bookFileResultTransfer, resultTransferNotice } from './sie-result-transfer'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { alignYearlyVatDeadlinesWithBooks } from '@/lib/tax/deadline-generator'
 import type { CommitActor } from '@/lib/bookkeeping/actor-context'
 import { postingPort } from '@/lib/posting/port'
 import { fetchRegisteredVatAccounts } from '@/lib/vat/vat-registrations'
@@ -31,7 +34,7 @@ const log = createLogger('sie-worker')
 
 interface CheckpointRow { phase:string; chunk_no:number; payload_hash:string; result:Record<string,unknown> | SIEChunkResult }
 /** What finalize leaves for the learning after completion (sie-import-learning.ts). */
-export interface FinalizeLearning { completed?:boolean; vouchers?:SIEVoucher[] }
+export interface FinalizeLearning { completed?:boolean; vouchers?:SIELearningVoucher[] }
 
 /**
  * A continuation import never books the file's #IB (prior_activity): the year
@@ -78,10 +81,16 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     if (Date.now() > deadline) return false
     if (chunk.state !== 'completed') await commitSIEImportChunk(supabase,job,chunk.chunk_no,'finalize')
   }
+  // In a year that has class 9 the year decides where an append books it (class9AsTheYear), which says nothing of where
+  // the person wants it in the next: a remembered choice stays. Left out of its batch, so the batches keep their numbers.
+  const class9IsTheYears = appending && usesClass9(job.manifest.class9Movements as Class9Movements | undefined ?? {}) &&
+    (await yearClass9Mappings(supabase,job.company_id,job.fiscal_period_id)).length > 0
+  const chosen = class9IsTheYears ? chosenClass9Accounts(await loadMappings(supabase,job.company_id)) : new Set<string>()
   for (let n = 0; n < mappings.length; n += 100) {
     if (Date.now() > deadline) return false
     if (completed.has(SIE_CHECKPOINTS.mappings+n/100)) continue
-    const batch = [...new Map(mappings.slice(n,n+100).map(mapping => [mapping.sourceAccount,mapping])).values()]
+    const batch = [...new Map(mappings.slice(n,n+100).filter(mapping => !chosen.has(mapping.sourceAccount))
+      .map(mapping => [mapping.sourceAccount,mapping])).values()]
     await applyMetadata(supabase,job,'mappings',SIE_CHECKPOINTS.mappings+n/100,batch.map(m => ({
       source_account:m.sourceAccount,source_name:m.sourceName,target_account:m.targetAccount,confidence:m.confidence,match_type:m.matchType,
     })))
@@ -210,7 +219,9 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
   // The learning after completion reads the source vouchers, and
   // complete_sie_import_job deletes them. Unreadable only costs the learning.
   if (isImport) {
-    try { learning.vouchers = vouchersForLearning(await readSIESourceVouchers(supabase,job,snapshot.voucherGroups),mappings) }
+    // An append's file is the whole year: only what it booked is news.
+    const booked = appending ? new Set(entries.map(e => e.sourceOrdinal)) : undefined
+    try { learning.vouchers = vouchersForLearning(await readSIESourceVouchers(supabase,job,snapshot.voucherGroups),mappings,booked) }
     catch (err) {
       log.warn('SIE source vouchers unreadable; no templates are learned from this import',
         {companyId:job.company_id,importId:job.id,message:err instanceof Error ? err.message : String(err)})
@@ -371,12 +382,12 @@ export function reportRepeatedReclaim(job: SIEJob, logger: Pick<typeof log, 'err
  * import may use the first 40 of them.
  */
 export const SIE_AFTER_COMPLETION_GRACE_MS = 40_000
-/** Neither step after completion starts with less time than this left to it. */
+/** No step after completion starts with less time than this left to it. */
 export const SIE_AFTER_COMPLETION_MIN_MS = 30_000
 
 /**
- * The two steps that follow a completed import, inside the invocation's time.
- * Both ran after the job loop with no deadline at all, which is how one
+ * The steps that follow a completed import, inside the invocation's time.
+ * They ran after the job loop with no deadline at all, which is how one
  * invocation reached 274 s of its 300 (2026-11): the loop itself stops at
  * `deadline`.
  *
@@ -386,13 +397,20 @@ export const SIE_AFTER_COMPLETION_MIN_MS = 30_000
  * skipped only when even the grace after the deadline is nearly used up, and
  * that is reported as an error because it is lost for good.
  *
+ * Then the company's helårsmoms date, which is earlier when the year's books
+ * show EU trade and which nothing but the nightly pass read from them: the
+ * onboarding names the date minutes after the import. Without time left, or
+ * when it fails, the nightly pass reads it. An undone import may have been
+ * the EU trade a year is recorded with: both passes read a year again when an
+ * import was undone after its last read.
+ *
  * Then the bank sweep (issue #2835: the import is final and its period hold
  * released, so bank rows can be matched against the new verifikat). It starts
  * only with time left inside the budget. A sweep not started leaves no
  * receipt, and runPendingSIEBankSweeps, on the same cron every minute, runs
  * it for any import completed in the last 24 hours without one.
  *
- * Neither step throws.
+ * No step throws.
  */
 export async function finishCompletedSIEImport(
   supabase: SupabaseClient,
@@ -415,6 +433,18 @@ export async function finishCompletedSIEImport(
     } else {
       await learnFromCompletedSIEImport(supabase,job,learning.vouchers ?? [],learnUntil)
       learned = true
+    }
+  }
+  if (job.job_state === 'completed' || job.job_state === 'undone') {
+    const context = {companyId:job.company_id,importId:job.id,state:job.job_state}
+    if (deadline - Date.now() < SIE_AFTER_COMPLETION_MIN_MS) {
+      logger.info('helårsmoms date left to the nightly pass',context)
+    } else {
+      try {
+        await alignYearlyVatDeadlinesWithBooks(supabase,{ companyId: job.company_id, deadline })
+      } catch (err) {
+        logger.error('helårsmoms date not read after the import; the nightly pass reads it', err as Error, context)
+      }
     }
   }
   if (job.job_state === 'completed') {

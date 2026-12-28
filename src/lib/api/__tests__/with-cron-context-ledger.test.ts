@@ -100,6 +100,21 @@ describe('withCronContext: the run ledger', () => {
     expect(logged.error).toHaveBeenCalledWith('cron run answered an error status', expect.objectContaining({ status: 503, alert: true }))
   })
 
+  it.each([
+    ['a text', { error: 'Ombudsregister lookup failed' }, 'Ombudsregister lookup failed'],
+    ['a code and a message', { data: { failedPasses: ['received'] }, error: { code: 'SWEEP_PASS_FAILED', message: 'received failed' } }, 'SWEEP_PASS_FAILED: received failed'],
+  ])('keeps the reason a failed run answered with (%s): the watch mails it, and a job that does not throw had none', async (_form, body, reason) => {
+    await withCronContext('cron.test', async () => NextResponse.json(body, { status: 502 }))(request())
+
+    expect(finishCronRun).toHaveBeenCalledWith('run-1', expect.objectContaining({ status: 'failed', httpStatus: 502, error: reason }), undefined, expect.any(Number))
+  })
+
+  it('records no error for a run that answered below 400, whatever its body says', async () => {
+    await withCronContext('cron.test', async () => NextResponse.json({ error: 'one row skipped' }))(request())
+
+    expect(finishCronRun.mock.calls[0]![1]).not.toHaveProperty('error')
+  })
+
   it('reports nothing to the error tracker for a run that answered below 400', async () => {
     await withCronContext('cron.test', async () => NextResponse.json({ ok: true }))(request())
 

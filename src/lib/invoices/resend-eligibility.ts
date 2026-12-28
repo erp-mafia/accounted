@@ -42,8 +42,9 @@ export interface FreshCopyHistoryRow {
 
 /**
  * Whether a resendable invoice without an archived email copy may be emailed
- * as a copy of a fresh render, the PDF the download gives ("Mejla fakturan"):
- * an unpaid faktura that was marked sent by hand and never emailed from here.
+ * with a fresh render, the PDF the download gives ("Mejla fakturan"): an unpaid
+ * faktura never emailed from here, marked sent by hand or left without its
+ * email because the provider refused it.
  *
  *  - Not a kreditfaktura: its own send delivers it as it stands.
  *  - It has an invoice number, and Accounted's render is the invoice
@@ -53,9 +54,12 @@ export interface FreshCopyHistoryRow {
  *  - Created after the delivery history began
  *    (INVOICE_DELIVERY_HISTORY_START): before, it may have been emailed
  *    without a row.
- *  - Its history holds a manual mark ('marked_sent') and no send that went
- *    out or may have ('sent', 'pending'): a pending email holds the file it
- *    carried, and the copy is never a second guess at it.
+ *  - Its history says how it was issued: a manual mark ('marked_sent'), or an
+ *    email that failed before it left ('failed'), after which a booked invoice
+ *    stays issued. An empty history says nothing (imported, marked through the
+ *    API), so it gets no email.
+ *  - No send went out or may have ('sent', 'pending'): a pending email holds
+ *    the file it carried, and the copy is never a second guess at it.
  *
  * `lines` are the invoice's rows as the caller read them; `deliveries` its
  * whole delivery history, read without error. Shared by the resend route and
@@ -80,23 +84,28 @@ export function isFreshCopyEligible(
   // An unreadable time claims nothing: no copy.
   if (!(Date.parse(invoice.created_at ?? '') >= Date.parse(INVOICE_DELIVERY_HISTORY_START))) return false
   return (
-    deliveries.some((delivery) => delivery.status === 'marked_sent') &&
+    deliveries.some((delivery) => delivery.status === 'marked_sent' || delivery.status === 'failed') &&
     !deliveries.some((delivery) => delivery.status === 'sent' || delivery.status === 'pending')
   )
 }
 
-/** What the copy email of an issued invoice carries: the file Accounted emailed, or a fresh render. */
+/**
+ * What the copy email of an issued invoice carries: the file Accounted
+ * emailed, or a fresh render. `firstEmail`: its only email failed before it
+ * left and nobody marked it sent by hand, so the customer holds no original
+ * from here. That email is the invoice itself and is not marked as a copy.
+ */
 export type InvoiceCopyEmail<T extends InvoicePdfDelivery = InvoicePdfDelivery> =
   | { source: 'archived'; delivery: T & { status: 'sent'; document_attachment_id: string } }
-  | { source: 'rendered' }
+  | { source: 'rendered'; firstEmail: boolean }
 
 /**
  * The copy email of an issued invoice ("Skicka igen" and "Mejla fakturan",
  * POST /api/invoices/[id]/resend), or null when that send refuses it. The
  * file Accounted emailed and archived goes again as it was
  * (`findArchivedInvoiceDelivery`); without one, an unpaid faktura marked sent
- * by hand gets a fresh render (`isFreshCopyEligible`); anything else gets no
- * copy.
+ * by hand, or whose email failed before it left, gets a fresh render
+ * (`isFreshCopyEligible`); anything else gets no copy.
  *
  * `lines` and `deliveries` as `isFreshCopyEligible` takes them, the history
  * newest first, as list_invoice_delivery_summaries lists it. The copy send,
@@ -111,5 +120,6 @@ export function invoiceCopyEmail<T extends InvoicePdfDelivery>(
   if (!isInvoiceResendEligible(invoice)) return null
   const archived = findArchivedInvoiceDelivery([...deliveries])
   if (archived) return { source: 'archived', delivery: archived }
-  return isFreshCopyEligible(invoice, lines, deliveries) ? { source: 'rendered' } : null
+  if (!isFreshCopyEligible(invoice, lines, deliveries)) return null
+  return { source: 'rendered', firstEmail: !deliveries.some((delivery) => delivery.status === 'marked_sent') }
 }

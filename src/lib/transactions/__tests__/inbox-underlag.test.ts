@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { createQueuedMockSupabase, createRowsMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createRowsMockSupabase, POSTGREST_MAX_ROWS } from '@/tests/helpers'
+import { createGatewaySupabase } from '@/tests/gateway-supabase'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 vi.mock('@/lib/core/documents/document-service', () => ({
@@ -39,6 +40,44 @@ describe('resolveBookedJournalEntryIds', () => {
     const map = await resolveBookedJournalEntryIds(supabase as unknown as SupabaseClient, COMPANY, [])
     expect(map.size).toBe(0)
     expect(calls.length).toBe(0)
+  })
+
+  it('resolves a row whose links come after a split that fills a whole answer by itself', async () => {
+    const link = (n: number, transaction_id: string, journal_entry_id: string) => ({
+      id: String(n).padStart(6, '0'),
+      company_id: COMPANY,
+      transaction_id,
+      journal_entry_id,
+    })
+    const { supabase, unmodelled } = createGatewaySupabase({
+      transactions: [TX1, TX2].map((id) => ({ id, company_id: COMPANY, journal_entry_id: null })),
+      transaction_voucher_links: [
+        ...Array.from({ length: POSTGREST_MAX_ROWS + 1 }, (_, i) => link(i, TX1, `je-split-${i}`)),
+        link(POSTGREST_MAX_ROWS + 1, TX2, JE2),
+      ],
+    })
+
+    const map = await resolveBookedJournalEntryIds(supabase, COMPANY, [TX1, TX2])
+
+    expect(map.get(TX1)).toBe('je-split-0')
+    expect(map.get(TX2)).toBe(JE2)
+    expect(unmodelled).toEqual([])
+  })
+
+  it('keeps the verifikat a split row already resolves to: the first link as the table answers it, not by id', async () => {
+    // The underlag attached to the row earlier sits on JE1. Resolved to JE2,
+    // it would read as another verifikat's.
+    const { supabase } = createGatewaySupabase({
+      transactions: [{ id: TX1, company_id: COMPANY, journal_entry_id: null }],
+      transaction_voucher_links: [
+        { id: 'ffffffff', company_id: COMPANY, transaction_id: TX1, journal_entry_id: JE1 },
+        { id: '00000000', company_id: COMPANY, transaction_id: TX1, journal_entry_id: JE2 },
+      ],
+    })
+
+    const map = await resolveBookedJournalEntryIds(supabase, COMPANY, [TX1])
+
+    expect(map.get(TX1)).toBe(JE1)
   })
 
   it('resolves direct journal_entry_id and falls back to voucher links', async () => {

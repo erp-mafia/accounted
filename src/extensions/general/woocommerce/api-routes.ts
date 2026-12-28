@@ -93,7 +93,7 @@ const NOT_COMPLETED = {
 const PENDING_FRESH_MS = 60_000
 
 const NOT_CONFIGURED_MESSAGE =
-  'WooCommerce-integrationen är inte konfigurerad på den här installationen.'
+  'Kopplingen till WooCommerce är inte inställd i den här installationen.'
 
 /** Columns safe to hand to the browser: never the encrypted credentials. */
 const STATUS_COLUMNS =

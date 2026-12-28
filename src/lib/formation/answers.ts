@@ -124,10 +124,6 @@ export function founders(a: FormationAnswers): FormationParty[] {
   return a.parties.filter((p) => p.shares > 0)
 }
 
-export function hasRole(p: FormationParty, role: RoleKey): boolean {
-  return p.type === 'person' && p.roles.includes(role)
-}
-
 export function boardMembers(a: FormationAnswers): FormationPerson[] {
   return persons(a).filter((p) => p.roles.includes('ledamot'))
 }

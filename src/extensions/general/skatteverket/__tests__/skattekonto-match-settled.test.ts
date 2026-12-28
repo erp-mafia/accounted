@@ -36,7 +36,7 @@ function settlementRows(settlementId: string, members: Array<[string, number]>) 
   }))
 }
 
-function skv(id: string, belopp: number, datum = '2025-04-23', text = 'Korrigering') {
+function skv(id: string, belopp: number, datum = '2025-04-23', text = 'Rättelse') {
   return { id, transaktionsdatum: datum, transaktionstext: text, belopp_skatteverket: belopp, journal_entry_id: null }
 }
 

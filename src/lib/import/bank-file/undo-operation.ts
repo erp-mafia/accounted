@@ -173,15 +173,25 @@ async function countUndoEffect(
     const [payments, supplierPayments, voucherLinks, matchLog] = await Promise.all([
       supabase.from('invoice_payments').select('transaction_id').in('transaction_id', chunk),
       supabase.from('supplier_invoice_payments').select('transaction_id').in('transaction_id', chunk),
-      supabase.from('transaction_voucher_links').select('transaction_id').in('transaction_id', chunk),
+      // Paged: one row may hold more links than one answer does, and a row
+      // whose links are left out would be counted as deletable.
+      fetchAllRows<{ transaction_id: string }>(({ from, to }) =>
+        supabase
+          .from('transaction_voucher_links')
+          .select('transaction_id')
+          .in('transaction_id', chunk)
+          .order('id')
+          .range(from, to),
+      ),
       supabase.from('payment_match_log').select('transaction_id').in('transaction_id', chunk),
     ])
-    for (const res of [payments, supplierPayments, voucherLinks, matchLog]) {
+    for (const res of [payments, supplierPayments, matchLog]) {
       if (res.error) throw res.error
     }
-    for (const res of [payments, supplierPayments, voucherLinks]) {
+    for (const res of [payments, supplierPayments]) {
       for (const r of (res.data ?? []) as { transaction_id: string }[]) linked.add(r.transaction_id)
     }
+    for (const link of voucherLinks) linked.add(link.transaction_id)
     for (const r of (matchLog.data ?? []) as { transaction_id: string }[]) withHistory.add(r.transaction_id)
   }
 

@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -14,8 +15,10 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { embeddedVoucherLabel, getLinkedJournalEntryIds } from '@/lib/transactions/is-booked'
+import { listedRowVouchers } from '@/lib/transactions/listed-row-vouchers'
 import { isImportedTransaction } from '@/lib/transactions/origin'
 import { bankRowCategoryLabel } from '@/lib/transactions/row-category-label'
 import {
@@ -93,6 +96,8 @@ interface TransactionHistoryListProps {
   /** Underlag status per journal_entry_id (computeJeUnderlagStatus): drives
    *  the per-row "Underlag"/"Underlag saknas" badges on booked rows. */
   jeUnderlagStatus?: Record<string, JeUnderlagStatus>
+  /** The verifikat a rule booked on its own: their rows say so where the others say Bokförd. */
+  ruleBookedIds?: ReadonlySet<string>
   onOpenMatchDialog: (transaction: TransactionWithInvoice) => void
   onOpenCategoryDialog: (transaction: TransactionWithInvoice) => void
   /** Bokför opens the row on the booking screen, as in Obokförda, when the page hands this (the screen is switched on). */
@@ -125,7 +130,8 @@ interface TransactionHistoryListProps {
 /**
  * "Alla" view: every transaction (booked and not), rendered in the same
  * dry-table language as the inbox so the two modes read as one page.
- * Bokförd is the normal state (muted text); an unbooked row shows its
+ * Bokförd is the normal state (muted text; a row a rule booked on its own
+ * reads Bokförd av regel); an unbooked row shows its
  * action (Bokför, Matcha) and nothing else, one signal per row; an ignored
  * row says Ignorerad and offers Återställ.
  */
@@ -142,6 +148,7 @@ export default function TransactionHistoryList({
   onFilterChange,
   onUnignore,
   jeUnderlagStatus,
+  ruleBookedIds,
   onOpenMatchDialog,
   onOpenCategoryDialog,
   onOpenBookingScreen,
@@ -279,6 +286,7 @@ export default function TransactionHistoryList({
                     transaction={item.data}
                     isExiting={exitingIds?.has(item.data.id) ?? false}
                     jeUnderlagStatus={jeUnderlagStatus}
+                    ruleBookedIds={ruleBookedIds}
                     onOpenMatchDialog={onOpenMatchDialog}
                     onOpenCategoryDialog={onOpenCategoryDialog}
                     onOpenBookingScreen={onOpenBookingScreen}
@@ -351,6 +359,7 @@ function BankHistoryRow({
   transaction,
   isExiting = false,
   jeUnderlagStatus,
+  ruleBookedIds,
   onOpenMatchDialog,
   onOpenCategoryDialog,
   onOpenBookingScreen,
@@ -365,6 +374,7 @@ function BankHistoryRow({
   giroCounterparty?: GiroCounterparty | null
   isExiting?: boolean
   jeUnderlagStatus?: Record<string, JeUnderlagStatus>
+  ruleBookedIds?: ReadonlySet<string>
   onOpenMatchDialog: (transaction: TransactionWithInvoice) => void
   onOpenCategoryDialog: (transaction: TransactionWithInvoice) => void
   onOpenBookingScreen?: (transaction: TransactionWithInvoice) => void
@@ -392,6 +402,9 @@ function BankHistoryRow({
   const linkedEntryIds = getLinkedJournalEntryIds(transaction)
   const isBooked = linkedEntryIds.length > 0
   const primaryEntryId = linkedEntryIds[0] ?? null
+  const isBookedByRule = primaryEntryId !== null && ruleBookedIds?.has(primaryEntryId) === true
+  const [allVouchers, setAllVouchers] = useState(false)
+  const listed = listedRowVouchers(linkedEntryIds, allVouchers)
   const voucherLinks = (transaction.transaction_voucher_links ?? []).filter(
     (link) => (link.role ?? 'bank_line') === 'bank_line',
   )
@@ -451,7 +464,7 @@ function BankHistoryRow({
 
   const categoryLabel = bankRowCategoryLabel(transaction)
   const matchText = hasInvoiceMatch
-    ? t('possible_match_invoice', { number: transaction.potential_invoice!.invoice_number ?? '' })
+    ? t('possible_match_invoice', { number: invoiceNumberOf(transaction.potential_invoice!) ?? '' })
     : null
   const underlagMarker = (
     <TransactionAttachmentIndicator
@@ -510,7 +523,7 @@ function BankHistoryRow({
         </span>
         <span className={NARROW_LINE_CLASS}>
           <span className="date-figures">{formatDate(transaction.date)}</span>
-          {isIgnored ? <span>{t('ignored_badge')}</span> : isPrivate ? <span>{t('private_badge')}</span> : null}
+          {isIgnored ? <span>{t('ignored_badge')}</span> : isPrivate ? <span>{t('private_badge')}</span> : isBookedByRule ? <span>{t('posted_by_rule')}</span> : null}
           {hasInvoiceMatch && <span data-ph-mask="">{matchText}</span>}
           {underlagMarker}
         </span>
@@ -541,14 +554,14 @@ function BankHistoryRow({
           {isBooked ? (
             <>
               <span className="hidden text-muted-foreground @xl:inline">
-                {isPrivate ? t('private_badge') : t('posted')}
+                {isPrivate ? t('private_badge') : isBookedByRule ? t('posted_by_rule') : t('posted')}
               </span>
               {/* One link per verifikat the row is anchored to (pointer first,
                   then each bank_line junction row, deduplicated): a split row
                   reads V200, V201 when the fetch embedded the voucher, else
                   the generic label. */}
               <span className="flex w-max max-w-[6rem] flex-wrap justify-end gap-x-2 @xl:max-w-[9rem] @3xl:max-w-[18rem]">
-                {linkedEntryIds.map((entryId, index) => {
+                {listed.entryIds.map((entryId, index) => {
                   const link = voucherLinks.find((l) => l.journal_entry_id === entryId)
                   return (
                     <VoucherPeekLink
@@ -561,6 +574,14 @@ function BankHistoryRow({
                     </VoucherPeekLink>
                   )
                 })}
+                {listed.more === 'here' && (
+                  <button type="button" className={QUIET_LINK_CLASS} onClick={() => setAllVouchers(true)}>
+                    {t('show_more_vouchers')}
+                  </button>
+                )}
+                {listed.more === 'not_read' && (
+                  <span className="text-muted-foreground">{t('more_vouchers')}</span>
+                )}
               </span>
             </>
           ) : isIgnored ? (
@@ -629,7 +650,7 @@ function BankHistoryRow({
                       <DropdownMenuItem onSelect={() => onOpenMatchDialog(transaction)}>
                         <DocumentTextIcon className="h-3.5 w-3.5" />
                         {t('possible_match_invoice', {
-                          number: transaction.potential_invoice!.invoice_number ?? '',
+                          number: invoiceNumberOf(transaction.potential_invoice!) ?? '',
                         })}
                       </DropdownMenuItem>
                     )}
@@ -763,7 +784,15 @@ function SkattekontoHistoryRow({
               )}
               {!row.match_suggestion && onBokfor && (
                 <button type="button" className={QUIET_LINK_CLASS} onClick={() => onBokfor(row)} disabled={!skvLock.canWrite} title={skvLock.lockedTitle}>
-                  {t('book')}
+                  {row.booking_suggestion ? (
+                    t('book')
+                  ) : (
+                    // No rule matches the row: it opens a verifikat to fill in.
+                    <>
+                      <span className="@lg:hidden">{t('review')}</span>
+                      <span className="hidden @lg:inline">{t('review_and_book')}</span>
+                    </>
+                  )}
                 </button>
               )}
             </>

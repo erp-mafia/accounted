@@ -276,9 +276,21 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
     // the mock harness ignores projections, so without this assertion the
     // route can green-test while fetching a row that lacks the column.
     expect(String(invoiceSelects[0].args[0])).toContain('deduction_total')
+    // ...and external_invoice_number: the only number a self-billed invoice
+    // has, and what its payment verifikat names.
+    expect(String(invoiceSelects[0].args[0])).toContain('external_invoice_number')
+    // ...and ore_rounding: without the invoice's own choice the payment is
+    // rounded by the company's setting, whatever the invoice prints.
+    expect(String(invoiceSelects[0].args[0])).toContain('ore_rounding')
+    // ...and deduction_reclaimed_total: with the deduction alone, a part-paid
+    // invoice whose deduction was refused looks as if nothing had been paid.
+    expect(String(invoiceSelects[0].args[0])).toContain('deduction_reclaimed_total')
     // Response select (the update's .select) keeps the public contract unchanged.
     expect(String(invoiceSelects[1].args[0])).not.toContain('journal_entry_id')
     expect(String(invoiceSelects[1].args[0])).not.toContain('deduction_total')
+    expect(String(invoiceSelects[1].args[0])).not.toContain('external_invoice_number')
+    expect(String(invoiceSelects[1].args[0])).not.toContain('ore_rounding')
+    expect(String(invoiceSelects[1].args[0])).not.toContain('deduction_reclaimed_total')
   })
 
   it('clears AR (payment entry) when a cash-method company pays an invoice booked at send', async () => {
@@ -843,7 +855,9 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
 
   // A kreditfaktura: the door records the refund of its credit instead.
   describe('credit notes', () => {
-    const CREDIT_NOTE = { ...SENT_INVOICE, total: -12500, credited_invoice_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }
+    const CREDIT_NOTE = {
+      ...SENT_INVOICE, external_invoice_number: 'S2264', total: -12500, credited_invoice_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    }
     const refunded = {
       ok: true,
       amount: 12500,
@@ -892,6 +906,7 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
       const body = await res.json()
       expect(body.data.dry_run).toBe(true)
       expect(body.data.preview).toMatchObject({ refunded_amount: 12500, paid_amount: -12500, would_create_journal_entry: true })
+      expect(body.data.preview).not.toHaveProperty('external_invoice_number')
       expect(mockRefundCreditNote.mock.calls[0][3]).toMatchObject({ dryRun: true })
     })
 
@@ -1756,6 +1771,48 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid: the shared s
       source_type: string
     }
     expect(input.source_type).toBe('invoice_cash_payment')
+  })
+
+  // It is read for the verifikat's text only. These two answers are built from
+  // the row the route holds, not from the projection the other answers read.
+  it.each([
+    ['a dry run', true],
+    ['a commit whose re-read failed', false],
+  ])("keeps the customer's number of a self-billed invoice, the öresavrundning and a refused deduction out of the answer to %s", async (_answer, dryRun) => {
+    const selfBilled = {
+      ...SENT_INVOICE, invoice_number: null, external_invoice_number: 'S2263', is_self_billed: true, journal_entry_id: 'je-sale',
+      ore_rounding: true, deduction_reclaimed_total: 0,
+    }
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        invoices: dryRun
+          ? { data: selfBilled, error: null }
+          : [
+              { data: selfBilled, error: null },
+              { data: [{ id: INVOICE_ID }], error: null },
+              { data: null, error: { message: 'timeout' } },
+            ],
+        company_settings: { data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null },
+        invoice_payments: { data: { id: 'ip-1' }, error: null },
+      }).supabase,
+    )
+
+    const res = await markPaid(
+      makeRequest(
+        `https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/mark-paid${dryRun ? '?dry_run=true' : ''}`,
+        { payment_date: '2026-05-12' },
+      ),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+
+    expect(res.status).toBe(200)
+    const { data } = await res.json()
+    const answer = dryRun ? data.preview : data
+    expect(answer).toMatchObject({ id: INVOICE_ID, status: 'paid' })
+    expect(answer).not.toHaveProperty('external_invoice_number')
+    expect(answer).not.toHaveProperty('ore_rounding')
+    expect(answer).not.toHaveProperty('deduction_reclaimed_total')
   })
 
   it('answers with the invoice as stored after the payment', async () => {

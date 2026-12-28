@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { inferTypeFromParty, invoiceStubCustomerType, mapCustomer, mapSupplier, partyCountry } from '../entity-mapper'
+import { inferTypeFromParty, mapCustomer, mapSupplier, partyCountry } from '../entity-mapper'
 import { mapFortnoxToCustomer, mapFortnoxToSalesInvoice, mapFortnoxToSupplier } from '@/lib/providers/fortnox/mapper'
 import { mapBrioxToCustomer, mapBrioxToSupplier } from '@/lib/providers/briox/mapper'
 import { mapBLToCustomer, mapBLToSupplier } from '@/lib/providers/bjornlunden/mapper'
@@ -130,7 +130,6 @@ describe('a Swedish party from every provider is typed swedish_business with cou
       Currency: 'SEK',
       Total: 1250,
     })
-    expect(invoiceStubCustomerType(invoice.customer)).toBe('swedish_business')
     expect(inferTypeFromParty(invoice.customer)).toBe('swedish_business')
     expect(partyCountry(invoice.customer.postalAddress?.countryCode)).toBe('SE')
   })

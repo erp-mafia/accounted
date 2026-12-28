@@ -133,7 +133,7 @@ export async function loadBulkSendInvoiceFacts(
     supabase
       .from('invoices')
       .select(
-        'id, status, document_type, credited_invoice_id, is_self_billed, total, currency, invoice_number, journal_entry_id, created_at, items:invoice_items(id), customer:customers(email, invoice_send_way, customer_type, org_number, personal_number)',
+        'id, status, document_type, credited_invoice_id, is_self_billed, total, currency, vat_registration_id, invoice_number, journal_entry_id, created_at, items:invoice_items(id), customer:customers(email, invoice_send_way, customer_type, org_number, personal_number)',
       )
       .eq('company_id', companyId)
       .in('id', slice),

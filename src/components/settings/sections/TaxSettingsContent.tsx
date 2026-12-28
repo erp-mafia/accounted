@@ -240,7 +240,7 @@ export function TaxSettingsContent() {
       {/* The connection itself lives under Kopplingar; pages that send users
           here to (re)connect find the way on from this first row. */}
       {showSkatteverket && (
-        <SettingsGroup label={tNav('skatteverket')}>
+        <SettingsGroup>
           <SettingsRow label={tNav('skatteverket_row')} help={tIntro('skatteverket', { appName })}>
             <SettingsRowEnd>
               <Button variant="outline" asChild>
@@ -251,7 +251,7 @@ export function TaxSettingsContent() {
         </SettingsGroup>
       )}
 
-      <SettingsFormWrapper onSave={handleSave} className="space-y-0">
+      <SettingsFormWrapper onSave={handleSave} className={showSkatteverket ? 'space-y-0 pt-6' : 'space-y-0'}>
         <TaxSettingsForm
           settings={settings}
           euSalesDetected={euSalesDetected}

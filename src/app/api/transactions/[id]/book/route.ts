@@ -441,7 +441,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         companyId,
         user.id,
         journalEntry.id,
-        'Bokföringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
+        'Bokföringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.',
         stornoEvent,
       )
       if (clearingBooking && clearing_ref) {
@@ -460,7 +460,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         companyId,
         user.id,
         journalEntry.id,
-        'Bokföringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
+        'Bokföringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.',
         stornoEvent,
       )
       if (clearingBooking && clearing_ref) {
@@ -475,7 +475,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // A hunt- or hand-matched inbox item is consumed by this booking even
     // though the dialog never saw it: link its underlag to the verifikat and
     // stamp it so it leaves the active inbox (best-effort, logged inside).
-    await recordDecisions(supabase, suggestionSnapshot, [{
+    await recordDecisions(suggestionSnapshot, [{
       transactionId: id,
       final: finalFromLines(journalEntry.id, linesOf(journalEntry), [settlementAccount]),
       checks,

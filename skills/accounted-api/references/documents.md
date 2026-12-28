@@ -2,7 +2,7 @@
 
 # Documents endpoints
 
-The WORM document archive (7-year legal retention: uploads are permanent) and inbox-item stamping. Link every uploaded receipt/invoice document to its journal entry. Signing requests send an archived PDF for BankID signing; each signer signs in person, and the signed copy and evidence package land in the archive.
+The WORM document archive (7-year legal retention: uploads are permanent), inbox-item stamping and the purchase categories an inbox item can carry. Link every uploaded receipt/invoice document to its journal entry. Signing requests send an archived PDF for BankID signing; each signer signs in person, and the signed copy and evidence package land in the archive.
 
 Conventions (auth, envelope, pagination, dry-run, idempotency, standard errors)
 are in SKILL.md and are not repeated per endpoint.
@@ -594,7 +594,6 @@ Request body:
 Example request:
 ```json
 {
-  "document_id": "4f1c…",
   "doc_type": "minutes.board"
 }
 ```
@@ -807,7 +806,7 @@ Multipart delivery of one document (PDF, JPEG, PNG, HEIC or WebP, at most 10 MB)
 - The same external_ref with a different file answers 409 INBOX_DELIVERY_REF_CONFLICT: give each document its own external_ref.
 - external_ref is unique per company across every partner delivering to it: prefix it with something of your own (billo-123, not 123).
 - Do not send the same delivery twice concurrently: wait for the answer (or a timeout) before resending, or both requests may file.
-- Only PDF, JPEG, PNG, HEIC and WebP up to 10 MB: INBOX_UPLOAD_UNSUPPORTED_TYPE, INBOX_UPLOAD_TOO_LARGE, or DOC_UPLOAD_INVALID_CONTENT for bytes that do not match the declared type. On the hosted service the platform refuses a request body over 4.5 MB before it reaches Accounted (a plain-text 413, no error envelope), so keep files there under 4 MB.
+- Only PDF, JPEG, PNG, HEIC and WebP up to 10 MB: INBOX_UPLOAD_UNSUPPORTED_TYPE, INBOX_UPLOAD_TOO_LARGE, or DOC_UPLOAD_INVALID_CONTENT for a file sent as one of these whose content is none of them. The content decides the type: a JPEG sent as application/pdf is filed as the JPEG it is. On the hosted service the platform refuses a request body over 4.5 MB before it reaches Accounted (a plain-text 413, no error envelope), so keep files there under 4 MB.
 - The Inkorg takes at most 30 deliveries a minute and 500 a day per company, a person's uploads included: 429 RATE_LIMITED with Retry-After. Resend after it with the same Idempotency-Key.
 - Extraction runs after the answer: GET /inbox-items/{id} shows status "processing" until the reading is in.
 - Not dry-runnable: test keys are refused with TEST_KEY_WRITE_BLOCKED.
@@ -876,6 +875,7 @@ Returns the item's summary plus the complete extracted_data (supplier, invoice, 
 
 **Pitfalls:**
 - extracted_data is what was read, not what was booked: check it against the document before converting.
+- To match an invoice to a purchase: extracted_data.invoice.purchaseOrderNumber is your purchase order number, when the document says that the number is yours, and extracted_data.lineItems has every line as read, with the article number of the supplier in articleNumber (the EAN when the line has only that). Both are missing on a document read before 2026-12-28 and null when the document has none. An e-invoice has more in include=reading, also one you received before.
 - extracted_data.sellerIsOwnCompany true (with documentKind other and an empty supplier) means the seller on the document is the company itself: its own sales invoice, not a purchase. Never convert it to a supplier invoice or book a cost from it; link it to the payment it brought in, or leave it. If the reading got it wrong and the document is a purchase, say so through PATCH /inbox-items/{id}: the seller it really names and its documentKind. The other way round, a självfaktura the customer issued in the company's name that reads with the customer as the seller is no purchase either: PATCH /inbox-items/{id} with sellerIsOwnCompany true. extracted_data.buyerIsOtherCompany true means the buyer the document names (extracted_data.buyer) carries another company's organisationsnummer or VAT number: it was most likely received for someone else (a personal mailbox, another of the owner's companies). Ask the person before booking or registering it; if it is not the company's, remove it from the Inkorg.
 - email_body_text can carry personal data: do not copy it into notes or descriptions.
 - An id from another company answers 404 INBOX_ITEM_NOT_FOUND.
@@ -887,7 +887,7 @@ Returns the item's summary plus the complete extracted_data (supplier, invoice, 
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
 | `id` | path | `string` | yes |  |
-| `include` | query | `"reading"` | no | reading = add the one reading of the document: every field with its source and evidence level. |
+| `include` | query | `"reading"` | no | reading = add the one reading of the document: every field with its source and evidence level, your order number among them when the document has it, and on an e-invoice each line with its article numbers. |
 
 Response `200`:
 ```ts
@@ -922,7 +922,7 @@ Response `200`:
     file_name: string | null,
     updated_at: string,
     intake_source: "intake_email" | "mailbox" | "whatsapp" | "upload" | "peppol" | "partner_api" | "mcp" | "migration" | "system" | "bank_feed" | "bank_file" | "sie" | "billo" | "kivra" | "paypal" | "portal" | null,
-    reading?: { document_id: string | null, inbox_item_id: string | null, fields: { seller_name?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, seller_legal_registration_identifier?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, seller_vat_identifier?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, seller_country_code?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, document_type?: { value: "receipt" | "supplier_invoice" | "credit_note" | "government_letter" | "other" | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_type_code?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_number?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_issue_date?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_due_date?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_currency_code?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, amount_due_for_payment?: { value: number | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, vat_breakdown?: { value: { vat_category_rate: number, vat_category_taxable_amount: number, vat_category_tax_amount: number, vat_category_code?: string }[] | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, remittance_information?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_account_bankgiro?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_account_plusgiro?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_account_iban?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_service_provider_identifier?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, preceding_invoice_reference?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_lines?: { value: { invoice_line_identifier: string | null, item_name: string, invoiced_quantity: number, item_net_price: number | null, invoice_line_net_amount: number, invoiced_item_vat_category_code: string | null, invoiced_item_vat_rate: number | null }[] | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] } }, door: { intake_source: "intake_email" | "mailbox" | "whatsapp" | "upload" | "peppol" | "partner_api" | "mcp" | "migration" | "system" | "bank_feed" | "bank_file" | "sie" | "billo" | "kivra" | "paypal" | "portal" | null, sender: string | null, received_at: string | null }, notes: ("origin_unknown" | "agent_reading" | "structured_source_missing")[] },
+    reading?: { document_id: string | null, inbox_item_id: string | null, fields: { seller_name?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, seller_legal_registration_identifier?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, seller_vat_identifier?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, seller_country_code?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, document_type?: { value: "receipt" | "supplier_invoice" | "credit_note" | "government_letter" | "other" | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_type_code?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_number?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_issue_date?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_due_date?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_currency_code?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, amount_due_for_payment?: { value: number | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, vat_breakdown?: { value: { vat_category_rate: number, vat_category_taxable_amount: number, vat_category_tax_amount: number, vat_category_code?: string }[] | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, purchase_order_reference?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, buyer_reference?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, remittance_information?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_account_bankgiro?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_account_plusgiro?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_account_iban?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_service_provider_identifier?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, preceding_invoice_reference?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_lines?: { value: { invoice_line_identifier: string | null, item_name: string, item_description: string | null, invoiced_quantity: number, invoiced_quantity_unit_of_measure_code: string | null, item_net_price: number | null, item_price_base_quantity: number | null, invoice_line_net_amount: number, invoiced_item_vat_category_code: string | null, invoiced_item_vat_rate: number | null, item_sellers_identifier: string | null, item_buyers_identifier: string | null, item_standard_identifier: string | null, item_standard_identifier_scheme: string | null, referenced_purchase_order_line_reference: string | null }[] | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] } }, door: { intake_source: "intake_email" | "mailbox" | "whatsapp" | "upload" | "peppol" | "partner_api" | "mcp" | "migration" | "system" | "bank_feed" | "bank_file" | "sie" | "billo" | "kivra" | "paypal" | "portal" | null, sender: string | null, received_at: string | null }, notes: ("origin_unknown" | "agent_reading" | "structured_source_missing")[] },
     bank_match: { transaction_id: string, date: string, amount: number, currency: string, counterparty: string | null, basis: "rule_ocr_reference" | "rule_amount_date" | "rule_counterparty", evidence_level: "exakt" | "stark" | "trolig" | "mojlig" } | null,
     bank_match_no_match_reason: "not_searchable" | "no_bank_row" | "several_bank_rows" | "other_underlag" | "no_agreement" | null,
     accrual_suggestion: { period_start: string, period_end: string, months: number, limit_sek: number | null, note: string } | null
@@ -1176,6 +1176,7 @@ Registers a supplier invoice (status registered, next ankomstnummer) from the gi
 - A credit note (read as one, or with a negative net or VAT) returns 409 INBOX_ITEM_IS_CREDIT_NOTE with details.credit_target: the invoice it credits, or the candidates to choose from.
 - amount is per line EXCLUDING VAT. VAT is booked per rate as the document states it: on the summed base of each rate, or the figure in vat_breakdown when it is within half an öre per line of that (else 400 VAT_BREAKDOWN_MISMATCH), spread over the lines. items[].vat_amount books a line's own VAT as given. Private-payment fields are not accepted here.
 - Reverse charge follows POST /supplier-invoices: an EU or non-EU supplier without reverse_charge defaults to it, vat_treatment follows the flag, the payable is the net, and a line with a vat_rate other than 0 returns 400 VALIDATION_ERROR. Send reverse_charge: false for a foreign supplier that charged its own or no VAT. Goods from an EU supplier take reverse_charge_kind: "eu_goods" (basis 4515, ruta 20); omitted books services (4535, ruta 21).
+- A purchase reported under the company's VAT registration in another country (GET /vat/registrations) takes vat_registration_id and registration_purchase, exactly as POST /supplier-invoices does: that country's rates, its VAT on the registration's accounts, nothing in the Swedish return. Do not send vat_treatment or reverse_charge with it.
 - With dimensions enabled, an unknown or archived code in default_dimensions or items[].dimensions returns DIMENSION_VALIDATION_FAILED and registers nothing when the company books on registration; a company that defers booking meets it when the invoice is booked.
 - No fiscal year for invoice_date returns SI_CREATE_NO_FISCAL_PERIOD and registers nothing.
 - Periodisering from the underlag: a line that sends none of accrual_period_start, accrual_period_end and accrual_balance_account gets the service period the item's reading states (GET returns it as accrual_suggestion) when that spans two or more calendar months, the invoice, its lines together, is at or above the accrual limit of the fiscal year (K2 5 000 kr, 7 000 kr under BFNAR 2025:2; none under K3), the line is above zero and is not the öresavrundning (3740), there is no reverse charge and the company uses faktureringsmetoden. data.stated_period, and the dry-run preview, name the lines and the kronor of each month; a line whose months are closed is left in the invoice month and listed in stated_period.skipped. Send accrual_period_start: null to book a line in full.
@@ -1201,11 +1202,13 @@ Request body:
   vat_treatment?: "standard_25" | "reduced_12" | "reduced_6" | "reverse_charge" | "export" | "exempt",
   reverse_charge?: boolean,
   reverse_charge_kind?: "eu_goods" | "eu_services",
+  vat_registration_id?: string | null,
+  registration_purchase?: "local_vat" | "local_reverse_charge" | "eu_acquisition" | "import" | null,
   payment_reference?: string,
   notes?: string,
   default_dimensions?: Record<string, string>,
-  vat_breakdown?: { vat_rate: 0 | 0.06 | 0.12 | 0.25, vat_amount: number }[],
-  items: { description: string, amount?: number, quantity?: number, unit?: string, unit_price?: number, account_number: string, vat_rate?: 0 | 0.06 | 0.12 | 0.25, vat_amount?: number, vat_code?: string, reverse_charge_rate?: number, reverse_charge_deduction_share?: number, apply_slp?: boolean, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
+  vat_breakdown?: { vat_rate: 0 | 0.06 | 0.12 | 0.25 | number, vat_amount: number }[],
+  items: { description: string, amount?: number, quantity?: number, unit?: string, unit_price?: number, account_number: string, vat_rate?: 0 | 0.06 | 0.12 | 0.25 | number, vat_amount?: number, vat_code?: string, reverse_charge_rate?: number, reverse_charge_deduction_share?: number, apply_slp?: boolean, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
 }
 ```
 
@@ -1629,7 +1632,7 @@ Clears the item's matched transaction, and the transaction's document pin when i
 Response `200`:
 ```ts
 {
-  data: { inbox_item_id: string, matched_transaction_id: unknown, released_transaction_id: string | null },
+  data: { inbox_item_id: string, matched_transaction_id: null, released_transaction_id: string | null },
   meta: {
     request_id: string,
     api_version: string,
@@ -1765,7 +1768,7 @@ Response `200`:
 ```ts
 {
   data: {
-    removed_items: { inbox_item_id: string, document_id: string, file_name: string | null, vendor_name: string | null, amount: number | null, currency: string | null, email_from: string | null, email_subject: string | null, removed_at: string, removed_by: { actor_type: string, user_id: string | null }, removed_because: "copy_of_booked" | "private_purchase" | "not_a_document" | null }[]
+    removed_items: { inbox_item_id: string, document_id: string, file_name: string | null, vendor_name: string | null, amount: number | null, currency: string | null, email_from: string | null, email_subject: string | null, removed_at: string, removed_by: { actor_type: string, user_id: string | null }, removed_because: "copy_of_booked" | "copy_of_open" | "private_purchase" | "not_a_document" | "filed_in_other_company" | "not_the_companys" | "invoice_settled" | null }[]
   },
   meta: {
     request_id: string,
@@ -1799,6 +1802,79 @@ Example response `200`:
           "user_id": "8a3e…"
         },
         "removed_because": null
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/purchase-categories`
+
+**List the purchase categories, each with the BAS accounts it is usually booked on.**
+`scope:transactions:read · risk:low · idempotent`
+
+The taxonomy inbox items read as purchase_category: stable codes (e.g. expense.software.saas) with Swedish and English names and the typical BAS accounts, the usual one first, grouped by the business-event category each is a child of (expense.software). The same for every company, and it changes only with version. Reference only: books nothing.
+
+**Use when:** Showing a category by name, mapping your own categories to Accounted's, or choosing a code for PUT /inbox-items/{id}/purchase-category.
+**Do not use for:** What a certain purchase was booked on, or the company's chart of accounts (GET /accounts): a typical account may be missing or inactive there.
+
+**Pitfalls:**
+- The accounts are typical, not decided: the booking decides the account, and the VAT is not stated here.
+- Cache on version, not on the number of codes.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `group` | query | `"expense.software" \| "expense.telecom" \| "expense.office" \| "expense.premises" \| "expense.equipment" \| "expense.consumables" \| "expense.vehicle" \| "expense.travel" \| "expense.representation" \| "expense.marketing" \| "expense.professional_services" \| "expense.goods" \| "expense.personnel" \| "expense.education" \| "expense.insurance" \| "expense.bank_fees" \| "expense.card_fees" \| "expense.fees"` | no | Only this group: a business-event category, e.g. "expense.software". Omit for the whole taxonomy. |
+
+Response `200`:
+```ts
+{
+  data: {
+    version: string,
+    country: string,
+    groups: { group: string, name: string, name_en: string, categories: { code: string, name: string, name_en: string, accounts: string[] }[] }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "version": "pc-2026-10",
+    "country": "SE",
+    "groups": [
+      {
+        "group": "expense.software",
+        "name": "Programvara och IT-tjänster",
+        "name_en": "Software and IT services",
+        "categories": [
+          {
+            "code": "expense.software.saas",
+            "name": "Programvaruabonnemang (SaaS)",
+            "name_en": "Software subscriptions (SaaS)",
+            "accounts": [
+              "5420",
+              "6540"
+            ]
+          }
+        ]
       }
     ]
   },

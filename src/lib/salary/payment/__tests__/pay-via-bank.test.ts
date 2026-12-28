@@ -247,6 +247,20 @@ describe('prepareSalaryBankPayment', () => {
     expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
   })
 
+  it('refuses an account with more digits than the bank it is at uses, and names whose it is', async () => {
+    db.setTable('salary_run_employees', { data: [ANNA, { ...BERTIL, employee: { ...BERTIL.employee, bank_account_number: '0123456789' } }, CECILIA] })
+    for (const dryRun of [true, false]) {
+      expect(await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun })).toMatchObject({
+        ok: false,
+        code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
+        messageSv: expect.stringMatching(/^Bertil Berg: kontonumret har fler siffror/),
+        messageEn: expect.stringMatching(/^Bertil Berg: the account number has more digits/),
+        details: { employees: [{ employee_id: 'emp-bertil', name: 'Bertil Berg', problem: 'account_too_long' }] },
+      })
+    }
+    expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
+  })
+
   it('refuses an account the paying bank would refuse at the signing, before anybody has a BankID in hand', async () => {
     db.setTable('salary_run_employees', { data: [{ ...ANNA, employee: { ...ANNA.employee, clearing_number: '8327' } }, BERTIL, CECILIA] })
     const prepare = (dryRun: boolean) => prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun })

@@ -60,6 +60,7 @@ import {
   createInvoiceCashPartialEntry,
   createInvoicePaymentJournalEntry,
 } from '@/lib/bookkeeping/invoice-entries'
+import { InvoiceForeignVatRateError, InvoiceVatRegistrationAccountError } from '@/lib/bookkeeping/invoice-accounts'
 import { createJournalEntry, findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
@@ -336,6 +337,7 @@ describe('settleInvoicePayment', () => {
       '1686',
       undefined,
       expect.any(Function),
+      { paysStatedAmount: expect.any(Function) },
     )
   })
 
@@ -396,6 +398,18 @@ describe('settleInvoicePayment', () => {
       expect(vi.mocked(createInvoiceCashPartialEntry)).not.toHaveBeenCalled()
       expect(vi.mocked(createInvoiceCashEntry)).not.toHaveBeenCalled()
     })
+
+    it.each([new InvoiceForeignVatRateError(19), new InvoiceVatRegistrationAccountError()])(
+      'keeps the refusal of the booking itself, with no payment written: %s',
+      async (refusal) => {
+        vi.mocked(createInvoiceCashEntry).mockRejectedValue(refusal)
+        const { supabase, findCall } = createQueuedMockSupabase()
+        expect(
+          await settleInvoicePayment(supabase as unknown as SupabaseClient, 'company-1', 'user-1', { ...CASH, invoice: cashInvoice() }),
+        ).toEqual({ ok: false, code: 'BOOKKEEPING_ERROR', error: refusal })
+        expect(findCall('invoice_payments', 'insert')).toBeUndefined()
+      },
+    )
 
     it('books a whole payment with the whole-invoice entry and the update it always had', async () => {
       const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
@@ -752,6 +766,29 @@ describe('settleInvoicePayment', () => {
     })
   })
 
+  it("names a self-billed invoice by the customer's number under the person's own rows", async () => {
+    vi.mocked(findFiscalPeriod).mockResolvedValue('fp-1')
+    vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-own' } as never)
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { ok: true, sek: 1250 } }) // 1510 carries the remainder
+    enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+    enqueue({ data: [{ id: 'inv-1' }] }) // CAS update matched
+
+    const result = await settleInvoicePayment(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      ...BASE_PARAMS,
+      invoice: payableInvoice({
+        journal_entry_id: 'je-orig', invoice_number: null, external_invoice_number: 'S2263', is_self_billed: true,
+      } as Partial<Invoice>),
+      customLines: [
+        { account_number: '1930', debit_amount: 1250, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 1250 },
+      ],
+    })
+
+    expect(result).toMatchObject({ ok: true, journalEntryId: 'je-own' })
+    expect(vi.mocked(createJournalEntry).mock.calls[0][3]).toMatchObject({ description: 'Inbetalning kundfaktura S2263, Kund AB' })
+  })
+
   it('uses the cash entry for unbooked kontantmetoden invoices', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
@@ -778,7 +815,7 @@ describe('settleInvoicePayment', () => {
       undefined,
       undefined,
       expect.any(Function),
-      { deferDeductionShare: true },
+      { deferDeductionShare: true, paysStatedAmount: expect.any(Function) },
     )
     expect(vi.mocked(createInvoicePaymentJournalEntry)).not.toHaveBeenCalled()
   })

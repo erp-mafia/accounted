@@ -436,6 +436,7 @@ export type CoreEvent =
   // to measure how often a workflow is started.
   | { type: 'mcp.workflow_started'; payload: {
       slug: string                                  // load_skill: 'month-end-close'; get_task: 'task/vat', 'skill/<slug>', 'agent/<slug>', 'agent/own'
+      unattended?: true                             // get_task on a schedule, nobody present (lib/agent-skills/unattended-run.ts reads it)
       sessionId: string | null
       actorType: 'user' | 'api_key' | 'mcp_oauth' | 'cron' | 'anonymous'
       actorId: string | null

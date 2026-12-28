@@ -551,7 +551,7 @@ describe('POST /api/transactions/[id]/book', () => {
 
     expect(response.status).toBe(200)
     expect(mockCreateJournalEntry.mock.calls[0][5]).toBe('bank-proposals.1+a38016f12abc')
-    expect(vi.mocked(recordDecisions).mock.calls[0][2][0].checks).toEqual([
+    expect(vi.mocked(recordDecisions).mock.calls[0][1][0].checks).toEqual([
       { id: 'already_booked', result: 'pass', detail: null },
       { id: 'duplicate', result: 'pass', detail: null },
       { id: 'counter_legs', result: 'pass', detail: null },
@@ -1008,7 +1008,7 @@ describe('POST /api/transactions/[id]/book', () => {
     expect(status).toBe(500)
     expect(body.error).toMatchObject({
       code: 'INTERNAL_ERROR',
-      message: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta support om det fortsätter.',
+      message: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta supporten om det fortsätter.',
     })
     expect(mockReverseOrphanedJournalEntry).toHaveBeenCalledWith(
       expect.anything(),

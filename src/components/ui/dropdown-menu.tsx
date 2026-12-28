@@ -20,7 +20,8 @@ const DropdownMenuContent = React.forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        "z-50 min-w-[10rem] origin-[var(--radix-dropdown-menu-content-transform-origin)] overflow-hidden p-1",
+        // As wide as its longest line, but never wider than the screen: a longer line wraps, a long word too.
+        "z-50 min-w-[10rem] max-w-[calc(100vw-1rem)] [overflow-wrap:anywhere] origin-[var(--radix-dropdown-menu-content-transform-origin)] overflow-hidden p-1",
         POPOVER_SURFACE_CLASS,
         RADIX_POPOVER_MOTION_CLASS,
         className

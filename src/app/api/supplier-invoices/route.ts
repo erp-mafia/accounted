@@ -132,7 +132,11 @@ export const POST = withRouteContext(
     )
     if (!result.ok) {
       if (result.error) return errorResponse(result.error, log, { requestId })
-      return errorResponseFromCode(result.code, log, { requestId, details: result.details })
+      return errorResponseFromCode(result.code, log, {
+        requestId,
+        details: result.details,
+        ...(result.messageSv ? { messageSv: result.messageSv, messageEn: result.messageEn } : {}),
+      })
     }
     if (result.dryRun) {
       // Unreachable: this door never asks for a dry run.

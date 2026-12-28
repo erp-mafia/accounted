@@ -31,6 +31,8 @@ interface Divergence {
    */
   seededName: string
   reason: string
+  /** Set when only the name was corrected: everything else must still match the seed. */
+  nameOnly?: true
 }
 
 const INTENTIONAL_DIVERGENCES: Record<string, Divergence> = {
@@ -77,6 +79,13 @@ const INTENTIONAL_DIVERGENCES: Record<string, Divergence> = {
     reason:
       'Same ruta gap as inkop-eu-varor-omvand-moms-25: cost sat on 6540 IT-tjänster, so ruta 21 ' +
     'stayed 0. Now books on 4535 Inköp tjänster från annat EU-land 25% (ruta 21).',
+  },
+  'eget-insattning': {
+    seededName: 'Eget insättning',
+    nameOnly: true,
+    reason:
+      'Seeded name was misspelled: insättning is common gender, so it is Egen insättning. Only the ' +
+    'name differs. Slug deliberately unchanged: it is an identifier, not a label.',
   },
   'representation-avdragsgill-25-moms': {
     seededName: 'Representation (avdragsgill, 25% moms)',
@@ -148,6 +157,16 @@ describe('pack catalogue is a lossless port of the seeded system templates', () 
         canonical(packToLibraryRow(pack!.pack)),
         `${slug} is listed as diverging but matches the seed: remove its entry`,
       ).not.toBe(seededForm)
+    }
+  })
+
+  it('a renamed template still matches the seed in everything but its name', () => {
+    const renames = Object.entries(INTENTIONAL_DIVERGENCES).filter(([, d]) => d.nameOnly)
+    expect(renames.length).toBeGreaterThan(0)
+    for (const [slug, { seededName }] of renames) {
+      const pack = packs.find((p) => p.pack.meta.slug === slug)!
+      const seededTemplate = (seeded as SeededTemplate[]).find((t) => t.name === seededName)!
+      expect(canonical({ ...packToLibraryRow(pack.pack), name: seededName })).toBe(canonical(seededTemplate))
     }
   })
 

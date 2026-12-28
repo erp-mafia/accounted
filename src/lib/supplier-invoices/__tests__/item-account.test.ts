@@ -516,3 +516,106 @@ describe('moveSupplierInvoiceItemAccount on a reverse-charge invoice', () => {
     })
   })
 })
+
+// Reported under a VAT registration in another country: an account the Swedish
+// momsdeklaration reads would declare the purchase in Sweden too.
+describe('moveSupplierInvoiceItemAccount on an invoice under a VAT registration in another country', () => {
+  const ctx = (supabase: unknown) => ({
+    supabase: supabase as never,
+    companyId: 'company-1',
+    userId: 'user-1',
+    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never,
+  })
+  const nlInvoice = {
+    id: 'inv-1', status: 'registered', registration_journal_entry_id: 'je-1', currency: 'EUR', exchange_rate: 11.4523,
+    reverse_charge: false, vat_treatment: 'foreign_registration', registration_purchase: 'eu_acquisition',
+  }
+  const nlItem = {
+    id: 'a', account_number: '4010', line_total: 1000, description: 'Varor', dimensions: {}, sort_order: 0,
+    vat_rate: 0, vat_amount: 0, reverse_charge_rate: 0.21, reverse_charge_deduction_share: 0.5,
+    vat_account: '2682', self_assessed_vat_account: '2681',
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it.each([
+    ['4515', '20'],
+    ['4531', '22'],
+    ['2641', '48'],
+  ])('refuses %s (ruta %s), naming the account, and writes nothing', async (account, box) => {
+    const { supabase, calls } = createTableMockSupabase({
+      supplier_invoices: { data: nlInvoice },
+      supplier_invoice_items: { data: nlItem },
+      chart_of_accounts: { data: [] },
+    })
+    const result = await moveSupplierInvoiceItemAccount(ctx(supabase), 'inv-1', 'a', account)
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'SI_VAT_REGISTRATION_SWEDISH_ACCOUNT',
+      messageSv: expect.stringContaining(`Konto ${account}`),
+      details: { field: 'account_number', account_number: account, box, supplier_invoice_item_id: 'a' },
+    })
+    expect(calls.filter((c) => ['insert', 'update', 'upsert', 'delete'].includes(c.method))).toEqual([])
+    expect(strikeLines).not.toHaveBeenCalled()
+  })
+
+  // The öresavrundning is the one row without VAT of its own, and which rows
+  // have it was settled at the save: a moved row would be credited otherwise.
+  const rounding = {
+    ...nlItem, id: 'r', account_number: '3740', line_total: 0.4, reverse_charge_rate: null, reverse_charge_deduction_share: null,
+    vat_account: null, self_assessed_vat_account: null,
+  }
+  const inKronor = { ...nlInvoice, currency: 'SEK', exchange_rate: null }
+  it.each([
+    ['the öresavrundning off 3740', rounding, '6991', 'från konto 3740'],
+    ['a few öre with VAT onto 3740', { ...nlItem, line_total: 0.4, reverse_charge_deduction_share: null }, '3740', 'till konto 3740'],
+  ])('refuses to move %s, and writes nothing', async (_what, item, account, said) => {
+    const { supabase, calls } = createTableMockSupabase({
+      supplier_invoices: { data: inKronor },
+      supplier_invoice_items: { data: item },
+      chart_of_accounts: { data: [] },
+    })
+    const result = await moveSupplierInvoiceItemAccount(ctx(supabase), 'inv-1', item.id, account)
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'SI_VAT_REGISTRATION_ROW_VAT',
+      messageSv: expect.stringContaining(said),
+      details: { field: 'account_number', reason: 'rounding_row' },
+    })
+    expect(calls.filter((c) => ['insert', 'update', 'upsert', 'delete'].includes(c.method))).toEqual([])
+    expect(strikeLines).not.toHaveBeenCalled()
+  })
+
+  it('moves the öresavrundning of an invoice where the supplier charged the VAT', async () => {
+    const { supabase } = createTableMockSupabase({
+      supplier_invoices: { data: { ...inKronor, registration_purchase: 'local_vat', registration_journal_entry_id: null } },
+      supplier_invoice_items: { data: rounding },
+      chart_of_accounts: { data: [] },
+    })
+    expect(await moveSupplierInvoiceItemAccount(ctx(supabase), 'inv-1', 'r', '6991', { dryRun: true })).toMatchObject({ ok: true })
+  })
+
+  it('moves the cost with the part of the VAT it does not deduct', async () => {
+    strikeLines.mockResolvedValue({ ok: true, dryRun: true, preview: {} })
+    // 1 000 EUR is 11 452.30; the VAT 2 404.98, of which half (1 202.49) is cost: 12 654.79.
+    const { supabase } = createTableMockSupabase({
+      supplier_invoices: { data: nlInvoice },
+      supplier_invoice_items: [{ data: nlItem }, { data: [nlItem] }],
+      chart_of_accounts: { data: [] },
+      journal_entry_lines: {
+        data: [
+          { id: 'l1', account_number: '4010', debit_amount: 12654.79, credit_amount: 0, line_description: 'LF', dimensions: {} },
+          { id: 'l2', account_number: '2682', debit_amount: 1202.49, credit_amount: 0, line_description: 'Moms', dimensions: {} },
+        ],
+      },
+    })
+    const result = await moveSupplierInvoiceItemAccount(ctx(supabase), 'inv-1', 'a', '1460', { dryRun: true })
+    expect(result).toMatchObject({ ok: true, dryRun: true, preview: { amount_sek: 12654.79, corrects_verifikat: true } })
+    expect(strikeLines.mock.calls[0]?.[2]).toMatchObject({
+      strike_line_ids: ['l1'],
+      lines: [expect.objectContaining({ account_number: '1460', debit_amount: 12654.79 })],
+    })
+  })
+})

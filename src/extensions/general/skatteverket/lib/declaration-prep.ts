@@ -295,7 +295,7 @@ export async function refreshAgiUnderlag(
     const message =
       typeof details?.message === 'string'
         ? details.message
-        : entry?.message_sv ?? `AGI kunde inte genereras (${result.code}).`
+        : entry?.message_sv ?? `AGI:n kunde inte skapas (${result.code}).`
     return {
       ok: false,
       code: result.code,
@@ -345,10 +345,10 @@ export async function buildAgiUnderlag(
     .eq('company_id', companyId)
     .maybeSingle()
 
-  // A failed read is the read's error, never "Lönekörning hittades inte".
+  // A failed read is the read's error, never "Lönekörningen hittades inte".
   if (runError && runError.code !== '22P02') throw dbError(runError, 'salary_runs read failed')
   if (!run) {
-    throw new Error('Lönekörning hittades inte')
+    throw new Error('Lönekörningen hittades inte')
   }
 
   if (!AGI_SUBMITTABLE_RUN_STATUSES.includes(run.status)) {
@@ -371,7 +371,7 @@ export async function buildAgiUnderlag(
 
   if (declarationError || !declaration?.xml_content) {
     throw new Error(
-      'AGI-XML saknas. Generera AGI-filen först: knappen "Lämna in till Skatteverket" på lönekörningen gör det automatiskt, eller klicka "Ladda ner AGI-fil".',
+      'AGI-filen saknas. Skapa den först: knappen "Lämna in till Skatteverket" på lönekörningen gör det automatiskt, eller klicka "Ladda ner AGI-fil".',
     )
   }
 

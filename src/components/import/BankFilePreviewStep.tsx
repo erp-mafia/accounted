@@ -5,7 +5,6 @@ import { ImportNotices } from '@/components/import/ImportNotices'
 import { ImportStatRow } from '@/components/import/ImportStatRow'
 import { makeNotice, noticesFromParseIssues } from '@/lib/import/notices'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import {
   Table,
@@ -15,7 +14,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { ArrowLeftIcon, ArrowRightIcon, ExclamationTriangleIcon } from '@/components/icons'
+import { ExclamationTriangleIcon } from '@/components/icons'
 import { Switch } from '@/components/ui/switch'
 import { cn, formatCurrency, formatRowAmount } from '@/lib/utils'
 import { summarizeByCurrency } from '@/lib/import/bank-file/currency-summary'
@@ -34,18 +33,25 @@ interface BankFilePreviewStepProps {
   card?: { name: string; ledger_account: string } | null
   cardSignsFlipped?: boolean
   onCardSignsFlippedChange?: (flipped: boolean) => void
-  onContinue: () => void
-  onBack: () => void
+  /** The rows are being imported with the signs shown: they are no longer a choice. */
+  importing?: boolean
+  /** The currency of the account the rows go to: what a row that states none counts in. */
+  unstatedCurrency?: string
 }
 
+/**
+ * What the file holds, as it will be stored: the figures, what the parser
+ * noticed and the rows. Shown inside the review step (BankFileReviewStep),
+ * which adds the account and the import button.
+ */
 export default function BankFilePreviewStep({
   parseResult,
   duplicateInfo,
   card,
   cardSignsFlipped = false,
   onCardSignsFlippedChange,
-  onContinue,
-  onBack,
+  importing = false,
+  unstatedCurrency,
 }: BankFilePreviewStepProps) {
   const t = useTranslations('transactions')
   const { transactions, stats, issues, date_from, date_to } = parseResult
@@ -54,7 +60,7 @@ export default function BankFilePreviewStep({
   const warnings = issues.filter((i) => i.severity === 'warning')
   // Wise/camt.053 files can mix currencies per row: the parser-level totals
   // sum across currencies, so income/expenses are grouped per currency here.
-  const currencyTotals = summarizeByCurrency(transactions)
+  const currencyTotals = summarizeByCurrency(transactions, unstatedCurrency)
   const totalsRows = currencyTotals.length
     ? currencyTotals
     : [{ currency: 'SEK', total_income: 0, total_expenses: 0 }]
@@ -105,6 +111,7 @@ export default function BankFilePreviewStep({
           <Switch
             id="card-sign-switch"
             checked={cardSignsFlipped}
+            disabled={importing}
             onCheckedChange={(checked) => onCardSignsFlippedChange?.(checked)}
           />
         </div>
@@ -201,11 +208,11 @@ export default function BankFilePreviewStep({
                     <TableCell
                       className={cn('text-right font-mono text-sm', tx.amount > 0 && 'text-success')}
                     >
-                      {formatRowAmount(tx.amount, tx.currency || 'SEK')}
+                      {formatRowAmount(tx.amount, tx.currency || unstatedCurrency || 'SEK')}
                     </TableCell>
                     {transactions.some((t) => t.balance != null) && (
                       <TableCell className="text-right font-mono text-sm text-muted-foreground">
-                        {tx.balance != null ? formatRowAmount(tx.balance, tx.currency || 'SEK') : '-'}
+                        {tx.balance != null ? formatRowAmount(tx.balance, tx.currency || unstatedCurrency || 'SEK') : '-'}
                       </TableCell>
                     )}
                     {transactions.some((t) => t.reference) && (
@@ -246,18 +253,6 @@ export default function BankFilePreviewStep({
           </CardContent>
         </Card>
       )}
-
-      {/* Navigation */}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
-        <Button variant="outline" onClick={onBack}>
-          <ArrowLeftIcon className="h-4 w-4" />
-          {t('bank_file_map_back')}
-        </Button>
-        <Button onClick={onContinue} disabled={hasIssues || transactions.length === 0}>
-          {t('bank_file_map_continue')}
-          <ArrowRightIcon className="h-4 w-4" />
-        </Button>
-      </div>
     </div>
   )
 }

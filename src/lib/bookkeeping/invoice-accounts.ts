@@ -66,6 +66,24 @@ export class InvoiceForeignVatRateError extends Error {
   }
 }
 
+/** Stable code for a line without its registration's account, registered in lib/errors/structured-errors.ts. */
+export const INVOICE_VAT_REGISTRATION_ACCOUNT_MISSING = 'INVOICE_VAT_REGISTRATION_ACCOUNT_MISSING' as const
+
+/**
+ * Raised when a line and its invoice disagree on whether it is sold under a
+ * VAT registration in another country: under one, a line without the sales or
+ * VAT account it was saved with; under the Swedish number, a line that has
+ * the other country's VAT account. No account can be guessed for either: a
+ * Swedish one would put the sale in the Swedish declaration.
+ */
+export class InvoiceVatRegistrationAccountError extends Error {
+  readonly code = INVOICE_VAT_REGISTRATION_ACCOUNT_MISSING
+  constructor(message = 'A line of an invoice under a VAT registration in another country has no account of the registration.') {
+    super(message)
+    this.name = 'InvoiceVatRegistrationAccountError'
+  }
+}
+
 /**
  * Get the appropriate revenue account based on VAT treatment
  *
@@ -78,6 +96,9 @@ export class InvoiceForeignVatRateError extends Error {
  * what puts the sale in the right momsdeklaration box: 3108 (ruta 35,
  * periodisk sammanställning goods) instead of 3308 (ruta 39), 3105 (ruta 36)
  * instead of 3305 (ruta 40). Every other sale books the services accounts.
+ *
+ * A sale under a VAT registration in another country has no default: its
+ * account is on the line (InvoiceVatRegistrationAccountError).
  */
 export function getRevenueAccount(
   vatTreatment: VatTreatment,
@@ -109,13 +130,16 @@ export function getRevenueAccount(
       // räntefaktura. Its lines carry their own account (the builder
       // requires one); this is the fallback for a line read without it.
       return resolveAccountRole(PINNED_JURISDICTION, 'late_payment_interest_income')
+    case 'foreign_registration':
+      throw new InvoiceVatRegistrationAccountError()
     default:
       return '3001'
   }
 }
 
 /**
- * Get the output VAT account based on VAT treatment
+ * Get the output VAT account based on VAT treatment. As for the revenue
+ * account, VAT under a registration in another country has none here.
  */
 export function getOutputVatAccount(vatTreatment: VatTreatment): string {
   switch (vatTreatment) {
@@ -125,6 +149,8 @@ export function getOutputVatAccount(vatTreatment: VatTreatment): string {
       return '2621'
     case 'reduced_6':
       return '2631'
+    case 'foreign_registration':
+      throw new InvoiceVatRegistrationAccountError()
     default:
       return '2611'
   }

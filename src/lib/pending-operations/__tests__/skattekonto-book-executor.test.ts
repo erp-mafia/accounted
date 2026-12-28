@@ -207,7 +207,7 @@ describe('commitPendingOperation: book_skattekonto_row(s)', () => {
   it('recoverable service result → released to pending with the structured code', async () => {
     const book = vi.fn().mockResolvedValue({
       ok: false, code: 'EXTENSION_DISABLED', http_status: 503, recoverable: true,
-      error: 'Skatteverket-integrationen är inte aktiverad i denna miljö.',
+      error: 'Kopplingen till Skatteverket är inte aktiverad i den här installationen.',
     })
     registerFakeSkatteverket({ commitBookSkattekontoRows: book })
     const { supabase, enqueue } = createQueuedMockSupabase()

@@ -87,7 +87,7 @@ describe('GET /api/invoices/[id]/rot-rut', () => {
     const { body } = await parseJsonResponse<Body>(response)
 
     expect(response.status).toBe(200)
-    expect(body.data).toEqual({ deduction_personnummer_masked: '19900101-XXXX' })
+    expect(body.data).toEqual({ deduction_personnummer_masked: '19900101-XXXX', deduction_buyers: null })
     expect(response.headers.get('Cache-Control')).toBe('private, no-store')
     // The ciphertext is selected for the decrypt only: the browser must never
     // get it back alongside a mask.
@@ -122,5 +122,41 @@ describe('GET /api/invoices/[id]/rot-rut', () => {
 
     expect(response.status).toBe(200)
     expect(body.data.deduction_personnummer_masked).toBeNull()
+  })
+
+  it('returns every buyer who shares the deduction, masked, with their kronor', async () => {
+    const buyer = (name: string, number: string) => ({
+      id: name,
+      name,
+      personnummer_encrypted: encryptPersonnummer(number),
+      personnummer_last4: number.slice(-4),
+      share_bp: null,
+    })
+    enqueue({
+      data: {
+        id: INVOICE_ID,
+        deduction_total: 3750,
+        deduction_personnummer_encrypted: null,
+        deduction_personnummer_last4: null,
+        items: [
+          { line_type: 'product', deduction_type: 'rot', work_type: 'BYGG', line_total: 10000, vat_amount: 2500, deduction_amount: 3750 },
+        ],
+      },
+      error: null,
+    })
+    enqueue({ data: { deduction_buyers: [buyer('Kim', '199001012385'), buyer('Alex', '199604102393')] }, error: null })
+
+    const response = await GET(
+      createMockRequest(`/api/invoices/${INVOICE_ID}/rot-rut`),
+      createMockRouteParams({ id: INVOICE_ID }),
+    )
+    const { body } = await parseJsonResponse<{ data: { deduction_buyers: unknown } }>(response)
+
+    expect(response.status).toBe(200)
+    expect(body.data.deduction_buyers).toEqual([
+      expect.objectContaining({ name: 'Kim', personnummer_masked: '19900101-XXXX', amount: 1875 }),
+      expect.objectContaining({ name: 'Alex', personnummer_masked: '19960410-XXXX', amount: 1875 }),
+    ])
+    expect(JSON.stringify(body)).not.toMatch(/2385|2393|encrypted/)
   })
 })

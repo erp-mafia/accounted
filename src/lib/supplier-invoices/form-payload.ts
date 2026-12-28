@@ -12,10 +12,12 @@ import { isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
 import { isPersonPayer, type PayerChoice } from '@/lib/expenses/payer'
 import { supplierInvoiceEditorAmounts } from './editor-amounts'
 import { bookLimitedDeduction, limitedDeductionApplies } from './limited-deduction'
-import { reverseChargeRateOf } from './reverse-charge-rate'
+import { rowsUnderRegistration, type PurchaseAbroad } from './editor-registration'
+import { countryHasRate, reverseChargeRateOf, standardRate } from './reverse-charge-rate'
 import { reverseChargeDeductionRowConflict } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import type { ChartVatTreatments } from '@/lib/bookkeeping/vat-entries'
 import type { StatedRateVat } from '@/lib/vat/document-vat'
+import { registrationRateToFraction, type RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
 import type { SupplierInvoiceReverseChargeKind, VatTreatment } from '@/types'
 
 export interface SupplierInvoiceLineItem {
@@ -62,6 +64,14 @@ export interface SupplierInvoiceFormData {
    * Empty until answered: there is no silent default (crm#1323).
    */
   reverse_charge_kind: SupplierInvoiceReverseChargeKind | ''
+  /**
+   * The company's VAT registration in another country the purchase is
+   * reported under, and the kind of purchase it is there. Empty, or left out
+   * by an older caller, for the Swedish return. reverse_charge stays off
+   * under one: the kind says who owes the VAT.
+   */
+  vat_registration_id?: string
+  registration_purchase?: RegistrationPurchase | ''
   payment_reference: string
   notes: string
   /** Vem betalade? Decides the endpoint, the primary action and the credit account. */
@@ -110,7 +120,13 @@ export function inferVatTreatment(
 }
 
 // AI returns VAT as integer percent (25, 12, 6, 0). The form stores decimals.
-export function vatRateFromAi(rate: number | null | undefined): number {
+// Under a VAT registration in another country the rates are `ratesAbroad`.
+export function vatRateFromAi(rate: number | null | undefined, ratesAbroad?: readonly number[] | null): number {
+  if (ratesAbroad) {
+    if (rate == null) return standardRate(ratesAbroad)
+    const fraction = registrationRateToFraction(rate)
+    return countryHasRate(fraction, ratesAbroad) ? fraction : 0
+  }
   if (rate == null) return 0.25
   if (rate === 25) return 0.25
   if (rate === 12) return 0.12
@@ -149,6 +165,8 @@ export interface BuildSupplierInvoicePayloadOptions {
    * the API refuses one it cannot book.
    */
   chartVatTreatments?: ChartVatTreatments
+  /** The purchase under a VAT registration in another country; null or left out for the Swedish return. */
+  abroad?: PurchaseAbroad | null
 }
 
 /**
@@ -190,23 +208,43 @@ export function buildSupplierInvoicePayload(
   data: SupplierInvoiceFormData,
   opts: BuildSupplierInvoicePayloadOptions,
 ) {
-  const { inboxItemId, uploadedDocumentId, oreRounding, defaultDims, canUseAccrual, euSupplier } = opts
+  const { inboxItemId, uploadedDocumentId, oreRounding, defaultDims, canUseAccrual, euSupplier, abroad = null } = opts
+  // The company owes the VAT itself: Swedish reverse charge, or the kind of
+  // purchase under a registration in another country.
+  const selfAssessed = abroad ? abroad.selfAssessed : data.reverse_charge
+  const enteredItems = abroad ? rowsUnderRegistration(data.items, abroad) : data.items
   // A row with begränsat momsavdrag books its non-deductible moms as cost.
   // Under reverse charge the row stays the supplier's net and the share
   // travels on its own (reverseChargeDeductionShareToSend).
-  const bookedItems = data.reverse_charge
-    ? data.items
-    : bookLimitedDeduction(data.items, limitedDeductionApplies(data)).items
-  // The treatment is the invoice's, from its own rows: a row with no
-  // deductible moms books at 0 %, but the supplier still charged moms.
-  const vatTreatment = inferVatTreatment(data.items, data.reverse_charge)
-  const statedVat = data.reverse_charge ? null : opts.statedVat ?? null
+  const bookedItems = selfAssessed
+    ? enteredItems
+    : bookLimitedDeduction(enteredItems, limitedDeductionApplies(data)).items
+  // Under a registration in another country the kind of purchase decides what
+  // the Swedish fields say, and the API refuses both together.
+  const treatment: {
+    vat_treatment?: VatTreatment
+    reverse_charge?: boolean
+    reverse_charge_kind?: SupplierInvoiceReverseChargeKind
+    vat_registration_id?: string
+    registration_purchase?: RegistrationPurchase
+  } = abroad
+    ? { vat_registration_id: abroad.registration.vat_registration_id, registration_purchase: abroad.purchase }
+    : {
+        // The treatment is the invoice's, from its own rows: a row with no
+        // deductible moms books at 0 %, but the supplier still charged moms.
+        vat_treatment: inferVatTreatment(data.items, data.reverse_charge),
+        reverse_charge: data.reverse_charge,
+        // Goods (ruta 20) or services (ruta 21): only an EU supplier's reverse
+        // charge has the choice, and the API refuses it anywhere else.
+        ...(data.reverse_charge && euSupplier && data.reverse_charge_kind ? { reverse_charge_kind: data.reverse_charge_kind } : {}),
+      }
+  const statedVat = selfAssessed ? null : opts.statedVat ?? null
   const { roundingItem, statedVatAccepted } = supplierInvoiceEditorAmounts(
-    bookedItems, data.currency, data.reverse_charge, oreRounding, statedVat,
+    bookedItems, data.currency, selfAssessed, oreRounding, statedVat, abroad?.rates,
   )
   const items: SupplierInvoiceLineItem[] = roundingItem ? [...bookedItems, roundingItem] : bookedItems
   const reverseChargeShares = items.map((item) =>
-    data.reverse_charge ? reverseChargeDeductionShareToSend(item, data.currency, opts.chartVatTreatments) : undefined,
+    selfAssessed ? reverseChargeDeductionShareToSend(item, data.currency, opts.chartVatTreatments) : undefined,
   )
   const paidByPerson = isPersonPayer(data.payer)
   // When paid privately, due_date is irrelevant: but the API still requires
@@ -227,11 +265,7 @@ export function buildSupplierInvoicePayload(
     delivery_date: data.delivery_date || undefined,
     currency: data.currency,
     exchange_rate: data.exchange_rate ? parseFloat(data.exchange_rate) : undefined,
-    vat_treatment: vatTreatment,
-    reverse_charge: data.reverse_charge,
-    // Goods (ruta 20) or services (ruta 21): only an EU supplier's reverse
-    // charge has the choice, and the API refuses it anywhere else.
-    ...(data.reverse_charge && euSupplier && data.reverse_charge_kind ? { reverse_charge_kind: data.reverse_charge_kind } : {}),
+    ...treatment,
     payment_reference: data.payment_reference || undefined,
     notes: data.notes || undefined,
     paid_with_private_funds: paidByPerson,
@@ -261,13 +295,13 @@ export function buildSupplierInvoicePayload(
       // Reverse charge: the supplier charges no VAT, so the line rate is 0 and
       // the self-assessed rate travels on reverse_charge_rate (never one the
       // API refuses: a row without a valid one sends its default).
-      vat_rate: data.reverse_charge ? 0 : item.vat_rate,
-      reverse_charge_rate: data.reverse_charge ? reverseChargeRateOf(item) : undefined,
+      vat_rate: selfAssessed ? 0 : item.vat_rate,
+      reverse_charge_rate: selfAssessed ? reverseChargeRateOf(item, abroad?.rates) : undefined,
       // Begränsat avdrag under omvänd skattskyldighet: the share of the
       // row's self-assessed moms deducted on 2645/2647.
       ...(reverseChargeShares[index] !== undefined ? { reverse_charge_deduction_share: reverseChargeShares[index] } : {}),
       // The deductible part of the row's moms (begränsat momsavdrag).
-      ...(!data.reverse_charge && item.vat_amount != null ? { vat_amount: item.vat_amount } : {}),
+      ...(!selfAssessed && item.vat_amount != null ? { vat_amount: item.vat_amount } : {}),
       // Periodisering: only sent when the row has a complete period AND the
       // flow supports it (kontantmetod/eget utlägg would be rejected by the
       // API: an AI prefill must never block those submits).

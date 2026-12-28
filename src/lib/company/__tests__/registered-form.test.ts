@@ -10,7 +10,7 @@ const PERSONNUMMER = '19900101-2385'
 const FIRM_REGISTRATION = `${PERSONNUMMER.replace('-', '')}0001`
 const at = (legalEntityType: string, snapshotOrgNumber: string | null = '5566778899') => ({ legalEntityType, snapshotOrgNumber })
 
-const SUPPORT = ' Kontakta support om företagsformen behöver ändras.'
+const SUPPORT = ' Kontakta supporten om företagsformen behöver ändras.'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -47,21 +47,21 @@ describe('registeredFormNotice: stops the return where both forms settle it', ()
         'Registret anger företagsformen ideell förening för organisationsnumret, men företaget är upplagt som aktiebolag i Accounted. ' +
         'Deklarationen här följer reglerna för aktiebolag, inte för ideell förening, ' +
         'så SRU-filen skapas inte och deklarationen kan inte skickas till Skatteverket. ' +
-        'Kontakta support om företagsformen behöver ändras.',
+        'Kontakta supporten om företagsformen behöver ändras.',
     })
     expect(registeredFormNotice(at('Aktiebolag'), ORG, 'ideell_forening')).toEqual({
       stops: true,
       text:
         'Registret anger företagsformen aktiebolag för organisationsnumret, men företaget är upplagt som ideell förening i Accounted. ' +
         'Deklarationen här följer reglerna för ideell förening, inte för aktiebolag, så deklarationen kan inte skickas till Skatteverket. ' +
-        'Kontakta support om företagsformen behöver ändras.',
+        'Kontakta supporten om företagsformen behöver ändras.',
     })
     expect(registeredFormNotice(at('Aktiebolag'), ORG, 'enskild_firma')).toEqual({
       stops: true,
       text:
         'Registret anger företagsformen aktiebolag för organisationsnumret, men företaget är upplagt som enskild firma i Accounted. ' +
         'NE-bilagan här följer reglerna för enskild firma, inte för aktiebolag, så SRU-filen kan inte laddas ner. ' +
-        'Kontakta support om företagsformen behöver ändras.',
+        'Kontakta supporten om företagsformen behöver ändras.',
     })
   })
 
@@ -92,7 +92,7 @@ describe('registeredFormNotice: only leads the warnings where the return is not 
     expect(notice?.stops).toBe(false)
     expect(notice?.text).toContain(`Accounted stöder inte ${named} ännu.`)
     // Support cannot set a form Accounted does not book for.
-    expect(notice?.text).not.toContain('Kontakta support')
+    expect(notice?.text).not.toContain('Kontakta supporten')
     expect(notice?.text).not.toContain('SRU-filen')
   })
 
@@ -115,7 +115,7 @@ describe('registeredFormNotice: only leads the warnings where the return is not 
       text:
         'Registret anger företagsformen bostadsrättsförening för organisationsnumret, men företaget är upplagt som ekonomisk förening i Accounted. ' +
         'Deklarationen här följer reglerna för ekonomisk förening, inte för bostadsrättsförening. ' +
-        'Kontakta support om företagsformen behöver ändras.',
+        'Kontakta supporten om företagsformen behöver ändras.',
     })
     expect(registeredFormNotice(at('Bostadsrättsförening'), ORG, 'aktiebolag')?.stops).toBe(false)
   })

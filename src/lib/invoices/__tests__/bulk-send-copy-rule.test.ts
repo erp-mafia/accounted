@@ -18,6 +18,7 @@ vi.mock('@/lib/core/documents/document-service', () => ({ downloadDocumentObject
 const mockSendTrackedInvoiceEmail = vi.fn()
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({
   InvoiceDeliverySnapshotError: class InvoiceDeliverySnapshotError extends Error {},
+  releaseInvoiceDelivery: vi.fn(),
   reserveInvoiceDelivery: vi.fn().mockResolvedValue('delivery-2'),
   sendTrackedInvoiceEmail: (...args: unknown[]) => mockSendTrackedInvoiceEmail(...args),
 }))
@@ -130,9 +131,9 @@ describe('the list plans an email copy only where the copy send takes it', () =>
     expect(await send([])).toEqual({ ok: false, code: 'INVOICE_RESEND_NO_ARCHIVED_COPY' })
   })
 
-  it('leaves out one whose only email failed: nothing went out, and nothing was marked sent by hand', async () => {
-    expect(plan([failedEmail])).toEqual({ id: 'inv-1', action: 'skip', reason: 'no_copy', way: null })
-    expect(await send([failedEmail])).toEqual({ ok: false, code: 'INVOICE_RESEND_NO_ARCHIVED_COPY' })
+  it('plans the first email of one whose only email failed: nothing went out', async () => {
+    expect(plan([failedEmail])).toEqual({ id: 'inv-1', action: 'deliver', way: 'email', firstEmail: true })
+    expect(await send([failedEmail])).toMatchObject({ ok: true, pdfSource: 'rendered' })
   })
 
   it('plans the copy of one marked sent by hand, which the send renders afresh', async () => {

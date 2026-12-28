@@ -173,6 +173,22 @@ describe('bankPaymentAccountProblem: what a payment is refused for when it is pr
     // The same rule as the signing's: a payer that takes the first four digits is not refused.
     expect(bankPaymentAccountProblem('8327', '1234567890', 'DABASESX')).toBeNull()
   })
+
+  it('is an account with more digits than its bank uses, whichever bank pays', () => {
+    for (const bic of ['NDEASESS', 'HANDSESS', 'LUNADK2B', null]) {
+      // Handelsbanken has nine digits: a zero in front makes ten.
+      expect(bankPaymentAccountProblem('6000', '0123456789', bic), String(bic)).toBe('account_too_long')
+      expect(bankPaymentAccountProblem('6000', '123 456 789', bic), String(bic)).toBeNull()
+    }
+    expect(bankPaymentAccountProblem('5000', '01234567', 'ESSESESS')).toBe('account_too_long')
+    // Typed with the clearing in front: the account itself has seven digits.
+    expect(bankPaymentAccountProblem('5000', '50001234567', 'ESSESESS')).toBeNull()
+    // A Nordea personkonto and a Swedbank account have ten.
+    expect(bankPaymentAccountProblem('3300', '1234567890', 'NDEASESS')).toBeNull()
+    expect(bankPaymentAccountProblem('83279', '1234567890', 'NDEASESS')).toBeNull()
+    // A clearing number no table lists is not judged.
+    expect(bankPaymentAccountProblem('9999', '1234567890', 'NDEASESS')).toBeNull()
+  })
 })
 
 describe('employeeAccountWarning: what the employee forms say of an account they save', () => {
@@ -181,5 +197,11 @@ describe('employeeAccountWarning: what the employee forms say of an account they
     expect(employeeAccountWarning('83279', '1234567891')).toBe('checksum')
     expect(employeeAccountWarning('83279', '1234567897')).toBeNull()
     expect(employeeAccountWarning('', '')).toBeNull()
+  })
+
+  it('says that the account has a digit too many, where the check digit has no opinion', () => {
+    expect(employeeAccountWarning('6000', '0123456789')).toBe('too_long')
+    expect(employeeAccountWarning('5000', '01234567')).toBe('too_long')
+    expect(employeeAccountWarning('5000', '50001234567')).not.toBe('too_long')
   })
 })

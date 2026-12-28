@@ -26,6 +26,7 @@ import {
   resolvePaymentAccount,
 } from '@/lib/webshop-orders/booking-lines'
 import { saveRememberedPaymentAccount } from '@/lib/webshop-orders/payment-method-map'
+import { derivationFingerprint } from '@/lib/webshop-orders/derivation-fingerprint'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { getCountryName } from '@/lib/vat/country-codes'
@@ -117,6 +118,9 @@ export default function OrderBookingDialog({
     }
   }, [order, storeSettings, paymentAccount, fxUnresolved, accountValid])
   const initialLines = prefill?.lines ?? null
+  // Which order the lines were made from: a store sync may change it while
+  // the dialog is open, and the route then refuses them.
+  const madeFrom = useMemo(() => ({ order_fingerprint: derivationFingerprint(order) }), [order])
 
   const methodLabel = order.payment_method_title || order.payment_method || ''
 
@@ -315,6 +319,7 @@ export default function OrderBookingDialog({
                 sourceType="webshop_order"
                 sourceId={order.id}
                 submitUrl={`/api/webshop-orders/${order.id}/book`}
+                extraBody={madeFrom}
                 onEntryCreated={(entryId, booked) => {
                   if (remember) void persistMapping()
                   if (booked.underlag_archived === false) {

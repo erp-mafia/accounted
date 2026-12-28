@@ -58,6 +58,8 @@ export interface BulkSendInvoiceFacts {
   is_self_billed?: boolean | null
   total?: number | null
   currency?: string | null
+  /** Set when the invoice is made under a VAT registration in another country. */
+  vat_registration_id?: string | null
   /** What the copy send reads of an issued invoice (invoiceCopyEmail): its number, its link, its age and its rows. */
   invoice_number?: string | null
   journal_entry_id?: string | null
@@ -161,6 +163,7 @@ export function planBulkSend(
         isCreditNote: false,
         currency: invoice.currency,
         customer,
+        registeredAbroad: Boolean(invoice.vat_registration_id),
       }),
       mailboxReady: resolveMailboxReady({
         activeProviders: company.mailboxProviders,
@@ -177,7 +180,8 @@ export function planBulkSend(
     )
     if (channel === 'manual') return { id, action: 'skip', reason: 'no_way', way: null }
     if (!isDraft) {
-      const copyTaken = invoiceCopyEmail(invoice, invoice.items, invoice.emailDeliveries ?? []) !== null
+      const copy = invoiceCopyEmail(invoice, invoice.items, invoice.emailDeliveries ?? [])
+      const copyTaken = copy !== null
       const delivered = deliveredWay(invoice)
       if (delivered) {
         return {
@@ -195,6 +199,9 @@ export function planBulkSend(
         return { id, action: 'skip', reason: 'maybe_sent', way: 'email' }
       }
       if (channel === 'email' && !copyTaken) return { id, action: 'skip', reason: 'no_copy', way: null }
+      if (channel === 'email' && copy?.source === 'rendered' && copy.firstEmail) {
+        return { id, action: 'deliver', way: 'email', firstEmail: true }
+      }
     }
     if (channel === 'peppol' && peppol && peppol.remainingSends !== null) {
       peppol = { remainingSends: peppol.remainingSends - 1 }

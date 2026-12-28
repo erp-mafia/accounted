@@ -9,7 +9,7 @@
  *      paid with the company's card, a supplier the company books);
  *   2. without any, the model is asked whether what was bought is plainly
  *      private, plainly the business, or either. Only "private" takes it out,
- *      as the Inkorg's own "Ta bort ur Inkorgen" done by the system: the
+ *      as the Inkorg's own "Ta bort från Inkorgen" done by the system: the
  *      document stays in the archive and the item comes back from Senast
  *      borttagna. "Business", "either" and any failure leave it, asking as
  *      before.
@@ -96,7 +96,7 @@ Never "private" for travel away from home: a flight, a hotel, an airport train o
 Judge what was bought, never the amount alone. The reason is at most twelve words.`
 
 /** The suppliers the company has booked, most booked first, as the model is shown them. */
-async function bookedSuppliers(supabase: SupabaseClient, companyId: string): Promise<string[]> {
+export async function bookedSuppliers(supabase: SupabaseClient, companyId: string, limit: number = SUPPLIERS_SHOWN): Promise<string[]> {
   const { data, error } = await supabase
     .from('invoice_inbox_items')
     .select('extracted_data->supplier->>name, created_journal_entry_id, created_supplier_invoice_id, matched_transaction_id')
@@ -112,11 +112,11 @@ async function bookedSuppliers(supabase: SupabaseClient, companyId: string): Pro
     const seen = counts.get(key)
     counts.set(key, { name: seen?.name ?? row.name.trim(), n: (seen?.n ?? 0) + 1 })
   }
-  return [...counts.values()].sort((a, b) => b.n - a.n).slice(0, SUPPLIERS_SHOWN).map((s) => s.name)
+  return [...counts.values()].sort((a, b) => b.n - a.n).slice(0, limit).map((s) => s.name)
 }
 
-/** Whether an item from the same supplier is booked or registered already. */
-async function supplierBooked(supabase: SupabaseClient, companyId: string, supplierName: string): Promise<boolean> {
+/** Whether an item from the same supplier is booked or registered already: read for that one name, so a supplier booked once counts as much as one booked every month. */
+export async function supplierBooked(supabase: SupabaseClient, companyId: string, supplierName: string): Promise<boolean> {
   const { data, error } = await supabase
     .from('invoice_inbox_items')
     .select('id')

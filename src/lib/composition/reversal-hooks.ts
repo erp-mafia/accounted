@@ -50,6 +50,7 @@ import {
   assertExpenseClaimVerifikatReversible,
   reopenSupplierInvoicesPaidByClaimVerifikat,
 } from '@/lib/expenses/claim-verifikat-reversal'
+import { reopenExpenseClaimsAfterPayoutReversal } from '@/lib/expenses/payout-reversal'
 
 export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHook[]>([
   // A reversed payment voucher puts the linked invoice or supplier invoice
@@ -61,8 +62,9 @@ export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHoo
     module: 'ledger',
     sourceTypes: PAYMENT_SOURCE_TYPES,
     // A correction of a payment verifikat carries its payment rows
-    // (relinkPaymentRowsToEntry): they are read by the correction's id, for
-    // the invoice its original paid, and without one nothing is reverted.
+    // (relinkPaymentRowsToEntry), or leaves them on the verifikat behind a
+    // lock: they are read by the id they name (recordsEntryId), for the
+    // invoice its original paid, and without one nothing is reverted.
     followsCorrection: true,
     // A verifikat no payment row names, on an invoice that came from another
     // system with a paid amount no row records: refused before a voucher
@@ -75,12 +77,12 @@ export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHoo
     },
     // The collections rebook's storno leaves the collected payment rows
     // for the rebook to remove (ReversalHookContext.leaveCollectedPaymentRows).
-    afterReversal: ({ supabase, companyId, entry, leaveCollectedPaymentRows, correctedOriginal }) =>
+    afterReversal: ({ supabase, companyId, entry, leaveCollectedPaymentRows, correctedOriginal, recordsEntryId }) =>
       correctedOriginal
         ? syncInvoiceStatusFromPaymentEntry(
             supabase,
             companyId,
-            { id: entry.id, source_type: correctedOriginal.source_type, source_id: correctedOriginal.source_id },
+            { id: recordsEntryId, source_type: correctedOriginal.source_type, source_id: correctedOriginal.source_id },
             undefined,
             { requirePaymentRow: true },
           )
@@ -177,29 +179,29 @@ export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHoo
   // and Bokför books it again (lib/supplier-invoices/registration-reversal.ts).
   // A registration no invoice points at passes untouched. A correction of a
   // registration carries the invoice's pointer (relinkBookedRecordsToEntry),
-  // so its storno is checked and released by its own id.
+  // so its storno is checked and released by the id the invoice names.
   {
     id: 'supplier-invoice-registration',
     module: 'supplier-invoices',
     sourceTypes: ['supplier_invoice_registered'],
     followsCorrection: true,
-    beforeReversal: ({ supabase, companyId, entry }) =>
-      assertSupplierInvoiceRegistrationReversible(supabase, companyId, entry.id),
-    afterReversal: ({ supabase, companyId, entry }) =>
-      releaseSupplierInvoiceRegistrationAfterReversal(supabase, companyId, entry.id),
+    beforeReversal: ({ supabase, companyId, recordsEntryId }) =>
+      assertSupplierInvoiceRegistrationReversible(supabase, companyId, recordsEntryId),
+    afterReversal: ({ supabase, companyId, recordsEntryId }) =>
+      releaseSupplierInvoiceRegistrationAfterReversal(supabase, companyId, recordsEntryId),
   },
   // A customer invoice's verifikat: refused once the invoice is sent or
   // paid, which is withdrawn with Kreditera instead, and once it is credited
   // or written off, whose sale is out of the ledger already
   // (lib/invoices/invoice-verifikat-reversal.ts). A correction of it carries
-  // the invoice's pointer (relinkBookedRecordsToEntry) and is checked by its
-  // own id.
+  // the invoice's pointer (relinkBookedRecordsToEntry) and is checked by the
+  // id the invoice names.
   {
     id: 'customer-invoice-verifikat',
     module: 'invoicing',
     sourceTypes: ['invoice_created'],
     followsCorrection: true,
-    beforeReversal: ({ supabase, companyId, entry }) => assertInvoiceVerifikatReversible(supabase, companyId, entry.id),
+    beforeReversal: ({ supabase, companyId, recordsEntryId }) => assertInvoiceVerifikatReversible(supabase, companyId, recordsEntryId),
   },
   // A booked salary run's verifikat: refused on its own, since Korrigera
   // lönekörning reverses all of them together
@@ -225,17 +227,29 @@ export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHoo
   // reversed, a supplier invoice it paid (one paid with private funds) is
   // unpaid again. A correction of it carries the claim's pointer
   // (relinkBookedRecordsToEntry) and the invoice's payment row
-  // (relinkPaymentRowsToEntry), and is checked and released by its own id.
+  // (relinkPaymentRowsToEntry), and is checked and released by the id they name.
   {
     id: 'expense-claim-verifikat',
     module: 'expenses',
     sourceTypes: ['expense_claim'],
     followsCorrection: true,
-    beforeReversal: async ({ supabase, companyId, entry, expenseClaimRemoval }) => {
+    beforeReversal: async ({ supabase, companyId, recordsEntryId, expenseClaimRemoval }) => {
       if (expenseClaimRemoval) return
-      await assertExpenseClaimVerifikatReversible(supabase, companyId, entry.id)
+      await assertExpenseClaimVerifikatReversible(supabase, companyId, recordsEntryId)
     },
-    afterReversal: ({ supabase, companyId, entry }) =>
-      reopenSupplierInvoicesPaidByClaimVerifikat(supabase, companyId, entry.id),
+    afterReversal: ({ supabase, companyId, recordsEntryId }) =>
+      reopenSupplierInvoicesPaidByClaimVerifikat(supabase, companyId, recordsEntryId),
+  },
+  // A reversed payout of utlägg: the claims it paid are unpaid again and can
+  // be paid out anew (lib/expenses/payout-reversal.ts). The payout stays on
+  // the verifikat a rättelse corrects, which names it in source_id, so the
+  // storno of a correction reads it there.
+  {
+    id: 'expense-payout-claims',
+    module: 'expenses',
+    sourceTypes: ['expense_payout'],
+    followsCorrection: true,
+    afterReversal: ({ supabase, companyId, entry, correctedOriginal }) =>
+      reopenExpenseClaimsAfterPayoutReversal(supabase, companyId, correctedOriginal ?? entry),
   },
 ])

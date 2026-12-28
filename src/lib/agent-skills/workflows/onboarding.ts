@@ -147,7 +147,7 @@ the fastest path to a ledger that shows real value, and bank history rarely
 reaches far enough back anyway.
 
 1. Branch on WHICH system they name:
-   - **Fortnox / Björn Lundén / Briox / Wint** (API-connected systems):
+   - **Fortnox / Briox / Wint** (API-connected systems):
      offer TWO paths and recommend by need. The FULL migration: call
      \`gnubok_connect_migration\` with the provider; it renders a connect
      card (same feel as bank/Skatteverket) whose button opens the wizard
@@ -165,6 +165,10 @@ reaches far enough back anyway.
      Exportera data → SIE) and use the drop card FIRST. Then
      \`gnubok_connect_migration\` with the provider renders the card that
      complements with invoices and customers.
+   - **Björn Lundén**: call \`gnubok_connect_migration\` and do as it says.
+     With \`api_connected: false\` there is no login: ask for one SIE 4 file
+     per fiscal year (BL Administration: Arkiv → Export → SIE (bokföring);
+     Lundify: Inställningar → Export) and use the drop card.
    - **Annat/okänt system**: every Swedish system exports SIE4
      (.se/.sie); ask them to export it and drop it here.
 2. As soon as SIE import is the next step, call

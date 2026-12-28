@@ -6,8 +6,11 @@ import { deleteDocument, uploadDocument } from '@/lib/core/documents/document-se
 import { dbError } from '@/lib/errors/db-error'
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { createLogger } from '@/lib/logger'
 import type { InvoiceDelivery } from '@/types'
 import { claimFreeEmails, releaseFreeEmails } from '@/lib/usage/free-email'
+
+const log = createLogger('invoices/deliveries')
 
 const PDF_CONTENT_TYPE = 'application/pdf'
 
@@ -90,6 +93,33 @@ export async function reserveInvoiceDelivery(args: {
   throw new InvoiceDeliverySnapshotError(
     `Failed to reserve invoice delivery: ${error?.message || 'unknown error'}`,
   )
+}
+
+/**
+ * Gives back the reservation of a send that ends before its email left, so a
+ * colleague need not wait out its 15 minutes. Safe on any way out: once the
+ * email is captured there is nothing left to release, and capture comes before
+ * the email is handed to the provider. Never throws: a reservation that stays
+ * ends by itself.
+ */
+export async function releaseInvoiceDelivery(args: {
+  companyId: string
+  userId: string
+  deliveryId: string
+}): Promise<void> {
+  try {
+    const { error } = await createServiceClient().rpc('release_invoice_delivery', {
+      p_company_id: args.companyId,
+      p_delivery_id: args.deliveryId,
+      p_actor_user_id: args.userId,
+    })
+    if (error) throw error
+  } catch (err) {
+    log.warn('failed to release the invoice delivery reservation', err as Error, {
+      companyId: args.companyId,
+      deliveryId: args.deliveryId,
+    })
+  }
 }
 
 export async function sendTrackedInvoiceEmail(

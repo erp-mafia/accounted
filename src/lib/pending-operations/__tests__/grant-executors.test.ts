@@ -52,7 +52,7 @@ function makeOp(operationType: string, params: Record<string, unknown>): Pending
     status: 'pending',
     title: 'Godkänn Spotify AB automatiskt nästa gång, upp till 200 kr?',
     params,
-    preview_data: { reason: 'Samma motpart bokad på samma sätt 5 gånger.' },
+    preview_data: { reason: 'Samma motpart bokförd på samma sätt 5 gånger.' },
     result_data: null,
     actor_type: 'system',
     actor_id: null,

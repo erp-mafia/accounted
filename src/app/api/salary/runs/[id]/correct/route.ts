@@ -5,8 +5,8 @@ import { correctSalaryRun } from '@/lib/salary/correct-run'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 
-const NOT_BOOKED_MESSAGE = 'Kan bara korrigera bokförda lönekörningar'
-const PERIOD_CONFLICT_MESSAGE = 'Det finns redan en aktiv lönekörning för denna period. Ta bort den först.'
+const NOT_BOOKED_MESSAGE = 'Bara bokförda lönekörningar kan korrigeras'
+const PERIOD_CONFLICT_MESSAGE = 'Det finns redan en aktiv lönekörning för perioden. Ta bort den först.'
 
 /**
  * Create a correction for a booked salary run.
@@ -69,7 +69,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     return NextResponse.json({
       data: result.correctionRun,
-      message: 'Korrigeringskörning skapad. Originalverifikationer har makulerats (storno). Redigera och beräkna om den nya körningen.',
+      message: 'Korrigeringskörningen är skapad. De ursprungliga verifikationerna är makulerade (storno). Redigera den nya körningen och beräkna om den.',
       reversed_entry_count: result.reversedEntryIds.length,
     }, { status: 201 })
   },

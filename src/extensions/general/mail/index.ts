@@ -6,7 +6,7 @@ import { registerMailSearchService } from '@/lib/mail-search/service'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { createLogger } from '@/lib/logger'
 import { GmailSearchService } from './lib/search-service'
-import { getMailboxAddress } from './lib/gmail-client'
+import { getMailboxAddress, NoGmailMailboxError } from './lib/gmail-client'
 import { createOAuthFlow, verifyOAuthState } from './lib/crypto'
 import {
   buildAuthorizationUrl,
@@ -220,7 +220,16 @@ export const mailExtension: Extension = {
           }
           // The address comes from Gmail's profile endpoint rather than an
           // id_token, so the consent screen asks for gmail.readonly alone.
-          const email = await getMailboxAddress(tokens.accessToken)
+          let email: string | null
+          try {
+            email = await getMailboxAddress(tokens.accessToken)
+          } catch (error) {
+            if (!(error instanceof NoGmailMailboxError)) throw error
+            // Nothing to read with it: revoked like the grant without Gmail above.
+            const revocation = await revokeGoogleToken(tokens.refreshToken)
+            log.info('refused a mail grant for an account without gmail', { revocation: revocation.outcome, status: revocation.status })
+            return NextResponse.redirect(`${settingsUrl}?mail=no_gmail`)
+          }
           if (!email) {
             // Without the address we cannot tell two grants apart, and the
             // unique key depends on it.

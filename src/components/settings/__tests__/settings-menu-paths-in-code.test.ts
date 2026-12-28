@@ -58,6 +58,7 @@ const GAP = '\u0000'
 const OTHER_PRODUCTS_FIRST_LABEL = new Set([
   'Connectors', // claude.ai and Claude Desktop
   'Exportera data', // Bokio
+  'Export', // Lundify
   'Appar och tillägg', // Visma Spiris
   'Apps and extensions', // Visma Spiris
   'Avancerat', // WooCommerce

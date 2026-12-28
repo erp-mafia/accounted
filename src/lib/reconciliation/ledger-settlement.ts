@@ -163,7 +163,7 @@ export async function settleLedgerEntries(
   if (taken) {
     return refuse(
       'ALREADY_SETTLED',
-      `Verifikat ${label(taken.journal_entry_id)} är redan kopplat mot ett annat verifikat på konto ${ledgerAccount}. Koppla bort det först (${taken.settlement_id}).`,
+      `Verifikat ${label(taken.journal_entry_id)} är redan kopplat mot ett annat verifikat på konto ${ledgerAccount}. Koppla från det först (${taken.settlement_id}).`,
     )
   }
 

@@ -129,7 +129,7 @@ describe('POST /inbound', () => {
     expect(res.status).toBe(200)
   })
 
-  it('returns 404 when no recipient matches our domain', async () => {
+  it('acknowledges a mail to another domain of the account: refused, it is delivered again for hours', async () => {
     vi.mocked(verifyInboundWebhook).mockReturnValue(
       mockReceivedEvent({ to: ['random@contoso.com'] }) as never
     )
@@ -138,7 +138,9 @@ describe('POST /inbound', () => {
 
     const request = createMockRequest('/inbound', { method: 'POST', body: {} })
     const res = await webhookRoute.handler(request)
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.ignored).toBe('no_inbox_recipient')
+    expect(uploadAndExtract).not.toHaveBeenCalled()
   })
 
   it('files on the shared address when another recipient is on an outside domain', async () => {
@@ -852,7 +854,16 @@ describe('POST /inbound', () => {
       expect(file).toMatchObject({ name: 'faktura-1020.pdf', type: 'application/pdf' })
     })
 
-    it('still refuses application/octet-stream with no extension that names a type', async () => {
+    it('files application/octet-stream with no extension as the PDF its bytes show', async () => {
+      const pdf = new TextEncoder().encode('%PDF-1.7 faktura').buffer as ArrayBuffer
+      const res = await deliver({ id: 'att_bin', filename: 'attachment-2._', content_type: 'application/octet-stream' }, pdf)
+      const body = await res.json()
+      expect(body.data.results).toEqual([{ attachment_id: 'att_bin', inbox_item_id: 'item-photo-1' }])
+      const [, , , file] = vi.mocked(uploadAndExtract).mock.calls[0]
+      expect(file).toMatchObject({ name: 'attachment-2._', type: 'application/pdf' })
+    })
+
+    it('still refuses application/octet-stream with no extension whose bytes are no document', async () => {
       const res = await deliver({ id: 'att_bin', filename: 'attachment-2._', content_type: 'application/octet-stream' }, PDF)
       const body = await res.json()
       expect(body.data.results[0].error).toBe('Unsupported type application/octet-stream')
@@ -1693,9 +1704,9 @@ describe('POST /inbound with several recipients (#2181)', () => {
       ])
     })
 
-    it('answers 404 when no field names an address on our domain', async () => {
+    it('files nothing and acknowledges the mail when no field names an address on our domain', async () => {
       const { res } = await deliver({ cc: ['ekonomi@foretaget.example'], received_for: [OUTSIDE] })
-      expect(res.status).toBe(404)
+      expect(res.status).toBe(200)
       expect(uploadAndExtract).not.toHaveBeenCalled()
     })
   })

@@ -24,7 +24,7 @@ import { unconfirmedPayslipsOf } from '@/lib/salary/payslips/delivery-status'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { OperationPreview, AccountNamesContext } from '@/components/pending-operations/OperationPreview'
 import { useAccountNamesSource } from '@/components/pending-operations/use-account-names'
-import { REJECTION_CATEGORY_LABELS } from '@/components/pending-operations/vocabulary'
+import { REJECTION_CATEGORIES, rejectionCategoryKey } from '@/components/pending-operations/vocabulary'
 import { proposalNumberLabel } from '@/components/pending-operations/ProposalNumber'
 import { useProposalTitle } from '@/components/pending-operations/proposal-title'
 import { operationTypeFromToolName } from '@/lib/pending-operations/tool-name'
@@ -254,7 +254,7 @@ export default function ApprovalCard({
     if (!rejectCategory) return
     setState('rejecting')
     setErrorMessage(null)
-    const categoryLabel = REJECTION_CATEGORY_LABELS[rejectCategory]
+    const categoryLabel = t(rejectionCategoryKey(rejectCategory))
     const reason = rejectReason.trim()
     const body = {
       rejection_category: rejectCategory,
@@ -374,7 +374,7 @@ export default function ApprovalCard({
         <div className="flex items-center gap-2">
           <XMarkIcon className="h-4 w-4" /> {t('card_rejected')}
           {rejectCategory && (
-            <span className="text-xs text-muted-foreground">· {REJECTION_CATEGORY_LABELS[rejectCategory]}</span>
+            <span className="text-xs text-muted-foreground">· {t(rejectionCategoryKey(rejectCategory))}</span>
           )}
         </div>
       </div>
@@ -455,8 +455,8 @@ export default function ApprovalCard({
                 and portals to <body>, so without this it opens BEHIND the
                 sheet. z-[70] sits above the sheet, below toasts (z-[100]). */}
             <SelectContent className="z-[70]">
-              {(Object.keys(REJECTION_CATEGORY_LABELS) as PendingOperationRejectionCategory[]).map((cat) => (
-                <SelectItem key={cat} value={cat}>{REJECTION_CATEGORY_LABELS[cat]}</SelectItem>
+              {REJECTION_CATEGORIES.map((cat) => (
+                <SelectItem key={cat} value={cat}>{t(rejectionCategoryKey(cat))}</SelectItem>
               ))}
             </SelectContent>
           </Select>

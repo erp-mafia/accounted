@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFailure, DialogFooter, useDialogFailure } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
+import { OtherPaymentQuestion } from './OtherPaymentQuestion'
+import { readOtherPayment, type OtherPayment } from './other-payment'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatCurrency, formatDate } from '@/lib/utils'
 
@@ -48,22 +50,33 @@ export default function SupplierInvoiceMatchSuggestionDialog({
   const { toast } = useToast()
   const [processing, setProcessing] = useState(false)
   const [failure, setFailure] = useDialogFailure()
+  // The bank names another payment on the row than the invoice picked: asked before it is matched.
+  const [otherPayment, setOtherPayment] = useState<(OtherPayment & { supplierInvoiceId: string }) | null>(null)
   const bankPayments = useBankHeldPaymentWarnings(
     candidates.map((c) => c.supplier_invoice_id),
     'bank_row',
   )
 
-  async function match(supplierInvoiceId: string) {
+  async function match(supplierInvoiceId: string, paymentOrderId?: string) {
     setFailure(null)
+    setOtherPayment(null)
     setProcessing(true)
     try {
       const response = await fetch(`/api/transactions/${transactionId}/match-supplier-invoice`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ supplier_invoice_id: supplierInvoiceId }),
+        body: JSON.stringify({
+          supplier_invoice_id: supplierInvoiceId,
+          ...(paymentOrderId ? { expected_payment_order_id: paymentOrderId } : {}),
+        }),
       })
       const result = await response.json()
       if (!response.ok) {
+        const asked = readOtherPayment(result, (answer) => getErrorMessage(answer, { context: 'transaction', statusCode: response.status }))
+        if (asked) {
+          setOtherPayment({ ...asked, supplierInvoiceId })
+          return
+        }
         setFailure(`${t('match_failed_title')}: ${getErrorMessage(result, { context: 'transaction', statusCode: response.status })}`)
         return
       }
@@ -109,6 +122,13 @@ export default function SupplierInvoiceMatchSuggestionDialog({
               </div>
             ))}
           </div>
+          {otherPayment && (
+            <OtherPaymentQuestion
+              payment={otherPayment}
+              onMatchAnyway={() => void match(otherPayment.supplierInvoiceId, otherPayment.paymentOrderId)}
+              disabled={processing || bankPayments.pending}
+            />
+          )}
           <DialogFooter>
             {failure && <DialogFailure>{failure}</DialogFailure>}
             <Button variant="ghost" onClick={onCancel}>

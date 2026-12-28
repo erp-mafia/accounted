@@ -162,10 +162,10 @@ export async function reconcileStatements(
         surface: filesInk2 ? 'INK2R (3.26/3.27)' : 'NE-bilaga (R11)',
         family: 'statutory',
         aretsResultat: null,
-        note: `Deklarationen kunde inte genereras: ${reason}`,
+        note: `Deklarationen kunde inte skapas: ${reason}`,
       })
       disagreements.push(
-        `Deklarationen kunde inte genereras och kan därför inte stämmas av mot bokföringen: ${reason}`,
+        `Deklarationen kunde inte skapas och kan därför inte stämmas av mot bokföringen: ${reason}`,
       )
     }
   } else if (incomeReturn !== 'INK3') {

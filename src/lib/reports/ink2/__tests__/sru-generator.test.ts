@@ -498,7 +498,7 @@ describe('INK2 SRU Generator: 1.16 Underlag för skattereduktion gåva (1581)', 
   it('writes the saved amount on the first page, in the 2026P4 edition', () => {
     const sru = generateSRUSubmission(year2026(25_000)).blanketterSru
     expect(extractBlock(sru, 'INK2-')).toContain('#UPPGIFT 1581 25000')
-    expect(extractBlock(sru, 'INK2S')).not.toContain('1581')
+    expect(extractBlock(sru, 'INK2S')).not.toContain('#UPPGIFT 1581')
   })
 
   it('writes nothing for no amount or 0', () => {

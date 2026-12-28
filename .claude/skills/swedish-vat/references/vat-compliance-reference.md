@@ -130,7 +130,9 @@ B2C: Generally taxed where seller established. Exception: electronic services, t
 
 ### 2.4 Distance selling and OSS
 
-Aggregate threshold for B2C distance sales across all EU: EUR 10,000 (≈ SEK 99,680). Above this, destination-country VAT applies. OSS via Skatteverket for quarterly declarations. BAS 2670 handles OSS output VAT. OSS transactions NOT on standard momsdeklaration.
+Aggregate threshold for B2C distance sales of goods sent from Sweden plus telecom, broadcasting and electronic services across all EU: EUR 10,000 (SEK 99,680, ML 6 kap. 62 §). Above this, destination-country VAT applies. OSS via Skatteverket for quarterly declarations. BAS 2670 handles OSS output VAT. OSS transactions NOT on standard momsdeklaration.
+
+**From 1 January 2027 (SFS 2026:1918, implementing art. 2 of Directive (EU) 2025/516):** a sale reported in OSS belongs to the quarter of delivery, or of payment for the part paid in advance, also for a company on bokslutsmetoden; for a platform under 5 kap. 6 § it is the quarter when the payment is accepted (ML 22 kap. 32 a-32 d §§ for Swedish VAT; for the VAT of other member states, art. 66.2 of Directive 2006/112/EC no longer lets them use other times for OSS sales). Electricity, gas, heat and cooling supplied to consumers in a member state where the seller is not established fall under OSS (22 kap. 4 a §). Several rules that were already applied are written into the act, among them: an OSS registration rules out the threshold (6 kap. 64 a §), and IOSS is closed to sellers under the small-business exemption in 18 kap. (22 kap. 5 and 15 §§). When the beskattningsgrundande händelse came before 1 January 2027 the older rules apply. For Swedish VAT 7 kap. then decides the period: when the sale was or should have been booked, or the advance received (14 §); with bokslutsmetoden when payment is received (16 §), except that what is delivered and unpaid on 31 December belongs to Q4, also with a broken räkenskapsår (16 § and 2 kap. 6 §).
 
 **ViDA (Directive (EU) 2025/516):** from 1 July 2028, single VAT registration (wider OSS use). Platforms become deemed suppliers of short-term accommodation and road passenger transport from 1 July 2028 at the earliest and 1 January 2030 at the latest, depending on the member state.
 
@@ -313,7 +315,7 @@ Complete mapping for SKV 4700.
 
 | Ruta | Label | BAS accounts |
 |------|------|------|
-| 05 | Momspliktig försäljning ej i annan ruta | 3001/3002/3003, 35xx |
+| 05 | Momspliktig försäljning ej i annan ruta | 3001/3002/3003, 35xx; 2420 for an advance, in the period of its moms (not again when it moves to 3001) |
 | 06 | Momspliktiga uttag | 3401, 3402, 3403 |
 | 07 | Beskattningsunderlag vid vinstmarginalbeskattning | 3211 less 4211 (never 3212/4212) |
 | 08 | Hyresinkomster vid frivillig skattskyldighet | 3913 |
@@ -508,7 +510,7 @@ Replaced ML (1994:200) on 1 July 2023. Key terminology: "omsättning" → "lever
 |------|------|------|
 | 5 kap. | Beskattningsbara transaktioner | §§22-25 (intra-EU) |
 | 6 kap. | Plats för transaktioner | §33 (B2B main rule), §35 (B2C) |
-| 7 kap. | Beskattningsgrundande händelse | §§4-6 |
+| 7 kap. | Beskattningsgrundande händelse och redovisning | §§4-6 (delivery), §7 (advance: when the payment is received, not at delivery), §§14-16 (reporting period) |
 | 9 kap. | Skattesatser | §2 (25%), §§3-7 (12%; §7 repairs), §§8-19 (6%; §14 dance events from 2026-07-01; food moved from §3 to §19 for 2026-04-01 to 2027-12-31) |
 | 10 kap. | Undantag | Healthcare, education, financial, property |
 | 12 kap. | Frivillig beskattning | Commercial property rental |

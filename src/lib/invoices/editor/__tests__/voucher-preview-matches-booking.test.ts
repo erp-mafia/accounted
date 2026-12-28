@@ -94,6 +94,7 @@ async function bookedRows(items: ReturnType<typeof formRow>[], defaultDims: Reco
     companyId: COMPANY_ID,
     customer: {
       id: CUSTOMER_ID,
+      name: 'Kund AB',
       customer_type: 'swedish_business',
       vat_number: 'SE556677889901',
       vat_number_validated: true,

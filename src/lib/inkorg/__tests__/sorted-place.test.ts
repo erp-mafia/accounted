@@ -7,7 +7,7 @@
  * says about the decision.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { creditLinkNumber, sortedLine } from '../sorted-line'
+import { sortedLine } from '../sorted-line'
 import { doorsInUse, needCount, needsYou, queueFor, stillInInbox, ROUTED_AWAY_NOTICE_MS, type InkorgItem } from '../items'
 import { makeItem, reading } from './fixtures'
 
@@ -129,11 +129,5 @@ describe('sortedLine: what a row says about the decision', () => {
       expect(sortedLine(makeItem({ sorted_as: 'inkommande', sort_reason: reason }))).toBeNull()
     }
     expect(sortedLine(makeItem({ extracted_data: invoiceReading('1234') }))).toBeNull()
-  })
-
-  it("gives the Bokför row's credit chip only for a linked credit note", () => {
-    expect(creditLinkNumber(credit())).toEqual({ number: '1234' })
-    expect(creditLinkNumber(credit({ concerns_supplier_invoice_id: null }))).toBeNull()
-    expect(creditLinkNumber(reminder())).toBeNull()
   })
 })

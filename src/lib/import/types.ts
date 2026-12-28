@@ -7,6 +7,7 @@
 
 import type { ChartPlan } from './chart-plan'
 import type { ImportNotice } from './notices'
+import type { Class9Year } from './sie-class9'
 
 // SIE file types
 export type SIEType = 1 | 2 | 3 | 4
@@ -65,6 +66,8 @@ export interface SIEAccount {
   /** Every #SRU code the file gives the account, in file order: the format allows more than one. */
   sruCodes?: string[]
   accountType?: string             // #KTYP
+  /** The file names the account twice and the names do not give the same momskod: neither settles it. */
+  momskodInDoubt?: true
 }
 
 /**
@@ -203,7 +206,7 @@ export interface ParsedSIEFile {
   // Header info
   header: SIEHeader
 
-  // Chart of accounts
+  // Chart of accounts, one per number: a repeated #KONTO is the same account
   accounts: SIEAccount[]
 
   // Balances
@@ -327,6 +330,13 @@ export interface AccountMapping {
    * from the file and absent when there is none.
    */
   soldWithOutputVat?: true
+  /**
+   * The file names this account twice and the names do not give the same
+   * momskod, so the one read from sourceName is a question. A fact about the
+   * source account, set by prepareSIEPreviewMappings from the file and absent
+   * when there is none.
+   */
+  momskodInDoubt?: true
   /**
    * Whether the company's chart already holds an answer of its own about this
    * account's momskod (vatDecidedInChart): it carries one, or the account was
@@ -473,7 +483,7 @@ export interface ImportResultDetails {
   untransferredResults?: Array<{
     fiscal_period_id: string
     period_name: string
-    /** Class 3-8 net (credit-positive = profit), rounded to öre. */
+    /** What the accounts outside the balance sheet net to (credit-positive = profit), rounded to öre. */
     pl_net: number
   }>
 
@@ -591,6 +601,8 @@ export interface ImportPreview {
   /** Mapped definitions outside BAS the file does not use: the company's own
    *  accounts, created with or without that option. */
   unusedOwnAccounts?: SIEAccount[]
+  /** The class 9 amounts of each file, for the mapping step (sie-class9.ts): only files that have any. */
+  class9Years?: Class9Year[]
   // Company info from file
   companyName: string | null
   orgNumber: string | null

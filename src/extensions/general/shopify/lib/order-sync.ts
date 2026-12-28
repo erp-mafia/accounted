@@ -13,6 +13,7 @@ import {
   isRevokedCredentialsError,
   listOrderTransactions,
   listOrdersPage,
+  listRefundParts,
 } from './api-client'
 import { credentialsOf } from './credentials'
 import { syncShopifyPayouts, type ShopifyPayoutSyncSummary } from './payout-sync'
@@ -21,6 +22,7 @@ import type {
   ShopifyOrder,
   ShopifyOrderTransaction,
   ShopifyRefund,
+  ShopifyRefundPart,
   ShopifyTaxLine,
 } from '../types'
 
@@ -256,47 +258,133 @@ export function buildVatBreakdown(
   return breakdown
 }
 
+/** What a refund paid back and what its order was charged, as magnitudes. */
+function refundShareOf(
+  order: Pick<ShopifyOrder, 'totalPriceSet'>,
+  refund: Pick<ShopifyRefund, 'totalRefundedSet'>,
+): { orderTotal: number; refundAmount: number } {
+  return {
+    orderTotal: Math.abs(parseAmount(order.totalPriceSet.shopMoney.amount) ?? 0),
+    refundAmount: Math.abs(parseAmount(refund.totalRefundedSet.shopMoney.amount) ?? 0),
+  }
+}
+
 /**
- * VAT buckets for one refund: the PARENT order's breakdown prorated by
- * refund/order ratio, so the VAT reversal follows the sale's actual mix and
- * a refund never books without a moms reversal (the WooCommerce skeptic
- * finding). Shopify's Refund object reports no per-rate tax without paging a
- * refundLineItems connection per refund, so proration is the whole strategy
- * here, not just the amount-only fallback it is for WooCommerce. Magnitudes
- * are returned positive; row_type 'refund' carries the direction.
+ * Whether only the refund's own lines tell its VAT split: a partial refund of
+ * an order with several rates. With one rate, or the whole order paid back,
+ * the order's own breakdown is the split.
+ */
+export function needsRefundParts(
+  order: Pick<ShopifyOrder, 'totalPriceSet' | 'taxLines'>,
+  refund: Pick<ShopifyRefund, 'totalRefundedSet'>,
+): boolean {
+  const { orderTotal, refundAmount } = refundShareOf(order, refund)
+  return refundAmount !== 0 && refundAmount !== orderTotal && buildVatBreakdown(order).length > 1
+}
+
+/** How far a refund line's VAT may be from its rate and still be rounding (SEK). */
+const REFUND_LINE_VAT_TOLERANCE = 0.02
+
+/**
+ * The refund's lines as per-rate VAT buckets, or null when they do not tell
+ * the split:
+ * - an amount that cannot be read, or a line whose order line has not one rate;
+ * - VAT that is not the line's rate of its amount. Shopify does not document
+ *   whether a refund line's subtotal includes its VAT; the rate tells which
+ *   reading gives the VAT paid back. On a line of a few kronor both do: the
+ *   order's own price mode is tried first, then the other one, and the lines
+ *   have to make up what was paid back;
+ * - lines that do not make up what was paid back: a return fee kept, duties,
+ *   an amount set by hand, or no lines at all.
+ */
+function refundPartsBreakdown(
+  parts: ShopifyRefundPart[],
+  refundAmount: number,
+  taxesIncluded: boolean,
+): WebshopVatBreakdownLine[] | null {
+  return (
+    readRefundParts(parts, refundAmount, taxesIncluded) ??
+    readRefundParts(parts, refundAmount, !taxesIncluded)
+  )
+}
+
+/** One reading of the lines (refundPartsBreakdown); `vatInside` settles a line that fits both ways. */
+function readRefundParts(
+  parts: ShopifyRefundPart[],
+  refundAmount: number,
+  vatInside: boolean,
+): WebshopVatBreakdownLine[] | null {
+  const buckets = new Map<number, { net: number; tax: number }>()
+  let covered = 0
+  let lines = 0
+  for (const part of parts) {
+    const subtotal = parseAmount(part.subtotalSet.shopMoney.amount)
+    const tax = parseAmount(part.taxSet.shopMoney.amount)
+    if (subtotal === null || tax === null) return null
+    if (subtotal === 0 && tax === 0) continue
+    const rate = partRate(part.taxLines)
+    if (rate === null) return null
+    const lessVat = round(subtotal - tax)
+    const net = (vatInside ? [lessVat, subtotal] : [subtotal, lessVat]).find(
+      (candidate) => Math.abs((candidate * rate) / 100 - tax) <= REFUND_LINE_VAT_TOLERANCE,
+    )
+    if (net === undefined) return null
+    const bucket = buckets.get(rate) ?? { net: 0, tax: 0 }
+    bucket.net = round(bucket.net + net)
+    bucket.tax = round(bucket.tax + tax)
+    buckets.set(rate, bucket)
+    covered = round(covered + net + tax)
+    lines += 1
+  }
+  // Each line may be an öre off; what is left lands on the booking's 3740.
+  if (Math.abs(covered - refundAmount) > 0.005 + 0.01 * lines) return null
+  return Array.from(buckets.entries())
+    .map(([rate, { net, tax }]) => ({ rate, net, tax }))
+    .sort((a, b) => b.rate - a.rate)
+}
+
+/**
+ * VAT buckets for one refund: the VAT of what the refund takes back. A
+ * reduction of output VAT is the part of the VAT that belongs to the change
+ * (ML 2023:200 7 kap. 43 §).
  *
- * When per-rate bucketing is refused (parent breakdown []), the parent's
- * TOTAL tax is still prorated into totalTax: the refund row then carries the
- * moms reversal into the booking dialog, which leaves its rate to the person
- * (a refund row has no lines to split it by), instead of silently prefilling
- * a 0%-refund whose reversal never reaches 2611 (review finding, PR #1676).
+ * An order with one rate, or the whole order paid back: the PARENT order's
+ * breakdown by the refund/order ratio, which is exact. A partial refund of an
+ * order with several rates (needsRefundParts): the refund's own lines, never a
+ * share of every rate on the order. Where the lines do not tell the split the
+ * breakdown is empty and a person chooses the rates. Magnitudes are returned
+ * positive; row_type 'refund' carries the direction.
+ *
+ * When the breakdown is empty, the parent's TOTAL tax is still prorated into
+ * totalTax: the refund row then carries the moms reversal into the booking
+ * dialog, which leaves its rate to the person (a refund row has no lines to
+ * split it by), instead of silently prefilling a 0%-refund whose reversal
+ * never reaches 2611 (review finding, PR #1676).
  */
 export function buildRefundVatBreakdown(
-  order: Pick<ShopifyOrder, 'totalPriceSet' | 'taxLines'>,
+  order: Pick<ShopifyOrder, 'totalPriceSet' | 'taxLines' | 'taxesIncluded'>,
   refund: ShopifyRefund,
 ): { breakdown: WebshopVatBreakdownLine[]; totalTax: number } {
-  const orderBreakdown = buildVatBreakdown(order)
-  const orderTotal = Math.abs(parseAmount(order.totalPriceSet.shopMoney.amount) ?? 0)
-  const refundAmount = Math.abs(parseAmount(refund.totalRefundedSet.shopMoney.amount) ?? 0)
+  const { orderTotal, refundAmount } = refundShareOf(order, refund)
   if (orderTotal === 0 || refundAmount === 0) {
     return { breakdown: [], totalTax: 0 }
   }
-  if (orderBreakdown.length === 0) {
+  const ratio = refundAmount / orderTotal
+  const breakdown = needsRefundParts(order, refund)
+    ? refundPartsBreakdown(refund.parts ?? [], refundAmount, order.taxesIncluded)
+    : // Per-bucket rounding drift lands on the booking's 3740 residual line.
+      buildVatBreakdown(order)
+        .map(({ rate, net, tax }) => ({
+          rate,
+          net: round(net * ratio),
+          tax: round(tax * ratio),
+        }))
+        .filter(({ net, tax }) => net !== 0 || tax !== 0)
+  if (!breakdown || breakdown.length === 0) {
     const parentTax = partTax(order.taxLines ?? [])
-    const ratio = refundAmount / orderTotal
     return { breakdown: [], totalTax: parentTax > 0 ? round(parentTax * ratio) : 0 }
   }
-  // Per-bucket rounding drift lands on the booking's 3740 residual line.
-  const ratio = refundAmount / orderTotal
-  const breakdown = orderBreakdown
-    .map(({ rate, net, tax }) => ({
-      rate,
-      net: round(net * ratio),
-      tax: round(tax * ratio),
-    }))
-    .filter(({ net, tax }) => net !== 0 || tax !== 0)
-  const totalTax = round(breakdown.reduce((sum, b) => sum + b.tax, 0))
-  return { breakdown, totalTax }
+  return { breakdown, totalTax: round(breakdown.reduce((sum, b) => sum + b.tax, 0)) }
 }
 
 /** Sum of one part's tax lines. */
@@ -690,7 +778,7 @@ function buildPageRows(
     rows.push(...mapOrderToWebshopRow(connection, shopScope, order))
     // Refunds only exist in the feed for qualifying (paid) orders: a refund
     // row without its parent would be an unexplainable negative. They come
-    // inline on the order (no follow-up request).
+    // inline on the order.
     if (!orderQualifies(order)) continue
     for (const refund of order.refunds) {
       summary.refundsFetched += 1
@@ -824,12 +912,34 @@ export async function syncShopifyOrders(
           orderIds: unread,
         })
       }
-      const orders = transactions
-        ? page.orders.map((order) => {
-            const read = transactions.get(order.legacyResourceId)
-            return read ? { ...order, transactions: read } : order
-          })
-        : page.orders
+      // Which lines a refund takes back is read only where the order's own
+      // split does not tell its VAT (needsRefundParts).
+      const refundIds = page.orders
+        .filter(orderQualifies)
+        .flatMap((order) => order.refunds.filter((refund) => needsRefundParts(order, refund)))
+        .map((refund) => refund.legacyResourceId)
+      const refundParts =
+        refundIds.length > 0
+          ? await listRefundParts(session, refundIds)
+          : new Map<string, ShopifyRefundPart[]>()
+      const refundsUnread = refundIds.filter((id) => !refundParts.has(id))
+      if (refundsUnread.length > 0) {
+        log.warn('refund lines not read; refunds stored without a VAT split', {
+          connectionId: connection.id,
+          refundIds: refundsUnread,
+        })
+      }
+      const orders = page.orders.map((order) => {
+        const read = transactions?.get(order.legacyResourceId)
+        return {
+          ...order,
+          ...(read ? { transactions: read } : {}),
+          refunds: order.refunds.map((refund) => {
+            const parts = refundParts.get(refund.legacyResourceId)
+            return parts ? { ...refund, parts } : refund
+          }),
+        }
+      })
 
       const rows = buildPageRows(connection, shopScope, orders, summary, log)
 

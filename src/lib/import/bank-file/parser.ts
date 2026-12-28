@@ -65,7 +65,7 @@ export function parseBankFile(
           issues: [
             {
               row: 0,
-              message: `Filen matchade inte det valda formatet (${format.name}) och tolkades istället som ${detected.name}.`,
+              message: `Filen matchade inte det valda formatet (${format.name}) och tolkades i stället som ${detected.name}.`,
               severity: 'info',
             },
             ...detectedResult.issues,

@@ -23,7 +23,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
 import { expandDateRange } from '@/lib/salary/absence'
 import { decideAbsenceRequest, listPendingAbsenceRequests } from '@/lib/salary/absence-requests'
-import { decideWorkedHoursReport, listPendingWorkedHoursReports } from '@/lib/salary/worked-hours-reports'
+import { decideWorkedHoursReport, listPendingWorkedHoursReports, reportTimes } from '@/lib/salary/worked-hours-reports'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { defineOperation, type OperationContext, type OperationOutcome } from './types'
 
@@ -177,8 +177,9 @@ async function waitingAbsenceRequest(ctx: OperationContext, requestId: string) {
   return { ok: true as const, row }
 }
 
-async function employeeName(ctx: OperationContext, employeeId: string): Promise<string | null> {
-  // read-error-ignored: only the name in the staging preview; the decision reads the request itself
+/** Whose days a proposal is about, for the person who approves it. */
+export async function employeeName(ctx: OperationContext, employeeId: string): Promise<string | null> {
+  // read-error-ignored: only the name in the staging preview; the write reads the employee itself
   const { data } = await ctx.supabase
     .from('employees')
     .select('first_name, last_name')
@@ -273,6 +274,7 @@ export const salaryAbsenceRequestsDecide = defineOperation({
           date_from: waiting.row.date_from,
           date_to: waiting.row.date_to,
           days_to_register: decision === 'approve' ? days.length : 0,
+          decision_note: note ?? null,
         },
       }
     }
@@ -301,8 +303,11 @@ const WorkedHoursReportResource = z.object({
   employee_name: z.string(),
   work_date: z.string(),
   hours: z.number(),
-  start_time: z.string().nullable(),
-  end_time: z.string().nullable(),
+  start_time: z.string().nullable().describe('The first start. null: the employee gave the hours alone.'),
+  end_time: z.string().nullable().describe('The last end.'),
+  shifts: z
+    .array(z.object({ start_time: z.string(), end_time: z.string() }))
+    .describe('The shifts in the order worked: the time between two is a break and gets no OB. Empty without times.'),
   note: z.string().nullable(),
   status: z.enum(['pending', 'approving']),
   created_at: z.string(),
@@ -314,9 +319,13 @@ export const WORKED_HOURS_REPORT_EXAMPLE = {
   employee_id: 'a8f1…',
   employee_name: 'Omar Haddad',
   work_date: '2026-12-12',
-  hours: 7.5,
-  start_time: '16:00:00',
-  end_time: '23:30:00',
+  hours: 7,
+  start_time: '16:00',
+  end_time: '23:30',
+  shifts: [
+    { start_time: '16:00', end_time: '19:00' },
+    { start_time: '19:30', end_time: '23:30' },
+  ],
   note: null,
   status: 'pending',
   created_at: '2026-12-12T23:41:00Z',
@@ -377,6 +386,7 @@ export const salaryWorkedHoursReportsList = defineOperation({
           hours: Number(row.hours),
           start_time: row.start_time,
           end_time: row.end_time,
+          shifts: row.shifts,
           note: row.note,
           status: row.status as 'pending' | 'approving',
           created_at: row.created_at,
@@ -450,13 +460,13 @@ export const salaryWorkedHoursReportsDecide = defineOperation({
     if (dryRun) {
       const { data, error } = await ctx.supabase
         .from('employee_worked_hours_reports')
-        .select('id, employee_id, work_date, hours, status')
+        .select('id, employee_id, work_date, hours, start_time, end_time, shifts, status')
         .eq('company_id', ctx.companyId)
         .eq('id', worked_hours_report_id)
         .maybeSingle()
       if (error) return { ok: false, code: 'INTERNAL_ERROR', error: dbError(error) }
       if (!data) return { ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_NOT_FOUND' }
-      const row = data as { employee_id: string; work_date: string; hours: number; status: string }
+      const row = data as { employee_id: string; work_date: string; hours: number; status: string } & Parameters<typeof reportTimes>[0]
       if (row.status !== 'pending' && row.status !== 'approving') {
         return { ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_DECIDED', details: { status: row.status } }
       }
@@ -470,7 +480,9 @@ export const salaryWorkedHoursReportsDecide = defineOperation({
           employee_name: await employeeName(ctx, row.employee_id),
           work_date: row.work_date,
           hours: Number(row.hours),
+          ...reportTimes(row),
           days_to_register: decision === 'approve' ? 1 : 0,
+          decision_note: note ?? null,
         },
       }
     }

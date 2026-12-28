@@ -37,6 +37,7 @@ import {
   type CreateBatchResult,
   type SupplierPaymentBatchPlan,
 } from './batch-service'
+import { supplierInvoicesLookingPaid, type SupplierPaidSign } from './orders/supplier-looks-paid'
 import { formatPayeeLabel, type SupplierPayee } from './supplier-payee'
 import { PAYING_ACCOUNT_SETTINGS_PATH_SV, payingAccountMissingSv } from './paying-account'
 
@@ -124,8 +125,8 @@ function stagedPayeeLabel(payee: SupplierPayee): string {
   return `${payee.clearing} ****${payee.account.slice(-4)}`
 }
 
-/** The dry-run answer for a create: the batch the commit would write, without id or MsgId. */
-function planPreview(plan: SupplierPaymentBatchPlan): Record<string, unknown> {
+/** The dry-run answer for a create: the batch the commit would write, without id or MsgId, and the bank rows an invoice of it looks paid by already. */
+function planPreview(plan: SupplierPaymentBatchPlan, looksPaid: ReadonlyMap<string, SupplierPaidSign[]>): Record<string, unknown> {
   return {
     format: plan.format,
     currency: 'SEK',
@@ -149,6 +150,7 @@ function planPreview(plan: SupplierPaymentBatchPlan): Record<string, unknown> {
       },
       reference: { type: item.reference_type, value: item.reference },
       warnings: plan.warnings[index] ?? [],
+      looks_paid: looksPaid.get(item.supplier_invoice_id) ?? [],
     })),
     note:
       'Nothing is created yet. The live call re-checks every invoice, creates the batch and mints its MsgId; ' +
@@ -170,7 +172,8 @@ export async function createPaymentBatch(
   if (options.dryRun) {
     const planned = await planSupplierPaymentBatch(ctx.supabase, ctx.companyId, input)
     if (!planned.ok) return createFailure(planned)
-    return { ok: true, dryRun: true, preview: planPreview(planned.plan) }
+    const looksPaid = await supplierInvoicesLookingPaid(ctx.supabase, ctx.companyId, planned.plan.items)
+    return { ok: true, dryRun: true, preview: planPreview(planned.plan, looksPaid) }
   }
   const result = await createSupplierPaymentBatch(ctx.supabase, ctx.companyId, ctx.userId, input)
   if (!result.ok) return createFailure(result)

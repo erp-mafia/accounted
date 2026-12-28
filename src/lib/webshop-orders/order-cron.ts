@@ -11,7 +11,8 @@
  *     snapshotted page by page before any sync moves a cursor;
  *   - a connection whose company is not entitled is skipped without touching
  *     its cursor;
- *   - connections are synced in that order until the 240 s budget runs out,
+ *   - connections are synced in that order, a few companies side by side
+ *     (COMPANIES_AT_ONCE), until the 240 s budget runs out,
  *     shared with each sync, which stops between pages and keeps its cursor
  *     for the next run. A connection the budget does not reach keeps its
  *     older cursor, so the next night it goes ahead of the ones synced
@@ -41,6 +42,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { userFacingFailure } from '@/lib/errors/get-error-message'
 import { errorResponse } from '@/lib/errors/get-structured-error'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import type { CapabilityKey } from '@/lib/entitlements/keys'
 import type { Logger } from '@/lib/logger'
@@ -51,6 +53,13 @@ export const CANDIDATE_PAGE_SIZE = 100
 export const MAX_CANDIDATES_SCANNED = 2000
 /** Leaves a minute of margin inside the routes' maxDuration of 300 s. */
 export const TIME_BUDGET_MS = 240_000
+/**
+ * Companies synced side by side. Most of a sync is waiting for the provider,
+ * where every connection is an account of its own, so one with a long history
+ * no longer keeps the rest waiting. A company's own connections go one after
+ * another: they write to the same books.
+ */
+const COMPANIES_AT_ONCE = 3
 
 export interface OrderSyncSummary {
   inserted: number
@@ -236,23 +245,17 @@ export async function runWebshopOrderCron<C extends CronConnection>(
   const results: ConnectionResult[] = []
   let scanned = 0
   let rowErrors = 0
-  for (const connection of candidates) {
-    if (now() >= deadlineMs) {
-      ctx.log.info('time budget reached', { processedSoFar: results.length, scanned })
-      break
-    }
-    scanned += 1
-
+  const syncOne = async (connection: C): Promise<void> => {
     if (!(await hasCapability(supabase, connection.company_id, spec.capability))) {
       ctx.log.info('skip: capability not entitled', { companyId: connection.company_id })
-      continue
+      return
     }
 
     try {
       const summary = await spec.sync(supabase, connection, ctx.log, deadlineMs)
       if (summary.locked) {
         results.push({ connectionId: connection.id, inserted: 0, updated: 0, status: 'locked' })
-        continue
+        return
       }
       if (summary.deadlineReached) {
         ctx.log.info('connection stopped early on time budget; remaining rows resume next run', {
@@ -287,6 +290,22 @@ export async function runWebshopOrderCron<C extends CronConnection>(
       results.push({ connectionId: connection.id, inserted: 0, updated: 0, status: 'error' })
     }
   }
+
+  // In the order of each company's least recently synced connection.
+  const byCompany = new Map<string, C[]>()
+  for (const connection of candidates) {
+    const own = byCompany.get(connection.company_id)
+    if (own) own.push(connection)
+    else byCompany.set(connection.company_id, [connection])
+  }
+  await mapWithConcurrency([...byCompany.values()], COMPANIES_AT_ONCE, async (own) => {
+    for (const connection of own) {
+      if (now() >= deadlineMs) return
+      scanned += 1
+      await syncOne(connection)
+    }
+  })
+  if (scanned < candidates.length) ctx.log.info('time budget reached', { processedSoFar: results.length, scanned })
 
   const totalInserted = results.reduce((acc, r) => acc + r.inserted, 0)
   ctx.log.info(`${spec.extensionId} order sync summary`, {

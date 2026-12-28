@@ -348,7 +348,9 @@ export async function linkInvoiceToBookedVoucher(
     remaining_amount: total,
   }
   const planned = await planBookedInvoiceRegistration(supabase, companyId, input)
-  if (!planned.ok) return { ok: false, code: planned.code, details: planned.details }
+  // VAT that differs is left to saleRefusal, which judges the invoice's rows
+  // and names the rest of what differs too; the registration below asks again.
+  if (!planned.ok && planned.code !== 'INVOICE_REGISTER_VAT_MISMATCH') return { ok: false, code: planned.code, details: planned.details }
 
   const refusal = await saleRefusal(supabase, companyId, read, journalEntryId)
   if (refusal) return refusal

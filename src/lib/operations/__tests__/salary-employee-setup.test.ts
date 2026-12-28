@@ -74,7 +74,9 @@ const DAY_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
 const RUN_ID = '11111111-1111-4111-8111-111111111111'
 const STAMP = '2026-03-05T08:00:00Z'
 
-const supabase = { tag: 'supabase' } as never
+/** Answers the one read a preview makes itself: whose days they are. */
+const employeeRow = { select: () => employeeRow, eq: () => employeeRow, maybeSingle: async () => ({ data: { first_name: 'Anna', last_name: 'Andersson' }, error: null }) }
+const supabase = { tag: 'supabase', from: () => employeeRow } as never
 const ctx: OperationContext = { supabase, companyId: COMPANY_ID, userId: USER_ID, log: {} as never }
 
 /** Parse the raw input as every door does, then run the operation. */
@@ -293,6 +295,7 @@ describe('employees.worked-days.list (gnubok_list_worked_days)', () => {
           hours: 8.5,
           start_time: '22:00:00',
           end_time: '06:00:00',
+          shifts: [{ start_time: '22:00:00', end_time: '06:00:00' }],
           notes: null,
           carried_to_run_id: null,
           created_at: STAMP,
@@ -322,7 +325,10 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
     expect(accepts(op, day({ hours: 24.5 }))).toBe(false)
     expect(accepts(op, day({ start_time: '22:00' }))).toBe(false) // both or neither
     expect(accepts(op, day({ start_time: '10pm', end_time: '06:00' }))).toBe(false)
-    expect(accepts(op, { employee_id: EMPLOYEE_ID, days: [{ work_date: '2026-03-02' }] })).toBe(false) // hours required
+    expect(accepts(op, { employee_id: EMPLOYEE_ID, days: [{ work_date: '2026-03-02' }] })).toBe(false) // hours, or shifts
+    const shifts = [{ start_time: '12:00', end_time: '16:00' }, { start_time: '17:00', end_time: '21:00' }]
+    expect(accepts(op, { employee_id: EMPLOYEE_ID, days: [{ work_date: '2026-03-02', shifts }] })).toBe(true)
+    expect(accepts(op, day({ start_time: '25:00', end_time: '06:00' }))).toBe(false)
     const tooMany = Array.from({ length: 93 }, (_, i) => ({
       work_date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
       hours: 8,
@@ -344,13 +350,13 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
       employeeId: EMPLOYEE_ID,
       // omitted optional fields are sent as null: the upsert clears them
       days: [
-        { work_date: '2026-03-03', hours: 4, start_time: null, end_time: null, notes: 'Halvdag' },
-        { work_date: '2026-03-02', hours: 8, start_time: '22:00', end_time: '06:00', notes: null },
+        { work_date: '2026-03-03', hours: 4, start_time: null, end_time: null, shifts: null, notes: 'Halvdag' },
+        { work_date: '2026-03-02', hours: 8, start_time: '22:00', end_time: '06:00', shifts: null, notes: null },
       ],
       carriedToRunId: null,
       dryRun: true,
     })
-    expect(preview).toMatchObject({ employee_id: EMPLOYEE_ID, count: 2, from: '2026-03-02', to: '2026-03-03', days: previewDays })
+    expect(preview).toMatchObject({ employee_id: EMPLOYEE_ID, employee_name: 'Anna Andersson', count: 2, from: '2026-03-02', to: '2026-03-03', days: previewDays })
   })
 
   it('commit: maps the stored rows into the output', async () => {
@@ -438,7 +444,7 @@ describe('employees.worked-days.delete (gnubok_delete_worked_days)', () => {
       to: '2026-03-03',
       dryRun: true,
     })
-    expect(preview).toEqual({ employee_id: EMPLOYEE_ID, from: '2026-03-02', to: '2026-03-03', would_delete_count: 2 })
+    expect(preview).toEqual({ employee_id: EMPLOYEE_ID, employee_name: 'Anna Andersson', from: '2026-03-02', to: '2026-03-03', would_delete_count: 2 })
   })
 
   it('commit: answers deleted_count', async () => {

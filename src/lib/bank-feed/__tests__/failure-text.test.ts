@@ -10,7 +10,7 @@ const messages = (lang: 'sv' | 'en') =>
 
 describe('consentFailureText', () => {
   it('answers the provider code in both languages, case-insensitively, and the generic sentence otherwise', () => {
-    expect(consentFailureText('AUTHENTICATION_SESSION_PSU_CANCELLED').sv).toBe('Användaren avbröt autentiseringen.')
+    expect(consentFailureText('AUTHENTICATION_SESSION_PSU_CANCELLED').sv).toBe('Inloggningen avbröts.')
     expect(consentFailureText(' signing_session_expired ')).toEqual(OPEN_BANKING_FAILURE_TEXTS.SIGNING_SESSION_EXPIRED)
     expect(consentFailureText('SOMETHING_NEW')).toEqual(OPEN_BANKING_GENERIC_FAILURE)
     expect(consentFailureText(null)).toEqual(OPEN_BANKING_GENERIC_FAILURE)
@@ -30,7 +30,7 @@ describe('consentFailureText', () => {
   })
 
   it('tells the person to start again on the bank\'s page when the bank imposed it, now that that works', () => {
-    expect(consentFailureText('SCA_REDIRECT_UNSUPPORTED').sv).toBe('Banken vill att du signerar på sin egen sida. Starta om och välj att signera på bankens sida.')
+    expect(consentFailureText('SCA_REDIRECT_UNSUPPORTED').sv).toBe('Banken vill att du signerar på sin egen sida. Börja om och välj att signera på bankens sida.')
     expect(consentFailureText('SCA_REDIRECT_UNSUPPORTED').sv).not.toMatch(/stöds inte/)
     expect(consentFailureText('SCA_REDIRECT_UNSUPPORTED').en).not.toMatch(/not supported/)
   })
@@ -81,7 +81,7 @@ describe('bankRefusalMessage', () => {
   it('words the bank\'s code in the reader\'s language, for a refusal and for a bank that does not answer', () => {
     const details = { provider_code: 'AUTHENTICATION_SESSION_ONGOING' }
     expect(bankRefusalMessage('BANK_PROVIDER_REFUSED', details, 'en')).toBe('Another login session is already in progress. Wait a few minutes and try again.')
-    expect(bankRefusalMessage('BANK_PROVIDER_REFUSED', details, 'sv')).toBe('En annan inloggningssession pågår redan. Vänta några minuter och försök igen.')
+    expect(bankRefusalMessage('BANK_PROVIDER_REFUSED', details, 'sv')).toBe('En annan inloggning pågår redan. Vänta några minuter och försök igen.')
     expect(bankRefusalMessage('BANK_PROVIDER_UNAVAILABLE', { provider_code: 'BANK_SERVICE_UNAVAILABLE' }, 'en')).toBe(OPEN_BANKING_FAILURE_TEXTS.BANK_SERVICE_UNAVAILABLE.en)
   })
 

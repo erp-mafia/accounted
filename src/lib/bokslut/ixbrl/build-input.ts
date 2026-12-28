@@ -147,7 +147,8 @@ export async function buildIxbrlInput(
   // ---- flerårsöversikt (reuse PDF rows; whole SEK) -------------------------
   // PDF rows are oldest-first; iXBRL columns newest-first. Each row needs the
   // matching fiscal-period range so the document can declare period2/3 +
-  // balans2/3 contexts explicitly.
+  // balans2/3 contexts explicitly. A year the person stated carries its own
+  // dates: it need not be a fiscal period in Accounted.
   const { data: allPeriods, error: allPeriodsError } = await supabase
     .from('fiscal_periods')
     .select('id, name, period_start, period_end')
@@ -162,7 +163,7 @@ export async function buildIxbrlInput(
   const flerarsoversikt: FlerarsRow[] = []
   const flerarsPerioder: Array<{ start: string; end: string }> = []
   for (const row of [...pdfData.forvaltningsberattelse.flerarsoversikt].reverse()) {
-    const match = periodByName.get(row.year)
+    const match = row.stated ?? periodByName.get(row.year)
     if (!match) continue // can't tag a year without a known period range
     flerarsoversikt.push({
       year: row.year,
@@ -384,8 +385,9 @@ export async function buildIxbrlInput(
       kontrollbalansrakningUpprattad: pdfData.forvaltningsberattelse.kontrollbalans_required === true,
     },
     // fixedAssets is spread only when the note has it, so the content hash
-    // of a document without the tables does not move. The same for the K3
-    // concepts: a K2 note never carries them.
+    // of a document without the tables does not move. The same for the
+    // concepts: of the K2 notes only one the person writes (disclosures/k2.ts)
+    // carries one.
     noter: pdfData.noter.map((note) => ({
       number: note.number,
       title: note.title,

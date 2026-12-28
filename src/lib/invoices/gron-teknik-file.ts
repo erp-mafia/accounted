@@ -6,7 +6,6 @@ import {
   BEGARAN_V11_NS,
   fileFakturaNr,
   readBegaranAnswers,
-  readClaimBuyer,
   type BegaranAnswers,
   type BegaranItemInput,
   type RotRutBlocker,
@@ -37,6 +36,8 @@ import {
  *   - "Endast en typ av installation kan anges per ärende": an invoice with
  *     solar panels and a battery is two ärenden, one per installation type
  *     (gron-teknik-claim.ts already splits the figures per type).
+ *   - Buyers who share an invoice have an ärende each per installation type,
+ *     with the same FakturaNr (gron-teknik-claim.ts splits the figures).
  *   - "Maximalt antal köpare är 100 st." and V1.1 caps Arende at 100: at most
  *     100 ärenden per file.
  *   - "Betalningsdatum för samtliga köpare ska vara inom samma betalningsår":
@@ -62,7 +63,7 @@ const NAMESPACE = 'http://xmls.skatteverket.se/se/skatteverket/skattered/begaran
 /** At most 100 ärenden per file (see above). */
 export const GRON_TEKNIK_MAX_ARENDEN_PER_FILE = 100
 
-/** One ärende in the file: one invoice's one installation type. */
+/** One ärende in the file: one buyer's part of one invoice's one installation type. */
 export interface GronTeknikFileArende {
   invoice_id: string
   invoice_number: string | null
@@ -123,12 +124,7 @@ export function buildGronTeknikFile(params: {
       continue
     }
     const claim = result.value
-    // The claim read the buyer already; the file needs the whole number.
-    const buyer = readClaimBuyer(invoice)
-    if (!buyer.ok) {
-      block(buyer.code, buyer.message)
-      continue
-    }
+    const claimArenden = result.perBuyer.reduce((sum, buyer) => sum + buyer.installations.length, 0)
     const answers = readBegaranAnswers(answersByInvoice.get(invoice.id), today)
     if (!answers.ok) {
       block(answers.code, answers.message)
@@ -143,15 +139,15 @@ export function buildGronTeknikFile(params: {
       )
       continue
     }
-    if (arendeCount + claim.installations.length > GRON_TEKNIK_MAX_ARENDEN_PER_FILE) {
+    if (arendeCount + claimArenden > GRON_TEKNIK_MAX_ARENDEN_PER_FILE) {
       block(
         'TOO_MANY_CASES',
-        `Skatteverket tillåter högst ${GRON_TEKNIK_MAX_ARENDEN_PER_FILE} ärenden per fil, och varje typ av installation är ett eget ärende. Skapa ytterligare en fil för resten.`,
+        `Skatteverket tillåter högst ${GRON_TEKNIK_MAX_ARENDEN_PER_FILE} ärenden per fil, och varje köpare och typ av installation är ett eget ärende. Skapa ytterligare en fil för resten.`,
       )
       continue
     }
     fileYear = year
-    arendeCount += claim.installations.length
+    arendeCount += claimArenden
 
     const label = claim.invoice_number ?? claim.invoice_id
     for (const warning of claim.warnings) warnings.push(`Faktura ${label}: ${warning}`)
@@ -159,11 +155,14 @@ export function buildGronTeknikFile(params: {
     const fakturaNr = fileFakturaNr(invoice.invoice_number)
     const xml: string[] = []
     const arenden: GronTeknikFileArende[] = []
-    claim.installations.forEach((installation, index) => {
+    const stated = result.perBuyer.flatMap((buyer) =>
+      buyer.installations.map((installation, index) => ({ buyer, installation, index })),
+    )
+    stated.forEach(({ buyer, installation, index }) => {
       arenden.push({
         invoice_id: claim.invoice_id,
         invoice_number: claim.invoice_number,
-        personnummer_last4: claim.personnummer_last4,
+        personnummer_last4: buyer.personnummer.slice(-4),
         betalnings_datum: claim.betalnings_datum,
         work_type: installation.work_type,
         kostnad: installation.kostnad,
@@ -173,7 +172,7 @@ export function buildGronTeknikFile(params: {
       })
       xml.push('\t<Arende>')
       if (fakturaNr) xml.push(`\t\t<FakturaNr>${escapeXml(fakturaNr)}</FakturaNr>`)
-      xml.push(`\t\t<Kopare>${buyer.value}</Kopare>`)
+      xml.push(`\t\t<Kopare>${buyer.personnummer}</Kopare>`)
       xml.push('\t\t<Fastighet>')
       if (claim.property.fastighet) {
         xml.push(`\t\t\t<Fastighetsbeteckning>${escapeXml(claim.property.fastighet)}</Fastighetsbeteckning>`)
@@ -187,9 +186,9 @@ export function buildGronTeknikFile(params: {
       xml.push(`\t\t\t<AntalTimmar>${installation.antal_timmar}</AntalTimmar>`)
       xml.push(`\t\t\t<Kostnad>${installation.kostnad}</Kostnad>`)
       xml.push('\t\t</UtfortArbete>')
-      // The invoice's övrig kostnad (travel, machinery) is stated once, on
-      // its first ärende, so the ärenden add up to the invoice.
-      xml.push(`\t\t<OvrigKostnad>${index === 0 ? claim.ovrig_kostnad : 0}</OvrigKostnad>`)
+      // The övrig kostnad (travel, machinery) is stated once per buyer, on
+      // their first ärende, so the ärenden add up to the invoice.
+      xml.push(`\t\t<OvrigKostnad>${index === 0 ? buyer.ovrig_kostnad : 0}</OvrigKostnad>`)
       xml.push(`\t\t<Betalningsdatum>${claim.betalnings_datum}</Betalningsdatum>`)
       xml.push(`\t\t<BetaltBelopp>${installation.betalt_belopp}</BetaltBelopp>`)
       xml.push(`\t\t<BegartBelopp>${installation.begart_belopp}</BegartBelopp>`)

@@ -17,11 +17,11 @@ import type { DocumentChecks, InvoiceDocumentFacts, InvoiceDocumentSource } from
 import type { PaymentOrderCancelledBy, PaymentOrderSigningFailure } from '@/lib/payments/orders/order-ending'
 // A warning on a payment in to the skattekonto: the shape the route answers with, one definition.
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
-import type { SalaryPaidSign } from '@/lib/payments/orders/salary-looks-paid'
+import type { PaidSign, ShownPaidSign } from '@/lib/payments/orders/looks-paid'
 import type { PaymentPacksView, ScheduledPacks } from '@/lib/stripe/payment-packs'
 import type { OpenSupplierCredit } from '@/lib/supplier-invoices/open-credits'
 
-export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, SalaryPaidSign, ScheduledPacks, SkattekontoPaymentWarning }
+export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, PaidSign, ShownPaidSign, ScheduledPacks, SkattekontoPaymentWarning }
 
 export interface PayableAccount {
   id: string
@@ -42,6 +42,8 @@ export interface PayableAccount {
    * which pays them, or null when none is connected. Absent elsewhere.
    */
   giro_account_id?: string | null
+  /** The longest message the bank takes on a payment to a bank account, where it is shorter than the usual one. Absent elsewhere. */
+  account_message_max?: number
   /** A payment from the account is signed by the company's owner alone: the signing says whose BankID it takes (ownerMustSignFor). Absent elsewhere. */
   owner_must_sign?: boolean
   /** With owner_must_sign: the server is sure of the owner's number, so the signing asks for none (signerKnownFor). Absent elsewhere. */
@@ -176,12 +178,20 @@ export interface PaymentOrder {
    */
   possible_duplicates?: SkattekontoPaymentWarning[]
   /**
-   * A salary payment that can still be signed: why the salary looks paid
-   * already, said on its row and before it is signed
-   * (lib/payments/orders/salary-looks-paid). Absent when nothing speaks for it,
-   * on other payments and from servers before it.
+   * A payment that can still be signed: why the salary or the supplier invoice
+   * it pays looks paid already, said on its row and before it is signed
+   * (lib/payments/orders/looks-paid). Absent when nothing speaks for it, on
+   * other payments and from servers before it.
    */
-  looks_paid?: SalaryPaidSign[]
+  looks_paid?: PaidSign[]
+  /**
+   * On one run's payments (salaryRunId): the bank refused or closed it, or
+   * holds it unsigned in a signing that stopped, and the salary has not gone
+   * out another way. Att göra asks for the same ones
+   * (lib/payments/orders/failed-payments, salaryPaymentsNotPaidOut). Absent
+   * otherwise and from servers before it.
+   */
+  not_paid_out?: boolean
   /** Approved through the API on behalf of a person in the caller's own system: who, as the call named them (lib/payments/orders/approval-note). Absent otherwise. */
   approval_note?: string
   /** On a cancelled order, who cancelled it (lib/payments/orders/order-ending). Absent when the history does not say. */
@@ -228,6 +238,8 @@ export interface PreparedPreviewLine {
   alternative_payee: string | null
   /** What the invoice document states, and whether this line pays it. Absent from servers before it. */
   document?: InvoiceDocumentFacts & { checks: DocumentChecks }
+  /** The bank rows the invoice looks paid by already (lib/payments/orders/supplier-looks-paid); empty when none does. Absent from servers before it. */
+  looks_paid?: PaidSign[]
 }
 
 export interface PreparedPreview {

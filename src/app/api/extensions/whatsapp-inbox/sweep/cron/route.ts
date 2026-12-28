@@ -54,5 +54,20 @@ export const GET = withCronContext('cron.whatsapp_sweep', async (_request, ctx) 
     )
   }
 
+  // Nobody who writes gets an answer until a person puts the account right,
+  // and nothing else in the app would say so: receipts still arrive.
+  if (summary.accountRefusal !== null) {
+    return NextResponse.json(
+      {
+        data: summary,
+        error: {
+          code: 'WHATSAPP_ACCOUNT_REFUSED',
+          message: `Meta refuses every WhatsApp reply because of the sending account itself (Meta code ${summary.accountRefusal}). Check its payment method, access token and status in WhatsApp Manager. Clears with the next reply that arrives.`,
+        },
+      },
+      { status: 500 },
+    )
+  }
+
   return NextResponse.json({ data: summary })
 }, { requireExtension: 'whatsapp-inbox' })

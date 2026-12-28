@@ -1,6 +1,6 @@
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { listAiTasks, type AiTask, type AiTaskCategory } from '@/lib/worklist/ai-task'
-import type { WorklistCounts } from '@/lib/worklist/types'
+import type { WorklistCategory, WorklistCounts } from '@/lib/worklist/types'
 
 /** A company this young (in days) still opens Hem on one first thing. */
 export const FIRST_THING_MAX_COMPANY_AGE_DAYS = 30
@@ -12,7 +12,8 @@ export const FIRST_THING_MAX_AFTER = 3
  * `import_bank_file` stands where `connect_bank` would when the deployment
  * offers no bank connection. `approve_proposals`: bookings somebody prepared
  * wait for the person's yes; they come before anything the person would
- * start themselves.
+ * start themselves. `caught_up`: the bank rows were booked today and nothing
+ * else needs the person that day; the next day opens on what is left again.
  */
 export type FirstThingKind =
   | 'approve_proposals'
@@ -21,6 +22,7 @@ export type FirstThingKind =
   | 'book_bank_rows'
   | 'find_receipts'
   | 'go_through_documents'
+  | 'caught_up'
 
 /** What is in, for the lead line. */
 export type FirstThingLead = 'books_and_bank' | 'bank' | 'books' | 'nothing'
@@ -32,6 +34,8 @@ export interface FirstThingInput {
   hasBankFeed: boolean
   hasImportedBooks: boolean
   hasTransactions: boolean
+  /** The company's own verifikat booked today (lib/bookkeeping/own-entries.ts countOwnEntriesSince). */
+  bookedToday: number
   /** ISO timestamp or date the company was created. */
   companyCreatedAt: string | null
   /** Today's date, YYYY-MM-DD. */
@@ -56,6 +60,21 @@ export interface FirstThing {
   lead: FirstThingLead
   /** What comes after, in the order of the agent-able rows, never the first thing, at most three. */
   after: AiTask[]
+  /** For the bank rows: once they are booked nothing is left but what can wait (LATER). */
+  last: boolean
+}
+
+/** What can wait for a day with time for it: papers to add, and suggestions. */
+const LATER: ReadonlySet<WorklistCategory> = new Set(['verifikat_missing_document', 'inbox_document', 'suggestion'])
+
+/** The open bank rows, and the suggested matches counted among them. */
+const BANK_ROWS: ReadonlySet<WorklistCategory> = new Set(['book_transaction', 'suggested_match'])
+
+/** Whether nothing but the bank rows and what can wait is left. */
+function onlyBankRowsLeft(counts: WorklistCounts['counts']): boolean {
+  return (Object.entries(counts) as [WorklistCategory, number | undefined][]).every(
+    ([category, count]) => !count || LATER.has(category) || BANK_ROWS.has(category),
+  )
 }
 
 const KIND_CATEGORY: Partial<Record<FirstThingKind, AiTaskCategory>> = {
@@ -113,10 +132,13 @@ export function pickFirstThing(input: FirstThingInput): FirstThing | null {
   // names it, and a declaration nobody has signed is one told in its own row.
   if (count('deadline_action') > 0 || (input.counts.return_to_sign ?? 0) > 0) return null
 
+  const last = onlyBankRowsLeft(input.counts)
+
   let kind: FirstThingKind | null = null
   if ((input.counts.pending_operations ?? 0) > 0) kind = 'approve_proposals'
   else if (!hasBankRows) kind = input.bankConnectOffered ? 'connect_bank' : 'import_bank_file'
   else if (count('book_transaction') > 0) kind = 'book_bank_rows'
+  else if (input.bookedToday > 0 && last) kind = 'caught_up'
   else if (count('verifikat_missing_document') > 0) kind = 'find_receipts'
   else if (count('inbox_document') > 0) kind = 'go_through_documents'
   if (!kind) return null
@@ -126,5 +148,5 @@ export function pickFirstThing(input: FirstThingInput): FirstThing | null {
     .filter((task) => task.category !== chosen)
     .slice(0, FIRST_THING_MAX_AFTER)
 
-  return { kind, lead: leadOf(input), after }
+  return { kind, lead: leadOf(input), after, last }
 }

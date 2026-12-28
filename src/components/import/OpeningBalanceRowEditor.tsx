@@ -14,7 +14,7 @@ import { useAnchoredDropdown } from '@/components/bookkeeping/use-anchored-dropd
 import { ExclamationTriangleIcon, PlusIcon, ScaleIcon, TrashIcon } from '@/components/icons'
 import { cn, formatAmount, formatCurrency } from '@/lib/utils'
 import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
-import { getBasLoaded } from '@/lib/bookkeeping/bas-lazy'
+import { getBasLoaded, getBasLoadedByNumber } from '@/lib/bookkeeping/bas-lazy'
 import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
 import type { BASReferenceAccount } from '@/lib/bookkeeping/bas-reference'
 import { roundOre } from '@/lib/money'
@@ -41,6 +41,13 @@ interface OpeningBalanceRowEditorProps {
   /** Seed rows. Read once on mount (later prop changes are ignored: remount
    *  via `key` or a conditional render to reset the grid). */
   initialRows: EditableRow[]
+  /** Rows of one account become one row when the grid opens. False keeps them as
+   *  they are: a debit and a credit row merged into one is a row with both
+   *  sides, which the server refuses. */
+  mergeAccounts?: boolean
+  /** Mark class 0 and 9 accounts too, as the booking of rows entered by hand
+   *  refuses them (balanceSheetOnly in lib/import/opening-balance/service.ts). */
+  balanceSheetOnly?: boolean
   /** Fires whenever rows / totals / validity change. Held in a ref internally,
    *  so it does NOT need to be referentially stable: passing an inline arrow
    *  is safe and will not cause an update-loop. */
@@ -189,9 +196,11 @@ function AccountNumberField({
  */
 export default function OpeningBalanceRowEditor({
   initialRows,
+  mergeAccounts = true,
+  balanceSheetOnly = false,
   onChange,
 }: OpeningBalanceRowEditorProps) {
-  const [rows, setRows] = useState<EditableRow[]>(() => dedupeRows(initialRows))
+  const [rows, setRows] = useState<EditableRow[]>(() => (mergeAccounts ? dedupeRows(initialRows) : initialRows))
   const [activeAutocomplete, setActiveAutocomplete] = useState<string | null>(null)
   const [autocompleteQuery, setAutocompleteQuery] = useState('')
   const [amountDraft, setAmountDraft] = useState<{ rowId: string; field: AmountField; text: string } | null>(null)
@@ -255,12 +264,15 @@ export default function OpeningBalanceRowEditor({
         if (cls >= 3 && cls <= 8) {
           errors.push(`Resultatkonto (klass ${cls})`)
         }
+        if (balanceSheetOnly && (cls === 0 || cls === 9)) {
+          errors.push(t('ob_editor_not_balance_sheet', { cls }))
+        }
         updated.validation_errors = errors
 
         return updated
       }),
     )
-  }, [])
+  }, [balanceSheetOnly, t])
 
   const deleteRow = useCallback((id: string) => {
     setRows((prev) => prev.filter((r) => r.id !== id))
@@ -354,10 +366,10 @@ export default function OpeningBalanceRowEditor({
         <table className="w-full text-sm">
           <thead>
             <tr>
-              <th className={cn(VTH_CLASS, 'w-28')}>Konto</th>
-              <th className={VTH_CLASS}>Kontonamn</th>
-              <th className={cn(VTH_CLASS, 'text-right w-32')}>Debet</th>
-              <th className={cn(VTH_CLASS, 'text-right w-32')}>Kredit</th>
+              <th className={cn(VTH_CLASS, 'w-28')}>{t('ob_editor_col_account')}</th>
+              <th className={VTH_CLASS}>{t('ob_editor_col_name')}</th>
+              <th className={cn(VTH_CLASS, 'text-right w-32')}>{t('ob_editor_col_debit')}</th>
+              <th className={cn(VTH_CLASS, 'text-right w-32')}>{t('ob_editor_col_credit')}</th>
               <th className={cn(VTH_CLASS, 'w-10 pr-0')} />
             </tr>
           </thead>
@@ -375,7 +387,9 @@ export default function OpeningBalanceRowEditor({
                     value={row.account_number}
                     suggestions={activeAutocomplete === row.id ? autocompleteResults : NO_SUGGESTIONS}
                     onChange={(val) => {
-                      updateRow(row.id, { account_number: val })
+                      // The old name goes with the old number: the name cell
+                      // looks up the one that was typed.
+                      updateRow(row.id, { account_number: val, account_name: '' })
                       setActiveAutocomplete(row.id)
                       setAutocompleteQuery(val)
                     }}
@@ -391,7 +405,10 @@ export default function OpeningBalanceRowEditor({
                 </td>
                 <td className={VTD_CLASS}>
                   <div className="flex items-center gap-2">
-                    <span className="text-sm truncate max-w-xs">{row.account_name}</span>
+                    {/* Looked up here, not when typed: the chart may arrive after the number. */}
+                    <span className="text-sm truncate max-w-xs">
+                      {row.account_name || getBasLoadedByNumber(row.account_number)?.account_name}
+                    </span>
                     {row.validation_errors.length > 0 && (
                       <span
                         className="text-destructive shrink-0"
@@ -402,8 +419,8 @@ export default function OpeningBalanceRowEditor({
                     )}
                   </div>
                 </td>
-                <td className={VTD_CLASS}>{amountInput(row, 'debit_amount', 'Debet')}</td>
-                <td className={VTD_CLASS}>{amountInput(row, 'credit_amount', 'Kredit')}</td>
+                <td className={VTD_CLASS}>{amountInput(row, 'debit_amount', t('ob_editor_col_debit'))}</td>
+                <td className={VTD_CLASS}>{amountInput(row, 'credit_amount', t('ob_editor_col_credit'))}</td>
                 <td className={cn(VTD_CLASS, 'pr-0')}>
                   <Button
                     variant="ghost"
@@ -420,7 +437,7 @@ export default function OpeningBalanceRowEditor({
           <tfoot>
             <tr>
               <td className={TOTAL_TD_CLASS} colSpan={2}>
-                Summa
+                {t('ob_editor_total')}
               </td>
               <td className={cn(TOTAL_TD_CLASS, 'text-right tabular-nums')}>
                 {formatAmount(totals.debit)}
@@ -433,7 +450,7 @@ export default function OpeningBalanceRowEditor({
             {!totals.isBalanced && (
               <tr className="text-destructive">
                 <td className="py-1 pr-4 text-sm" colSpan={2}>
-                  Differens
+                  {t('ob_editor_difference')}
                 </td>
                 <td className="py-1 pr-4 text-right tabular-nums text-sm" colSpan={2}>
                   {formatCurrency(totals.diff)}
@@ -449,13 +466,12 @@ export default function OpeningBalanceRowEditor({
       <div className="flex items-center gap-2">
         <Button variant="outline" onClick={addRow}>
           <PlusIcon className="h-4 w-4" />
-          Lägg till rad
+          {t('ob_editor_add_row')}
         </Button>
         {!totals.isBalanced && Math.abs(totals.diff) <= 1 && Math.abs(totals.diff) >= 0.01 && (
           <Button variant="outline" onClick={handleAutoBalance}>
             <ScaleIcon className="h-4 w-4" />
-            Avrunda ({totals.diff > 0 ? '+' : ''}
-            {formatAmount(totals.diff)} till 2099)
+            {t('ob_editor_round', { amount: `${totals.diff > 0 ? '+' : ''}${formatAmount(totals.diff)}` })}
           </Button>
         )}
       </div>

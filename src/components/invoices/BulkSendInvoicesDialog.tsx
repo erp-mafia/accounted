@@ -157,9 +157,10 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
 
   const wayLabel = (way: BulkSendWay): string =>
     way === 'email' ? tWays('way_email') : way === 'peppol' ? tWays('way_peppol') : DIGITAL_MAILBOX_PROVIDER_NAMES[way]
-  // An issued invoice's email is a copy, marked so for the customer.
+  // An issued invoice's email is a copy, marked so for the customer, unless
+  // its first email never left.
   const stepWayLabel = (step: Exclude<BulkSendStep, { action: 'skip' }>): string =>
-    step.action === 'deliver' && step.way === 'email' ? t('bulk_send_way_email_copy') : wayLabel(step.way)
+    step.action === 'deliver' && step.way === 'email' && !step.firstEmail ? t('bulk_send_way_email_copy') : wayLabel(step.way)
 
   function skipText(step: Extract<BulkSendStep, { action: 'skip' }>): string {
     if (step.reason === 'already_sent') {

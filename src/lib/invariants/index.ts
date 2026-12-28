@@ -27,6 +27,8 @@ export {
   isSaneDateString,
 } from './iso-date'
 
+export { CLOCK_TIME_RE, CLOCK_TIME_MESSAGE, isClockTime } from './clock-time'
+
 export {
   FISCAL_YEAR_RE,
   FISCAL_YEAR_MESSAGE,

@@ -10,7 +10,6 @@ import {
   intakeSourceForInboxItem,
   intakeSourceFromChannel,
   intakeSourceFromInboxSource,
-  intakeSourceFromProcessingChannel,
   intakeSourceFromUploadSource,
   isIntakeSourceId,
   type IntakeSourceId,
@@ -164,24 +163,6 @@ describe('intakeSourceFromChannel', () => {
   it('answers null for anything else', () => {
     expect(intakeSourceFromChannel(undefined)).toBeNull()
     expect(intakeSourceFromChannel('sms')).toBeNull()
-  })
-})
-
-describe('intakeSourceFromProcessingChannel', () => {
-  it.each([
-    ['upload', 'upload'],
-    ['email', 'intake_email'],
-    ['whatsapp', 'whatsapp'],
-    ['mail_hunt', 'mailbox'],
-    ['peppol', 'peppol'],
-    ['mcp', 'mcp'],
-  ])('payload.channel %s reads as %s', (legacy, canonical) => {
-    expect(intakeSourceFromProcessingChannel(legacy)).toBe(canonical)
-  })
-
-  it("reads 'app' (a person approving in the dashboard) as no door", () => {
-    expect(intakeSourceFromProcessingChannel('app')).toBeNull()
-    expect(intakeSourceFromProcessingChannel(null)).toBeNull()
   })
 })
 

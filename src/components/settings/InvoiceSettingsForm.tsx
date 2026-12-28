@@ -17,7 +17,7 @@ import type { CompanySettings } from '@/types'
 
 interface InvoiceSettingsFormProps {
   settings: CompanySettings
-  /** Rendered after Fakturainställningar (self-saving controls). */
+  /** Rendered after Grunder (self-saving controls). */
   afterInvoiceSettings?: React.ReactNode
 }
 

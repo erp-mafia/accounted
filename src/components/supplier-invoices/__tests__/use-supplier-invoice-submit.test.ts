@@ -131,6 +131,32 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('useSupplierInvoiceSubmit: under a VAT registration in another country', () => {
+  const abroad: SupplierInvoiceFormData = {
+    ...form('unpaid'),
+    vat_registration_id: 'reg-nl',
+    registration_purchase: 'local_vat',
+    items: [{ description: 'Varor', amount: 1000, account_number: '4010', vat_rate: 0.21 }],
+  }
+
+  it('takes that country\'s rate, which the Swedish return has none of', async () => {
+    await render().onSubmit(abroad)
+    expect(render().showReview).toBe(true)
+
+    store.slots.length = 0
+    await render().onSubmit({ ...abroad, vat_registration_id: '', registration_purchase: '' })
+    expect(render().showReview).toBe(false)
+  })
+
+  it('stops at the registration that would refuse the invoice, and sends nothing', async () => {
+    const onMissingField = vi.fn()
+    await render({ registrationRefused: true, onMissingField }).onSubmit(abroad)
+    expect(onMissingField).toHaveBeenCalledWith('vat_registration')
+    expect(render().showReview).toBe(false)
+    expect(requests()).toEqual([])
+  })
+})
+
 describe('useSupplierInvoiceSubmit: a bank row belongs to the submit it was picked for', () => {
   const companies: Array<[string, boolean, string[]]> = [
     // An enskild firma's registration is attested at once; an aktiebolag's is not.

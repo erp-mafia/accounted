@@ -481,7 +481,7 @@ describe('validateInvoice', () => {
       { unit_price: 200000, quantity: 1, deduction_type: 'rot' }, // 60 000 deduction
     ]
     const expected =
-      `ROT-avdraget på denna faktura (${sv(60000)} kr) överstiger årsmaximum ${ROT_MAX.toLocaleString('sv-SE')} kr. ` +
+      `ROT-avdraget på den här fakturan (${sv(60000)} kr) överstiger årsmaximum ${ROT_MAX.toLocaleString('sv-SE')} kr. ` +
       'Kunden behöver kontrollera sitt återstående utrymme själv.'
     expect(validateInvoice(items, true, true).warnings).toEqual([expected])
     // Passing the currency explicitly must not change a character.

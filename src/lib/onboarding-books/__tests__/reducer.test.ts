@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { booksReducer, hasStepBehind, initialState, stationOf, stepAfterBooks, type BooksEntry, type BooksStep } from '../reducer'
 
 const ALL = { hasMigration: true, hasBanking: true, hasSkatteverket: true }
@@ -24,6 +24,15 @@ describe('initialState from the server', () => {
   it('a callback landing still wins: the bank and Skatteverket returns are mid-act', () => {
     expect(initialState(entry({ hasBooks: true, station: 'bank' })).step).toBe('bank')
     expect(initialState(entry({ resumeImportId: 'job-1', station: 'skv' })).step).toBe('skv')
+  })
+
+  it('a landing knows the books are in: Tillbaka from it opens them, never the question where they were', () => {
+    const back = (over: Partial<BooksEntry>, flags = ALL) => booksReducer({ ...initialState(entry(over)), bankPhase: 'pick' }, { type: 'GO_BACK', flags }).step
+    expect(back({ hasBooks: true, station: 'bank' })).toBe('insight')
+    expect(back({ hasBooks: true, selectAccounts: 'conn-1' })).toBe('insight')
+    expect(back({ hasBooks: true, station: 'skv' }, { ...ALL, hasBanking: false })).toBe('insight')
+    // No books yet: the question is the step behind.
+    expect(back({ station: 'bank' })).toBe('source')
   })
 
   it('a provider round trip still lands on the provider step, books or not', () => {
@@ -71,6 +80,23 @@ describe('booksReducer', () => {
     expect(booksReducer(s0, { type: 'PICK_SIE' }).path).toBe('migration')
   })
 
+  describe('a system that takes no new connections (Björn Lundén)', () => {
+    afterEach(() => vi.unstubAllEnvs())
+
+    it('goes to its SIE file, picked in the list or linked to', () => {
+      vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+      const picked = booksReducer(initialState(entry()), { type: 'PICK_PROVIDER', provider: 'bjornlunden' })
+      expect(picked).toMatchObject({ step: 'sie', path: 'migration', provider: 'bjornlunden' })
+      expect(initialState(entry({ provider: 'bjornlunden' }))).toMatchObject({ step: 'sie', provider: 'bjornlunden' })
+    })
+
+    it('logs in on a self-hosted install', () => {
+      vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+      expect(booksReducer(initialState(entry()), { type: 'PICK_PROVIDER', provider: 'bjornlunden' }).step).toBe('provider')
+      expect(initialState(entry({ provider: 'bjornlunden' })).step).toBe('provider')
+    })
+  })
+
   it('the SIE way out of a provider login lands on the SIE step without the provider', () => {
     // A customer without the provider's paid API add-on picks SIE on the
     // login screen: no registers login may follow the file.
@@ -87,6 +113,22 @@ describe('booksReducer', () => {
     expect(booksReducer(s0, { type: 'PICK_FRESH', flags: { ...ALL, hasBanking: false } }).step).toBe('skv')
     expect(booksReducer(s0, { type: 'PICK_FRESH', flags: NONE }).step).toBe('look')
     expect(stepAfterBooks(NONE)).toBe('look')
+  })
+
+  describe('a history longer than one run may fetch', () => {
+    const yearsLeft = { provider: 'fortnox', count: 4 }
+    const afterRun = () => booksReducer(booksReducer(initialState(entry()), { type: 'PICK_PROVIDER', provider: 'fortnox' }), { type: 'IMPORTED', accounts: ['3001'], yearsLeft })
+
+    it('the years still at the old system are known on the last step, also after a reload restores the draft', () => {
+      const done = booksReducer(booksReducer(afterRun(), { type: 'AFTER_BOOKS', flags: ALL }), { type: 'TO_DONE' })
+      expect(done).toMatchObject({ step: 'done', yearsLeft })
+      expect(booksReducer(initialState(entry({ hasBooks: true })), { type: 'RESTORE', state: done })).toMatchObject({ step: 'done', yearsLeft })
+    })
+
+    it('a later import has the last word: no years left, or a SIE file that may have brought them', () => {
+      expect(booksReducer(afterRun(), { type: 'IMPORTED', yearsLeft: null }).yearsLeft).toBeNull()
+      expect(booksReducer(afterRun(), { type: 'IMPORTED', accounts: ['3041'] }).yearsLeft).toBeNull()
+    })
   })
 
   it('IMPORTED collects the account numbers without duplicates', () => {

@@ -64,6 +64,20 @@ describe('GET /api/bookkeeping/accruals', () => {
     expect(body.due_count).toBe(1)
   })
 
+  it('lists every schedule past the first thousand, and counts their months', async () => {
+    const row = (id: string, status: string) => ({ id, status, installments: [{ id: `${id}-1`, period_month: '2020-01-01', status: status === 'active' ? 'pending' : 'posted' }] })
+    enqueue({ data: Array.from({ length: 1000 }, (_, i) => row(`closed-${i}`, 'completed')) })
+    enqueue({ data: [row('oldest', 'active')] })
+
+    const { body } = await parseJsonResponse<{ data: { id: string }[]; due_count: number }>(
+      await GET(createMockRequest('/api/bookkeeping/accruals', { searchParams: { status: 'all' } }), routeParams)
+    )
+
+    expect(body.data).toHaveLength(1001)
+    expect(body.data.at(-1)?.id).toBe('oldest')
+    expect(body.due_count).toBe(1)
+  })
+
   it('counts no month of a schedule whose invoice is credited: the posting run books none', async () => {
     enqueue({
       data: [

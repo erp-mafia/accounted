@@ -46,7 +46,7 @@ import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { resolveCashAccountVoucherSeries } from '@/lib/bookkeeping/cash-account-voucher-series'
 import { firstVoucherSeries, resolveReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
-import { linkToJournalEntry } from '@/lib/core/documents/document-service'
+import { linkBookedUnderlag } from '@/lib/documents/link-document'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { renderChannelContextNotes } from '@/lib/documents/channel-context-notes'
 import { bankMatchLinkEvidence, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
@@ -393,7 +393,7 @@ export async function bookInboxItemDirectly(
         ctx.companyId,
         ctx.userId,
         journalEntry.id,
-        'Bokföringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
+        'Bokföringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.',
         // ledger.storno of the verifikat's own record, system_derived
         // (no one chose it), dated the day, while POSTING_EVENTS is on.
         () => ownRowsStornoBusinessEvent(stornoSubject, todayIsoStockholm(), linkBasisColumns('system_derived')),
@@ -447,7 +447,7 @@ export async function bookInboxItemDirectly(
   // roll it back, but log so support can re-link manually.
   if (item.document_id) {
     try {
-      await linkToJournalEntry(
+      await linkBookedUnderlag(
         ctx.supabase,
         ctx.companyId,
         item.document_id,
@@ -470,13 +470,13 @@ export async function bookInboxItemDirectly(
   // and no foreign total booked as kronor.
   const checks: DecisionCheck[] = [passed('already_booked'), passed('currency')]
   const postedLines = linesOf(journalEntry)
-  await recordInboxDecision(ctx.supabase, extractionSnapshot, {
+  await recordInboxDecision(extractionSnapshot, {
     journal_entry_id: journalEntry.id,
     fields: bookedTotals(postedLines),
     lines: postedLines,
   }, ctx.userId, checks)
   if (bankSnapshot && bookedTransactionId) {
-    await recordDecisions(ctx.supabase, bankSnapshot, [{
+    await recordDecisions(bankSnapshot, [{
       transactionId: bookedTransactionId,
       final: finalFromLines(journalEntry.id, postedLines),
       checks,

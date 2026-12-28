@@ -29,8 +29,9 @@
  *     like its template lines, and change through `one_off_items` alone. A
  *     change read or proposed before the schedule created another invoice is
  *     refused (expected_generated_count): it would bill their lines again. So
- *     is one made from other one-off lines than wait now
- *     (expected_one_off_revision): it would take them off.
+ *     is one made from other one-off lines than wait now, or from another
+ *     currency (expected_one_off_revision): it would take them off, or bill
+ *     its lines as the same numbers in the new one.
  *
  * The dashboard routes (app/api/invoices/recurring) keep their own envelope
  * and enforce the same rules with the same helpers (recurring-run-date,
@@ -58,6 +59,8 @@ import {
   DRAFT_LINE_NEEDS_PERIOD_MESSAGE,
   RECURRING_ARTICLE_INVALID_MESSAGE,
   draftLineNeedsPeriod,
+  oneOffPricesKeepCurrency,
+  oneOffPricesNotBilled,
   findForeignRecurringArticleIds,
   insertRecurringScheduleItems,
   splitScheduleLines,
@@ -224,21 +227,25 @@ function billedOneOffIds(row: { items?: Array<Record<string, unknown>> | null })
 }
 
 /**
- * Which one-off lines wait and which are billed: another value as soon as one
- * is added, replaced, billed or freed. The billed ones count, or a line added
- * and billed since would give back the value from before it.
+ * Which one-off lines wait, which are billed, and the currency a price is in:
+ * another value as soon as a line is added, replaced, billed or freed, or the
+ * currency is changed. The billed ones count, or a line added and billed since
+ * would give back the value from before it.
  */
-function oneOffRevision(row: { items?: Array<Record<string, unknown>> | null }): string {
+function oneOffRevision(row: { currency?: unknown; items?: Array<Record<string, unknown>> | null }): string {
   const lines = [waitingOneOffIds(row), billedOneOffIds(row)].map((ids) => ids.sort().join(',')).join('|')
-  return createHash('sha256').update(lines).digest('hex').slice(0, 16)
+  return `${createHash('sha256').update(lines).digest('hex').slice(0, 16)}-${row.currency}`
 }
 
-/** The refusal of a change made before a run, or from other one-off lines than the ones waiting. */
+/** Whether a change was made from this revision. A proposal staged before the currency counted has the lines' part alone. */
+const madeFrom = (expected: string, revision: string) => expected === revision || revision.startsWith(`${expected}-`)
+
+/** The refusal of a change made before a run, or from other one-off lines or another currency than now. */
 function oneOffLinesChanged(): Failure {
   return refused(
     'expected_one_off_revision',
-    'En körning av schemat har startat, eller så har dess engångsrader ändrats, sedan förslaget gjordes. En rad som lagts till kan då försvinna, eller en rad hamna på fel faktura. Inget ändrades. Gör ett nytt förslag.',
-    'A run of the schedule has started, or its one-off lines have changed, since it was read, so the change could remove a line added since, or bill one on the wrong invoice. Nothing was changed: read the schedule again and send every line its next invoice should have.',
+    'En körning av schemat har startat, eller så har dess engångsrader eller valuta ändrats, sedan förslaget gjordes. En rad som lagts till kan då försvinna, eller en rad få fel pris eller hamna på fel faktura. Inget ändrades. Gör ett nytt förslag.',
+    'A run of the schedule has started, or its one-off lines or currency have changed, since it was read, so the change could remove a line added since, or bill one in the wrong currency or on the wrong invoice. Nothing was changed: read the schedule again and send every line its next invoice should have.',
   )
 }
 
@@ -552,7 +559,7 @@ export async function updateRecurringSchedule(
 
   const currentLines = listedLines(current)
   const revision = oneOffRevision(current)
-  if (input.expected_one_off_revision !== undefined && input.expected_one_off_revision !== revision) {
+  if (input.expected_one_off_revision !== undefined && !madeFrom(input.expected_one_off_revision, revision)) {
     return oneOffLinesChanged()
   }
 
@@ -594,6 +601,19 @@ export async function updateRecurringSchedule(
         'period_start',
         DRAFT_LINE_NEEDS_PERIOD_MESSAGE,
         'A draft invoice of the schedule has a one-off line that needs period_start, and would leave it waiting without one if it is removed. First send the draft, or remove both the draft and the line (one_off_items).',
+      )
+    }
+  }
+
+  if (fieldChanges.currency !== undefined && fieldChanges.currency !== current.currency) {
+    const notBilled = await oneOffPricesNotBilled(supabase, companyId, current.items, { replaced: Boolean(oneOffItems) })
+    if (notBilled.error) return failed(notBilled.error)
+    if (notBilled.descriptions.length > 0) {
+      const { messageSv, messageEn } = oneOffPricesKeepCurrency(notBilled.descriptions, current.currency)
+      return refused(
+        'currency',
+        messageSv,
+        `${messageEn} Or send one_off_items in the same change: it gives the lines that wait their new prices, or removes them ([]), but not a line on a draft invoice.`,
       )
     }
   }

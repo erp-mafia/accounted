@@ -19,6 +19,8 @@
  */
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
+import type { Transaction } from '@/types'
 
 interface TxLike {
   id: string
@@ -189,15 +191,18 @@ async function readPostedAnchors(
   const ids = [...new Set([tx.journal_entry_id, ...linkIds].filter((id): id is string => !!id))]
   if (ids.length === 0) return { pointer: null, linked: [] }
 
-  const { data: entries, error: entriesError } = await supabase
-    .from('journal_entries')
-    .select('id, status, source_type, source_id, voucher_series, voucher_number')
-    .eq('company_id', companyId)
-    .in('id', ids)
+  // Sliced: a split row names more verifikat than one request's URL holds.
+  const { data: entries, error: entriesError } = await readInSlices<PostedAnchor & { status: string }>(ids, (slice) =>
+    supabase
+      .from('journal_entries')
+      .select('id, status, source_type, source_id, voucher_series, voucher_number')
+      .eq('company_id', companyId)
+      .in('id', slice),
+  )
   if (entriesError) return 'read_error'
 
   const posted = new Map(
-    ((entries ?? []) as Array<PostedAnchor & { status: string }>)
+    entries
       .filter((entry) => entry.status === 'posted')
       .map((entry) => [entry.id, entry]),
   )
@@ -390,6 +395,9 @@ export interface BankRowRefusal {
   undo: BankRowUndo | null
 }
 
+/** What an open row says of itself: its currency, and the texts a payment's id can stand in. */
+export type OpenedBankRow = Pick<Transaction, 'currency' | 'description' | 'original_description' | 'reference' | 'end_to_end_id'>
+
 /**
  * What a door that books a NEW verifikat on a bank row may do with the row
  * (decideBankRowRebooking):
@@ -401,8 +409,8 @@ export interface BankRowRefusal {
  *     says the booking is the row's own, so the door may offer to reverse it.
  */
 export type BankRowRebooking =
-  /** `currency`: read by decideBankRowRebookingById, for a door that takes kronor rows only. */
-  | { outcome: 'open'; currency?: string | null }
+  /** `row`: read by decideBankRowRebookingById, for a door that holds only the row's id. */
+  | { outcome: 'open'; row?: OpenedBankRow }
   | { outcome: 'replace'; journalEntryId: string; voucher: string | null }
   | BankRowRefusal
 
@@ -504,7 +512,7 @@ export async function decideBankRowRebookingById(
 ): Promise<BankRowRebooking> {
   const { data, error } = await supabase
     .from('transactions')
-    .select('id, currency, journal_entry_id, reconciliation_method, is_ignored, transaction_voucher_links(journal_entry_id, role)')
+    .select('id, currency, description, original_description, reference, end_to_end_id, journal_entry_id, reconciliation_method, is_ignored, transaction_voucher_links(journal_entry_id, role)')
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -513,7 +521,7 @@ export async function decideBankRowRebookingById(
   }
   if (!data) return { outcome: 'open' }
   const rebooking = await decideBankRowRebooking(supabase, companyId, data as GatedBankRow, opts)
-  return rebooking.outcome === 'open' ? { ...rebooking, currency: (data as { currency?: string | null }).currency } : rebooking
+  return rebooking.outcome === 'open' ? { ...rebooking, row: data as unknown as OpenedBankRow } : rebooking
 }
 
 /**

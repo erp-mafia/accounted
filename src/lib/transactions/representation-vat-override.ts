@@ -187,7 +187,7 @@ const NOT_APPLICABLE_TEXT: Record<RepresentationNotApplicableReason, { sv: strin
  * sent to book without it.
  */
 const UNDERLAG_UNREAD_TEXT = {
-  sv: 'Kvittot är inte läst än, eller inte så långt att avdraget kan räknas: valutan eller momsen saknas eller går inte att tolka (till exempel valutan "kr", som även danska, norska och isländska kronor skrivs med). Försök igen när det är läst, eller låt en person bokföra det. Är läsningen fel kan den rättas (gnubok_set_inbox_extracted_data för ett kvitto i inkorgen); en person bekräftar den.',
+  sv: 'Kvittot är inte läst ännu, eller inte så långt att avdraget kan räknas: valutan eller momsen saknas eller går inte att tolka (till exempel valutan "kr", som även danska, norska och isländska kronor skrivs med). Försök igen när det är läst, eller låt en person bokföra det. Är läsningen fel kan den rättas (gnubok_set_inbox_extracted_data för ett kvitto i inkorgen); en person bekräftar den.',
   en: 'The receipt is not read yet, or not far enough to compute the deduction: its currency or VAT is missing or cannot be told (such as the currency "kr", which Danish, Norwegian and Icelandic krona are written with too). Try again once it is read, or let a person book it. If the reading is wrong it can be corrected (gnubok_set_inbox_extracted_data for a receipt in the inbox); a person confirms it.',
 }
 

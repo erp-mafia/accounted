@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  canChoosePayer,
   clientAccessState,
   hasFullAccess,
   teamLicenceFrom,
@@ -101,21 +100,12 @@ describe('clientAccessState', () => {
   })
 })
 
-describe('hasFullAccess and canChoosePayer', () => {
+describe('hasFullAccess', () => {
   it('counts an ask as full access only while the byrå licence holds', () => {
     const requested = { kind: 'requested' as const, requestedAt: null }
     expect(hasFullAccess(requested, TEST)).toBe(true)
     expect(hasFullAccess(requested, NONE)).toBe(false)
     expect(hasFullAccess({ kind: 'free' }, TEST)).toBe(false)
     expect(hasFullAccess({ kind: 'byra', from: null }, NONE)).toBe(true)
-  })
-
-  it('opens the choice only where nothing is paid yet', () => {
-    expect(canChoosePayer({ kind: 'test', endsAt: '' })).toBe(true)
-    expect(canChoosePayer({ kind: 'free' })).toBe(true)
-    expect(canChoosePayer({ kind: 'requested', requestedAt: null })).toBe(true)
-    expect(canChoosePayer({ kind: 'byra', from: null })).toBe(false)
-    expect(canChoosePayer({ kind: 'company' })).toBe(false)
-    expect(canChoosePayer({ kind: 'agreement' })).toBe(false)
   })
 })

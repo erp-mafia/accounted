@@ -29,7 +29,7 @@ import { expectedRotRutPayoutAmount } from '@/lib/invoices/rot-rut-payout-matchi
 import { loadOpenRotRutPayoutRequests } from '@/lib/invoices/open-rot-rut-payout-requests'
 import { PICKER_LIMIT, loadOpenInvoicesForMatch } from '@/lib/invoices/open-invoice-search'
 import { invoiceStatusDisplay } from '@/lib/invoices/status-display'
-import { invoiceNumberOf } from '@/lib/invoices/display'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { effectiveInvoiceStatus } from '@/lib/invoices/overdue'
 import { supplierInvoicePaymentDisplay } from '@/lib/supplier-invoices/payment-state-display'
 import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'

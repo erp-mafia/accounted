@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
 import {
+  accountInCategorySearch,
   buildPurchaseCategorySearchIndex,
   foldSearchText,
   searchPurchaseCategories,
@@ -97,5 +98,24 @@ describe('searchPurchaseCategories', () => {
     expect(searchPurchaseCategories(SV, '')).toEqual([...PURCHASE_CATEGORY_CODES])
     expect(searchPurchaseCategories(SV, '   ')).toEqual([...PURCHASE_CATEGORY_CODES])
     expect(searchPurchaseCategories(SV, 'zzzz')).toEqual([])
+  })
+})
+
+describe('accountInCategorySearch', () => {
+  it('reads an account number, alone or with its name as the chart of accounts writes it', () => {
+    expect(accountInCategorySearch('4515')).toBe('4515')
+    expect(accountInCategorySearch('  4515 ')).toBe('4515')
+    expect(accountInCategorySearch('4515 Inköp av varor från annat EU-land, 25 %')).toBe('4515')
+    expect(accountInCategorySearch('4515: varor')).toBe('4515')
+  })
+
+  it('is null for a category, a half-typed number, a longer number and a number inside words', () => {
+    for (const query of ['', '   ', 'taxi', '451', '45150', 'konto 4515', '25 %', 'm365']) {
+      expect(accountInCategorySearch(query), query).toBeNull()
+    }
+  })
+
+  it('answers what the category search cannot: an account number matches no category', () => {
+    for (const index of [SV, EN]) expect(searchPurchaseCategories(index, '4515')).toEqual([])
   })
 })

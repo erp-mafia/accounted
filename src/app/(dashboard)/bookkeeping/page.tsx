@@ -29,6 +29,7 @@ import { resolveInitialMode } from '@/lib/ui-state/client'
 import { useToast } from '@/components/ui/use-toast'
 import { PlusIcon, RectangleGroupIcon, SparklesIcon } from '@/components/icons'
 import { PageHeader } from '@/components/ui/page-header'
+import { useHeaderFailure } from '@/components/ui/row-failure'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { JournalEntry, JournalEntryLine } from '@/types'
 import { useViewerLock } from '@/components/ui/viewer-lock'
@@ -55,6 +56,9 @@ interface NextVoucher {
 
 export default function BookkeepingPage() {
   const { toast } = useToast()
+  // A Kopiera that cannot read its source says so on the top bar, where the
+  // new entry opens, not in a toast (convention 17).
+  const { failure: headerFailure, fail: failHeader, clear: clearHeaderFailure } = useHeaderFailure()
   const router = useRouter()
   const searchParams = useSearchParams()
   const { canWrite, lockedTitle } = useViewerLock()
@@ -120,16 +124,13 @@ export default function BookkeepingPage() {
     setShowNewEntry(true)
     setCopyPrefill(null)
     setIsLoadingCopy(true)
+    clearHeaderFailure()
 
     fetch(`/api/bookkeeping/journal-entries/${copyFromId}`)
       .then((res) => res.json())
       .then(({ data, error }: { data?: JournalEntry; error?: string }) => {
         if (error || !data) {
-          toast({
-            title: t('copy_failed_title'),
-            description: error || t('copy_source_missing'),
-            variant: 'destructive',
-          })
+          failHeader(`${t('copy_failed_title')}: ${error || t('copy_source_missing')}`)
           return
         }
         const lines = copyEntryLines((data.lines || []) as JournalEntryLine[])
@@ -142,11 +143,7 @@ export default function BookkeepingPage() {
         })
       })
       .catch(() => {
-        toast({
-          title: t('copy_failed_title'),
-          description: t('copy_fetch_failed'),
-          variant: 'destructive',
-        })
+        failHeader(`${t('copy_failed_title')}: ${t('copy_fetch_failed')}`)
       })
       .finally(() => {
         setIsLoadingCopy(false)
@@ -154,7 +151,7 @@ export default function BookkeepingPage() {
         // same entry's Kopiera button again re-fires this effect.
         replaceWithout('copy_from')
       })
-  }, [copyFromId, toast, replaceWithout])
+  }, [copyFromId, replaceWithout, clearHeaderFailure, failHeader, t])
 
   // React to the skattekonto deep link the same way: consume the staged
   // payload (single-use, sessionStorage; the URL carries only the opaque id),
@@ -278,6 +275,7 @@ export default function BookkeepingPage() {
     <div className="space-y-8">
       <PageHeader
         title={tNav('v3_vouchers')}
+        failure={headerFailure}
         // One muted line on the series (design.md convention 2): the
         // numbers it runs through, whether it is unbroken, and the share no
         // person booked. Voucher numbers are the company's data.

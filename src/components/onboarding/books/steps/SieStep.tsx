@@ -11,6 +11,7 @@ import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useCompanySettings } from '@/components/settings/useSettings'
 import { BRANCH_PROVIDERS } from '@/lib/onboarding-journey/branch'
 import { SIE_FIRST_PROVIDERS } from '@/lib/onboarding-books/reducer'
+import { takesNewConnections } from '@/lib/providers/catalog'
 import { defaultOpeningBalanceSeries } from '@/lib/import/opening-balance-defaults'
 import { resolveOnboardingMappings } from '@/lib/onboarding-books/mappings'
 import { obsAccountsOf } from '@/lib/import/sie-preview-mappings'
@@ -132,6 +133,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
 
   const provName = useMemo(() => BRANCH_PROVIDERS.find((p) => p.id === regProvider)?.name ?? null, [regProvider])
   const sieFirst = SIE_FIRST_PROVIDERS.has(state.provider ?? '')
+  const fileOnly = !takesNewConnections(state.provider ?? '')
 
   /* ── parse ───────────────────────────────────────────────────────── */
   const parseOne = useCallback(async (file: File, id: string) => {
@@ -510,11 +512,20 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
         {doneView ? (
           <BooksOnward ctx={ctx} bringIntoView />
         ) : (
-          <p className="jny-qsub">{sieFirst ? t('sie_sub_first', { provider: provName ?? '' }) : t('sie_sub')}</p>
+          <p className="jny-qsub">
+            {fileOnly ? tExport('file_only', { provider: provName ?? '' }) : sieFirst ? t('sie_sub_first', { provider: provName ?? '' }) : t('sie_sub')}
+          </p>
         )}
         {/* Where the file is in the old system, as the import page says it. */}
         {showDrop && state.provider === 'visma' ? <p className="jny-qsub">{tExport('help_visma')}</p> : null}
         {showDrop && state.provider === 'bokio' ? <p className="jny-qsub">{tExport('help_bokio')}</p> : null}
+        {showDrop && state.provider === 'bjornlunden' ? (
+          <p className="jny-qsub">
+            {tExport('help_bl_administration')}
+            <br />
+            {tExport('help_lundify')}
+          </p>
+        ) : null}
       </div>
 
       {showDrop ? (

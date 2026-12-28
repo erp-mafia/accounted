@@ -27,14 +27,16 @@ function normalizeDims(dims: Record<string, string> | undefined): Record<string,
  * the planted row at all). What the editor writes to a row by itself is no
  * edit (editorsOwnValue, the list the reading's rows are asked by too): the
  * reverse-charge sats it gives the row when reverse charge is switched on
- * after the plant.
+ * after the plant, and the sats of the country the invoice moved to
+ * (`ratesAbroad`).
  */
 export function plantedRowTouched(
   row: SupplierInvoiceLineItem,
   snapshot: SupplierInvoiceLineItem,
+  ratesAbroad?: readonly number[] | null,
 ): boolean {
   const edited = (field: keyof SupplierInvoiceLineItem, differs: boolean) =>
-    differs && !editorsOwnValue(field, row, snapshot)
+    differs && !editorsOwnValue(field, row, snapshot, undefined, ratesAbroad)
   if (edited('amount', (row.amount || 0) !== (snapshot.amount || 0))) return true
   if (edited('description', (row.description || '') !== (snapshot.description || ''))) return true
   if (edited('vat_rate', (row.vat_rate ?? null) !== (snapshot.vat_rate ?? null))) return true

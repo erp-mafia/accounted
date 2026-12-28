@@ -77,6 +77,7 @@ describe('the Granskning preview of a registered supplier invoice', () => {
     const { mode: _mode, ...conversion } = PREVIEW
     const html = render(conversion)
     expect(html).not.toContain('preview_registered_voucher_lines')
-    expect(html).toContain('Föreslagen kontering')
+    // The test's t answers with the key: the generic table's caption is pending.proposed_kontering.
+    expect(html).toContain('proposed_kontering')
   })
 })

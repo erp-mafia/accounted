@@ -52,7 +52,7 @@ export interface VatCheckGapInput {
  */
 export interface VatCheckReviewInputs {
   declaration: Pick<VatDeclaration, 'rutor'> &
-    Partial<Pick<VatDeclaration, 'rcInputAccountTotals' | 'rcBasisByRate' | 'revenueAccountsWithoutRuta' | 'vatAccountsWithoutRuta' | 'rcDeductionShareStated' | 'vmbOutputVatByRate' | 'negativeVinstmarginal'>>
+    Partial<Pick<VatDeclaration, 'rcInputAccountTotals' | 'rcBasisByRate' | 'revenueAccountsWithoutRuta' | 'vatAccountsWithoutRuta' | 'rcDeductionShareStated' | 'vmbOutputVatByRate' | 'negativeVinstmarginal' | 'assetSalesBookedTwice'>>
   gaps: ReadonlyArray<VatCheckGapInput> | null
 }
 
@@ -116,6 +116,10 @@ function fingerprintPayload(check: VatDeclarationCheck, inputs: VatCheckReviewIn
   }
   // Ruta 07 is 0 whenever this finding shows: the margin left out is its figure.
   if (check.code === 'VMB_NEGATIVE_MARGIN') payload.push(ore(declaration.negativeVinstmarginal))
+  // Only when it names any: a review made without them stands.
+  if (check.code === 'SALES_OUTPUT_VAT_SHORTFALL' && declaration.assetSalesBookedTwice?.length) {
+    payload.push(declaration.assetSalesBookedTwice.map(({ voucher, amount }) => `${voucher}:${ore(amount)}`).sort())
+  }
   if (check.code === 'REVENUE_ACCOUNT_WITHOUT_RUTA' || check.code === 'VAT_ACCOUNT_WITHOUT_RUTA') {
     const accounts = check.code === 'REVENUE_ACCOUNT_WITHOUT_RUTA'
       ? declaration.revenueAccountsWithoutRuta

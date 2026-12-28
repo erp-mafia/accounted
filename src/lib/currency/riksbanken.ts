@@ -39,6 +39,8 @@ const DEFAULT_RETRY_WAIT_MS = 800
 const DEFAULT_COOL_OFF_MS = 10_000
 const MAX_COOL_OFF_MS = 60_000
 const FAILURE_COOL_OFF_MS = 5000
+/** An answer takes well under a second. A person waits on this one with an invoice open, so a silent service is a failed one. */
+const ANSWER_LIMIT_MS = 10_000
 
 interface Observation {
   date: string
@@ -82,7 +84,7 @@ function startCoolOff(ms: number): void {
 
 async function riksbankenFetch(url: string): Promise<Response> {
   try {
-    return await fetch(url, RIKSBANKEN_REQUEST)
+    return await fetch(url, { ...RIKSBANKEN_REQUEST, signal: AbortSignal.timeout(ANSWER_LIMIT_MS) })
   } catch (error) {
     startCoolOff(FAILURE_COOL_OFF_MS)
     throw new RiksbankenUnavailableError(error instanceof Error ? error.message : String(error))
@@ -134,7 +136,10 @@ async function fetchWindow(seriesId: string, year: number): Promise<RateWindow> 
     throw new RiksbankenUnavailableError(`Failed to fetch exchange rate: ${response.status}`)
   }
 
-  const data: unknown = await response.json()
+  const data: unknown = await response.json().catch((error: unknown) => {
+    startCoolOff(FAILURE_COOL_OFF_MS)
+    throw new RiksbankenUnavailableError(error instanceof Error ? error.message : String(error))
+  })
   const observations: Observation[] = []
   if (Array.isArray(data)) {
     for (const item of data as Array<{ date?: unknown; value?: unknown }>) {

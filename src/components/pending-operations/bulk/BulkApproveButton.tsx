@@ -30,6 +30,7 @@ export function BulkApproveAllButton({
   onPress,
   canWrite,
   rejecting,
+  reading = false,
   title,
 }: {
   bulk: BulkApproval
@@ -39,6 +40,8 @@ export function BulkApproveAllButton({
   canWrite: boolean
   /** A rejection is running on the page: the approval waits for it. */
   rejecting: boolean
+  /** The rest of the queue is being read before it can approve all of it. */
+  reading?: boolean
   /** Why it is locked, for a reader. */
   title?: string
 }) {
@@ -49,8 +52,8 @@ export function BulkApproveAllButton({
     <Button
       ref={topRef}
       size="toolbar"
-      disabled={!canWrite || committing || rejecting}
-      loading={committing && runFrom === 'top'}
+      disabled={!canWrite || committing || rejecting || reading}
+      loading={reading || (committing && runFrom === 'top')}
       title={title}
       aria-expanded={armedFrom === 'top'}
       aria-keyshortcuts={armedFrom === 'top' ? 'Enter' : undefined}

@@ -174,7 +174,7 @@ describe('buildInvoiceWriteData: per-invoice VAT treatment', () => {
   })
 
   describe('draft edits', () => {
-    const storedExport: InvoiceVatOverride = { vat_treatment: 'export', delivery_country: 'NO' }
+    const storedExport: InvoiceVatOverride = { vat_treatment: 'export', delivery_country: 'NO', vat_registration_id: null }
 
     it('keeps the stored statement when the edit does not mention it', async () => {
       const result = await build(swedishBuyer, { items: [{ ...goodsLine, vat_rate: 0 }] }, { existingVatOverride: storedExport })
@@ -305,7 +305,7 @@ describe('buildInvoiceWriteData: domestic reverse charge for construction servic
   })
 
   it('a draft edit that does not mention it keeps it; null clears it back to Swedish VAT', async () => {
-    const stored: InvoiceVatOverride = { vat_treatment: 'reverse_charge_domestic', delivery_country: null }
+    const stored: InvoiceVatOverride = { vat_treatment: 'reverse_charge_domestic', delivery_country: null, vat_registration_id: null }
     const kept = await build(swedishBuyer, { items: [{ ...workLine }] }, { existingVatOverride: stored })
     expect(kept).toMatchObject({
       ok: true,

@@ -24,6 +24,7 @@ export const REFERENCE_KINDS = [
   'ref:suppliers',
   'ref:articles',
   'ref:employees',
+  'ref:vat-registrations',
 ] as const
 
 export type ReferenceKind = (typeof REFERENCE_KINDS)[number]
@@ -68,6 +69,8 @@ export const refKeys = {
     includeInactive = false,
   ): Key<'ref:employees', [boolean]> =>
     companyId ? (['ref:employees', companyId, includeInactive] as const) : null,
+  vatRegistrations: (companyId: string | null): Key<'ref:vat-registrations'> =>
+    companyId ? (['ref:vat-registrations', companyId] as const) : null,
 }
 
 const KIND_SET: ReadonlySet<string> = new Set(REFERENCE_KINDS)

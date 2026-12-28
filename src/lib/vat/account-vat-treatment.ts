@@ -222,6 +222,14 @@ export function vatRateFromLabel(label: string): 0.25 | 0.12 | 0.06 | null {
 }
 
 /**
+ * The words a kontoplan names a contra account with. Labels are typed by hand,
+ * so the word also comes misspelled ("Mottkonto"), shortened ("Motkto") and
+ * split ("Mot konto"). Split, it counts only where the label begins with it:
+ * "mot" is also a preposition ("Inköp varor EU mot kontokort").
+ */
+const CONTRA_ACCOUNT = /mott?(?:konto|kto|post)|^mott?[\s-]+konto(?![a-zåäö])/
+
+/**
  * Words that say a class 3 account is NOT a domestic taxable sale even when
  * its label names a Swedish rate: exempt, zero-rated export, a supply taxed
  * elsewhere in the union or by the buyer, or a margin scheme. The specific
@@ -263,7 +271,7 @@ export function suggestVatTreatment(
   // because such a name repeats the basis account's own words: "Motkonto
   // beskattningsunderlag import" would otherwise read as the ruta 50 account
   // and subtract its own credit from the box it was meant to fill.
-  if (/motkonto/.test(name)) return null
+  if (CONTRA_ACCOUNT.test(name)) return null
   const percent = vatRateFromLabel(name)
   const rate = percent ?? 0.25
 

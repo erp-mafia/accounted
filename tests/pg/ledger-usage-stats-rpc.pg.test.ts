@@ -241,6 +241,13 @@ describe('normalize_counterparty_key', () => {
     return res.rows[0].key as string
   }
 
+  it.each(['Ekängens Gård AB', 'Föräldraföreningen Ek. för.', 'Stiftelsen Åhörab', 'Brf Ekåsen', 'Café Abé HB'])(
+    'draws the same line as normalizeCounterpartyName around å, ä, ö and é: %s',
+    async (name) => {
+      expect(await normalize(name)).toBe(normalizeCounterpartyName(name))
+    },
+  )
+
   it('mirrors normalizeCounterpartyName for the splinter cases', async () => {
     // Payment-rail prefix + trailing date.
     expect(await normalize('KLARNA AB 2026-07-01')).toBe('klarna')

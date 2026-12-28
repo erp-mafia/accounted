@@ -21,11 +21,14 @@ import { EditorEmailPreview, type EmailTextOverride } from './EditorEmailPreview
 import { EditorStatusLine } from './EditorStatusLine'
 import { EditorSection } from './EditorSection'
 import { SendConfirmDialog, type ConfirmVoucher } from './SendConfirmDialog'
+import { NoMailDomainsNotice } from '@/components/invoices/NoMailDomainsNotice'
+import { EditCustomerDialog } from '@/components/customers/EditCustomerDialog'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import type { InvoiceAttachmentFile } from '@/components/invoices/InvoiceAttachmentsSection'
 import { offersInvoiceAttachments } from '@/lib/invoices/invoice-attachment-limits'
 import { useInvoicePdfPreview } from './use-editor-previews'
 import { buildSummaryVatLines } from '@/lib/invoices/editor/summary-vat'
+import { registrationSalePurposeOf } from '@/lib/invoices/registration-vat-rules'
 import {
   CHANNEL_BLOCK_KEYS,
   emailPreviewBlock,
@@ -65,7 +68,7 @@ import { RowNumberInput } from '@/components/invoices/RowNumberInput'
 import { rowNumberText } from '@/lib/invoices/editor/row-number'
 import { creditBooksOriginalFirst, creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
 import { isEntityType } from '@/lib/company/entity-type'
-import { EMAIL_PATTERN, parseInvoiceRecipientText } from '@/lib/invoices/email-recipients'
+import { EMAIL_PATTERN, parseInvoiceRecipientText, resolveInvoiceEmailRecipients } from '@/lib/invoices/email-recipients'
 import { hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
@@ -155,6 +158,9 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   // A create or send that failed with nothing saved says so in the confirm's footer (DialogFailure).
   const [confirmFailure, setConfirmFailure] = useDialogFailure(confirmIntent !== null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isEditCustomerOpen, setIsEditCustomerOpen] = useState(false)
+  // The preview prints the customer's card: bumped when it is saved from here.
+  const [previewRefreshKey, setPreviewRefreshKey] = useState(0)
   // Bilagor picked in the confirm (#79): linked once the send has created the credit note.
   const [stagedAttachments, setStagedAttachments] = useState<InvoiceAttachmentFile[]>([])
   // A begäran om utbetalning that carries the invoice (rot, rut, grön teknik):
@@ -358,7 +364,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
           email_body: emailOverride?.body ?? null,
         })
       : null
-  const pdf = useInvoicePdfPreview(previewBody)
+  const pdf = useInvoicePdfPreview(previewBody, previewRefreshKey)
   // The full credit mirrors the öresavrundning the original's issue booked,
   // or will book when the credit books it first (creditPreviewIssueOre).
   // Preview only: the credit decides again when it books. null while the
@@ -617,6 +623,9 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
     vatRegistered: companySettings?.vat_registered !== false,
     groups: Array.from(vatByRate.entries()).map(([rate, group]) => ({ rate, ...group })),
     treatment: invoice.vat_treatment,
+    registrationSale: invoice.vat_registration_id
+      ? registrationSalePurposeOf(invoice.vat_treatment_override ?? null)
+      : null,
   })
   // The original's status as the invoice list and its own page show it
   // (lib/invoices/status-display.ts invoiceRowStatus).
@@ -966,6 +975,29 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
             ? { kind: 'staged', files: stagedAttachments, onChange: setStagedAttachments }
             : null
         }
+        extra={
+          confirmChannel && customer ? (
+            <NoMailDomainsNotice
+              recipients={resolveInvoiceEmailRecipients({
+                to: customer.email ?? '',
+                configuredCc: companySettings?.invoice_email_cc_addresses,
+                configuredBcc: companySettings?.invoice_email_bcc_addresses,
+                customerCc: customer.invoice_email_cc_addresses,
+                customerBcc: customer.invoice_email_bcc_addresses,
+                additionalCc: isCompanyAdmin ? extraCc : [],
+              })}
+              byHand={confirmChannel !== 'email'}
+              onOpenCustomer={
+                isSubmitting
+                  ? undefined
+                  : () => {
+                      setConfirmIntent(null)
+                      setIsEditCustomerOpen(true)
+                    }
+              }
+            />
+          ) : null
+        }
         confirmLabel={confirmLabel}
         confirmDisabled={!canWrite || !creditReady || (confirmChannel === 'email' && isCompanyAdmin && extraCcError !== null)}
         busy={isSubmitting}
@@ -975,6 +1007,19 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
           else if (confirmIntent?.kind === 'send') void send(confirmIntent.channel)
         }}
       />
+
+      {/* The customer's card over the credit note: the quantities and the reason stay. */}
+      {customer && (
+        <EditCustomerDialog
+          customerId={customer.id}
+          open={isEditCustomerOpen}
+          onOpenChange={setIsEditCustomerOpen}
+          onSaved={(saved) => {
+            setInvoice((current) => current && { ...current, customer: saved })
+            setPreviewRefreshKey((key) => key + 1)
+          }}
+        />
+      )}
     </>
   )
 }

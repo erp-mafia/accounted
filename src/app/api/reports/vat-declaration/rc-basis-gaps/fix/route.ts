@@ -139,7 +139,7 @@ export const POST = withRouteContext(
       errorResponseFromCode('VAT_RC_BASIS_NOTHING_MISSING', log, {
         requestId,
         messageSv:
-          'Verifikationen har redan rättats med storno, så det finns inget kvar att korrigera på den. ' +
+          'Verifikationen har redan rättats med storno, så det finns inget kvar att rätta på den. ' +
           'Ladda om sidan så uppdateras listan.',
         messageEn:
           'The voucher has already been reversed, so there is nothing to correct on it. ' +
@@ -163,7 +163,7 @@ export const POST = withRouteContext(
         requestId,
         messageSv:
           'Verifikationen är en momsredovisning. Den nollställer momskontona och ska inte ha något basbelopp, ' +
-          'så det finns inget att korrigera. Ladda om sidan så uppdateras listan.',
+          'så det finns inget att rätta. Ladda om sidan så uppdateras listan.',
         messageEn:
           'The voucher is a VAT settlement. It clears the VAT accounts and has no basis of its own, ' +
           'so there is nothing to correct. Reload the page to refresh the list.',
@@ -225,7 +225,7 @@ export const POST = withRouteContext(
           : {
               messageSv:
                 'Verifikationen har ingen fiktiv moms på 2614, 2624 eller 2634 som kräver basbelopp, ' +
-                'så det finns inget att korrigera.',
+                'så det finns inget att rätta.',
               messageEn:
                 'The voucher has no reverse-charge VAT on 2614, 2624 or 2634 that needs a basis, ' +
                 'so there is nothing to correct.',
@@ -266,7 +266,7 @@ export const POST = withRouteContext(
           requestId,
           messageSv:
             'Varor från leverantörer utanför EU hanteras som import (ruta 50/60-62), inte omvänd skattskyldighet. ' +
-            'Korrigera verifikationen manuellt med importmoms på 2615/4545.',
+            'Rätta verifikationen manuellt med importmoms på 2615/4545.',
           messageEn:
             'Goods from suppliers outside the EU are imports (boxes 50/60-62), not reverse charge. ' +
             'Correct the voucher by hand with import VAT on 2615/4545.',

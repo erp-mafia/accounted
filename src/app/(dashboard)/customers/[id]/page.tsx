@@ -19,12 +19,14 @@ import {
 import { AttnLine } from '@/components/ui/attn-line'
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
+import { DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
+import { PageMoreItem, PageMoreMenu } from '@/components/ui/page-more-menu'
 import { RecordAction, RecordHeader } from '@/components/ui/record-header'
 import { EditCustomerDialog } from '@/components/customers/EditCustomerDialog'
 import { CustomerMergeDialog } from '@/components/customers/CustomerMergeDialog'
 import type { CustomerMergeResult } from '@/lib/customers/merge-customers'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
-import { ArchiveBoxIcon, ArrowUturnLeftIcon, EyeIcon, EyeSlashIcon, TrashIcon } from '@/components/icons'
+import { ArchiveBoxIcon, ArrowsPointingInIcon, ArrowUturnLeftIcon, EyeIcon, EyeSlashIcon, TrashIcon } from '@/components/icons'
 import { useLocale } from 'next-intl'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage, getResponseErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -345,13 +347,16 @@ export default function CustomerDetailPage({
           }
           actions={<>
             <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={() => setIsEditOpen(true)}>{t('edit')}</RecordAction>
-            <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={() => setIsMergeOpen(true)} title={t('merge_tooltip')}>{t('merge')}</RecordAction>
-            {customer.archived_at ? (
-              <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={() => void setArchived(false)} loading={isArchiving} title={t('restore_tooltip')} icon={<ArrowUturnLeftIcon className="h-4 w-4" />}>{t('restore')}</RecordAction>
-            ) : (
-              <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={() => void setArchived(true)} loading={isArchiving} title={t('archive_tooltip')} icon={<ArchiveBoxIcon className="h-4 w-4" />}>{t('archive')}</RecordAction>
-            )}
-            <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={handleDelete} destructive icon={<TrashIcon className="h-4 w-4" />}>{t('delete')}</RecordAction>
+            <PageMoreMenu loading={isArchiving}>
+              <PageMoreItem canWrite={canWrite} onSelect={() => setIsMergeOpen(true)} title={t('merge_tooltip')} icon={<ArrowsPointingInIcon className="h-4 w-4" />}>{t('merge')}</PageMoreItem>
+              {customer.archived_at ? (
+                <PageMoreItem canWrite={canWrite} onSelect={() => void setArchived(false)} title={t('restore_tooltip')} icon={<ArrowUturnLeftIcon className="h-4 w-4" />}>{t('restore')}</PageMoreItem>
+              ) : (
+                <PageMoreItem canWrite={canWrite} onSelect={() => void setArchived(true)} title={t('archive_tooltip')} icon={<ArchiveBoxIcon className="h-4 w-4" />}>{t('archive')}</PageMoreItem>
+              )}
+              <DropdownMenuSeparator />
+              <PageMoreItem canWrite={canWrite} onSelect={handleDelete} destructive icon={<TrashIcon className="h-4 w-4" />}>{t('delete')}</PageMoreItem>
+            </PageMoreMenu>
           </>}
           failure={headerFailure.failure}
         />

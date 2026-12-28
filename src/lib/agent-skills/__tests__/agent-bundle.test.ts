@@ -35,7 +35,7 @@ describe('loadAgentsOverview', () => {
     enqueue({ data: null }) // peppol_access
     enqueue({ data: [{ predicate: 'vat_period' }, { predicate: 'vat_method' }, { predicate: 'board' }] }) // company_facts
     enqueue({ count: 2 }) // agreements
-    enqueue({ count: 5 }) // agent_memory
+    enqueue({ data: Array.from({ length: 5 }, (_, i) => ({ id: `m-${i}`, content: `Fact ${i}` })) }) // agent_memory
     enqueue({ count: 300 }) // document_attachments
     const overview = await loadAgentsOverview(supabase as never, 'company-a')
 

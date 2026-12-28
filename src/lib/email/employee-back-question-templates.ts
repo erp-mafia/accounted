@@ -24,12 +24,12 @@ const dayInWords = (iso: string) => IN_WORDS.format(new Date(`${iso}T12:00:00Z`)
 const employer = (data: EmployeeBackQuestionEmailData) => data.companyName || 'din arbetsgivare'
 
 export function generateEmployeeBackQuestionEmailSubject(): string {
-  return 'Är du tillbaka på jobbet idag?'
+  return 'Är du tillbaka på jobbet i dag?'
 }
 
 function body(data: EmployeeBackQuestionEmailData): string[] {
   return [
-    `Din frånvaro hos ${employer(data)} gällde till och med ${dayInWords(data.lastDay)}. Är du tillbaka på jobbet idag?`,
+    `Din frånvaro hos ${employer(data)} gällde till och med ${dayInWords(data.lastDay)}. Är du tillbaka på jobbet i dag?`,
     'Svara på din sida, det tar ett tryck. Svarar du inte räknas frånvaron som slut den dagen.',
   ]
 }

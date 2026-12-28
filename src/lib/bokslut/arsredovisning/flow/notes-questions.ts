@@ -24,13 +24,6 @@ export type NarrativePatch = z.input<typeof NarrativeUpdateSchema>
 
 export type NotesQuestionKey = 'long_term_debt' | 'securities_pledged' | 'contingent_liabilities' | 'parent_company'
 
-export const NOTES_QUESTION_KEYS = [
-  'long_term_debt',
-  'securities_pledged',
-  'contingent_liabilities',
-  'parent_company',
-] as const satisfies readonly NotesQuestionKey[]
-
 /** The completeness issue each question settles (completeness.ts, disclosureChecks). */
 export const NOTES_QUESTION_CODES: Readonly<Record<NotesQuestionKey, string>> = {
   long_term_debt: 'AR-NOTE-LONG-DEBT-UNCONFIRMED',

@@ -82,7 +82,7 @@ describe('årsredovisning of a year not closed yet', () => {
     expect(notClosed?.severity).toBe('error')
     expect(open.validation.ok).toBe(false)
     // The report is built from the books on every read: the close, then a page load, is what clears it.
-    expect(notClosed?.remediation).toMatch(/^Boka bokslutstransaktionerna, genomför bokslutet för räkenskapsåret och ladda sedan om sidan/)
+    expect(notClosed?.remediation).toMatch(/^Bokför bokslutstransaktionerna, genomför bokslutet för räkenskapsåret och ladda sedan om sidan/)
     expect(notClosed?.remediation).not.toMatch(/skapa (sedan )?om/i)
   })
 

@@ -225,6 +225,16 @@ describe('momspliktiga uttag och importunderlag', () => {
     // the 45xx accounts carry it to ruta 20-24.
     expect(suggestVatTreatment('4549', 'Motkonto beskattningsunderlag import')).toBeNull()
     expect(suggestVatTreatment('4598', 'Motkonto beräknad omvänd moms')).toBeNull()
+    // Charts type the word by hand. A SIE file named 4549 "Mottkonto ...", the
+    // account took import_goods, and ruta 50 came out negative.
+    for (const word of ['Mottkonto', 'Mot konto', 'Mot-konto', 'Motkto', 'Motpost', 'MOTKONTO', 'Momsmotkonto']) {
+      expect(suggestVatTreatment('4549', `${word} beskattningsunderlag import`), word).toBeNull()
+    }
+    // "mot" as a preposition names no motkonto.
+    expect(suggestVatTreatment('4055', 'Inköp varor EU mot kontokort'))
+      .toEqual({ treatment: 'reverse_charge_eu_goods', rate: 0.25 })
+    expect(suggestVatTreatment('3060', 'Försäljning mot postförskott 25 % moms'))
+      .toEqual({ treatment: 'standard_25', rate: 0.25 })
     // The account it counters still reads as the basis.
     expect(suggestVatTreatment('4545', 'Beskattningsunderlag vid import 25 %'))
       .toEqual({ treatment: 'import_goods', rate: 0.25 })

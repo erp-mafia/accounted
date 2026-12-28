@@ -4,10 +4,9 @@ import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { pinnedApprovalClient } from '@/lib/pending-operations/approval-client'
 import { recordAppApproval } from '@/lib/pending-operations/record-app-approval'
 import { bookkeepingErrorResponse, AccountsNotInChartError, ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { hasErrorEntry } from '@/lib/errors/structured-errors'
-import { personRefusalText, stripAgentWording } from '@/lib/pending-operations/approval-refusal'
+import { personRefusalText, refusalForPerson } from '@/lib/pending-operations/approval-refusal'
 import { commitRefusalAnswer } from '@/lib/pending-operations/refusal-answer'
 import type { PendingOperation } from '@/types'
 import { z } from 'zod'
@@ -144,7 +143,6 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         rawError: result.error,
         status,
       })
-      const cleaned = stripAgentWording(result.error)
       const authored = personRefusalText(result.error)
       const operationStatus = result.operation_status
       if (result.code && hasErrorEntry(result.code)) {
@@ -163,7 +161,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       }
       return NextResponse.json(
         {
-          error: authored ?? getErrorMessage(cleaned || null, { statusCode: status }),
+          error: refusalForPerson(result.error, status),
           ...(operationStatus ? { operation_status: operationStatus } : {}),
         },
         { status }

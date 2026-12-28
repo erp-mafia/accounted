@@ -299,6 +299,12 @@ describe('syncDraftVatHeadersForCustomer', () => {
     expect(mock.findCall('invoices', 'update')).toBeUndefined()
   })
 
+  it('never reads a draft under a VAT registration in another country: it states its own kind of sale', async () => {
+    mock.enqueueMany([{ data: validatedFr }, { data: [] }])
+    expect(await syncDraftVatHeadersForCustomer(supabase, 'company-1', 'customer-1')).toBe(0)
+    expect(mock.findCalls('invoices', 'is')).toContainEqual(['vat_registration_id', null])
+  })
+
   describe('a draft that states its own treatment (#2906)', () => {
     it('keeps a stated goods export whatever the customer turns into', async () => {
       mock.enqueueMany([

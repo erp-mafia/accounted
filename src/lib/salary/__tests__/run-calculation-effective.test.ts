@@ -224,6 +224,15 @@ describe('runSalaryCalculation: run totals use the effective figures', () => {
     expect(rosterWrite(mock)).toMatchObject({ tax_withheld: 7000, net_salary: 23000, avgifter_amount: 9426 })
   })
 
+  it('keeps no avgifter on the semesteravsättning of pay adjusted to no avgiftsunderlag', async () => {
+    vi.mocked(calculateSalary).mockReturnValue(engineResult() as never)
+    const mock = client([rosterRow({ avgifter_amount_override: 0, avgifter_basis_override: 0 })])
+
+    expect((await calculate(mock)).ok).toBe(true)
+    expect(rosterWrite(mock)).toMatchObject({ vacation_accrual: 3600, vacation_accrual_avgifter: 0 })
+    expect(runTotalsWrite(mock)).toMatchObject({ total_avgifter: 0, total_employer_cost: 33600 })
+  })
+
   it('ignores an avgifter override on an F-skatt row, as the AGI and the booking do', async () => {
     vi.mocked(calculateSalary).mockReturnValue(
       engineResult({
@@ -411,7 +420,7 @@ describe('runSalaryCalculation: regionalt stöd per employee', () => {
     async function correction(ticks: boolean[], correctedParams: Record<string, unknown>, enabled = true) {
       const mock = client(roster(ticks))
       mock.setTable('company_settings', { data: { salary_regional_support: enabled } })
-      const corrected = { calculation_params: correctedParams, rows: ticks.map((_, i) => ({ employee_id: `emp-${i + 1}` })) }
+      const corrected = { calculation_params: correctedParams, rows: ticks.map((_, i) => ({ employee_id: `emp-${i + 1}`, avgifter_basis: 30000, avgifter_category: 'standard' })) }
       const run = { ...RUN, is_correction: true, corrects_run_id: 'run-0' }
       // The run, the chain of corrected runs (late-days.ts), then the rest.
       mock.setTable(

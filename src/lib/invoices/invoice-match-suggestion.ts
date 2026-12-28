@@ -35,6 +35,7 @@ import {
 import { resolveTransactionAmountSek } from '@/lib/transactions/booking-duplicate-detection'
 import type { Logger } from '@/lib/logger'
 import { invoiceMatchSide } from '@/lib/transactions/invoice-match-side'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { MATCHABLE_INVOICE_STATUSES, MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 
 /** The `transactions` columns the intercept reads. */
@@ -335,6 +336,7 @@ export async function findInvoiceMatchSuggestion(
     type CandidateRow = {
       id: string
       invoice_number: string | null
+      external_invoice_number: string | null
       invoice_date: string
       due_date: string | null
       remaining_amount: number | null
@@ -345,7 +347,7 @@ export async function findInvoiceMatchSuggestion(
       customer: { name?: string } | null
     }
     const CANDIDATE_COLUMNS =
-      'id, invoice_number, invoice_date, due_date, remaining_amount, total, currency, total_sek, exchange_rate, customer:customers(name)'
+      'id, invoice_number, external_invoice_number, invoice_date, due_date, remaining_amount, total, currency, total_sek, exchange_rate, customer:customers(name)'
     const openInvoiceCandidates: CandidateRow[] = []
     /** Same-unit re-check: drops any row the SQL sweep let through. */
     const comparable = (row: CandidateRow) =>
@@ -434,7 +436,7 @@ export async function findInvoiceMatchSuggestion(
             const reasonOcr = namedByReference.has(inv.id)
             return {
               invoice_id: inv.id,
-              invoice_number: inv.invoice_number,
+              invoice_number: invoiceNumberOf(inv),
               invoice_date: inv.invoice_date,
               remaining_amount: inv.remaining_amount ?? inv.total,
               currency: inv.currency,

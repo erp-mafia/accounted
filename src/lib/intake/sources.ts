@@ -225,18 +225,6 @@ export function intakeSourceFromChannel(channel: string | null | undefined): Int
   }
 }
 
-/**
- * processing_history payload.channel to the canonical door. DocumentIngested
- * and DocumentDuplicateSkipped carry the inbox source values; approvals and
- * BYO extraction carry 'mcp' or 'app'. 'app' is a person acting in the
- * dashboard on something that already arrived, not a door: null.
- */
-export function intakeSourceFromProcessingChannel(channel: string | null | undefined): IntakeSourceId | null {
-  if (channel === 'mcp') return 'mcp'
-  if (channel === 'app') return null
-  return intakeSourceFromInboxSource(channel)
-}
-
 export interface InboxItemIntakeInput {
   source: string | null | undefined
   channel_context?: { intake_source?: unknown; channel?: unknown } | null

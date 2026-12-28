@@ -9,6 +9,12 @@ import {
 } from '@/lib/reconciliation/schemas'
 import { matchPairs } from '@/lib/reconciliation/actions'
 
+// One bank row linked to MAX_BANK_ROW_VOUCHER_LINKS verifikat
+// (lib/reconciliation/limits.ts) sends its events after the links are written:
+// longer than the platform's 60 s default on a slow minute, and a request cut
+// off there leaves a finished link half announced.
+export const maxDuration = 300
+
 const ReconciliationLinksBodySchema = z
   .object({
     ...reconciliationLinksBodyFields,

@@ -12,15 +12,24 @@ import {
 /**
  * Regler (UI v2 PR 5): the pure view of a
  * counterparty template as a rule. The row is categorization_templates; this
- * module derives the ladder position, the origin, the direction and the
- * "when → then" tokens the pages translate. No database access, so both the
+ * module derives the origin, the direction and its two accounts, and what a
+ * hit asks for. No database access, so both the
  * API and the client components share it.
  */
 
 export type RuleMode = 'proposed' | 'propose' | 'auto' | 'paused'
 
-/** The steps of the trust ladder, in order. Paused sits beside step 2. */
-export const RULE_LADDER: readonly RuleMode[] = ['proposed', 'propose', 'auto'] as const
+/**
+ * The label the system actor commits a rule's own booking under
+ * (lib/rules/autopilot.ts): what the verifikat says booked it, and how the
+ * rule's page knows a match it booked itself.
+ */
+export const RULE_AUTOPILOT_ACTOR_LABEL = 'Regel som bokför själv'
+
+/** Whether a rule booked a verifikat on its own, by the actor it was committed as. */
+export function bookedByRule(entry: { committed_actor_type?: string | null; committed_actor_label?: string | null }): boolean {
+  return entry.committed_actor_type === 'system' && entry.committed_actor_label === RULE_AUTOPILOT_ACTOR_LABEL
+}
 
 /** Hits without a correction before a rule may book on its own. */
 export const AUTO_THRESHOLD = 5
@@ -49,15 +58,12 @@ export interface RuleRow {
   paused_at: string | null
   /** Why a person paused the rule; read on the rule's own page only (getRule's route). */
   paused_reason?: string | null
+  /** The rule's version (it changes when what the rule books does); absent before versions are recorded. */
+  version?: number | null
   /** A person set the rule to ask for a review on every booking (accounted#130). */
   always_review: boolean
   created_at: string
   updated_at: string
-}
-
-export interface RuleToken {
-  kind: 'counterparty' | 'direction' | 'account' | 'vat' | 'settlement' | 'category'
-  value: string
 }
 
 /** Where a rule came from, in the user's terms. */
@@ -94,37 +100,9 @@ export function ruleCategoryAccount(row: Pick<RuleRow, 'debit_account' | 'credit
   return row.debit_account
 }
 
-/** The "Om" side: what a transaction must look like. */
-export function ruleWhen(row: Pick<RuleRow, 'counterparty_name' | 'debit_account' | 'credit_account'>): RuleToken[] {
-  const tokens: RuleToken[] = [{ kind: 'counterparty', value: row.counterparty_name }]
-  const dir = ruleDirection(row.debit_account, row.credit_account)
-  if (dir !== 'unknown') tokens.push({ kind: 'direction', value: dir })
-  return tokens
-}
-
-/** The "Gör" side: what the rule does with a match. */
-export function ruleThen(
-  row: Pick<RuleRow, 'debit_account' | 'credit_account' | 'vat_treatment' | 'category'>,
-): RuleToken[] {
-  const tokens: RuleToken[] = [{ kind: 'account', value: ruleCategoryAccount(row) }]
-  if (row.vat_treatment) tokens.push({ kind: 'vat', value: row.vat_treatment })
-  const dir = ruleDirection(row.debit_account, row.credit_account)
-  tokens.push({ kind: 'settlement', value: dir === 'in' ? row.debit_account : row.credit_account })
-  return tokens
-}
-
-/** 0-based step on the ladder. A paused rule shows at the confirmed step. */
-export function ruleStep(mode: RuleMode): number {
-  if (mode === 'paused') return 1
-  return RULE_LADDER.indexOf(mode)
-}
-
-/** Clean hits (hits minus corrections) still needed before the auto step. */
-export function hitsUntilAuto(
-  row: Pick<RuleRow, 'occurrence_count' | 'corrections'>,
-  threshold = AUTO_THRESHOLD,
-): number {
-  return Math.max(0, threshold - (row.occurrence_count - row.corrections))
+/** The account on the other side of the booking: the bank or cash account, for a rule that has one. */
+export function ruleSettlementAccount(row: Pick<RuleRow, 'debit_account' | 'credit_account'>): string {
+  return ruleDirection(row.debit_account, row.credit_account) === 'in' ? row.debit_account : row.credit_account
 }
 
 /**
@@ -175,18 +153,48 @@ export function ruleOneClick(
 }
 
 /**
- * Whether every hit of the rule is reviewed whatever its switch and its count
- * say: its moms is unknown, it repeats a reverse-charge box, or it was
- * learned from invoices. The rules page then promises no one click.
+ * Why a rule asks on every hit, so that booking on its own is nothing to
+ * offer it whatever it has earned: the row's one-click answer read as if the
+ * rule were on 'auto' already. The company's switch, a rule set to always
+ * ask, an import nobody confirmed here, moms of no one rate, a remembered
+ * reverse-charge box and a pair learned from invoices. Null: nothing but the
+ * gate (lib/rules/autopilot-gate.ts) stands in the way.
  */
-export function asksOnEveryHit(
-  row: Pick<RuleRow, 'debit_account' | 'credit_account' | 'vat_treatment' | 'reverse_charge_kind'>,
-): boolean {
-  return row.vat_treatment === 'unknown' || rememberedReverseChargeKind(row) !== null || invoicePairLedger(row) !== null
+export function autopilotHindrance(
+  row: Parameters<typeof ruleOneClick>[0],
+  settings: DirectBookingSettings,
+): Exclude<RuleOneClick['kind'], 'yes'> | null {
+  const { kind } = ruleOneClick({ ...row, mode: 'auto' }, settings)
+  return kind === 'yes' ? null : kind
 }
 
-/** Modes a user may set from the UI today. 'auto' waits for the autopilot tier. */
+/**
+ * Whether booking on its own is there to offer: the rule proposes today, has
+ * earned it (lib/rules/autopilot-gate.ts) and is not reviewed on every hit.
+ * The rules list, the rule's page and Att godkänna offer it on this one
+ * answer; the route (PATCH /api/rules/[id]) checks the same three again.
+ */
+export function offersAutopilot(
+  row: Parameters<typeof ruleOneClick>[0],
+  settings: DirectBookingSettings,
+  earned: boolean,
+): boolean {
+  return row.mode === 'propose' && earned && autopilotHindrance(row, settings) === null
+}
+
+/**
+ * Modes an agent or an API client may set (the counterparty-templates.update
+ * operation). Booking on its own ('auto') is not among them: like a grant
+ * (lib/grants), it is a person's yes in the app.
+ */
 export const USER_SETTABLE_MODES: readonly RuleMode[] = ['propose', 'paused'] as const
+
+/**
+ * Modes a person may set on the rule's page (PATCH /api/rules/[id]). 'auto'
+ * only by an owner or admin, only from propose, and only while the rule has
+ * earned it (lib/rules/autopilot-gate.ts); the route checks all three.
+ */
+export const APP_SETTABLE_MODES: readonly RuleMode[] = ['propose', 'paused', 'auto'] as const
 
 /** The longest reason a pause takes, in characters; the table's CHECK holds the same. */
 export const PAUSED_REASON_MAX = 200

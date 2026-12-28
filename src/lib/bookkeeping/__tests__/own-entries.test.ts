@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createRowsMockSupabase, createTableMockSupabase, withImportedEntries } from '@/tests/helpers'
-import { fetchFirstOwnEntryDate, hasOwnEntry } from '../own-entries'
+import { fetchFirstOwnEntryDate, hasOwnEntry, countOwnEntriesSince } from '../own-entries'
 
 const COMPANY = 'co-1'
 type Row = Record<string, unknown>
@@ -80,5 +80,32 @@ describe('hasOwnEntry', () => {
     const { supabase, setTable } = createTableMockSupabase()
     setTable(table, { data: null, error: { message: 'timeout', code: '57014' } })
     await expect(hasOwnEntry(supabase as unknown as SupabaseClient, COMPANY)).rejects.toThrow()
+  })
+})
+
+describe('countOwnEntriesSince', () => {
+  const since = '2026-12-25T23:00:00.000Z'
+
+  it('counts what was booked here from the moment on, not what was imported', async () => {
+    const at = (id: string, committed_at: string | null, source = 'bank_transaction', over: Partial<Row> = {}) =>
+      entry(id, '2026-12-20', source, { committed_at, ...over })
+    const { supabase } = createRowsMockSupabase({
+      journal_entries: [
+        at('a', '2026-12-26T08:00:00.000Z'),
+        at('b', since, 'manual'),
+        at('r', '2026-12-26T09:00:00.000Z', 'manual', { status: 'reversed' }),
+        at('earlier', '2026-12-25T22:59:00.000Z'),
+        at('imported', '2026-12-26T08:00:00.000Z', 'import'),
+        at('ib', '2026-12-26T08:00:00.000Z', 'opening_balance'),
+        at('draft', null, 'manual', { status: 'draft' }),
+      ],
+    })
+    expect(await countOwnEntriesSince(supabase as unknown as SupabaseClient, COMPANY, since)).toBe(3)
+  })
+
+  it('throws when the read fails', async () => {
+    const { supabase, setTable } = createTableMockSupabase()
+    setTable('journal_entries', { count: null, error: { message: 'timeout', code: '57014' } })
+    await expect(countOwnEntriesSince(supabase as unknown as SupabaseClient, COMPANY, since)).rejects.toThrow()
   })
 })

@@ -360,6 +360,24 @@ describe('TIC company profile (fetchCompanyProfile service)', () => {
     })
   })
 
+  // The closed-year reopen gate reads a report without dates by its place.
+  it('keeps the order of the annual reports, also of one without dates', async () => {
+    mockSearch.mockResolvedValue(mockDoc)
+    mockKeptSupplementary()
+    mockDocuments.mockResolvedValue([
+      { id: 'FRF_4', type: 'annualReport' },
+      { id: 'FRF_3', type: 'annualReport', financialReportMetadata: { periodEnd: '2024-12-31' } },
+      { id: 'FRF_m', type: 'minutes' },
+      { id: 'FRF_2', type: 'annualReport', financialReportMetadata: {} },
+      { id: 'FRF_1', type: 'annualReport', financialReportMetadata: { periodEnd: '2022-12-31' } },
+    ])
+
+    const data = await fetchProfile('556036-0793')
+    expect(data.financialReports.map((r: { periodEnd?: string }) => r.periodEnd ?? null)).toEqual([
+      null, '2024-12-31', null, '2022-12-31',
+    ])
+  })
+
   it('handles missing financial summary gracefully', async () => {
     const docWithoutFinancials = { ...mockDoc, mostRecentFinancialSummary: undefined }
     mockSearch.mockResolvedValue(docWithoutFinancials)

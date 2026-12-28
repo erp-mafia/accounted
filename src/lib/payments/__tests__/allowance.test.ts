@@ -283,7 +283,7 @@ describe('requestMoreBankPayments for a company with a payer', () => {
     })
   }
 
-  it('opens the charge at once at today\'s price, names who accepted it, and stores the request as handled', async () => {
+  it('opens the charge at once at today\'s price, names who accepted it, stores the request as handled, and mails support nothing', async () => {
     const mock = db()
     const result = await requestMoreBankPayments(
       mock.supabase as unknown as SupabaseClient,
@@ -301,10 +301,9 @@ describe('requestMoreBankPayments for a company with a payer', () => {
     expect(mock.payloads('bank_payment_allowance_requests', 'insert')).toEqual([
       { company_id: COMPANY, requested_by: USER, monthly_payments_wanted: null, message: null, created_at: NOW.toISOString(), handled_at: NOW.toISOString() },
     ])
-    const notice = mail.sendEmail.mock.calls[0]![0] as { subject: string; text: string }
-    expect(notice.subject).toContain('Fler betalningar öppnade')
     expect(chargeMails.sendUsageChargeReceipt).toHaveBeenCalledWith(mock.supabase, expect.objectContaining({ userId: USER }), 'on', { kind: 'bank_payment', included: 10, unitPriceOre: 200 }, { kind: 'subscription' })
-    expect(notice.text).toContain('Avgiften öppnades direkt: 2,00 kr st över 10 i månaden. Inget att göra.')
+    // Nothing is left to do, so nobody at support is told.
+    expect(mail.sendEmail).not.toHaveBeenCalled()
   })
 
   it('opens even while an earlier request waits, and closes that one too', async () => {
@@ -332,20 +331,6 @@ describe('requestMoreBankPayments for a company with a payer', () => {
     expect(result).toMatchObject({ ok: false, code: 'RATE_LIMITED' })
     expect(mock.payloads('usage_consents', 'insert')).toEqual([])
     expect(mock.payloads('usage_consents', 'update')).toEqual([])
-  })
-
-  it('keeps the charge open when the notice to support cannot be sent', async () => {
-    mail.sendEmail.mockResolvedValue({ success: false, error: 'provider down' })
-    const mock = db()
-    const result = await requestMoreBankPayments(
-      mock.supabase as unknown as SupabaseClient,
-      { companyId: COMPANY, userId: USER, email: null, log: log() },
-      { monthlyPaymentsWanted: null, message: null },
-      NOW,
-    )
-    expect(result).toMatchObject({ ok: true, data: { opened: true } })
-    expect(mock.findCalls('bank_payment_allowance_requests', 'delete')).toEqual([])
-    expect(mock.findCalls('usage_consents', 'delete')).toEqual([])
   })
 
   it('opens without a mail service at all', async () => {

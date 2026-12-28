@@ -74,6 +74,7 @@ export function invoiceVatIsBooked(vatRegistered: boolean, reverseCharge: boolea
  * Fakturabelopp and Moms: the invoice's moms when the rows take it, and
  * öresavrundning when the gap to the Fakturabelopp is whole-krona rounding,
  * until the person has flipped the switch (`oreRoundingChoice`).
+ * `reverseCharge` and `ratesAbroad` as in supplierInvoiceEditorAmounts.
  */
 export function rowsAgainstInvoiceTotals(input: {
   items: Parameters<typeof supplierInvoiceEditorAmounts>[0]
@@ -82,12 +83,13 @@ export function rowsAgainstInvoiceTotals(input: {
   invoiceTotal: number | null
   invoiceVat: number | null
   oreRoundingChoice?: boolean | null
+  ratesAbroad?: readonly number[] | null
 }) {
-  const { items, currency, reverseCharge } = input
+  const { items, currency, reverseCharge, ratesAbroad } = input
   const statedVat = statedVatFromInvoiceField(items, input.invoiceVat, reverseCharge)
-  const exact = supplierInvoiceEditorAmounts(items, currency, reverseCharge, false, statedVat)
+  const exact = supplierInvoiceEditorAmounts(items, currency, reverseCharge, false, statedVat, ratesAbroad)
   const oreRounding = input.oreRoundingChoice ?? isWholeKronaRoundingOf(exact.total, input.invoiceTotal, currency)
-  const amounts = oreRounding ? supplierInvoiceEditorAmounts(items, currency, reverseCharge, true, statedVat) : exact
+  const amounts = oreRounding ? supplierInvoiceEditorAmounts(items, currency, reverseCharge, true, statedVat, ratesAbroad) : exact
   return { statedVat, oreRounding, amounts }
 }
 

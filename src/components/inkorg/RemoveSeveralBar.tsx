@@ -13,7 +13,7 @@ import { useUndoRemoval } from './use-undo-removal'
 
 /**
  * The Inkorg list's bulk bar: the rows picked leave the Inkorg in one go.
- * It is the single "Ta bort ur Inkorgen" once per item (the same rules on
+ * It is the single "Ta bort från Inkorgen" once per item (the same rules on
  * the server, the document stays in the archive), behind one confirm that
  * says how many and what can be put back afterwards (all of them, none, or
  * how many of each); what the server refused is named afterwards, by reason,
@@ -23,6 +23,7 @@ export function RemoveSeveralBar({
   selection,
   selectableCount,
   putBackIds,
+  listed,
   onRemoved,
 }: {
   selection: BulkSelection
@@ -30,6 +31,8 @@ export function RemoveSeveralBar({
   selectableCount: number
   /** The rows whose removal can be undone (removalCanBePutBack): the confirm and Ångra promise nothing for the others. */
   putBackIds: ReadonlySet<string>
+  /** Whether the list shows what the person asked for right now (BulkApprovalOptions.listed): until it does, the press does nothing. */
+  listed?: () => boolean
   /** Something left the Inkorg: the list is read again. */
   onRemoved: () => Promise<void>
 }) {
@@ -43,7 +46,7 @@ export function RemoveSeveralBar({
 
   async function removeSelected() {
     const ids = [...selection.selectedIds]
-    if (ids.length === 0) return
+    if (ids.length === 0 || listed?.() === false) return
     // As the rows stand now: once they are gone the page no longer lists them.
     const putBack = new Set(ids.filter((id) => putBackIds.has(id)))
     const undo = removalUndoSentence(ids.length, putBack.size)

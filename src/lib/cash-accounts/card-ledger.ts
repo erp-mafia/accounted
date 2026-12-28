@@ -59,13 +59,6 @@ export function isCardCashAccount(account: Pick<CashAccount, 'kind'> | null | un
   return account?.kind === 'card'
 }
 
-/** The ledgers of the company's cards, in list order. */
-export function cardLedgersOf(
-  accounts: ReadonlyArray<Pick<CashAccount, 'kind' | 'ledger_account'>>,
-): string[] {
-  return accounts.filter(isCardCashAccount).map((account) => account.ledger_account)
-}
-
 /** What the company has already booked on a candidate ledger. */
 export interface CardLedgerUsage {
   /** Journal lines on the account (any status): other verifikat use it. */

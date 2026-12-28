@@ -102,7 +102,7 @@ function installFetchGuard(): void {
         // The flight client treats a non-RSC response as a failed action and
         // surfaces a text/plain >=400 body as the thrown error's message.
         return Promise.resolve(
-          new Response('Aktivt företag har bytts i en annan flik.', {
+          new Response('Du har bytt företag i en annan flik.', {
             status: 409,
             headers: { 'Content-Type': 'text/plain' },
           }),
@@ -113,7 +113,7 @@ function installFetchGuard(): void {
           JSON.stringify({
             error: {
               code: 'ACTIVE_COMPANY_CHANGED',
-              message: 'Aktivt företag har bytts i en annan flik.',
+              message: 'Du har bytt företag i en annan flik.',
               message_en: 'The active company was switched in another tab.',
             },
           }),

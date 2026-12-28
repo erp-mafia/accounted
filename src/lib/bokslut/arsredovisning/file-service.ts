@@ -337,7 +337,7 @@ export async function validateArsredovisningIxbrl(
       issues.push({
         code: 'ACC-GEN',
         severity: 'error',
-        message: `iXBRL-dokumentet kunde inte genereras: ${genErr instanceof Error ? getUserErrorMessage(genErr) : 'okänt fel'}`,
+        message: `iXBRL-dokumentet kunde inte skapas: ${genErr instanceof Error ? getUserErrorMessage(genErr) : 'okänt fel'}`,
       })
     }
 

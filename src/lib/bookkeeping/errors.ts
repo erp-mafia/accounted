@@ -1052,7 +1052,7 @@ export class CutoffCarryCorrectionRefusedError extends Error {
 
 /**
  * A rättelse (storno plus a corrected verifikat) of the verifikat the year's
- * opening balance pointer names, while Korrigera ingående balanser can
+ * opening balance pointer names, while Rätta ingående balanser can
  * correct it: the pointer does not follow a rättelse, so the year would read
  * the struck verifikat (lib/core/bookkeeping/own-correction-flow.ts).
  */
@@ -1449,6 +1449,8 @@ export type BookkeepingOperation =
   | 'fetch_accrual_installment_entry'
   | 'commit_accrual_dissolution'
   | 'fetch_accrual_dissolution_entry'
+  | 'commit_supplier_credit_setoff'
+  | 'fetch_supplier_credit_setoff_entry'
   | 'commit_deferred_tax'
   | 'fetch_deferred_tax_entry'
   | 'commit_contract_revenue'

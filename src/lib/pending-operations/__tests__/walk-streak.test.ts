@@ -8,6 +8,7 @@ import {
   appendWalkDecision,
   approvalStreak,
   matchedRuleId,
+  streakRuleFrom,
   walkDecisionOf,
   walkPartyOf,
   walkStreak,
@@ -190,5 +191,49 @@ describe('matchedRuleId', () => {
     expect(matchedRuleId(null)).toBeNull()
     expect(matchedRuleId({ data: { template: { id: 'counterparty:abc' } } })).toBeNull()
     expect(matchedRuleId({ data: { template: null } })).toBeNull()
+  })
+})
+
+describe('streakRuleFrom: what the walk says about the rule of a run', () => {
+  const id = '3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b'
+  const rule = {
+    id,
+    counterparty_name: 'kiosken',
+    debit_account: '4010',
+    credit_account: '1930',
+    mode: 'propose',
+    source: 'user_approved',
+    occurrence_count: 8,
+    always_review: false,
+    vat_treatment: null,
+  }
+  const answer = (over: Record<string, unknown> = {}, ruleOver: Record<string, unknown> = {}) => ({
+    data: { rule: { ...rule, ...ruleOver }, direct_booking: { enabled: true }, autopilot: { earned: true, decided: 8, window: 10 }, can_manage: true, ...over },
+  })
+
+  it('offers an earned rule to an owner or admin', () => {
+    expect(streakRuleFrom(id, answer())).toMatchObject({ id, state: 'offered', row: { counterparty_name: 'kiosken' } })
+  })
+
+  it('only links the rule for a member, before it is earned, and when the gate is unread', () => {
+    expect(streakRuleFrom(id, answer({ can_manage: false })).state).toBe('other')
+    expect(streakRuleFrom(id, answer({ can_manage: undefined })).state).toBe('other')
+    expect(streakRuleFrom(id, answer({ autopilot: { earned: false } })).state).toBe('other')
+    expect(streakRuleFrom(id, answer({ autopilot: null })).state).toBe('other')
+  })
+
+  it('offers nothing where every hit is reviewed', () => {
+    expect(streakRuleFrom(id, answer({ direct_booking: { enabled: false } })).state).toBe('other')
+    expect(streakRuleFrom(id, answer({}, { always_review: true })).state).toBe('other')
+  })
+
+  it('says a rule books on its own only while it does', () => {
+    expect(streakRuleFrom(id, answer({ can_manage: false }, { mode: 'auto' })).state).toBe('auto')
+    expect(streakRuleFrom(id, answer({ direct_booking: { enabled: false } }, { mode: 'auto' })).state).toBe('other')
+  })
+
+  it('keeps the way to a rule that could not be read', () => {
+    expect(streakRuleFrom(id, null)).toEqual({ id, state: 'other', row: null })
+    expect(streakRuleFrom(id, { error: 'x' })).toEqual({ id, state: 'other', row: null })
   })
 })

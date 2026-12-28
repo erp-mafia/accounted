@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { invoiceDisplayNumber, invoiceNumberOf, isTextLikeLine } from '@/lib/invoices/display'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
+import { invoiceDisplayNumber, isTextLikeLine } from '@/lib/invoices/display'
 
 describe('isTextLikeLine', () => {
   it('is true for explicit text rows regardless of amounts', () => {

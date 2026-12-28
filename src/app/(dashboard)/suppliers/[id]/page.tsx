@@ -11,6 +11,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { PageHeader } from '@/components/ui/page-header'
+import { PageMoreItem, PageMoreMenu } from '@/components/ui/page-more-menu'
 import { RecordAction, RecordHeader } from '@/components/ui/record-header'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { TrashIcon } from '@/components/icons'
@@ -262,7 +263,18 @@ export default function SupplierDetailPage() {
           </>}
           actions={<>
             <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={() => setIsEditOpen(true)}>{t('edit')}</RecordAction>
-            <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={handleDelete} destructive icon={<TrashIcon className="h-4 w-4" />}>{t('delete')}</RecordAction>
+            {/* A supplier with invoices is kept with them: said here, not as a refusal after a confirm that promised a removal. */}
+            <PageMoreMenu>
+              <PageMoreItem
+                canWrite={canWrite}
+                blocked={supplier.stats?.invoice_count ? t('delete_has_invoices') : null}
+                onSelect={handleDelete}
+                destructive
+                icon={<TrashIcon className="h-4 w-4" />}
+              >
+                {t('delete')}
+              </PageMoreItem>
+            </PageMoreMenu>
           </>}
         />
       </div>
@@ -359,6 +371,14 @@ export default function SupplierDetailPage() {
       </DetailSection>
 
       <DetailSection kicker={t('payment_section_title')}>
+        {supplier.auto_debit && <DefRow label={t('def_payment_way')}>{t('payment_way_auto_debit')}</DefRow>}
+        {supplier.account_number && (
+          <DefRow label={t('def_bank_account')}>
+            <span className="tabular-nums">
+              {[supplier.clearing_number, supplier.account_number].filter(Boolean).join(', ')}
+            </span>
+          </DefRow>
+        )}
         {supplier.bankgiro && (
           <DefRow label={t('def_bankgiro')}>
             <span className="tabular-nums">{supplier.bankgiro}</span>
@@ -396,6 +416,11 @@ export default function SupplierDetailPage() {
         {companySettings?.dimensions_enabled === true && (
           <DefRow label={t('def_default_dimensions')}>
             {defaultDimensionsLabel ? <span data-ph-mask="">{defaultDimensionsLabel}</span> : <DefEmpty />}
+          </DefRow>
+        )}
+        {supplier.notes && (
+          <DefRow label={t('def_notes')}>
+            <span className="whitespace-pre-line" data-ph-mask="">{supplier.notes}</span>
           </DefRow>
         )}
       </DetailSection>

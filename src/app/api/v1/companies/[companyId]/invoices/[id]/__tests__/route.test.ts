@@ -1274,3 +1274,91 @@ describe('PATCH /api/v1/companies/:companyId/invoices/:id: per-invoice VAT treat
     expect(itemInsert[0].vat_rate).toBe(0)
   })
 })
+
+describe('/api/v1/companies/:companyId/invoices/:id: buyers who share the skattereduktion', () => {
+  const buyer = (id: string, name: string, number: string, share_bp: number) => ({
+    id,
+    name,
+    personnummer_encrypted: encryptPersonnummer(number),
+    personnummer_last4: number.slice(-4),
+    share_bp,
+  })
+  const BUYERS = [
+    buyer('11111111-1111-4111-8111-111111111111', 'Kim', '199001012385', 6000),
+    buyer('22222222-2222-4222-8222-222222222222', 'Alex', '199604102393', 4000),
+  ]
+  const shown = [
+    expect.objectContaining({ name: 'Kim', personnummer_last4: '2385', share_percent: 60 }),
+    expect.objectContaining({ name: 'Alex', personnummer_last4: '2393', share_percent: 40 }),
+  ]
+  const member = { data: { company_id: COMPANY_ID, role: 'owner' }, error: null }
+
+  it('GET answers them with their kronor, and leaves the field out for one buyer', async () => {
+    mockValidate.mockResolvedValue({
+      userId: USER_ID,
+      companyId: COMPANY_ID,
+      apiKeyId: 'ak_1',
+      apiKeyName: 'CI key',
+      scopes: ['invoices:read'],
+      mode: 'live',
+    })
+    const row = { ...DRAFT_INVOICE, deduction_total: 3750, deduction_personnummer_last4: null, ore_rounding: false }
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase({
+        company_members: member,
+        invoices: [{ data: row, error: null }, { data: { deduction_buyers: BUYERS }, error: null }],
+        invoice_items: {
+          data: [{ line_type: 'product', deduction_type: 'rot', work_type: 'BYGG', line_total: 10000, vat_amount: 2500, deduction_amount: 3750 }],
+          error: null,
+        },
+      }),
+    )
+    const res = await getInvoice(makeGetRequest(), detailParams(COMPANY_ID, INVOICE_ID))
+    const text = await res.text()
+    expect(res.status).toBe(200)
+    expect(JSON.parse(text).data.deduction_buyers).toEqual(shown)
+    expect(JSON.parse(text).data.deduction_buyers.map((b: { amount: number }) => b.amount)).toEqual([2250, 1500])
+    expect(text).not.toContain('encrypted')
+
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase({
+        company_members: member,
+        invoices: { data: { ...row, deduction_personnummer_last4: '2385' }, error: null },
+      }),
+    )
+    const single = await getInvoice(makeGetRequest(), detailParams(COMPANY_ID, INVOICE_ID))
+    expect((await single.json()).data).not.toHaveProperty('deduction_buyers')
+  })
+
+  it('PATCH keeps them when the lines change, split on the new lines', async () => {
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase({
+        company_members: member,
+        invoices: [
+          { data: DRAFT_INVOICE, error: null },
+          { data: { ...INTERNAL_COLUMNS, deduction_total: 3750 }, error: null },
+          { data: { deduction_buyers: BUYERS }, error: null },
+        ],
+        customers: { data: { id: CUSTOMER_ID, customer_type: 'individual', country: 'SE', personal_number: null }, error: null },
+        company_settings: { data: { vat_registered: true }, error: null },
+      }),
+    )
+    const res = await patchInvoice(
+      makePatchRequest(
+        {
+          items: [
+            { description: 'Takarbete', quantity: 5, unit: 'tim', unit_price: 1000, vat_rate: 25, deduction_type: 'rot', labor_hours: 5, work_type: 'BYGG', housing_designation: 'Almgren 1:23' },
+          ],
+        },
+        { dryRun: true },
+      ),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+    const text = await res.text()
+    expect(res.status).toBe(200)
+    const { preview } = JSON.parse(text).data
+    expect(preview.deduction_buyers).toEqual(shown)
+    expect(preview.deduction_buyers.map((b: { amount: number }) => b.amount)).toEqual([1125, 750])
+    expect(text).not.toContain('encrypted')
+  })
+})

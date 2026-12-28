@@ -21,7 +21,7 @@ const LOGO_TYPE_EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/webp': 'webp',
 }
-const LOGO_TYPE_ERROR = 'Otillåten filtyp. Tillåtna: PNG, JPG, WebP.'
+const LOGO_TYPE_ERROR = 'Filtypen går inte att använda. Välj PNG, JPG eller WebP.'
 
 export const POST = withRouteContext(
   'settings.logo.upload',
@@ -59,7 +59,7 @@ export const POST = withRouteContext(
     })
 
     if (uploadError) {
-      return NextResponse.json({ error: `Uppladdning misslyckades: ${getUserErrorMessage(uploadError)}` }, { status: 500 })
+      return NextResponse.json({ error: `Uppladdningen misslyckades: ${getUserErrorMessage(uploadError)}` }, { status: 500 })
     }
 
     const { data: urlData } = bucket.getPublicUrl(storagePath)

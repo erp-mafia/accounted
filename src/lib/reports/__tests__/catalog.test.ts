@@ -52,6 +52,20 @@ describe('report catalog: the dimension cross report', () => {
   })
 })
 
+describe('report catalog: Moms i andra länder', () => {
+  it('shows only for a company with a VAT registration abroad, for every legal form', () => {
+    const slugs = (...args: Parameters<typeof getLibrarySections>) =>
+      getLibrarySections(...args).flatMap((s) => s.items.map((i) => i.slug))
+    for (const form of ['aktiebolag', 'enskild_firma', 'ideell_forening'] as const) {
+      expect(slugs(form, true, true, true), form).toContain('vat-registration')
+      expect(slugs(form, true, true, false), form).not.toContain('vat-registration')
+      expect(slugs(form, true, true), form).not.toContain('vat-registration')
+    }
+    // Nothing else in the library follows a registration.
+    expect(slugs('aktiebolag', true, true, true).filter((slug) => slug !== 'vat-registration')).toEqual(slugs('aktiebolag', true, true))
+  })
+})
+
 describe('report catalog: the library footnote', () => {
   // reports.catalog_footnote says most reports open for the period you choose
   // and can be downloaded as PDF or Excel (#1307: it used to claim every

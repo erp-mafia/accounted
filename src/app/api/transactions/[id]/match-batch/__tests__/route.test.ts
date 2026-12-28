@@ -382,7 +382,10 @@ describe('POST /api/transactions/[id]/match-batch', () => {
 
   it('refuses a foreign bank row with 400 BATCH_FOREIGN_CURRENCY before the RPC runs', async () => {
     enqueue({ data: [{ id: INV_UUID, document_type: 'invoice' }], error: null })
-    vi.mocked(decideBankRowRebookingById).mockResolvedValueOnce({ outcome: 'open', currency: 'EUR' })
+    vi.mocked(decideBankRowRebookingById).mockResolvedValueOnce({
+      outcome: 'open',
+      row: { currency: 'EUR', description: 'Bank', original_description: null, reference: null, end_to_end_id: null },
+    })
     const request = createMockRequest(`/api/transactions/${TX_UUID}/match-batch`, {
       method: 'POST',
       body: { allocations: [{ kind: 'customer_invoice', invoice_id: INV_UUID, amount: 1000 }] },

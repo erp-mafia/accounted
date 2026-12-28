@@ -11,12 +11,21 @@ const FINER_THAN_A_BASIS_POINT = 1e-6
  * öresavrundning on 3740 stay well inside it. Beyond it part of the sale
  * carries no VAT or another rate's, and one treatment cannot book it.
  */
-const STATED_VAT_TOLERANCE_SEK = 1
+export const STATED_VAT_TOLERANCE_SEK = 1
 
 /** Whether a stated VAT is this rate of the net, within rounding (STATED_VAT_TOLERANCE_SEK). */
 export function statedVatFitsRate(statedVat: number, net: number, rate: number): boolean {
   return roundOre(Math.abs(statedVat - netVat(net, rate))) <= STATED_VAT_TOLERANCE_SEK
 }
+
+/**
+ * How far the VAT booked on a sale may sit from its account's rate of the
+ * sale, per sales line, before a declaration built from the ledger says so:
+ * half a krona. A VAT amount rounded to whole kronor passes; a wrong rate
+ * does not, on any sale above some 50 kronor (one percentage point of 50 kr
+ * is the half krona).
+ */
+export const VAT_CHECK_SEK_PER_LINE = 0.5
 
 /** The Swedish rates (ML 2023:200 9 kap.) a stated VAT can be read as. */
 const SWEDISH_RATES = [0.25, 0.12, 0.06] as const

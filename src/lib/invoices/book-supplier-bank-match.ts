@@ -31,6 +31,12 @@
  * person who checked it passes `force` bound to that verifikat; the debit of
  * a payment order never does, so it waits for a person (accounted#58).
  *
+ * A row the bank names as another payment of the company's (its id in the
+ * text) is asked about too, whoever matches it (checkPaymentRowNames,
+ * BANK_ROW_NAMES_OTHER_PAYMENT): booked here, that payment's own invoice would
+ * stay open and could be paid again. A person who knows better answers with
+ * `expectedPaymentOrderId`; nothing unattended does.
+ *
  * Callers: a person confirming a suggestion (the dashboard match route and
  * its v1 twin, action 'matched'), the Inkorg's register-and-settle, the
  * debit of a bank payment order the owner already BankID-signed
@@ -102,6 +108,8 @@ import { paymentPrecedesCarry } from '@/lib/bookkeeping/kontantmetod-carry-guard
 import { isMatchableSupplierInvoiceStatus, MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { recordSupplierInvoicePaymentRow } from '@/lib/invoices/supplier-invoice-payment-row'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
+import { checkPaymentRowNames } from '@/lib/payments/orders/row-names-payment'
+import type { NamingRow } from '@/lib/transactions/payment-named-on-row'
 import { linkBasisColumns, linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import {
   bookRegistrationBeforeSettlement,
@@ -123,6 +131,7 @@ export type SupplierBankMatchTransactionRow = Pick<
   Transaction,
   'id' | 'date' | 'amount' | 'currency' | 'amount_sek' | 'cash_account_id' | 'journal_entry_id'
 > &
+  NamingRow &
   Partial<Transaction>
 
 export interface BookSupplierBankMatchArgs {
@@ -174,6 +183,12 @@ export interface BookSupplierBankMatchArgs {
    */
   force?: boolean
   expectedJournalEntryId?: string | null
+  /**
+   * The payment order a BANK_ROW_NAMES_OTHER_PAYMENT refusal named, from a
+   * person who says the row pays this invoice all the same. Apart from
+   * `force`, which answers for a verifikat.
+   */
+  expectedPaymentOrderId?: string | null
   /**
    * Nobody confirmed this match (supplier-payment-auto-book.ts): refused
    * before anything posts when a verifikat it posts, the payment's or a
@@ -366,6 +381,11 @@ async function runSupplierBankMatch(
     }
   }
   const replaced = rebooking.outcome === 'replace' ? rebooking : null
+
+  // Does the bank name another payment on the row? Asked before the duplicate
+  // guard: `force` there answers for a verifikat, never for this.
+  const named = await checkPaymentRowNames(supabase, companyId, transaction, [supplierInvoiceId], args.expectedPaymentOrderId, log)
+  if (!named.ok) return { ok: false, code: named.code, details: { ...named.details } }
 
   // A verifikat that already books a payment of this invoice, posted while its
   // answer or its link was lost: refused, whatever `force` says, before the
@@ -852,6 +872,9 @@ async function runSupplierBankMatch(
     // supplier since it was read (Byt leverantör) is not settled by it.
     .eq('supplier_id', invoice.supplier_id)
     .in('status', [...MATCHABLE_SUPPLIER_INVOICE_STATUSES])
+    // And nothing was paid on it since: a part payment leaves the status
+    // matchable, and the sums of the plan would write over it.
+    .eq('paid_amount', invoice.paid_amount)
     .select('id')
 
   if (updateInvError) {
@@ -861,8 +884,8 @@ async function runSupplierBankMatch(
   }
 
   if (!updatedRows || updatedRows.length === 0) {
-    // CAS guard: the invoice was settled by a concurrent request between
-    // our read and write, or moved to another supplier. The payment voucher
+    // CAS guard: the invoice was paid, in full or in part, by a concurrent
+    // request between our read and write, or moved to another supplier. The payment voucher
     // we just posted belongs to no payment: release the row, cancel the
     // voucher and document the gap (mirrors mark-paid).
     const movedTo = await supplierMovedFrom(supabase, companyId, supplierInvoiceId, invoice.supplier_id)
@@ -882,7 +905,17 @@ async function runSupplierBankMatch(
       }
     }
     await unwind('Automatiskt makulerad: dubblettbokning förhindrad av samtidighetsskydd', { invoice: false })
-    return { ok: false, code: 'MATCH_SI_NOT_OPEN' }
+    // Paid in part: it still takes a payment, so the same match books it
+    // against what is left.
+    // read-error-ignored: only picks the wording, everything is undone already; an unread status gives the older answer.
+    const { data: now } = await supabase
+      .from('supplier_invoices')
+      .select('status')
+      .eq('id', supplierInvoiceId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    const stillOpen = typeof now?.status === 'string' && isMatchableSupplierInvoiceStatus(now.status)
+    return { ok: false, code: stillOpen ? 'MATCH_SI_INVOICE_CHANGED' : 'MATCH_SI_NOT_OPEN' }
   }
 
   // The row stores the debt settled, including any 3740 adjustment: actual cash
@@ -947,6 +980,7 @@ async function runSupplierBankMatch(
       remaining_amount: newRemaining,
       // The verifikat a person dismissed as not this payment (force).
       ...(dismissedDuplicateId ? { dismissed_duplicate_journal_entry_id: dismissedDuplicateId } : {}),
+      ...(named.dismissed ? { dismissed_payment_order_id: named.dismissed.payment_order_id } : {}),
       ...(match.newState ?? {}),
     },
   })

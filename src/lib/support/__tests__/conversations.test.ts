@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { displayStatus, listTickets, loadThread, replyInThread, splitByStatus, startThread, startView, toSummary, toThreadMessage, totalUnread, whenConversationsReady } from '@/lib/support/conversations'
+import { displayStatus, listTickets, loadThread, replyInThread, splitByStatus, startView, toSummary, toThreadMessage, totalUnread, whenConversationsReady } from '@/lib/support/conversations'
 
 const getTicketsMock = vi.fn()
 const getMessagesMock = vi.fn()
@@ -134,14 +134,12 @@ describe('SDK wrappers', () => {
     const thread = await loadThread('a')
     expect(thread?.messages.map((m) => m.id)).toEqual(['1', '3'])
   })
-  it('reply continues the ticket on screen, start opens a new one', async () => {
+  it('reply continues the ticket on screen', async () => {
     sdkCurrent = 'x'
     sendMessageMock.mockResolvedValue({ ticket_id: 'x' })
     expect(await replyInThread('x', 'hej')).toEqual({ ticketId: 'x' })
     expect(sendMessageMock).toHaveBeenLastCalledWith('hej')
     expect(getMessagesMock).not.toHaveBeenCalled()
-    await startThread('ny')
-    expect(sendMessageMock).toHaveBeenLastCalledWith('ny', undefined, true)
   })
 
   describe('reply routing (crm#1311)', () => {

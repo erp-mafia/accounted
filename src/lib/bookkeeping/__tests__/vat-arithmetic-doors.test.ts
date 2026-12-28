@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CreateSupplierInvoiceItemSchema } from '@/lib/api/schemas'
+import { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { lineVatFromPercent } from '@/lib/providers/amounts'
 import { mapFortnoxToSalesInvoice } from '@/lib/providers/fortnox/mapper'
 import { rowNetFromInvoiceTotals } from '@/lib/supplier-invoices/total-first'
@@ -62,9 +62,15 @@ describe('VAT on a net amount: exact half öre up at every door', () => {
   })
 
   it.each(cases)('the VAT ceiling of a supplier invoice row: %s at %s allows %s and one öre of POS rounding', (amount, rate, vat) => {
-    const item = { description: 'Inköp', amount, account_number: '6110', vat_rate: rate }
-    expect(CreateSupplierInvoiceItemSchema.safeParse({ ...item, vat_amount: vat + 0.01 }).success).toBe(true)
-    expect(CreateSupplierInvoiceItemSchema.safeParse({ ...item, vat_amount: vat + 0.02 }).success).toBe(false)
+    const accepts = (vatAmount: number) =>
+      CreateSupplierInvoiceSchema.safeParse({
+        supplier_id: '6f1d9b1e-3c58-4b0e-9f39-0a1f6f6f2f10',
+        supplier_invoice_number: '1',
+        invoice_date: '2026-03-01',
+        items: [{ description: 'Inköp', amount, account_number: '6110', vat_rate: rate, vat_amount: vatAmount }],
+      }).success
+    expect(accepts(vat + 0.01)).toBe(true)
+    expect(accepts(vat + 0.02)).toBe(false)
   })
 })
 

@@ -344,7 +344,7 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
           completedRef.current = true
           cleanup()
           setStatus('failed')
-          setErrorMessage(pollData.message || 'BankID-identifieringen misslyckades')
+          setErrorMessage(pollData.message || t('bankid_identification_failed'))
         }
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') return
@@ -375,7 +375,7 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
     setSession(null)
     setActiveFlowId(null)
     setStatus('scanning')
-    setHintMessage('Starta BankID-appen')
+    setHintMessage(t('bankid_start_app_hint'))
     setErrorMessage('')
 
     try {

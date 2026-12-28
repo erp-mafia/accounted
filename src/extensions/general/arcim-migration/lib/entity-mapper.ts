@@ -241,15 +241,6 @@ export function isUntypedPrivatePerson(party: PartyDto, vatNumber?: string | nul
 }
 
 /**
- * The type of the customer stub the migration creates for an invoice's
- * customer, which no register record typed (see isUntypedPrivatePerson).
- */
-export function invoiceStubCustomerType(party: PartyDto, vatNumber?: string): CustomerType {
-  if (isUntypedPrivatePerson(party, vatNumber)) return 'individual'
-  return inferTypeFromParty(party, vatNumber)
-}
-
-/**
  * Where a customer's identity number is stored. A business keeps it in
  * org_number. A privatperson has no org number: the personnummer goes into
  * personal_number, encrypted, since customers_personal_number_check (migration

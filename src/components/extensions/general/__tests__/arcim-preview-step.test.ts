@@ -189,11 +189,11 @@ describe('PreviewStep, a SIE fetch that failed (crm#1118)', () => {
 
   it('leaves the cause to the error block when a reload of the preview failed', () => {
     const html = render(preview({ sieError: { code: 'PROVIDER_RATE_LIMITED' } }), 'sv', {
-      error: 'Anslutningen till leverantören har gått ut. Återanslut för att fortsätta.',
+      error: 'Anslutningen till leverantören har gått ut. Anslut igen för att fortsätta.',
       authExpired: true,
     })
 
-    expect(html).toContain('Kunde inte hämta bokföringsdata')
+    expect(html).toContain('Kunde inte hämta bokföringen')
     expect(html).not.toContain(text('ext_arcim_sie_error_rate_limited'))
   })
 })
@@ -260,7 +260,7 @@ describe('a read the provider refused', () => {
   const offered = (code: string) => {
     const { reconnect, fileToo } = refusalOffer(code)
     const html = render(preview(), 'sv', { error: 'Nej', authExpired: reconnect, reconnectMayNotHelp: fileToo })
-    return { reconnect: actionButtons().some((b) => labelOf(b) === 'Återanslut Fortnox'), file: html.includes('manuellt via en SIE-fil') }
+    return { reconnect: actionButtons().some((b) => labelOf(b) === 'Koppla Fortnox igen'), file: html.includes('från en SIE-fil') }
   }
 
   it('is answered with signing in again, with the SIE file beside it where that may not be enough', () => {

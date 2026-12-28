@@ -4,8 +4,8 @@ import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Label } from '@/components/ui/label'
+import { RowFailure } from '@/components/ui/row-failure'
+import { ColumnSelect } from '@/components/import/ColumnSelect'
 import { ImportMappingPreview } from '@/components/import/ImportMappingPreview'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import type { ImportNotice } from '@/lib/import/notices'
@@ -24,6 +24,9 @@ interface RegisterColumnMappingStepProps<K extends string> {
   initial: Record<K, number | null>
   onConfirm: (mapping: Record<K, number | null>) => void
   onBack: () => void
+  isLoading: boolean
+  /** Why the file could not be read with the chosen columns, if it could not. */
+  error: string | null
   /** What the parser noticed, e.g. a column it unmapped because its data contradicted the header. */
   notices?: readonly ImportNotice[]
 }
@@ -35,15 +38,12 @@ export default function RegisterColumnMappingStep<K extends string>({
   initial,
   onConfirm,
   onBack,
+  isLoading,
+  error,
   notices = [],
 }: RegisterColumnMappingStepProps<K>) {
   const [mapping, setMapping] = useState<Record<K, number | null>>(initial)
   const t = useTranslations('import')
-
-  const columnOptions = headers.map((h, i) => ({
-    value: String(i),
-    label: `${i + 1}: ${h || t('mapping_empty_header')}`,
-  }))
 
   const canContinue = specs
     .filter((s) => s.required)
@@ -60,43 +60,27 @@ export default function RegisterColumnMappingStep<K extends string>({
         <ImportNotices notices={notices} />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {specs.map((spec) => (
-            <div key={spec.key} className="space-y-2">
-              <Label>
-                {spec.label}
-                {spec.required && ' *'}
-              </Label>
-              <Select
-                value={mapping[spec.key] !== null ? String(mapping[spec.key]) : 'none'}
-                onValueChange={(v) =>
-                  setMapping((prev) => ({
-                    ...prev,
-                    [spec.key]: v === 'none' ? null : Number(v),
-                  }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder={t('mapping_choose_column')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {!spec.required && <SelectItem value="none">{t('mapping_none')}</SelectItem>}
-                  {columnOptions.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <ColumnSelect
+              key={spec.key}
+              label={spec.label}
+              required={spec.required}
+              headers={headers}
+              value={mapping[spec.key]}
+              onChange={(column) => setMapping((prev) => ({ ...prev, [spec.key]: column }))}
+            />
           ))}
         </div>
 
         <ImportMappingPreview headers={headers} rows={previewRows} />
 
-        <div className="flex justify-between">
-          <Button variant="ghost" onClick={onBack}>{t('mapping_back')}</Button>
-          <Button onClick={() => onConfirm(mapping)} disabled={!canContinue}>
-            {t('mapping_continue')}
-          </Button>
+        <div className="space-y-2">
+          <div className="flex justify-between">
+            <Button variant="ghost" onClick={onBack} disabled={isLoading}>{t('mapping_back')}</Button>
+            <Button onClick={() => onConfirm(mapping)} disabled={!canContinue} loading={isLoading}>
+              {t('mapping_continue')}
+            </Button>
+          </div>
+          <RowFailure className="text-right">{error}</RowFailure>
         </div>
       </CardContent>
     </Card>

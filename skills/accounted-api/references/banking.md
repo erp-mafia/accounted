@@ -316,7 +316,7 @@ Example response `200`:
 ### `POST /api/v1/companies/{companyId}/bank-feed/invites`
 
 **Send the company's firmatecknare a link to connect the bank with BankID, without an Accounted login.**
-`scope:transactions:bank_invite · risk:medium · idempotent · dry-run`
+`scope:transactions:bank_invite|transactions:write · risk:medium · idempotent · dry-run`
 
 Creates a signed link, valid 7 days, that opens the Koppla banken flow for this company at /koppla/<token> without a login: the firmatecknare picks the bank (or gets the one named), signs the consent with BankID and chooses the accounts; the link is consumed when the accounts are selected. With recipient_email the link is mailed (template bank_connect_invite); the URL is answered either way for the sender to pass on. Owners and admins only.
 
@@ -1372,7 +1372,7 @@ Accepts a SIE4 file (CP437 / Windows-1252 / UTF-8 auto-detected, up to 50 MB) as
 - The operation can take 1-5 minutes for multi-year files. The HTTP response returns immediately with operation_id; poll /operations/{id} every ~2s for status.
 - Chunks are visible while importing. Filing and export are held until completion. Undo uses batch storno and retains accounting history.
 - options (a JSON string field) takes createFiscalPeriod, importOpeningBalances, importTransactions, updateAccountNames (each default true), voucherSeries (for vouchers the file gives no series; default B, as the dashboard), openingBalanceSeries (default: a series the file does not use), markImportedNoDocRequired (default false), onlyUsedAccounts (default false; true leaves out the BAS accounts with no balance and no voucher line in the file, while the file's own non-BAS accounts are still created and the archived file keeps everything), onExistingPeriod (block, replace or append), supersedesImportId, includePossibleDuplicates, seriesMap and confirmOrgNumberMismatch; any other key is 400.
-- Account mappings are generated server-side from the file's #KONTO records (plus stored per-company overrides), by the same rules as the dashboard upload: a class 9 account carrying amounts is mapped to 2999 OBS-konto, also over a stored class 9 mapping. By default the file's account names are carried into the chart, renaming existing accounts whose names differ: pass options.updateAccountNames=false to keep BAS default names.
+- Account mappings are generated server-side from the file's #KONTO records (plus stored per-company overrides), by the same rules as the dashboard upload: a class 9 account carrying amounts is mapped to 2999 OBS-konto, also over a stored class 9 mapping, except one a person chose in the dashboard, which is kept when the file has no opening balance on it and the class 9 accounts chosen net to zero, or to what all of the file's class 9 does (choosing all of them always holds). When that leaves an amount on class 9 for the year, the warnings name it, in a dry run too. By default the file's account names are carried into the chart, renaming existing accounts whose names differ: pass options.updateAccountNames=false to keep BAS default names.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2823,7 +2823,7 @@ Example response `200`:
 **List the rows behind one account's bridge, bucketed.**
 `scope:reconciliation:read · risk:low · idempotent`
 
-Returns reconciliation items for one account. ?bucket selects one of proposed | unmatched_external | unmatched_ledger | matched | ignored | upcoming | before_history (default: all open buckets first, then matched; before_history only when asked for: rows dated before history_start, outside every bridge line; skattekonto rows the 1630 opening balance carries, or bank verifikat dated before the earliest bank row). Each item carries its side (external | ledger), a qualified item_id (skattekonto_transaction / transaction / journal_entry), date, description, signed amount, the proposal when one exists (journal_entry_id, voucher, confidence, reasons[]), link_problem when a link points at a reversed or draft entry, awaiting_external for fresh ledger lines, and the actions the row allows. Skattekonto only: a ledger row carries partially_linked (entry_amount, linked_amount, linked_count) when rows are linked to the verifikat without explaining all of it, and its amount is then what remains (entry_amount - linked_amount, either sign), and held_by_uncounted_rows (count, amount, external_ids) when rows point at the verifikat without counting in the comparison yet (an upcoming row booked ahead, or one dated after the fetched saldo): a new link to it is judged with those rows on it; an outside row carries covered_by_ledger: true when unlinked verifikat on 1630 already hold its event (link it, never book it). ?date_from / ?date_to scope the lists; rows outside the window are never hidden from the counts (older_unmatched_count).
+Returns reconciliation items for one account. ?bucket selects one of proposed | unmatched_external | unmatched_ledger | matched | ignored | upcoming | before_history (default: all open buckets first, then matched; before_history only when asked for: rows dated before history_start, outside every bridge line; skattekonto rows the 1630 opening balance carries, or bank verifikat dated before the earliest bank row). Each item carries its side (external | ledger), a qualified item_id (skattekonto_transaction / transaction / journal_entry), date, description, signed amount, the proposal when one exists (journal_entry_id, voucher, confidence, reasons[]), link_problem when a link points at a reversed or draft entry, awaiting_external for fresh ledger lines, and the actions the row allows. Skattekonto only: a ledger row carries partially_linked (entry_amount, linked_amount, linked_count) when rows are linked to the verifikat without explaining all of it, and its amount is then what remains (entry_amount - linked_amount, either sign), and held_by_uncounted_rows (count, amount, external_ids) when rows point at the verifikat without counting in the comparison yet (an upcoming row booked ahead, or one dated after the fetched saldo): a new link to it is judged with those rows on it; an outside row carries covered_by_ledger: true when unlinked verifikat on 1630 already hold its event (link it, never book it). ?date_from / ?date_to scope the lists; rows outside the window are never hidden from the counts (older_unmatched_count). A company that keeps its skattekonto outside the books (settings/skattekonto-account, in_books false) gets the skattekonto rows to read only: no proposal, actions always empty, and outside_books.fetched_at says when Skatteverket was last read.
 
 **Use when:** You are about to link, book or ignore rows and need to see what is open and what is proposed.
 **Do not use for:** The totals: those are on GET /reconciliation/accounts/{accountKey}.
@@ -2832,6 +2832,7 @@ Returns reconciliation items for one account. ?bucket selects one of proposed | 
 - An item in bucket proposed is NOT linked: it carries a proposal to link. Apply it with POST .../links { use_proposals: true } or explicit pairs. On a bank account use_proposals leaves a proposal under 0.75 confidence unless the call names a lower confidence_threshold.
 - actions lists what the row allows right now; an action not listed returns a structured error rather than silently doing nothing.
 - Ledger items are one per verifikat: several 1630/1930 lines of the same entry are netted, because a link settles the whole entry.
+- outside_books present: no row is open work, also in bucket unmatched_external (carried out at Skatteverket). Do not book, link or ignore them. Each bucket then lists its newest rows first.
 - Pagination is ?limit (max 200) + ?cursor; next_cursor is null on the last page.
 
 | Parameter | In | Type | Required | Notes |
@@ -2853,7 +2854,8 @@ Response `200`:
     total_count: number,
     has_more: boolean,
     next_cursor: string | null,
-    older_unmatched_count: number
+    older_unmatched_count: number,
+    outside_books?: { fetched_at: string | null }
   },
   meta: {
     request_id: string,
@@ -3000,6 +3002,7 @@ Body: { pairs: [{ external_ids: [id], journal_entry_ids: [id], allocations? }] }
 - Links never touch the ledger, so they succeed in locked periods; unlink with DELETE .../links/{linkId} (linkId = the outside row id, or the settlement_id of a ledger-only pair).
 - use_proposals without confidence_threshold links a bank account's proposals at 0.75 and above. A weaker one (an exact amount 4-5 days from the verifikat, auto_date_range at 0.7) stays proposed: name its pair, or pass a lower confidence_threshold. On the skattekonto every proposal is linked.
 - A ledger-only pair (no external_ids) is never proposed and never applied by use_proposals: two verifikat of opposite amounts are not necessarily a correction of each other, so name them explicitly. It books nothing: a verifikat that is wrong and has no correction yet still needs one.
+- One bank transaction can be linked to at most 2000 verifikat, and one request names at most 200 pairs and 10000 verifikat in all. A split over many hundred verifikat can take a minute or more to answer: allow for it in the client timeout, and repeat with the same Idempotency-Key when no answer came.
 - Idempotency-Key is required; repeating the same key replays the first response.
 
 | Parameter | In | Type | Required | Notes |
@@ -4872,7 +4875,7 @@ Clears the transaction's document pin and releases the inbox item matched to it,
 Response `200`:
 ```ts
 {
-  data: { transaction_id: string, document_id: unknown, detached_document_id: string | null },
+  data: { transaction_id: string, document_id: null, detached_document_id: string | null },
   meta: {
     request_id: string,
     api_version: string,
@@ -5111,6 +5114,7 @@ Allocates the transaction across N invoices of one kind: one samlingsverifikatio
 - rot_rut_payouts books Skatteverket's ROT/RUT payout that arrived in the same deposit as the customers' payments (a Bankgirot row): one row per begäran (request_id, amount), each exactly what Skatteverket decided (decided_total, else requested_total; BATCH_ROT_RUT_AMOUNT otherwise). The verifikat books the payout's own lines, as the payout match books them: 1513 Skattereduktion rot/rut, 3740 for the öre a fully paid begäran clears, and under kontantmetoden the deferred share's försäljning and utgående moms; the begäran is marked paid (or partially_paid on a lower beslut). Customer invoices only (BATCH_ROT_RUT_CUSTOMER_ONLY), at most 10, at most 200 lines per begäran (BATCH_ROT_RUT_TOO_MANY_LINES); allocations - fees + customer_receivables + rot_rut_payouts = |amount|. Refused: a begäran already settled, cancelled or rejected (BATCH_ROT_RUT_REQUEST_NOT_OPEN), one of its invoices in the same batch (BATCH_ROT_RUT_INVOICE_IN_BATCH), and a 1513 line beside the kontantmetoden sale of an invoice with a deduction whose own lines leave its share unbooked (BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE). For those two the row is booked in three steps: the payout as its own verifikat (accounted_create_voucher, the bank account against 1513) linked to the begäran (accounted_link_rot_rut_payout_voucher), each invoice marked paid (accounted_mark_invoice_as_paid), then the row linked to those verifikat (accounted_reconcile_match).
 - customer_receivables is the customer side: the part of an incoming payment (a Bankgirot deposit that also pays invoices issued in the bookkeeping kept before, which a SIE import carries only as the 1510 balance) booked as a credit on an active 151x account (1510 Kundfordringar), no VAT. Customer invoices only (BATCH_RECEIVABLE_CUSTOMER_ONLY); allocations - fees + customer_receivables = |amount|. It may be larger than the invoices. At most 5 fee and receivable rows together (BATCH_RECEIVABLE_INVALID); another account returns BATCH_RECEIVABLE_ACCOUNT_INVALID. total_debts in the answer is these rows together.
 - A row that posted vouchers already explain (each invoice marked paid by hand) returns 409 BATCH_TX_POSSIBLE_DUPLICATE with the vouchers: link the row to them instead. force=true needs expected_journal_entry_ids naming exactly that set.
+- A supplier batch on a row the bank itself names as another payment of the company's (the id of a payment made through Betala via banken) returns 409 BANK_ROW_NAMES_OTHER_PAYMENT with the payment in details (payment_order_id, supplier_invoice_id, supplier_invoice_number, amount), on a dry run too: allocate the row to that invoice instead. When a person knows the bank is wrong, send expected_payment_order_id with that id; the dry run then says so in preview.names_other_payment. force does not answer for it.
 - Kontantmetoden: unbooked SEK customer invoices paid in full book their revenue and moms here (all or none, BATCH_CASH_LINES_MIXED). One unbooked supplier invoice allocated the whole row (no fees) is booked as match-supplier-invoice books it: cost and moms at payment, its lines in the dry run. Others return 400 BATCH_CASH_METHOD_UNBOOKED_INVOICE.
 - Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): each supplier invoice registered without its verifikat is booked first by the supplier-invoices :book step (dated on its invoice date), then the samlingsverifikation clears its 2440; registration_journal_entry_ids names them and the dry run shows them as registration_entries. A refusal of the book step (PERIOD_LOCKED on an invoice date, SI_BOOK_NO_FISCAL_PERIOD, SI_ACCRUED_COST_PERIOD_LOCKED, SI_BOOK_INVALID_STATUS for a partially paid invoice, 409 SI_BOOK_NO_ROWS for an invoice without rows) refuses the batch with that code and details.registration_first, before anything is booked.
 - Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): each customer invoice sent without its verifikat gets its sale booked first by the invoices :book step (dated on its invoice date), then the samlingsverifikation clears its 1510; sale_journal_entry_ids names them and the dry run shows them as sale_entries. A refusal of the book step (PERIOD_LOCKED on an invoice date, INVOICE_BOOK_NO_FISCAL_PERIOD, INVOICE_BOOK_INVALID_STATUS for a partially paid invoice) refuses the batch with that code and details.sale_first, before anything is booked.
@@ -5130,6 +5134,7 @@ Request body:
   allocations: { kind: "customer_invoice", invoice_id: string, amount: number } | { kind: "supplier_invoice", supplier_invoice_id: string, amount: number }[],
   force?: boolean,
   expected_journal_entry_ids?: string[],
+  expected_payment_order_id?: string,
   fees?: { account: string, amount: number, description?: string }[],
   supplier_debts?: { account: string, amount: number, description?: string }[],
   customer_receivables?: { account: string, amount: number, description?: string }[],
@@ -5396,6 +5401,7 @@ Confirms a supplier invoice payment match. Creates the payment journal entry (ac
 - A failed read of the transaction returns 503 BANK_ROW_READ_FAILED: nothing was booked, retry the same request.
 - 409 VOUCHER_POSTED_NOT_LINKED: the books already hold a payment verifikat for the supplier invoice that it does not name (details.journal_entry_id, details.voucher). Nothing more is booked, with `force: true` too: link it (MCP accounted_link_supplier_invoice_to_voucher, or Koppla in the app) or reverse it (POST /journal-entries/{id}/reverse) first. When a payment row of the invoice already names it, the payment stopped before the invoice counted it: reverse it, since a link answers LINK_SI_VOUCHER_ALREADY_LINKED; the storno keeps the earlier payments.
 - A posted verifikat that already books this payment (same SEK amount on the transaction's settlement account within 7 days, linked to no other transaction, e.g. a payment booked by hand) is refused with 409 MATCH_SI_POSSIBLE_DUPLICATE and nothing is written; details.candidate names it. Link the supplier invoice to that verifikat instead (POST /supplier-invoices/{id}/link-to-voucher), or, when the transaction is a separate payment, resend with force: true and expected_journal_entry_id set to details.candidate.journal_entry_id (a fresh Idempotency-Key). A stale id returns 409 MATCH_SI_FORCE_CANDIDATE_MISMATCH.
+- A transaction on which the bank itself names another payment of the company's (the id of a payment made through Betala via banken, in its text or end-to-end id) is refused with 409 BANK_ROW_NAMES_OTHER_PAYMENT and nothing is written: booked on this invoice, that payment's own invoice would stay open and could be paid again. details names the payment (payment_order_id, purpose, supplier_invoice_id, supplier_invoice_number, amount, currency, requested_execution_date). Match the transaction to that invoice instead, or, when a person knows the bank is wrong, resend with expected_payment_order_id set to details.payment_order_id (a fresh Idempotency-Key). force does not answer for it.
 - Transaction must be negative (amount < 0). Positive returns MATCH_SI_NOT_EXPENSE.
 - Supplier invoice must NOT be paid/credited already. paid/credited returns MATCH_SI_ALREADY_PAID; registered/approved/partially_paid/overdue are matchable.
 - An invoice moved to another supplier (POST /supplier-invoices/{id}/change-supplier) between this request's read and its write returns 409 SI_SUPPLIER_CHANGED with details.supplier_id and records no payment: its verifikat named the old supplier and is cancelled, its number documented as a gap. Read the invoice again and retry.
@@ -5414,7 +5420,8 @@ Request body:
   lines?: { account_number: string, debit_amount?: number, credit_amount?: number, line_description?: string, dimensions?: Record<string, string> }[],
   storno_existing?: boolean,
   force?: boolean,
-  expected_journal_entry_id?: string
+  expected_journal_entry_id?: string,
+  expected_payment_order_id?: string
 }
 ```
 
@@ -6335,7 +6342,8 @@ Request body:
   description?: string,
   voucher_series?: string,
   notes?: string,
-  transaction_id?: string
+  transaction_id?: string,
+  order_fingerprint?: string
 }
 ```
 

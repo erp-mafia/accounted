@@ -112,6 +112,15 @@ describe('verifyStandardWebhookSignature', () => {
     ).toBe(false)
   })
 
+  it('accepts a signature keyed with the secret as it is written only where the caller asks for it', () => {
+    const secret = `whsec_${KEY.toString('base64')}`
+    const input = { secret, payload, id: 'msg_1', timestamp: NOW_SECONDS, signature: sign('msg_1', NOW_SECONDS, payload, Buffer.from(secret, 'utf8')), nowMs: NOW_MS }
+    expect(verifyStandardWebhookSignature(input)).toBe(false)
+    expect(verifyStandardWebhookSignature({ ...input, acceptLiteralSecret: true })).toBe(true)
+    expect(verifyStandardWebhookSignature({ ...input, acceptLiteralSecret: true, signature: sign('msg_1', NOW_SECONDS, payload) })).toBe(true)
+    expect(verifyStandardWebhookSignature({ ...input, acceptLiteralSecret: true, signature: sign('msg_1', NOW_SECONDS, payload, randomBytes(24)) })).toBe(false)
+  })
+
   it('ignores non-v1 signature versions', () => {
     const sig = sign('msg_1', NOW_SECONDS, payload).slice(3)
     expect(

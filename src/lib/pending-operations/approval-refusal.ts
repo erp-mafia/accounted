@@ -48,6 +48,14 @@ export function personRefusalText(raw: string | null | undefined): string | null
   return cleaned && isSwedishUserMessage(cleaned) ? cleaned : null
 }
 
+/**
+ * What a person reads for a refused approval: the executor's own sentence,
+ * else the one for the status. Never a tool name or a raw code.
+ */
+export function refusalForPerson(raw: string | null | undefined, statusCode: number): string {
+  return personRefusalText(raw) ?? getErrorMessage(stripAgentWording(raw) || null, { statusCode })
+}
+
 export interface ApprovalRefusal {
   /** The structured code, when the refusal has one. */
   code: string | null

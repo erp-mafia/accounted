@@ -384,9 +384,9 @@ function alreadyLinkedMessage(
       : null
   const next =
     open === 0
-      ? ' Inget står kvar på verifikatet att koppla mot. Är den befintliga kopplingen fel, koppla bort den händelsen först (reconcile_unmatch med händelsens id) och koppla sedan om. Annars hör de valda händelserna till ett annat verifikat, eller är dubbletter av de redan kopplade.'
+      ? ' Inget står kvar på verifikatet att koppla mot. Är den befintliga kopplingen fel, koppla från den händelsen först (reconcile_unmatch med händelsens id) och koppla sedan om. Annars hör de valda händelserna till ett annat verifikat, eller är dubbletter av de redan kopplade.'
       : Number.isFinite(evaluation.remainder)
-        ? ` Är den befintliga kopplingen fel, koppla bort den händelsen först (reconcile_unmatch med händelsens id). Är det ett samlingsverifikat som täcker fler händelser kan du koppla ändå med allow_remainder: ${kr(evaluation.remainder)} står då kvar på verifikatet under "I bokföringen, saknas hos Skatteverket".`
+        ? ` Är den befintliga kopplingen fel, koppla från den händelsen först (reconcile_unmatch med händelsens id). Är det ett samlingsverifikat som täcker fler händelser kan du koppla ändå med allow_remainder: ${kr(evaluation.remainder)} står då kvar på verifikatet under "I bokföringen, saknas hos Skatteverket".`
         : ''
   return `Verifikatet är redan kopplat till en annan skattekonto-transaktion.${held}${sums}${next}`
 }
@@ -622,7 +622,7 @@ export async function unlinkSkattekontoRow(
     .eq('company_id', companyId)
     .eq('journal_entry_id', row.journal_entry_id)
   if (updateError) {
-    throw new SkattekontoLinkError(`Kunde inte koppla bort: ${updateError.message}`, 'LINK_RACE')
+    throw new SkattekontoLinkError(`Kunde inte koppla från: ${updateError.message}`, 'LINK_RACE')
   }
   return { skattekonto_transaction_id: transactionId, previous_journal_entry_id: row.journal_entry_id }
 }
@@ -693,7 +693,7 @@ export async function unlinkSkattekontoRowsFromEntry(
     .in('id', transactionIds)
     .select('id')
   if (error) {
-    throw new SkattekontoLinkError(`Kunde inte koppla bort: ${error.message}`, 'LINK_RACE')
+    throw new SkattekontoLinkError(`Kunde inte koppla från: ${error.message}`, 'LINK_RACE')
   }
   return ((data ?? []) as Array<{ id: string }>).map((r) => r.id)
 }
@@ -726,7 +726,7 @@ export async function setSkattekontoRowIgnored(
   // not hold (404), with the reason.
   if (isKronofogdenOnlyRow(row)) throw new SkattekontoLinkError(KRONOFOGDEN_ROW_REFUSAL, 'TRANSACTION_NOT_FOUND')
   if (ignored && row.journal_entry_id) {
-    throw new SkattekontoLinkError('En kopplad händelse kan inte ignoreras. Koppla bort den först.', 'ALREADY_BOOKED')
+    throw new SkattekontoLinkError('En kopplad händelse kan inte ignoreras. Koppla från den först.', 'ALREADY_BOOKED')
   }
   if (Boolean(row.is_ignored) === ignored) {
     return { skattekonto_transaction_id: transactionId, is_ignored: ignored }
@@ -754,7 +754,7 @@ export async function setSkattekontoRowIgnored(
     throw new SkattekontoLinkError(`Kunde inte uppdatera: ${updateError.message}`, 'LINK_RACE')
   }
   if (!updated || updated.length === 0) {
-    throw new SkattekontoLinkError('En kopplad händelse kan inte ignoreras. Koppla bort den först.', 'ALREADY_BOOKED')
+    throw new SkattekontoLinkError('En kopplad händelse kan inte ignoreras. Koppla från den först.', 'ALREADY_BOOKED')
   }
   return { skattekonto_transaction_id: transactionId, is_ignored: ignored }
 }

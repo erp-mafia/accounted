@@ -172,7 +172,7 @@ describe('POST /api/pending-operations/:id/commit: a refused approval', () => {
   it('answers the registry\'s English and next step for a refusal that brings none', async () => {
     const { body } = await approve('attach_document_to_transaction', {
       status: 'failed',
-      error: 'Bokföringen är låst för denna period.',
+      error: 'Bokföringen är låst för perioden.',
       http_status: 400,
       code: 'PERIOD_LOCKED',
       operation_status: 'rejected',
@@ -194,6 +194,20 @@ describe('POST /api/pending-operations/:id/commit: a refused approval', () => {
     expect(error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
     expect(error.message).not.toContain('ENTRY_NOT_OPEN')
     expect(error.message).toContain('Läs varningarna')
+  })
+
+  it('says why an approved match linked nothing, though its code has no sentence in the registry', async () => {
+    const error = 'Ingen koppling kunde göras. Transaktionen är redan kopplad till en verifikation.'
+    const { status, body } = await approve('reconciliation_match', {
+      status: 'rejected',
+      auto_rejected: true,
+      error,
+      http_status: 409,
+      code: 'ALREADY_LINKED',
+      operation_status: 'rejected',
+    })
+    expect(status).toBe(409)
+    expect(body).toEqual({ error, operation_status: 'rejected' })
   })
 
   it('never answers raw English: an uncoded English refusal gets the sentence for its status', async () => {

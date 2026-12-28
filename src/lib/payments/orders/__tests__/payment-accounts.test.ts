@@ -86,6 +86,22 @@ describe("readPaymentAccounts at Nordea, which takes giro payments from a compan
   })
 })
 
+describe('readPaymentAccounts at a bank that takes a shorter message', () => {
+  it('names the longest message on the account at Länsförsäkringar, and nothing on the others', async () => {
+    const lansforsakringar = {
+      ...rows[0],
+      id: 'lansforsakringar',
+      bank_connection: { ...rows[0].bank_connection, bank_name: 'Länsförsäkringar', bic: 'ELLFSESS' },
+    }
+    const accounts = await readPaymentAccounts(
+      createTableMockSupabase({ cash_accounts: { data: [lansforsakringar, rows[0]] } }).supabase as unknown as SupabaseClient,
+      COMPANY,
+    )
+    expect(accounts.find((a) => a.id === 'lansforsakringar')).toMatchObject({ payable: true, account_message_max: 12 })
+    expect(accounts.find((a) => a.id === OPEN_PAYMENTS_ACCOUNT)).not.toHaveProperty('account_message_max')
+  })
+})
+
 describe('readPaymentAccounts at a bank the provider does not pay from', () => {
   it('lists the account as not payable with bank_not_supported, which the dialogs name (crm#1424)', async () => {
     const svea = { ...rows[0], iban: 'SE4496600000000012345678', bank_connection: { bank_name: 'Svea Bank', bic: 'SVEASESS', affiliated_aspsp_id: null, psu_type: 'business' } }

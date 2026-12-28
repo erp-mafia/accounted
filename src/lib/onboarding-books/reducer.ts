@@ -9,6 +9,8 @@
  * straight into the right phase from the URL.
  */
 
+import { takesNewConnections } from '@/lib/providers/catalog'
+
 export type BooksStep = 'source' | 'sie' | 'provider' | 'resume' | 'insight' | 'bank' | 'ai' | 'docs' | 'skv' | 'look' | 'done'
 export type BooksStation = 0 | 1 | 2 | 3 | 4 | 5 | 6
 export type SourcePath = 'migration' | 'fresh' | null
@@ -17,6 +19,11 @@ export type SkvPhase = 'open' | 'leaving' | 'away' | 'back' | 'done'
 
 /** Providers whose API does not hand out the ledger: SIE first, registers after. */
 export const SIE_FIRST_PROVIDERS = new Set(['visma', 'bokio'])
+
+/** Whether the move from `provider` starts with a SIE file: SIE first, or a system that takes no new connections. */
+export function startsWithSieFile(provider: string): boolean {
+  return SIE_FIRST_PROVIDERS.has(provider) || !takesNewConnections(provider)
+}
 
 export interface BooksFlags {
   hasMigration: boolean
@@ -42,6 +49,12 @@ export interface BooksState {
   imported: boolean
   /** Account numbers the import brought in: the momskod check reads these. */
   importedAccounts: string[]
+  /**
+   * The old system has more fiscal years than one run may fetch, and this
+   * many are still there after the latest one (fiscalYearsLeft): the last
+   * step links to the next run.
+   */
+  yearsLeft?: { provider: string; count: number } | null
   /** Something is running: the orb works. */
   working: boolean
   bankPhase: BankPhase
@@ -71,7 +84,7 @@ export type BooksAction =
   | { type: 'PICK_SIE' }
   | { type: 'PICK_FRESH'; flags: BooksFlags }
   | { type: 'BACK_TO_SOURCE' }
-  | { type: 'IMPORTED'; accounts?: string[] }
+  | { type: 'IMPORTED'; accounts?: string[]; yearsLeft?: BooksState['yearsLeft'] }
   | { type: 'SET_WORKING'; working: boolean }
   | { type: 'TO_INSIGHT' }
   | { type: 'AFTER_BOOKS'; flags: BooksFlags }
@@ -214,7 +227,7 @@ export function initialState(entry: BooksEntry): BooksState {
     step: 'source',
     path: entry.freshStart ? 'fresh' : null,
     provider: entry.provider,
-    imported: false,
+    imported: entry.hasBooks,
     importedAccounts: [],
     working: false,
     bankPhase: 'pick',
@@ -241,12 +254,12 @@ export function initialState(entry: BooksEntry): BooksState {
   // is followed, existing books open on the genomlysning (product direction
   // 2026-09-14: a reload must never restart at "Var fanns bokföringen?").
   if (entry.resumeImportId) return { ...base, step: 'resume', path: 'migration' }
-  if (entry.landedFromProvider || (entry.provider && !SIE_FIRST_PROVIDERS.has(entry.provider))) {
+  if (entry.landedFromProvider || (entry.provider && !startsWithSieFile(entry.provider))) {
     return { ...base, step: 'provider', path: 'migration' }
   }
   if (entry.provider) return { ...base, step: 'sie', path: 'migration' }
   // Books in win over Kom igång's link and over a stored stop: no second import is invited.
-  if (entry.hasBooks) return { ...base, step: 'insight', path: base.path ?? 'migration', imported: true }
+  if (entry.hasBooks) return { ...base, step: 'insight', path: base.path ?? 'migration' }
   // Kom igång's Fortsätt for a move that waits on a SIE file from any program.
   if (entry.station === 'sie') return { ...base, step: 'sie', path: 'migration' }
   // A move that waits on its login or its file reopens there, as a reload does.
@@ -277,7 +290,7 @@ export function booksReducer(state: BooksState, action: BooksAction): BooksState
         ...state,
         provider: action.provider,
         path: 'migration',
-        step: SIE_FIRST_PROVIDERS.has(action.provider) ? 'sie' : 'provider',
+        step: startsWithSieFile(action.provider) ? 'sie' : 'provider',
       }
     case 'PICK_SIE':
       return { ...state, provider: null, path: 'migration', step: 'sie' }
@@ -293,6 +306,8 @@ export function booksReducer(state: BooksState, action: BooksAction): BooksState
         importedAccounts: action.accounts
           ? Array.from(new Set([...state.importedAccounts, ...action.accounts]))
           : state.importedAccounts,
+        // The latest import's word: one that names none (a SIE file) may have brought them.
+        yearsLeft: action.yearsLeft ?? null,
       }
     case 'SET_WORKING':
       return state.working === action.working ? state : { ...state, working: action.working }

@@ -16,7 +16,7 @@ import { sharedAcknowledgmentGroup, type SharedAcknowledgmentGroup } from '@/lib
 import type { ApprovalFailure } from '../approval-results'
 import { missingFields, periodStatusOf } from '../review-model'
 import type { SpotCheckReason } from '../spot-check'
-import { operationLabel, registerBookedInvoiceBulkLine, registerBookedSupplierInvoiceBulkLine } from '../vocabulary'
+import { operationLabel } from '../vocabulary'
 
 type BulkT = (key: string, values?: Record<string, string | number>) => string
 
@@ -67,8 +67,8 @@ export function countByActionKey(ops: readonly PendingOperation[]): Array<[strin
 
 // Terse per-key lines of what a bulk approval does, in the 'pending'
 // namespace, phrased to read under "Godkänn N förslag?". The registrations
-// of already-booked invoices (bulkActionKey) have their lines in the
-// vocabulary, beside their single-proposal sentences.
+// of already-booked invoices (bulkActionKey, crm#1094) say that they cannot
+// be undone: with the row's sentence, that is what tells a bulk approver.
 const BULK_LINE_KEYS: Readonly<Record<string, string>> = {
   create_transaction: 'bulk_line_create_transaction',
   create_customer: 'bulk_line_create_customer',
@@ -77,12 +77,12 @@ const BULK_LINE_KEYS: Readonly<Record<string, string>> = {
   match_transaction_invoice: 'bulk_line_match_transaction_invoice',
   attach_document_to_transaction: 'bulk_line_attach_document_to_transaction',
   uncategorize_transaction: 'bulk_line_uncategorize_transaction',
+  [REGISTER_BOOKED_BULK_KEYS.customer]: 'bulk_line_register_booked_invoice',
+  [REGISTER_BOOKED_BULK_KEYS.supplier]: 'bulk_line_register_booked_supplier_invoice',
 }
 
 /** What approving `count` proposals of one bulkActionKey does, as one line. */
 export function bulkActionLabel(key: string, count: number, t: BulkT): string {
-  if (key === REGISTER_BOOKED_BULK_KEYS.customer) return registerBookedInvoiceBulkLine(count)
-  if (key === REGISTER_BOOKED_BULK_KEYS.supplier) return registerBookedSupplierInvoiceBulkLine(count)
   const lineKey = BULK_LINE_KEYS[key]
   if (lineKey) return t(lineKey, { count })
   return `${count} × ${operationLabel(key, t)}.`

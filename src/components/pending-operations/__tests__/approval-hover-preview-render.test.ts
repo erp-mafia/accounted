@@ -67,12 +67,12 @@ const supplierInvoice: Op = {
 describe('the card beside Godkänn', () => {
   it('a categorised bank row: what the click does, the date, and the rows with names, debit, credit and a Summa that balances', () => {
     expect(read(categorised, 'sv')).toBe(
-      'Genom att klicka godkänn så kategoriseras transaktionen och ett verifikat skapas. Datum 2026-11-18 Det här bokförs ' +
+      'När du godkänner kategoriseras transaktionen och ett verifikat skapas. Datum 2026-11-18 Det här bokförs ' +
         'Konto Debet Kredit 6110 Kontorsmateriel 196 kr 2641 Debiterad ingående moms 49 kr 1930 Företagskonto 245 kr ' +
         'Summa 245 kr 245 kr',
     )
     expect(read(categorised, 'en')).toBe(
-      'By clicking approve, the transaction is categorised and a voucher is created. Datum 2026-11-18 This will be posted ' +
+      'By clicking approve, the transaction is categorised and a voucher is created. Date 2026-11-18 This will be booked ' +
         'Account Debit Credit 6110 Kontorsmateriel 196 kr 2641 Debiterad ingående moms 49 kr 1930 Företagskonto 245 kr ' +
         'Total 245 kr 245 kr',
     )
@@ -96,7 +96,7 @@ describe('the card beside Godkänn', () => {
     expect(sv).toContain('4411')
     expect(sv).toMatch(/Totalt 4 411 kr Det här bokförs$/)
     expect(html).toContain('aria-busy="true"')
-    expect(read(supplierInvoice, 'en')).toMatch(/Total 4 411 kr This will be posted$/)
+    expect(read(supplierInvoice, 'en')).toMatch(/Total 4 411 kr This will be booked$/)
   })
 
   it('a supplier invoice from the inbox, answered: the rows its approval posts, with names, debit, credit and a Summa', () => {
@@ -121,7 +121,7 @@ describe('the card beside Godkänn', () => {
     expect(read(supplierInvoice, 'sv', undefined, built)).toMatch(
       /Totalt 4 411 kr Det här bokförs Konto Debet Kredit 6212 Mobiltelefon 3 528,80 kr 2641 Debiterad ingående moms 882,20 kr 2440 Leverantörsskulder 4 411 kr Summa 4 411 kr 4 411 kr$/,
     )
-    expect(read(supplierInvoice, 'en', undefined, built)).toMatch(/This will be posted .* Total 4 411 kr 4 411 kr$/)
+    expect(read(supplierInvoice, 'en', undefined, built)).toMatch(/This will be booked .* Total 4 411 kr 4 411 kr$/)
   })
 
   it('a supplier invoice from the inbox, past the room: the rest of its rows are counted, and the review is not offered for them', () => {
@@ -141,7 +141,7 @@ describe('the card beside Godkänn', () => {
   it('a supplier invoice from the inbox that books nothing now, one the approval refuses, and an answer that never came', () => {
     const nothing: BuiltRows = { state: 'answered', answer: { posts: 'nothing' } }
     expect(read(supplierInvoice, 'sv', undefined, nothing)).toMatch(/Totalt 4 411 kr Inget verifikat bokförs nu: fakturan bokförs senare\.$/)
-    expect(read(supplierInvoice, 'en', undefined, nothing)).toMatch(/No voucher is posted now: the invoice is booked later\.$/)
+    expect(read(supplierInvoice, 'en', undefined, nothing)).toMatch(/No voucher is booked now: the invoice is booked later\.$/)
 
     const refused: BuiltRows = {
       state: 'answered',
@@ -178,7 +178,7 @@ describe('the card beside Godkänn', () => {
       preview_data: { name: 'Provkund Äng AB', customer_type: 'swedish_business' },
     }
     const sv = read(customer, 'sv')
-    expect(sv).toMatch(/^Genom att klicka godkänn så skapar du en kund\. Namn Provkund Äng AB Typ /)
+    expect(sv).toMatch(/^När du godkänner skapas en kund\. Namn Provkund Äng AB Typ /)
     expect(sv).not.toContain('Det här bokförs')
     expect(read(customer, 'en')).toMatch(/^By clicking approve, you create a customer\. /)
   })
@@ -234,7 +234,7 @@ describe('the card beside Godkänn', () => {
       },
     }
     const sv = read(match, 'sv')
-    expect(sv).toContain('Genom att klicka godkänn så matchas transaktionen mot fakturan.')
+    expect(sv).toContain('När du godkänner matchas transaktionen mot fakturan.')
     // The sale (3001) before the payment that clears it (1930).
     expect(sv.indexOf('3001')).toBeGreaterThan(-1)
     expect(sv.indexOf('3001')).toBeLessThan(sv.indexOf('1930'))
@@ -259,7 +259,7 @@ describe('the card beside Godkänn', () => {
   })
 
   it('a locked button: its reason is the first line', () => {
-    expect(read(categorised, 'sv', 'Perioden är låst')).toMatch(/^Perioden är låst Genom att klicka godkänn/)
+    expect(read(categorised, 'sv', 'Perioden är låst')).toMatch(/^Perioden är låst När du godkänner/)
   })
 
   it('masks nothing itself: the hover wrapper masks the whole card', () => {

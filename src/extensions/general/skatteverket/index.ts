@@ -780,7 +780,7 @@ function readAuthFailureResponse(reason: 'no_token' | 'needs_reconsent'): NextRe
     return NextResponse.json(
       {
         error:
-          'Anslutningen mot Skatteverket har gått ut. Skatteverkets inloggning räcker i ungefär tio timmar, så detta är normalt. Anslut igen med BankID.',
+          'Anslutningen till Skatteverket har gått ut. Skatteverkets inloggning räcker i ungefär tio timmar, så det här är normalt. Anslut igen med BankID.',
         code: 'SESSION_EXPIRED',
       },
       { status: 401 },
@@ -1097,7 +1097,7 @@ function getSkvOauthBaseUrl(): string {
 
 export const skatteverketExtension: Extension = {
   id: 'skatteverket',
-  name: 'Skatteverket Integration',
+  name: 'Koppling till Skatteverket',
   version: '1.0.0',
 
   apiRoutes: [
@@ -1208,7 +1208,7 @@ export const skatteverketExtension: Extension = {
             return NextResponse.json(
               {
                 error:
-                  'Kunde inte starta Skatteverket-anslutningen via connectorn. ' +
+                  'Kunde inte starta anslutningen till Skatteverket. ' +
                   'Kontrollera GNUBOK_CONNECTOR_KEY och anslutningsläget på /api/connector/status.',
               },
               { status: 502 },
@@ -1816,7 +1816,7 @@ export const skatteverketExtension: Extension = {
 
         if (getSystemAuthMode() === 'off' || !isSystemAuthConfigured()) {
           return NextResponse.json(
-            { error: 'Systemanslutningen är inte aktiverad i denna miljö.' },
+            { error: 'Systemanslutningen är inte aktiverad i den här installationen.' },
             { status: 503 }
           )
         }
@@ -1895,7 +1895,7 @@ export const skatteverketExtension: Extension = {
 
         if (getSystemAuthMode() === 'off' || !isSystemAuthConfigured()) {
           return NextResponse.json(
-            { error: 'Systemanslutningen är inte aktiverad i denna miljö.' },
+            { error: 'Systemanslutningen är inte aktiverad i den här installationen.' },
             { status: 503 }
           )
         }
@@ -3979,7 +3979,7 @@ const EXTENSION_DISABLED_RESULT: Extract<SkvSubmitResult, { ok: false }> = {
   code: 'EXTENSION_DISABLED',
   http_status: 503,
   recoverable: true,
-  error: 'Skatteverket-integrationen är inte aktiverad i denna miljö.',
+  error: 'Kopplingen till Skatteverket är inte aktiverad i den här installationen.',
 }
 
 /**
@@ -4081,7 +4081,7 @@ async function commitBookSkattekontoRows(
       code: 'SKATTEKONTO_BOOKING_FAILED',
       http_status: 500,
       recoverable: false,
-      error: 'Skattekonto-raderna kunde inte bokföras. Försök igen eller kontakta support.',
+      error: 'Skattekonto-raderna kunde inte bokföras. Försök igen eller kontakta supporten.',
     }
   }
 }

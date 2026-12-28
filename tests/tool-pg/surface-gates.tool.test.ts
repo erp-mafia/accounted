@@ -15,12 +15,14 @@ import { createToolPgClient } from './client'
 
 const log = { info() {}, warn() {}, error() {} } as never
 
+const ORG_NUMBER = '5560125790'
+
 async function company(): Promise<{ companyId: string; ownerId: string }> {
   const { userId: ownerId, companyId } = await seedCompany()
   await getPool().query(
-    `INSERT INTO public.company_settings (user_id, company_id, company_name) VALUES ($1, $2, 'Bolaget AB')
-     ON CONFLICT (company_id) DO UPDATE SET company_name = 'Bolaget AB'`,
-    [ownerId, companyId],
+    `INSERT INTO public.company_settings (user_id, company_id, company_name, org_number) VALUES ($1, $2, 'Bolaget AB', $3)
+     ON CONFLICT (company_id) DO UPDATE SET company_name = 'Bolaget AB', org_number = $3`,
+    [ownerId, companyId, ORG_NUMBER],
   )
   return { companyId, ownerId }
 }
@@ -35,11 +37,12 @@ const logoOf = async (companyId: string) =>
 describe('readLiveMembership', () => {
   const supabase: SupabaseClient = createToolPgClient()
 
-  it('answers the role and the settings name of a live company', async () => {
+  it('answers the role, the settings name and the number of a live company', async () => {
     const { companyId, ownerId } = await company()
     await expect(readLiveMembership(supabase, ownerId, companyId)).resolves.toEqual({
       role: 'owner',
       companyName: 'Bolaget AB',
+      orgNumber: ORG_NUMBER,
     })
   })
 

@@ -86,7 +86,8 @@ export function mergeParsedSIEFiles(files: ParsedSIEFile[]): ParsedSIEFile {
     end: fy.end,
   }))
 
-  // Accounts: union by number, first name wins, missing metadata filled in.
+  // Accounts: union by number, first name wins, missing metadata filled in. A
+  // momskod in doubt in any year stays a question.
   const accountsByNumber = new Map<string, SIEAccount>()
   for (const file of files) {
     for (const account of file.accounts) {
@@ -98,6 +99,7 @@ export function mergeParsedSIEFiles(files: ParsedSIEFile[]): ParsedSIEFile {
         if (!existing.accountType && account.accountType) {
           existing.accountType = account.accountType
         }
+        if (account.momskodInDoubt) existing.momskodInDoubt = true
       }
     }
   }

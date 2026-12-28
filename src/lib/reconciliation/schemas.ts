@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { daysBetweenIso } from '@/lib/dates/iso'
-import { MAX_BANK_ROW_SPLIT, MAX_LINK_REQUEST_ENTRIES, MAX_LINK_REQUEST_PAIRS } from './limits'
+import { MAX_BANK_ROW_VOUCHER_LINKS, MAX_LINK_REQUEST_ENTRIES, MAX_LINK_REQUEST_PAIRS } from './limits'
 
 /**
  * Shared shapes for the account-keyed reconciliation surface.
@@ -38,16 +38,16 @@ export const ReconciliationPairSchema = z
   .object({
     // Empty or omitted only for the ledger-only shape.
     external_ids: z.array(z.string().uuid()).max(50).default([]),
-    // Up to MAX_BANK_ROW_SPLIT for a bank 1:N split; the other shapes carry
+    // Up to MAX_BANK_ROW_VOUCHER_LINKS for a bank 1:N split; the other shapes carry
     // one verifikat, or are capped by their own engine (ledger-settlement.ts).
-    journal_entry_ids: z.array(z.string().uuid()).min(1).max(MAX_BANK_ROW_SPLIT),
+    journal_entry_ids: z.array(z.string().uuid()).min(1).max(MAX_BANK_ROW_VOUCHER_LINKS),
     // 1:N only: the signed slice per verifikat (the row's sign convention).
     // Bank, omitted: each slice defaults to the voucher's bank line.
     // Skattekonto: must equal each verifikat's open amount on 1630.
     allocations: z
       .array(z.object({ journal_entry_id: z.string().uuid(), amount: z.number() }))
       .min(2)
-      .max(MAX_BANK_ROW_SPLIT)
+      .max(MAX_BANK_ROW_VOUCHER_LINKS)
       .optional(),
     // Skattekonto only: link although the rows do not settle the verifikat's
     // 1630 movement (a summarised verifikat that books more events than these).

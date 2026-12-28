@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizePersonalNumber, personalNumberIncomplete } from '../personal-number'
+import { normalizePersonalNumber } from '../personal-number'
 
 // 19900101-0017 passes the Luhn check (used across the salary tests).
 const NOW = new Date('2026-10-12T12:00:00Z')
@@ -16,13 +16,5 @@ describe('normalizePersonalNumber', () => {
     expect(normalizePersonalNumber('', NOW)).toBeNull()
     expect(normalizePersonalNumber('19900101-0018', NOW)).toBeNull()
     expect(normalizePersonalNumber('900101', NOW)).toBeNull()
-  })
-})
-
-describe('personalNumberIncomplete', () => {
-  it('is true only while something is typed that is not yet valid', () => {
-    expect(personalNumberIncomplete('', NOW)).toBe(false)
-    expect(personalNumberIncomplete('9001', NOW)).toBe(true)
-    expect(personalNumberIncomplete('900101-0017', NOW)).toBe(false)
   })
 })

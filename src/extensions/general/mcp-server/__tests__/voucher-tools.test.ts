@@ -20,7 +20,7 @@ vi.mock('@/lib/pending-operations/filed-vat-note', () => ({
     return null
   },
 }))
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 
 // The booking-time voucher warnings have their own tests
 // (lib/bookkeeping/__tests__/voucher-*.test.ts); here they pass, so the
@@ -259,7 +259,7 @@ describe('gnubok_create_voucher: staging gates', () => {
       const error = await stageIn({ is_closed: false, locked_at: '2026-02-01T00:00:00Z' })
       expect(error).toMatchObject({
         code: 'PERIOD_LOCKED',
-        message_sv: 'Bokföringen är låst för denna period.',
+        message_sv: 'Bokföringen är låst för perioden.',
         message_en: 'Fiscal period "2025": Period is locked or closed; entries cannot be added.',
         remediation: { tool: 'gnubok_unlock_period' },
         retryable: false,
@@ -731,6 +731,69 @@ describe('gnubok_create_voucher: staging gates', () => {
     expect(result.preview.voucher_warnings).toEqual(warnings)
     const inserted = findCall('pending_operations', 'insert')?.[0] as { params: Record<string, unknown> }
     expect(inserted.params.acknowledged_warnings).toEqual(['INPUT_VAT_ABOVE_RATE'])
+  })
+
+  describe('a typed payment of an open supplier invoice', () => {
+    const openInvoice = {
+      code: 'OPEN_INVOICE_COVERS_POSTING',
+      message_sv: 'x',
+      message_en: 'x',
+      details: { account_number: '2440', amount: 480, invoices: [{ kind: 'supplier', id: 'si-1' }] },
+    }
+
+    /** The owner's card paid the invoice: debit 2440, credit 2893, one verifikat. */
+    async function stagePayment(invoiceDocument: { document_id: string | null; document: unknown }) {
+      mockVoucherGuard.mockResolvedValue({ ok: true, acknowledged: [openInvoice] })
+      const { supabase } = createTableMockSupabase({
+        fiscal_periods: { data: { id: 'fp-1', is_closed: false, period_start: '2026-01-01', period_end: '2026-12-31', name: '2026' } },
+        chart_of_accounts: {
+          data: [
+            { account_number: '2440', account_name: 'Leverantörsskulder', is_active: true },
+            { account_number: '2893', account_name: 'Skulder till närstående personer', is_active: true },
+          ],
+        },
+        supplier_invoices: { data: [{ id: 'si-1', registration_journal_entry_id: 'je-registration', ...invoiceDocument }] },
+        pending_operations: { data: { id: 'op-staged' } },
+      })
+      return (await createVoucher.execute(
+        {
+          entry_date: '2026-05-12',
+          description: 'Betald med ägarens kort',
+          fiscal_period_id: 'fp-1',
+          lines: [
+            { account_number: '2440', debit_amount: 480 },
+            { account_number: '2893', credit_amount: 480 },
+          ],
+          acknowledged_warnings: ['OPEN_INVOICE_COVERS_POSTING'],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+      )) as { staged: boolean; message: string; next?: { tool?: string; args?: unknown }; preview: Record<string, unknown> }
+    }
+
+    it('says nothing of a missing underlag when the invoice holds its file, and names the link', async () => {
+      const result = await stagePayment({ document_id: 'doc-1', document: { journal_entry_id: 'je-registration' } })
+
+      expect(result.staged).toBe(true)
+      expect(result.preview.compliance_warning).toBeUndefined()
+      expect(result.message).not.toMatch(/WARNING:/)
+      // Nothing is attached to the verifikat itself: the invoice carries it.
+      expect(result.preview.document_attached).toBe(false)
+      expect(result.preview.underlag_on_invoices).toEqual({ kind: 'supplier', invoice_ids: ['si-1'] })
+      expect(result.next).toMatchObject({
+        tool: 'gnubok_link_supplier_invoice_to_voucher',
+        args: { supplier_invoice_id: 'si-1' },
+      })
+    })
+
+    it('keeps the warning when the invoice has no file either', async () => {
+      const result = await stagePayment({ document_id: null, document: null })
+
+      expect(result.preview.compliance_warning).toMatch(/BFL 5 kap 6§/)
+      expect(result.preview).not.toHaveProperty('underlag_on_invoices')
+      expect(result.next?.tool).toBe('gnubok_query_journal')
+    })
   })
 
   it('exposes inbox_item_id as an optional input', () => {
@@ -1499,7 +1562,7 @@ describe('gnubok_correct_entry: the corrected entry\'s text', () => {
   })
 })
 
-// The year's opening balance is corrected with Korrigera ingående balanser
+// The year's opening balance is corrected with Rätta ingående balanser
 // while that flow can act (lib/core/bookkeeping/own-correction-flow.ts):
 // refused at staging, the rule correctEntry runs again at approval.
 describe('gnubok_correct_entry: the year\'s opening balance in an open year', () => {

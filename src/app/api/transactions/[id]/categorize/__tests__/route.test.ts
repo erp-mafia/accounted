@@ -155,6 +155,14 @@ vi.mock('@/lib/transactions/dated-ahead-booking', () => ({
   categorizeDatedAheadWarning: mockDatedAheadWarning,
 }))
 
+// The question about the moms on leasing or hiring a personbil
+// (lib/transactions/personbil-vat-booking.ts) reads a learned rule and dry
+// runs the booking: none by default, for the same reason.
+const mockPersonbilWarning = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/transactions/personbil-vat-booking', () => ({
+  personbilVatCategorizeWarning: mockPersonbilWarning,
+}))
+
 import { POST } from '../route'
 
 describe('POST /api/transactions/[id]/categorize', () => {
@@ -185,6 +193,7 @@ describe('POST /api/transactions/[id]/categorize', () => {
     mockAppendProcessingHistory.mockResolvedValue('evt-1')
     mockFiledVatWarning.mockResolvedValue(null)
     mockDatedAheadWarning.mockResolvedValue(null)
+    mockPersonbilWarning.mockResolvedValue(null)
     mockReverseOrphanedJournalEntry.mockResolvedValue(undefined)
     // Default: no covering period at all. The closed-period test overrides this.
     mockCheckPeriodLock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
@@ -297,7 +306,7 @@ describe('POST /api/transactions/[id]/categorize', () => {
       expect(status, JSON.stringify(body)).toBe(200)
       expect(body.journal_entry_id).toBe('je-1')
       expect(snapshotSuggestions).toHaveBeenCalledTimes(1)
-      expect(vi.mocked(recordDecisions).mock.calls[0][2]).toEqual([
+      expect(vi.mocked(recordDecisions).mock.calls[0][1]).toEqual([
         expect.objectContaining({ actedOn: settled.template_id, reviewShown: false }),
       ])
     })
@@ -307,7 +316,7 @@ describe('POST /api/transactions/[id]/categorize', () => {
       const response = await oneClick(imported.template_id, true)
       const { status, body } = await parseJsonResponse<unknown>(response)
       expect(status, JSON.stringify(body)).toBe(200)
-      expect(vi.mocked(recordDecisions).mock.calls[0][2]).toEqual([
+      expect(vi.mocked(recordDecisions).mock.calls[0][1]).toEqual([
         expect.objectContaining({ actedOn: imported.template_id, reviewShown: true }),
       ])
     })
@@ -403,7 +412,7 @@ describe('POST /api/transactions/[id]/categorize', () => {
       'company-1',
       'user-1',
       'je-1',
-      'Kategoriseringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
+      'Kategoriseringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.',
     )
   })
 
@@ -554,7 +563,7 @@ describe('POST /api/transactions/[id]/categorize', () => {
     const FILED = {
       code: 'VAT_PERIOD_ALREADY_FILED',
       message_sv:
-        'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). Bokförs raden kan deklarationen behöva rättas.',
+        'Bokföringen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). Bokförs raden kan deklarationen behöva rättas.',
       message_en:
         'The booking changes the figures behind a VAT return already filed: 2026-Q3 (filed 2026-11-11). If the row is booked, the return may need correcting.',
       details: { entry_date: '2026-09-27', filed_periods: [] },
@@ -735,6 +744,68 @@ describe('POST /api/transactions/[id]/categorize', () => {
 
       expect(status).toBe(200)
       expect(mockDatedAheadWarning).not.toHaveBeenCalled()
+      expect(mockPersonbilWarning).not.toHaveBeenCalled()
+    })
+
+    // Leasing or hire of a personbil booked with all its moms: the same
+    // question in the same answer.
+    const PERSONBIL = {
+      code: 'PERSONBIL_VAT_ABOVE_HALF',
+      message_sv: 'Verifikationen drar av mer än hälften av momsen på leasing eller hyra av personbil på 5615 (ingående moms 250,00 kr).',
+      message_en: 'The voucher deducts more than half the VAT on leasing or hiring a passenger car on 5615 (input VAT 250.00 kr).',
+      details: { accounts: ['5615'], input_vat: 250 },
+    }
+    const LEASING = { is_business: true, category: 'expense_vehicle', account_override: '5615', vat_treatment: 'standard_25' }
+
+    it('asks about a personbil leased with all its moms, and books nothing', async () => {
+      mockPersonbilWarning.mockResolvedValue(PERSONBIL)
+
+      const { status, body } = await parseJsonResponse<{ error: { code: string; details: { warnings: unknown[] } } }>(await post(LEASING))
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+      expect(body.error.details.warnings).toEqual([PERSONBIL])
+      expect(mockCreateTransactionJournalEntry).not.toHaveBeenCalled()
+      expect(mockPersonbilWarning).toHaveBeenCalledWith(
+        expect.anything(),
+        'user-1',
+        'company-1',
+        'tx-1',
+        expect.objectContaining(LEASING),
+        expect.objectContaining({ onBooked: 'update_flags' }),
+      )
+    })
+
+    it('names both warnings until both are confirmed, then books and records both', async () => {
+      mockDatedAheadWarning.mockResolvedValue(AHEAD)
+      mockPersonbilWarning.mockResolvedValue(PERSONBIL)
+
+      const half = await parseJsonResponse<{ error: { details: { warnings: unknown[] } } }>(
+        await post({ ...LEASING, acknowledged_warnings: ['VOUCHER_DATED_AHEAD'] }),
+      )
+      expect(half.status).toBe(409)
+      expect(half.body.error.details.warnings).toEqual([AHEAD, PERSONBIL])
+      expect(mockCreateTransactionJournalEntry).not.toHaveBeenCalled()
+
+      queueBooking()
+      const both = await parseJsonResponse(
+        await post({ is_business: true, category: 'expense_vehicle', acknowledged_warnings: ['VOUCHER_DATED_AHEAD', 'PERSONBIL_VAT_ABOVE_HALF'] }),
+      )
+      expect(both.status).toBe(200)
+      expect(mockAppendProcessingHistory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: 'VoucherWarningsAcknowledged',
+          payload: expect.objectContaining({ codes: ['VOUCHER_DATED_AHEAD', 'PERSONBIL_VAT_ABOVE_HALF'] }),
+        }),
+      )
+    })
+
+    it('never asks about the moms of a private marking', async () => {
+      enqueue({ data: makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null }), error: null })
+
+      await post({ is_business: false })
+
+      expect(mockPersonbilWarning).not.toHaveBeenCalled()
     })
   })
 
@@ -814,7 +885,6 @@ describe('POST /api/transactions/[id]/categorize', () => {
     const snapshotOrder = vi.mocked(snapshotSuggestions).mock.invocationCallOrder[0]
     expect(snapshotOrder).toBeLessThan(mockCreateTransactionJournalEntry.mock.invocationCallOrder[0])
     expect(vi.mocked(recordDecisions)).toHaveBeenCalledWith(
-      expect.anything(),
       expect.objectContaining({ companyId: 'company-1' }),
       [{
         transactionId: 'tx-1',

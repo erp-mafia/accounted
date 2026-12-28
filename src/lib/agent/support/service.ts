@@ -11,10 +11,12 @@ import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-exten
 import type { Locale } from '@/i18n/config'
 import { buildAppTools, handoffTool, HANDOFF_TOOL_NAME, type HandoffOffer } from './app-tools'
 import { loadBankSwitchLines } from './bank-switch'
+import { digitalFilingLines } from './digital-filing'
 import { loadMessageTree, loadPageTextIndex, stripRoleMarks } from './page-texts'
 import { SEND_TO_SUPPORT_LABEL, supportSystemPrompt } from './prompt'
 import { supportAssistantEffort } from './rollout'
 import { loadSpendNotOfferedLines } from './spend-offer'
+import { loadSubscriptionLines } from './subscription'
 
 const log = createLogger('agent.support')
 
@@ -98,7 +100,7 @@ export async function answerSupportQuestion(req: SupportAskRequest): Promise<Sup
   const locale = req.locale ?? 'sv'
   const index = loadPageTextIndex()
 
-  const [readTools, profile, snapshot, bankSwitch, spendNotOffered, ui, messages] = await Promise.all([
+  const [readTools, profile, snapshot, bankSwitch, spendNotOffered, subscription, ui, messages] = await Promise.all([
     buildLedgerTools(req.supabase, req.companyId, req.userId, req.conversationId, [
       ...LEDGER_READ_TOOLS,
       ...SUPPORT_SKILL_TOOLS,
@@ -107,6 +109,7 @@ export async function answerSupportQuestion(req: SupportAskRequest): Promise<Sup
     buildAssistantSnapshot(req.supabase, req.companyId),
     loadBankSwitchLines(req.supabase, req.companyId),
     loadSpendNotOfferedLines(req.supabase, req.companyId, req.userId),
+    loadSubscriptionLines(req.supabase, req.companyId),
     loadUi(req.supabase, req.companyId, locale),
     index ? loadMessageTree(locale) : Promise.resolve(null),
   ])
@@ -148,6 +151,17 @@ export async function answerSupportQuestion(req: SupportAskRequest): Promise<Sup
   // A company with a connection keeps its row on Kopplingar whatever Connect offers.
   if (spendNotOffered && ui && !ui.ctx.hasSpend) {
     promptParts.push(spendNotOffered)
+    promptParts.push('')
+  }
+  // Abonnemang's texts hold the buttons of every state: which one this company sees.
+  if (subscription) {
+    promptParts.push(subscription)
+    promptParts.push('')
+  }
+  // The filing page's texts hold "not turned on" beside the button that files: which one holds today.
+  const digitalFiling = ui ? digitalFilingLines(ui.ctx.entityType) : null
+  if (digitalFiling) {
+    promptParts.push(digitalFiling)
     promptParts.push('')
   }
   if (ui) {

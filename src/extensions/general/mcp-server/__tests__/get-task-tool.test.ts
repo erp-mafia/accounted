@@ -71,6 +71,37 @@ describe('gnubok_get_task', () => {
     }
   })
 
+  it.each([['sv', sv], ['en', en]] as const)('sends a page of one\'s own to the skill that builds it, which names only tools that exist (%s)', (_locale, { hem_overview: hem }) => {
+    const slug = /kind "skill:([a-z-]+)"/.exec(hem.request)?.[1]
+    const skill = workflowSkills.find((s) => s.slug === slug)
+    expect(hem.request).toContain('get_task')
+    expect(skill?.itemKind).toBe('analysis')
+    const registry = new Set(tools.map((t) => t.name))
+    expect([...new Set(skill!.body.match(/gnubok_[a-z_]+/g))].filter((name) => !registry.has(name))).toEqual([])
+  })
+
+  it.each([['sv', sv], ['en', en]] as const)("keeps Hem's own requests to one sentence and the tool that knows the rest (%s)", (_locale, { dashboard }) => {
+    for (const prompt of [dashboard.first_thing_once_prompt, dashboard.first_thing_weekly_prompt]) {
+      expect(prompt).toContain('get_task')
+      expect(prompt).not.toMatch(/unattended|kind/)
+      expect(prompt.length).toBeLessThan(100)
+    }
+    expect(dashboard.first_thing_weekly_prompt).toContain('{when}')
+    expect(dashboard.first_thing_prompt_company).toContain('company_id {companyId}')
+  })
+
+  it('records that a run was a scheduled one, and says nothing of it on a run with the person there', async () => {
+    vi.mocked(loadSkillCatalog).mockResolvedValue([])
+    const emit = vi.spyOn(eventBus, 'emit').mockResolvedValue(undefined as never)
+    const started = async (args: Record<string, unknown>) => {
+      emit.mockClear()
+      await tool.execute(args, 'company-a', 'user-1', db() as never, actor)
+      return emit.mock.calls.map(([event]) => event as { type: string; payload: unknown }).find((e) => e.type === 'mcp.workflow_started')?.payload
+    }
+    expect(await started({ kind: 'bookkeep', unattended: true })).toMatchObject({ slug: 'task/bookkeep', unattended: true, userId: 'user-1', companyId: 'company-a' })
+    expect(await started({ kind: 'bookkeep' })).not.toHaveProperty('unattended')
+  })
+
   it('records an analysis it delivered inline, as load_skill would have', async () => {
     const emit = vi.spyOn(eventBus, 'emit').mockResolvedValue(undefined as never)
     vi.mocked(loadCatalogSkill).mockResolvedValue(analysisSkills[1])

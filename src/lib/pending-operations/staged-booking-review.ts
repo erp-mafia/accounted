@@ -23,6 +23,8 @@ import {
 } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { isRegisterBookedInvoiceParams } from '@/lib/invoices/register-booked-invoice-mode'
 import { resolveSupplierInvoiceReverseCharge } from '@/lib/supplier-invoices/create'
+import { resolveRegistrationPurchase } from '@/lib/supplier-invoices/vat-registration'
+import type { RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
 
 const log = createLogger('pending-operations/staged-booking-review')
 
@@ -39,6 +41,8 @@ export async function stagedBookingReview(
 }
 
 type StagedItem = Partial<Record<keyof SupplierInvoiceBookingItem | 'unit_price', unknown>>
+
+const stagedFraction = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null)
 
 /**
  * A staged supplier invoice from the Inkorg, judged on the verifikat its
@@ -70,9 +74,12 @@ async function supplierInvoiceReview(
   ])
   const supplier = supplierRow as { name: string | null; supplier_type: string | null } | null
   const staged = typeof params.vat_treatment === 'string' && params.vat_treatment ? params.vat_treatment : undefined
+  const registrationId = typeof params.vat_registration_id === 'string' && params.vat_registration_id ? params.vat_registration_id : null
   const { reverseCharge, vatTreatment } = resolveSupplierInvoiceReverseCharge(
     supplier?.supplier_type ?? null,
-    staged ? { reverse_charge: staged === 'reverse_charge', vat_treatment: staged } : {},
+    registrationId
+      ? { vat_registration_id: registrationId }
+      : staged ? { reverse_charge: staged === 'reverse_charge', vat_treatment: staged } : {},
   )
   const total = Number(params.total) || 0
   const exchangeRate = typeof params.exchange_rate === 'number' ? params.exchange_rate : null
@@ -116,13 +123,42 @@ async function supplierInvoiceReview(
     }
   })
   const vatRegistered = (settingsRow as { vat_registered?: boolean | null } | null)?.vat_registered
-  const items = (sellerVatIsCost(vatRegistered, reverseCharge) ? foldSellerVatIntoCost(rows).lines : rows) as unknown as SupplierInvoiceBookingItem[]
   let lines: ReturnType<typeof supplierInvoiceRegistrationLines>
   try {
+    let items: unknown[] = rows
+    if (registrationId) {
+      // The accounts of a VAT registration in another country, as the executor
+      // freezes them on the rows.
+      const resolved = await resolveRegistrationPurchase(
+        supabase,
+        companyId,
+        {
+          vat_registration_id: registrationId,
+          registration_purchase: params.registration_purchase as RegistrationPurchase | null | undefined,
+          invoice_date: String(params.invoice_date),
+          delivery_date: typeof params.delivery_date === 'string' ? params.delivery_date : null,
+          currency: header.currency,
+        },
+        rows.map((row, index) => ({
+          ...row,
+          account_number: String(row.account_number),
+          reverse_charge_rate: stagedFraction((params.items as StagedItem[])[index].reverse_charge_rate),
+          reverse_charge_deduction_share: stagedFraction((params.items as StagedItem[])[index].reverse_charge_deduction_share),
+          accrual_period_start: typeof row.accrual_period_start === 'string' ? row.accrual_period_start : null,
+        })),
+        'accrual',
+      )
+      if (!resolved?.ok) throw new Error(`the registration refuses the invoice (${resolved?.code ?? 'no answer'})`)
+      Object.assign(header, resolved.header)
+      items = rows.map((row, index) => ({ ...row, ...resolved.rows[index] }))
+    } else if (sellerVatIsCost(vatRegistered, reverseCharge)) {
+      items = foldSellerVatIntoCost(rows).lines
+    }
     const chart = reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : undefined
-    lines = supplierInvoiceRegistrationLines(header, items, supplier?.supplier_type ?? null, '', chart)
+    lines = supplierInvoiceRegistrationLines(header, items as SupplierInvoiceBookingItem[], supplier?.supplier_type ?? null, '', chart)
   } catch (error) {
-    // No rate or no momskoder: what it would book is not known, so it waits for a person.
+    // No rate, no momskoder or a registration that refuses it: what it would
+    // book is not known, so it waits for a person.
     log.warn('a staged supplier invoice could not be judged before approval; it waits for a person', {
       companyId,
       error: error instanceof Error ? error.message : String(error),

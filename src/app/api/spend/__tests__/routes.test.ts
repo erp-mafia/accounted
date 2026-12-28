@@ -143,7 +143,7 @@ describe('/api/spend routes', () => {
   it('answers 403 on every write for a member who may only read, and still serves the reads', async () => {
     vi.mocked(requireWritePermission).mockImplementation(async () => ({
       ok: false,
-      response: NextResponse.json({ error: 'Du har endast läsbehörighet i detta företag.' }, { status: 403 }),
+      response: NextResponse.json({ error: 'Du har bara läsbehörighet i det här företaget.' }, { status: 403 }),
     }))
     svc.listSpendConnections.mockResolvedValue({ ok: true, data: { connections: [], available: true } })
     svc.listAvailableSpendProviders.mockResolvedValue({ ok: true, data: { providers: [] } })

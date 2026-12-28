@@ -3,7 +3,6 @@ import {
   ROT_RUT_LIST_FILTERS,
   matchesRotRutListFilter,
   parseRotRutListFilter,
-  payoutDialogTypeFor,
   rotRutListStateOf,
   type RotRutListInvoice,
   type RotRutListRequest,
@@ -148,20 +147,5 @@ describe('grön teknik: requested with its own begäran file, like ROT and RUT',
         invoice({ requests: [], deduction_lines: [{ deduction_type: 'rot' }, { deduction_type: 'gron_teknik' }] }),
       ),
     ).toBe('claimable')
-  })
-})
-
-describe('payoutDialogTypeFor', () => {
-  const lines = (...kinds: Array<string | null>) => ({ deduction_lines: kinds.map((k) => ({ deduction_type: k })) })
-
-  it('opens on grön teknik when every deduction invoice is grön teknik', () => {
-    expect(payoutDialogTypeFor([lines('gron_teknik', null), lines(), lines('gron_teknik')])).toBe('gron_teknik')
-  })
-
-  it('stays on ROT as soon as any ROT or RUT invoice exists, or none at all', () => {
-    expect(payoutDialogTypeFor([lines('gron_teknik'), lines('rut')])).toBe('rot')
-    expect(payoutDialogTypeFor([lines('rot')])).toBe('rot')
-    expect(payoutDialogTypeFor([lines(), { deduction_lines: null }])).toBe('rot')
-    expect(payoutDialogTypeFor([])).toBe('rot')
   })
 })

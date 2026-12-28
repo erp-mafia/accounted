@@ -35,6 +35,29 @@ export async function findStandingRegistration(
   companyId: string,
   supplierInvoiceId: string,
 ): Promise<{ id: string } | null> {
+  return (await readRegistration(supabase, companyId, supplierInvoiceId)).standing
+}
+
+/**
+ * Whether the invoice was booked here and its registration taken out of the
+ * books again by a storno, with nothing standing in its place. False for one
+ * that never had a registration of its own: not booked yet, or moved in with
+ * its cost in the ledger already. Throws as findStandingRegistration.
+ */
+export async function registrationWasReversed(
+  supabase: SupabaseClient,
+  companyId: string,
+  supplierInvoiceId: string,
+): Promise<boolean> {
+  const { standing, reversed } = await readRegistration(supabase, companyId, supplierInvoiceId)
+  return reversed && !standing
+}
+
+async function readRegistration(
+  supabase: SupabaseClient,
+  companyId: string,
+  supplierInvoiceId: string,
+): Promise<{ standing: { id: string } | null; reversed: boolean }> {
   const { data, error } = await supabase
     .from('journal_entries')
     .select('id')
@@ -46,7 +69,7 @@ export async function findStandingRegistration(
     .limit(1)
   if (error) throw new Error(`supplier invoice registration: standing voucher lookup failed: ${error.message}`)
   const row = ((data ?? []) as Array<{ id: string }>)[0]
-  if (row) return { id: row.id }
+  if (row) return { standing: { id: row.id }, reversed: false }
 
   const { data: reversed, error: reversedError } = await supabase
     .from('journal_entries')
@@ -59,10 +82,11 @@ export async function findStandingRegistration(
   if (reversedError) {
     throw new Error(`supplier invoice registration: reversed voucher lookup failed: ${reversedError.message}`)
   }
-  for (const { id } of (reversed ?? []) as Array<{ id: string }>) {
+  const reversedEntries = (reversed ?? []) as Array<{ id: string }>
+  for (const { id } of reversedEntries) {
     const live = await liveEntryOf(supabase, companyId, id)
     if ('exhausted' in live) throw new Error('supplier invoice registration: correction chain too long to follow')
-    if ('id' in live) return { id: live.id }
+    if ('id' in live) return { standing: { id: live.id }, reversed: true }
   }
-  return null
+  return { standing: null, reversed: reversedEntries.length > 0 }
 }

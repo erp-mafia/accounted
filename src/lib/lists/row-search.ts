@@ -12,8 +12,8 @@ export function rowSearchQuery(term: string): string {
 
 /**
  * A bank row against a query from rowSearchQuery; an empty query matches
- * every row. Att bokföra's documents are found the same way: a date or an
- * amount not read yet finds nothing.
+ * every row. Att bokföra's documents and the Inkorg's rows are found the same
+ * way: a date or an amount not read yet finds nothing.
  */
 export function bankRowMatchesSearch(
   row: { description?: string | null; date: string | null; amount: number | null },

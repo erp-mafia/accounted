@@ -4,11 +4,25 @@
  * <answer>"). Pure and client-safe: the doors that save the sentence and the
  * views that read it back share this one wording.
  */
+import { isUuid } from '@/lib/invariants/uuid'
 import type { CompanyQuestion } from './types'
 
 /** The languages an answer is saved in. */
 export const ANSWER_LOCALES = ['sv', 'en'] as const
 export type AnswerLocale = (typeof ANSWER_LOCALES)[number]
+
+const FACT_REF = 'question:'
+
+/** The source_ref of the fact a person's answer saves. */
+export function questionFactRef(questionId: string): string {
+  return `${FACT_REF}${questionId}`
+}
+
+/** The question a fact's source_ref names; null for a fact no person's answer saved. */
+export function questionOfFactRef(sourceRef: string | null | undefined): string | null {
+  const id = sourceRef?.startsWith(FACT_REF) ? sourceRef.slice(FACT_REF.length) : ''
+  return isUuid(id) ? id : null
+}
 
 /** The fact an answer becomes: the question and the answer in one sentence. */
 export function answerFactContent(question: string, answer: string, locale: AnswerLocale): string {

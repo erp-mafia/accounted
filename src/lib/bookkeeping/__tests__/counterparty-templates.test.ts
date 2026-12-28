@@ -1689,6 +1689,46 @@ describe('counterparty-templates', () => {
       expect(payload.corrections).toBe(1)
     })
 
+    it('takes a rule that booked on its own back to proposing when a booking corrects it', async () => {
+      const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+      const auto = makeCategorizationTemplate({ debit_account: '6570', credit_account: '1934', occurrence_count: 9, corrections: 0, mode: 'auto' })
+      enqueue({ data: null }) // update
+
+      await insertOrUpdateTemplate(supabase as never, 'company-1', {
+        ...baseParams,
+        debitAccount: '6991',
+        creditAccount: '1934',
+        occurrenceCount: 1,
+      }, auto)
+
+      const payload = findCall('categorization_templates', 'update')?.[0] as Record<string, unknown>
+      expect(payload.debit_account).toBe('6991')
+      expect(payload.mode).toBe('propose')
+    })
+
+    it('leaves the mode of a rule that only proposed alone on a correction, and of one on auto on a re-approval', async () => {
+      const corrected = createQueuedMockSupabase()
+      corrected.enqueue({ data: null })
+      await insertOrUpdateTemplate(corrected.supabase as never, 'company-1', {
+        ...baseParams,
+        debitAccount: '6991',
+        creditAccount: '1934',
+        occurrenceCount: 1,
+      }, makeCategorizationTemplate({ debit_account: '6570', credit_account: '1934', occurrence_count: 9, corrections: 0, mode: 'propose' }))
+      // As sent: an undefined field is no field in the write.
+      expect(JSON.parse(JSON.stringify(corrected.findCall('categorization_templates', 'update')?.[0]))).not.toHaveProperty('mode')
+
+      const again = createQueuedMockSupabase()
+      again.enqueue({ data: null })
+      await insertOrUpdateTemplate(again.supabase as never, 'company-1', {
+        ...baseParams,
+        debitAccount: '6570',
+        creditAccount: '1934',
+        occurrenceCount: 1,
+      }, makeCategorizationTemplate({ debit_account: '6570', credit_account: '1934', occurrence_count: 9, corrections: 0, mode: 'auto' }))
+      expect(again.findCall('categorization_templates', 'update')?.[0]).not.toHaveProperty('mode')
+    })
+
     it('still counts a changed money leg that is not a cash ledger (2440 to 1932) as a correction', async () => {
       const { supabase, enqueue, findCall } = createQueuedMockSupabase()
       const learned = makeCategorizationTemplate({ debit_account: '6570', credit_account: '2440', occurrence_count: 6, corrections: 0 })
@@ -1836,6 +1876,13 @@ describe('counterparty-templates', () => {
 
       const result = await populateTemplatesFromSieVouchers(supabase as never, 'user-1', vouchers)
       expect(result).toBe(0)
+    })
+
+    it('learns nothing from vouchers with class 9 lines, whose motkonto is on another voucher', async () => {
+      const { supabase } = createQueuedMockSupabase()
+      const vouchers = [1, 2, 3].map((number) => makeSIEVoucher({ description: 'Telia', number,
+        lines: [{ account: '1930', amount: -1700 }, { account: '4010', amount: 1000 }, { account: '9010', amount: 700 }] }))
+      expect(await populateTemplatesFromSieVouchers(supabase as never, 'user-1', vouchers)).toBe(0)
     })
 
     it('accepts groups with sufficient dominance (75% > 60%)', async () => {
@@ -2039,6 +2086,55 @@ describe('counterparty-templates', () => {
 
       const result = await populateTemplatesFromSieVouchers(supabase as never, 'user-1', vouchers)
       expect(result).toBe(2)
+    })
+
+    describe('a top-up, whose file holds the whole year', () => {
+      const telia = (number: number, alreadyInBooks: boolean) => ({
+        ...makeSIEVoucher({
+          description: 'Telia',
+          number,
+          lines: [{ account: '1930', amount: -500 }, { account: '6212', amount: 500 }],
+        }),
+        alreadyInBooks,
+      })
+      const teliaTemplate = (overrides: Parameters<typeof makeCategorizationTemplate>[0] = {}) => makeCategorizationTemplate({
+        counterparty_name: 'telia', debit_account: '6212', credit_account: '1930', vat_treatment: null, vat_account: null,
+        occurrence_count: 11, source: 'sie_import', ...overrides,
+      })
+
+      it('counts the new vouchers only on a template that exists', async () => {
+        const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+        enqueue({ data: [teliaTemplate()] }) // pre-fetch
+        enqueue({ data: null }) // company_settings
+        enqueue({ data: null }) // update
+
+        const vouchers = [...Array.from({ length: 11 }, (_, i) => telia(i + 1, true)), telia(12, false)]
+        expect(await populateTemplatesFromSieVouchers(supabase as never, 'company-1', vouchers)).toBe(1)
+
+        expect(findCalls('categorization_templates', 'update').map(([row]) => (row as { occurrence_count: number }).occurrence_count))
+          .toEqual([12])
+      })
+
+      it('writes nothing for a counterparty with nothing new, so a person\'s correction stands', async () => {
+        const { supabase, calls } = createQueuedMockSupabase()
+
+        const vouchers = Array.from({ length: 11 }, (_, i) => telia(i + 1, true))
+        expect(await populateTemplatesFromSieVouchers(supabase as never, 'company-1', vouchers)).toBe(0)
+
+        expect(calls).toEqual([])
+      })
+
+      it('learns a counterparty from its second voucher, though the first came another night', async () => {
+        const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+        enqueue({ data: [] }) // pre-fetch
+        enqueue({ data: null }) // company_settings
+        enqueue({ data: null }) // insert
+
+        expect(await populateTemplatesFromSieVouchers(supabase as never, 'company-1', [telia(1, true), telia(2, false)])).toBe(1)
+
+        expect(findCalls('categorization_templates', 'insert').map(([row]) => (row as { occurrence_count: number }).occurrence_count))
+          .toEqual([2])
+      })
     })
   })
 })

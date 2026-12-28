@@ -17,8 +17,8 @@
     "icon": "Cloud",
     "dataPattern": "manual",
     "hasOwnData": true,
-    "description": "Synka säkerhetsbackup till din egen molnlagring",
-    "longDescription": "Koppla ditt Google Drive- eller Dropbox-konto och ladda upp en fullständig säkerhetsbackup med ett klick. Accounted skapar en ZIP med SIE-filer, kvitton och behandlingshistorik och laddar upp till en egen mapp i din molnlagring. Du kan koppla båda samtidigt, med separata scheman. Perfekt för att uppfylla egna krav på redundans.",
+    "description": "Spara en säkerhetskopia i din egen molnlagring",
+    "longDescription": "Koppla ditt Google Drive- eller Dropbox-konto och ladda upp en fullständig säkerhetskopia med ett klick. Accounted skapar en ZIP med SIE-filer, kvitton och behandlingshistorik och laddar upp den till en egen mapp i din molnlagring. Du kan koppla båda samtidigt, med var sitt schema.",
     "subscriptionNotice": "Kräver ett Google- eller Dropbox-konto. Uppladdningar sker direkt till din egen molnlagring: ingen data lagras hos tredje part utöver den tjänst du väljer."
   }
 }

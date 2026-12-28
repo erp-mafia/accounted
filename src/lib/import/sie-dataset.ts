@@ -19,7 +19,8 @@ import { sieAccountsCarryingAnyAmount } from './sie-amounts-without-target'
 import { sieVoucherSeries } from './sie-import'
 import { mergeParsedSIEFiles } from './sie-merge'
 import { isOpeningBalanceVoucherShape } from './sie-parser'
-import { tallySIEVoucherUsage, type SIEVoucherUsage } from './sie-preview-mappings'
+import type { Class9Year } from './sie-class9'
+import { class9YearsOf, tallySIEVoucherUsage, type SIEVoucherUsage } from './sie-preview-mappings'
 import { emptyTheaterTally, tallyTheater, type TheaterTally } from './theater-model'
 import type { ParsedSIEFile } from './types'
 
@@ -28,6 +29,8 @@ export class SIEDatasetTally {
   readonly theater: TheaterTally = emptyTheaterTally()
   /** For suggestSIEMappings. */
   readonly usage: SIEVoucherUsage = tallySIEVoucherUsage([])
+  /** For suggestSIEMappings and the wizard: class 9 is judged a year at a time (sie-class9.ts). */
+  readonly class9Years: Class9Year[] = []
   /** For generateImportPreview. */
   readonly voucherSeries = new Set<string>()
   /** For sieAccountsOfferedForMapping. */
@@ -39,6 +42,7 @@ export class SIEDatasetTally {
   add(parsed: ParsedSIEFile): void {
     tallyTheater(parsed.vouchers, this.theater)
     tallySIEVoucherUsage(parsed.vouchers, this.usage)
+    this.class9Years.push(...class9YearsOf(parsed))
     sieVoucherSeries(parsed.vouchers, this.voucherSeries)
     sieAccountsCarryingAnyAmount(parsed, this.carrying)
     this.vouchers += parsed.vouchers.length

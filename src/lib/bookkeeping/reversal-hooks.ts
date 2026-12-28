@@ -26,6 +26,8 @@
  * correction runs, for the source type of the verifikat it corrects
  * (correctedOriginalOf, lib/core/bookkeeping/correction-chain.ts), the hooks
  * marked followsCorrection, and no other (selectCorrectionReversalHooks).
+ * Where the correction was moved out of a locked stretch, the records still
+ * name the verifikat it corrects: a hook finds them by recordsEntryId.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ModuleId } from '@/lib/modules/manifest'
@@ -74,6 +76,12 @@ export interface ReversalHookContext {
     readonly source_type: JournalEntrySourceType
     readonly source_id: string | null
   }
+  /**
+   * The verifikat the records of `entry` name: `entry` itself, except on the
+   * storno of a correction whose records stayed on a verifikat behind a lock
+   * (correctedChainOf, lib/core/bookkeeping/correction-chain.ts).
+   */
+  readonly recordsEntryId: string
 }
 
 /** What an afterReversal gets: the context plus the storno reverseEntry posted. */
@@ -93,8 +101,8 @@ export interface ReversalHook {
    * sourceTypes (ReversalHookContext.correctedOriginal). Set where the
    * record the hook reads is one the rättelse moves to the correction, so the
    * hook finds it by the correction's id, or where the hook reads its record
-   * by the corrected verifikat itself (the salary run, whose pointers stay on
-   * it). Any other hook whose record stays on the original is left off for
+   * by the corrected verifikat itself (the salary run and the payout of
+   * utlägg, which stay on it). Any other hook whose record stays on the original is left off for
    * corrections.
    */
   readonly followsCorrection?: true
@@ -129,6 +137,8 @@ export const REVERSAL_MIRROR_REQUIRED: readonly JournalEntrySourceType[] = Objec
   'invoice_created',
   'salary_payment',
   'expense_claim',
+  // A payout of utlägg: its claims are unpaid again.
+  'expense_payout',
 ] satisfies JournalEntrySourceType[])
 
 /**

@@ -17,7 +17,8 @@
  *   "Betalningen till {mottagare} gick inte igenom"
  *   (listInvoicesAfterFailedPayment), "Löneutbetalningen till {anställd} gick
  *   inte igenom" (listSalariesAfterFailedPayment) and "Betalningen till
- *   {mottagare} signerades aldrig" (listPaymentsInStoppedSignings);
+ *   {mottagare} signerades aldrig" (listPaymentsInStoppedSignings), and the
+ *   salary run, which says it of its own payments (salaryPaymentsNotPaidOut);
  * - the mail to the people behind a payment the bank refused
  *   (outcome-notify.ts), once.
  */
@@ -243,8 +244,7 @@ interface EndedSalaryRow {
 
 /**
  * Salaries whose bank payment ended without paying them (endedAtBank), and
- * that still need paying (lib/worklist payment_failed): one row for the
- * payments of a run that ended for the same reason, earliest payday first.
+ * that still need paying.
  *
  * Nothing else asks for them: a cancelled supplier payment gives its invoice
  * back to "Betala N leverantörsfakturor", and a salary has no such row. So a
@@ -263,15 +263,8 @@ interface EndedSalaryRow {
  * which asks how much each employee has got and pays the rest: one row for
  * those it asks about, one for those it has something left to pay, until it has
  * neither, whatever became of its own payment to them.
- *
- * Throws on a failed read; the worklist soft-fails it.
  */
-export async function listSalariesAfterFailedPayment(
-  supabase: SupabaseClient,
-  companyId: string,
-  readCorrectedSalaries: ReadCorrectedSalaries,
-  today: string = todayIsoStockholm(),
-): Promise<Array<SalaryPaymentsFailedDue | CorrectedSalariesDue>> {
+async function salariesAfterFailedPayment(supabase: SupabaseClient, companyId: string, readCorrectedSalaries: ReadCorrectedSalaries, today: string) {
   const ended = await fetchAllRows<EndedSalaryRow>(
     ({ from, to }) =>
       supabase
@@ -287,7 +280,7 @@ export async function listSalariesAfterFailedPayment(
         .range(from, to),
     { maxRows: MOST_ENDED },
   )
-  if (ended.length === 0) return []
+  if (ended.length === 0) return null
 
   const { data, error } = await readInSlices<{ id: string; status: string; payment_date: string; payment_file_generated_at: string | null }>(
     [...new Set(ended.map((order) => order.salary_run_id))],
@@ -312,7 +305,7 @@ export async function listSalariesAfterFailedPayment(
     if (days.every((day) => day < since)) return false
     return !run.payment_file_generated_at || Date.parse(run.payment_file_generated_at) <= Date.parse(order.updated_at)
   })
-  if (stopped.length === 0 && !corrected?.salaries.length) return []
+  if (stopped.length === 0 && !corrected?.salaries.length) return null
 
   const [paying, left] = await Promise.all([
     fetchAllRows<Pick<EndedSalaryRow, 'salary_run_id' | 'employee_id'>>(({ from, to }) =>
@@ -329,13 +322,31 @@ export async function listSalariesAfterFailedPayment(
     salariesThatLeft(supabase, companyId, stopped.map((order) => ({ ...order, cash_account_id: null }))),
   ])
   const inPayment = new Set(paying.map(payKey))
-  const due = stopped
-    .filter((order) => !inPayment.has(payKey(order)) && !left.has(order.id))
-    // How a BankID ended is no reason once the payment is closed: only the bank's own refusal is told.
-    .map((order) => {
-      const refused = bankRefusedStatus(order)
-      return { ...order, status: refused ?? ('cancelled' as const), reason_code: refused && order.provider_error_code }
-    })
+  return { due: stopped.filter((order) => !inPayment.has(payKey(order)) && !left.has(order.id)), runs, corrected }
+}
+
+/**
+ * The salaries that still need paying after a failed payment
+ * (salariesAfterFailedPayment), for Att göra (lib/worklist payment_failed):
+ * one row for the payments of a run that ended for the same reason, earliest
+ * payday first.
+ *
+ * Throws on a failed read; the worklist soft-fails it.
+ */
+export async function listSalariesAfterFailedPayment(
+  supabase: SupabaseClient,
+  companyId: string,
+  readCorrectedSalaries: ReadCorrectedSalaries,
+  today: string = todayIsoStockholm(),
+): Promise<Array<SalaryPaymentsFailedDue | CorrectedSalariesDue>> {
+  const salaries = await salariesAfterFailedPayment(supabase, companyId, readCorrectedSalaries, today)
+  if (!salaries) return []
+  const { runs, corrected } = salaries
+  // How a BankID ended is no reason once the payment is closed: only the bank's own refusal is told.
+  const due = salaries.due.map((order) => {
+    const refused = bankRefusedStatus(order)
+    return { ...order, status: refused ?? ('cancelled' as const), reason_code: refused && order.provider_error_code }
+  })
   const failed = toldTogether(due, (order) => [order.salary_run_id, order.status, order.reason_code].join(':')).map(
     ({ group: [{ salary_run_id, status, reason_code }], told }): SalaryPaymentsFailedDue => ({
       kind: 'salary',
@@ -367,20 +378,17 @@ interface UnsignedAtBankRow extends SalaryPayment {
 
 /**
  * Payments the bank holds unsigned in a signing that stopped
- * (isKeptInStoppedSigning), whatever they were to pay (lib/worklist
- * payment_failed): one row for those that stopped for the same reason, the
- * earliest payment day first. The payment is still open, so it covers its
- * invoice or its salary and nothing else asks for them, and it cannot be
- * signed again. Each leaves when a person cancels it on Betalningar.
+ * (isKeptInStoppedSigning), whatever they were to pay. The payment is still
+ * open, so it covers its invoice or its salary and nothing else asks for
+ * them, and it cannot be signed again. Each leaves when a person cancels it on
+ * Betalningar.
  *
  * Not the skattekonto, whose own row asks for the money again
  * (skattekonto-underway.ts), nor one of an invoice that needs no payment any
  * more, nor a salary the bank shows has left another way, from whichever
  * account (salariesThatLeft).
- *
- * Throws on a failed read; the worklist soft-fails it.
  */
-export async function listPaymentsInStoppedSignings(supabase: SupabaseClient, companyId: string): Promise<PaymentsInStoppedSigningDue[]> {
+async function paymentsInStoppedSignings(supabase: SupabaseClient, companyId: string): Promise<UnsignedAtBankRow[]> {
   const rows = await fetchAllRows<UnsignedAtBankRow>(({ from, to }) =>
     supabase
       .from('payment_orders')
@@ -398,7 +406,18 @@ export async function listPaymentsInStoppedSignings(supabase: SupabaseClient, co
     (row) => isKeptInStoppedSigning(row, embeddedStatusOf(row.signing)) && (!row.supplier_invoice || payable.has(embeddedStatusOf(row.supplier_invoice))),
   )
   const left = await salariesThatLeft(supabase, companyId, kept.map((order) => ({ ...order, cash_account_id: null })))
-  return toldTogether(kept.filter((order) => !left.has(order.id)), (order) => [order.currency, order.provider_error_code].join(':'))
+  return kept.filter((order) => !left.has(order.id))
+}
+
+/**
+ * Those payments (paymentsInStoppedSignings), for Att göra (lib/worklist
+ * payment_failed): one row for the ones that stopped for the same reason, the
+ * earliest payment day first.
+ *
+ * Throws on a failed read; the worklist soft-fails it.
+ */
+export async function listPaymentsInStoppedSignings(supabase: SupabaseClient, companyId: string): Promise<PaymentsInStoppedSigningDue[]> {
+  return toldTogether(await paymentsInStoppedSignings(supabase, companyId), (order) => [order.currency, order.provider_error_code].join(':'))
     .map(({ group, told }): PaymentsInStoppedSigningDue => ({
       kind: 'stopped_signing',
       due_date: group.map((order) => order.requested_execution_date).sort()[0],
@@ -407,4 +426,26 @@ export async function listPaymentsInStoppedSignings(supabase: SupabaseClient, co
       ...told,
     }))
     .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.payee_names[0].localeCompare(b.payee_names[0], 'sv'))
+}
+
+/**
+ * The payments of one salary run whose salary has not gone out, by id: those
+ * the two lists above ask for in Att göra, for the run to say the same. The
+ * run's own status cannot say it: booking a run marks it paid, whatever became
+ * of its payments.
+ *
+ * Throws on a failed read.
+ */
+export async function salaryPaymentsNotPaidOut(
+  supabase: SupabaseClient,
+  companyId: string,
+  salaryRunId: string,
+  readCorrectedSalaries: ReadCorrectedSalaries,
+  today: string = todayIsoStockholm(),
+): Promise<ReadonlySet<string>> {
+  const [ended, unsigned] = await Promise.all([
+    salariesAfterFailedPayment(supabase, companyId, readCorrectedSalaries, today),
+    paymentsInStoppedSignings(supabase, companyId),
+  ])
+  return new Set([...(ended?.due ?? []), ...unsigned].filter((order) => order.salary_run_id === salaryRunId).map((order) => order.id))
 }

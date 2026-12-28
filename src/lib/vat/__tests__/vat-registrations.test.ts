@@ -239,6 +239,16 @@ describe('createVatRegistration', () => {
     expect(mock.supabase.from).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['Monaco to France, whose VAT area it is in', { country: 'MC', vat_number: 'FR40303265045', rates: [20] }, 'MC räknas till Frankrike i momsen. Välj Frankrike.'],
+    ['Northern Ireland back, with the reason', { country: 'XI', vat_number: 'XI123456789', rates: [20] }, 'Nordirland kan inte läggas upp än: där följer varor EU:s momsregler och tjänster Storbritanniens.'],
+  ])('sends %s', async (_what, body, messageSv) => {
+    const mock = createQueuedMockSupabase()
+    const outcome = await createVatRegistration(ctxFor(mock.supabase), body)
+    expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'country' }, messageSv })
+    expect(mock.supabase.from).not.toHaveBeenCalled()
+  })
+
   it('takes a country outside the EU with its currency, and has no EU sales there', async () => {
     const mock = books([], [])
     const outcome = await createVatRegistration(

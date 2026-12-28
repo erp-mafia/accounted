@@ -30,6 +30,16 @@ describe('resolveVoucherOwner', () => {
     expect(owner?.hint_en).toContain('invoice 1043')
   })
 
+  it("names a self-billed invoice by the customer's number: ours is null by design", async () => {
+    const { db, enqueueMany } = client()
+    enqueueMany([{ data: { id: 'inv-1', invoice_number: null, external_invoice_number: 'S2263', status: 'sent' } }])
+
+    const owner = await resolveVoucherOwner(db, COMPANY, { id: 'je-1', source_type: 'invoice_created', source_id: 'inv-1' })
+
+    expect(owner).toMatchObject({ kind: 'invoice', label: 'S2263' })
+    expect(owner?.hint_sv).toContain('faktura S2263')
+  })
+
   it('opens an invoice that is already credited instead of offering a second credit', async () => {
     const { db, enqueueMany } = client()
     enqueueMany([{ data: { id: 'inv-1', invoice_number: '1043', status: 'credited' } }])

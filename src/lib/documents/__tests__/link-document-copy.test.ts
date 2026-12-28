@@ -22,7 +22,7 @@ vi.mock('@/lib/core/documents/document-service', async (importOriginal) => ({
 }))
 
 import { deterministicDocumentId } from '@/lib/core/documents/document-service'
-import { archiveDocumentCopy, checkDocumentLink, linkDocumentCopyToVoucher, linkDocumentToVoucher, scopedDocumentCopyId } from '../link-document'
+import { archiveDocumentCopy, checkDocumentLink, copyUnderlagOffSpentEntry, linkDocumentCopyToVoucher, linkDocumentToVoucher, scopedDocumentCopyId } from '../link-document'
 
 const DOC = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const JE = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
@@ -301,6 +301,57 @@ describe('linkDocumentToVoucher with copy (crm#1171 item 9): the one door every 
 
     const noUser = supabaseFor([{ data: HELD_BY_ORIGINAL }, { data: CORRECTION }, { data: HOLDER }])
     await expect(linkDocumentToVoucher(asClient(noUser.supabase), 'company-1', input)).rejects.toThrow(/acting user/)
+    expect(uploadDocument).not.toHaveBeenCalled()
+  })
+})
+
+describe('copyUnderlagOffSpentEntry', () => {
+  const BASIS = { link_basis: 'system_derived', link_evidence: { rule_id: 'inbox_item_bank_row_match' } } as never
+  const HELD = { journal_entry_id: ORIGINAL_JE, is_current_version: true, sha256_hash: SHA }
+  const entry = (id: string, status: string) => ({ id, status, user_id: `booker-of-${id}` })
+  const copy = (steps: Array<{ data: unknown; error?: unknown }>) => {
+    const mock = supabaseFor(steps)
+    return { ...mock, result: copyUnderlagOffSpentEntry(asClient(mock.supabase), 'company-1', DOC, JE, BASIS) }
+  }
+
+  it.each(['reversed', 'cancelled'])('gives the verifikat a copy when the document sits on a %s one, filed by who booked it', async (status) => {
+    const { result } = copy([
+      { data: HELD },
+      { data: [entry(ORIGINAL_JE, status), entry(JE, 'posted')] },
+      { data: [] },
+      { data: HELD_BY_ORIGINAL }, { data: CORRECTION }, { data: OPEN_PERIOD },
+      { data: { ...SOURCE, doc_type: 'receipt' } },
+      { data: [] },
+    ])
+
+    await expect(result).resolves.toBe(true)
+    expect(uploadDocument).toHaveBeenCalledTimes(1)
+    const [, userId, , , metadata] = uploadDocument.mock.calls[0]!
+    expect(userId).toBe(`booker-of-${JE}`)
+    expect(metadata).toMatchObject({ journal_entry_id: JE, linkBasis: BASIS })
+  })
+
+  it.each([
+    ['the holder still books something', [{ data: HELD }, { data: [entry(ORIGINAL_JE, 'posted'), entry(JE, 'posted')] }]],
+    ['the holder cannot be read', [{ data: HELD }, { data: [entry(JE, 'posted')] }]],
+    ['the new verifikat is itself reversed', [{ data: HELD }, { data: [entry(ORIGINAL_JE, 'reversed'), entry(JE, 'reversed')] }]],
+    ['the document is a superseded version', [{ data: { ...HELD, is_current_version: false } }]],
+    ['a person struck it from the verifikat', [{ data: HELD }, { data: [entry(ORIGINAL_JE, 'reversed'), entry(JE, 'posted')] }, { data: [{ link_struck_at: '2026-03-05T10:00:00Z' }] }]],
+    ['no verifikat holds the document', [{ data: { journal_entry_id: null } }]],
+    ['the verifikat holds the document itself', [{ data: { journal_entry_id: JE } }]],
+  ])('copies nothing when %s', async (_when, steps) => {
+    await expect(copy(steps).result).resolves.toBe(false)
+    expect(uploadDocument).not.toHaveBeenCalled()
+  })
+
+  it('throws on a failed read and on a locked period, so no caller reads them as done', async () => {
+    await expect(copy([{ data: null, error: { code: '57014', message: 'timeout' } }]).result).rejects.toThrow()
+    await expect(copy([
+      { data: HELD },
+      { data: [entry(ORIGINAL_JE, 'reversed'), entry(JE, 'posted')] },
+      { data: [] },
+      { data: HELD_BY_ORIGINAL }, { data: CORRECTION }, { data: { ...OPEN_PERIOD, is_closed: true } },
+    ]).result).rejects.toThrow('PERIOD_LOCKED')
     expect(uploadDocument).not.toHaveBeenCalled()
   })
 })

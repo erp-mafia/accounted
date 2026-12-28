@@ -66,7 +66,8 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
           details: result.details,
         })
       }
-      return errorResponseFromCode(result.code, log, { requestId, details: result.details })
+      const { code, details } = result.code === 'INVOICE_CONVERT_REFUSED' ? result.refusal : result
+      return errorResponseFromCode(code, log, { requestId, details })
     }
 
     return NextResponse.json({ data: result.invoice })

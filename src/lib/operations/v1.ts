@@ -63,6 +63,7 @@ import { toPendingOperationView } from '@/lib/pending-operations/view'
 import { operationBookingReview } from '@/lib/booking-review/operation-gate'
 import { loadActiveBookingReviewRules } from '@/lib/booking-review/rules'
 import { operationPreviewToken, previewStaleFailure } from './preview-token'
+import { previewWarnings } from './preview-warnings-note'
 import { operationStageBinding, planStagedOperation, splitStagedAgentReason, stageOperation } from './stage'
 import type { AnyOperation, OperationContext, OperationOutcome } from './types'
 
@@ -79,7 +80,8 @@ function pathInput(op: AnyOperation, params: Record<string, string>): Record<str
 
 /**
  * The body schema as a client sends it: the input minus the fields the
- * path supplies. Only used for the OpenAPI document.
+ * path supplies. The OpenAPI document prints it, and withApiV1 names a
+ * field outside it as ignored (lib/api/v1/ignored-fields.ts).
  */
 function bodySchemaFor(op: AnyOperation): z.ZodTypeAny {
   const fromPath = Object.values(op.http?.pathParams ?? {})
@@ -90,6 +92,17 @@ function bodySchemaFor(op: AnyOperation): z.ZodTypeAny {
   // for validation, which always runs on the full input.
   const shape = (input as z.ZodObject<z.ZodRawShape>).shape
   return z.object(Object.fromEntries(Object.entries(shape).filter(([key]) => !fromPath.includes(key))))
+}
+
+/** The worked example as a client sends it: its request without the fields the path supplies. */
+function exampleFor(op: AnyOperation): AnyOperation['docs']['example'] {
+  const { request, ...example } = op.docs.example
+  if (!request) return example
+  const fromPath = Object.values(op.http?.pathParams ?? {})
+  const sent = Object.entries(request).filter(([key]) => !fromPath.includes(key))
+  // A body whose fields are all optional may be sent empty.
+  const takesBody = op.http?.method !== 'GET' && !bodyIsEmpty(op)
+  return sent.length > 0 || takesBody ? { ...example, request: Object.fromEntries(sent) } : example
 }
 
 export function v1OperationHandler(op: AnyOperation) {
@@ -108,7 +121,7 @@ export function v1OperationHandler(op: AnyOperation) {
     useWhen: op.docs.useWhen,
     doNotUseFor: op.docs.doNotUseFor,
     pitfalls: op.docs.pitfalls,
-    example: op.docs.example,
+    example: exampleFor(op),
     scope: op.scope,
     risk: op.risk,
     idempotent: !isWrite || (http.requireIdempotencyKey ?? true) || http.idempotentWithoutKey === true,
@@ -216,7 +229,14 @@ export function v1OperationHandler(op: AnyOperation) {
           const refusal = overUnattendedCeiling(op, input, dry.preview, ctx)
           if (refusal) return refusal
         }
-        if (ctx.dryRun) return dryRunPreview(dry.preview, { requestId: ctx.requestId, log: ctx.log, previewToken })
+        if (ctx.dryRun) {
+          return dryRunPreview(dry.preview, {
+            requestId: ctx.requestId,
+            log: ctx.log,
+            previewToken,
+            warnings: previewWarnings(dry.preview),
+          })
+        }
       }
 
       // A write a hard block can hold (accounted#166): a key is never a

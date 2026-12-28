@@ -31,6 +31,7 @@ import { SECOND_PRESS_IDLE, SECOND_PRESS_WINDOW_MS, pressSecond, type SecondPres
 import { approvalLine } from '@/lib/pending-operations/approver'
 import { HANDLED_ELSEWHERE_TEXT } from '@/lib/pending-operations/handled-elsewhere'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
+import type { StreakRule } from '@/lib/pending-operations/walk-streak'
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import type { PendingOperation, PendingOperationRejectionCategory } from '@/types'
 import { OperationPreview, useComplianceWarningText } from './OperationPreview'
@@ -55,7 +56,7 @@ import {
   type UnderlagState,
 } from './review-model'
 import { useRowsUnderlag } from './use-rows-underlag'
-import { REJECTION_CATEGORY_LABELS, rejectionCategoryLabel } from './vocabulary'
+import { REJECTION_CATEGORIES, rejectionCategoryKey } from './vocabulary'
 import { useProposalTitle } from './proposal-title'
 
 const SECTION_TITLE_CLASS = 'text-[15px] font-medium text-strong'
@@ -455,7 +456,7 @@ export function ReviewHistory({
         return {
           text: [
             t('badge_rejected'),
-            event.category ? rejectionCategoryLabel(event.category) : null,
+            event.category ? t(rejectionCategoryKey(event.category)) : null,
           ]
             .filter(Boolean)
             .join(': '),
@@ -537,7 +538,7 @@ export function useReviewGate(op: PendingOperation | null, consequence: string) 
 export type RejectFeedback = { rejection_category: PendingOperationRejectionCategory; rejection_reason?: string }
 
 /** The reasons a person picks from, in the order the chips and the number keys follow. */
-const REJECT_CATEGORIES = Object.keys(REJECTION_CATEGORY_LABELS) as PendingOperationRejectionCategory[]
+const REJECT_CATEGORIES = REJECTION_CATEGORIES
 
 /**
  * The second press of a proposal that cannot be undone
@@ -726,7 +727,7 @@ export function ReviewRejectChips({
             onClick={() => send(category)}
           >
             {keyboard && <Kbd className="hidden md:pointer-fine:inline-flex">{index + 1}</Kbd>}
-            {REJECTION_CATEGORY_LABELS[category]}
+            {t(rejectionCategoryKey(category))}
           </Button>
         ))}
         <Button variant="link" onClick={() => setNoteOpen((open) => !open)} aria-expanded={noteOpen}>
@@ -986,10 +987,16 @@ export function ReviewWalk({
   queueMarks?: ReadonlyMap<string, string>
   /**
    * The run of approvals without a change the counterparty on screen has
-   * (lib/pending-operations/walk-streak.ts), and the way to its rule once
-   * one was found.
+   * (lib/pending-operations/walk-streak.ts), and its rule once one was
+   * found: a press lets it book on its own where that is offered, else the
+   * way to it.
    */
-  streak?: { name: string; count: number; ruleHref: string | null } | null
+  streak?: {
+    name: string
+    count: number
+    rule: { href: string; state: StreakRule['state'] } | null
+    onLetRuleBook: () => void
+  } | null
 }) {
   const t = useTranslations('pending')
   const tHem = useTranslations('hem')
@@ -1186,15 +1193,22 @@ export function ReviewWalk({
               )}
             >
               {streak && (
-                <p className="min-w-0 flex-1 truncate" data-ph-mask="">
-                  {t('review_streak', { name: streak.name, count: streak.count })}
-                  {streak.ruleHref && (
-                    <>
-                      {' · '}
-                      <Link href={streak.ruleHref} className={QUIET_LINK_CLASS}>
-                        {t('review_streak_rule')}
-                      </Link>
-                    </>
+                // The name gives way before the rule does: on a phone the press stays in view.
+                <p className="flex min-w-0 flex-1 items-baseline gap-x-1" data-ph-mask="">
+                  <span className="min-w-0 truncate">{t('review_streak', { name: streak.name, count: streak.count })}</span>
+                  {streak.rule && (
+                    <span className="shrink-0">
+                      {'· '}
+                      {streak.rule.state === 'offered' ? (
+                        <button type="button" className={QUIET_LINK_CLASS} onClick={streak.onLetRuleBook}>
+                          {t('review_streak_let_rule')}
+                        </button>
+                      ) : (
+                        <Link href={streak.rule.href} className={QUIET_LINK_CLASS}>
+                          {streak.rule.state === 'auto' ? t('review_streak_rule_auto') : t('review_streak_rule')}
+                        </Link>
+                      )}
+                    </span>
                   )}
                 </p>
               )}

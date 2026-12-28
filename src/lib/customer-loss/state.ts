@@ -23,6 +23,8 @@ import {
 export interface CustomerLossInvoice {
   id: string
   invoice_number: string | null
+  /** The customer's number on a self-billed invoice, whose invoice_number is null. */
+  external_invoice_number?: string | null
   status: string
   currency: string | null
   total: number
@@ -89,7 +91,7 @@ export async function loadCustomerLossState(
   const { data: invoiceRow, error: invoiceError } = await supabase
     .from('invoices')
     .select(
-      'id, invoice_number, status, currency, total, paid_amount, remaining_amount, due_date, journal_entry_id, deduction_total, document_type, credited_invoice_id, ore_rounding',
+      'id, invoice_number, external_invoice_number, status, currency, total, paid_amount, remaining_amount, due_date, journal_entry_id, deduction_total, document_type, credited_invoice_id, ore_rounding',
     )
     .eq('company_id', companyId)
     .eq('id', invoiceId)
@@ -100,6 +102,7 @@ export async function loadCustomerLossState(
   const invoice: CustomerLossInvoice = {
     id: invoiceRow.id,
     invoice_number: invoiceRow.invoice_number ?? null,
+    external_invoice_number: invoiceRow.external_invoice_number ?? null,
     status: invoiceRow.status,
     currency: invoiceRow.currency ?? null,
     total: num(invoiceRow.total),

@@ -428,7 +428,6 @@ describe('POST /transactions/:id/attach-document', () => {
       transactions: [
         { data: { id: TX_ID, document_id: null, journal_entry_id: JE_ID }, error: null },
         NO_OTHER_ROW,
-        { data: { journal_entry_id: JE_ID }, error: null },
         { data: { document_id: DOC_ID }, error: null },
       ],
       document_attachments: [
@@ -436,6 +435,7 @@ describe('POST /transactions/:id/attach-document', () => {
         { data: null, error: null },
       ],
       invoice_inbox_items: { data: [], error: null },
+      rpc: { data: { outcome: 'pinned', journal_entry_id: JE_ID }, error: null },
     })
     mockServiceClient.mockReturnValue(client)
     const res = await post({ document_id: DOC_ID })
@@ -455,8 +455,13 @@ describe('POST /transactions/:id/attach-document', () => {
       link_basis: 'client_asserted',
       link_evidence: { rule_id: 'bank_row_document_pin' },
     })
-    const txUpdate = client.calls.find((c) => c.table === 'transactions' && c.method === 'update')
-    expect(txUpdate?.args[0]).toEqual({ document_id: DOC_ID })
+    expect(client.rpc).toHaveBeenCalledWith('pin_document_on_transaction', {
+      p_company_id: COMPANY_ID,
+      p_transaction_id: TX_ID,
+      p_document_id: DOC_ID,
+      p_document_entry_id: null,
+      p_leaves_transaction_ids: [],
+    })
   })
 
   // crm#1950: the document sits on one bank row at a time. Attached to

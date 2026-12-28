@@ -1744,7 +1744,6 @@ Request body:
 Example request:
 ```json
 {
-  "deadline_id": "11111111-1111-4111-8111-111111111111",
   "is_completed": true
 }
 ```
@@ -1879,7 +1878,7 @@ Example response `200`:
 ### `GET /api/v1/companies/{companyId}/dimensions`
 
 **List dimensions (kostnadsställe/projekt) with their values.**
-`scope:dimensions:read · risk:low · idempotent`
+`scope:dimensions:read|reports:read|invoices:read · risk:low · idempotent`
 
 Returns the company's dimension registry: SIE #DIM entries keyed by sie_dim_no (1 = Kostnadsställe, 6 = Projekt; both always exist): with the registered values (#OBJEKT) nested under each dimension. Dimensions are ordered by sort_order, values by code. Line-level tags on journal entries reference these values as {"<sie_dim_no>":"<code>"} in the `dimensions` map.
 
@@ -3133,6 +3132,114 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/fiscal-periods/{id}/accruals-proposal`
+
+**The year-end accruals Accounted proposes for a fiscal period, with the lines to book.**
+`scope:reports:read · risk:low · idempotent`
+
+Computes what the closing of the period needs in accruals and answers one proposal per kind, each with balanced verifikat lines. Today there is one kind: vacation_liability_change, the change of the vacation liability (2920) with its social fees (2940), from the employees' vacation days and pay in Accounted against what stands on 2920. notices says, in Swedish, why something was looked at and not proposed, so an empty list is never read as nothing to do. Books nothing.
+
+**Use when:** Preparing the closing of a fiscal year for a company whose payroll runs in Accounted, before POST /fiscal-periods/{id}/year-end.
+**Do not use for:** Spreading one cost or income over months (POST /accrual-schedules), or finding invoices that should be spread: this answers the vacation liability only.
+
+**Pitfalls:**
+- The proposal is for period_end, the last day of the fiscal year, not for a month.
+- To book one, create a draft of its lines with POST /journal-entries dated period_end, then post it with POST /journal-entries/{id}/commit. A draft changes nothing here: only once it is posted does 2920 hold the liability and the proposal is gone.
+- reverses_on null means that the verifikat is not to be reversed next year; the vacation liability never is.
+- A company with a balance on 2920 and no employees in Accounted gets a notice and no proposal: its payroll runs elsewhere.
+- warnings are for the person who approves the booking, in Swedish. They count employees and never name them: the liability of each is on GET /reports/vacation-liability (payroll:read).
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+
+Response `200`:
+```ts
+{
+  data: {
+    fiscal_period: { fiscal_period_id: string, name: string, period_start: string, period_end: string },
+    proposals: { kind: string, label: string, description: string, amount: number, lines: { account_number: string, debit_amount: number, credit_amount: number, line_description?: string }[], reverses_on: string | null, warnings: string[], computation?: Record<string, unknown> }[],
+    notices: string[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "fiscal_period": {
+      "fiscal_period_id": "7c2b…",
+      "name": "Räkenskapsår 2026",
+      "period_start": "2026-01-01",
+      "period_end": "2026-12-31"
+    },
+    "proposals": [
+      {
+        "kind": "vacation_liability_change",
+        "label": "Ökning av semesterlöneskuld (10000 kr + avgifter)",
+        "description": "Justering av 2920 mot 7290 plus 31,42 % sociala avgifter på 2940 mot 7519. Saldot på 2920 rullas vidare till nästa år (ingen vändning).",
+        "amount": 13142,
+        "lines": [
+          {
+            "account_number": "7290",
+            "debit_amount": 10000,
+            "credit_amount": 0,
+            "line_description": "Förändring av semesterlöneskuld"
+          },
+          {
+            "account_number": "2920",
+            "debit_amount": 0,
+            "credit_amount": 10000,
+            "line_description": "Upplupna semesterlöner"
+          },
+          {
+            "account_number": "7519",
+            "debit_amount": 3142,
+            "credit_amount": 0,
+            "line_description": "Sociala avgifter på upplupen semester (31,42 %)"
+          },
+          {
+            "account_number": "2940",
+            "debit_amount": 0,
+            "credit_amount": 3142,
+            "line_description": "Upplupna sociala avgifter på semester"
+          }
+        ],
+        "reverses_on": null,
+        "warnings": [],
+        "computation": {
+          "current_2920": 20000,
+          "closing_target": 30000,
+          "delta": 10000,
+          "avgifter_rate": 0.3142,
+          "avgifter_delta": 3142,
+          "employee_rows": 2,
+          "vacation_year_start": "2026-04-01"
+        }
+      }
+    ],
+    "notices": []
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `PATCH /api/v1/companies/{companyId}/fiscal-periods/{id}/arsredovisning/compliance`
 
 **Answer the årsredovisning compliance questions and record the confirmations.**
@@ -3354,19 +3461,20 @@ Example response `200`:
 **Edit the årsredovisning texts: förvaltningsberättelse, resultatdisposition, disclosure notes and K3 note texts.**
 `scope:bookkeeping:write · risk:medium · idempotent · dry-run · reversible`
 
-Saves the narrative overrides for a räkenskapsår's årsredovisning, as the dashboard's text step does. Only the fields sent change; null clears a field back to the generated text. Covers the förvaltningsberättelse (description, important_events), the resultatdisposition text and proposed_dividend, the årsstämma date and decision, the ÅRL 5 kap. disclosures (long-term debt, ställda säkerheter, eventualförpliktelser), koncernförhållanden, a manual medelantal anställda, K3 note texts (note_overrides replaces the whole object), the K3 kassaflödesanalys omission, the K3 disclosure answers (disclosure_answers by requirement id: {applies, text, choice, confirmed, amounts}; read the open ones from the validation issues and the k3_disclosures of the report; amounts holds kronor by the key of each amount the requirement lists there; a requirement marked voluntary prints nothing until applies is true; the text of fb.eget_kapital is an optional comment printed under the equity specification), the kind of each equity verifikat the ledger cannot classify (equity_movement_overrides by journal_entry_id; on a K3 årsredovisning also tackning_forlust for a transfer the report lists in equity_specification.current.loss_cover_transfers, which otherwise reads as booked; a K3 year refuses a kind its eget kapital matrix cannot show, with a warning) and whether the K3 equity specification is its own statement (equity_statement_separate). disclosure_answers and equity_movement_overrides merge: only the keys sent change and null removes one. For a K2 or a K3 årsredovisning, fixed_asset_note_rows states the few rows of the anläggningstillgångar note that neither the anläggningsregister nor the ledger can tell apart, per balance sheet post and in whole kronor: omräkningsdifferenser (cost.omrakningsdifferenser, depreciation.omrakningsdifferenser) and where a nedskrivning booked on the post's write-down accounts outside the register came from or went (impairment.fusion, impairment.forsaljningar, impairment.omklassificeringar, impairment.omrakningsdifferenser); in a K3 year also the uppskrivningar of a post (revaluation.*). The rest of the note is derived: each asset in the register says how it was acquired (acquisition_type on the asset), which puts it on the Inköp, Rörelseförvärv, Fusion or Omklassificeringar row. The rows merge one by one: a row sent replaces that row, null removes a row, a post or all of them. For a K3 årsredovisning whose comparison year came in as an SIE balance file (#IB, #UB and #RES, no verifikat), previous_year_equity_movements states the movements of that year's equity the file cannot show, per equity post (the concept, for example BalanseratResultat) and kind (utdelning, aktieagartillskott, nyemission, fondemission, ...), in whole kronor, an increase of the post positive. The year's result and the disposition of last year's result are read from the file; equity_specification.previous.balance_file.posts lists each post with what the file does not show of its change: unexplained_exact to the öre, and unexplained in whole kronor, which prints as Övriga förändringar until the post's stated rows sum to within less than a krona of unexplained_exact (the öre left are rounding, so less than a krona needs no rows). They merge row by row like fixed_asset_note_rows. For a K2 årsredovisning whose comparison year is closed but whose books are not what its adopted årsredovisning printed (a ledger changed after the report was adopted), comparison_figures states the comparison column post by post in place of the books: keys are the K2 concepts the report preview lists under comparison_figures.posts (with the books' figure beside each), values whole kronor as the report prints them (a cost negative); every sum is computed, completeness blocks a stated column that does not balance or whose Årets resultat differs between the statements, and it merges post by post (null removes a post, null for the field removes them all). Refused with 400 for a K3 year (details.rule k2_only), without a comparison year (no_comparison_year), for a comparison year still open (comparison_year_open) and for a concept that is no post (unknown_post, details.allowed lists the posts). A save clears the narrative confirmation in the compliance profile. Allowed after the period is closed; refused once a Bolagsverket submission is registrerad. Idempotent. Dry-runnable.
+Saves the narrative overrides for a räkenskapsår's årsredovisning, as the dashboard's text step does. Only the fields sent change; null clears a field back to the generated text. Covers the förvaltningsberättelse (description, important_events), the resultatdisposition text and proposed_dividend, the årsstämma date and decision, the ÅRL 5 kap. disclosures (long-term debt, ställda säkerheter, eventualförpliktelser), koncernförhållanden, a manual medelantal anställda, K3 note texts (note_overrides replaces the whole object), the K3 kassaflödesanalys omission, the K3 disclosure answers (disclosure_answers by requirement id: {applies, text, choice, confirmed, amounts}; read the open ones from the validation issues and the k3_disclosures of the report; amounts holds kronor by the key of each amount the requirement lists there; a requirement marked voluntary prints nothing until applies is true; the text of fb.eget_kapital is an optional comment printed under the equity specification), the kind of each equity verifikat the ledger cannot classify (equity_movement_overrides by journal_entry_id; on a K3 årsredovisning also tackning_forlust for a transfer the report lists in equity_specification.current.loss_cover_transfers, which otherwise reads as booked; a K3 year refuses a kind its eget kapital matrix cannot show, with a warning) and whether the K3 equity specification is its own statement (equity_statement_separate). disclosure_answers and equity_movement_overrides merge: only the keys sent change and null removes one. For a K2 or a K3 årsredovisning, fixed_asset_note_rows states the few rows of the anläggningstillgångar note that neither the anläggningsregister nor the ledger can tell apart, per balance sheet post and in whole kronor: omräkningsdifferenser (cost.omrakningsdifferenser, depreciation.omrakningsdifferenser) and where a nedskrivning booked on the post's write-down accounts outside the register came from or went (impairment.fusion, impairment.forsaljningar, impairment.omklassificeringar, impairment.omrakningsdifferenser); in a K3 year also the uppskrivningar of a post (revaluation.*). The rest of the note is derived: each asset in the register says how it was acquired (acquisition_type on the asset), which puts it on the Inköp, Rörelseförvärv, Fusion or Omklassificeringar row. The rows merge one by one: a row sent replaces that row, null removes a row, a post or all of them. For a K3 årsredovisning whose comparison year came in as an SIE balance file (#IB, #UB and #RES, no verifikat), previous_year_equity_movements states the movements of that year's equity the file cannot show, per equity post (the concept, for example BalanseratResultat) and kind (utdelning, aktieagartillskott, nyemission, fondemission, ...), in whole kronor, an increase of the post positive. The year's result and the disposition of last year's result are read from the file; equity_specification.previous.balance_file.posts lists each post with what the file does not show of its change: unexplained_exact to the öre, and unexplained in whole kronor, which prints as Övriga förändringar until the post's stated rows sum to within less than a krona of unexplained_exact (the öre left are rounding, so less than a krona needs no rows). They merge row by row like fixed_asset_note_rows. For a K2 årsredovisning whose comparison year is closed but whose books are not what its adopted årsredovisning printed (a ledger changed after the report was adopted), comparison_figures states the comparison column post by post in place of the books: keys are the K2 concepts the report preview lists under comparison_figures.posts (with the books' figure beside each), values whole kronor as the report prints them (a cost negative); every sum is computed, completeness blocks a stated column that does not balance or whose Årets resultat differs between the statements, and it merges post by post (null removes a post, null for the field removes them all). Refused with 400 for a K3 year (details.rule k2_only), without a comparison year (no_comparison_year), for a comparison year still open (comparison_year_open) and for a concept that is no post (unknown_post, details.allowed lists the posts). For a K2 or a K3 årsredovisning, flerarsoversikt_years states the earlier years of the flerårsöversikt that are not in the books, at most the two before the comparison year, the newest missing one first. Each is keyed by the last day of the räkenskapsår and gives its first day (period_start), net_revenue, result_after_financial and, for K3, balance_sheet_total in whole kronor, and soliditet_pct in percent, all as that year's own adopted årsredovisning shows them. It merges year by year (null removes a year, null for the field removes them all). A save clears the narrative confirmation in the compliance profile. Allowed after the period is closed; refused once a Bolagsverket submission is registrerad. Idempotent. Dry-runnable.
 
 **Use when:** Writing or correcting the texts of the årsredovisning before a version is frozen for signing.
-**Do not use for:** The compliance profile answers (PATCH .../arsredovisning/compliance), the figures (they come from the books, apart from a K2 comparison column stated as comparison_figures), or freezing the document (POST .../arsredovisning/versions).
+**Do not use for:** The compliance profile answers (PATCH .../arsredovisning/compliance), the figures (they come from the books, apart from a K2 comparison column stated as comparison_figures and earlier years of the flerårsöversikt stated as flerarsoversikt_years), or freezing the document (POST .../arsredovisning/versions).
 
 **Pitfalls:**
 - A version already frozen keeps its text: freeze a new version after editing.
+- flerarsoversikt_years: a year with figures in the books is never stated, nor is the comparison year, which comes into Accounted with an amount for every post (ÅRL 3 kap. 5 §). Refused with 400 without a year before the report's own (details.rule no_previous_year), for a year that is not the next one missing (not_the_missing_year, where details.expected gives the dates of the one that is; no_year_missing when none is), for dates a räkenskapsår cannot have (exceeds_18_months, start_not_first_of_month, overlaps_recorded_year) and for a K3 year without its balansomslutning (balance_sheet_total_missing). The MCP tool accounted_preview_arsredovisning lists the years that can be stated beforehand, under overview_years.missing. A räkenskapsår of another length than twelve months is stated with its own dates.
 - agm_disposition_outcome alternative_decision needs agm_disposition_decision text (400 VALIDATION_ERROR).
 - parent_company_org_number is an organisationsnummer or a foreign registration id; a personnummer is refused.
 - Registered at Bolagsverket: 409 ARSREDOVISNING_REGISTERED.
 - Saving clears narrative_confirmed: confirm again with PATCH .../compliance {"narrative_confirmed": true}.
 - A disclosure_answers key must be a requirement id of the K3 disclosure matrix (for example not.handelser_efter_balansdagen); an unknown id is 400 VALIDATION_ERROR.
-- A K2 year reads one disclosure answer: not.lan_ledande (lån till ledande befattningshavare, ÅRL 5 kap. 18 §), whose text prints as its own note when applies is true; applies true without text is an error that keeps the document from being frozen. A K2 year does not use the other disclosure_answers.
+- A K2 year reads two disclosure answers. not.lan_ledande (lån till ledande befattningshavare, ÅRL 5 kap. 18 §): its text prints as its own note when applies is true; applies true without text is an error that keeps the document from being frozen. not.uppskrivningsfond (ÅRL 5 kap. 11 §): asked for when the uppskrivningsfond (2085) changed during the year, as the error AR-NOTE-REVALUATION-RESERVE says, and the document cannot be frozen without its text; the note itself prints the amounts of the fund from the books. A K2 year does not use the other disclosure_answers.
 - A K2 year takes no note of its own and no rewritten note text: its notes are the ones the K2 form defines, which the iXBRL filing is built from, and note_overrides is read only for a K3 year (stored for a K2 year, it prints nowhere). What a K2 note cannot hold goes in the förvaltningsberättelse: description or important_events.
 - fixed_asset_note_rows: amounts are positive as the taxonomy names the row, so an omräkningsdifferens that lowers anskaffningsvärden is negative and one that lowers accumulated avskrivningar or nedskrivningar is positive. Every stated row must be booked: an impairment.* row is taken out of what the post's write-down accounts moved beyond the register, an omräkningsdifferens is what its anskaffnings- or avskrivningskonton moved beyond it. Each post with stated rows must tie to its books at the end of the year and at its start, or the document cannot be frozen. Anskaffningsvärden and avskrivningar that came by rörelseförvärv, fusion or omklassificering are not stated: set acquisition_type on the asset. The post BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten (1010-1019) exists only in a K3 year: stated on it for a K2 year, 400 VALIDATION_ERROR.
 - fixed_asset_note_rows revaluation.* rows (uppskrivningar) are for a K3 year only, 400 VALIDATION_ERROR for a K2 year, and not for Goodwill. Positive amounts: revaluation.arets raises the uppskrivningar; revaluation.avskrivningar, revaluation.nedskrivningar and revaluation.forsaljningar lower them; revaluation.fusion, revaluation.omklassificeringar and revaluation.omrakningsdifferenser raise them, or lower them when negative. They must be booked on the post's own accounts, not on its write-down accounts. They carry into the later years' opening balances; revaluation.ingaende states, once, uppskrivningar at the start of the year that no earlier year states.
@@ -3414,7 +3522,8 @@ Request body:
   fixed_asset_note_rows?: Record<string, Record<string, number | null> | null> | null,
   previous_year_equity_movements?: Record<string, Record<string, number | null> | null> | null,
   comparison_figures?: Record<string, number | null> | null,
-  flerarsoversikt_tkr?: boolean
+  flerarsoversikt_tkr?: boolean,
+  flerarsoversikt_years?: Record<string, { period_start: string, net_revenue: number, result_after_financial: number, soliditet_pct: number, balance_sheet_total?: number } | null> | null
 }
 ```
 

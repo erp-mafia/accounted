@@ -144,7 +144,7 @@ export default function ResultatrapportMonthsView({
     return <ReportErrorCard message={error} onRetry={refetch} />
   }
 
-  if (!data || data.groups.length === 0) {
+  if (!data || (data.groups.length === 0 && !data.internal_accounting)) {
     return <ReportEmptyState title={t('months_empty_title')} description={t('months_empty_description')} />
   }
 
@@ -346,6 +346,12 @@ export default function ResultatrapportMonthsView({
               )
             })}
             {sumRow('net-result', t('months_net_result'), data.net_result)}
+            {data.internal_accounting && (
+              <>
+                {sumRow('internal-accounting', t('view_internal_accounting'), data.internal_accounting.amount)}
+                {sumRow('result-with-internal-accounting', t('view_result_with_internal_accounting'), data.internal_accounting.result)}
+              </>
+            )}
           </tbody>
         </table>
       </div>

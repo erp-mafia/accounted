@@ -64,6 +64,8 @@ export interface AutogiroSettlementDeposit {
   serial: string | null
   amount: number
   currency: 'SEK'
+  /** True when it is only what we asked for (depositsFromOwnDebits), not what a report says was paid. */
+  expected?: boolean
   payments: Array<{
     kind: 'payment'
     amount: number
@@ -740,8 +742,8 @@ async function readInternetBankMandates(
  * (Bankgirot credits one deposit per payment day and bankgiro). For a company
  * that reads Bankgirot's reports in Autogiro Online rather than on file. The
  * BG Max attachment takes such a deposit only when a bank row has exactly its
- * amount, so a day where one debit failed or moves to a retry waits for the
- * report or the person.
+ * amount and says bankgiro or Autogiro in its text, so a day where one debit
+ * failed or moves to a retry waits for the report or the person.
  */
 export async function depositsFromOwnDebits(
   supabase: SupabaseClient,
@@ -782,6 +784,7 @@ export async function depositsFromOwnDebits(
       serial: null,
       amount: roundOre(day.reduce((sum, d) => sum + Number(d.amount), 0)),
       currency: 'SEK',
+      expected: true,
       payments: day.map((d) => ({
         kind: 'payment',
         amount: Number(d.amount),

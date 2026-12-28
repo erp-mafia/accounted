@@ -21,6 +21,8 @@ import { formatCurrency, formatDate, cn, isValidExchangeRate } from '@/lib/utils
 import { ATTN_ACTION_CLASS } from '@/components/ui/attn-line'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { OtherPaymentQuestion } from './OtherPaymentQuestion'
+import type { OtherPayment } from './other-payment'
 import { isInvoiceBookingRateMissing, previewedFxGainSek } from './invoice-match-fx'
 import {
   getInvoiceMatchTargetState,
@@ -28,6 +30,7 @@ import {
 } from '@/lib/bookkeeping/matchable-statuses'
 import type { LineDimensions } from '@/components/bookkeeping/payment-line-dimensions'
 import type { PaymentLinePayload, PaymentPreviewLine } from '@/components/bookkeeping/payment-preview-lines'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { ORE_ROUNDING_ACCOUNT, parseDecimalInput } from '@/lib/money'
 import { PAYMENT_FEE_ACCOUNT } from '@/lib/bookkeeping/payment-fee'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
@@ -126,7 +129,15 @@ export interface ConfirmOpts {
   // Supplier match only: reverse the row's own categorization (storno) and
   // book the payment instead. Sent only from the already-booked soft block.
   storno_existing?: boolean
+  // Supplier match only: the payment the bank names on the row, from "Matcha ändå".
+  expected_payment_order_id?: string
 }
+
+/** The choices a button of the dialog adds to the match; the rows and the rate are added as they stand. */
+export type ConfirmChoice = Pick<
+  ConfirmOpts,
+  'force' | 'expected_journal_entry_id' | 'storno_existing' | 'expected_payment_order_id'
+>
 
 /**
  * The match was refused because the bank row is already booked
@@ -171,6 +182,12 @@ interface InvoiceMatchDialogProps {
   onBookWithoutMatch?: () => void
   /** Set after the match was refused for a booked row: a soft block in place of the confirm. */
   alreadyBooked?: MatchAlreadyBooked | null
+  /**
+   * Set after the match was refused because the bank names another payment on
+   * the row, with the choice it was refused for: "Matcha ändå" sends that
+   * choice again with the answer.
+   */
+  otherPayment?: (OtherPayment & { choice: ConfirmChoice }) | null
 }
 
 /** The sentence for each pass of the supplier matcher (supplierInvoiceMatchReading). */
@@ -247,6 +264,7 @@ export default function InvoiceMatchDialog({
   isDismissing = false,
   onBookWithoutMatch,
   alreadyBooked = null,
+  otherPayment = null,
 }: InvoiceMatchDialogProps) {
   const t = useTranslations('tx_invoice_match')
   const tCommon = useTranslations('common')
@@ -477,7 +495,7 @@ export default function InvoiceMatchDialog({
   const rateByHand = !!fxConversion?.required && ('error' in fxConversion || fxManualRate !== null)
   const rateUnsettled = rateByHand && (fxManualRate === null || fxManualRate !== typedRate || !!previewFailure)
 
-  const handleConfirm = (opts?: Pick<ConfirmOpts, 'force' | 'expected_journal_entry_id' | 'storno_existing'>) => {
+  const handleConfirm = (opts?: ConfirmChoice) => {
     // What the grid holds is what gets booked, each row's bag included.
     const linesPayload = preview ? editor.payload : undefined
     // The typed rate, as the preview made its rows with it. Same-currency
@@ -627,6 +645,8 @@ export default function InvoiceMatchDialog({
     // A booked row: the plain match is refused again; the soft block's own
     // button is the only way on.
     !!alreadyBooked ||
+    // The bank names another payment: only the question's own button goes on.
+    !!otherPayment ||
     // Blocked target: the route rejects this unconditionally, so the button
     // has no reachable success path.
     targetBlocked ||
@@ -737,6 +757,18 @@ export default function InvoiceMatchDialog({
                   </div>
                 )}
               </div>
+            )}
+
+            {/* The bank names another payment on the row: matched here, that
+                payment's own invoice would stay open and could be paid again. */}
+            {!targetBlocked && otherPayment && (
+              <OtherPaymentQuestion
+                payment={otherPayment}
+                onMatchAnyway={() =>
+                  handleConfirm({ ...otherPayment.choice, expected_payment_order_id: otherPayment.paymentOrderId })
+                }
+                disabled={isConfirming || isDismissing || bankPayments.pending || !editor.validation.isValid}
+              />
             )}
 
             {/* Duplicate-payment warning, only when a candidate exists */}
@@ -872,7 +904,7 @@ export default function InvoiceMatchDialog({
                 <div className="min-w-0">
                   <div className="text-[12px] font-medium leading-4 text-muted-foreground">{t('invoice_label')}</div>
                   <div className="mt-1 truncate text-[15px] font-medium leading-7 text-strong">
-                    {t('invoice_number', { number: transaction.potential_invoice!.invoice_number ?? '' })}
+                    {t('invoice_number', { number: invoiceNumberOf(transaction.potential_invoice!) ?? '' })}
                     {' · '}
                     {transaction.potential_invoice!.customer?.name || t('unknown_customer')}
                   </div>

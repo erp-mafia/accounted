@@ -9,7 +9,7 @@ import { getBookingWhyData } from '@/lib/suggestion-log/receipt-display-data'
 /**
  * GET /api/bookkeeping/journal-entries/[id]/decision-receipts
  *
- * What "Därför bokades den så" renders for one verifikat: the entry's commit
+ * What "Därför bokfördes den så" renders for one verifikat: the entry's commit
  * actor (committed_actor_*, commit_method, the entry's user), its decisions
  * (the newest receipt from lib/suggestion-log/receipts.ts in full, up to 10
  * others as when, who and source, and the total; null when they could not

@@ -83,7 +83,7 @@ import ImportResultStep from '../ImportResultStep'
 function byDesign(text: string): string {
   return text
     .replace(/\(Årets resultat\)/g, '')
-    .replace(/^(Fortnox|Visma|Bokio): .*$/, '')
+    .replace(/^(Fortnox|Visma|Bokio|BL Administration|Lundify): .*$/, '')
     .replace(/^(Series [A-Z]) [^,]*/, '$1')
 }
 

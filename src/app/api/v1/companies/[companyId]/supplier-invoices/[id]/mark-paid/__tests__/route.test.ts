@@ -582,6 +582,28 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices/:id/mark-paid', ()
       expect(mockPaymentEntry).not.toHaveBeenCalled()
     })
 
+    it('dry-run answers the rows with their periodisering', async () => {
+      const period = {
+        accrual_period_start: '2026-05-01',
+        accrual_period_end: '2027-04-30',
+        accrual_balance_account: '1790',
+      }
+      const mock = createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        supplier_invoices: { data: { ...APPROVED_SI, items: [{ ...CASH_SI.items[0], ...period }] }, error: null },
+        company_settings: { data: { accounting_method: 'accrual' }, error: null },
+      })
+      mockServiceClient.mockReturnValue(mock.supabase)
+
+      const res = await markPaid(makeRequest({ payment_date: '2026-05-12' }, { dryRun: true }), detailParams())
+
+      expect(res.status).toBe(200)
+      expect((await res.json()).data.preview.items).toEqual([expect.objectContaining(period)])
+      expect(mock.payloads('supplier_invoices', 'select')[0]).toMatch(
+        /items:supplier_invoice_items\([^)]*accrual_period_start, accrual_period_end, accrual_balance_account/,
+      )
+    })
+
     it('dry-run reports the account the commit would credit', async () => {
       mockServiceClient.mockReturnValue(
         createTableMockSupabase({

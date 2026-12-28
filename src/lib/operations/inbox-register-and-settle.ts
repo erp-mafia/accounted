@@ -42,6 +42,7 @@ import { NextResponse } from 'next/server'
 import { errorResponse, errorResponseFromCode, type ErrorEnvelope } from '@/lib/errors/get-structured-error'
 import { bankMatchLinkEvidence, readInboxBankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { bookSupplierBankMatch, type SupplierBankMatchTransactionRow } from '@/lib/invoices/book-supplier-bank-match'
+import { checkPaymentRowNames } from '@/lib/payments/orders/row-names-payment'
 import type { SupplierInvoice } from '@/types'
 import { convertInboxItemToSupplierInvoice, type ConvertInboxItemInput } from './inbox-convert'
 import { sessionFailureResponse } from './session'
@@ -113,6 +114,12 @@ export async function registerAndSettleInboxItem(
   if (Number(transaction.amount) >= 0) {
     return refused(errorResponseFromCode('MATCH_SI_NOT_EXPENSE', log, { requestId, details: { amount: transaction.amount } }))
   }
+
+  // A row the bank names as another payment: asked by the settlement below, but
+  // an invoice registered now has no payment order, so the answer is known
+  // before anything is registered. The document may be of that very invoice.
+  const named = await checkPaymentRowNames(supabase, companyId, transaction, [], null, log)
+  if (!named.ok) return refused(errorResponseFromCode(named.code, log, { requestId, details: { ...named.details } }))
 
   // 1. Register: the same rules as the convert door.
   const registered = await convertInboxItemToSupplierInvoice({ supabase, companyId, userId, log }, id, invoiceBody)

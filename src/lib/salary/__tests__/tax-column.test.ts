@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { deriveTaxColumn, getTaxColumnOption, salaryTaxColumn, taxColumnAgeLimit, taxColumnOptions } from '../tax-column'
+import { deriveTaxColumn, salaryTaxColumn, taxColumnAgeLimit, taxColumnOptions } from '../tax-column'
 
 describe('deriveTaxColumn', () => {
   it('returns column 1 for an employee comfortably under 66', () => {
@@ -85,12 +85,6 @@ describe('taxColumnAgeLimit', () => {
 describe('taxColumnOptions', () => {
   it('covers all six Skatteverket columns in order', () => {
     expect(taxColumnOptions(2026).map((o) => o.value)).toEqual([1, 2, 3, 4, 5, 6])
-  })
-
-  it('looks up an option by value', () => {
-    expect(getTaxColumnOption(1, 2026)?.label).toContain('under 66')
-    expect(getTaxColumnOption(3, 2026)?.label).toContain('66+')
-    expect(getTaxColumnOption(99, 2026)).toBeUndefined()
   })
 
   it('says which side of the limit each column is for', () => {

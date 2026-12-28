@@ -6,6 +6,7 @@ import {
   listInvoicesAfterFailedPayment,
   listPaymentsInStoppedSignings,
   listSalariesAfterFailedPayment,
+  salaryPaymentsNotPaidOut,
   type CorrectedSalary,
   type ReadCorrectedSalaries,
 } from '../failed-payments'
@@ -366,5 +367,47 @@ describe('listPaymentsInStoppedSignings', () => {
   it('throws a failed read, for the worklist to soft-fail', async () => {
     const db = createTableMockSupabase({ payment_orders: { data: null, error: { message: 'boom' } } })
     await expect(listPaymentsInStoppedSignings(db.supabase as unknown as SupabaseClient, COMPANY)).rejects.toMatchObject({ message: 'boom' })
+  })
+})
+
+describe('salaryPaymentsNotPaidOut', () => {
+  const noCorrections: ReadCorrectedSalaries = async () => ({ salaries: [], of: new Set(), asked: new Set() })
+  /** Unsigned at the bank, in a signing that stopped. */
+  const unsigned = (id: string, name: string, overrides: Row = {}): Row => refused(id, name, { status: 'submitted', signing: { status: 'failed' }, ...overrides })
+  const askedFor = async (orders: Row[], rest: Parameters<typeof books>[1] = {}, corrections = noCorrections) =>
+    [...(await salaryPaymentsNotPaidOut(books(orders, rest).supabase as unknown as SupabaseClient, COMPANY, 'run-1', corrections, PAYDAY))].sort()
+
+  it('names the payments of the run that Att göra asks for, refused or never signed, on a booked run too, and none of another run', async () => {
+    const orders = [
+      refused('anna', 'Anna'),
+      unsigned('bertil', 'Bertil'),
+      refused('cecilia', 'Cecilia', { status: 'accepted' }),
+      // Refused, and paid again since.
+      refused('david-1', 'David'),
+      refused('david-2', 'David', { status: 'executed', created_at: '2026-10-22T09:00:00Z' }),
+      refused('eva', 'Eva', { salary_run_id: 'run-2' }),
+      unsigned('fredrik', 'Fredrik', { salary_run_id: 'run-2' }),
+      unsigned('bygg', 'Bygg AB', { purpose: 'supplier_invoice', supplier_invoice: { status: 'approved' }, salary_run_id: null, employee_id: null }),
+    ]
+    for (const status of ['approved', 'paid', 'booked']) {
+      expect(await askedFor(orders, { runs: [run('run-1', { status }), run('run-2')] })).toEqual(['anna', 'bertil'])
+    }
+  })
+
+  it('names none that the bank shows have left another way', async () => {
+    const orders = [refused('anna', 'Anna'), unsigned('bertil', 'Bertil', { amount: 30000 }), unsigned('cecilia', 'Cecilia', { amount: 31000 })]
+    expect(await askedFor(orders, { debits: [debit('tx-1', 28291, '2026-10-24'), debit('tx-2', 30000, '2026-10-24')] })).toEqual(['cecilia'])
+  })
+
+  it('names the run when only its unsigned payments wait, and leaves to a correction what it asks about', async () => {
+    expect(await askedFor([unsigned('anna', 'Anna')])).toEqual(['anna'])
+    const asked: ReadCorrectedSalaries = async () => ({ salaries: [], of: new Set(), asked: new Set(['run-1:emp-Anna']) })
+    const runs = [run('run-1', { payment_date: PAYDAY }), run('run-0', { status: 'corrected' })]
+    expect(await askedFor([refused('anna', 'Anna'), refused('before', 'Anna', { salary_run_id: 'run-0' })], { runs }, asked)).toEqual([])
+  })
+
+  it('throws a failed read, for the list to leave the answer out', async () => {
+    const db = createTableMockSupabase({ payment_orders: { data: null, error: { message: 'boom' } } })
+    await expect(salaryPaymentsNotPaidOut(db.supabase as unknown as SupabaseClient, COMPANY, 'run-1', noCorrections)).rejects.toMatchObject({ message: 'boom' })
   })
 })

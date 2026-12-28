@@ -158,7 +158,7 @@ function LibraryTemplateCard({ raw, converted, selected, onClick, dense }: Libra
           <div className="flex items-center gap-2 mt-1 flex-wrap">
             {converted ? (
               <span className="text-xs font-mono text-muted-foreground">
-                D: {formatAccountWithName(converted.debit_account)} &middot; K: {formatAccountWithName(converted.credit_account)}
+                {t('accounts_short', { debit: formatAccountWithName(converted.debit_account), credit: formatAccountWithName(converted.credit_account) })}
               </span>
             ) : (
               <span className="text-xs font-mono text-muted-foreground">
@@ -223,7 +223,7 @@ function TemplateCard({ template, selected, onClick, compact, dense }: TemplateC
           </p>
           <div className="flex items-center gap-2 mt-1 flex-wrap">
             <span className="text-xs font-mono text-muted-foreground">
-              D: {formatAccountWithName(template.debit_account)} &middot; K: {formatAccountWithName(template.credit_account)}
+              {t('accounts_short', { debit: formatAccountWithName(template.debit_account), credit: formatAccountWithName(template.credit_account) })}
             </span>
             {vatLabelKey && (
               <Badge
@@ -683,7 +683,7 @@ export default function TemplatePicker({
                               ))
                             ) : (
                               <span className="text-xs font-mono text-muted-foreground">
-                                D: {getAccountName(s.debit_account)} &middot; K: {getAccountName(s.credit_account)}
+                                {t('accounts_short', { debit: getAccountName(s.debit_account), credit: getAccountName(s.credit_account) })}
                               </span>
                             )}
                           </div>

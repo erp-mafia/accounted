@@ -111,7 +111,7 @@ describe('structured-errors registry', () => {
     const entry = getErrorEntry('PROVIDER_RESOURCE_FORBIDDEN')
     expect(entry).toBeDefined()
     expect(entry?.httpStatus).toBe(403)
-    expect(entry?.message_sv).toMatch(/återansluta med samma användare hjälper inte/i)
+    expect(entry?.message_sv).toMatch(/hjälper inte att ansluta igen med samma användare/i)
     expect(entry?.message_sv).not.toMatch(/återanslut för att fortsätta/i)
     expect(entry?.message_sv).toMatch(/användaren som kopplade Fortnox/)
     expect(entry?.message_sv).toMatch(/redovisningsbyrå/)

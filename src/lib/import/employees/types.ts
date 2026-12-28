@@ -130,15 +130,6 @@ export interface AnnotatedEmployeeRow extends ParsedEmployeeRow {
   kommun_table_derived?: boolean
 }
 
-/** One row as posted to the execute route. */
-export interface EmployeeImportExecuteRow {
-  row_index: number
-  name: string
-  employee: EmployeeImportPayload
-  stated: EmployeeImportStatedField[]
-  opening_balances: EmployeeOpeningBalancesPayload | null
-}
-
 /** Result of executing the employee import. */
 export interface EmployeeImportExecuteResult {
   success: boolean

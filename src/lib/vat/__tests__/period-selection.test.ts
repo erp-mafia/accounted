@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { vatFilingTaxPeriod } from '../filing-record'
 import { resolveInitialVatPeriodSelection, vatReturnToSignFrom, vatReturnToSignHref } from '../period-selection'
 
 describe('the address of a period whose declaration waits for its signature', () => {
@@ -11,6 +12,17 @@ describe('the address of a period whose declaration waits for its signature', ()
     const address = new URL(vatReturnToSignHref(taxPeriod), 'https://app.example')
     expect(address.pathname).toBe('/reports/vat-declaration')
     expect(vatReturnToSignFrom(address.searchParams.get('sign'))).toEqual(selection)
+  })
+
+  // BankID is asked for on one period and answers on the page: on that period, whichever cadence.
+  it.each([
+    ['monthly', 2026, 10, 12],
+    ['quarterly', 2026, 3, 12],
+    ['yearly', 2026, 1, 12],
+    ['yearly', 2026, 1, 6],
+  ] as const)('comes back from BankID to the %s period it left (%i, %i)', (periodType, year, period, yearEndMonth) => {
+    const address = new URL(vatReturnToSignHref(vatFilingTaxPeriod(periodType, year, period, yearEndMonth)), 'https://app.example')
+    expect(vatReturnToSignFrom(address.searchParams.get('sign'))).toEqual({ periodType, year, period })
   })
 
   it.each([null, '', '1', '2026-13', '2026-Q5'])('%s names no period', (sign) => {

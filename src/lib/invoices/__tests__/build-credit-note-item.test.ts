@@ -27,6 +27,15 @@ describe('buildCreditNoteItem', () => {
     expect(buildCreditNoteItem('credit-1', item()).amount_only).toBe(false)
   })
 
+  it('puts the VAT back on the account it went to under a VAT registration abroad', () => {
+    expect(buildCreditNoteItem('credit-1', item({ vat_rate: 21, revenue_account: '3110', vat_account: '2680' }))).toMatchObject({
+      revenue_account: '3110',
+      vat_account: '2680',
+    })
+    // A door that did not read the column does not clear it.
+    expect(buildCreditNoteItem('credit-1', item())).not.toHaveProperty('vat_account')
+  })
+
   it('negates amounts, keeps the deduction magnitude positive, and preserves ROT/RUT, account, accrual, and dimension metadata', () => {
     const result = buildCreditNoteItem('credit-1', item({
       deduction_type: 'rot',

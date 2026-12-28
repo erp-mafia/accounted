@@ -22,6 +22,7 @@ describe('minimisePayload', () => {
       deduction_total: 5000,
       deduction_personnummer_encrypted: 'v1:iv:ciphertext:tag',
       deduction_personnummer_last4: '1234',
+      deduction_buyers: [{ id: 'b1', name: 'Kim', personnummer_encrypted: 'v1:iv:c:t', personnummer_last4: '1234', share_bp: null }],
       customer,
       items: [
         { id: 'item-1', invoice_id: 'inv-1', description: 'Städning', quantity: 1, unit_price: 10000, line_total: 10000 },
@@ -38,6 +39,7 @@ describe('minimisePayload', () => {
     'personnummer',
     'deduction_personnummer_encrypted',
     'deduction_personnummer_last4',
+    'deduction_buyers',
     'personnummer_encrypted',
     'personnummer_last4',
     'keepLearnedTemplates',
@@ -61,6 +63,7 @@ describe('minimisePayload', () => {
         '$.invoice.user_id',
         '$.invoice.deduction_personnummer_encrypted',
         '$.invoice.deduction_personnummer_last4',
+        '$.invoice.deduction_buyers',
         '$.invoice.customer.user_id',
         '$.invoice.customer.personal_number',
       ]),

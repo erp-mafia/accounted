@@ -116,7 +116,7 @@ export const OWN_SKILL_COPY: Record<'sv' | 'en', OwnSkillCopy> = {
     taskHeading: 'Uppgift',
     stepsHeading: 'Steg',
     rulesHeading: 'Regler',
-    approvalLine: 'Inget bokförs, skickas eller lämnas in utan att användaren godkänt det i Accounted.',
+    approvalLine: 'Inget bokförs, skickas eller lämnas in utan att användaren har godkänt det i Accounted.',
     lockedLine: 'Rör aldrig låsta eller stängda perioder.',
     toldHeading: 'Så beskrev användaren det',
     addedLabel: 'Tillagt i efterhand:',

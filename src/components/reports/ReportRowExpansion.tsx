@@ -183,11 +183,11 @@ function ExpansionContent({
       <table className="w-full text-xs">
         <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
           <tr className="text-left">
-            <th className="py-1 w-24">Verifikat</th>
-            <th className="py-1 w-24">Datum</th>
-            <th className="py-1">Beskrivning</th>
-            <th className="py-1 w-24 text-right">Debet</th>
-            <th className="py-1 w-24 text-right">Kredit</th>
+            <th className="py-1 w-24">{t('table_voucher')}</th>
+            <th className="py-1 w-24">{t('table_date')}</th>
+            <th className="py-1">{t('table_description')}</th>
+            <th className="py-1 w-24 text-right">{t('table_debit')}</th>
+            <th className="py-1 w-24 text-right">{t('table_credit')}</th>
           </tr>
         </thead>
         <tbody>

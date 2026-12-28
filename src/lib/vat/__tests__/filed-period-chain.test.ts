@@ -380,3 +380,36 @@ describe('a staged proposal that would change a filed momsdeklaration', () => {
     ).toContain('och rättelsen ändrar underlaget för den')
   })
 })
+
+describe('a supplier kreditfaktura that takes back the months of a periodisering', () => {
+  const credit = {
+    operation_type: 'credit_supplier_invoice',
+    params: { supplier_invoice_id: 'si-1' },
+    preview_data: { credit_date: '2026-12-10', posts_journal_entry: true },
+  }
+  /** A räkenskapsår that ended with the filed quarter, and one posted month in it. */
+  const books = (cost: string) =>
+    company({
+      fiscal_periods: [
+        { period_start: '2025-10-01', period_end: '2026-09-30', is_closed: false, locked_at: null },
+        { period_start: '2026-10-01', period_end: '2027-09-30', is_closed: false, locked_at: null },
+      ],
+      accrual_schedules: [{ installments: [{ status: 'posted', journal_entry_id: 'e-1' }] }],
+      journal_entries: [
+        {
+          id: 'e-1',
+          status: 'posted',
+          entry_date: '2026-08-01',
+          lines: [
+            { account_number: cost, debit_amount: 1000, credit_amount: 0 },
+            { account_number: '1790', debit_amount: 0, credit_amount: 1000 },
+          ],
+        },
+      ],
+    })
+
+  it('names the filed period a month on a 45xx account leaves, and says nothing of one on 6540', async () => {
+    expect(await stagedNote(fakeSupabase(books('4535')), 'c-1', credit, log)).toContain('2026-Q3 är redan inlämnad (2026-11-11), och kreditfakturan ändrar underlaget för den')
+    expect(await stagedNote(fakeSupabase(books('6540')), 'c-1', credit, log)).toBeNull()
+  })
+})

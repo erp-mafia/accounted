@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
-import { paymentUnderlagByEntry } from '../payment-underlag'
+import { paymentUnderlagByEntry, supplierInvoiceUnderlagDocument } from '../payment-underlag'
 
 const COMPANY = 'company-1'
 
@@ -87,5 +87,44 @@ describe('paymentUnderlagByEntry', () => {
     await expect(
       paymentUnderlagByEntry(supabase as unknown as SupabaseClient, COMPANY, ['je-pay-1']),
     ).rejects.toThrow('boom')
+  })
+})
+
+describe('supplierInvoiceUnderlagDocument', () => {
+  const documents = [
+    doc('later-page', 'je-reg', '2026-12-04T08:00:00Z'),
+    doc('invoice-file', 'je-reg', '2026-12-03T08:00:00Z'),
+    { ...doc('replaced', 'je-reg', '2026-12-01T08:00:00Z'), is_current_version: false },
+    { ...doc('struck', 'je-reg', '2026-12-02T08:00:00Z'), link_struck_at: '2026-12-05T08:00:00Z' },
+    doc('foreign', 'je-other', '2026-12-01T08:00:00Z', 'company-2'),
+  ]
+
+  it.each([
+    ['its own file, whatever the verifikat holds', { document_id: 'own', registration_journal_entry_id: 'je-reg' }, 'own'],
+    ['the first current file on its registration verifikat when it has none', { document_id: null, registration_journal_entry_id: 'je-reg' }, 'invoice-file'],
+    ['nothing when neither has one', { document_id: null, registration_journal_entry_id: 'je-empty' }, null],
+    ["nothing from another company's verifikat", { document_id: null, registration_journal_entry_id: 'je-other' }, null],
+    ['nothing before it is booked', { document_id: null, registration_journal_entry_id: null }, null],
+  ])('is %s', async (_case, invoice, expected) => {
+    const { supabase } = createRowsMockSupabase({ document_attachments: documents })
+    expect(await supplierInvoiceUnderlagDocument(supabase as unknown as SupabaseClient, COMPANY, invoice)).toBe(expected)
+  })
+
+  it('keeps showing the invoice when its file is replaced after an attachment came', async () => {
+    const { supabase } = createRowsMockSupabase({
+      document_attachments: [
+        { ...doc('invoice-v1', 'je-reg', '2026-12-01T08:00:00Z'), is_current_version: false },
+        doc('attachment', 'je-reg', '2026-12-02T08:00:00Z'),
+        { ...doc('invoice-v2', 'je-reg', '2026-12-05T08:00:00Z'), original_id: 'invoice-v1' },
+      ],
+    })
+    const invoice = { document_id: null, registration_journal_entry_id: 'je-reg' }
+    expect(await supplierInvoiceUnderlagDocument(supabase as unknown as SupabaseClient, COMPANY, invoice)).toBe('invoice-v2')
+  })
+
+  it('reads nothing for an invoice with its own file', async () => {
+    const { supabase, calls } = createTableMockSupabase({})
+    await supplierInvoiceUnderlagDocument(supabase as unknown as SupabaseClient, COMPANY, { document_id: 'own', registration_journal_entry_id: 'je-reg' })
+    expect(calls).toEqual([])
   })
 })

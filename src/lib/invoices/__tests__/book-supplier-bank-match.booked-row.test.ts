@@ -117,6 +117,7 @@ function row(state: RowState = {}) {
     amount_sek: null,
     cash_account_id: null,
     document_id: null,
+    description: 'Bank', original_description: null, reference: null, end_to_end_id: null,
     potential_supplier_invoice_id: SI,
     is_business: state.is_business ?? null,
     journal_entry_id: state.journal_entry_id ?? null,
@@ -421,6 +422,15 @@ describe('bookSupplierBankMatch after the payment verifikat posts', () => {
       is_business: null,
     })
     expect(findCalls('transactions', 'eq')).toContainEqual(['journal_entry_id', PAYMENT_JE])
+    expect(cancelOrphanedEntry).toHaveBeenCalledTimes(1)
+  })
+
+  it('writes the invoice only while nothing was paid on it since, and says to match again when it is still open', async () => {
+    const { supabase, findCalls } = world({ invoiceCas: { data: [] }, invoiceNow: { data: { status: 'partially_paid' } } })
+    const result = await match(supabase, {})
+
+    expect(result).toEqual({ ok: false, code: 'MATCH_SI_INVOICE_CHANGED' })
+    expect(findCalls('supplier_invoices', 'eq')).toContainEqual(['paid_amount', INVOICE.paid_amount])
     expect(cancelOrphanedEntry).toHaveBeenCalledTimes(1)
   })
 

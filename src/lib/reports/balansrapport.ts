@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateTrialBalanceWithYearOpening } from './trial-balance'
 import { buildImbalanceDiagnosis } from './imbalance-diagnosis'
-import { computedResult } from './balance-sheet'
+import { computedResult } from './computed-result'
 import { getLatestPostedVouchers } from './latest-vouchers'
 import { roundOre, sumOre } from '@/lib/money'
 import { preparesArsredovisning, resolveCompanyEntityType } from '@/lib/company/entity-type'

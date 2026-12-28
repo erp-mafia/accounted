@@ -69,6 +69,7 @@ Blockers and what to do:
 | \`next_period_not_calendar_year\` | An enskild firma whose year does not end on 31 December: the next year cannot be created | Stop and hand over. The year's dates need a person: never re-date or create a year to get past it. |
 | \`next_period_overlaps\` | A later year starts inside the twelve months after this one: the next year cannot be created | Stop and hand over. A person decides the shorter year between them and records it: never re-date or create a year to get past it. |
 | \`opening_balance_continuity\` | IB and last year's UB differ | See "If a prior year is not closed". |
+| \`class_9_not_zero\` | Accounts in BAS class 9 (internredovisning) do not net to zero, so the next year's opening balances would not balance | Show the user the accounts and the amount in the message. They say which account in classes 1-8 the amount belongs on; book it with \`gnubok_create_voucher\` in the year, then run readiness again. Never pick the account yourself. |
 | \`trial_balance_unbalanced\`, \`sequence_mismatch\` | Integrity faults | Stop. Tell the user to contact Accounted support with the message text. Never try to post a balancing entry. |
 
 **Warnings** do not block but must be read out. The common one: foreign-currency items open at balansdagen. Items that "saknar valutakurs" cannot be revalued at all: ask the user for the rate on each invoice. Items that can be revalued are handled by the close itself (Step 6).

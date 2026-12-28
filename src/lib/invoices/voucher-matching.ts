@@ -65,6 +65,7 @@ import {
   DEFAULT_DATE_WINDOW_DAYS,
   EXCLUDED_SOURCE_TYPES,
   collectSettlementVouchers,
+  creditIsSpent,
   lockedPeriodIds,
   rankVoucherCandidates,
   scoreNamedVoucherCandidate,
@@ -82,6 +83,7 @@ import {
   type VoucherShareFields,
 } from './voucher-matching-shared'
 import type { VoucherNumber } from './voucher-label'
+import { creditNoteRefundUses } from './credit-note-voucher-use'
 import { roundOre } from '@/lib/money'
 import { scheduleCollectionForwardDrain } from '@/lib/collections/forward-hook'
 import {
@@ -304,7 +306,8 @@ export async function findMatchingVouchersForInvoice(
   return rankVoucherCandidates(candidates, limit)
 }
 
-/** The invoice_payments rows on the candidate vouchers, per voucher. Throws when a read fails. */
+/** What has been used of the candidate vouchers, per voucher: the
+ *  invoice_payments rows on them and a kreditfaktura's own refund. Throws when a read fails. */
 async function fetchVoucherPaymentUses(
   supabase: SupabaseClient,
   companyId: string,
@@ -324,6 +327,9 @@ async function fetchVoucherPaymentUses(
       list.push({ invoiceId: row.invoice_id, amount: row.amount, currency: row.currency })
       byEntry.set(row.journal_entry_id, list)
     }
+  }
+  for (const [entryId, refund] of await creditNoteRefundUses(supabase, companyId, journalEntryIds)) {
+    byEntry.set(entryId, [...(byEntry.get(entryId) ?? []), refund])
   }
   return byEntry
 }
@@ -611,13 +617,23 @@ export async function validateVoucherForInvoiceLink(
       details: { invoice_currency: invoice.currency, reason: 'voucher_settles_other_currency' },
     }
   }
-  const used = roundOre(otherRows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0))
+  const linked = roundOre(otherRows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0))
   const sideTotal = arCreditTotal
-  if (arCreditTotal - used <= AMOUNT_TOLERANCE) {
+  // A kreditfaktura's own verifikat: what the credit note has paid back to
+  // the customer is used too, as in the RPC (20261227193710).
+  let refund: VoucherPaymentUse | undefined
+  try {
+    refund = (await creditNoteRefundUses(supabase, companyId, [journalEntryId])).get(journalEntryId)
+  } catch (error) {
+    return { ok: false, code: 'LINK_VOUCHER_DB_ERROR', details: { reason: error instanceof Error ? error.message : String(error) } }
+  }
+  const refunded = refund ? Number(refund.amount) : 0
+  const used = roundOre(linked + refunded)
+  if (arCreditTotal - used <= AMOUNT_TOLERANCE || (refund && (sekFallback || creditIsSpent([refund], used)))) {
     return {
       ok: false,
       code: 'LINK_VOUCHER_FULLY_ALLOCATED',
-      details: { [sideKey]: sideTotal, already_linked: used },
+      details: { [sideKey]: sideTotal, already_linked: linked, ...(refund ? { refunded } : {}) },
     }
   }
   // From here on arCreditTotal is what the voucher has LEFT.

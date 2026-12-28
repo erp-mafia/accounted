@@ -68,7 +68,7 @@ export const salaryPremiumRulesList = defineOperation({
       'Returns the rules the salary calculation prices worked hours with: the weekdays and clock window (an end at or before the start wraps past midnight), the amount (percent of the hourly wage, månadslön divided by a divisor, or kronor per hour), the payslip line type, who it applies to, its validity and priority. Switched-off rules only with include_inactive.',
     useWhen: 'Before setting up or changing OB or övertid, or to explain an OB line on a payslip.',
     doNotUseFor: 'One-off OB or övertid typed on a payslip: those are payslip lines (gnubok_get_salary_run). Pay types other systems send: gnubok_list_salary_pay_types.',
-    pitfalls: ['The rules price worked hours with start and end times (gnubok_set_worked_days): hours without times count as a day shift 08:00-17:00.'],
+    pitfalls: ['The rules price worked hours by their times, shift by shift (gnubok_set_worked_days), and never for more than the hours of the day. Hours without times count as a day shift 08:00-17:00.'],
     example: { request: {}, response: { data: { premium_rules: [EXAMPLE_RULE] }, meta: META } },
   },
   input: z.object({
@@ -248,12 +248,13 @@ export const salaryRunsDelete = defineOperation({
   docs: {
     summary: 'Delete a draft salary run.',
     description:
-      'Stages deleting a salary run in draft, with its employees and payslip lines. Only a draft: it has booked nothing and made no AGI. The dry run (the staging preview) checks the run is still a draft.',
+      'Stages deleting a salary run in draft, with its employees and payslip lines. Only a draft: it has booked nothing. The dry run (the staging preview) checks the run is still a draft.',
     useWhen: 'A run was created for the wrong month or by mistake, or the user wants to start the month over.',
     doNotUseFor:
       'A calculated run that needs changes: gnubok_revert_salary_run sends it back to draft. An approved run: gnubok_unapprove_salary_run. A paid or booked run: gnubok_correct_salary_run (rättelsekörning).',
     pitfalls: [
       'Anything past draft is refused (SALARY_RUN_DELETE_NOT_DRAFT with details.current_status).',
+      'A draft can still be held, and the approval is then refused: SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE, _BY_BANK_PAYMENT or _BY_AGI (made from the run and kept: edit the run instead), or _BY_LATE_DAYS (remove those days first).',
       'Lines typed on its payslips go with it. Absence, worked days and pay inputs stay in their registers and the next run of the period reads them.',
     ],
     example: {
@@ -263,7 +264,15 @@ export const salaryRunsDelete = defineOperation({
   },
   input: z.object({ salary_run_id: z.string().uuid() }),
   output: z.object({ salary_run_id: z.string().uuid(), deleted: z.literal(true) }),
-  errorCodes: ['SALARY_RUN_NOT_FOUND', 'SALARY_RUN_DELETE_NOT_DRAFT', 'SALARY_RUN_DELETE_HAS_JOURNAL_ENTRY'],
+  errorCodes: [
+    'SALARY_RUN_NOT_FOUND',
+    'SALARY_RUN_DELETE_NOT_DRAFT',
+    'SALARY_RUN_DELETE_HAS_JOURNAL_ENTRY',
+    'SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE',
+    'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT',
+    'SALARY_RUN_DELETE_BLOCKED_BY_AGI',
+    'SALARY_RUN_DELETE_BLOCKED_BY_LATE_DAYS',
+  ],
   mcp: {
     name: 'gnubok_delete_salary_run',
     title: 'Delete Draft Salary Run',

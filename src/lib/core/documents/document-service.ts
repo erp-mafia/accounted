@@ -13,6 +13,7 @@ import {
 } from '@/lib/documents/deletion'
 import { after } from 'next/server'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { detectFileMagic, receivedFileType } from '@/lib/core/documents/file-type'
 import { documentStoragePathCandidates, downloadDocumentObject, legacySourceOfDocumentKey } from '@/lib/core/documents/storage-key'
 import { dbError } from '@/lib/errors/db-error'
 import { isOutage } from '@/lib/errors/outage'
@@ -149,6 +150,7 @@ export const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024 // 10 MB
 // that the browser drop zones import too (crm#268); re-exported here so
 // server callers keep importing them from the document service.
 export { ALLOWED_DOCUMENT_TYPES, declaredDocumentType } from '@/lib/documents/upload-types'
+export { detectFileMagic } from '@/lib/core/documents/file-type'
 
 /**
  * Validate file size and MIME type before upload.
@@ -167,68 +169,7 @@ export function validateDocumentFile(file: { size: number; type?: string }): str
   return null
 }
 
-/**
- * Inspect the first bytes of a buffer to identify the actual file format.
- * Defends against callers (typically MCP agents) that base64-encode a text
- * placeholder or summary instead of the real binary file: those uploads
- * succeed at the storage layer but the bytes are unreadable as a PDF/image.
- */
-export function detectFileMagic(bytes: Uint8Array): string | null {
-  if (bytes.length < 4) return null
-  // Fixed-position image signatures take precedence over a PDF marker
-  // embedded in image metadata. This is format detection, not decoding.
-  // PNG: 89 50 4E 47
-  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) return 'image/png'
-  // ZIP container: OOXML (docx/xlsx/pptx) and OpenDocument both live here; the
-  // declared type is held against the container's own manifest below.
-  if (bytes[0] === 0x50 && bytes[1] === 0x4B && bytes[2] === 0x03 && bytes[3] === 0x04) return 'application/zip'
-  // OLE compound file: the legacy .doc/.xls/.ppt container.
-  if (bytes[0] === 0xD0 && bytes[1] === 0xCF && bytes[2] === 0x11 && bytes[3] === 0xE0) return 'application/x-ole-storage'
-  // RTF is plain text with a fixed header.
-  if (bytes[0] === 0x7B && bytes[1] === 0x5C && bytes[2] === 0x72 && bytes[3] === 0x74 && bytes[4] === 0x66) return 'application/rtf'
-  // JPEG: FF D8 FF
-  if (bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) return 'image/jpeg'
-  // WebP: RIFF<4-byte size>WEBP
-  if (
-    bytes.length >= 12 &&
-    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
-    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
-  ) return 'image/webp'
-  // HEIC/HEIF (ISO-BMFF): bytes 4-7 spell 'ftyp'; the brand at bytes 8-11
-  // names the container flavor. Brands outside the two image families
-  // (mp4, mov, ...) stay undetected on purpose.
-  if (
-    bytes.length >= 12 &&
-    bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
-  ) {
-    const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11])
-    if (HEIC_BRANDS.has(brand)) return 'image/heic'
-    if (HEIF_BRANDS.has(brand)) return 'image/heif'
-  }
-  // Preserve PDF preamble tolerance after checking the image signatures.
-  // Invoice PDFs can arrive with leading newlines or other preamble bytes.
-  const pdfScanEnd = Math.min(bytes.length - 5, 1024)
-  for (let i = 0; i <= pdfScanEnd; i++) {
-    if (
-      bytes[i] === 0x25 &&
-      bytes[i + 1] === 0x50 &&
-      bytes[i + 2] === 0x44 &&
-      bytes[i + 3] === 0x46 &&
-      bytes[i + 4] === 0x2D
-    ) return 'application/pdf'
-  }
-  return null
-}
-
-// ISO-BMFF ftyp brands for still images. The HEVC-coded variants (single
-// image, image sequence, and their extended forms) all read as image/heic;
-// the codec-agnostic MIAF brands read as image/heif. iOS labels the same
-// capture with either declared type, so validateDocumentMagicBytes accepts
-// the two families interchangeably.
-const HEIC_BRANDS = new Set(['heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'hevm', 'hevs'])
-const HEIF_BRANDS = new Set(['mif1', 'msf1'])
 const HEIC_FAMILY = new Set(['image/heic', 'image/heif'])
-const RECEIPT_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
 
 const OOXML_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -316,14 +257,14 @@ function looksLikeJson(bytes: Uint8Array): boolean {
  * Returns an error string or null if valid. HEIC/HEIF are verified through
  * the ISO-BMFF ftyp brand (detectFileMagic): a declared image/heic or
  * image/heif accepts a detected member of either family, because iOS labels
- * the same capture with either type. Archive ingestion opts into accepting
- * mislabeled JPEG/PNG/WebP uploads and then persists the detected type.
- * Other callers (integrity checks, support attachments) stay strict.
+ * the same capture with either type. Strict for every caller: the archive
+ * settles which type a mislabelled file is first (receivedFileType) and holds
+ * the content against that; integrity checks and support attachments hold it
+ * against the type they have.
  */
 export function validateDocumentMagicBytes(
   buffer: ArrayBuffer,
   declaredMimeType: string,
-  options: { allowImageTypeMismatch?: boolean } = {},
 ): string | null {
   if (declaredMimeType === 'application/xhtml+xml') {
     if (looksLikeXhtml(new Uint8Array(buffer))) return null
@@ -371,10 +312,22 @@ export function validateDocumentMagicBytes(
   if (!detected) {
     return `Filinnehållet kunde inte verifieras som ${declaredMimeType}. Filen verkar vara skadad eller inte en riktig binärfil: vid uppladdning via API, kontrollera att file_content_base64 är base64-kodade råbytes, inte en textrepresentation.`
   }
-  if (!sameStoredMimeType(detected, declaredMimeType, options.allowImageTypeMismatch)) {
+  if (!sameStoredMimeType(detected, declaredMimeType)) {
     return `Filinnehållet matchar inte den angivna filtypen (förväntade ${declaredMimeType}, hittade ${detected}).`
   }
   return null
+}
+
+/**
+ * The type a file is archived as: the PDF or picture its bytes show, else the
+ * type it was called (receivedFileType), which its content must then match.
+ * Throws for a file whose content is neither.
+ */
+function acceptedType(buffer: ArrayBuffer, declaredMimeType: string): string {
+  const type = receivedFileType(buffer, declaredMimeType)
+  const magicError = validateDocumentMagicBytes(buffer, type)
+  if (magicError) throw Object.assign(new Error(magicError), { code: 'DOC_UPLOAD_INVALID_CONTENT' })
+  return type
 }
 
 /**
@@ -392,8 +345,8 @@ const SHAPE_CHECKED_TYPES = new Set([
 
 /**
  * The mime type to persist on the document row and stamp on the storage
- * object: what the bytes are, never what the client declared. Call after
- * validateDocumentMagicBytes has accepted the buffer for `declaredMimeType`.
+ * object: what the bytes are, never what the client declared. Call with the
+ * type acceptedType settled.
  *
  * Binary formats take the sniffed type (an iOS capture declared image/heif
  * but branded heic lands as image/heic). The shape-checked text formats keep
@@ -414,19 +367,12 @@ export function resolveStoredMimeType(
 }
 
 /**
- * True when a stored type and a declared type name the same content. The
- * stored type is the validated one (resolveStoredMimeType). Upload acceptance
- * and completion retries share the same narrow image-metadata allowance.
+ * True when a stored type and another type name the same content. The stored
+ * type is the validated one (resolveStoredMimeType).
  */
-function sameStoredMimeType(
-  stored: string | null,
-  declared: string,
-  allowImageTypeMismatch = false,
-): boolean {
+function sameStoredMimeType(stored: string | null, declared: string): boolean {
   if (stored === declared) return true
-  if (stored === null) return false
-  return (HEIC_FAMILY.has(stored) && HEIC_FAMILY.has(declared)) ||
-    (allowImageTypeMismatch && RECEIPT_IMAGE_TYPES.has(stored) && RECEIPT_IMAGE_TYPES.has(declared))
+  return stored !== null && HEIC_FAMILY.has(stored) && HEIC_FAMILY.has(declared)
 }
 
 let bucketVerified = false
@@ -596,8 +542,9 @@ export interface CompletePendingDocumentUploadOptions {
    */
   dedupeByContent?: boolean
   /**
-   * The door's own look at the bytes, before anything is archived. A throw is
-   * its refusal: the pending object goes, as for bytes of the wrong type.
+   * The door's own look at the bytes, before anything is archived, with the
+   * type they are archived as. A throw is its refusal: the pending object
+   * goes, as for bytes of the wrong type.
    */
   checkBytes?: (buffer: ArrayBuffer, mimeType: string) => Promise<void>
 }
@@ -664,22 +611,22 @@ function validateReservedDocumentMetadata(
   fileName: string,
   mimeType: string
 ): void {
-  if (document.file_name !== fileName || !sameStoredMimeType(document.mime_type, mimeType, true)) {
+  if (document.file_name !== fileName || !sameStoredMimeType(document.mime_type, mimeType)) {
     throw new Error('Upload ID was already completed with different file metadata')
   }
 }
 
 /**
- * Each verdict carries a registry code (structured-errors.ts) so a REST
- * caller can answer with the right status and copy instead of a generic
- * failure. The magic-byte sentence is authored Swedish user copy naming the
- * expected and detected types: it rides along as `messageSv` so the route
- * can show it without forwarding a raw error message.
+ * The type a signed upload is archived as, and its hash. Each verdict carries
+ * a registry code (structured-errors.ts) so a REST caller can answer with the
+ * right status and copy instead of a generic failure. The message names file
+ * types and how an API sends bytes: the caller's log and an assistant read
+ * it, a person reads the registry's sentence.
  */
 async function validatePendingDocumentBytes(
   buffer: ArrayBuffer,
   mimeType: string
-): Promise<string> {
+): Promise<{ type: string; sha256Hash: string }> {
   if (buffer.byteLength === 0) {
     throw Object.assign(new Error('Uploaded file is empty'), { code: 'DOC_UPLOAD_EMPTY' })
   }
@@ -688,14 +635,7 @@ async function validatePendingDocumentBytes(
       code: 'DOC_UPLOAD_TOO_LARGE',
     })
   }
-  const magicError = validateDocumentMagicBytes(buffer, mimeType, { allowImageTypeMismatch: true })
-  if (magicError) {
-    throw Object.assign(new Error(magicError), {
-      code: 'DOC_UPLOAD_INVALID_CONTENT',
-      messageSv: magicError,
-    })
-  }
-  return computeSHA256(buffer)
+  return { type: acceptedType(buffer, mimeType), sha256Hash: await computeSHA256(buffer) }
 }
 
 /**
@@ -720,14 +660,14 @@ export async function completePendingDocumentUpload(
 
   const existing = await findReservedDocument(supabase, companyId, userId, uploadId)
   if (existing) {
-    validateReservedDocumentMetadata(existing, fileName, mimeType)
     const { blob: data, error } = await downloadDocumentObject(serviceClient, existing.storage_path, companyId)
     if (error || !data) {
       throw new Error(`Failed to read completed document upload: ${error?.message ?? 'no data returned'}`)
     }
     const buffer = await data.arrayBuffer()
-    const hash = await validatePendingDocumentBytes(buffer, mimeType)
-    if (hash !== existing.sha256_hash) throw new Error('Completed document failed its integrity check')
+    const { type, sha256Hash } = await validatePendingDocumentBytes(buffer, mimeType)
+    validateReservedDocumentMetadata(existing, fileName, type)
+    if (sha256Hash !== existing.sha256_hash) throw new Error('Completed document failed its integrity check')
     await storage.remove([pendingPath])
     return { document: existing, buffer }
   }
@@ -745,19 +685,20 @@ export async function completePendingDocumentUpload(
   if (downloadError || !blob) throw documentUploadNotFound()
 
   const buffer = await blob.arrayBuffer()
-  let sha256Hash: string
+  let checked: { type: string; sha256Hash: string }
   try {
-    sha256Hash = await validatePendingDocumentBytes(buffer, mimeType)
-    await options.checkBytes?.(buffer, mimeType)
+    checked = await validatePendingDocumentBytes(buffer, mimeType)
+    await options.checkBytes?.(buffer, checked.type)
   } catch (error) {
     // The permanent key is shared with concurrent completion calls and may
     // already be archived. A bad retry must never delete their document.
     if (sourcePath === pendingPath) await storage.remove([pendingPath])
     throw error
   }
+  const { type, sha256Hash } = checked
   // Use the validated type in both the row and the permanent object: some
   // downloads go straight to Storage, without the app's header correction.
-  const storedMimeType = resolveStoredMimeType(buffer, mimeType)
+  const storedMimeType = resolveStoredMimeType(buffer, type)
   const contentType = storedMimeType ?? 'application/octet-stream'
 
   if (options.dedupeByContent) {
@@ -832,7 +773,7 @@ export async function completePendingDocumentUpload(
   if (error) {
     const concurrent = await findReservedDocument(supabase, companyId, userId, uploadId)
     if (concurrent) {
-      validateReservedDocumentMetadata(concurrent, fileName, mimeType)
+      validateReservedDocumentMetadata(concurrent, fileName, type)
       if (concurrent.sha256_hash !== sha256Hash) {
         throw new Error('Upload ID was completed with different file content')
       }
@@ -1019,13 +960,10 @@ export async function uploadDocument(
 ): Promise<DocumentAttachment & { deduplicated?: boolean }> {
   await ensureDocumentsBucket()
 
-  // Reject corrupt uploads at the boundary: see validateDocumentMagicBytes.
-  if (file.type) {
-    const magicError = validateDocumentMagicBytes(file.buffer, file.type, { allowImageTypeMismatch: true })
-    if (magicError) throw Object.assign(new Error(magicError), { code: 'DOC_UPLOAD_INVALID_CONTENT' })
-  }
-  // Stored and stamped type is the validated one, never the raw client type.
-  const storedMimeType = resolveStoredMimeType(file.buffer, file.type)
+  // Reject corrupt uploads at the boundary: see acceptedType. Stored and
+  // stamped type is the validated one, never the raw client type.
+  const type = file.type ? acceptedType(file.buffer, file.type) : undefined
+  const storedMimeType = resolveStoredMimeType(file.buffer, type)
 
   // Compute SHA-256 hash
   const sha256Hash = await computeSHA256(file.buffer)
@@ -1203,11 +1141,8 @@ export async function createNewVersion(
 ): Promise<DocumentAttachment> {
   await ensureDocumentsBucket()
 
-  if (file.type) {
-    const magicError = validateDocumentMagicBytes(file.buffer, file.type, { allowImageTypeMismatch: true })
-    if (magicError) throw Object.assign(new Error(magicError), { code: 'DOC_UPLOAD_INVALID_CONTENT' })
-  }
-  const storedMimeType = resolveStoredMimeType(file.buffer, file.type)
+  const type = file.type ? acceptedType(file.buffer, file.type) : undefined
+  const storedMimeType = resolveStoredMimeType(file.buffer, type)
 
   // Compute SHA-256 hash
   const sha256Hash = await computeSHA256(file.buffer)
@@ -1467,7 +1402,7 @@ export async function deleteDocument(
         code: DOCUMENT_DELETE_REFUSALS.verifikat.code,
         status: 409,
         message:
-          'Underlaget kan inte tas bort på grund av Bokföringslagens bevarandekrav (7 kap 2§).',
+          'Underlaget kan inte tas bort på grund av bokföringslagens bevarandekrav (7 kap 2§).',
       }
     }
     // Keep the driver's code and text: a record that still pins the document

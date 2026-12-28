@@ -134,6 +134,20 @@ describe('summarizeCompanyResult', () => {
     })
   })
 
+  it('keeps what says that the figures are preliminary, also when the result is trimmed', () => {
+    const dataStatus = { preliminary: true, caveats: ['3 bankhändelser är inte bokförda'] }
+    const report = { net_result: 100, definitions: { net_result: 'x' }, data_status: dataStatus }
+    expect(summarizeCompanyResult(report, 'summary').data).toEqual({ net_result: 100, data_status: dataStatus })
+
+    const unavailable = { net_result: 100, data_status: { unavailable: true, reason: 'timeout' } }
+    expect(summarizeCompanyResult(unavailable, 'summary').data).toEqual(unavailable)
+
+    for (const mode of ['summary', 'full'] as const) {
+      const trimmed = summarizeCompanyResult({ text: 'x'.repeat(FULL_MAX_CHARS + 1), data_status: dataStatus }, mode)
+      expect(trimmed).toMatchObject({ truncated: true, data: { data_status: dataStatus } })
+    }
+  })
+
   it('full mode returns the value unchanged inside the budget', () => {
     const value = { rows: [1, 2, 3], nested: { a: 1 } }
     expect(summarizeCompanyResult(value, 'full')).toEqual({ data: value, truncated: false })

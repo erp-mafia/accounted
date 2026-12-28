@@ -6,7 +6,8 @@ import { cn } from '@/lib/utils'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Button } from '@/components/ui/button'
-import { DeadlineMark, deadlineDateLabel } from './DeadlineRow'
+import { isDeadlineOverdue } from '@/lib/calendar/utils'
+import { DeadlineMark, deadlineDateLabel, deadlineRelativeLabel } from './DeadlineRow'
 import { PencilIcon } from '@/components/icons'
 
 /**
@@ -50,6 +51,7 @@ export function DeadlineGroupCard({ deadlines, onEdit, onRequestToggle }: Deadli
   const t = useTranslations('deadlines')
   const { canWrite, lockedTitle } = useViewerLock()
   const first = deadlines[0]
+  const relative = deadlineRelativeLabel(first.due_date, t)
 
   return (
     <div className="flex items-start gap-3 py-3 -mx-2 px-2">
@@ -62,6 +64,12 @@ export function DeadlineGroupCard({ deadlines, onEdit, onRequestToggle }: Deadli
           </span>
           <span className="text-muted-foreground"> · </span>
           <span>{t('group_skattekonto_title')}</span>
+          {relative && (
+            <span className={cn('text-xs', isDeadlineOverdue(first) ? 'text-destructive' : 'text-muted-foreground')}>
+              <span className="text-muted-foreground"> · </span>
+              {relative}
+            </span>
+          )}
         </p>
 
         <div className="mt-1">

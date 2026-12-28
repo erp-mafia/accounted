@@ -170,6 +170,20 @@ describe('VAT_ACCOUNT_WITHOUT_RUTA review', () => {
   })
 })
 
+describe('SALES_OUTPUT_VAT_SHORTFALL review', () => {
+  it('lapses when another verifikat is the one that books the price of a sold asset again', () => {
+    const decl = declaration({ ruta05: 1008000, ruta10: 251000 })
+    const [check] = runVatDeclarationChecks(decl.rutor, undefined, { assetSalesBookedTwice: [{ voucher: 'A3', amount: 4000 }] })
+    expect(check.code).toBe('SALES_OUTPUT_VAT_SHORTFALL')
+    const naming = (...vouchers: string[]) =>
+      vatCheckFingerprint(check, { declaration: { ...decl, assetSalesBookedTwice: vouchers.map((voucher) => ({ voucher, amount: 4000 })) }, gaps: [] })
+    expect(naming('A3')).toBe(naming('A3'))
+    expect(naming('A9')).not.toBe(naming('A3'))
+    // A review made when no such verifikat was named stands as it was.
+    expect(naming()).toBe(vatCheckFingerprint(check, { declaration: decl, gaps: [] }))
+  })
+})
+
 describe('applyVatCheckReviews', () => {
   it('quiets the reviewed advisory for the period and keeps every other finding as it was', () => {
     const decl = declaration({}, 100)

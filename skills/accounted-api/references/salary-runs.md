@@ -2,7 +2,7 @@
 
 # Salary runs endpoints
 
-Swedish payroll runs: create -> calculate -> approve -> payment-file (pain.001 / LB) -> mark-paid -> book -> generate-agi (arbetsgivardeklaration), with per-employee payslips, draft-only line edits and :correct (rättelsekörning) for a booked run.
+Swedish payroll runs: create -> calculate -> approve -> payment-file (pain.001 / LB) or payment-orders (draft bank payments, signed with BankID in Accounted) -> mark-paid -> book -> generate-agi (arbetsgivardeklaration), with per-employee payslips, draft-only line edits and :correct (rättelsekörning) for a booked run.
 
 Conventions (auth, envelope, pagination, dry-run, idempotency, standard errors)
 are in SKILL.md and are not repeated per endpoint.
@@ -292,6 +292,7 @@ Updates payment_date, voucher_series, or notes on a draft salary run. ONLY allow
 - Returns 400 SALARY_RUN_PATCH_NOT_DRAFT if status !== "draft".
 - period_year + period_month are immutable post-create.
 - payment_date may fall outside the run's period month (lön i efterskott): the AGI redovisningsperiod follows the payment month (kontantprincipen), so a run for August paid on 25 September is declared for September.
+- A correction run whose pay is already declared to Skatteverket cannot move to another payout month: 409 SALARY_CORRECTION_PAYOUT_MONTH_FILED.
 - Supplying payment_date clears every roster row's calculation_breakdown, so an already-calculated run must be recalculated before :approve/:book.
 
 | Parameter | In | Type | Required | Notes |
@@ -384,6 +385,7 @@ Hard-deletes a salary run. ONLY allowed when status === "draft": once the run ha
 
 **Pitfalls:**
 - Returns 400 SALARY_RUN_DELETE_NOT_DRAFT for any status other than draft.
+- A draft can still be held: 409 SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE, _BY_BANK_PAYMENT or _BY_AGI (made from the run and kept: edit the run instead; an AGI does not change with it, so generate it again, and file it again if it was filed), or _BY_LATE_DAYS (remove those days first).
 - Hard delete: the salary_run_employees + salary_line_items rows cascade away.
 - Idempotent in the absent-row sense: DELETE on a non-existent id returns 404 SALARY_RUN_NOT_FOUND rather than re-emitting a deletion event.
 
@@ -887,7 +889,7 @@ Returns the full payslip for one employee in a run: gross/tax/net aggregates, ar
 **Do not use for:** The rendered PDF payslip: use GET /salary-runs/{id}/payslips/{employeeId}/pdf. Editing line items: POST/PATCH/DELETE on the lines endpoints.
 
 **Pitfalls:**
-- calculation_breakdown is null and aggregates are 0 until POST /calculate has run.
+- calculation_breakdown is null until POST /calculate has run, and again after a changed input or a recalled approval. Without it the aggregates are 0 or those of the previous calculation, so calculate before relying on them.
 - On an ordinary run, line_items include engine-derived rows (absence, benefits) that are regenerated on every :calculate; manual rows survive recalculation.
 - effective is what is booked, declared and paid; the plain columns are the calculation's values. A tax override also moves the net payout, and an avgifter override is ignored for an F-skatt payee, so read effective instead of applying the overrides yourself.
 - personnummer is masked here (GDPR Art.5(1)(c)); GET /employees/{id} is the identity drill-in.
@@ -1748,6 +1750,91 @@ Example response `200`:
 
 ---
 
+### `POST /api/v1/companies/{companyId}/salary-runs/{id}/payment-orders`
+
+**Prepare a salary run's net pay as draft bank payments, one per employee, to be signed with BankID.**
+`scope:payroll:write · risk:medium · idempotent · dry-run · reversible`
+
+Creates one draft payment order per employee with a payout: the run's payable amount (for a correction run only the difference against what the corrected run paid) to the account on the employee card, from one of the company's own bank accounts, on the banking day before payday unless execution_date is given. Nothing reaches the bank: the drafts are approved (POST /payment-orders/approve, or on the Betalningar page) and then signed with BankID by a person, on that page or through a signing link (POST /payments/signing-links), like supplier payments. An approved run moves to paid once the bank has executed every payment. Employees whose payment is approved, at the bank or executed are left out; drafts nobody approved are replaced. For a run that is paid or booked, has a payment file or had a payment that did not go through, a person confirms that the net pay has not already left another way: stage the request (?stage=true), and whoever approves the proposal in Accounted confirms it. An API call or an agent never answers that. Dry-runnable: ?dry_run=true answers each payment (payees, with the account masked), the total and the day, and creates nothing.
+
+**Use when:** The user wants the salaries of an approved or booked salary run paid from the bank in Accounted instead of a payment file.
+**Do not use for:** Supplier invoices or the skattekonto (POST /payment-orders, accounted_prepare_payments). A payment file (POST /salary-runs/{id}/payment-file). Signing: no API or MCP door signs.
+
+**Pitfalls:**
+- SALARY_RUN_BANK_PAYMENT_NOT_READY: the run is not approved, paid or booked yet (details.current_status).
+- SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED: the run is paid or booked, has a payment file or had a payment that did not go through. Send the request with ?stage=true: only the person approving the proposal in Accounted (Att göra) can confirm the net pay has not left another way, and an approval by API key is refused with the same code. The preview's confirmation_required says so beforehand.
+- SALARY_RUN_EARLIER_PAY_UNKNOWN: a correction run whose earlier run was not paid in full by bank payments made here: one was refused, failed or cancelled, or there was none (details.employees). A person answers on the correction's page in Accounted how much of the salary each of them has received; an agent never does. preview.correction.open names earlier payments the bank has not carried out yet, which the correction counts as paid.
+- SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_MISSING or _INVALID: an employee card lacks a usable clearing and account number (details.employees by name).
+- SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY: nobody is left to pay. Every employee with a payout already has a bank payment (details.in_payment counts them), nobody has a payout, or a correction leaves no difference.
+- PAYMENTS_UNAVAILABLE: bank payments are not switched on for the company. PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE: the account cannot pay (details.reason).
+- Approving the drafts is its own right: POST /payment-orders/approve needs suppliers:write. The first salary to an employee account has payee.check unchecked, later ones known. A key a person created approves both; an agent connection's token approves known only.
+- execution_date may not be in the past; a day that is no banking day moves to the next one (warnings date_moved).
+- PAYMENT_DATE_TOO_FAR_AHEAD: the day is more than twelve months ahead, which the bank refuses; details.latest_execution_date is the last day it takes.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{ cash_account_id: string, execution_date?: string }
+```
+
+Example request:
+```json
+{
+  "cash_account_id": "41b0…"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    salary_run_id: string,
+    payment_orders: { payment_order_id: string, handle?: string, supplier_invoice_id: string | null, payment_order_batch_id: string | null, status: "draft" | "approved" | "submitted" | "awaiting_signature" | "awaiting_second_signer" | "accepted" | "executed" | "rejected" | "cancelled" | "failed", amount: number, currency: string, requested_execution_date: string, cash_account_id: string, payee: { type: "bankgiro" | "plusgiro" | "bank_account" | "iban", label: string, name: string, source: "invoice" | "supplier" | "skatteverket" | "employee" | "manual", check: "unchecked" | "known" | "new" | "changed" }, reference: { type: "ocr" | "message", value: string }, end_to_end_id: string, provider_status: string | null, provider_error_code: string | null, outcome_unknown: boolean, bank_confirming: boolean, approved_at: string | null, submitted_at: string | null, signed_at: string | null, executed_at: string | null, cancelled_at: string | null, cancelled_by: "person" | "at_bank" | "accounted" | null, last_signing_failure: { code: string, at: string } | null, matched_at: string | null, created_at: string, updated_at: string, supplier_invoice: { supplier_invoice_number: string | null, due_date: string | null, supplier_name: string | null } | null }[],
+    total: number,
+    replaced_draft_ids: string[],
+    warnings: { code: "after_payday" | "date_moved", payday?: string, from?: string, to?: string }[],
+    next: { sign_in_app: string }
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "salary_run_id": "run_a8f1…",
+    "payment_orders": [],
+    "total": 44697.99,
+    "replaced_draft_ids": [],
+    "warnings": [],
+    "next": {
+      "sign_in_app": "https://app.accounted.se/payments"
+    }
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `GET /api/v1/companies/{companyId}/salary-runs/{id}/payslips/{employeeId}/pdf`
 
 **Download one employee's payslip as PDF.**
@@ -1839,7 +1926,7 @@ Returns one row per employee, sorted by the size of the change: gross and net, l
 **Do not use for:** A payslip's lines: accounted_get_salary_run. The month's steps: accounted_get_payroll_cycle.
 
 **Pitfalls:**
-- Read it after calculating: an uncalculated payslip carries the blocking warning not_calculated and gross 0.
+- Read it after calculating: an uncalculated payslip carries the blocking warning not_calculated, and its amounts are 0 or those of the previous calculation.
 - A reason explains, it does not price: the amounts are on the payslip lines.
 - The checked mark is a person's; there is no tool to set it.
 
@@ -2024,7 +2111,7 @@ Example response `200`:
 **Recall the approval of a salary run (approved back to review).**
 `scope:payroll:write · risk:medium · idempotent · dry-run · reversible`
 
-Moves an approved run back to `review` and clears the approver, the AGI generation stamp and the payment-file tracking. A generated AGI declaration that never reached Skatteverket is deleted, because its amounts may change; one whose underlag Skatteverket holds, or that the tax was paid from, is kept. Refused once the AGI is being signed, has been filed or was exported as a file (which may have been filed by hand): the period is then changed with a corrected AGI. A paid or booked run is never unapproved: a paid run nothing has booked is first taken back to approved in the app (Ångra betald), a booked one is corrected. Payslips already emailed are not recalled. Idempotent. Dry-runnable: the dry run names the AGI declaration it would delete, whether a payment file was generated and how many payslips were sent.
+Moves an approved run back to `review` and clears the approver, the AGI generation stamp, the payment-file tracking and the calculation: what the run reads can have changed while it was approved, so it is calculated again before it can be approved. A generated AGI declaration that never reached Skatteverket is deleted, because its amounts may change; one whose underlag Skatteverket holds, or that the tax was paid from, is kept. Refused once the AGI is being signed, has been filed or was exported as a file (which may have been filed by hand): the period is then changed with a corrected AGI. A paid or booked run is never unapproved: a paid run nothing has booked is first taken back to approved in the app (Ångra betald), a booked one is corrected. Payslips already emailed are not recalled. Idempotent. Dry-runnable: the dry run names the AGI declaration it would delete, whether a payment file was generated and how many payslips were sent.
 
 **Use when:** An approved run turns out wrong before it was paid and before the AGI was filed, and must be recalculated.
 **Do not use for:** A paid or booked run (POST /salary-runs/{id}/correct) or a period whose AGI was filed (file a corrected AGI).
@@ -2033,7 +2120,7 @@ Moves an approved run back to `review` and clears the approver, the AGI generati
 - Only an `approved` run: anything else returns 400 SALARY_RUN_UNAPPROVE_NOT_APPROVED.
 - An AGI in pending_signature, exported, submitted or accepted (or agi_submitted_at set) returns 409 SALARY_RUN_UNAPPROVE_AGI_FILED.
 - A payment file generated for the run may already be with the bank: the API cannot know. Check before recalling, or salaries may be paid on the old amounts.
-- To edit the run afterwards, also revert it to draft (POST /salary-runs/{id}/revert).
+- The run cannot be approved again as it is: revert it to draft (POST /salary-runs/{id}/revert), change what was wrong, calculate it (POST /salary-runs/{id}/calculate) and approve it.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

@@ -466,6 +466,32 @@ describe('gnubok_register_absence', () => {
     expect((result.preview.dates_sample as string[])[0]).toBe('2026-03-02')
   })
 
+  it('names the weekend it leaves out, and refuses a range that is only weekend', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'emp-1' } }) // service assertEmployee (dry-run preflight)
+    enqueue({ data: [] }) // register lock lookup: no locking runs
+    enqueue({ data: [] }) // register lock: nothing registered on the days
+    enqueue({ data: { first_name: 'Anna', last_name: 'Andersson' } }) // name for title/preview
+    enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
+    enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
+    enqueue({ data: { id: 'op-2' }, error: null }) // pending_operations insert
+    const overWeekend = (await registerAbsence.execute(
+      { employee_id: 'emp-1', from: '2026-03-06', to: '2026-03-09', absence_type: 'sick' },
+      'company-1', 'user-1', supabase as never, { type: 'user' },
+    )) as { preview: Record<string, unknown> }
+    expect(overWeekend.preview).toMatchObject({ day_count: 2, skipped_weekend_dates: ['2026-03-07', '2026-03-08'] })
+
+    const saturday = createQueuedMockSupabase()
+    saturday.enqueue({ data: { id: 'emp-1' } }) // service assertEmployee
+    await expect(
+      registerAbsence.execute(
+        { employee_id: 'emp-1', from: '2026-03-07', to: '2026-03-07', absence_type: 'sick' },
+        'company-1', 'user-1', saturday.supabase as never, { type: 'user' },
+      ),
+    ).rejects.toThrow(/Nothing to register[\s\S]*2026-03-07[\s\S]*include_weekends: true/)
+    expect(saturday.findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
   it('stages late days with the run they go to, and says where they go when it is missing', async () => {
     const booked = {
       id: 'run-oct', status: 'booked', period_year: 2026, period_month: 10,
@@ -1044,6 +1070,21 @@ describe('gnubok_create_employee', () => {
     expect(result.preview.regional_support).toBe(regional_support)
     const inserted = supabaseMock.inserts.pending_operations?.[0] as { params: Record<string, unknown> }
     expect(inserted.params.regional_support).toBe(regional_support)
+  })
+
+  it('stages an A1 certificate, and shows its dates to the approver', async () => {
+    const certificate = { foreign_social_insurance_from: '2026-12-01', foreign_social_insurance_to: '2027-11-30' }
+    const db = makeCapturingSupabase({
+      company_settings: { data: { entity_type: 'aktiebolag' } },
+      fiscal_periods: { data: null },
+      pending_operations: { data: { id: 'op-a1' }, error: null },
+    })
+    const staged = (await createEmployee.execute(
+      { ...validArgs, ...certificate }, 'company-1', 'user-1', db as never, { type: 'mcp_oauth' },
+    )) as { preview: Record<string, unknown> }
+    expect(staged.preview).toMatchObject(certificate)
+    const inserted = db.inserts.pending_operations?.[0] as { params: Record<string, unknown> }
+    expect(inserted.params).toMatchObject(certificate)
   })
 
   it('stages idrottsersättning for an ideell förening without a tax table, and shows it to the approver', async () => {

@@ -94,7 +94,7 @@ function call(handler: Handler, report: string, query: string, { auth = true } =
 }
 
 const FILTER = `period_id=${PERIOD_ID}&dim_no=6&dim_code=P001`
-const DISCLOSURE = 'Filtrerad (dimension 6: P001), ej fullständig rapport'
+const DISCLOSURE = 'Filtrerad (dimension 6: P001), inte en fullständig rapport'
 
 beforeEach(() => {
   vi.clearAllMocks()

@@ -31,14 +31,6 @@ export interface ConversationRow {
 // Mail and iMessage.
 export type DateBucket = 'pinned' | 'today' | 'yesterday' | 'thisWeek' | 'older'
 
-export const BUCKET_LABELS: Record<DateBucket, string> = {
-  pinned: 'Fästade',
-  today: 'Idag',
-  yesterday: 'Igår',
-  thisWeek: 'Denna vecka',
-  older: 'Äldre',
-}
-
 export const BUCKET_ORDER: DateBucket[] = ['pinned', 'today', 'yesterday', 'thisWeek', 'older']
 
 const SWEDISH_DAY = new Intl.DateTimeFormat('en-GB', {

@@ -275,7 +275,7 @@ export function procentregelnDayValue(input: {
       known: false,
       reason: {
         sv:
-          `semesterlönen enligt procentregeln räknas på ${yearName}, men den anställde var inte anställd hela året ` +
+          `semesterlönen enligt procentregeln räknas på ${yearName}, men den anställda var inte anställd hela året ` +
           `(från ${input.employmentStart}). Med sammanfallande semesterår avgör avtalet hur dagarna värderas. ${PRICE_IT_YOURSELF_SV}`,
         en:
           `procentregeln semesterlön is valued on ${yearNameEn}, but the employee was not employed the whole year ` +

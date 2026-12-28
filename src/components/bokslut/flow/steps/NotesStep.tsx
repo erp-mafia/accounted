@@ -225,8 +225,10 @@ export function NotesStep() {
   // the text edited here leaves them out (ownNoteText).
   const paragraphs = principleParagraphs(report)
 
-  // The K3 questions this step asks (none for K2), each in one place.
-  const k3Evaluations = report.accounting_framework === 'k3' ? report.k3_disclosures : undefined
+  // The K3 questions this step asks, each in one place. A K2 year asks only
+  // for the notes its books call for and the person has to write.
+  const isK3 = report.accounting_framework === 'k3'
+  const k3Evaluations = isK3 ? report.k3_disclosures : report.k2_disclosures
   const k3Principles = k3Questions(k3Evaluations, 'principles')
   const k3Notes = k3Questions(k3Evaluations, 'note')
   const k3Confirmations = {
@@ -249,7 +251,7 @@ export function NotesStep() {
     index,
   })
   // Where leases are kept, under note 1 beside the principles, while the register is on.
-  const leasingHref = k3Evaluations ? k3LeasingHref() : null
+  const leasingHref = isK3 && k3Evaluations ? k3LeasingHref() : null
   /** A K3 question, under the note it stands in (`place`) or with the other questions (null). */
   const k3Question = (evaluation: DisclosureEvaluation, place: K3NotePlace | null) => (
     <K3Question

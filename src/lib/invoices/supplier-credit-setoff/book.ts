@@ -9,10 +9,11 @@
  *
  * Nothing new is written to settle it: one verifikat on leverantörsskulder
  * (2440 debited for each invoice, credited for the credit, so the account
- * does not move), and then each side is linked to it through the one path
- * that settles a supplier invoice from a verifikat
- * (linkSupplierInvoiceToVoucher). No moms: the registration of the credit
- * booked it. The verifikat is a samlingsverifikat (supplier_invoice_paid with
+ * does not move), with each side linked to it as any supplier invoice is
+ * linked to a verifikat. The verifikat and every link are one database
+ * transaction (commit_supplier_credit_setoff, migration 20261228112000), so
+ * a credit is never used up while an invoice it paid stays open. No moms: the
+ * registration of the credit booked it. The verifikat is a samlingsverifikat (supplier_invoice_paid with
  * no source_id), so its storno puts every invoice and the credit back
  * (lib/bookkeeping/payment-sync.ts).
  *
@@ -22,20 +23,21 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { invoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
-import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
+import { assertEntryLinesPostable, type SupplierCreditSetoffCommit } from '@/lib/bookkeeping/engine'
 import { MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { supplierInvoicePaymentBusinessEvent } from '@/lib/bookkeeping/supplier-invoice-business-events'
 import { buildSupplierDescription, supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { paymentInFlightSupplierInvoiceIds } from '@/lib/invoices/counterparty-setoff/state'
-import { linkSupplierInvoiceToVoucher } from '@/lib/invoices/supplier-voucher-matching'
+import { afterSupplierInvoiceLinked } from '@/lib/invoices/supplier-voucher-matching'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { postingPort } from '@/lib/posting/port'
-import type { CreateJournalEntryInput, CreateJournalEntryLineInput, JournalEntry, SupplierInvoice } from '@/types'
+import { ORE_TOLERANCE, roundOre } from '@/lib/money'
+import type { CreateJournalEntryInput, CreateJournalEntryLineInput, SupplierInvoice } from '@/types'
 import {
   creditSetoffIneligibility,
   isStandaloneSupplierCredit,
@@ -367,9 +369,18 @@ export async function bookCreditSetoff(
   if (supplierError) return failed(supplierError)
 
   const entryInput = setoffEntryInput(plan, rows, lock.fiscal_period_id, (supplier as { name: string } | null)?.name)
-  let entry: JournalEntry
+  // The credit first: what two bookings of the same credit would both reach
+  // for, so the second one stops before it settles an invoice.
+  const links = [
+    { supplierInvoiceId: credit.id, amount: plan.total },
+    ...plan.settled.map((s) => ({ supplierInvoiceId: s.invoice.id, amount: s.amount })),
+  ]
+  let committed: SupplierCreditSetoffCommit
   try {
-    entry = await postingPort.postJournalEntry({
+    // What the generic commit refuses for, asked before the draft: the SQL
+    // function that posts it knows no dimension rules.
+    await assertEntryLinesPostable(supabase, companyId, entryInput)
+    const draft = await postingPort.draftJournalEntry({
       supabase,
       companyId,
       userId,
@@ -382,52 +393,53 @@ export async function bookCreditSetoff(
         ),
       input: entryInput,
     })
+    committed = await postingPort.commitSqlPosting({
+      supabase,
+      companyId,
+      userId,
+      fn: 'commit_supplier_credit_setoff',
+      args: [draft, links],
+    })
   } catch (err) {
     log.error('supplier credit set-off: the verifikat was refused', err as Error, { supplierInvoiceId: credit.id })
     return { ok: false, code: 'SETOFF_BOOKING_FAILED', error: err }
   }
-
-  // A link that throws is a link that was not made: the verifikat must not stand half linked.
-  const link = (supplierInvoiceId: string, amount: number) =>
-    linkSupplierInvoiceToVoucher(supabase, userId, companyId, { supplierInvoiceId, journalEntryId: entry.id, amount }).catch(
-      (err: unknown) => {
-        log.error('supplier credit set-off: a link failed', err as Error, { supplierInvoiceId, journalEntryId: entry.id })
-        return { ok: false as const, code: 'LINK_FAILED' }
-      },
-    )
-  // The credit first: what two bookings of the same credit would both reach
-  // for, so the second one stops before it settles an invoice.
-  const links = []
-  for (const { id, amount } of [
-    { id: credit.id, amount: plan.total },
-    ...plan.settled.map((s) => ({ id: s.invoice.id, amount: s.amount })),
-  ]) {
-    const linked = await link(id, amount)
-    if (!linked.ok) {
-      // An invoice was settled or changed since the plan read it. The storno
-      // takes back the links already made.
-      log.warn('supplier credit set-off: a link was refused, reversing the verifikat', {
-        supplierInvoiceId: id,
-        journalEntryId: entry.id,
-        code: linked.code,
-      })
-      const storno = await reverseOrphanedJournalEntry(
-        supabase,
-        companyId,
-        userId,
-        entry.id,
-        'Kvittningen av en leverantörskreditfaktura kunde inte slutföras',
-      )
-      return {
-        ok: false,
-        code: storno === 'reversed' ? 'SI_SETOFF_REVERSED' : 'SI_SETOFF_INCOMPLETE',
-        details: { supplier_invoice_id: id, journal_entry_id: entry.id, reason: linked.code },
-      }
+  if (committed.outcome === 'refused') {
+    // Settled or changed since the plan read it. Nothing was posted.
+    log.warn('supplier credit set-off: an invoice could no longer be settled', {
+      supplierInvoiceId: committed.supplierInvoiceId,
+      code: committed.code,
+    })
+    return {
+      ok: false,
+      code: 'SI_SETOFF_INVOICE_CHANGED',
+      details: { supplier_invoice_id: committed.supplierInvoiceId, reason: committed.code },
     }
-    links.push({ id, amount, result: linked.result })
+  }
+  const { entry } = committed
+
+  // Booked from here on: an unread invoice is answered as the plan left it.
+  const settled = await readSupplierInvoices(supabase, companyId, [...rows.keys()])
+  if (settled.error) log.warn('supplier credit set-off: the settled invoices could not be read back', { journalEntryId: entry.id })
+  const stateOf = (id: string, change: number) => {
+    const row = settled.rows.find((r) => r.id === id)
+    const remaining = row ? Number(row.remaining_amount) : roundOre(Number(rows.get(id)!.remaining_amount) + change)
+    return { status: row?.status ?? (Math.abs(remaining) <= ORE_TOLERANCE ? 'paid' : 'partially_paid'), remaining_amount: Math.abs(remaining) }
+  }
+  const creditState = stateOf(credit.id, plan.total)
+  const invoices = plan.settled.map(({ invoice, amount }) => ({ supplier_invoice_id: invoice.id, amount, ...stateOf(invoice.id, -amount) }))
+  for (const linked of [
+    { id: credit.id, status: creditState.status, amount: -plan.total },
+    ...invoices.map((i) => ({ id: i.supplier_invoice_id, status: i.status, amount: i.amount })),
+  ]) {
+    await afterSupplierInvoiceLinked(supabase, companyId, userId, {
+      supplierInvoiceId: linked.id,
+      journalEntryId: entry.id,
+      invoiceStatus: linked.status,
+      paymentAmount: linked.amount,
+    })
   }
 
-  const [creditLink, ...invoiceLinks] = links
   return {
     ok: true,
     data: {
@@ -436,17 +448,8 @@ export async function bookCreditSetoff(
       voucher_number: entry.voucher_number,
       setoff_date: plan.setoffDate,
       amount: plan.total,
-      credit: {
-        supplier_invoice_id: credit.id,
-        status: creditLink!.result.invoiceStatus,
-        remaining_amount: Math.abs(creditLink!.result.remainingAmount),
-      },
-      invoices: invoiceLinks.map((l) => ({
-        supplier_invoice_id: l.id,
-        amount: l.amount,
-        status: l.result.invoiceStatus,
-        remaining_amount: l.result.remainingAmount,
-      })),
+      credit: { supplier_invoice_id: credit.id, ...creditState },
+      invoices,
     },
   }
 }

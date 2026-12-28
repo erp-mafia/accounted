@@ -131,7 +131,7 @@ describe('POST .../pending-operations/:id/approve: a refused commit', () => {
     const registry = getErrorEntry('PERIOD_LOCKED')!
     const { status, error } = await approveRefused({
       status: 'failed',
-      error: 'Bokföringen är låst för denna period.',
+      error: 'Bokföringen är låst för perioden.',
       http_status: 400,
       code: 'PERIOD_LOCKED',
       operation_status: 'rejected',

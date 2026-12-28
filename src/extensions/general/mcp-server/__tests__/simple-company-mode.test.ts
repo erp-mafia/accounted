@@ -4,9 +4,10 @@ import { eventBus } from '@/lib/events/bus'
 /**
  * The server shows two faces, chosen per request from how many companies the
  * key reaches:
- *   - one company (or none): no company block on results, no company_id
- *     property on tool schemas, no company switch or cross-company tools in
- *     tools/list or tool search, one short company line in the instructions;
+ *   - one company (or none): the company block on proposals and writes only,
+ *     no company_id property on tool schemas, no company switch or
+ *     cross-company tools in tools/list or tool search, one short company line
+ *     in the instructions;
  *   - several: the full multi-company surface.
  * A failed count lookup reads as several (the informative face).
  */
@@ -52,6 +53,7 @@ function serviceClient() {
     in: vi.fn(() => pendingChain),
     order: vi.fn(() => pendingChain),
     range: vi.fn(async () => ({ data: [], error: null, count: 0 })),
+    maybeSingle: vi.fn(async () => ({ data: null, error: null })),
   })
   return {
     from: vi.fn((table: string) => {
@@ -78,7 +80,7 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
   }
 })
 
-import { handleMcpRequest } from '../server'
+import { handleMcpRequest, tools } from '../server'
 import {
   getReachableCompanyCount,
   isSimpleCompanyMode,
@@ -144,11 +146,32 @@ describe('single-company key: the simple face', () => {
     expect(withCompanyId.map((t) => t.name)).toEqual([])
   })
 
-  it('returns results without the company block, in text and in _meta', async () => {
+  it('returns a read without the company block, in text and in _meta', async () => {
     const result = await callListPending()
     expect(result.isError).toBe(false)
     expect(result.text).not.toHaveProperty('company')
     expect(result.meta?.company).toBeUndefined()
+  })
+
+  it('names the company in the answer to a write, in text and in _meta', async () => {
+    const withdraw = tools.find((t) => t.name === 'gnubok_withdraw_pending_operation')!
+    const execute = vi.spyOn(withdraw, 'execute').mockResolvedValue({ ok: true })
+    try {
+      const json = await (
+        await handleMcpRequest(
+          rpc('tools/call', {
+            name: 'gnubok_withdraw_pending_operation',
+            arguments: { operation_id: '99999999-9999-4999-8999-999999999999' },
+          })
+        )
+      ).json()
+      const company = { company_id: DEFAULT_COMPANY_ID, name: 'Solo AB', org_number: null, is_default: true }
+      expect(JSON.parse(json.result.content[0].text)).toEqual({ company, ok: true })
+      expect(json.result._meta).toMatchObject({ company })
+      expect(json.result.structuredContent).toEqual({ ok: true })
+    } finally {
+      execute.mockRestore()
+    }
   })
 
   it('still accepts a company_id the caller sends anyway', async () => {
@@ -160,9 +183,10 @@ describe('single-company key: the simple face', () => {
     expect(json.result.isError).toBeUndefined()
   })
 
-  it('tells the agent in one line that company_id is never needed', async () => {
+  it('says in one line that there is one company, and that company_id on a write is a check', async () => {
     const text = await instructions()
     expect(text).toContain('this account has one company')
+    expect(text).toContain('pass company_id on each')
     expect(text).not.toContain('gnubok_run_across_companies')
     expect(text).not.toContain('gnubok_list_companies lists every company')
   })
@@ -210,7 +234,7 @@ describe('multi-company key: the full face', () => {
   it('opens every company-scoped result with the company block', async () => {
     const result = await callListPending()
     expect(Object.keys(result.text)[0]).toBe('company')
-    expect(result.text.company).toEqual({ company_id: DEFAULT_COMPANY_ID, name: 'Solo AB', is_default: true })
+    expect(result.text.company).toEqual({ company_id: DEFAULT_COMPANY_ID, name: 'Solo AB', org_number: null, is_default: true })
     expect(result.meta).toMatchObject({ company: { company_id: DEFAULT_COMPANY_ID } })
   })
 

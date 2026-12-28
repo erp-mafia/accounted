@@ -56,7 +56,7 @@ import { refreshRunYtd } from '@/lib/salary/ytd'
 import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 import type { DeclaredAvgifterRunRow } from '@/lib/salary/declared-avgifter'
 import { rdMonthUnanswered, rdMonthWithoutAvdrag, type RdMonthRow } from '@/lib/salary/rd-month-answers'
-import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from '@/lib/salary/sports-compensation'
+import { noUnderlagAvgiftError } from '@/lib/salary/no-underlag-category'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { formatAmount } from '@/lib/utils'
@@ -147,14 +147,16 @@ export function negativeNetSentence(payee: NegativeNetPayee): string {
 }
 
 /**
- * One sentence per payslip calculated as idrottsersättning with an avgift
- * adjusted above 0. Apart from the missing calculations, so the booking doors
- * can say what it is instead of asking for a calculation that keeps it.
+ * One sentence per payslip calculated as no underlag for avgifter
+ * (no-underlag-category.ts) with an avgift adjusted above 0. Apart from the
+ * missing calculations, so the booking doors can say what it is instead of
+ * asking for a calculation that keeps it.
  */
-export function sportsAvgiftSentences(roster: readonly ApprovalRosterRow[]): string[] {
-  return roster
-    .filter((row) => row.avgifter_category === SPORTS_COMPENSATION_CATEGORY && Number(row.avgifter_amount_override ?? 0) > 0)
-    .map((row) => `${employeeName(row)}: ${SPORTS_COMPENSATION_AVGIFT_ERROR}`)
+export function noUnderlagAvgiftSentences(roster: readonly ApprovalRosterRow[]): string[] {
+  return roster.flatMap((row) => {
+    const error = Number(row.avgifter_amount_override ?? 0) > 0 ? noUnderlagAvgiftError(row.avgifter_category) : null
+    return error ? [`${employeeName(row)}: ${error}`] : []
+  })
 }
 
 /**
@@ -185,7 +187,7 @@ export function validateRunForApproval(
     if (!emp) continue
     if (emp.f_skatt_status === 'not_verified') {
       verdict.warnings.push(
-        `${name}: F-skatt ej verifierad: 30% skatteavdrag och fulla avgifter tillämpas (f-skatt.md)`,
+        `${name}: F-skatten är inte kontrollerad: 30 % skatteavdrag och fulla avgifter tillämpas`,
       )
     }
     const bankRemark =
@@ -213,7 +215,7 @@ export function validateRunForApproval(
     }
   }
   for (const payee of negativeNetPayees(roster)) verdict.blocking.push(negativeNetSentence(payee))
-  verdict.blocking.push(...sportsAvgiftSentences(roster))
+  verdict.blocking.push(...noUnderlagAvgiftSentences(roster))
   return verdict
 }
 

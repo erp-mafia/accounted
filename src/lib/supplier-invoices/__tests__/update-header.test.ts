@@ -84,6 +84,83 @@ function setup(
   return { mock, ctx, written: () => mock.payloads('supplier_invoices', 'update') }
 }
 
+describe('updateSupplierInvoiceHeader: a purchase under a VAT registration in another country', () => {
+  const abroad = { ...STORED, vat_registration_id: 'reg-nl', registration_purchase: 'local_vat', delivery_date: null as string | null }
+  const registered = {
+    vat_registrations: {
+      data: [{
+        id: 'reg-nl', country: 'NL', vat_number: 'NL123456789B01', currency: null, rates: [21, 9],
+        valid_from: '2026-03-01', valid_to: null, archived_at: null, accounts: [],
+      }],
+    },
+  }
+  // Delivered in January: the VAT on the goods is reported on 15 February, before the registration.
+  const late = { invoice_date: '2026-03-28', registration_purchase: 'eu_acquisition' }
+
+  it.each<[string, Record<string, unknown>, Parameters<typeof updateSupplierInvoiceHeader>[2]]>([
+    ['an invoice date before it started', abroad, { invoice_date: '2026-02-10' }],
+    ['a delivery date that takes the VAT there', { ...abroad, ...late }, { delivery_date: '2026-01-20' }],
+  ])('refuses %s, in a dry run too', async (_what, stored, patch) => {
+    const { ctx, written } = setup(invoiceTable(stored), COMPANY, registered)
+    for (const dryRun of [true, false]) {
+      expect(await updateSupplierInvoiceHeader(ctx, INVOICE, patch, { dryRun })).toMatchObject({ ok: false, code: 'SI_VAT_REGISTRATION_NOT_ACTIVE' })
+    }
+    expect(written()).toEqual([])
+  })
+
+  it('takes a date it covers, and asks nothing of it when the VAT keeps its day', async () => {
+    const moved = setup(invoiceTable(abroad), COMPANY, registered)
+    expect(await updateSupplierInvoiceHeader(moved.ctx, INVOICE, { invoice_date: '2026-03-10' })).toMatchObject({ ok: true })
+    // A delivery date says nothing about VAT the supplier charged. Dates typed before the rule stay editable.
+    const kept = setup(invoiceTable({ ...abroad, invoice_date: '2026-02-01' }), COMPANY, registered)
+    expect(await updateSupplierInvoiceHeader(kept.ctx, INVOICE, { delivery_date: '2026-01-20', invoice_date: '2026-02-01' })).toMatchObject({ ok: true })
+    expect(kept.mock.tables()).not.toContain('vat_registrations')
+  })
+
+  describe('once it is booked', () => {
+    // Delivered in January, invoiced in April: the VAT fell due and was booked on 15 February.
+    const booked = { ...abroad, registration_purchase: 'eu_acquisition', invoice_date: '2026-04-28', delivery_date: '2026-01-20', registration_journal_entry_id: ENTRY }
+
+    it('keeps the day its VAT is reported on', async () => {
+      const { ctx, written, mock } = setup(invoiceTable(booked), COMPANY, registered)
+      for (const dryRun of [true, false]) {
+        expect(await updateSupplierInvoiceHeader(ctx, INVOICE, { delivery_date: '2026-02-20' }, { dryRun })).toMatchObject({
+          ok: false, code: 'SI_EDIT_VERIFIKAT_LOCKED', details: { fields: ['delivery_date'], journal_entry_id: ENTRY },
+        })
+      }
+      expect(written()).toEqual([])
+      expect(mock.tables()).not.toContain('vat_registrations')
+    })
+
+    it('takes a delivery date in the same month, and any on a purchase dated by its invoice', async () => {
+      const month = setup(invoiceTable(booked), COMPANY, registered)
+      expect(await updateSupplierInvoiceHeader(month.ctx, INVOICE, { delivery_date: '2026-01-05' })).toMatchObject({ ok: true })
+      const local = setup(invoiceTable({ ...booked, registration_purchase: 'local_vat' }), COMPANY, registered)
+      expect(await updateSupplierInvoiceHeader(local.ctx, INVOICE, { delivery_date: '2026-02-20' })).toMatchObject({ ok: true })
+    })
+  })
+
+  it('writes new dates only over the two it judged them with', async () => {
+    const pins = async (stored: Record<string, unknown>, patch: Parameters<typeof updateSupplierInvoiceHeader>[2]) => {
+      const { ctx, mock } = setup(invoiceTable(stored, { writeMatches: false }), COMPANY, registered)
+      expect(await updateSupplierInvoiceHeader(ctx, INVOICE, patch)).toMatchObject({ ok: false, code: 'SI_EDIT_CONFLICT' })
+      return [...mock.findCalls('supplier_invoices', 'eq'), ...mock.findCalls('supplier_invoices', 'is')].map(([column, value]) => `${String(column)}=${String(value)}`)
+    }
+    const goods = { ...abroad, registration_purchase: 'eu_acquisition', invoice_date: '2026-03-10', delivery_date: '2026-02-01' }
+    expect(await pins(goods, { invoice_date: '2026-04-30' })).toEqual(expect.arrayContaining(['invoice_date=2026-03-10', 'delivery_date=2026-02-01', 'registration_journal_entry_id=null']))
+    // The delivery date alone, which moves the VAT from 30 to 15 April.
+    expect(await pins({ ...goods, invoice_date: '2026-04-30', delivery_date: null }, { delivery_date: '2026-03-01' }))
+      .toEqual(expect.arrayContaining(['invoice_date=2026-04-30', 'delivery_date=null', 'registration_journal_entry_id=null']))
+    expect(await pins({ ...STORED, vat_registration_id: null }, { delivery_date: '2026-03-01' })).not.toContain('invoice_date=2026-06-30')
+  })
+
+  it('changes nothing when the registration cannot be read', async () => {
+    const { ctx, written } = setup(invoiceTable(abroad), COMPANY, { vat_registrations: { error: { message: 'connection lost' } } })
+    expect(await updateSupplierInvoiceHeader(ctx, INVOICE, { invoice_date: '2026-03-10' })).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(written()).toEqual([])
+  })
+})
+
 describe('updateSupplierInvoiceHeader: what it changes', () => {
   it('moves the due date of an unpaid invoice and answers the stored row', async () => {
     const { ctx, mock, written } = setup(invoiceTable(STORED))

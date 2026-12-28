@@ -66,7 +66,7 @@ export function computeSarskildLoneskattUnderlag(
   const expectedSlp = multiplyOre(Math.max(0, base), SLP_RATE)
   if (Math.abs(bookedSlp - expectedSlp) > BOOKED_SLP_TOLERANCE_KR) {
     warnings.push(
-      `Bokförd särskild löneskatt på konto ${BOOKED_SLP_ACCOUNTS_TEXT} är ${truncateToWholeKronor(bookedSlp)} kr, men 24,26 % av pensionskostnaderna på konto 7410-7419 (${underlag} kr, punkt 1.4) är ${truncateToWholeKronor(expectedSlp)} kr. Kontrollera att bokslutet har bokat skatten och att underlaget i punkt 1.4 tar med samma pensionskostnader.`,
+      `Bokförd särskild löneskatt på konto ${BOOKED_SLP_ACCOUNTS_TEXT} är ${truncateToWholeKronor(bookedSlp)} kr, men 24,26 % av pensionskostnaderna på konto 7410-7419 (${underlag} kr, punkt 1.4) är ${truncateToWholeKronor(expectedSlp)} kr. Kontrollera att skatten är bokförd i bokslutet och att underlaget i punkt 1.4 tar med samma pensionskostnader.`,
     )
   }
   if (otherPensionAccounts.length > 0) {

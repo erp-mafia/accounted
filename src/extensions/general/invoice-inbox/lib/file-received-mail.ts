@@ -44,11 +44,12 @@ import { inboxSourceForIntake } from '@/lib/intake/sources'
 import type { InboxChannelContext } from '@/types'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { checkInboxUploadRateLimit, type InboxLimitResult } from '@/lib/rate-limits/inbox'
-import { NO_ATTACHMENTS_ERROR, rejectedTypeError } from '@/lib/documents/inbox-error-text'
+import { NO_ATTACHMENTS_ERROR, UNREADABLE_FILE_ERROR, rejectedTypeError } from '@/lib/documents/inbox-error-text'
 import { dbError } from '@/lib/errors/db-error'
 import { isOutage } from '@/lib/errors/outage'
 import { hasSIEFileExtension } from '@/lib/import/sie-file-extensions'
 import { storableJson, storableText } from '@/lib/invariants/storable-text'
+import { receivedFileType } from '@/lib/core/documents/file-type'
 import { declaredDocumentType } from '@/lib/documents/upload-types'
 import {
   uploadAndExtract,
@@ -94,6 +95,41 @@ function partShape(att: ReceivedMailAttachment, embedded?: boolean): InboundAtta
     size: att.size,
     embedded,
   }
+}
+
+/** Types a sender's mail client gives a file it could not name (an Outlook "Faktura_1.pdf" declared text/plain). */
+const UNNAMED_PART_TYPES = new Set([
+  '',
+  'application/octet-stream',
+  'binary/octet-stream',
+  'application/unknown',
+  'application/download',
+  'application/x-download',
+  'application/force-download',
+  'text/plain',
+])
+
+/** A file name whose extension names a document the inbox takes ("Faktura_1.pdf"). */
+function namesDocumentFile(name: string | null | undefined): boolean {
+  return EMAIL_ALLOWED_MIME_TYPES.has(declaredDocumentType({ name, type: 'application/octet-stream' }))
+}
+
+/** What a part is called: its declared type, or what its file name says when that type names no file. */
+function calledType(name: string | null | undefined, declared: string): string {
+  return UNNAMED_PART_TYPES.has(baseContentType(declared)) && namesDocumentFile(name)
+    ? declaredDocumentType({ name, type: 'application/octet-stream' })
+    : declared
+}
+
+/**
+ * True for a part its mail sends as a PDF. A small inline picture sent as
+ * anything else is the sender's decoration, like one sent as a picture (a
+ * shop's order mail sends its product pictures as application/octet-stream).
+ * One sent as a PDF is never that, whatever its bytes show: a photographed
+ * receipt called a PDF is filed.
+ */
+function sentAsPdf(declared: string): boolean {
+  return declared === 'application/pdf' || declared === 'image/pdf'
 }
 
 /** What the door writes on the rows it files (lib/intake/sources.ts). */
@@ -694,6 +730,29 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       }
     }
 
+    // One part into the upload pipeline. A part whose content the archive
+    // refuses is refused here as an unsupported type is: its row says what to
+    // do, no redelivery tries the same bytes again, and the mail's other
+    // parts are still filed. Any other failure is ours, the caller's to catch.
+    const filePart = async (
+      attachmentId: string,
+      file: { name: string; buffer: ArrayBuffer; type: string },
+      meta: EmailMeta,
+      replacedItemId?: string,
+    ): Promise<void> => {
+      let result: Awaited<ReturnType<typeof fileDocument>>
+      try {
+        result = await fileDocument(file, meta)
+      } catch (err) {
+        if ((err as { code?: unknown } | null)?.code !== 'DOC_UPLOAD_INVALID_CONTENT') throw err
+        const rejectedId = await logRejection(attachmentId, file.name, file.type, UNREADABLE_FILE_ERROR)
+        results.push({ attachment_id: attachmentId, error: 'Unreadable content' })
+        attachmentOutcomes.push({ id: attachmentId, outcome: 'rejected', reason: 'unreadable_content', mime: sanitiseMime(file.type), inbox_item_id: rejectedId })
+        return
+      }
+      recordUpload(attachmentId, result, replacedItemId)
+    }
+
     // An SIE file (a cash register's or a card provider's verifikat) is
     // no underlag to read: its verifikat become a proposal in Att
     // godkänna, and it leaves no inbox row. One the import would not
@@ -755,8 +814,10 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     // own (filed, duplicate, rejected or failed), so the mail stays
     // visible; a text/plain part alone keeps its rejection row. An SIE
     // file is text too, and some systems declare it so: its name tells.
+    // So does a PDF or a photo its mail client declared text/plain: it is
+    // read, not set aside without a row.
     const isTextAlternative = (type: string | null | undefined, name: string | null | undefined) =>
-      isPlainTextPart(type) && !hasSIEFileExtension(name ?? '')
+      isPlainTextPart(type) && !hasSIEFileExtension(name ?? '') && !namesDocumentFile(name)
     const hasNonTextPart = documentAttachments.some((att) => !isTextAlternative(att.contentType, att.filename))
     // The same for the parts a mail carries for its own sake (a calendar
     // invite, an S/MIME signature, a contact card): never a document,
@@ -827,14 +888,24 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
 
         const fetched = await att.download()
         const filename = storableText(fetched.filename)
-        // The type the sender's mail client declared, read the way the
-        // upload doors read it: a JPEG declared image/jpg is a JPEG, and
-        // a known file sent as application/octet-stream is what its
-        // extension says. The upload checks the bytes against it.
+        const declared = declaredDocumentType({ name: filename, type: fetched.contentType })
+        // What the file is, not what its mail calls it: a photo sent as
+        // application/pdf, a PDF sent as image/pdf (receivedFileType). The
+        // upload holds the content against it.
         const download = {
           ...fetched,
           filename,
-          contentType: declaredDocumentType({ name: filename, type: fetched.contentType }),
+          contentType: receivedFileType(fetched.buffer, calledType(filename, declared)),
+        }
+        // A part not sent as a PDF whose bytes show an image is classified as
+        // a declared image is: a small inline one is the sender's decoration,
+        // and with nothing else filed the body is (onlyRefused below).
+        if (
+          !sentAsPdf(declared) &&
+          isSignatureImage({ ...partShape(att, embeddedIds.has(normaliseContentId(att.contentId))), content_type: download.contentType })
+        ) {
+          attachmentOutcomes.push({ id: att.id, outcome: 'ignored', reason: 'signature_image', mime: download.contentType })
+          continue
         }
 
         // Gmail "Forward as attachment" wraps the original email as message/rfc822.
@@ -987,12 +1058,23 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
           for (let i = 0; i < innerAttachments.length; i++) {
             if (innerDropped[i]) continue
             const inner = innerAttachments[i]
-            const innerType = declaredDocumentType({ name: inner.filename, type: sanitiseMime(inner.contentType) })
+            const innerDeclared = declaredDocumentType({ name: inner.filename, type: sanitiseMime(inner.contentType) })
             const innerName = sanitiseFilename(inner.filename, `attachment-${i}`)
             const innerBuffer = inner.content
             if (!innerBuffer) continue
+            // Read as the outer mail's parts are, the decorations too.
+            const innerType = receivedFileType(innerBuffer, calledType(inner.filename, innerDeclared))
             const innerId = `${att.id}#${i}`
-            if (innerIsSignature[i]) {
+            const innerShownSignature =
+              !sentAsPdf(innerDeclared) &&
+              isSignatureImage({
+                content_type: innerType,
+                content_disposition: inner.contentDisposition,
+                content_id: inner.contentId,
+                size: inner.size,
+                embedded: inner.related,
+              })
+            if (innerIsSignature[i] || innerShownSignature) {
               attachmentOutcomes.push({ id: innerId, outcome: 'ignored', reason: 'signature_image', mime: innerType })
               continue
             }
@@ -1032,7 +1114,8 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
               innerType === 'text/html'
                 ? ensureHtmlDocument(innerBuffer.toString('utf8'))
                 : new Uint8Array(innerBuffer).buffer
-            const innerResult = await fileDocument(
+            await filePart(
+              innerId,
               { name: innerName, buffer: innerArrayBuffer, type: innerType },
               {
                 from: innerFrom,
@@ -1045,7 +1128,6 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
                 kindHint,
               },
             )
-            recordUpload(innerId, innerResult)
           }
           continue
         }
@@ -1084,7 +1166,8 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
             ? ensureHtmlDocument(Buffer.from(download.buffer).toString('utf8'))
             : download.buffer
 
-        const result = await fileDocument(
+        await filePart(
+          att.id,
           { name: download.filename, buffer: attachmentBuffer, type: download.contentType },
           {
             from,
@@ -1096,8 +1179,8 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
             resendAttachmentId: att.id,
             kindHint,
           },
+          replacedItemId,
         )
-        recordUpload(att.id, result, replacedItemId)
       } catch (err) {
         console.error('[invoice-inbox/inbound] Attachment processing failed:', err)
         const message = err instanceof Error ? err.message : 'Unknown error'

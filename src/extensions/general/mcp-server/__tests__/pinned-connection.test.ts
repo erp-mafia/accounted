@@ -12,12 +12,15 @@ import { eventBus } from '@/lib/events/bus'
  *     projects no company_id property; initialize states the pin;
  *   - a call naming another company_id is FORBIDDEN, a scoped tool is a
  *     VALIDATION_ERROR naming the pin;
+ *   - a proposal or a write names the pinned company in its answer, a read
+ *     does not: an agent with one connection per company sees where it wrote;
  *   - an anonymous request with a pin is unaffected.
  */
 
 const DEFAULT_COMPANY_ID = '11111111-1111-4111-8111-111111111111'
 const PINNED_COMPANY_ID = '22222222-2222-4222-8222-222222222222'
 const STRANGER_COMPANY_ID = '33333333-3333-4333-8333-333333333333'
+const OPERATION_ID = '99999999-9999-4999-8999-999999999999'
 const ENDPOINT = 'http://localhost:3000/api/extensions/ext/mcp-server/mcp'
 
 const mocks = vi.hoisted(() => ({
@@ -56,7 +59,7 @@ function serviceClient() {
       const membership = id ? mocks.memberships[id] : undefined
       return {
         data: membership && id
-          ? { company_id: id, role: membership.role, companies: { archived_at: null, name: 'Legal', company_settings: { company_name: membership.name } } }
+          ? { company_id: id, role: membership.role, companies: { archived_at: null, name: 'Legal', org_number: '5560125790', company_settings: { company_name: membership.name } } }
           : null,
         error: null,
       }
@@ -92,7 +95,7 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
     validateApiKey: vi.fn(async () => ({
       userId: 'user-1',
       companyId: DEFAULT_COMPANY_ID,
-      scopes: ['companies:read', 'pending_operations:read', 'pending_operations:approve'],
+      scopes: ['companies:read', 'pending_operations:read', 'pending_operations:approve', 'transactions:write'],
       apiKeyId: 'key-1',
       apiKeyName: 'Test Key',
       mode: 'live',
@@ -103,7 +106,7 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
   }
 })
 
-import { handleMcpRequest } from '../server'
+import { handleMcpRequest, tools } from '../server'
 
 function rpc(
   body: Record<string, unknown>,
@@ -126,10 +129,17 @@ const toolCall = (name: string, args: Record<string, unknown>, options?: { pin?:
 
 async function parseTool(response: Response) {
   const json = await response.json()
-  const result = json.result as { isError?: boolean; content: Array<{ text: string }> }
+  const result = json.result as {
+    isError?: boolean
+    content: Array<{ text: string }>
+    structuredContent?: Record<string, unknown>
+    _meta?: Record<string, unknown>
+  }
   return {
     isError: result.isError === true,
     text: JSON.parse(result.content[0].text) as Record<string, unknown>,
+    structured: result.structuredContent,
+    meta: result._meta,
   }
 }
 
@@ -156,13 +166,59 @@ describe('pinned connection at the dispatcher', () => {
     ])
   })
 
-  it('routes a call without company_id to the pin, without a company block (simple mode)', async () => {
+  it.each([
+    ['a proposal', 'gnubok_ignore_transaction', { transaction_id: OPERATION_ID, reason: 'Dubblett' }],
+    ['a decision on one', 'gnubok_reject_pending_operation', { operation_id: OPERATION_ID }],
+    ['the take-back of one', 'gnubok_withdraw_pending_operation', { operation_id: OPERATION_ID }],
+  ])('names the pinned company, with its number, in the answer to %s', async (_what, name, args) => {
+    const tool = tools.find((t) => t.name === name)!
+    const execute = vi.spyOn(tool, 'execute').mockResolvedValue({ ok: true })
+    try {
+      const result = await parseTool(await handleMcpRequest(toolCall(name, args, { pin: PINNED_COMPANY_ID })))
+      const company = { company_id: PINNED_COMPANY_ID, name: 'Pinned AB', org_number: '5560125790', is_default: true }
+      expect(result.isError).toBe(false)
+      expect(result.text).toEqual({ company, ok: true })
+      expect(result.meta).toMatchObject({ company })
+      // The tool's own shape, as its outputSchema promises it.
+      expect(result.structured).toEqual({ ok: true })
+    } finally {
+      execute.mockRestore()
+    }
+  })
+
+  it('refuses a write naming another company before the tool runs', async () => {
+    const tool = tools.find((t) => t.name === 'gnubok_ignore_transaction')!
+    const execute = vi.spyOn(tool, 'execute').mockResolvedValue({ ok: true })
+    try {
+      const result = await parseTool(
+        await handleMcpRequest(
+          toolCall(
+            'gnubok_ignore_transaction',
+            { transaction_id: OPERATION_ID, company_id: DEFAULT_COMPANY_ID },
+            { pin: PINNED_COMPANY_ID }
+          )
+        )
+      )
+      expect(result.isError).toBe(true)
+      const error = result.text.error as { code: string; message_en: string }
+      expect(error.code).toBe('FORBIDDEN')
+      // Not "omit company_id" alone: an agent on the wrong connection would
+      // drop the check and write here after all.
+      expect(error.message_en).toContain("make it on that company's connection")
+      expect(error.message_en).toContain('omit company_id only if it was meant for Pinned AB')
+      expect(execute).not.toHaveBeenCalled()
+    } finally {
+      execute.mockRestore()
+    }
+  })
+
+  it('routes a read without company_id to the pin, without a company block (simple mode)', async () => {
     const result = await parseTool(
       await handleMcpRequest(toolCall('gnubok_list_pending_operations', {}, { pin: PINNED_COMPANY_ID }))
     )
     expect(result.isError).toBe(false)
     // A pinned connection is simple company mode by definition: one company,
-    // named once in the instructions, never repeated on results.
+    // named once in the instructions and never repeated on what it reads.
     expect(result.text).not.toHaveProperty('company')
     // The pin check and the call's own resolution both look at the pin only.
     expect(mocks.membershipLookups).toEqual([PINNED_COMPANY_ID, PINNED_COMPANY_ID])

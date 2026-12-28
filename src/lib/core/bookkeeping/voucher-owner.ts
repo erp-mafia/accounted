@@ -3,6 +3,7 @@ import {
   isCreditableInvoiceStatus,
   isCreditableSupplierInvoiceStatus,
 } from '@/lib/bookkeeping/creditable-statuses'
+import { invoiceNumberOf, type InvoiceNumbers } from '@/lib/bookkeeping/invoice-number'
 import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { correctionChainRoot } from './correction-chain'
@@ -158,14 +159,14 @@ const ACTION_HINTS: Readonly<Record<VoucherOwnerAction, { sv: string; en: string
   },
   open_accrual: {
     sv: 'Ändra periodiseringen i stället, annars räknar den månaden som bokförd.',
-    en: 'Change the accrual instead, or it keeps counting the month as posted.',
+    en: 'Change the accrual instead, or it keeps counting the month as booked.',
   },
   open_asset: {
     sv: 'Ändra i anläggningsregistret i stället, annars räknar registret med verifikationen.',
     en: 'Change it in the fixed asset register instead, or the register keeps counting the voucher.',
   },
   open_salary_run: {
-    sv: 'Korrigera hela lönekörningen i stället, så vänds alla dess verifikationer tillsammans.',
+    sv: 'Korrigera hela lönekörningen i stället, så återförs alla dess verifikationer tillsammans.',
     en: 'Correct the whole payroll run instead, so all its vouchers are reversed together.',
   },
 }
@@ -243,18 +244,18 @@ async function findOwner(
       case 'credit_note': {
         const { data, error } = await supabase
           .from('invoices')
-          .select('id, invoice_number, status')
+          .select('id, invoice_number, external_invoice_number, status')
           .eq('company_id', companyId)
           .eq('id', root.source_id)
           .maybeSingle()
         if (error) throw dbError(error, 'voucher owner: invoice')
-        const row = data as { id: string; invoice_number: string | null; status: string } | null
+        const row = data as ({ id: string; status: string } & InvoiceNumbers) | null
         if (!row) return null
         const credit = source.kind === 'invoice' && isCreditableInvoiceStatus(row.status)
         return {
           kind: source.kind,
           owner_id: row.id,
-          label: row.invoice_number ?? null,
+          label: invoiceNumberOf(row),
           action: credit ? 'credit_invoice' : 'open_invoice',
           href: `/invoices/${row.id}`,
           action_href: credit ? `/invoices/${row.id}/credit` : `/invoices/${row.id}`,

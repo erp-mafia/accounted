@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createElement, type ComponentProps } from 'react'
@@ -7,7 +7,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
 
-import { ProviderStep, offeredProviders, replacedCopyUnderlagOffer } from '../ArcimMigrationWorkspace'
+import { FileOnlyStep, ProviderStep, offeredProviders, replacedCopyUnderlagOffer } from '../ArcimMigrationWorkspace'
 
 const IntlProvider = NextIntlClientProvider as (
   props: Omit<ComponentProps<typeof NextIntlClientProvider>, 'children'>,
@@ -322,6 +322,107 @@ describe('ProviderStep, the provider cards', () => {
   it('keeps WINT hidden for a server that does not say which providers it can connect', () => {
     expect(offeredProviders(null).map((p) => p.id)).not.toContain('wint')
     expect(offeredProviders({}).map((p) => p.id)).toEqual(['fortnox', 'visma', 'bokio', 'bjornlunden', 'briox'])
+  })
+})
+
+describe('ProviderStep, a system that takes no new connections (Björn Lundén)', () => {
+  const PROVIDERS = ['fortnox', 'visma', 'bokio', 'bjornlunden', 'briox'] as const
+  const fresh = (): ConnectionStatus => ({ ...status(false, []), enabledProviders: [...PROVIDERS] })
+  const blConsent = { ...FORTNOX_CONSENT, id: 'consent-3', provider: 'bjornlunden' as const }
+  const connectWithKey = 'Anslut med företagsnyckel'
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('stays in the list, open to press, as a SIE file instead of a connection', () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+    const html = render(fresh())
+    const at = html.lastIndexOf('/logos/bjornlunden.png')
+    const row = html.slice(html.lastIndexOf('<button', at), html.indexOf('</button>', at))
+    expect(row).toContain(sv.extensions.ext_arcim_file_only)
+    expect(row).not.toMatch(/\sdisabled=""/)
+    expect(html).not.toContain(connectWithKey)
+    expect(render(fresh(), 'en')).toContain(en.extensions.ext_arcim_file_only)
+  })
+
+  it('is not named among the systems the bookkeeping is fetched from', () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+    expect(render(fresh())).toContain('Gäller inte Fortnox och Briox, där hämtas')
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+    expect(render(fresh())).toContain('Gäller inte Fortnox, Björn Lundén och Briox, där hämtas')
+  })
+
+  it('offers the file, never another try, after a login that did not go through', () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+    const unfinished = (provider: 'bjornlunden' | 'briox') =>
+      render({ ...fresh(), unfinishedConnect: { provider, startedAt: '2026-10-01T09:00:00Z' } })
+    expect(unfinished('bjornlunden')).toContain(sv.extensions.ext_arcim_unfinished_connect_sie)
+    expect(unfinished('bjornlunden')).not.toContain(sv.extensions.ext_arcim_unfinished_connect_retry)
+    expect(unfinished('briox')).toContain(sv.extensions.ext_arcim_unfinished_connect_retry)
+  })
+
+  it('leaves a connection it already has as it is', () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+    const html = render({ ...status(true, [blConsent]), enabledProviders: [...PROVIDERS] })
+    expect(html).toContain(sv.extensions.ext_arcim_resync)
+    expect(html).toContain(sv.extensions.ext_arcim_connected_above)
+    expect(html).not.toContain(sv.extensions.ext_arcim_file_only)
+  })
+
+  it('connects on a self-hosted install', () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+    const html = render(fresh())
+    expect(html).toContain(connectWithKey)
+    expect(html).not.toContain(sv.extensions.ext_arcim_file_only)
+  })
+
+  const fileStep = (locale: string, messages: typeof sv | typeof en, error: string | null) => renderToString(
+    createElement(
+      IntlProvider,
+      { locale, messages, timeZone: 'Europe/Stockholm' },
+      createElement(FileOnlyStep, { provider: 'bjornlunden', error, onBack: () => {} }),
+    ),
+  )
+
+  it.each([['sv', sv], ['en', en]] as const)('says why, where the file is and where to leave it (%s)', (locale, messages) => {
+    const html = fileStep(locale, messages, null)
+    expect(html).not.toContain('text-destructive')
+    expect(html).toContain(messages.import.sie_upload.file_only.replace('{provider}', 'Björn Lundén'))
+    expect(html).toContain('BL Administration: Arkiv → Export → SIE (bokföring)')
+    expect(html).toContain('Lundify: Inställningar → Export')
+    expect(html).toContain('href="/import?mode=sie"')
+  })
+
+  it('says so when the server did not answer, and still offers the file', () => {
+    const html = fileStep('sv', sv, 'Servern svarade inte.')
+    expect(html).toContain('Servern svarade inte.')
+    expect(html).toContain('href="/import?mode=sie"')
+    const source = readFileSync(resolve(__dirname, '../ArcimMigrationWorkspace.tsx'), 'utf8')
+    expect(source).toContain('<FileOnlyStep provider={selectedProvider} error={error} onBack={handleBackToProviders} />')
+  })
+
+  // The status holds accepted connections only, and none when it was not read:
+  // a login stored before its first import finished is known to /connect alone.
+  it('asks the server on every choice, and settles on the file when it refuses', () => {
+    const source = readFileSync(resolve(__dirname, '../ArcimMigrationWorkspace.tsx'), 'utf8')
+    const choose = source.slice(source.indexOf('const handleSelectProvider ='), source.indexOf('const handleBackToProviders ='))
+    const [before, after] = choose.split("fetch('/api/extensions/ext/arcim-migration/connect'")
+    expect(before).toContain("setStep(comesAsFile(provider, connectionStatus) ? 'file' : 'connect')")
+    expect(before).not.toContain('return')
+    expect(after).toMatch(/=== 'BL_CONNECTION_REFUSED'\) \{\s+setStep\('file'\)/)
+  })
+
+  it('drops an answer that comes after Tillbaka or another choice', () => {
+    const source = readFileSync(resolve(__dirname, '../ArcimMigrationWorkspace.tsx'), 'utf8')
+    const choose = source.slice(source.indexOf('const handleSelectProvider ='), source.indexOf('const handleBackToProviders ='))
+    const answered = choose.slice(choose.indexOf('await res.json()'))
+    // Checked before the first thing the answer changes, and again on a failure.
+    expect(answered.indexOf('if (!onScreen()) return')).toBeGreaterThan(-1)
+    expect(answered.indexOf('if (!onScreen()) return')).toBeLessThan(answered.indexOf('set'))
+    expect(answered).toContain('if (onScreen()) setError(')
+    expect(answered).toContain('if (onScreen()) setIsLoading(false)')
+    const back = source.slice(source.indexOf('const handleBackToProviders ='), source.indexOf('const handleResync ='))
+    expect(back).toContain('connectRequestRef.current = null')
+    expect(source.match(/onBack=\{handleBackToProviders\}/g)).toHaveLength(2)
   })
 })
 

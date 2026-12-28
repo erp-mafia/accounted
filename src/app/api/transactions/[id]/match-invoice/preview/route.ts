@@ -426,6 +426,7 @@ export const GET = withRouteContext(
             ? salePlan.receivableSek
             : await carriedSekOf(supabase, companyId!, 'customer', inv),
           invoice_number: inv.invoice_number,
+          external_invoice_number: inv.external_invoice_number,
           customer: inv.customer,
           default_dimensions: inv.default_dimensions,
         },

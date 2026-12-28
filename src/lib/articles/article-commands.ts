@@ -1,7 +1,8 @@
 /**
  * Article (artikelregister) create and update: the one write path behind the
- * dashboard's POST /api/articles and PATCH /api/articles/:id and the approval
- * of an agent's staged gnubok_create_article / gnubok_update_article.
+ * dashboard's POST /api/articles and PATCH /api/articles/:id, the approval of
+ * an agent's staged gnubok_create_article / gnubok_update_article and the v1
+ * API (./article-record.ts cuts the row to what v1 answers).
  *
  * The doors used to carry their own insert and their own rules. The approval
  * re-parsed staged params with a parallel schema
@@ -142,10 +143,20 @@ export async function updateArticle(
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<Article>> {
   const { supabase, companyId, userId, log } = ctx
+  const row = articleUpdateRow(input)
+  // An update of nothing matches no row, so it answered ARTICLE_NOT_FOUND for
+  // an article that is there: a body with a misspelled field name, say.
+  if (Object.keys(row).length === 0) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      messageSv: 'Ange minst ett fält att ändra.',
+      details: { field: 'body', message: 'At least one field must be supplied for update.' },
+    }
+  }
   const refusal = await revenueAccountRefusal(ctx, input.revenue_account)
   if (refusal) return refusal
 
-  const row = articleUpdateRow(input)
   if (options.dryRun) {
     const { data: existing, error: readError } = await supabase
       .from('articles')

@@ -315,7 +315,7 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
               id="asset-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="t.ex. MacBook Pro 14"
+              placeholder={t('dialog_name_placeholder')}
               autoFocus
             />
           </div>

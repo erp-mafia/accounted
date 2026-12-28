@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `556`;
+exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `565`;
 
 exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-keys 1`] = `
 [
@@ -54,6 +54,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "GET /api/v1/companies/:companyId/agreement-obligations",
   "GET /api/v1/companies/:companyId/agreements",
   "GET /api/v1/companies/:companyId/articles",
+  "GET /api/v1/companies/:companyId/articles/:id",
   "GET /api/v1/companies/:companyId/assets",
   "GET /api/v1/companies/:companyId/assets/:id",
   "GET /api/v1/companies/:companyId/audit-trail",
@@ -101,6 +102,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "GET /api/v1/companies/:companyId/expense-claims",
   "GET /api/v1/companies/:companyId/expense-claims/:id",
   "GET /api/v1/companies/:companyId/fiscal-periods",
+  "GET /api/v1/companies/:companyId/fiscal-periods/:id/accruals-proposal",
   "GET /api/v1/companies/:companyId/fiscal-periods/:id/arsredovisning/ixbrl",
   "GET /api/v1/companies/:companyId/fiscal-periods/:id/arsredovisning/ixbrl/validate",
   "GET /api/v1/companies/:companyId/fiscal-periods/:id/arsredovisning/pdf",
@@ -151,6 +153,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "GET /api/v1/companies/:companyId/pos-sales/days",
   "GET /api/v1/companies/:companyId/pos-sales/days/:dayId",
   "GET /api/v1/companies/:companyId/pos-sales/venues",
+  "GET /api/v1/companies/:companyId/purchase-categories",
   "GET /api/v1/companies/:companyId/reconciliation/accounts",
   "GET /api/v1/companies/:companyId/reconciliation/accounts/:accountKey",
   "GET /api/v1/companies/:companyId/reconciliation/accounts/:accountKey/items",
@@ -193,6 +196,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "GET /api/v1/companies/:companyId/reports/vat-declaration/eskd",
   "GET /api/v1/companies/:companyId/reports/vat-declaration/filings",
   "GET /api/v1/companies/:companyId/reports/vat-declaration/settlement-proposal",
+  "GET /api/v1/companies/:companyId/reports/vat-registration",
   "GET /api/v1/companies/:companyId/salary-runs",
   "GET /api/v1/companies/:companyId/salary-runs/:id",
   "GET /api/v1/companies/:companyId/salary-runs/:id/employees",
@@ -258,6 +262,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "PATCH /api/v1/companies/:companyId/accounting-policies",
   "PATCH /api/v1/companies/:companyId/accounts/:number",
   "PATCH /api/v1/companies/:companyId/agreements/:id",
+  "PATCH /api/v1/companies/:companyId/articles/:id",
   "PATCH /api/v1/companies/:companyId/assets/:id",
   "PATCH /api/v1/companies/:companyId/budgets/:id",
   "PATCH /api/v1/companies/:companyId/byra-tasks/:id",
@@ -313,6 +318,8 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/agreements",
   "POST /api/v1/companies/:companyId/agreements/:id/end",
   "POST /api/v1/companies/:companyId/articles",
+  "POST /api/v1/companies/:companyId/articles/bulk-create",
+  "POST /api/v1/companies/:companyId/articles/bulk-update",
   "POST /api/v1/companies/:companyId/assets",
   "POST /api/v1/companies/:companyId/assets/:id/components/:componentId/replace",
   "POST /api/v1/companies/:companyId/assets/:id/dispose",
@@ -366,6 +373,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/employees/:id/recurring-lines",
   "POST /api/v1/companies/:companyId/expense-claims",
   "POST /api/v1/companies/:companyId/expense-claims/payouts",
+  "POST /api/v1/companies/:companyId/expense-claims/payouts/link",
   "POST /api/v1/companies/:companyId/fiscal-periods",
   "POST /api/v1/companies/:companyId/fiscal-periods/:id/arsredovisning/narrative",
   "POST /api/v1/companies/:companyId/fiscal-periods/:id/arsredovisning/signatures",
@@ -470,6 +478,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/salary-runs/:id/generate-agi",
   "POST /api/v1/companies/:companyId/salary-runs/:id/mark-paid",
   "POST /api/v1/companies/:companyId/salary-runs/:id/payment-file",
+  "POST /api/v1/companies/:companyId/salary-runs/:id/payment-orders",
   "POST /api/v1/companies/:companyId/salary-runs/:id/revert",
   "POST /api/v1/companies/:companyId/salary-runs/:id/send-payslips",
   "POST /api/v1/companies/:companyId/salary-runs/:id/unapprove",
@@ -572,14 +581,14 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "collections": 7,
   "corporate": 19,
   "deadlines": 3,
-  "expenses": 8,
+  "expenses": 9,
   "import": 9,
   "inbox": 14,
-  "invoicing": 46,
-  "ledger": 144,
+  "invoicing": 50,
+  "ledger": 146,
   "parties": 1,
   "payments": 21,
-  "payroll": 72,
+  "payroll": 73,
   "platform": 30,
   "pos": 10,
   "skatteverket": 4,
@@ -588,12 +597,13 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "transactions": 31,
   "vat": 4,
   "webshop": 7,
-  "year-end": 33,
+  "year-end": 34,
 }
 `;
 
 exports[`v1 spec snapshot > matches the recorded scope catalogue > endpoint-scopes 1`] = `
 [
+  "articles:read",
   "articles:write",
   "authenticated",
   "bookkeeping:write",

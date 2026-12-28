@@ -1,5 +1,7 @@
 'use client'
 
+import { vatFilingTaxPeriod } from '@/lib/vat/filing-record'
+import { vatReturnToSignHref } from '@/lib/vat/period-selection'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import React, { useState, useEffect, useCallback } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
@@ -76,7 +78,6 @@ interface SkatteverketPanelProps {
    */
   fiscalPeriodId?: string
   fiscalYearEnd?: { year: number; month: number }
-  hasData: boolean
   /**
    * True when the momsdeklaration's filing gate is closed. Blocks
    * validate/submit: SKV only validates internal arithmetic, so a locally
@@ -178,7 +179,6 @@ function SkatteverketPanelInner({
   period,
   fiscalPeriodId,
   fiscalYearEnd,
-  hasData,
   localBlocked,
   actions,
   help,
@@ -274,12 +274,14 @@ function SkatteverketPanelInner({
   }, [fetchStatus, t])
 
   const handleConnect = () => {
-    // return_to brings the user back to the momsdeklaration after the BankID
-    // round-trip; the authorize route's default otherwise lands on the report
-    // library. The callback appends skv_connected/skv_error itself.
+    // return_to brings the user back to this period, on this step, after the
+    // BankID round-trip: the bare page opens on another step, sometimes on
+    // another period, where neither the answer nor this panel is. The callback
+    // appends skv_connected/skv_error itself.
+    const taxPeriod = vatFilingTaxPeriod(periodType, effectiveYear, period, fiscalYearEnd?.month ?? 12)
     window.location.href =
       '/api/extensions/ext/skatteverket/authorize?return_to=' +
-      encodeURIComponent('/reports/vat-declaration')
+      encodeURIComponent(vatReturnToSignHref(taxPeriod))
   }
 
   const handleDisconnect = async () => {
@@ -821,7 +823,7 @@ function SkatteverketPanelInner({
         <ActionRow>
           <Button
             onClick={handleSubmit}
-            disabled={!canWrite || !hasData || localBlocked || actionLoading !== null}
+            disabled={!canWrite || localBlocked || actionLoading !== null}
             title={lockedTitle}
             loading={actionLoading === 'submit'}
           >
@@ -842,7 +844,7 @@ function SkatteverketPanelInner({
                   failure) and for users who want to inspect each step. */}
               <DropdownMenuLabel>{t('menu_steps')}</DropdownMenuLabel>
               <DropdownMenuItem
-                disabled={!hasData || localBlocked || actionLoading !== null}
+                disabled={localBlocked || actionLoading !== null}
                 onSelect={() => handleValidate()}
               >
                 <div>
@@ -851,7 +853,7 @@ function SkatteverketPanelInner({
                 </div>
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={!canWrite || !hasData || localBlocked || actionLoading !== null}
+                disabled={!canWrite || localBlocked || actionLoading !== null}
                 onSelect={() => handleSaveDraft()}
               >
                 <div>
@@ -860,7 +862,7 @@ function SkatteverketPanelInner({
                 </div>
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={!canWrite || !hasData || actionLoading !== null}
+                disabled={!canWrite || actionLoading !== null}
                 onSelect={() => handleLock()}
               >
                 <div>

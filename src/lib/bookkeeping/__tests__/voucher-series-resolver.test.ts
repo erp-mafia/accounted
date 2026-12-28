@@ -225,11 +225,23 @@ describe('parseVoucher', () => {
     expect(parseVoucher('a-1')).toEqual({ series: 'A', number: 1 })
   })
 
+  it('reads the longer series an imported ledger keeps', () => {
+    expect(parseVoucher('TP1')).toEqual({ series: 'TP', number: 1 })
+    expect(parseVoucher('lön-12')).toEqual({ series: 'LÖN', number: 12 })
+  })
+
+  it('reads no voucher from a number the integer column cannot hold: a reference', () => {
+    expect(parseVoucher('A2147483647')).toEqual({ series: 'A', number: 2147483647 })
+    expect(parseVoucher('A2147483648')).toBeNull()
+    expect(parseVoucher('REF20261226001')).toBeNull()
+    expect(parseVoucher('OCR 1234567890123')).toBeNull()
+  })
+
   it('returns null for malformed input', () => {
     expect(parseVoucher('')).toBeNull()
     expect(parseVoucher('-')).toBeNull()
     expect(parseVoucher('123')).toBeNull()
-    expect(parseVoucher('AA1')).toBeNull()
+    expect(parseVoucher('hyra 1')).toBeNull()
     expect(parseVoucher('A0')).toBeNull()
     expect(parseVoucher('A--1')).toBeNull()
     expect(parseVoucher('A  1')).toBeNull()

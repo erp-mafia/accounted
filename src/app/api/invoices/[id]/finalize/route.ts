@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { eventBus } from '@/lib/events'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ensure-invoice-number'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -28,7 +29,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     const { data: invoice, error: fetchError } = await supabase
       .from('invoices')
-      .select('id, status, invoice_number, document_type, is_self_billed, customer_id, credited_invoice_id, total')
+      .select('id, status, invoice_number, document_type, is_self_billed, customer_id, credited_invoice_id, total, vat_treatment')
       .eq('id', id)
       .eq('company_id', companyId)
       .single()
@@ -66,6 +67,8 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (invoiceLacksCustomer(invoice)) {
       return errorResponseFromCode('INVOICE_CUSTOMER_MISSING', log, { requestId })
     }
+    const refused = await registrationIssueRefusal(supabase, companyId!, invoice as Invoice)
+    if (refused) return errorResponseFromCode(refused.code, log, { requestId, details: refused.details })
 
     try {
       await ensureInvoiceNumber(supabase, companyId!, invoice as Invoice)

@@ -128,7 +128,7 @@ describe('a lock refusal raised by an engine posting function', () => {
 
     const engineDoor = bookkeepingErrorResponse(refusal)!
     expect(engineDoor.status).toBe(400)
-    expect(getErrorMessage(await engineDoor.json())).toBe('Bokföringen är låst för denna period.')
+    expect(getErrorMessage(await engineDoor.json())).toBe('Bokföringen är låst för perioden.')
 
     expect(getStructuredError(refusal)).toMatchObject({ code: 'PERIOD_LOCKED', retryable: false })
   })

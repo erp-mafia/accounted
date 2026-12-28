@@ -96,7 +96,7 @@ describe('withRouteContext database round trips before the handler', () => {
     expect(res.status).toBe(403)
     expect((await res.json()).error).toMatchObject({
       code: 'FORBIDDEN',
-      message: 'Du har endast läsbehörighet i detta företag.',
+      message: 'Du har bara läsbehörighet i det här företaget.',
       details: { code: 'ROLE_READ_ONLY' },
     })
     expect(res.headers.get('X-Request-Id')).toMatch(/^req_/)

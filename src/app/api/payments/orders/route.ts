@@ -5,7 +5,8 @@ import { validateBody } from '@/lib/api/validate'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
-import { salariesLookingPaid, type SalaryLooksPaid } from '@/lib/payments/orders/salary-looks-paid'
+import { salaryPaymentsNotPaidOut } from '@/lib/payments/orders/failed-payments'
+import { paymentsLookingPaid } from '@/lib/payments/orders/looks-paid'
 import { skattekontoOrdersDuplicates } from '@/lib/payments/orders/skattekonto-day'
 import { endedAtBank, isBankConfirming, isKeptInStoppedSigning, isSignableAgain, PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -13,6 +14,7 @@ import { INVOICE_DOCUMENT_COLUMNS } from '@/lib/payments/orders/invoice-document
 import { secondSignatureHere, secondSignatureViaApi } from '@/lib/payments/orders/second-signature'
 import { latestApprovalNotes } from '@/lib/payments/orders/approval-note'
 import { paymentOrderEndings, type PaymentOrderEnding } from '@/lib/payments/orders/order-ending'
+import { correctedSalariesToSettle } from '@/lib/salary/payment/earlier-pay'
 import { openSupplierCreditsOrNone } from '@/lib/supplier-invoices/open-credits'
 
 const PrepareSchema = z.object({
@@ -42,9 +44,11 @@ const PrepareSchema = z.object({
  * on (approved, sign_again or sign_second), the payments of the same amount
  * that may already pay what it pays (skattekontoOrdersDuplicates), for the
  * dialog to name before the BankID starts.
- * looks_paid: on a salary payment that can still be signed (a draft, or one the
- * sign dialog opens on), why the salary looks paid already
- * (salariesLookingPaid), for the row to say and the dialog to name.
+ * looks_paid: on a payment that can still be signed (a draft, or one the sign
+ * dialog opens on), why the salary or the supplier invoice it pays looks paid
+ * already (paymentsLookingPaid), for the row to say and the dialog to name.
+ * not_paid_out: with ?salary_run_id=, the salary has not gone out and Att göra
+ * asks for it (salaryPaymentsNotPaidOut), for the run to say.
  * approval_note: on an order approved through the API on behalf of a person in
  * the caller's own system, who that was, from its latest approval (approval-note.ts).
  * cancelled_by, last_signing_failure: who cancelled a cancelled order, and how
@@ -131,17 +135,22 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   } catch (err) {
     log.warn('payment orders list: skattekonto duplicates not read', { reason: (err as { message?: string })?.message })
   }
-  // A salary that can still be signed: why it looks paid already, on its row
-  // and before the BankID. Advisory like the line above.
-  let looksPaid = new Map<string, SalaryLooksPaid>()
-  try {
-    looksPaid = await salariesLookingPaid(
-      supabase,
-      companyId,
-      listed.filter(({ row, sign_again, sign_second }) => row.status === 'draft' || row.status === 'approved' || sign_again || sign_second).map(({ row }) => row),
-    )
-  } catch (err) {
-    log.warn('payment orders list: salaries that look paid not read', { reason: (err as { message?: string })?.message })
+  // A payment that can still be signed: why it looks made already, on its row
+  // and before the BankID. Advisory like the line above, and never throws.
+  const looksPaid = await paymentsLookingPaid(
+    supabase,
+    companyId,
+    listed.filter(({ row, sign_again, sign_second }) => row.status === 'draft' || row.status === 'approved' || sign_again || sign_second).map(({ row }) => row),
+  )
+  // On one run: the salaries Att göra asks for, their payment ended or never
+  // signed. Advisory like the lines above.
+  let notPaidOut: ReadonlySet<string> = new Set()
+  if (salaryRunId && listed.some(({ ended_at_bank, signing_stopped }) => ended_at_bank || signing_stopped)) {
+    try {
+      notPaidOut = await salaryPaymentsNotPaidOut(supabase, companyId, salaryRunId, correctedSalariesToSettle)
+    } catch (err) {
+      log.warn('payment orders list: salaries that have not gone out not read', { reason: (err as { message?: string })?.message })
+    }
   }
   // Whose approval an API key relayed (approval-note.ts), for the orders
   // approved now or before. Advisory: a failed read leaves the note out, never the list.
@@ -170,7 +179,8 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
         ...r,
         ...flags,
         ...(possible ? { possible_duplicates: possible } : {}),
-        ...(paid ? { looks_paid: paid.signs } : {}),
+        ...(paid ? { looks_paid: paid } : {}),
+        ...(notPaidOut.has(row.id) ? { not_paid_out: true } : {}),
         ...(note ? { approval_note: note } : {}),
         ...(ending?.cancelled_by ? { cancelled_by: ending.cancelled_by } : {}),
         ...(ending?.last_signing_failure ? { last_signing_failure: ending.last_signing_failure } : {}),

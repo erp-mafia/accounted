@@ -735,7 +735,7 @@ export function AccountPickerDialog({
                 })}
               </p>
             )}
-            {/* Carried deselection: the user said "Synkas ej" to this
+            {/* Carried deselection: the user said "Hämtas inte" to this
                 IBAN on another connection. An unexplained unchecked
                 box reads as a glitch; a silent one hides a sync gap. */}
             {!account.claimed_by_company_id && account.deselected_elsewhere && (

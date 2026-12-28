@@ -213,6 +213,7 @@ const RETAINED = new Set([
   'articles.user_id',
   'customers.user_id',
   'invoice_deliveries.user_id',
+  'invoice_delivery_reservations.user_id', // Who is emailing the invoice right now; the row ends with the send.
   'invoice_inbox_items.handled_by', // Who marked a letter the inflow sorter made a task Klar; kept with the item.
   'invoice_inbox_items.user_id',
   'invoice_payments.user_id',

@@ -45,7 +45,7 @@ export const GET = withRouteContext('report.balance_sheet.pdf', async (request, 
       return NextResponse.json(
         {
           error:
-            'Balansräkningen balanserar inte (tillgångar ≠ eget kapital och skulder). Åtgärda differensen innan du genererar PDF.',
+            'Balansräkningen balanserar inte (tillgångar ≠ eget kapital och skulder). Åtgärda differensen innan du skapar PDF:en.',
         },
         { status: 400 }
       )
@@ -72,7 +72,7 @@ export const GET = withRouteContext('report.balance_sheet.pdf', async (request, 
     return fileResponse(new Uint8Array(pdfBuffer), { filename: filename, contentType: 'application/pdf' })
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera balansräkning' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa balansräkningen' },
       { status: 500 }
     )
   }

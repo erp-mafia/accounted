@@ -77,7 +77,7 @@ export const POST = withRouteContext('billing.checkout', async (request, ctx) =>
       {
         error: {
           code: 'STRIPE_NOT_CONFIGURED',
-          message: 'Betalning är inte konfigurerad. Kontakta supporten.',
+          message: 'Betalningen är inte inställd. Kontakta supporten.',
           message_en: 'Stripe price not configured.',
         },
       },

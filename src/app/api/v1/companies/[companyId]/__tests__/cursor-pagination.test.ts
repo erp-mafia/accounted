@@ -52,6 +52,7 @@ vi.mock('@supabase/supabase-js', async () => {
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { decodeDefaultCursor, encodeDefaultCursor } from '@/lib/api/v1/pagination'
+import { GET as listArticles } from '../articles/route'
 import { GET as listInvoices } from '../invoices/route'
 import { GET as listCustomers } from '../customers/route'
 import { GET as listSuppliers } from '../suppliers/route'
@@ -400,7 +401,7 @@ const ENDPOINTS: ListEndpointCase[] = [
   },
 ]
 
-const ALL_SCOPES = [...ENDPOINTS.map((e) => e.scope), 'customers:read', 'payroll:read']
+const ALL_SCOPES = [...ENDPOINTS.map((e) => e.scope), 'customers:read', 'articles:read', 'payroll:read']
 
 function makeRequest(url: string, withAuth = true): Request {
   return new Request(url, {
@@ -427,6 +428,8 @@ async function fetchPage(
     companyParams(COMPANY_ID),
   )
   const body = await res.json()
+  // The article list keeps its rows under a name of their own, as it did before it had pages.
+  if (body.data?.articles) body.data = body.data.articles
   return {
     status: res.status,
     body,
@@ -722,6 +725,19 @@ function supplierRows(): Row[] {
   }))
 }
 
+function articleRows(): Row[] {
+  return IDS.map((id, i) => ({
+    id,
+    company_id: COMPANY_ID,
+    article_number: `A-${i}`,
+    // By name the last article comes first: a page follows its own order, not the unpaged list's.
+    name: `Artikel ${9 - i}`,
+    price_excl_vat: 100,
+    active: true,
+    created_at: CREATED_AT[i],
+  }))
+}
+
 function employeeRows(): Row[] {
   return IDS.map((id, i) => ({
     id,
@@ -787,6 +803,7 @@ const CHANGE_FEED_ENDPOINTS: Array<Pick<ListEndpointCase, 'name' | 'segment' | '
   },
   { name: 'customers', segment: 'customers', table: 'customers', handler: listCustomers as ListHandler, rows: customerRows },
   { name: 'suppliers', segment: 'suppliers', table: 'suppliers', handler: listSuppliers as ListHandler, rows: supplierRows },
+  { name: 'articles', segment: 'articles', table: 'articles', handler: listArticles as ListHandler, rows: articleRows },
   { name: 'employees', segment: 'employees', table: 'employees', handler: listEmployees as ListHandler, rows: employeeRows },
   {
     name: 'salary/absence-days',
@@ -805,8 +822,9 @@ const CHANGE_FEED_ENDPOINTS: Array<Pick<ListEndpointCase, 'name' | 'segment' | '
 ]
 
 // Reading a period to the last page without updated_since is how a caller finds
-// the days that were removed, so the two registers' default order is walked too.
-describe.each(CHANGE_FEED_ENDPOINTS.filter((e) => e.segment.startsWith('salary/')))(
+// the days that were removed, so the two registers' default order is walked too,
+// and the article list's, whose unpaged answer has another order.
+describe.each(CHANGE_FEED_ENDPOINTS.filter((e) => e.segment.startsWith('salary/') || e.segment === 'articles'))(
   'GET /api/v1/companies/:companyId/$name default order',
   (endpoint) => {
     it('walks every row exactly once, oldest first, and terminates', async () => {

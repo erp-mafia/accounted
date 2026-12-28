@@ -100,7 +100,7 @@ export async function POST(request: Request) {
   const ext = detectedType ? LOGO_TYPE_EXTENSIONS[detectedType] : undefined
   if (!detectedType || !ext) {
     return NextResponse.json(
-      { error: 'Otillåten filtyp. Tillåtna: PNG, JPG, WebP.' },
+      { error: 'Filtypen går inte att använda. Välj PNG, JPG eller WebP.' },
       { status: 400 },
     )
   }
@@ -114,7 +114,7 @@ export async function POST(request: Request) {
   if (uploadError) {
     log.error('logo upload failed', toError(uploadError))
     return NextResponse.json(
-      { error: `Uppladdning misslyckades: ${getUserErrorMessage(uploadError)}` },
+      { error: `Uppladdningen misslyckades: ${getUserErrorMessage(uploadError)}` },
       { status: 500 },
     )
   }

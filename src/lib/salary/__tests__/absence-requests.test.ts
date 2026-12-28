@@ -260,7 +260,7 @@ describe('decideAbsenceRequest', () => {
 
   it('approving claims first, registers the days on the member session, then approves that claim', async () => {
     service.enqueue({ data: claimed })
-    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [] } })
+    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [], skipped_weekend_dates: [] } })
     service.enqueue({ data: { ...claimed, status: 'approved' } })
     const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
     expect(result).toEqual({ ok: true, data: { id: REQUEST_ID, status: 'approved', days_registered: 2 } })
@@ -285,7 +285,7 @@ describe('decideAbsenceRequest', () => {
     try {
       now.mockReturnValue(1_000)
       service.enqueue({ data: claimed })
-      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [] } })
+      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [], skipped_weekend_dates: [] } })
       service.enqueue({ data: { ...claimed, status: 'approved' } })
       await decideAbsenceRequest(client, serviceClient, args('approve'))
       const stillOnTime = vi.mocked(upsertAbsenceRange).mock.calls[0][1].stillOnTime!
@@ -451,7 +451,7 @@ describe('decideAbsenceRequest', () => {
 
     it('registers the days and approves as any claim when its write goes through', async () => {
       service.enqueue({ data: takenOver })
-      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [] } })
+      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [], skipped_weekend_dates: [] } })
       service.enqueue({ data: { ...takenOver, status: 'approved' } })
       const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
       expect(result).toEqual({ ok: true, data: { id: REQUEST_ID, status: 'approved', days_registered: 2 } })
@@ -525,7 +525,7 @@ describe('decideAbsenceRequest', () => {
 
   it('answers EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS when the claim lapsed and another approver took it', async () => {
     service.enqueue({ data: claimed })
-    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [] } })
+    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [], skipped_weekend_dates: [] } })
     service.enqueue({ data: null, error: { message: 'EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS: the claim is no longer this one' } })
     const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
     expect(result).toEqual({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS' })

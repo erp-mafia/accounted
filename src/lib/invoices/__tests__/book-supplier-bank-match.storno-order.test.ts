@@ -166,6 +166,7 @@ function match(
         amount_sek: null,
         cash_account_id: null,
         document_id: null,
+        description: 'Bank', original_description: null, reference: null, end_to_end_id: null,
         potential_supplier_invoice_id: SI,
         is_business: booked ? true : null,
         journal_entry_id: booked ? OWN_JE : null,

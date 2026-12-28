@@ -13,6 +13,7 @@
 import { exceedsFiscalYearCap, monthsBetween } from '@/lib/bookkeeping/validate-period-duration'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
+import { suggestVatTreatment } from '@/lib/vat/account-vat-treatment'
 import {
   describeObjectBalancePlan,
   planObjectBalances,
@@ -439,6 +440,32 @@ function addIssue(
   issues.push({ severity, line, message, tag, ...details })
 }
 
+/**
+ * A #KONTO row that gives an account a second name. The number is the account
+ * and the name its label, so the first name stands, as when several years'
+ * files are merged: a program that writes out the whole BAS chart names 2087
+ * twice, as BAS does (Bunden överkursfond, Insatsemission). Names that do not
+ * give the same momskod are a real conflict, because the momskod proposed for
+ * an account is read from its name. The account is marked, so that the mapping
+ * step asks and the order of the rows does not decide which ruta it reaches.
+ */
+function addSecondName(issues: ParseIssue[], line: number, tag: string, account: SIEAccount, name: string): void {
+  const first = suggestVatTreatment(account.number, account.name)
+  const second = suggestVatTreatment(account.number, name)
+  const differ = first?.treatment !== second?.treatment || first?.rate !== second?.rate
+  if (differ) account.momskodInDoubt = true
+  addIssue(
+    issues,
+    'warning',
+    line,
+    `Konto ${account.number} heter redan "${account.name}" i filen. Namnet "${name}" på den här raden används inte. ` +
+      (differ
+        ? 'Beloppen påverkas inte, men momsen kan bero på vilket namn som stämmer. Kontrollera kontots momskod.'
+        : 'Beloppen påverkas inte.'),
+    tag
+  )
+}
+
 /** Keep preview tolerant without turning damaged financial records into zero. */
 function parseAmountField(
   field: string | undefined,
@@ -608,6 +635,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
   }
 
   const accounts: SIEAccount[] = []
+  const accountsByNumber = new Map<string, SIEAccount>()
   const openingBalances: SIEBalance[] = []
   const closingBalances: SIEBalance[] = []
   const resultBalances: SIEBalance[] = []
@@ -807,7 +835,17 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           const name = parseStringField(fields[2])
 
           if (number && name) {
-            accounts.push({ number, name })
+            // A number named again is the same account, not another one.
+            const named = accountsByNumber.get(number)
+            if (!named) {
+              const account: SIEAccount = { number, name }
+              accounts.push(account)
+              accountsByNumber.set(number, account)
+            } else if (!named.name.trim()) {
+              named.name = name
+            } else if (name.trim() && name.trim() !== named.name.trim()) {
+              addSecondName(issues, lineNum, tag, named, name)
+            }
           } else {
             addIssue(issues, 'warning', lineNum, 'Invalid account definition', tag)
           }
@@ -818,7 +856,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           // #SRU accountNumber sruCode
           const accountNum = fields[1]
           const sruCode = fields[2]
-          const account = accounts.find((a) => a.number === accountNum)
+          const account = accountsByNumber.get(accountNum)
           if (account) {
             account.sruCode = sruCode
             // Some programs quote the code ("7241").
@@ -834,7 +872,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           // quoted ("T"). parseStringField strips the quotes in both cases.
           const accountNum = fields[1]
           const accountType = parseStringField(fields[2])
-          const account = accounts.find((a) => a.number === accountNum)
+          const account = accountsByNumber.get(accountNum)
           if (account) {
             account.accountType = accountType
           }
@@ -1467,7 +1505,7 @@ export function selectObjectOpeningBalances(
 export function sieCurrencyRefusal(header: Pick<SIEHeader, 'currency'>): string | null {
   const currency = header.currency.trim().toUpperCase().slice(0, 10)
   if (isLedgerCurrency(currency)) return null
-  return `SIE-filens belopp är i ${currency} (#VALUTA ${currency}). Accounted bokför bara i svenska kronor, och beloppen skulle bokföras som kronor utan omräkning, så filen importeras inte. Exportera bokföringen i SEK om källsystemet kan det.`
+  return `SIE-filens belopp är i ${currency} (#VALUTA ${currency}). Accounted bokför bara i svenska kronor, och beloppen skulle bokföras som kronor utan omräkning, så filen importeras inte. Exportera bokföringen i SEK om det gamla programmet kan det.`
 }
 
 /**
@@ -1524,7 +1562,7 @@ export function validateSIEFile(
     const isBAS = planType.startsWith('BAS') || planType === 'EUBAS97' || planType === 'EUBAS' || planType === 'EU-BAS'
     if (!isBAS) {
       warnings.push(
-        `Kontoplanstyp "${parsed.header.kontoPlanType}" är inte BAS-baserad. Automatisk kontomappning kan bli felaktig: granska alla mappningar manuellt i nästa steg.`
+        `Kontoplanstyp "${parsed.header.kontoPlanType}" är inte BAS-baserad. Den automatiska kontokopplingen kan bli fel: granska alla kopplingar i nästa steg.`
       )
     }
   }
@@ -1543,7 +1581,7 @@ export function validateSIEFile(
     const shown = unbalancedVouchers.slice(0, 5)
     const remaining = unbalancedVouchers.length - shown.length
     errors.push(
-      `${unbalancedVouchers.length} verifikation(er) balanserar inte (debet ≠ kredit): ${shown.join(', ')}${remaining > 0 ? ` och ${remaining} till` : ''}. Kontrollera att exporten från källsystemet är komplett.`
+      `${unbalancedVouchers.length} ${unbalancedVouchers.length === 1 ? 'verifikation' : 'verifikationer'} balanserar inte (debet ≠ kredit): ${shown.join(', ')}${remaining > 0 ? ` och ${remaining} till` : ''}. Kontrollera att exporten från det gamla programmet är komplett.`
     )
   }
 
@@ -1571,7 +1609,7 @@ export function validateSIEFile(
     const shown = undefinedAccounts.slice(0, 10)
     const remaining = undefinedAccounts.length - shown.length
     warnings.push(
-      `${undefinedAccounts.length} konto(n) används i verifikationer men definieras inte i #KONTO: ${shown.join(', ')}${remaining > 0 ? ` och ${remaining} till` : ''}. Kontona skapas automatiskt vid import.`
+      `${undefinedAccounts.length} ${undefinedAccounts.length === 1 ? 'konto' : 'konton'} används i verifikationer men finns inte med under #KONTO: ${shown.join(', ')}${remaining > 0 ? ` och ${remaining} till` : ''}. Kontona skapas automatiskt vid import.`
     )
   }
 
@@ -1585,7 +1623,7 @@ export function validateSIEFile(
 
   if (importsOpeningBalances && effectiveIB.derivedFromPriorYearUB) {
     warnings.push(
-      'Filen saknar ingående balanser (#IB) för aktuellt räkenskapsår: de härleds från föregående års utgående balans (#UB -1) vid import.'
+      'Filen saknar ingående balanser (#IB) för aktuellt räkenskapsår: de hämtas från föregående års utgående balans (#UB -1) vid import.'
     )
   }
 
@@ -1631,7 +1669,7 @@ export function validateSIEFile(
   if (vouchersWithLostCharacters > 0) {
     warnings.push(
       `${vouchersWithLostCharacters === 1 ? '1 verifikation har' : `${vouchersWithLostCharacters} verifikationer har`} tecken som saknas redan i filen (visas som \uFFFD, oftast å, ä eller ö). ` +
-      'Texterna importeras som de står och kan inte återskapas vid import: exportera om filen från källsystemet om de ska bli hela.'
+      'Texterna importeras som de står och kan inte återskapas vid import: exportera om filen från det gamla programmet om de ska bli hela.'
     )
   }
 

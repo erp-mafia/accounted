@@ -1,17 +1,20 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   buildUnderlagPlan,
   isPeriodLocked,
+  keyAfterStrikes,
   planPermitsAttach,
+  sameBytesOnVoucher,
   underlagHeldElsewhere,
   underlagHeldElsewhereMessages,
+  underlagStruckHereMessages,
   UNDERLAG_FILENAME_RULE_ID,
   type UnderlagAttachTarget,
 } from '@/lib/documents/underlag-import'
-import type { FiscalPeriodRow, VoucherRow } from '@/lib/documents/voucher-ref-resolver'
+import { MAX_YEAR_SERIES, type FiscalPeriodRow, type VoucherRow } from '@/lib/documents/voucher-ref-resolver'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const PERIOD_OPEN = 'period-open'
@@ -62,9 +65,17 @@ function makeSupabase(opts: {
 
   const from = (table: string) => {
     let filteredByNumber = false
+    let columns = ''
+    let afterSeries = ''
+    let onlyWithDigit = false
 
     const result = () => {
       if (table === 'fiscal_periods') return { data: periods, error: null, count: periods.length }
+      if (columns === 'source_voucher_series') {
+        const next = opts.vouchers.map((voucher) => voucher.source_voucher_series ?? '')
+          .filter((series) => series > afterSeries && (!onlyWithDigit || /[0-9]/.test(series))).sort()[0]
+        return { data: next ? [{ source_voucher_series: next }] : [], error: null }
+      }
       // Only the number-filtered read returns the voucher rows; the bare
       // count read answers "does this ledger have ANY source refs at all".
       return {
@@ -75,11 +86,23 @@ function makeSupabase(opts: {
     }
 
     const chain: Record<string, unknown> = {}
-    for (const method of ['select', 'eq', 'not', 'order', 'limit', 'maybeSingle', 'single']) {
+    for (const method of ['eq', 'not', 'order', 'limit', 'maybeSingle', 'single']) {
       chain[method] = () => chain
     }
-    chain.in = () => {
-      filteredByNumber = true
+    chain.select = (selected: string) => {
+      columns = selected
+      return chain
+    }
+    chain.filter = () => {
+      onlyWithDigit = true
+      return chain
+    }
+    chain.gt = (_column: string, value: string) => {
+      afterSeries = value
+      return chain
+    }
+    chain.in = (column: string) => {
+      filteredByNumber ||= column === 'source_voucher_number'
       return chain
     }
     chain.range = () => Promise.resolve(result())
@@ -272,6 +295,42 @@ describe('buildUnderlagPlan', () => {
     expect(plan.no_source_refs).toBe(false)
   })
 
+  it('reads a series with a digit in its name, and never preselects a name that means two verifikat', async () => {
+    const tr11 = makeVoucher({ id: 'je-tr11-1', source_voucher_series: 'TR11', source_voucher_number: 1 })
+    const tr = makeVoucher({ id: 'je-tr-11', source_voucher_series: 'TR', source_voucher_number: 11 })
+
+    const alone = await buildUnderlagPlan(makeSupabase({ vouchers: [tr11] }), 'company-1', ['TR11-1.pdf'], PERIOD_OPEN)
+    expect(alone.rows[0]).toMatchObject({
+      status: 'matched',
+      parsed_ref: { series: 'TR11', number: 1 },
+      journal_entry_id: 'je-tr11-1',
+    })
+
+    const both = await buildUnderlagPlan(makeSupabase({ vouchers: [tr11, tr] }), 'company-1', ['TR11-1.pdf'], PERIOD_OPEN)
+    expect(both.rows[0]).toMatchObject({ status: 'ambiguous', journal_entry_id: null })
+    expect(both.rows[0].candidates.map((candidate) => candidate.source_voucher_label)).toEqual(['TR11', 'TR11-1'])
+  })
+
+  it('stops reading series in a year that has one per verifikat, and preselects nothing there', async () => {
+    const yearWith = (count: number) => makeSupabase({
+      vouchers: [
+        makeVoucher({ id: 'je-tr-11', source_voucher_series: 'TR', source_voucher_number: 11 }),
+        ...Array.from({ length: count - 1 }, (_, i) =>
+          makeVoucher({ id: `je-${i}`, source_voucher_series: `TR${i + 11}`, source_voucher_number: 1 })),
+      ],
+    })
+    const row = async (supabase: SupabaseClient) =>
+      (await buildUnderlagPlan(supabase, 'company-1', ['TR11-1.pdf'], PERIOD_OPEN)).rows[0]
+
+    expect((await row(yearWith(MAX_YEAR_SERIES))).candidates.map((candidate) => candidate.source_voucher_label))
+      .toEqual(['TR11', 'TR11-1'])
+
+    const oneTooMany = yearWith(MAX_YEAR_SERIES * 2)
+    const reads = vi.spyOn(oneTooMany, 'from')
+    expect(await row(oneTooMany)).toMatchObject({ status: 'needs_confirmation', parsed_ref: { series: 'TR', number: 11 } })
+    expect(reads.mock.calls.length).toBeLessThan(MAX_YEAR_SERIES + 10)
+  })
+
   it('counts a mixed batch correctly', async () => {
     const supabase = makeSupabase({ vouchers: [makeVoucher({ id: 'je-1' })] })
 
@@ -319,6 +378,45 @@ describe('planPermitsAttach', () => {
     await expect(
       planPermitsAttach(supabase, 'company-1', 'A31.pdf', 'je-1', PERIOD_OPEN, true),
     ).resolves.toBe(true)
+  })
+
+  // Fortnox names a supplier invoice's file after the invoice's own running
+  // number. It is the verifikat's number only by chance: invoice 7 is D1 in a
+  // year that starts at invoice 7, and 7 is then A7, B7, C7 and E7.
+  it('override permits a bare-number filename onto a verifikat its number does not find', async () => {
+    const vouchers = ['A', 'B', 'C', 'E'].map((series) =>
+      makeVoucher({ id: `je-${series}7`, source_voucher_series: series, source_voucher_number: 7 }))
+    const supabase = makeSupabase({ vouchers })
+    const name = '7_12345678_faktura.pdf'
+
+    const { rows: [row] } = await buildUnderlagPlan(supabase, 'company-1', [name], PERIOD_OPEN)
+    expect(row.candidates.map((candidate) => candidate.journal_entry_id)).toEqual(['je-A7', 'je-B7', 'je-C7', 'je-E7'])
+    expect(row.can_place_by_hand).toBe(true)
+
+    await expect(planPermitsAttach(supabase, 'company-1', name, 'je-D1', PERIOD_OPEN, true)).resolves.toBe(true)
+    // Only as the person's own word: without it the name must point there.
+    await expect(planPermitsAttach(supabase, 'company-1', name, 'je-D1', PERIOD_OPEN, false)).resolves.toBe(false)
+  })
+
+  it('lets a person place every name the parser leaves to a person, and no other that finds a verifikat', async () => {
+    const supabase = makeSupabase({
+      vouchers: [4, 7, 31].map((number) => makeVoucher({ id: `je-A${number}`, source_voucher_number: number })),
+    })
+
+    const { rows } = await buildUnderlagPlan(
+      supabase,
+      'company-1',
+      ['A31.pdf', 'A4 scan.pdf', '7_faktura.pdf', 'A99.pdf', 'kvitto.pdf'],
+      PERIOD_OPEN,
+    )
+
+    expect(rows.map((row) => [row.file_name, row.status, row.can_place_by_hand])).toEqual([
+      ['A31.pdf', 'matched', false],
+      ['A4 scan.pdf', 'needs_confirmation', true],
+      ['7_faktura.pdf', 'needs_confirmation', true],
+      ['A99.pdf', 'no_match', true],
+      ['kvitto.pdf', 'unparsed', true],
+    ])
   })
 
   it('accepts the entry the filename resolves to', async () => {
@@ -402,6 +500,7 @@ describe('underlagHeldElsewhere', () => {
     id: string
     journal_entry_id: string
     link_evidence: Record<string, unknown> | null
+    link_struck_at?: string
   }
 
   const byImport = (reference: string) => ({ rule_id: UNDERLAG_FILENAME_RULE_ID, reference })
@@ -429,20 +528,24 @@ describe('underlagHeldElsewhere', () => {
   }) {
     const filters: { table: string; method: string; args: unknown[] }[] = []
     const from = (table: string) => {
+      // Null: the read did not say which links it wants, so it gets struck ones too.
+      let struck: boolean | null = null
       const result = () => {
         if (table === 'document_attachments') {
-          return opts.copiesError ? { data: null, error: opts.copiesError } : { data: opts.copies, error: null }
+          const copies = opts.copies.filter((copy) => struck === null || Boolean(copy.link_struck_at) === struck)
+          return opts.copiesError ? { data: null, error: opts.copiesError } : { data: copies, error: null }
         }
         return opts.entriesError ? { data: null, error: opts.entriesError } : { data: opts.entries ?? [], error: null }
       }
       const chain: Record<string, unknown> = {}
-      for (const method of ['eq', 'in', 'not']) {
+      for (const method of ['eq', 'in', 'not', 'is']) {
         chain[method] = (...args: unknown[]) => {
           filters.push({ table, method, args })
+          if (args[0] === 'link_struck_at') struck = method === 'not'
           return chain
         }
       }
-      for (const method of ['select', 'order']) chain[method] = () => chain
+      for (const method of ['select', 'order', 'limit']) chain[method] = () => chain
       chain.range = () => Promise.resolve(result())
       chain.then = (onFulfilled: (value: unknown) => unknown) => Promise.resolve(result()).then(onFulfilled)
       return chain
@@ -469,6 +572,40 @@ describe('underlagHeldElsewhere', () => {
         { table: 'document_attachments', method: 'not', args: ['journal_entry_id', 'is', null] },
       ]),
     )
+  })
+
+  it('does not count a link a person has struck: the file is free to go on the right verifikat', async () => {
+    const wrong: Copy = { id: 'doc-1', journal_entry_id: 'je-wrong', link_evidence: byImport('7_x.pdf') }
+    const held = async (...copies: Copy[]) => {
+      const { supabase } = makeHolderSupabase({ copies, entries: [entry('je-wrong')] })
+      return (await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: null }))?.journal_entry_id
+    }
+
+    await expect(held(wrong)).resolves.toBe('je-wrong')
+    await expect(held({ ...wrong, link_struck_at: '2026-12-01T08:00:00Z' })).resolves.toBeUndefined()
+    // Struck on the target itself and live on another verifikat: that one holds it.
+    const struckHere = { ...wrong, id: 'doc-0', journal_entry_id: TARGET.id, link_struck_at: '2026-12-01T08:00:00Z' }
+    await expect(held(struckHere, wrong)).resolves.toBe('je-wrong')
+  })
+
+  it('tells the live row on a verifikat from the ones struck there, which a new key names', async () => {
+    const here: Copy = { id: 'doc-2', journal_entry_id: TARGET.id, link_evidence: null }
+    const struck = (id: string): Copy => ({ ...here, id, link_struck_at: '2026-12-01T08:00:00Z' })
+    const read = async (...copies: Copy[]) => {
+      const { supabase } = makeHolderSupabase({ copies })
+      const { live, struckIds } = await sameBytesOnVoucher(supabase, 'company-1', TARGET.id, HASH)
+      return [live?.id ?? null, keyAfterStrikes(TARGET.id, struckIds)]
+    }
+
+    await expect(read()).resolves.toEqual([null, TARGET.id])
+    await expect(read(here)).resolves.toEqual(['doc-2', TARGET.id])
+    // Sorted, so a retry makes the same key whatever order the rows come in.
+    await expect(read(struck('doc-3'), struck('doc-1'))).resolves.toEqual([null, `${TARGET.id}:after:doc-1,doc-3`])
+    // Struck, and put back since: the live one is the answer.
+    await expect(read(struck('doc-1'), here)).resolves.toEqual(['doc-2', `${TARGET.id}:after:doc-1`])
+
+    const { supabase: down } = makeHolderSupabase({ copies: [], copiesError: { message: 'connection reset' } })
+    await expect(sameBytesOnVoucher(down, 'company-1', TARGET.id, HASH)).rejects.toThrow()
   })
 
   it('names the verifikat the provider migration carried the file onto: the reported case', async () => {
@@ -526,6 +663,23 @@ describe('underlagHeldElsewhere', () => {
     const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, source_voucher_number: 42 }, { filename: '42_y.pdf' })
 
     expect(held?.journal_entry_id).toBe('je-d42')
+  })
+
+  it('never takes one name confirmed as two series, one with a digit, for two names', async () => {
+    const tr = { source_voucher_series: 'TR', source_voucher_number: 11 }
+    const tr11 = { source_voucher_series: 'TR11', source_voucher_number: 1 }
+    const heldBy = async (holder: typeof tr, target: typeof tr, filename: string) => {
+      const { supabase } = makeHolderSupabase({
+        copies: [{ id: 'doc-1', journal_entry_id: 'je-first', link_evidence: byImport('TR11-1.pdf') }],
+        entries: [entry('je-first', holder)],
+      })
+      return (await underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, ...target }, { filename }))?.journal_entry_id
+    }
+
+    expect(await heldBy(tr, tr11, 'TR11-1.pdf')).toBe('je-first')
+    expect(await heldBy(tr11, tr, 'TR11-1.pdf')).toBe('je-first')
+    // The export's own second copy, named after its own verifikat.
+    expect(await heldBy(tr11, { ...tr11, source_voucher_number: 2 }, 'TR11-2.pdf')).toBeUndefined()
   })
 
   it('lets the file reach the verifikat its series name points at after a bare number placed it elsewhere', async () => {
@@ -679,5 +833,21 @@ describe('underlagHeldElsewhereMessages', () => {
     expect(entry?.httpStatus).toBe(409)
     expect(messages.message_sv).toBe(entry?.message_sv)
     expect(messages.message_en).toBe(entry?.message_en)
+  })
+})
+
+describe('underlagStruckHereMessages', () => {
+  it('says the file was not attached and names the verifikat its link was struck from', () => {
+    const named = underlagStruckHereMessages({ voucher_series: 'A', voucher_number: 31, entry_date: '2024-03-14' })
+    expect(named.message_sv).toContain('kopplades inte')
+    expect(named.message_sv).toContain('A31 (2024-03-14)')
+    expect(named.message_en).toContain('not attached')
+    expect(named.message_en).toContain('A31 (2024-03-14)')
+  })
+
+  it('stays a whole sentence when the verifikat has no number to show', () => {
+    const { message_sv, message_en } = underlagStruckHereMessages({})
+    expect(message_sv).toBe('Filen kopplades inte: dess koppling till verifikationen är struken.')
+    expect(message_en).toBe('The file was not attached: its link to the verifikat is struck.')
   })
 })

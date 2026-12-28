@@ -32,13 +32,15 @@ describe('OpeningBalanceResultStep: back to the SIE import', () => {
     const html = render({ onResumeSieImport: () => {} }, locale)
     expect(html).toContain(t('ob_result_resume_sie'))
     expect(html).toContain(t('ob_result_resume_sie_hint'))
-    expect(html).not.toContain('Nästa steg')
+    expect(html).not.toContain(t('ob_result_show_balance'))
   })
 
-  it('keeps the plain next steps when the IB was entered on its own', () => {
+  it('leads to the balance report and the voucher when the IB was entered on its own', () => {
     const t = createTranslator({ locale: 'sv', messages: sv, namespace: 'import' })
     const html = render({})
-    expect(html).toContain('Nästa steg')
+    expect(html).toContain('href="/reports/balansrapport"')
+    expect(html).toContain('href="/bookkeeping/je-1"')
+    expect(html).toContain('19 konton')
     expect(html).not.toContain(t('ob_result_resume_sie'))
   })
 })

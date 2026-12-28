@@ -10,6 +10,8 @@ import {
   RECURRING_ARTICLE_INVALID_MESSAGE,
   draftLineNeedsPeriod,
   findForeignRecurringArticleIds,
+  oneOffPricesKeepCurrency,
+  oneOffPricesNotBilled,
   splitScheduleLines,
   withTemplateItems,
 } from '@/lib/invoices/recurring-schedule-items'
@@ -262,11 +264,12 @@ export const PATCH = withRouteContext(
     // Period placeholders ({periodstart} ...) and lines with
     // accrue_to_period need a period_start in effect after this update. A
     // partial update may only touch notes, so merge with the stored row
-    // before deciding.
-    if (items !== undefined || input.notes !== undefined || input.period_start !== undefined) {
+    // before deciding. So does another currency: the one-off lines, which
+    // the editor does not show, have their prices in the stored one.
+    if (items !== undefined || input.notes !== undefined || input.period_start !== undefined || input.currency !== undefined) {
       const { data: stored, error: storedError } = await supabase
         .from('recurring_invoice_schedules')
-        .select('notes, period_start, items:recurring_invoice_schedule_items(*)')
+        .select('notes, period_start, currency, items:recurring_invoice_schedule_items(*)')
         .eq('id', id)
         .eq('company_id', companyId)
         .maybeSingle()
@@ -277,7 +280,7 @@ export const PATCH = withRouteContext(
           { status: 404 },
         )
       }
-      const storedItems = stored.items as Array<{ description: string; accrue_to_period?: boolean }> | null
+      const storedItems = stored.items as Array<{ description: string; accrue_to_period?: boolean; unit_price?: number }> | null
       const { template, oneOff } = splitScheduleLines(storedItems)
       const effectiveItems = [...(items ?? template), ...oneOff]
       const periodStart = input.period_start !== undefined ? input.period_start : stored.period_start
@@ -294,6 +297,22 @@ export const PATCH = withRouteContext(
           return errorResponse(draftLine.error, log, { requestId })
         }
         if (draftLine.needed) problem = DRAFT_LINE_NEEDS_PERIOD_MESSAGE
+      }
+      if (!problem && input.currency !== undefined && input.currency !== stored.currency) {
+        const notBilled = await oneOffPricesNotBilled(supabase, companyId, storedItems)
+        if (notBilled.error) {
+          log.error('failed to read the drafts of the schedule', notBilled.error)
+          return errorResponse(notBilled.error, log, { requestId })
+        }
+        if (notBilled.descriptions.length > 0) {
+          const { messageSv, messageEn } = oneOffPricesKeepCurrency(notBilled.descriptions, stored.currency)
+          return errorResponseFromCode('VALIDATION_ERROR', log, {
+            requestId,
+            messageSv,
+            messageEn,
+            details: { issues: [{ field: 'currency', message_sv: messageSv, message_en: messageEn }] },
+          })
+        }
       }
       if (problem) {
         return NextResponse.json(

@@ -34,6 +34,9 @@ export interface SupplierCreditNoteSource {
   reverse_charge: boolean
   /** Goods or services under an EU supplier's reverse charge; the credit books the same box. */
   reverse_charge_kind?: string | null
+  /** The VAT registration in another country the original is reported under; the credit is too, archived or not. */
+  vat_registration_id?: string | null
+  registration_purchase?: string | null
   subtotal: number
   subtotal_sek: number | null
   vat_amount: number
@@ -115,6 +118,9 @@ export function buildSupplierCreditNoteRow(
     vat_treatment: original.vat_treatment,
     reverse_charge: original.reverse_charge,
     reverse_charge_kind: original.reverse_charge_kind ?? null,
+    ...(original.vat_registration_id
+      ? { vat_registration_id: original.vat_registration_id, registration_purchase: original.registration_purchase }
+      : {}),
     subtotal: original.subtotal,
     subtotal_sek: original.subtotal_sek,
     vat_amount: original.vat_amount,

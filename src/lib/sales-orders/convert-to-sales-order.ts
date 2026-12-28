@@ -23,7 +23,8 @@ import { codeFromPgError, fail, failDb, type ServiceResult } from './result'
  * quantities. A source carrying any of those is refused outright
  * (SALES_ORDER_SOURCE_UNSUPPORTED_LINES) instead of silently losing the
  * skattereduktion or the accrual on the invoice that the order later
- * produces.
+ * produces. One made under a VAT registration in another country is refused
+ * too: it becomes an invoice directly.
  */
 export async function convertToSalesOrder(
   supabase: SupabaseClient,
@@ -42,6 +43,8 @@ export async function convertToSalesOrder(
   if (source.document_type !== 'proforma' && !isQuote) return fail('SALES_ORDER_SOURCE_NOT_PROFORMA')
   if (source.status === 'cancelled') return fail('SALES_ORDER_SOURCE_ALREADY_CONVERTED')
   if (isQuote && source.quote_status === 'declined') return fail('INVOICE_CONVERT_QUOTE_DECLINED')
+  // An order has no VAT registration in another country to give its invoices.
+  if (source.vat_registration_id) return fail('SALES_ORDER_SOURCE_VAT_REGISTRATION')
 
   // One live order per source. A cancelled order frees the source again
   // (the proforma is cancelled with its order anyway, so this only matters

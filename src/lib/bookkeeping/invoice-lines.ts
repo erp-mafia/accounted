@@ -23,16 +23,17 @@ import {
 } from './dimension-resolver'
 import { splitGrossVat, statedVatFitsRate, treatmentForRate } from './gross-split'
 import { getVatRate } from './vat-entries'
-import { foreignInvoiceVatRate, isOutsideScopeInvoiceTreatment, isZeroRatedInvoiceTreatment, resolveLineVatTreatment } from './invoice-line-vat-treatment'
+import { foreignInvoiceVatRate, isOutsideScopeInvoiceTreatment, isRegistrationInvoiceTreatment, isZeroRatedInvoiceTreatment, resolveLineVatTreatment } from './invoice-line-vat-treatment'
 import { computeLineDeductions, DEDUCTION_TYPE_LABELS } from '@/lib/bookkeeping/rot-rut-rules'
 import { creditNatural } from './line-side'
-import { InvoiceForeignVatRateError, InvoiceFxRateMissingError, getOutputVatAccount, getRevenueAccount } from './invoice-accounts'
+import { InvoiceForeignVatRateError, InvoiceFxRateMissingError, InvoiceVatRegistrationAccountError, getOutputVatAccount, getRevenueAccount } from './invoice-accounts'
 import { fxDifferenceLine, oreRoundingLine, oreSettlementResidual } from './ore-rounding'
 import { getDisplayTotal, headerOreRounding } from './invoice-rounding'
 import { fxDeviationTooLarge } from './fx-settlement'
 import { overpaymentAllowed, overpaymentExcess, overpaymentLine } from './overpayment'
 import { paymentFeeAllowed, paymentFeeLine, paymentFeeShortfall } from './payment-fee'
 import { equalOre, roundOre, sumOre } from '@/lib/money'
+import { invoiceNumberOf } from './invoice-number'
 import { cashProRataUnsupportedReason, type CashProRataUnsupportedReason } from './booking-mode'
 import type {
   CompanySettings,
@@ -94,11 +95,12 @@ const draftTag = (invoiceId: string) => `utkast ${invoiceId.slice(0, 8)}`
 /**
  * What names the invoice in a row's text: its number, which says what the
  * verifikation is about (BFL 5 kap 7 §), or the draft tag before it has one.
+ * A self-billed invoice goes by the customer's number (invoiceNumberOf).
  * Every door numbers an invoice of ours before it books it. The send dialog
  * makes its rows earlier, so those hold the draft tag (withInvoiceNumber).
  */
-export function invoiceTag(invoice: Pick<Invoice, 'id' | 'invoice_number'>): string {
-  return invoice.invoice_number ?? draftTag(invoice.id)
+export function invoiceTag(invoice: Pick<Invoice, 'id' | 'invoice_number' | 'external_invoice_number'>): string {
+  return invoiceNumberOf(invoice) ?? draftTag(invoice.id)
 }
 
 /**
@@ -108,7 +110,7 @@ export function invoiceTag(invoice: Pick<Invoice, 'id' | 'invoice_number'>): str
  */
 export function withInvoiceNumber(
   lines: CreateJournalEntryLineInput[],
-  invoice: Pick<Invoice, 'id' | 'invoice_number'>,
+  invoice: Pick<Invoice, 'id' | 'invoice_number' | 'external_invoice_number'>,
 ): CreateJournalEntryLineInput[] {
   return lines.map((line) => ({
     ...line,
@@ -186,6 +188,9 @@ function revenueLineText(treatment: VatTreatment | null | undefined, tag: string
  * zero-rated reverse_charge / export lines of an invoice that stated a goods
  * delivery abroad book the goods accounts (3108 / 3105, rutor 35 / 36)
  * instead of the services ones (getRevenueAccount).
+ *
+ * Under a VAT registration in another country each line books on the two
+ * accounts it was saved with, revenue_account and vat_account.
  */
 export function generatePerRateLines(
   items: InvoiceItem[],
@@ -206,8 +211,15 @@ export function generatePerRateLines(
   // A line at a rate no Swedish treatment stands for (an imported OSS row)
   // is refused, never read as standard_25: every booking of an invoice's
   // rows (issue, deferred, credit note, cash) builds them here.
-  const foreignRate = foreignInvoiceVatRate(items)
+  const foreignRate = foreignInvoiceVatRate(items, invoiceVatTreatment)
   if (foreignRate !== null) throw new InvoiceForeignVatRateError(foreignRate)
+  // The other country's VAT account under the Swedish number: the line and
+  // the invoice disagree, and 25 % alone does not say which is right.
+  if (!isRegistrationInvoiceTreatment(invoiceVatTreatment) && items.some((item) => item.vat_account)) {
+    throw new InvoiceVatRegistrationAccountError(
+      'A line has the VAT account of a registration in another country, and the invoice is under the Swedish number.',
+    )
+  }
 
   // Helper: convert item amount to SEK when dealing with foreign currency.
   // Refuses (InvoiceFxRateMissingError) rather than relabelling the foreign
@@ -250,18 +262,22 @@ export function generatePerRateLines(
   // sub-group revenue by the resolved BAS account + merged dimensions bag so a
   // per-line/article account override (or a per-item dimension tag) produces
   // its own credit line. VAT stays aggregated per rate (the VAT account is a
-  // function of the treatment, never of the revenue override).
+  // function of the treatment, or under a registration in another country the
+  // line's own; never of the revenue override).
   type RevenueBucket = {
     account: string
     dimensions?: LineDimensions
     subtotal: number
   }
   type RateGroup = {
+    rate: number
+    treatment: VatTreatment
+    vatAccount: string | null
     vatAmount: number
     // account + dims bag -> bucket (first-seen order)
     buckets: Map<string, RevenueBucket>
   }
-  const rateGroups = new Map<number, RateGroup>()
+  const rateGroups = new Map<string, RateGroup>()
 
   for (const item of items) {
     const rate = item.vat_rate ?? 0
@@ -286,17 +302,20 @@ export function generatePerRateLines(
     const dimensions = mergeDimensionBags(options?.defaultDimensions, item.dimensions)
     const bucketKey = `${account}\u0000${dimensionsBagKey(dimensions)}`
 
-    const group = rateGroups.get(rate) ?? { vatAmount: 0, buckets: new Map<string, RevenueBucket>() }
+    const vatAccount = item.vat_account ?? null
+    const groupKey = `${rate}\u0000${vatAccount ?? ''}`
+    const group = rateGroups.get(groupKey)
+      ?? { rate, treatment, vatAccount, vatAmount: 0, buckets: new Map<string, RevenueBucket>() }
     group.vatAmount += item.vat_amount || 0
     const bucket = group.buckets.get(bucketKey) ?? { account, dimensions, subtotal: 0 }
     bucket.subtotal += item.line_total
     group.buckets.set(bucketKey, bucket)
-    rateGroups.set(rate, group)
+    rateGroups.set(groupKey, group)
   }
 
   // Generate revenue + VAT lines per rate group.
-  for (const [rate, group] of rateGroups) {
-    const treatment = resolveLineVatTreatment(rate, invoiceVatTreatment)
+  for (const group of rateGroups.values()) {
+    const { rate, treatment } = group
 
     // The rate-level rounded subtotal is the balance anchor: identical to the
     // pre-override single-account behaviour. When a rate splits across multiple
@@ -329,11 +348,11 @@ export function generatePerRateLines(
 
     const roundedVat = roundOre(toSek(group.vatAmount))
     if (roundedVat !== 0) {
-      const vatAccount = getOutputVatAccount(treatment)
+      const vatAccount = group.vatAccount ?? getOutputVatAccount(treatment)
       lines.push({
         account_number: vatAccount,
         ...creditNatural(roundedVat),
-        line_description: `Utgående moms ${rate}% faktura ${invoiceTagText}`,
+        line_description: `Utgående moms ${String(rate).replace('.', ',')}% faktura ${invoiceTagText}`,
         dimensions: options?.defaultDimensions,
       })
     }
@@ -775,9 +794,12 @@ function headerOreOf(
  * before the issue verifikat booked the öre). The öre a stated total already
  * holds against its rows (headerOreOf) are booked either way.
  */
-export type IssueOreRounding =
-  | { company: Pick<CompanySettings, 'ore_rounding'> | null }
-  | { mirror: number }
+export type IssueOreRounding = StatedOreRounding | { mirror: number }
+
+/** The öresavrundning an invoice states: its own ore_rounding, else the company's setting. */
+export interface StatedOreRounding {
+  company: Pick<CompanySettings, 'ore_rounding'> | null
+}
 
 /**
  * The öresavrundning an issue verifikat books on 1510 and 3740: the rounded
@@ -1034,6 +1056,8 @@ export function buildCreditNoteLines(
 export interface InvoiceCashLinesSource {
   id: string
   invoice_number: string | null
+  /** The customer's number on a self-billed invoice, whose invoice_number is null. */
+  external_invoice_number?: string | null
   currency: string
   exchange_rate?: number | null
   vat_treatment: VatTreatment
@@ -1177,6 +1201,12 @@ function headerRecognitionLines(
  * the customer's payment, and Skatteverket's share (1513, or the second step
  * below) is untouched.
  *
+ * `options.oreRounding`: no bank row says what arrived, and the customer paid
+ * the "Att betala" that the invoice prints (getDisplayTotal: the invoice's own
+ * öresavrundning, else the company's). The payment account takes that amount
+ * and 3740 the öre, as when a bank row brings it. A known bank amount wins,
+ * and a received självfaktura is paid as the buyer's document states it.
+ *
  * `options.deferDeductionShare` (kontantmetoden, i.e. bokslutsmetoden, only):
  * a ROT/RUT or grön teknik invoice books its first step only, the försäljning
  * and moms of what the customer pays, with no 1513 leg; Skatteverket's share
@@ -1193,7 +1223,7 @@ export function buildInvoiceCashLines(
   settlementAccountNumber: string,
   knownBankSek?: number,
   overpaymentAccount?: string,
-  options: { deferDeductionShare?: boolean; feeAccount?: string } = {},
+  options: { deferDeductionShare?: boolean; feeAccount?: string; oreRounding?: StatedOreRounding } = {},
 ): { description: string; lines: CreateJournalEntryLineInput[] } {
   const lines: CreateJournalEntryLineInput[] = []
   const isForeign = invoice.currency !== 'SEK'
@@ -1231,13 +1261,18 @@ export function buildInvoiceCashLines(
     ? roundOre(totalCredits)
     : headerToSekOrThrow(invoice.total, invoice.total_sek, invoice.currency, invoice.exchange_rate)
   const customerShare = roundOre(cashDebit - rotRut.totalSek)
-  const knowsBank = !isForeign && customerShare > 0 && knownBankSek != null && knownBankSek > 0
-  const oreGap = knowsBank ? oreSettlementResidual(customerShare, knownBankSek) : 0
-  const excess = knowsBank ? overpaymentExcess(customerShare, knownBankSek) : 0
+  const paidSek =
+    knownBankSek ??
+    (options.oreRounding && !invoice.is_self_billed
+      ? roundOre(customerShare + getDisplayTotal(invoice, options.oreRounding.company).roundingDelta)
+      : undefined)
+  const knowsBank = !isForeign && customerShare > 0 && paidSek != null && paidSek > 0
+  const oreGap = knowsBank ? oreSettlementResidual(customerShare, paidSek) : 0
+  const excess = knowsBank ? overpaymentExcess(customerShare, paidSek) : 0
   const overpayment =
     excess !== 0 && overpaymentAccount && overpaymentAllowed(overpaymentAccount, excess) ? excess : 0
   const { feeAccount } = options
-  const shortfall = knowsBank ? paymentFeeShortfall(customerShare, knownBankSek) : 0
+  const shortfall = knowsBank ? paymentFeeShortfall(customerShare, paidSek) : 0
   const fee =
     shortfall !== 0 && feeAccount && paymentFeeAllowed(feeAccount, shortfall, customerShare) ? shortfall : 0
   // A foreign invoice settled by a known SEK amount: the customer share is
@@ -1261,7 +1296,7 @@ export function buildInvoiceCashLines(
     account_number: settlementAccountNumber,
     debit_amount: bankAmount,
     credit_amount: 0,
-    line_description: buildInvoiceDescription('Kontantbetalning kundfaktura', invoice.invoice_number, customerName, invoice.id),
+    line_description: buildInvoiceDescription('Kontantbetalning kundfaktura', invoiceNumberOf(invoice), customerName, invoice.id),
     dimensions: defaultDimensions,
   })
 
@@ -1282,7 +1317,7 @@ export function buildInvoiceCashLines(
   }
 
   return {
-    description: buildInvoiceDescription('Kontantbetalning kundfaktura', invoice.invoice_number, customerName, invoice.id),
+    description: buildInvoiceDescription('Kontantbetalning kundfaktura', invoiceNumberOf(invoice), customerName, invoice.id),
     lines,
   }
 }
@@ -1448,7 +1483,7 @@ export function buildInvoiceCashPartialLines(
 
   const description = buildInvoiceDescription(
     settles ? 'Kontant slutbetalning kundfaktura' : CASH_PARTIAL_FIRST_DESCRIPTION,
-    invoice.invoice_number,
+    invoiceNumberOf(invoice),
     customerName,
     invoice.id,
   )

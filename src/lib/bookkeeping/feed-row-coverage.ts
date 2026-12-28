@@ -106,12 +106,12 @@ export function coveredDayMessage(covered: readonly CoveredFeedRows[], rowCount:
   const parts: Array<{ sv: string; en: string }> = covered.map((c) => coveredDayReason(c))
   if (rowCount === 1) {
     parts.push({
-      sv: 'Det gäller den här raden. Länka den till verifikatet som innehåller den eller ignorera den, i stället för att bokföra den igen.',
+      sv: 'Det gäller den här raden. Koppla den till verifikatet som innehåller den eller ignorera den, i stället för att bokföra den igen.',
       en: 'That holds for this row. Link it to the verifikat that holds it or ignore it instead of booking it again.',
     })
   } else {
     parts.push({
-      sv: `Det gäller ${rest > 0 ? `${count} av ${rowCount} rader` : 'alla rader'} i urvalet. Länka dem till verifikatet som innehåller dem eller ignorera dem, i stället för att skapa ett nytt samlingsverifikat.`,
+      sv: `Det gäller ${rest > 0 ? `${count} av ${rowCount} rader` : 'alla rader'} i urvalet. Koppla dem till verifikatet som innehåller dem eller ignorera dem, i stället för att skapa ett nytt samlingsverifikat.`,
       en: `That holds for ${rest > 0 ? `${count} of the ${rowCount} selected rows` : 'every selected row'}. Link them to the verifikat that holds them or ignore them instead of creating a new samlingsverifikat.`,
     })
   }

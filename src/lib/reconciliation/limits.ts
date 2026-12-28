@@ -6,13 +6,14 @@
 import { MAX_ROWS_PER_REQUEST } from '@/lib/lists/collect-pages'
 
 /**
- * Most verifikat one bank row can be split across (the reconciliation 1:N
- * link and the transactions-page link), and most invoices one bank row can
- * pay in a batch match. The largest such row is a ROT/RUT payout:
- * Skatteverket pays every beslut of the day in one transfer, one invoice per
- * buyer, and a begäran filed in another system is settled here invoice by
- * invoice on 1510. 200, sized to one payout of 138 verifikat (crm#1144),
- * refused three bundled begäran of up to 100 ärenden each (crm#1297).
+ * Most invoices one bank row can pay in a batch match, which books them all in
+ * ONE verifikat. (Linking a row to verifikat that already exist books nothing
+ * and has its own, higher cap: MAX_BANK_ROW_VOUCHER_LINKS.) The largest such
+ * row is a ROT/RUT payout: Skatteverket pays every beslut of the day in one
+ * transfer, one invoice per buyer, and a begäran filed in another system is
+ * settled here invoice by invoice on 1510. 200, sized to one payout of 138
+ * verifikat (crm#1144), refused three bundled begäran of up to 100 ärenden
+ * each (crm#1297).
  *
  * The cap is what one verifikat can carry and still be read whole. A batch
  * match books up to two lines per invoice (1510 or 2440, plus an öre or
@@ -21,12 +22,45 @@ import { MAX_ROWS_PER_REQUEST } from '@/lib/lists/collect-pages'
  * at MAX_ROWS_PER_REQUEST without an error. 499 invoices make at most 999
  * lines.
  *
- * The reconciliation view pages at MAX_ITEMS_LIMIT, below this, so it never
- * offers a selection the server refuses. The per-invoice events after the
- * RPC take about 70 ms each, so the routes that commit a batch export a
- * maxDuration above the 60 s platform default.
+ * The per-invoice events after the RPC take about 70 ms each, so the routes
+ * that commit a batch export a maxDuration above the 60 s platform default.
  */
 export const MAX_BANK_ROW_SPLIT = Math.floor((MAX_ROWS_PER_REQUEST - 1) / 2)
+
+/**
+ * Most existing verifikat one bank row can be linked to (the reconciliation
+ * 1:N link and the transactions-page link): a payment provider's or a shop's
+ * payout that settles one verifikat per sale. The link books nothing, so the
+ * reason behind MAX_BANK_ROW_SPLIT does not reach it: each verifikat is its
+ * own link row, written together in one insert so the split stays all or
+ * nothing.
+ *
+ * That insert, checked by the table's triggers row by row, is what bounds the
+ * number: it must finish inside the database's 8 s statement timeout. The
+ * links outnumber MAX_ROWS_PER_REQUEST, so a read of one row's links is paged
+ * (fetchAllRows) wherever a missing link would change the answer. The events
+ * after the insert are sent LINK_EVENT_CONCURRENCY at a time, and the routes
+ * that link export a maxDuration above the 60 s platform default.
+ *
+ * The reconciliation view pages at MAX_ITEMS_LIMIT, below this, so it never
+ * offers a selection the server refuses.
+ */
+export const MAX_BANK_ROW_VOUCHER_LINKS = 2000
+
+/**
+ * Events sent side by side after a bank row is linked to several verifikat.
+ * Each one waits for its event log row and the webhook lookup, and a link
+ * sends two per verifikat: one after another, a full split would outlast the
+ * request that made it. Small, because each holds a database connection.
+ */
+export const LINK_EVENT_CONCURRENCY = 8
+
+/**
+ * Most verifikat the transaction list names for one bank row before the person
+ * asks for the rest (lib/transactions/listed-row-vouchers.ts). The same number a record's links are listed at in
+ * lib/transactions/read-with-vouchers.ts.
+ */
+export const MAX_LISTED_ROW_VOUCHERS = 50
 
 /**
  * Most bank rows one confirm-suggestions request names (the matcher's
@@ -72,7 +106,7 @@ export const MAX_LINK_REQUEST_ENTRIES = 10_000
 
 /**
  * Ids per PostgREST `.in()` read on these paths: a split of
- * MAX_BANK_ROW_SPLIT verifikat is read in slices of this size. Defined beside
+ * MAX_BANK_ROW_VOUCHER_LINKS verifikat is read in slices of this size. Defined beside
  * the slice loop in lib/supabase/read-in-slices.ts, its one home.
  */
 export { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'

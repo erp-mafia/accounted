@@ -42,6 +42,12 @@ const ItemsResponse = z.object({
   next_cursor: z.string().nullable(),
   /** Unmatched rows dated before date_from: counted so a window can never hide work. */
   older_unmatched_count: z.number().int(),
+  /**
+   * Only when the company keeps its skattekonto outside the books: the rows
+   * are there to read, with no proposal and no action. fetched_at is when
+   * Skatteverket was last read, null when an imported statement gave them.
+   */
+  outside_books: z.object({ fetched_at: z.string().nullable() }).optional(),
 })
 
 const ItemsQuery = z.object({
@@ -73,7 +79,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/reconciliation/accounts/:accountKey/items',
   summary: 'List the rows behind one account\'s bridge, bucketed.',
   description:
-    'Returns reconciliation items for one account. ?bucket selects one of proposed | unmatched_external | unmatched_ledger | matched | ignored | upcoming | before_history (default: all open buckets first, then matched; before_history only when asked for: rows dated before history_start, outside every bridge line; skattekonto rows the 1630 opening balance carries, or bank verifikat dated before the earliest bank row). Each item carries its side (external | ledger), a qualified item_id (skattekonto_transaction / transaction / journal_entry), date, description, signed amount, the proposal when one exists (journal_entry_id, voucher, confidence, reasons[]), link_problem when a link points at a reversed or draft entry, awaiting_external for fresh ledger lines, and the actions the row allows. Skattekonto only: a ledger row carries partially_linked (entry_amount, linked_amount, linked_count) when rows are linked to the verifikat without explaining all of it, and its amount is then what remains (entry_amount - linked_amount, either sign), and held_by_uncounted_rows (count, amount, external_ids) when rows point at the verifikat without counting in the comparison yet (an upcoming row booked ahead, or one dated after the fetched saldo): a new link to it is judged with those rows on it; an outside row carries covered_by_ledger: true when unlinked verifikat on 1630 already hold its event (link it, never book it). ?date_from / ?date_to scope the lists; rows outside the window are never hidden from the counts (older_unmatched_count).',
+    'Returns reconciliation items for one account. ?bucket selects one of proposed | unmatched_external | unmatched_ledger | matched | ignored | upcoming | before_history (default: all open buckets first, then matched; before_history only when asked for: rows dated before history_start, outside every bridge line; skattekonto rows the 1630 opening balance carries, or bank verifikat dated before the earliest bank row). Each item carries its side (external | ledger), a qualified item_id (skattekonto_transaction / transaction / journal_entry), date, description, signed amount, the proposal when one exists (journal_entry_id, voucher, confidence, reasons[]), link_problem when a link points at a reversed or draft entry, awaiting_external for fresh ledger lines, and the actions the row allows. Skattekonto only: a ledger row carries partially_linked (entry_amount, linked_amount, linked_count) when rows are linked to the verifikat without explaining all of it, and its amount is then what remains (entry_amount - linked_amount, either sign), and held_by_uncounted_rows (count, amount, external_ids) when rows point at the verifikat without counting in the comparison yet (an upcoming row booked ahead, or one dated after the fetched saldo): a new link to it is judged with those rows on it; an outside row carries covered_by_ledger: true when unlinked verifikat on 1630 already hold its event (link it, never book it). ?date_from / ?date_to scope the lists; rows outside the window are never hidden from the counts (older_unmatched_count). A company that keeps its skattekonto outside the books (settings/skattekonto-account, in_books false) gets the skattekonto rows to read only: no proposal, actions always empty, and outside_books.fetched_at says when Skatteverket was last read.',
   useWhen:
     'You are about to link, book or ignore rows and need to see what is open and what is proposed.',
   doNotUseFor:
@@ -82,6 +88,7 @@ registerEndpoint({
     'An item in bucket proposed is NOT linked: it carries a proposal to link. Apply it with POST .../links { use_proposals: true } or explicit pairs. On a bank account use_proposals leaves a proposal under 0.75 confidence unless the call names a lower confidence_threshold.',
     'actions lists what the row allows right now; an action not listed returns a structured error rather than silently doing nothing.',
     'Ledger items are one per verifikat: several 1630/1930 lines of the same entry are netted, because a link settles the whole entry.',
+    'outside_books present: no row is open work, also in bucket unmatched_external (carried out at Skatteverket). Do not book, link or ignore them. Each bucket then lists its newest rows first.',
     'Pagination is ?limit (max 200) + ?cursor; next_cursor is null on the last page.',
   ],
   example: {
@@ -177,6 +184,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; accountKey: 
           next_cursor:
             result.has_more && result.next_offset !== undefined ? encodeOffsetCursor(result.next_offset) : null,
           older_unmatched_count: result.older_unmatched_count,
+          ...(result.outside_books ? { outside_books: result.outside_books } : {}),
         },
         { requestId: ctx.requestId },
       )

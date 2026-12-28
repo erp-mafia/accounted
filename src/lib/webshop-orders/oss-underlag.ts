@@ -2,7 +2,7 @@ import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { chunk as chunks } from '@/lib/utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntriesWithAccountLines, fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
-import { netVat } from '@/lib/bookkeeping/gross-split'
+import { netVat, VAT_CHECK_SEK_PER_LINE } from '@/lib/bookkeeping/gross-split'
 import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
 import { fetchEcbEuroRate, type EcbRateLookup } from '@/lib/currency/ecb'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -431,7 +431,7 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
     en: 'The rows marked Not stated can be goods, services or both: their orders and vouchers do not say which. The return declares distance sales of goods and supplies of services separately (ML 22 kap. 37 §), so split those rows using your own sales records. If the amount is negative, take it off the country\'s row for goods or services at the same VAT rate, depending on what it is for. A Shopify order where everything ships can be here because it was fetched before that was stored. Fetch older orders again under Settings > Sources > Shopify, and it can count as goods.',
   },
   rate_unavailable: {
-    sv: 'ECB:s eurokurs för sista dagen i kvartalet finns inte än eller kunde inte hämtas, så eurobeloppen saknas. Beloppen i kronor stämmer.',
+    sv: 'ECB:s eurokurs för sista dagen i kvartalet finns inte ännu eller kunde inte hämtas, så eurobeloppen saknas. Beloppen i kronor stämmer.',
     en: 'The ECB euro rate for the last day of the quarter is not published yet or could not be fetched, so the euro amounts are missing. The krona amounts are right.',
   },
 }
@@ -622,18 +622,11 @@ function placeByAccounts(
   return { ok: true, placements }
 }
 
-/**
- * Half a krona per sales line. A VAT amount rounded to whole kronor passes;
- * a wrong rate does not, on any sale above some 50 kronor (one percentage
- * point of 50 kr is the half krona).
- */
-const RATE_CHECK_SEK_PER_LINE = 0.5
-
 /** Whether the VAT the placed verifikat book in a row is the row's rate of their sales. */
 function ledgerRateMismatch(vatRate: number, ledger: LedgerSums): boolean {
   if (ledger.lines === 0) return false
   const expected = Math.sign(ledger.net_sek) * netVat(Math.abs(ledger.net_sek), vatRate / 100)
-  return Math.abs(ledger.vat_sek - expected) > RATE_CHECK_SEK_PER_LINE * ledger.lines
+  return Math.abs(ledger.vat_sek - expected) > VAT_CHECK_SEK_PER_LINE * ledger.lines
 }
 
 function byVoucher(a: OssUnaccountedVoucher, b: OssUnaccountedVoucher): number {

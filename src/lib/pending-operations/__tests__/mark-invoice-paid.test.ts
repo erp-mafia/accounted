@@ -88,6 +88,7 @@ vi.mock('@/lib/bookkeeping/cancel-orphaned-entry', () => ({
   cancelOrphanedPaymentEntry: (...args: unknown[]) => mockCancelOrphan(...args),
 }))
 
+import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
 import { commitPendingOperation } from '../commit'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 
@@ -277,6 +278,71 @@ describe('commitPendingOperation: mark_invoice_paid state + invoice.paid', () =>
       invoice_id: 'inv-1',
       transaction_id: null,
     })
+  })
+
+  const SHOWN = { total: 687.5, journal_entry_preview: { lines: [] } }
+  it.each([
+    ['rounded to whole kronor', { ore_rounding: true }, SHOWN, true],
+    ['with its öre', { ore_rounding: false }, SHOWN, false],
+    ['with its öre, by a proposal that does not say', {}, SHOWN, false],
+    ['with its öre, by one that says it wrong', { ore_rounding: 'yes' }, SHOWN, false],
+    ['as from any other door, when no lines could be shown', {}, { ...SHOWN, journal_entry_preview: null }, undefined],
+  ])('books an invoice with öre as the approver was shown it: %s', async (_name, params, preview_data, oreRoundingShown) => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({
+      data: {
+        id: 'inv-1',
+        invoice_number: '2026001',
+        status: 'sent',
+        total: 687.5,
+        remaining_amount: 687.5,
+        paid_amount: null,
+        document_type: 'invoice',
+        journal_entry_id: null,
+        ore_rounding: null,
+        customer: { name: 'Test AB' },
+      },
+      error: null,
+    }) // invoice fetch
+    enqueue({ data: { accounting_method: 'cash', entity_type: 'enskild_firma' }, error: null }) // settings
+    enqueue(PRIMARY) // cash_accounts primary
+    enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // invoice CAS update
+    enqueue({ data: null, error: null }) // dispatcher pending_operations update
+
+    const op = makePendingOp({ params: { invoice_id: 'inv-1', payment_date: '2026-03-30', ...params }, preview_data })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).toBe('committed')
+    expect(vi.mocked(settleInvoicePayment).mock.calls[0][3].oreRoundingShown).toBe(oreRoundingShown)
+    expect(mockCreateCashEntry.mock.calls[0].at(-1)).toMatchObject({ paysStatedAmount: expect.any(Function) })
+    expect(mockCreateCashEntry.mock.calls[0].at(-1).oreRoundingShown).toBe(oreRoundingShown)
+  })
+
+  // The öre were shown on 3740: with the account switched off since, nothing
+  // else is booked in their place, and the proposal can be approved again.
+  it('keeps the proposal when the engine refuses the 3740 it showed', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({
+      data: {
+        id: 'inv-1', invoice_number: '2026001', status: 'sent', total: 687.5, remaining_amount: 687.5, paid_amount: null,
+        document_type: 'invoice', journal_entry_id: null, customer: { name: 'Test AB' },
+      },
+      error: null,
+    }) // invoice fetch
+    enqueue({ data: { accounting_method: 'cash', entity_type: 'enskild_firma' }, error: null }) // settings
+    enqueue(PRIMARY) // cash_accounts primary
+    mockCreateCashEntry.mockRejectedValue(new AccountsNotInChartError(['3740']))
+
+    const op = makePendingOp({ params: { invoice_id: 'inv-1', payment_date: '2026-03-30', ore_rounding: true }, preview_data: SHOWN })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(vi.mocked(settleInvoicePayment).mock.calls[0][3].oreRoundingShown).toBe(true)
+    expect(result).toMatchObject({ status: 'failed', code: 'ACCOUNTS_NOT_IN_CHART' })
+    expect(findCalls('pending_operations', 'update').at(-1)?.[0]).toEqual({ status: 'pending' })
+    expect(findCalls('invoices', 'update')).toHaveLength(0)
   })
 
   // accounted#58: the executor used to ignore the settings read's error and

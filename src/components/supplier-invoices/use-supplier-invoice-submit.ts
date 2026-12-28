@@ -88,6 +88,11 @@ interface UseSupplierInvoiceSubmitParams {
   /** The supplier is in another EU country: its reverse charge must say goods or services. */
   euSupplier: boolean
   /**
+   * The invoice is under a VAT registration in another country that would
+   * refuse it as it stands (the form says why beside the choice).
+   */
+  registrationRefused?: boolean
+  /**
    * Whether this registration has something to acknowledge in the review
    * dialog first: a payment reference another invoice of the supplier already
    * carries, or the same document registered again
@@ -102,7 +107,7 @@ interface UseSupplierInvoiceSubmitParams {
    * Optional so the hook can ship before the shell rebuild wires it.
    */
   onMissingField?: (
-    field: 'supplier' | 'invoice_number' | 'rows' | 'row_account' | 'reverse_charge_kind',
+    field: 'supplier' | 'invoice_number' | 'rows' | 'row_account' | 'reverse_charge_kind' | 'vat_registration',
     rowIndex?: number,
   ) => void
 }
@@ -135,6 +140,7 @@ export function useSupplierInvoiceSubmit({
   onMissingField,
   settleTransactionId = null,
   euSupplier,
+  registrationRefused = false,
   acknowledgesInReview,
 }: UseSupplierInvoiceSubmitParams) {
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -313,11 +319,18 @@ export function useSupplierInvoiceSubmit({
       else setSubmitFailure(`${t('warning_title')}: ${t('reverse_charge_kind_missing')}`)
       return
     }
+    if (registrationRefused) {
+      if (onMissingField) onMissingField('vat_registration')
+      else setSubmitFailure(`${t('warning_title')}: ${t('next_step_vat_registration')}`)
+      return
+    }
     // Only 25/12/6/0 % are legal Swedish VAT rates (ML 2023:200). The free-text
     // VatRateCell clamps to [0, 100] but accepts anything in between, so block
     // illegal rates here. Reverse-charge invoices skip this: their line vat_rate
     // is forced to 0 and RcRateSelect already restricts the self-assessed rate.
-    if (!data.reverse_charge) {
+    // So does an invoice under a VAT registration in another country, whose
+    // rates are that country's.
+    if (!data.reverse_charge && !data.vat_registration_id) {
       const rowWithIllegalRate = findIllegalVatRateRow(data.items)
       if (rowWithIllegalRate !== -1) {
         setSubmitFailure(`${t('illegal_vat_rate_title')}: ${t('illegal_vat_rate_description', { row: rowWithIllegalRate + 1, rate: rateToPctString(data.items[rowWithIllegalRate].vat_rate), })}`)

@@ -225,7 +225,7 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
   }
   if (unbooked > 0) {
     const { which, fix } = unbookedDividendsSv(year, unbooked)
-    blockers.push({ code: 'KU31_UNBOOKED_DIVIDEND', message_sv: `Filen kan inte skapas än: ${which}. ${fix}` })
+    blockers.push({ code: 'KU31_UNBOOKED_DIVIDEND', message_sv: `Filen kan inte skapas ännu: ${which}. ${fix}` })
   }
   if (ledgerPayouts.length > 0) {
     const one = ledgerPayouts.length === 1

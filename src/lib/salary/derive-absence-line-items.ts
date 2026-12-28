@@ -151,6 +151,11 @@ export interface DeriveResult {
    * stycket). A monthly salary already holds that pay.
    */
   qualifyingAbsenceHours: number
+  /**
+   * The period's sick days the employer pays sjuklön for: day 1-14 of their
+   * sjuklöneperiod, unless the karensavdrag takes all of what they yield.
+   */
+  sickPayDates: string[]
 }
 
 /** One sick spell (sjukperiod) inside a sjuklöneperiod: first to last sick row, no working day in between. */
@@ -545,6 +550,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
   // scheduled day stands in for a caller that passes none (the statute's
   // "uppskattas" when the income cannot be established).
   let qualifyingAbsenceHours = 0
+  const sickPayDates: string[] = []
   const addQualifyingHours = (rows: AbsenceDay[]) => {
     if (!hourlyPay) return
     for (const d of rows) {
@@ -626,7 +632,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
     const hourlyWage = Number.isFinite(givenWage) ? givenWage : 0
     if (hourlyPay && !input.amountsUnused && !(hourlyWage > 0)) {
       throw new AbsenceInputError(
-        'Timlön saknas: sjuklön för en timavlönad beräknas på timlönen. Ange timlön på den anställde och beräkna om.',
+        'Timlön saknas: sjuklön för en timavlönad beräknas på timlönen. Ange timlön på den anställda och beräkna om.',
       )
     }
     /** What a sick row is priced in: its share of a scheduled day (none on a
@@ -638,7 +644,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
       if (!(Number.isFinite(hours) && hours > 0)) {
         throw new AbsenceInputError(
           `Sjukdagen ${d.absence_date} saknar timmar: sjuklön för en timavlönad beräknas på de timmar ` +
-            'den anställde skulle ha arbetat. Registrera sjukfrånvaron med antal timmar och beräkna om.',
+            'den anställda skulle ha arbetat. Registrera sjukfrånvaron med antal timmar och beräkna om.',
         )
       }
       return hours
@@ -755,6 +761,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
           })()
       const karensRemaining = r(Math.max(0, karensAmount - sickPayFor(priorDaysInSjuklon)))
       const karensNow = r(Math.min(karensRemaining, sickPayFor(periodDaysInSjuklon)))
+      const karensTakesAll = karensEligible && karensNow > 0 && karensNow >= sickPayFor(periodDaysInSjuklon)
       if (karensEligible && karensNow > 0) {
         lineItems.push({
           item_type: 'sick_karens',
@@ -781,6 +788,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
         if (segDayIndex <= 14) {
           day2_14CountTotal += sickUnits(row)
           day2_14Dates += 1
+          if (!karensTakesAll) sickPayDates.push(d)
           if (segDayIndex >= 8) flagLakarintyg = true
         } else {
           // A day off costs no pay at the daily rate; the calendar convention
@@ -958,6 +966,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
     flagFkReporting,
     flagLakarintyg,
     qualifyingAbsenceHours: roundQuantity(qualifyingAbsenceHours),
+    sickPayDates,
   }
 }
 
@@ -1243,7 +1252,7 @@ export function lateAbsenceRefusal(
       const dates = [...new Set(reported.map((d) => d.absence_date))].sort()
       return (
         `VAB och föräldraledighet från en tidigare period (${dates[0]}${dates.length > 1 ? ` till ${dates[dates.length - 1]}` : ''}) ` +
-        `drar inget från lönen i den här körningen, eftersom ${opts.noDeduction === 'hourly' ? 'den anställde har timlön' : 'månadslönen är 0 kr'}. ` +
+        `drar inget från lönen i den här körningen, eftersom ${opts.noDeduction === 'hourly' ? 'den anställda har timlön' : 'månadslönen är 0 kr'}. ` +
         'En frånvarouppgift lämnas bara för en lön som frånvaron påverkar: ta bort de sena dagarna från körningen.'
       )
     }

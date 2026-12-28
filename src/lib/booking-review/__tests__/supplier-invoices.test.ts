@@ -30,6 +30,7 @@ vi.mock('@/lib/operations/registry', async (importOriginal) => {
 import { BOOKING_REVIEW_SOURCES } from '../match'
 import { stagedBookingReview } from '@/lib/pending-operations/staged-booking-review'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
+import { planRegistrationAccounts, registrationSlots } from '@/lib/vat/vat-registration-rules'
 
 const RULE = {
   id: 'r-1',
@@ -139,6 +140,35 @@ describe('stagedBookingReview: a staged supplier invoice from the Inkorg', () =>
     mock.setTable('company_settings', { data: { vat_registered: false } })
     expect(await judge({ vat_treatment: 'standard_25' as never }, STAGED)).toBe(0)
     expect(await judge({ vat_treatment: 'none' as never }, STAGED)).toBe(1)
+  })
+
+  it('judges an invoice under a VAT registration abroad on that registration\'s accounts, and waits when it refuses', async () => {
+    const abroad = (items: Array<Record<string, unknown>>) => ({
+      ...STAGED,
+      params: {
+        ...STAGED.params, currency: 'EUR', exchange_rate: 11.4523, vat_treatment: 'foreign_registration',
+        vat_registration_id: 'reg-nl', registration_purchase: 'eu_acquisition', vat_amount: 0, total: 1000, items,
+      },
+    })
+    const goods = [{ description: 'Varor', account_number: '4010', line_total: 1000, vat_rate: 0, vat_amount: 0, reverse_charge_rate: 0.21 }]
+    mock.setTable('suppliers', { data: { name: 'Bakkerij BV', supplier_type: 'eu_business' } })
+    mock.setTable('chart_of_accounts', { data: [] })
+    mock.setTable('vat_registrations', {
+      data: [{
+        id: 'reg-nl', country: 'NL', vat_number: 'NL123456789B01', currency: null, rates: [21], valid_from: null, valid_to: null, archived_at: null,
+        accounts: planRegistrationAccounts('NL', registrationSlots('NL', [21]), () => false),
+      }],
+    })
+    const judge = async (rule: Partial<typeof RULE>, items = goods) => {
+      mock.setTable('booking_review_rules', { data: [{ ...RULE, ...rule }] })
+      return stagedBookingReview(mock.supabase as never, 'c-1', abroad(items) as never)
+    }
+    expect((await judge({ accounts: ['2681'] as never }))?.matched).toHaveLength(1)
+    // Never Swedish reverse charge, though the supplier is in another EU country.
+    expect(await judge({ accounts: ['2614'] as never })).toBeNull()
+    expect(await judge({ vat_treatment: 'reverse_charge' as never })).toBeNull()
+    // A rate the registration does not have: what it would book is not known.
+    expect(await judge({ accounts: ['5410'] as never }, [{ ...goods[0], reverse_charge_rate: 0.19 }])).toEqual({ matched: [], amountSek: 11452.3 })
   })
 
   it('makes a foreign invoice without a rate wait for a person while the company has blocks', async () => {

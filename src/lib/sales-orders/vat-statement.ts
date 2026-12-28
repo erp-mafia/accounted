@@ -7,7 +7,7 @@ import {
   type CarriedInvoiceVat,
   type GoodsDestinationChoice,
 } from '@/lib/invoices/copy-invoice'
-import type { InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
+import { NO_VAT_STATEMENT, type InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
 import { fail, type ServiceResult } from './result'
 
 /**
@@ -17,8 +17,19 @@ import { fail, type ServiceResult } from './result'
  * confirmation and the form. No server imports: the form imports this.
  */
 
+/**
+ * What the order records. Never a VAT registration in another country: an
+ * offert made under one becomes an invoice directly (convert-to-sales-order).
+ */
+export type SalesOrderVatStatement = Omit<InvoiceVatOverride, 'vat_registration_id'>
+
+/** The statement as the order records it. */
+export function salesOrderVatStatement(statement: InvoiceVatOverride): SalesOrderVatStatement {
+  return { vat_treatment: statement.vat_treatment, delivery_country: statement.delivery_country }
+}
+
 /** The card decides. Recorded on the order as such: a null column is an order saved before the column existed. */
-export const CUSTOMER_DECIDES_VAT: InvoiceVatOverride = { vat_treatment: null, delivery_country: null }
+export const CUSTOMER_DECIDES_VAT: InvoiceVatOverride = NO_VAT_STATEMENT
 
 export type SalesOrderVat =
   | CarriedInvoiceVat

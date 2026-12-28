@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
+import { class9Warning } from '@/lib/reports/declaration-tie'
 import { loadBookedTaxAdjustments } from '@/lib/reports/tax-adjustments'
 import { isAccountNumber } from '@/lib/invariants/account-number'
 import { formatCurrency } from '@/lib/utils'
@@ -606,6 +607,9 @@ export async function generateNEDeclaration(
     if (accounts.length === 0) return
     sruBlockers.push(`${accounts.length === 1 ? 'Konto' : 'Kontona'} ${nameAccounts(accounts)} ${r.explain}`)
   })
+  // No ruta takes class 9. Off zero, a cost or an income moved there is missing from R1-R10.
+  const class9 = class9Warning(trialBalance.rows)
+  if (class9) sruBlockers.push(class9)
   // A register form that does not stop the file leads the warnings after the reasons.
   if (registeredForm && !registeredForm.stops) warnings.unshift(registeredForm.text)
   warnings.unshift(...sruBlockers)
@@ -635,7 +639,7 @@ export async function generateNEDeclaration(
 
   // Add warnings
   if (!(period as FiscalPeriod).is_closed) {
-    warnings.push('Räkenskapsåret är inte stängt; deklarationen kan genereras, men siffrorna kan ändras om fler bokföringar görs.')
+    warnings.push('Räkenskapsåret är inte stängt; deklarationen kan skapas, men siffrorna kan ändras om fler bokföringar görs.')
   }
 
   if (rutor.R11 === 0 && totalRevenue === 0) {

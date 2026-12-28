@@ -23,6 +23,7 @@ import {
 import { ACCOUNT_VAT_TREATMENTS, ASSIGNABLE_VAT_TREATMENTS } from '@/lib/vat/account-vat-treatment'
 import { ACCOUNT_VAT_BOXES } from '@/lib/vat/account-vat-box'
 import { MAX_REGISTRATION_RATES, VAT_REGISTRATION_PURPOSES } from '@/lib/vat/vat-registration-rules'
+import { REGISTRATION_PURCHASES } from '@/lib/bookkeeping/registration-purchases'
 import { VAT_DECLARATION_CHECK_CODES } from '@/lib/reports/vat-declaration-checks'
 import { BEHANDLINGSHISTORIK_CATEGORIES } from '@/lib/reports/behandlingshistorik-types'
 import { PERSON_REJECTION_CATEGORIES } from '@/lib/pending-operations/rejection-categories'
@@ -35,6 +36,7 @@ import {
 } from '@/lib/navigation/record-search-query'
 import {
   accountNumberSchema,
+  clockTimeSchema,
   isoDateSchema,
   saneIsoDateSchema,
   fiscalYearSchema,
@@ -66,6 +68,7 @@ import {
   periodEndsBeforeInvoiceMonth,
 } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { atMostTwoDecimals, ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
+import { DEDUCTION_BUYERS_MAX } from '@/lib/invoices/deduction-buyers'
 import { VOUCHER_WARNING_CODES } from '@/lib/bookkeeping/voucher-plausibility'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import {
@@ -75,9 +78,11 @@ import {
 } from '@/lib/invoices/branding-constants'
 import { DIMENSION_RULE_TYPES, ruleValueProblem } from '@/lib/dimensions/rule-value'
 import { validateEmployeeBankAccount } from '@/lib/payments/bank-account'
+import { validateForeignSocialInsurance } from '@/lib/salary/foreign-social-insurance'
 import { validateJamkning } from '@/lib/salary/jamkning-rules'
 import { needsTaxTable } from '@/lib/salary/tax-table-rule'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
+import { WorkedShiftsSchema } from '@/lib/salary/worked-shifts-schema'
 import { FORA_FOK_ID_FORMAT, FORA_FOK_ID_PATTERN, validateForaMarkup } from '@/lib/salary/fora/markup'
 import {
   EXTRA_TAX_AMOUNT_MAX,
@@ -105,7 +110,12 @@ import {
   supplierLineAccrualRefusals,
 } from '@/lib/bookkeeping/accruals/line-eligibility'
 import { INVOICE_VAT_TREATMENT_OVERRIDES } from '@/lib/invoices/invoice-vat-override'
-import { MAX_BANK_ROW_SPLIT, MAX_BATCH_ROT_RUT_PAYOUTS, MAX_CONFIRM_SUGGESTION_IDS } from '@/lib/reconciliation/limits'
+import {
+  MAX_BANK_ROW_SPLIT,
+  MAX_BANK_ROW_VOUCHER_LINKS,
+  MAX_BATCH_ROT_RUT_PAYOUTS,
+  MAX_CONFIRM_SUGGESTION_IDS,
+} from '@/lib/reconciliation/limits'
 import {
   ARTICLE_HOUSEWORK_TYPE_VALUES,
   DEDUCTION_LINE_ERRORS,
@@ -220,18 +230,22 @@ export const SIEJobMappingsSchema = z.array(z.object({
 })).max(10_000).superRefine((mappings, ctx) => {
   const sources = new Map<string, string>()
   for (const [index, mapping] of mappings.entries()) {
-    const serialized = JSON.stringify(mapping)
+    // A name is the account's label and decides nothing, so two names agree.
+    const serialized = JSON.stringify({ ...mapping, sourceName: '', targetName: '' })
     const previous = sources.get(mapping.sourceAccount)
     if (previous !== undefined && previous !== serialized) {
       ctx.addIssue({ code: 'custom', path: [index, 'sourceAccount'],
-        message: `Konto ${mapping.sourceAccount} har motstridiga kontomappningar.` })
+        message: `Konto ${mapping.sourceAccount} står flera gånger i kontokopplingen med olika uppgifter, till exempel målkonto eller momskod. Behåll en rad för kontot, eller börja om importen så görs kontokopplingen på nytt.` })
     }
     sources.set(mapping.sourceAccount, serialized)
   }
 }).transform(mappings => {
-  // Repeated #KONTO definitions must not target the same metadata upsert row
-  // twice. Conflicting definitions are rejected before any import is queued.
-  return [...new Map(mappings.map(mapping => [mapping.sourceAccount, mapping])).values()]
+  // One mapping per account, so none targets the same metadata upsert row
+  // twice: the first is kept, as the parser keeps the first name (#KONTO).
+  // Conflicting ones are rejected before any import is queued.
+  const first = new Map<string, (typeof mappings)[number]>()
+  for (const mapping of mappings) if (!first.has(mapping.sourceAccount)) first.set(mapping.sourceAccount, mapping)
+  return [...first.values()]
 })
 export const SIEJobActionSchema = z.object({action:z.enum(['resume','undo'])})
 
@@ -286,7 +300,7 @@ function isSingleSidedLine(line: { debit_amount?: number; credit_amount?: number
 }
 
 const SINGLE_SIDED_LINE_ISSUE = {
-  message: 'En verifikationsrad kan inte ha både debet och kredit nollskilda.',
+  message: 'En verifikationsrad kan inte ha belopp i både debet och kredit.',
 }
 
 /**
@@ -352,13 +366,30 @@ const vatRatePercent = z.union([z.literal(0), z.literal(6), z.literal(12), z.lit
  * Only statutory rates pass; percent-shaped input (25) is rejected with a
  * unit hint instead of silently booking 2500 % VAT.
  */
+const SWEDISH_VAT_FRACTIONS: readonly number[] = [0, 0.06, 0.12, 0.25]
+const VAT_FRACTION_MESSAGE =
+  'vat_rate is a decimal fraction, not percent: 0, 0.06, 0.12 or 0.25, or with vat_registration_id one of that registration\'s rates (0.21)'
+
+/**
+ * The same convention where the invoice can be reported under a VAT
+ * registration in another country (vat_registration_id), whose rates are its
+ * own: 0.21, 0.055. A line cannot see which it is, so
+ * CreateSupplierInvoiceSchema holds an ordinary invoice to the Swedish rates
+ * (addSwedishVatIssues) and the service holds the other to the registration's.
+ */
 const vatRateDecimal = z.union(
-  [z.literal(0), z.literal(0.06), z.literal(0.12), z.literal(0.25)],
-  { error: 'vat_rate is a decimal fraction: 0, 0.06, 0.12 or 0.25 (not percent)' },
+  [
+    z.literal(0),
+    z.literal(0.06),
+    z.literal(0.12),
+    z.literal(0.25),
+    z.number().gt(0, VAT_FRACTION_MESSAGE).lt(1, VAT_FRACTION_MESSAGE),
+  ],
+  { error: VAT_FRACTION_MESSAGE },
 )
 
 /** Time string (HH:MM or HH:MM:SS) */
-const timeString = z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, 'Expected HH:MM or HH:MM:SS time format')
+const timeString = clockTimeSchema
 
 /**
  * Periodisering of a cost: förutbetalda kostnader live on 17xx, upplupna
@@ -800,10 +831,11 @@ export const InvoiceQrModeSchema = z
 
 /**
  * Per-invoice VAT treatment (#2906). Omitted = the customer decides (create)
- * or the draft keeps what it has (edit); null clears. The two travel as a
- * pair: sending either replaces both. The rules live in
- * resolveInvoiceVatRules (lib/invoices/vat-rules.ts), applied by the shared
- * invoice builder; this is only the wire shape.
+ * or the draft keeps what it has (edit); null clears. The first two travel as
+ * a pair: sending either replaces both. vat_registration_id stands on its
+ * own (editedVatOverride). The rules live in resolveInvoiceVatRules
+ * (lib/invoices/vat-rules.ts), applied by the shared invoice builder; this
+ * is only the wire shape.
  */
 export const InvoiceVatOverrideShape = {
   vat_treatment: z
@@ -823,6 +855,14 @@ export const InvoiceVatOverrideShape = {
     .optional()
     .describe(
       'ISO 3166-1 alpha-2 country the GOODS are transported to. Setting it declares the invoice a supply of goods; alone it implies the treatment (SE = standard, another EU member state = reverse_charge, elsewhere = export). XI = Northern Ireland (inside the EU for goods). Omit for services.',
+    ),
+  // In small letters, as the database writes it: the rules compare ids.
+  vat_registration_id: uuid
+    .toLowerCase()
+    .nullable()
+    .optional()
+    .describe(
+      "The VAT registration in another country this invoice is made under (GET /vat/registrations). The invoice prints that number, its lines take that country's rates and book on the registration's accounts, and it is in neither the Swedish VAT return nor the EU sales list. vat_treatment is then read from that country and has to be sent: standard = its VAT, reverse_charge_domestic = the buyer owes the VAT there (0 %), reverse_charge with delivery_country = goods to another EU country, Sweden included (0 %), export with delivery_country = goods out of the EU (0 %). With standard, the invoice is in the currency of the registration. Needs the accrual method. Omitted, a new invoice is made under the Swedish number and an edited draft keeps the one it has; null = the Swedish number.",
     ),
 }
 
@@ -844,7 +884,8 @@ function uniqueRates(entries: ReadonlyArray<{ vat_rate: number }>, ctx: z.Refine
 export const SupplierVatBreakdownSchema = z
   .array(z.object({ vat_rate: vatRateDecimal, vat_amount: z.number() }).strict())
   .min(1)
-  .max(4)
+  // 0 and the ten rates a VAT registration in another country can have.
+  .max(11)
   .superRefine(uniqueRates)
 
 export const SelfBilledVatBreakdownSchema = z
@@ -857,6 +898,30 @@ export const SelfBilledVatBreakdownSchema = z
   .min(1)
   .max(4)
   .superRefine(uniqueRates)
+
+/**
+ * The buyers who share an invoice's skattereduktion. `id` names a
+ * stored buyer of the draft being edited, whose number is then kept when none
+ * is sent: the client never has it to send back.
+ */
+export const DeductionBuyersSchema = z
+  .array(
+    // strict: a misspelt share_percent must not become equal parts.
+    z.strictObject({
+      id: uuid.optional(),
+      // Only a list of one may leave it out (resolveDeductionBuyers).
+      name: z.string().trim().min(1, 'Ange namn för varje köpare').max(200).optional(),
+      personnummer: z.string().max(20).optional(),
+      share_percent: z
+        .number()
+        .positive()
+        .max(100)
+        .refine(atMostTwoDecimals, 'Högst två decimaler')
+        .nullish(),
+    }),
+  )
+  .min(1)
+  .max(DEDUCTION_BUYERS_MAX)
 
 const CreateInvoiceBaseSchema = z.object({
   customer_id: uuid,
@@ -920,6 +985,11 @@ const CreateInvoiceBaseSchema = z.object({
   // level: required when any ROT or grön teknik item is present (enforced via
   // rot-rut-rules.validateInvoice in the API).
   deduction_personnummer: z.string().max(20).optional(),
+  // The buyers who share the deduction, in place of deduction_personnummer:
+  // each becomes an ärende of their own in the begäran. The numbers are
+  // sealed like the one above; which buyers and shares hold together is
+  // resolveDeductionBuyers' rule (lib/invoices/deduction-buyers-stored.ts).
+  deduction_buyers: DeductionBuyersSchema.optional(),
   deduction_housing_designation: z.string().max(128).optional(),
   // Bostadsrätt: lägenhetsnummer + föreningens orgnr replace the
   // fastighetsbeteckning (Begaran.xsd: LagenhetsNr + BrfOrgNr). Stamped onto
@@ -1118,6 +1188,18 @@ export const InvoicePreviewSchema = z.object({
   // on its PDF, so the preview prints none either.
   is_late_interest_invoice: z.boolean().optional(),
   deduction_personnummer: z.string().max(20).nullish(),
+  // As typed so far: an unnamed or half-filled buyer previews, it is the save that refuses it.
+  deduction_buyers: z
+    .array(
+      z.object({
+        id: z.string().max(64).nullish(),
+        name: z.string().max(200).nullish(),
+        personnummer: z.string().max(20).nullish(),
+        share_percent: z.number().nullish(),
+      }),
+    )
+    .max(DEDUCTION_BUYERS_MAX)
+    .nullish(),
   deduction_housing_designation: z.string().max(128).nullish(),
   deduction_apartment_number: z.string().max(25).nullish(),
   deduction_brf_org_number: z.string().max(32).nullish(),
@@ -2155,6 +2237,13 @@ export const UpdateSupplierSchema = CreateSupplierSchema.partial().extend({
 // Supplier invoice schemas
 // ============================================================
 
+const REVERSE_CHARGE_RATE_MESSAGE =
+  'reverse_charge_rate must be 0.06, 0.12, or 0.25, or with vat_registration_id one of that registration\'s rates (0.21)'
+
+/** A fraction the field takes that is no Swedish rate. Anything else the field itself refused, in the same words. */
+const isForeignRate = (rate: number | null | undefined): boolean =>
+  rate != null && rate > 0 && rate < 1 && !SWEDISH_VAT_FRACTIONS.includes(rate)
+
 export const CreateSupplierInvoiceItemSchema = z.object({
   description: z.string().min(1, 'Item description is required'),
   amount: z.number().optional(),
@@ -2171,12 +2260,9 @@ export const CreateSupplierInvoiceItemSchema = z.object({
   // supplier charges no VAT (vat_rate stays 0); this is the Swedish statutory
   // rate the buyer self-assesses at: 25% huvudregel default, 12%/6% for
   // reduced-rated services (ML 6 kap 34 §). Must be a statutory rate.
-  reverse_charge_rate: z
-    .number()
-    .refine((r) => r === 0.06 || r === 0.12 || r === 0.25, {
-      message: 'reverse_charge_rate must be 0.06, 0.12, or 0.25',
-    })
-    .optional(),
+  // Under a VAT registration in another country (vat_registration_id) it is
+  // one of that registration's rates instead (addSwedishVatIssues).
+  reverse_charge_rate: z.number().gt(0, REVERSE_CHARGE_RATE_MESSAGE).lt(1, REVERSE_CHARGE_RATE_MESSAGE).optional(),
   // Begränsat avdrag under omvänd skattskyldighet (ML 2023:200 13 kap. 29 §,
   // e.g. blandad verksamhet): the share, 0 to 1, of the line's self-assessed
   // moms that is deducted as ingående moms (2645/2647, ruta 48). The output
@@ -2207,23 +2293,7 @@ export const CreateSupplierInvoiceItemSchema = z.object({
   // Dimensions PR7: per-item bag merged over the invoice's
   // default_dimensions on the expense line this item books to.
   dimensions: DimensionsBagSchema.optional(),
-}).refine(
-  (item) => {
-    if (item.vat_amount == null || item.vat_amount === 0) return true
-    const lineTotal = item.amount != null
-      ? item.amount
-      : (item.quantity ?? 1) * (item.unit_price ?? 0)
-    const vatRate = item.vat_rate ?? 0.25
-    if (Math.sign(item.vat_amount) !== Math.sign(lineTotal)) return false
-    // 1-öre tolerance covers POS rounding; anything beyond is an upstream bug
-    // or a client trying to inflate 2641 debit beyond the statutory ceiling.
-    return roundOre(Math.abs(item.vat_amount)) <= roundOre(Math.abs(netVat(lineTotal, vatRate)) + 0.01)
-  },
-  {
-    message: 'vat_amount must have the sign of the line and cannot exceed line_total × vat_rate',
-    path: ['vat_amount'],
-  },
-).superRefine((item, ctx) => {
+}).superRefine((item, ctx) => {
   validateAccrualPeriod(item, ctx)
   if (item.accrual_period_start || item.accrual_period_end) {
     for (const refusal of supplierLineAccrualRefusals(item)) {
@@ -2282,6 +2352,89 @@ function addSelfBillingNumberIssues(
   }
 }
 
+/**
+ * The VAT rules of an invoice for the Swedish return. An invoice under a VAT
+ * registration in another country has that country's rates and none of these:
+ * resolveRegistrationPurchase (lib/supplier-invoices/vat-registration.ts)
+ * holds it to its registration.
+ */
+function addSwedishVatIssues(
+  invoice: {
+    vat_treatment?: z.infer<typeof VatTreatmentSchema>
+    reverse_charge?: boolean
+    vat_breakdown?: z.infer<typeof SupplierVatBreakdownSchema>
+    items: ReadonlyArray<z.infer<typeof CreateSupplierInvoiceItemSchema>>
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const issue = (path: Array<string | number>, message: string) =>
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path, message })
+
+  // The per-item vat_amount ceiling can only assume 25 % when a line omits
+  // vat_rate: the invoice's vat_treatment, which actually decides the rate,
+  // is visible one level up (issue #2553). Two rules follow from it.
+  const treatment = invoice.vat_treatment
+  const deducts = treatmentDeductsInputVat(treatment)
+  const treatmentRate = defaultVatRateForTreatment(treatment)
+  if (invoice.vat_breakdown && (!deducts || invoice.reverse_charge === true || treatment === 'reverse_charge')) {
+    issue(['vat_breakdown'], 'vat_breakdown is only accepted on an invoice that charges Swedish VAT (not reverse charge, exempt or export)')
+  }
+  invoice.vat_breakdown?.forEach((entry, index) => {
+    if (isForeignRate(entry.vat_rate)) issue(['vat_breakdown', index, 'vat_rate'], VAT_FRACTION_MESSAGE)
+  })
+  invoice.items.forEach((item, index) => {
+    const lineTotal = item.amount != null
+      ? item.amount
+      : (item.quantity ?? 1) * (item.unit_price ?? 0)
+
+    if (item.vat_rate != null && !SWEDISH_VAT_FRACTIONS.includes(item.vat_rate)) {
+      if (isForeignRate(item.vat_rate)) issue(['items', index, 'vat_rate'], VAT_FRACTION_MESSAGE)
+      return
+    }
+    if (isForeignRate(item.reverse_charge_rate)) {
+      issue(['items', index, 'reverse_charge_rate'], REVERSE_CHARGE_RATE_MESSAGE)
+    }
+
+    if (item.vat_amount != null && item.vat_amount !== 0) {
+      // 1-öre tolerance covers POS rounding; anything beyond is an upstream bug
+      // or a client trying to inflate 2641 debit beyond the statutory ceiling.
+      const ceiling = Math.abs(netVat(lineTotal, item.vat_rate ?? 0.25))
+      if (
+        Math.sign(item.vat_amount) !== Math.sign(lineTotal) ||
+        roundOre(Math.abs(item.vat_amount)) > roundOre(ceiling + 0.01)
+      ) {
+        issue(['items', index, 'vat_amount'], 'vat_amount must have the sign of the line and cannot exceed line_total × vat_rate')
+      }
+    }
+
+    // 1. exempt / export: the supplier charges no Swedish moms (an exempt
+    //    supply is undantagen, ML 10 kap; an export purchase carries none
+    //    either), so no line may claim a rate or an amount. Without this the
+    //    line passed validation and the 0.25 column default booked input VAT
+    //    on 2641 that was never invoiced.
+    if (!deducts) {
+      if ((item.vat_rate ?? 0) !== 0) {
+        issue(['items', index, 'vat_rate'], `vat_treatment '${treatment}' carries no Swedish VAT: vat_rate must be 0 or omitted`)
+      }
+      if ((item.vat_amount ?? 0) !== 0) {
+        issue(['items', index, 'vat_amount'], `vat_treatment '${treatment}' carries no Swedish VAT: vat_amount must be 0 or omitted`)
+      }
+      return
+    }
+
+    // 2. A line that omits vat_rate is booked at the treatment's rate, so
+    //    that is the ceiling its manual vat_amount override has to respect:
+    //    on a reduced_12 invoice the item-level check would otherwise wave
+    //    through a 25 % override.
+    if (item.vat_amount == null || item.vat_rate != null) return
+    const maxVat = Math.abs(netVat(lineTotal, treatmentRate))
+    // Same 1-öre POS tolerance as the ceiling above.
+    if (roundOre(Math.abs(item.vat_amount)) > roundOre(maxVat + 0.01)) {
+      issue(['items', index, 'vat_amount'], `vat_amount cannot exceed line_total × the vat_treatment rate (${treatmentRate})`)
+    }
+  })
+}
+
 export const CreateSupplierInvoiceSchema = z.object({
   supplier_id: uuid,
   // Optional invoice PDF/image already stored in the WORM document archive.
@@ -2313,6 +2466,20 @@ export const CreateSupplierInvoiceSchema = z.object({
   // ruta 21). Omitted books services. Refused for any other supplier type or
   // without reverse charge (resolveSupplierInvoiceReverseChargeKind).
   reverse_charge_kind: z.enum(SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS).optional(),
+  // The company's VAT registration in another country the purchase is
+  // reported under, instead of the Swedish return, and the kind of purchase
+  // it is there (local_vat when left out). The registration's rates and
+  // accounts then decide the VAT, and vat_treatment, reverse_charge and
+  // reverse_charge_kind are left out (lib/supplier-invoices/vat-registration.ts).
+  vat_registration_id: uuid
+    .nullish()
+    .describe('The company\'s VAT registration in another country the purchase is reported under (GET /vat/registrations). Left out: the Swedish return.'),
+  registration_purchase: z
+    .enum(REGISTRATION_PURCHASES)
+    .nullish()
+    .describe(
+      'With vat_registration_id. local_vat (default): the supplier, or Customs on an import, charged the country\'s VAT. local_reverse_charge: bought in the country, the company owes the VAT. eu_acquisition: goods from another EU country, Sweden included. import: goods from outside the EU with the VAT on the country\'s return.',
+    ),
   payment_reference: z.string().optional(),
   notes: z.string().optional(),
   // Per-invoice öresavrundning toggle (display-only). Omitted → stored as null (off).
@@ -2345,63 +2512,7 @@ export const CreateSupplierInvoiceSchema = z.object({
   items: z.array(CreateSupplierInvoiceItemSchema).min(1, 'At least one item is required'),
 }).superRefine((invoice, ctx) => {
   addSelfBillingNumberIssues(invoice, ctx)
-
-  // The per-item vat_amount ceiling can only assume 25 % when a line omits
-  // vat_rate: the invoice's vat_treatment, which actually decides the rate,
-  // is visible one level up (issue #2553). Two rules follow from it.
-  const treatment = invoice.vat_treatment
-  const deducts = treatmentDeductsInputVat(treatment)
-  const treatmentRate = defaultVatRateForTreatment(treatment)
-  if (invoice.vat_breakdown && (!deducts || invoice.reverse_charge === true || treatment === 'reverse_charge')) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['vat_breakdown'],
-      message: 'vat_breakdown is only accepted on an invoice that charges Swedish VAT (not reverse charge, exempt or export)',
-    })
-  }
-  invoice.items.forEach((item, index) => {
-    const lineTotal = item.amount != null
-      ? item.amount
-      : (item.quantity ?? 1) * (item.unit_price ?? 0)
-
-    // 1. exempt / export: the supplier charges no Swedish moms (an exempt
-    //    supply is undantagen, ML 10 kap; an export purchase carries none
-    //    either), so no line may claim a rate or an amount. Without this the
-    //    line passed validation and the 0.25 column default booked input VAT
-    //    on 2641 that was never invoiced.
-    if (!deducts) {
-      if ((item.vat_rate ?? 0) !== 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['items', index, 'vat_rate'],
-          message: `vat_treatment '${treatment}' carries no Swedish VAT: vat_rate must be 0 or omitted`,
-        })
-      }
-      if ((item.vat_amount ?? 0) !== 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['items', index, 'vat_amount'],
-          message: `vat_treatment '${treatment}' carries no Swedish VAT: vat_amount must be 0 or omitted`,
-        })
-      }
-      return
-    }
-
-    // 2. A line that omits vat_rate is booked at the treatment's rate, so
-    //    that is the ceiling its manual vat_amount override has to respect:
-    //    on a reduced_12 invoice the item-level check would otherwise wave
-    //    through a 25 % override.
-    if (item.vat_amount == null || item.vat_rate != null) return
-    const maxVat = Math.abs(netVat(lineTotal, treatmentRate))
-    // Same 1-öre POS tolerance as the item-level refine.
-    if (roundOre(Math.abs(item.vat_amount)) > roundOre(maxVat + 0.01)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['items', index, 'vat_amount'],
-        message: `vat_amount cannot exceed line_total × the vat_treatment rate (${treatmentRate})`,
-      })
-    }
-  })
+  if (!invoice.vat_registration_id) addSwedishVatIssues(invoice, ctx)
 
   // Periodisering: a period that lies only in the invoice month books the
   // cost to 17xx and straight back in the same month, two verifikat that
@@ -3115,7 +3226,9 @@ export const DashboardCategorizeSchema = CategorizeTransactionSchema.safeExtend(
   confirm_filed_vat_period: z.boolean().optional(),
   /**
    * The codes the person confirmed after VOUCHER_NEEDS_CONFIRMATION: the row
-   * is dated after today (lib/transactions/dated-ahead-booking.ts).
+   * is dated after today (lib/transactions/dated-ahead-booking.ts), or
+   * deducts more than half the moms on leasing or hiring a personbil
+   * (lib/transactions/personbil-vat-booking.ts).
    */
   acknowledged_warnings: AcknowledgedWarningsSchema,
 })
@@ -3202,6 +3315,10 @@ export const BookWebshopOrderSchema = z.object({
     .regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z')
     .optional(),
   notes: z.string().max(2000).optional(),
+  // The order the dialog made its lines from (derivationFingerprint), so a
+  // store sync since then is refused. Required: a page loaded before the
+  // field existed is asked to load again.
+  order_fingerprint: z.string({ error: 'Ladda om sidan och bokför den igen' }).max(4000),
 })
 
 /**
@@ -3728,7 +3845,9 @@ export const BulkBookSchema = z
 export const DashboardBulkBookSchema = BulkBookSchema.safeExtend({
   confirm_filed_vat_period: z.boolean().optional(),
   // The answer to VOUCHER_NEEDS_CONFIRMATION: the rows' date is after today
-  // (lib/transactions/dated-ahead-booking.ts).
+  // (lib/transactions/dated-ahead-booking.ts), or the verifikat deducts more
+  // than half the moms on leasing or hiring a personbil
+  // (lib/transactions/personbil-vat-booking.ts).
   acknowledged_warnings: AcknowledgedWarningsSchema,
 })
 
@@ -3778,6 +3897,10 @@ export const MatchBatchSchema = z
     // without ever consulting the vouchers (same binding as
     // MatchInvoiceSchema.expected_journal_entry_id).
     expected_journal_entry_ids: z.array(uuid).max(10).optional(),
+    // Supplier batches: book past BANK_ROW_NAMES_OTHER_PAYMENT, as
+    // MatchSupplierInvoiceSchema.expected_payment_order_id. Bare in the MCP
+    // tool's listed schema, as the fee rows below.
+    expected_payment_order_id: z.string().refine((id) => uuid.safeParse(id).success, 'Must be a UUID').optional(),
     // A payment service's fee on the row (lib/bookkeeping/payout-fee-lines.ts):
     // a debit on a class 6 cost account, no VAT. The fee and debt rows are
     // bare in the MCP tool's listed schema (refinements, not regex or bounds,
@@ -3986,6 +4109,10 @@ export const MatchSupplierInvoiceSchema = z.object({
   // expected_journal_entry_id as on the customer match (accounted#58).
   force: z.boolean().optional(),
   expected_journal_entry_id: uuid.optional(),
+  // Book past BANK_ROW_NAMES_OTHER_PAYMENT: the payment order the refusal
+  // named, which the bank says the row pays, once a person has said otherwise
+  // (lib/payments/orders/row-names-payment.ts).
+  expected_payment_order_id: uuid.optional(),
 }).refine(forceNamesCandidate, FORCE_NAMES_CANDIDATE_ISSUE)
 
 // The Inkorg's "Registrera och koppla till betalningen": the inbox convert
@@ -5165,6 +5292,17 @@ export const ListVatRegistrationsQuerySchema = z.object({
     .describe('true also lists archived registrations. Default false.'),
 })
 
+/** GET /api/reports/vat-registration (and /xlsx) and reports.vat-registration. */
+export const VatRegistrationReportQuerySchema = z.object({
+  vat_registration_id: z.string().uuid().describe('The registration id (vat_registration_id from the registration list).'),
+  period_type: z
+    .enum(['monthly', 'quarterly', 'yearly'])
+    .optional()
+    .describe('How often the country\'s return is filed. Left out: monthly for France, quarterly for every other country.'),
+  year: z.coerce.number().int().min(2000).max(2100).describe('Calendar year.'),
+  period: z.coerce.number().int().min(1).max(12).describe('1-12 monthly, 1-4 quarterly, 1 yearly.'),
+})
+
 /**
  * A company's VAT registration in another country (vat-registrations.*): the
  * request of every door. The rules live in lib/vat/vat-registrations.ts.
@@ -5197,7 +5335,7 @@ export const UpdateVatRegistrationSchema = z
       .array(
         z.object({
           ...vatRegistrationAccount,
-          purpose: vatRegistrationPurpose.nullable().describe('What the account is for. null takes the account out of the registration.'),
+          purpose: vatRegistrationPurpose.nullable().describe("What the account is for. null takes the account out, and what is booked on it out of the country's report, earlier periods too: one that is only replaced stays with is_default false."),
         }),
       )
       .max(100)
@@ -5240,7 +5378,7 @@ export const BankLinkSchema = z
     allocations: z
       .array(z.object({ journal_entry_id: uuid, amount: z.number() }))
       .min(2)
-      .max(MAX_BANK_ROW_SPLIT)
+      .max(MAX_BANK_ROW_VOUCHER_LINKS)
       .optional(),
     // Settlement account being reconciled. The voucher must have a line on this
     // account and the transaction must belong to it. Defaults to '1930' in the
@@ -5550,6 +5688,9 @@ export const OpeningBalanceExecuteSchema = z.object({
     debit_amount: nonNegativeAmount,
     credit_amount: nonNegativeAmount,
   }).refine(isSingleSidedLine, SINGLE_SIDED_LINE_ISSUE)).min(2, 'At least two lines are required for double-entry'),
+  // Entered by hand in the wizard: the verifikat then does not say that it
+  // came from an Excel import, and class 0 and 9 accounts are refused.
+  without_file: z.boolean().optional(),
 })
 
 export const OpeningBalanceCorrectSchema = OpeningBalanceExecuteSchema.extend({
@@ -5965,6 +6106,12 @@ const EmployeeSchemaBase = z.object({
   // förening; the form is checked in employee-commands.ts. No default here
   // either.
   sports_compensation: z.boolean().optional(),
+  // A1 certificate from another country (migration 20261229034000,
+  // lib/salary/foreign-social-insurance.ts): its first and last day, both or
+  // neither. Pay for days it covers has no avgifter (FK131) and ordinary
+  // skatteavdrag. null clears.
+  foreign_social_insurance_from: saneIsoDate.nullable().optional(),
+  foreign_social_insurance_to: saneIsoDate.nullable().optional(),
 })
 
 export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) => {
@@ -5985,7 +6132,7 @@ export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) =
   if (data.salary_type === 'hourly' && (data.hourly_rate === undefined || data.hourly_rate === null || data.hourly_rate <= 0)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Timlön krävs och måste vara större än 0 för timlöneform',
+      message: 'Ange en timlön som är större än 0 för den som har timlön',
       path: ['hourly_rate'],
     })
   }
@@ -5994,7 +6141,7 @@ export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) =
   if (needsTaxTable(data) && !data.tax_table_number) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Skattetabell krävs för A-skatt anställda (baseras på folkbokföringskommun)',
+      message: 'Ange skattetabell för anställda med A-skatt (den följer folkbokföringskommunen)',
       path: ['tax_table_number'],
     })
   }
@@ -6054,6 +6201,10 @@ export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) =
 
   // Förhöjt skatteavdrag: kronor or percentage, never both.
   for (const issue of validateExtraTax(data)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message, path: [issue.field] })
+  }
+
+  for (const issue of validateForeignSocialInsurance(data)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message, path: [issue.field] })
   }
 
@@ -6147,14 +6298,14 @@ export const UpdateEmployeeSchema = EmployeeSchemaPatchBase.partial().superRefin
   if (data.salary_type === 'monthly' && data.monthly_salary !== undefined && (data.monthly_salary ?? 0) <= 0) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Månadslön måste vara större än 0 för månadslöneform',
+      message: 'Månadslönen måste vara större än 0 för den som har månadslön',
       path: ['monthly_salary'],
     })
   }
   if (data.salary_type === 'hourly' && data.hourly_rate !== undefined && (data.hourly_rate ?? 0) <= 0) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Timlön måste vara större än 0 för timlöneform',
+      message: 'Timlönen måste vara större än 0 för den som har timlön',
       path: ['hourly_rate'],
     })
   }
@@ -6163,14 +6314,14 @@ export const UpdateEmployeeSchema = EmployeeSchemaPatchBase.partial().superRefin
   if (data.salary_type === 'monthly' && !('monthly_salary' in data)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Månadslön måste anges vid byte till månadslöneform',
+      message: 'Ange månadslönen när du byter till månadslön',
       path: ['monthly_salary'],
     })
   }
   if (data.salary_type === 'hourly' && !('hourly_rate' in data)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Timlön måste anges vid byte till timlöneform',
+      message: 'Ange timlönen när du byter till timlön',
       path: ['hourly_rate'],
     })
   }
@@ -6237,6 +6388,14 @@ export const UpdateEmployeeSchema = EmployeeSchemaPatchBase.partial().superRefin
   // lib/salary/employee-update-rules.ts.
   for (const issue of validateExtraTax(data)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message, path: [issue.field] })
+  }
+
+  // A1 certificate: the pair is checkable here when the body carries both
+  // dates; one alone is checked on the merged row.
+  if (data.foreign_social_insurance_from !== undefined && data.foreign_social_insurance_to !== undefined) {
+    for (const issue of validateForeignSocialInsurance(data)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message, path: [issue.field] })
+    }
   }
 })
 
@@ -6477,7 +6636,7 @@ export const CreateShiftPremiumRuleSchema = z
     if (new Set(data.applies_to_employee_ids).size !== data.applies_to_employee_ids.length) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Samma anställd angiven flera gånger',
+        message: 'Samma anställd är angiven flera gånger',
         path: ['applies_to_employee_ids'],
       })
     }
@@ -6533,7 +6692,7 @@ export const UpdateShiftPremiumRuleSchema = z
     if (data.applies_to_employee_ids && new Set(data.applies_to_employee_ids).size !== data.applies_to_employee_ids.length) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Samma anställd angiven flera gånger',
+        message: 'Samma anställd är angiven flera gånger',
         path: ['applies_to_employee_ids'],
       })
     }
@@ -6819,6 +6978,8 @@ export const CreateEmployeeWorkedHoursReportSchema = z
     // The shift, for the shift-premium rules: both or neither, as in the calendar.
     start_time: clockTime.nullable().optional(),
     end_time: clockTime.nullable().optional(),
+    // Instead of them, a day whose break has a time: the shifts around it.
+    shifts: WorkedShiftsSchema.nullable().optional(),
     note: z.string().trim().max(500).nullable().optional(),
   })
   .refine((data) => (data.start_time == null) === (data.end_time == null), {
@@ -6976,15 +7137,17 @@ export const OpeningBalancesBulkSchema = z.object({
 export const UpsertWorkedDaySchema = z
   .object({
     work_date: isoDate,
-    // Omitted: one scheduled day of the employee (lib/salary/worked-days.ts).
+    // Omitted: what the shifts come to, else one scheduled day of the
+    // employee (lib/salary/worked-days.ts).
     hours: z.number().positive().max(24).optional(),
     notes: z.string().max(2000).optional(),
     salary_run_employee_id: uuid.optional(),
-    // Optional shift window. Feeds the shift-premium engine: without explicit
-    // times, the engine assumes a default 08:00-17:00 day shift. Either both
-    // fields are provided or neither.
+    // The shift, when it was one. Feeds the shift-premium engine: without
+    // times, the engine reads the day as 08:00-17:00. Both or neither.
     start_time: timeString.optional(),
     end_time: timeString.optional(),
+    // Instead of them, a day with a break or with several shifts.
+    shifts: WorkedShiftsSchema.optional(),
   })
   .refine(
     (data) => (data.start_time == null && data.end_time == null) || (data.start_time != null && data.end_time != null),
@@ -7007,7 +7170,9 @@ export const BatchUpsertWorkedDaysSchema = z
     // 100-row sanity cap: typical use is one pay period (~22 weekdays). A larger
     // value usually indicates the caller is iterating wrong.
     dates: z.array(isoDate).min(1).max(100),
-    // Omitted: one scheduled day of the employee.
+    // Of an ordinary date: with shifts, the night the clocks change has an hour
+    // more or less. Omitted: what the shifts come to, else one scheduled day of
+    // the employee.
     hours: z.number().positive().max(24).optional(),
     notes: z.string().max(2000).optional(),
     salary_run_employee_id: uuid.optional(),
@@ -7015,6 +7180,9 @@ export const BatchUpsertWorkedDaysSchema = z
     // neither; same fallback behaviour as the single-row endpoint.
     start_time: timeString.optional(),
     end_time: timeString.optional(),
+    // Instead of them, the shifts of each date. An empty list takes away the
+    // times the dates have; left out, each date keeps its own.
+    shifts: WorkedShiftsSchema.optional(),
   })
   .refine(
     (data) => (data.start_time == null && data.end_time == null) || (data.start_time != null && data.end_time != null),
@@ -7275,7 +7443,7 @@ export const CreateExpenseClaimSchema = z
     if (data.reverse_charge && data.lines) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Omvänd skattskyldighet bokförs på de genererade raderna: skicka antingen reverse_charge eller lines.',
+        message: 'Omvänd skattskyldighet bokförs på rader som skapas automatiskt: skicka antingen reverse_charge eller lines.',
         path: ['reverse_charge'],
       })
     }
@@ -7358,6 +7526,17 @@ export const CreateExpensePayoutSchema = z.object({
   payout_date: saneIsoDate,
   cash_account: z.string().regex(/^19\d{2}$/, 'Ange ett likvidkonto i 19xx-serien'),
   notes: z.string().trim().max(1000).optional(),
+})
+
+/** Registered utlägg marked paid by a verifikat already in the books (lib/expenses/expense-payout-link.ts). */
+export const LinkExpensePayoutSchema = z.object({
+  claim_ids: z.array(uuid).min(1).max(200),
+  journal_entry_id: uuid,
+})
+
+/** The verifikat those utlägg could be linked to: claim_ids as a comma-separated list. */
+export const ExpensePayoutLinkCandidatesQuerySchema = z.object({
+  claim_ids: z.string().transform((value) => value.split(',')).pipe(z.array(uuid).min(1).max(200)),
 })
 
 const mileageVehicleType = z.enum(['own_car', 'company_car_fossil', 'company_car_electric'])

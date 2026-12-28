@@ -59,7 +59,7 @@ export interface MailboxFile {
 export interface MailboxReceiver {
   /** Documents received at or after `since` (all of them when null), newest first or in any order. */
   listDocuments(account: ReceiveAccount, since: Date | null): Promise<MailboxDocumentSummary[]>
-  /** The document's metadata and its files (PDF and image parts only, in the provider's order). */
+  /** The document's metadata and its files (a PDF or an image, or one whose type does not say), in the provider's order. */
   getDocument(account: ReceiveAccount, ref: string): Promise<{ document: MailboxDocument; files: MailboxFile[] }>
 }
 

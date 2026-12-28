@@ -639,12 +639,12 @@ describe('commitPendingOperation: create_voucher', () => {
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
-  it('opening_balance: fails closed with 500 when the existing-IB check cannot run', async () => {
+  it('opening_balance: posts nothing and stays pending when the existing-IB check cannot run', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
     enqueue({ data: { period_start: '2026-01-01', name: '2026' }, error: null }) // fiscal_periods lookup
     enqueue({ data: null, error: { message: 'connection reset' } })
-    enqueue({ data: null, error: null }) // dispatcher's reject update
+    enqueue({ data: null, error: null }) // dispatcher: back to pending
 
     const op = makePendingOp({
       params: {
@@ -661,7 +661,7 @@ describe('commitPendingOperation: create_voucher', () => {
 
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
-    expect(result.http_status).toBe(500)
+    expect(result).toMatchObject({ http_status: 503, code: 'TRANSIENT_ERROR', operation_status: 'pending' })
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
@@ -2329,7 +2329,7 @@ describe('commitPendingOperation: reverse_entry', () => {
       })
 
       expect(result).toMatchObject({ status: 'failed', http_status: 409, code: 'SIE_IMPORT_UNFINISHED', operation_status: 'pending' })
-      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar än\./)
+      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar ännu\./)
       const updates = findCalls('pending_operations', 'update')
       expect(updates).toContainEqual([{ status: 'pending' }])
       expect(updates.some((args) => (args[0] as { status?: string }).status === 'rejected')).toBe(false)
@@ -2341,7 +2341,7 @@ describe('commitPendingOperation: reverse_entry', () => {
       const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op, { commitMethod: 'bulk_accept' })
 
       expect(result).toMatchObject({ status: 'rejected', code: 'SIE_IMPORT_UNFINISHED', operation_status: 'rejected' })
-      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar än\./)
+      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar ännu\./)
     })
   })
 

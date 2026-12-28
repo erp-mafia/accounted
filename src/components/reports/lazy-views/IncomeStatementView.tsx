@@ -138,6 +138,12 @@ export default function IncomeStatementView({ periodId, dateRange, dimensionFilt
       ))}
 
       <ResultLine label={NET_RESULT_LABEL} amount={data.net_result} />
+      {data.internal_accounting && (
+        <>
+          <ResultLine label={t('view_internal_accounting')} amount={data.internal_accounting.amount} />
+          <ResultLine label={t('view_result_with_internal_accounting')} amount={data.internal_accounting.result} />
+        </>
+      )}
     </div>
   )
 }

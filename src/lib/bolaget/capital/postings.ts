@@ -142,16 +142,6 @@ export function capitalBusinessEvent(args: Pick<PostCapitalEntryArgs, 'entryDate
   }
 }
 
-/**
- * Post one capital verifikat. The engine refuses an unbalanced entry, a
- * closed or locked period and a date behind the lock date; that refusal is
- * thrown as the engine's own error (a Swedish message through the error
- * registry), never worked around.
- */
-export async function postCapitalEntry(args: PostCapitalEntryArgs): Promise<JournalEntry> {
-  return postingPort.postJournalEntry(await capitalPosting(args))
-}
-
 /** The same verifikat as a draft, without a number, for a caller that names it on its own row before it is posted. */
 export async function draftCapitalEntry(args: PostCapitalEntryArgs): Promise<JournalEntry> {
   return postingPort.draftJournalEntry(await capitalPosting(args))

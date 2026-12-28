@@ -17,7 +17,7 @@ const source = fs.readFileSync(path.resolve(__dirname, '../FocusDecision.tsx'), 
 
 describe('Inkorg removal answer', () => {
   it('says Ta bort, the words of its own confirm dialog', () => {
-    expect(sv.inkorg.action_not_underlag).toBe('Ta bort ur Inkorgen')
+    expect(sv.inkorg.action_not_underlag).toBe('Ta bort från Inkorgen')
     expect(sv.inkorg.drop_confirm_title).toBe(`${sv.inkorg.action_not_underlag}?`)
     expect(en.inkorg.action_not_underlag).toBe('Remove from the Inbox')
     expect(en.inkorg.drop_confirm_title).toBe(`${en.inkorg.action_not_underlag}?`)
@@ -55,6 +55,18 @@ describe('Inkorg supplier invoice: where the accounts are changed', () => {
     expect(change).toBeGreaterThan(-1)
     expect(escape).toBeGreaterThan(change)
     expect(source).toMatch(/\{changesAccounts && \(\s*<button type="button" onClick=\{openPlanEditor\}/)
+  })
+
+  it('an account number typed in the category search leads to the same form, only where that form exists', () => {
+    expect(source).toContain('bookingLine?.(changesAccounts ? openPlanEditor : undefined)')
+    const stage = fs.readFileSync(path.resolve(__dirname, '../FocusStage.tsx'), 'utf8')
+    expect(stage).toContain('onChooseAccount={chooseAccount}')
+    for (const messages of [sv, en]) expect(messages.purchase_category_picker.choose_account).toContain('{account}')
+  })
+
+  it('Enter that confirms composed text in the category search does not lead there', () => {
+    const picker = fs.readFileSync(path.resolve(__dirname, '../../inbox/PurchaseCategoryPicker.tsx'), 'utf8')
+    expect(picker).toMatch(/function onKeyDown\([^)]*\) \{\s*(\/\/[^\n]*\n\s*)?if \(isComposingKey\(e\.nativeEvent\)\) return/)
   })
 
   it('the verifikat editor link says it makes no supplier invoice whenever the item is on its way to one', () => {

@@ -6,9 +6,9 @@
  * company's price today, and at the included amount, accepted by the person
  * who pressed (consent.ts). The press is stored as a
  * handled request (usage_requests), the record of who opened what and when,
- * any earlier request still unanswered is marked handled with it, the people
- * who decide get a receipt (charge-mails.ts), and support gets a notice with
- * nothing left to do. The same people turn it off again (closeUsageCharge).
+ * any earlier request still unanswered is marked handled with it, and the
+ * people who decide get a receipt (charge-mails.ts). Support is not mailed:
+ * nothing is left to do. The same people turn it off again (closeUsageCharge).
  *
  * Everyone else asks: the request is stored and mailed to the people who
  * decide, who open the charge themselves. A company without a payer, one
@@ -36,7 +36,7 @@ import type { CompanyRole } from '@/types'
 import { sendUsageChargeMail, sendUsageChargeReceipt } from './charge-mails'
 import { consentCovers, readOpenConsents, USAGE_CHARGE_TOO_OFTEN_SV, usageChargeTurnedOnTooOften } from './consent'
 import { countCompanyUsage, countCompanyWaitingUsage } from './counters'
-import { canTurnUsageChargeOff, formatOre, USAGE_GATED_KINDS, USAGE_GAUGE_KINDS, USAGE_INVOICE_LABELS, USAGE_PRICES, type UsageKind } from './kinds'
+import { canTurnUsageChargeOff, formatOre, USAGE_GATED_KINDS, USAGE_INVOICE_LABELS, USAGE_PRICES, type UsageKind } from './kinds'
 import { mayDecideUsageCharge, usageChargeContacts } from './openers'
 import { openUsageRequestedAt } from './open-request'
 import { readByraSubscriptions, readCompanyPayer, type ByraSubscription, type CompanyPayer } from './paying'
@@ -196,10 +196,8 @@ async function storeAndMailRequest(
   const instruction = 'Öppna avgiften för företaget och sätt handled_at på förfrågan:'
   const result = await emailService.sendEmail(
     usageMail(actor, input, facts, unitPrice, row.id, {
-      subject: USAGE_INVOICE_LABELS[input.kind],
-      who: 'Begärt av',
-      footerText: `${instruction}\n${openSql}`,
-      footerHtml: `<p>${instruction}</p><pre>${escapeHtml(openSql)}</pre>`,
+      text: `${instruction}\n${openSql}`,
+      html: `<p>${instruction}</p><pre>${escapeHtml(openSql)}</pre>`,
     }),
   )
   if (!result.success) {
@@ -233,8 +231,7 @@ function isUniqueViolation(error: unknown): boolean {
  * row per company and kind, and a row that covers today's price is never
  * closed, so two presses at once leave one of them open. Once the row is
  * written the charge is open and the answer says so, whatever happens to
- * the record of the press, the Peppol rule, the receipt and the notice to
- * support.
+ * the record of the press, the Peppol rule and the receipt.
  */
 async function openUsageCharge(
   service: SupabaseClient,
@@ -290,7 +287,6 @@ async function openUsageCharge(
   actor.log.info('usage charge opened', { requestId, kind, unitPriceOre: unitPrice, included })
   if (kind === 'peppol_addon') await applyPeppolPlanRuleNow(service, actor, now)
   await sendUsageChargeReceipt(service, actor, 'on', { kind, included, unitPriceOre: unitPrice }, payer)
-  await sendOpenedNotice(service, actor, input, payer, unitPrice, requestId)
   return { ok: true, data: { request_id: requestId, created_at: at, opened: true }, created: true }
 }
 
@@ -377,38 +373,6 @@ async function applyPeppolPlanRuleNow(service: SupabaseClient, actor: UsageReque
   }
 }
 
-/** A notice, not a question: the charge is open whatever happens to the mail. */
-async function sendOpenedNotice(
-  service: SupabaseClient,
-  actor: UsageRequestActor,
-  input: UsageRequestInput,
-  payer: CompanyPayer,
-  unitPrice: number,
-  requestId: string | null,
-): Promise<void> {
-  try {
-    const emailService = await getEmailService()
-    if (!emailService.isConfigured()) return
-    const facts = await readUsageFacts(service, actor.companyId, input.kind, payer, actor.log)
-    // The price as the stop says it (gate.ts): a kind counted as a state costs per month.
-    const monthly = USAGE_GAUGE_KINDS.has(input.kind)
-    const price = formatOre(unitPrice)
-    const terms = facts.included > 0 ? `${price} st${monthly ? ' i månaden' : ''} över ${facts.included} som ingår` : `${price} ${monthly ? 'i månaden' : 'st'}`
-    const footer = `Avgiften öppnades direkt: ${terms}. Inget att göra.`
-    const result = await emailService.sendEmail(
-      usageMail(actor, input, facts, unitPrice, requestId ?? '(inte sparad)', {
-        subject: `${USAGE_INVOICE_LABELS[input.kind]}, öppnat`,
-        who: 'Öppnat av',
-        footerText: footer,
-        footerHtml: `<p>${escapeHtml(footer)}</p>`,
-      }),
-    )
-    if (!result.success) actor.log.warn('usage charge notice not sent', { requestId, error: result.error ?? 'unknown' })
-  } catch (error) {
-    actor.log.warn('usage charge notice not sent', { requestId, error: error instanceof Error ? error.message : String(error) })
-  }
-}
-
 /** What support reads about a company's use of a kind: the company, the use so far against what is included, and who pays. */
 interface UsageFacts {
   company: { name: string | null; org_number: string | null } | null
@@ -483,21 +447,21 @@ function payerLine(payer: CompanyPayer | null, byraSubscription: ByraSubscriptio
   return payer.firstChargePending ? 'eget abonnemang, dras med första betalningen när provperioden slutar' : 'eget abonnemang'
 }
 
-/** The mail to support about a request or an opened charge: who, which company, the use so far, the price, who pays, and what to do. */
+/** The mail to support about a request: who, which company, the use so far, the price, who pays, and what to do. */
 function usageMail(
   actor: UsageRequestActor,
   input: UsageRequestInput,
   facts: UsageFacts,
   unitPrice: number | null,
   requestId: string,
-  parts: { subject: string; who: string; footerText: string; footerHtml: string },
+  footer: { text: string; html: string },
 ) {
   const { company, period, once, included, used, usedBefore, waiting } = facts
   const lines: Array<[string, string]> = [
     ['Företag', company?.name ?? '(namn saknas)'],
     ['Organisationsnummer', company?.org_number ?? '(saknas)'],
     ['Företags-id', actor.companyId],
-    [parts.who, actor.email ?? actor.userId],
+    ['Begärt av', actor.email ?? actor.userId],
     ['Tjänst', USAGE_INVOICE_LABELS[input.kind]],
     once ? ['Använt totalt', `${usedBefore + used} av ${included} som ingår`] : [`Använt ${period}`, `${used} av ${included} som ingår`],
     // Why a company with places left was stopped: documents out for signature hold them (gate.ts).
@@ -507,13 +471,13 @@ function usageMail(
     ['Förfrågan', requestId],
   ]
   const message = input.message ?? ''
-  const text = `${lines.map(([label, value]) => `${label}: ${value}`).join('\n')}${message ? `\n\nMeddelande:\n${message}` : ''}\n\n${parts.footerText}`
+  const text = `${lines.map(([label, value]) => `${label}: ${value}`).join('\n')}${message ? `\n\nMeddelande:\n${message}` : ''}\n\n${footer.text}`
   const html = `${lines.map(([label, value]) => `<p><strong>${escapeHtml(label)}:</strong> ${escapeHtml(value)}</p>`).join('')}${
     message ? `<hr /><p><strong>Meddelande:</strong></p><p>${escapeHtml(message).replace(/\n/g, '<br />')}</p>` : ''
-  }<hr />${parts.footerHtml}`
+  }<hr />${footer.html}`
   return {
     to: getSupportRecipientEmail(),
-    subject: `[${getBranding().appName.toLowerCase()} användning] ${parts.subject}: ${company?.name ?? actor.companyId}`,
+    subject: `[${getBranding().appName.toLowerCase()} användning] ${USAGE_INVOICE_LABELS[input.kind]}: ${company?.name ?? actor.companyId}`,
     html,
     text,
     replyTo: actor.email ?? undefined,

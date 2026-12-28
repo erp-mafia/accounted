@@ -76,8 +76,12 @@ describe('isFreshCopyEligible', () => {
     expect(isFreshCopyEligible(handMarked({ created_at: 'not a time' }), LINES, MARKED)).toBe(false)
   })
 
-  it('needs a manual mark, and refuses when an email went out or may have', () => {
+  it('needs a manual mark or a failed email, and refuses when an email went out or may have', () => {
     expect(isFreshCopyEligible(handMarked(), LINES, [])).toBe(false)
+    // The provider refused its only email: nothing reached the customer.
+    expect(isFreshCopyEligible(handMarked(), LINES, [{ status: 'failed' }])).toBe(true)
+    expect(isFreshCopyEligible(handMarked(), LINES, [{ status: 'failed' }, { status: 'pending' }])).toBe(false)
+    expect(isFreshCopyEligible(handMarked(), LINES, [{ status: 'failed' }, { status: 'sent' }])).toBe(false)
     expect(isFreshCopyEligible(handMarked(), LINES, [{ status: 'pending' }, ...MARKED])).toBe(false)
     expect(isFreshCopyEligible(handMarked(), LINES, [{ status: 'sent' }, ...MARKED])).toBe(false)
     // A failed email sent nothing.
@@ -102,7 +106,16 @@ describe('invoiceCopyEmail', () => {
   })
 
   it('renders afresh for an unpaid faktura marked sent by hand', () => {
-    expect(invoiceCopyEmail(invoice(), LINES, [row('d-1', 'marked_sent')])).toEqual({ source: 'rendered' })
+    expect(invoiceCopyEmail(invoice(), LINES, [row('d-1', 'marked_sent')])).toEqual({ source: 'rendered', firstEmail: false })
+    // Marked by hand after a failed email: the customer was handed the original.
+    expect(invoiceCopyEmail(invoice(), LINES, [row('d-2', 'marked_sent'), row('d-1', 'failed')])).toEqual({ source: 'rendered', firstEmail: false })
+  })
+
+  it('is the first email of an invoice whose only email failed before it left', () => {
+    expect(invoiceCopyEmail(invoice(), LINES, [row('d-1', 'failed', 'doc-1')])).toEqual({ source: 'rendered', firstEmail: true })
+    expect(invoiceCopyEmail(invoice({ status: 'overdue' }), LINES, [row('d-2', 'failed'), row('d-1', 'failed')])).toEqual({ source: 'rendered', firstEmail: true })
+    // A kreditfaktura keeps its own delivery retry.
+    expect(invoiceCopyEmail(invoice({ credited_invoice_id: 'orig' }), LINES, [row('d-1', 'failed')])).toBeNull()
   })
 
   it('gives no copy where the copy send refuses', () => {

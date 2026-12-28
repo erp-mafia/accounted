@@ -247,7 +247,7 @@ describe('switchBankFeedAccount', () => {
     [
       'the last account that is on',
       { accounts: [{ ...MAIN, enabled: false }, SAVINGS], cash: [cashRow(MAIN, '1930'), cashRow(SAVINGS, '1940')] },
-      'Koppla bort banken',
+      'Koppla från banken',
       'Disconnect the bank',
     ],
     ['a member', { role: 'member' }, 'ägare eller en administratör', 'owner or an administrator'],
@@ -279,7 +279,7 @@ describe('switchBankFeedAccount', () => {
       'the last account that is on',
       { accounts: [{ ...MAIN, enabled: false }, SAVINGS], cash: [cashRow(MAIN, '1930'), cashRow(SAVINGS, '1940')] },
       'ACC-SAVINGS',
-      { code: 'VALIDATION_ERROR', details: { reason: 'last_account' }, messageSv: expect.stringContaining('Koppla bort banken') },
+      { code: 'VALIDATION_ERROR', details: { reason: 'last_account' }, messageSv: expect.stringContaining('Koppla från banken') },
     ],
   ])('does not switch off %s', async (_name, options, uid, refusal) => {
     expect(await switchBankFeedAccount(setup(options), { connectionId: CONNECTION, uid, enabled: false })).toMatchObject({ ok: false, ...refusal })

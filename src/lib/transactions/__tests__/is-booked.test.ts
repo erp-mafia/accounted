@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, POSTGREST_MAX_ROWS } from '@/tests/helpers'
+import { createGatewaySupabase } from '@/tests/gateway-supabase'
 import {
   getPrimaryJournalEntryId,
   getLinkedJournalEntryIds,
@@ -109,6 +110,28 @@ describe('assertTransactionBookable', () => {
       ['source_type', 'bank_transaction'],
     ])
     expect(findCalls('journal_entries', 'in')).toEqual([['source_id', ['tx-1']], ['status', ['posted', 'reversed']]])
+  })
+
+  it('refuses a row split over as many verifikat as one answer holds, instead of failing on the length of the URL', async () => {
+    const entries = Array.from({ length: POSTGREST_MAX_ROWS }, (_, i) => ({
+      id: crypto.randomUUID(),
+      company_id: 'company-1',
+      status: 'posted',
+      source_type: 'manual',
+      source_id: null,
+      voucher_series: 'A',
+      voucher_number: i + 1,
+    }))
+    const { supabase, requestsTo } = createGatewaySupabase({ journal_entries: entries })
+
+    const verdict = await assertTransactionBookable(supabase, 'company-1', {
+      ...TX,
+      transaction_voucher_links: entries.map(({ id }) => ({ journal_entry_id: id, role: 'bank_line' })),
+    })
+
+    // Not 'read_error', the refusal of a read that failed.
+    expect(verdict).toMatchObject({ ok: false, via: 'link', journalEntryId: entries[0].id })
+    expect(requestsTo('journal_entries').length).toBeGreaterThan(1)
   })
 
   // #203: the claim after the posting never landed (the busy bank-account

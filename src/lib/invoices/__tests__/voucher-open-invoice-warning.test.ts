@@ -47,6 +47,18 @@ describe('openInvoiceVoucherWarning', () => {
     expect(queries).toEqual([])
   })
 
+  it("names a self-billed invoice by the customer's number", async () => {
+    answers.invoices = { data: [{ id: 'inv-1', invoice_number: null, external_invoice_number: 'S2263', currency: 'SEK' }], error: null }
+
+    const warning = await openInvoiceVoucherWarning(client(), 'company-1', {
+      entry_date: '2026-11-01',
+      lines: [line('1930', 12500, 0), line('1510', 0, 12500)],
+    })
+
+    expect(warning?.message_sv).toContain('kundfaktura S2263')
+    expect(warning?.message_en).toContain('S2263')
+  })
+
   it('warns when the credit on kundfordringar is exactly what an owed invoice has left', async () => {
     answers.invoices = { data: [{ id: 'inv-1', invoice_number: '1042', currency: 'SEK' }], error: null }
 

@@ -10,6 +10,7 @@ import {
   DialogTitle,
   holdEscapeWhileUnsaved,
   useEditedSinceOpen,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { LoadError } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -24,15 +25,15 @@ interface EditCustomerDialogProps {
   customerId: string
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** After a save: the dialog has closed, the cached register is refreshed next. */
-  onSaved?: () => void
+  /** After a save, with the card as saved: the dialog has closed, the cached register is refreshed next. */
+  onSaved?: (saved: Customer) => void
 }
 
 /**
  * The customer card's edit dialog, for every place a card is edited from (the
- * customer page, the invoice editor). Each opening reads the full row by id,
- * never a list row a host happens to hold: the form saves every field, so a
- * column missing from its starting values would be cleared
+ * customer page, the invoice editor, the credit note). Each opening reads the
+ * full row by id, never a list row a host happens to hold: the form saves
+ * every field, so a column missing from its starting values would be cleared
  * (lib/customers/customer-form-initial-data.ts).
  *
  * The X always closes it. Esc and a click beside it close it only until
@@ -76,7 +77,7 @@ function EditCustomerBody({
 }: {
   customerId: string
   onClose: () => void
-  onSaved?: () => void
+  onSaved?: (saved: Customer) => void
 }) {
   const t = useTranslations('customer_detail')
   const tCommon = useTranslations('common')
@@ -86,6 +87,9 @@ function EditCustomerBody({
   const [loadFailed, setLoadFailed] = useState(false)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [isUpdating, setIsUpdating] = useState(false)
+  // A refused save says so beside the form's Spara (FormSubmitRow), never in
+  // a toast; the body mounts per opening, so no open flag.
+  const [failure, fail] = useDialogFailure()
 
   useEffect(() => {
     let cancelled = false
@@ -104,6 +108,7 @@ function EditCustomerBody({
   }, [customerId, loadAttempt])
 
   async function handleUpdate(data: CreateCustomerInput) {
+    fail(null)
     setIsUpdating(true)
     try {
       const response = await fetch(`/api/customers/${encodeURIComponent(customerId)}`, {
@@ -115,35 +120,28 @@ function EditCustomerBody({
       if (!response.ok) {
         // The server's sentence says why (a duplicate org number, a field it
         // refused), not only that it failed.
-        toast({
-          title: t('update_failed_title'),
-          description: await getResponseErrorMessage(response, 'customer', errorLocale),
-          variant: 'destructive',
-        })
+        fail(`${t('update_failed_title')}: ${await getResponseErrorMessage(response, 'customer', errorLocale)}`)
         return
       }
+      const { data: saved } = (await response.json()) as { data: Customer }
 
       toast({
         title: t('updated_title'),
         description: data.name,
       })
       onClose()
-      onSaved?.()
+      onSaved?.(saved)
       // Every customer picker reads the cached register: refresh it now.
       void invalidateReferenceData('ref:customers')
     } catch (error) {
-      toast({
-        title: t('update_failed_title'),
-        description: getErrorMessage(error, { context: 'customer', locale: errorLocale, fallback: t('retry') }),
-        variant: 'destructive',
-      })
+      fail(`${t('update_failed_title')}: ${getErrorMessage(error, { context: 'customer', locale: errorLocale, fallback: t('retry') })}`)
     } finally {
       setIsUpdating(false)
     }
   }
 
   if (customer) {
-    return <CustomerForm onSubmit={handleUpdate} isLoading={isUpdating} initialData={customerFormInitialData(customer)} />
+    return <CustomerForm onSubmit={handleUpdate} isLoading={isUpdating} initialData={customerFormInitialData(customer)} failure={failure} />
   }
   if (loadFailed) {
     return (

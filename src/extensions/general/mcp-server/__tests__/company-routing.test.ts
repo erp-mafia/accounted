@@ -114,6 +114,7 @@ describe('MCP company routing', () => {
       companyId: OTHER_COMPANY_ID,
       // No companies embed in this mock: the display name falls back to the id.
       companyName: OTHER_COMPANY_ID,
+      orgNumber: null,
       role: 'admin',
       isDefault: false,
       keyAccess: 'write',
@@ -156,6 +157,7 @@ describe('MCP company routing', () => {
     ).resolves.toEqual({
       companyId: DEFAULT_COMPANY_ID,
       companyName: DEFAULT_COMPANY_ID,
+      orgNumber: null,
       role: 'owner',
       isDefault: true,
       keyAccess: 'write',
@@ -265,6 +267,7 @@ describe('MCP company routing', () => {
     const context = {
       companyId: OTHER_COMPANY_ID,
       companyName: 'Other AB',
+      orgNumber: null,
       role: 'viewer' as const,
       isDefault: false,
       keyAccess: 'write' as const,
@@ -290,6 +293,7 @@ describe('MCP company routing', () => {
     const context = {
       companyId: OTHER_COMPANY_ID,
       companyName: 'Other AB',
+      orgNumber: null,
       role: 'viewer' as const,
       isDefault: false,
       keyAccess: 'write' as const,
@@ -304,7 +308,7 @@ describe('MCP company routing', () => {
   })
 
   it.each(['owner', 'admin', 'member'] as const)('lets a %s through on every scope', (role) => {
-    const context = { companyId: OTHER_COMPANY_ID, companyName: 'Other AB', role, isDefault: false, keyAccess: 'write' as const }
+    const context = { companyId: OTHER_COMPANY_ID, companyName: 'Other AB', orgNumber: null, role, isDefault: false, keyAccess: 'write' as const }
     for (const scope of ALL_SCOPES) {
       expect(() => assertMcpCompanyWriteAccess(context, scope)).not.toThrow()
     }
@@ -313,7 +317,7 @@ describe('MCP company routing', () => {
   it.each(['owner', 'admin', 'member'] as const)(
     'refuses every write scope for a %s in a company the connection may only read',
     (role) => {
-      const context = { companyId: OTHER_COMPANY_ID, companyName: 'Other AB', role, isDefault: false, keyAccess: 'read' as const }
+      const context = { companyId: OTHER_COMPANY_ID, companyName: 'Other AB', orgNumber: null, role, isDefault: false, keyAccess: 'read' as const }
       for (const scope of ALL_SCOPES) {
         if (isTenantWriteScope(scope)) {
           expect(() => assertMcpCompanyWriteAccess(context, scope)).toThrow(
@@ -331,7 +335,7 @@ describe('MCP company routing', () => {
   )
 
   it('limits an invoicer to the customer, invoice and article scopes, read or write', () => {
-    const context = { companyId: OTHER_COMPANY_ID, companyName: 'Other AB', role: 'invoicer' as const, isDefault: false, keyAccess: 'write' as const }
+    const context = { companyId: OTHER_COMPANY_ID, companyName: 'Other AB', orgNumber: null, role: 'invoicer' as const, isDefault: false, keyAccess: 'write' as const }
     const allowed = ['customers:read', 'customers:write', 'invoices:read', 'invoices:draft', 'invoices:write', 'articles:read', 'articles:write']
     for (const scope of ALL_SCOPES) {
       if (allowed.includes(scope)) {
@@ -351,6 +355,7 @@ describe('MCP company routing', () => {
     const context = {
       companyId: OTHER_COMPANY_ID,
       companyName: 'Other AB',
+      orgNumber: null,
       role: 'viewer' as const,
       isDefault: false,
       keyAccess: 'read' as const,

@@ -131,16 +131,28 @@ describe('server instructions survive a client that cuts at 4096 characters', ()
     expect(simple).not.toContain('gnubok_run_across_companies')
   })
 
-  // A multi-company integrator checks which company a result is for; the
-  // dispatcher puts it in _meta.company only when the key reaches several
-  // companies (company-echo-dispatch.test.ts), so only those connections are told.
-  it('tells a multi-company connection where the company of a result is', () => {
+  // An integrator checks which company a result is for. The dispatcher puts it
+  // in _meta.company on every company-scoped result when the key reaches
+  // several companies (company-echo-dispatch.test.ts), and on proposals and
+  // writes only when it works on one (pinned-connection.test.ts).
+  it('tells each connection which results name their company', () => {
     const multi = render({ toolNamespace: 'accounted', isAnonymous: false, canApprove: true, approvalView: false, ...COMPANY_MODES['multi, default company'] }).full
     const simple = render({ toolNamespace: 'accounted', isAnonymous: false, canApprove: true, approvalView: false, ...COMPANY_MODES['simple, one company'] }).full
     const pinned = render({ toolNamespace: 'accounted', isAnonymous: false, canApprove: true, approvalView: false, ...COMPANY_MODES.pinned }).full
-    expect(multi).toContain('the company it ran for in result._meta.company ({company_id, name, is_default}), also through accounted_call_tool and accounted_stage_tool')
-    expect(multi).toContain('structuredContent keeps the tool\'s own outputSchema shape without it')
-    expect(simple).not.toContain('_meta.company')
-    expect(pinned).not.toContain('_meta.company')
+    for (const text of [multi, simple, pinned]) {
+      expect(text).toContain('the company it ran for in result._meta.company ({company_id, name, org_number, is_default}), also through accounted_call_tool and accounted_stage_tool')
+      expect(text).toContain('structuredContent keeps the tool\'s own outputSchema shape without it')
+    }
+    expect(multi).toContain('a company-scoped tools/call result carries the company')
+    for (const text of [simple, pinned]) expect(text).toContain('a company-scoped proposal or write (never a read) carries the company')
+  })
+
+  // One connection per company: naming the company on the call is what stops
+  // a write through the wrong one, so the rule has to survive the cut.
+  it.each(['pinned', 'simple, one company'])('%s: the head says that company_id on a write is a check', (mode) => {
+    const { head, reference } = render({ toolNamespace: 'accounted', isAnonymous: false, canApprove: true, approvalView: false, ...COMPANY_MODES[mode] })
+    expect(head).toContain('Its proposals and writes answer with the company (name, org_number)')
+    expect(head).toContain("pass company_id on each: naming another company is refused; use that company's connection")
+    expect(reference).toContain('company_id is accepted on every company-scoped tool here although the schemas leave it out')
   })
 })

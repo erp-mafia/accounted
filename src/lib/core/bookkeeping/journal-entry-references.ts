@@ -4,6 +4,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { dbError } from '@/lib/errors/db-error'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
+import { invoiceNumberOf, type InvoiceNumbers } from '@/lib/bookkeeping/invoice-number'
 import { NON_ISSUED_INVOICE_STATUSES_FILTER } from '@/lib/bookkeeping/matchable-statuses'
 import { bookedTripCounts } from '@/lib/core/documents/mileage-underlag'
 import { paymentUnderlagDocuments } from '@/lib/core/documents/payment-underlag'
@@ -29,11 +30,11 @@ export interface UnderlagReference {
   type: UnderlagReferenceType
   id: string
   /**
-   * invoice_number / supplier_invoice_number, the salary run's period as
-   * `YYYY-MM`, or for 'mileage' the number of booked körjournal trips behind
-   * the verifikat (its id is then the verifikat's own): the UI builds the
-   * label from this. NULL for a supplier invoice without the supplier's
-   * number.
+   * The invoice's number (invoiceNumberOf) / supplier_invoice_number, the
+   * salary run's period as `YYYY-MM`, or for 'mileage' the number of booked
+   * körjournal trips behind the verifikat (its id is then the verifikat's
+   * own): the UI builds the label from this. NULL for a supplier invoice
+   * without the supplier's number.
    */
   number: string | null
   /**
@@ -66,9 +67,8 @@ export interface UnderlagReference {
  */
 const SALARY_RUN_ENTRY_TYPE = 'salary_payment'
 
-interface InvoiceRow {
+interface InvoiceRow extends InvoiceNumbers {
   id: string
-  invoice_number: string
 }
 
 interface SupplierInvoiceRow {
@@ -125,21 +125,21 @@ export async function getJournalEntryUnderlagReferences(
   journalEntryId: string,
 ): Promise<UnderlagReference[]> {
   // --- Customer invoices ---------------------------------------------------
-  const invoices = new Map<string, string>()
+  const invoices = new Map<string, string | null>()
 
   // Direct link (faktureringsmetod registration, or invoices.journal_entry_id).
   // Issued invoices only: a draft or cancelled invoice is no underlag, and the
   // verifikat page counts these references as underlag (same verdict as the
   // missing-underlag surfaces: NON_ISSUED_INVOICE_STATUSES).
   const directInvoices = await fetchAllRows<InvoiceRow>(({ from, to }) =>
-    supabase.from('invoices').select('id, invoice_number')
+    supabase.from('invoices').select('id, invoice_number, external_invoice_number')
       .eq('company_id', companyId).eq('journal_entry_id', journalEntryId)
       .not('status', 'in', NON_ISSUED_INVOICE_STATUSES_FILTER)
       .order('id', { ascending: true }).range(from, to),
   )
 
   for (const inv of (directInvoices ?? []) as InvoiceRow[]) {
-    invoices.set(inv.id, inv.invoice_number)
+    invoices.set(inv.id, invoiceNumberOf(inv))
   }
 
   // Payment rows (kontantmetod inbetalning, partial payments) → invoice_payments.
@@ -158,14 +158,14 @@ export async function getJournalEntryUnderlagReferences(
   // which the gateway refuses past its limit.
   for (const ids of chunk(Array.from(paymentInvoiceIds), LINK_LOOKUP_CHUNK)) {
     const paidInvoices = await fetchAllRows<InvoiceRow>(({ from, to }) =>
-      supabase.from('invoices').select('id, invoice_number')
+      supabase.from('invoices').select('id, invoice_number, external_invoice_number')
         .eq('company_id', companyId).in('id', ids)
         .not('status', 'in', NON_ISSUED_INVOICE_STATUSES_FILTER)
         .order('id', { ascending: true }).range(from, to),
     )
 
     for (const inv of (paidInvoices ?? []) as InvoiceRow[]) {
-      invoices.set(inv.id, inv.invoice_number)
+      invoices.set(inv.id, invoiceNumberOf(inv))
     }
   }
 
@@ -411,6 +411,19 @@ export const INVOICE_SOURCED_ENTRY_TYPES: ReadonlySet<string> = new Set([
   'reminder_fee',
 ])
 
+/**
+ * The same for supplier_invoices (supplier credit notes are rows there too):
+ * the verifikat that book the purchase itself. A payment
+ * (`supplier_invoice_paid`) has the invoice as its source as well, but books
+ * no purchase, so it is no explanation of one.
+ */
+export const SUPPLIER_INVOICE_PURCHASE_TYPES: ReadonlySet<string> = new Set([
+  'supplier_invoice_registered',
+  'supplier_invoice_cash_payment',
+  'supplier_invoice_privately_paid',
+  'supplier_credit_note',
+])
+
 /** Ids per PostgREST `.in()` filter: the one slice size, ID_READ_CHUNK. */
 export const LINK_LOOKUP_CHUNK = ID_READ_CHUNK
 
@@ -427,6 +440,14 @@ export interface ExplainableJournalEntry {
 
 /** Literal select for the parent rows the chain walk fetches. */
 const CHAIN_COLUMNS = 'id, source_type, source_id, reverses_id, correction_of_id'
+
+/** The two ways a register is linked to the entries that book its documents. */
+interface RegisterLinks {
+  /** Entries whose source_id is the document. */
+  sourceTypes: ReadonlySet<string>
+  /** Documents whose own columns name the entry, by entry id. */
+  linkedTo: (journalEntryIds: string[]) => Promise<Map<string, string[]>>
+}
 
 /**
  * Which register invoices explain each of the given journal entries, through
@@ -463,6 +484,56 @@ export async function getInvoicesExplainingJournalEntries(
   companyId: string,
   entries: readonly ExplainableJournalEntry[],
 ): Promise<Map<string, string[]>> {
+  return documentsExplaining(supabase, companyId, entries, {
+    sourceTypes: INVOICE_SOURCED_ENTRY_TYPES,
+    linkedTo: (ids) => getInvoiceReferencesForJournalEntries(supabase, companyId, ids),
+  })
+}
+
+/**
+ * Which supplier invoices (and supplier credit notes) book the purchase in
+ * each of the given journal entries: getInvoicesExplainingJournalEntries for
+ * the other register, by the same three links. The register's own columns are
+ * supplier_invoices.registration_journal_entry_id and, for an invoice booked
+ * whole when it was paid, payment_journal_entry_id.
+ */
+export async function getSupplierInvoicesExplainingJournalEntries(
+  supabase: SupabaseClient,
+  companyId: string,
+  entries: readonly ExplainableJournalEntry[],
+): Promise<Map<string, string[]>> {
+  return documentsExplaining(supabase, companyId, entries, {
+    sourceTypes: SUPPLIER_INVOICE_PURCHASE_TYPES,
+    linkedTo: async (ids) => {
+      const [registered, paid] = await Promise.all([
+        fetchAllRows<{ id: string; registration_journal_entry_id: string }>(({ from, to }) =>
+          supabase.from('supplier_invoices').select('id, registration_journal_entry_id')
+            .eq('company_id', companyId).in('registration_journal_entry_id', ids)
+            .order('id', { ascending: true }).range(from, to),
+        ),
+        fetchAllRows<{ id: string; payment_journal_entry_id: string }>(({ from, to }) =>
+          supabase.from('supplier_invoices').select('id, payment_journal_entry_id')
+            .eq('company_id', companyId).in('payment_journal_entry_id', ids)
+            .is('registration_journal_entry_id', null)
+            .order('id', { ascending: true }).range(from, to),
+        ),
+      ])
+      const links = new Map<string, string[]>()
+      const add = (entryId: string, invoiceId: string) => links.set(entryId, [...(links.get(entryId) ?? []), invoiceId])
+      for (const row of registered) add(row.registration_journal_entry_id, row.id)
+      for (const row of paid) add(row.payment_journal_entry_id, row.id)
+      return links
+    },
+  })
+}
+
+/** The walk both registers share: see getInvoicesExplainingJournalEntries. */
+async function documentsExplaining(
+  supabase: SupabaseClient,
+  companyId: string,
+  entries: readonly ExplainableJournalEntry[],
+  register: RegisterLinks,
+): Promise<Map<string, string[]>> {
   const result = new Map<string, string[]>()
   if (entries.length === 0) return result
 
@@ -496,7 +567,7 @@ export async function getInvoicesExplainingJournalEntries(
   for (let hop = 0; frontier.length > 0; hop++) {
     const unresolved: ExplainableJournalEntry[] = []
     for (const entry of frontier) {
-      if (entry.source_id && INVOICE_SOURCED_ENTRY_TYPES.has(entry.source_type ?? '')) {
+      if (entry.source_id && register.sourceTypes.has(entry.source_type ?? '')) {
         assign(entry.id, [entry.source_id], 0)
       } else {
         unresolved.push(entry)
@@ -504,7 +575,7 @@ export async function getInvoicesExplainingJournalEntries(
     }
 
     for (const ids of chunk(unresolved.map((e) => e.id), LINK_LOOKUP_CHUNK)) {
-      const refs = await getInvoiceReferencesForJournalEntries(supabase, companyId, ids)
+      const refs = await register.linkedTo(ids)
       for (const [entryId, invoiceIds] of refs) assign(entryId, invoiceIds, 0)
     }
 

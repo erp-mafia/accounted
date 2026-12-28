@@ -8,6 +8,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { BuildingLibraryIcon, PlusIcon } from '@/components/icons'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
+import { SplitButton } from '@/components/ui/split-button'
 import { Button } from '@/components/ui/button'
 import { BankMark } from '@/components/banks/BankMark'
 import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
@@ -28,29 +29,25 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { parsePaymentSigningReturn, stripPaymentSigningReturn, type PaymentSigningReturn } from '@/lib/payments/orders/return-url'
 import { ApprovePaymentOrdersDialog } from './ApprovePaymentOrdersDialog'
+import { LooksPaidLines } from './LooksPaidLines'
+import { PaymentOrderStatusMark } from './PaymentOrderStatusMark'
 import { ResolvePaymentOrderDialog } from './ResolvePaymentOrderDialog'
-import { SalaryPaidLines } from './SalaryPaidLines'
 import { SignPaymentOrdersDialog } from './SignPaymentOrdersDialog'
 import { RequestSigningLinkButton, RequestSigningLinkDialog, SigningLinkRowNote } from './RequestSigningLinkDialog'
 import { listOpenSigningLinks, openLinksByOrder, type OpenSigningLink } from './signing-links-client'
 import {
-  bankSilentSince,
   byPaymentDay,
   canCancel,
   countersignOrders,
   debitTotals,
-  listedStatus,
   needsResolution,
   PAYMENT_ORDER_SECTIONS,
-  PAYMENT_ORDER_STATUS_BADGE,
+  paymentOrderNotes,
   sectionOf,
-  shownRefusalCode,
   signAgainOrders,
   type PaymentOrderSection,
 } from './payment-order-status'
 import {
-  providerCodeText,
-  signingFailureText,
   cancelPaymentOrder,
   fetchCompanyVerification,
   fetchPaymentsAvailability,
@@ -364,11 +361,6 @@ export function PaymentOrdersPage() {
     refresh()
   }
 
-  const statusLabel = (status: string) => {
-    const key = `status_${status}`
-    return tStatus.has(key) ? tStatus(key) : status
-  }
-
   const loading = orders === null || availability === null
   const hasOrders = (orders?.length ?? 0) > 0
 
@@ -411,16 +403,13 @@ export function PaymentOrdersPage() {
       help={<HelpPopover>{t('help_body')}</HelpPopover>}
       action={
         available && canWrite ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="toolbar" variant="outline" onClick={() => setEnteringPayment(true)}>
-              <PlusIcon className="h-4 w-4" />
-              {t('new_manual_payment')}
-            </Button>
-            <Button size="toolbar" variant="outline" onClick={() => setPayingSkattekonto(true)}>
-              <PlusIcon className="h-4 w-4" />
-              {t('new_skattekonto_payment')}
-            </Button>
-          </div>
+          <SplitButton
+            variant="outline"
+            options={[
+              { key: 'payment', label: t('new_manual_payment'), icon: PlusIcon, onSelect: () => setEnteringPayment(true) },
+              { key: 'skattekonto', label: t('new_skattekonto_payment'), icon: PlusIcon, onSelect: () => setPayingSkattekonto(true) },
+            ]}
+          />
         ) : undefined
       }
     />
@@ -447,15 +436,12 @@ export function PaymentOrdersPage() {
   }
 
   const filesSection = (
-    <section className="space-y-3">
-      <h2 className="text-xs font-medium text-muted-foreground">{t('files_heading')}</h2>
-      <p className="text-[13px] text-muted-foreground">
-        {t('files_body')}{' '}
-        <Link href="/supplier-invoices/payment-files" className={QUIET_LINK_CLASS}>
-          {t('files_link')}
-        </Link>
-      </p>
-    </section>
+    <p className="text-[13px] text-muted-foreground">
+      {t('files_body')}{' '}
+      <Link href="/supplier-invoices/payment-files" className={QUIET_LINK_CLASS}>
+        {t('files_link')}
+      </Link>
+    </p>
   )
 
   return (
@@ -558,8 +544,8 @@ export function PaymentOrdersPage() {
               {section === 'in_progress' && rows.some((o) => o.signing_stopped) && (
                 <AttnLine>{t('signing_stopped_hint', { count: rows.filter((o) => o.signing_stopped).length })}</AttnLine>
               )}
-              {/* Hem asks nobody to sign a salary that has left another way (unsigned-payments.ts): why it still stands here is said here. */}
-              <SalaryPaidLines salaries={rows} />
+              {/* What looks paid already. Hem asks nobody to sign a salary that has left another way (unsigned-payments.ts): why it still stands here is said here. */}
+              <LooksPaidLines payments={rows} />
               <div className="-mx-2 overflow-x-auto">
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
@@ -575,13 +561,10 @@ export function PaymentOrdersPage() {
                   </thead>
                   <tbody className="stagger-enter">
                     {rows.map((order) => {
-                      const shownStatus = listedStatus(order)
-                      const variant = PAYMENT_ORDER_STATUS_BADGE[shownStatus]
                       const held = needsResolution(order)
                       // The day the bank is asked to pay is not the day the invoice falls due.
                       const dueDate = order.supplier_invoice?.due_date
                       const invoiceDue = dueDate ? t('invoice_due', { date: formatDate(dueDate) }) : null
-                      const silentSince = bankSilentSince(order)
                       const checked = selected.has(order.id)
                       const canPick = isToSign && canWrite && available && selectable(order)
                       // The payee warning, the status and the row's actions are
@@ -602,30 +585,12 @@ export function PaymentOrdersPage() {
                         )
                       const looksPaid = order.looks_paid && (
                         <Badge variant="warning" className="ml-2 font-normal">
-                          {tStatus('salary_looks_paid_badge')}
+                          {tStatus('looks_paid_badge')}
                         </Badge>
                       )
                       const statusContent = showStatus && (
                         <>
-                          {held ? (
-                            <Badge variant="warning" className="font-normal">
-                              {tStatus('status_outcome_unknown')}
-                            </Badge>
-                          ) : order.bank_confirming ? (
-                            <Badge variant="outline" className="font-normal">
-                              {tStatus('status_bank_confirming')}
-                            </Badge>
-                          ) : order.signing_stopped ? (
-                            <Badge variant="warning" className="font-normal">
-                              {tStatus('status_signing_stopped')}
-                            </Badge>
-                          ) : variant ? (
-                            <Badge variant={variant} className="font-normal">
-                              {order.sign_second ? tStatus('status_awaiting_second_signer_here') : statusLabel(shownStatus)}
-                            </Badge>
-                          ) : (
-                            <span className="text-muted-foreground">{statusLabel(shownStatus)}</span>
-                          )}
+                          <PaymentOrderStatusMark order={order} />
                           {order.approval_note && (
                             <span className="ml-2 inline-block max-w-[16rem] truncate align-bottom text-xs text-muted-foreground" title={order.approval_note} data-ph-mask="">
                               {t('approval_note', { note: order.approval_note })}
@@ -640,26 +605,8 @@ export function PaymentOrdersPage() {
                       // phone, else a line of its own under the label. That cell
                       // takes no width (max-w-0), so the line runs on under the
                       // other columns and never pushes the amount and the actions
-                      // out of view. The bank's reason for a refused payment also
-                      // says who closed it and why it was never signed.
-                      const refusal = shownRefusalCode(order)
-                      const cancelledBy = order.status === 'cancelled' && !refusal ? order.cancelled_by : null
-                      const signingFailure = refusal ? null : order.last_signing_failure
-                      const notes = showStatus && (refusal || cancelledBy || signingFailure || silentSince) && (
-                        <>
-                          {refusal && <span>{providerCodeText(tStatus, refusal) ?? refusal}</span>}
-                          {cancelledBy && <span>{tStatus(`cancelled_by_${cancelledBy}`)}</span>}
-                          {signingFailure && (
-                            <span>
-                              {tStatus(order.status === 'awaiting_second_signer' ? 'last_countersigning_failed' : 'last_signing_failed', {
-                                date: formatDate(signingFailure.at),
-                                reason: signingFailureText(tStatus, signingFailure.code),
-                              })}
-                            </span>
-                          )}
-                          {silentSince && <span>{tStatus('bank_silent_since', { date: formatDate(silentSince) })}</span>}
-                        </>
-                      )
+                      // out of view.
+                      const notes = showStatus ? paymentOrderNotes(tStatus, order).map((note) => <span key={note}>{note}</span>) : []
                       const actions = canWrite && (
                         <>
                           {order.status === 'draft' && available && (
@@ -744,7 +691,7 @@ export function PaymentOrdersPage() {
                               {notes}
                               {canWrite && <span className={cn('flex flex-wrap items-center gap-x-4 gap-y-1', HOVER_REVEAL_CLASS)}>{actions}</span>}
                             </span>
-                            {notes && <span className="mt-1 hidden w-[36rem] flex-wrap gap-x-2 text-xs text-muted-foreground sm:flex">{notes}</span>}
+                            {notes.length > 0 && <span className="mt-1 hidden w-[36rem] flex-wrap gap-x-2 text-xs text-muted-foreground sm:flex">{notes}</span>}
                           </td>
                           <td className={cn(TD_CLASS, 'hidden whitespace-nowrap tabular-nums sm:table-cell')}>
                             {payeeLabel(order)}

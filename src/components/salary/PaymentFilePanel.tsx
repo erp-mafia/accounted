@@ -68,6 +68,12 @@ interface PaymentFilePanelProps {
    */
   settled?: boolean
   /**
+   * Somebody's salary has not gone out. The settled line then leaves the
+   * download to the fold, beside the list of whom the file pays: it is
+   * everyone on the run.
+   */
+  notPaidOut?: boolean
+  /**
    * Betala via banken is the run's way to pay (the header's action): the
    * file is the other way, one line that folds the panel out.
    */
@@ -102,6 +108,7 @@ export function PaymentFilePanel({
   fileAccount,
   readOnly,
   settled,
+  notPaidOut,
   folded,
   onDownloaded,
 }: PaymentFilePanelProps) {
@@ -482,7 +489,7 @@ export function PaymentFilePanel({
       <>
         <span className="text-muted-foreground" aria-hidden>·</span>
         <span className="tabular-nums text-muted-foreground">{formatDate(paymentFileGeneratedAt)}</span>
-        {!readOnly && (
+        {!readOnly && !notPaidOut && (
           <>
             <span className="text-muted-foreground" aria-hidden>·</span>
             <Button

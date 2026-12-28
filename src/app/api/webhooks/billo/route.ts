@@ -16,7 +16,11 @@ export const maxDuration = 60
  *
  * No session: authenticity is the Standard Webhooks signature (webhook-id,
  * webhook-timestamp, webhook-signature) with the secret our webhook was
- * registered with (BILLO_WEBHOOK_SECRET), over the raw body.
+ * registered with (BILLO_WEBHOOK_SECRET), over the raw body. Billo's
+ * specification names the secret itself as the key, and a Standard Webhooks
+ * library as the way to check it, which decodes the secret first: either
+ * reading is accepted. With the decoded one alone every delivery was refused
+ * and each document waited for the sweep.
  *
  * Only PartnerDocumentReceived is acted on: the document is filed after the
  * response (Billo retries five times over six hours, so the answer stays
@@ -38,9 +42,15 @@ export async function POST(request: Request) {
     id: request.headers.get('webhook-id'),
     timestamp: request.headers.get('webhook-timestamp'),
     signature: request.headers.get('webhook-signature'),
+    acceptLiteralSecret: true,
   })
   if (!verified) {
-    log.warn('billo webhook signature refused')
+    const signedAt = Number(request.headers.get('webhook-timestamp') ?? Number.NaN)
+    log.warn('billo webhook signature refused', {
+      hasId: request.headers.has('webhook-id'),
+      ageSeconds: Number.isFinite(signedAt) ? Math.round(Date.now() / 1000 - signedAt) : null,
+      versions: (request.headers.get('webhook-signature') ?? '').split(/\s+/).filter(Boolean).map((part) => part.split(',')[0].slice(0, 8)),
+    })
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   }
 

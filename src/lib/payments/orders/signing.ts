@@ -44,7 +44,8 @@
  *   - An order going back to approved, or final, while the bank still holds a
  *     payment for it. When a signing cannot go on, the payments already
  *     created are cancelled at the bank first, and only a confirmed cancel
- *     releases an order (release.ts). An order whose cancel is not confirmed
+ *     releases an order, or in a signing refused for good a payment the bank
+ *     had ended itself (release.ts). An order whose cancel is not confirmed
  *     stays submitted with its payment id, for the status poll or a person.
  *   - BankID for an invoice that no longer needs paying: the claim and the
  *     restart re-check the invoices under lock, and BankID starts only after
@@ -75,9 +76,10 @@ import { openPaymentsDoor } from './switched-on'
 import { crossBorderPaymentsAdmitted } from './pilot'
 import { abroadQuoteLapsed, isAbroadOrder, loadAbroadPayees, quoteAbroadOrder } from './cross-border'
 import { NORDEA_PLUSGIRO_ACCOUNT_REQUIRED, needsPlusgiroAccount } from '@/lib/payments/nordea-giro'
+import { domesticAccountReference } from '@/lib/payments/account-message'
 import { domesticAccountPayeeName } from '@/lib/payments/nordea-payee-name'
 import type { ForeignPayee } from '@/lib/payments/supplier-payee'
-import { swedbankClearingMissesFifthDigit } from '@/lib/payments/swedbank'
+import { payeeAccountTooLong, swedbankClearingMissesFifthDigit } from '@/lib/payments/swedbank'
 import { paymentSigningReturnUrl } from './return-url'
 import { viaCanonicalOrigin } from '@/lib/connect/return-bounce'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
@@ -96,8 +98,9 @@ import { recordVerificationCheck } from './verification-record'
 import { verificationRequiredFor } from './readiness'
 import { buildPartyContext, ownerSignsAccount, type SignerInput } from './party'
 import { paymentAccountContext } from './debtor'
-import { cancelForClosedInvoice, endFailedSigning, ordersAlreadyBooked, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
-import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
+import { PERMANENT_SIGNING_FAILURES } from './failed-payment-reason'
+import { cancelForClosedInvoice, endFailedSigning, ordersAlreadyBooked, releaseKeptPayment, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
+import { secondSignatureHere, secondSignatureOpen, secondSignatureViaApi } from './second-signature'
 import { logPaymentOrderEvents, sanitizedProviderMessage, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
 
 /** BankID in our screen (same_device, qr) or on the bank's own page (redirect). */
@@ -181,26 +184,6 @@ export interface SigningView {
 export const FOLLOW_BANK_CONFIRMATION_MS = 5 * 60_000
 
 /**
- * Codes after which signing again cannot help: the person lacks the rights
- * or an agreement at the bank, the bank refused for good, or the way out is
- * in the online bank (the provider's documented action). Mirrored in
- * components/payments/payment-order-status.ts.
- */
-export const PERMANENT_SIGNING_FAILURES: ReadonlySet<string> = new Set([
-  'PSU_RIGHTS_MISSING',
-  'PSU_CREDENTIALS_INVALID',
-  'PSU_OPEN_BANKING_RIGHTS_MISSING',
-  'BANK_AGREEMENT_MISSING',
-  'PAYMENT_PRODUCT_AGREEMENT_MISSING',
-  'BANKID_NOT_ACTIVATED',
-  'BANKID_EXTENDED_USE_REQUIRED',
-  'KYC_INVALID',
-  'TPP_KYC_INVALID',
-  'AMOUNT_LIMITATION_CONTROL_FAILED',
-  'SCA_REDIRECT_UNSUPPORTED',
-])
-
-/**
  * A payment the bank takes no more BankID on: the person is told to cancel it
  * under Betalningar and pay again. Also detail.code of the event that ends
  * its signing (endUnrepeatableSigning).
@@ -274,6 +257,7 @@ function instructionFor(order: PaymentOrderRow, attempt: number, abroad: AbroadS
         }
     }
   })()
+  const toSwedishAccount = order.payee_type === 'bank_account' || (order.payee_type === 'iban' && !abroad)
   return {
     endToEndId: order.end_to_end_id,
     attempt,
@@ -282,7 +266,10 @@ function instructionFor(order: PaymentOrderRow, attempt: number, abroad: AbroadS
     requestedExecutionDate: order.requested_execution_date,
     debtor: { iban: order.debtor_snapshot.iban ?? null, bban: order.debtor_snapshot.bban ?? null, currency: order.debtor_snapshot.currency },
     payee,
-    reference: { type: order.reference_type, value: order.reference },
+    reference: {
+      type: order.reference_type,
+      value: toSwedishAccount ? domesticAccountReference(order, order.debtor_snapshot.bic) : order.reference,
+    },
     ...(abroad ? { fxQuoteId: abroad.fxQuoteId } : {}),
   }
 }
@@ -327,6 +314,9 @@ function createRefusalCode(code: string, order: PaymentOrderRow): string {
 /** A Swedbank clearing with four digits, paid from a bank that needs all five (swedbankClearingMissesFifthDigit). */
 export const SWEDBANK_CLEARING_FIVE_DIGITS = 'SWEDBANK_CLEARING_FIVE_DIGITS'
 
+/** An account with more digits than the accounts at its bank have (payeeAccountTooLong). */
+export const PAYEE_ACCOUNT_TOO_LONG = 'PAYEE_ACCOUNT_TOO_LONG'
+
 /**
  * Why the paying bank would refuse this order's payee as stored, known
  * before the bank is asked; null when nothing here stands in the way.
@@ -334,6 +324,7 @@ export const SWEDBANK_CLEARING_FIVE_DIGITS = 'SWEDBANK_CLEARING_FIVE_DIGITS'
 function payeeRefusalCode(order: PaymentOrderRow, payerBic: string): string | null {
   if (needsPlusgiroAccount(order.payee_type, order.debtor_snapshot)) return NORDEA_PLUSGIRO_ACCOUNT_REQUIRED
   if (order.payee_type === 'bank_account' && swedbankClearingMissesFifthDigit(order.payee_clearing, order.payee_account, payerBic)) return SWEDBANK_CLEARING_FIVE_DIGITS
+  if (order.payee_type === 'bank_account' && payeeAccountTooLong(order.payee_clearing, order.payee_account)) return PAYEE_ACCOUNT_TOO_LONG
   return null
 }
 
@@ -367,19 +358,6 @@ function isCreateUnfinished(order: PaymentOrderRow): boolean {
 /** A payment the bank holds for another signatory, in its signing. */
 function awaitsSecondSigner(order: PaymentOrderRow): boolean {
   return order.status === 'awaiting_second_signer' && Boolean(order.provider_payment_id)
-}
-
-/**
- * A second signature started since the signing's last BankID finalised
- * (startSecondSignature): the batch's current authorisation is the other
- * signatory's, and the poll follows it. The batch stays
- * awaiting_second_signer throughout; a finalised poll sets signed_at, a
- * failed one clears signing_started_at (no BankID runs any more).
- */
-function secondSignatureOpen(batch: PaymentOrderBatchRow): boolean {
-  if (batch.status !== 'awaiting_second_signer' || !batch.provider_authorisation_id || !batch.signing_started_at) return false
-  const signedAt = batch.signed_at ? Date.parse(batch.signed_at) : Number.NEGATIVE_INFINITY
-  return Date.parse(batch.signing_started_at) > signedAt
 }
 
 /** The batch status a finalised BankID leaves, from where the signing's payments stand at the bank. */
@@ -777,7 +755,8 @@ async function beginSca(
     const permanent = PERMANENT_SIGNING_FAILURES.has(code)
     if (permanent) {
       // Signing again cannot help: the payments are cancelled at the bank and
-      // the orders go back to approved, to be paid another way or by another signer.
+      // the orders go back to approved, to be paid another way, by another
+      // signer, or once the person has raised a limit at the bank.
       await stopSigning(ctx, provider, party, current, code)
     }
     const answer = code === 'SCA_REDIRECT_UNSUPPORTED' ? 'PAYMENT_SIGNING_REDIRECT_UNSUPPORTED' : readFailure(error)
@@ -882,8 +861,9 @@ async function createBasket(
     )
   } catch (error) {
     // A basket nobody signs is harmless; the payments in it are cancelled.
-    await stopSigning(ctx, provider, party, batch, `BASKET_${errorCodeOf(error)}`)
-    return { ok: false, outcome: { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error) } } }
+    const code = errorCodeOf(error)
+    await stopSigning(ctx, provider, party, batch, PERMANENT_SIGNING_FAILURES.has(code) ? code : `BASKET_${code}`)
+    return { ok: false, outcome: { ok: false, code: readFailure(error), details: { provider_code: code } } }
   }
   const { data: withBasket } = await writer
     .from('payment_order_batches')
@@ -1043,8 +1023,10 @@ async function sendAndSign(
       const outcome = providerWriteOutcome(error)
       const code = outcome === 'refused' ? createRefusalCode(errorCodeOf(error), order) : errorCodeOf(error)
       ctx.log.warn('payment creation at the bank failed', { orderId: order.id, code, outcome })
+      // Refused for the signer, the agreement or a limit: nothing in the payment is wrong, so no order of the signing ends for it.
+      const refusedForGood = outcome === 'refused' && PERMANENT_SIGNING_FAILURES.has(code)
       if (outcome === 'unknown') await holdOutcomeUnknown(writer, ctx, batch.id, order, code)
-      else if (outcome === 'refused') await failOrder(writer, ctx, batch.id, order, code, sanitizedProviderMessage(error))
+      else if (outcome === 'refused' && !refusedForGood) await failOrder(writer, ctx, batch.id, order, code, sanitizedProviderMessage(error))
       else {
         await releasePaymentOrder(writer, ctx, {
           companyId: ctx.companyId,
@@ -1052,11 +1034,11 @@ async function sendAndSign(
           batchId: batch.id,
           providerPaymentId: null,
           providerStatus: null,
-          reason: 'CREATE_NOT_SENT',
+          reason: refusedForGood ? code : 'CREATE_NOT_SENT',
           errorCode: code,
         })
       }
-      await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED', new Set([order.id]))
+      await stopSigning(ctx, provider, party, batch, refusedForGood ? code : 'SIGNING_STOPPED', new Set([order.id]))
       return { ok: false, code: createFailure(outcome), details: { provider_code: code, payment_order_id: order.id } }
     }
     if (!(await storeProviderPayment(writer, ctx, batch.id, order, created))) {
@@ -1322,6 +1304,16 @@ async function withSigningAsItStands(ctx: OperationContext, batchId: string, ref
 }
 
 /**
+ * A signing started again and refused for good is over, as after a first
+ * start: the refusal carries what the bank still holds of it, if anything, so
+ * the screen never says that all of it waits to be signed again.
+ */
+async function refusedAgain(ctx: OperationContext, batchId: string, outcome: OperationOutcome<SigningView>): Promise<OperationOutcome<SigningView>> {
+  if (outcome.ok || !PERMANENT_SIGNING_FAILURES.has(String(outcome.details?.provider_code))) return outcome
+  return withSigningAsItStands(ctx, batchId, outcome)
+}
+
+/**
  * A number the person typed is remembered once the bank accepted a signing
  * start with it, so their next payment in this company asks for nothing. Best effort: a failed
  * write costs one more typing, never the signing. Never on the payment
@@ -1392,7 +1384,7 @@ export async function restartPaymentSigning(
   // before anything is read or moved.
   const abroad = waiting.some(isAbroadOrder)
   let plan = await planSigning(provider, built.ctx, waiting.length, input.method, abroad)
-  if (!plan.ok) return plan.outcome
+  if (!plan.ok) return refusedAgain(ctx, batch.id, plan.outcome)
   const ret: SigningReturnOrigin | null = input.returnOrigin ? { origin: input.returnOrigin, path: input.returnPath ?? null } : null
   if (plan.method === 'redirect' && !ret) return RETURN_ORIGIN_REQUIRED
   const party = { ...built, ctx: planParty(built.ctx, plan) }
@@ -1410,7 +1402,7 @@ export async function restartPaymentSigning(
       state = await provider.getPaymentState(party.ctx, order.provider_payment_id as string, order.provider_payment_product ?? 'domestic')
     } catch (error) {
       // Not knowing where a payment stands holds the whole signing.
-      return { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error), payment_order_id: order.id } }
+      return refusedAgain(ctx, batch.id, { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error), payment_order_id: order.id } })
     }
     if (state.status === 'cancelled') {
       await releasePaymentOrder(writer, ctx, {
@@ -1422,7 +1414,7 @@ export async function restartPaymentSigning(
         reason: 'BANK_REPORTS_CANCELLED',
       })
     } else if (state.status !== 'submitted' && state.status !== 'awaiting_signature') {
-      await applyProviderState(writer, order, state, ctx.userId, ctx.log)
+      if (!(await releaseKeptPayment(writer, ctx, order, state))) await applyProviderState(writer, order, state, ctx.userId, ctx.log)
     } else if (unpayable.has(order.id)) {
       await cancelForClosedInvoice(writer, ctx, provider, party.ctx, order)
     }
@@ -1434,7 +1426,7 @@ export async function restartPaymentSigning(
   if (still.length !== waiting.length) {
     // Fewer payments than planned for: the basket rules are checked again for what is left.
     plan = await planSigning(provider, party.ctx, still.length, input.method, abroad)
-    if (!plan.ok) return plan.outcome
+    if (!plan.ok) return refusedAgain(ctx, batch.id, plan.outcome)
   }
   const { data: rebatch, error } = await writer.rpc('rebatch_payment_orders_for_signing', {
     p_company_id: ctx.companyId,
@@ -1464,7 +1456,7 @@ export async function restartPaymentSigning(
   await tellClaimed(ctx, input.onClaimed, next.id)
   if (!moved.same && next.signing_target === 'basket') {
     const withBasket = await createBasket(ctx, provider, party.ctx, next, moved.orders)
-    if (!withBasket.ok) return withBasket.outcome
+    if (!withBasket.ok) return refusedAgain(ctx, next.id, withBasket.outcome)
     next = withBasket.batch
   }
   const started = await beginSca(ctx, provider, party.ctx, next, plan.method, ret)
@@ -1474,7 +1466,7 @@ export async function restartPaymentSigning(
   if (batch.provider_authorisation_id && isStaleAuthorisationRefusal(started)) {
     return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, next, plan.method, ret, started, input), built)
   }
-  if (started.details?.authorisation_exists !== true) return started
+  if (started.details?.authorisation_exists !== true) return refusedAgain(ctx, next.id, started)
   // It refuses for one that is not made anew that way. While the start that
   // made it may still be under way, or its BankID open, it is waited out.
   const underWay: SigningRefusal = { ...started, code: 'PAYMENT_ORDER_CREATE_IN_PROGRESS' }
@@ -1640,7 +1632,7 @@ async function recreateAfterExpiredSigning(
     })),
     ctx.log,
   )
-  return sendAndSign(ctx, provider, party, { batch: claimed.batch, orders: claimed.orders }, method, ret)
+  return refusedAgain(ctx, claimed.batch.id, await sendAndSign(ctx, provider, party, { batch: claimed.batch, orders: claimed.orders }, method, ret))
 }
 
 /**

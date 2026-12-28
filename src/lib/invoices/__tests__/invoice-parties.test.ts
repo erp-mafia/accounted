@@ -136,6 +136,15 @@ describe('invoicePartiesVerdict', () => {
     })
   })
 
+  it('names both parties on a sale made under a VAT registration in another country, whatever the amount', () => {
+    const dutch = makeInvoice({ total: 100, currency: 'EUR', vat_treatment: 'foreign_registration' })
+    const buyer = makeCustomer({ ...noAddress, customer_type: 'eu_business', country: 'NL' })
+    expect(invoicePartiesVerdict(dutch, buyer, seller)).toBe('buyer_missing')
+    expect(invoicePartiesVerdict(dutch, makeCustomer({ customer_type: 'eu_business', country: 'NL' }), seller)).toBe('ok')
+    // A private person is still not asked for.
+    expect(invoicePartiesVerdict(makeInvoice({ ...dutch, items: [] }), privatePerson, seller)).toBe('ok')
+  })
+
   describe('a private buyer (10 and 11 §§)', () => {
     it('asks nothing of an invoice to a private person', () => {
       const bare = makeCompanySettings({ ...noAddress, vat_registered: true })

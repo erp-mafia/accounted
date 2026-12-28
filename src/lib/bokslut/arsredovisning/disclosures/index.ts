@@ -12,7 +12,10 @@
  */
 import type { AccountingFramework } from '@/types'
 import type { AnnualReportComplianceIssue } from '../compliance-types'
+import type { NoteEntry } from '../types'
 import { answeredInK3Editor } from './editor-model'
+import type { DisclosureFacts } from './facts'
+import { K2_REQUIREMENTS, type K2DisclosureFacts } from './k2'
 import { K3_LEASING_REQUIREMENTS } from './k3-leasing'
 import { K3_MINDRE_REQUIREMENTS } from './k3-mindre'
 import type {
@@ -25,7 +28,8 @@ import type {
 } from './types'
 
 export type * from './types'
-export { collectDisclosureFacts, temporaryDifferenceSignals, type DisclosureFacts, type FinanceLeaseFact, type LeasedAssetsFact } from './facts'
+export { K2_REQUIREMENTS, type K2DisclosureFacts } from './k2'
+export { collectDisclosureFacts, revaluationReserveChanged, temporaryDifferenceSignals, type DisclosureFacts, type FinanceLeaseFact, type LeasedAssetsFact } from './facts'
 
 /** Every requirement the product knows, in document order within each placement. */
 // The key ratio definitions close note 1, as in Bolagsverket's K3 example 1:
@@ -46,6 +50,9 @@ export const K3_EDITOR_CODES: ReadonlySet<string> = new Set(
   DISCLOSURE_REQUIREMENTS.filter(answeredInK3Editor).map((requirement) => requirement.code),
 )
 
+/** The completeness codes of the notes a K2 year's person writes (k2.ts). */
+export const K2_EDITOR_CODES: ReadonlySet<string> = new Set(K2_REQUIREMENTS.map((requirement) => requirement.code))
+
 /** The requirements for a framework and size class. */
 export function requirementsFor(framework: AccountingFramework, size: DisclosureSize): DisclosureRequirement[] {
   return DISCLOSURE_REQUIREMENTS.filter((r) => r.frameworks.includes(framework) && r.sizes.includes(size))
@@ -58,7 +65,11 @@ function hasText(answer: DisclosureAnswer): boolean {
 }
 
 /** Whether what the requirement asks for (beyond "does it apply") is given. */
-function contentGiven(requirement: DisclosureRequirement, answer: DisclosureAnswer, ctx: DisclosureContext): boolean {
+function contentGiven<Facts>(
+  requirement: DisclosureRequirement<Facts>,
+  answer: DisclosureAnswer,
+  ctx: DisclosureContext<Facts>,
+): boolean {
   // A generated requirement is met unless the books say the generator
   // could not produce it (satisfiedByFacts false).
   if (requirement.producer === 'generated') return requirement.satisfiedByFacts?.(ctx) ?? true
@@ -79,7 +90,10 @@ function contentGiven(requirement: DisclosureRequirement, answer: DisclosureAnsw
 }
 
 /** Evaluate one requirement. */
-export function evaluateRequirement(requirement: DisclosureRequirement, ctx: DisclosureContext): DisclosureEvaluation {
+export function evaluateRequirement<Facts = DisclosureFacts>(
+  requirement: DisclosureRequirement<Facts>,
+  ctx: DisclosureContext<Facts>,
+): DisclosureEvaluation {
   const answer = ctx.answers[requirement.id] ?? EMPTY
   const applicability = requirement.applicability(ctx)
   const base = {
@@ -144,8 +158,50 @@ export function evaluateDisclosures(ctx: DisclosureContext): DisclosureEvaluatio
   return requirementsFor(ctx.framework, ctx.size).map((requirement) => evaluateRequirement(requirement, ctx))
 }
 
+/** The notes a K2 year owes that only the person can write (k2.ts), evaluated: empty when the books ask for none. */
+export function evaluateK2Disclosures(ctx: { facts: K2DisclosureFacts; answers: DisclosureAnswers }): DisclosureEvaluation[] {
+  return K2_REQUIREMENTS.map((requirement) =>
+    evaluateRequirement(requirement, { framework: 'k2', size: 'smaller', ...ctx }),
+  ).filter((evaluation) => evaluation.status !== 'not_applicable')
+}
+
+/**
+ * The notes the matrix prints: each met note's title over its text, with the
+ * concept the iXBRL document tags it with and, for a note of figures, its
+ * table and comment (note-figures.ts). Numbered where they are put in order
+ * (k3-note-order.ts).
+ */
+export function disclosureNotes(evaluations: readonly DisclosureEvaluation[]): NoteEntry[] {
+  return evaluations.flatMap((e) =>
+    e.placement === 'note' && e.status === 'met' && e.content
+      ? [
+          {
+            number: 0,
+            title: e.title,
+            body: e.content,
+            ...(e.concept ? { concept: e.concept } : {}),
+            ...(e.figures ? { figures: e.figures } : {}),
+          },
+        ]
+      : [],
+  )
+}
+
+/**
+ * Where the one-page view answers a requirement of each framework: its
+ * editor (K3DisclosureEditor), under the heading it has there, which saves
+ * with its own button.
+ */
+const ANSWERED_ON_ONE_PAGE: Readonly<Record<AccountingFramework, string>> = {
+  k2: 'Skriv texten under Noter att skriva och klicka på Spara noterna.',
+  k3: 'Svara under K3-upplysningar och klicka på Spara K3-upplysningar.',
+}
+
 /** Completeness issues: one error per requirement that is missing or not supported. */
-export function disclosureIssues(evaluations: readonly DisclosureEvaluation[]): AnnualReportComplianceIssue[] {
+export function disclosureIssues(
+  evaluations: readonly DisclosureEvaluation[],
+  framework: AccountingFramework = 'k3',
+): AnnualReportComplianceIssue[] {
   return evaluations
     .filter((e) => e.status === 'missing' || e.status === 'unsupported')
     .map((e) => ({
@@ -153,16 +209,11 @@ export function disclosureIssues(evaluations: readonly DisclosureEvaluation[]): 
       severity: 'error' as const,
       section: e.placement === 'management_report' ? ('management_report' as const) : ('notes' as const),
       message: e.message ?? `${e.title}: uppgift saknas.`,
-      // Where the one-page view answers it: its K3 editor, headed
-      // K3-upplysningar, which saves with its own button. The nine steps ask
-      // it in the step that prints its answer and say so instead
-      // (flow/issues.ts, inFlowTerms). What the editor does not answer says
-      // in its message where it is fixed (the asset register), or is not
-      // supported.
-      remediation:
-        e.status === 'missing' && answeredInK3Editor(e)
-          ? 'Svara under K3-upplysningar och klicka på Spara K3-upplysningar.'
-          : undefined,
+      // Where the one-page view answers it. The nine steps ask it in the
+      // step that prints its answer and say so instead (flow/issues.ts,
+      // inFlowTerms). What the editor does not answer says in its message
+      // where it is fixed (the asset register), or is not supported.
+      remediation: e.status === 'missing' && answeredInK3Editor(e) ? ANSWERED_ON_ONE_PAGE[framework] : undefined,
     }))
 }
 

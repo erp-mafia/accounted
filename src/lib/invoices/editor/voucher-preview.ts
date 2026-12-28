@@ -41,6 +41,8 @@ export interface DraftVoucherItem {
   work_type?: string | null
   /** The line's own posting account (an article's or the Konto strip's). */
   revenue_account?: string | null
+  /** Under a VAT registration in another country: the account of the line's VAT. */
+  vat_account?: string | null
   /** Periodisering: the line credits the interim account instead of revenue. */
   accrual_period_start?: string | null
   accrual_period_end?: string | null
@@ -93,9 +95,10 @@ export function proposeDraftSendLines(input: DraftVoucherInput): FormLine[] {
  * The kontantfaktura's one verifikat (crm#1281), shown by the editor's
  * "Redan betald" confirm before anything exists: the payment account debit
  * against revenue and output VAT, from buildInvoiceCashLines, the generator
- * the payment at issue books with. [] under the same conditions as
- * proposeDraftSendLines. `options.deferDeductionShare` as the payment passes
- * it: true for a kontantmetod company (a ROT/RUT invoice's two steps).
+ * the payment at issue books with, the form's öresavrundning on 3740 as there.
+ * [] under the same conditions as proposeDraftSendLines.
+ * `options.deferDeductionShare` as the payment passes it: true for a
+ * kontantmetod company (a ROT/RUT invoice's two steps).
  */
 export function proposeDraftCashLines(
   input: DraftVoucherInput,
@@ -104,7 +107,10 @@ export function proposeDraftCashLines(
 ): Array<{ account_number: string; debit_amount: number; credit_amount: number }> {
   const invoice = draftInvoice(input)
   if (!invoice) return []
-  return buildInvoiceCashLines(invoice, input.entityType, undefined, settlementAccountNumber, undefined, undefined, options)
+  return buildInvoiceCashLines(invoice, input.entityType, undefined, settlementAccountNumber, undefined, undefined, {
+    ...options,
+    ...(typeof input.oreRounding === 'boolean' ? { oreRounding: { company: null } } : {}),
+  })
     .lines.filter((line) => roundOre(line.debit_amount) !== 0 || roundOre(line.credit_amount) !== 0)
     .map((line) => ({
       account_number: line.account_number,
@@ -171,6 +177,7 @@ function draftInvoice(input: DraftVoucherInput) {
       deduction_type: item.deduction_type ?? null,
       work_type: item.work_type ?? null,
       revenue_account: isText ? null : (item.revenue_account ?? null),
+      vat_account: isText ? null : (item.vat_account ?? null),
       accrual_period_start: deferred ? item.accrual_period_start : null,
       accrual_period_end: deferred ? item.accrual_period_end : null,
       accrual_balance_account: deferred ? item.accrual_balance_account || DEFAULT_DEFERRED_REVENUE_ACCOUNT : null,

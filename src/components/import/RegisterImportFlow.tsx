@@ -4,7 +4,6 @@ import { useCallback, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useTranslations } from 'next-intl'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
-import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { ARTICLE_BROWSER_MAX_FILE_BYTES } from '@/lib/import/articles/browser-parse'
@@ -78,7 +77,6 @@ export default function RegisterImportFlow({
   /** Called once initialFile is being read. */
   onInitialFileTaken?: () => void
 }) {
-  const { toast } = useToast()
   const t = useTranslations('import.register_flow')
   const config = useRegisterImportConfig(entity)
   const mappingKeys = config.columnSpecs.map((s) => s.key)
@@ -92,7 +90,9 @@ export default function RegisterImportFlow({
   /** Rows written so far, while a file too large for one request goes in batches. */
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
 
-  const needsMapping = parseResult !== null && needsColumnMapping(parseResult.detected_columns)
+  // Kept once the columns were asked about: the re-read with the person's own
+  // columns is sure of them, and the step then left the rail.
+  const [needsMapping, setNeedsMapping] = useState(false)
   const steps = registerSteps(needsMapping)
 
   const parse = useCallback(
@@ -148,18 +148,15 @@ export default function RegisterImportFlow({
         return
       }
 
-      toast({
-        title: t('parsed_title'),
-        description: t(`${entity}.parsed`, { count: result.rows.length, matched: result.duplicate_count }),
-      })
-
-      setStep(needsColumnMapping(result.detected_columns) ? 'column_mapping' : 'edit')
+      const unsure = needsColumnMapping(result.detected_columns)
+      setNeedsMapping(unsure)
+      setStep(unsure ? 'column_mapping' : 'edit')
     } catch (err) {
       setError(err instanceof Error ? getErrorMessage(err) : t('parse_failed'))
     } finally {
       setIsLoading(false)
     }
-  }, [entity, parse, t, toast])
+  }, [entity, parse, t])
 
   useInitialFile(initialFile, handleFileSelect, { onTaken: onInitialFileTaken })
 
@@ -247,26 +244,15 @@ export default function RegisterImportFlow({
         if (batches.length > 1) setProgress({ done, total: payload.length })
       }
 
-      const r = mergeExecuteResults(results)
-      setExecuteResult(r)
+      setExecuteResult(mergeExecuteResults(results))
       setStep('result')
-      toast({
-        title: r.success ? t(`${entity}.imported_title`) : t('imported_with_errors_title'),
-        description: t('imported_description', {
-          created: r.created,
-          updated: r.updated,
-          skipped: r.skipped,
-          failed: r.failed,
-        }),
-        variant: r.success ? 'default' : 'destructive',
-      })
     } catch (err) {
       setError(err instanceof Error ? getErrorMessage(err) : t('execute_failed'))
     } finally {
       setIsLoading(false)
       setProgress(null)
     }
-  }, [config.executeReviewOnly, entity, postBatch, t, toast])
+  }, [config.executeReviewOnly, postBatch, t])
 
   const handleNewImport = () => {
     setStep('upload')
@@ -299,7 +285,9 @@ export default function RegisterImportFlow({
           specs={config.columnSpecs}
           initial={columnsToMapping(parseResult.detected_columns, mappingKeys)}
           onConfirm={handleColumnMappingConfirm}
-          onBack={() => setStep('upload')}
+          onBack={() => { setError(null); setStep('upload') }}
+          isLoading={isLoading}
+          error={error}
           notices={parseResult.notices ?? legacyNotices(parseResult.warnings)}
         />
       )}

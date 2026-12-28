@@ -1,10 +1,8 @@
 'use client'
 
-import Link from 'next/link'
 import { useTranslations } from 'next-intl'
-import { Card, CardContent } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
 import { CheckCircleIcon } from '@/components/icons'
+import { EmptyState } from '@/components/ui/empty-state'
 
 export interface SkattekontoFileImportResult {
   imported: number
@@ -13,54 +11,35 @@ export interface SkattekontoFileImportResult {
   errors: number
 }
 
-interface SkattekontoFileResultStepProps {
-  result: SkattekontoFileImportResult
-  onNewImport: () => void
-}
-
+/** The end of a skattekonto file import: the events wait on the Skattekonto page. */
 export default function SkattekontoFileResultStep({
   result,
   onNewImport,
-}: SkattekontoFileResultStepProps) {
+}: {
+  result: SkattekontoFileImportResult
+  onNewImport: () => void
+}) {
   const t = useTranslations('import')
-
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardContent>
-          <div className="flex flex-col items-center gap-4 py-6 text-center">
-            <CheckCircleIcon className="h-5 w-5 text-success" />
-            <div>
-              <p className="text-[15px] font-medium leading-[22px] text-strong">{t('skattekonto_result_title')}</p>
-              <p className="mt-2 text-sm text-muted-foreground">
-                {t('skattekonto_result_summary', {
-                  imported: result.imported,
-                  duplicates: result.duplicates,
-                })}
-                {result.promoted > 0 &&
-                  ` ${t('skattekonto_result_promoted', { count: result.promoted })}`}
-              </p>
-              {result.errors > 0 && (
-                <p className="mt-1 text-sm text-destructive">
-                  {t('skattekonto_result_errors', { count: result.errors })}
-                </p>
-              )}
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      <div className="flex flex-col gap-3 sm:flex-row sm:justify-center">
-        <Button asChild>
-          <Link href="/skattekonto">{t('skattekonto_result_open_skattekonto')}</Link>
-        </Button>
-        <Button variant="outline" asChild>
-          <Link href="/transactions">{t('skattekonto_result_book_rows')}</Link>
-        </Button>
-        <Button variant="outline" onClick={onNewImport}>
-          {t('skattekonto_result_new_import')}
-        </Button>
-      </div>
-    </div>
+    <EmptyState
+      tone="done"
+      icon={CheckCircleIcon}
+      title={t('skattekonto_result_title')}
+      description={
+        <div className="space-y-1">
+          <p>
+            {t('skattekonto_result_summary', { imported: result.imported, duplicates: result.duplicates })}
+            {result.promoted > 0 && ` ${t('skattekonto_result_promoted', { count: result.promoted })}`}
+          </p>
+          {result.errors > 0 && (
+            <p className="text-destructive">{t('skattekonto_result_errors', { count: result.errors })}</p>
+          )}
+        </div>
+      }
+      actionLabel={t('skattekonto_result_open_skattekonto')}
+      actionHref="/skattekonto"
+      secondaryActionLabel={t('skattekonto_result_new_import')}
+      onSecondaryAction={onNewImport}
+    />
   )
 }

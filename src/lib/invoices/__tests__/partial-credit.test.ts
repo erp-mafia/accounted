@@ -710,7 +710,7 @@ describe('a full credit after a partial one', () => {
   })
 
   it('creditNoteRefusal keeps reusing a full draft, and lets a partial credit through', () => {
-    const base = { status: 'sent' as const, total: 12500, invoice_number: 'F-1' }
+    const base = { status: 'sent' as const, vat_treatment: 'standard_25' as const, total: 12500, invoice_number: 'F-1' }
     const draft = [{ status: 'draft', creation_complete: true, total: -12500 }]
     const partial = [{ status: 'sent', creation_complete: true, total: -2500 }]
     expect(creditNoteRefusal({ ...base, credit_notes: draft })).toBeNull()

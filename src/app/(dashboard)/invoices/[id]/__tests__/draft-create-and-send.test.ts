@@ -133,6 +133,16 @@ describe('the send dialog creates before it sends', () => {
     expect(confirm).toContain('getUserErrorMessage(error, { locale })')
   })
 
+  it('says what stops the send before what the send does, and promises no send meanwhile', () => {
+    const recipients = DIALOG.indexOf("t('recipient_to_label')")
+    for (const notice of ['<InvoicePartiesNotice', '<VatTreatmentNotice', 'id="send-swedish-vat-acknowledged"']) {
+      expect(DIALOG.indexOf(notice), notice).toBeGreaterThan(-1)
+      expect(DIALOG.indexOf(notice), notice).toBeLessThan(recipients)
+    }
+    expect(DIALOG).toContain('consequence && !waitsForDetails && (')
+    expect(DIALOG.slice(DIALOG.indexOf('onClick={handleConfirm}'))).toMatch(/disabled=\{[^}]*\bwaitsForDetails \|\|/)
+  })
+
   it('reads the editor checks through the shared code and the issue step', () => {
     const refusal = DIALOG.slice(DIALOG.indexOf('const createRefusal ='), DIALOG.indexOf('useEffect(() => {\n    if (!open) {'))
     expect(refusal).toContain('savedDraftPreIssueRefusal({ invoice, settings: companySettings, periods: fiscalPeriods })')

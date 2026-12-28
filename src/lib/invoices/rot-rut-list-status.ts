@@ -16,8 +16,6 @@
  * Grön teknik is no exception: its Begaran file records a begäran row like
  * the HUS file does.
  */
-import { deductionKindsOf } from '@/lib/bookkeeping/rot-rut-rules'
-
 export const ROT_RUT_REQUEST_STATUSES = [
   'generated',
   'submitted',
@@ -102,23 +100,6 @@ export function parseRotRutListFilter(param: string | null): RotRutListFilter | 
   return (ROT_RUT_LIST_FILTERS as readonly string[]).includes(param)
     ? (param as RotRutListFilter)
     : null
-}
-
-/**
- * The list the payout dialog opens on from the invoice list: grön teknik when
- * every invoice carrying a deduction is grön teknik (an installer who never
- * sells ROT or RUT work), otherwise ROT, as it always has.
- */
-export function payoutDialogTypeFor(
-  invoices: ReadonlyArray<Pick<RotRutListInvoice, 'deduction_lines'>>,
-): 'rot' | 'gron_teknik' {
-  let sawGronTeknik = false
-  for (const invoice of invoices) {
-    const kinds = deductionKindsOf(invoice.deduction_lines ?? [])
-    if (kinds.some((kind) => kind !== 'gron_teknik')) return 'rot'
-    if (kinds.length > 0) sawGronTeknik = true
-  }
-  return sawGronTeknik ? 'gron_teknik' : 'rot'
 }
 
 export function matchesRotRutListFilter(

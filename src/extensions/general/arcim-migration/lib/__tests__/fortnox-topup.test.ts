@@ -40,7 +40,7 @@ import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { appendableSIEYears, appendConflictRefusal, appendNothingNewRefusal } from '@/lib/import/sie-append'
 import {
-  acceptsSIEJobs, getSIEJob, runsSIEJobs, sieAppendRefusalError, SIEJobDatabaseError, submitSIEJob,
+  acceptsSIEJobs, getSIEJob, runsSIEJobs, sieAppendRefusalError, SIEJobDatabaseError, SIEJobValidationError, submitSIEJob,
 } from '@/lib/import/sie-jobs'
 import { runSIEWorker } from '@/lib/import/sie-job-worker'
 import { loadMappings } from '@/lib/import/sie-import'
@@ -144,7 +144,7 @@ beforeEach(() => {
   clock = NOW
   vi.mocked(acceptsSIEJobs).mockReturnValue(true)
   vi.mocked(runsSIEJobs).mockReturnValue(true)
-  vi.mocked(readLiveMembership).mockResolvedValue({ role: 'owner', companyName: null })
+  vi.mocked(readLiveMembership).mockResolvedValue({ role: 'owner', companyName: null, orgNumber: null })
   vi.mocked(appendableSIEYears).mockResolvedValue([YEAR_2026])
   vi.mocked(resolveConsent).mockResolvedValue({ consent: { provider: 'fortnox' }, accessToken: 'token-1' })
   vi.mocked(fetchProviderSieFiles).mockResolvedValue({
@@ -252,7 +252,7 @@ describe('a night of the top-up', () => {
   })
 
   it('stops before Fortnox is asked when the member who turned it on can no longer book', async () => {
-    vi.mocked(readLiveMembership).mockResolvedValue({ role: 'viewer', companyName: null })
+    vi.mocked(readLiveMembership).mockResolvedValue({ role: 'viewer', companyName: null, orgNumber: null })
     const { supabase, payloads } = books([settingRow('company-1')])
     await sweep(supabase)
     expect(readLiveMembership).toHaveBeenCalledWith(supabase, 'user-1', 'company-1')
@@ -282,6 +282,21 @@ describe('a night of the top-up', () => {
     expect(result).toEqual({ due: 1, ran: 0, added: 0, nothingNew: 0, failed: 0, stopped: 0, running: 0 })
     expect(readLiveMembership).not.toHaveBeenCalled()
     expect(submitSIEJob).not.toHaveBeenCalled()
+  })
+
+  it('runs the other companies while one with a large ledger is still at it', async () => {
+    let endLarge = () => {}
+    vi.mocked(resolveConsent).mockImplementation(async (companyId) => {
+      if (companyId === 'large') await new Promise<void>((resolve) => { endLarge = resolve })
+      return { consent: { provider: 'fortnox' }, accessToken: 'token-1' } as never
+    })
+    const { supabase } = books([settingRow('large'), settingRow('company-1'), settingRow('company-2')])
+
+    const running = sweep(supabase)
+    await vi.waitFor(() => expect(vi.mocked(submitSIEJob).mock.calls.map(([, companyId]) => companyId)).toEqual(['company-1', 'company-2']))
+
+    endLarge()
+    expect(await running).toMatchObject({ due: 3, ran: 3, added: 3 })
   })
 
   it('runs nothing and records nothing while the installation has SIE imports paused', async () => {
@@ -467,6 +482,7 @@ describe('fortnoxTopupErrorVerdict', () => {
     ['a member the database refused', new SIEJobDatabaseError('SIE import requires company write access', 'DB_PERMISSION_DENIED', '42501'), true],
     ['a statement that timed out', new SIEJobDatabaseError('canceling statement due to statement timeout', '57014', '57014'), false],
     ['a dropped connection', new SIEJobDatabaseError('fetch failed', '', undefined), false],
+    ['a target the reports do not take', new SIEJobValidationError('Klass 0', 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS', { account_numbers: ['0910'] }), true],
     ['a token Fortnox refused', new ProviderCallError('PROVIDER_AUTH_EXPIRED', 'fortnox', 'refused'), true],
     ['a register Fortnox closed', new ProviderCallError('PROVIDER_RESOURCE_FORBIDDEN', 'fortnox', 'Saknar behörighet'), true],
     ['a year Fortnox no longer has', new FiscalYearSelectionError([2025]), true],

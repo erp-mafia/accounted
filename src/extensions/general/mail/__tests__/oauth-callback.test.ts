@@ -37,7 +37,8 @@ vi.mock('../lib/connections', () => ({
 
 // The mailbox address comes from Gmail's profile endpoint (gmail.readonly),
 // not from an id_token: the consent request carries that one scope only.
-vi.mock('../lib/gmail-client', () => ({
+vi.mock('../lib/gmail-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/gmail-client')>()),
   getMailboxAddress: vi.fn(),
 }))
 
@@ -75,7 +76,7 @@ import {
   getGoogleOAuthEnv,
   revokeGoogleToken,
 } from '../lib/google-oauth'
-import { getMailboxAddress } from '../lib/gmail-client'
+import { getMailboxAddress, NoGmailMailboxError } from '../lib/gmail-client'
 import { saveConnection } from '../lib/connections'
 import { setReaderConsent } from '../lib/mail-reader-state'
 import { afterConsentChange } from '../lib/mail-push'
@@ -196,6 +197,18 @@ describe('mail GET /oauth/callback: the completing session must be the initiator
     const res = await callbackRoute().handler(callbackRequest(state))
 
     expect(res.headers.get('location')).toBe(`${APP_URL}/settings/ways-in?mail=no_address`)
+    expect(saveConnection).not.toHaveBeenCalled()
+  })
+
+  it('says so when the Google account has no Gmail, and revokes the grant nothing can be read with', async () => {
+    useSession('user-1')
+    ;(getMailboxAddress as Mock).mockRejectedValue(new NoGmailMailboxError(new Error('Gmail 400')))
+    ;(revokeGoogleToken as Mock).mockResolvedValue({ outcome: 'revoked', status: 200, error: null })
+
+    const res = await callbackRoute().handler(callbackRequest(state))
+
+    expect(res.headers.get('location')).toBe(`${APP_URL}/settings/ways-in?mail=no_gmail`)
+    expect(revokeGoogleToken).toHaveBeenCalledTimes(1)
     expect(saveConnection).not.toHaveBeenCalled()
   })
 

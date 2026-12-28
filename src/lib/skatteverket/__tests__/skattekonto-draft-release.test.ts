@@ -175,7 +175,7 @@ describe('releaseSkattekontoRowsTheDraftNoLongerBooks', () => {
       draft([line('2710', 3000, 0), line('2731', 2000, 0), line('1930', 0, 5000)], { source_type: 'manual', source_id: null }),
     )
     enqueue({ error: { message: 'boom' } })
-    await expect(releaseSkattekontoRowsTheDraftNoLongerBooks(supabase, COMPANY, ENTRY)).rejects.toThrow('Kunde inte koppla bort')
+    await expect(releaseSkattekontoRowsTheDraftNoLongerBooks(supabase, COMPANY, ENTRY)).rejects.toThrow('Kunde inte koppla från')
     expect(findCalls('skattekonto_transactions', 'update')).toHaveLength(1)
   })
 

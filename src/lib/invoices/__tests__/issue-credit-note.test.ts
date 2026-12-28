@@ -253,7 +253,11 @@ describe('issueCreditNote', () => {
     expect(result.complete).toBe(true)
     expect(result.journalEntryId).toBe('journal-cash')
     expect(mockCreateCreditNoteJournalEntry).toHaveBeenCalledOnce()
-    expect(mockCancelSchedulesForSource).not.toHaveBeenCalled()
+    // Under kontantmetoden too: what was booked before a switch of method
+    // keeps its periodisering, and the credit ends it.
+    expect(mockCancelSchedulesForSource).toHaveBeenCalledWith(
+      supabase, 'company-1', 'user-1', { invoiceId: 'invoice-1' }, { reversalDate: makeCreditNote().invoice_date },
+    )
   })
 
   it('detects when cash-method credit notes need a reversal voucher', () => {
@@ -375,7 +379,7 @@ describe('issueCreditNote: a credit note dated where no open fiscal year exists'
 
     const details = { reason: 'period_is_closed', fiscal_period_id: 'fp-2025', invoice_date: '2025-12-30' }
     expect(result.failures).toEqual([
-      { step: 'journal_entry', code: 'PERIOD_LOCKED', details, reason: 'Bokföringen är låst för denna period.' },
+      { step: 'journal_entry', code: 'PERIOD_LOCKED', details, reason: 'Bokföringen är låst för perioden.' },
     ])
     expect(creditIssueFailureCode(result, { draftRestored: true })).toEqual({ code: 'PERIOD_LOCKED', details })
   })

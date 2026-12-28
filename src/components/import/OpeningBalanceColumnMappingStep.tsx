@@ -6,6 +6,8 @@ import { Card, CardContent, CardHeader, CardDescription } from '@/components/ui/
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
+import { RowFailure } from '@/components/ui/row-failure'
+import { ColumnSelect } from '@/components/import/ColumnSelect'
 import { ImportMappingPreview } from '@/components/import/ImportMappingPreview'
 import type { DetectedColumns, BalanceColumnLayout } from '@/lib/import/opening-balance/types'
 
@@ -15,6 +17,9 @@ interface OpeningBalanceColumnMappingStepProps {
   detectedColumns: DetectedColumns
   onConfirm: (columns: DetectedColumns) => void
   onBack: () => void
+  isLoading: boolean
+  /** Why the file could not be read with the chosen columns, if it could not. */
+  error: string | null
 }
 
 export default function OpeningBalanceColumnMappingStep({
@@ -23,9 +28,11 @@ export default function OpeningBalanceColumnMappingStep({
   detectedColumns,
   onConfirm,
   onBack,
+  isLoading,
+  error,
 }: OpeningBalanceColumnMappingStepProps) {
-  const [accountNumberCol, setAccountNumberCol] = useState(
-    detectedColumns.account_number_col,
+  const [accountNumberCol, setAccountNumberCol] = useState<number | null>(
+    detectedColumns.account_number_col >= 0 ? detectedColumns.account_number_col : null,
   )
   const [accountNameCol, setAccountNameCol] = useState<number | null>(
     detectedColumns.account_name_col,
@@ -44,16 +51,12 @@ export default function OpeningBalanceColumnMappingStep({
   )
 
   const t = useTranslations('import')
-  const columnOptions = headers.map((h, i) => ({
-    value: String(i),
-    label: `${i + 1}: ${h || t('mapping_empty_header')}`,
-  }))
-
   const canContinue =
-    accountNumberCol >= 0 &&
+    accountNumberCol !== null &&
     (layout === 'net' ? balanceCol !== null : debitCol !== null && creditCol !== null)
 
   const handleConfirm = () => {
+    if (accountNumberCol === null) return
     onConfirm({
       account_number_col: accountNumberCol,
       account_name_col: accountNameCol,
@@ -87,107 +90,15 @@ export default function OpeningBalanceColumnMappingStep({
           </Select>
         </div>
 
-        {/* Required mappings */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <Label>{t('ob_mapping_account_number')} *</Label>
-            <Select
-              value={String(accountNumberCol)}
-              onValueChange={(v) => setAccountNumberCol(Number(v))}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder={t('mapping_choose_column')} />
-              </SelectTrigger>
-              <SelectContent>
-                {columnOptions.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-2">
-            <Label>{t('ob_mapping_account_name')}</Label>
-            <Select
-              value={accountNameCol !== null ? String(accountNameCol) : 'none'}
-              onValueChange={(v) => setAccountNameCol(v === 'none' ? null : Number(v))}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder={t('mapping_choose_column')} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">{t('mapping_none')}</SelectItem>
-                {columnOptions.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {layout === 'net' && (
-            <div className="space-y-2">
-              <Label>{t('ob_mapping_balance')} *</Label>
-              <Select
-                value={balanceCol !== null ? String(balanceCol) : ''}
-                onValueChange={(v) => setBalanceCol(Number(v))}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder={t('mapping_choose_column')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {columnOptions.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
-          {layout === 'debit_credit' && (
+          <ColumnSelect required label={t('ob_mapping_account_number')} headers={headers} value={accountNumberCol} onChange={setAccountNumberCol} />
+          <ColumnSelect label={t('ob_mapping_account_name')} headers={headers} value={accountNameCol} onChange={setAccountNameCol} />
+          {layout === 'net' ? (
+            <ColumnSelect required label={t('ob_mapping_balance')} headers={headers} value={balanceCol} onChange={setBalanceCol} />
+          ) : (
             <>
-              <div className="space-y-2">
-                <Label>{t('ob_mapping_debit')} *</Label>
-                <Select
-                  value={debitCol !== null ? String(debitCol) : ''}
-                  onValueChange={(v) => setDebitCol(Number(v))}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('mapping_choose_column')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {columnOptions.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-2">
-                <Label>{t('ob_mapping_credit')} *</Label>
-                <Select
-                  value={creditCol !== null ? String(creditCol) : ''}
-                  onValueChange={(v) => setCreditCol(Number(v))}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('mapping_choose_column')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {columnOptions.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <ColumnSelect required label={t('ob_mapping_debit')} headers={headers} value={debitCol} onChange={setDebitCol} />
+              <ColumnSelect required label={t('ob_mapping_credit')} headers={headers} value={creditCol} onChange={setCreditCol} />
             </>
           )}
         </div>
@@ -195,14 +106,16 @@ export default function OpeningBalanceColumnMappingStep({
         {/* Preview */}
         <ImportMappingPreview headers={headers} rows={previewRows} numericCells />
 
-        {/* Actions */}
-        <div className="flex justify-between">
-          <Button variant="ghost" onClick={onBack}>
-            {t('mapping_back')}
-          </Button>
-          <Button onClick={handleConfirm} disabled={!canContinue}>
-            {t('mapping_continue')}
-          </Button>
+        <div className="space-y-2">
+          <div className="flex justify-between">
+            <Button variant="ghost" onClick={onBack} disabled={isLoading}>
+              {t('mapping_back')}
+            </Button>
+            <Button onClick={handleConfirm} disabled={!canContinue} loading={isLoading}>
+              {t('mapping_continue')}
+            </Button>
+          </div>
+          <RowFailure className="text-right">{error}</RowFailure>
         </div>
       </CardContent>
     </Card>

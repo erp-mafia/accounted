@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
-import { createTableMockSupabase, makeCompanySettings, makeInvoiceInboxItem, makeSupplier } from '@/tests/helpers'
+import { createTableMockSupabase, makeCompanySettings, makeInvoiceInboxItem, makeSupplier, type TableMockResult } from '@/tests/helpers'
 
 vi.mock('@/lib/bookkeeping/supplier-invoice-entries', () => ({ createSupplierInvoiceRegistrationEntry: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceClient: vi.fn() }))
@@ -40,23 +40,34 @@ let db: ReturnType<typeof createTableMockSupabase>
 let row: Record<string, unknown>
 const emit = vi.fn()
 
-/** Whether the chain's eq/is filters hold on the row: what an UPDATE's WHERE does. */
-const holds = (chain: Chain) =>
-  chain.every(({ method, args }) => {
-    if (method === 'eq') return row[args[0] as string] === args[1]
-    if (method === 'is') return (row[args[0] as string] ?? null) === args[1]
-    return true
+/** Whether the chain's filters hold on the row: what an UPDATE's WHERE does. */
+const holds = (chain: Chain) => {
+  const is = (column: string, value: unknown) => (row[column] ?? null) === value
+  return chain.every(({ method, args }) => {
+    if (method === 'eq' || method === 'is') return is(args[0] as string, args[1])
+    if (method !== 'or') return true
+    return (args[0] as string).split(',').some((condition) => {
+      const [column, operator, value] = condition.split('.')
+      return is(column!, operator === 'is' ? null : value)
+    })
   })
+}
 
-function setUp(options: { claimError?: boolean; meanwhile?: () => Promise<void> } = {}) {
+/** Which claim writes fail: every one, the first, or the first with only its answer lost. */
+type ClaimError = 'every' | 'first' | 'first answer'
+
+function setUp(options: { claimError?: ClaimError; rowsError?: boolean; deleteAnswer?: TableMockResult; meanwhile?: () => Promise<void>; whileDeleting?: () => Promise<void> } = {}) {
   row = { ...makeInvoiceInboxItem({ id: 'item-1', document_id: 'doc-1' }) }
+  let claims = 0
   db = createTableMockSupabase({
     invoice_inbox_items: (chain) => {
       const update = chain.find((call) => call.method === 'update')
       if (!update) return { data: { ...row } }
       const payload = update.args[0] as Record<string, unknown>
       if (options.claimError && payload.created_supplier_invoice_id === 'invoice-1') {
-        return { error: { message: 'connection reset' } }
+        claims += 1
+        if (claims === 1 && options.claimError === 'first answer') Object.assign(row, payload)
+        if (claims === 1 || options.claimError === 'every') return { error: { message: 'connection reset' } }
       }
       if (!holds(chain)) return { data: [] }
       Object.assign(row, payload)
@@ -69,11 +80,17 @@ function setUp(options: { claimError?: boolean; meanwhile?: () => Promise<void> 
       await options.meanwhile?.()
       return { data: 42 }
     },
-    supplier_invoices: (chain) =>
-      chain.some((call) => call.method === 'insert')
-        ? { data: { id: 'invoice-1', status: 'registered', registration_journal_entry_id: null } }
-        : { data: null },
-    supplier_invoice_items: { data: [{ id: 'line-1', sort_order: 0 }] },
+    supplier_invoices: async (chain) => {
+      const calls = (method: string) => chain.some((call) => call.method === method)
+      if (calls('insert')) return { data: { id: 'invoice-1', supplier_invoice_number: 'F-1', status: 'registered', registration_journal_entry_id: null } }
+      if (!calls('delete')) return { data: null }
+      await options.whileDeleting?.()
+      if (options.deleteAnswer) return options.deleteAnswer
+      // ON DELETE SET NULL on the item's pointer.
+      if (row.created_supplier_invoice_id === 'invoice-1') row.created_supplier_invoice_id = null
+      return { data: null }
+    },
+    supplier_invoice_items: options.rowsError ? { error: { message: 'connection reset' } } : { data: [{ id: 'line-1', sort_order: 0 }] },
   })
 }
 
@@ -118,6 +135,7 @@ describe('a conversion that loses the item to an attach of its document', () => 
     expect(db.tables()).not.toContain('pending_operations')
     expect(emit).not.toHaveBeenCalled()
   })
+
 })
 
 describe('a conversion that takes the item first', () => {
@@ -152,7 +170,7 @@ describe('a conversion that takes the item first', () => {
 
 describe('a claim write that fails', () => {
   it('takes the invoice out again, gives back a claim that may have landed, and books nothing', async () => {
-    setUp({ claimError: true })
+    setUp({ claimError: 'every' })
     const outcome = await convert()
 
     expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
@@ -160,8 +178,55 @@ describe('a claim write that fails', () => {
       { created_supplier_invoice_id: 'invoice-1' },
       { created_supplier_invoice_id: null },
     ])
-    expect(db.findCalls('invoice_inbox_items', 'eq')).toContainEqual(['created_supplier_invoice_id', 'invoice-1'])
+    expect(db.findCalls('invoice_inbox_items', 'or')).toEqual([['created_supplier_invoice_id.eq.invoice-1,created_supplier_invoice_id.is.null']])
     expect(db.findCalls('supplier_invoices', 'delete')).toHaveLength(1)
+    expect(createSupplierInvoiceRegistrationEntry).not.toHaveBeenCalled()
+  })
+})
+
+describe.each([
+  ['was refused', { error: { message: 'connection reset' } }],
+  // Row security, once another company was made active in another tab: no error.
+  ['took no row', { data: [] }],
+])('an unbooked invoice whose delete %s', (_how, deleteAnswer) => {
+  const KEPT = { ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: 'invoice-1' } }
+  // Booked too, the same document would be in the books twice.
+  const NEVER_BOOK = expect.stringMatching(/^Fakturan F-1 sparades.* Bokför inte fakturan som sparades, utan ta bort den/)
+
+  it.each([
+    ['its rows were not written', { rowsError: true }, null, expect.stringMatching(/inte raderna på den.* Ta bort den/)],
+    ['the item could not be claimed', { claimError: 'every' as const }, null, NEVER_BOOK],
+    ['no fiscal year covers its day', {}, 'invoice-1', undefined],
+  ])('is named when %s, and no other door gets the item once claimed', async (_why, fails, named, messageSv) => {
+    vi.mocked(createSupplierInvoiceRegistrationEntry).mockResolvedValue(null as never)
+    let meanwhile: Awaited<ReturnType<typeof attach>> | undefined
+    setUp({ ...fails, deleteAnswer, whileDeleting: async () => { if (named) meanwhile = await attach() } })
+    const outcome = await convert()
+    expect(outcome).toMatchObject(KEPT)
+    expect((outcome as { messageSv?: string }).messageSv).toEqual(messageSv)
+    expect(db.findCalls('supplier_invoices', 'delete')).toHaveLength(1)
+    expect(row.created_supplier_invoice_id).toBe(named)
+    expect(meanwhile?.ok).toBe(named ? false : undefined)
+  })
+
+  it.each([
+    ['did not land', 'first' as const],
+    ['landed and only its answer was lost', 'first answer' as const],
+  ])('gets the item with a second claim when the first %s, so the item is not registered beside it', async (_what, claimError) => {
+    setUp({ claimError, deleteAnswer })
+    expect(await convert()).toEqual(KEPT)
+    expect(row.created_supplier_invoice_id).toBe('invoice-1')
+    expect(await attach()).toMatchObject({ ok: false, details: { reason: 'inbox_item_taken' } })
+    expect(createSupplierInvoiceRegistrationEntry).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['before the claim', { meanwhile: async () => void (await attach()) }],
+    ['between a claim that failed and the next', { claimError: 'first' as const, whileDeleting: async () => void (await attach()) }],
+  ])('leaves the item to another invoice that took it %s, and is to be deleted, never booked', async (_when, taken) => {
+    setUp({ ...taken, deleteAnswer })
+    expect(await convert()).toMatchObject({ ...KEPT, messageSv: NEVER_BOOK })
+    expect(row.created_supplier_invoice_id).toBe('si-registered')
     expect(createSupplierInvoiceRegistrationEntry).not.toHaveBeenCalled()
   })
 })

@@ -175,6 +175,30 @@ describe('findInvoiceMatchSuggestion', () => {
     })
   })
 
+  it("names a self-billed invoice by the customer's number", async () => {
+    mock.setTable('customers', { data: [{ id: 'cust-1' }] })
+    mock.setTable('invoices', {
+      data: [{
+        id: 'inv-1', invoice_number: null, external_invoice_number: 'S2263', invoice_date: '2026-04-12', due_date: '2026-05-12',
+        remaining_amount: 5000, total: 5000, currency: 'SEK', total_sek: 5000, exchange_rate: null, customer: { name: 'Kund AB' },
+      }],
+    })
+
+    const suggestion = await findInvoiceMatchSuggestion(
+      supabase(),
+      'company-1',
+      {
+        transaction: { ...supplierPayment, amount: 5000, merchant_name: 'Kund AB', description: 'Kund AB' },
+        debitAccount: '1930',
+        creditAccount: '1510',
+        isBusiness: true,
+      },
+      log,
+    )
+
+    expect(suggestion).toMatchObject({ details: { candidates: [{ invoice_id: 'inv-1', invoice_number: 'S2263' }] } })
+  })
+
   it("names an invoice by Bankgirot's length-digit OCR, but never over an invoice the reference names by its number", async () => {
     mock.setTable('customers', { data: [] })
     const openInvoice = (id: string, invoice_number: string) => ({

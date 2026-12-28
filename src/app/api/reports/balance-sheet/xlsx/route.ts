@@ -133,7 +133,7 @@ export const GET = withRouteContext('report.balance_sheet.xlsx', async (request,
     return fileResponse(new Uint8Array(buffer), { filename: filename, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera balansräkning' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa balansräkningen' },
       { status: 500 }
     )
   }

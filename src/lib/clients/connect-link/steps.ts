@@ -48,10 +48,6 @@ export interface LinkProgress {
   skatteverketConfirmed: boolean
 }
 
-export function isClientLinkStep(value: unknown): value is ClientLinkStep {
-  return typeof value === 'string' && (CLIENT_LINK_STEPS as readonly string[]).includes(value)
-}
-
 /** The steps in page order, each once. */
 export function orderSteps(steps: readonly string[]): ClientLinkStep[] {
   return CLIENT_LINK_STEPS.filter((step) => steps.includes(step))

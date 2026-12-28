@@ -27,6 +27,8 @@
  * Uploads to a period that is not signed add up in Eget utrymme, so before a
  * new underlag the earlier inlämning Accounted read in for the period is
  * taken out again (removeSupersededInlamning, "Ta bort sparad inlämning").
+ * One send at a time does that for a period, and an upload that got no answer
+ * is remembered (agi-upload-claim.ts).
  *
  * SkatteverketAuthError propagates to the caller: the route maps it through
  * handleSkvError, the commit service through mapServiceError. Every SKV call
@@ -39,6 +41,8 @@ import { sleep } from '@/lib/utils'
 import { agiGetKontrollresultat, agiPostUnderlag, agiSkapaGranskningsunderlag, agiTaBortSparadInlamning } from './agi-client'
 import { firstAgiKontrollMessage, summarizeAgiKontrollrapport, type AgiKontrollrapportSummary } from './agi-kontrollrapport'
 import { agiInlamningKey, parseTrackedAgiInlamning } from './agi-submission-status'
+import { claimAgiUpload } from './agi-upload-claim'
+import { SkatteverketAuthError } from './api-client'
 import { buildAgiUnderlag, refreshAgiUnderlag } from './declaration-prep'
 
 export interface AgiSubmitChainOptions {
@@ -176,10 +180,41 @@ async function removeSupersededInlamning(
 }
 
 /**
+ * Answers to the upload that come from the way there and back, not from its
+ * handling: an internal error or a timeout after Skatteverket may have taken
+ * the underlag in. A 503 is a service that took nothing.
+ */
+const UPLOAD_OUTCOME_UNKNOWN = new Set([500, 502, 504])
+
+/** Why the period's upload was not started (claimAgiUpload). */
+function uploadNotClaimed(reason: 'under_way' | 'earlier_unanswered', period: string): AgiStepFailure {
+  const month = `${period.slice(0, 4)}-${period.slice(4)}`
+  return reason === 'under_way'
+    ? {
+        ok: false,
+        code: 'AGI_UPLOAD_UNDER_WAY',
+        httpStatus: 409,
+        recoverable: true,
+        error: `AGI för ${month} skickas redan till Skatteverket. Vänta ett par minuter och uppdatera sidan.`,
+      }
+    : {
+        ok: false,
+        code: 'AGI_EARLIER_UPLOAD_UNANSWERED',
+        httpStatus: 409,
+        recoverable: false,
+        error:
+          `Förra gången AGI för ${month} skickades kom det inget svar från Skatteverket, och underlaget har ändrats sedan dess. ` +
+          'Det förra kan ligga kvar som utkast, och då kan uppgifter ur det följa med när deklarationen signeras. Öppna ' +
+          `Skatteverkets e-tjänst Arbetsgivardeklaration, ta bort utkastet för ${month} om det finns ett, och skicka sedan igen.`,
+      }
+}
+
+/**
  * Step 1: bring the run's underlag up to date (refreshAgiUnderlag: an unfiled
  * declaration is regenerated from current data, so a generator fix reaches
- * an XML stored before it), take the period's earlier inlämning out of Eget
- * utrymme (removeSupersededInlamning), POST it and poll kontrollresultat
+ * an XML stored before it), claim the period's upload (claimAgiUpload), take
+ * its earlier inlämning out of Eget utrymme (removeSupersededInlamning), POST
+ * it and poll kontrollresultat
  * until it settles. A refusal at kontroll marks the run's declaration rejected and
  * carries Skatteverket's kontrollsvar. A success says whether the stored
  * XML was replaced (underlagRegenerated).
@@ -209,11 +244,32 @@ export async function submitAgiUnderlag(
   const target: AgiRunTarget = { salaryRunId, arbetsgivare, period, periodYear, periodMonth }
   const scope = { agRegistreradId: arbetsgivare, redovisningsperiod: period }
 
-  const superseded = await removeSupersededInlamning(supabase, userId, companyId, settings, period)
-  if (superseded) return superseded
+  const claim = await claimAgiUpload(supabase, userId, companyId, period, xml)
+  if (!claim.ok) return uploadNotClaimed(claim.reason, period)
+  let superseded: AgiStepFailure | null
+  try {
+    superseded = await removeSupersededInlamning(supabase, userId, companyId, settings, period)
+  } catch (err) {
+    await claim.settle('answered')
+    throw err
+  }
+  if (superseded) {
+    await claim.settle('answered')
+    return superseded
+  }
 
-  const submit = await agiPostUnderlag(supabase, userId, companyId, xml, scope)
+  let submit: Awaited<ReturnType<typeof agiPostUnderlag>>
+  try {
+    submit = await agiPostUnderlag(supabase, userId, companyId, xml, scope)
+  } catch (err) {
+    // A refused sign-in took nothing in. Anything else (no answer in time, an
+    // answer that cannot be read) says nothing about whether the underlag is
+    // in Eget utrymme now.
+    await claim.settle(err instanceof SkatteverketAuthError ? 'answered' : 'unanswered')
+    throw err
+  }
   if (!submit.ok) {
+    await claim.settle(UPLOAD_OUTCOME_UNKNOWN.has(submit.status) ? 'unanswered' : 'answered')
     return {
       ok: false,
       code: 'SKATTEVERKET_SUBMIT_REJECTED',
@@ -227,6 +283,7 @@ export async function submitAgiUnderlag(
   // Tracked until it is signed or taken out again: one refused at kontroll is
   // not in Eget utrymme, and removing it later answers 404.
   await settings.set(agiInlamningKey(period), { inlamningId, arbetsgivare, period, salaryRunId, postedAt: new Date().toISOString() })
+  await claim.settle('answered')
   await settings.set(
     `agi_submission_${period}`,
     JSON.stringify({ status: 'underlag_submitted', arbetsgivare, period, salaryRunId, inlamningId, updatedAt: new Date().toISOString() }),
@@ -280,8 +337,8 @@ export async function submitAgiUnderlag(
       httpStatus: 422,
       recoverable: false,
       error: firstError
-        ? `Skatteverket avvisade AGI-underlaget vid kontroll: ${firstError.replace(/[.\s]+$/, '')}. Åtgärda felen och generera om AGI:n.`
-        : 'Skatteverket avvisade AGI-underlaget vid kontroll. Åtgärda felen och generera om AGI:n.',
+        ? `Skatteverket avvisade AGI-underlaget vid kontroll: ${firstError.replace(/[.\s]+$/, '')}. Åtgärda felen och skapa AGI:n på nytt.`
+        : 'Skatteverket avvisade AGI-underlaget vid kontroll. Åtgärda felen och skapa AGI:n på nytt.',
       details: { kontrollrapport: kontrollrapport ?? { kontrollresultat_status: kontroll.data.status } },
     }
   }
@@ -342,7 +399,7 @@ export async function createAgiSigningLink(
       code: 'AGI_GRANSKNING_INCORRECT',
       httpStatus: 422,
       recoverable: false,
-      error: gransk.data.meddelande || 'Skatteverket avvisade granskningsunderlaget. Åtgärda felen och generera om AGI:n.',
+      error: gransk.data.meddelande || 'Skatteverket avvisade granskningsunderlaget. Åtgärda felen och skapa AGI:n på nytt.',
     }
   }
   if (!canSign) {

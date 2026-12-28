@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { PlusIcon, TrashIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -29,29 +30,31 @@ interface ManualAccrualsEditorProps {
  * förutbetald intäkt), then an editor per entry: amount, the balance and
  * result accounts (pre-filled, editable), the text, and kostnadsställe/projekt
  * for the result leg when the company uses dimensions. One editor for the
- * bokslut wizard and the periodisering page. The wording stays Swedish in both
- * locales, as the year-end wizard does.
+ * bokslut wizard and the periodisering page, in the reader's language
+ * (accrual_editor.*): a template is named by its kind, so the Swedish name and
+ * hint in PERIODISERING_TEMPLATES stay the data's own.
  */
 export function ManualAccrualsEditor({ entries, onChange }: ManualAccrualsEditorProps) {
   const add = (template: PeriodiseringTemplate) => onChange([...entries, newManualAccrualEntry(template, makeId())])
   const update = (id: string, patch: Partial<ManualAccrualEntry>) =>
     onChange(entries.map((e) => (e.id === id ? { ...e, ...patch } : e)))
   const remove = (id: string) => onChange(entries.filter((e) => e.id !== id))
+  const t = useTranslations('accrual_editor')
 
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        {PERIODISERING_TEMPLATES.map((t) => (
+        {PERIODISERING_TEMPLATES.map((template) => (
           <Button
-            key={t.kind}
+            key={template.kind}
             variant="outline"
-            onClick={() => add(t)}
+            onClick={() => add(template)}
             className="justify-start text-left h-auto px-3"
           >
             <PlusIcon className="h-4 w-4 shrink-0" />
             <span className="flex-1 min-w-0 py-2">
-              <span className="block font-medium">{t.name}</span>
-              <span className="block text-xs text-muted-foreground truncate">{t.hint}</span>
+              <span className="block font-medium">{t(`template_${template.kind}`)}</span>
+              <span className="block text-xs text-muted-foreground truncate">{t(`template_${template.kind}_hint`)}</span>
             </span>
           </Button>
         ))}
@@ -85,28 +88,30 @@ function ManualAccrualEntryEditor({
   // Kostnadsställe/projekt for the result leg, shown only when the company
   // uses dimensions (read before the early return: hooks run every render).
   const { settings: companySettings } = useCompanySettings()
+  const t = useTranslations('accrual_editor')
   const dimensionsEnabled = companySettings?.dimensions_enabled === true
   const template = templateOf(entry.templateKind)
   if (!template) return null
-  const primaryLabel =
+  const primaryLabel = t(
     template.side === 'prepaid'
-      ? '17xx-konto'
+      ? 'account_17xx'
       : template.side === 'deferred_revenue'
-        ? '29xx-konto (deferred)'
-        : '29xx-konto'
-  const secondaryLabel = template.side === 'deferred_revenue' ? 'Intäktskonto' : 'Kostnadskonto'
+        ? 'account_29xx_deferred'
+        : 'account_29xx',
+  )
+  const secondaryLabel = t(template.side === 'deferred_revenue' ? 'revenue_account' : 'expense_account')
 
   return (
     <div className="rounded-lg p-3 space-y-3 bg-control shadow-raised">
       <div className="flex items-center justify-between">
-        <p className="text-sm font-medium">{template.name}</p>
-        <Button variant="ghost" size="icon" onClick={onRemove} aria-label="Ta bort">
+        <p className="text-sm font-medium">{t(`template_${template.kind}`)}</p>
+        <Button variant="ghost" size="icon" onClick={onRemove} aria-label={t('remove')}>
           <TrashIcon className="h-4 w-4" />
         </Button>
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1">
-          <Label className="text-xs">Belopp (kr)</Label>
+          <Label className="text-xs">{t('amount')}</Label>
           <Input
             type="number"
             step="1"
@@ -129,16 +134,16 @@ function ManualAccrualEntryEditor({
           <Input
             value={entry.secondaryAccount}
             onChange={(e) => onChange({ secondaryAccount: e.target.value })}
-            placeholder="t.ex. 6310"
+            placeholder={t('account_placeholder')}
             className="tabular-nums h-8"
           />
         </div>
         <div className="space-y-1 col-span-2">
-          <Label className="text-xs">Beskrivning</Label>
+          <Label className="text-xs">{t('description')}</Label>
           <Input
             value={entry.description}
             onChange={(e) => onChange({ description: e.target.value })}
-            placeholder="t.ex. Försäkring 2026"
+            placeholder={t('description_placeholder')}
             className="h-8"
           />
         </div>

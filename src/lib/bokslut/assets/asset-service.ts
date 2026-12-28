@@ -1992,6 +1992,7 @@ function outputVatAccountFor(treatment: VatTreatment): string | null {
     case 'export':
     case 'exempt':
     case 'outside_scope':
+    case 'foreign_registration':
       return null
   }
 }

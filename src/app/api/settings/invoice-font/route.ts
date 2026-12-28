@@ -36,7 +36,7 @@ export const POST = withRouteContext(
     const extension = file.name.split('.').pop()?.toLowerCase() ?? ''
     if (!ALLOWED_EXTENSIONS.has(extension)) {
       return NextResponse.json(
-        { error: 'Otillåten filtyp. Tillåtna format är TTF och WOFF.' },
+        { error: 'Filtypen går inte att använda. Välj TTF eller WOFF.' },
         { status: 400 },
       )
     }
@@ -68,7 +68,7 @@ export const POST = withRouteContext(
     })
     if (uploadError) {
       return NextResponse.json(
-        { error: `Uppladdning misslyckades: ${getUserErrorMessage(uploadError)}` },
+        { error: `Uppladdningen misslyckades: ${getUserErrorMessage(uploadError)}` },
         { status: 500 },
       )
     }

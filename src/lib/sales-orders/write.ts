@@ -8,7 +8,7 @@ import { ensureSalesOrderNumber } from './ensure-order-number'
 import { fetchInvoicedQuantities, loadSalesOrder } from './load'
 import { qtyGreater } from './progress'
 import { codeFromPgError, fail, failDb, type ServiceResult } from './result'
-import { CUSTOMER_DECIDES_VAT, requireSalesOrderVat } from './vat-statement'
+import { CUSTOMER_DECIDES_VAT, requireSalesOrderVat, salesOrderVatStatement } from './vat-statement'
 import type { InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
 
 export type CreateSalesOrderInput = z.infer<typeof CreateSalesOrderSchema>
@@ -66,7 +66,7 @@ export async function createSalesOrder(
       customer_id: input.customer_id,
       customer_type_snapshot: customer.customer_type,
       customer_vat_validated_snapshot: customer.vat_number_validated ?? false,
-      vat_statement: vatStatement,
+      vat_statement: salesOrderVatStatement(vatStatement),
       status: 'draft',
       source_invoice_id: params.sourceInvoiceId ?? null,
       order_date: input.order_date ?? todayIsoStockholm(),
@@ -212,7 +212,7 @@ export async function updateSalesOrder(
       customer_vat_validated_snapshot: customer.vat_number_validated ?? false,
       // Written only with the customer or the answer it follows from: an edit
       // that says nothing about it must not undo a change made meanwhile.
-      vat_statement: customerChanged || input.delivery_country !== undefined ? vat.statement : undefined,
+      vat_statement: customerChanged || input.delivery_country !== undefined ? salesOrderVatStatement(vat.statement) : undefined,
       order_date: input.order_date,
       requested_delivery_date: input.requested_delivery_date,
       currency: input.currency,

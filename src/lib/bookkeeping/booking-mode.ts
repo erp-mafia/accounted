@@ -145,6 +145,10 @@ export function supplierInvoiceBookingMoment(
  * delivery_date (an optional field) the invoice date is all there is to go
  * by. One rule for every door, under both methods: the registration builder
  * dates the verifikat by it and the doors check the period lock on it.
+ *
+ * An acquisition reported under a VAT registration in another EU country
+ * (registration_purchase eu_acquisition) is dated the same way: the 15th is
+ * article 69 of Directive 2006/112/EC, the same in every member state.
  */
 export function supplierInvoiceRegistrationDate(
   invoice: {
@@ -152,10 +156,12 @@ export function supplierInvoiceRegistrationDate(
     delivery_date?: string | null
     reverse_charge?: boolean | null
     reverse_charge_kind?: string | null
+    registration_purchase?: string | null
   },
   supplierType: string | null | undefined,
 ): string {
-  if (!invoice.delivery_date || !isEuGoodsAcquisition(invoice, supplierType)) return invoice.invoice_date
+  const acquisition = invoice.registration_purchase === 'eu_acquisition' || isEuGoodsAcquisition(invoice, supplierType)
+  if (!invoice.delivery_date || !acquisition) return invoice.invoice_date
   const latest = fifteenthOfFollowingMonth(invoice.delivery_date)
   return latest !== null && latest < invoice.invoice_date ? latest : invoice.invoice_date
 }
@@ -477,17 +483,20 @@ function supplierOriginalReachedLedger(original: SupplierCreditNoteOriginal | nu
  * (it is credited). So the credit books the registration first through the
  * Bokför step, then posts its own reversal.
  *
- * Deferring companies only, as on the customer side
- * (creditBooksOriginalFirst): a company that books at registration can hold
- * unlinked originals whose cost is in the ledger through migrated or
- * SIE-imported verifikat, and booking those again would double the cost.
+ * A company that books at registration can hold unlinked originals whose cost
+ * is in the ledger through migrated or SIE-imported verifikat, and booking
+ * those again would double the cost. There it is only the original whose own
+ * registration was taken out by a storno (registrationWasReversed), which the
+ * caller reads: credited as it is, its purchase would leave the books twice.
  * Kontantmetoden books the invoice at payment, never here.
  */
 export function supplierCreditBooksOriginalFirst(
   settings: Parameters<typeof booksInvoicesOnIssue>[0],
   original: SupplierCreditNoteOriginal | null | undefined,
+  registrationReversed = false,
 ): boolean {
   if (!original) return false
-  if (invoiceBookingMoment(settings) !== 'manual') return false
+  const moment = invoiceBookingMoment(settings)
+  if (moment !== 'manual' && !(moment === 'issue' && registrationReversed)) return false
   return !supplierOriginalReachedLedger(original)
 }

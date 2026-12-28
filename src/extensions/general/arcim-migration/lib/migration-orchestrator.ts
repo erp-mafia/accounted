@@ -24,6 +24,7 @@ import { createLogger } from '@/lib/logger'
 import { checkNewOrgNumber } from '@/lib/company/org-number-rule'
 import { writeCompanySettings } from '@/lib/company/settings-writer'
 import type { CompanySettings } from '@/types'
+import { attachMigratedSupplierPayments } from '@/lib/invoices/attach-migrated-supplier-payments'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { importProviderAssets, FortnoxAssetScopesRequiredError } from './import-assets'
 import { mapCompanyInfo } from './entity-mapper'
@@ -287,6 +288,8 @@ export async function executeMigration(options: MigrationOptions): Promise<Migra
         log.info(
           `Reconcile: ${recon.autoLinked} auto-linked, ${recon.ambiguous} need review, ${recon.unmatched} unmatched (${recon.scanned} scanned)`,
         )
+        // The invoices that came in paid: tied to the verifikat that paid them.
+        await attachMigratedSupplierPayments({ supabase, companyId, userId })
       } catch (err) {
         console.error('Failed to reconcile supplier invoice payments:', err)
         recordStepError(results, 'reconciliation', err, runState)

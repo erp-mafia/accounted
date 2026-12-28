@@ -38,6 +38,7 @@ interface ChainEntryRow {
   voucher_number?: number | null
   source_type?: string | null
   source_id?: string | null
+  status?: string | null
 }
 
 export interface CorrectionChainInfo {
@@ -88,7 +89,7 @@ async function walkToChainRoot(
     const { data: parent, error } = withSource
       ? await supabase
           .from('journal_entries')
-          .select('id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id')
+          .select('id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status')
           .eq('id', parentId)
           .eq('company_id', companyId)
           .single()
@@ -249,6 +250,33 @@ export async function correctedVouchersOf(
   const { passed, reachedRoot, readError } = await walkToChainRoot(supabase, companyId, entry, true, 'correction')
   if (readError) throw dbError(readError, 'correction chain: corrected original')
   return reachedRoot ? passed.map(withSourceColumns) : null
+}
+
+/**
+ * The verifikat a correction corrects in the end, and the one its records
+ * name: the bank row, the payment rows and the invoice, utlägg or inbox item
+ * the first verifikat booked.
+ *
+ * A rättelse moves the records to the correction and marks what it corrects
+ * 'reversed'. One moved out of a locked stretch writes nothing there
+ * (correctEntry, storno-service.ts): the corrected verifikat stays 'posted'
+ * and keeps its records, however the correction is itself corrected later.
+ * Null and throws as correctedVouchersOf.
+ */
+export async function correctedChainOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  entry: ChainEntryRow,
+): Promise<{ original: CorrectionChainRoot; recordsEntryId: string } | null> {
+  const { passed, reachedRoot, readError } = await walkToChainRoot(supabase, companyId, entry, true, 'correction')
+  if (readError) throw dbError(readError, 'correction chain: corrected original')
+  if (!reachedRoot) return null
+  const oldestFirst = [entry, ...passed].reverse()
+  const recordsEntryId = oldestFirst.reduce((holder, { id }, i) => {
+    const corrected = oldestFirst[i - 1]
+    return corrected && corrected.id === holder && corrected.status !== 'posted' ? id : holder
+  }, oldestFirst[0]!.id)
+  return { original: withSourceColumns(oldestFirst[0]!), recordsEntryId }
 }
 
 /**

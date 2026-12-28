@@ -55,7 +55,7 @@ function serviceClient() {
       const membership = id ? mocks.memberships[id] : undefined
       return {
         data: membership && id
-          ? { company_id: id, role: membership.role, companies: { archived_at: null, name: 'Legal', company_settings: { company_name: membership.name } } }
+          ? { company_id: id, role: membership.role, companies: { archived_at: null, name: 'Legal', company_settings: { company_name: membership.name, org_number: '5560125790' } } }
           : null,
         error: null,
       }
@@ -151,15 +151,15 @@ describe('company echo and operation routing at the dispatcher', () => {
     )
     expect(result.isError).toBe(false)
     expect(Object.keys(result.text)[0]).toBe('company')
-    expect(result.text.company).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Other AB', is_default: false })
+    expect(result.text.company).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Other AB', org_number: '5560125790', is_default: false })
     expect(result.structured).toBeDefined()
     expect(result.structured).not.toHaveProperty('company')
-    expect(result.meta).toMatchObject({ company: { company_id: OTHER_COMPANY_ID, name: 'Other AB', is_default: false } })
+    expect(result.meta).toMatchObject({ company: { company_id: OTHER_COMPANY_ID, name: 'Other AB', org_number: '5560125790', is_default: false } })
   })
 
   it('marks the default company as such when company_id is omitted', async () => {
     const result = await parse(await handleMcpRequest(toolCall('gnubok_list_pending_operations', {})))
-    expect(result.text.company).toEqual({ company_id: DEFAULT_COMPANY_ID, name: 'Default AB', is_default: true })
+    expect(result.text.company).toEqual({ company_id: DEFAULT_COMPANY_ID, name: 'Default AB', org_number: '5560125790', is_default: true })
   })
 
   it('routes an approval to the operation company without company_id', async () => {
@@ -180,7 +180,7 @@ describe('company echo and operation routing at the dispatcher', () => {
     // Once to check the caller reaches the operation's company, once to resolve it.
     expect(mocks.membershipLookups).toEqual([OTHER_COMPANY_ID, OTHER_COMPANY_ID])
     expect(mocks.commit).toHaveBeenCalledWith(expect.anything(), 'user-1', OTHER_COMPANY_ID, mocks.operationRow, expect.anything())
-    expect(result.text.company).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Other AB', is_default: false })
+    expect(result.text.company).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Other AB', org_number: '5560125790', is_default: false })
     expect(result.text.status).toBe('committed')
   })
 
@@ -231,7 +231,7 @@ describe('typed handles in tool arguments (handle-args.ts)', () => {
     )
     expect(result.isError).toBe(false)
     expect(mocks.membershipLookups).toEqual([OTHER_COMPANY_ID])
-    expect(result.text.company).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Other AB', is_default: false })
+    expect(result.text.company).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Other AB', org_number: '5560125790', is_default: false })
   })
 
   it('approves by a pop_ handle exactly as by the plain operation_id', async () => {

@@ -54,6 +54,7 @@ import {
   namedRefs,
   type SIEAppendGroupResult,
 } from './sie-append'
+import { class9OffZeroNoticeOf } from './sie-class9'
 import { closedPeriodRefusal, loadMappings, prepareSIEVouchers, seriesNumberedInOrder } from './sie-import'
 import type { SIEPreparedEntry } from './sie-job-contract'
 import {
@@ -476,6 +477,8 @@ export async function proposeMailedSIEFile(
 
     const duplicates = checked.appendPlan?.counts.possibleDuplicates ?? 0
     const remapped = remappedSIEAccounts(checked.parsed, checked.mappings)
+    // Class 9 kept off zero is named here too; an append's plan names it.
+    const class9Text = append ? null : class9OffZeroNoticeOf(checked.parsed, checked.mappings)
     const heldCount = heldNumbers(entries)
     const notes = [
       `${MAIL_DOOR_NOTE[file.door ?? 'intake_email']} Godkänn bara om beloppen stämmer med era egna underlag.`,
@@ -494,6 +497,7 @@ export async function proposeMailedSIEFile(
         ? [`${duplicates} av filens verifikationer ser redan ut att vara bokförda (samma datum, konton och belopp) och läggs inte till.`]
         : []),
       ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
+      ...(class9Text ? [class9Text] : []),
       ...(checked.appendPlan?.warnings ?? []),
     ]
 

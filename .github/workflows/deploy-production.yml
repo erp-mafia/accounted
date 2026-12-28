@@ -23,6 +23,12 @@ name: Deploy production
 # production serves must work with every new migration, as an additive one
 # does.
 #
+# vercel.json puts the functions beside the database. One deploy (2026-12-25)
+# came out in the project's default region instead, across an ocean from it,
+# with the same settings as the deploys before and after: nothing failed, and
+# every job took 3 to 6 times as long until the next deploy. So a run also
+# checks where the functions answer from, and deploys once more if it is wrong.
+#
 # A run that fails opens an issue, unless one is open already, and the next
 # green run closes it, so a deploy that stops does not go unseen.
 #
@@ -54,8 +60,9 @@ jobs:
     name: Deploy main to production
     if: github.repository == 'erp-mafia/accounted' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Up to an hour waiting for :07, then the deploy and its 30 minutes.
-    timeout-minutes: 110
+    # Up to an hour waiting for :07, then the deploy and its 30 minutes, then
+    # 20 more if it has to deploy again.
+    timeout-minutes: 130
     environment: production
     permissions:
       contents: read # compare the live commit with main
@@ -140,6 +147,43 @@ jobs:
             fi
           done
           echo "::error::30 minutes after the deploy hook was called, production serves ${live:-nothing readable}, not $MAIN_SHA or later: check the deployment in Vercel"
+          exit 1
+
+      # Vercel names the regions a request passed in x-vercel-id: the edge that
+      # took it, the function that answered, then the request's own id
+      # (iad1::arn1::abc). An unreadable answer is a warning, not a failure: the
+      # deploy itself is live by now.
+      - name: Check that the functions run in vercel.json's region
+        if: steps.start.outputs.started == 'true'
+        timeout-minutes: 21
+        env:
+          HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+          MAIN_SHA: ${{ steps.start.outputs.main_sha }}
+        run: |
+          set -euo pipefail
+          function_region() {
+            curl -fsS --max-time 10 --retry 2 -o /dev/null -D - "$VERSION_URL" 2>/dev/null | tr -d '\r' \
+              | awk 'tolower($1) == "x-vercel-id:" { n = split($2, part, "::"); if (n >= 3) print part[n - 1] }' || true
+          }
+          want=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/vercel.json?ref=$MAIN_SHA" 2>/dev/null | jq -r '.regions[0] // empty' 2>/dev/null || true)
+          got=$(function_region)
+          if [ -z "$want" ] || [ -z "$got" ]; then
+            echo "::warning::Could not check the region: vercel.json says ${want:-nothing readable}, production answers from ${got:-nowhere readable}."
+            exit 0
+          fi
+          echo "vercel.json: $want, production: $got"
+          if [ "$got" = "$want" ]; then exit 0; fi
+          echo "::warning::This deploy's functions run in $got, not $want. Deploying main once more."
+          curl -fsS --max-time 30 --retry 3 -X POST "$HOOK_URL" > /dev/null
+          while [ "$SECONDS" -lt 1140 ]; do
+            sleep 30
+            got=$(function_region)
+            if [ "$got" = "$want" ]; then
+              echo "Production answers from $got."
+              exit 0
+            fi
+          done
+          echo "::error::Production's functions run in ${got:-an unreadable region}, not $want, after a second deploy: every database call is slow. Redeploy in Vercel, and check the project's function region there"
           exit 1
 
       # The issue a failed run opened closes once a run is green again, so the

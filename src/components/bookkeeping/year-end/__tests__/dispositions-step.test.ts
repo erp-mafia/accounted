@@ -86,7 +86,8 @@ async function open() {
   const adjustments = () => element((props) => props.draft && props.onSave).props
   const card = (kind: string) => element((props) => props.proposal?.kind === kind)
   const amountField = (kind: string) => drawn((card(kind).type as (props: unknown) => unknown)(card(kind).props)).find((el) => el.props.id === `amount-${kind}`)!
-  const book = () => control(page, 'Bokför valda dispositioner')
+  // The test's t answers with the key: the button is dispositions_tax_basis.step_post_selected.
+  const book = () => control(page, 'step_post_selected')
   return {
     cost: () => adjustments().draft.nonDeductibleExpenses,
     ticked: () => adjustments().draft.detectedAccounts['6072'],

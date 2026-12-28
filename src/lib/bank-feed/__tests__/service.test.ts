@@ -837,7 +837,7 @@ describe('pollBankFeedConsent', () => {
     mocks.connect.mockReturnValue(failed)
     const one = stub({ bank_connections: [{ data: row(), error: null }, { data: null, error: null }], ...orgAnswers() })
     expect(await pollBankFeedConsent({ ...ctx, supabase: one.supabase }, { connectionId: CONNECTION })).toMatchObject({
-      ok: true, data: { state: 'failed', failure_code: 'AUTHENTICATION_SESSION_PSU_CANCELLED', failure_text: 'Användaren avbröt autentiseringen.' },
+      ok: true, data: { state: 'failed', failure_code: 'AUTHENTICATION_SESSION_PSU_CANCELLED', failure_text: 'Inloggningen avbröts.' },
     })
     expect(one.calls.some((c) => c.table === 'bank_connections' && c.method === 'delete')).toBe(false)
 
@@ -1342,7 +1342,7 @@ describe('restartBankFeedConsent', () => {
       mocks.connect.mockReturnValue(connect)
       const { supabase } = stub({ bank_connections: [{ data: failed(), error: null }], ...orgAnswers() })
       const result = await restartBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, now: NOW })
-      expect(result).toMatchObject({ ok: false, code: 'BANK_PROVIDER_REFUSED', details: { provider_code: 'AUTHENTICATION_SESSION_ONGOING' }, messageSv: expect.stringContaining('inloggningssession') })
+      expect(result).toMatchObject({ ok: false, code: 'BANK_PROVIDER_REFUSED', details: { provider_code: 'AUTHENTICATION_SESSION_ONGOING' }, messageSv: expect.stringContaining('En annan inloggning pågår redan') })
       expect(connect.createConsent).not.toHaveBeenCalled()
       expect(connect.revokeConsent).not.toHaveBeenCalled()
       expect(connect.startConsentSigning).toHaveBeenCalledTimes(1)
@@ -2505,7 +2505,7 @@ describe('startBankFeedConsent at Nordea Corporate Netbank', () => {
     expect(known).toMatchObject({
       ok: false,
       code: 'BANK_PROVIDER_REFUSED',
-      messageSv: 'Behörighet saknas för att utföra förfrågningar i Open Banking. Lägg till tredjepartstjänster (API/Open Banking) i internetbanken.',
+      messageSv: 'Behörighet saknas för Open Banking. Lägg till tredjepartstjänster (API/Open Banking) i internetbanken.',
     })
     expect(log.warn).toHaveBeenCalledWith('bank provider refused', expect.objectContaining({ code: 'CONNECTOR_AIS_REFUSED', provider_code: 'PSU_OPEN_BANKING_RIGHTS_MISSING', status: 422 }))
 

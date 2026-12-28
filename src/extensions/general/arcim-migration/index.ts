@@ -73,6 +73,7 @@ import { countUnderlagOnReplacedCopies } from './lib/replaced-copy-underlag'
 import { countImportedVouchersWithoutUnderlag } from './lib/underlag-not-fetched'
 import { UNDERLAG_SLICE_STARTED_KEY } from '@/lib/providers/underlag-fetch'
 import { supportsUnderlagImport, underlagRunLacksVoucherFiles } from '@/lib/providers/underlag-import'
+import { attachMigratedSupplierPayments } from '@/lib/invoices/attach-migrated-supplier-payments'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { relinkRegistrationVouchers } from './lib/relink-registration-vouchers'
 import { refreshMigratedSupplierPaymentState } from './lib/refresh-migrated-payment-state'
@@ -90,7 +91,7 @@ import { fortnoxVatCodeToTreatment } from '@/lib/providers/fortnox/vat-codes'
 import { loadMappings, generateImportPreview, findOverlappingPeriodImports } from '@/lib/import/sie-import'
 import { buildMappingTargets } from './lib/mapping-targets'
 import type { ProviderName } from '@/lib/providers/types'
-import { missingTokenCredential } from '@/lib/providers/catalog'
+import { missingTokenCredential, takesNewConnections } from '@/lib/providers/catalog'
 import { PROVIDER_SIE_FILE_PREFIX } from '@/lib/providers/migration-contract'
 import type { ProviderPreviewCounts } from '@/lib/providers/preview-counts'
 import { FORTNOX_DOCUMENT_SCOPES_APPROVED } from '@/lib/providers/fortnox/oauth'
@@ -719,6 +720,12 @@ export const arcimMigrationExtension: Extension = {
                 })
               }
             }
+          }
+
+          // A login that cannot lead to a connection is never started. The
+          // earlier attempts stay: Hem and the import page lead on from them.
+          if (!takesNewConnections(provider)) {
+            return errorResponseFromCode('BL_CONNECTION_REFUSED', moduleLog, { details: { provider } })
           }
 
           // Create new consent
@@ -1578,10 +1585,11 @@ export const arcimMigrationExtension: Extension = {
           const mappingTargets = await buildMappingTargets(supabase, companyId, moduleLog)
           // The same decision the file upload makes, over the whole dataset
           // (#3312). A class 9 account with amounts in any selected year goes
-          // to 2999; without this a stored 9xxx mapping, the chart's own 9xxx
+          // to 2999, unless a person chose class 9 and every year can keep it
+          // (sie-class9.ts); without this a stored 9xxx mapping, the chart's own 9xxx
           // row or the onboarding step's self-map handed the job a 9xxx target
           // it refuses, on every retry. Unused definitions are still kept.
-          const decided = suggestSIEMappings(merged, mappingTargets, existingRecords, allAccounts, dataset.usage)
+          const decided = suggestSIEMappings(merged, mappingTargets, existingRecords, allAccounts, dataset.usage, dataset.class9Years)
           let mappings = decided.mappings
 
           // The momskod each account has in the source system. SIE4 #KONTO
@@ -1618,6 +1626,7 @@ export const arcimMigrationExtension: Extension = {
           // options step's "only the accounts the files use" switch leaves
           // out (#63). The job decides again per year's file at submit.
           preview.unusedAccounts = decided.unusedAccounts
+          preview.class9Years = dataset.class9Years
 
           // Each file is archived here, on the server, and the wizard gets
           // its path, never its text: the text in the response and again in
@@ -2097,7 +2106,9 @@ export const arcimMigrationExtension: Extension = {
     // import, or a company was migrated before this feature existed, call this to
     // auto-link settled supplier invoices to their existing vouchers. Pass
     // { dryRun: true } to preview the plan (incl. items needing manual review)
-    // without writing.
+    // without writing. Invoices that came in PAID are tied to the verifikat
+    // that paid them (`paidLinks`, attach-migrated-supplier-payments.ts).
+    // A dry run leaves out one whose registration only the real run would link.
     //
     // Pass { consentId } to ALSO run the two provider-backed passes:
     //   `registrationLinks`: re-link registration vouchers (the verifikat that
@@ -2185,8 +2196,21 @@ export const arcimMigrationExtension: Extension = {
           })
         }
 
+        // The invoices that came in paid, tied to the verifikat that paid them.
+        // Last: a registration verifikat this run links must not be taken for
+        // a second verifikat on the invoice. Reported beside what is already
+        // persisted, as the passes below are.
+        const tiePaidInvoices = async () => {
+          try {
+            return { paidLinks: await attachMigratedSupplierPayments({ supabase, companyId, userId: ctx.userId, dryRun }) }
+          } catch (error) {
+            log.error('arcim paid supplier invoice links failed', error as Error)
+            return { paidLinksError: { code: 'PROVIDER_MIGRATE_FAILED' } }
+          }
+        }
+
         if (!consentId) {
-          return NextResponse.json({ success: true, dryRun, result })
+          return NextResponse.json({ success: true, dryRun, result, ...(await tiePaidInvoices()) })
         }
 
         // resolveConsent throws plain `{ status, message }` objects for a
@@ -2271,6 +2295,7 @@ export const arcimMigrationExtension: Extension = {
           ...(registrationLinksError ? { registrationLinksError } : {}),
           paymentRefresh,
           ...(paymentRefreshError ? { paymentRefreshError } : {}),
+          ...(await tiePaidInvoices()),
         })
       },
     },

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -14,25 +14,32 @@ import { DrawnCheck } from '@/components/ui/done-chip'
 import { useBookingScreenEnabled } from '@/contexts/CompanyContext'
 import { unfinishedBank, unfinishedBankHref, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
 import { toBookDoor } from '@/lib/bookkeeping/to-book'
-import {
-  AI_CLIENTS,
-  aiPrefilledChatLink,
-  openAiConnector,
-  pickConnectedAiClient,
-  type AiClient,
-} from '@/lib/onboarding/ai-clients'
-import type { FirstThingKind, FirstThingLead } from '@/lib/onboarding/first-thing'
+import { AI_CLIENTS, pickConnectedAiClient, type AiClient, type AiConnection } from '@/lib/onboarding/ai-clients'
+import type { FirstThing } from '@/lib/onboarding/first-thing'
+import type { FirstThingFacts } from '@/lib/onboarding/first-thing-facts'
+import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
+import type { MoveReceipt } from '@/lib/providers/move-receipt'
 import { saveUiState } from '@/lib/ui-state/client'
-import { AI_TASK_LABEL_KEY, aiTaskHref, type AiTask } from '@/lib/worklist/ai-task'
+import { AI_TASK_LABEL_KEY, aiTaskHref } from '@/lib/worklist/ai-task'
+import type { FirstRunClient } from './HemFirstRun'
+import { HemMoveReceipt } from './HemMoveReceipt'
 import { KvittojaktenButton } from './KvittojaktenButton'
+import { useRefreshWhile } from './use-refresh-while'
+
+// Rendered on the server like the rest; the browser loads it only where one of them is the first thing.
+const HemFirstRun = dynamic(() => import('./HemFirstRun').then((mod) => mod.HemFirstRun))
+const HemCaughtUp = dynamic(() => import('./HemFirstRun').then((mod) => mod.HemCaughtUp))
 
 interface HemFirstThingProps {
-  kind: FirstThingKind
-  lead: FirstThingLead
-  /** What comes after the first thing (at most three). */
-  after: AiTask[]
+  /** What comes first, what is in and what comes after (lib/onboarding/first-thing.ts). */
+  firstThing: FirstThing
+  facts: FirstThingFacts
   /** The AI clients whose connection belongs to this company (a hand-off prompt names no company). */
   clients: AiClient[]
+  /** The person's agents, whichever company each connection belongs to. */
+  aiConnection: AiConnection
+  /** The receipt of the company's move here, folded under the block; null when there is none to show. */
+  moveReceipt: MoveReceipt | null
   /** Where "connect the bank" leads where the bank dialog does not open in place (the checklist's bank step). */
   bankHref: string
   /** Where a bank statement file is imported. */
@@ -52,22 +59,21 @@ interface HemFirstThingProps {
   readingAnswers: boolean
 }
 
-/** How often the page is read again while answers are being gone through. */
-const ANSWERS_RELOAD_MS = 20_000
-
 /**
  * Hem for a new company: what is already in, one named first thing, what
- * comes after it, and one quiet button that brings the usual Hem back. It
+ * comes after it, and one quiet button that brings the usual Hem back. The
+ * bank rows, and the end of a day they were booked on, are HemFirstRun's. It
  * shows the counts and lists Hem already reads and decides nothing about the
  * books. The one primary button of the page is in here; the top bar carries
  * none. Laid out as the app's state block (components/ui/empty-state):
  * centered where the first row would be, everything on one axis.
  */
 export function HemFirstThing({
-  kind,
-  lead,
-  after,
+  firstThing: { kind, lead, after, last },
+  facts,
   clients,
+  aiConnection,
+  moveReceipt,
   bankHref,
   bankFileHref,
   bankState,
@@ -82,19 +88,11 @@ export function HemFirstThing({
   const bookingScreen = useBookingScreenEnabled()
   const [closing, setClosing] = useState(false)
   const [failed, setFailed] = useState(false)
+  // Folded, unless the move left something for the person to do.
+  const [moveOpen, setMoveOpen] = useState(Boolean(moveReceipt?.left))
+  useRefreshWhile(readingAnswers)
 
-  useEffect(() => {
-    if (!readingAnswers) return
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') router.refresh()
-    }, ANSWERS_RELOAD_MS)
-    return () => window.clearInterval(timer)
-  }, [readingAnswers, router])
-
-  const clientId = pickConnectedAiClient(clients)
-  const client = AI_CLIENTS.find((c) => c.id === clientId) ?? null
   const bookHref = toBookDoor(bookingScreen, aiTaskHref('book_transaction', inboxHref))
-  const prompt = t('first_thing_book_prompt')
 
   async function showAll() {
     setClosing(true)
@@ -124,10 +122,17 @@ export function HemFirstThing({
     if (name) inMarks.push({ key: `ai-${id}`, label: name })
   }
 
-  let title: string
-  let why: ReactNode
-  let primary: ReactNode
+  // Before one whose connection belongs to this company, any of the person's: that one gets the request copied.
+  const clientId = pickConnectedAiClient(clients) ?? pickConnectedAiClient(aiConnection.clients)
+  const info = AI_CLIENTS.find((c) => c.id === clientId)
+  // Connected, but no chat can be opened in it (Claude Code, Cursor): it gets the request to paste.
+  const client: FirstRunClient | null = aiConnection.connected ? { info: info ?? null, bound: info !== undefined && clients.includes(info.id) } : null
+
+  let title = ''
+  let why: ReactNode = null
+  let primary: ReactNode = null
   let second: ReactNode = null
+  let run: ReactNode = null
 
   if (kind === 'approve_proposals') {
     title = t('first_thing_approve_title')
@@ -151,22 +156,24 @@ export function HemFirstThing({
     why = t('first_thing_import_why')
     primary = link(bankFileHref, t('first_thing_import_action'), 'default')
   } else if (kind === 'book_bank_rows') {
-    if (client) {
-      title = t('first_thing_book_ai_title', { client: client.name })
-      why = t('first_thing_book_ai_why')
-      primary = (
-        <Button type="button" size="toolbar" onClick={() => openAiConnector(aiPrefilledChatLink(client.id, prompt))}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={client.logo} alt="" className="h-3.5 w-3.5 rounded-full" />
-          {t('first_thing_book_ai_open', { client: client.name })}
-        </Button>
-      )
-      second = link(bookHref, t('first_thing_book_here_alt'), 'link')
-    } else {
-      title = t('first_thing_book_title')
-      why = t('first_thing_book_why')
-      primary = link(bookHref, t('first_thing_book_action'), 'default')
-    }
+    run = (
+      <HemFirstRun
+        client={client}
+        facts={facts}
+        last={last}
+        books={lead === 'books' || lead === 'books_and_bank'}
+        moveReceipt={moveReceipt}
+        bookHref={bookHref}
+      />
+    )
+  } else if (kind === 'caught_up') {
+    run = (
+      <HemCaughtUp
+        client={client}
+        facts={facts}
+        later={after.map((task) => ({ ...task, href: aiTaskHref(task.category, inboxHref) }))}
+      />
+    )
   } else if (kind === 'find_receipts') {
     title = t('first_thing_receipts_title')
     why = t('first_thing_receipts_why')
@@ -182,12 +189,14 @@ export function HemFirstThing({
     primary = link(aiTaskHref('inbox_document', inboxHref), t('first_thing_documents_action'), 'default')
   }
 
-  return (
+  const movedFrom = moveReceipt?.sources.length === 1 ? MIGRATION_PROVIDERS.find((p) => p.id === moveReceipt.sources[0].id)?.name : undefined
+
+  const block = (
     <section
       className="mx-auto flex max-w-[560px] flex-col items-center pb-2 pt-10 text-center animate-rise"
       aria-labelledby="hem-first-thing-title"
     >
-      {inMarks.length > 0 && (
+      {!run && inMarks.length > 0 && (
         <ul className="mb-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2" aria-label={t('first_thing_in_label')}>
           {inMarks.map((mark, index) => (
             <li key={mark.key} className="inline-flex items-center gap-1.5 text-[13px] text-foreground">
@@ -206,17 +215,22 @@ export function HemFirstThing({
         </p>
       )}
 
-      <h2 id="hem-first-thing-title" className="text-xl font-medium text-strong text-balance">
-        {title}
-      </h2>
-      <p className="mt-1 text-[13px] text-muted-foreground text-balance">{why}</p>
+      {run ?? (
+        <>
+          <h2 id="hem-first-thing-title" className="text-xl font-medium text-strong text-balance">
+            {title}
+          </h2>
+          <p className="mt-1 text-[13px] text-muted-foreground text-balance">{why}</p>
 
-      <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
-        {primary}
-        {second}
-      </div>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+            {primary}
+            {second}
+          </div>
+        </>
+      )}
 
-      {after.length > 0 && (
+      {/* Not where only what can wait is left: the title then says that this is the last of it. */}
+      {after.length > 0 && !(run && last) && (
         <div className="mt-10 w-full max-w-sm space-y-1 text-left">
           <h3 className="text-[12px] font-medium text-muted-foreground">{t('first_thing_after_title')}</h3>
           <ol className="border-t-hairline">
@@ -242,9 +256,18 @@ export function HemFirstThing({
       )}
 
       <div className="mt-6 space-y-1">
-        <Button type="button" variant="ghost" onClick={showAll} loading={closing}>
-          {t('first_thing_show_all')}
-        </Button>
+        <div className="flex flex-wrap items-center justify-center gap-x-1">
+          {moveReceipt && (
+            <Button type="button" variant="ghost" aria-expanded={moveOpen} onClick={() => setMoveOpen((open) => !open)}>
+              {movedFrom
+                ? t(moveOpen ? 'first_thing_move_hide' : 'first_thing_move_show', { source: movedFrom })
+                : t(moveOpen ? 'first_thing_move_hide_any' : 'first_thing_move_show_any')}
+            </Button>
+          )}
+          <Button type="button" variant="ghost" onClick={showAll} loading={closing}>
+            {t('first_thing_show_all')}
+          </Button>
+        </div>
         {failed && (
           <p className="text-[13px] text-destructive" role="alert">
             {t('first_thing_close_failed')}
@@ -252,6 +275,13 @@ export function HemFirstThing({
         )}
       </div>
     </section>
+  )
+
+  return (
+    <>
+      {block}
+      {moveReceipt && moveOpen && <HemMoveReceipt receipt={moveReceipt} companyId={companyId} />}
+    </>
   )
 }
 

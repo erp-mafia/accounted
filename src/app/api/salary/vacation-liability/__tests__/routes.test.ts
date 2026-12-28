@@ -111,7 +111,7 @@ describe('POST /api/salary/vacation-liability/reconcile', () => {
     expect(res.status).toBe(400)
     const { body } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
     expect(body.error.code).toBe('PERIOD_LOCKED')
-    expect(body.error.message).toBe('Bokföringen är låst för denna period.')
+    expect(body.error.message).toBe('Bokföringen är låst för perioden.')
   })
 })
 

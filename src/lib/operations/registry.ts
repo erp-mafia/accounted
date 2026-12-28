@@ -159,6 +159,7 @@ import {
   expenseClaimsList,
   expenseClaimsRecordPayout,
   transactionsMatchExpensePayout,
+  expenseClaimsLinkPayout,
 } from './expense-claims'
 import { mileageTripsBook, mileageTripsCreate, mileageTripsList } from './mileage-trips'
 import {
@@ -212,6 +213,7 @@ import {
   inboxItemsMatchTransaction,
 } from './inbox-matches'
 import { inboxItemsSetPurchaseCategory } from './inbox-purchase-category'
+import { purchaseCategoriesList } from './purchase-categories'
 import { documentsSearch } from './document-search'
 import {
   transactionsBulkBook,
@@ -248,6 +250,7 @@ import {
   journalEntriesPostDraft,
 } from './journal-entries'
 import { accrualSchedulesCancel, accrualSchedulesCreate, accrualSchedulesReplan } from './accrual-schedules'
+import { accrualsProposalGet } from './accruals-proposal'
 import {
   auditTrailList,
   reportsBehandlingshistorik,
@@ -275,6 +278,7 @@ import { vatCheckReviewsMark } from './vat-check-reviews'
 import {
   vatRegistrationsCreate,
   vatRegistrationsList,
+  vatRegistrationsReport,
   vatRegistrationsUpdate,
 } from './vat-registrations'
 import { vatMomsredovisningMarksMark, vatMomsredovisningMarksWithdraw } from './vat-momsredovisning-marks'
@@ -523,6 +527,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   expenseClaimsDelete,
   expenseClaimsRecordPayout,
   transactionsMatchExpensePayout,
+  expenseClaimsLinkPayout,
   // mileage-trips (körjournal; v1 only, the MCP tools are still hand-written)
   mileageTripsList,
   mileageTripsCreate,
@@ -583,6 +588,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   inboxItemsMatchTransaction,
   // inbox purchase category
   inboxItemsSetPurchaseCategory,
+  purchaseCategoriesList,
   // transactions
   transactionsDelete,
   transactionsUpdate,
@@ -620,6 +626,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   accrualSchedulesCreate,
   accrualSchedulesReplan,
   accrualSchedulesCancel,
+  accrualsProposalGet,
   // filing-reports
   reportsInk2,
   reportsInk3,
@@ -638,6 +645,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   vatBookSettlement,
   // vat-registrations
   vatRegistrationsList,
+  vatRegistrationsReport,
   vatRegistrationsCreate,
   vatRegistrationsUpdate,
   // vat-filings (MCP only: the v1 doors are the hand-written filings route)

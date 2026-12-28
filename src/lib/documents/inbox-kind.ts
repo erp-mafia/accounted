@@ -86,6 +86,19 @@ export function isOwnIssuedInvoice(extracted: InboxKindSource['extracted_data'] 
 }
 
 /**
+ * Whether the reading shows the document addressed to another company: its
+ * buyer carries another company's number, or is named as plainly another
+ * company (buyerIsOtherCompany, markBuyerElsewhere). Never the company's own
+ * sales document, whose buyer is its customer. The Inkorg asks about it before
+ * anything is booked (lib/inkorg/decision.ts), the sorter is no more than
+ * likely of it as a purchase, and the inbox stages no booking proposal for it.
+ */
+export function isAddressedToAnotherCompany(extracted: InboxKindSource['extracted_data'] | Record<string, unknown> | null | undefined): boolean {
+  const data = (extracted ?? null) as { buyerIsOtherCompany?: unknown } | null
+  return !!data && data.buyerIsOtherCompany === true && !isOwnIssuedInvoice(extracted ?? null)
+}
+
+/**
  * Whether the company's own document is a credit note: it was read as one
  * before it became the company's own (ownSalesReading keeps that as
  * ownCreditNote), it names the invoice it credits, or its totals read as a

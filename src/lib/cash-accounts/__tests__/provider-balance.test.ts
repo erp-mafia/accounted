@@ -6,7 +6,6 @@ import {
   providerBalanceName,
   providerBalanceStartLedger,
   providerCurrencyBalanceAccounts,
-  providerCurrencyBalanceName,
   providerCurrencyBalanceSlot,
   type ProviderBalanceRow,
 } from '../provider-balance'
@@ -72,12 +71,6 @@ describe('providerCurrencyBalanceSlot', () => {
   it('answers null rather than a number the chart already has', () => {
     const chart = Array.from({ length: 29 }, (_, i) => String(1931 + i))
     expect(providerCurrencyBalanceSlot([], chart)).toBeNull()
-  })
-})
-
-describe('providerCurrencyBalanceName', () => {
-  it('names the balance and its currency', () => {
-    expect(providerCurrencyBalanceName('stripe', 'usd')).toBe('Stripe-saldo USD')
   })
 })
 

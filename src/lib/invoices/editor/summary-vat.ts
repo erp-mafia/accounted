@@ -1,3 +1,4 @@
+import type { RegistrationSalePurpose } from '@/lib/invoices/registration-vat-rules'
 import type { VatTreatment } from '@/types'
 
 /**
@@ -14,7 +15,15 @@ import type { VatTreatment } from '@/types'
  */
 
 /** Why a 0 % rate charges no VAT. */
-export type ZeroVatReason = 'reverse_charge' | 'reverse_charge_domestic' | 'export' | 'exempt' | 'outside_scope'
+export type ZeroVatReason =
+  | 'reverse_charge'
+  | 'reverse_charge_domestic'
+  | 'export'
+  | 'exempt'
+  | 'outside_scope'
+  /** Under a VAT registration in another country: the buyer owes that country's VAT, or the goods go to another EU country. */
+  | 'buyer_accounts'
+  | 'other_eu_country'
 
 /** The priced lines at one rate (text rows excluded). */
 export interface SummaryVatGroup {
@@ -38,7 +47,14 @@ export type SummaryVatLine =
  * export and outside the scope of Swedish VAT say so, anything else at 0 % is
  * a momsfri supply.
  */
-export function zeroVatReason(treatment: VatTreatment): ZeroVatReason {
+export function zeroVatReason(
+  treatment: VatTreatment,
+  /** The kind of sale under a VAT registration in another country; its treatment does not say it. */
+  registrationSale?: RegistrationSalePurpose | null,
+): ZeroVatReason {
+  if (registrationSale === 'sales_reverse_charge') return 'buyer_accounts'
+  if (registrationSale === 'sales_eu') return 'other_eu_country'
+  if (registrationSale === 'sales_export') return 'export'
   if (treatment === 'reverse_charge') return 'reverse_charge'
   if (treatment === 'reverse_charge_domestic') return 'reverse_charge_domestic'
   if (treatment === 'export') return 'export'
@@ -51,6 +67,8 @@ export function buildSummaryVatLines(input: {
   groups: ReadonlyArray<SummaryVatGroup>
   /** The invoice's VAT treatment (deriveInvoiceVatHeader().vat_treatment). */
   treatment: VatTreatment
+  /** The kind of sale when the invoice is made under a VAT registration in another country. */
+  registrationSale?: RegistrationSalePurpose | null
 }): SummaryVatLine[] {
   if (!input.vatRegistered) return []
 
@@ -64,7 +82,7 @@ export function buildSummaryVatLines(input: {
     if (group.rate === 0) {
       // Outside the scope of Swedish VAT there is no rate, not even 0 %: the
       // line says why without one, as the PDF prints no VAT row for it.
-      const reason = zeroVatReason(input.treatment)
+      const reason = zeroVatReason(input.treatment, input.registrationSale)
       lines.push({ kind: 'vat', rate: reason === 'outside_scope' ? null : 0, amount: 0, reason })
     } else if (group.vat !== 0) {
       lines.push({ kind: 'vat', rate: group.rate, amount: group.vat, reason: null })

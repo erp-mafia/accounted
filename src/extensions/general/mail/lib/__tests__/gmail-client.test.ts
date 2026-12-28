@@ -7,7 +7,7 @@
  * the format and the MIME walk.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { clearMessageCache, getMailboxAddress, getMessageSummary } from '../gmail-client'
+import { clearMessageCache, getMailboxAddress, getMessageSummary, NoGmailMailboxError } from '../gmail-client'
 import { MAIL_HTML_FIXTURES } from '@/tests/fixtures/mail-html'
 
 const mockFetch = vi.fn()
@@ -146,6 +146,21 @@ describe('getMailboxAddress', () => {
   it('returns null when the profile carries no address', async () => {
     respond({ messagesTotal: 0 })
     expect(await getMailboxAddress('token')).toBeNull()
+  })
+
+  it('names an account without Gmail, and passes every other refusal on as it is', async () => {
+    const refuse = (status: number, message: string) =>
+      mockFetch.mockResolvedValue({ ok: false, status, text: () => Promise.resolve(JSON.stringify({ error: { code: status, message } }, null, 2)) })
+    for (const message of ['Precondition check failed.', 'Mail service not enabled']) {
+      refuse(400, message)
+      await expect(getMailboxAddress('token')).rejects.toBeInstanceOf(NoGmailMailboxError)
+    }
+    for (const [status, message] of [[400, 'Invalid argument'], [403, 'Precondition check failed.'], [503, 'Backend Error']] as const) {
+      refuse(status, message)
+      const error = await getMailboxAddress('token').catch((e: unknown) => e)
+      expect(error).not.toBeInstanceOf(NoGmailMailboxError)
+      expect((error as Error).message).toContain(`Gmail ${status}`)
+    }
   })
 })
 

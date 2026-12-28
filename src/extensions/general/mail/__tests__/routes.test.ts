@@ -67,7 +67,7 @@ vi.mock('../lib/google-oauth', async (importOriginal) => ({
   exchangeCodeForTokens: vi.fn(),
   revokeGoogleToken: vi.fn(),
 }))
-vi.mock('../lib/gmail-client', () => ({ getMailboxAddress: vi.fn() }))
+vi.mock('../lib/gmail-client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/gmail-client')>()), getMailboxAddress: vi.fn() }))
 // Only this host resolves in the brands table: a registered white-label domain.
 vi.mock('@/lib/branding/resolve', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/branding/resolve')>()),

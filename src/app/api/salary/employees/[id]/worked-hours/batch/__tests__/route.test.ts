@@ -310,6 +310,74 @@ describe('POST /api/salary/employees/[id]/worked-hours/batch', () => {
     expect(rows[1]).toMatchObject({ start_time: null, end_time: null })
   })
 
+  it('keeps the shifts of a day worked in two when the batch supplies no times, and drops them when it does', async () => {
+    const shifts = [
+      { start_time: '10:00:00', end_time: '13:00:00' },
+      { start_time: '17:00:00', end_time: '20:00:00' },
+    ]
+    const stored = { work_date: '2026-07-01', notes: null, salary_run_employee_id: null, start_time: '10:00:00', end_time: '20:00:00', shifts }
+    enqueuePreamble([stored])
+    enqueue({ data: null })
+    enqueue({ data: null })
+    await POST(post(validBatch), params)
+    expect(writtenRows()[0]).toMatchObject({ start_time: '10:00:00', end_time: '20:00:00', shifts })
+    expect(writtenRows()[1]).toMatchObject({ start_time: null, end_time: null, shifts: null })
+
+    reset()
+    enqueuePreamble([stored])
+    enqueue({ data: null })
+    enqueue({ data: null })
+    await POST(post({ ...validBatch, start_time: '08:00', end_time: '16:00' }), params)
+    expect(writtenRows()[0]).toMatchObject({ start_time: '08:00', end_time: '16:00', shifts: null })
+  })
+
+  it('writes the shifts the batch supplies to each date, takes the times away for an empty list, and refuses shifts out of order', async () => {
+    const stored = { work_date: '2026-07-01', notes: null, salary_run_employee_id: null, start_time: '22:00:00', end_time: '06:00:00', shifts: null }
+    const send = async (shifts: unknown) => {
+      reset()
+      enqueuePreamble([stored])
+      enqueue({ data: null })
+      enqueue({ data: null })
+      const response = await POST(post({ ...validBatch, shifts }), params)
+      return { status: response.status, rows: writtenRows() }
+    }
+    const two = await send([{ start_time: '12:00', end_time: '16:00' }, { start_time: '17:00', end_time: '21:00' }])
+    expect(two.rows).toHaveLength(2)
+    for (const row of two.rows) {
+      expect(row).toMatchObject({
+        start_time: '12:00:00',
+        end_time: '21:00:00',
+        shifts: [{ start_time: '12:00:00', end_time: '16:00:00' }, { start_time: '17:00:00', end_time: '21:00:00' }],
+      })
+    }
+    expect((await send([])).rows[0]).toMatchObject({ start_time: null, end_time: null, shifts: null })
+    const refused = await send([{ start_time: '17:00', end_time: '21:00' }, { start_time: '12:00', end_time: '16:00' }])
+    expect(refused).toEqual({ status: 400, rows: [] })
+  })
+
+  it('gives each date the hours of its shifts, also the night the clocks change', async () => {
+    const send = async (body: Record<string, unknown>) => {
+      reset()
+      enqueuePreamble()
+      enqueue({ data: null })
+      enqueue({ data: null })
+      expect((await POST(post(body), params)).status).toBe(201)
+      return writtenRows().map((row) => [row.work_date, row.hours])
+    }
+    // Summer time begins on 28 March 2027, at 02:00 that night.
+    const dates = ['2027-03-27', '2027-03-28']
+    const night = [{ start_time: '22:00', end_time: '06:00' }]
+    expect(await send({ dates, shifts: night })).toEqual([['2027-03-27', 7], ['2027-03-28', 8]])
+    // Said, they are an ordinary night's: half an hour off is half an hour off that night too.
+    expect(await send({ dates, shifts: night, hours: 7.5 })).toEqual([['2027-03-27', 6.5], ['2027-03-28', 7.5]])
+    // Without times there is nothing to tell the nights apart by.
+    expect(await send({ dates, hours: 7.5 })).toEqual([['2027-03-27', 7.5], ['2027-03-28', 7.5]])
+    // The same time twice is a whole day and night, as the dialog shows it.
+    expect(await send({ dates: validBatch.dates, shifts: [{ start_time: '08:00', end_time: '08:00' }] })).toEqual([['2026-07-01', 24], ['2026-07-02', 24]])
+    // Neither hours nor times: one scheduled day.
+    expect(await send({ dates: validBatch.dates, shifts: [] })).toEqual([['2026-07-01', 8], ['2026-07-02', 8]])
+  })
+
   it('keeps a stored salary_run_employee_id when the batch supplies none', async () => {
     enqueuePreamble([
       {

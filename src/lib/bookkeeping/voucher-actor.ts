@@ -3,7 +3,7 @@
  * run), the system, or an import of history kept elsewhere. The one reading
  * of the commit columns behind the verifikat list's "who" column and filter,
  * the series line's share of verifikat booked without a person, and the
- * verifikat page's "Därför bokades den så" (lib/suggestion-log/receipt-display).
+ * verifikat page's "Därför bokfördes den så" (lib/suggestion-log/receipt-display).
  *
  * Read off journal_entries.committed_actor_type (WHO relayed the commit,
  * migration 20260619120000). An entry committed before that column existed

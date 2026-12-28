@@ -1209,6 +1209,20 @@ describe('header fallback and payment path: strict FX conversion', () => {
     })
   })
 
+  it('buildInvoicePaymentLines paid with the "Att betala" of an invoice whose 1510 is at the exact amount', () => {
+    const invoice = makeInvoice({ total: 687.5, subtotal: 550, vat_amount: 137.5, ore_rounding: null } as Partial<Invoice>)
+    const paid = (company: { ore_rounding: boolean } | null, amount?: number, difference?: number) =>
+      buildInvoicePaymentLines(invoice, undefined, '1930', difference, amount, { company }).lines
+        .map((l) => [l.account_number, l.debit_amount, l.credit_amount])
+
+    expect(paid(null)).toEqual([['1930', 688, 0], ['1510', 0, 687.5], ['3740', 0, 0.5]])
+    expect(paid({ ore_rounding: false })).toEqual([['1930', 687.5, 0], ['1510', 0, 687.5]])
+    // A part payment is the amount that was paid.
+    expect(paid(null, 300.5)).toEqual([['1930', 300.5, 0], ['1510', 0, 300.5]])
+    // A stated difference says what arrived: 10 kr more than 1510 carries.
+    expect(paid(null, undefined, 10)).toEqual([['1930', 697.5, 0], ['1510', 0, 687.5], ['3960', 0, 10]])
+  })
+
   it('createInvoicePaymentJournalEntry keeps identical numbers when total_sek is present without a rate', async () => {
     const invoice = eurHeaderOnlyInvoice({ total_sek: 11500 })
 

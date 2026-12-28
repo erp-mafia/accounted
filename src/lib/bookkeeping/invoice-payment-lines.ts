@@ -66,6 +66,8 @@ import { bookedOreRounding, fxDifferenceLine, oreRoundingLine, oreSettlementResi
 import { overpaymentAllowed, overpaymentExcess, overpaymentLine } from './overpayment'
 import { paymentFeeAllowed, paymentFeeLine, paymentFeeShortfall } from './payment-fee'
 import { equalOre, roundOre } from '@/lib/money'
+import { invoiceNumberOf } from './invoice-number'
+import { buildInvoiceDescription } from './invoice-lines'
 
 /**
  * Structured code for "the foreign-currency invoice carries no usable booking
@@ -443,21 +445,23 @@ export function buildInvoicePaymentClearingLines(
 }
 
 /**
- * The verifikat text of a bank-matched customer payment: the entry header and
- * the bank and 1510 rows of its clearing lines. One definition for the match
- * routes, the agent executor and the match preview.
+ * The verifikat text of a customer payment matched to a bank row or marked
+ * paid with the person's own rows: the entry header, and the bank and 1510
+ * rows of the match's clearing lines. One definition for the match routes, the
+ * agent executor, the match preview and mark-paid.
  */
 export function invoiceMatchPaymentDescription(invoice: {
   invoice_number: string | null
+  external_invoice_number?: string | null
   customer?: { name?: string | null } | null
 }): string {
-  return invoice.customer?.name
-    ? `Inbetalning kundfaktura ${invoice.invoice_number}, ${invoice.customer.name}`
-    : `Inbetalning kundfaktura ${invoice.invoice_number}`
+  return buildInvoiceDescription('Inbetalning kundfaktura', invoiceNumberOf(invoice), invoice.customer?.name ?? undefined)
 }
 
 export interface InvoiceMatchClearingInvoice extends PaymentClearingInvoice {
   invoice_number: string | null
+  /** The customer's number on a self-billed invoice. Required: left out, its payment would not name it. */
+  external_invoice_number: string | null | undefined
   customer?: { name?: string | null } | null
   /** The invoice's stored bag; every clearing leg carries it. */
   default_dimensions?: unknown
@@ -472,6 +476,7 @@ export function invoiceMatchClearingInvoiceOf(
     exchange_rate?: InvoiceMatchClearingInvoice['exchange_rate']
     remaining_amount?: InvoiceMatchClearingInvoice['remaining_amount']
     paid_amount?: InvoiceMatchClearingInvoice['paid_amount']
+    external_invoice_number?: string | null
   },
   carriedSek: InvoiceMatchClearingInvoice['carried_sek'],
 ): InvoiceMatchClearingInvoice {
@@ -483,6 +488,7 @@ export function invoiceMatchClearingInvoiceOf(
     paid_amount: invoice.paid_amount ?? null,
     carried_sek: carriedSek,
     invoice_number: invoice.invoice_number,
+    external_invoice_number: invoice.external_invoice_number,
     customer: invoice.customer,
     default_dimensions: (invoice as { default_dimensions?: unknown }).default_dimensions,
   }

@@ -533,6 +533,11 @@ export const webshopOrdersBook = defineOperation({
       .describe(
         'The bank row that paid the order (Swish on the bank account, a Stripe charge on 1686), linked to the verifikat once it is posted. Its amount must be the order total in its currency, booked by your lines on its account.',
       ),
+    order_fingerprint: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional()
+      .describe('Pinned at staging. Leave it out.'),
   }),
   output: z.object({
     webshop_order_id: z.string().uuid(),
@@ -580,6 +585,7 @@ export const webshopOrdersBook = defineOperation({
     'WEBSHOP_ORDER_TRANSACTION_AMOUNT_MISMATCH',
     'WEBSHOP_ORDER_TRANSACTION_ACCOUNT_MISMATCH',
     'WEBSHOP_ORDER_REBOOK_OTHER_SERIES_OR_YEAR',
+    'WEBSHOP_ORDER_CHANGED',
     'WEBSHOP_ORDER_READ_FAILED',
   ],
   http: {
@@ -596,13 +602,15 @@ export const webshopOrdersBook = defineOperation({
     stage: {
       pendingType: 'book_webshop_order',
       title: (_input, preview) =>
-        typeof preview?.order_number === 'string' ? stagedTitle('book_webshop_order_number')`Bokför order ${preview.order_number}` : stagedTitle('book_webshop_order')`Bokför webshoporder`,
-      // The approver saw this date, period and text: the commit books them.
+        typeof preview?.order_number === 'string' ? stagedTitle('book_webshop_order_number')`Bokför order ${preview.order_number}` : stagedTitle('book_webshop_order')`Bokför webbutiksorder`,
+      // The approver saw this date, period and text, and these figures of the
+      // order: the commit books them, or refuses an order a sync has changed.
       pinParams: (input, preview) => {
         const entry = preview.journal_entry as { entry_date?: string; fiscal_period_id?: string; description?: string } | undefined
         if (!entry) return input
         return {
           ...input,
+          ...(typeof preview.order_fingerprint === 'string' ? { order_fingerprint: preview.order_fingerprint } : {}),
           ...(entry.entry_date ? { entry_date: entry.entry_date } : {}),
           ...(entry.fiscal_period_id ? { fiscal_period_id: entry.fiscal_period_id } : {}),
           ...(entry.description ? { description: entry.description } : {}),
@@ -612,6 +620,8 @@ export const webshopOrdersBook = defineOperation({
         const entry = preview.journal_entry as { entry_date?: string } | undefined
         return entry?.entry_date ? { periodDate: entry.entry_date } : {}
       },
+      // The fingerprint is the commit's, not something to read.
+      preview: (_input, { order_fingerprint: _pinned, ...shown }) => shown,
     },
   },
   run: async (ctx, input, { dryRun }) => (await service()).bookWebshopOrderWithLines(ctx, input, { dryRun }),
@@ -842,7 +852,7 @@ export const webshopOrdersBookDay = defineOperation({
     keywords: ['bokför dag', 'dagsverifikat', 'samlingsverifikat', 'sammandrag', 'dagsförsäljning', 'shopify', 'woocommerce', 'webshop', 'e-handel', 'paypal'],
     stage: {
       pendingType: 'book_webshop_day',
-      title: (input) => stagedTitle('book_webshop_day')`Bokför webshopdag ${String(input.date ?? '')} (${String(input.payment_method ?? '')})`,
+      title: (input) => stagedTitle('book_webshop_day')`Bokför webbutiksdag ${String(input.date ?? '')} (${String(input.payment_method ?? '')})`,
       // The approver saw these orders and these lines: the commit books exactly them.
       pinParams: (input, preview) => ({
         ...input,

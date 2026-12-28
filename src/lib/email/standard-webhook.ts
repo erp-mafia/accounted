@@ -26,6 +26,13 @@ export interface StandardWebhookVerificationInput {
   timestamp: string | null
   /** webhook-signature header. */
   signature: string | null
+  /**
+   * Also accept a signature keyed with the secret's own characters, prefix
+   * and all, for a sender that signs with the secret as it was given to it
+   * instead of the bytes it encodes. Both keys come from the same secret, so
+   * neither can be made without it.
+   */
+  acceptLiteralSecret?: boolean
   /** Replay window in seconds; default 300. */
   toleranceSeconds?: number
   /** Test hook: current time in ms. */
@@ -59,9 +66,8 @@ export function verifyStandardWebhookSignature(
   const key = decodeSecret(secret)
   if (key.length === 0) return false
 
-  const expected = createHmac('sha256', key)
-    .update(`${id}.${timestamp}.${payload}`)
-    .digest()
+  const keys = input.acceptLiteralSecret ? [key, Buffer.from(secret.trim(), 'utf8')] : [key]
+  const expected = keys.map((k) => createHmac('sha256', k).update(`${id}.${timestamp}.${payload}`).digest())
 
   for (const part of signature.split(/\s+/)) {
     const commaIndex = part.indexOf(',')
@@ -70,9 +76,7 @@ export function verifyStandardWebhookSignature(
     const candidateBase64 = part.slice(commaIndex + 1)
     if (version !== 'v1' || !candidateBase64) continue
     const candidate = Buffer.from(candidateBase64, 'base64')
-    if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) {
-      return true
-    }
+    if (expected.some((e) => candidate.length === e.length && timingSafeEqual(candidate, e))) return true
   }
   return false
 }

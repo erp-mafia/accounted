@@ -339,6 +339,8 @@ import '@/app/api/v1/companies/[companyId]/inbox-items/inbound-mail/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/restore/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/convert/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/purchase-category/route'
+// The purchase categories with their usual BAS accounts (operation purchase-categories.list).
+import '@/app/api/v1/companies/[companyId]/purchase-categories/route'
 // The archive searched by text and file name (documents.search, gnubok_search_records' answer).
 import '@/app/api/v1/companies/[companyId]/documents/search/route'
 import '@/app/api/v1/companies/[companyId]/transactions/[id]/attach-document/route'
@@ -442,6 +444,8 @@ import '@/app/api/v1/companies/[companyId]/payment-orders/usage/route'
 import '@/app/api/v1/companies/[companyId]/payment-orders/verification/route'
 import '@/app/api/v1/companies/[companyId]/payment-orders/verification/start/route'
 import '@/app/api/v1/companies/[companyId]/payment-orders/signing-link/route'
+// A salary run's net pay as draft bank payments (operation salary-runs.prepare-bank-payment).
+import '@/app/api/v1/companies/[companyId]/salary-runs/[id]/payment-orders/route'
 // Bankgiro Lookup (premium, behind OPENPAYMENTS_BANKGIRO_LOOKUP).
 import '@/app/api/v1/companies/[companyId]/payments/creditor-lookup/route'
 // The public company register by organisationsnummer (company-lookup.get).
@@ -514,6 +518,7 @@ import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/book/route'
 import '@/app/api/v1/companies/[companyId]/expense-claims/route'
 import '@/app/api/v1/companies/[companyId]/expense-claims/[id]/route'
 import '@/app/api/v1/companies/[companyId]/expense-claims/payouts/route'
+import '@/app/api/v1/companies/[companyId]/expense-claims/payouts/link/route'
 
 // Deadlines: the list, the tick that completes one or puts it back, and the
 // fyllnadsinbetalning estimate (lib/operations/deadlines.ts).
@@ -538,6 +543,7 @@ import '@/app/api/v1/companies/[companyId]/accounts/deactivate/route'
 import '@/app/api/v1/companies/[companyId]/accounts/oss-countries/route'
 import '@/app/api/v1/companies/[companyId]/vat/registrations/route'
 import '@/app/api/v1/companies/[companyId]/vat/registrations/[id]/route'
+import '@/app/api/v1/companies/[companyId]/reports/vat-registration/route'
 import '@/app/api/v1/companies/[companyId]/settings/tax-profile/route'
 import '@/app/api/v1/companies/[companyId]/settings/bookkeeping-lock/route'
 import '@/app/api/v1/companies/[companyId]/settings/skattekonto-account/route'
@@ -545,8 +551,11 @@ import '@/app/api/v1/companies/[companyId]/dimensions/[id]/values/route'
 // #895: value lifecycle (rename/archive/end-date + delete-unreferenced).
 import '@/app/api/v1/companies/[companyId]/dimensions/[id]/values/[valueId]/route'
 
-// #895: articles read (artikelregister) for invoice line linkage.
+// #895: articles (artikelregister), first for invoice line linkage.
 import '@/app/api/v1/companies/[companyId]/articles/route'
+import '@/app/api/v1/companies/[companyId]/articles/[id]/route'
+import '@/app/api/v1/companies/[companyId]/articles/bulk-create/route'
+import '@/app/api/v1/companies/[companyId]/articles/bulk-update/route'
 
 // #1348: company-settings write (PATCH, MCP-tool-identical field set).
 import '@/app/api/v1/companies/[companyId]/settings/route'
@@ -587,6 +596,8 @@ import '@/app/api/v1/companies/[companyId]/assets/[id]/components/[componentId]/
 import '@/app/api/v1/companies/[companyId]/assets/[id]/tax-plan/route'
 import '@/app/api/v1/companies/[companyId]/assets/[id]/transition-split/route'
 import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/deferred-tax/route'
+// The year-end accruals proposed for a period (operation accruals-proposal.get).
+import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/accruals-proposal/route'
 import '@/app/api/v1/companies/[companyId]/accounting-policies/route'
 import '@/app/api/v1/companies/[companyId]/k3-transition/route'
 import '@/app/api/v1/companies/[companyId]/k3-transition/commit/route'

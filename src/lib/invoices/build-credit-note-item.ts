@@ -28,6 +28,9 @@ export function buildCreditNoteItem(invoiceId: string, item: InvoiceItem) {
     vat_rate: item.vat_rate ?? 0,
     vat_amount: creditedAmount(item.vat_amount),
     revenue_account: item.revenue_account ?? null,
+    // The VAT goes back on the account the original's went to, under a VAT
+    // registration in another country. Every row of a read has the column.
+    ...(item.vat_account === undefined ? {} : { vat_account: item.vat_account }),
     article_id: item.article_id ?? null,
     // The kreditfaktura prints the article number its original printed.
     article_number: item.article_number ?? null,

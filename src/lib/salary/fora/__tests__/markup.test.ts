@@ -4,7 +4,6 @@ import {
   FORA_FOK_ID_FORMAT,
   FORA_FOK_ID_REQUIRED,
   FORA_FOK_START_REQUIRED,
-  normalizeForaFokId,
   touchesForaMarkup,
   validateForaMarkup,
 } from '../markup'
@@ -37,14 +36,6 @@ describe('validateForaMarkup', () => {
     expect(validateForaMarkup({ employment_type, fora_fok_id: 'FOK306834', fora_fok_start_date: '2024-01-01' })).toEqual([
       { field: 'fora_fok_id', message: FORA_FOK_EMPLOYEE_ONLY },
     ])
-  })
-})
-
-describe('normalizeForaFokId', () => {
-  it('trims and upper-cases, and treats empty as no code', () => {
-    expect(normalizeForaFokId(' fok306834 ')).toBe('FOK306834')
-    expect(normalizeForaFokId('')).toBeNull()
-    expect(normalizeForaFokId(null)).toBeNull()
   })
 })
 

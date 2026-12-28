@@ -39,14 +39,16 @@ export interface InclVatEntry {
 }
 
 export type InclVatSync =
-  /** The row's rate moved: the à-pris for the typed price at the new rate. */
+  /** Only the row's rate moved: the à-pris for the typed price at the new rate. */
   | { kind: 'set'; unitPrice: number; rate: number }
   /** The à-pris was changed some other way (typed in its own cell, an article): the typed price no longer applies. */
   | { kind: 'drop' }
 
 /**
  * What a typed price asks of its row now, or null when the row already
- * carries it.
+ * carries it. The row's à-pris is judged first, at the rate the price was
+ * typed at: an article sets the à-pris and the rate at once, and its price
+ * stands.
  */
 export function syncInclVatEntry(
   entry: InclVatEntry,
@@ -54,10 +56,9 @@ export function syncInclVatEntry(
 ): InclVatSync | null {
   const price = parseInclVatPrice(entry.text)
   if (price === null) return null
-  if (row.vatRatePercent !== entry.rate) {
-    return { kind: 'set', unitPrice: unitPriceFromInclVat(price, row.vatRatePercent), rate: row.vatRatePercent }
-  }
-  return unitPriceFromInclVat(price, entry.rate) === row.unitPrice ? null : { kind: 'drop' }
+  if (unitPriceFromInclVat(price, entry.rate) !== row.unitPrice) return { kind: 'drop' }
+  if (row.vatRatePercent === entry.rate) return null
+  return { kind: 'set', unitPrice: unitPriceFromInclVat(price, row.vatRatePercent), rate: row.vatRatePercent }
 }
 
 export interface InclVatReadout {

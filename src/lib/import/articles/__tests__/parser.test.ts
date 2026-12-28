@@ -296,7 +296,7 @@ describe('parseArticlesFile ROT/RUT (housework) column', () => {
       ['Kabel', 'vara', null],
       ['Skruv', 'vara', null],
     ])
-    expect(result.warnings.some((w) => w.startsWith('2 varor hade ett ROT/RUT-värde som ignorerades'))).toBe(true)
+    expect(result.warnings.some((w) => w.startsWith('2 varor hade ett ROT/RUT-värde som hoppades över'))).toBe(true)
     expect(result.warnings.some((w) => w.startsWith('1 rad hade ett ROT/RUT-värde som inte är en arbetstyp'))).toBe(true)
     expect(result.notices).toContainEqual({
       code: 'articles_housework_on_goods_dropped',

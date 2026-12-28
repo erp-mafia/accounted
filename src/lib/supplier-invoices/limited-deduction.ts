@@ -71,6 +71,15 @@ export function deductibleRowVat(row: Pick<LimitedDeductionRow, 'amount' | 'vat_
   return held === 0 ? 0 : held
 }
 
+/**
+ * The share of a row's moms that a deduction typed in kronor is, the other way
+ * round from deductibleRowVat. Both are negative on a reverse-charge rabatt
+ * row, so the share is the same as on any other.
+ */
+export function typedDeductionShare(rowVat: number, kronor: number): number {
+  return rowVat === 0 ? 0 : kronor / rowVat
+}
+
 // The personbil leasing and hire accounts have their home in the ledger,
 // beside the booking templates they are read from, so the voucher warnings
 // guard can ask them too. Re-exported for this module's callers.
@@ -246,8 +255,9 @@ export function deductStagedLines<T extends StagedDeductionLine>(
  */
 export function reverseChargeDeductionRow(
   row: { amount: number; vat_rate?: number | null; reverse_charge_rate?: number | null },
+  ratesAbroad?: readonly number[] | null,
 ): LimitedDeductionRow {
-  return { amount: row.amount, vat_rate: reverseChargeRateOf(row) }
+  return { amount: row.amount, vat_rate: reverseChargeRateOf(row, ratesAbroad) }
 }
 
 export interface StagedReverseChargeDeduction<T> {

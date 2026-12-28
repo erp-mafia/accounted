@@ -171,7 +171,7 @@ export async function splitSkattekontoRow(
   if (taken) {
     return refuse(
       'ALREADY_SETTLED',
-      `Verifikat ${label(taken.journal_entry_id)} ingår redan i en annan koppling på ${account}. Koppla bort den först (${taken.settlement_id}).`,
+      `Verifikat ${label(taken.journal_entry_id)} ingår redan i en annan koppling på ${account}. Koppla från den först (${taken.settlement_id}).`,
     )
   }
 

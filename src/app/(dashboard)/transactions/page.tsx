@@ -79,8 +79,9 @@ import {
   type DeferredDuplicateBooking,
 } from '@/lib/transactions/batch-duplicates'
 import type { BatchDuplicateRow } from '@/components/transactions/BatchDuplicateDialog'
-import type { ConfirmOpts, MatchAlreadyBooked } from '@/components/transactions/InvoiceMatchDialog'
+import type { ConfirmChoice, ConfirmOpts, MatchAlreadyBooked } from '@/components/transactions/InvoiceMatchDialog'
 import { invoiceMatchBody } from '@/components/transactions/invoice-match-body'
+import { readOtherPayment, type OtherPayment } from '@/components/transactions/other-payment'
 
 import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 import type { BookingTemplate } from '@/lib/bookkeeping/booking-templates'
@@ -142,6 +143,7 @@ import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/
 import { getCountryName } from '@/lib/vat/country-codes'
 import { resolveDetachErrorMessage } from '@/components/transactions/detach-underlag'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { roundOre } from '@/lib/money'
 import type { TransactionCategory, CreateTransactionInput, Invoice, Customer, SupplierInvoice, Supplier, VatTreatment, EntityType, BookingTemplateLibrary } from '@/types'
 import type { ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
@@ -195,6 +197,7 @@ import { countUnderlagForJournalEntries } from '@/lib/core/documents/underlag-co
 import { withLivePointer } from '@/lib/transactions/is-booked'
 import { isWithinBounds, resolvePeriodBounds } from '@/lib/transactions/period-filter'
 import { bankRowMatchesSearch, readSearchPages, rowSearchQuery, skattekontoRowMatchesSearch } from '@/lib/lists/row-search'
+import { bookedByRule } from '@/lib/rules/model'
 import { bankRowInSource, countInboxScope, inboxRowsOnScreen, skattekontoInSource } from '@/lib/transactions/inbox-scope'
 
 // Every list fetch embeds the junction so a row split over several verifikat
@@ -442,6 +445,9 @@ export default function TransactionsPage() {
   // MATCH_INVOICE_TX_ALREADY_BOOKED): the dialog's soft block, for the row it
   // was refused for.
   const [matchAlreadyBooked, setMatchAlreadyBooked] = useState<(MatchAlreadyBooked & { transactionId: string }) | null>(null)
+  const [matchOtherPayment, setMatchOtherPayment] = useState<
+    (OtherPayment & { transactionId: string; supplierInvoiceId: string; choice: ConfirmChoice }) | null
+  >(null)
   // ROT/RUT payout confirm (Skatteverkets utbetalning for an open begäran):
   // its own dialog, same selectedTransaction / isConfirmingMatch plumbing.
   const [rotRutMatchDialogOpen, setRotRutMatchDialogOpen] = useState(false)
@@ -473,6 +479,8 @@ export default function TransactionsPage() {
   // Underlag status per booked journal_entry_id: drives the per-row
   // "Underlag"/"Underlag saknas" badges in history view.
   const [jeUnderlagStatus, setJeUnderlagStatus] = useState<Record<string, JeUnderlagStatus>>({})
+  // The verifikat among them a rule booked on its own (lib/rules/autopilot.ts), read with the status.
+  const [ruleBookedIds, setRuleBookedIds] = useState<ReadonlySet<string>>(new Set())
   // JE ids already requested (in-flight or done) so the enrichment effect
   // never refetches on unrelated transactions-state changes.
   const requestedJeIdsRef = useRef<{ companyId: string | null; ids: Set<string> }>({
@@ -578,10 +586,11 @@ export default function TransactionsPage() {
   // the warning and books anyway (the resend carries confirm_filed_vat_period)
   // or leaves the row. A row of a selection is not asked here: the batch names
   // the reason once for the rows it holds back. The same slot asks
-  // VOUCHER_NEEDS_CONFIRMATION, a row dated after today (the resend carries
-  // acknowledged_warnings), which a selection is never asked. The booking that
-  // asked waits for the answer (askBookingQuestion), so its caller gets the
-  // verifikat the resend booked: the review links its underlag to it.
+  // VOUCHER_NEEDS_CONFIRMATION, a row dated after today or too much moms on a
+  // personbil (the resend carries acknowledged_warnings), which a selection is
+  // never asked. The booking that asked waits for the answer
+  // (askBookingQuestion), so its caller gets the verifikat the resend booked:
+  // the review links its underlag to it.
   const [filedVatConfirm, setFiledVatConfirm] = useState<{ warnings: VoucherWarning[] } | null>(null)
   const filedVatAnswerRef = useRef<((confirmed: boolean) => void) | null>(null)
   // The same question for a selection, asked once after the pool settles
@@ -762,7 +771,7 @@ export default function TransactionsPage() {
   }
   const categoryLabelFor = (tx: TransactionWithInvoice): string | null => {
     if (tx.potential_invoice && !tx.invoice_id)
-      return t('cat_hint_invoice', { number: tx.potential_invoice.invoice_number ?? '' })
+      return t('cat_hint_invoice', { number: invoiceNumberOf(tx.potential_invoice) ?? '' })
     if (tx.potential_supplier_invoice) return t('cat_hint_supplier_invoice')
     if (tx.potential_rot_rut_payout) return t('cat_hint_rot_rut')
     if (tx.potential_expense_payout) return t('cat_hint_expense')
@@ -1579,6 +1588,7 @@ export default function TransactionsPage() {
     if (requestedJeIdsRef.current.companyId !== companyId) {
       requestedJeIdsRef.current = { companyId, ids: new Set() }
       setJeUnderlagStatus({})
+      setRuleBookedIds(new Set())
     }
     const requested = requestedJeIdsRef.current.ids
     const newIds = Array.from(
@@ -1594,6 +1604,7 @@ export default function TransactionsPage() {
     ;(async () => {
       const IN_CLAUSE_CHUNK = 150
       const merged: Record<string, JeUnderlagStatus> = {}
+      const byRule: string[] = []
       for (let i = 0; i < newIds.length; i += IN_CLAUSE_CHUNK) {
         const chunk = newIds.slice(i, i + IN_CLAUSE_CHUNK)
         // A failed counts read leaves this chunk's verdict UNKNOWN: 'missing'
@@ -1603,7 +1614,7 @@ export default function TransactionsPage() {
         const [entriesRes, counted] = await Promise.all([
           supabase
             .from('journal_entries')
-            .select('id, source_type')
+            .select('id, source_type, committed_actor_type, committed_actor_label')
             // Same posted-only scope as countVerifikatMissingDocument:
             // reversed/corrected entries fall out of the result set and the
             // row renders no badge: a storno'd verifikation must never grow
@@ -1615,6 +1626,7 @@ export default function TransactionsPage() {
         ])
         // Soft-fail: keep the chunks that already succeeded.
         if (entriesRes.error) break
+        byRule.push(...(entriesRes.data ?? []).filter(bookedByRule).map((entry) => entry.id))
         if (!counted) continue
         const jeIdsWithDocs = new Set([
           ...Object.keys(counted.counts),
@@ -1631,9 +1643,9 @@ export default function TransactionsPage() {
       // unrelated transactions-state changes (booking a row, deletes,
       // load-more); only a company switch invalidates it. No cleanup-based
       // cancellation: that would orphan ids already marked as requested.
-      if (requestedJeIdsRef.current.companyId === companyId && Object.keys(merged).length > 0) {
-        setJeUnderlagStatus((prev) => ({ ...prev, ...merged }))
-      }
+      if (requestedJeIdsRef.current.companyId !== companyId) return
+      if (Object.keys(merged).length > 0) setJeUnderlagStatus((prev) => ({ ...prev, ...merged }))
+      if (byRule.length > 0) setRuleBookedIds((prev) => new Set([...prev, ...byRule]))
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transactions, companyId])
@@ -2199,7 +2211,7 @@ export default function TransactionsPage() {
     confirmForeignSellerVat?: boolean
     /** The person's answer to the filed-momsperiod warning: sent as confirm_filed_vat_period. */
     confirmFiledVatPeriod?: boolean
-    /** The warning codes the person confirmed (a row dated after today): sent as acknowledged_warnings. */
+    /** The warning codes the person confirmed (VOUCHER_NEEDS_CONFIRMATION): sent as acknowledged_warnings. */
     acknowledgedWarnings?: string[]
     // Set after the user confirms the booking-time duplicate warning. force
     // bypasses the guard; the bypass is bound to the reviewed candidate's
@@ -2383,7 +2395,7 @@ export default function TransactionsPage() {
           let activateInFlight = false
           toast({
             title: 'Kontot finns inte i din kontoplan',
-            description: `Bokföringsmallen kräver att följande konton aktiveras: ${accountNumbers.join(', ')}.`,
+            description: `Mallen behöver att de här kontona aktiveras: ${accountNumbers.join(', ')}.`,
             variant: 'destructive',
             action: accountNumbers.length > 0 ? (
               <ToastAction altText="Aktivera och bokför" onClick={async () => {
@@ -2479,8 +2491,8 @@ export default function TransactionsPage() {
         }
         const voucherWarnings = silent ? null : voucherWarningsOfRefusal(result)
         if (voucherWarnings) {
-          // A row dated after today: nothing was booked. "Bokför ändå" sends
-          // the same booking with the codes shown, and the server asks again.
+          // Nothing was booked. "Bokför ändå" sends the same booking with the
+          // codes shown, and the server asks again.
           setProcessingId(null)
           if (!(await askBookingQuestion(voucherWarnings))) return { ok: false, journalEntryId: null }
           return runCategorize({ ...args, acknowledgedWarnings: voucherWarnings.map((w) => w.code) })
@@ -2585,7 +2597,7 @@ export default function TransactionsPage() {
       const result = await response.json()
       if (!response.ok) {
         toast({
-          title: 'Matchning misslyckades',
+          title: 'Matchningen misslyckades',
           description: getErrorMessage(result, { context: 'transaction', statusCode: response.status }),
           variant: 'destructive',
         })
@@ -2754,6 +2766,21 @@ export default function TransactionsPage() {
           setIsConfirmingMatch(false)
           return
         }
+        // The bank names another payment on the row: the dialog asks, and
+        // "Matcha ändå" sends the same choice again with the answer.
+        const otherPayment = readOtherPayment(result, (answer) => getErrorMessage(answer, { locale: errorLocale }))
+        const askedAbout = selectedTransaction.potential_supplier_invoice?.id
+        if (otherPayment && askedAbout) {
+          const { force, expected_journal_entry_id, storno_existing } = opts ?? {}
+          setMatchOtherPayment({
+            ...otherPayment,
+            transactionId: selectedTransaction.id,
+            supplierInvoiceId: askedAbout,
+            choice: { force, expected_journal_entry_id, storno_existing },
+          })
+          setIsConfirmingMatch(false)
+          return
+        }
         // Another booking took the row after the storno: the offer to reverse
         // named the old verifikat, so it goes; the next try names the new one.
         if (refusal?.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO') setMatchAlreadyBooked(null)
@@ -2767,7 +2794,7 @@ export default function TransactionsPage() {
           setSelectedTransaction((prev) => (prev ? unbooked(prev) : prev))
         }
         toast({
-          title: isSupplier ? 'Leverantörsfakturamatchning misslyckades' : 'Fakturamatchning misslyckades',
+          title: isSupplier ? 'Matchningen mot leverantörsfakturan misslyckades' : 'Matchningen mot fakturan misslyckades',
           description: getErrorMessage(result, { context: 'transaction' }),
           variant: 'destructive',
         })
@@ -2780,10 +2807,11 @@ export default function TransactionsPage() {
             selectedTransaction.potential_supplier_invoice!.supplier_invoice_number,
             selectedTransaction.potential_supplier_invoice!.arrival_number,
           )} markerad som betald`
-        : `Faktura ${selectedTransaction.potential_invoice!.invoice_number} markerad som betald`
+        : `Faktura ${invoiceNumberOf(selectedTransaction.potential_invoice!) ?? ''} markerad som betald`
       toast({ title: isSupplier ? 'Leverantörsfaktura matchad' : 'Faktura matchad', description: label })
       setMatchDialogOpen(false)
       setMatchAlreadyBooked(null)
+      setMatchOtherPayment(null)
 
       // Mark as exiting for animation
       setExitingIds((prev) => new Set(prev).add(selectedTransaction.id))
@@ -3010,8 +3038,8 @@ export default function TransactionsPage() {
       toast({
         title: 'Bankhändelsen kopplad',
         description: voucherLabel
-          ? `Kopplad till verifikat ${voucherLabel}. Ingen ny bokföring skapad.`
-          : 'Ingen ny bokföring skapad.',
+          ? `Kopplad till verifikat ${voucherLabel}. Inget nytt har bokförts.`
+          : 'Inget nytt har bokförts.',
       })
       setMatchDialogOpen(false)
 
@@ -3061,8 +3089,8 @@ export default function TransactionsPage() {
     toast({
       title: 'Bankhändelsen kopplad',
       description: voucherLabel
-        ? `Kopplad till verifikat ${voucherLabel}. Ingen ny bokföring skapad.`
-        : 'Ingen ny bokföring skapad.',
+        ? `Kopplad till verifikat ${voucherLabel}. Inget nytt har bokförts.`
+        : 'Inget nytt har bokförts.',
     })
     setMatchVoucherTx(null)
     setExitingIds((prev) => new Set(prev).add(transactionId))
@@ -3333,6 +3361,7 @@ export default function TransactionsPage() {
       })
     }
     setMatchDialogOpen(false)
+    setMatchOtherPayment(null)
     openSplitMatchDialog(tx, prefill)
   }
 
@@ -3343,6 +3372,7 @@ export default function TransactionsPage() {
     if (!tx) return
     setMatchDialogOpen(false)
     setMatchAlreadyBooked(null)
+    setMatchOtherPayment(null)
     openInvoiceMatchPicker(tx)
   }
 
@@ -3353,6 +3383,7 @@ export default function TransactionsPage() {
     if (!tx) return
     setMatchDialogOpen(false)
     setMatchAlreadyBooked(null)
+    setMatchOtherPayment(null)
     openCategoryDialog(tx)
   }
 
@@ -3388,6 +3419,7 @@ export default function TransactionsPage() {
         ),
       )
       setMatchDialogOpen(false)
+      setMatchOtherPayment(null)
       if (payload.data?.cleared === false) {
         // Changed in another tab since the list was read: show what the row holds now.
         toast({ title: t('suggestion_dismiss_changed') })
@@ -3423,7 +3455,7 @@ export default function TransactionsPage() {
   }
 
   // Selected-tx derivation for bulk-book eligibility.
-  // The action bar shows "Bokför i klump" only when ≥2 txs are selected,
+  // The action bar shows "Bokför tillsammans" only when ≥2 txs are selected,
   // share the same date, and same direction (all income or all expense):
   // matches the RPC's same-day + same-direction invariants so the user
   // doesn't submit a guaranteed-fail batch.
@@ -3929,7 +3961,7 @@ export default function TransactionsPage() {
     setBookingDialogProposalLines(null)
     setBookingDialogLineDescription(null)
     if (matched) {
-      toast({ title: 'Bankhändelsen kopplad', description: 'Ingen ny bokföring skapad.' })
+      toast({ title: 'Bankhändelsen kopplad', description: 'Inget nytt har bokförts.' })
     } else {
       toast({ title: 'Bokförd' })
     }
@@ -4058,7 +4090,7 @@ export default function TransactionsPage() {
     if (ids.length === 0) {
       toast({
         title: 'Inget att ta bort',
-        description: 'De valda transaktionerna är importerade och kan endast ignoreras, inte raderas.',
+        description: 'De valda transaktionerna är importerade och kan bara ignoreras, inte raderas.',
         variant: 'destructive',
       })
       return
@@ -4068,7 +4100,7 @@ export default function TransactionsPage() {
       title: `Ta bort ${ids.length} transaktioner?`,
       description:
         skippedImported > 0
-          ? `${skippedImported} importerade transaktioner hoppas över (kan endast ignoreras). Åtgärden kan inte ångras.`
+          ? `${skippedImported} importerade transaktioner hoppas över (de kan bara ignoreras). Åtgärden kan inte ångras.`
           : 'Åtgärden kan inte ångras.',
       confirmLabel: 'Ta bort',
       variant: 'destructive',
@@ -5232,6 +5264,7 @@ export default function TransactionsPage() {
           onFilterChange={setHistoryFilter}
           onUnignore={(id) => void handleUnignoreTransaction(id)}
           jeUnderlagStatus={jeUnderlagStatus}
+          ruleBookedIds={ruleBookedIds}
           onOpenMatchDialog={openMatchDialog}
           onOpenCategoryDialog={openCategoryDialog}
           onOpenBookingScreen={bookingScreen ? openRowOnBookingScreen : undefined}
@@ -5304,7 +5337,9 @@ export default function TransactionsPage() {
             // The answer closes the dialog: closed before it, the answer would close the next row's.
             if (isDismissingSuggestion) return
             setMatchDialogOpen(open)
-            if (!open) setMatchAlreadyBooked(null)
+            if (open) return
+            setMatchAlreadyBooked(null)
+            setMatchOtherPayment(null)
           }}
           transaction={selectedTransaction}
           isConfirming={isConfirmingMatch}
@@ -5316,6 +5351,14 @@ export default function TransactionsPage() {
           isDismissing={isDismissingSuggestion}
           onBookWithoutMatch={handleBookWithoutMatch}
           alreadyBooked={matchAlreadyBooked && matchAlreadyBooked.transactionId === selectedTransaction?.id ? matchAlreadyBooked : null}
+          // Asked about this row on this invoice: another invoice picked for the row is another question.
+          otherPayment={
+            matchOtherPayment &&
+            matchOtherPayment.transactionId === selectedTransaction?.id &&
+            matchOtherPayment.supplierInvoiceId === selectedTransaction?.potential_supplier_invoice?.id
+              ? matchOtherPayment
+              : null
+          }
         />
       )}
 

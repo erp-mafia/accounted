@@ -436,7 +436,7 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/book', () =>
   it('books through the Orders page\'s path: source_type webshop_order, the order claimed, the underlag archived', async () => {
     const client = makeClient({
       company_members: MEMBER,
-      webshop_orders: [{ data: order(), error: null }, { data: order(), error: null }, { data: [{ id: ORDER_ID }], error: null }],
+      webshop_orders: [{ data: order(), error: null }, { data: order(), error: null }, { data: [order({ journal_entry_id: JE_ID })], error: null }],
       fiscal_periods: [OPEN_PERIOD_LIST, OPEN_PERIOD],
       company_settings: NO_LOCK_DATE,
       chart_of_accounts: ACTIVE_ACCOUNTS,

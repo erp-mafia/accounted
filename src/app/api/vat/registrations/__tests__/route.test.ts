@@ -101,7 +101,7 @@ describe('/api/vat/registrations', () => {
     expect(response.status).toBe(400)
     const { body } = await parseJsonResponse(response)
     expect(getErrorMessage(body, { locale: 'sv' })).toMatch(/^Ett momsnummer i Nederländerna är NL följt av /)
-    expect(getErrorMessage(body, { locale: 'en' })).toMatch(/^A VAT number in (the )?Netherlands is NL followed by /)
+    expect(getErrorMessage(body, { locale: 'en' })).toMatch(/^Netherlands: a VAT number is NL followed by /)
   })
 
   it('creates one, and answers 409 for a second in the country', async () => {

@@ -8,6 +8,7 @@
  */
 
 import { INTAKE_SOURCE_IDS, type IntakeSourceId } from '@/lib/intake/sources'
+import { LIST_SEARCH_KEY, listViewHref, listViewQuery } from '@/lib/navigation/list-view-query'
 
 /** The inbox's page. */
 export const DECISION_INBOX_PATH = '/att-gora'
@@ -122,14 +123,14 @@ export function decisionInboxHrefFromInkorg(query: Readonly<Record<string, strin
  */
 export const DECISION_INBOX_NEXT_PARAM = 'nasta'
 
-/** The inbox's address, with a row open when one is named, and the row after it for when it has left. */
-export function decisionInboxHref(rowKey?: string | null, nextKey?: string | null): string {
+/** The inbox's address, with a row open when one is named, the row after it for when it has left, and the search it was found by. */
+export function decisionInboxHref(rowKey?: string | null, nextKey?: string | null, search = ''): string {
   const key = parseRowKey(rowKey)
   if (!key) return DECISION_INBOX_PATH
   const params = new URLSearchParams({ [DECISION_INBOX_ROW_PARAM]: key })
   const next = parseRowKey(nextKey)
   if (next && next !== key) params.set(DECISION_INBOX_NEXT_PARAM, next)
-  return `${DECISION_INBOX_PATH}?${params}`
+  return listViewHref(DECISION_INBOX_PATH, listViewQuery(params.toString(), { [LIST_SEARCH_KEY]: search }))
 }
 
 /**

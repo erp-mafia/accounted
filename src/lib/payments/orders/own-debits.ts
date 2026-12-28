@@ -18,6 +18,7 @@ import { equalOre, roundOre } from '@/lib/money'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK, readInSlices } from '@/lib/supabase/read-in-slices'
+import { readBankRowAnchors } from '@/lib/transactions/bank-row-anchors'
 import { isSkatteverketSideAccount } from '@/lib/transactions/skattekonto-tax-accounts'
 import type { Transaction } from '@/types'
 import { canBeDebitOf, carriesIdOf, debitOfTransaction, type DebitRow } from './debit-match'
@@ -52,9 +53,7 @@ export interface RowBooking {
 
 /** What books each bank row (bank_row_anchors), by row id: an open row has nothing. Throws on a failed read. */
 export async function readRowBookings(supabase: SupabaseDataClient, companyId: string, rowIds: readonly string[]): Promise<Map<string, RowBooking[]>> {
-  const anchors = await readInSlices<{ transaction_id: string; journal_entry_id: string }>(rowIds, (slice) =>
-    supabase.from('bank_row_anchors').select('transaction_id, journal_entry_id').eq('company_id', companyId).in('transaction_id', slice),
-  )
+  const anchors = await readBankRowAnchors(supabase, companyId, rowIds)
   if (anchors.error) throw anchors.error
   const entries = await readInSlices<{ id: string; lines: { account_number: string; debit_amount: number | string }[] }>(
     [...new Set(anchors.data.map((anchor) => anchor.journal_entry_id))],
