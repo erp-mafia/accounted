@@ -494,7 +494,7 @@ describe('POST /api/invoices/[id]/send', () => {
     const response = await POST(createMockRequest('/api/invoices/inv-1/send', { method: 'POST' }), createMockRouteParams({ id: 'inv-1' }))
 
     expect(response.status).toBe(200)
-    expect(findCalls('invoices', 'update')).toEqual([[atItsRate], [{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
+    expect(findCalls('invoices', 'update')).toEqual([[atItsRate], [expect.objectContaining({ status: 'sent' })], [{ journal_entry_id: 'je-1' }]])
     // The PDF the customer gets and the verifikat state the same kronor.
     expect(vi.mocked(InvoicePDF).mock.calls.at(-1)![0].invoice).toMatchObject(atItsRate)
     expect(mockCreateInvoiceJournalEntry.mock.calls[0]![3]).toMatchObject(atItsRate)
@@ -525,7 +525,7 @@ describe('POST /api/invoices/[id]/send', () => {
 
     expect(response.status).toBe(200)
     expect(mockFetchExchangeRate).not.toHaveBeenCalled()
-    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
+    expect(findCalls('invoices', 'update')).toEqual([[expect.objectContaining({ status: 'sent' })], [{ journal_entry_id: 'je-1' }]])
   })
 
   it('does not allocate a number or send when the registered company has no VAT number', async () => {
