@@ -184,11 +184,12 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
             <AccountLogo account={a} className="h-7 w-7 text-xs" />
             {/* One line (convention 4): number, currency and the superseded
                 marker ride muted beside the name; the source stays in the tooltip. */}
-            <span className="flex min-w-0 items-baseline gap-2" title={t(`source_${a.source.type}`)}>
+            {/* Narrow: the number goes under the name, so both stay readable beside the balance. */}
+            <span className="flex min-w-0 flex-col @min-[720px]:flex-row @min-[720px]:items-baseline @min-[720px]:gap-2" title={t(`source_${a.source.type}`)}>
               <span className="truncate font-medium" data-ph-mask>
                 {a.name}
               </span>
-              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              <span className="truncate text-xs tabular-nums text-muted-foreground @min-[720px]:shrink-0">
                 <span data-ph-mask>{a.account_number}</span>
                 {a.currency !== 'SEK' ? ` · ${a.currency}` : ''}
                 {cashAccount?.is_primary ? ` · ${tRemove('per_account_primary_label')}` : ''}
@@ -221,7 +222,15 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
           {unexplained != null ? formatRowAmount(unexplained, a.currency) : statusUnread ? tRec('tile_unknown') : <DefEmpty />}
         </td>
         <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')} data-ph-mask>
-          <span className="inline-flex items-center justify-end gap-1.5">
+          {/* Narrow: "Bokfört …" goes under the balance; side by side they leave the name no width. */}
+          <span
+            className={cn(
+              'inline-flex justify-end',
+              a.balance != null && a.booked_balance != null && Math.abs(a.balance - a.booked_balance) >= 0.005
+                ? 'flex-col items-end @min-[720px]:flex-row @min-[720px]:items-center @min-[720px]:gap-1.5'
+                : 'items-center gap-1.5',
+            )}
+          >
             {a.balance != null ? formatRowAmount(a.balance, a.currency) : <DefEmpty />}
             {bookedMark(a)}
           </span>
