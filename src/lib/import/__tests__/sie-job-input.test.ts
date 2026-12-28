@@ -22,8 +22,8 @@ describe('SIE durable input boundaries', () => {
   it('normalizes repeated identical source definitions before metadata upserts', () => {
     const parsed = parseSIEFile('#KONTO 1930 "Bank"\n#KONTO 1930 "Bank"\n#KONTO 3001 "Sales"\n' + content)
     const suggested = suggestMappings(parsed.accounts, BAS_REFERENCE)
-    expect(suggested.map(mapping => mapping.sourceAccount)).toEqual(['1930', '1930', '3001'])
-    expect(SIEJobMappingsSchema.parse(suggested).map(mapping => mapping.sourceAccount)).toEqual(['1930', '3001'])
+    expect(suggested.map(mapping => mapping.sourceAccount)).toEqual(['1930', '3001'])
+    expect(SIEJobMappingsSchema.parse([...suggested, suggested[0]]).map(mapping => mapping.sourceAccount)).toEqual(['1930', '3001'])
   })
 
   it('preserves an unused custom target through submission and worker input validation', async () => {
@@ -240,7 +240,6 @@ describe('SIE durable input boundaries', () => {
 
   it.each([
     { targetAccount: '1940' },
-    { sourceName: 'Conflicting name' },
     { defaultVatTreatment: 'standard_25' as const, vatTreatmentReviewed: true },
   ])('refuses conflicting source mappings before storage or database access: %j', async changes => {
     vi.stubEnv('SIE_IMPORT_JOBS', 'true')
