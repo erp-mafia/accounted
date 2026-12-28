@@ -64,7 +64,7 @@ function snapshotWith(proposals: BookingProposal[], directBooking: { enabled: bo
 }
 
 const clean = (n: number, amount = -499, version: number | null = 2): RuleDecision[] =>
-  Array.from({ length: n }, () => ({ asProposed: true, amount, counterparty: 'google cloud', version }))
+  Array.from({ length: n }, () => ({ asProposed: true, boxUnconfirmed: false, amount, counterparty: 'google cloud', version }))
 
 const { supabase } = createQueuedMockSupabase()
 const book = () => autoBookByRule(supabase as never, 'company-1', 'user-1', TX)
@@ -132,13 +132,16 @@ describe('autoBookByRule', () => {
   })
 
   it('leaves a line when the rule has not earned it', async () => {
-    readRuleRecentDecisionsMock.mockResolvedValue([{ asProposed: false, amount: -499, counterparty: 'google cloud', version: 2 }, ...clean(6)])
+    readRuleRecentDecisionsMock.mockResolvedValue([{ ...clean(1)[0], asProposed: false }, ...clean(6)])
     expect(await book()).toEqual({ booked: false, reason: 'not_earned_not_clean', templateId: RULE })
     readRuleRecentDecisionsMock.mockResolvedValue(clean(3))
     expect(await book()).toEqual({ booked: false, reason: 'not_earned_too_few', templateId: RULE })
     // Decisions on an earlier version of the rule do not vouch for this one.
     readRuleRecentDecisionsMock.mockResolvedValue(clean(6, -499, 1))
     expect(await book()).toMatchObject({ booked: false, reason: 'not_earned_not_clean' })
+    // The newest decision had its reverse-charge box unconfirmed.
+    readRuleRecentDecisionsMock.mockResolvedValue([{ ...clean(1)[0], boxUnconfirmed: true }, ...clean(9)])
+    expect(await book()).toEqual({ booked: false, reason: 'not_earned_box_unconfirmed', templateId: RULE })
     expect(categorizeTransactionMock).not.toHaveBeenCalled()
   })
 

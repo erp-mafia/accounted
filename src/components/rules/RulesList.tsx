@@ -26,6 +26,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { cn, formatDate } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
+import type { AutopilotEarned } from '@/lib/rules/autopilot-gate'
 import { ruleCategoryAccount, type RuleMode, type RuleRow } from '@/lib/rules/model'
 import { ruleWay, type RuleWay } from '@/lib/rules/way'
 import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
@@ -39,20 +40,33 @@ type Filter = 'all' | 'ready' | RuleMode
 const COLUMNS = 6
 /** The columns a phone does without: they are on the rule's own page. */
 const WIDE_ONLY = 'hidden md:table-cell'
-const NONE_OFFERED: ReadonlySet<string> = new Set()
+const NONE: ReadonlySet<string> = new Set()
+const BOX_UNCONFIRMED: AutopilotEarned = { earned: false, reason: 'box_unconfirmed' }
 
 interface RulesPayload {
   rules: RuleRow[]
   directBooking: DirectBookingSettings
   /** The rules the reader can let book on their own now; empty for one who may not. */
   offered: ReadonlySet<string>
+  /** The rules that wait for their reverse-charge box before that; empty for one who may not. */
+  boxUnconfirmed: ReadonlySet<string>
 }
 
 async function fetchRules(url: string): Promise<RulesPayload> {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`${url} ${res.status}`)
-  const json = (await res.json()) as { data?: RuleRow[]; direct_booking?: DirectBookingSettings; autopilot_offered?: string[] }
-  return { rules: json.data ?? [], directBooking: json.direct_booking ?? DIRECT_BOOKING_ON, offered: new Set(json.autopilot_offered ?? []) }
+  const json = (await res.json()) as {
+    data?: RuleRow[]
+    direct_booking?: DirectBookingSettings
+    autopilot_offered?: string[]
+    autopilot_box_unconfirmed?: string[]
+  }
+  return {
+    rules: json.data ?? [],
+    directBooking: json.direct_booking ?? DIRECT_BOOKING_ON,
+    offered: new Set(json.autopilot_offered ?? []),
+    boxUnconfirmed: new Set(json.autopilot_box_unconfirmed ?? []),
+  }
 }
 
 /**
@@ -83,7 +97,8 @@ export default function RulesList() {
   const { data: payload, error, isLoading, mutate } = useSWR<RulesPayload>('/api/rules', fetchRules)
   const data = payload?.rules
   const directBooking = payload?.directBooking ?? DIRECT_BOOKING_ON
-  const offered = payload?.offered ?? NONE_OFFERED
+  const offered = payload?.offered ?? NONE
+  const boxUnconfirmed = payload?.boxUnconfirmed ?? NONE
   // The step a rule is on by what it does: one on 'auto' that is reviewed all the same proposes.
   const stepOf = useCallback((r: RuleRow): RuleMode => (r.mode === 'auto' && ruleWay(r, directBooking) !== 'own' ? 'propose' : r.mode), [directBooking])
   // Ready for the next step, unless a person chose to review it: that is an answer, not a rule waiting for one.
@@ -305,6 +320,7 @@ export default function RulesList() {
                         rule={r}
                         directBooking={directBooking}
                         offered={offered.has(r.id)}
+                        evidence={boxUnconfirmed.has(r.id) ? BOX_UNCONFIRMED : null}
                         readOnly={!canWrite}
                         disabled={busyId === r.id}
                         onChoose={(way) => void chooseWay(r, way)}

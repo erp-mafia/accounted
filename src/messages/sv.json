@@ -16114,6 +16114,7 @@
       "way_own_ready_member": "Redo: en ägare eller administratör kan välja det.",
       "way_own_needs": "{count, plural, one {Går att välja efter # träff till som bokförs som regeln föreslår.} other {Går att välja efter # träffar till som bokförs som regeln föreslår.}}",
       "way_own_needs_more": "Ägare och administratörer kan välja det när flera träffar i rad har bokförts som föreslaget.",
+      "way_own_box": "Väntar: rutan för omvänd moms är inte säker. Den beror på vilket bolag som fakturerar.",
       "way_own_waiting": "{count, plural, one {Väntar: börjar igen efter # träff till som bokförs som regeln föreslår.} other {Väntar: börjar igen efter # träffar till som bokförs som regeln föreslår.}}",
       "toast_way_changed": "Regeln är ändrad",
       "sentence": "{direction, select, out {Betalningar till} in {Inbetalningar från} transfer {Överföringar som liknar} other {Bankrader som liknar}} {counterparty} bokförs på {account}{vat}, mot {settlement}.",

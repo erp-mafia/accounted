@@ -3,7 +3,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { isCompanyAdmin } from '@/lib/auth/require-write'
 import { listRules } from '@/lib/rules/service'
-import { earnedRuleIds, readDecisionHeads } from '@/lib/rules/track-record'
+import { autopilotVerdicts, readDecisionHeads } from '@/lib/rules/track-record'
 import { canChooseOwn } from '@/lib/rules/way'
 import { readDirectBookingSettings } from '@/lib/transactions/direct-booking-settings'
 
@@ -13,7 +13,9 @@ import { readDirectBookingSettings } from '@/lib/transactions/direct-booking-set
  * first, with its ladder mode and counters, and the company's one-click
  * switch the page reads how each rule books under (lib/rules/way.ts). Feeds
  * the Regler page. autopilot_offered: the ids of the rules the caller can let
- * book on their own now (canChooseOwn); empty for one who is not an owner or
+ * book on their own now (canChooseOwn). autopilot_box_unconfirmed: the ids of
+ * the rules that wait for their reverse-charge box instead
+ * (lib/rules/autopilot-gate.ts). Both are empty for one who is not an owner or
  * admin, for whom nothing more is read, and when it could not be read.
  */
 export const GET = withRouteContext('rule.list', async (_request, { supabase, companyId, log }) => {
@@ -28,9 +30,10 @@ export const GET = withRouteContext('rule.list', async (_request, { supabase, co
           return []
         }),
     ])
-    const earned = new Set(earnedRuleIds(heads, data))
-    const autopilot_offered = data.filter((rule) => canChooseOwn(rule, direct_booking, earned.has(rule.id))).map((rule) => rule.id)
-    return NextResponse.json({ data, direct_booking, autopilot_offered })
+    const verdicts = autopilotVerdicts(heads, data)
+    const autopilot_offered = data.filter((rule) => canChooseOwn(rule, direct_booking, verdicts.get(rule.id)?.earned === true)).map((rule) => rule.id)
+    const autopilot_box_unconfirmed = [...verdicts].flatMap(([id, verdict]) => (!verdict.earned && verdict.reason === 'box_unconfirmed' ? [id] : []))
+    return NextResponse.json({ data, direct_booking, autopilot_offered, autopilot_box_unconfirmed })
   } catch (error) {
     return NextResponse.json({ error: getUserErrorMessage(error) }, { status: 500 })
   }

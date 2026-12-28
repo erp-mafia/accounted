@@ -16114,6 +16114,7 @@
       "way_own_ready_member": "Ready: an owner or administrator can choose it.",
       "way_own_needs": "{count, plural, one {Can be chosen after # more hit booked as the rule proposes.} other {Can be chosen after # more hits booked as the rule proposes.}}",
       "way_own_needs_more": "Owners and administrators can choose it once several hits in a row are booked as proposed.",
+      "way_own_box": "Waiting: the reverse-charge box is not certain. It depends on which company invoices.",
       "way_own_waiting": "{count, plural, one {Waiting: starts again after # more hit booked as the rule proposes.} other {Waiting: starts again after # more hits booked as the rule proposes.}}",
       "toast_way_changed": "Rule changed",
       "sentence": "{direction, select, out {Payments to} in {Payments from} transfer {Transfers that look like} other {Bank lines that look like}} {counterparty} are booked to {account}{vat}, against {settlement}.",
