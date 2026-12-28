@@ -297,7 +297,7 @@ A reserve expensed to 6570 is a direct overstatement of costs and understatement
 
 ## 11. Marketplace sales (Amazon, Etsy, Shopify + provider)
 
-Keep this shallow and hand off. **ML 5 kap 4-6 §§** define an *elektroniskt gränssnitt* (marknadsplats, plattform, portal) and the **deemed-supplier** rules: the platform is treated as having itself acquired and supplied the goods for (a) distance sales of goods imported from outside the EU in consignments of at most **150 euro** (5 kap 5 §), and (b) supplies within the EU by a non-EU-established seller to a non-taxable person (5 kap 6 §).
+Keep this shallow and hand off. **ML 5 kap 4-6 §§** define an *elektroniskt gränssnitt* (marknadsplats, plattform, portal) and the **deemed-supplier** rules: the platform is treated as having itself acquired and supplied the goods for (a) distance sales of goods imported from outside the EU in consignments of at most **150 euro** (5 kap 5 §), and (b) supplies within the EU by a non-EU-established seller to a non-taxable person (5 kap 6 §; from 1 January 2027, SFS 2026:1918, the text also names buyers whose intra-EU acquisitions are not taxed, 3 kap 4-7 §§, which is how it was already applied).
 
 For a **Swedish established seller selling from Sweden**, the deemed-supplier rules in 5 kap 5-6 §§ do **not** normally bite. The practical booking is then the ordinary §4 pattern:
 
