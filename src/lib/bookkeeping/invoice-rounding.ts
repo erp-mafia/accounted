@@ -96,6 +96,11 @@ export function isWholeKronaRoundingOf(
   return rounded.applies && rounded.displayed === statedTotal
 }
 
+/** What rounding an amount in SEK to whole kronor adds to it: 0,50 to 687,50, -0,40 to 1 000,40, 0 to 688. */
+export function wholeKronaOre(amount: number): number {
+  return getDisplayTotal({ total: amount, currency: 'SEK', ore_rounding: true }, null).roundingDelta
+}
+
 /**
  * The öresavrundning a customer document's header already holds: its total is
  * the rounded amount to pay while its rows carry the öre. An invoice imported

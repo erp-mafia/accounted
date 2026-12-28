@@ -20,6 +20,7 @@ import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { recordManualInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
 import { invoiceLinesAsRead } from '@/lib/invoices/invoice-as-read'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
+import { withPaymentOre } from '@/lib/invoices/paid-by-customer'
 import { standingSaleOf } from '@/lib/invoices/book-invoice-deferred'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
@@ -235,7 +236,11 @@ export async function archiveIssuedInvoicePdf(args: {
     const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
       supabase,
       companyId,
-      invoice: renderableInvoice,
+      invoice: await withPaymentOre(supabase, companyId, renderableInvoice).catch((err) => {
+        // Nothing archives it later: better kept with the reskontra's figure than not kept.
+        log.error('archived invoice PDF states paid_amount: the öre paid could not be read', err as Error)
+        return { ...renderableInvoice, payment_ore: 0 }
+      }),
       customer: invoice.customer as Customer,
       items,
       company: settings,

@@ -288,11 +288,16 @@ export type InvoicePdfInvoice = Invoice & {
   deduction_buyer_rows?: ReadonlyArray<
     Pick<ShownDeductionBuyer, 'name' | 'personnummer_masked' | 'amount' | 'amount_by_type'>
   > | null
+  /**
+   * The öre the customer paid beside `paid_amount`, for a paid or part paid
+   * invoice. The render entry point reads it (withPaymentOre).
+   */
+  payment_ore?: number
 }
 
 /** What the template renders: an invoice row, or an order confirmation laid out like one. */
 export type PrintedPdfInvoice = PrintedInvoice &
-  Pick<InvoicePdfInvoice, 'deduction_personnummer_masked' | 'deduction_buyer_rows'>
+  Pick<InvoicePdfInvoice, 'deduction_personnummer_masked' | 'deduction_buyer_rows' | 'payment_ore'>
 
 export interface InvoicePDFProps {
   invoice: PrintedPdfInvoice

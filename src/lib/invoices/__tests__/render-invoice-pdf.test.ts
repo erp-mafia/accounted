@@ -413,3 +413,45 @@ describe('buyers who share the skattereduktion', () => {
     expect(queued.findCalls('invoices', 'select').flat().join()).not.toContain('deduction_buyers')
   })
 })
+
+describe('what the customer paid', () => {
+  const paid = (overrides: Parameters<typeof makeInvoice>[0] = {}) =>
+    sentInvoice({ id: 'inv-1', status: 'paid', total: 687.5, paid_amount: 687.5, remaining_amount: 0, ...overrides })
+  const render = (invoice: Parameters<typeof renderInvoicePdfBuffer>[0]['invoice']) =>
+    renderInvoicePdfBuffer({ supabase: db, companyId: 'company-1', invoice, customer: makeCustomer(), items: [], company: company() })
+  const payment = { id: 'pay-1', invoice_id: 'inv-1', amount: 687.5, currency: 'SEK', journal_entry_id: 'je-1' }
+
+  it("reaches the page: the payment's öre are read from its verifikat", async () => {
+    queued.enqueueMany([
+      { data: [payment] },
+      { data: [payment] },
+      { data: [{ entry_id: 'je-1' }] },
+      {
+        data: {
+          status: 'posted',
+          lines: [
+            { account_number: '1930', debit_amount: 688, credit_amount: 0 },
+            { account_number: '3001', debit_amount: 0, credit_amount: 550 },
+            { account_number: '2611', debit_amount: 0, credit_amount: 137.5 },
+            { account_number: '3740', debit_amount: 0, credit_amount: 0.5 },
+          ],
+        },
+      },
+    ])
+    await render(paid())
+    expect(templateProps().invoice).toMatchObject({ paid_amount: 687.5, payment_ore: 0.5 })
+  })
+
+  it('costs a caller that has read it, and an unpaid invoice, no read', async () => {
+    await render({ ...paid(), payment_ore: 0.5 })
+    expect(templateProps().invoice).toMatchObject({ payment_ore: 0.5 })
+    await render(sentInvoice())
+    expect(queued.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('stops the render when it cannot be read, so no PDF states another amount', async () => {
+    queued.enqueue({ error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    await expect(render(paid())).rejects.toMatchObject({ code: '57014' })
+    expect(mocks.InvoicePDF).not.toHaveBeenCalled()
+  })
+})

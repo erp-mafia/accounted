@@ -1545,4 +1545,16 @@ describe('archiveIssuedInvoicePdf', () => {
 
     expect(InvoicePDF).toHaveBeenCalledWith(expect.objectContaining({ paymentQr: null }))
   })
+
+  it("keeps the kontantfaktura's PDF also when the öre paid beside paid_amount cannot be read", async () => {
+    enqueue({ error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    expect(await archive(makeDraft({ status: 'paid', total: 687.5, paid_amount: 687.5 }))).toBeNull()
+
+    expect(InvoicePDF).toHaveBeenCalledWith(
+      expect.objectContaining({ invoice: expect.objectContaining({ status: 'paid', paid_amount: 687.5, payment_ore: 0 }) }),
+    )
+    expect(mockUploadDocument).toHaveBeenCalledTimes(1)
+    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('paid_amount'), expect.objectContaining({ code: '57014' }))
+  })
 })
