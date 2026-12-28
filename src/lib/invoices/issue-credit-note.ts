@@ -17,6 +17,7 @@ import {
 } from '@/lib/invoices/invoice-date-period-refusal'
 import { getDeductionShareBookedByPayout } from '@/lib/invoices/rot-rut-payout-recognition'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { headerCannotReverseVat, type VatSplitOnHeaderRow } from '@/lib/invoices/vat-split-on-header'
 import type { Logger } from '@/lib/logger'
 import type { OperationOutcome } from '@/lib/operations/types'
 import type { AccountingMethod, CreditNote, EntityType } from '@/types'
@@ -87,6 +88,7 @@ export type CreditIssueFailureCode =
   | 'INVOICE_CREDIT_ISSUE_INCOMPLETE'
   | 'INVOICE_CREDIT_ORIGINAL_PERIOD_LOCKED'
   | 'INVOICE_CREDIT_ORIGINAL_BOOK_FAILED'
+  | 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN'
   /** No open fiscal year takes the credit note's own date (creditDateFailure). */
   | InvoiceDatePeriodRefusal['errorCode']
 
@@ -114,6 +116,7 @@ export function creditIssueFailureCode(
   if (coded?.code === 'INVOICE_CREDIT_ORIGINAL_PERIOD_LOCKED' || coded?.code === 'INVOICE_CREDIT_ORIGINAL_BOOK_FAILED') {
     return { code: coded.code, details: { ...(coded.details ?? {}), failure_steps: failureSteps } }
   }
+  if (coded?.code === 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN') return { code: coded.code, details: {} }
   // The credit note's own date, answered as every issue door answers it.
   if (options.draftRestored && (coded?.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' || coded?.code === 'PERIOD_LOCKED')) {
     return {
@@ -402,6 +405,21 @@ export async function creditCoversOriginal(
 }
 
 /**
+ * A credit note draft issueCreditNote would refuse for its VAT
+ * (INVOICE_CREDIT_VAT_SPLIT_UNKNOWN). Every door asks before it flips the
+ * draft to sent: the flip queues the credit for the inkasso provider
+ * (collection_forward_credit_note), which may take it before the draft is
+ * restored. An issued one is left to issueCreditNote, which finishes it when
+ * its verifikat stands.
+ */
+export function creditDraftCannotReverseVat(
+  creditNote: Pick<CreditNote, 'status'> & VatSplitOnHeaderRow,
+  options: { journalEntryRequired: boolean },
+): boolean {
+  return creditNote.status === 'draft' && options.journalEntryRequired && headerCannotReverseVat(creditNote)
+}
+
+/**
  * Completes the accounting side of credit-note issuance after the caller has
  * won the draft-to-sent compare-and-set. Every step is idempotent so a sent
  * credit note with incomplete bookkeeping can be repaired without creating a
@@ -457,6 +475,18 @@ export async function issueCreditNote(input: IssueCreditNoteInput): Promise<Issu
         companyId,
         issuedCreditNote,
       )
+
+      // The doors refuse a draft before they flip it
+      // (creditDraftCannotReverseVat); this stops any other credit note from
+      // posting. A credit verifikat that stands is only finished.
+      if (!journalEntryId && headerCannotReverseVat(creditNote)) {
+        failures.push({
+          step: 'journal_entry',
+          code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN',
+          reason: getErrorEntry('INVOICE_CREDIT_VAT_SPLIT_UNKNOWN')?.message_sv ?? 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN',
+        })
+        return { complete: false, journalEntryId: null, journalEntryRequired, repairRequired: false, failures }
+      }
 
       // accounted#45: the credit reverses the original's verifikat, so a
       // deferred original that was never booked is booked first, on its own

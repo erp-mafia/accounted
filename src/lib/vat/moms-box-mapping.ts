@@ -223,7 +223,7 @@ export const ACCOUNT_TO_BOX: Readonly<Record<string, MomsBox>> = Object.fromEntr
  * every invoicing company every period with advice that cannot be followed.
  * Any other account that is not a sale is silenced by setting momssats 0 %.
  */
-const NON_TURNOVER_REVENUE_ACCOUNTS: ReadonlySet<string> = new Set([
+export const NON_TURNOVER_REVENUE_ACCOUNTS: ReadonlySet<string> = new Set([
   ORE_ROUNDING_ACCOUNT,
   '3960',
 ])

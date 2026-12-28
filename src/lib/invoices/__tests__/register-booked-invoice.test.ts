@@ -491,6 +491,73 @@ describe('planBookedInvoiceRegistration', () => {
     expect(entry?.message_en).toMatch(/vinstmarginalbeskattning \(VMB\)/)
   })
 
+  describe('an untaxed part on revenue accounts of its own (hyra with el at 25 %)', () => {
+    const rent = (el: number, vat: number): BookedInvoiceVoucherLine[] => [
+      { account_number: '1510', debit_amount: 10000 + el + vat, credit_amount: 0 },
+      { account_number: '3011', debit_amount: 0, credit_amount: 10000 },
+      { account_number: '3013', debit_amount: 0, credit_amount: el },
+      { account_number: '2611', debit_amount: 0, credit_amount: vat },
+    ]
+
+    it('registers it with the verifikat\'s totals and says it cannot be credited', async () => {
+      const { supabase } = books({ lines: rent(1000, 250) })
+      const result = await planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input({ total: 11250, remaining_amount: 11250 }), { today: TODAY })
+      expect(result.ok && result.plan).toMatchObject({ total: 11250, subtotal: 11000, vatAmount: 250, vatRate: 25, vatTreatment: 'standard_25' })
+      expect(result.ok && result.plan.warnings.map((w) => w.code)).toContain('REGISTER_NOT_CREDITABLE')
+    })
+
+    it('takes the account declared as taxed as the taxed part', () => {
+      const lines = rent(1000, 250).map((l) => (l.account_number === '3013' ? { ...l, account_number: '3001' } : l))
+      const derived = deriveInvoiceVatFromVoucher(lines, 11250)
+      expect(derived.ok && derived.vat.untaxedPart).toBe(10000)
+    })
+
+    it('leaves an exchange difference out of the untaxed part it names', () => {
+      const [receivable, ...rest] = rent(1000, 250)
+      const lines = [{ ...receivable, debit_amount: 11300 }, ...rest, { account_number: '3960', debit_amount: 0, credit_amount: 50 }]
+      const derived = deriveInvoiceVatFromVoucher(lines, 11300)
+      expect(derived.ok && derived.vat).toMatchObject({ subtotal: 11050, untaxedPart: 10000 })
+    })
+
+    it('finds the taxed part across several accounts and an öresavrundning', () => {
+      const lines: BookedInvoiceVoucherLine[] = [
+        { account_number: '1510', debit_amount: 11774, credit_amount: 0 },
+        { account_number: '3011', debit_amount: 0, credit_amount: 10485 },
+        { account_number: '3012', debit_amount: 0, credit_amount: 152 },
+        { account_number: '3013', debit_amount: 0, credit_amount: 879.1 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 257.78 },
+        { account_number: '3740', debit_amount: 0, credit_amount: 0.12 },
+      ]
+      const derived = deriveInvoiceVatFromVoucher(lines, 11774)
+      expect(derived.ok && derived.vat.vatAmount).toBe(257.78)
+      expect(derived.ok && Math.abs((derived.vat.untaxedPart ?? 0) - 10485)).toBeLessThanOrEqual(1)
+    })
+
+    it.each<[string, BookedInvoiceVoucherLine[], number]>([
+      ['VAT that is 25 % of no group of accounts', rent(1000, 400), 11400],
+      ['an untaxed part on an account that is always declared as taxed', [
+        { account_number: '1510', debit_amount: 1750, credit_amount: 0 },
+        { account_number: '3001', debit_amount: 0, credit_amount: 1000 },
+        { account_number: '3002', debit_amount: 0, credit_amount: 500 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 250 },
+      ], 1750],
+      ['a taxed part that is only öresavrundning', [
+        { account_number: '1510', debit_amount: 1000, credit_amount: 0 },
+        { account_number: '3011', debit_amount: 0, credit_amount: 999.5 },
+        { account_number: '3740', debit_amount: 0, credit_amount: 0.4 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 0.1 },
+      ], 1000],
+      ['part of the amount outside class 3', [
+        { account_number: '1510', debit_amount: 11250, credit_amount: 0 },
+        { account_number: '2990', debit_amount: 0, credit_amount: 10000 },
+        { account_number: '3013', debit_amount: 0, credit_amount: 1000 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 250 },
+      ], 11250],
+    ])('still refuses %s', (_label, lines, total) => {
+      expect(deriveInvoiceVatFromVoucher(lines, total)).toMatchObject({ ok: false, reason: 'vat_not_rate_of_subtotal' })
+    })
+  })
+
   it("refuses a sale on the accounts of a VAT registration abroad: read as Swedish it is momsfri, and its kreditfaktura would move ruta 42", async () => {
     const lines = taxedSale('3110', '2680', 10000, 2100)
     const { supabase } = books({ lines, registered: { data: [{ account_number: '3110', registration: { country: 'NL' } }] } })
@@ -928,6 +995,20 @@ describe('an invoice in the register without its verifikat', () => {
       expect(result.ok && result.plan.warnings).toEqual([])
     })
 
+    it('links again, after an undone SIE import, the invoice registered with an untaxed part: no credit note is made from its header', async () => {
+      const header = { items: [], subtotal: 11500, subtotal_sek: 11500, vat_amount: 1000, vat_amount_sek: 1000, vat_rate: 25 }
+      const lines: BookedInvoiceVoucherLine[] = [
+        { account_number: '1510', debit_amount: 12500, credit_amount: 0 },
+        { account_number: '3011', debit_amount: 0, credit_amount: 7500 },
+        { account_number: '3013', debit_amount: 0, credit_amount: 4000 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 1000 },
+      ]
+      const result = await plan(header, { lines })
+      expect(result.ok ? result.plan.linksInvoiceId : result).toBe(EXISTING_ID)
+      const other = await plan({ ...header, subtotal: 12000, subtotal_sek: 12000, vat_amount: 500, vat_amount_sek: 500 }, { lines })
+      expect(!other.ok && other.code).toBe('INVOICE_REGISTER_VAT_MISMATCH')
+    })
+
     it('refuses rows that carry no VAT, though the header states what the verifikat books', async () => {
       const result = await plan({ items: [saleRow({ vat_amount: 0 })] })
       expect(!result.ok && result).toMatchObject({ code: 'INVOICE_REGISTER_VAT_MISMATCH', details: { booked_vat_sek: 2500, credited_vat_sek: 0 } })
@@ -1040,6 +1121,17 @@ describe('a foreign-currency invoice', () => {
 
   const eur = (overrides: Partial<RegisterBookedInvoiceInput> = {}) =>
     input({ currency: 'EUR', total: 1000, remaining_amount: 1000, ...overrides })
+
+  it('refuses a euro invoice with an untaxed part next to VAT', async () => {
+    const eur = (account_number: string, debit: number, credit: number): BookedInvoiceVoucherLine => ({
+      account_number, debit_amount: debit * 10, credit_amount: credit * 10, currency: 'EUR', amount_in_currency: debit + credit, exchange_rate: 10,
+    })
+    const { supabase } = books({ lines: [eur('1510', 1125, 0), eur('3011', 0, 1000), eur('3013', 0, 100), eur('2611', 0, 25)] })
+    const result = await planBookedInvoiceRegistration(
+      supabase as never, COMPANY_ID, input({ currency: 'EUR', total: 1125, remaining_amount: 1125 }), { today: TODAY },
+    )
+    expect(!result.ok && result).toMatchObject({ code: 'INVOICE_REGISTER_VOUCHER_UNSUPPORTED', details: { reason: 'vat_not_rate_of_subtotal' } })
+  })
 
   it('reads the rate and the kronor from the verifikat and keeps the invoice\'s own amounts', async () => {
     const { supabase } = books({ lines: EUR_SERVICE_LINES })

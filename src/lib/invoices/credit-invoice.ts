@@ -53,6 +53,7 @@ import {
 import { buildCreditNoteItem } from './build-credit-note-item'
 import {
   CREDIT_NOTE_DATE,
+  creditDraftCannotReverseVat,
   creditIssueFailureCode,
   creditNoteNeedsJournalEntry,
   issueCreditNote,
@@ -66,6 +67,7 @@ import { noFiscalYearRefusal } from './invoice-date-period-refusal'
 import { archiveIssuedInvoicePdf, restoreUnbookedDraft, type IssuePartialFailure } from './issue-and-book-invoice'
 import { recordManualInvoiceDelivery } from './invoice-deliveries'
 import { readCreditDeductionNotice, type CreditDeductionNotice } from './credit-deduction-notice'
+import { creditCannotReverseVat, type VatSplitOnHeaderRow } from './vat-split-on-header'
 import { isCreditableInvoiceStatus } from '@/lib/bookkeeping/creditable-statuses'
 import {
   creditsCoverInvoice,
@@ -119,7 +121,7 @@ export interface CreditRefusal {
  * `vat_treatment`: it says whether a rate on the lines is foreign.
  */
 export type CreditableOriginal = Pick<Invoice, 'status' | 'total' | 'vat_treatment'> &
-  Partial<Pick<Invoice, 'document_type' | 'credited_invoice_id' | 'invoice_number' | 'external_invoice_number'>> & {
+  Partial<Pick<Invoice, 'document_type' | 'credited_invoice_id' | 'invoice_number' | 'external_invoice_number' | 'journal_entry_id'>> & {
     deduction_reclaimed_total?: number | null
     /**
      * The credit notes against it, when the read embeds them
@@ -129,7 +131,7 @@ export type CreditableOriginal = Pick<Invoice, 'status' | 'total' | 'vat_treatme
     credit_notes?: CreditNoteAgainstInvoice[] | null
     /** The lines, when the read embeds them. A read without them sees none. */
     items?: ReadonlyArray<{ vat_rate?: number | null; line_type?: string | null }> | null
-  }
+  } & Omit<VatSplitOnHeaderRow, 'items'>
 
 /**
  * Why an invoice cannot be credited, or null when it can. The one guard
@@ -180,6 +182,13 @@ export function creditNoteRefusal(
       code: 'INVOICE_CREDIT_ROT_RUT_RECLAIMED',
       details: { deduction_reclaimed_total: original.deduction_reclaimed_total },
     }
+  }
+  // Registered from the books with an untaxed part next to the VAT: there are
+  // no lines to mirror, and the header would reverse it all at one rate. A
+  // linked verifikat is always reversed; without one the accounting method
+  // decides, which each door reads and checks itself.
+  if (creditCannotReverseVat(original, { journalEntryRequired: original.journal_entry_id != null })) {
+    return { code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' }
   }
   // Self-billed originals carry their number in external_invoice_number
   // (issue #1820); an issued invoice without either cannot be referred to.
@@ -482,6 +491,9 @@ export async function issueCreditNoteDraft(
   if (foreignRate !== null) {
     return { ok: false, code: 'INVOICE_BOOKING_FOREIGN_VAT_RATE', details: { vat_rate: foreignRate } }
   }
+  if (creditDraftCannotReverseVat(creditNote, { journalEntryRequired })) {
+    return { ok: false, code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' }
+  }
 
   // Compare-and-set prevents two concurrent requests from posting two journal
   // entries for the same draft.
@@ -736,6 +748,11 @@ async function creditInvoiceThen<T>(
   // faktureringsmetoden, under kontantmetoden once the original was paid
   // (issue #2552).
   const journalEntryRequired = creditNoteNeedsJournalEntry(accountingMethod, originalRow)
+  // creditNoteRefusal reads the original's verifikat link, which undoing an
+  // SIE import clears: refused here too, before a draft is made.
+  if (creditCannotReverseVat(originalRow, { journalEntryRequired })) {
+    return { ok: false, code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' }
+  }
   // accounted#45: a deferred original that was never booked is booked first,
   // on its own date, by the Bokför step.
   const booksOriginalFirst = creditBooksOriginalFirst(companySettings, originalRow)

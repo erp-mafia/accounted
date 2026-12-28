@@ -11,6 +11,9 @@ import {
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
 import { createCreditNoteDraft, creditNoteRefusal, draftPartialCredit } from '@/lib/invoices/credit-invoice'
+import { creditCannotReverseVat } from '@/lib/invoices/vat-split-on-header'
+import { creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
+import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import type { PartialCreditLine } from '@/lib/invoices/partial-credit'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -396,6 +399,19 @@ async function createCreditNote(
       requestId,
       ...(refusal.details ? { details: refusal.details } : {}),
     })
+  }
+
+  // Without a verifikat link (an undone SIE import) creditNoteRefusal cannot
+  // tell whether the credit posts one: the accounting method does. Read only
+  // for the rare invoice it matters to, so no draft is made that no door issues.
+  if (creditCannotReverseVat(originalInvoice, { journalEntryRequired: true })) {
+    const method = checkAccountingMethod(
+      await supabase.from('company_settings').select('accounting_method').eq('company_id', companyId).maybeSingle(),
+    )
+    if (!method.ok) return errorResponseFromCode(method.code, log, { requestId, details: method.details })
+    if (creditNoteNeedsJournalEntry(method.accountingMethod, originalInvoice)) {
+      return errorResponseFromCode('INVOICE_CREDIT_VAT_SPLIT_UNKNOWN', log, { requestId })
+    }
   }
 
   // A credit note is only issued when the user sends it or marks it as sent.
