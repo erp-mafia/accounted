@@ -48,6 +48,8 @@ describe('commitEntry: the posted verifikat is read back', () => {
 
   it('says it is committed when its number is not known either', async () => {
     await expect(commitAnswering({ data: null }, timeout, timeout)).rejects.toMatchObject({
+      code: 'VOUCHER_POSTED_THEN_FAILED',
+      postedEntryId: 'je-1',
       operation: 'fetch_committed_entry',
       message: expect.stringContaining('committed but could not be reloaded'),
     })

@@ -935,7 +935,14 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
     return { code: err.code, details: deferralPeriodPastDetails(err) }
   }
   if (err instanceof BookkeepingDatabaseError) {
-    return { code: err.code, details: { operation: err.operation, ...(err.pgCode ? { pgCode: err.pgCode } : {}) } }
+    return {
+      code: err.code,
+      details: {
+        operation: err.operation,
+        ...(err.pgCode ? { pgCode: err.pgCode } : {}),
+        ...(err.postedEntryId ? { journal_entry_id: err.postedEntryId } : {}),
+      },
+    }
   }
   // A typed bookkeeping error answers as itself. The arms above add what a
   // class carries beside its code; one that carries nothing

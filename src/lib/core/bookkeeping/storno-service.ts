@@ -750,6 +750,8 @@ export async function correctEntry(
       throw new BookkeepingDatabaseError(
         'post_reversal_entry',
         `storno ${reversalEntry.id} could not be cancelled after: ${refusal.message}`,
+        undefined,
+        reversalEntry.id,
       )
     }
     let standing = false

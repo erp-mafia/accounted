@@ -344,6 +344,23 @@ describe('commitPendingOperation: send_invoice issues before it emails', () => {
     expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
   })
 
+  it('a number the database could not give sends nothing, and its words are not answered', async () => {
+    const real = await vi.importActual<typeof import('@/lib/invoices/ensure-invoice-number')>('@/lib/invoices/ensure-invoice-number')
+    vi.mocked(ensureInvoiceNumber).mockImplementationOnce(real.ensureInvoiceNumber)
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...draftInvoice(), invoice_number: null }, error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: null, error: { code: 'XX000', message: 'unexpected data beyond EOF in block 4' } }) // generate_invoice_number
+    enqueue({ data: null, error: null }) // dispatcher reject
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result).toMatchObject({ status: 'failed', http_status: 500, data: { message_en: 'Failed to assign invoice number.' } })
+    expect(JSON.stringify(result)).not.toContain('unexpected data')
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
   it('an email that fails after the verifikat posted lands in failed_partial with the verifikat id', async () => {
     mocks.sendTrackedInvoiceEmail.mockResolvedValue({
       success: false,
@@ -404,6 +421,28 @@ describe('commitPendingOperation: send_invoice with no clear answer from the mai
     expect(mocks.linkToJournalEntry).toHaveBeenCalledWith(
       expect.anything(), 'company-1', 'document-1', 'je-1', { link_basis: 'system_derived', link_evidence: null },
     )
+  })
+
+  it('says why when the mail service refused it and nothing was booked', async () => {
+    mocks.sendTrackedInvoiceEmail.mockResolvedValue({
+      success: false,
+      error: 'You have reached your daily email sending quota.',
+      outcomeUnknown: false,
+      deliveryId: 'delivery-1',
+      documentId: 'document-1',
+    })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draftInvoice(), error: null })
+    enqueue({ data: { ...SETTINGS, accounting_method: 'cash' }, error: null })
+    enqueue({ data: [{ id: 'invoice-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: [{ id: 'invoice-1' }], error: null }) // the draft is put back
+    enqueue({ data: null, error: null }) // dispatcher
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result).toMatchObject({ http_status: 500, operation_status: 'rejected' })
+    expect(result.error).toBe('The email was not sent: You have reached your daily email sending quota.')
   })
 
   it('puts no draft back where nothing was booked (kontantmetoden)', async () => {

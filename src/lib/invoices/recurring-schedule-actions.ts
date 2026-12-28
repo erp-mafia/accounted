@@ -785,7 +785,7 @@ export async function updateRecurringSchedule(
       return {
         ok: false,
         code: 'INVOICE_RECURRING_UPDATE_PARTIAL',
-        messageSv: `${partial?.message_sv ?? 'Ändringen kunde inte slutföras.'} (${result.error.message})`,
+        messageSv: partial?.message_sv ?? 'Ändringen kunde inte slutföras.',
         details: { stage: result.stage, items_restored: result.itemsRestored, header_restored: result.headerRestored },
       }
     }

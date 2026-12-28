@@ -993,6 +993,7 @@ import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { stagedVoucherSeries, toEntryPreview, type EntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { agiReportingPeriod, formatAgiPeriodCompact, formatAgiPeriodDashed } from '@/lib/salary/agi/reporting-period'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
+import { thrownRefusal, withoutDatabaseText } from '@/lib/pending-operations/thrown-refusal'
 import { resolveUserEmail } from '@/lib/pending-operations/api-approval'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
 import { buildStagedInvoice, describeInvoiceBuildRefusal } from '@/lib/pending-operations/build-staged-invoice'
@@ -6485,6 +6486,42 @@ function partialCommitWarning(result: { status: string; data?: Record<string, un
     : {}
 }
 
+/** What a batch hands on of a refusal's data: its English and the way forward. */
+function refusalNotes(data: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  const { message_en: english, remediation } = data ?? {}
+  return { ...(typeof english === 'string' ? { message_en: english } : {}), ...(remediation ? { remediation } : {}) }
+}
+
+/**
+ * What a batch answers for an operation that ran: the single approval's answer
+ * without its data, except why it was refused and the verifikat that one that
+ * ended half done posted.
+ */
+function settledInBatch(result: Awaited<ReturnType<typeof commitStagedOperation>>): Record<string, unknown> {
+  const postedIds = result.data?.posted_ids
+  return {
+    status: result.status,
+    ...partialCommitWarning(result),
+    ...(result.error ? { error: result.error, ...refusalNotes(result.data) } : {}),
+    ...(result.code ? { error_code: result.code } : {}),
+    ...(result.operation_status ? { operation_status: result.operation_status } : {}),
+    ...(postedIds ? { posted_ids: postedIds } : {}),
+  }
+}
+
+/** What a batch answers for an operation whose approval threw instead of answering. */
+function thrownInBatch(err: unknown, operationId: string): Record<string, unknown> {
+  // The error's own text is for the log, the only place that still has it.
+  log.error('an approval in a batch threw', toError(err), { pendingOperationId: operationId })
+  const { error, errorCode, data } = thrownRefusal(err)
+  return {
+    status: 'failed',
+    error,
+    ...refusalNotes(data),
+    ...(errorCode ? { error_code: errorCode } : {}),
+  }
+}
+
 /**
  * What gnubok_approve_pending_operation answers for an operation that has
  * already settled, read from its row: the stored result of the approval that
@@ -6497,7 +6534,15 @@ function settledApprovalOutcome(
 ): Record<string, unknown> | null {
   // The stored outcome without the approver's id (lib/pending-operations/approver.ts).
   const stored = withoutApprover(operation.result_data ?? {})
-  const storedError = typeof stored.error === 'string' ? stored.error : typeof stored.reason === 'string' ? stored.reason : undefined
+  // A row from before approvals withheld the database's words can hold them.
+  const { error: storedError, data: storedDetails } = withoutDatabaseText({
+    error: typeof stored.error === 'string' ? stored.error : typeof stored.reason === 'string' ? stored.reason : undefined,
+    // The code of one that ended half done is its cause's, not its sentence's.
+    errorCode: operation.status !== 'failed_partial' && typeof stored.error_code === 'string' ? stored.error_code : undefined,
+    // One that threw was stored without its status then.
+    status: typeof stored.http_status === 'number' ? stored.http_status : stored.threw ? 500 : undefined,
+    data: stored.details as Record<string, unknown> | undefined,
+  })
   switch (operation.status) {
     case 'committed':
       return {
@@ -6515,7 +6560,7 @@ function settledApprovalOutcome(
         operation_id: operation.id,
         ...(storedError ? { error: storedError } : {}),
         error_code: 'partial_commit',
-        data: { posted_ids: stored.posted_ids ?? {} },
+        data: { posted_ids: stored.posted_ids ?? {}, ...storedDetails },
         operation_status: 'failed_partial',
         idempotency_replay: true,
       }
@@ -6538,6 +6583,8 @@ function settledApprovalOutcome(
         status: 'rejected',
         operation_id: operation.id,
         error: storedError ?? 'The operation was already rejected; nothing was committed.',
+        ...(typeof stored.error_code === 'string' ? { error_code: stored.error_code } : {}),
+        ...(storedDetails ? { data: storedDetails } : {}),
         ...(stored.auto_rejected === true ? { auto_rejected: true } : {}),
         operation_status: 'rejected',
       }
@@ -32472,21 +32519,10 @@ export const tools: McpTool[] = [
             })
             if (outcome.status === 'committed') committed += 1
             else failed += 1
-            results.push({
-              ...row,
-              status: outcome.status,
-              ...partialCommitWarning(outcome),
-              ...(outcome.error ? { error: outcome.error } : {}),
-              ...(outcome.code ? { error_code: outcome.code } : {}),
-              ...(outcome.operation_status ? { operation_status: outcome.operation_status } : {}),
-            })
+            results.push({ ...row, ...settledInBatch(outcome) })
           } catch (err) {
             failed += 1
-            results.push({
-              ...row,
-              status: 'failed',
-              error: err instanceof Error ? err.message : String(err),
-            })
+            results.push({ ...row, ...thrownInBatch(err, member.id) })
           }
         }
         return { status: 'batch', batch_id: batchId, results, committed, skipped, failed }
@@ -32549,17 +32585,10 @@ export const tools: McpTool[] = [
             })
             if (outcome.status === 'committed') committed += 1
             else failed += 1
-            results.push({
-              ...row,
-              status: outcome.status,
-              ...partialCommitWarning(outcome),
-              ...(outcome.error ? { error: outcome.error } : {}),
-              ...(outcome.code ? { error_code: outcome.code } : {}),
-              ...(outcome.operation_status ? { operation_status: outcome.operation_status } : {}),
-            })
+            results.push({ ...row, ...settledInBatch(outcome) })
           } catch (err) {
             failed += 1
-            results.push({ ...row, status: 'failed', error: err instanceof Error ? err.message : String(err) })
+            results.push({ ...row, ...thrownInBatch(err, operation.id) })
           }
         }
         return { status: 'batch', results, committed, skipped, failed }
