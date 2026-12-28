@@ -313,7 +313,7 @@ Complete mapping for SKV 4700.
 
 | Ruta | Label | BAS accounts |
 |------|------|------|
-| 05 | Momspliktig försäljning ej i annan ruta | 3001/3002/3003, 35xx |
+| 05 | Momspliktig försäljning ej i annan ruta | 3001/3002/3003, 35xx; 2420 for an advance, in the period of its moms (not again when it moves to 3001) |
 | 06 | Momspliktiga uttag | 3401, 3402, 3403 |
 | 07 | Beskattningsunderlag vid vinstmarginalbeskattning | 3211 less 4211 (never 3212/4212) |
 | 08 | Hyresinkomster vid frivillig skattskyldighet | 3913 |
@@ -508,7 +508,7 @@ Replaced ML (1994:200) on 1 July 2023. Key terminology: "omsättning" → "lever
 |------|------|------|
 | 5 kap. | Beskattningsbara transaktioner | §§22-25 (intra-EU) |
 | 6 kap. | Plats för transaktioner | §33 (B2B main rule), §35 (B2C) |
-| 7 kap. | Beskattningsgrundande händelse | §§4-6 |
+| 7 kap. | Beskattningsgrundande händelse och redovisning | §§4-6 (delivery), §7 (advance: when the payment is received, not at delivery), §§14-16 (reporting period) |
 | 9 kap. | Skattesatser | §2 (25%), §§3-7 (12%; §7 repairs), §§8-19 (6%; §14 dance events from 2026-07-01; food moved from §3 to §19 for 2026-04-01 to 2027-12-31) |
 | 10 kap. | Undantag | Healthcare, education, financial, property |
 | 12 kap. | Frivillig beskattning | Commercial property rental |

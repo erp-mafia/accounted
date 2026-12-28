@@ -20,7 +20,7 @@ Varje dropship-scenario klassificeras längs fem dimensioner:
 - **5 kap. 5-6 §§ ML**: deemed supplier (plattform anses ha köpt och sålt).
 - **6 kap. 3 § ML**: leveransort vid transport från tredjeland.
 - **6 kap. 11 § ML**: leveransort vid IOSS-tillämpning.
-- **10 kap. 65 § ML**: undantag för IOSS-import.
+- **10 kap. 58 § ML**: undantag för IOSS-import.
 - **10 kap.** + **art. 136a direktivet**: undantag för säljarens leverans till deemed supplier-plattform.
 - **dnr 8-1293055** (2021-10-29, uppd. 2023-06-26): SKV:s ställningstagande om transportallokering.
 
@@ -47,7 +47,7 @@ Exempel: Svensk Shopify-butik, AliExpress-leverantör i Kina, svensk konsument.
 
 **C1: Varuvärde ≤ 150 EUR, säljaren använder IOSS**:
 - Säljaren tar ut svensk moms (25 %) vid kassan, redovisar månatligt via IOSS (2670 + 3001 om vald registreringsstrategi; alternativt 3106 om annan modell).
-- Importen är momsbefriad (10 kap. 65 § ML).
+- Importen är momsbefriad (10 kap. 58 § ML).
 - Bokföringsmässigt: ingen importmoms (2615/2645).
 
 **C2: Varuvärde ≤ 150 EUR, ingen IOSS**:
