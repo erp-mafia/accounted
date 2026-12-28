@@ -8,6 +8,7 @@ const helpers = vi.hoisted(() => ({
   populateTemplatesFromSieVouchers: vi.fn(),
   suggestPartiesForCompany: vi.fn(),
   findUntransferredResults: vi.fn(),
+  readFirstYearStartDifference: vi.fn(),
 }))
 
 vi.mock('@/lib/bookkeeping/counterparty-templates', () => ({
@@ -16,7 +17,17 @@ vi.mock('@/lib/bookkeeping/counterparty-templates', () => ({
 vi.mock('@/lib/parties/suggest', () => ({ suggestPartiesForCompany: helpers.suggestPartiesForCompany }))
 vi.mock('@/lib/reports/imbalance-diagnosis', () => ({ findUntransferredResults: helpers.findUntransferredResults }))
 
-import { diagnoseUntransferredResults, learnFromCompletedSIEImport, vouchersForLearning } from '../sie-import-learning'
+vi.mock('@/lib/company/first-year-start', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/first-year-start')>()),
+  readFirstYearStartDifference: helpers.readFirstYearStartDifference,
+}))
+
+import {
+  diagnoseFirstYearStart,
+  diagnoseUntransferredResults,
+  learnFromCompletedSIEImport,
+  vouchersForLearning,
+} from '../sie-import-learning'
 
 const supabase = {} as SupabaseClient
 
@@ -50,6 +61,35 @@ const partySummary = { observed: 3, suggested: 2, skipped: 1, created: 2, attach
 
 beforeEach(() => {
   vi.clearAllMocks()
+})
+
+describe('diagnoseFirstYearStart', () => {
+  it.each([
+    ['registration', 'sie_first_year_starts_before_registration'],
+    ['annual_report', 'sie_first_year_start_unlike_annual_report'],
+  ] as const)('says a start unlike the register (%s) as text and as a notice in both languages', async (source, code) => {
+    helpers.readFirstYearStartDifference.mockResolvedValue({ recorded: '2025-01-01', registered: '2025-03-17', source })
+
+    const found = await diagnoseFirstYearStart(supabase, 'company-1', 'period-1')
+
+    expect(helpers.readFirstYearStartDifference).toHaveBeenCalledWith(supabase, 'company-1', 'period-1')
+    expect(found.warnings).toEqual([expect.stringContaining('2025-03-17')])
+    expect(found.notices).toEqual([
+      { code, severity: 'action', params: { recorded: '2025-01-01', registered: '2025-03-17' } },
+    ])
+    for (const messages of [sv, en]) {
+      const text = (messages.import_notices as Record<string, string>)[code]
+      expect(text).toContain('{recorded}')
+      expect(text).toContain('{registered}')
+    }
+  })
+
+  it('says nothing when the register agrees, and a failed read costs only the notice', async () => {
+    helpers.readFirstYearStartDifference.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('timeout'))
+
+    expect(await diagnoseFirstYearStart(supabase, 'company-1', 'period-1')).toEqual({ warnings: [], notices: [] })
+    expect(await diagnoseFirstYearStart(supabase, 'company-1', 'period-1')).toEqual({ warnings: [], notices: [] })
+  })
 })
 
 describe('diagnoseUntransferredResults', () => {

@@ -94,6 +94,7 @@ import { ticBudgetCaps, ticCapFreesOn } from '@/lib/tic-budget/budget'
 import { normalizeOrgNumber } from '@/lib/company-lookup/normalize-org-number'
 import { mapSetupEntityType } from '@/lib/company-lookup/entity-type-map'
 import { deriveFirstYearDefaults, parseStartMonthDay } from '@/lib/company/first-year-defaults'
+import { firstYearStartWarnings } from '@/lib/company/first-year-start'
 import {
   ANONYMOUS_METHODS,
   ANONYMOUS_RATE_LIMIT,
@@ -27928,7 +27929,10 @@ export const tools: McpTool[] = [
       // årsredovisning and 2512 as it stands: the Dispositioner card says so in
       // the wizard, this says it before gnubok_run_year_end. Advisory: a
       // failed check adds nothing.
-      const warnings = [...validation.warnings]
+      const warnings = [
+        ...validation.warnings,
+        ...(await firstYearStartWarnings(supabase, companyId, fiscalPeriodId)),
+      ]
       try {
         const { bookedDispositionCorrections } = await import('@/lib/bokslut/dispositions-proposal-builder')
         warnings.push(...(await bookedDispositionCorrections(supabase, companyId, fiscalPeriodId)))

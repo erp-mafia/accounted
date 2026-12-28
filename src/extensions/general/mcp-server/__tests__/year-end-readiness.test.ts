@@ -21,10 +21,16 @@ vi.mock('@/lib/bokslut/dispositions-proposal-builder', async (importOriginal) =>
   bookedDispositionCorrections: vi.fn(async () => []),
 }))
 
+vi.mock('@/lib/company/first-year-start', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/first-year-start')>()),
+  firstYearStartWarnings: vi.fn(async () => []),
+}))
+
 import {
   validateYearEndReadiness,
   previewYearEndClosing,
 } from '@/lib/core/bookkeeping/year-end-service'
+import { firstYearStartWarnings } from '@/lib/company/first-year-start'
 import { bolagsskattOnLedger, bookedDispositionCorrections } from '@/lib/bokslut/dispositions-proposal-builder'
 
 describe('gnubok_year_end_readiness: registration', () => {
@@ -172,6 +178,32 @@ describe('gnubok_year_end_readiness: registration', () => {
     for (const name of [...named, result.blockers[0].remediation!.tool]) {
       expect(tools.some((t) => t.name === name), `${name} is not a tool`).toBe(true)
     }
+  })
+
+  it('warns of a first year that starts on another day than Bolagsverket has it, and stays ready', async () => {
+    vi.mocked(validateYearEndReadiness).mockResolvedValue({
+      ready: true,
+      blockers: [],
+      errors: [],
+      warnings: [],
+      draftCount: 0,
+      voucherGaps: [],
+      unexplainedGaps: [],
+      sequenceMismatches: [],
+      trialBalanceBalanced: true,
+    })
+    vi.mocked(firstYearStartWarnings).mockResolvedValueOnce(['fel startdatum'])
+    const tool = tools.find((t) => t.name === 'gnubok_year_end_readiness')!
+    const supabase = makeMockSupabase({
+      id: 'period-1', name: '2026',
+      period_start: '2026-01-01', period_end: '2026-12-31',
+      is_closed: false, locked_at: null, closing_entry_id: null, continuity_verified: true,
+    })
+
+    const result = await tool.execute({ fiscal_period_id: 'period-1' }, 'company-1', 'user-1', supabase)
+
+    expect(firstYearStartWarnings).toHaveBeenCalledWith(supabase, 'company-1', 'period-1')
+    expect(result).toMatchObject({ ready: true, blockers: [], warnings: ['fel startdatum'] })
   })
 
   it('hands a year whose underlag are still being fetched to the agent with where to follow the fetch', async () => {
