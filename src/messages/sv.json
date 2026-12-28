@@ -16348,7 +16348,6 @@
     "first_thing_ai_start": "Låt {client} börja",
     "first_thing_only_once": "Bara den här gången",
     "first_thing_weekly_too": "Varje {day} också",
-    "first_thing_weekly_plan": "Varje vecka kräver Claude Pro, Max, Team eller Enterprise.",
     "first_thing_weekly_prompt": "Bokför mina obokförda bankrader i Accounted, nu och {when}. Börja med get_task.",
     "first_thing_once_prompt": "Bokför mina obokförda bankrader i Accounted. Börja med get_task.",
     "first_thing_prompt_company": "Företaget är {company} (company_id {companyId}).",

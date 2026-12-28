@@ -16348,7 +16348,6 @@
     "first_thing_ai_start": "Let {client} start",
     "first_thing_only_once": "Just this once",
     "first_thing_weekly_too": "Every {day} too",
-    "first_thing_weekly_plan": "Every week needs Claude Pro, Max, Team or Enterprise.",
     "first_thing_weekly_prompt": "Book my unbooked bank rows in Accounted, now and {when}. Start with get_task.",
     "first_thing_once_prompt": "Book my unbooked bank rows in Accounted. Start with get_task.",
     "first_thing_prompt_company": "The company is {company} (company_id {companyId}).",
