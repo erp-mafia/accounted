@@ -6088,7 +6088,7 @@ const EmployeeSchemaBase = z.object({
   // förening; the form is checked in employee-commands.ts. No default here
   // either.
   sports_compensation: z.boolean().optional(),
-  // A1 certificate from another country (migration 20261228170000,
+  // A1 certificate from another country (migration 20261229034000,
   // lib/salary/foreign-social-insurance.ts): its first and last day, both or
   // neither. Pay for days it covers has no avgifter (FK131) and ordinary
   // skatteavdrag. null clears.

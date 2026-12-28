@@ -98,7 +98,7 @@ export function foreignSocialInsurancePatch(
   return asksForeignSocialInsurance(tax) && changed ? { foreign_social_insurance_from, foreign_social_insurance_to } : {}
 }
 
-/** The database's own copy of validateForeignSocialInsurance (migration 20261228170000). */
+/** The database's own copy of validateForeignSocialInsurance (migration 20261229034000). */
 export const FOREIGN_SOCIAL_INSURANCE_CHECK = 'employees_foreign_social_insurance_dates_check'
 
 /** The issue behind a rejection by the CHECK: another request changed the other date meanwhile. */

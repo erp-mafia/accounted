@@ -1,5 +1,5 @@
 /**
- * pg-real tests for 20261228170000_employees_foreign_social_insurance.sql and
+ * pg-real tests for 20261229034000_employees_foreign_social_insurance.sql and
  * its validation (A1 certificate, lib/salary/foreign-social-insurance.ts).
  *
  * Verifies:
