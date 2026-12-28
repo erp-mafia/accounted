@@ -2028,11 +2028,16 @@ export async function runSalaryCalculation(
     // What the engine counts in the avgiftsunderlag. It takes every absence row,
     // sick_day15_plus too, which is flagged as outside it.
     const paysAvgift = (li: (typeof lineItems)[number]) => li.isTaxable && li.amount > 0
+    // Sjuklön that the karensavdrag takes all of is pay for no day.
+    const sentSickPay = sumOre(
+      manualLineItems.filter((li) => li.itemType === 'sick_karens' || (li.itemType === 'sick_day2_14' && li.amount > 0)).map((li) => li.amount),
+    )
     // Typed or sent in finished, so without a date. Not the engine's Step 1:
     // the stored pay type can be the one before a switch.
     const undatedRows = manualLineItems.filter(
       (li) =>
         paysAvgift(li) &&
+        !(li.itemType === 'sick_day2_14' && sentSickPay <= 0) &&
         li.itemType !== 'semesterersattning' &&
         !benefitTypes.includes(li.itemType) &&
         !isBaseSalaryDisplayLine(li.itemType, [emp.salary_type]),

@@ -520,6 +520,26 @@ describe('runSalaryCalculation: A1 certificate', () => {
       }
     })
 
+    it('counts no sjuklön sent in finished that the karensavdrag takes all of', async () => {
+      const sick = async (karens: number, over: Row, run: Row = {}) => {
+        const seed = scenario({ ...FROM_OCTOBER, ...over })
+        Object.assign(seed.salary_runs[0], { external_pay_lines: true, ...run })
+        const base = over.salary_type === 'hourly' ? 'hourly_salary' : 'monthly_salary'
+        seed.salary_line_items = [
+          line(C, SRE, 'li-base', { item_type: base, description: 'Lön', amount: 20000 }),
+          line(C, SRE, 'li-sick', { item_type: 'sick_day2_14', description: 'Sjuklön', amount: 1280, sort_order: 5 }),
+          line(C, SRE, 'li-karens', { item_type: 'sick_karens', description: 'Karensavdrag', amount: karens, sort_order: 6 }),
+        ]
+        seed.salary_absence_days = absence(C, 'emp-a1', [['2026-09-30', 'sick', 8]]).map((day) => ({ ...day, carried_to_run_id: run === SEPTEMBER ? null : RUN }))
+        return (await calculate(seed)).sre.avgifter_category
+      }
+      const byTheHour = { salary_type: 'hourly', monthly_salary: null, hourly_rate: 200 }
+      expect(await sick(-1280, byTheHour)).toBe('foreign_social_insurance')
+      expect(await sick(-1000, byTheHour)).toBe('standard')
+      expect(await sick(-1280, {}, SEPTEMBER)).toBe('foreign_social_insurance')
+      expect(await sick(-1000, {}, SEPTEMBER)).toBe('standard')
+    })
+
     it('reads sjuklön from day 15 sent in finished as pay for the days the run reads', async () => {
       const seed = scenario(FROM_OCTOBER)
       Object.assign(seed.salary_runs[0], { external_pay_lines: true, ...SEPTEMBER })
