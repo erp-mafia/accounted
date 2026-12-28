@@ -334,7 +334,6 @@ export function HemFirstRun({ client, facts, last, books, moveReceipt, bookHref 
               <Link href={bookHref}>{tHem('step_prepare_self')}</Link>
             </Button>
           </div>
-          {everyWeek && <p className="mt-1 text-xs text-muted-foreground">{t('first_thing_weekly_plan')}</p>}
         </>
       )}
     </>
@@ -368,12 +367,10 @@ export function HemCaughtUp({ client, facts, later }: {
   const day = weekly ? tSkills(`routine_days.${weekly.day}`) : ''
   let why: ReactNode = t('first_thing_done_plain')
   let offer: ReactNode = null
-  let plan = false
   if (weekly && nextRunDay) why = t('first_thing_done_weekly', { day })
   else if (weekly) why = t('first_thing_done_unseen', { day, time: weekly.time })
   else if (claude) {
     why = t.rich('first_thing_done_offer', when)
-    plan = true
     offer = (
       <Button type="button" variant="outline" size="toolbar" onClick={() => run.start(true)}>
         <AiClientLogo client={claude.info} onFilled className="h-3.5 w-3.5" />
@@ -391,7 +388,6 @@ export function HemCaughtUp({ client, facts, later }: {
       <h2 id="hem-first-thing-title" className={TITLE_CLASS}>{t('first_thing_done_title')}</h2>
       <p className={WHY_CLASS}>{why}</p>
       {offer && <div className={ACTIONS_CLASS}>{offer}</div>}
-      {plan && <p className="mt-2 text-xs text-muted-foreground">{t('first_thing_weekly_plan')}</p>}
       <ul className="mt-9 w-full max-w-[400px] border-t-hairline text-left">
         {weekly && nextRunDay && (
           <FactRow
