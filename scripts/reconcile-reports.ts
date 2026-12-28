@@ -418,7 +418,7 @@ async function reconcilePeriod(
     // saldobalans is: from the last one that points at an IB verifikat.
     const { data, error } = await sb.rpc('prior_opening_balance_years', { p_company_id: company.id, p_period_start: p.period_start })
     if (error) throw new Error(`prior_opening_balance_years: ${error.message}`)
-    const readYears = (data ?? []) as Array<{ fiscal_period_id: string; period_start: string; opening_entry_id: string | null; points_at: boolean }>
+    const readYears = (data ?? []) as Array<{ fiscal_period_id: string; period_start: string; opening_entry_id: string | null; points_at: boolean; closing_before_known: boolean }>
     // Those whose result is still on their result accounts. The derived IB
     // carries it on the closing account (prior_opening_balance_lines), so a
     // match here means a legal form that has none.
@@ -431,10 +431,8 @@ async function reconcilePeriod(
     const untransferredSum = r2(untransferred.reduce((s, u) => s + u.pl_net, 0))
     // An IB verifikat its year does not point at opens the accounts with no
     // history before that year, so one that also names others leaves part of
-    // itself in the derived IB. After a year that points at one it opens none.
-    const markedIb = readYears.some((y) => y.points_at)
-      ? []
-      : readYears.filter((y) => y.opening_entry_id !== null)
+    // itself in the derived IB. After a closing balance that is known it opens none.
+    const markedIb = readYears.filter((y) => y.opening_entry_id !== null && !y.points_at && !y.closing_before_known)
     const cause = off(periodImbalance)
       ? 'period_entries_unbalanced'
       : untransferred.length > 0 && !off(bsDiff - untransferredSum)

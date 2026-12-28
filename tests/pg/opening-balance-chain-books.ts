@@ -208,6 +208,19 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
+    // 2024's restates both accounts at another amount: the first one counts.
+    name: 'an opening balance neither of two years points at: the first opens the accounts',
+    years: ['2023', '2024', '2025'],
+    book: async (b) => {
+      await markedOpeningBalance(b, '2023-01-01', [['1930', 500], ['2081', -500]])
+      await markedOpeningBalance(b, '2024-01-01', [['1930', 400], ['2081', -400]])
+    },
+    opens: {
+      '2024-01-01': { '1930': 500, '2081': -500 },
+      '2025-01-01': { '1930': 500, '2081': -500 },
+    },
+  },
+  {
     // From the opening balance 2023 points at, every balance is known: 1510,
     // which 2022 was on, stands at zero, and so does 2440, which nothing ever
     // was on. 2024 opens on what 2023 closes with, whatever its own IB
@@ -225,6 +238,24 @@ export const SCENARIOS: Scenario[] = [
       '2023-01-01': { '1510': 300, '2099': -300 },
       '2024-01-01': { '1930': 400, '2081': -500, '2099': 100 },
       '2025-01-01': { '1930': 470, '1510': -70, '2081': -500, '2099': 100 },
+    },
+  },
+  {
+    // 2023 is not in the app, so what it closed with is not known: 1510 and
+    // 2440 are 2024's to open, and 2022 is on the other two. What 2024 closes
+    // with is known, so 2025's opens nothing.
+    name: 'an opening balance the year does not point at opens accounts when the year before it is missing',
+    years: ['2022', '2024', '2025', '2026'],
+    book: async (b) => {
+      await ownOpeningBalance(b, '2022-01-01', [['1930', 100], ['2081', -100]])
+      await markedOpeningBalance(b, '2024-01-01', [['1930', 100], ['1510', 40], ['2081', -100], ['2440', -40]])
+      await post(b, '2024-03-01', [['1930', 15], ['1510', -15]])
+      await markedOpeningBalance(b, '2025-01-01', [['1930', 115], ['1510', 25], ['1940', 7], ['2081', -107], ['2440', -40]])
+    },
+    opens: {
+      '2024-01-01': { '1930': 100, '2081': -100 },
+      '2025-01-01': { '1930': 115, '1510': 25, '2081': -100, '2440': -40 },
+      '2026-01-01': { '1930': 115, '1510': 25, '2081': -100, '2440': -40 },
     },
   },
   {

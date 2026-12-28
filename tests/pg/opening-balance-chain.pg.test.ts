@@ -191,7 +191,7 @@ describe('a year without an opening balance of its own opens on the closing bala
 describe('prior_opening_balance_years', () => {
   const FN = 'public.prior_opening_balance_years(uuid, date)'
 
-  it('starts from the latest earlier year that points at an opening balance, and names what opens each year', async () => {
+  it("starts from the latest earlier year that points at an opening balance, and names each year's own", async () => {
     const b = await books(['2022', '2023', '2024', '2025', '2026'])
     const lines: Line[] = [['1930', 500], ['2081', -500]]
     await ownOpeningBalance(b, '2022-01-01', lines)
@@ -201,7 +201,7 @@ describe('prior_opening_balance_years', () => {
     await markedOpeningBalance(b, '2025-01-01', lines)
     const read = async (day: string) => {
       const { rows } = await getPool().query(
-        `SELECT period_start::text AS start, period_end::text AS "end", opening_entry_id AS opens, points_at
+        `SELECT period_start::text AS start, period_end::text AS "end", opening_entry_id AS entry, points_at
          FROM public.prior_opening_balance_years($1, $2) ORDER BY period_start`,
         [b.companyId, day],
       )
@@ -209,14 +209,31 @@ describe('prior_opening_balance_years', () => {
     }
 
     expect(await read('2026-01-01')).toEqual([
-      { start: '2023-01-01', end: '2023-12-31', opens: own, points_at: true },
-      { start: '2024-01-01', end: '2024-12-31', opens: marked, points_at: false },
-      { start: '2025-01-01', end: '2025-12-31', opens: null, points_at: false },
+      { start: '2023-01-01', end: '2023-12-31', entry: own, points_at: true },
+      { start: '2024-01-01', end: '2024-12-31', entry: marked, points_at: false },
+      { start: '2025-01-01', end: '2025-12-31', entry: null, points_at: false },
     ])
     // A year the day lies inside is one of them; the year the day opens is not.
     expect((await read('2023-01-02')).map((year) => year.start)).toEqual(['2023-01-01'])
     expect((await read('2023-01-01')).map((year) => year.start)).toEqual(['2022-01-01'])
     expect(await read('2022-01-01')).toEqual([])
+  })
+
+  it('knows the closing balance before a year when the year before is there and an earlier one points at an opening balance', async () => {
+    const b = await books(['2021', '2022', '2023', '2025', '2026'])
+    const known = async () => {
+      const { rows } = await getPool().query<{ start: string; known: boolean }>(
+        `SELECT period_start::text AS start, closing_before_known AS known
+         FROM public.prior_opening_balance_years($1, '2027-01-01')`,
+        [b.companyId],
+      )
+      return Object.fromEntries(rows.map((year) => [year.start.slice(0, 4), year.known]))
+    }
+
+    expect(await known()).toEqual({ '2021': false, '2022': false, '2023': false, '2025': false, '2026': false })
+    await ownOpeningBalance(b, '2022-01-01', [['1930', 500], ['2081', -500]])
+    // 2022 opens on its own; 2024 is missing.
+    expect(await known()).toEqual({ '2022': false, '2023': true, '2025': false, '2026': true })
   })
 
   it('answers a member for their own company and no one else', async () => {

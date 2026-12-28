@@ -23,7 +23,7 @@
 -- an IB verifikat of its own, and read each year from there on as that year's
 -- own reports read it (getOpeningBalances and get_trial_balance_aggregates).
 -- prior_opening_balance_years is the one definition of which years those are
--- and which verifikat opens each of them.
+-- and which verifikat is the IB verifikat of each.
 --
 --   * The verifikat the first of those years points at opens it, whatever its
 --     status, on its lines alone. When no earlier year points at one, every
@@ -31,14 +31,15 @@
 --   * Every other posted and reversed verifikat booked in a year is an event
 --     of that year. Booked in, not dated in: an old import left some dated in
 --     another year than the one whose reports show them.
---   * An IB verifikat its year does not point at is no event of that year.
---     Where an earlier year points at one, every balance is known from there
---     on, and it adds nothing: the year opens on the closing balance before
---     it. Where none does, it opens the accounts nothing is on before that
---     year, as before. It is the one findUnlinkedOpeningBalance finds: the
---     only posted one on the year's first day, on balance-sheet accounts
---     alone. Several in one year, or one beside the verifikat the year points
---     at, are events of it.
+--   * A year that points at none can still have an IB verifikat, the one
+--     findUnlinkedOpeningBalance finds: the only posted one on its first day,
+--     on balance-sheet accounts alone. It is no event of the year. Where the
+--     closing balance before the year is known, it adds nothing: the year
+--     opens on that. It is known when the year just before is in the app and
+--     an earlier year points at an IB verifikat. Elsewhere it opens the
+--     accounts nothing in the years read is on before it, as before. Several
+--     in one year, one beside the verifikat the year points at, and one with a
+--     line on a result account are events of the year.
 --   * A reversed verifikat and the storno it names leave nothing behind when
 --     both are in one year. In different years each counts in its own, so a
 --     year carries the same into every year after it.
@@ -76,7 +77,8 @@ RETURNS TABLE (
   period_start date,
   period_end date,
   opening_entry_id uuid,
-  points_at boolean
+  points_at boolean,
+  closing_before_known boolean
 )
 LANGUAGE sql
 STABLE
@@ -84,22 +86,42 @@ SECURITY INVOKER
 ROWS 10
 SET search_path TO ''
 AS $$
-  SELECT fp.id,
-         fp.period_start,
-         fp.period_end,
-         coalesce(fp.opening_balance_entry_id, marked.id),
-         fp.opening_balance_entry_id IS NOT NULL
-  FROM public.fiscal_periods fp
+  SELECT y.id,
+         y.period_start,
+         y.period_end,
+         coalesce(y.opening_balance_entry_id, marked.id),
+         y.opening_balance_entry_id IS NOT NULL,
+         -- The year just before is in the app and one of these, and the first
+         -- of them points at a verifikat: no later one can.
+         coalesce(y.previous_end = y.period_start - 1, false)
+           AND bool_or(y.opening_balance_entry_id IS NOT NULL) OVER (ORDER BY y.period_start)
+  FROM (
+    SELECT fp.id,
+           fp.period_start,
+           fp.period_end,
+           fp.opening_balance_entry_id,
+           lag(fp.period_end) OVER (ORDER BY fp.period_start) AS previous_end
+    FROM public.fiscal_periods fp
+    WHERE fp.company_id = p_company_id
+      AND fp.period_start < p_period_start
+      AND fp.period_start >= coalesce((
+        SELECT max(own.period_start)
+        FROM public.fiscal_periods own
+        WHERE own.company_id = p_company_id
+          AND own.period_start < p_period_start
+          AND own.opening_balance_entry_id IS NOT NULL
+      ), '-infinity'::date)
+  ) y
   LEFT JOIN LATERAL (
     SELECT only_one.id
     FROM (
       SELECT (array_agg(e.id))[1] AS id
       FROM public.journal_entries e
-      WHERE fp.opening_balance_entry_id IS NULL
+      WHERE y.opening_balance_entry_id IS NULL
         AND e.company_id = p_company_id
         AND e.status = 'posted'
         AND e.source_type = 'opening_balance'
-        AND e.entry_date = fp.period_start
+        AND e.entry_date = y.period_start
       HAVING count(*) = 1
     ) only_one
     WHERE NOT EXISTS (
@@ -109,22 +131,13 @@ AS $$
         AND substr(l.account_number, 1, 1) NOT BETWEEN '1' AND '2'
     )
   ) marked ON true
-  WHERE fp.company_id = p_company_id
-    AND fp.period_start < p_period_start
-    AND fp.period_start >= coalesce((
-      SELECT max(own.period_start)
-      FROM public.fiscal_periods own
-      WHERE own.company_id = p_company_id
-        AND own.period_start < p_period_start
-        AND own.opening_balance_entry_id IS NOT NULL
-    ), '-infinity'::date)
 $$;
 
 REVOKE ALL ON FUNCTION public.prior_opening_balance_years(uuid, date) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.prior_opening_balance_years(uuid, date) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.prior_opening_balance_years(uuid, date) IS
-  'The fiscal years a derived opening balance on the given day is read from: the latest earlier year that points at an IB verifikat of its own and every year after it, or every earlier year when none does. opening_entry_id is the verifikat that year''s reports open on: the one it points at (points_at), or its only posted IB verifikat on the first day with balance-sheet lines alone (findUnlinkedOpeningBalance). ÅRL 2 kap. 4 §.';
+  'The fiscal years a derived opening balance on the given day is read from: the latest earlier year that points at an IB verifikat of its own and every year after it, or every earlier year when none does. opening_entry_id is the year''s IB verifikat, no event of the year: the one it points at (points_at), or its only posted one on the first day with balance-sheet lines alone (findUnlinkedOpeningBalance). closing_before_known: the year just before is in the app, and read from a year that points at an IB verifikat, so every balance it closed with is known. ÅRL 2 kap. 4 §.';
 
 -- 2 ---------------------------------------------------------------------------
 
@@ -139,7 +152,7 @@ SECURITY INVOKER
 SET search_path = public
 AS $$
   WITH years AS MATERIALIZED (
-    SELECT y.fiscal_period_id, y.period_start, y.period_end, y.opening_entry_id, y.points_at
+    SELECT y.fiscal_period_id, y.period_start, y.period_end, y.opening_entry_id, y.points_at, y.closing_before_known
     FROM public.prior_opening_balance_years(p_company_id, p_period_start) y
   ),
   cancelled AS (
@@ -171,9 +184,8 @@ AS $$
   ),
   event_lines AS (
     -- What the trial balances of the years count as events: every posted and
-    -- reversed verifikat booked in the year but the one that opens it, less
-    -- the pairs. In a year the start lies inside, those dated before the
-    -- start.
+    -- reversed verifikat booked in the year but its IB verifikat, less the
+    -- pairs. In a year the start lies inside, those dated before the start.
     SELECT
       jel.account_number,
       jel.debit_amount,
@@ -193,14 +205,15 @@ AS $$
       AND substr(jel.account_number, 1, 1) BETWEEN '1' AND '2'
   ),
   opening_lines AS (
-    -- The verifikat each year opens on, whatever its status.
+    -- Each year's IB verifikat, whatever its status.
     SELECT
       jel.account_number,
       jel.debit_amount,
       jel.credit_amount,
       jel.dimensions,
       y.period_start AS year_start,
-      y.points_at
+      y.points_at,
+      y.closing_before_known
     FROM years y
     JOIN public.journal_entries je ON je.id = y.opening_entry_id
     JOIN public.journal_entry_lines jel ON jel.journal_entry_id = je.id
@@ -238,25 +251,28 @@ AS $$
     WHERE a.account_number IS NOT NULL
   ),
   history AS (
-    -- The first year each account has a line in, the marked opening balances
-    -- left out.
+    -- The first year each account has a line in, the IB verifikat no year
+    -- points at left out.
     SELECT h.account_number, MIN(h.year_start) AS since
     FROM (
       SELECT e.account_number, e.year_start FROM event_lines e
       UNION ALL
       SELECT v.account_number, v.year_start FROM virtual_closings v
+      UNION ALL
+      SELECT o.account_number, o.year_start FROM opening_lines o WHERE o.points_at
     ) h
     GROUP BY h.account_number
   ),
   opened AS (
     -- An IB verifikat its year does not point at opens the accounts nothing
     -- is on before that year. On any other it restates the balance carried
-    -- in, already summed. Decided per account, never per bag. After a year
-    -- that points at one it opens none: every balance is known from there on.
+    -- in, already summed. Decided per account, never per bag. Where the
+    -- closing balance before the year is known, it opens none.
     SELECT o.account_number, MIN(o.year_start) AS year_start
     FROM opening_lines o
     LEFT JOIN history h ON h.account_number = o.account_number
-    WHERE NOT EXISTS (SELECT 1 FROM years y WHERE y.points_at)
+    WHERE NOT o.points_at
+      AND NOT o.closing_before_known
       AND (h.since IS NULL OR h.since >= o.year_start)
     GROUP BY o.account_number
   )
@@ -274,7 +290,7 @@ REVOKE ALL ON FUNCTION public.prior_opening_balance_lines(uuid, date) FROM PUBLI
 GRANT EXECUTE ON FUNCTION public.prior_opening_balance_lines(uuid, date) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.prior_opening_balance_lines(uuid, date) IS
-  'The balance-sheet lines (with dimension bags) behind a derived opening balance, the closing balance of the year before p_period_start as that year''s own reports show it: from the latest earlier year that points at an IB verifikat of its own (prior_opening_balance_years), the lines of that verifikat, every posted and reversed verifikat booked in the years since except a pair of a verifikat and its storno inside one year, and one untagged line per ended year whose result is still on the result accounts, on the form''s closing account (2099/2010/2069). An IB verifikat its year does not point at is no event of that year, and opens the accounts nothing is on before it only when no year read points at one. ÅRL 2 kap. 4 §.';
+  'The balance-sheet lines (with dimension bags) behind a derived opening balance, the closing balance of the year before p_period_start as that year''s own reports show it: from the latest earlier year that points at an IB verifikat of its own (prior_opening_balance_years), the lines of that verifikat, every posted and reversed verifikat booked in the years since except a pair of a verifikat and its storno inside one year, and one untagged line per ended year whose result is still on the result accounts, on the form''s closing account (2099/2010/2069). The IB verifikat of a year that does not point at it is no event of that year either, and opens the accounts nothing is on before it only where the closing balance before the year is not known. ÅRL 2 kap. 4 §.';
 
 -- 3 ---------------------------------------------------------------------------
 
@@ -338,7 +354,7 @@ BEGIN
 
   RETURN QUERY
   WITH years AS MATERIALIZED (
-    SELECT y.fiscal_period_id, y.period_start, y.period_end, y.opening_entry_id, y.points_at
+    SELECT y.fiscal_period_id, y.period_start, y.period_end, y.opening_entry_id, y.points_at, y.closing_before_known
     FROM public.prior_opening_balance_years(p_company_id, p_period_start) y
   ),
   candidates AS MATERIALIZED (
@@ -360,8 +376,8 @@ BEGIN
       AND (e.status = 'reversed' OR (e.status = 'posted' AND e.source_type = 'storno'))
   ),
   named AS (
-    -- Those booked and dated in one of the years, but for the verifikat that
-    -- opens it, which is no event. Per pair key and year, the storno its
+    -- Those booked and dated in one of the years, but for the year's IB
+    -- verifikat, which is no event. Per pair key and year, the storno its
     -- reversed verifikat names (reversed_by_id); NULL when that verifikat is
     -- not among them. Window passes over the candidates, not a join of the
     -- CTE with itself, so no plan grows with the square of a company's
@@ -442,7 +458,7 @@ BEGIN
       AND substr(l.account_number, 1, 1) BETWEEN '1' AND '2'
   ),
   opening_lines AS MATERIALIZED (
-    -- The verifikat each year opens on, whatever its status, read by itself.
+    -- Each year's IB verifikat, whatever its status, read by itself.
     -- in_sums: the year's summaries hold it too, and give it back below.
     SELECT l.account_number,
            coalesce(l.debit_amount, 0) AS debit,
@@ -450,6 +466,7 @@ BEGIN
            l.dimensions,
            y.period_start AS year_start,
            y.points_at,
+           y.closing_before_known,
            e.status IN ('posted', 'reversed')
              AND e.fiscal_period_id = y.fiscal_period_id
              AND (y.period_end < p_period_start OR e.entry_date < p_period_start) AS in_sums
@@ -489,7 +506,7 @@ BEGIN
   ),
   events AS MATERIALIZED (
     -- What the line path counts as events, per account and year: the
-    -- summaries less the pairs and the verifikat that opens the year.
+    -- summaries less the pairs and the year's IB verifikat.
     SELECT s.account_number, s.year_start, sum(s.debit) AS debit, sum(s.credit) AS credit
     FROM (
       SELECT a.account_number, a.year_start, a.debit, a.credit, a.line_count FROM account_years a
@@ -562,16 +579,20 @@ BEGIN
       SELECT e.account_number, e.year_start FROM events e
       UNION ALL
       SELECT v.account_number, v.year_start FROM virtual_closings v
+      UNION ALL
+      SELECT o.account_number, o.year_start FROM opening_lines o WHERE o.points_at
     ) h
     GROUP BY h.account_number
   ),
   opened AS (
     -- The accounts an IB verifikat its year does not point at opens: those
-    -- nothing is on before that year, and none after a year that points at one.
+    -- nothing is on before that year, and none where the closing balance
+    -- before the year is known.
     SELECT o.account_number, min(o.year_start) AS year_start
     FROM opening_lines o
     LEFT JOIN history h ON h.account_number = o.account_number
-    WHERE NOT EXISTS (SELECT 1 FROM years y WHERE y.points_at)
+    WHERE NOT o.points_at
+      AND NOT o.closing_before_known
       AND (h.since IS NULL OR h.since >= o.year_start)
     GROUP BY o.account_number
   )

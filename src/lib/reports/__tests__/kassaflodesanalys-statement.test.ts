@@ -110,6 +110,8 @@ function makeClient(periods: PeriodFixture[]) {
       return { data: aggregate(counted.flatMap(linesOf)).map((row) => ({ bucket: 'period', ...row })), error: null }
     }
     if (name === 'result_closing_entry_ids') return { data: [], error: null }
+    // No earlier year points at an IB verifikat.
+    if (name === 'prior_opening_balance_years') return { data: [], error: null }
     throw new Error(`Unexpected RPC: ${name}`)
   })
   return { from, rpc } as unknown as Parameters<typeof generateKassaflodesanalysWithStatement>[0]

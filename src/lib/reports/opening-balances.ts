@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { carriesObjectBalances, fetchAccumulatingDimensions } from '@/lib/bookkeeping/dimension-carry'
+import { addDaysIso } from '@/lib/dates/iso'
 import { findUnlinkedOpeningBalance, type UnlinkedOpeningBalance } from '@/lib/import/opening-balance/unlinked'
 
 /**
@@ -55,12 +56,11 @@ export async function openingBalanceEntryId(
  * A year whose IB verifikat is posted but not linked from the period
  * (findUnlinkedOpeningBalance) still opens on the derived balances, and that
  * verifikat is the year's IB, not a movement: its id comes back as obEntryId
- * so the caller leaves it out of the period. Where an earlier year points at
- * an IB verifikat, every balance is known from there on and the unlinked one
- * adds nothing: the year opens on the closing balance before it. Where none
- * does, its lines open the accounts the derived balances do not cover; on an
- * account with earlier history it restates the balance carried in and adds
- * nothing. The next year's derived IB applies the same rule
+ * so the caller leaves it out of the period. Where the closing balance before
+ * the year is known (closingBeforeIsKnown) it adds nothing: the year opens on
+ * that. Elsewhere its lines open the accounts the derived balances do not
+ * cover; on an account with earlier history it restates the balance carried in
+ * and adds nothing. The next year's derived IB applies the same rule
  * (prior_opening_balance_lines, opened).
  * `options.unlinked` hands in a lookup the caller already made
  * (null: looked up, none).
@@ -151,7 +151,7 @@ export async function getOpeningBalances(
       })
     }
 
-    if (unlinked && !(await earlierYearPointsAtOpeningBalance(supabase, companyId, period.period_start))) {
+    if (unlinked && !(await closingBeforeIsKnown(supabase, companyId, period.period_start))) {
       // Which accounts have earlier history is decided before any filter, as
       // in prior_opening_balance_lines: under one, that is a second read.
       const history = dimensionFilter
@@ -200,20 +200,19 @@ async function fetchPriorOpeningBalances(
 }
 
 /**
- * Whether one of the years the derived balances are read from points at an IB
- * verifikat: they then hold every account's balance, zero where they name none.
+ * Whether the year just before is in the app and an earlier year points at an
+ * IB verifikat: the derived balances then hold every balance it closed with,
+ * zero on an account they do not name.
  */
-async function earlierYearPointsAtOpeningBalance(
-  supabase: SupabaseClient,
-  companyId: string,
-  periodStart: string,
-): Promise<boolean> {
+async function closingBeforeIsKnown(supabase: SupabaseClient, companyId: string, periodStart: string): Promise<boolean> {
   const { data, error } = await supabase.rpc('prior_opening_balance_years', {
     p_company_id: companyId,
-    p_period_start: periodStart,
+    // It lists the years that start before the day, so this one is the last.
+    p_period_start: addDaysIso(periodStart, 1),
   })
   if (error) throw new Error(error.message)
-  return ((data ?? []) as Array<{ points_at: boolean }>).some((year) => year.points_at)
+  const years = (data ?? []) as Array<{ period_start: string; closing_before_known: boolean }>
+  return years.some((year) => year.period_start === periodStart && year.closing_before_known)
 }
 
 /** jsonb containment (`dimensions @> filter`) for a line already read. */
