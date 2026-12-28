@@ -9,6 +9,7 @@ import { createSalaryRunWithEmployees, type SalaryExtraRunError } from '@/lib/sa
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { SalaryDeviationPeriodError } from '@/lib/salary/deviation-period'
 import { defaultRunPaymentDate, formatRunPeriod, nextRunPeriod } from '@/lib/salary/next-run-period'
+import { countSalariesNotPaidOut } from '@/lib/salary/payment/not-paid-out'
 import { runSalaryCalculation } from '@/lib/salary/run-calculation'
 
 export const GET = withRouteContext(
@@ -39,9 +40,20 @@ export const GET = withRouteContext(
       return errorResponse(error, log, { requestId })
     }
 
+    // salaries_not_paid_out: how many salaries of the run have not gone out,
+    // which its status cannot say. Advisory: a failed read leaves it out,
+    // never the list.
+    let notPaidOut: ReadonlyMap<string, number> = new Map()
+    try {
+      notPaidOut = await countSalariesNotPaidOut(supabase, companyId, data)
+    } catch (err) {
+      log.warn('salary run list: salaries that have not gone out not read', { reason: (err as { message?: string })?.message })
+    }
+    const runs = data.map((run) => (notPaidOut.has(run.id) ? { ...run, salaries_not_paid_out: notPaidOut.get(run.id) } : run))
+
     // extra_runs: the company may start an extra run in a month that has
     // one (SALARY_EXTRA_RUNS_COMPANY_IDS), so the Löner page can offer it.
-    return NextResponse.json({ data, extra_runs: isSalaryExtraRunsEnabled(companyId) })
+    return NextResponse.json({ data: runs, extra_runs: isSalaryExtraRunsEnabled(companyId) })
   },
 )
 

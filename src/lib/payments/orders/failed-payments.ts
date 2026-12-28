@@ -18,7 +18,7 @@
  *   (listInvoicesAfterFailedPayment), "Löneutbetalningen till {anställd} gick
  *   inte igenom" (listSalariesAfterFailedPayment) and "Betalningen till
  *   {mottagare} signerades aldrig" (listPaymentsInStoppedSignings), and the
- *   salary run, which says it of its own payments (salaryPaymentsNotPaidOut);
+ *   salary runs, which say it of their own payments (listSalaryPaymentsNotPaidOut);
  * - the mail to the people behind a payment the bank refused
  *   (outcome-notify.ts), once.
  */
@@ -429,23 +429,36 @@ export async function listPaymentsInStoppedSignings(supabase: SupabaseClient, co
 }
 
 /**
- * The payments of one salary run whose salary has not gone out, by id: those
- * the two lists above ask for in Att göra, for the run to say the same. The
- * run's own status cannot say it: booking a run marks it paid, whatever became
- * of its payments.
+ * The payments whose salary has not gone out, one per employee and run: those
+ * the two lists above ask for in Att göra, for the salary runs to say the
+ * same. A run's own status cannot say it: booking a run marks it paid,
+ * whatever became of its payments.
  *
  * Throws on a failed read.
  */
+export async function listSalaryPaymentsNotPaidOut(
+  supabase: SupabaseClient,
+  companyId: string,
+  readCorrectedSalaries: ReadCorrectedSalaries,
+  today: string = todayIsoStockholm(),
+): Promise<Array<{ id: string; salary_run_id: string; employee_id: string | null; status: PaymentOrderStatus }>> {
+  const [ended, unsigned] = await Promise.all([
+    salariesAfterFailedPayment(supabase, companyId, readCorrectedSalaries, today),
+    paymentsInStoppedSignings(supabase, companyId),
+  ])
+  return [...(ended?.due ?? []), ...unsigned].flatMap(({ id, salary_run_id, employee_id, status }) =>
+    salary_run_id ? [{ id, salary_run_id, employee_id, status }] : [],
+  )
+}
+
+/** Those of one run, by payment id (listSalaryPaymentsNotPaidOut). */
 export async function salaryPaymentsNotPaidOut(
   supabase: SupabaseClient,
   companyId: string,
   salaryRunId: string,
   readCorrectedSalaries: ReadCorrectedSalaries,
-  today: string = todayIsoStockholm(),
+  today?: string,
 ): Promise<ReadonlySet<string>> {
-  const [ended, unsigned] = await Promise.all([
-    salariesAfterFailedPayment(supabase, companyId, readCorrectedSalaries, today),
-    paymentsInStoppedSignings(supabase, companyId),
-  ])
-  return new Set([...(ended?.due ?? []), ...unsigned].filter((order) => order.salary_run_id === salaryRunId).map((order) => order.id))
+  const payments = await listSalaryPaymentsNotPaidOut(supabase, companyId, readCorrectedSalaries, today)
+  return new Set(payments.filter((order) => order.salary_run_id === salaryRunId).map((order) => order.id))
 }
