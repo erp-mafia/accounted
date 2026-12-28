@@ -39,9 +39,13 @@
  * oktober 2026: 4 st à 2,00 kr"). No invoice is ever made for a byrå's
  * subscription here, so the lines of a client whose byrå's subscription
  * renews any other way (once a year) are billed to the byrå by hand, like
- * those of a byrå with an agreement. Where Stripe cannot be asked how it
- * renews, nothing is made and no statement is written for those lines: the
- * company is reported as failed and a rerun bills it.
+ * those of a byrå with an agreement.
+ *
+ * Where Stripe cannot be asked how a byrå's subscription renews, or how a
+ * yearly plan is paid, nothing is made and no statement is written for those
+ * lines: the company is reported as failed and a rerun bills it. Rerun the
+ * same day: live bank accounts and Peppol add-ons are counted as they are
+ * when it runs (counters.ts), not as they were when the month ended.
  *
  * A rerun is safe: a statement that is billed or manual is never touched again, the
  * Stripe calls carry idempotency keys, and a company left billing or failed
