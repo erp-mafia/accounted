@@ -19,6 +19,9 @@ import {
 } from '@/lib/bookkeeping/matchable-statuses'
 import { creditWaitsForRefund } from '@/lib/invoices/supplier-credit-setoff/plan'
 import { suggestSupplierCreditRefunds } from '@/lib/invoices/supplier-credit-refund-match'
+import { cutoffCovers, latestPayableCutoffEnd } from '@/lib/invoices/supplier-link-guards'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ExpensePayoutDue } from '@/lib/worklist/types'
 import type { Invoice, Customer, SupplierInvoice, Supplier } from '@/types'
 import type {
@@ -100,32 +103,43 @@ async function fetchSupplierCreditRefunds(
   // An ignored row is passed over by suggestSupplierCreditRefunds.
   const incoming = rows.filter((r) => r.amount > 0 && !r.journal_entry_id)
   if (!companyId || incoming.length === 0) return new Map()
-  const { data: credits, error } = await supabase
-    .from('supplier_invoices')
-    .select('*, supplier:suppliers(*)')
-    .eq('company_id', companyId)
-    .in('status', [...MATCHABLE_SUPPLIER_INVOICE_STATUSES])
-    .lt('remaining_amount', 0)
-    .eq('is_credit_note', false)
-    .is('registration_journal_entry_id', null)
-  if (error) console.error('[fetchPotentialMatches] supplier credit notes query failed', error)
-  if (!credits?.length) return new Map()
+  let credits: SupplierInvoiceWithSupplier[] = []
+  try {
+    credits = await fetchAllRows<SupplierInvoiceWithSupplier>(({ from, to }) =>
+      supabase
+        .from('supplier_invoices')
+        .select('*, supplier:suppliers(*)')
+        .eq('company_id', companyId)
+        .in('status', [...MATCHABLE_SUPPLIER_INVOICE_STATUSES])
+        .lt('remaining_amount', 0)
+        .eq('is_credit_note', false)
+        .is('registration_journal_entry_id', null)
+        .order('id')
+        .range(from, to),
+    )
+  } catch (error) {
+    console.error('[fetchPotentialMatches] supplier credit notes query failed', error)
+  }
+  if (!credits.length) return new Map()
   const { data: settings, error: settingsError } = await supabase
     .from('company_settings')
     .select('accounting_method')
     .eq('company_id', companyId)
     .maybeSingle()
   if (settingsError) console.error('[fetchPotentialMatches] company_settings query failed', settingsError)
-  const waiting = (credits as SupplierInvoiceWithSupplier[]).filter((c) =>
+  const waiting = credits.filter((c) =>
     creditWaitsForRefund(c, (settings as { accounting_method?: string } | null)?.accounting_method),
   )
-  return suggestSupplierCreditRefunds(
+  const suggestions = suggestSupplierCreditRefunds(
     incoming.map((r) => ({
       id: r.id,
       amount: r.amount,
       currency: r.currency,
       journal_entry_id: r.journal_entry_id,
-      invoice_id: r.potential_invoice_id ?? r.invoice_id ?? null,
+      // Not potential_invoice_id: that hint can be stale, and a live one is shown first anyway.
+      invoice_id: r.invoice_id ?? null,
+      is_business: r.is_business,
+      potential_journal_entry_id: r.potential_journal_entry_id ?? null,
       supplier_invoice_id: r.supplier_invoice_id ?? null,
       description: r.description ?? '',
       original_description: r.original_description ?? null,
@@ -135,6 +149,18 @@ async function fetchSupplierCreditRefunds(
     })),
     waiting,
   ) as Map<string, SupplierInvoiceWithSupplier>
+  if (suggestions.size === 0) return suggestions
+  // A refund the cash-method cut-off already covers cannot be booked here.
+  try {
+    const cutoffEnd = await latestPayableCutoffEnd(supabase as SupabaseClient, companyId)
+    for (const row of incoming) {
+      const credit = suggestions.get(row.id)
+      if (credit && row.date && cutoffCovers(cutoffEnd, row.date, credit.invoice_date)) suggestions.delete(row.id)
+    }
+  } catch (error) {
+    console.error('[fetchPotentialMatches] cut-off query failed', error)
+  }
+  return suggestions
 }
 
 // Fetch the potential invoice/supplier-invoice matches referenced by a page
@@ -161,6 +187,7 @@ export async function fetchPotentialMatches(
     original_description?: string | null
     reference?: string | null
     is_ignored?: boolean | null
+    date?: string | null
   }[],
 ) {
   const potentialInvoiceIds = Array.from(

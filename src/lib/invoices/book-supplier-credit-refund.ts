@@ -30,6 +30,7 @@ import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { creditWaitsForRefund } from '@/lib/invoices/supplier-credit-setoff/plan'
 import { cutoffCovers, latestPayableCutoffEnd } from '@/lib/invoices/supplier-link-guards'
 import { linkSupplierInvoiceToVoucher } from '@/lib/invoices/supplier-voucher-matching'
+import { supplierInvoiceLinePostingAccounts, voucherRefundsPurchase } from '@/lib/invoices/supplier-settlement-side'
 import { detectDuplicatePaymentVoucher } from '@/lib/invoices/duplicate-payment-detection'
 import { logMatchEvent } from '@/lib/invoices/match-log'
 import { decideBankRowRebooking, bankRowRefusalCode } from '@/lib/transactions/is-booked'
@@ -174,8 +175,16 @@ export async function bookSupplierCreditRefund(
   const bankOre = lines
     .filter((line) => line.account_number === plan.paymentAccount)
     .reduce((sum, line) => sum + Math.round((line.debit_amount || 0) * 100) - Math.round((line.credit_amount || 0) * 100), 0)
-  if (bankOre !== Math.round(transaction.amount * 100)) {
+  // The link counts the debits, so the bank account takes no credit line beside them.
+  const creditsBank = lines.some((line) => line.account_number === plan.paymentAccount && (line.credit_amount || 0) > 0)
+  if (creditsBank || bankOre !== Math.round(transaction.amount * 100)) {
     return { ok: false, code: 'BANK_BOOKING_SETTLEMENT_CHANGED', details: { settlement_account: plan.paymentAccount, required_side: 'debit' } }
+  }
+
+  // Edited rows must still take the purchase back, or nothing can settle the
+  // credit note; refused before anything is posted.
+  if (customLines && !voucherRefundsPurchase(lines, await supplierInvoiceLinePostingAccounts(supabase, invoice.id))) {
+    return { ok: false, code: 'LINK_SI_VOUCHER_NO_BANK_DEBIT' }
   }
 
   let journalEntryId: string
@@ -224,7 +233,15 @@ export async function bookSupplierCreditRefund(
   const release = () =>
     supabase
       .from('transactions')
-      .update({ supplier_invoice_id: null, journal_entry_id: null, is_business: transaction.is_business ?? null })
+      .update({
+        supplier_invoice_id: null,
+        journal_entry_id: null,
+        potential_supplier_invoice_id: transaction.potential_supplier_invoice_id ?? null,
+        is_business: transaction.is_business ?? null,
+        reconciliation_method: transaction.reconciliation_method ?? null,
+        link_basis: null,
+        link_evidence: null,
+      })
       .eq('id', transaction.id)
       .eq('company_id', companyId)
       .eq('journal_entry_id', journalEntryId)

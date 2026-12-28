@@ -24,12 +24,19 @@ describe('suggestSupplierCreditRefunds', () => {
     ['an ignored row', { is_ignored: true }],
     ['a row that names neither', { description: 'Insättning' }],
     ['another currency', { currency: 'EUR' }],
+    ['a private row', { is_business: false }],
+    ['a row already suggested for a verifikat', { potential_journal_entry_id: 'je' }],
+    ['a number that only two fields together spell', { description: 'Insättning 2063', reference: '5522269' }],
   ])('suggests nothing for %s', (_name, over) => {
     expect(suggested([row(over)], [credit()])).toEqual([])
   })
 
   it('suggests nothing for a credit note already refunded in part', () => {
     expect(suggested([row({ amount: 1234 })], [credit({ paid_amount: -1000, remaining_amount: -1234 })])).toEqual([])
+  })
+
+  it('suggests neither of two rows that fit one credit note', () => {
+    expect(suggested([row(), row({ id: 't-2' })], [credit()])).toEqual([])
   })
 
   it('suggests nothing when two credit notes fit', () => {

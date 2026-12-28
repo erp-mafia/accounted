@@ -22,6 +22,9 @@ export interface RefundRow {
   merchant_name: string | null
   reference: string | null
   is_ignored: boolean
+  is_business?: boolean | null
+  /** A posted verifikat the row is already suggested for. */
+  potential_journal_entry_id?: string | null
 }
 
 /** Letters and digits only, lower case: a bank writes references with and without spaces. */
@@ -32,14 +35,16 @@ const MIN_REFERENCE_LENGTH = 5
 const MIN_NAME_LENGTH = 4
 
 function names(row: RefundRow, credit: SupplierInvoice): boolean {
-  const text = squash([row.description, row.original_description, row.merchant_name, row.reference].filter(Boolean).join(' '))
+  // Each field by itself: two adjacent ones must not spell a reference together.
+  const texts = [row.description, row.original_description, row.merchant_name, row.reference].map((t) => squash(t ?? ''))
+  const says = (needle: string) => texts.some((text) => text.includes(needle))
   const numbers = [credit.supplier_invoice_number, credit.payment_reference]
     .map((n) => squash(n ?? ''))
     .filter((n) => n.length >= MIN_REFERENCE_LENGTH)
-  if (numbers.some((n) => text.includes(n))) return true
+  if (numbers.some(says)) return true
   // The supplier's first word: "Telia Sverige AB" refunds as "Telia återb.".
   const word = squash((credit.supplier?.name ?? '').trim().split(/\s+/)[0] ?? '')
-  return word.length >= MIN_NAME_LENGTH && text.includes(word)
+  return word.length >= MIN_NAME_LENGTH && says(word)
 }
 
 export function suggestSupplierCreditRefunds(
@@ -49,6 +54,8 @@ export function suggestSupplierCreditRefunds(
   const suggestions = new Map<string, SupplierInvoice>()
   for (const row of rows) {
     if (!(row.amount > 0) || row.journal_entry_id || row.invoice_id || row.supplier_invoice_id || row.is_ignored) continue
+    // A private row is not the company's; a row with a matching verifikat is linked to it, not booked again.
+    if (row.is_business === false || row.potential_journal_entry_id) continue
     const fitting = credits.filter(
       (credit) =>
         isLedgerCurrency(row.currency) &&
@@ -59,6 +66,11 @@ export function suggestSupplierCreditRefunds(
         names(row, credit),
     )
     if (fitting.length === 1) suggestions.set(row.id, fitting[0])
+  }
+  // Two deposits cannot both refund one credit note: suggest neither.
+  const offered = [...suggestions.values()].map((credit) => credit.id)
+  for (const [rowId, credit] of suggestions) {
+    if (offered.indexOf(credit.id) !== offered.lastIndexOf(credit.id)) suggestions.delete(rowId)
   }
   return suggestions
 }

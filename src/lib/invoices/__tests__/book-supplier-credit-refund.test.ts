@@ -19,6 +19,10 @@ vi.mock('@/lib/transactions/is-booked', () => ({
 vi.mock('@/lib/invoices/duplicate-payment-detection', () => ({ detectDuplicatePaymentVoucher: async () => null }))
 vi.mock('@/lib/posting/port', () => ({ postingPort: { postJournalEntry } }))
 vi.mock('@/lib/bookkeeping/cancel-orphaned-entry', () => ({ cancelOrphanedPaymentEntry: cancel }))
+vi.mock('@/lib/invoices/supplier-settlement-side', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  supplierInvoiceLinePostingAccounts: async () => ['6212'],
+}))
 vi.mock('@/lib/invoices/supplier-voucher-matching', () => ({ linkSupplierInvoiceToVoucher: link }))
 
 import { bookSupplierCreditRefund, planSupplierCreditRefund } from '../book-supplier-credit-refund'
@@ -60,6 +64,25 @@ describe('supplier credit refund', () => {
       ],
     })
     expect(result).toMatchObject({ ok: false, code: 'BANK_BOOKING_SETTLEMENT_CHANGED' })
+    expect(postJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['take no purchase back', [
+      { account_number: '1930', debit_amount: 2234, credit_amount: 0 },
+      { account_number: '3001', debit_amount: 0, credit_amount: 2234 },
+    ], 'LINK_SI_VOUCHER_NO_BANK_DEBIT'],
+    ['put a credit beside the bank debit', [
+      { account_number: '1930', debit_amount: 3234, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 1000 },
+      { account_number: '6212', debit_amount: 0, credit_amount: 2234 },
+    ], 'BANK_BOOKING_SETTLEMENT_CHANGED'],
+  ])('refuses edited rows that %s, before posting', async (_name, customLines, code) => {
+    const { supabase } = createQueuedMockSupabase()
+    const result = await bookSupplierCreditRefund(supabase as never, {
+      transaction, invoice, companyId: 'co', userId: 'u', log, customLines,
+    })
+    expect(result).toMatchObject({ ok: false, code })
     expect(postJournalEntry).not.toHaveBeenCalled()
   })
 
