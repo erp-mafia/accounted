@@ -9390,6 +9390,7 @@
     "search_placeholder": "Sök kategori",
     "suggestions": "Förslag",
     "no_match": "Ingen kategori matchar ”{query}”",
+    "choose_account": "Öppna konteringen och välj konto {account}",
     "results_count": "{count, plural, =0 {Inga träffar} one {# kategori} other {# kategorier}}",
     "keyboard_hint": "↑↓ flytta · Enter väljer · Enter igen sparar",
     "source_counterparty": "Bokfört tidigare",

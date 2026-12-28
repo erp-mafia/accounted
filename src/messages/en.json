@@ -9390,6 +9390,7 @@
     "search_placeholder": "Search categories",
     "suggestions": "Suggestions",
     "no_match": "No category matches “{query}”",
+    "choose_account": "Open the lines and choose account {account}",
     "results_count": "{count, plural, =0 {No matches} one {# category} other {# categories}}",
     "keyboard_hint": "↑↓ move · Enter picks · Enter again saves",
     "source_counterparty": "Booked before",

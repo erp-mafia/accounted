@@ -56,6 +56,7 @@ export function PurchaseCategoryChip({
   label,
   alternatives = null,
   prompt = false,
+  onChooseAccount,
 }: {
   itemId: string
   value: InboxPurchaseCategory | null | undefined
@@ -79,6 +80,11 @@ export function PurchaseCategoryChip({
   alternatives?: readonly PurchaseCategoryAlternative[] | null
   /** Nothing chosen and the page waits for it: "Välj kategori" opens the dialog in place of "Ingen kategori". */
   prompt?: boolean
+  /**
+   * Opens the form where the account is chosen, once the dialog has closed: offered in the
+   * dialog's search when an account number is typed. Leave it out where the page has no such form.
+   */
+  onChooseAccount?: () => void
 }) {
   const t = useTranslations('purchase_category_picker')
   const tc = useTranslations('purchaseCategories')
@@ -92,6 +98,8 @@ export function PurchaseCategoryChip({
   const everyTimeId = useId()
   const hintId = useId()
   const searchRef = useRef<HTMLInputElement>(null)
+  // The dialog is closing on its way to the form the account is chosen in.
+  const toAccountForm = useRef(false)
 
   // The detail read is the source of truth; a new item (or a re-read) replaces the local copy.
   useEffect(() => {
@@ -195,6 +203,12 @@ export function PurchaseCategoryChip({
             if (window.matchMedia('(pointer: coarse)').matches) (e.currentTarget as HTMLElement | null)?.focus()
             else searchRef.current?.focus()
           }}
+          // The two dialogs never lie on top of each other: the form opens when this one is gone.
+          onCloseAutoFocus={() => {
+            if (!toAccountForm.current) return
+            toAccountForm.current = false
+            onChooseAccount?.()
+          }}
         >
           <DialogHeader>
             <DialogTitle>
@@ -209,6 +223,14 @@ export function PurchaseCategoryChip({
               onSubmit={() => {
                 if (draft && saving === null) void save(draft, 'save')
               }}
+              onChooseAccount={
+                onChooseAccount &&
+                (() => {
+                  if (saving !== null) return
+                  toAccountForm.current = true
+                  setOpen(false)
+                })
+              }
               suggestions={suggestions}
               inputRef={searchRef}
             />
