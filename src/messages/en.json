@@ -11410,6 +11410,7 @@
     "deductible_vat_hint_abroad": "Enter the part of the VAT that you may deduct in the other country ({country}). The rest is booked as cost on the row.",
     "row_input_vat_hint": "This row is booked as input VAT but does not count as the invoice's VAT. Set the VAT rate on the cost row and remove this row.",
     "row_personbil_full_vat_hint": "Leasing or hiring a passenger car: as a rule only half the VAT is deductible. Press % on the row to deduct half.",
+    "row_balance_account_hint": "Account {account} is a balance sheet account a supplier invoice is rarely booked on. Check that the account is right.",
     "non_deductible_vat_label": "of which non-deductible VAT (cost)",
     "duplicate_warning_line": "{number} is already registered for this supplier.",
     "duplicate_warning_line_voucher": "Invoice number {number} is already used on verifikat {voucher}.",

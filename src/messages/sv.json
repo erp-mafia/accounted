@@ -11410,6 +11410,7 @@
     "deductible_vat_hint_abroad": "Skriv den del av momsen som ni får dra av i {country}. Resten bokförs som kostnad på raden.",
     "row_input_vat_hint": "Raden bokförs som ingående moms men räknas inte som fakturans moms. Sätt momssatsen på kostnadsraden och ta bort den här raden.",
     "row_personbil_full_vat_hint": "Leasing eller hyra av personbil: som regel är bara halva momsen avdragsgill. Tryck på % på raden för att dra av hälften.",
+    "row_balance_account_hint": "Konto {account} är ett balanskonto som en leverantörsfaktura sällan bokförs på. Kontrollera att kontot är rätt.",
     "non_deductible_vat_label": "varav ej avdragsgill moms (kostnad)",
     "duplicate_warning_line": "{number} är redan registrerad för den här leverantören.",
     "duplicate_warning_line_voucher": "Fakturanummer {number} används redan på verifikat {voucher}.",
