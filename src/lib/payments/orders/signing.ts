@@ -99,7 +99,7 @@ import { verificationRequiredFor } from './readiness'
 import { buildPartyContext, ownerSignsAccount, type SignerInput } from './party'
 import { paymentAccountContext } from './debtor'
 import { PERMANENT_SIGNING_FAILURES } from './failed-payment-reason'
-import { cancelForClosedInvoice, endFailedSigning, ordersAlreadyBooked, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
+import { cancelForClosedInvoice, endFailedSigning, ordersAlreadyBooked, releaseKeptPayment, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
 import { secondSignatureHere, secondSignatureOpen, secondSignatureViaApi } from './second-signature'
 import { logPaymentOrderEvents, sanitizedProviderMessage, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
 
@@ -1304,6 +1304,16 @@ async function withSigningAsItStands(ctx: OperationContext, batchId: string, ref
 }
 
 /**
+ * A signing started again and refused for good is over, as after a first
+ * start: the refusal carries what the bank still holds of it, if anything, so
+ * the screen never says that all of it waits to be signed again.
+ */
+async function refusedAgain(ctx: OperationContext, batchId: string, outcome: OperationOutcome<SigningView>): Promise<OperationOutcome<SigningView>> {
+  if (outcome.ok || !PERMANENT_SIGNING_FAILURES.has(String(outcome.details?.provider_code))) return outcome
+  return withSigningAsItStands(ctx, batchId, outcome)
+}
+
+/**
  * A number the person typed is remembered once the bank accepted a signing
  * start with it, so their next payment in this company asks for nothing. Best effort: a failed
  * write costs one more typing, never the signing. Never on the payment
@@ -1404,7 +1414,7 @@ export async function restartPaymentSigning(
         reason: 'BANK_REPORTS_CANCELLED',
       })
     } else if (state.status !== 'submitted' && state.status !== 'awaiting_signature') {
-      await applyProviderState(writer, order, state, ctx.userId, ctx.log)
+      if (!(await releaseKeptPayment(writer, ctx, order, state))) await applyProviderState(writer, order, state, ctx.userId, ctx.log)
     } else if (unpayable.has(order.id)) {
       await cancelForClosedInvoice(writer, ctx, provider, party.ctx, order)
     }
@@ -1446,7 +1456,7 @@ export async function restartPaymentSigning(
   await tellClaimed(ctx, input.onClaimed, next.id)
   if (!moved.same && next.signing_target === 'basket') {
     const withBasket = await createBasket(ctx, provider, party.ctx, next, moved.orders)
-    if (!withBasket.ok) return withBasket.outcome
+    if (!withBasket.ok) return refusedAgain(ctx, next.id, withBasket.outcome)
     next = withBasket.batch
   }
   const started = await beginSca(ctx, provider, party.ctx, next, plan.method, ret)
@@ -1456,7 +1466,7 @@ export async function restartPaymentSigning(
   if (batch.provider_authorisation_id && isStaleAuthorisationRefusal(started)) {
     return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, next, plan.method, ret, started, input), built)
   }
-  if (started.details?.authorisation_exists !== true) return started
+  if (started.details?.authorisation_exists !== true) return refusedAgain(ctx, next.id, started)
   // It refuses for one that is not made anew that way. While the start that
   // made it may still be under way, or its BankID open, it is waited out.
   const underWay: SigningRefusal = { ...started, code: 'PAYMENT_ORDER_CREATE_IN_PROGRESS' }
@@ -1622,7 +1632,7 @@ async function recreateAfterExpiredSigning(
     })),
     ctx.log,
   )
-  return sendAndSign(ctx, provider, party, { batch: claimed.batch, orders: claimed.orders }, method, ret)
+  return refusedAgain(ctx, claimed.batch.id, await sendAndSign(ctx, provider, party, { batch: claimed.batch, orders: claimed.orders }, method, ret))
 }
 
 /**

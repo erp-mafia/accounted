@@ -4,8 +4,8 @@ export default {
   home: 'src/lib/payments/orders/failed-payment-reason.ts: PERMANENT_SIGNING_FAILURES, isRefusalCode',
   why: 'The server and the screen each kept a copy and the adapter had none, so a payment limit given under HTTP 429 was told as the bank being down, and the person made the payment a second time.',
   match: [
-    // Codes nothing else in the payments domain decides on, written out as strings again.
-    /['"](?:PAYMENT_PRODUCT_AGREEMENT_MISSING|AMOUNT_LIMITATION_CONTROL_FAILED|TPP_KYC_INVALID)['"]/,
+    // Codes nothing else in the payments domain decides on, written out as strings again (the adapter returns the limit's, read from the bank's words).
+    /(?<!return )['"](?:PAYMENT_PRODUCT_AGREEMENT_MISSING|AMOUNT_LIMITATION_CONTROL_FAILED|TPP_KYC_INVALID|DAILY_PAYMENT_LIMIT_EXCEEDED|PSU_ACCOUNT_LIMIT_EXCEEDED)['"]/,
   ],
   sanctioned: ['lib/payments/orders/failed-payment-reason.ts'],
 }

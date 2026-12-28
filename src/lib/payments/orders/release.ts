@@ -32,7 +32,7 @@ import {
 } from '@/lib/payments/initiation/provider'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
 import { applyProviderState } from './apply-state'
-import { PERMANENT_SIGNING_FAILURES, REASON_CODE } from './failed-payment-reason'
+import { PAYMENT_REFUSAL_CODES, PERMANENT_SIGNING_FAILURES, REASON_CODE } from './failed-payment-reason'
 import { isEndedByBank, type PaymentOrderStatus } from './status'
 import { logPaymentOrderEvents, type PaymentOrderRow } from './types'
 
@@ -261,8 +261,9 @@ export async function cancelAndRelease(
  * An order kept in a signing the bank refused for good (cancelAndRelease,
  * 'kept'), once a status read says that the bank ended its payment: back to
  * approved, as if the bank had said so at once. Null for every other order,
- * above all one a person has asked to cancel since: it ends with the bank's
- * answer (applyProviderState). Otherwise where the order stands now, which is
+ * above all one a person has asked to cancel since, or whose payment the bank
+ * refused for what is in it: it ends with the bank's answer
+ * (applyProviderState). Otherwise where the order stands now, which is
  * unmoved when the release could not be written: the next read tries again.
  */
 export async function releaseKeptPayment(
@@ -272,6 +273,7 @@ export async function releaseKeptPayment(
   state: ProviderPaymentState,
 ): Promise<PaymentOrderStatus | null> {
   if (order.status !== 'submitted' || !order.provider_payment_id || !isEndedByBank(state.providerStatus)) return null
+  if (state.refusalCode && PAYMENT_REFUSAL_CODES.includes(state.refusalCode)) return null
   // The last cancel asked for: the stopped signing's, unless another came after it.
   const { data, error } = await writer
     .from('payment_order_events')

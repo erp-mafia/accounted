@@ -513,10 +513,10 @@ export function BankIdSigningFlow({
     setActionFailure(null)
     resetSteps()
     setBusy(true)
+    // A BankID that ended unsigned: the orders it let go are signed in a new signing, never the spent one.
+    const anew = signing && signsAnew(signing) ? (signing.sign_anew ?? []) : null
     try {
       const signer = { method: chosen, personalNumber: typedNumber, psuAuthoriserId: typedAuthoriser }
-      // A BankID that ended unsigned: the orders it let go are signed in a new signing, never the spent one.
-      const anew = signing && signsAnew(signing) ? (signing.sign_anew ?? []) : null
       const view = second
         ? await client.secondSignature({ batchId: second, ...signer })
         : anew
@@ -562,7 +562,7 @@ export function BankIdSigningFlow({
         // Best-effort: without the state the line falls back to the plain sentence.
         if (client.verification !== false) fetchCompanyVerification({ refresh: true }).then(setVerification, () => setVerification(null))
       }
-      else if (pendingBatchId && !second && refusedForGood(error)) stopOn(null, error)
+      else if (pendingBatchId && !second && !anew && refusedForGood(error)) stopOn(null, error)
       else if (code === 'PAYMENT_SIGNING_REDIRECT_UNSUPPORTED') setRefusal('redirect')
       else setActionFailure(`${t('signing_start_failed_title')}: ${refusalSentence(error)}`)
     } finally {

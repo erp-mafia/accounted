@@ -794,9 +794,9 @@ describe('syncPaymentOrderStatuses', () => {
       })
     }
 
-    function bankReports(providerStatus: 'RJCT' | 'CANC') {
+    function bankReports(providerStatus: 'RJCT' | 'CANC', refusalCode?: string) {
       registerPaymentInitiationProvider(
-        provider(vi.fn().mockResolvedValue({ providerStatus, status: providerStatus === 'RJCT' ? 'rejected' : 'cancelled', messages: [] })),
+        provider(vi.fn().mockResolvedValue({ providerStatus, status: providerStatus === 'RJCT' ? 'rejected' : 'cancelled', messages: [], refusalCode })),
       )
     }
 
@@ -832,8 +832,9 @@ describe('syncPaymentOrderStatuses', () => {
       { when: 'its BankID ended unsigned for another reason', rows: [stoppedFor('SIGNING_SESSION_EXPIRED')] },
       { when: 'the refusal was of an earlier payment of the order', rows: [stoppedFor('DAILY_PAYMENT_LIMIT_EXCEEDED', 'pay-earlier')] },
       { when: 'nothing was refused', rows: [] },
-    ])("ends with the bank's answer when $when", async ({ rows }) => {
-      bankReports('RJCT')
+      { when: 'the bank refused what is in the payment', rows: [LIMIT], refusalCode: 'CREDITOR_ACCOUNT_INVALID' },
+    ])("ends with the bank's answer when $when", async ({ rows, refusalCode }) => {
+      bankReports('RJCT', refusalCode)
       happened(...rows)
 
       expect(await run()).toMatchObject({ checked: 1, moved: 1, errors: 0 })

@@ -268,7 +268,8 @@ export function isSignableAgain(
  * signing.ts). Nothing moves it on
  * by itself: a stopped signing is not offered again (isSignableAgain), the
  * bank pays nothing unsigned, and the status sync cancels it only once its
- * invoice closes. So it is not on its way and never reads as such: a person
+ * invoice closes, or lets it go once the bank ended it (releaseKeptPayment,
+ * release.ts). So it is not on its way and never reads as such: a person
  * cancels it (Avbryt), and a payment the bank will not cancel is let go here
  * (isReleasableUnsigned, lifecycle.ts).
  */
