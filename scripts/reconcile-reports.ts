@@ -429,10 +429,12 @@ async function reconcilePeriod(
       if (off(plNet)) untransferred.push({ period_id: periodId, pl_net: plNet })
     }
     const untransferredSum = r2(untransferred.reduce((s, u) => s + u.pl_net, 0))
-    // An IB verifikat its year does not point at opens only the accounts with
-    // no history before that year, so one that also names others leaves part
-    // of itself in the derived IB.
-    const markedIb = readYears.filter((y) => y.opening_entry_id !== null && !y.points_at)
+    // An IB verifikat its year does not point at opens the accounts with no
+    // history before that year, so one that also names others leaves part of
+    // itself in the derived IB. After a year that points at one it opens none.
+    const markedIb = readYears.some((y) => y.points_at)
+      ? []
+      : readYears.filter((y) => y.opening_entry_id !== null)
     const cause = off(periodImbalance)
       ? 'period_entries_unbalanced'
       : untransferred.length > 0 && !off(bsDiff - untransferredSum)

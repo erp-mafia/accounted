@@ -441,6 +441,64 @@ describe('getOpeningBalances', () => {
       expect(obEntryId).toBe('ib-unlinked')
     })
 
+    describe('with an earlier year that points at an IB verifikat', () => {
+      // 2025 points at one. It left 1510 at zero, though 2024 had been on it.
+      const chained = (prior: Array<{ account_number: string; debit: number; credit: number }>) =>
+        createSupabaseWithRpc(async (fn) =>
+          fn === 'prior_opening_balance_years'
+            ? { data: [{ points_at: true }, { points_at: false }], error: null }
+            : { data: prior, error: null },
+        )
+      const split = {
+        entryId: 'ib-unlinked',
+        lines: [
+          { account_number: '1510', debit_amount: 40, credit_amount: 0, dimensions: { '6': 'P1' } },
+          { account_number: '1930', debit_amount: 60, credit_amount: 0, dimensions: null },
+          { account_number: '2099', debit_amount: 0, credit_amount: 100, dimensions: null },
+        ],
+      }
+
+      it('opens on the closing balance before it, whatever the verifikat says', async () => {
+        const supabase = chained([
+          { account_number: '1930', debit: 100, credit: 0 },
+          { account_number: '2099', debit: 0, credit: 100 },
+        ])
+
+        const { balances, obEntryId } = await getOpeningBalances(supabase, 'company-1', period, { unlinked: split })
+
+        expect(Object.fromEntries(balances)).toEqual({
+          '1930': { debit: 100, credit: 0 },
+          '2099': { debit: 0, credit: 100 },
+        })
+        expect(supabase.rpc).toHaveBeenLastCalledWith('prior_opening_balance_years', {
+          p_company_id: 'company-1',
+          p_period_start: '2026-05-01',
+        })
+        // Still no movement of the period.
+        expect(obEntryId).toBe('ib-unlinked')
+      })
+
+      it('opens no project on it either', async () => {
+        const { balances, obEntryId } = await getOpeningBalances(chained([]), 'company-1', period, {
+          dimensions: { '6': 'P1' },
+          unlinked: split,
+        })
+
+        expect(balances.size).toBe(0)
+        expect(obEntryId).toBe('ib-unlinked')
+      })
+
+      it('fails the read rather than guess when the years cannot be read', async () => {
+        const supabase = createSupabaseWithRpc(async (fn) =>
+          fn === 'prior_opening_balance_years'
+            ? { data: null, error: { message: 'statement timeout' } }
+            : { data: [], error: null },
+        )
+
+        await expect(getOpeningBalances(supabase, 'company-1', period, { unlinked: split })).rejects.toThrow('statement timeout')
+      })
+    })
+
     it('looks the verifikat up itself when the caller has not', async () => {
       const supabase = createSupabaseWithRpc(async () => ({
         data: [{ account_number: '1930', debit: 400, credit: 0 }],

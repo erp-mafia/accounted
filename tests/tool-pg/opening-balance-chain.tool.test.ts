@@ -36,12 +36,18 @@ async function judge(b: Books): Promise<void> {
   }
 
   let judged = 0
+  let earlierPoints = false
   for (const period of periods) {
-    // A year with an IB verifikat of its own opens on that one.
-    if (opensOn.get(period.id)) continue
-    const check = await validateBalanceContinuity(client, b.companyId, period.id)
-    expect(check.discrepancies, period.period_start).toEqual([])
-    if (check.previous_period_name !== null) judged += 1
+    const points = period.opening_balance_entry_id !== null
+    // A year that points at an IB verifikat opens on that one. One that has
+    // an IB verifikat it does not point at opens some accounts on it, unless
+    // an earlier year points at one.
+    if (!points && (earlierPoints || !opensOn.get(period.id))) {
+      const check = await validateBalanceContinuity(client, b.companyId, period.id)
+      expect(check.discrepancies, period.period_start).toEqual([])
+      if (check.previous_period_name !== null) judged += 1
+    }
+    earlierPoints ||= points
   }
   expect(judged).toBeGreaterThan(0)
 

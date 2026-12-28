@@ -192,10 +192,27 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
-    // 2024's IB verifikat restates 1930, 2081 and 2099 and opens 1510 and
-    // 2440, which nothing from 2023 on is booked on. 2022's 1510 came before
-    // the opening balance 2023 points at, so it is no longer there.
+    // No year points at one, so what the accounts 2022 is not on stood at is
+    // not known. 2023's IB verifikat restates 1510 and 2099 and opens 1930
+    // and 2081.
     name: 'an opening balance the year does not point at opens the accounts nothing before it is on',
+    years: ['2022', '2023', '2024'],
+    book: async (b) => {
+      await post(b, '2022-06-01', [['1510', 300], ['3001', -300]])
+      await markedOpeningBalance(b, '2023-01-01', [['1510', 300], ['1930', 400], ['2081', -400], ['2099', -300]])
+      await post(b, '2023-03-01', [['1930', 70], ['1510', -70]])
+    },
+    opens: {
+      '2023-01-01': { '1510': 300, '2099': -300 },
+      '2024-01-01': { '1510': 230, '1930': 470, '2081': -400, '2099': -300 },
+    },
+  },
+  {
+    // From the opening balance 2023 points at, every balance is known: 1510,
+    // which 2022 was on, stands at zero, and so does 2440, which nothing ever
+    // was on. 2024 opens on what 2023 closes with, whatever its own IB
+    // verifikat says.
+    name: 'an opening balance the year does not point at adds nothing after a year that points at one',
     years: ['2022', '2023', '2024', '2025'],
     book: async (b) => {
       await post(b, '2022-06-01', [['1510', 300], ['3001', -300]])
@@ -207,7 +224,7 @@ export const SCENARIOS: Scenario[] = [
     opens: {
       '2023-01-01': { '1510': 300, '2099': -300 },
       '2024-01-01': { '1930': 400, '2081': -500, '2099': 100 },
-      '2025-01-01': { '1930': 470, '2081': -500, '2099': 100, '2440': -70 },
+      '2025-01-01': { '1930': 470, '1510': -70, '2081': -500, '2099': 100 },
     },
   },
   {
@@ -285,6 +302,33 @@ export const SCENARIOS: Scenario[] = [
       await post(b, '2024-04-01', cost(50))
     },
     opens: { '2025-01-01': { '1930': 400, '2081': -450, '2099': 50 } },
+  },
+  {
+    // An old import booked it on the last day of the year before: an event of
+    // that year, and what 2024 opens on.
+    name: 'an opening balance the year points at that is booked in the year before',
+    years: ['2023', '2024', '2025'],
+    book: async (b) => {
+      await post(b, '2023-03-01', sale(9))
+      const closing = await post(b, '2023-12-31', [['1930', 500], ['2081', -500]], { sourceType: 'opening_balance' })
+      await pointAt(b, '2024-01-01', closing)
+      await post(b, '2024-04-01', sale(50))
+    },
+    opens: {
+      '2024-01-01': { '1930': 509, '2081': -500, '2099': -9 },
+      '2025-01-01': { '1930': 550, '2081': -500, '2099': -50 },
+    },
+  },
+  {
+    // The year's reports count that line in its result.
+    name: 'an opening balance the year points at with a line on a result account',
+    years: ['2023', '2024', '2025'],
+    book: async (b) => {
+      await post(b, '2023-03-01', sale(9))
+      await ownOpeningBalance(b, '2024-01-01', [['1930', 500], ['2081', -400], ['3001', -100]])
+      await post(b, '2024-04-01', cost(30))
+    },
+    opens: { '2025-01-01': { '1930': 470, '2081': -400, '2099': -70 } },
   },
   {
     // The reports read the verifikat a year points at whatever its status is.
@@ -434,12 +478,26 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
+    // The reports find it by its date, so 2024 opens on it, and count it in
+    // the year it is booked in, so 2025 has it once more.
+    name: 'an opening balance not pointed at that is booked in the year after',
+    years: ['2024', '2025', '2026'],
+    book: async (b) => {
+      await post(b, '2024-01-01', [['1930', 200], ['2081', -200]], { sourceType: 'opening_balance', bookedIn: '2025-01-01' })
+      await post(b, '2024-05-01', sale(5))
+    },
+    opens: {
+      '2025-01-01': { '1930': 205, '2081': -200, '2099': -5 },
+      '2026-01-01': { '1930': 405, '2081': -400, '2099': -5 },
+    },
+  },
+  {
     // On 1 January 2024 1510 held the verifikat its storno came for later, so
     // 2024's IB verifikat did not open that account, and 2025 reads it so.
     name: 'an opening balance not pointed at, beside half a storno pair, is read as its own year read it',
     years: ['2023', '2024', '2025'],
     book: async (b) => {
-      await ownOpeningBalance(b, '2023-01-01', [['1930', 100], ['2081', -100]])
+      await post(b, '2023-01-02', [['1930', 100], ['2081', -100]])
       const lines: Line[] = [['1510', 40], ['3001', -40]]
       const original = await post(b, '2023-12-20', lines)
       await markedOpeningBalance(b, '2024-01-01', [['1510', 25], ['2440', -25]])

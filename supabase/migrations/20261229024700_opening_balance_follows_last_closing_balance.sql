@@ -14,8 +14,10 @@
 -- that year closed with, often out of balance: an account the later opening
 -- balance does not name came back with its old amount.
 --
--- ÅRL 2 kap. 4 §: the opening balance of a fiscal year shall equal the closing
--- balance of the year just before it.
+-- ÅRL 2 kap. 4 § first paragraph 7: the opening balance of a fiscal year shall
+-- equal the closing balance of the year just before it. A departure for special
+-- reasons (second paragraph) is an opening balance of its own, which the year
+-- points at, and that year still opens on it.
 --
 -- What changes. Both paths start from the latest earlier year that points at
 -- an IB verifikat of its own, and read each year from there on as that year's
@@ -29,11 +31,14 @@
 --   * Every other posted and reversed verifikat booked in a year is an event
 --     of that year. Booked in, not dated in: an old import left some dated in
 --     another year than the one whose reports show them.
---   * A later year's IB verifikat that the year does not point at still opens
---     only the accounts nothing is on before that year. It is the one
---     findUnlinkedOpeningBalance finds: the only posted one on the year's
---     first day, on balance-sheet accounts alone. Several in one year, or one
---     beside the verifikat the year points at, are events of it.
+--   * An IB verifikat its year does not point at is no event of that year.
+--     Where an earlier year points at one, every balance is known from there
+--     on, and it adds nothing: the year opens on the closing balance before
+--     it. Where none does, it opens the accounts nothing is on before that
+--     year, as before. It is the one findUnlinkedOpeningBalance finds: the
+--     only posted one on the year's first day, on balance-sheet accounts
+--     alone. Several in one year, or one beside the verifikat the year points
+--     at, are events of it.
 --   * A reversed verifikat and the storno it names leave nothing behind when
 --     both are in one year. In different years each counts in its own, so a
 --     year carries the same into every year after it.
@@ -240,19 +245,18 @@ AS $$
       SELECT e.account_number, e.year_start FROM event_lines e
       UNION ALL
       SELECT v.account_number, v.year_start FROM virtual_closings v
-      UNION ALL
-      SELECT o.account_number, o.year_start FROM opening_lines o WHERE o.points_at
     ) h
     GROUP BY h.account_number
   ),
   opened AS (
     -- An IB verifikat its year does not point at opens the accounts nothing
     -- is on before that year. On any other it restates the balance carried
-    -- in, already summed. Decided per account, never per bag.
+    -- in, already summed. Decided per account, never per bag. After a year
+    -- that points at one it opens none: every balance is known from there on.
     SELECT o.account_number, MIN(o.year_start) AS year_start
     FROM opening_lines o
     LEFT JOIN history h ON h.account_number = o.account_number
-    WHERE NOT o.points_at
+    WHERE NOT EXISTS (SELECT 1 FROM years y WHERE y.points_at)
       AND (h.since IS NULL OR h.since >= o.year_start)
     GROUP BY o.account_number
   )
@@ -270,7 +274,7 @@ REVOKE ALL ON FUNCTION public.prior_opening_balance_lines(uuid, date) FROM PUBLI
 GRANT EXECUTE ON FUNCTION public.prior_opening_balance_lines(uuid, date) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.prior_opening_balance_lines(uuid, date) IS
-  'The balance-sheet lines (with dimension bags) behind a derived opening balance, the closing balance of the year before p_period_start as that year''s own reports show it: from the latest earlier year that points at an IB verifikat of its own (prior_opening_balance_years), the lines of that verifikat, every posted and reversed verifikat booked in the years since except a pair of a verifikat and its storno inside one year, and one untagged line per ended year whose result is still on the result accounts, on the form''s closing account (2099/2010/2069). An IB verifikat a year does not point at opens only the accounts nothing is on before it. ÅRL 2 kap. 4 §.';
+  'The balance-sheet lines (with dimension bags) behind a derived opening balance, the closing balance of the year before p_period_start as that year''s own reports show it: from the latest earlier year that points at an IB verifikat of its own (prior_opening_balance_years), the lines of that verifikat, every posted and reversed verifikat booked in the years since except a pair of a verifikat and its storno inside one year, and one untagged line per ended year whose result is still on the result accounts, on the form''s closing account (2099/2010/2069). An IB verifikat its year does not point at is no event of that year, and opens the accounts nothing is on before it only when no year read points at one. ÅRL 2 kap. 4 §.';
 
 -- 3 ---------------------------------------------------------------------------
 
@@ -558,18 +562,16 @@ BEGIN
       SELECT e.account_number, e.year_start FROM events e
       UNION ALL
       SELECT v.account_number, v.year_start FROM virtual_closings v
-      UNION ALL
-      SELECT o.account_number, o.year_start FROM opening_lines o WHERE o.points_at
     ) h
     GROUP BY h.account_number
   ),
   opened AS (
     -- The accounts an IB verifikat its year does not point at opens: those
-    -- nothing is on before that year.
+    -- nothing is on before that year, and none after a year that points at one.
     SELECT o.account_number, min(o.year_start) AS year_start
     FROM opening_lines o
     LEFT JOIN history h ON h.account_number = o.account_number
-    WHERE NOT o.points_at
+    WHERE NOT EXISTS (SELECT 1 FROM years y WHERE y.points_at)
       AND (h.since IS NULL OR h.since >= o.year_start)
     GROUP BY o.account_number
   )
