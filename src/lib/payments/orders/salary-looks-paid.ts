@@ -14,16 +14,25 @@
  * its run paid minutes before it makes the payment, and only the person knows.
  */
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
-import { debitInExecutionWindow, SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/dates/debit-window'
-import { addDaysIso, daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/dates/debit-window'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
-import { equalOre, roundOre } from '@/lib/money'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { ID_READ_CHUNK, readInSlices } from '@/lib/supabase/read-in-slices'
-import { getLinkedJournalEntryIds, type EmbeddedVoucherLink } from '@/lib/transactions/is-booked'
-import { chunk } from '@/lib/utils'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { getLinkedJournalEntryIds } from '@/lib/transactions/is-booked'
 import type { PaymentOrderRow } from './types'
+import {
+  daysApart,
+  leftFrom,
+  nearest,
+  openAmong,
+  ordersOfAmounts,
+  rowsOfAmounts,
+  sameAmount,
+  withoutPaymentsDebits,
+  type BankRow,
+  type OrderOfAmount,
+} from './unclaimed-debits'
 
 const log = createLogger('salary-looks-paid')
 
@@ -64,38 +73,12 @@ export interface SalaryLooksPaid {
 /** A run in one of these is marked paid: by hand, by its bank payments, or by being booked. */
 const PAID_RUN_STATUSES: ReadonlySet<string> = new Set(['paid', 'booked', 'corrected'])
 
-/** A payment in one of these is paid by the bank, or is on its day: its debit is its own. */
-const PAYING_STATUSES: ReadonlySet<string> = new Set(['accepted', 'executed'])
-
-/** Far more rows of a hundred salaries' exact amounts than a company has: where a read stops, never a rule. */
-const MOST_ROWS = 2_000
-
 interface RunRow {
   id: string
   status: string
   payment_date: string
   payment_file_generated_at: string | null
   salary_entry_id: string | null
-}
-
-interface BankRow {
-  id: string
-  date: string
-  value_date: string | null
-  amount: number | string
-  currency: string | null
-  cash_account_id: string | null
-  journal_entry_id: string | null
-  transaction_voucher_links?: EmbeddedVoucherLink[] | null
-  is_ignored: boolean
-}
-
-type RunPayday = Pick<RunRow, 'payment_date'>
-
-type OrderOfAmount = Pick<PaymentOrderRow, 'id' | 'status' | 'cash_account_id' | 'requested_execution_date' | 'matched_transaction_id' | 'salary_run_id' | 'employee_id'> & {
-  amount: number | string
-  /** The run of a salary, for its payday: PostgREST answers one, the client's types say a list. */
-  run?: RunPayday | RunPayday[] | null
 }
 
 interface Asked {
@@ -117,12 +100,7 @@ interface BankAround {
 
 const NOTHING_AROUND: BankAround = { debits: [], open: new Set(), returns: [], unpaid: [] }
 
-const daysApart = (a: string, b: string) => Math.abs(daysBetweenIso(a, b))
 const around = (date: string, ...days: string[]) => days.some((day) => daysApart(date, day) <= SALARY_PAYOUT_WINDOW_DAYS)
-/** The row nearest a day, the earlier of two as near: one answer in whatever order the rows are read. */
-const nearest = (rows: readonly BankRow[], day: string): BankRow | undefined =>
-  [...rows].sort((a, b) => daysApart(a.date, day) - daysApart(b.date, day) || a.date.localeCompare(b.date))[0]
-const sameAmount = (a: { amount: number | string }, b: { amount: number | string }) => equalOre(Math.abs(Number(a.amount)), Math.abs(Number(b.amount)))
 /** One employee's pay on one run, whichever payment of it. */
 export const payKey = (of: Pick<SalaryPayment, 'salary_run_id' | 'employee_id'>) => `${of.salary_run_id}:${of.employee_id}`
 
@@ -191,30 +169,9 @@ export async function salariesThatLeft(supabase: SupabaseDataClient, companyId: 
 async function readBankAround(supabase: SupabaseDataClient, companyId: string, asked: readonly Asked[]): Promise<BankAround> {
   const days = asked.flatMap(({ salary, run }) => [run.payment_date, salary.requested_execution_date]).sort()
   if (days.length === 0) return NOTHING_AROUND
-  // As many salaries as a company has unsigned: their amounts go in slices, as ids do.
-  const amounts = chunk([...new Set(asked.map(({ salary }) => roundOre(Number(salary.amount))))], ID_READ_CHUNK)
-  const rowsOf = async (sign: 1 | -1, first: string, last: string): Promise<BankRow[]> => {
-    const rows = await Promise.all(
-      amounts.map((slice) =>
-        fetchAllRows<BankRow>(
-          ({ from, to }) =>
-            supabase
-              .from('transactions')
-              .select('id, date, value_date, amount, currency, cash_account_id, journal_entry_id, is_ignored, transaction_voucher_links(journal_entry_id, role)')
-              .eq('company_id', companyId)
-              .in('amount', slice.map((amount) => sign * amount))
-              .gte('date', first)
-              .lte('date', last)
-              .is('invoice_id', null)
-              .is('supplier_invoice_id', null)
-              .order('id', { ascending: true })
-              .range(from, to),
-          { maxRows: MOST_ROWS },
-        ),
-      ),
-    )
-    return rows.flat().filter((row) => isLedgerCurrency(row.currency))
-  }
+  const salaries = asked.map(({ salary }) => salary)
+  const rowsOf = async (sign: 1 | -1, first: string, last: string): Promise<BankRow[]> =>
+    (await rowsOfAmounts(supabase, companyId, sign, salaries, first, last)).filter((row) => isLedgerCurrency(row.currency))
 
   const out = await rowsOf(-1, addDaysIso(days[0]!, -SALARY_PAYOUT_WINDOW_DAYS), addDaysIso(days.at(-1)!, SALARY_PAYOUT_WINDOW_DAYS))
   const debits = out.filter((row) => !row.is_ignored && asked.some(({ salary, run }) => mayPay(row, salary, run)))
@@ -223,52 +180,12 @@ async function readBankAround(supabase: SupabaseDataClient, companyId: string, a
   const [returns, open, orders] = await Promise.all([
     // To this day: money may come back later than a payout may leave.
     rowsOf(1, debits.map((row) => row.date).sort()[0]!, todayIsoStockholm()),
-    readInSlices<{ id: string }>(debits.map((row) => row.id), (slice) => supabase.from('open_bank_rows').select('id').eq('company_id', companyId).in('id', slice)),
-    Promise.all(
-      amounts.map((slice) =>
-        fetchAllRows<OrderOfAmount>(
-          ({ from, to }) =>
-            supabase
-              .from('payment_orders')
-              .select(
-                'id, status, amount, cash_account_id, requested_execution_date, matched_transaction_id, salary_run_id, employee_id, run:salary_runs!fk_payment_orders_salary_run(payment_date)',
-              )
-              .eq('company_id', companyId)
-              .in('amount', slice)
-              .order('id', { ascending: true })
-              .range(from, to),
-          { maxRows: MOST_ROWS },
-        ),
-      ),
-    ),
+    openAmong(supabase, companyId, debits),
+    ordersOfAmounts(supabase, companyId, salaries),
   ])
-  if (open.error) throw open.error
-  return { ...withoutPaymentsDebits(debits, orders.flat()), open: new Set(open.data.map((row) => row.id)), returns }
-}
-
-/** The rows left when every payment the bank paid has taken its debit (the row it was matched to, else one of its amount on its account and day), and the salary payments of the pays that have none. */
-function withoutPaymentsDebits(debits: readonly BankRow[], orders: readonly OrderOfAmount[]): Pick<BankAround, 'debits' | 'unpaid'> {
-  const taken = new Set(orders.flatMap((order) => (order.matched_transaction_id ? [order.matched_transaction_id] : [])))
-  const debited = new Set(orders.filter((order) => order.matched_transaction_id).map(payKey))
-  for (const order of orders) {
-    if (order.matched_transaction_id || !PAYING_STATUSES.has(order.status)) continue
-    const own = nearest(
-      debits.filter((debit) => !taken.has(debit.id) && leftFrom(order, debit) && sameAmount(debit, order) && debitInExecutionWindow(debit, order)),
-      order.requested_execution_date,
-    )
-    if (!own) continue
-    taken.add(own.id)
-    debited.add(payKey(order))
-  }
-  return {
-    debits: debits.filter((debit) => !taken.has(debit.id)),
-    unpaid: orders.filter((order) => order.salary_run_id && !debited.has(payKey(order))),
-  }
-}
-
-/** Whether the row left the payment's account, where both are known. On another one it may be the transfer that brings the money for the salary here. */
-function leftFrom(payment: Pick<SalaryPayment, 'cash_account_id'>, debit: BankRow): boolean {
-  return debit.cash_account_id === null || payment.cash_account_id === null || debit.cash_account_id === payment.cash_account_id
+  const { left, debited } = withoutPaymentsDebits(debits, orders)
+  const paid = new Set(debited.map(payKey))
+  return { debits: left, open, returns, unpaid: orders.filter((order) => order.salary_run_id && !paid.has(payKey(order))) }
 }
 
 /** Whether a bank row may be this salary's payout: its amount, from its account, around its payday or the day its payment asks for. */
