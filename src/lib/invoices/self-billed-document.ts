@@ -45,6 +45,19 @@ export interface SelfBilledDocumentInvoice {
 const UNDONE_STATUSES: ReadonlySet<string> = new Set(['credited', 'cancelled'])
 
 /**
+ * The verifikat a självfaktura's registration posted, or null (not a
+ * självfaktura, or nothing posted yet). What sits on it is the invoice's
+ * underlag, whichever way it got there: the invoice's list reads it
+ * (lib/invoices/invoice-underlag.ts), credited or not, since a credit takes
+ * nothing off the verifikat.
+ */
+export function selfBilledRegistrationVoucherId(invoice: SelfBilledDocumentInvoice): string | null {
+  if (invoice.is_self_billed !== true) return null
+  if ((invoice.document_type ?? 'invoice') !== 'invoice') return null
+  return invoice.journal_entry_id || null
+}
+
+/**
  * The verifikat a självfaktura's own document goes onto, or null when an
  * upload stays a reference. `creditNoteStands`: a credit note that is not
  * cancelled references the invoice.
@@ -53,9 +66,7 @@ export function selfBilledDocumentVoucherId(
   invoice: SelfBilledDocumentInvoice,
   credit: { creditNoteStands: boolean },
 ): string | null {
-  if (invoice.is_self_billed !== true) return null
-  if ((invoice.document_type ?? 'invoice') !== 'invoice') return null
   if (invoice.status && UNDONE_STATUSES.has(invoice.status)) return null
   if (credit.creditNoteStands) return null
-  return invoice.journal_entry_id || null
+  return selfBilledRegistrationVoucherId(invoice)
 }

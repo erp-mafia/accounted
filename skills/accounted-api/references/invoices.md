@@ -2439,10 +2439,10 @@ Example response `200`:
 
 ### `GET /api/v1/companies/{companyId}/invoices/{id}/underlag`
 
-**List the archived documents a customer invoice rests on (its underlag), oldest link first.**
+**List the archived documents a customer invoice rests on (its underlag).**
 `scope:invoices:read · risk:low · idempotent`
 
-Each row names the document, its own verifikat (journal_entry_id, voucher) when it has one, and when it was linked. Underlag is internal: it is never sent with the invoice. Files that go out with the invoice are its Bilagor (attachment_document_ids on the send endpoints).
+Each row names the document, its own verifikat (journal_entry_id, voucher) when it has one, and when it was linked, oldest link first. A received self-billed invoice (is_self_billed) also lists, first, what sits on the verifikat its registration posted (on_registration_voucher true): put the customer's PDF there and it is the invoice's underlag, with no link needed. Underlag is internal: it is never sent with the invoice. Files that go out with the invoice are its Bilagor (attachment_document_ids on the send endpoints).
 
 **Use when:** The end customer asks what an invoiced line rests on, or you need the documents filed behind an invoice.
 **Do not use for:** The files emailed with the invoice (attachment_document_ids on POST /invoices/{id}/send) or a verifikat's own underlag (GET /documents?journal_entry_id=).
@@ -2460,7 +2460,7 @@ Response `200`:
 {
   data: {
     invoice_id: string,
-    underlag: { document_id: string, file_name: string, mime_type: string | null, file_size_bytes: number | null, journal_entry_id: string | null, voucher: string | null, document_created_at: string | null, attached_at: string }[]
+    underlag: { document_id: string, file_name: string, mime_type: string | null, file_size_bytes: number | null, journal_entry_id: string | null, voucher: string | null, document_created_at: string | null, attached_at: string, on_registration_voucher: boolean }[]
   },
   meta: {
     request_id: string,
@@ -2488,7 +2488,8 @@ Example response `200`:
         "journal_entry_id": "9a7e…",
         "voucher": "B14",
         "document_created_at": "2026-10-02T08:12:44Z",
-        "attached_at": "2026-11-06T13:05:10Z"
+        "attached_at": "2026-11-06T13:05:10Z",
+        "on_registration_voucher": false
       }
     ]
   },
@@ -2542,7 +2543,7 @@ Response `200`:
   data: {
     invoice_id: string,
     attached_document_ids: string[],
-    underlag: { document_id: string, file_name: string, mime_type: string | null, file_size_bytes: number | null, journal_entry_id: string | null, voucher: string | null, document_created_at: string | null, attached_at: string }[]
+    underlag: { document_id: string, file_name: string, mime_type: string | null, file_size_bytes: number | null, journal_entry_id: string | null, voucher: string | null, document_created_at: string | null, attached_at: string, on_registration_voucher: boolean }[]
   },
   meta: {
     request_id: string,
@@ -2573,7 +2574,8 @@ Example response `200`:
         "journal_entry_id": "9a7e…",
         "voucher": "B14",
         "document_created_at": "2026-10-02T08:12:44Z",
-        "attached_at": "2026-11-06T13:05:10Z"
+        "attached_at": "2026-11-06T13:05:10Z",
+        "on_registration_voucher": false
       }
     ]
   },
@@ -2591,13 +2593,14 @@ Example response `200`:
 **Remove one document from a customer invoice's underlag.**
 `scope:invoices:write · risk:low · idempotent · dry-run · reversible`
 
-Removes only the link, in any state of the invoice: the document stays in the archive and keeps its own verifikat link. Dry-runnable.
+Removes only the link, in any state of the invoice: the document stays in the archive and keeps its own verifikat link. A document on the verifikat a received self-billed invoice was registered with (on_registration_voucher true) is still listed afterwards, since it stays on that verifikat. Dry-runnable.
 
 **Use when:** A document was linked to the wrong invoice.
 **Do not use for:** Deleting the document (DELETE /documents/{id}) or removing a file the invoice was sent with (fixed once sent).
 
 **Pitfalls:**
 - A document that is not underlag of the invoice is 404 INVOICE_UNDERLAG_NOT_FOUND.
+- So is one listed only because it sits on the self-billed invoice's own verifikat: there is no link to remove.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
