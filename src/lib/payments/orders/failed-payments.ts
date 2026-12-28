@@ -429,10 +429,13 @@ export async function listPaymentsInStoppedSignings(supabase: SupabaseClient, co
 }
 
 /**
- * The payments whose salary has not gone out, one per employee and run: those
- * the two lists above ask for in Att göra, for the salary runs to say the
- * same. A run's own status cannot say it: booking a run marks it paid,
- * whatever became of its payments.
+ * The payments whose salary has not gone out, one per employee and run: the
+ * bank refused the payment, it was cancelled there, or it was left unsigned in
+ * a signing that stopped. They are those the two lists above ask for in Att
+ * göra, for as long as they do, for the salary runs to say the same. A run's
+ * own status cannot say it: booking a run marks it paid, whatever became of
+ * its payments. What is left to pay of a corrected run waits on its last
+ * correction, which has a row of its own there (CorrectedSalary), not here.
  *
  * Throws on a failed read.
  */

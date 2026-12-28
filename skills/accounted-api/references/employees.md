@@ -2566,7 +2566,7 @@ Example response `200`:
 **The month's payroll as a checklist: what is done, what is next, who acts and by when.**
 `scope:payroll:read · risk:low · idempotent`
 
-Returns the payroll month in progress: the oldest salary run of the last months whose payroll is not finished (booked with its AGI filed), else the next month with no run yet. Seven steps in order: inputs (absence, vacation and hours employees reported through their own login wait for a decision), calculate, approve (by the banking day before payday, so the pay reaches the employees on the day), payslips (sent before the pay, so an employee can point out a missed day while the run can still be unapproved), pay, agi (the arbetsgivardeklaration of the payout month, with the day its tax and avgifter are due; done with Skatteverket's kvittens, or when the month was marked as filed outside Accounted after the pay went out) and book. next_step is the first step not done. waiting counts what waits on the employer from the employees, and how many employees report through a login of their own.
+Returns the payroll month in progress: the oldest salary run of the last months whose payroll is not finished (booked with its AGI filed), else the next month with no run yet. Seven steps in order: inputs (absence, vacation and hours employees reported through their own login wait for a decision), calculate, approve (by the banking day before payday, so the pay reaches the employees on the day), payslips (sent before the pay, so an employee can point out a missed day while the run can still be unapproved), pay (attention while the bank payment of a salary is stopped, also on a run marked as paid or booked; run.salaries_not_paid_out says how many), agi (the arbetsgivardeklaration of the payout month, with the day its tax and avgifter are due; done with Skatteverket's kvittens, or when the month was marked as filed outside Accounted after the pay went out) and book. next_step is the first step not done; on a run marked as paid or booked the agi comes before a stopped pay, because it has its day. waiting counts what waits on the employer from the employees, and how many employees report through a login of their own.
 
 **Use when:** Running the month: start here to know what to do next, and come back after each step.
 **Do not use for:** A run's figures: accounted_get_salary_run. The list of runs: accounted_list_salary_runs.
@@ -2585,7 +2585,7 @@ Response `200`:
   data: {
     period: { period_year: number, period_month: number },
     payment_date: string,
-    run: { salary_run_id: string, status: string, calculation: "not_calculated" | "stale" | "current" } | null,
+    run: { salary_run_id: string, status: string, calculation: "not_calculated" | "stale" | "current", salaries_not_paid_out: number } | null,
     steps: { key: "inputs" | "calculate" | "approve" | "payslips" | "pay" | "agi" | "book", state: "done" | "current" | "attention" | "upcoming", actor: "you" | "employees" | "accounted", due_date: string | null }[],
     next_step: "inputs" | "calculate" | "approve" | "payslips" | "pay" | "agi" | "book" | null,
     waiting: { absence_requests: number, worked_hours_reports: number, pay_input_reports: number, employees_with_login: number },
@@ -2615,7 +2615,8 @@ Example response `200`:
     "run": {
       "salary_run_id": "7e2a…",
       "status": "draft",
-      "calculation": "stale"
+      "calculation": "stale",
+      "salaries_not_paid_out": 0
     },
     "steps": [
       {

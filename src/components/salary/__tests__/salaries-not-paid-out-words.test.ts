@@ -1,11 +1,12 @@
 /**
  * What a person reads of a salary that never left the bank, from the rows of
  * its payment to the words: on the run page (GET /api/payments/orders and the
- * section it fills) and in the list of runs (GET /api/salary/runs). By their
- * status alone both runs read as if all was well: one is booked, and the
- * payments of the other have been sent to the bank.
+ * section it fills), in the list of runs (GET /api/salary/runs) and in the
+ * checklist above it (GET /api/salary/cycle). By their status alone both runs
+ * read as if all was well: one is booked, and the payments of the other have
+ * been sent to the bank.
  */
-import { createElement } from 'react'
+import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createTranslator, NextIntlClientProvider } from 'next-intl'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,8 +19,11 @@ vi.mock('@/lib/company/context', () => ({ getActiveCompanyId: vi.fn().mockResolv
 
 import { requireAuth } from '@/lib/auth/require-auth'
 import { GET as listPayments } from '@/app/api/payments/orders/route'
+import { GET as readCycle } from '@/app/api/salary/cycle/route'
 import { GET as listRuns } from '@/app/api/salary/runs/route'
 import type { PaymentOrder } from '@/components/payments/payments-client'
+import type { PayrollCycle } from '@/lib/salary/payroll-cycle'
+import { PayrollCycleChecklist } from '../PayrollCycleSection'
 import { salariesNotPaidOut, SalaryBankPaymentSection } from '../SalaryBankPaymentSection'
 
 type Row = Record<string, unknown>
@@ -34,7 +38,11 @@ const event = (order: string | null, signing: string | null, type: string, at: s
   id: `${type}-${order}-${at}`, company_id: COMPANY, payment_order_id: order, batch_id: signing, event_type: type, to_status: null, detail: {}, occurred_at: at, ...overrides,
 })
 
-/** What the run page says under Betala via banken, and what the list says beside the run's status. */
+/** In Swedish, with | for what stands between two texts. */
+const words = (element: ReactElement) =>
+  renderToStaticMarkup(createElement(NextIntlClientProvider, { locale: 'sv', messages: sv, timeZone: 'Europe/Stockholm' } as never, element)).replace(/(<[^>]*>)+/g, '|')
+
+/** What the run page says under Betala via banken, what the list says beside the run's status, and what the checklist says. */
 async function read(run: Row, payments: Row[], signing: Row, events: Row[]) {
   const roster = payments.map(({ id, employee_id }) => ({ id: `row-${id}`, company_id: COMPANY, salary_run_id: RUN, employee_id: String(employee_id), net_salary: 28291, tax_withheld: 9000, tax_withheld_override: null }))
   const { supabase } = createRowsMockSupabase({
@@ -52,11 +60,15 @@ async function read(run: Row, payments: Row[], signing: Row, events: Row[]) {
   const orders = await get<PaymentOrder[]>(listPayments, `/api/payments/orders?salary_run_id=${RUN}`)
   const bank = { available: true, orders, live: orders.filter((order) => !order.ended_at_bank), earlierToPay: [], earlierSettled: [], earlierUnsettled: false, reload: () => undefined }
   const section = createElement(SalaryBankPaymentSection, { payments: bank, notPaidOut: salariesNotPaidOut(bank, roster), canPay: true, payButton: run.status !== 'approved', onPay: () => undefined })
-  const page = renderToStaticMarkup(createElement(NextIntlClientProvider, { locale: 'sv', messages: sv, timeZone: 'Europe/Stockholm' } as never, section))
 
   const [listed] = await get<Array<{ salaries_not_paid_out?: number }>>(listRuns, '/api/salary/runs')
   const t = createTranslator({ locale: 'sv', messages: sv, namespace: 'salary' })
-  return { page, list: listed.salaries_not_paid_out ? t('run_payments_stopped', { count: listed.salaries_not_paid_out }) : null }
+  const cycle = await get<PayrollCycle>(readCycle, '/api/salary/cycle')
+  return {
+    page: words(section),
+    list: listed.salaries_not_paid_out ? t('run_payments_stopped', { count: listed.salaries_not_paid_out }) : null,
+    checklist: words(createElement(PayrollCycleChecklist, { cycle, onStartRun: () => undefined, canWrite: true })),
+  }
 }
 
 beforeEach(() => {
@@ -72,12 +84,13 @@ describe('a salary that never left the bank', () => {
     const refused = payment('anna', 'Anna Exempel', {
       status: 'failed', provider_error_code: 'SWEDBANK_CLEARING_FIVE_DIGITS', requested_execution_date: '2026-11-26', created_at: '2026-11-25T09:00:00Z', updated_at: '2026-11-25T09:05:00Z',
     })
-    const { page, list } = await read({ status: 'booked', payment_date: '2026-11-25', paid_at: '2026-11-25T08:00:00Z' }, [refused], { id: 'signing-1', status: 'failed' }, [
+    const { page, list, checklist } = await read({ status: 'booked', payment_date: '2026-11-25', paid_at: '2026-11-25T08:00:00Z' }, [refused], { id: 'signing-1', status: 'failed' }, [
       event('anna', 'signing-1', 'submitted', '2026-11-25T09:04:00Z', { to_status: 'submitted' }),
       event('anna', null, 'error', '2026-11-25T09:05:00Z', { to_status: 'failed', detail: { code: 'SWEDBANK_CLEARING_FIVE_DIGITS' } }),
     ])
     for (const said of ['En lön har inte betalats ut via banken.', 'Swedbanks clearingnummer som börjar med 8 har fem siffror', 'Misslyckad', 'Betala igen']) expect(page).toContain(said)
     expect(list).toBe('1 betalning stoppad')
+    expect(checklist).toContain('|Betala ut| · |1 betalning stoppad|Du|Öppna lönekörningen|')
   })
 
   it('is told on a run whose payments the bank would not let anybody sign, and none of them reads I betalning', async () => {
@@ -89,7 +102,7 @@ describe('a salary that never left the bank', () => {
         requested_execution_date: '2026-11-24', approved_at: '2026-11-20T09:00:00Z', created_at: '2026-11-20T08:55:00Z', updated_at: '2026-11-27T09:00:00Z',
       }),
     )
-    const { page, list } = await read({ status: 'approved', payment_date: '2026-11-25' }, payments, { id: 'signing-1', status: 'failed' }, [
+    const { page, list, checklist } = await read({ status: 'approved', payment_date: '2026-11-25' }, payments, { id: 'signing-1', status: 'failed' }, [
       event(null, 'signing-1', 'signing_started', '2026-11-20T09:02:00Z'),
       event(null, 'signing-1', 'error', '2026-11-20T09:03:00Z', { detail: { code: reason, stage: 'signing' } }),
       ...payments.flatMap(({ id, provider_payment_id }) => [
@@ -100,5 +113,6 @@ describe('a salary that never left the bank', () => {
     for (const said of ['2 lönebetalningar signerades aldrig', 'Avbryt dem under Betalningar.', 'Inte signerad 2026-11-20: Behörighet saknas för Open Banking.', 'Signeringen avbröts']) expect(page).toContain(said)
     expect(page).not.toContain('I betalning')
     expect(list).toBe('2 betalningar stoppade')
+    expect(checklist).toContain('|Betala ut| · |2 betalningar stoppade|Du|Öppna lönekörningen|')
   })
 })

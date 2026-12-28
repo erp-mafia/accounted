@@ -1,6 +1,6 @@
 /**
- * How many salaries of each run have not gone out, for the list of runs: what
- * the run page tells in full of the same payments
+ * How many salaries of each run have not gone out, for the list of runs and
+ * the month's checklist: what the run page tells in full of the same payments
  * (listSalaryPaymentsNotPaidOut), and the run's status cannot say.
  */
 
@@ -24,12 +24,13 @@ export async function countSalariesNotPaidOut(
   supabase: SupabaseClient,
   companyId: string,
   runs: ReadonlyArray<{ id: string; status: string }>,
+  today?: string,
 ): Promise<ReadonlyMap<string, number>> {
   const counts = new Map<string, number>()
   const payable = new Set(runs.filter((run) => PAYABLE_STATUSES.has(run.status)).map((run) => run.id))
   if (payable.size === 0) return counts
 
-  const payments = (await listSalaryPaymentsNotPaidOut(supabase, companyId, correctedSalariesToSettle)).filter((order) => payable.has(order.salary_run_id))
+  const payments = (await listSalaryPaymentsNotPaidOut(supabase, companyId, correctedSalariesToSettle, today)).filter((order) => payable.has(order.salary_run_id))
   const ended = payments.filter((order) => ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(order.status))
   const roster =
     ended.length === 0
