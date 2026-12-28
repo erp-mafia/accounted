@@ -2085,6 +2085,15 @@ export interface Invoice {
 
   /** Per-invoice öresavrundning override: the printed Att betala and the issue verifikat's 1510 and 3740. null = inherit company_settings.ore_rounding. */
   ore_rounding: boolean | null
+  /**
+   * The öresavrundning a partial credit note takes back from its original
+   * (creditedOreRounding, migration 20261229060000), signed as its total:
+   * -0,25 on the one that credits the last of 999,75 invoiced as 1 000. Null
+   * when it takes none back, and on every other document; at most one credit
+   * note per invoice has it. getDisplayTotal prints it. Optional in TS for
+   * pre-migration fixtures.
+   */
+  credited_ore_rounding?: number | null
 
   // VAT
   vat_treatment: VatTreatment

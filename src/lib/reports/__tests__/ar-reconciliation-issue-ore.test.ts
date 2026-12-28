@@ -253,6 +253,148 @@ describe('kundreskontra and 1510 with the öresavrundning booked at issue', () =
   })
 })
 
+describe('a rounded invoice credited in parts', () => {
+  /** A credit of part of F-1, or with `mirror` the last of it, which takes the öre back. */
+  function credit(books: Books, id: string, net: number, vat: number, mirror = 0, date = '2026-03-05') {
+    post(books, `je-${id}`, buildCreditNoteLines(source(id, -net, -vat), 'aktiebolag', 'A-1', mirror ? { oreRounding: { mirror } } : {}), date)
+    books.invoices.push({
+      id, invoice_number: id, customer_id: 'cust-1', invoice_date: date, due_date: date,
+      status: 'sent', total: -roundOre(net + vat), paid_amount: 0, currency: 'SEK', deduction_total: 0,
+      credited_invoice_id: 'F-1', journal_entry_id: `je-${id}`,
+    })
+  }
+  const set = (books: Books, id: string, row: Record<string, unknown>) =>
+    Object.assign(books.invoices.find((inv) => inv.id === id)!, row)
+  /** The credit note's credit paid back: what 1510 carries for it, and its own total settled. */
+  function refund(books: Books, id: string, amount: number) {
+    post(books, `je-refund-${id}`, [
+      { account_number: '1510', debit_amount: amount, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: amount },
+    ], '2026-03-25')
+    set(books, id, { paid_amount: books.invoices.find((inv) => inv.id === id)!.total })
+  }
+  /** 999,75 issued as 1 000: 799,80 + 199,95 and 0,25 on 3740. */
+  function rounded(row: Record<string, unknown> = {}): Books {
+    const books = emptyBooks()
+    issue(books, source('F-1', 799.8, 199.95), true, row)
+    return books
+  }
+  // 299,93 of it, then the other 699,82.
+  const first = (books: Books) => credit(books, 'KR-F-1-1', 239.94, 59.99)
+  const last = (books: Books) => credit(books, 'KR-F-1-2', 559.86, 139.96, 0.25)
+  /** Both sides of the tie-out, each from its own source, at `expected`. */
+  async function both(books: Books, expected: number) {
+    const result = await reconcile(books)
+    expect({ ledger: result.account_1510_balance, reskontra: result.ar_ledger_total }).toEqual({ ledger: expected, reskontra: expected })
+  }
+
+  it('unpaid: the rest is what 1510 carries, then nothing', async () => {
+    const books = rounded()
+    first(books)
+    await both(books, 700.07)
+    const { entries } = await generateARLedger(supabase, 'company-1')
+    expect(entries[0].invoices).toEqual([expect.objectContaining({ invoice_id: 'F-1', outstanding: 700.07 })])
+
+    last(books)
+    set(books, 'F-1', { status: 'credited' })
+    await both(books, 0)
+  })
+
+  it('the rest paid, in one payment or two: nothing is left', async () => {
+    const books = rounded()
+    first(books)
+    pay(books, 'je-pay-1', 200, 200)
+    set(books, 'F-1', { status: 'partially_paid', paid_amount: 200 })
+    await both(books, 500.07)
+
+    // The bank gets 500; 1510 gives up the 500,07 it carries.
+    pay(books, 'je-pay-2', 500, 500.07)
+    set(books, 'F-1', { status: 'paid', paid_amount: 699.82 })
+    await both(books, 0)
+  })
+
+  it('the rest paid and then credited: 700,07 is the customer\'s to get back, then nothing', async () => {
+    const books = rounded({ status: 'paid', paid_amount: 699.82 })
+    first(books)
+    pay(books, 'je-pay', 700.07, 700.07)
+    await both(books, 0)
+
+    last(books)
+    set(books, 'F-1', { status: 'credited' })
+    await both(books, -700.07)
+    refund(books, 'KR-F-1-2', 700.07)
+    await both(books, 0)
+  })
+
+  it('paid at 1 000 and credited in two: 299,93 and 700,07 back, the 1 000 that came in', async () => {
+    const books = rounded({ status: 'paid', paid_amount: 999.75 })
+    pay(books, 'je-pay', 1000, 1000)
+    first(books)
+    await both(books, -299.93)
+    refund(books, 'KR-F-1-1', 299.93)
+    await both(books, 0)
+
+    last(books)
+    set(books, 'F-1', { status: 'credited' })
+    await both(books, -700.07)
+    refund(books, 'KR-F-1-2', 700.07)
+    await both(books, 0)
+  })
+
+  it('the payment reversed after the credit: the rest is open again, or all of it once the credit was paid back', async () => {
+    const reversed = (books: Books) => {
+      post(books, 'je-storno', [
+        { account_number: '1510', debit_amount: 1000, credit_amount: 0 },
+        { account_number: '1930', debit_amount: 0, credit_amount: 1000 },
+      ], '2026-03-28')
+      set(books, 'F-1', { status: 'sent', paid_amount: 0 })
+    }
+    const open = rounded({ status: 'paid', paid_amount: 999.75 })
+    pay(open, 'je-pay', 1000, 1000)
+    first(open)
+    reversed(open)
+    await both(open, 700.07)
+
+    const paidBack = rounded({ status: 'paid', paid_amount: 999.75 })
+    pay(paidBack, 'je-pay', 1000, 1000)
+    first(paidBack)
+    refund(paidBack, 'KR-F-1-1', 299.93)
+    reversed(paidBack)
+    await both(paidBack, 1000)
+  })
+
+  it('rounded down, the last credit of whole kronor: 699,60 and then nothing', async () => {
+    // 1 000,40 issued as 1 000; 300,40 credited, then 700,00 with 0,40 less off 1510.
+    const books = emptyBooks()
+    issue(books, source('F-1', 800.32, 200.08), true)
+    credit(books, 'KR-F-1-1', 240.32, 60.08)
+    await both(books, 699.6)
+    credit(books, 'KR-F-1-2', 560, 140, -0.4)
+    set(books, 'F-1', { status: 'credited' })
+    await both(books, 0)
+  })
+
+  it('an invoice issued at its exact total, credited in part: the exact rest', async () => {
+    const books = emptyBooks()
+    issue(books, source('F-1', 799.8, 199.95), false)
+    first(books)
+    await both(books, 699.82)
+  })
+
+  it('as of a day between the credit and the payment: what 1510 carried that day', async () => {
+    const books = rounded({ status: 'paid', paid_amount: 699.82, paid_at: '2026-03-20T09:00:00Z' })
+    first(books)
+    pay(books, 'je-pay', 700.07, 700.07, '2026-03-20')
+    books.invoice_payments.push({ id: 'pay-1', invoice_id: 'F-1', amount: 699.82, payment_date: '2026-03-20', journal_entry_id: 'je-pay' })
+    tables = books as unknown as ReskontraTables
+
+    expect((await generateARLedger(supabase, 'company-1', '2026-03-10')).total_outstanding).toBe(700.07)
+    expect(receivableBalance(books, '2026-03-10')).toBe(700.07)
+    expect((await generateARLedger(supabase, 'company-1', '2026-03-31')).total_outstanding).toBe(0)
+    expect(receivableBalance(books, '2026-03-31')).toBe(0)
+  })
+})
+
 describe('a mirrored kreditfaktura used against another invoice (link_invoice_to_voucher)', () => {
   /** A paid 999,75 issued as 1 000, then credited: the customer is owed 1 000 on 1510. */
   function creditOfPaid(books: Books) {

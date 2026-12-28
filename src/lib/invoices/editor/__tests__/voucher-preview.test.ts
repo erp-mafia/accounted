@@ -372,27 +372,37 @@ describe('proposeCreditNoteSendLines', () => {
     expect(lines.some((l) => l.account_number === '3740')).toBe(false)
   })
 
-  // A partial credit books its chosen rows at their exact amounts and never
-  // mirrors an öre (an original whose issue booked one is not partly credited).
-  it('a partial credit: only the chosen quantity at its exact amounts, no 3740 row', () => {
+  // A partial credit books its chosen rows at their exact amounts; the credit
+  // page passes the öre its original booked only for the one that takes the
+  // last of it (creditedOreRounding).
+  const partOf = (quantity: number, issueOre?: number) => {
     const o = rounded()
     const hours = { ...o.items[0], quantity: 53, unit_price: 1050, line_total: 55650, vat_amount: 13912.5 }
     const paid = { ...o, status: 'paid' as const, subtotal: 55650, vat_amount: 13912.5, total: 69562.5, items: [hours] }
-    const plan = planPartialCredit(paid, [{ line_id: 'item-1', quantity: 4.5 }], [])
+    const plan = planPartialCredit(paid, [{ line_id: 'item-1', quantity }], [])
     if (!plan.ok) throw new Error(plan.code)
-
-    const lines = proposeCreditNoteSendLines(paid, {
+    return proposeCreditNoteSendLines(paid, {
       entityType: 'aktiebolag',
       today: '2026-10-05',
-      issueOre: 0.5,
+      issueOre,
       partial: { plan, invoiceNumber: 'KR-1043-1' },
     })
+  }
 
-    expect(amounts(lines)).toEqual([
+  it('a partial credit: only the chosen quantity at its exact amounts, no 3740 row', () => {
+    expect(amounts(partOf(4.5))).toEqual([
       ['3001', '4725', ''],
       ['2611', '1181.25', ''],
       ['1510', '', '5906.25'],
     ])
+  })
+
+  it('the partial credit that takes all of a rounded original: Cr 1510 what it put there, Dr 3740 the öre', () => {
+    // 69 562,50 issued as 69 563.
+    const byAccount = Object.fromEntries(partOf(53, 0.5).map((l) => [l.account_number, l]))
+    expect(byAccount['1510'].credit_amount).toBe('69563')
+    expect(byAccount['3740'].debit_amount).toBe('0.5')
+    expect(byAccount['2611'].debit_amount).toBe('13912.5')
   })
 })
 

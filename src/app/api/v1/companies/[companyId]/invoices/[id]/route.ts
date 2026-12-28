@@ -134,6 +134,10 @@ const InvoiceDetail = z.object({
   // The invoice's rounding choice. Frozen when it is issued; null only on a
   // draft (it follows the company setting until issued).
   ore_rounding: z.boolean().nullable().optional(),
+  // On the partial credit note that credits the last of its invoice: the
+  // öresavrundning of the invoice it takes back. Null when it takes none
+  // back, and on any other document.
+  credited_ore_rounding: z.number().nullable().optional(),
   remaining_amount: z.number(),
   // The reference the invoice asks the payer to quote, as its PDF prints it
   // (crm#1886): ocr = the digits of invoice_number plus a Luhn check digit,

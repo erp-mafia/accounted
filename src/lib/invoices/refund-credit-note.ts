@@ -76,6 +76,8 @@ export interface RefundCreditNoteRow {
   vat_treatment: Invoice['vat_treatment']
   journal_entry_id?: string | null
   deduction_total?: number | null
+  /** The öresavrundning it takes back from its original: what its verifikat booked is read when set (readCreditNoteBookedOre). */
+  credited_ore_rounding?: number | null
   default_dimensions?: unknown
   /** The account the customer paid to (the original's payee): the refund's default. */
   payment_cash_account_id?: string | null

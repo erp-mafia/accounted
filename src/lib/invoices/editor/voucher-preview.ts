@@ -218,15 +218,15 @@ export function proposeCreditNoteSendLines(
     entityType: EntityType
     today: string
     /**
-     * The öresavrundning the original's issue verifikat booked, or will book
-     * when the credit books it first (creditPreviewIssueOre): the full credit
-     * mirrors exactly that. 0 or absent: the exact amounts.
+     * The öresavrundning a full credit mirrors: what the original's issue
+     * verifikat booked, or will book when the credit books it first
+     * (creditPreviewIssueOre). For a partial credit the öre it takes back
+     * (creditedOreRounding). 0 or absent: the exact amounts.
      */
     issueOre?: number
     /**
      * A partial credit (partial-credit.ts): its rows for their quantities,
-     * under its own number. It reverses its exact amounts, so issueOre is
-     * not read.
+     * under its own number.
      */
     partial?: { plan: Extract<PartialCreditPlan, { ok: true }>; invoiceNumber: string }
   },
@@ -241,7 +241,7 @@ export function proposeCreditNoteSendLines(
     ? partialCreditNoteItems('credit-preview', partial.plan)
     : original.items.map((item) => buildCreditNoteItem('credit-preview', item))
   const items = rows.map((row, index) => ({ ...row, id: `credit-${index}` }) as InvoiceItem)
-  const issueOre = partial ? 0 : options.issueOre
+  const { issueOre } = options
   try {
     return proposeSendLines({
       invoice: {

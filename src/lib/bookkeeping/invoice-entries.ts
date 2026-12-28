@@ -6,6 +6,7 @@ import { coerceDimensionsBag } from './dimension-resolver'
 import { clearedSek, creditNoteIssueOre, fetchOreRoundingAccountOff, statedSettlement } from './ledger-carried-sek'
 import { bookedOreRounding, fxDifferenceLine, oreRoundingLine, oreSettlementResidual } from './ore-rounding'
 import { invoiceCustomerShare } from './customer-share'
+import { partlyCredited } from './invoice-open-amount'
 import { getDisplayTotal, hasOreToRound } from './invoice-rounding'
 import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
@@ -384,17 +385,19 @@ export function buildInvoicePaymentLines(
   // On the settlement of a kronor remainder in whole kronor while 1510 still
   // carries the issue's öre (a part payment paid them), there is nothing to
   // round: the customer pays the kronor left, 1510 gives up what it carries
-  // and 3740 takes the gap, only öresavrundning (inside the öre band). A
-  // remainder with öre keeps the rounded figure 1510 carries on the bank, as
-  // before.
-  const wholeKronorLeft =
+  // and 3740 takes the gap, only öresavrundning (inside the öre band). So
+  // does the rest of an invoice credited in part, with öre or without: the
+  // exact rest is what the invoice asks for then (invoiceAmountDue). Any
+  // other remainder with öre keeps the rounded figure 1510 carries on the
+  // bank, as before.
+  const exactRest =
     invoice.carried_sek != null &&
     !kronorPart &&
     isKronorCurrency(invoice.currency) &&
     !exchangeRateDifference &&
-    Number.isInteger(roundOre(paymentAmount ?? outstanding)) &&
+    (Number.isInteger(roundOre(paymentAmount ?? outstanding)) || partlyCredited(invoice)) &&
     oreSettlementResidual(bookedSekAmount, paymentAmount ?? outstanding) !== 0
-  const settled = wholeKronorLeft
+  const settled = exactRest
     ? { bankSek: roundOre(paymentAmount ?? outstanding), gainSek: 0 }
     : statedSettlement({
         cleared: bookedSekAmount,
@@ -415,7 +418,7 @@ export function buildInvoicePaymentLines(
     { account_number: '1510', debit_amount: 0, credit_amount: roundOre(bookedSekAmount), line_description: desc },
   ]
   if (gainSek !== 0) lines.push(fxDifferenceLine(gainSek))
-  const ore = wholeKronorLeft || statedOre !== 0 ? oreSettlementResidual(bookedSekAmount, bankSek) : 0
+  const ore = exactRest || statedOre !== 0 ? oreSettlementResidual(bookedSekAmount, bankSek) : 0
   if (ore !== 0) lines.push(oreRoundingLine(ore, 'customer'))
 
   if (defaultDimensions) {
@@ -513,8 +516,9 @@ export async function createInvoicePaymentJournalEntry(
  *
  * A full credit mirrors exactly the öresavrundning its original booked, at
  * issue or when it was paid (creditNoteIssueOre, read from the ledger), so
- * the pair nets to zero on 1510 and 3740; an original that booked none, and a
- * credit of part of an original, are credited at the exact amounts.
+ * the pair nets to zero on 1510 and 3740; an original that booked none is
+ * credited at the exact amounts. A partial credit books what it prints: its
+ * exact amounts, and the öre it takes back (credited_ore_rounding).
  */
 export async function createCreditNoteJournalEntry(
   supabase: SupabaseClient,

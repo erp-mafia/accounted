@@ -38,9 +38,9 @@ export interface ProposeSendLinesInput {
   /**
    * The öresavrundning the issue books (IssueOreRounding), as the server
    * decides it: for an invoice its own choice, else the company setting; for
-   * a full kreditfaktura { mirror } with exactly the öre its original's issue
-   * verifikat booked (creditNoteIssueOre). Absent: the stated total, and a
-   * 3740 row only for öre that total already holds (headerOreRounding).
+   * a kreditfaktura { mirror } with exactly the öre it takes back
+   * (creditNoteIssueOre). Absent: the stated total, and a 3740 row only for
+   * öre that total already holds (headerOreRounding).
    */
   oreRounding?: IssueOreRounding
 }

@@ -9,8 +9,9 @@ import { creditNoteBookedOre } from '@/lib/invoices/credit-note-refund-plan'
  * (readLiveVoucherLines). The refund door and its dialog ask here, so both
  * pay back the same figure.
  *
- * Only a kronor credit note with öre in its total can have booked an
- * öresavrundning; any other costs no read. A verifikat that is not live
+ * Only a kronor credit note with öre in its total, or one that takes back its
+ * original's (credited_ore_rounding), can have booked an öresavrundning; any
+ * other costs no read. A verifikat that is not live
  * (reversed with no single correction) answers 0: the refund then pays back
  * the credit note's own figure, as it always did. Throws on a read error.
  * Browser-safe: the dialog reads with the browser client.
@@ -22,6 +23,7 @@ export async function readCreditNoteBookedOre(
     total: number | string | null
     currency?: string | null
     journal_entry_id?: string | null
+    credited_ore_rounding?: number | null
   },
 ): Promise<number> {
   if (!creditNote.journal_entry_id || !hasOreToRound(creditNote)) return 0

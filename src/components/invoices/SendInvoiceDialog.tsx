@@ -269,8 +269,8 @@ export default function SendInvoiceDialog({
   // A kontantmetod ROT/RUT original whose Skatteverket share is not booked
   // yet: its credit reverses the customer's share alone.
   const [deductionBookedSek, setDeductionBookedSek] = useState<number | null>(null)
-  // A full kreditfaktura mirrors the öresavrundning its original's issue
-  // booked (creditNoteIssueOre), as createCreditNoteJournalEntry books it.
+  // A kreditfaktura that takes all of its original mirrors the öresavrundning
+  // booked for it (creditNoteIssueOre), as createCreditNoteJournalEntry books it.
   const [creditIssueOre, setCreditIssueOre] = useState(0)
   // 3740 switched off in the kontoplan: the issue books the exact total
   // (oreRoundingAccountOff), so the preview shows no rounding row.
