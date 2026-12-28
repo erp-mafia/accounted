@@ -13717,6 +13717,14 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
     message_sv: 'Bolagsverkets tjänst svarade med ett fel. Se detaljerna och försök igen.',
     message_en: 'The Bolagsverket API returned an error. See details for the upstream message.',
   },
+  BOLAGSVERKET_CALL_BLOCKED: {
+    httpStatus: 502,
+    message_sv:
+      'Bolagsverkets brandvägg stoppade anropet. Det beror inte på dina uppgifter. Vänta en stund och försök igen.',
+    message_en:
+      "Bolagsverket's firewall stopped the call. Nothing is wrong with the details you gave. Wait a while and try again.",
+    retryable: true,
+  },
   BOLAGSVERKET_SUBMISSION_EXISTS: {
     httpStatus: 409,
     message_sv:
