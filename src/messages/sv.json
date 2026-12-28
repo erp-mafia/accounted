@@ -3354,9 +3354,24 @@
       "external_reference": "Extern referens",
       "voucher_series": "Serie",
       "bank_transaction": "Banktransaktion",
-      "transactions": "Transaktioner"
+      "transactions": "Transaktioner",
+      "schedule_interval_months": "Intervall",
+      "schedule_day_of_month": "Dag i månaden",
+      "schedule_send_hour": "Klockslag",
+      "schedule_first_run_date": "Första faktureringsdatum",
+      "schedule_next_run_date": "Nästa faktureringsdatum",
+      "schedule_end_date": "Slutdatum",
+      "schedule_auto_send": "Skickas automatiskt",
+      "schedule_payment_terms_days": "Betalningsvillkor (dagar)",
+      "schedule_your_reference": "Er referens",
+      "schedule_our_reference": "Vår referens",
+      "schedule_status": "Status"
     },
     "preview_value": {
+      "schedule_status": {
+        "active": "Aktiv",
+        "paused": "Pausad"
+      },
       "absence_type": {
         "sick": "Sjukfrånvaro",
         "vacation": "Semester",
@@ -3419,6 +3434,10 @@
     "preview_generic_none": "Förslaget har ingen detaljerad förhandsvisning. Är du osäker på vad det gör, avvisa det och fråga assistenten.",
     "preview_change_structured": "Ändras",
     "preview_one_off_lines": "Endast på nästa faktura ({date}, exkl. moms)",
+    "preview_schedule_interval": "{months, selectordinal, =1 {Varje månad} =3 {Varje kvartal} =6 {Varje halvår} =12 {Varje år} =24 {Vartannat år} one {Var #:a månad} other {Var #:e månad}}",
+    "preview_schedule_no_end": "Tills vidare",
+    "preview_schedule_lines": "Rader på varje faktura",
+    "preview_schedule_invoice_total": "Per faktura, exkl. moms",
     "preview_line_accrue_to_period": "periodiseras till fakturans period",
     "preview_debit_account": "Debetkonto",
     "preview_credit_account": "Kreditkonto",

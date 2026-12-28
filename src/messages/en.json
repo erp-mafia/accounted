@@ -3354,9 +3354,24 @@
       "external_reference": "External reference",
       "voucher_series": "Series",
       "bank_transaction": "Bank transaction",
-      "transactions": "Transactions"
+      "transactions": "Transactions",
+      "schedule_interval_months": "Interval",
+      "schedule_day_of_month": "Day of month",
+      "schedule_send_hour": "Time of day",
+      "schedule_first_run_date": "First invoice date",
+      "schedule_next_run_date": "Next invoice date",
+      "schedule_end_date": "End date",
+      "schedule_auto_send": "Sent automatically",
+      "schedule_payment_terms_days": "Payment terms (days)",
+      "schedule_your_reference": "Your reference",
+      "schedule_our_reference": "Our reference",
+      "schedule_status": "Status"
     },
     "preview_value": {
+      "schedule_status": {
+        "active": "Active",
+        "paused": "Paused"
+      },
       "absence_type": {
         "sick": "Sick leave",
         "vacation": "Vacation",
@@ -3419,6 +3434,10 @@
     "preview_generic_none": "This proposal has no detailed preview. If you are unsure what it does, reject it and ask the assistant.",
     "preview_change_structured": "Changes",
     "preview_one_off_lines": "On the next invoice only ({date}, excl. VAT)",
+    "preview_schedule_interval": "{months, plural, =1 {Every month} =3 {Every quarter} =6 {Every six months} =12 {Every year} =24 {Every two years} other {Every # months}}",
+    "preview_schedule_no_end": "No end date",
+    "preview_schedule_lines": "Lines on every invoice",
+    "preview_schedule_invoice_total": "Per invoice, excl. VAT",
     "preview_line_accrue_to_period": "deferred to the period the invoice covers",
     "preview_debit_account": "Debit account",
     "preview_credit_account": "Credit account",

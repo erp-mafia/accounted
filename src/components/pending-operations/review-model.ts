@@ -309,6 +309,62 @@ function matchInvoiceFacts(data: Data): FactRow[][] {
 }
 
 /**
+ * A field of a recurring invoice as an approval states it, in a new one and on
+ * both sides of a change. No end date is an answer too: it runs until stopped.
+ */
+export function recurringScheduleValue(field: string, value: unknown): FactValue {
+  switch (field) {
+    case 'interval_months':
+      return { kind: 'message', key: 'preview_schedule_interval', values: { months: finite(value) ?? 1 } }
+    case 'send_hour':
+      return { kind: 'code', text: `${str(value).padStart(2, '0')}:00` }
+    case 'end_date':
+      return text(value) ? { kind: 'code', text: str(value) } : { kind: 'message', key: 'preview_schedule_no_end', values: {} }
+    case 'auto_send':
+      return { kind: 'message', key: value === true ? 'preview_yes' : 'preview_no', values: {} }
+    case 'status':
+      return { kind: 'text', text: str(value), valueKey: `preview_value.schedule_status.${str(value)}` }
+    case 'name':
+    case 'customer_name':
+      return { kind: 'text', text: str(value) }
+    default:
+      return { kind: 'code', text: str(value) }
+  }
+}
+
+/**
+ * A new recurring invoice. Once approved it bills with no further approval, so
+ * the card states when it does, for how long, whether each invoice is sent by
+ * itself, and what one comes to.
+ */
+function recurringScheduleFacts(data: Data): FactRow[][] {
+  const labels: [field: string, label: string][] = [
+    ['customer_name', 'customer_name'],
+    ['name', 'name'],
+    ['interval_months', 'schedule_interval_months'],
+    ['day_of_month', 'schedule_day_of_month'],
+    ['send_hour', 'schedule_send_hour'],
+    ['projected_first_run_date', 'schedule_first_run_date'],
+    ['end_date', 'schedule_end_date'],
+    ['auto_send', 'schedule_auto_send'],
+    ['payment_terms_days', 'schedule_payment_terms_days'],
+  ]
+  return [
+    labels
+      .filter(([field]) => field in data)
+      .map(([field, label]) => row(field, { key: `preview_field.${label}` }, recurringScheduleValue(field, data[field]))),
+    [
+      row(
+        'invoice_total',
+        { key: 'preview_schedule_invoice_total' },
+        { kind: 'money', amount: finite(data.monthly_total_excl_vat), currency: text(data.currency) ?? 'SEK' },
+        true,
+      ),
+    ],
+  ]
+}
+
+/**
  * The typed fields of the operation types whose preview is fields only (and,
  * for the ones that book, a verifikat under them): one group per block of the
  * preview. Null for a type that has no such mapping; its preview states its
@@ -354,6 +410,8 @@ export function proposalFacts(operationType: string, previewData: unknown): Fact
       return isRegisterBookedInvoiceParams(data) ? null : supplierInvoiceFacts(data)
     case 'match_transaction_invoice':
       return matchInvoiceFacts(data)
+    case 'create_recurring_schedule':
+      return recurringScheduleFacts(data)
     default:
       return null
   }
