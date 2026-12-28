@@ -1671,7 +1671,15 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
         return
       }
 
-      setParseResult(data.data)
+      // No rows with these columns: ask again. The edit step would open on the
+      // blank row of entry by hand, for a file.
+      const result: OpeningBalanceParseResult = data.data
+      if (result.rows.length === 0) {
+        setObError(t('ob_no_accounts'))
+        return
+      }
+
+      setParseResult(result)
       setEditedRows([])
       setObStep('edit')
     } catch (err) {
@@ -1682,6 +1690,8 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
   }, [obFile, t])
 
   const handleEditContinue = useCallback((rows: EditableRow[]) => {
+    // A refused booking was about the rows as they were.
+    setObError(null)
     setEditedRows(rows)
     setObStep('period')
   }, [])
@@ -1783,7 +1793,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
           withoutFile={!obFile}
           notices={parseResult ? parseResult.notices ?? legacyNotices(parseResult.warnings) : []}
           onContinue={handleEditContinue}
-          onBack={() => setObStep(needsMapping ? 'column_mapping' : 'upload')}
+          onBack={() => { setObError(null); setObStep(needsMapping ? 'column_mapping' : 'upload') }}
         />
       )}
 

@@ -45,6 +45,9 @@ interface OpeningBalanceRowEditorProps {
    *  they are: a debit and a credit row merged into one is a row with both
    *  sides, which the server refuses. */
   mergeAccounts?: boolean
+  /** Mark class 0 and 9 accounts too, as the booking of rows entered by hand
+   *  refuses them (balanceSheetOnly in lib/import/opening-balance/service.ts). */
+  balanceSheetOnly?: boolean
   /** Fires whenever rows / totals / validity change. Held in a ref internally,
    *  so it does NOT need to be referentially stable: passing an inline arrow
    *  is safe and will not cause an update-loop. */
@@ -194,6 +197,7 @@ function AccountNumberField({
 export default function OpeningBalanceRowEditor({
   initialRows,
   mergeAccounts = true,
+  balanceSheetOnly = false,
   onChange,
 }: OpeningBalanceRowEditorProps) {
   const [rows, setRows] = useState<EditableRow[]>(() => (mergeAccounts ? dedupeRows(initialRows) : initialRows))
@@ -260,12 +264,15 @@ export default function OpeningBalanceRowEditor({
         if (cls >= 3 && cls <= 8) {
           errors.push(`Resultatkonto (klass ${cls})`)
         }
+        if (balanceSheetOnly && (cls === 0 || cls === 9)) {
+          errors.push(t('ob_editor_not_balance_sheet', { cls }))
+        }
         updated.validation_errors = errors
 
         return updated
       }),
     )
-  }, [])
+  }, [balanceSheetOnly, t])
 
   const deleteRow = useCallback((id: string) => {
     setRows((prev) => prev.filter((r) => r.id !== id))

@@ -45,3 +45,34 @@ it('opening balances by hand: the blank row cannot be gone on from, two balanced
     ]),
   ).toBe(false)
 })
+
+it.each([
+  ['by hand, class 9', true, '9030', true],
+  ['by hand, class 0', true, '0100', true],
+  ['by hand, class 2', true, '2081', false],
+  ['from a file, class 9', false, '9030', false],
+])('the grid marks an account typed over 2091: %s', async (_name, withoutFile, typed, marked) => {
+  const step = await renderHook(
+    () =>
+      OpeningBalanceEditStep({
+        rows: [
+          { ...row, account_number: '1930', debit_amount: 1000, credit_amount: 0 },
+          { ...row, account_number: '2091', debit_amount: 0, credit_amount: 1000 },
+        ],
+        withoutFile,
+        onContinue: () => {},
+        onBack: () => {},
+      }),
+    undefined,
+  )
+  const props = drawn(step.current).find((el) => el.type === OpeningBalanceRowEditor)!.props as ComponentProps<typeof OpeningBalanceRowEditor>
+  const told = vi.fn()
+  const grid = await renderHook(() => OpeningBalanceRowEditor({ ...props, onChange: told }), undefined)
+  const accountField = drawn(grid.current).filter((el) => el.props.suggestions)[1]
+  await grid.act(() => accountField.props.onChange(typed))
+
+  const state = told.mock.lastCall![0]
+  expect(state.rows[1].account_number).toBe(typed)
+  expect(state.rows[1].validation_errors.length > 0).toBe(marked)
+  expect(state.canSubmit).toBe(!marked)
+})

@@ -18301,6 +18301,7 @@
     "ob_editor_col_credit": "Kredit",
     "ob_editor_total": "Summa",
     "ob_editor_difference": "Differens",
+    "ob_editor_not_balance_sheet": "Inte ett balanskonto (klass {cls})",
     "ob_editor_add_row": "Lägg till rad",
     "ob_editor_round": "Avrunda ({amount} till 2099)",
     "ob_booking": "Bokför…",
