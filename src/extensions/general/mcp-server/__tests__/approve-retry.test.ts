@@ -130,6 +130,18 @@ describe('gnubok_approve_pending_operation: a resent approval', () => {
     })
   })
 
+  it('says why, with the code and the way forward, when the operation failed at its first approval', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    const details = { salaryRunId: 'run-1', message_en: 'Correct the payroll run instead.', remediation: { description: 'Stage gnubok_correct_salary_run.' } }
+    const failed = { error: 'Rätta lönekörningen i stället.', threw: true, http_status: 409, error_code: 'SALARY_RUN_STORNO_BOOKED', details }
+    enqueue({ data: operation({ operation_type: 'reverse_journal_entry', status: 'rejected', result_data: failed }), error: null })
+
+    const result = await run(supabase)
+
+    expect(commitSpy).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ status: 'rejected', error: failed.error, error_code: failed.error_code, data: details, operation_status: 'rejected' })
+  })
+
   it('names the field and the tool when the commit refuses a voucher with new warnings (crm#1714)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: operation(), error: null })

@@ -763,7 +763,9 @@ describe('salary-runs.correct', () => {
     const error = !outcome.ok ? outcome.error : undefined
     expect(error).toBeInstanceOf(PartialCommitError)
     expect((error as PartialCommitError).postedIds).toEqual({ corrected_salary_run_id: RUN_ID })
-    expect((error as PartialCommitError).message).toContain('statement timeout')
+    // The database's words are the cause, for the log, and not in the sentence.
+    expect((error as PartialCommitError).message).toContain('the correction run was not created: An unexpected error occurred.')
+    expect((error as PartialCommitError).cause).toBe(dbError)
   })
 
   it('hands a failed read of the run to the door as it is', async () => {
