@@ -127,6 +127,7 @@ describe('previewSIEJob: an import', () => {
       fiscal_period_id: 'period-2026',
       org_number_match: true,
       validation: { valid: true, errors: [], warnings: expect.any(Array) },
+      opening_balance_difference: null,
       append: null,
     })
     expect(calls.filter((c) => WRITES.includes(c.method))).toEqual([])

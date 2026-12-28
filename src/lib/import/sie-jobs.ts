@@ -23,6 +23,9 @@ import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { appSIEArrivalDoor, recordSIEImportArrival, type SIEArchivedOriginal, type SIEArrivalDoor } from './sie-arrival'
 import { findLiveCorrections, liveCorrectionSentence } from './sie-live-corrections'
 import { planSIEAppend, sieAppendMappings, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendRefusal } from './sie-append'
+import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { diagnoseOpeningBalanceContinuity } from './sie-continuity'
+import { OPENING_DIFFERENCE_NEEDS_OPENING_BALANCE, openingDifferenceRefusal, type ApprovedOpeningDifference } from './sie-opening-difference'
 import { migrationRestartSentence } from './migration-restart'
 import { readMigrationRestart } from './migration-restart-read'
 
@@ -33,6 +36,12 @@ export interface SIEJobOptions {
   importTransactions: boolean
   voucherSeries?: string
   openingBalanceSeries?: string
+  /**
+   * The differences between last year's closing balance and the file's #IB that
+   * the submitter saw and approved: booked when they are still exactly these,
+   * else the import stops before it books anything (sie-opening-difference.ts).
+   */
+  bookOpeningBalanceDifference?: ApprovedOpeningDifference[]
   updateAccountNames?: boolean
   markImportedNoDocRequired?: boolean
   /** Create only the accounts the file uses (#63). The mappings of every
@@ -426,6 +435,9 @@ export function validateSIEJobInput(content: string, parsed: ParsedSIEFile, mapp
   }
   if (!parsed.stats.fiscalYearStart || !parsed.stats.fiscalYearEnd) throw new SIEJobValidationError('SIE-filen saknar räkenskapsår.')
   if (!options.importOpeningBalances && !options.importTransactions) throw new SIEJobValidationError('Välj vad som ska importeras.')
+  if (options.bookOpeningBalanceDifference && !options.importOpeningBalances) {
+    throw new SIEJobValidationError(OPENING_DIFFERENCE_NEEDS_OPENING_BALANCE)
+  }
   const mapped = new Set(mappings.filter(m => isAccountNumber(m.targetAccount)).map(m => m.sourceAccount))
   const required = new Set<string>()
   if (options.importTransactions) for (const voucher of parsed.vouchers) {
@@ -634,6 +646,27 @@ export async function sieJobInput(content: string, { parsed, mappings, options }
 }
 
 /**
+ * A replacement undoes the year's import before its job reads the books. A
+ * list of approved differences the job would then refuse is refused here,
+ * while that import still stands. An identical retry finds it undone, or being
+ * undone, and goes on to the job it already has.
+ */
+async function refuseReplacementOnOldList(supabase: SupabaseClient, companyId: string, { parsed, mappings, options }: CheckedSIEJob): Promise<void> {
+  const { bookOpeningBalanceDifference: approved, supersedesImportId: replaced } = options
+  if (!approved || !replaced || options.onExistingPeriod !== 'replace') return
+  const { data: standing, error } = await whereSieImportInPlace(supabase.from('sie_imports').select('id')
+    .eq('company_id', companyId).eq('id', replaced)).maybeSingle()
+  if (error) throw new Error(error.message)
+  if (!standing) return
+  const found = await diagnoseOpeningBalanceContinuity(supabase, companyId, parsed, mappings, { replacesImportId: replaced })
+  if (!found) throw new Error('SIE replacement: the opening balance could not be compared with the books')
+  // The advice of a refusal is to import without the difference, which here takes away the one that is booked.
+  const refusal = openingDifferenceRefusal(approved, found, parsed.stats.fiscalYearStart!, 'Importen som skulle ersättas står kvar.' +
+    (found.bookedByReplacedImport ? ' Den har bokfört en skillnad i ingående balans, och det verifikatet återförs om importen ersätts utan att skillnaden bokförs.' : ''))
+  if (refusal) throw new SIEJobValidationError(refusal)
+}
+
+/**
  * Archive before reserving the execution. The path is immutable and tenant
  * scoped. `arrival` names the door the file came through (the app's by
  * default); the admitted job is recorded as an arrival pointing at the
@@ -644,6 +677,7 @@ export async function submitSIEJob(supabase: SupabaseClient, companyId: string, 
   originalFile?: File, source: SIEImportSource = 'sie_file', arrival?: SIEArrivalDoor,
 ): Promise<SIEJob> {
   const checked = await checkSIEJob(supabase, companyId, content, submittedMappings, submittedOptions)
+  await refuseReplacementOnOldList(supabase, companyId, checked)
   const { parsed, options, orgCheck, appendPlan } = checked
   const input = await sieJobInput(content, checked, arrival)
   const { sourceHash } = input
@@ -767,7 +801,8 @@ export function appendJobOptions(options: SIEJobOptions, parsed: Pick<ParsedSIEF
   // first import, and the series map moves a series after that (crm#1751).
   // Sealed only where it changes what is booked: B is the job's own fallback,
   // and a file whose every voucher has a series uses none.
-  const { supersedesImportId: _replaced, voucherSeries, openingBalanceSeries: _ibSeries, ...rest } = options
+  const { supersedesImportId: _replaced, voucherSeries, openingBalanceSeries: _ibSeries,
+    bookOpeningBalanceDifference: _ibDifference, ...rest } = options
   const fallback = voucherSeries && voucherSeries !== 'B' && parsed.vouchers.some(v => !v.series?.trim())
     ? { voucherSeries } : {}
   return { ...rest, ...fallback, onExistingPeriod: 'append', createFiscalPeriod: false, importOpeningBalances: false,

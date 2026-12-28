@@ -34,6 +34,7 @@ vi.mock('@/lib/import/sie-continuity', async (load) => ({
 }))
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { diagnoseOpeningBalanceContinuity } from '@/lib/import/sie-continuity'
 import { GET, POST } from '../route'
 import { createTableMockSupabase } from '@/tests/helpers'
 
@@ -303,6 +304,39 @@ describe('POST /imports/sie?dry_run=true', () => {
       const { data } = await (await submit('?dry_run=true')).json()
       expect(data.preview).not.toHaveProperty('vouchers')
       expect(data.preview).not.toHaveProperty('voucher_counts')
+    })
+  })
+
+  describe('an opening balance that differs from the file', () => {
+    const accounts = [
+      { account: '2350', file: -600, books: -1000, difference: -400 },
+      { account: '2390', file: -400, books: 0, difference: 400 },
+    ]
+    const preview = (booking: 'offered' | 'finished_year', options?: Record<string, unknown>) => {
+      vi.mocked(diagnoseOpeningBalanceContinuity).mockResolvedValueOnce(
+        { carriedForward: true, differences: accounts, booking, sourceEdits: [], missingYears: [], noVouchers: false })
+      return submit('?dry_run=true', options)
+    }
+
+    it('answers every account it differs on, and takes those rows back as the approved list', async () => {
+      const shown = (await (await preview('offered')).json()).data.preview
+      expect(shown.opening_balance_difference).toEqual({ accounts, can_book: true, reason: null })
+
+      const told = await (await preview('offered', { bookOpeningBalanceDifference: shown.opening_balance_difference.accounts })).json()
+      expect(told.data.preview.validation.warnings).toContain('Skillnaden bokförs med en egen verifikation den 2026-01-01.')
+
+      const other = await preview('offered', { bookOpeningBalanceDifference: accounts.slice(0, 1) })
+      expect(other.status).toBe(400)
+      expect((await other.json()).error.message).toMatch(/har ändrats sedan den visades/)
+    })
+
+    it('leaves a finished year as it is: can_book is false with a reason of its own, and a list from an older answer is refused', async () => {
+      const { opening_balance_difference: difference } = (await (await preview('finished_year')).json()).data.preview
+      expect(difference).toEqual({ accounts, can_book: false, reason: expect.stringContaining('ett räkenskapsår som är avslutat') })
+
+      const refused = await preview('finished_year', { bookOpeningBalanceDifference: accounts })
+      expect(refused.status).toBe(400)
+      expect((await refused.json()).error.message).toBe(`${difference.reason} Ingenting från filen är bokfört.`)
     })
   })
 

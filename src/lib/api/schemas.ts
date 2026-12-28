@@ -179,6 +179,14 @@ export const SIEJobOptionsSchema = z.object({
   importTransactions: z.boolean().default(true),
   voucherSeries: z.string().trim().min(1).max(16).optional(),
   openingBalanceSeries: z.string().trim().min(1).max(16).optional(),
+  // The differences between last year's closing balance and the file's #IB, as
+  // they were shown, that the user chose to have booked as a verifikat on the
+  // year's first day (sie-opening-difference.ts). The approved list itself and
+  // not a yes: the import stops when the books have come to differ by anything
+  // else. Optional, not defaulted: never without a choice.
+  bookOpeningBalanceDifference: z.array(z.object({
+    account: accountNumberSchema, difference: z.number(),
+  })).min(1).max(10_000).optional(),
   updateAccountNames: z.boolean().default(true),
   markImportedNoDocRequired: z.boolean().default(false),
   // Create only the accounts the file uses (#63); unused #KONTO definitions

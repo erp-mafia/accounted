@@ -11,4 +11,7 @@ export default {
     /tic_snapshot->financialReports/,
   ],
   sanctioned: ['lib/company/first-year-start.ts'],
+  allowed: {
+    'lib/core/bookkeeping/year-still-worked-on.ts': 'whether an annual report is registered for the year or a later one, so that the year is finished: no registered start is read.',
+  },
 }

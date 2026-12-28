@@ -233,7 +233,10 @@ describe('diagnoseOpeningBalanceContinuity', () => {
       { data: null }, // the year has no IB verifikat of its own
       { data: [{ id: 'je-2018' }] },
       { data: BOOKS_AFTER_FIRST_YEAR },
+      { data: [] }, // no import has booked the difference
       { data: [{ id: 'p2018', name: 'Räkenskapsår 2018', period_start: '2018-01-01', period_end: '2018-12-31' }] },
+      { data: { entity_type: 'aktiebolag' } },
+      { data: [{ id: 'je-2018' }] }, // the year before is not empty
     ])
 
     const result = await diagnoseOpeningBalanceContinuity(supabase as never, 'company-1', parseSIEFile(SECOND_YEAR), MAPPINGS)
@@ -244,6 +247,8 @@ describe('diagnoseOpeningBalanceContinuity', () => {
         { account: '1730', file: 700, books: 200, difference: -500 },
         { account: '2990', file: -1500, books: -1000, difference: 500 },
       ],
+      // Finished years ago, and here only since its file is.
+      booking: 'finished_year',
       // The books carry the file's own #UB -1 forward: the file's #IB is off.
       fileOpeningOff: true,
       sourceEdits: [
@@ -262,6 +267,31 @@ describe('diagnoseOpeningBalanceContinuity', () => {
       p_company_id: 'company-1',
       p_period_start: '2019-01-01',
     })
+  })
+
+  it('counts the verifikat an earlier import of the year booked for the difference', async () => {
+    enqueueMany([
+      { data: null },
+      { data: [{ id: 'je-2018' }] },
+      { data: BOOKS_AFTER_FIRST_YEAR },
+      { data: [{ id: 'import-2019', entry_id: 'je-difference' }] },
+      { data: [{ id: 'je-difference' }] },
+      { data: [
+        { id: 'l1', journal_entry_id: 'je-difference', account_number: '1730', debit_amount: 500, credit_amount: 0 },
+        { id: 'l2', journal_entry_id: 'je-difference', account_number: '2990', debit_amount: 0, credit_amount: 500 },
+      ] },
+      { data: [] },
+    ])
+
+    const result = await diagnoseOpeningBalanceContinuity(supabase as never, 'company-1', parseSIEFile(SECOND_YEAR), MAPPINGS)
+
+    expect(result?.differences).toEqual([])
+    expect(result?.booking).toBeUndefined()
+    expect(mock.findCalls('sie_imports', 'eq')).toEqual(expect.arrayContaining([
+      ['company_id', 'company-1'], ['fiscal_year_start', '2019-01-01'], ['status', 'completed'],
+    ]))
+    // A verifikat undone or reversed since is no part of what the year opens on.
+    expect(mock.findCalls('journal_entries', 'eq')).toContainEqual(['status', 'posted'])
   })
 
   it('does not count the import a replacement supersedes', async () => {
@@ -288,6 +318,7 @@ describe('diagnoseOpeningBalanceContinuity', () => {
       { data: null }, // the year has no IB verifikat of its own
       { data: [{ id: 'je-2017' }] },
       { data: [] },
+      { data: [] }, // no import has booked the difference
       { data: [{ id: 'p2017', name: 'Räkenskapsår 2017', period_start: '2017-01-01', period_end: '2017-12-31' }] },
     ])
 
@@ -393,7 +424,7 @@ describe('diagnoseCarriedForwardDifferences', () => {
       MAPPINGS,
     )
 
-    expect(differences.map((row) => [row.account, row.difference])).toEqual([
+    expect(differences!.map((row) => [row.account, row.difference])).toEqual([
       ['1730', -500],
       ['2990', 500],
     ])
@@ -422,7 +453,7 @@ describe('diagnoseCarriedForwardDifferences', () => {
     enqueueMany([{ error: { message: 'boom' } }])
     await expect(
       diagnoseCarriedForwardDifferences(supabase as never, 'company-1', '2019-01-01', [{ account: '1930', amount: 1 }], MAPPINGS),
-    ).resolves.toEqual([])
+    ).resolves.toBeNull()
   })
 })
 
@@ -458,7 +489,7 @@ describe('continuity texts', () => {
     expect(warnings[0]).toContain('Bokföringens ingående balans stämmer med föregående års utgående balans i filen.')
     expect(warnings[0]).toContain('Om föregående år ändrades efter att det gamla programmet skapade årets ingående balans')
     expect(warnings[0]).toContain('Om den ingående balansen ändrades för hand i det gamla programmet finns den ändringen inte i ' +
-      'bokföringen; ska den med behöver den bokföras som en verifikation.')
+      'bokföringen; ska den med behöver den bokföras som en verifikation i innevarande år.')
     expect(warnings[0]).not.toContain('Stäm av')
   })
 
@@ -475,7 +506,7 @@ describe('continuity texts', () => {
     expect(carried).toContain('året öppnar på föregående års utgående balans')
     // The file's IB is the subject: 1730 is 500 higher in the file than in the books.
     expect(carried).toMatch(/det är filens ingående balans som avviker från den, på 1730 \(500,00\s?kr\), 2990 \(−500,00\s?kr\)/)
-    expect(carried).toContain('finns den ändringen inte i bokföringen; ska den med behöver den bokföras som en verifikation.')
+    expect(carried).toContain('finns den ändringen inte i bokföringen; ska den med behöver den bokföras som en verifikation i innevarande år.')
     expect(carried).not.toContain('Stäm av')
     const [booked] = continuityWarnings({ ...base, bookedOpeningBalance: { entryId: 'je-ib', voucher: 'A1' } }, year)
     expect(booked).toContain('verifikation A1')

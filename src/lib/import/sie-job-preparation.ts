@@ -19,9 +19,11 @@ import { isBasInternalAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { chunkSIEEntries, exceedsSIEEntryLimits, hashSIEPayload, SIE_JOB_VERSION, SIE_LIMITS, sieFinalOrdinals, type SIEJob,
   type SIEPreparedEntry } from './sie-job-contract'
 import type { OpeningBalanceSplitRefusal } from './sie-object-balances'
+import { openingDifferenceToBook } from './sie-continuity'
+import { openingDifferenceEntry, openingDifferenceRefusal } from './sie-opening-difference'
 import { class9MovementsOf, class9OffZeroNotice, type Class9Movements } from './sie-class9'
 import { applySIEFiscalYear, assertSIEReportingAccounts, readSIEJobSource, SIEJobValidationError, validateSIEAccountingAmounts, validateSIEJobInput, validateSIEReportingMappings, type SIEJobInput } from './sie-jobs'
-import type { ParsedSIEFile, SIEVoucher } from './types'
+import type { OpeningBalanceDifference, ParsedSIEFile, SIEVoucher } from './types'
 import { scanSieForCp1252Artifacts, formatSieArtifactWarning } from './sie-artifact-scan'
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { resolveCompanyEntityType, resultClosingAccounts } from '@/lib/company/entity-type'
@@ -359,7 +361,7 @@ export function toPrepared(input: CreateJournalEntryInput, job: Pick<SIEJob,'id'
     entry.amount = roundOre(entry.amount+line.debit_amount-line.credit_amount)
     net.set(key,entry)
   }
-  // The two generated entries (sieFinalOrdinals): the IB and the migration adjustment.
+  // The generated entries (sieFinalOrdinals): the IB and the migration adjustment. The booked IB difference names itself.
   return { sourceId:input.source_type === 'opening_balance' ? 'IB' : 'MIGRATION_ADJUSTMENT',sourceOrdinal:ordinal,
     sieImportId:job.id,series:input.voucher_series ?? 'M',date:input.entry_date,description:input.description,
     sourceSeries:null,sourceNumber:null,sourceType:input.source_type === 'opening_balance' ? 'opening_balance' : 'import',
@@ -567,6 +569,28 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
       openingBalanceSplitRefused = opening.splitRefused
     }
   }
+  // The year opens on last year's closing balance, and the submitter approved
+  // a list of its differences from the file's #IB to have booked. Read again
+  // here, before anything is posted: that list is booked, or the job stops. It
+  // takes the IB's ordinal, which a year that carries forward leaves free.
+  let openingBalanceDifference: OpeningBalanceDifference[] | undefined
+  const approved = input.options.bookOpeningBalanceDifference
+  if (approved) {
+    const year = {periodId:job.fiscal_period_id,start:parsed.stats.fiscalYearStart ?? job.fiscal_year_start,
+      end:parsed.stats.fiscalYearEnd ?? job.fiscal_year_end}
+    // A year with nothing before it books the file's #IB itself: nothing differs.
+    const found: Awaited<ReturnType<typeof openingDifferenceToBook>> = job.manifest.prior_activity
+      ? await openingDifferenceToBook(supabase,job.company_id,year,
+          {opening:job.manifest.effectiveOpeningBalances,closing:snapshot.parsed.closingBalances},input.mappings) : {differences:[]}
+    const refusal = openingDifferenceRefusal(approved,found,year.start)
+    if (refusal) throw new SIEJobValidationError(refusal)
+    if (found.booking === 'offered') {
+      const entry = openingDifferenceEntry(found.differences,{fiscalPeriodId:job.fiscal_period_id,start:year.start,filename:input.options.filename,
+        voucherSeries:input.options.openingBalanceSeries?.trim().toUpperCase() || defaultOpeningBalanceSeries(new Set(snapshot.sourceSeries))})
+      finalEntries.push({...toPrepared(entry,job,finalOrdinals.openingBalance,accountIds),sourceId:'IB_DIFFERENCE'})
+      openingBalanceDifference = found.differences
+    }
+  }
   const adjustment = adjustmentCount ? buildSIEMigrationAdjustmentEntry(job.fiscal_period_id,parsed,accountMap,movements,totals.skippedSample,adjustmentCount,
     new Map(totals.resultClosingMovements ?? []),
     job.manifest.class9Movements as Class9Movements | undefined ?? class9MovementsOf(parseSIEFile(await store.source())),
@@ -592,6 +616,7 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
     openingBalanceRounding:rounding,
     ...(openingBalanceDifferenceAccount ? {openingBalanceDifferenceAccount} : {}),
     ...(openingBalanceSplitRefused ? {openingBalanceSplitRefused} : {}),
+    ...(openingBalanceDifference ? {openingBalanceDifference} : {}),
     migrationAdjustmentAccounts:adjustment?.deltaAccounts ?? 0,
     preparationWarnings:[...(adjustment?.warnings ?? []),...(class9Notice ? [class9Notice] : []),...(snapshot.artifactWarning ? [snapshot.artifactWarning] : [])],finalChunks:finalChunk,
     skippedCounts:totals.skippedCounts,

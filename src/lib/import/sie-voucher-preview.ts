@@ -56,7 +56,7 @@ export interface SIEVoucherPage {
     to_add: number
     /** The file's vouchers it leaves out. */
     skipped: number
-    /** The ones it adds itself: the opening balance, the adjustment for what was left out. */
+    /** The ones it adds itself: the opening balance or the approved difference from it, the adjustment for what was left out. */
     generated: number
   }
   /** The file's vouchers in file order, then the generated ones. */
