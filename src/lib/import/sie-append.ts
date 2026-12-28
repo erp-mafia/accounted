@@ -155,8 +155,8 @@ export interface SIEAppendOptions {
 
 const LIST_LIMIT = 500
 const NAMED_LIMIT = 10
-/** Placeholder batch id for the preview: the content hash leaves it out. */
-const PREVIEW_IMPORT_ID = '00000000-0000-0000-0000-000000000000'
+/** Placeholder batch id for a preview: the content hash leaves it out. */
+export const PREVIEW_IMPORT_ID = '00000000-0000-0000-0000-000000000000'
 /** Bound one sie_append_plan request below the job's 1 MB chunk. */
 const PLAN_REQUEST_BYTES = 900_000
 const PLAN_REQUEST_ENTRIES = 1_000

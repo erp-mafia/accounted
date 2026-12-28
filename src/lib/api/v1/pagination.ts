@@ -47,13 +47,15 @@ export interface PaginationParams {
 
 /**
  * Parse `?cursor=...&limit=...` from a URL. Returns a normalized
- * { limit, cursor } pair with limit clamped to [1, MAX_LIMIT].
+ * { limit, cursor } pair with limit clamped to [1, maxLimit]. An endpoint
+ * whose pages may be larger than a list's passes its own maximum, and
+ * documents it.
  *
  * Invalid `limit` (non-numeric, negative) falls back to DEFAULT_LIMIT rather
  * than throwing: callers can always re-validate via Zod if strictness is
  * needed.
  */
-export function parsePaginationParams(url: URL): PaginationParams {
+export function parsePaginationParams(url: URL, maxLimit = MAX_LIMIT): PaginationParams {
   const rawLimit = url.searchParams.get('limit')
   const cursor = url.searchParams.get('cursor')
 
@@ -61,7 +63,7 @@ export function parsePaginationParams(url: URL): PaginationParams {
   if (rawLimit !== null) {
     const parsed = Number.parseInt(rawLimit, 10)
     if (Number.isFinite(parsed) && parsed > 0) {
-      limit = Math.min(parsed, MAX_LIMIT)
+      limit = Math.min(parsed, maxLimit)
     }
   }
 

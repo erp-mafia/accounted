@@ -622,6 +622,18 @@ export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
 }
 
 /**
+ * What a job seals of a checked submission: the identity an identical retry
+ * matches, and all its preparation reads. A dry run prepares from the same.
+ */
+export async function sieJobInput(content: string, { parsed, mappings, options }: CheckedSIEJob, arrival?: SIEArrivalDoor): Promise<SIEJobInput> {
+  const input: SIEJobInput = { version: SIE_JOB_VERSION, sourceHash: await calculateFileHash(content), mappings, options,
+    fiscalYear:{start:parsed.stats.fiscalYearStart!,end:parsed.stats.fiscalYearEnd!},
+    ...(arrival?.via === 'email' ? { mailedFile: true as const } : {}) }
+  if (Buffer.byteLength(JSON.stringify(input),'utf8') > 900_000) throw new SIEJobValidationError('Kontomappningen är för stor. Dela upp importen.')
+  return input
+}
+
+/**
  * Archive before reserving the execution. The path is immutable and tenant
  * scoped. `arrival` names the door the file came through (the app's by
  * default); the admitted job is recorded as an arrival pointing at the
@@ -631,13 +643,10 @@ export async function submitSIEJob(supabase: SupabaseClient, companyId: string, 
   content: string, submittedMappings: AccountMapping[], submittedOptions: SIEJobOptions,
   originalFile?: File, source: SIEImportSource = 'sie_file', arrival?: SIEArrivalDoor,
 ): Promise<SIEJob> {
-  const { parsed, mappings, options, orgCheck, appendPlan } =
-    await checkSIEJob(supabase, companyId, content, submittedMappings, submittedOptions)
-  const sourceHash = await calculateFileHash(content)
-  const input: SIEJobInput = { version: SIE_JOB_VERSION, sourceHash, mappings, options,
-    fiscalYear:{start:parsed.stats.fiscalYearStart!,end:parsed.stats.fiscalYearEnd!},
-    ...(arrival?.via === 'email' ? { mailedFile: true as const } : {}) }
-  if (Buffer.byteLength(JSON.stringify(input),'utf8') > 900_000) throw new SIEJobValidationError('Kontomappningen är för stor. Dela upp importen.')
+  const checked = await checkSIEJob(supabase, companyId, content, submittedMappings, submittedOptions)
+  const { parsed, options, orgCheck, appendPlan } = checked
+  const input = await sieJobInput(content, checked, arrival)
+  const { sourceHash } = input
   const path = `${companyId}/sie-jobs/${sourceHash}.se`
   const { error: uploadError } = await supabase.storage.from('sie-files').upload(path, new Blob([content],{type:'text/plain'}),{upsert:false})
   if (uploadError) {

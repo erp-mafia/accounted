@@ -81,14 +81,15 @@ function books(config: { orgNumber?: string; admission?: unknown; imports?: unkn
       },
     },
     'rpc:sie_import_admission_refusal': { data: config.admission ?? null },
+    'rpc:sie_import_prior_activity': { data: false },
   })
   mockServiceClient.mockReturnValue(mock.supabase)
   return mock
 }
 
-function submit(query: string, options?: Record<string, unknown>, headers: Record<string, string> = {}) {
+function submit(query: string, options?: Record<string, unknown>, headers: Record<string, string> = {}, content = SIE) {
   const fd = new FormData()
-  fd.append('file', new File([SIE], 'kassa.se', { type: 'application/octet-stream' }))
+  fd.append('file', new File([content], 'kassa.se', { type: 'application/octet-stream' }))
   if (options) fd.append('options', JSON.stringify(options))
   return POST(new Request(`${URL_BASE}${query}`, { method: 'POST', headers: { ...AUTH, ...headers }, body: fd }), params)
 }
@@ -238,6 +239,70 @@ describe('POST /imports/sie?dry_run=true', () => {
       expect((await submit('?include=lines', APPEND)).status).toBe(202)
       expect(submitSIEJobMock).toHaveBeenCalledTimes(1)
       expect(JSON.stringify(submitSIEJobMock.mock.calls[0][5])).not.toContain('includeLines')
+    })
+  })
+
+  describe('include=lines on a plain import', () => {
+    const year = (vouchers: number) => [SIE.split('#VER')[0], ...Array.from({ length: vouchers }, (_, i) =>
+      `#VER A ${i + 1} 20260304 "Dagskassa"\n{\n#TRANS 1930 {} ${i + 1}.00\n#TRANS 3001 {} -${i + 1}.00\n}`)].join('\n')
+    const page = async (query: string, content = year(5)) => {
+      const res = await submit(`?dry_run=true&include=lines${query}`, undefined, {}, content)
+      return { status: res.status, ...(await res.json()) }
+    }
+    const refs = (answer: { data: { preview: { vouchers: Array<{ source_voucher: string }> } } }) =>
+      answer.data.preview.vouchers.map((v) => v.source_voucher)
+
+    it('answers the year a page at a time and starts nothing', async () => {
+      const { calls } = books()
+      const first = await page('&limit=2')
+      expect(first.status).toBe(200)
+      expect(first.data.preview).toMatchObject({ mode: 'import', append: null, voucher_counts: { to_add: 5, skipped: 0, generated: 0 } })
+      expect(first.data.preview.vouchers[0]).toEqual({
+        source_voucher: 'A1', source_voucher_series: 'A', source_voucher_number: 1, source_type: 'import', series: 'A',
+        date: '2026-03-04', description: 'Dagskassa', amount: 1, would_add: true, skip_reason: null,
+        lines: [
+          { account_number: '1930', debit_amount: 1, credit_amount: 0, line_description: null, dimensions: {} },
+          { account_number: '3001', debit_amount: 0, credit_amount: 1, line_description: null, dimensions: {} },
+        ],
+      })
+      const second = await page(`&limit=2&cursor=${first.meta.next_cursor}`)
+      const last = await page(`&limit=2&cursor=${second.meta.next_cursor}`)
+      expect([first, second, last].map(refs)).toEqual([['A1', 'A2'], ['A3', 'A4'], ['A5']])
+      expect(last.meta).not.toHaveProperty('next_cursor')
+      // The cursor is where every other list answers it, not inside the preview.
+      expect(first.data.preview).not.toHaveProperty('nextCursor')
+
+      expectNothingStarted()
+      expect(calls.filter((c) => ['insert', 'update', 'upsert', 'delete'].includes(c.method))).toEqual([])
+    })
+
+    it('clamps limit to 2000, over the 100 of the lists', async () => {
+      const { data, meta } = await page('&limit=5000', year(2001))
+      expect(data.preview.vouchers).toHaveLength(2000)
+      expect(meta.next_cursor).toEqual(expect.any(String))
+    })
+
+    it('refuses the cursor of another file and one that is none, naming the field', async () => {
+      const { meta } = await page('&limit=2')
+      for (const [cursor, content] of [[meta.next_cursor, year(6)], ['x', year(5)]]) {
+        const { status, error } = await page(`&cursor=${cursor}`, content)
+        expect(status).toBe(400)
+        expect(error.code).toBe('VALIDATION_ERROR')
+        expect(error.details).toMatchObject({ field: 'cursor' })
+      }
+    })
+
+    it('refuses a file the import refuses: a verifikat that does not balance', async () => {
+      const { status, error } = await page('', year(5).replace('#TRANS 1930 {} 3.00', '#TRANS 1930 {} 4.00'))
+      expect(status).toBe(400)
+      expect(JSON.stringify(error)).toContain('A3 balanserar inte')
+      expectNothingStarted()
+    })
+
+    it('answers no vouchers without it', async () => {
+      const { data } = await (await submit('?dry_run=true')).json()
+      expect(data.preview).not.toHaveProperty('vouchers')
+      expect(data.preview).not.toHaveProperty('voucher_counts')
     })
   })
 
