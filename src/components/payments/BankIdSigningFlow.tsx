@@ -17,7 +17,8 @@ import { BankMark } from '@/components/banks/BankMark'
 import { PsuAuthoriserField } from '@/components/bankid/PsuAuthoriserField'
 import { normalizePsuAuthoriserId, takesPsuAuthoriserId } from '@/lib/bank-feed/psu-authoriser'
 import type { PaymentSigningReturn } from '@/lib/payments/orders/return-url'
-import { asksForPersonalNumber, followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, PERMANENT_SIGNING_FAILURES, refusalAsksForNumber, saysAccountHolderSigns, signsAnew } from './payment-order-status'
+import { PERMANENT_SIGNING_FAILURES } from '@/lib/payments/orders/failed-payment-reason'
+import { asksForPersonalNumber, followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, refusalAsksForNumber, saysAccountHolderSigns, signsAnew } from './payment-order-status'
 import { VerificationStateText } from './VerificationStateText'
 import { verificationStep } from '@/lib/payments/orders/readiness'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
@@ -227,6 +228,12 @@ export function stoppedText(t: Parameters<typeof providerCodeText>[0], code: str
 /** Refusals that say what to do instead of signing: for a session, and on the payment signing link. */
 const SIGNING_OVER_CODES: ReadonlySet<string> = new Set(['PAYMENT_SIGNING_NOT_REPEATABLE', 'PAYMENT_SIGNING_LINK_NOT_REPEATABLE'])
 
+/** The bank's code on a refused start, or null. */
+function refusedStartCode(error: unknown): string | null {
+  const body = error instanceof PaymentsClientError ? error.body : null
+  return (body as { error?: { details?: { provider_code?: string } } } | null | undefined)?.error?.details?.provider_code ?? null
+}
+
 /**
  * A refused start in words: the bank's own reason where its code has a
  * sentence, else the server's. Where signing is over for good, what to do
@@ -234,9 +241,17 @@ const SIGNING_OVER_CODES: ReadonlySet<string> = new Set(['PAYMENT_SIGNING_NOT_RE
  */
 export function refusedStartText(t: Parameters<typeof providerCodeText>[0], error: unknown, locale: ErrorLocale): string {
   const refused = error instanceof PaymentsClientError ? error : null
-  const details = (refused?.body as { error?: { details?: { provider_code?: string } } } | null | undefined)?.error?.details
-  const reason = refused?.code && SIGNING_OVER_CODES.has(refused.code) ? null : providerCodeText(t, details?.provider_code)
+  const reason = refused?.code && SIGNING_OVER_CODES.has(refused.code) ? null : providerCodeText(t, refusedStartCode(error))
   return reason ?? getErrorMessage(refused?.body ?? null, { locale })
+}
+
+/**
+ * The bank refused a start for good: the server has let the payments go from
+ * that signing, to be signed anew, so starting the same one again would only
+ * be answered that nothing is left in it.
+ */
+export function refusedForGood(error: unknown): boolean {
+  return PERMANENT_SIGNING_FAILURES.has(refusedStartCode(error) ?? '')
 }
 
 /**
@@ -508,8 +523,9 @@ export function BankIdSigningFlow({
       // sentence on screen instead of the start buttons. The list behind
       // reloads on close either way.
       const left = signingOfRefusedStart(error)
+      // Refused for good, the payments left their signing: the list behind still shows them in it.
+      if (left || refusedForGood(error)) markSentToBank()
       if (left) {
-        markSentToBank()
         if (left.status === 'created') {
           setSigning(left)
           setStage('signing')
@@ -533,6 +549,7 @@ export function BankIdSigningFlow({
         if (client.verification !== false) fetchCompanyVerification({ refresh: true }).then(setVerification, () => setVerification(null))
       }
       else if (code === 'PAYMENT_SIGNING_REDIRECT_UNSUPPORTED') setRefusal('redirect')
+      else if (pendingBatchId && !second && refusedForGood(error)) stopOn(null, error)
       else setActionFailure(`${t('signing_start_failed_title')}: ${refusalSentence(error)}`)
     } finally {
       setBusy(false)
@@ -558,8 +575,8 @@ export function BankIdSigningFlow({
   }
 
   /** No start reaches the payments of this signing any more: what the refusal says stands in place of the buttons. */
-  function stopOn(left: SigningView, error: unknown) {
-    setSigning(left)
+  function stopOn(left: SigningView | null, error: unknown) {
+    if (left) setSigning(left)
     setStopped(refusalSentence(error))
     setStage('stopped')
   }
@@ -584,8 +601,8 @@ export function BankIdSigningFlow({
       // The bank takes no more BankID on the payments: the same start would only be refused again.
       const left = signingOfRefusedStart(error)
       if (overCap) setAllowance(overCap)
-      else if (left && left.status !== 'created') stopOn(left, error)
-      else fail(t('signing_start_failed_title'), error)
+      else if ((left && left.status !== 'created') || refusedForGood(error)) stopOn(left, error)
+      else setActionFailure(`${t('signing_start_failed_title')}: ${refusalSentence(error)}`)
     } finally {
       setBusy(false)
     }

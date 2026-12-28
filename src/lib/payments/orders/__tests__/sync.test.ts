@@ -559,6 +559,7 @@ describe('syncPaymentOrderStatuses', () => {
       it.each([
         ['the service is unreachable', () => new PaymentProviderError('down', 'CONNECTOR_UNREACHABLE', true, null)],
         ['the bank throttles', () => new PaymentProviderError('busy', 'CONNECTOR_BANK_THROTTLED', true, 429)],
+        ['the bank answers the read with a refusal under the status of a rate limit', () => new PaymentProviderError('limit', 'DAILY_PAYMENT_LIMIT_EXCEEDED', false, 429)],
         ['the answer was lost', () => new PaymentProviderError('lost', 'CONNECTOR_PAYMENTS_OUTCOME_UNKNOWN', false, 502, true)],
         ['an operator must act', () => new PaymentProviderError('config', 'CONNECTOR_PAYMENTS_PROVIDER_UNAVAILABLE', false, 503)],
       ])('still waits when %s: the next run asks again, nothing is reset', async (_, failure) => {

@@ -1,7 +1,8 @@
+import { createTranslator } from 'next-intl'
 import { describe, expect, it } from 'vitest'
 import en from '@/messages/en.json'
 import sv from '@/messages/sv.json'
-import { refusedStartText } from '../BankIdSigningFlow'
+import { refusedForGood, refusedStartText } from '../BankIdSigningFlow'
 import { PaymentsClientError, signingOfRefusedStart, type SigningView } from '../payments-client'
 
 const held: SigningView = {
@@ -31,6 +32,27 @@ describe('a refused start that moved its payments (crm#1357)', () => {
   it('reads nothing from a signing that is not one', () => {
     expect(signingOfRefusedStart(refusal('PAYMENT_ORDERS_OUTCOME_UNKNOWN', { signing: { batch_id: 'batch-1' } }))).toBeNull()
     expect(signingOfRefusedStart(refusal('PAYMENT_ORDERS_OUTCOME_UNKNOWN', { signing: 'batch-1' }))).toBeNull()
+  })
+})
+
+describe("a start the bank refused for good, as for the day's limit", () => {
+  const limit = refusal('PAYMENT_PROVIDER_REFUSED', { provider_code: 'DAILY_PAYMENT_LIMIT_EXCEEDED', http_status: 429 })
+
+  it.each([
+    { locale: 'sv', messages: sv, says: 'Ändra gränsen i internetbanken' },
+    { locale: 'en', messages: en, says: 'Change the limit in the online bank' },
+  ] as const)('says what to do at the bank, not to try again in a while ($locale)', ({ locale, messages, says }) => {
+    const t = createTranslator({ locale, messages: { bank_payments: messages.bank_payments }, namespace: 'bank_payments' }) as unknown as Parameters<typeof refusedStartText>[0]
+    expect(refusedStartText(t, limit, locale)).toContain(says)
+  })
+
+  it('is told apart from one the same signing can be started again after', () => {
+    expect(refusedForGood(limit)).toBe(true)
+    expect(refusedForGood(refusal('PAYMENT_PROVIDER_REFUSED', { provider_code: 'PSU_RIGHTS_MISSING' }))).toBe(true)
+    expect(refusedForGood(refusal('PAYMENT_PROVIDER_REFUSED', { provider_code: 'FUNDS_NOT_AVAILABLE' }))).toBe(false)
+    expect(refusedForGood(refusal('PAYMENT_PROVIDER_UNAVAILABLE', { provider_code: 'RATE_LIMITED' }))).toBe(false)
+    expect(refusedForGood(new PaymentsClientError(null, 504))).toBe(false)
+    expect(refusedForGood(new TypeError('Failed to fetch'))).toBe(false)
   })
 })
 

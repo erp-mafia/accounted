@@ -6,7 +6,9 @@
  * closed while its payment waited unsigned).
  *
  * The rules (the payment_orders migration, rules 2 and 5):
- *   - Only a confirmed cancel counts (PaymentCancelResult 'cancelled').
+ *   - Only a confirmed cancel counts (PaymentCancelResult 'cancelled'), or, in
+ *     a signing the bank refused for good, a payment it had ended itself
+ *     (bankHoldsNothing).
  *   - The confirmed cancel and the release are written together, by
  *     release_payment_order, so neither is ever kept without the other.
  *   - An order whose invoice no longer needs paying is cancelled, not
@@ -29,7 +31,8 @@ import {
 } from '@/lib/payments/initiation/provider'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
 import { applyProviderState } from './apply-state'
-import { REASON_CODE } from './failed-payment-reason'
+import { PERMANENT_SIGNING_FAILURES, REASON_CODE } from './failed-payment-reason'
+import { isEndedByBank } from './status'
 import { logPaymentOrderEvents, type PaymentOrderRow } from './types'
 
 const PAYABLE: ReadonlySet<string> = new Set(PAYABLE_SUPPLIER_INVOICE_STATUSES)
@@ -166,12 +169,24 @@ async function askBankToCancel(
 }
 
 /**
+ * Whether the bank's answer to a cancel says that it holds nothing for the
+ * payment any more: it cancelled it, or, in a signing refused for good, it had
+ * ended the payment itself with that refusal (RJCT, as for the day's limit).
+ * In a signing that stops for another reason, a payment the bank ended was
+ * refused for what is in it: its order is kept, and ends with the bank's
+ * reason when its status is read.
+ */
+function bankHoldsNothing(answer: PaymentCancelResult, reason: string): boolean {
+  return answer.outcome === 'cancelled' || (PERMANENT_SIGNING_FAILURES.has(reason) && isEndedByBank(answer.providerStatus))
+}
+
+/**
  * The bank holds a payment for this order in this signing: cancel it there,
- * and only a confirmed cancel lets the order go. 'kept' leaves the order
- * submitted with its payment id, for a person: Betalningar shows it as a
- * stopped signing (isKeptInStoppedSigning), never as on its way; 'moved'
- * means the order was no longer this payment in this signing, so nothing was
- * asked of the bank.
+ * and let the order go only when nothing is left there (bankHoldsNothing).
+ * 'kept' leaves the order submitted with its payment id, for a person:
+ * Betalningar shows it as a stopped signing (isKeptInStoppedSigning), never
+ * as on its way; 'moved' means the order was no longer this payment in this
+ * signing, so nothing was asked of the bank.
  */
 export async function cancelAndRelease(
   writer: SupabaseClient,
@@ -207,7 +222,7 @@ export async function cancelAndRelease(
   }
 
   const { answer } = await askBankToCancel(provider, party, order, actor.log)
-  if (answer?.outcome !== 'cancelled') {
+  if (!answer || !bankHoldsNothing(answer, reason)) {
     await logPaymentOrderEvents(writer, [
       {
         company_id: actor.companyId,

@@ -165,13 +165,18 @@ export const SIGNING_FINISHED_BATCH_STATUSES: ReadonlySet<string> = new Set(['si
  */
 export const BANK_ENDED_PROVIDER_STATUSES = ['CANC', 'RJCT'] as const
 
+/** Whether the bank has ended the payment, by its status there. */
+export function isEndedByBank(providerStatus: string | null): boolean {
+  return (BANK_ENDED_PROVIDER_STATUSES as readonly (string | null)[]).includes(providerStatus)
+}
+
 /**
  * The payment was cancelled here while the bank has not said that it ended it
  * (one it held unsigned and would not cancel, lifecycle.ts): it may have gone
  * out all the same.
  */
 export function isCancelledWithoutTheBank(order: { status: PaymentOrderStatus | string; provider_payment_id: string | null; provider_status: string | null }): boolean {
-  return order.status === 'cancelled' && Boolean(order.provider_payment_id) && !(BANK_ENDED_PROVIDER_STATUSES as readonly (string | null)[]).includes(order.provider_status)
+  return order.status === 'cancelled' && Boolean(order.provider_payment_id) && !isEndedByBank(order.provider_status)
 }
 
 /**

@@ -44,7 +44,8 @@
  *   - An order going back to approved, or final, while the bank still holds a
  *     payment for it. When a signing cannot go on, the payments already
  *     created are cancelled at the bank first, and only a confirmed cancel
- *     releases an order (release.ts). An order whose cancel is not confirmed
+ *     releases an order, or in a signing refused for good a payment the bank
+ *     had ended itself (release.ts). An order whose cancel is not confirmed
  *     stays submitted with its payment id, for the status poll or a person.
  *   - BankID for an invoice that no longer needs paying: the claim and the
  *     restart re-check the invoices under lock, and BankID starts only after
@@ -97,6 +98,7 @@ import { recordVerificationCheck } from './verification-record'
 import { verificationRequiredFor } from './readiness'
 import { buildPartyContext, ownerSignsAccount, type SignerInput } from './party'
 import { paymentAccountContext } from './debtor'
+import { PERMANENT_SIGNING_FAILURES } from './failed-payment-reason'
 import { cancelForClosedInvoice, endFailedSigning, ordersAlreadyBooked, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
 import { secondSignatureHere, secondSignatureOpen, secondSignatureViaApi } from './second-signature'
 import { logPaymentOrderEvents, sanitizedProviderMessage, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
@@ -180,26 +182,6 @@ export interface SigningView {
  * status sync (every 15 minutes) follows it.
  */
 export const FOLLOW_BANK_CONFIRMATION_MS = 5 * 60_000
-
-/**
- * Codes after which signing again cannot help: the person lacks the rights
- * or an agreement at the bank, the bank refused for good, or the way out is
- * in the online bank (the provider's documented action). Mirrored in
- * components/payments/payment-order-status.ts.
- */
-export const PERMANENT_SIGNING_FAILURES: ReadonlySet<string> = new Set([
-  'PSU_RIGHTS_MISSING',
-  'PSU_CREDENTIALS_INVALID',
-  'PSU_OPEN_BANKING_RIGHTS_MISSING',
-  'BANK_AGREEMENT_MISSING',
-  'PAYMENT_PRODUCT_AGREEMENT_MISSING',
-  'BANKID_NOT_ACTIVATED',
-  'BANKID_EXTENDED_USE_REQUIRED',
-  'KYC_INVALID',
-  'TPP_KYC_INVALID',
-  'AMOUNT_LIMITATION_CONTROL_FAILED',
-  'SCA_REDIRECT_UNSUPPORTED',
-])
 
 /**
  * A payment the bank takes no more BankID on: the person is told to cancel it
@@ -773,7 +755,8 @@ async function beginSca(
     const permanent = PERMANENT_SIGNING_FAILURES.has(code)
     if (permanent) {
       // Signing again cannot help: the payments are cancelled at the bank and
-      // the orders go back to approved, to be paid another way or by another signer.
+      // the orders go back to approved, to be paid another way, by another
+      // signer, or once the person has raised a limit at the bank.
       await stopSigning(ctx, provider, party, current, code)
     }
     const answer = code === 'SCA_REDIRECT_UNSUPPORTED' ? 'PAYMENT_SIGNING_REDIRECT_UNSUPPORTED' : readFailure(error)
@@ -878,8 +861,9 @@ async function createBasket(
     )
   } catch (error) {
     // A basket nobody signs is harmless; the payments in it are cancelled.
-    await stopSigning(ctx, provider, party, batch, `BASKET_${errorCodeOf(error)}`)
-    return { ok: false, outcome: { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error) } } }
+    const code = errorCodeOf(error)
+    await stopSigning(ctx, provider, party, batch, PERMANENT_SIGNING_FAILURES.has(code) ? code : `BASKET_${code}`)
+    return { ok: false, outcome: { ok: false, code: readFailure(error), details: { provider_code: code } } }
   }
   const { data: withBasket } = await writer
     .from('payment_order_batches')
@@ -1039,8 +1023,10 @@ async function sendAndSign(
       const outcome = providerWriteOutcome(error)
       const code = outcome === 'refused' ? createRefusalCode(errorCodeOf(error), order) : errorCodeOf(error)
       ctx.log.warn('payment creation at the bank failed', { orderId: order.id, code, outcome })
+      // Refused for the signer, the agreement or a limit: nothing in the payment is wrong, so no order of the signing ends for it.
+      const refusedForGood = outcome === 'refused' && PERMANENT_SIGNING_FAILURES.has(code)
       if (outcome === 'unknown') await holdOutcomeUnknown(writer, ctx, batch.id, order, code)
-      else if (outcome === 'refused') await failOrder(writer, ctx, batch.id, order, code, sanitizedProviderMessage(error))
+      else if (outcome === 'refused' && !refusedForGood) await failOrder(writer, ctx, batch.id, order, code, sanitizedProviderMessage(error))
       else {
         await releasePaymentOrder(writer, ctx, {
           companyId: ctx.companyId,
@@ -1048,11 +1034,11 @@ async function sendAndSign(
           batchId: batch.id,
           providerPaymentId: null,
           providerStatus: null,
-          reason: 'CREATE_NOT_SENT',
+          reason: refusedForGood ? code : 'CREATE_NOT_SENT',
           errorCode: code,
         })
       }
-      await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED', new Set([order.id]))
+      await stopSigning(ctx, provider, party, batch, refusedForGood ? code : 'SIGNING_STOPPED', new Set([order.id]))
       return { ok: false, code: createFailure(outcome), details: { provider_code: code, payment_order_id: order.id } }
     }
     if (!(await storeProviderPayment(writer, ctx, batch.id, order, created))) {

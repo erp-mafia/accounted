@@ -3,7 +3,7 @@ import { createRowsMockSupabase } from '@/tests/helpers'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
-import { PERMANENT_SIGNING_FAILURES } from '../signing'
+import { PERMANENT_SIGNING_FAILURES } from '../failed-payment-reason'
 import { paymentOrderEndings, signingFailureCode, type PaymentOrderCancelledBy } from '../order-ending'
 
 /**
