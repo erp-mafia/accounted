@@ -90,11 +90,14 @@ function supplierInvoices(creditedStatus: string): TableMockResolver {
 
 let db: ReturnType<typeof createTableMockSupabase>
 
-function setUp(options: { creditedStatus?: string; creditVerifikat?: string; settings?: Record<string, unknown> } = {}) {
+const TIMED_OUT = { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+
+function setUp(options: { creditedStatus?: string; creditVerifikat?: string; settings?: Record<string, unknown>; firstClaimFails?: boolean } = {}) {
+  let claims = 0
   db = createTableMockSupabase({
     invoice_inbox_items: (chain) =>
       has(chain, 'update')
-        ? { data: [{ id: 'item-1' }] }
+        ? (options.firstClaimFails && ++claims === 1 ? TIMED_OUT : { data: [{ id: 'item-1' }] })
         : {
             data: {
               ...makeInvoiceInboxItem({ id: 'item-1', document_id: 'doc-1', created_supplier_invoice_id: 'si-credited' }),
@@ -149,6 +152,26 @@ describe('an inbox item whose supplier invoice was credited', () => {
     expect(db.findCalls('invoice_inbox_items', 'eq')).toContainEqual(['created_supplier_invoice_id', 'si-credited'])
   })
 
+  it('is asked for again when the first claim failed and the invoice stays, from the credited invoice only', async () => {
+    setUp({ firstClaimFails: true })
+    db.setTable('supplier_invoices', (chain) => (has(chain, 'delete') ? TIMED_OUT : supplierInvoices('credited')(chain)))
+    expect(await convert()).toEqual({ ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: 'si-new' } })
+    expect(db.payloads('invoice_inbox_items', 'update')).toEqual([{ created_supplier_invoice_id: 'si-new' }, { created_supplier_invoice_id: 'si-new' }])
+    // Or itself: the first claim can land and its answer be lost.
+    expect(db.findCalls('invoice_inbox_items', 'or')).toEqual([['created_supplier_invoice_id.eq.si-credited,created_supplier_invoice_id.eq.si-new']])
+    // It holds the item, so its booking gets an underlag of its own.
+    expect(archiveDocumentCopy).toHaveBeenCalledWith(db.supabase, 'company-1', 'user-1', 'doc-1', 'supplier-invoice:si-new')
+    expect(createSupplierInvoiceRegistrationEntry).not.toHaveBeenCalled()
+  })
+
+  it('makes no copy of the document for an invoice that stays without rows: it is to be deleted', async () => {
+    setUp()
+    db.setTable('supplier_invoice_items', TIMED_OUT)
+    db.setTable('supplier_invoices', (chain) => (has(chain, 'delete') ? TIMED_OUT : supplierInvoices('credited')(chain)))
+    expect(await convert()).toMatchObject({ ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', messageSv: expect.stringContaining('Ta bort den') })
+    expect(archiveDocumentCopy).not.toHaveBeenCalled()
+  })
+
   it('a copy that cannot be made leaves the registration standing, and says so', async () => {
     vi.mocked(linkDocumentCopyToVoucher).mockRejectedValueOnce(new Error('document copy: the source file failed its integrity check'))
     setUp()
@@ -176,8 +199,8 @@ describe('an inbox item whose supplier invoice was credited', () => {
       { created_supplier_invoice_id: 'si-new' },
       { created_supplier_invoice_id: 'si-credited' },
     ])
-    // Given back only while it still names the invoice taken out.
-    expect(db.findCalls('invoice_inbox_items', 'eq')).toContainEqual(['created_supplier_invoice_id', 'si-new'])
+    // Given back only while it names the invoice taken out, or nothing.
+    expect(db.findCalls('invoice_inbox_items', 'or')).toEqual([['created_supplier_invoice_id.eq.si-new,created_supplier_invoice_id.is.null']])
     expect(db.findCalls('supplier_invoices', 'delete')).toHaveLength(1)
   })
 
@@ -235,6 +258,16 @@ describe('a registration whose booking step threw', () => {
     expect(itemUpdates()).toEqual([{ created_supplier_invoice_id: 'si-new' }, { created_supplier_invoice_id: 'si-credited' }])
   })
 
+  it('with an invoice that could not be deleted: it is kept, and so is the item', async () => {
+    bookingThrows({ data: null })
+    db.setTable('supplier_invoices', (chain) =>
+      has(chain, 'delete') ? { error: { code: '57014', message: 'canceling statement due to statement timeout' } } : supplierInvoices('credited')(chain),
+    )
+    expect(await convert()).toMatchObject({ ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: 'si-new' } })
+    expect(itemUpdates()).toEqual([{ created_supplier_invoice_id: 'si-new' }])
+    expect(archiveDocumentCopy).toHaveBeenCalledWith(db.supabase, 'company-1', 'user-1', 'doc-1', 'supplier-invoice:si-new')
+  })
+
   it('with the verifikat posted: it is stornoed, the invoice kept as reversed, and the item given back', async () => {
     bookingThrows({ data: { id: 'je-posted' } })
     expect(await convert()).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED' })
@@ -247,7 +280,7 @@ describe('a registration whose booking step threw', () => {
   it('with a storno that failed: the invoice is kept on its verifikat, and so is the item', async () => {
     bookingThrows({ data: { id: 'je-posted' } })
     storno.mockRejectedValue(new Error('storno failed'))
-    expect(await convert()).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED' })
+    expect(await convert()).toMatchObject({ ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: 'si-new' } })
     expect(db.findCalls('supplier_invoices', 'delete')).toHaveLength(0)
     expect(db.payloads('supplier_invoices', 'update')).toContainEqual({ registration_journal_entry_id: 'je-posted' })
     // Its own copy of the underlag: the original stays on the credited verifikat.
@@ -271,14 +304,17 @@ describe('a registration whose booking step threw', () => {
     expect(itemUpdates()).toEqual([{ created_supplier_invoice_id: 'si-new' }, { created_supplier_invoice_id: 'si-credited' }])
   })
 
-  it('with a storno the invoice could not be marked after: the item is kept, so it is not registered beside it', async () => {
+  it.each([
+    ['was refused', TIMED_OUT],
+    ['took no row', { data: [] }],
+  ])('with a storno the invoice is not marked after, because the write %s: the item is kept, so it is not registered beside it', async (_why, answer) => {
     bookingThrows({ data: { id: 'je-posted' } })
     db.setTable('supplier_invoices', (chain) =>
       chain.some((c) => c.method === 'update' && (c.args[0] as { status?: string }).status === 'reversed')
-        ? { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+        ? answer
         : supplierInvoices('credited')(chain),
     )
-    expect(await convert()).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED' })
+    expect(await convert()).toMatchObject({ ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: 'si-new' } })
     expect(itemUpdates()).toEqual([{ created_supplier_invoice_id: 'si-new' }])
   })
 

@@ -966,7 +966,9 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // account picker to open again, as the registry's says), and a salary to
       // an account the bank would not pay (it names the employees and what to
       // correct), and an invoice that cannot be linked to a verifikat (it
-      // says what stands in the way). A conflict says which one it is; the
+      // says what stands in the way), and an invoice a failed registration
+      // left behind (it says what can be done with that one, where the
+      // registry's says to book it). A conflict says which one it is; the
       // registry's English for it is the one word.
       if (
         locale === 'en' &&
@@ -989,6 +991,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'BANK_CONFIGURATION_CHANGED' ||
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
+          structured.code === 'SI_CREATE_KEPT_UNBOOKED' ||
           structured.code === 'CONFLICT' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&

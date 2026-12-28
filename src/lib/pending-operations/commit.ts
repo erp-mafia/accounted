@@ -5153,11 +5153,15 @@ function inboxConversionFailure(
     log.error('Failed to register a supplier invoice from the inbox', { inboxItemId, error: outcome.error })
     return { error: 'Failed to create supplier invoice', status: 500 }
   }
+  // Its own English stays in data, as registeredOperationFailure keeps it: the
+  // registry's for the code may say something else (book an invoice that is to
+  // be deleted), and the approval answers both from there (commitRefusalAnswer).
+  const ownEnglish = outcome.messageSv && outcome.messageEn ? { message_en: outcome.messageEn } : null
   return {
     error: outcome.messageSv ?? siCreateInvalidInputMessages(outcome.details)?.message_en ?? entry.message_sv,
     errorCode: outcome.code,
     status: entry.httpStatus,
-    ...(outcome.details ? { data: outcome.details } : {}),
+    ...(outcome.details || ownEnglish ? { data: { ...(outcome.details ?? {}), ...ownEnglish } } : {}),
   }
 }
 

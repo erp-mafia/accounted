@@ -234,9 +234,13 @@ describe('supplier invoice registration engine input (posting port parity)', () 
   it('with POSTING_EVENTS=strict a refused event write stops the registration before the engine is called', { timeout: 60_000 }, async () => {
     vi.stubEnv('POSTING_EVENTS', 'strict')
     const refused = await runScenarios({ refuseEvent: true })
-    for (const run of refused) {
+    for (const [index, run] of refused.entries()) {
       expect(run.createCalls, run.name).toEqual([])
-      expect(run.outcome, run.name).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED' })
+      // Where the books hold a verifikat its storno is refused the same way: the invoice is kept on it, and named.
+      const kept = SCENARIOS[index]!.after === 'engine_threw_after_posting'
+      expect(run.outcome, run.name).toMatchObject(kept
+        ? { ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: invoiceId(index) } }
+        : { ok: false, code: 'SI_CREATE_FAILED' })
     }
   })
 

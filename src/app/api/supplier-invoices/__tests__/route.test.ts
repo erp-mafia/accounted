@@ -114,6 +114,7 @@ vi.mock('@/lib/currency/riksbanken', async () => {
   return { ...actual, fetchExchangeRate: (...args: unknown[]) => mockFetchExchangeRate(...args) }
 })
 
+import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
 import { eventBus } from '@/lib/events'
 import { recordInboxDecision } from '@/lib/suggestion-log/inbox'
 
@@ -1436,6 +1437,48 @@ describe('POST /api/supplier-invoices', () => {
     expect(findCall('supplier_invoices', 'delete')).toBeDefined()
   })
 
+  it.each([
+    ['its rows were not written', () => setTable('supplier_invoice_items', { data: null, error: { message: 'Items insert failed' } }), 'SI_CREATE_KEPT_UNBOOKED', {}],
+    ['no fiscal year covers its day', () => mockCreateSupplierInvoiceRegistrationEntry.mockResolvedValue(null), 'SI_CREATE_KEPT_UNBOOKED', {}],
+    // Paid by a person, it can be neither booked nor deleted: support, unless the utlägg has a refusal of its own.
+    ['its utlägg has no rows', () => setTable('supplier_invoice_items', { data: null, error: { message: 'Items insert failed' } }), 'SI_CREATE_KEPT_UNBOOKED', { step: 'items_insert' }],
+    ['its utlägg was refused by the books', () => mockRegisterExpenseClaim.mockRejectedValue(new AccountsNotInChartError(['5410'])), 'ACCOUNTS_NOT_IN_CHART', { account_numbers: ['5410'] }],
+    ['its utlägg was refused', () => mockRegisterExpenseClaim.mockResolvedValue({ ok: false, code: 'FISCAL_PERIOD_NOT_FOUND' }), 'SI_CREATE_NO_FISCAL_PERIOD', { invoice_date: '2024-06-01' }],
+    ['its utlägg is kept', () => mockRegisterExpenseClaim.mockResolvedValue({ ok: false, code: 'KEPT_UNREAD', claimId: 'claim-9' }), 'EXPENSE_CLAIM_KEPT_UNREAD', { expense_claim_id: 'claim-9' }],
+    ['its utlägg threw', () => mockRegisterExpenseClaim.mockRejectedValue(new Error('claims boom')), 'SI_CREATE_KEPT_UNBOOKED', { step: 'expense_claim' }],
+  ])('names an invoice that could not be deleted when %s', async (why, fail, code, details) => {
+    stubRegistration()
+    setTable('companies', { data: { entity_type: 'aktiebolag' } })
+    setTable('supplier_invoices', (chain) => (chain.some((call) => call.method === 'delete')
+      ? { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+      : { data: makeSupplierInvoice({ id: 'si-left' }) }))
+    fail()
+
+    const { body } = await parseJsonResponse<{ error: { code: string; message: string; details?: unknown } }>(
+      await POST(createMockRequest('/api/supplier-invoices', { method: 'POST', body: privatelyPaidBody({ paid_with_private_funds: why.startsWith('its utlägg') }) })))
+
+    expect(body.error).toMatchObject({ code, details: { ...details, supplier_invoice_id: 'si-left' } })
+    expect(body.error.message).not.toContain('kunde inte skapas')
+    expect(findCalls('supplier_invoices', 'delete')).toHaveLength(1)
+  })
+
+  it.each([
+    ['an invoice without rows', false, /inte raderna på den.* Ta bort den/, /rows were not.* Delete it/],
+    ['one a person paid', true, /utlägget registrerades inte\. .*kontakta supporten/, /expense claim was not registered\. .*contact support/],
+  ])('says in both languages what can be done with %s that could not be deleted', async (_which, paid_with_private_funds, sv, en) => {
+    stubRegistration()
+    setTable('companies', { data: { entity_type: 'aktiebolag' } })
+    setTable('supplier_invoice_items', { data: null, error: { message: 'Items insert failed' } })
+    setTable('supplier_invoices', (chain) => (chain.some((call) => call.method === 'delete')
+      ? { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+      : { data: makeSupplierInvoice({ id: 'si-left' }) }))
+
+    const { body } = await parseJsonResponse<{ error: { message: string; message_en: string } }>(
+      await POST(createMockRequest('/api/supplier-invoices', { method: 'POST', body: privatelyPaidBody({ paid_with_private_funds }) })))
+
+    expect(body.error).toMatchObject({ message: expect.stringMatching(sv), message_en: expect.stringMatching(en) })
+  })
+
   it('never says the invoice could not be created when it, its claim and the verifikat stand', async () => {
     stubRegistration({ invoice: makeSupplierInvoice({ id: 'si-priv-7', status: 'paid' }), arrival: 18 })
     setTable('companies', { data: { entity_type: 'aktiebolag' } })
@@ -1452,17 +1495,21 @@ describe('POST /api/supplier-invoices', () => {
     expect(findCall('supplier_invoice_payments', 'insert')).toBeDefined()
   })
 
-  it('a posted-but-unlinked claim is never rolled back: the verifikat is immutable', async () => {
+  it('a posted-but-unlinked claim is never rolled back or called not created: the verifikat is immutable', async () => {
     stubRegistration({ invoice: makeSupplierInvoice({ id: 'si-priv-6', status: 'paid' }), arrival: 17 })
     setTable('companies', { data: { entity_type: 'aktiebolag' } })
     mockRegisterExpenseClaim.mockResolvedValue({ ok: false, code: 'LINK_WRITE_FAILED', detail: 'claim x posted as entry y' })
 
     const request = createMockRequest('/api/supplier-invoices', { method: 'POST', body: privatelyPaidBody() })
     const response = await POST(request)
-    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; details?: unknown } }>(response)
 
     expect(status).toBe(500)
-    expect(body.error.code).toBe('SI_CREATE_FAILED')
+    expect(body.error).toMatchObject({
+      code: 'EXPENSE_CLAIM_LINK_FAILED',
+      message: expect.stringContaining('Utlägget bokfördes'),
+      details: { reason: 'claim x posted as entry y', step: 'expense_claim_link', supplier_invoice_id: 'si-priv-6' },
+    })
     expect(findCall('supplier_invoices', 'delete')).toBeUndefined()
   })
 
@@ -1952,6 +1999,25 @@ describe('POST /api/supplier-invoices: unified registration guards', () => {
     expect(mockReverseEntry).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['was refused', { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }],
+    // Row security, once another company was made active in another tab: no error.
+    ['took no row', { data: [] }],
+  ])('a failed registration whose invoice is still there because its delete %s says so', async (_why, answer) => {
+    stubRegistration()
+    setTable('supplier_invoices', (chain) => (chain.some((call) => call.method === 'delete')
+      ? answer
+      : { data: makeSupplierInvoice({ id: 'si-1' }) }))
+    mockCreateSupplierInvoiceRegistrationEntry.mockRejectedValue(new Error('engine boom'))
+
+    const response = await POST(createMockRequest('/api/supplier-invoices', { method: 'POST', body: body() }))
+    const { status, body: responseBody } = await parseJsonResponse<{ error: { code: string; details?: unknown } }>(response)
+
+    expect(status).toBe(409)
+    expect(responseBody.error).toMatchObject({ code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: 'si-1' } })
+    expect(findCalls('supplier_invoices', 'delete')).toHaveLength(1)
+  })
+
   it('a failed registration keeps the invoice when the books could not be asked for its verifikat', async () => {
     stubRegistration()
     mockCreateSupplierInvoiceRegistrationEntry.mockRejectedValue(new Error('engine boom after commit'))
@@ -1961,11 +2027,27 @@ describe('POST /api/supplier-invoices: unified registration guards', () => {
     const { status, body: responseBody } = await parseJsonResponse<{ error: { code: string; details?: unknown } }>(response)
 
     // Its own answer: "could not be created" would have the person register it again.
-    expect(status).toBe(500)
+    expect(status).toBe(409)
     expect(responseBody.error.code).toBe('SI_CREATE_KEPT_UNBOOKED')
     expect(responseBody.error.details).toHaveProperty('supplier_invoice_id')
     expect(findCall('supplier_invoices', 'delete')).toBeUndefined()
     expect(mockReverseEntry).not.toHaveBeenCalled()
+  })
+
+  it('a failed registration keeps the invoice on a verifikat that could not be stornoed, and the answer names it', async () => {
+    stubRegistration()
+    mockCreateSupplierInvoiceRegistrationEntry.mockRejectedValue(new Error('engine boom after commit'))
+    setTable('journal_entries', { data: { id: 'je-posted', status: 'posted' } })
+    mockReverseEntry.mockRejectedValue(new Error('storno failed'))
+
+    const response = await POST(createMockRequest('/api/supplier-invoices', { method: 'POST', body: body() }))
+    const { status, body: responseBody } = await parseJsonResponse<{ error: { code: string; details?: unknown } }>(response)
+
+    expect(status).toBe(409)
+    expect(responseBody.error).toMatchObject({ code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: expect.any(String) } })
+    const updates = findCalls('supplier_invoices', 'update').map((args) => args[0] as Record<string, unknown>)
+    expect(updates).toEqual([{ registration_journal_entry_id: 'je-posted' }])
+    expect(findCall('supplier_invoices', 'delete')).toBeUndefined()
   })
 
   it('a failed registration whose verifikat was posted is stornoed and the invoice marked reversed', async () => {

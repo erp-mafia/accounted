@@ -54,14 +54,16 @@
  *     this and an attach of its document to a registered invoice
  *     (lib/supplier-invoices/attach-underlag.ts) or a second conversion at
  *     the same instant, one wins and the other is refused as already
- *     converted, its invoice taken out again;
+ *     converted, its invoice taken out again. An invoice that stays without
+ *     its item, or without its rows, is named as one to delete, never to book
+ *     (lib/supplier-invoices/kept-invoice.ts);
  *   - a company that books on issue gets the registration verifikat through
  *     the engine at once; if that fails the invoice is removed again and the
  *     item given back, so it is never marked converted against an unbooked
  *     invoice. When a verifikat was posted all the same it is stornoed, the
- *     invoice stays as reversed and the item is given back. The invoice keeps
- *     the item when the storno fails, and when the books cannot be read, which
- *     the answer says (SI_CREATE_KEPT_UNBOOKED);
+ *     invoice stays as reversed and the item is given back. When the storno
+ *     or the delete fails or the books cannot be read, the invoice keeps the
+ *     item and the answer names it (SI_CREATE_KEPT_UNBOOKED);
  *   - a duplicate supplier invoice number answers the existing invoice.
  *
  * A dry run resolves the item, the supplier, the rules and the rate, and
@@ -124,6 +126,7 @@ import { invoiceDefaultDimensions } from '@/lib/suppliers/default-dimensions'
 import { rejectSupersededInboxConversions } from '@/lib/pending-operations/supersede'
 import { resolveRegistrationPurchase } from '@/lib/supplier-invoices/vat-registration'
 import {
+  hardDeleteSupplierInvoice,
   previewRegistrationVerifikat,
   resolveSupplierInvoiceReverseCharge,
   resolveSupplierInvoiceReverseChargeKind,
@@ -131,10 +134,11 @@ import {
   reverseChargeDeductionRefusal,
   reverseChargeLineRateRefusal,
   supplierInvoicePayableTotal,
-  copyUnderlagForKeptInvoice,
+  keptInvoiceFailure,
   undoFailedRegistration,
   type ComputedSupplierInvoiceItem,
 } from '@/lib/supplier-invoices/create'
+import { keptInvoiceAnswer, type KeptInvoice } from '@/lib/supplier-invoices/kept-invoice'
 import { loadEntryLines, recordInboxDecision, snapshotInboxExtraction } from '@/lib/suggestion-log/inbox'
 import { passed, warned } from '@/lib/suggestion-log/checks'
 import { resultAccounts } from '@/lib/suggestion-log/inbox-classify'
@@ -1034,7 +1038,8 @@ export async function convertInboxItemToSupplierInvoice(
   // (ON DELETE CASCADE), and the item is never marked converted against it.
   // An item this conversion claimed (below) gets back what it named before
   // (nothing, or the credited invoice it is registered again from), only
-  // while it still names this invoice.
+  // while it still names this invoice, or nothing once that is deleted
+  // (ON DELETE SET NULL).
   let itemClaimed = false
   const giveItemBack = async () => {
     if (!itemClaimed) return
@@ -1043,16 +1048,25 @@ export async function convertInboxItemToSupplierInvoice(
       .update({ created_supplier_invoice_id: release.supplier_invoice_id })
       .eq('id', inboxItemId)
       .eq('company_id', companyId)
-      .eq('created_supplier_invoice_id', invoice.id)
+      .or(`created_supplier_invoice_id.eq.${invoice.id},created_supplier_invoice_id.is.null`)
     if (giveBackError) {
       log.warn('inbox convert: item not given back after a failed registration', { inboxItemId, supplierInvoiceId: invoice.id, error: giveBackError.message })
     }
   }
-  const removeInvoice = async () => {
+  // False when the invoice is still there. Its item is given back only once
+  // it is gone: let go of before, the same underlag could be registered a
+  // second time while this invoice stands.
+  const removeInvoice = async (): Promise<boolean> => {
+    if (!(await hardDeleteSupplierInvoice(supabase, companyId, invoice.id as string, log, 'inbox_convert'))) return false
     await giveItemBack()
-    const { error } = await supabase.from('supplier_invoices').delete().eq('id', invoice.id).eq('company_id', companyId)
-    if (error) log.error('inbox convert: invoice left behind after a failed registration', error, { supplierInvoiceId: invoice.id })
+    return true
   }
+  // The invoice as the answer names it, should it have to stay.
+  const leftBehind: KeptInvoice = { id: invoice.id as string, number: invoice.supplier_invoice_number as string | null }
+  // Nothing is booked: the invoice goes and the failure is the answer, or it
+  // could not be deleted and is named.
+  const takenOut = async (failure: Failure, kept = leftBehind): Promise<Failure> =>
+    (await removeInvoice()) ? failure : (await keptInvoiceFailure(ctx, 'standing', kept, release.copy_from_document_id)) ?? failure
 
   // A share is named only when one is stored (create.ts says why).
   const itemInserts = items.map(({ reverse_charge_deduction_share: share, ...line }) => ({
@@ -1064,10 +1078,7 @@ export async function convertInboxItemToSupplierInvoice(
     .from('supplier_invoice_items')
     .insert(itemInserts)
     .select('id, sort_order')
-  if (itemsError) {
-    await removeInvoice()
-    return failed(itemsError)
-  }
+  if (itemsError) return takenOut(failed(itemsError), { ...leftBehind, withoutRows: true })
 
   // The item names its invoice before a verifikat is posted or a document
   // copied for it, and only while its pointer still holds what was read: no
@@ -1078,24 +1089,36 @@ export async function convertInboxItemToSupplierInvoice(
   // takes its invoice out again and is refused as already converted. The
   // other columns that reading checks were never this door's to refuse on: a
   // conversion that posts nothing registers an item a verifikat books.
-  const claimBase = supabase
+  const claimItem = () => supabase
     .from('invoice_inbox_items')
     .update({ created_supplier_invoice_id: invoice.id })
     .eq('id', inboxItemId)
     .eq('company_id', companyId)
   const { data: claimed, error: claimError } = await (
     release.supplier_invoice_id
-      ? claimBase.eq('created_supplier_invoice_id', release.supplier_invoice_id)
-      : claimBase.is('created_supplier_invoice_id', null)
+      ? claimItem().eq('created_supplier_invoice_id', release.supplier_invoice_id)
+      : claimItem().is('created_supplier_invoice_id', null)
   ).select('id')
   if (claimError) {
     // It may have landed: the give-back is keyed on this invoice.
     itemClaimed = true
-    await removeInvoice()
-    return failed(claimError)
+    if (await removeInvoice()) return failed(claimError)
+    // The invoice stays, so the item is asked for once more: left open beside
+    // it, the same underlag could be registered a second time. Only from what
+    // was read, or from this invoice (its first claim landed and the answer
+    // was lost): another invoice that took the item since then keeps it.
+    const read = release.supplier_invoice_id ? `eq.${release.supplier_invoice_id}` : 'is.null'
+    const { data: reclaimed, error: reclaimError } = await claimItem()
+      .or(`created_supplier_invoice_id.${read},created_supplier_invoice_id.eq.${invoice.id}`)
+      .select('id')
+    if (!reclaimError && (reclaimed as unknown[] | null)?.length) {
+      return (await keptInvoiceFailure(ctx, 'standing', leftBehind, release.copy_from_document_id)) ?? failed(claimError)
+    }
+    log.error('inbox convert: the invoice left behind did not get its item', reclaimError ?? claimError, { inboxItemId, supplierInvoiceId: invoice.id })
+    return keptInvoiceAnswer({ ...leftBehind, withoutItem: true })
   }
   if (!claimed || (claimed as unknown[]).length === 0) {
-    await removeInvoice()
+    const removed = await removeInvoice()
     // read-error-ignored: only names the invoice that took the item in the refusal; the refusal stands either way
     const { data: holder } = await supabase
       .from('invoice_inbox_items')
@@ -1105,6 +1128,8 @@ export async function convertInboxItemToSupplierInvoice(
       .maybeSingle()
     const takenBy = (holder as { created_supplier_invoice_id?: string | null } | null)?.created_supplier_invoice_id ?? null
     log.warn('inbox convert: another door took the item first; its invoice is taken out again', { inboxItemId, supplierInvoiceId: invoice.id, takenBy })
+    // "Already converted" is read as done (the approval of a staged conversion): only when nothing stays.
+    if (!removed) return keptInvoiceAnswer({ ...leftBehind, withoutItem: true })
     return { ok: false, code: 'INBOX_ITEM_ALREADY_CONVERTED', details: { supplier_invoice_id: takenBy } }
   }
   itemClaimed = true
@@ -1205,12 +1230,11 @@ export async function convertInboxItemToSupplierInvoice(
         // null means no fiscal period covers invoice_date (every other
         // failure throws). Roll back so the item is never marked converted
         // against an unbooked invoice (an orphan understating 2440/2641).
-        await removeInvoice()
-        return {
+        return await takenOut({
           ok: false,
           code: 'SI_CREATE_NO_FISCAL_PERIOD',
           details: { invoiceDate: (invoice as SupplierInvoice).invoice_date },
-        }
+        })
       }
     } catch (err) {
       // The engine threw. A refusal (period lock, unbalanced entry, ...) posted
@@ -1225,13 +1249,11 @@ export async function convertInboxItemToSupplierInvoice(
         { remove: removeInvoice },
       )
       if (undone === 'reversed') await giveItemBack()
-      if (release.copy_from_document_id && (undone === 'unread' || undone === 'standing')) {
-        await copyUnderlagForKeptInvoice(ctx, release.copy_from_document_id, invoice.id as string)
-      }
-      if (undone === 'unread') {
+      const kept = await keptInvoiceFailure(ctx, undone, leftBehind, release.copy_from_document_id)
+      if (kept) {
         // The item keeps naming the invoice: converted again it would be registered twice.
         log.error('inbox convert: registration failed and could not be undone; the invoice is kept', err as Error, { inboxItemId, supplierInvoiceId: invoice.id })
-        return { ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: invoice.id } }
+        return kept
       }
       if (isBookkeepingError(err)) return { ok: false, code: 'SI_CREATE_FAILED', error: err }
       return {
