@@ -29,6 +29,7 @@ Then tell the user in two lines what you found and the deadlines: the årsstämm
 2. Texts, through \`gnubok_update_arsredovisning_narrative\`; only the fields you send change:
    - the förvaltningsberättelse (\`description\`, \`important_events\`);
    - the board's proposed resultatdisposition (\`resultatdisposition\`, \`proposed_dividend\`): the user's decision, never yours (\`tax-planning\` helps them decide);
+   - \`flerarsoversikt_years\`, the earlier years of the flerårsöversikt that are not in the books: \`overview_years.missing\` in the preview lists them, and the figures are those of each year's own adopted årsredovisning;
    - the disclosures (long-term debt, ställda säkerheter, eventualförpliktelser), a manual medelantal anställda, koncernförhållanden;
    - under K2 and K3, \`fixed_asset_note_rows\` for the anläggningstillgångar rows neither the register nor the ledger can tell apart;
    - under K3, \`note_overrides\` and \`disclosure_answers\`;

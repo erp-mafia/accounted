@@ -49,6 +49,7 @@ import {
   ownNoteTexts,
   principleParagraphs,
   storedNoteOverrides,
+  type NarrativePatch,
 } from '@/lib/bokslut/arsredovisning/flow/notes-questions'
 import { DigitalInlamning, INLAMNING_COMING_SOON } from '@/components/bokslut/DigitalInlamning'
 import { ArsredovisningBankIdSigning, useVersionSigningRequests } from '@/components/bokslut/ArsredovisningBankIdSigning'
@@ -71,6 +72,7 @@ import { StepRail } from '@/components/bokslut/StepRail'
 import { useReopenClosedYear } from '@/components/bokslut/use-reopen-closed-year'
 import { K3DisclosureEditor } from '@/components/bokslut/K3DisclosureEditor'
 import { ComparisonFiguresPanel } from '@/components/bokslut/flow/ComparisonFiguresEditor'
+import { OverviewYearsPanel, useOverviewYearForm } from '@/components/bokslut/flow/OverviewYearsPanel'
 import { enqueueFlowSave } from '@/components/bokslut/flow/save-queue'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { StepSectionHeader, annualReportStepAnchor } from '@/components/bokslut/StepSectionHeader'
@@ -85,6 +87,8 @@ import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
 import type { SignatureRequest } from '@/lib/bokslut/arsredovisning/signature-service'
 import type { AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
 import type { ComparisonFiguresPatch, ComparisonFiguresState } from '@/lib/bokslut/arsredovisning/comparison-figures'
+import type { OverviewYearsState } from '@/lib/bokslut/arsredovisning/flerarsoversikt-years'
+import type { StatedOverviewYearsPatch } from '@/lib/bokslut/arsredovisning/stated-overview-year'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
@@ -127,6 +131,7 @@ function dispositionDefaultFor(dividendInput: string, distributable: number): st
 
 /** RowFailure keys of the places that save. */
 const COMPARISON_ROW = 'comparison-figures'
+const OVERVIEW_YEARS_ROW = 'overview-years'
 const NARRATIVE_ROW = 'narrative'
 const SIGNERS_ROW = 'signers'
 
@@ -273,6 +278,12 @@ export default function ArsredovisningPage() {
   const [narrativeRevision, setNarrativeRevision] = useState<string | null>(null)
   // K2: the comparison column post by post, as GET .../arsredovisning answers it (comparison-figures.ts).
   const [comparisonFigures, setComparisonFigures] = useState<ComparisonFiguresState | null>(null)
+  // The years of the flerårsöversikt that are not in the books, answered likewise (flerarsoversikt-years.ts).
+  const [overviewYears, setOverviewYears] = useState<OverviewYearsState | null>(null)
+  // A year was saved but could not be read back: overviewYears is older than what is stored.
+  const [overviewYearsStale, setOverviewYearsStale] = useState(false)
+  const overviewYearForm = useOverviewYearForm(overviewYears)
+  const { setEditing: setEditingOverviewYear } = overviewYearForm
 
   // The signer a locked version has bound whose removal waits for a yes.
   const [boundSignerToRemove, setBoundSignerToRemove] = useState<SignatureRequest | null>(null)
@@ -379,6 +390,9 @@ export default function ArsredovisningPage() {
         const d = arBody.data as ArsredovisningData
         setData(d)
         setComparisonFigures((arBody.compliance?.comparison_figures ?? null) as ComparisonFiguresState | null)
+        setOverviewYears((arBody.compliance?.overview_years ?? null) as OverviewYearsState | null)
+        setOverviewYearsStale(false)
+        setEditingOverviewYear(null)
         // buildArsredovisningData merges persisted narrative + boilerplate,
         // so the values here are whatever the user will see in the PDF
         // unless they edit. Track both "current draft" and "last saved" so
@@ -462,7 +476,7 @@ export default function ArsredovisningPage() {
     return () => {
       cancelled = true
     }
-  }, [periodId, loadAttempt, tStudio])
+  }, [periodId, loadAttempt, tStudio, setEditingOverviewYear])
 
   // The AGM fields are step 7, everything else is step 3; both are saved by
   // the same narrative POST.
@@ -494,7 +508,11 @@ export default function ArsredovisningPage() {
     omitCashFlow !== savedOmitCashFlow ||
     cashFlowOmissionConfirmed !== savedCashFlowOmissionConfirmed ||
     overviewTkr !== savedOverviewTkr
-  const hasUnsavedNarrative = hasUnsavedContent || hasUnsavedAgm || k3DisclosuresDirty
+  // What Spara texten saves. An open year of the flerårsöversikt has a Spara
+  // of its own, and holds the approval and the lock all the same.
+  const hasUnsavedText = hasUnsavedContent || hasUnsavedAgm || k3DisclosuresDirty
+  const enteringOverviewYear = overviewYearForm.editing !== null
+  const hasUnsavedNarrative = hasUnsavedText || enteringOverviewYear
 
   // The year on screen. A request answers for the year it was sent for: when
   // the person picked another year meanwhile, its answer is not applied.
@@ -527,6 +545,8 @@ export default function ArsredovisningPage() {
         if (!refreshed?.data) return false
         setData(refreshed.data as ArsredovisningData)
         setComparisonFigures((refreshed.compliance?.comparison_figures ?? null) as ComparisonFiguresState | null)
+        setOverviewYears((refreshed.compliance?.overview_years ?? null) as OverviewYearsState | null)
+        setOverviewYearsStale(false)
         return true
       })
       .catch(() => false) // a refresh: the save stands, the next load shows it
@@ -545,37 +565,56 @@ export default function ArsredovisningPage() {
     [periodId, refreshReport],
   )
 
-  // K2: a stated comparison figure saves on its own, merged post by post; the
-  // document and the check are decided server-side, so both are read again.
-  // The saves queue in the order made (save-queue.ts), as the route stores
-  // what arrives last, and the field answers once the report is read again,
-  // so it shows the stored figure; a read that fails says so.
-  const tComparison = useTranslations('annualReportFlow.comparison_figures')
-  const handleComparisonFiguresSave = useCallback(
-    async (patch: ComparisonFiguresPatch): Promise<boolean> => {
-      if (!periodId) return false
+  // Figures stated in place of the books save on their own, not with Spara;
+  // the document and the check are decided server-side, so both are read
+  // again. The saves queue in the order made (save-queue.ts), as the route
+  // stores what arrives last, and the field answers once the report is read
+  // again, so it shows the stored figure; a read that fails says so (stale).
+  const saveStatedFigures = useCallback(
+    async (row: string, failedTitle: string, patch: NarrativePatch): Promise<{ stored: boolean; stale: boolean }> => {
+      if (!periodId) return { stored: false, stale: false }
       const stored = await enqueueFlowSave(periodId, 'narrative', async () => {
         try {
           const response = await fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/narrative`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ comparison_figures: patch }),
+            body: JSON.stringify(patch),
           })
           const body = await response.json().catch(() => null)
           if (response.ok) return true
-          failRow(COMPARISON_ROW, `${tComparison('save_failed')}: ${getUserErrorMessage(body?.error)}`)
+          failRow(row, `${failedTitle}: ${getUserErrorMessage(body?.error)}`)
         } catch (err) {
-          failRow(COMPARISON_ROW, `${tComparison('save_failed')}: ${getUserErrorMessage(err)}`)
+          failRow(row, `${failedTitle}: ${getUserErrorMessage(err)}`)
         }
         return false
       })
-      if (stored && activePeriodRef.current === periodId) {
-        refreshCompliance()
-        if (!(await refreshReport(periodId))) failRow(COMPARISON_ROW, tCommon('load_error'))
-      }
+      if (!stored || activePeriodRef.current !== periodId) return { stored, stale: false }
+      refreshCompliance()
+      const stale = !(await refreshReport(periodId)) && activePeriodRef.current === periodId
+      if (stale) failRow(row, tCommon('load_error'))
+      return { stored, stale }
+    },
+    [periodId, refreshReport, refreshCompliance, tCommon, failRow],
+  )
+  // K2: a stated comparison figure, merged post by post (comparison-figures.ts).
+  const tComparison = useTranslations('annualReportFlow.comparison_figures')
+  const handleComparisonFiguresSave = useCallback(
+    async (patch: ComparisonFiguresPatch) =>
+      (await saveStatedFigures(COMPARISON_ROW, tComparison('save_failed'), { comparison_figures: patch })).stored,
+    [saveStatedFigures, tComparison],
+  )
+  // A year of the flerårsöversikt that is not in the books, merged year by year (flerarsoversikt-years.ts).
+  const tOverviewYears = useTranslations('annualReportFlow.overview_years')
+  const handleOverviewYearsSave = useCallback(
+    async (patch: StatedOverviewYearsPatch) => {
+      clearRowFailure()
+      const { stored, stale } = await saveStatedFigures(OVERVIEW_YEARS_ROW, tOverviewYears('save_failed'), {
+        flerarsoversikt_years: patch,
+      })
+      if (stale) setOverviewYearsStale(true)
       return stored
     },
-    [periodId, refreshReport, refreshCompliance, tComparison, tCommon, failRow],
+    [saveStatedFigures, clearRowFailure, tOverviewYears],
   )
 
   const handleSaveNarrative = useCallback(async () => {
@@ -1208,6 +1247,7 @@ export default function ArsredovisningPage() {
         framework={data.accounting_framework}
         k3Release={data.k3_release}
         hasUnsavedNarrative={hasUnsavedNarrative}
+        unsavedNote={enteringOverviewYear && !hasUnsavedText ? tOverviewYears('save_first') : undefined}
         narrativeRevision={narrativeRevision}
         refreshKey={complianceRefresh}
         primaryAction={primaryAction}
@@ -1686,6 +1726,20 @@ export default function ArsredovisningPage() {
                 </h3>
                 {/* As the PDF prints it: a row per key figure, a column per year, newest first. */}
                 <OverviewTable rows={data.forvaltningsberattelse.flerarsoversikt} thousands={overviewTkr} />
+                {overviewYears && (
+                  <OverviewYearsPanel
+                    state={overviewYears}
+                    form={overviewYearForm}
+                    k3={data.accounting_framework === 'k3'}
+                    thousands={overviewTkr}
+                    canWrite={canWrite}
+                    lockedTitle={lockedTitle}
+                    registered={versions.some((version) => version.status === 'registered')}
+                    stale={overviewYearsStale}
+                    onSave={handleOverviewYearsSave}
+                  />
+                )}
+                <RowFailure>{failureFor(OVERVIEW_YEARS_ROW)}</RowFailure>
                 <label className="flex cursor-pointer items-center gap-3 text-sm">
                   <Checkbox
                     id="ar-overview-tkr"
@@ -1699,8 +1753,10 @@ export default function ArsredovisningPage() {
 
               <div className="flex items-center justify-between pt-2">
                 <div className="text-xs text-muted-foreground">
-                  {hasUnsavedNarrative ? (
+                  {hasUnsavedText ? (
                     <span>{tStudio('classic_unsaved_note')}</span>
+                  ) : enteringOverviewYear ? (
+                    <span>{tOverviewYears('save_first')}</span>
                   ) : narrativeRevision ? (
                     <span className="inline-flex items-center gap-1 text-success">
                       <CheckCircleIcon className="h-3.5 w-3.5" /> Sparat
@@ -1715,7 +1771,7 @@ export default function ArsredovisningPage() {
                     setNarrativeFrom('text')
                     void handleSaveNarrative()
                   }}
-                  disabled={!canWrite || !hasUnsavedNarrative}
+                  disabled={!canWrite || !hasUnsavedText}
                   title={lockedTitle}
                   loading={savingNarrative}
                 >
@@ -2044,7 +2100,7 @@ export default function ArsredovisningPage() {
                 setNarrativeFrom('agm')
                 void handleSaveNarrative()
               }}
-              disabled={!canWrite || !hasUnsavedNarrative}
+              disabled={!canWrite || !hasUnsavedText}
               title={lockedTitle}
               loading={savingNarrative}
             >

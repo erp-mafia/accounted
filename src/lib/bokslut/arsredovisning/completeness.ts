@@ -293,6 +293,26 @@ function openYearIssues(
   return issues
 }
 
+/**
+ * The years of the flerårsöversikt the person stated (flerarsoversikt-years.ts).
+ * Said every time, as for the comparison figures below: the amounts are to be
+ * those of each year's own adopted report, and Accounted cannot check that.
+ */
+export function statedOverviewYearIssues(report: ArsredovisningData): AnnualReportComplianceIssue[] {
+  const years = report.forvaltningsberattelse.flerarsoversikt.filter((row) => row.stated).map((row) => row.year)
+  if (years.length === 0) return []
+  const issues: AnnualReportComplianceIssue[] = []
+  push(
+    issues,
+    'AR-OVERVIEW-STATED',
+    'warning',
+    'management_report',
+    `Beloppen för ${years.join(' och ')} i flerårsöversikten är inskrivna för hand. Stäm av dem mot den fastställda årsredovisningen för ${years.length === 1 ? 'det året' : 'varje år'}.`,
+    'Ändra eller ta bort ett inskrivet år under Flerårsöversikt.',
+  )
+  return issues
+}
+
 /** Where the stated comparison figures are changed, in the nine steps and on the one page. */
 const STATED_COMPARISON_REMEDIATION =
   'Ändra de angivna beloppen under Jämförelsetal, eller ta bort dem så att bokföringens belopp visas.'
@@ -502,6 +522,7 @@ export function validateAnnualReportCompleteness(
 
   issues.push(...openYearIssues(report, stage))
   issues.push(...statedComparisonIssues(report))
+  issues.push(...statedOverviewYearIssues(report))
   issues.push(...validateStatementIntegrity(report))
   if (
     report.previous_period &&
