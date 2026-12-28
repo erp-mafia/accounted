@@ -47,6 +47,7 @@ import { dbError } from '@/lib/errors/db-error'
 import { readLinkBasis } from '@/lib/links/link-basis'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import type { DocumentAttachment } from '@/types'
 
 export type UnderlagPlanStatus =
   /** Exactly one open verifikat: safe to pre-select. */
@@ -406,7 +407,8 @@ function isTheExportsOwnCopy(
 /**
  * The verifikat that keeps a file off `target`, or null when it may be
  * attached: one that already holds the same bytes (SHA-256) as current
- * underlag in the company.
+ * underlag in the company. A link a person has struck is not underlag
+ * (strike-link.ts), so it holds nothing: the file is free to go where it belongs.
  *
  * The plan sees only filenames, and a filename is weak evidence: its number
  * may be another year's verifikat or a supplier invoice number. A link to a
@@ -442,6 +444,7 @@ export async function underlagHeldElsewhere(
       .eq('company_id', companyId)
       .eq('sha256_hash', sha256Hash)
       .eq('is_current_version', true)
+      .is('link_struck_at', null)
       .not('journal_entry_id', 'is', null)
       .order('created_at', { ascending: true })
       .order('id', { ascending: true })
@@ -472,6 +475,40 @@ export async function underlagHeldElsewhere(
     }
   }
   return null
+}
+
+/**
+ * What a verifikat already has of these bytes. `live` is its underlag: a new
+ * link of them there adds nothing, so that row is the answer. `struckIds` are
+ * the rows a person struck there (strike-link.ts). They are not underlag, but
+ * an upload keyed on the verifikat alone answers with one as if it were, so a
+ * key for a new row names them (keyAfterStrikes).
+ */
+export async function sameBytesOnVoucher(
+  supabase: SupabaseClient,
+  companyId: string,
+  journalEntryId: string,
+  sha256Hash: string,
+): Promise<{ live: DocumentAttachment | null; struckIds: string[] }> {
+  const { data, error } = await supabase
+    .from('document_attachments')
+    .select('*')
+    .eq('company_id', companyId)
+    .eq('journal_entry_id', journalEntryId)
+    .eq('sha256_hash', sha256Hash)
+    .eq('is_current_version', true)
+    .limit(50)
+  if (error) throw dbError(error, 'underlag on verifikat: lookup failed')
+  const rows = (data ?? []) as Array<DocumentAttachment & { link_struck_at?: string | null }>
+  return {
+    live: rows.find((row) => !row.link_struck_at) ?? null,
+    struckIds: rows.filter((row) => row.link_struck_at).map((row) => row.id).sort(),
+  }
+}
+
+/** An idempotency key past the rows struck there: a new row of its own, and a retry still converges on it. */
+export function keyAfterStrikes(key: string, struckIds: readonly string[]): string {
+  return struckIds.length > 0 ? `${key}:after:${struckIds.join(',')}` : key
 }
 
 /** "A12 (2023-03-14)", or null when the verifikat has no number to show. */

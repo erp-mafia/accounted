@@ -234,7 +234,7 @@ export function settleLookup<T extends Pick<ReviewRow, 'lookup'>>(row: T, lookup
 }
 
 /**
- * Leave that field empty: the row is back to what its filename found, unticked.
+ * Cancel that field: the row is back to what its filename found, unticked.
  * Never to a verifikat placed by hand before: the person just let go of that one.
  */
 export function stopPlacing(
@@ -276,6 +276,27 @@ function badgeVariant(status: UnderlagPlanStatus): 'secondary' | 'warning' | 'de
   if (status === 'ambiguous' || status === 'needs_confirmation') return 'warning'
   if (status === 'period_locked') return 'destructive'
   return 'secondary'
+}
+
+/**
+ * Resolve filenames server-side. Only names travel: the bytes stay here.
+ * The year is an explicit argument, so a caller cannot accidentally resolve
+ * against a year the user has since changed. A refusal is the caller's to
+ * show: the page's for a whole batch, the row's own for one typed reference,
+ * where the answer may come after the person has moved on from it.
+ */
+export async function fetchPlan(
+  fileNames: string[],
+  periodId: string,
+): Promise<{ plan: UnderlagPlan } | { failure: string }> {
+  const res = await fetch('/api/import/documents/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file_names: fileNames, fiscal_period_id: periodId }),
+  })
+  const data = await res.json()
+  if (!res.ok) return { failure: getErrorMessage(data, { statusCode: res.status }) }
+  return { plan: data.data as UnderlagPlan }
 }
 
 export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }) {
@@ -324,28 +345,6 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
   )
   const summary = useMemo(() => attachSummary(outcomes), [outcomes])
 
-  /**
-   * Resolve filenames server-side. Only names travel: the bytes stay here.
-   * The year is an explicit argument rather than read from state, so a caller
-   * cannot accidentally resolve against a year the user has since changed.
-   */
-  const fetchPlan = useCallback(
-    async (fileNames: string[], periodId: string): Promise<UnderlagPlan | null> => {
-      const res = await fetch('/api/import/documents/preview', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ file_names: fileNames, fiscal_period_id: periodId }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        setError(getErrorMessage(data, { statusCode: res.status }))
-        return null
-      }
-      return data.data as UnderlagPlan
-    },
-    [],
-  )
-
   const handleFilesSelected = useCallback(
     async (fileList: FileList | File[] | null) => {
       if (!fileList || fileList.length === 0) return
@@ -360,11 +359,15 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
       setError(null)
       setIsLoading(true)
       try {
-        const nextPlan = await fetchPlan(
+        const answer = await fetchPlan(
           files.map((f) => f.name),
           batchPeriodId,
         )
-        if (!nextPlan) return
+        if ('failure' in answer) {
+          setError(answer.failure)
+          return
+        }
+        const nextPlan = answer.plan
 
         setPlan(nextPlan)
         setPlanPeriod(batchPeriod)
@@ -392,7 +395,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
         setIsLoading(false)
       }
     },
-    [fetchPlan, fiscalPeriod, fiscalPeriodId],
+    [fiscalPeriod, fiscalPeriodId],
   )
 
   // Folder pick (#2189): a migration's underlag arrives as one folder, and
@@ -432,7 +435,9 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
   const resolveManualRef = useCallback(
     async (row: ReviewRow) => {
       const ref = row.manualRef.trim()
-      if (!ref && row.placing) updateRow(row.id, stopPlacing(row))
+      // An empty field stays open and the row without a target: it loses focus
+      // when the person looks the number up, or ticks every row. Only Cancel
+      // brings the found verifikat back (stopPlacing).
       // Enter and then leaving the field ask for the same reference twice.
       if (!ref || !plan || row.lookup !== null) return
 
@@ -444,9 +449,12 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
         // Resolve inside the year THIS PLAN was built against, straight from
         // the server's own echo. Reading live state here would let a row join
         // the batch from a different year than every other row in it.
-        const refPlan = await fetchPlan([ref], plan.fiscal_period_id)
-        const resolved = refPlan?.rows[0]
-        const candidates = resolved?.candidates ?? []
+        const answer = await fetchPlan([ref], plan.fiscal_period_id)
+        if ('failure' in answer) {
+          settle({ refFailure: answer.failure })
+          return
+        }
+        const candidates = answer.plan.rows[0]?.candidates ?? []
 
         if (candidates.length === 0) {
           settle({
@@ -477,7 +485,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
         settle({ refFailure: `${t('underlag_manual_not_found_title')}: ${getErrorMessage(err)}` })
       }
     },
-    [fetchPlan, plan, t, updateRow],
+    [plan, t, updateRow],
   )
 
   const runAttach = useCallback(async () => {
@@ -741,6 +749,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                           })
                         }
                         onPlace={() => updateRow(row.id, startPlacing())}
+                        onPlaceCancel={() => updateRow(row.id, stopPlacing(row))}
                         onManualRefChange={(value) => updateRow(row.id, typeManualRef(value))}
                         onManualRefSubmit={() => resolveManualRef(row)}
                         t={t}
@@ -833,6 +842,7 @@ function TargetCell({
   running,
   onPick,
   onPlace,
+  onPlaceCancel,
   onManualRefChange,
   onManualRefSubmit,
   t,
@@ -842,10 +852,12 @@ function TargetCell({
   running: boolean
   onPick: (candidate: UnderlagPlanCandidate) => void
   onPlace: () => void
+  onPlaceCancel: () => void
   onManualRefChange: (value: string) => void
   onManualRefSubmit: () => void
   t: Translate
 }) {
+  const tCommon = useTranslations('common')
   // A name that is only a guess can have found nothing but wrong verifikat, so
   // the person can name another one.
   const placeAction = row.can_place_by_hand && (
@@ -930,6 +942,11 @@ function TargetCell({
         <Badge variant={badgeVariant(row.status)} className="font-normal">
           {t(STATUS_KEY[row.status])}
         </Badge>
+      )}
+      {row.placing && (
+        <Button variant="link" onClick={onPlaceCancel} disabled={running}>
+          {tCommon('cancel')}
+        </Button>
       )}
     </div>
     <RowFailure>{row.refFailure}</RowFailure>

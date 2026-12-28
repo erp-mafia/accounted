@@ -5,7 +5,9 @@ import { readFormOr400 } from '@/lib/api/read-form'
 import { computeSHA256, uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
 import { readUploadedFile } from '@/lib/core/documents/staged-upload'
 import {
+  keyAfterStrikes,
   planPermitsAttach,
+  sameBytesOnVoucher,
   UNDERLAG_FILENAME_RULE_ID,
   underlagHeldElsewhere,
   underlagHeldElsewhereMessages,
@@ -30,10 +32,11 @@ const AttachFieldsSchema = z.object({
   fiscal_period_id: z.string().uuid(),
   /**
    * Set ONLY when the user resolved this file by hand because its filename
-   * carries no usable reference, or found the wrong verifikat. Honored server-side ONLY for filenames a
-   * person may place (can_place_by_hand): one the resolver places on its own
-   * must land where it points, override or not. Company ownership, the year
-   * assertion and the period lock are always enforced.
+   * carries no usable reference, or found the wrong verifikat. Honored
+   * server-side ONLY for filenames a person may place (can_place_by_hand): one
+   * the resolver places on its own must land where it points, override or not.
+   * Company ownership, the year assertion and the period lock are always
+   * enforced.
    *
    * Choosing among candidates the server itself proposed is NOT an override:
    * those targets pass the check already, and flagging them would switch the
@@ -202,11 +205,14 @@ export const POST = withRouteContext(
     // link this route writes can never be moved.
     let buffer: ArrayBuffer
     let heldElsewhere: UnderlagHeldElsewhere | null
+    let onTarget: Awaited<ReturnType<typeof sameBytesOnVoucher>>
     try {
       buffer = await file.arrayBuffer()
-      heldElsewhere = await underlagHeldElsewhere(supabase, companyId!, await computeSHA256(buffer), entry, {
+      const sha256Hash = await computeSHA256(buffer)
+      heldElsewhere = await underlagHeldElsewhere(supabase, companyId!, sha256Hash, entry, {
         filename: override ? null : fileName,
       })
+      onTarget = await sameBytesOnVoucher(supabase, companyId!, journalEntryId, sha256Hash)
     } catch (err) {
       opLog.error('underlag attach content lookup failed', err as Error)
       return errorResponseFromCode('DOC_LINK_FAILED', opLog, { requestId })
@@ -223,6 +229,14 @@ export const POST = withRouteContext(
         messageEn: messages.message_en,
         details: heldElsewhere,
       })
+    }
+    // A re-run, or a file put there another way: it is attached already.
+    if (onTarget.live) return NextResponse.json({ data: onTarget.live })
+    // A person struck these bytes from this verifikat. A filename does not
+    // bring them back; only a person placing the file there by hand does.
+    if (onTarget.struckIds.length > 0 && !override) {
+      opLog.warn('underlag attach refused: the link was struck on this verifikat')
+      return errorResponseFromCode('DOC_STRIKE_ALREADY_STRUCK', opLog, { requestId })
     }
 
     try {
@@ -249,7 +263,7 @@ export const POST = withRouteContext(
           // Scope the deterministic id to the target verifikat: one file the
           // export lists under several verifikat backs each of them, so
           // content alone must not dedupe across them.
-          idempotency_key: journalEntryId,
+          idempotency_key: keyAfterStrikes(journalEntryId, onTarget.struckIds),
         },
       )
 

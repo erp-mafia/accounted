@@ -5,7 +5,9 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   buildUnderlagPlan,
   isPeriodLocked,
+  keyAfterStrikes,
   planPermitsAttach,
+  sameBytesOnVoucher,
   underlagHeldElsewhere,
   underlagHeldElsewhereMessages,
   UNDERLAG_FILENAME_RULE_ID,
@@ -497,6 +499,7 @@ describe('underlagHeldElsewhere', () => {
     id: string
     journal_entry_id: string
     link_evidence: Record<string, unknown> | null
+    link_struck_at?: string
   }
 
   const byImport = (reference: string) => ({ rule_id: UNDERLAG_FILENAME_RULE_ID, reference })
@@ -524,20 +527,24 @@ describe('underlagHeldElsewhere', () => {
   }) {
     const filters: { table: string; method: string; args: unknown[] }[] = []
     const from = (table: string) => {
+      // Null: the read did not say which links it wants, so it gets struck ones too.
+      let struck: boolean | null = null
       const result = () => {
         if (table === 'document_attachments') {
-          return opts.copiesError ? { data: null, error: opts.copiesError } : { data: opts.copies, error: null }
+          const copies = opts.copies.filter((copy) => struck === null || Boolean(copy.link_struck_at) === struck)
+          return opts.copiesError ? { data: null, error: opts.copiesError } : { data: copies, error: null }
         }
         return opts.entriesError ? { data: null, error: opts.entriesError } : { data: opts.entries ?? [], error: null }
       }
       const chain: Record<string, unknown> = {}
-      for (const method of ['eq', 'in', 'not']) {
+      for (const method of ['eq', 'in', 'not', 'is']) {
         chain[method] = (...args: unknown[]) => {
           filters.push({ table, method, args })
+          if (args[0] === 'link_struck_at') struck = method === 'not'
           return chain
         }
       }
-      for (const method of ['select', 'order']) chain[method] = () => chain
+      for (const method of ['select', 'order', 'limit']) chain[method] = () => chain
       chain.range = () => Promise.resolve(result())
       chain.then = (onFulfilled: (value: unknown) => unknown) => Promise.resolve(result()).then(onFulfilled)
       return chain
@@ -564,6 +571,40 @@ describe('underlagHeldElsewhere', () => {
         { table: 'document_attachments', method: 'not', args: ['journal_entry_id', 'is', null] },
       ]),
     )
+  })
+
+  it('does not count a link a person has struck: the file is free to go on the right verifikat', async () => {
+    const wrong: Copy = { id: 'doc-1', journal_entry_id: 'je-wrong', link_evidence: byImport('7_x.pdf') }
+    const held = async (...copies: Copy[]) => {
+      const { supabase } = makeHolderSupabase({ copies, entries: [entry('je-wrong')] })
+      return (await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: null }))?.journal_entry_id
+    }
+
+    await expect(held(wrong)).resolves.toBe('je-wrong')
+    await expect(held({ ...wrong, link_struck_at: '2026-12-01T08:00:00Z' })).resolves.toBeUndefined()
+    // Struck on the target itself and live on another verifikat: that one holds it.
+    const struckHere = { ...wrong, id: 'doc-0', journal_entry_id: TARGET.id, link_struck_at: '2026-12-01T08:00:00Z' }
+    await expect(held(struckHere, wrong)).resolves.toBe('je-wrong')
+  })
+
+  it('tells the live row on a verifikat from the ones struck there, which a new key names', async () => {
+    const here: Copy = { id: 'doc-2', journal_entry_id: TARGET.id, link_evidence: null }
+    const struck = (id: string): Copy => ({ ...here, id, link_struck_at: '2026-12-01T08:00:00Z' })
+    const read = async (...copies: Copy[]) => {
+      const { supabase } = makeHolderSupabase({ copies })
+      const { live, struckIds } = await sameBytesOnVoucher(supabase, 'company-1', TARGET.id, HASH)
+      return [live?.id ?? null, keyAfterStrikes(TARGET.id, struckIds)]
+    }
+
+    await expect(read()).resolves.toEqual([null, TARGET.id])
+    await expect(read(here)).resolves.toEqual(['doc-2', TARGET.id])
+    // Sorted, so a retry makes the same key whatever order the rows come in.
+    await expect(read(struck('doc-3'), struck('doc-1'))).resolves.toEqual([null, `${TARGET.id}:after:doc-1,doc-3`])
+    // Struck, and put back since: the live one is the answer.
+    await expect(read(struck('doc-1'), here)).resolves.toEqual(['doc-2', `${TARGET.id}:after:doc-1`])
+
+    const { supabase: down } = makeHolderSupabase({ copies: [], copiesError: { message: 'connection reset' } })
+    await expect(sameBytesOnVoucher(down, 'company-1', TARGET.id, HASH)).rejects.toThrow()
   })
 
   it('names the verifikat the provider migration carried the file onto: the reported case', async () => {
