@@ -30,7 +30,8 @@
  *     decision; the registration posts at registration or Bokför, both
  *     judged), undo_bank_import (deletes unbooked rows),
  *     link_credit_note_to_invoice (points the credit note at a verifikat
- *     already posted at most);
+ *     already posted at most), link_expense_payout (marks utlägg paid by a
+ *     verifikat already posted);
  *   - posts no ruta account: record_expense_payout and match_expense_payout
  *     (the claims' liability against 19xx), reconciliation_residual (6570,
  *     8410, 8310 or 3740 against the bank), book_counterparty_setoff (2440

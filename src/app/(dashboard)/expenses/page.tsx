@@ -65,7 +65,7 @@ import { isGeneratedVatAccount, isReverseChargeBasisLeg } from '@/lib/bookkeepin
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
-import { formatAmountInput } from '@/lib/money'
+import { formatAmountInput, sumOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
@@ -75,7 +75,11 @@ import { formatCurrency, formatDate, formatAmount, formatRowAmount } from '@/lib
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { ATTEST_COMMENT_MAX } from '@/lib/supplier-invoices/attest-policy'
 import { postDocumentForm, uploadViaSignedUrl } from '@/lib/documents/direct-upload'
-import { expenseClaimantKey, outstandingByClaimant as groupOutstandingByClaimant } from '@/lib/expenses/expense-payout-candidates'
+import {
+  expenseClaimantKey,
+  expensePayoutDebits,
+  outstandingByClaimant as groupOutstandingByClaimant,
+} from '@/lib/expenses/expense-payout-candidates'
 import { lastOwnerClaimantName, takesExpenseSubmitters } from '@/lib/expenses/payer'
 import { claimExpenseAccount, receiptCostSplit } from '@/lib/expenses/receipt-rows'
 import { readingRowsPerRate, type PartialReading } from '@/lib/supplier-invoices/reading-rate-rows'
@@ -92,6 +96,8 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 
 // The bank payment dialog and the payments client it uses load when it opens.
 const PayExpensesViaBankDialog = dynamic(() => import('@/components/expenses/PayExpensesViaBankDialog'), { ssr: false })
+const LinkExpensePayoutDialog = dynamic(() => import('@/components/expenses/LinkExpensePayoutDialog'), { ssr: false })
+const UnlinkExpensePayoutDialog = dynamic(() => import('@/components/expenses/UnlinkExpensePayoutDialog'), { ssr: false })
 
 interface ExpenseClaim {
   id: string
@@ -163,9 +169,12 @@ interface PayoutBatch {
   id: string
   payout_date: string
   claimant_name: string
-  cash_account: string
+  /** null for a linked payout: its verifikat says it. */
+  cash_account: string | null
   total_sek: number
   journal_entry_id: string | null
+  /** The claims were linked to a verifikat already booked (Koppla till verifikat), which Koppla bort takes back. */
+  linked_entry: boolean
 }
 
 /** The inbox's reading of a receipt: what step 1 prefills, and its rows per moms sats (readingRowsPerRate). */
@@ -253,6 +262,10 @@ export default function ExpenseClaimsPage() {
   const [step, setStep] = useState<1 | 2>(1)
   const [paying, setPaying] = useState(false)
   const [payingViaBank, setPayingViaBank] = useState(false)
+  /** Koppla till verifikat: the claims picked when it opened. */
+  const [linkingClaims, setLinkingClaims] = useState<ExpenseClaim[] | null>(null)
+  /** Koppla bort: the linked payout whose claims become unpaid again. */
+  const [unlinking, setUnlinking] = useState<PayoutBatch | null>(null)
   /** Whether the company pays through the bank from Accounted; null until read, false when it cannot be read. */
   const [bankPaymentsAvailable, setBankPaymentsAvailable] = useState<boolean | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -1333,6 +1346,16 @@ export default function ExpenseClaimsPage() {
             {t('payout_action', { count: selected.size, total: formatCurrency(selectedTotal) })}
           </Button>
         )}
+        {canWrite && selected.size > 0 && (
+          <Button size="toolbar"
+            variant="outline"
+            disabled={!selectionValid}
+            title={selectionValid ? undefined : t('payout_selection_invalid')}
+            onClick={() => setLinkingClaims(selectedClaims)}
+          >
+            {t('link_voucher')}
+          </Button>
+        )}
         {canWrite && bankPaymentsAvailable && selectionPaysViaBank && (
           <Button size="toolbar" variant="outline" onClick={() => setPayingViaBank(true)}>
             {t('pay_via_bank_action')}
@@ -1592,11 +1615,16 @@ export default function ExpenseClaimsPage() {
                 <tr key={b.id}>
                   <td className={`${TD_CLASS} tabular-nums`}>{formatDate(b.payout_date)}</td>
                   <td className={TD_CLASS}>{b.claimant_name}</td>
-                  <td className={`${TD_CLASS} hidden tabular-nums sm:table-cell`}>{b.cash_account}</td>
+                  <td className={`${TD_CLASS} hidden tabular-nums sm:table-cell`}>{b.cash_account ?? '-'}</td>
                   <td className={`${TD_CLASS} text-right font-medium tabular-nums`}>
                     {formatRowAmount(b.total_sek)}
                   </td>
-                  <td className={`${TD_CLASS} text-right`}>
+                  <td className={`${TD_CLASS} whitespace-nowrap text-right`}>
+                    {b.linked_entry && canWrite && (
+                      <button type="button" onClick={() => setUnlinking(b)} className={`${QUIET_LINK_CLASS} mr-3`}>
+                        {t('unlink_action')}
+                      </button>
+                    )}
                     {b.journal_entry_id && (
                       <Link
                         href={`/bookkeeping/${b.journal_entry_id}`}
@@ -2543,6 +2571,30 @@ export default function ExpenseClaimsPage() {
           claimIds={selectedClaims.map((c) => c.id)}
           claimantName={selectedClaims[0]?.claimant_name ?? ''}
           total={selectedTotal}
+        />
+      )}
+
+      {linkingClaims && (
+        <LinkExpensePayoutDialog
+          claimIds={linkingClaims.map((c) => c.id)}
+          claimantName={linkingClaims[0].claimant_name}
+          total={sumOre(linkingClaims.map((c) => c.amount_sek))}
+          debits={expensePayoutDebits(linkingClaims)}
+          onClose={() => setLinkingClaims(null)}
+          onLinked={async () => {
+            await load()
+            loadPayouts()
+          }}
+        />
+      )}
+      {unlinking && (
+        <UnlinkExpensePayoutDialog
+          payout={unlinking}
+          onClose={() => setUnlinking(null)}
+          onUnlinked={async () => {
+            await load()
+            loadPayouts()
+          }}
         />
       )}
     </div>

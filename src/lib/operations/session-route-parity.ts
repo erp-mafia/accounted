@@ -861,6 +861,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/expense-claims/submitters/:id': uiOnly(PRIVILEGE),
   'DELETE /api/expense-claims/submitters/:id': uiOnly(PRIVILEGE),
   'POST /api/expense-claims/payouts': covered([`POST ${V}/expense-claims/payouts`, 'gnubok_record_expense_payout']),
+  'POST /api/expense-claims/payouts/link': covered([`POST ${V}/expense-claims/payouts/link`, 'gnubok_link_expense_payout']),
+  'POST /api/expense-claims/payouts/:id/unlink': gap('P3', 'taking back the link of utlägg to a verifikat, dashboard first; the rule sits in release_expense_payout_links, so a door only stages it'),
   'POST /api/expense-claims/suggest-template': uiOnly(PREVIEW),
   'POST /api/mileage/trips': covered([`POST ${V}/mileage-trips`, 'gnubok_log_mileage_trip']),
   'PATCH /api/mileage/trips/:id': gap('P3'),
@@ -1510,5 +1512,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * dialog first; an agent registers a new invoice against the verifikat.
  * 186 -> 187: taking an aktieägartillskott entered as already booked out of
  * the register again, the app first.
+ * 187 -> 188: Koppla bort on utlägg linked to a verifikat, the payouts list
+ * first; linking them has its doors.
  */
-export const GAP_CEILING = 187
+export const GAP_CEILING = 188

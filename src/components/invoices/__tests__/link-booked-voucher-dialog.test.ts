@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { control, drawn, held, json, type Page } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
@@ -9,6 +10,7 @@ vi.mock('next-intl', () => {
 })
 vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 
+import { VoucherChoiceList } from '@/components/bookkeeping/VoucherChoiceList'
 import { LinkBookedVoucherDialog } from '../LinkBookedVoucherDialog'
 
 const voucher = (warnings: unknown[] = []) => ({
@@ -38,7 +40,12 @@ const open = () => {
   )
 }
 const waits = (page: Page) => drawn(page.current).some((el) => el.props.role === 'status')
-const offered = (page: Page) => drawn(page.current).filter((el) => el.props.role === 'radio').map((el) => [el.key, el.props['aria-checked']])
+const offered = (page: Page) =>
+  drawn(page.current)
+    .filter((el) => el.type === VoucherChoiceList)
+    .flatMap((el) => drawn(VoucherChoiceList(el.props as ComponentProps<typeof VoucherChoiceList>)))
+    .filter((el) => el.props.role === 'radio')
+    .map((el) => [el.key, el.props['aria-checked']])
 const canLink = (page: Page) => !control(page, 'confirm').props.disabled
 
 afterEach(() => {

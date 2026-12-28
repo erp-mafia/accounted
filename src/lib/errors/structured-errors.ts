@@ -3013,8 +3013,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   EXPENSE_PAYOUT_CLAIMS_NOT_FOUND: {
     httpStatus: 404,
-    message_sv: 'Något av utläggen hittades inte.',
-    message_en: 'One or more of the expense claims were not found.',
+    message_sv: 'Något av utläggen hittades inte, eller så är verifikationen som bokför det återförd.',
+    message_en: 'One or more of the expense claims were not found, or the entry that books it is reversed.',
   },
   EXPENSE_PAYOUT_ALREADY_PAID: {
     httpStatus: 409,
@@ -3050,6 +3050,36 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 500,
     message_sv: 'Utbetalningen kunde inte bokföras.',
     message_en: 'The payout could not be booked.',
+  },
+  // Utlägg linked to a verifikat already in the books (lib/expenses/expense-payout-link.ts).
+  EXPENSE_PAYOUT_LINK_VOUCHER_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Verifikatet hittades inte.',
+    message_en: 'The voucher was not found.',
+  },
+  EXPENSE_PAYOUT_LINK_VOUCHER_NOT_ELIGIBLE: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikatet kan inte ha betalat utläggen. Välj ett bokfört verifikat som du har bokfört för hand, från en bankrad, från ett underlag i inkorgen eller importerat, eller en rättelse av ett sådant. Det får inte vara stornerat.',
+    message_en:
+      'The voucher cannot have paid these expense claims. Pick a posted voucher that was booked by hand, from a bank transaction, from an inbox document or by import, or a correction of one. It must not have been reversed.',
+  },
+  EXPENSE_PAYOUT_LINK_VOUCHER_TOO_SMALL: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikatet debiterar inte skuldkontot med hela summan. Utlägg som redan är kopplade till verifikatet räknas med. Välj ett annat verifikat eller färre utlägg.',
+    message_en:
+      'The voucher does not debit the liability account with the full amount. Expense claims already linked to the voucher count too. Pick another voucher or fewer claims.',
+  },
+  EXPENSE_PAYOUT_LINK_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Utbetalningen är inte kopplad till ett verifikat som redan fanns, eller så är den redan bortkopplad.',
+    message_en: 'The payout is not linked to a voucher that was already booked, or it has already been unlinked.',
+  },
+  EXPENSE_PAYOUT_LINK_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Kopplingen kunde inte sparas. Försök igen.',
+    message_en: 'The link could not be saved. Try again.',
   },
   EXPENSE_PAYOUT_IN_BANK_PAYMENT: {
     httpStatus: 409,

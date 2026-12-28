@@ -7480,6 +7480,17 @@ export const CreateExpensePayoutSchema = z.object({
   notes: z.string().trim().max(1000).optional(),
 })
 
+/** Registered utlägg marked paid by a verifikat already in the books (lib/expenses/expense-payout-link.ts). */
+export const LinkExpensePayoutSchema = z.object({
+  claim_ids: z.array(uuid).min(1).max(200),
+  journal_entry_id: uuid,
+})
+
+/** The verifikat those utlägg could be linked to: claim_ids as a comma-separated list. */
+export const ExpensePayoutLinkCandidatesQuerySchema = z.object({
+  claim_ids: z.string().transform((value) => value.split(',')).pipe(z.array(uuid).min(1).max(200)),
+})
+
 const mileageVehicleType = z.enum(['own_car', 'company_car_fossil', 'company_car_electric'])
 
 export const CreateMileageTripSchema = z
