@@ -6,6 +6,8 @@ vi.mock('node:https', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:https')>()),
   request: (...args: unknown[]) => mockRequest(...args),
 }))
+const mockWarn = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/logger', () => ({ createLogger: () => ({ info: vi.fn(), warn: mockWarn, error: vi.fn() }) }))
 
 import {
   BolagsverketClient,
@@ -144,6 +146,7 @@ describe("the page Bolagsverket's web firewall answers with", () => {
 
   /** Answers each request with the next body, as HTTP 200. */
   function answeringInTurn(...bodies: string[]) {
+    mockWarn.mockClear()
     mockRequest.mockReset().mockImplementation((_options: unknown, onResponse: (res: EventEmitter) => void) =>
       Object.assign(new EventEmitter(), {
         write: () => true,
@@ -192,6 +195,10 @@ describe("the page Bolagsverket's web firewall answers with", () => {
     answeringInTurn(PAGE, answer)
     expect(await settled(call)).toEqual(JSON.parse(answer))
     expect(mockRequest).toHaveBeenCalledTimes(2)
+    expect(mockWarn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('firewall'),
+      expect.objectContaining({ upstreamBody: expect.stringContaining('Your support ID is: 1234567890') }),
+    )
   })
 
   it('says the firewall stopped the call when the second try meets it too, and keeps the support ID for the log', async () => {

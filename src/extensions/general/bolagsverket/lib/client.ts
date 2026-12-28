@@ -20,6 +20,7 @@
 import { request as httpsRequest, type RequestOptions } from 'node:https'
 import { URL } from 'node:url'
 import type { ZodType } from 'zod'
+import { createLogger } from '@/lib/logger'
 import {
   InlamningSvarSchema,
   InlamningTokenSvarSchema,
@@ -311,6 +312,8 @@ interface RequestJsonOptions {
   repeatable?: boolean
 }
 
+const log = createLogger('ext:bolagsverket')
+
 /** Before a call the firewall stopped is sent once more. */
 const FIREWALL_RETRY_DELAY_MS = 1_000
 
@@ -329,6 +332,12 @@ async function requestJson<T>(
   }
   const repeatable = options.repeatable ?? method === 'GET'
   if (repeatable && isFirewallRejection(res.body)) {
+    // Its support ID is what Bolagsverket finds the call by, and a second try
+    // that goes through leaves no other trace of it.
+    log.warn("Bolagsverket's firewall stopped a call: sending it once more", {
+      endpoint: options.endpoint,
+      upstreamBody: res.body.slice(0, 500),
+    })
     await new Promise((resolve) => setTimeout(resolve, FIREWALL_RETRY_DELAY_MS))
     res = await rawRequest(config, method, url, jsonBody)
   }
