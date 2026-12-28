@@ -22,11 +22,17 @@ import { formatDate } from '@/lib/utils'
 import { FlowUnitInput } from './fields'
 import { SIE_IMPORT_HREF } from './links'
 
+/** One opening of a year's form: opened again, or in another report, it is another one. */
+export interface OpenOverviewYear {
+  /** The last day of the year. */
+  period_end: string
+}
+
 /** Which year's form is open. */
 export interface OverviewYearFormState {
-  /** The last day of the year whose form is open, null when none is. */
-  editing: string | null
-  setEditing: React.Dispatch<React.SetStateAction<string | null>>
+  /** Null when no form is open. */
+  editing: OpenOverviewYear | null
+  setEditing: React.Dispatch<React.SetStateAction<OpenOverviewYear | null>>
 }
 
 /**
@@ -35,8 +41,8 @@ export interface OverviewYearFormState {
  * report no longer offers is not open.
  */
 export function useOverviewYearForm(state: OverviewYearsState | null): OverviewYearFormState {
-  const [editing, setEditing] = React.useState<string | null>(null)
-  return { editing: state?.missing.some((slot) => slot.period_end === editing) ? editing : null, setEditing }
+  const [editing, setEditing] = React.useState<OpenOverviewYear | null>(null)
+  return { editing: state?.missing.some((slot) => slot.period_end === editing?.period_end) ? editing : null, setEditing }
 }
 
 /** The first field takes the cursor as the form opens: the button that opened it is gone. */
@@ -189,7 +195,9 @@ interface OverviewYearsPanelProps {
   lockedTitle?: string
   /** A version registered at Bolagsverket: nothing changes any more. */
   registered: boolean
-  /** Saves the one year that changed and reads the report again. False leaves the form open. */
+  /** The last read of the report failed: `state` can be older than what is stored, so no form opens on it. */
+  stale: boolean
+  /** Saves the one year that changed and reads the report again. False, a refused save, leaves the form open. */
   onSave: (patch: NonNullable<StatedOverviewYearsPatch>) => Promise<boolean>
 }
 
@@ -209,6 +217,7 @@ export function OverviewYearsPanel({
   canWrite,
   lockedTitle,
   registered,
+  stale,
   onSave,
 }: OverviewYearsPanelProps) {
   const t = useTranslations('annualReportFlow.overview_years')
@@ -219,7 +228,7 @@ export function OverviewYearsPanel({
   const stated = state.missing.filter((slot) => slot.stated)
   const oldest = stated.at(-1)
   const next = state.missing.find((slot) => !slot.stated)
-  const open = state.missing.find((slot) => slot.period_end === form.editing)
+  const open = state.missing.find((slot) => slot.period_end === form.editing?.period_end)
   const rows = [
     ...stated.map((slot) => ({ periodEnd: slot.period_end, year: fiscalYearShortName(slot.name), shown: true, removable: slot === oldest })),
     ...state.unplaced.map(({ period_start, period_end }) => ({
@@ -232,7 +241,7 @@ export function OverviewYearsPanel({
   const importPrevious = state.previous_year_missing && canWrite
   if (rows.length === 0 && !next && !importPrevious) return null
 
-  const locked = !canWrite || saving || open !== undefined
+  const locked = !canWrite || saving || stale || open !== undefined
   const lockTitle = canWrite ? undefined : lockedTitle
   const save = async (patch: NonNullable<StatedOverviewYearsPatch>) => {
     setSaving(true)
@@ -243,8 +252,9 @@ export function OverviewYearsPanel({
     }
   }
   const saveYear = async ({ period_end, ...figures }: StatedOverviewYear) => {
+    const opened = form.editing
     // Its own form only: another one can have been opened while the save was on its way.
-    if (await save({ [period_end]: figures })) form.setEditing((now) => (now === period_end ? null : now))
+    if (await save({ [period_end]: figures })) form.setEditing((now) => (now === opened ? null : now))
   }
   const remove = (periodEnd: string, year: string) => {
     void confirm(
@@ -275,7 +285,7 @@ export function OverviewYearsPanel({
                   <Button
                     variant="ghost"
                     size="toolbar"
-                    onClick={() => form.setEditing(periodEnd)}
+                    onClick={() => form.setEditing({ period_end: periodEnd })}
                     disabled={locked}
                     title={lockTitle}
                     aria-label={t('edit_label', { year })}
@@ -314,7 +324,13 @@ export function OverviewYearsPanel({
           onCancel={() => form.setEditing(null)}
         />
       ) : next ? (
-        <Button variant="outline" size="toolbar" onClick={() => form.setEditing(next.period_end)} disabled={locked} title={lockTitle}>
+        <Button
+          variant="outline"
+          size="toolbar"
+          onClick={() => form.setEditing({ period_end: next.period_end })}
+          disabled={locked}
+          title={lockTitle}
+        >
           <PlusIcon className="h-4 w-4" aria-hidden="true" />
           {t('add', { year: fiscalYearShortName(next.name) })}
         </Button>

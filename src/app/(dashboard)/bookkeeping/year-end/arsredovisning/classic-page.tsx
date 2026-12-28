@@ -280,6 +280,8 @@ export default function ArsredovisningPage() {
   const [comparisonFigures, setComparisonFigures] = useState<ComparisonFiguresState | null>(null)
   // The years of the flerårsöversikt that are not in the books, answered likewise (flerarsoversikt-years.ts).
   const [overviewYears, setOverviewYears] = useState<OverviewYearsState | null>(null)
+  // A year was saved but could not be read back: overviewYears is older than what is stored.
+  const [overviewYearsStale, setOverviewYearsStale] = useState(false)
   const overviewYearForm = useOverviewYearForm(overviewYears)
   const { setEditing: setEditingOverviewYear } = overviewYearForm
 
@@ -389,6 +391,7 @@ export default function ArsredovisningPage() {
         setData(d)
         setComparisonFigures((arBody.compliance?.comparison_figures ?? null) as ComparisonFiguresState | null)
         setOverviewYears((arBody.compliance?.overview_years ?? null) as OverviewYearsState | null)
+        setOverviewYearsStale(false)
         setEditingOverviewYear(null)
         // buildArsredovisningData merges persisted narrative + boilerplate,
         // so the values here are whatever the user will see in the PDF
@@ -543,6 +546,7 @@ export default function ArsredovisningPage() {
         setData(refreshed.data as ArsredovisningData)
         setComparisonFigures((refreshed.compliance?.comparison_figures ?? null) as ComparisonFiguresState | null)
         setOverviewYears((refreshed.compliance?.overview_years ?? null) as OverviewYearsState | null)
+        setOverviewYearsStale(false)
         return true
       })
       .catch(() => false) // a refresh: the save stands, the next load shows it
@@ -565,10 +569,10 @@ export default function ArsredovisningPage() {
   // the document and the check are decided server-side, so both are read
   // again. The saves queue in the order made (save-queue.ts), as the route
   // stores what arrives last, and the field answers once the report is read
-  // again, so it shows the stored figure; a read that fails says so (shown).
+  // again, so it shows the stored figure; a read that fails says so (stale).
   const saveStatedFigures = useCallback(
-    async (row: string, failedTitle: string, patch: NarrativePatch): Promise<{ stored: boolean; shown: boolean }> => {
-      if (!periodId) return { stored: false, shown: false }
+    async (row: string, failedTitle: string, patch: NarrativePatch): Promise<{ stored: boolean; stale: boolean }> => {
+      if (!periodId) return { stored: false, stale: false }
       const stored = await enqueueFlowSave(periodId, 'narrative', async () => {
         try {
           const response = await fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/narrative`, {
@@ -584,11 +588,11 @@ export default function ArsredovisningPage() {
         }
         return false
       })
-      if (!stored || activePeriodRef.current !== periodId) return { stored, shown: false }
+      if (!stored || activePeriodRef.current !== periodId) return { stored, stale: false }
       refreshCompliance()
-      const shown = await refreshReport(periodId)
-      if (!shown) failRow(row, tCommon('load_error'))
-      return { stored, shown }
+      const stale = !(await refreshReport(periodId)) && activePeriodRef.current === periodId
+      if (stale) failRow(row, tCommon('load_error'))
+      return { stored, stale }
     },
     [periodId, refreshReport, refreshCompliance, tCommon, failRow],
   )
@@ -604,8 +608,11 @@ export default function ArsredovisningPage() {
   const handleOverviewYearsSave = useCallback(
     async (patch: StatedOverviewYearsPatch) => {
       clearRowFailure()
-      // The form stays open when the page could not read the year back: opened again it would hold the old figures.
-      return (await saveStatedFigures(OVERVIEW_YEARS_ROW, tOverviewYears('save_failed'), { flerarsoversikt_years: patch })).shown
+      const { stored, stale } = await saveStatedFigures(OVERVIEW_YEARS_ROW, tOverviewYears('save_failed'), {
+        flerarsoversikt_years: patch,
+      })
+      if (stale) setOverviewYearsStale(true)
+      return stored
     },
     [saveStatedFigures, clearRowFailure, tOverviewYears],
   )
@@ -1728,6 +1735,7 @@ export default function ArsredovisningPage() {
                     canWrite={canWrite}
                     lockedTitle={lockedTitle}
                     registered={versions.some((version) => version.status === 'registered')}
+                    stale={overviewYearsStale}
                     onSave={handleOverviewYearsSave}
                   />
                 )}

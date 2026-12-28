@@ -61,7 +61,7 @@ export function DirectorsReportStep() {
   const t = useTranslations('annualReportFlow.directors_report')
   const tK3 = useTranslations('annualReportFlow.k3_questions')
   const tYears = useTranslations('annualReportFlow.overview_years')
-  const { report, compliance, issues, tried, canWrite, lockedTitle, lockingVersion, goTo } = useAnnualReportFlow()
+  const { report, compliance, issues, tried, canWrite, lockedTitle, lockingVersion, readFailed, goTo } = useAnnualReportFlow()
   const { save, saving } = useNarrativeSave()
   const disclosures = report.disclosures
   const k3 = useK3Answers(disclosures.disclosure_answers)
@@ -247,6 +247,7 @@ export function DirectorsReportStep() {
             canWrite={canWrite}
             lockedTitle={lockedTitle}
             registered={lockingVersion?.status === 'registered'}
+            stale={readFailed}
             onSave={(patch) => save({ flerarsoversikt_years: patch })}
           />
         ) : null}
