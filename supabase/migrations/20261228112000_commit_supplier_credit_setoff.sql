@@ -99,8 +99,8 @@ BEGIN
     RETURN v_refusal;
   END;
 
-  -- Nothing of the verifikat may be left over: every krona it moves on 244x
-  -- is settled on the credit or on an invoice.
+  -- A set-off uses a credit up, and nothing of the verifikat may be left over:
+  -- every krona it moves on 244x is settled on the credit or on an invoice.
   SELECT COALESCE(sum(l.debit_amount), 0), COALESCE(sum(l.credit_amount), 0)
     INTO v_debit, v_credit
     FROM public.journal_entry_lines l
@@ -109,7 +109,7 @@ BEGIN
     INTO v_settled_debit, v_settled_credit
     FROM public.supplier_invoice_payments p
    WHERE p.company_id = p_company_id AND p.journal_entry_id = p_entry_id;
-  IF abs(v_debit - v_settled_debit) > 0.005 OR abs(v_credit - v_settled_credit) > 0.005 THEN
+  IF v_credit = 0 OR abs(v_debit - v_settled_debit) > 0.005 OR abs(v_credit - v_settled_credit) > 0.005 THEN
     RAISE EXCEPTION 'The set-off voucher moves % / % on supplier debts, its invoices settle % / %',
       v_debit, v_credit, v_settled_debit, v_settled_credit
       USING ERRCODE = '23514';

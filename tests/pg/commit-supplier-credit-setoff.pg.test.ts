@@ -9,7 +9,8 @@
  *   - an invoice that cannot be settled any more takes everything with it:
  *     the draft stays a draft, no number is drawn, the credit is untouched,
  *     and the answer names the invoice;
- *   - a verifikat that would keep an unsettled part is not posted;
+ *   - a verifikat that would keep an unsettled part, or that uses no credit
+ *     up, is not posted;
  *   - only a payment draft that names no invoice can be posted through it;
  *   - a member may, a viewer and another company's user may not.
  *
@@ -57,8 +58,8 @@ async function invoice(total: number, status = 'registered'): Promise<string> {
   return id
 }
 
-/** The set-off's draft: 2440 debited per invoice, credited for the credit. */
-async function draft(debits: number[], options: { sourceType?: string; sourceId?: string } = {}): Promise<string> {
+/** The set-off's draft: 2440 debited per invoice, credited for the credit (or the bank, as a plain payment is). */
+async function draft(debits: number[], options: { sourceType?: string; sourceId?: string; creditAccount?: string } = {}): Promise<string> {
   const id = await insertDraftJournalEntry({
     userId: company.userId,
     companyId: company.companyId,
@@ -67,12 +68,15 @@ async function draft(debits: number[], options: { sourceType?: string; sourceId?
     sourceType: options.sourceType ?? 'supplier_invoice_paid',
     sourceId: options.sourceId ?? null,
   })
-  const lines = [...debits.map((amount) => [amount, 0]), [0, debits.reduce((sum, amount) => sum + amount, 0)]]
-  for (const [index, [debit, credit]] of lines.entries()) {
+  const lines: [string, number, number][] = [
+    ...debits.map((amount): [string, number, number] => ['2440', amount, 0]),
+    [options.creditAccount ?? '2440', 0, debits.reduce((sum, amount) => sum + amount, 0)],
+  ]
+  for (const [index, [account, debit, credit]] of lines.entries()) {
     await getPool().query(
       `INSERT INTO public.journal_entry_lines (journal_entry_id, account_number, debit_amount, credit_amount, currency, sort_order)
-       VALUES ($1, '2440', $2, $3, 'SEK', $4)`,
-      [id, debit, credit, index],
+       VALUES ($1, $2, $3, $4, 'SEK', $5)`,
+      [id, account, debit, credit, index],
     )
   }
   return id
@@ -151,6 +155,17 @@ describe('commit_supplier_credit_setoff', () => {
     expect(await invoices([credit, first])).toEqual([
       ['registered', 0, -500],
       ['registered', 0, 1250],
+    ])
+    expect(await written(entry)).toEqual(NOTHING)
+  })
+
+  it('writes nothing for a payment that uses no credit up', async () => {
+    const [first, second] = [await invoice(300), await invoice(200)]
+    const entry = await draft([300, 200], { creditAccount: '1930' })
+    await expect(commit(entry, [[first, 300], [second, 200]])).rejects.toMatchObject({ code: '23514' })
+    expect(await invoices([first, second])).toEqual([
+      ['registered', 0, 300],
+      ['registered', 0, 200],
     ])
     expect(await written(entry)).toEqual(NOTHING)
   })
