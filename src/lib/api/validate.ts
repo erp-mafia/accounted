@@ -107,6 +107,7 @@ const FIELD_LABELS: Record<string, string> = {
   period_end: 'Slutdatum',
   items: 'Rader',
   lines: 'Rader',
+  order_fingerprint: 'Ordern',
 }
 
 /** "Antal (rad 2)" for items.1.quantity; the dotted key when the field has no label. */

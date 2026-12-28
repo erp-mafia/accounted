@@ -44,6 +44,14 @@ describe('OrderBookingDialog: the series and Kom ihåg konto', () => {
   })
 })
 
+describe('OrderBookingDialog: which order its lines were made from', () => {
+  it('sends the fingerprint of the order it shows, never of one read again', () => {
+    const dialog = read('src/components/orders/OrderBookingDialog.tsx')
+    expect(dialog).toContain('useMemo(() => ({ order_fingerprint: derivationFingerprint(order) }), [order])')
+    expect(dialog).toContain('extraBody={madeFrom}')
+  })
+})
+
 describe('BulkOrderBookingDialog: a payment method the store does not book here', () => {
   const bulk = read('src/components/orders/BulkOrderBookingDialog.tsx')
 

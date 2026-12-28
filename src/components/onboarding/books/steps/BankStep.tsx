@@ -252,9 +252,8 @@ export function BankStep({ ctx }: { ctx: BooksCtx }) {
     if (phase !== 'authed' || accts || !state.bankConnectionId) return
     let cancelled = false
     const url = new URL(window.location.href)
-    if (url.searchParams.has('select_accounts') || url.searchParams.has('station')) {
+    if (url.searchParams.has('select_accounts')) {
       url.searchParams.delete('select_accounts')
-      url.searchParams.delete('station')
       window.history.replaceState(window.history.state, '', url.pathname + (url.search ? url.search : ''))
     }
     void (async () => {

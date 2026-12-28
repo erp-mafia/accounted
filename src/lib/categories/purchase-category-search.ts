@@ -22,6 +22,7 @@ import {
   type PurchaseCategoryGroup,
 } from './purchase-categories'
 import { PURCHASE_CATEGORY_KEYWORDS } from './purchase-category-keywords'
+import { isAccountNumber } from '@/lib/invariants/account-number'
 
 /** Lower case, diacritics and punctuation dropped, single spaces: what search compares. */
 export function foldSearchText(raw: string): string {
@@ -76,6 +77,16 @@ function tierOf(entry: PurchaseCategorySearchEntry, word: string): number | null
   if (entry.groupName.includes(word)) return 2
   if (entry.keywords.includes(` ${word}`)) return 3
   return null
+}
+
+/**
+ * The account number a search starts with ("4515", or "4515 Inköp av varor"
+ * as the chart of accounts writes it), or null. An account is not a category,
+ * so the picker answers it with the way to where the account is chosen.
+ */
+export function accountInCategorySearch(query: string): string | null {
+  const [first] = foldSearchText(query).split(' ')
+  return isAccountNumber(first) ? first : null
 }
 
 /**

@@ -38,6 +38,12 @@ export function normaliseSupplierName(value: unknown): string | null {
   return cleaned === '' ? null : cleaned
 }
 
+/** An invoice date as read: the calendar day, null when it names none. */
+export function normaliseInvoiceDate(value: unknown): string | null {
+  const day = typeof value === 'string' ? value.slice(0, 10) : ''
+  return ISO_DATE_RE.test(day) ? day : null
+}
+
 /** Supplier and invoice number as one key, and the read invoice date; null when the reading is no supplier invoice or lacks either. */
 export function supplierInvoiceReadingKey(reading: unknown): { key: string; date: string | null } | null {
   const data = (reading ?? null) as InvoiceExtractionResult | null
@@ -46,8 +52,7 @@ export function supplierInvoiceReadingKey(reading: unknown): { key: string; date
   const supplier = normaliseSupplierName(data.supplier?.name)
   const number = normaliseInvoiceNumber(data.invoice?.invoiceNumber)
   if (!supplier || !number) return null
-  const raw = typeof data.invoice?.invoiceDate === 'string' ? data.invoice.invoiceDate.slice(0, 10) : ''
-  return { key: JSON.stringify([supplier, number]), date: ISO_DATE_RE.test(raw) ? raw : null }
+  return { key: JSON.stringify([supplier, number]), date: normaliseInvoiceDate(data.invoice?.invoiceDate) }
 }
 
 /** True when two readings are one supplier invoice by the rule above. */

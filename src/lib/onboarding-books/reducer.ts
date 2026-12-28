@@ -227,7 +227,7 @@ export function initialState(entry: BooksEntry): BooksState {
     step: 'source',
     path: entry.freshStart ? 'fresh' : null,
     provider: entry.provider,
-    imported: false,
+    imported: entry.hasBooks,
     importedAccounts: [],
     working: false,
     bankPhase: 'pick',
@@ -259,7 +259,7 @@ export function initialState(entry: BooksEntry): BooksState {
   }
   if (entry.provider) return { ...base, step: 'sie', path: 'migration' }
   // Books in win over Kom igång's link and over a stored stop: no second import is invited.
-  if (entry.hasBooks) return { ...base, step: 'insight', path: base.path ?? 'migration', imported: true }
+  if (entry.hasBooks) return { ...base, step: 'insight', path: base.path ?? 'migration' }
   // Kom igång's Fortsätt for a move that waits on a SIE file from any program.
   if (entry.station === 'sie') return { ...base, step: 'sie', path: 'migration' }
   // A move that waits on its login or its file reopens there, as a reload does.

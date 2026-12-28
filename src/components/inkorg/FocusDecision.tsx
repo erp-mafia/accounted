@@ -173,8 +173,11 @@ export function FocusDecision({
   decision: Decision
   suggestion: SuggestedBooking | null
   documentMeta: DocumentMeta | null
-  /** "Bokförs på ...": where it will be booked, between the evidence and the answers. */
-  bookingLine?: ReactNode
+  /**
+   * "Bokförs på ...": where it will be booked, between the evidence and the answers. Given the
+   * way to the form the accounts are chosen in ("Ändra kontering"), where this decision has one.
+   */
+  bookingLine?: (chooseAccount: (() => void) | undefined) => ReactNode
   onDone: DecisionDone
   /** The account a cost paid with the owner's own money is booked against (enskild firma: 2018). */
   ownerAccount?: string | null
@@ -918,7 +921,7 @@ export function FocusDecision({
         )}
       </div>
 
-      {bookingLine}
+      {bookingLine?.(changesAccounts ? openPlanEditor : undefined)}
 
       {accrualAsked && plan?.accrual && <AccrualPeriodLine accrual={plan.accrual} />}
 

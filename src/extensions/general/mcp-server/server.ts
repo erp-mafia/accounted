@@ -893,6 +893,7 @@ import {
   DOCUMENTS_BUCKET,
 } from '@/lib/core/documents/document-service'
 import { supplierInvoiceUnderlagDocument } from '@/lib/core/documents/payment-underlag'
+import { linkPaymentToInvoiceStep, paymentUnderlagOnInvoices } from '@/lib/invoices/voucher-open-invoice-warning'
 import { toSameOriginStorageRequest } from '@/lib/core/documents/storage-proxy'
 import { isDocumentKeyOfCompany, signDocumentObject } from '@/lib/core/documents/storage-key'
 import {
@@ -30747,6 +30748,10 @@ export const tools: McpTool[] = [
         )
       }
       const acknowledgedWarnings = voucherGuard?.acknowledged ?? []
+      // The payment of an invoice that holds its file has its underlag there.
+      const underlagOnInvoices = inboxItemId
+        ? null
+        : await paymentUnderlagOnInvoices(supabase, companyId, { lines: bookedLines, warnings: acknowledgedWarnings }, log)
       const notes = (args.notes as string) || undefined
       return stage({
         supabase,
@@ -30792,6 +30797,7 @@ export const tools: McpTool[] = [
           vat_declaration: vatDeclaration,
           inbox_item_id: inboxItemId,
           document_attached: Boolean(inboxDocumentId),
+          ...(underlagOnInvoices ? { underlag_on_invoices: underlagOnInvoices } : {}),
           // The document-attach claim keys off inboxDocumentId, not
           // inboxItemId: an inbox item whose document was never stored (or
           // was deleted, ON DELETE SET NULL) links but attaches nothing.
@@ -30802,10 +30808,12 @@ export const tools: McpTool[] = [
               : 'create a posted journal entry with a fresh sequential voucher number',
         },
         actor,
-        next: {
-          description: 'After commit, confirm the new verifikation lands on the right accounts with gnubok_get_general_ledger or gnubok_query_journal.',
-          tool: 'gnubok_query_journal',
-        },
+        next: underlagOnInvoices
+          ? linkPaymentToInvoiceStep(underlagOnInvoices)
+          : {
+              description: 'After commit, confirm the new verifikation lands on the right accounts with gnubok_get_general_ledger or gnubok_query_journal.',
+              tool: 'gnubok_query_journal',
+            },
         dateForPeriodCheck: entryDate,
         // Advisory only (the approver decides): a verifikat for a received
         // handling posted without its document fails BFL 5 kap 6§, and the
@@ -30814,8 +30822,9 @@ export const tools: McpTool[] = [
         // instruction when inbox_item_id WAS supplied but the item carries
         // no stored document. IB entries are exempt: a migrated ingående
         // balans has no kvitto to attach and warning on it would be a false
-        // positive that trains approvers to ignore the warning.
-        ...(inboxDocumentId || isOpeningBalance
+        // positive that trains approvers to ignore the warning. So is the
+        // payment of an invoice that holds its underlag.
+        ...(inboxDocumentId || isOpeningBalance || underlagOnInvoices
           ? {}
           : {
               complianceNote: inboxItemId

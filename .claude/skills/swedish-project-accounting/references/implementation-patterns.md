@@ -535,4 +535,4 @@ Before generating SIE4 export:
 4. **Unrecognized befarade förluster**: automatic detection required per K3 23.24 (23.32 under färdigställandemetoden) and K2 6.19/6.23.
 5. **Incomplete project closings**: residual balances on 1620/2450/1470. Enforce zero-balance check before CLOSED status.
 6. **Missing garantiavsättningar**: common audit finding for construction. Prompt at project close.
-7. **VAT-revenue timing mismatch**: booking 1620 entries with moms, or failing to report moms on advance invoices.
+7. **VAT-revenue timing mismatch**: booking 1620 entries with moms, or failing to report moms on a paid förskott or a conto (byggtjänster: on the issued invoice).

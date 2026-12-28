@@ -18,6 +18,7 @@ import {
   runVoucherWarningsGuard,
   type VoucherWarningsGuardResult,
 } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { paymentUnderlagOnInvoices } from '@/lib/invoices/voucher-open-invoice-warning'
 import type { Logger } from '@/lib/logger'
 import { postingPort } from '@/lib/posting/port'
 import { linkOpenBankRowsToVoucher, type VoucherBankLinkResult } from '@/lib/reconciliation/voucher-bank-link'
@@ -310,6 +311,11 @@ async function previewPosting(
   const names = new Map((accounts ?? []).map((a) => [a.account_number as string, a.account_name as string | null]))
   const totals = draftBalance(draft)
   const documentId = (documents?.[0]?.id as string | undefined) ?? null
+  const acknowledgedWarnings = guard?.ok ? guard.acknowledged : []
+  // The payment of an invoice that holds its file has its underlag there.
+  const underlagOnInvoices = documentId
+    ? null
+    : await paymentUnderlagOnInvoices(supabase, companyId, { lines: draft.lines, warnings: acknowledgedWarnings }, log)
 
   return {
     ok: true,
@@ -323,7 +329,7 @@ async function previewPosting(
       source_type: draft.source_type,
       ...(draft.notes ? { notes: draft.notes } : {}),
       // The warnings the person confirmed before this was staged, for the approver.
-      ...(guard?.ok && guard.acknowledged.length > 0 ? { voucher_warnings: guard.acknowledged } : {}),
+      ...(acknowledgedWarnings.length > 0 ? { voucher_warnings: acknowledgedWarnings } : {}),
       total_debit: totals.totalDebit,
       total_credit: totals.totalCredit,
       line_count: draft.lines.length,
@@ -341,6 +347,7 @@ async function previewPosting(
       ...(vatDeclaration ? { vat_declaration: vatDeclaration } : {}),
       document_id: documentId,
       document_attached: documentId !== null,
+      ...(underlagOnInvoices ? { underlag_on_invoices: underlagOnInvoices } : {}),
       draft_fingerprint: draftFingerprint(draft),
       will: `post this draft as it stands, dated ${draft.entry_date}, with the next voucher number in series ${draft.voucher_series}`,
     },

@@ -60,8 +60,8 @@
     "version": 2
   },
   "horizontal/swedish-daily-bookkeeping/payment-providers": {
-    "hash": "7037f78858f35687ca041d340e13eea090658d6600045af2f25ff609588d5672",
-    "version": 2
+    "hash": "81de7b6b4bc274945cdf0b13bc5790f1d57d2be1d03de9c36e3d52d20d6f6ac0",
+    "version": 3
   },
   "horizontal/swedish-daily-bookkeeping/skattekonto-and-owner": {
     "hash": "a75df772acd1ef6215cc75a5667fe7f4e7110c9e0fbb10ed0194e808a0b96426",
@@ -84,8 +84,8 @@
     "version": 4
   },
   "horizontal/swedish-e-invoicing/swedish-cius-and-specifics": {
-    "hash": "ba023bf7349d0cce4ae7a5e3bcd004533dd2d13976861055fde6b4350df45f63",
-    "version": 6
+    "hash": "1c2325a7a027bd0e3f13e862eb09be6d295bfa8b15227159fcc1446e8bc4425d",
+    "version": 7
   },
   "horizontal/swedish-ef-skatteplanering": {
     "hash": "ada339fa01a85e180882f2c5a0ad16dc657714e76a06944dc7b6f206572f4aaa",
@@ -252,12 +252,12 @@
     "version": 3
   },
   "horizontal/swedish-project-accounting": {
-    "hash": "47dfb6ee9d04cd6a67a930ff500fed01ed941fee3b3d877abba0865a75b28758",
-    "version": 7
+    "hash": "3109f09602a72b5d9e2797dac726332bc65d4ced1a23e56e4a0ec053af72203e",
+    "version": 8
   },
   "horizontal/swedish-project-accounting/accounts-and-entries": {
-    "hash": "70008104fbb2c3208e9e726213acdbdd7a74ac941a59d7bc61167e54ddbb68ad",
-    "version": 2
+    "hash": "139991f7f674b71edc2677c739d6957de638e97cc1c600997e0dac4999a96ee6",
+    "version": 3
   },
   "horizontal/swedish-project-accounting/k2-k3-revenue-recognition": {
     "hash": "78e2ef2f959d2ff38eaecabe669c4303b87c59cd7272b237c80f73fc17064226",
@@ -352,8 +352,8 @@
     "version": 5
   },
   "horizontal/swedish-vat/vat-compliance-reference": {
-    "hash": "bc8023dfc494d2f55ef31557b601b7953a72d76fe781047971ba46d7cd595d07",
-    "version": 7
+    "hash": "4956c5e5ac7d723443cf947d3b2a535dc25878f29d58f6781f899209d11c97dd",
+    "version": 8
   },
   "horizontal/swedish-year-end-closing": {
     "hash": "c506507bc0a4705586074f8648c18bff15b3cf1adffeb0acba2caabfb92fcccc",
@@ -452,8 +452,8 @@
     "version": 6
   },
   "vertical/bygg-hantverk": {
-    "hash": "e8598f1485ec106c832ed251fffad19dffe82a5028f3f850aab0fbaa987fc1bf",
-    "version": 3
+    "hash": "a2938b8cd0ed191cf8e382b5e0730f7d4836d638d645b808dd2b64da6d92f298",
+    "version": 4
   },
   "vertical/bygg-hantverk/kollektivavtal": {
     "hash": "8c1d35be2fc18473baaae526a55f63508187c47cba517e6e911a809b5a48f624",
@@ -476,16 +476,16 @@
     "version": 4
   },
   "vertical/e-handel": {
-    "hash": "21d5847fa1231c9fa6f561d795ea1768aaf9b786261940ec79169a023bf36c8c",
-    "version": 6
+    "hash": "3bfa2b0460b78affc09963f48ecc6c213a3d1f387f79ccba811eaceb00a96fed",
+    "version": 7
   },
   "vertical/e-handel/dac7-rapportering": {
     "hash": "a9a46caa9c17e2677e5d3361ef337528c78df74505f439e05dbe702ec668f3dc",
     "version": 2
   },
   "vertical/e-handel/dropshipping-kedjetransaktioner": {
-    "hash": "d6d27f2119816deced2955de9f3b5ca40f6f42d0c9f6475a8752148b76923923",
-    "version": 4
+    "hash": "0f5702952436e79c46a6815a7978f4ea161ee7f420d0fae9f2de958cc08fe909",
+    "version": 5
   },
   "vertical/e-handel/kollektivavtal-lager-e-handel": {
     "hash": "148ce725513801b4512b709883092e74a814d21d1ab4685bc04cf977e6990790",
@@ -500,20 +500,20 @@
     "version": 4
   },
   "vertical/e-handel/oss-ioss-mekanik": {
-    "hash": "e285459cd25327657e60f199ef5d48837cbc2b9360e4400a9b30d072b2c6859f",
-    "version": 3
+    "hash": "e74d11c4c53a1ed590b27068fbcdaf4cb2d8958da7f2e6bdad73b6af36498160",
+    "version": 4
   },
   "vertical/e-handel/payment-providers": {
     "hash": "670db26463c3729d721c92a75cf9b65fa8175e809e5f0baef1d493cebe081141",
     "version": 5
   },
   "vertical/e-handel/skv-stallningstaganden-katalog": {
-    "hash": "b3e3eb9e789bd8525ed4af45896d70c8d79b8c207d4efb729d039b9d3734b498",
-    "version": 3
+    "hash": "2995a1c72f34b90543669fe315129ae61b91f76620613e62c9e0b54a3d0de2c6",
+    "version": 4
   },
   "vertical/e-handel/vouchers-presentkort": {
-    "hash": "26b2d5100431ea5b365c3a4ed10a0a2f78b151e07f5a062951d265fa5fd76a15",
-    "version": 5
+    "hash": "0d2a786831094bd5b8a97b6e72062bf0c76edbafd541f2654063be6c8c836538",
+    "version": 6
   },
   "vertical/konsult-it": {
     "hash": "a9a29b59b14d7d3ca8f5fbdb6ff4e694d8bdbe18ff41064f3887e03acc223762",
@@ -556,8 +556,8 @@
     "version": 1
   },
   "vertical/restaurang-cafe/moms-och-forsaljning": {
-    "hash": "cbb5fa764ec4fa211ab034870585f3dcc33fe8c53d0ebf9d9010f143f5cd84f7",
-    "version": 1
+    "hash": "e7705dfddc1d2cbffb6c3327667265114b18d73b37939bdca8a47477d5321ce7",
+    "version": 2
   },
   "vertical/software-saas-ai": {
     "hash": "c35e54250599ef1d45779cbc10b2c2e57adcddea2c0b53b68b6f800bc651dfce",

@@ -14881,14 +14881,16 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Ordern är redan bokförd.',
     message_en: 'The order is already booked.',
   },
-  // bookOrderThroughEngine: a store sync changed the order between the read
-  // its lines were derived from and the claim that freezes it.
+  // The order changed after the lines were made from it: while the dialog was
+  // open, while a staged booking waited for its approval, or between the
+  // booking's read and the claim that freezes the row. Mostly a store sync; an
+  // approval is also refused when Riksbanken has published another rate.
   WEBSHOP_ORDER_CHANGED: {
     httpStatus: 409,
     message_sv:
-      'Ordern uppdaterades från butiken medan den bokfördes, så inget bokfördes. Ladda om sidan, kontrollera ordern och bokför den igen.',
+      'Ordern har ändrats sedan raderna togs fram, så inget bokfördes. Ladda om sidan, kontrollera ordern och bokför den igen. Gällde det ett förslag behövs ett nytt.',
     message_en:
-      'The order was updated from the store while it was being booked, so nothing was booked. Load the order again, check it and then book it.',
+      'The order has changed since its lines were made, so nothing was booked. Load the order again, check it and then book it. A proposal has to be made again.',
   },
   // placeOrderBooking: an order whose verifikat a storno reversed books again
   // where the storno is numbered, so the storno can never be deleted beside it.

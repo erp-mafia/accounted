@@ -6342,7 +6342,8 @@ Request body:
   description?: string,
   voucher_series?: string,
   notes?: string,
-  transaction_id?: string
+  transaction_id?: string,
+  order_fingerprint?: string
 }
 ```
 
