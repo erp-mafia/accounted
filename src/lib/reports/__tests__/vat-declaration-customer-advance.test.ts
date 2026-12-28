@@ -35,6 +35,7 @@ function books(
   special: Array<{ journal_entry_id: string; reason: string }> = [],
   deferrals: Array<{ journal_entry_id: string; target_account: string; share: number; accrued_share: number }> = [],
   assets: Array<Record<string, unknown>> = [],
+  years: Array<{ id: string; period_start: string; period_end: string }> = [],
 ): SupabaseClient {
   const rows = entries.map((entry, i) => ({
     company_id: COMPANY, status: 'posted', reverses_id: null, correction_of_id: null, source_type: 'manual',
@@ -45,6 +46,7 @@ function books(
     journal_entries: rows,
     chart_of_accounts: chart.map((account) => ({ company_id: COMPANY, vat_box: null, ...account })),
     invoice_write_offs: [],
+    fiscal_periods: years.map((year) => ({ company_id: COMPANY, ...year })),
   })
   const leftOut = new Set(special.filter((row) => row.reason !== 'counted_opening_balance').map((row) => row.journal_entry_id))
   const rpc = async (name: string, args: { p_start: string; p_end: string; p_accounts: string[]; p_all_lines: boolean }) => {
@@ -913,6 +915,52 @@ describe('calculateVatDeclaration with a corrected advance', () => {
     expect(await rutor(client, 4)).toEqual({ ruta05: 8000, ruta10: 2000, ruta11: 0 })
   })
 
+  it.each(['2026-06-10', '2026-06-11'])('reads a delivery taken back on %s by a verifikat without a link as no delivery', async (entry_date) => {
+    const client = books([
+      advance, inJune('delivery', DELIVERY), { id: 'back', entry_date, lines: undo(DELIVERY) },
+      { id: 'later', entry_date: '2026-07-10', lines: DELIVERY },
+    ])
+    expect([(await rutor(client, 4)).ruta05, (await rutor(client, 6)).ruta05, (await rutor(client, 7)).ruta05]).toEqual([8000, 0, 0])
+  })
+
+  // The two change no account between them, so the advance beside them is where it was.
+  it.each<[string, Line[]]>([
+    ['an overpayment paid back', [line('2420', 1000, 0), line('1930', 0, 1000)]],
+    ['a set-off undone', [line('2420', 1000, 0), line('1510', 0, 1000)]],
+    ['a move to another liability and back', [line('2420', 8000, 0), line('2990', 0, 8000)]],
+    ['a repayment that bounced', [line('2420', 8000, 0), line('1930', 0, 8000)]],
+    ['a forfeited advance undone', [line('2420', 8000, 0), line('3990', 0, 8000)]],
+    ['a refund with its moms undone', undo(ADVANCE)],
+    ['a final invoice taken back', [line('1510', 15000, 0), line('2420', 8000, 0), line('3001', 0, 20000), line('2611', 0, 3000)]],
+  ])('reads %s the same day as nothing, whichever has the lower number', async (_, lines) => {
+    for (const pair of [[lines, undo(lines)], [undo(lines), lines]]) {
+      const client = books([
+        advance, ...pair.map((l, i) => inJune(`pair-${i}`, l)), { id: 'delivery', entry_date: '2026-07-10', lines: DELIVERY },
+      ])
+      expect([(await rutor(client, 4)).ruta05, (await rutor(client, 6)).ruta05, (await rutor(client, 7)).ruta05]).toEqual([8000, 0, 0])
+    }
+  })
+
+  it('reads an advance taken back the same day as nothing beside money without moms', async () => {
+    const without: Entry = { id: 'without', entry_date: '2026-04-29', lines: [line('1930', 500, 0), line('2420', 0, 500)] }
+    expect((await rutor(books([without, inJune('paid', ADVANCE), inJune('back', undo(ADVANCE))]), 6)).ruta05).toBe(0)
+  })
+
+  it('reads moms moved off 242x and back the same day as nothing', async () => {
+    const split = [line('2420', 2000, 0), line('2611', 0, 2000)]
+    expect((await rutor(books([advance, inJune('split', split), inJune('back', undo(split))]), 6)).ruta05).toBe(0)
+  })
+
+  it('puts an advance on the account that has a line of its price, not on the overpayment on another', async () => {
+    const paid = [line('1930', 10800, 0), line('2420', 0, 500), line('2421', 0, 8000), line('2421', 0, 300), line('2611', 0, 2000)]
+    const client = books([
+      { id: 'paid', entry_date: '2026-04-29', lines: paid },
+      { id: 'overpayment back', entry_date: '2026-05-10', lines: [line('2420', 500, 0), line('1930', 0, 500)] },
+      { id: 'delivery', entry_date: '2026-06-10', lines: [line('2421', 8000, 0), line('3001', 0, 8000)] },
+    ])
+    expect([(await rutor(client, 4)).ruta05, (await rutor(client, 5)).ruta05, (await rutor(client, 6)).ruta05]).toEqual([8000, 0, 0])
+  })
+
   it('nets a set-off and its storno of the same day to nothing, beside money without moms', async () => {
     const setOff = [line('2420', 1000, 0), line('1510', 0, 1000)]
     const client = books([
@@ -948,7 +996,10 @@ describe('calculateVatDeclaration with a corrected advance', () => {
 describe('an advance whose period can have been filed without its price', () => {
   const december = (id: string, lines: Line[], more: Partial<Entry> = {}): Entry => ({ id, entry_date: '2026-12-10', lines, ...more })
   const part = (amount: number) => [line('2420', amount, 0), line('3001', 0, amount)]
-  const earlier = async (client: SupabaseClient, period = 12) => (await month(client, period)).advancesPaidEarlier
+  type Declared = Awaited<ReturnType<typeof month>>
+  const sumOf = ({ advancesPaidEarlier }: Declared) => advancesPaidEarlier?.reduce((sum, { amount }) => sum + amount, 0)
+  const earlier = async (client: SupabaseClient, period = 12) => sumOf(await month(client, period))
+  const inJanuary = (client: SupabaseClient) => calculateVatDeclaration(client, COMPANY, 'monthly', 2027, 1)
 
   it('is said when it is used', async () => {
     const client = books([advance, december('delivery', DELIVERY)])
@@ -974,7 +1025,7 @@ describe('an advance whose period can have been filed without its price', () => 
   it('goes by the period the advance was paid in, at the length the company declares by', async () => {
     const paidEarlier = async (paid: string, type: 'monthly' | 'quarterly' | 'yearly') => {
       const client = books([{ ...advance, entry_date: paid }, { id: 'delivery', entry_date: '2027-01-10', lines: DELIVERY }])
-      return (await calculateVatDeclaration(client, COMPANY, type, 2027, 1)).advancesPaidEarlier
+      return sumOf(await calculateVatDeclaration(client, COMPANY, type, 2027, 1))
     }
     // Paid in a period that had not ended when the reading changed.
     expect(await paidEarlier('2026-12-10', 'monthly')).toBeUndefined()
@@ -991,14 +1042,81 @@ describe('an advance whose period can have been filed without its price', () => 
     expect(await earlier(books([advance, delivery, back]))).toBeUndefined()
     expect(await earlier(books([advance, delivery, back, december('part', part(3000))]))).toBe(3000)
     const later = books([advance, delivery, back, { id: 'later', entry_date: '2027-01-10', lines: DELIVERY }])
-    expect((await calculateVatDeclaration(later, COMPANY, 'monthly', 2027, 1)).advancesPaidEarlier).toBe(8000)
+    expect(sumOf(await inJanuary(later))).toBe(8000)
   })
 
   it('is not said of one paid since, in the same period or taken back in it', async () => {
     expect(await earlier(books([december('paid', ADVANCE), december('delivery', DELIVERY)]))).toBeUndefined()
     expect(await earlier(books([advance, december('paid', ADVANCE), december('back', undo(ADVANCE), { source_type: 'storno', reverses_id: 'paid' })]))).toBeUndefined()
     const next = books([december('paid', ADVANCE), { id: 'delivery', entry_date: '2027-01-10', lines: DELIVERY }])
-    const january = await calculateVatDeclaration(next, COMPANY, 'monthly', 2027, 1)
+    const january = await inJanuary(next)
     expect([january.rutor.ruta05, january.advancesPaidEarlier]).toEqual([0, undefined])
+  })
+
+  it('counts a delivery that a verifikat without a link takes back', async () => {
+    const back = december('back', undo(DELIVERY))
+    expect(await earlier(books([advance, december('delivery', DELIVERY), back]))).toBeUndefined()
+    const nextMonth = (id: string, lines: Line[]): Entry => ({ id, entry_date: '2027-01-10', lines })
+    const client = books([advance, nextMonth('delivery', DELIVERY), { ...nextMonth('back', undo(DELIVERY)), entry_date: '2027-01-11' }])
+    expect(sumOf(await inJanuary(client))).toBeUndefined()
+  })
+
+  describe('on more than one account', () => {
+    const on2421 = (lines: Line[]) => lines.map((l) => (l.account_number === '2420' ? { ...l, account_number: '2421' } : l))
+    const newer = [december('newer', on2421(ADVANCE))]
+
+    it('is not used up by an advance on another account', async () => {
+      const client = books([
+        advance, ...newer, december('newer delivered', on2421(DELIVERY)),
+        { id: 'delivery', entry_date: '2027-01-10', lines: DELIVERY },
+      ])
+      expect(await earlier(client)).toBeUndefined()
+      expect((await inJanuary(client)).advancesPaidEarlier).toEqual([{ voucher: 'A1', paid: '2026-04-29', amount: 8000 }])
+    })
+
+    it('is not said when the other one is delivered', async () => {
+      const client = books([advance, ...newer, { id: 'delivery', entry_date: '2027-01-10', lines: on2421(DELIVERY) }])
+      expect((await inJanuary(client)).advancesPaidEarlier).toBeUndefined()
+    })
+
+    it('goes with an advance that is moved between them', async () => {
+      const client = books([
+        advance, december('moved', [line('2420', 8000, 0), line('2421', 0, 8000)]),
+        { id: 'delivery', entry_date: '2027-01-10', lines: on2421(DELIVERY) },
+      ])
+      expect(await earlier(client)).toBeUndefined()
+      expect((await inJanuary(client)).advancesPaidEarlier).toEqual([{ voucher: 'A1', paid: '2026-04-29', amount: 8000 }])
+    })
+  })
+
+  it.each(['2026-11-10', '2026-11-11'])('is not said of a payment corrected on %s, after its delivery', async (entry_date) => {
+    const client = books([
+      advance, inJune('delivery', DELIVERY),
+      { id: 'storno', entry_date: '2026-11-10', lines: undo(ADVANCE), source_type: 'storno', reverses_id: 'advance' },
+      { id: 'corrected', entry_date, lines: [line('1930', 10000, 0), ...ADVANCE.slice(1)] },
+      december('newer', ADVANCE), { id: 'newer delivered', entry_date: '2027-01-10', lines: DELIVERY },
+    ])
+    expect((await inJanuary(client)).advancesPaidEarlier).toBeUndefined()
+  })
+
+  it('names the payment, the oldest as used first', async () => {
+    const second: Entry = { id: 'second', entry_date: '2026-06-10', lines: ADVANCE }
+    expect((await month(books([advance, second, december('delivery', part(10000))]), 12)).advancesPaidEarlier).toEqual([
+      { voucher: 'A1', paid: '2026-04-29', amount: 8000 }, { voucher: 'A2', paid: '2026-06-10', amount: 2000 },
+    ])
+  })
+
+  it('goes by the räkenskapsår the advance was paid in, whatever its length', async () => {
+    const years = [
+      { id: 'first', period_start: '2025-03-01', period_end: '2026-02-28' },
+      { id: 'second', period_start: '2026-03-01', period_end: '2027-02-28' },
+      { id: 'short', period_start: '2027-03-01', period_end: '2027-12-31' },
+    ]
+    const paid = async (entry_date: string) => {
+      const client = books([{ ...advance, entry_date }, { id: 'delivery', entry_date: '2027-04-10', lines: DELIVERY }], [], [], [], [], years)
+      return sumOf(await calculateVatDeclaration(client, COMPANY, 'yearly', 2027, 1, { fiscalPeriodId: 'short' }))
+    }
+    expect(await paid('2026-03-15')).toBeUndefined()
+    expect(await paid('2026-02-15')).toBe(8000)
   })
 })

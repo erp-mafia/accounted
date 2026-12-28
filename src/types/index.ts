@@ -4358,11 +4358,11 @@ export interface VatDeclaration {
   /**
    * The price of advances from customers delivered or paid back in the period
    * and paid in an earlier one that had ended by December 2026: its return may
-   * have been filed without the price in ruta 05. Changes no figure, feeds
-   * ADVANCE_PAID_EARLIER. Produced by `fetchCustomerAdvancesOfPeriod()`
+   * have been filed without the price in ruta 05. Per payment, with the oldest
+   * counted as used first. Changes no figure, feeds ADVANCE_PAID_EARLIER. Produced by `fetchCustomerAdvancesOfPeriod()`
    * (lib/reports/vat-declaration.ts), never by hand; absent when there is none.
    */
-  advancesPaidEarlier?: number
+  advancesPaidEarlier?: Array<{ voucher: string; paid: string; amount: number }>
   /**
    * Förenklad vinstmarginalbeskattning (ML 2023:200 20 kap. 14 and 15 §§), for
    * a company with accounts in ruta 07: its answer whether it applies it

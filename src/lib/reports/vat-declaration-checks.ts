@@ -207,7 +207,7 @@ export interface VatDeclarationCheckContext {
    * lack it, as `VatDeclaration.advancesPaidEarlier` carries it. Feeds
    * ADVANCE_PAID_EARLIER; absent keeps it silent.
    */
-  advancesPaidEarlier?: number
+  advancesPaidEarlier?: ReadonlyArray<{ amount: number }>
 }
 
 /** How many accounts REVENUE_ACCOUNT_WITHOUT_RUTA and VAT_ACCOUNT_WITHOUT_RUTA name before summarising the rest. */
@@ -695,8 +695,9 @@ function vmbNegativeMarginFinding(
  * without its price, since ruta 05 was then read at the delivery. This return
  * is read as if the price were in that one, so it has to be.
  */
-function advancePaidEarlierFinding(amount: number | undefined): VatDeclarationCheck | null {
-  if (amount === undefined || !filesAmount(amount)) return null
+function advancePaidEarlierFinding(advances: VatDeclarationCheckContext['advancesPaidEarlier']): VatDeclarationCheck | null {
+  const amount = roundOre((advances ?? []).reduce((sum, advance) => sum + advance.amount, 0))
+  if (!filesAmount(amount)) return null
   return {
     code: 'ADVANCE_PAID_EARLIER',
     status: 'WARNING',

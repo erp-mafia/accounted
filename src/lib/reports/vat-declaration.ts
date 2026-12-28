@@ -1416,6 +1416,13 @@ export interface CustomerAdvance {
   bases: RateBases
 }
 
+/** A verifikat as it was followed: what it changed on each 242x account, and the one it takes back, linked to it or not. */
+interface FollowedAdvance {
+  underlag: number
+  takesBack: string | null
+  steps: ReadonlyMap<string, Pick<AdvanceAccount, 'declared' | 'opening'>>
+}
+
 /** One 242x account's lines of a verifikat, summed. */
 interface AdvanceMove { account: string; debit: number; credit: number }
 
@@ -1475,11 +1482,21 @@ export function followCustomerAdvances(
   dynamicVatAccounts: DynamicRutaAccounts | undefined,
   deferrals: InvoiceDeferralShares,
 ): Map<string, CustomerAdvance> {
+  return followAdvanceAccounts(entries, dynamicVatAccounts, deferrals).advances
+}
+
+/** followCustomerAdvances, with every verifikat it followed in the order it did. */
+function followAdvanceAccounts(
+  entries: readonly AdvanceEntry[],
+  dynamicVatAccounts: DynamicRutaAccounts | undefined,
+  deferrals: InvoiceDeferralShares,
+): { advances: Map<string, CustomerAdvance>; followed: ReadonlyMap<string, FollowedAdvance> } {
   const advances = new Map<string, CustomerAdvance>()
   const accounts = new Map<string, AdvanceAccount>()
-  const followed = new Map<string, { underlag: number; steps: ReadonlyMap<string, Pick<AdvanceAccount, 'declared' | 'opening'>> }>()
+  const followed = new Map<string, FollowedAdvance>()
   const byLines = new Map<string, string>()
-  for (const entry of inBookingOrder(entries)) {
+  const sameDay = sameDayReversals(entries)
+  for (const entry of inBookingOrder(entries, sameDay)) {
     const totals = accountTotalsOf(readDeferredSaleLines(entry.id, entry.lines.map(amountsOf), deferrals))
     const moves = CUSTOMER_ADVANCE_ACCOUNTS.flatMap((account): AdvanceMove[] => {
       const total = totals.get(account)
@@ -1514,7 +1531,7 @@ export function followCustomerAdvances(
     // Taken back by a verifikat without a link to it (typed by hand, or from an
     // SIE file): a delivery, whose moms does not say which advance it was, or
     // moms moved the other way.
-    const reverses = entry.reverses_id ?? ((sales.satser.length === 0 && answered > 0) || momsMoved ? byLines.get(linesKey(entry.lines, true)) : undefined)
+    const reverses = entry.reverses_id ?? sameDay.get(entry.id)?.id ?? ((sales.satser.length === 0 && answered > 0) || momsMoved ? byLines.get(linesKey(entry.lines, true)) : undefined)
     const original = followed.get(reverses ?? '')
     // Income moved to 242x with no moms in the verifikat: nothing says whether
     // the income had any, so it is read by its accounts alone.
@@ -1551,7 +1568,7 @@ export function followCustomerAdvances(
       const start = roundOre(before.declared - undone.declared)
       return {
         account, before: before.declared, balance, opening, openingLeft: roundOre(opening - undone.opening), debit, most, least,
-        declared: Math.min(most, Math.max(least, start)), exact: credit === wanted || -debit === wanted,
+        declared: Math.min(most, Math.max(least, start)), exact: amountsOn242x([{ account, debit, credit }], entry.lines.filter((line) => line.account_number === account)).includes(wanted),
       }
     })
     const changed = () => roundOre(steps.reduce((sum, step) => sum + step.declared - step.before, 0))
@@ -1582,7 +1599,7 @@ export function followCustomerAdvances(
       // So does the price of a sold asset, as far as no account puts it in ruta 05.
       underlag = roundOre(underlag + Math.min(Math.max(0, -underlag), Math.max(0, assetPrice - sales.read)))
     }
-    followed.set(entry.id, { underlag, steps: new Map(steps.map((step) => [
+    followed.set(entry.id, { underlag, takesBack: original && reverses ? reverses : null, steps: new Map(steps.map((step) => [
       step.account, { declared: roundOre(step.declared - step.before), opening: roundOre((opened.get(step.account) ?? 0) - step.opening) },
     ])) })
     byLines.set(linesKey(entry.lines), entry.id)
@@ -1593,7 +1610,7 @@ export function followCustomerAdvances(
       bases: splitPerRate(underlag, sales.moms, sales.readByRate),
     })
   }
-  return advances
+  return { advances, followed }
 }
 
 function amountsOf(line: AssetSaleLines[number]): { account_number: string; debit_amount: number; credit_amount: number } {
@@ -1690,9 +1707,9 @@ function wantedAdvance({ moms, read }: { moms: SalesMoms; read: number }, amount
  * In date order, and within a day what comes in on 242x ahead of what goes
  * out: a delivery uses the advance paid the same day. A storno dated as its
  * original comes right after it, whichever way it goes: it puts back what the
- * original changed.
+ * original changed. So does one without a link to it (sameDayReversals).
  */
-function inBookingOrder(entries: readonly AdvanceEntry[]): AdvanceEntry[] {
+function inBookingOrder(entries: readonly AdvanceEntry[], reversals: ReadonlyMap<string, AdvanceEntry>): AdvanceEntry[] {
   const byId = new Map(entries.map((entry) => [entry.id, entry]))
   return entries
     .map((entry) => {
@@ -1700,21 +1717,51 @@ function inBookingOrder(entries: readonly AdvanceEntry[]): AdvanceEntry[] {
       let of = entry
       let after = 0
       for (;;) {
-        const original = byId.get(of.reverses_id ?? '')
+        const original = byId.get(of.reverses_id ?? '') ?? reversals.get(of.id)
         if (original?.entry_date !== entry.entry_date || after === entries.length) break
         of = original
         after += 1
       }
-      const out = of.lines.map(amountsOf).reduce((sum, line) =>
-        CUSTOMER_ADVANCE_ACCOUNT_SET.has(line.account_number) ? sum + line.debit_amount - line.credit_amount : sum, 0) > 0 ? 1 : 0
-      return { entry, of, after, out }
+      return { entry, of, after, out: takenOff242x(of) > 0 ? 1 : 0 }
     })
-    .sort((a, b) => {
-      const [first, second] = [a.of.voucher_number ?? Infinity, b.of.voucher_number ?? Infinity]
-      return a.entry.entry_date.localeCompare(b.entry.entry_date) || a.out - b.out ||
-        (first === second ? 0 : first - second) || a.of.id.localeCompare(b.of.id) || a.after - b.after
-    })
+    .sort((a, b) =>
+      a.entry.entry_date.localeCompare(b.entry.entry_date) || a.out - b.out || byVoucherNumber(a.of, b.of) || a.after - b.after)
     .map(({ entry }) => entry)
+}
+
+/**
+ * What a verifikat put back on 242x, with the one of the same day it takes back
+ * by the same lines the other way round: typed by hand, or from an SIE file,
+ * which has no links. The two change no account between them, whichever has the
+ * lower number, so they are read as a verifikat and its storno: one by one, a
+ * delivery taken back would be read as other money put there and another sale.
+ */
+function sameDayReversals(entries: readonly AdvanceEntry[]): Map<string, AdvanceEntry> {
+  const linked = new Set(entries.map((entry) => entry.reverses_id))
+  const unlinked = entries.filter((entry) => !entry.reverses_id && !entry.openingBalance).sort(byVoucherNumber)
+  const takenOff = new Map<string, AdvanceEntry[]>()
+  for (const entry of unlinked) {
+    if (takenOff242x(entry) <= 0 || linked.has(entry.id)) continue
+    const key = `${entry.entry_date}|${linesKey(entry.lines)}`
+    takenOff.set(key, [...(takenOff.get(key) ?? []), entry])
+  }
+  const reversals = new Map<string, AdvanceEntry>()
+  for (const entry of unlinked) {
+    const original = takenOff242x(entry) < 0 ? takenOff.get(`${entry.entry_date}|${linesKey(entry.lines, true)}`)?.shift() : undefined
+    if (original) reversals.set(entry.id, original)
+  }
+  return reversals
+}
+
+function byVoucherNumber(a: AdvanceEntry, b: AdvanceEntry): number {
+  const [first, second] = [a.voucher_number ?? Infinity, b.voucher_number ?? Infinity]
+  return (first === second ? 0 : first - second) || a.id.localeCompare(b.id)
+}
+
+/** What a verifikat takes off 242x in all, below 0 when it puts money there. */
+function takenOff242x(entry: AdvanceEntry): number {
+  return entry.lines.map(amountsOf).reduce((sum, line) =>
+    CUSTOMER_ADVANCE_ACCOUNT_SET.has(line.account_number) ? sum + line.debit_amount - line.credit_amount : sum, 0)
 }
 
 /** The day ruta 05 began to read the price of an advance at its payment and not at its delivery. */
@@ -1723,36 +1770,114 @@ const ADVANCES_READ_AT_PAYMENT_SINCE = '2026-12-31'
 const FIRST_RETURN_OPEN_THEN = '2026-11-30'
 
 /**
- * What the period takes out of ruta 05 of advances paid in an earlier period
- * whose return can have been filed the old way, without their price
- * (ADVANCE_PAID_EARLIER): one that had ended when the reading changed. Periods
- * are counted back from this one at its own length. The oldest advance is
- * counted as used first, and a storno with what it takes back.
+ * The first day of the period that had not ended when the reading changed: an
+ * advance paid before it can be in a return without its price. Months and
+ * quarters are counted back from this period; a helårsmoms period is the
+ * räkenskapsår's, whose length can differ from this one's.
  */
-function usedOfEarlierReturns(history: AdvanceHistory['read'], advances: ReadonlyMap<string, CustomerAdvance>, start: string, end: string): number {
-  if (end < FIRST_RETURN_OPEN_THEN) return 0
-  const months = (Number(end.slice(0, 4)) - Number(start.slice(0, 4))) * 12 + Number(end.slice(5, 7)) - Number(start.slice(5, 7)) + 1
-  let readSince = start
-  while (readSince > ADVANCES_READ_AT_PAYMENT_SINCE) readSince = addMonthsIso(readSince, -months)
+async function firstPeriodReadAtPayment(supabase: SupabaseClient, companyId: string, periodType: VatPeriodType, start: string): Promise<string> {
+  if (start <= ADVANCES_READ_AT_PAYMENT_SINCE) return start
+  if (periodType === 'yearly') {
+    const { data, error } = await supabase
+      .from('fiscal_periods')
+      .select('id')
+      .eq('company_id', companyId)
+      .gte('period_end', ADVANCES_READ_AT_PAYMENT_SINCE)
+      .order('period_start', { ascending: true })
+      .limit(1)
+    if (error) throw new Error(`fiscal_periods read failed: ${error.message}`, { cause: dbError(error, null) })
+    const year = (data as { id: string }[] | null)?.[0]
+    if (year) return (await resolvePeriodDates(supabase, companyId, 'yearly', Number(start.slice(0, 4)), 1, year.id)).start
+  }
+  const months = { monthly: 1, quarterly: 3, yearly: 12 }[periodType]
+  let first = start
+  while (first > ADVANCES_READ_AT_PAYMENT_SINCE) first = addMonthsIso(first, -months)
+  return first
+}
 
-  type Entry = AdvanceHistory['read'][number]
+/** A payment in an earlier period whose return can lack its price, and what this period takes out of ruta 05 of it. */
+export interface AdvancePaidEarlier {
+  voucher: string
+  /** The day it was paid: voucher numbers start over each year. */
+  paid: string
+  amount: number
+}
+
+/**
+ * What the period uses of advances paid before `readSince` (ADVANCE_PAID_EARLIER),
+ * per payment. The part of each 242x account that ruta 05 holds is followed once
+ * more, as the payments it came from: the oldest on the account is counted as
+ * used first, one moved to another 242x account goes with it, and a verifikat
+ * that takes another back puts back what that one used.
+ */
+function usedOfEarlierReturns(
+  history: AdvanceHistory['read'],
+  followed: ReadonlyMap<string, FollowedAdvance>,
+  start: string,
+  readSince: string,
+): AdvancePaidEarlier[] {
+  type Part = { account: string; payment: string; amount: number }
   const byId = new Map(history.map((entry) => [entry.id, entry]))
-  const countedWith = (entry: Entry): Entry => {
-    const original = byId.get(entry.reverses_id ?? '')
-    return original && (original.entry_date < start) === (entry.entry_date < start) ? countedWith(original) : entry
+  const held = new Map<string, Map<string, number>>()
+  const partsOf = new Map<string, Part[]>()
+  const used = new Map<string, number>()
+  for (const [id, { underlag, takesBack, steps }] of followed) {
+    const date = byId.get(id)?.entry_date ?? ''
+    let parts = partsOf.get(takesBack ?? '')?.map((part) => ({ ...part, amount: -part.amount }))
+    if (!parts) {
+      const out: Part[] = []
+      for (const [account, { declared }] of steps) {
+        let leaves = -declared
+        if (leaves <= 0) continue
+        const onAccount = [...(held.get(account) ?? [])]
+        // A payment taken back after its delivery and booked again was used already.
+        let gone = onAccount.reduce((sum, [, amount]) => sum + Math.max(0, -amount), 0)
+        for (const [payment, amount] of onAccount) {
+          if (leaves <= 0) break
+          const taken = Math.min(leaves, amount - gone)
+          gone = Math.max(0, roundOre(gone - Math.max(0, amount)))
+          if (taken <= 0) continue
+          leaves = roundOre(leaves - taken)
+          out.push({ account, payment, amount: -taken })
+        }
+      }
+      parts = [...out]
+      const moving = out.map(({ payment, amount }) => ({ payment, amount: -amount }))
+      for (const [account, { declared }] of steps) {
+        let comes = declared
+        for (const from of moving) {
+          const moved = Math.min(comes, from.amount)
+          if (moved <= 0) continue
+          comes = roundOre(comes - moved)
+          from.amount = roundOre(from.amount - moved)
+          parts.push({ account, payment: from.payment, amount: moved })
+        }
+        if (comes > 0 && date < readSince) parts.push({ account, payment: id, amount: comes })
+      }
+    }
+    partsOf.set(id, parts)
+    // Counted as far as the verifikat moves ruta 05: a price that is kept there
+    // (3990, a sold asset) says nothing. Nor does one taken back after it was used.
+    let out = Math.max(0, -underlag)
+    let back = Math.max(0, underlag)
+    for (const { account, payment, amount } of parts) {
+      const onAccount = held.get(account) ?? new Map<string, number>()
+      held.set(account, onAccount)
+      const before = onAccount.get(payment) ?? 0
+      const after = roundOre(before + amount)
+      onAccount.set(payment, after)
+      if (date < start) continue
+      const less = roundOre(Math.max(0, before) - Math.max(0, after))
+      const counted = Math.max(-back, Math.min(out, less))
+      if (counted > 0) out = roundOre(out - counted)
+      else back = roundOre(back + counted)
+      used.set(payment, roundOre((used.get(payment) ?? 0) + counted))
+    }
   }
-  const net = new Map<Entry, number>()
-  for (const entry of history) {
-    const of = countedWith(entry)
-    net.set(of, roundOre((net.get(of) ?? 0) + (advances.get(entry.id)?.underlag ?? 0)))
-  }
-  let left = 0
-  let used = 0
-  for (const [{ entry_date }, underlag] of [...net].sort((a, b) => a[0].entry_date.localeCompare(b[0].entry_date) || b[1] - a[1])) {
-    if (entry_date >= start) used = roundOre(used + Math.max(0, -underlag))
-    else if (underlag < 0 || entry_date < readSince) left = Math.max(0, roundOre(left + underlag))
-  }
-  return Math.min(left, used)
+  return [...used].flatMap(([payment, amount]) => {
+    const entry = byId.get(payment)
+    return entry && amount > 0 ? [{ voucher: formatVoucher(entry), paid: entry.entry_date, amount }] : []
+  })
 }
 
 /** Before any bookkeeping in the app: the first day advances are looked for. */
@@ -1850,7 +1975,8 @@ export type CustomerAdvanceOfPeriod =
  * both read it. An asset sale whose underlag assetSaleUnderlag reads whole is
  * followed but not listed (isReadAsAssetSale). The books before the period are
  * read only when it has a line on 242x. `paidEarlier` is what they use of
- * advances whose own return may lack the price (usedOfEarlierReturns).
+ * advances whose own return may lack the price (usedOfEarlierReturns), for a
+ * caller that says how the company declares.
  */
 export async function fetchCustomerAdvancesOfPeriod(
   supabase: SupabaseClient,
@@ -1859,13 +1985,14 @@ export async function fetchCustomerAdvancesOfPeriod(
   end: string,
   dynamicVatAccounts: DynamicRutaAccounts,
   assetSales: ReadonlyArray<Pick<AssetSaleOfPeriod, 'id' | 'bySale'>>,
-): Promise<{ ofPeriod: CustomerAdvanceOfPeriod[]; paidEarlier: number }> {
-  if ((await fetchEntriesOnCustomerAdvances(supabase, companyId, start, end)).length === 0) return { ofPeriod: [], paidEarlier: 0 }
+  periodType?: VatPeriodType,
+): Promise<{ ofPeriod: CustomerAdvanceOfPeriod[]; paidEarlier: AdvancePaidEarlier[] }> {
+  if ((await fetchEntriesOnCustomerAdvances(supabase, companyId, start, end)).length === 0) return { ofPeriod: [], paidEarlier: [] }
   const [history, deferrals] = await Promise.all([
     fetchCustomerAdvanceHistory(supabase, companyId, end),
     fetchInvoiceDeferralShares(supabase, companyId),
   ])
-  const advances = followCustomerAdvances(history, dynamicVatAccounts, deferrals)
+  const { advances, followed } = followAdvanceAccounts(history, dynamicVatAccounts, deferrals)
   const ofAssetSale = new Set(assetSales.filter(({ bySale }) => bySale).map(({ id }) => id))
   const ofPeriod = history
     .flatMap((entry) => {
@@ -1875,7 +2002,10 @@ export async function fetchCustomerAdvancesOfPeriod(
       return [{ id, entry_date, voucher_series, voucher_number, description, reverses_id, ...advance }]
     })
     .sort((a, b) => a.entry_date.localeCompare(b.entry_date) || a.voucher_number - b.voucher_number)
-  return { ofPeriod, paidEarlier: usedOfEarlierReturns(history, advances, start, end) }
+  const paidEarlier = !periodType || end < FIRST_RETURN_OPEN_THEN
+    ? []
+    : usedOfEarlierReturns(history, followed, start, await firstPeriodReadAtPayment(supabase, companyId, periodType, start))
+  return { ofPeriod, paidEarlier }
 }
 
 /**
@@ -2263,7 +2393,7 @@ export async function computeVatDeclaration(
   const assetSales = await fetchAssetSalesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts)
   // Advances from customers: ruta 05 follows the utgående moms of the payment,
   // whose price waits on 242x for the delivery (see followCustomerAdvances).
-  const { ofPeriod: customerAdvances, paidEarlier: advancesPaidEarlier } = await fetchCustomerAdvancesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts, assetSales)
+  const { ofPeriod: customerAdvances, paidEarlier: advancesPaidEarlier } = await fetchCustomerAdvancesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts, assetSales, periodType)
   const assetSalesBookedTwice = await fetchAssetSalesBookedTwice(
     supabase, companyId, start, end, assetSales, customerAdvances, dynamicVatAccounts, settlementShapedEntries,
   )
@@ -2373,7 +2503,7 @@ export async function computeVatDeclaration(
     ...(assetSalesBookedTwice.length > 0 ? { assetSalesBookedTwice } : {}),
     // Advances used here and paid in a return that may lack their price, for
     // ADVANCE_PAID_EARLIER: see VatDeclaration.advancesPaidEarlier.
-    ...(advancesPaidEarlier > 0 ? { advancesPaidEarlier } : {}),
+    ...(advancesPaidEarlier.length > 0 ? { advancesPaidEarlier } : {}),
     // Moms accounts whose balance reaches no ruta, for VAT_ACCOUNT_WITHOUT_RUTA:
     // see VatDeclaration.vatAccountsWithoutRuta.
     vatAccountsWithoutRuta: vatAccountsWithoutRuta(totals, dynamicVatAccounts),
