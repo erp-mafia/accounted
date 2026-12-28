@@ -246,9 +246,30 @@ describe('closeUsagePeriod', () => {
       expect.objectContaining({ customer: 'cus_1', subscription: 'sub_1', collection_method: 'send_invoice', days_until_due: 30 }),
       { idempotencyKey: 'usage-invoice:c1:2026-09' },
     )
-    // Finalized with auto_advance on: that is what mails it.
+    // Finalized with auto_advance on, Stripe mails it where the account sends finalized
+    // invoices to customers, the setting that mails the subscription's own invoices too.
     expect(s.finalizeInvoice).toHaveBeenCalledWith('in_1', { auto_advance: true })
     expect(upserts.at(-1)).toMatchObject({ status: 'billed', stripe_invoice_item_id: 'ii_1', stripe_invoice_id: 'in_1' })
+  })
+
+  it('makes and writes nothing for a yearly plan while Stripe cannot say how it is paid, and a rerun bills it', async () => {
+    counts({ bank_payment: { c1: 14 } })
+    const tables = { company_subscriptions: [yearly], usage_consents: [consent('bank_payment', 200)] }
+    const { service, upserts } = fakeService(tables)
+    const s = fakeStripe()
+    s.subscriptionsRetrieve.mockRejectedValueOnce(new Error('api_connection_error'))
+
+    const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed: BILLED, log })
+
+    expect(result).toMatchObject({ billed: [], failed: [{ companyId: 'c1', error: 'api_connection_error' }], needsAttention: [] })
+    expect(s.invoiceItemsCreate).not.toHaveBeenCalled()
+    expect(s.invoicesCreate).not.toHaveBeenCalled()
+    expect(upserts).toEqual([])
+
+    const again = fakeService({ ...tables, usage_statements: upserts })
+    const rerun = await closeUsagePeriod(again.service, PERIOD, { stripe: s.stripe, billed: BILLED, log })
+
+    expect(rerun).toMatchObject({ billed: [{ companyId: 'c1', amountOre: 800, invoiceId: 'in_1' }], failed: [], needsAttention: [] })
   })
 
   it('uses the company allowance, packs included, as the included amount for bank payments', async () => {
