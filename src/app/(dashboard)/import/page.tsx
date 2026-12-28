@@ -776,7 +776,7 @@ function batchRefusalText(batchT: ReturnType<typeof useTranslations<'import.sie_
 function SIEImportWizard({
   onBack,
   onOpenManualOpeningBalances,
-  initialFile,
+  initialFiles,
   onInitialFileTaken,
 }: {
   /** Back to the import choices: the rail's first crumb. */
@@ -786,9 +786,9 @@ function SIEImportWizard({
    * handing over the file being previewed so the import can resume after.
    */
   onOpenManualOpeningBalances?: (file: File | null) => void
-  /** A file to read straight away: the one previewed before the manual IB detour. */
-  initialFile?: File | null
-  /** Called once initialFile is being read, so a remount does not read it again. */
+  /** Files to read straight away: the ones dropped on the page, or the one previewed before the manual IB detour. */
+  initialFiles: File[]
+  /** Called once initialFiles are being read, so a remount does not read them again. */
   onInitialFileTaken?: () => void
 }) {
   const { toast } = useToast()
@@ -1079,11 +1079,11 @@ function SIEImportWizard({
   // land on top of the IB just booked.
   const initialFileRead = useRef(false)
   useEffect(() => {
-    if (!initialFile || jobId || initialFileRead.current) return
+    if (initialFiles.length === 0 || jobId || initialFileRead.current) return
     initialFileRead.current = true
     onInitialFileTaken?.()
-    void handleFileSelect(initialFile)
-  }, [initialFile, jobId, onInitialFileTaken, handleFileSelect])
+    void handleFilesSelect(initialFiles)
+  }, [initialFiles, jobId, onInitialFileTaken, handleFilesSelect])
 
   const handleUndo = useCallback(async (importId:string) => {
     const response = await fetch('/api/import/sie/'+importId+'/action',{
@@ -2002,16 +2002,14 @@ export default function ImportPage() {
   }, [companyId])
   const [initialProvider, setInitialProvider] = useState<string | null>(null)
   const [initialCsvEntity, setInitialCsvEntity] = useState<CsvDataEntity | null>(null)
-  // The file the drop zone took, on its way to the import that reads it.
-  const [droppedFile, setDroppedFile] = useState<File | null>(null)
+  // The files on their way to the import that reads them: what the drop zone
+  // took (several only for SIE), or the SIE file below once the user is back.
+  const [handedFiles, setHandedFiles] = useState<File[]>([])
+  const handedFile = handedFiles[0] ?? null
   // The SIE file previewed when the user left for the manual opening balances
-  // (#2082), and the same file once they come back to finish its import.
+  // (#2082): its import is finished when they come back.
   const [manualIbSieFile, setManualIbSieFile] = useState<File | null>(null)
-  const [resumeSieFile, setResumeSieFile] = useState<File | null>(null)
-  const clearHandedFile = useCallback(() => {
-    setResumeSieFile(null)
-    setDroppedFile(null)
-  }, [])
+  const clearHandedFile = useCallback(() => setHandedFiles([]), [])
   const searchParams = useSearchParams()
   const [historyKind, setHistoryKind] = useState<ImportHistoryKind>('sie')
   const [userId, setUserId] = useState('')
@@ -2088,8 +2086,7 @@ export default function ImportPage() {
     setInitialProvider(null)
     setInitialCsvEntity(null)
     setManualIbSieFile(null)
-    setResumeSieFile(null)
-    setDroppedFile(null)
+    setHandedFiles([])
     // A deep link also left the mode in the URL. Drop it, or the next
     // URL change re-runs the sync effect above and reopens the mode.
     const params = new URLSearchParams(searchParams.toString())
@@ -2100,9 +2097,9 @@ export default function ImportPage() {
     }
   }
 
-  // The drop zone chose the import: it opens with the file in hand.
-  const openFromDrop = useCallback((target: ImportDropTarget, file: File | null) => {
-    setDroppedFile(file)
+  // The drop zone chose the import: it opens with the files in hand.
+  const openFromDrop = useCallback((target: ImportDropTarget, files: File[]) => {
+    setHandedFiles(files)
     setInitialCsvEntity(target.mode === 'csv_data' ? target.entity : null)
     setMode(target.mode)
   }, [])
@@ -2356,24 +2353,24 @@ export default function ImportPage() {
           />
         )
       )}
-      {mode === 'kustom' && <KustomSettlementImport initialFile={droppedFile} onInitialFileTaken={clearHandedFile} />}
+      {mode === 'kustom' && <KustomSettlementImport initialFile={handedFile} onInitialFileTaken={clearHandedFile} />}
       {mode === 'api' && <ApiOrderStoresPanel />}
       {mode === 'bank' && (
-        <BankFileImportWizard onBack={backToChoices} initialFile={droppedFile} onInitialFileTaken={clearHandedFile} />
+        <BankFileImportWizard onBack={backToChoices} initialFile={handedFile} onInitialFileTaken={clearHandedFile} />
       )}
       {mode === 'skattekonto' && (
-        <SkattekontoImportWizard onBack={backToChoices} initialFile={droppedFile} onInitialFileTaken={clearHandedFile} />
+        <SkattekontoImportWizard onBack={backToChoices} initialFile={handedFile} onInitialFileTaken={clearHandedFile} />
       )}
       {/* The CSV/Excel wizard opens on "Ingående balanser" by default, which is
           exactly the manual path the SIE preview offers on an IB imbalance. */}
       {mode === 'sie' && <SIEImportWizard key={searchParams.get('job') ?? 'new'} onBack={backToChoices}
         onOpenManualOpeningBalances={(file) => { setManualIbSieFile(file); setMode('csv_data') }}
-        initialFile={resumeSieFile ?? droppedFile} onInitialFileTaken={clearHandedFile} />}
+        initialFiles={handedFiles} onInitialFileTaken={clearHandedFile} />}
       {mode === 'underlag' && <UnderlagImportWizard onBack={backToChoices} />}
       {mode === 'csv_data' && <CSVDataImportWizard initialEntity={initialCsvEntity} onBack={backToChoices}
-        initialFile={droppedFile} onInitialFileTaken={clearHandedFile}
+        initialFile={handedFile} onInitialFileTaken={clearHandedFile}
         onResumeSieImport={manualIbSieFile
-          ? () => { setResumeSieFile(manualIbSieFile); setManualIbSieFile(null); setMode('sie') }
+          ? () => { setHandedFiles([manualIbSieFile]); setManualIbSieFile(null); setMode('sie') }
           : undefined} />}
       {mode === 'migration' && (
         <MigrationWizard userId={userId} initialProvider={initialProvider ?? undefined} moreYears={asksForMoreYears(searchParams)} />

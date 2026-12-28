@@ -90,6 +90,7 @@
     "document_open_invalid_description": "Try reloading the page or contact support.",
     "document_open_failed_title": "Could not open the document",
     "document_open_popup_blocked": "Allow pop-up windows for {app} in the browser and try again.",
+    "one_file_at_a_time": "Drop one file at a time.",
     "ai_filled_title": "The value was filled in by AI from the document"
   },
   "nav": {
@@ -18351,6 +18352,7 @@
     "drop_refused_sie_misnamed": "{name} looks like a SIE file but is not named {extensions}. Rename the file and drop it again.",
     "drop_refused_archive": "{name} is a zip archive. Unpack it and drop the file inside it.",
     "drop_refused_unsupported": "{name} cannot be imported. Drop a SIE file, a bank file, a tax account statement or a CSV or Excel file.",
+    "drop_refused_several": "You chose {count} files. Only SIE files can be imported several at a time. Take the others one by one.",
     "drop_refused_unreadable": "{name} could not be read. Try again.",
     "file_imports_label": "Or choose yourself:",
     "migration_other": "Another system",
