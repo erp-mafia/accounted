@@ -267,7 +267,7 @@ export interface InvoiceEmailData {
   customer: Customer
   company: CompanySettings
   // The Reply-To the message is sent with (resolveInvoiceReplyTo). Without
-  // one the "Svara direkt på detta mejl" line is left out: a reply would
+  // one the "Svara direkt på det här mejlet" line is left out: a reply would
   // land in the platform noreply sender.
   replyTo?: string | null
   /**

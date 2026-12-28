@@ -508,7 +508,7 @@ describe('focusDecision: the other half of the purchase is booked already', () =
 })
 
 // An invoice uploaded to the Inkorg and again straight onto its verifikat: the copy here asked how to pay
-// it, with "Ta bort ur Inkorgen" as the quietest link on the page, so the person did not find it.
+// it, with "Ta bort från Inkorgen" as the quietest link on the page, so the person did not find it.
 describe('focusDecision: the same file is booked on a verifikat already', () => {
   const sameFileOnEntry = { journal_entry_id: 'je-158', voucher: 'A158' }
   const unpaidInvoice = makeItem({ extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { dueDate: '2026-12-06' } }) })

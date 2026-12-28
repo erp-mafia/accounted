@@ -330,7 +330,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
 
   // Refetch when the tab regains focus. AGI can be generated out-of-band (via
   // the MCP server, the public API, or another browser tab) and this page
-  // would otherwise keep showing a stale "AGI-fil har inte genererats ännu"
+  // would otherwise keep showing a stale "Ingen AGI-fil har skapats ännu"
   // (and a stale "AGI-filen saknas" error in the panel below) until a full
   // reload. Reconciling agi_generated_at on visibilitychange picks up that
   // generation without the user hard-refreshing. The run's bank payments too:

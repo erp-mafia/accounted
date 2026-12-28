@@ -45,7 +45,7 @@ function blockAround(source: string, marker: string): string {
 }
 
 describe('bank connection details (crm#1097)', () => {
-  it('split accounts like the picker, so a card account is never a "Synkas ej" row', () => {
+  it('split accounts like the picker, so a card account is never a "Hämtas inte" row', () => {
     expect(STATUS).toContain('partitionAccounts(accounts)')
     expect(STATUS).not.toContain('partitionByClaim(')
     expect(PICKER).toContain('partitionAccounts(accounts)')

@@ -72,7 +72,7 @@ describe('partitionByClaim', () => {
 describe('partitionAccounts', () => {
   it('leaves a card account that is off out of the listed and counted accounts (crm#1097)', () => {
     // The shape of a Svea connection after the card account was switched
-    // off: the connection's details used to list it as "Synkas ej" with its
+    // off: the connection's details used to list it as "Hämtas inte" with its
     // own balance, counted in "2 av 3 konton synkas".
     const main = account({ uid: 'a', name: 'Företagskonto', iban: 'SE1', enabled: true, balance: 1000 })
     const savings = account({ uid: 'b', name: 'Sparkonto', iban: 'SE2', enabled: true, balance: 500 })

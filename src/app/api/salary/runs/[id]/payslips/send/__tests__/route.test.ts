@@ -421,7 +421,7 @@ describe('POST /api/salary/runs/[id]/payslips/send', () => {
     expect(body.data).toMatchObject({ sent: 0, unconfirmed: 1 })
     expect(body.data.errors).toEqual([expect.stringContaining('Anna A: ')])
     expect(body.data.errors[0]).toContain('kan ha kommit fram')
-    expect(body.data.errors[0]).toContain('Fråga den anställda innan du skickar igen')
+    expect(body.data.errors[0]).toContain('Fråga den anställde innan du skickar igen')
     // Never recorded as sent, and the record says that it may have arrived.
     expect(findCalls('salary_payslip_deliveries', 'insert')).toEqual([
       [expect.objectContaining({ status: 'failed', error_message: expect.stringContaining('kan ha kommit fram') })],

@@ -6610,7 +6610,7 @@
     "description": "Svarsadressen är dit kundens svar på ett fakturamejl går. Kopiemottagarna läggs automatiskt till på varje fakturamejl; du kan komplettera listan när en enskild faktura skickas.",
     "reply_to_label": "Svarsadress (Reply-To)",
     "reply_to_placeholder": "faktura@foretag.se",
-    "reply_to_hint": "Kundens svar på ”Svara direkt på detta mejl” går hit. Lämnas fältet tomt används företagets e-postadress, annars adressen för den som skickar fakturan.",
+    "reply_to_hint": "Kundens svar på ”Svara direkt på det här mejlet” går hit. Lämnas fältet tomt används företagets e-postadress, annars adressen för den som skickar fakturan.",
     "cc_label": "Fast kopia (CC)",
     "cc_placeholder": "info@foretag.se",
     "cc_hint": "En adress per rad, eller separera med komma eller semikolon. Tom lista betyder att ingen fast kopia skickas.",

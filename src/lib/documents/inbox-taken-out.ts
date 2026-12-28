@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 /**
  * Whether an inbox item for the document was taken out of the Inkorg and not
- * put back: a person's "Ta bort ur Inkorgen", or the system's for a copy of a
+ * put back: a person's "Ta bort från Inkorgen", or the system's for a copy of a
  * booked purchase, a private purchase or a mail with nothing to book
  * (deleteInboxItem). Each removal keeps the item on its decision row
  * (suggestion_log.removed_item); a put-back item is an inbox item again, so a

@@ -284,7 +284,7 @@ describe('Extension Catch-All Route', () => {
       // is what produced the reported mojibake.
       const bytes = new Uint8Array(await response.clone().arrayBuffer())
       expect(new TextDecoder('utf-8').decode(bytes)).toContain('är inte aktiverad i den här installationen')
-      expect(new TextDecoder('latin1').decode(bytes)).toContain('miljÃ¶')
+      expect(new TextDecoder('latin1').decode(bytes)).toContain('Ã¤r inte aktiverad')
     } finally {
       vi.unstubAllEnvs()
     }
