@@ -57,6 +57,13 @@ describe('Inkorg supplier invoice: where the accounts are changed', () => {
     expect(source).toMatch(/\{changesAccounts && \(\s*<button type="button" onClick=\{openPlanEditor\}/)
   })
 
+  it('an account number typed in the category search leads to the same form, only where that form exists', () => {
+    expect(source).toContain('bookingLine?.(changesAccounts ? openPlanEditor : undefined)')
+    const stage = fs.readFileSync(path.resolve(__dirname, '../FocusStage.tsx'), 'utf8')
+    expect(stage).toContain('onChooseAccount={chooseAccount}')
+    for (const messages of [sv, en]) expect(messages.purchase_category_picker.choose_account).toContain('{account}')
+  })
+
   it('the verifikat editor link says it makes no supplier invoice whenever the item is on its way to one', () => {
     expect(source).toMatch(/registersInvoice \? t\('action_book_without_invoice'\) : tWork\('payer_open_editor'\)/)
     expect(source).toMatch(/const registersInvoice = decision\.actions\.includes\('register_invoice'\) \|\| decision\.actions\.includes\('register_and_settle'\)/)

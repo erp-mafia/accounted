@@ -256,7 +256,7 @@ export function FocusStage({
 
   // The company's own invoice bought nothing, a letter about the skattekonto is no purchase, and a purchase
   // booked already (payment_booked) is categorised on its verifikat: no category is asked for.
-  const category =
+  const category = (chooseAccount?: () => void) =>
     item.extracted_data &&
     !isOwnIssuedInvoice(item.extracted_data) &&
     decision.evidence?.kind !== 'tax_account' &&
@@ -273,34 +273,42 @@ export function FocusStage({
         // One click waits for what was bought: the chip asks for it.
         prompt={plan?.ask === 'category'}
         onChange={() => setAnswers({ ...answered, category: answered.category + 1 })}
+        onChooseAccount={chooseAccount}
       />
     ) : null
 
   // Where it will be booked, on the page rather than in the fold: the account when a
-  // proposal names one, and what it bought, with Ändra.
-  const bookingLine = detailLoading ? (
-    <Skeleton className="h-5 w-56 rounded-sm" />
-  ) : plan?.ask === 'seller_country' ? (
-    // Nothing on the document says where the seller is: one row of chips, in place of the category's.
-    <div role="group" aria-label={t('seller_country_question')} className="flex flex-wrap items-center gap-2 text-[13px]">
-      <span className="text-muted-foreground">{t('seller_country_question')}</span>
-      {SELLER_REGIONS.map((region) => (
-        <Button key={region} type="button" variant="outline" onClick={() => setAnswers({ ...answered, seller: region })}>
-          {t(`seller_country_${region}`)}
-        </Button>
-      ))}
-    </div>
-  ) : account || category ? (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
-      {account && (
-        <>
-          <span className="text-muted-foreground">{t('booked_on')}</span>
-          <span className="font-medium tabular-nums">{formatAccountWithName(account)}</span>
-        </>
-      )}
-      {category}
-    </div>
-  ) : null
+  // proposal names one, and what it bought, with Ändra. `chooseAccount` opens the form the
+  // account is chosen in, where the decision has one (FocusDecision).
+  const bookingLine = (chooseAccount?: () => void) => {
+    if (detailLoading) return <Skeleton className="h-5 w-56 rounded-sm" />
+    if (plan?.ask === 'seller_country') {
+      // Nothing on the document says where the seller is: one row of chips, in place of the category's.
+      return (
+        <div role="group" aria-label={t('seller_country_question')} className="flex flex-wrap items-center gap-2 text-[13px]">
+          <span className="text-muted-foreground">{t('seller_country_question')}</span>
+          {SELLER_REGIONS.map((region) => (
+            <Button key={region} type="button" variant="outline" onClick={() => setAnswers({ ...answered, seller: region })}>
+              {t(`seller_country_${region}`)}
+            </Button>
+          ))}
+        </div>
+      )
+    }
+    const chip = category(chooseAccount)
+    if (!account && !chip) return null
+    return (
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+        {account && (
+          <>
+            <span className="text-muted-foreground">{t('booked_on')}</span>
+            <span className="font-medium tabular-nums">{formatAccountWithName(account)}</span>
+          </>
+        )}
+        {chip}
+      </div>
+    )
+  }
 
   return (
     <FocusDesk
