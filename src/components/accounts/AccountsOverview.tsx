@@ -239,6 +239,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
             booked={a.booked_balance}
             withUnbooked={a.balance_with_unbooked}
             format={(n) => formatRowAmount(n, a.currency)}
+            className="whitespace-normal @min-[720px]:whitespace-nowrap"
           />
         </td>
         <td className={cn(TD_CLASS, 'w-0 !pr-0')} onClick={(e) => e.stopPropagation()}>
