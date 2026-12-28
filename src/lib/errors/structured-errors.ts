@@ -11461,12 +11461,12 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_RUN_DELETE_BLOCKED_BY_AGI: {
     httpStatus: 409,
     message_sv:
-      'Lönekörningen kan inte raderas eftersom en arbetsgivardeklaration (AGI) har skapats från den, och deklarationen sparas. Ändra lönekörningen i stället.',
+      'Lönekörningen kan inte raderas eftersom en arbetsgivardeklaration (AGI) har skapats från den, och deklarationen sparas. Ändra lönekörningen i stället. Deklarationen ändras inte av det: skapa den på nytt, och lämna in den igen om den redan är inlämnad.',
     message_en:
-      'This payroll run cannot be deleted because an employer declaration (AGI) was created from it, and the declaration is kept. Edit the payroll run instead.',
+      'This payroll run cannot be deleted because an employer declaration (AGI) was created from it, and the declaration is kept. Edit the payroll run instead. That does not change the declaration: create it again, and file it again if it has already been filed.',
     remediation: {
       description:
-        'An employer declaration (AGI) made from the run is kept, so the run it belongs to stays. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run). Deleting it again will not help.',
+        'An employer declaration (AGI) made from the run is kept, so the run it belongs to stays: deleting it again will not help. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run). The declaration does not change with the run: create it again afterwards (gnubok_generate_agi), and file it again if it has already been filed.',
       tool: 'gnubok_update_salary_run',
     },
   },

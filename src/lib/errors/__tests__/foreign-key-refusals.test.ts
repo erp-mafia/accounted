@@ -93,8 +93,8 @@ const CASES: Case[] = [
     parent: 'salary_runs',
     child: 'agi_declarations',
     options: {},
-    sv: 'Lönekörningen kan inte raderas eftersom en arbetsgivardeklaration (AGI) har skapats från den, och deklarationen sparas. Ändra lönekörningen i stället.',
-    en: [/\(AGI\)/, /edit the payroll run/i],
+    sv: 'Lönekörningen kan inte raderas eftersom en arbetsgivardeklaration (AGI) har skapats från den, och deklarationen sparas. Ändra lönekörningen i stället. Deklarationen ändras inte av det: skapa den på nytt, och lämna in den igen om den redan är inlämnad.',
+    en: [/\(AGI\)/, /edit the payroll run/i, /create it again/i],
   },
   {
     // crm#230: Arkiv's delete on a receipt that is still a bank transaction's underlag.
