@@ -119,7 +119,7 @@ export function cashFlowContentIssues(
     error(
       'AR-K3-CASHFLOW-TIE',
       openingGap,
-      'Årets ingående balanser på kontona för likvida medel ska vara jämförelseårets utgående balanser. Rätta dem med Korrigera ingående balanser på verifikationen med årets ingående balanser under Bokföring; ett låst eller stängt år öppnar du först under Inställningar, Räkenskapsår.',
+      'Årets ingående balanser på kontona för likvida medel ska vara jämförelseårets utgående balanser. Klicka på Rätta ingående balanser på verifikationen med årets ingående balanser under Bokföring; ett låst eller stängt år öppnar du först under Inställningar, Räkenskapsår.',
     )
   }
 

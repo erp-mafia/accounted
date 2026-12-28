@@ -251,7 +251,7 @@ export async function loadBalanceFileYears(
       | undefined
     const mappings = SIEJobMappingsSchema.safeParse(input?.mappings)
     if (row.job_state !== 'completed' || !row.file_storage_path || input?.sourceHash !== row.file_hash || !mappings.success) {
-      found.set(year.periodId, { kind: 'not_used', filename, reason: 'importens fil eller kontomappning finns inte sparad' })
+      found.set(year.periodId, { kind: 'not_used', filename, reason: 'importens fil eller kontokoppling finns inte sparad' })
       continue
     }
     try {

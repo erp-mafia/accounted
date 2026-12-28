@@ -118,5 +118,5 @@ const base = { tier: 'workflow' as const, source: 'accounted' as const, itemKind
 export const analysisSkills: Skill[] = [
   { ...base, slug: 'analys-manadsoversikt', name: 'Månadsöversikt', summary: 'Intäkter, kostnader och resultat månad för månad, med nyckeltal mot året innan, som en dashboard.', tags: ['analysis', 'dashboard', 'resultat'], body: manadsoversikt },
   { ...base, slug: 'analys-kassaprognos', name: 'Kassaprognos 30 dagar', summary: 'Saldot på företagskontot dag för dag de kommande 30 dagarna, med en varning om det blir för lite.', tags: ['analysis', 'dashboard', 'likviditet'], body: kassaprognos },
-  { ...base, slug: 'analys-kostnadskoll', name: 'Kostnadskoll', summary: 'Prenumerationer och återkommande kostnader: vad de kostar per år, vad som ökat och vad som är värt att se över.', tags: ['analysis', 'dashboard', 'kostnader'], body: kostnadskoll },
+  { ...base, slug: 'analys-kostnadskoll', name: 'Kostnadskoll', summary: 'Prenumerationer och återkommande kostnader: vad de kostar per år, vad som har ökat och vad som är värt att se över.', tags: ['analysis', 'dashboard', 'kostnader'], body: kostnadskoll },
 ]

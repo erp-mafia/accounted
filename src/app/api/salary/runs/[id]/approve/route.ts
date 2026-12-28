@@ -28,7 +28,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       // shows, overridable decides whether it offers "Godkänn ändå".
       if (result.code === 'SALARY_APPROVE_BLOCKED' && verdict) {
         return NextResponse.json({
-          error: 'Valideringsfel: korrigera innan godkännande',
+          error: 'Något i lönekörningen stämmer inte. Rätta det innan du godkänner',
           details: verdict.blocking,
           warnings: verdict.warnings,
           code: 'SALARY_APPROVE_BLOCKED',

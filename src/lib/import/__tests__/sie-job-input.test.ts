@@ -246,7 +246,7 @@ describe('SIE durable input boundaries', () => {
     vi.stubEnv('SIE_IMPORT_JOBS', 'true')
     const database = { from: vi.fn(), rpc: vi.fn(), storage: { from: vi.fn() } }
     await expect(submitSIEJob(database as unknown as SupabaseClient, 'company-1', 'user-1', content,
-      [...mappings, { ...mappings[0], ...changes }], options)).rejects.toThrow('kontomappning')
+      [...mappings, { ...mappings[0], ...changes }], options)).rejects.toThrow('kontokoppling')
     expect(database.from).not.toHaveBeenCalled()
     expect(database.rpc).not.toHaveBeenCalled()
     expect(database.storage.from).not.toHaveBeenCalled()

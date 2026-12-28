@@ -89,7 +89,7 @@ describe('POST /import-sie: job refusals', () => {
     const { status, body } = await parseJsonResponse<Envelope>(await post(BODY))
     expect(status).toBe(409)
     expect(body.error.code).toBe('SIE_IMPORT_PERIOD_ALREADY_IMPORTED')
-    expect(body.error.message).toBe('Den här filen har redan en import för räkenskapsåret, med en annan kontomappning eller andra ' +
+    expect(body.error.message).toBe('Den här filen har redan en import för räkenskapsåret, med en annan kontokoppling eller andra ' +
       'inställningar än de du valde nu. Ska filen läsas in med de nya valen: öppna importhistoriken och ångra den tidigare importen först.')
   })
 

@@ -67,7 +67,7 @@ const supplierInvoice: Op = {
 describe('the card beside Godkänn', () => {
   it('a categorised bank row: what the click does, the date, and the rows with names, debit, credit and a Summa that balances', () => {
     expect(read(categorised, 'sv')).toBe(
-      'Genom att klicka godkänn så kategoriseras transaktionen och ett verifikat skapas. Datum 2026-11-18 Det här bokförs ' +
+      'När du godkänner kategoriseras transaktionen och ett verifikat skapas. Datum 2026-11-18 Det här bokförs ' +
         'Konto Debet Kredit 6110 Kontorsmateriel 196 kr 2641 Debiterad ingående moms 49 kr 1930 Företagskonto 245 kr ' +
         'Summa 245 kr 245 kr',
     )
@@ -178,7 +178,7 @@ describe('the card beside Godkänn', () => {
       preview_data: { name: 'Provkund Äng AB', customer_type: 'swedish_business' },
     }
     const sv = read(customer, 'sv')
-    expect(sv).toMatch(/^Genom att klicka godkänn så skapar du en kund\. Namn Provkund Äng AB Typ /)
+    expect(sv).toMatch(/^När du godkänner skapas en kund\. Namn Provkund Äng AB Typ /)
     expect(sv).not.toContain('Det här bokförs')
     expect(read(customer, 'en')).toMatch(/^By clicking approve, you create a customer\. /)
   })
@@ -234,7 +234,7 @@ describe('the card beside Godkänn', () => {
       },
     }
     const sv = read(match, 'sv')
-    expect(sv).toContain('Genom att klicka godkänn så matchas transaktionen mot fakturan.')
+    expect(sv).toContain('När du godkänner matchas transaktionen mot fakturan.')
     // The sale (3001) before the payment that clears it (1930).
     expect(sv.indexOf('3001')).toBeGreaterThan(-1)
     expect(sv.indexOf('3001')).toBeLessThan(sv.indexOf('1930'))
@@ -259,7 +259,7 @@ describe('the card beside Godkänn', () => {
   })
 
   it('a locked button: its reason is the first line', () => {
-    expect(read(categorised, 'sv', 'Perioden är låst')).toMatch(/^Perioden är låst Genom att klicka godkänn/)
+    expect(read(categorised, 'sv', 'Perioden är låst')).toMatch(/^Perioden är låst När du godkänner/)
   })
 
   it('masks nothing itself: the hover wrapper masks the whole card', () => {

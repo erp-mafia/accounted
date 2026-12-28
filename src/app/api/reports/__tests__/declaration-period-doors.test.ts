@@ -44,7 +44,7 @@ describe.each(DOORS)('GET /api/reports/%s', (path, get) => {
     })
     const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await call())
     expect(status).toBe(404)
-    expect(body.error).toMatchObject({ code: 'PERIOD_NOT_FOUND', message: 'Räkenskapsperioden kunde inte hittas.' })
+    expect(body.error).toMatchObject({ code: 'PERIOD_NOT_FOUND', message: 'Räkenskapsåret hittades inte.' })
   })
 
   it('500, not 404, when the period read failed', async () => {

@@ -201,9 +201,9 @@ function filedPeriodWarning(
     message_sv: rattelse
       ? `Rättelsen ändrar ${filedSv}: ${namedSv}. Görs rättelsen ${maySv}.`
       : subject === 'bank_row'
-        ? `Bokningen ändrar ${filedSv}: ${namedSv}. Bokförs raden ${maySv}.`
+        ? `Bokföringen ändrar ${filedSv}: ${namedSv}. Bokförs raden ${maySv}.`
         : subject === 'booking'
-          ? `Bokningen ändrar ${filedSv}: ${namedSv}. Görs bokningen ${maySv}.`
+          ? `Bokföringen ändrar ${filedSv}: ${namedSv}. Bokför du ändå ${maySv}.`
           : `Verifikationen ändrar ${filedSv}: ${namedSv}. Bokförs den här ${maySv}. ` +
             'Hör affärshändelsen till en senare period, välj ett datum där i stället.',
     message_en: rattelse

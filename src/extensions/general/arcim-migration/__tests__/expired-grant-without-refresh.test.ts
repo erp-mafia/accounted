@@ -154,7 +154,7 @@ describe('GET /preview with a Visma connection that cannot be renewed', () => {
 
     expect(status).toBe(401)
     expect(body.error.code).toBe('PROVIDER_AUTH_EXPIRED')
-    expect(body.error.message).toContain('Återanslut')
+    expect(body.error.message).toContain('Anslut igen')
     expect(refreshVismaToken).not.toHaveBeenCalled()
     expect(log.error).not.toHaveBeenCalled()
     expect(log.warn).toHaveBeenCalledWith('arcim preview failed', expect.anything())

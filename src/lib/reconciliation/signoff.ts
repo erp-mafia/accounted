@@ -317,7 +317,7 @@ export async function signOffAccount(
     throw new ReconciliationSignoffError('Ogiltigt datum. Ange ÅÅÅÅ-MM-DD.', 'INVALID_DATE')
   }
   if (throughDate > today) {
-    throw new ReconciliationSignoffError('Du kan inte stämma av framåt i tiden.', 'DATE_IN_FUTURE')
+    throw new ReconciliationSignoffError('Du kan inte stämma av ett datum som inte har varit än.', 'DATE_IN_FUTURE')
   }
   const note = input.note?.trim() ? input.note.trim() : null
   const force = input.force === true
@@ -364,7 +364,7 @@ export async function signOffAccount(
     !(await hasBankConnection(supabase, companyId, parsed.cashAccountId))
   if (stated != null && !statedOnBank && (status.kind !== 'manual' || status.manual?.specification)) {
     throw new ReconciliationSignoffError(
-      'Kontot har redan en sanning utanför bokföringen (bank, Skatteverket, reskontra eller beräkning). Ange inget saldo manuellt; signera med en notering om något avviker.',
+      'Kontots saldo hämtas redan från en källa utanför bokföringen (bank, Skatteverket, reskontra eller beräkning). Ange inget saldo manuellt. Signera med en notering om något avviker.',
       'EXTERNAL_BALANCE_NOT_ALLOWED',
     )
   }

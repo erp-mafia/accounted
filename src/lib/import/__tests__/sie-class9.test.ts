@@ -159,7 +159,7 @@ describe('class 9 chosen in the account mapping', () => {
       m.sourceAccount === '4010' ? { ...m, targetAccount: '9010' } : m.sourceAccount === '3001' ? { ...m, targetAccount: '9091' } : m))
     const error = refused(() => submit(source, mappings))
     expect(error.details).toEqual({ account_numbers: ['9010', '9091'] })
-    expect(error.message).toContain('Mappa konton med belopp till konton 1000-8999')
+    expect(error.message).toContain('Koppla konton med belopp till konton 1000-8999')
   })
 
   it('is judged on the öre the import books, which rounds without the sign', () => {

@@ -275,7 +275,7 @@ export function mapFortnoxAsset(
   const depreciatedTo = isoDateOrNull(asset.DepreciatedTo)
   if (depreciatedTo) {
     noteParts.push(
-      `Avskriven t.o.m. ${depreciatedTo} i källsystemet; avskrivningar fram till dess är redan bokförda via SIE-importen.`,
+      `Avskriven t.o.m. ${depreciatedTo} i det gamla programmet; avskrivningar fram till dess är redan bokförda via SIE-importen.`,
     )
   }
   if (asset.Notes?.trim()) noteParts.push(asset.Notes.trim())

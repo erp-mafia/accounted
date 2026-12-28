@@ -172,7 +172,7 @@ describe('POST /api/pending-operations/:id/commit: a refused approval', () => {
   it('answers the registry\'s English and next step for a refusal that brings none', async () => {
     const { body } = await approve('attach_document_to_transaction', {
       status: 'failed',
-      error: 'Bokföringen är låst för denna period.',
+      error: 'Bokföringen är låst för perioden.',
       http_status: 400,
       code: 'PERIOD_LOCKED',
       operation_status: 'rejected',

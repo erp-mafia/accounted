@@ -85,14 +85,14 @@ describe('dimensionFilterBags', () => {
 describe('the exported file names its filter', () => {
   it('lists every code inside the file and counts them in its name', () => {
     expect(dimensionFilterDisclosure({ '1': ['F1', 'F2'] })).toBe(
-      'Filtrerad (dimension 1: F1 eller F2), ej fullständig rapport',
+      'Filtrerad (dimension 1: F1 eller F2), inte en fullständig rapport',
     )
     expect(dimensionFilterFileSuffix({ '1': ['F1', 'F2'] })).toBe('-dim1-f1-f2')
     expect(dimensionFilterFileSuffix({ '1': ['F1', 'F2', 'F3', 'F4'] })).toBe('-dim1-4-objekt')
   })
 
   it('reads one code as before', () => {
-    expect(dimensionFilterDisclosure({ '6': 'P001' })).toBe('Filtrerad (dimension 6: P001), ej fullständig rapport')
+    expect(dimensionFilterDisclosure({ '6': 'P001' })).toBe('Filtrerad (dimension 6: P001), inte en fullständig rapport')
     expect(dimensionFilterFileSuffix({ '6': 'P001' })).toBe('-dim6-p001')
     expect(dimensionFilterFileSuffix({ '6': ['P001'] })).toBe('-dim6-p001')
   })

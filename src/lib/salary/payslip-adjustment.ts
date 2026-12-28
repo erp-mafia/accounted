@@ -55,7 +55,7 @@ import { vacationAccrualAvgifter } from './vacation-avgifter'
 export const NO_AVGIFT_UNDERLAG_ERROR =
   'Lönebeskedet är beräknat utan underlag för arbetsgivaravgifter, så en justerad avgift varken bokförs eller deklareras. ' +
   'Lämna arbetsgivaravgiften tom. ' +
-  'Har personen inte F-skatt, rätta det på den anställde och beräkna om.'
+  'Har personen inte F-skatt, rätta det på den anställda och beräkna om.'
 
 type OverrideBody = z.infer<typeof SalaryEmployeeOverrideSchema>
 

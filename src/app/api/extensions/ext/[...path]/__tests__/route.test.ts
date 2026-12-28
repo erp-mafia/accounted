@@ -283,8 +283,8 @@ describe('Extension Catch-All Route', () => {
       // The body still decodes as UTF-8, and reading those same bytes as Latin-1
       // is what produced the reported mojibake.
       const bytes = new Uint8Array(await response.clone().arrayBuffer())
-      expect(new TextDecoder('utf-8').decode(bytes)).toContain('miljö')
-      expect(new TextDecoder('latin1').decode(bytes)).toContain('miljÃ¶')
+      expect(new TextDecoder('utf-8').decode(bytes)).toContain('är inte aktiverad i den här installationen')
+      expect(new TextDecoder('latin1').decode(bytes)).toContain('Ã¤r inte aktiverad')
     } finally {
       vi.unstubAllEnvs()
     }
@@ -693,7 +693,7 @@ describe('Extension Catch-All Route', () => {
       signIn()
       mockRequireWritePermission.mockResolvedValue({
         ok: false,
-        response: NextResponse.json({ error: 'Du har endast läsbehörighet i detta företag.' }, { status: 403 }),
+        response: NextResponse.json({ error: 'Du har bara läsbehörighet i det här företaget.' }, { status: 403 }),
       })
 
       const response = await call()

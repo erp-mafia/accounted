@@ -955,7 +955,7 @@ describe('generatePeppolBisBillingInvoice', () => {
       const issue = result.issues.find(({ code }) => code === 'SUPPLIER_ENTITY_TYPE_UNSUPPORTED')
       expect(issue?.field).toBe('company.peppol_gln')
       expect(issue?.messageSv).toBe(
-        'Enskild firma har ägarens personnummer som organisationsnummer och skickar därför e-faktura med ett eget GLN-nummer som Peppol-id. Skicka firmans GLN till support, så kontrollerar vi att det är firmans och lägger in det.',
+        'Enskild firma har ägarens personnummer som organisationsnummer och skickar därför e-faktura med ett eget GLN-nummer som Peppol-id. Skicka firmans GLN till supporten, så kontrollerar vi att det är firmans och lägger in det.',
       )
       expect(issue?.messageEn).toMatch(/sends e-invoices with its own GLN as its Peppol id/)
       expect(`${issue?.messageSv} ${issue?.messageEn}`).not.toMatch(/aktiebolag|limited compan/i)

@@ -24,8 +24,8 @@ describe('EXTENSION_DISABLED', () => {
   it('lets a raiser\'s own Swedish message through, and falls back to the generic copy otherwise', () => {
     // The response envelope a client reads ({ error: { code, message } }).
     expect(
-      getErrorMessage({ error: { code: 'EXTENSION_DISABLED', message: 'Skatteverket-integrationen är inte aktiverad i denna miljö.' } }),
-    ).toBe('Skatteverket-integrationen är inte aktiverad i denna miljö.')
+      getErrorMessage({ error: { code: 'EXTENSION_DISABLED', message: 'Kopplingen till Skatteverket är inte aktiverad i den här installationen.' } }),
+    ).toBe('Kopplingen till Skatteverket är inte aktiverad i den här installationen.')
     expect(getErrorMessage({ error: { code: 'EXTENSION_DISABLED', message: 'extension not registered' } })).toBe(
       'Funktionen är inte aktiverad i den här installationen.',
     )

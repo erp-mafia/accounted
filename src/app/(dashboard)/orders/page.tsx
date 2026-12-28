@@ -39,7 +39,7 @@ import {
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import type { WebshopOrder, WebshopStoreSettings } from '@/types'
 
-/** What "Anslut webshop" connects, by its logos: the shop platforms whose extension is on. */
+/** What "Anslut webbutik" connects, by its logos: the shop platforms whose extension is on. */
 const SHOP_LOGOS = [
   { extension: 'shopify', src: '/logos/shopify-logo.svg', height: 24 },
   { extension: 'woocommerce', src: '/logos/woocommerce-logo.svg', height: 24 },

@@ -326,7 +326,7 @@ export function ReskontraPDF({
         </Text>
 
         {aging.length === 0 ? (
-          <Text style={styles.emptyNote}>Inga utestående fakturor per detta datum.</Text>
+          <Text style={styles.emptyNote}>Inga obetalda fakturor per det datumet.</Text>
         ) : (
           <View>
             <View style={styles.tableHeader}>

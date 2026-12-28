@@ -172,7 +172,6 @@
     "needs_company_tooltip": "Add a company to enable",
     "logout_sandbox": "Exit sandbox",
     "trial_days_left": "Trial: {days, plural, =1 {1 day} other {# days}} left",
-    "trial_then_free": "Then free, nothing is charged automatically",
     "ext_invoice_inbox": "Document inbox",
     "members_roles": "The team",
     "subscription": "Subscription",
@@ -270,6 +269,8 @@
     "cta_secondary": "Continue without"
   },
   "agent_chat": {
+    "answer_again": "Answer again",
+    "answer_again_title": "Write the answer again",
     "assistant_unavailable": "The assistant cannot run on the AI provider configured for this installation.",
     "removal_notice": "This chat will be removed.",
     "removal_notice_connect": "This chat will be removed. You do the bookkeeping with your own assistant, for example Claude, which you connect under <link>{place}</link>. Questions about the app go to support.",
@@ -20668,6 +20669,7 @@
     "load_failed_title": "Could not load the reconciliation"
   },
   "skattekonto": {
+    "sync_done_title": "The tax account is up to date",
     "help_text": "The balance and events are fetched from Skatteverket and synced automatically every night. Completed events are booked against the tax account (1630, or 2012 for a sole trader that chose it), usually automatically; anything that cannot be matched is flagged in the list. Pay in via bankgiro 5050-1055 with your OCR number.",
     "copy": "copy",
     "import_statement_action": "Import statement",

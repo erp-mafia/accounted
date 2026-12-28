@@ -80,7 +80,7 @@ export function externalPayLinesInsertColumns(externalPayLines: boolean | undefi
  */
 export const GIVEN_ABSENCE_HOURLY_RATE_MISSING_MESSAGE =
   'Timlön saknas: den semesterlönegrundande frånvaron i frånvaroregistret värderas med timlönen ' +
-  '(Semesterlagen 16 b §). Ange timlön på den anställde och beräkna om.'
+  '(Semesterlagen 16 b §). Ange timlön på den anställda och beräkna om.'
 
 /** The absence types an hourly employee's given lines may not deduct under procentregeln: no row of these is negative. */
 const GIVEN_HOURLY_ABSENCE_DEDUCTION_TYPES: ReadonlySet<string> = new Set([
@@ -141,7 +141,7 @@ export const GIVEN_HOURLY_ABSENCE_DEDUCTION_MESSAGE =
   'dagarna i frånvaroregistret, och skicka inte månadens frånvaro som ett annat bruttoavdrag. För mycket utbetald ' +
   'sjuklön för en månad som redan betalats ut kvittas som ett bruttolöneavdrag (gross_deduction_other) i den här ' +
   'körningen, också efter ett årsskifte, där kvittning är tillåten (lag om arbetsgivares kvittningsrätt, till exempel ' +
-  'med den anställdes medgivande), annars återkrävs bruttobeloppet av den anställde utanför lönekörningen och ' +
+  'med den anställdas medgivande), annars återkrävs bruttobeloppet av den anställda utanför lönekörningen och ' +
   'ersättningen rättas i arbetsgivardeklarationen för den månaden med oförändrat skatteavdrag; en rättelsekörning av ' +
   'månaden passar bara för ett fel som upptäcks innan månaden betalats ut och redovisats. Timlön som betalats för ' +
   'frånvarotimmar en tidigare månad kvittas på samma villkor som en negativ Timlönerad (hourly_salary), som också sänker ' +

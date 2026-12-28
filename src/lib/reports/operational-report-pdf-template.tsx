@@ -662,7 +662,7 @@ export function BalansrapportPDF({ report, company, generatedAt }: Balansrapport
                   : styles.balanceVerdictBadBadge
               }
             >
-              {report.is_balanced ? 'Balanserar' : 'Balanserar ej'}
+              {report.is_balanced ? 'Balanserar' : 'Balanserar inte'}
             </Text>
           </View>
           {!report.is_balanced && report.imbalance_diagnosis && (

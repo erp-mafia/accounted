@@ -391,7 +391,7 @@ export default function SkattekontoPage() {
       setReconnectMessage(null)
       setNeedsReconnect(false)
       toast({
-        title: 'Skattekonto synkroniserat',
+        title: t('sync_done_title'),
         description: `${json.data.booked} bokförda, ${json.data.upcoming} kommande`,
       })
       await reload()
@@ -813,7 +813,7 @@ export default function SkattekontoPage() {
             </Button>
           ) : (
             // The span carries the tooltip: `title` is suppressed on disabled elements.
-            <span title={lockedTitle ?? (!hasSkvCapability ? 'Synk mot Skatteverket kräver ett abonnemang' : undefined)}>
+            <span title={lockedTitle ?? (!hasSkvCapability ? 'Hämtning från Skatteverket kräver ett abonnemang' : undefined)}>
               <Button size="toolbar"
                 variant="ghost"
                 onClick={syncNow}
@@ -821,7 +821,7 @@ export default function SkattekontoPage() {
                 className="text-muted-foreground hover:text-foreground"
               >
                 <ArrowPathIcon className={`mr-2 h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-                {syncing ? 'Synkroniserar…' : 'Synkronisera nu'}
+                {syncing ? 'Synkar…' : 'Synka nu'}
               </Button>
             </span>
           )
@@ -872,7 +872,7 @@ export default function SkattekontoPage() {
           // With a reconnect pending the header holds Anslut igen, not the
           // sync button this sentence names: say why there is no saldo instead.
           <p className="py-4 text-sm text-muted-foreground">
-            {showReconnect ? reconnectBody : 'Inget saldo hämtat ännu: klicka på ”Synkronisera nu”.'}
+            {showReconnect ? reconnectBody : 'Inget saldo hämtat ännu: klicka på ”Synka nu”.'}
           </p>
         ) : (
           <>

@@ -945,7 +945,7 @@ export async function buildInvoiceWriteData(params: {
     smallBusinessExemption: smallBusinessExemptionApplies(smallBusinessExemption, customer, items, { documentType }),
   })
 
-  // "Härleds automatiskt" by article type (crm#1661), following the
+  // "Väljs automatiskt" by article type (crm#1661), following the
   // company's own practice: a line takes its tjänst/vara account (3041-3053)
   // only when the account is active, the momsdeklaration counts it at the
   // line's rate, and the company credited it in this or the previous

@@ -964,7 +964,7 @@ async function commitCategorizeTransaction(
   ) {
     return {
       error:
-        'Ogiltigt account_override i den stagade operationen (förväntade 4 siffror). ' +
+        'Ogiltigt account_override i förslaget (ska vara fyra siffror). ' +
         'Avvisa operationen och stagea om kategoriseringen.',
       status: 400,
     }
@@ -3278,7 +3278,7 @@ async function commitSendCreditNote(
     deliveryId = await reserveInvoiceDelivery({ supabase, companyId, userId, invoiceId: creditNote.id })
   } catch (err) {
     log.error('failed to reserve credit note delivery (agent send)', err as Error, { companyId, invoiceId: creditNote.id })
-    return { error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.', status: 500 }
+    return { error: 'Utskicksinformationen kunde inte sparas. Inget mejl skickades.', status: 500 }
   }
 
   const items = ((creditNote.items ?? []) as InvoiceItem[]).sort((a, b) => a.sort_order - b.sort_order)
@@ -3330,7 +3330,7 @@ async function commitSendCreditNote(
       companyId,
       invoiceId: creditNote.id,
     })
-    return { error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.', status: 500 }
+    return { error: 'Utskicksinformationen kunde inte sparas. Inget mejl skickades.', status: 500 }
   }
   const outcome = sendOutcome(result)
   if (outcome === 'refused') return { error: `Failed to send email: ${result.error}`, status: 500 }
@@ -3537,7 +3537,7 @@ async function commitSendInvoice(
       userId,
       invoiceId,
     })
-    return { error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.', status: 500 }
+    return { error: 'Utskicksinformationen kunde inte sparas. Inget mejl skickades.', status: 500 }
   }
 
   try {
@@ -3674,7 +3674,7 @@ async function commitSendInvoice(
       invoiceId,
     })
     return issuedButNotDelivered({
-      error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.',
+      error: 'Utskicksinformationen kunde inte sparas. Inget mejl skickades.',
       status: 500,
     })
   }
@@ -3874,7 +3874,7 @@ async function commitBulkSendInvoices(
       left: ids.length - stopped,
     })
     const notSent: ExecutorResult = {
-      error: getErrorEntry('ACTIVE_COMPANY_CHANGED')?.message_sv ?? 'Aktivt företag har bytts i en annan flik.',
+      error: getErrorEntry('ACTIVE_COMPANY_CHANGED')?.message_sv ?? 'Du har bytt företag i en annan flik.',
       errorCode: 'ACTIVE_COMPANY_CHANGED',
       status: 409,
     }
@@ -4535,7 +4535,7 @@ async function commitLinkDocumentsToVouchers(
       return { error: skipped[0].reason, errorCode: 'TRANSIENT_ERROR', status: 503, returnToPending: true }
     }
     return {
-      error: `Inga bilagor kunde länkas (${skipped.length} hoppades över). Första orsak: ${skipped[0]?.reason ?? 'okänd'}`,
+      error: `Inga bilagor kunde kopplas (${skipped.length} hoppades över). Första orsak: ${skipped[0]?.reason ?? 'okänd'}`,
       status: 409,
     }
   }
@@ -5062,7 +5062,7 @@ async function commitApproveSupplierInvoice(
   if (!outcome.ok) {
     const entry = getErrorEntry(outcome.code)
     if (outcome.code === 'SI_APPROVE_NOT_REGISTERED' && (outcome.details as { reason?: string } | undefined)?.reason === 'race') {
-      return { error: 'Fakturan godkändes av någon annan medan operationen väntade', status: 409 }
+      return { error: 'Fakturan godkändes av någon annan medan förslaget väntade', status: 409 }
     }
     return { error: entry?.message_sv ?? outcome.code, status: entry?.httpStatus ?? 400, errorCode: outcome.code }
   }
@@ -6643,7 +6643,7 @@ async function commitCreateEmployee(
       const detailMessage =
         (result.details?.message as string | undefined) ?? entry?.message_sv
       return {
-        error: detailMessage ?? `Kunde inte skapa anställd: ${result.code}`,
+        error: detailMessage ?? `Den anställda kunde inte läggas till: ${result.code}`,
         status: entry?.httpStatus ?? 500,
       }
     }
@@ -6681,7 +6681,7 @@ async function commitUpdateEmployee(
       const detailMessage =
         (result.details?.message as string | undefined) ?? entry?.message_sv
       return {
-        error: detailMessage ?? `Kunde inte uppdatera anställd: ${result.code}`,
+        error: detailMessage ?? `Den anställda kunde inte uppdateras: ${result.code}`,
         status: entry?.httpStatus ?? 500,
       }
     }
@@ -6908,7 +6908,7 @@ async function commitSetEmployeeOpeningBalances(
   try {
     const parsed = OpeningBalancesBulkSchema.safeParse({ items })
     if (!parsed.success) {
-      return { error: 'Ogiltiga ingående saldon i den godkända operationen', status: 400 }
+      return { error: 'Ogiltiga ingående saldon i det godkända förslaget', status: 400 }
     }
     const { setOpeningBalancesBulk } = await import('@/lib/salary/opening-balances')
     const result = await setOpeningBalancesBulk(supabase, {
@@ -6995,7 +6995,7 @@ async function requireSkatteverketServices<T extends object>(keys: ReadonlyArray
   const services = (await extensionRegistry.get('skatteverket'))?.services as Partial<T> | undefined
   if (!services || keys.some((key) => !services[key])) {
     throw new SkatteverketRecoverableError(
-      'Skatteverket-integrationen är inte tillgänglig.',
+      'Kopplingen till Skatteverket är inte tillgänglig.',
       'EXTENSION_DISABLED',
       503,
     )

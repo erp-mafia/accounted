@@ -241,7 +241,7 @@ function doubleDayReason(dates: readonly string[]): VacationPayReason {
     sv:
       `${days} har både semester och annan frånvaro i lönekalendern. Semester är hela dagar, så ta bort den ena. ` +
       'En dag med sjukdom, eller med VAB eller föräldraledighet som är semesterlönegrundande, räknas inte som semesterdag när ' +
-      'den anställde har begärt det utan dröjsmål (Semesterlagen 15 §). Beräkna sedan om.',
+      'den anställda har begärt det utan dröjsmål (Semesterlagen 15 §). Beräkna sedan om.',
     en:
       `${days.replaceAll(' till ', ' to ')} carries both vacation and other absence in the payroll calendar. Vacation is whole days, so remove one of them. ` +
       'A day of sickness, or of leave for a sick child or parental leave that earns vacation pay, is not a vacation day when the ' +
@@ -252,8 +252,8 @@ function doubleDayReason(dates: readonly string[]): VacationPayReason {
 function holidayWeekReason(mondays: readonly string[]): VacationPayReason {
   return {
     sv:
-      `semestern i veckan från ${mondays.join(', ')} täcker fler vardagar än den anställde arbetar per vecka, och veckan har en helgdag, ` +
-      'så antalet semesterdagar går inte att avgöra. Ta bort semestern i lönekalendern på de dagar den anställde inte skulle ha arbetat, och beräkna om.',
+      `semestern i veckan från ${mondays.join(', ')} täcker fler vardagar än den anställda arbetar per vecka, och veckan har en helgdag, ` +
+      'så antalet semesterdagar går inte att avgöra. Ta bort semestern i lönekalendern på de dagar den anställda inte skulle ha arbetat, och beräkna om.',
     en:
       `the vacation in the week from ${mondays.join(', ')} covers more weekdays than the employee works per week, and the week has a public holiday, ` +
       'so the number of vacation days cannot be told. Remove the vacation in the payroll calendar on the days the employee would not have worked, then calculate again.',

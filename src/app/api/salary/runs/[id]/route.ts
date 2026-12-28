@@ -25,7 +25,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       .single()
 
     if (error || !run) {
-      return NextResponse.json({ error: 'Lönekörning hittades inte' }, { status: 404 })
+      return NextResponse.json({ error: 'Lönekörningen hittades inte' }, { status: 404 })
     }
 
     // These six reads only depend on `run` (already fetched) + companyId, so
@@ -244,7 +244,7 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (!result.ok) {
       switch (result.code) {
         case 'SALARY_RUN_NOT_FOUND':
-          return NextResponse.json({ error: 'Lönekörning hittades inte' }, { status: 404 })
+          return NextResponse.json({ error: 'Lönekörningen hittades inte' }, { status: 404 })
         case 'DB_ERROR':
           // A delete the database refuses on purpose (late days carried to
           // the run, a payment file kept for seven years): a 409 with the
@@ -256,7 +256,7 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
         default:
           // Not a draft, or it left draft (or got a verifikat) after the check.
           return NextResponse.json(
-            { error: 'Bara utkast kan raderas. En bokförd lönekörning måste vändas (storno).' },
+            { error: 'Bara utkast kan raderas. En bokförd lönekörning måste återföras (storno).' },
             { status: 400 }
           )
       }

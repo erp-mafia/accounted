@@ -56,7 +56,7 @@ describe('the särskild löneskatt a supplier invoice from the inbox books', () 
     state.locale = 'sv'
     const sv = text({ ...STAGED, slp: SLP }, true)
     expect(sv).toContain('Särskild löneskatt')
-    expect(sv).toMatch(/5\s129,35\s*kr, bokas 7533 D \/ 2514 K utöver fakturabeloppet/)
+    expect(sv).toMatch(/5\s129,35\s*kr, bokförs 7533 D \/ 2514 K utöver fakturabeloppet/)
 
     state.locale = 'en'
     const en = text({ ...STAGED, slp: SLP }, true)
@@ -69,20 +69,20 @@ describe('the särskild löneskatt a supplier invoice from the inbox books', () 
     const card = text({ ...STAGED, currency: 'USD', slp: SLP }, false)
     expect(card).toContain('Särskild löneskatt')
     expect(card).toMatch(/5\s129,35\s*kr/)
-    expect(card).toMatch(/Bokas på konto\s*7533, 2514/)
+    expect(card).toMatch(/Bokförs på konto\s*7533, 2514/)
   })
 
   it('is stated in the agent chat card by its accounts when no exchange rate was found yet', () => {
     state.locale = 'sv'
     const card = text({ ...STAGED, currency: 'USD', slp: { ...SLP, base: null, amount: null } }, false)
     expect(card).toContain('Särskild löneskatt')
-    expect(card).toMatch(/Bokas på konto\s*7533, 2514/)
+    expect(card).toMatch(/Bokförs på konto\s*7533, 2514/)
   })
 
   it('says the amount is set in kronor at approval when no exchange rate was found yet', () => {
     state.locale = 'sv'
     const sv = text({ ...STAGED, currency: 'USD', slp: { ...SLP, base: null, amount: null } }, true)
-    expect(sv).toContain('Räknas i kronor när förslaget godkänns, bokas 7533 D / 2514 K utöver fakturabeloppet')
+    expect(sv).toContain('Räknas i kronor när förslaget godkänns, bokförs 7533 D / 2514 K utöver fakturabeloppet')
   })
 
   it('is not mentioned when no line carries it', () => {

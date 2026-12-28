@@ -112,7 +112,7 @@ export const COLLECTIONS_ERROR_MESSAGES: Readonly<Record<string, { sv: string; e
     en: 'Activate debt collection and delivery first.',
   },
   COLLECTIONS_UNAVAILABLE: {
-    sv: 'Kopplingen till {provider} är inte konfigurerad i den här miljön.',
+    sv: 'Kopplingen till {provider} är inte inställd i den här installationen.',
     en: 'The connection to {provider} is not configured in this environment.',
   },
   COLLECTIONS_NOT_FOUND: {
@@ -124,11 +124,11 @@ export const COLLECTIONS_ERROR_MESSAGES: Readonly<Record<string, { sv: string; e
     en: 'Could not reach {provider} right now. Try again shortly.',
   },
   COLLECTIONS_CONNECTOR_PROTOCOL_ERROR: {
-    sv: 'Svaret från {provider} kunde inte tolkas. Kontakta support om felet kvarstår.',
+    sv: 'Svaret från {provider} kunde inte tolkas. Kontakta supporten om felet kvarstår.',
     en: 'The answer from {provider} could not be read. Contact support if the problem persists.',
   },
   COLLECTIONS_CONNECTOR_SCOPE_MISSING: {
-    sv: 'Kopplingsnyckeln saknar behörighet för inkasso och utskick. Kontakta support.',
+    sv: 'Kopplingsnyckeln saknar behörighet för inkasso och utskick. Kontakta supporten.',
     en: 'The connector key lacks permission for debt collection and delivery. Contact support.',
   },
   COLLECTIONS_CONNECTOR_RATE_LIMITED: {
@@ -232,7 +232,7 @@ export const COLLECTIONS_ERROR_MESSAGES: Readonly<Record<string, { sv: string; e
     en: 'The invoice PDF is too large to send to {provider}.',
   },
   COLLECTION_DOCUMENT_CHANGED: {
-    sv: 'Den arkiverade PDF:en stämmer inte med den som skickades. Kontakta support.',
+    sv: 'Den arkiverade PDF:en stämmer inte med den som skickades. Kontakta supporten.',
     en: 'The archived PDF does not match the one that was sent. Contact support.',
   },
   COLLECTION_REGISTER_PAYMENT: {
@@ -264,7 +264,7 @@ export const COLLECTIONS_ERROR_MESSAGES: Readonly<Record<string, { sv: string; e
     en: 'The request is already being processed. Try again shortly.',
   },
   CONNECTOR_IDEMPOTENCY_MISMATCH: {
-    sv: 'En tidigare förfrågan med samma nyckel innehöll andra uppgifter, så inget skickades. Kontakta support.',
+    sv: 'En tidigare förfrågan med samma nyckel innehöll andra uppgifter, så inget skickades. Kontakta supporten.',
     en: 'An earlier request with the same key carried different data, so nothing was sent. Contact support.',
   },
   CONNECTOR_CONTRACT_VERSION_UNSUPPORTED: {
@@ -272,7 +272,7 @@ export const COLLECTIONS_ERROR_MESSAGES: Readonly<Record<string, { sv: string; e
     en: 'This version of Accounted is too old for the connector service. Update the installation.',
   },
   CONNECTOR_CONNECTION_NOT_OWNED: {
-    sv: 'Kopplingen till {provider} hör inte till det här företaget. Kontakta support.',
+    sv: 'Kopplingen till {provider} hör inte till det här företaget. Kontakta supporten.',
     en: 'The connection to {provider} does not belong to this company. Contact support.',
   },
   CONNECTOR_COLLECTIONS_NOT_ONBOARDED: {

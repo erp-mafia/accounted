@@ -99,7 +99,7 @@ export function class9Warning(rows: readonly TrialBalanceRow[]): string | null {
     .filter(({ balance }) => !isZeroOre(balance))
   if (agreesInBooks(sumOre(held.map(({ balance }) => balance)), 0)) return null
   const accounts = held.map(({ row, balance }) => `${row.account_number} ${row.account_name} (${comparedAmount(balance)})`)
-  return `${accounts.length === 1 ? 'Konto' : 'Kontona'} ${accounts.join(', ')} i klass 9 kommer inte med i deklarationen, så den stämmer inte med bokföringen. Klass 9 är för intern redovisning: boka om beloppet till det konto där det hör hemma.`
+  return `${accounts.length === 1 ? 'Konto' : 'Kontona'} ${accounts.join(', ')} i klass 9 kommer inte med i deklarationen, så den stämmer inte med bokföringen. Klass 9 är för intern redovisning: bokför om beloppet till det konto där det hör hemma.`
 }
 
 /**

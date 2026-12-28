@@ -259,7 +259,7 @@ describe('lateAbsenceRefusal', () => {
       noDeduction: 'hourly',
     })
     expect(hourly).toContain('2026-10-20 till 2026-10-21')
-    expect(hourly).toContain('den anställde har timlön')
+    expect(hourly).toContain('den anställda har timlön')
     expect(
       lateAbsenceRefusal(rows({ periodDays: [vab], lateDays: [vab] }), { calendarLongLeave: false, noDeduction: 'no_salary' }),
     ).toContain('månadslönen är 0 kr')

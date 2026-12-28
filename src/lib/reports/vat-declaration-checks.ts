@@ -748,7 +748,7 @@ export function runVatDeclarationChecks(
       status: 'ERROR',
       message:
         'Omvänd moms utan underlag: momsen finns i ruta 30-32 men cirka ' +
-        `${shortfall.toLocaleString('sv-SE')} kr saknas i ruta 20-24. Korrigera ` +
+        `${shortfall.toLocaleString('sv-SE')} kr saknas i ruta 20-24. Rätta ` +
         'verifikationerna nedan så läggs underlaget till, inga belopp ändras ' +
         '(Skatteverkets felkod FK004).',
       detail:

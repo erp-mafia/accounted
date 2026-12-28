@@ -143,7 +143,7 @@ describe('provider migration: a 0xxx account with amounts', () => {
     expect(status).toBe(400)
     expect(body.error.code).toBe('SIE_IMPORT_UNMAPPED_ACCOUNTS')
     expect(body.error.message).toContain('0999 Inköp gården (2 verifikationer, till exempel E12)')
-    expect(body.error.message).toContain('Välj målkonto för kontot i kontomappningen')
+    expect(body.error.message).toContain('Välj målkonto för kontot i kontokopplingen')
     expect(body.error.details.accounts_without_target).toEqual([
       { account: '0999', name: 'Inköp gården', vouchers: 2, first_voucher: 'E12', opening_balance: 0 },
     ])

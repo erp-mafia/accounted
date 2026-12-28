@@ -59,7 +59,7 @@ export default async function PayslipPage({
       return (
         <MessageShell
           title="Länken har gått ut"
-          body="Lönebeskedslänken är inte längre giltig. Be din arbetsgivare skicka lönespecifikationen igen."
+          body="Länken till lönebeskedet gäller inte längre. Be din arbetsgivare skicka lönespecifikationen igen."
         />
       )
     }
@@ -74,7 +74,7 @@ export default async function PayslipPage({
     return (
       <MessageShell
         title="Lönespecifikationen hittades inte"
-        body="Länken är ogiltig. Kontrollera att du använder den senaste länken från e-postmeddelandet."
+        body="Länken är ogiltig. Kontrollera att du använder länken i det senaste mejlet."
       />
     )
   }

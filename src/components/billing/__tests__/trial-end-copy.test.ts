@@ -11,8 +11,8 @@ import { FREE_EMAILS_PER_MONTH } from '@/lib/usage/kinds'
  * crm#1502: a trial user could not find anywhere that the trial does NOT turn
  * into a paid plan by itself. The trial is a set of capability grants seeded at
  * company creation, not a Stripe subscription, so nothing renews: only a
- * checkout the owner starts creates a subscription. The trial chip and the top
- * of Inställningar -> Abonnemang now say so.
+ * checkout the owner starts creates a subscription. The top of Inställningar ->
+ * Abonnemang says so; the trial chip that links there only counts the days.
  */
 
 const navSv = createTranslator({ locale: 'sv', messages: sv, namespace: 'nav' })
@@ -21,9 +21,9 @@ const billSv = createTranslator({ locale: 'sv', messages: sv, namespace: 'settin
 const billEn = createTranslator({ locale: 'en', messages: en, namespace: 'settings_billing' })
 
 describe('trial end copy', () => {
-  it('the trial chip says the trial ends in the free plan, in both locales', () => {
-    expect(navSv('trial_then_free')).toBe('Sedan gratis, inget dras automatiskt')
-    expect(navEn('trial_then_free')).toBe('Then free, nothing is charged automatically')
+  it('the trial chip counts the days, in both locales', () => {
+    expect(navSv('trial_days_left', { days: 3 })).toBe('Provperiod: 3 dagar kvar')
+    expect(navEn('trial_days_left', { days: 3 })).toContain('3 days')
   })
 
   it('the billing page states that nothing is charged without an own subscription', () => {
@@ -53,8 +53,9 @@ describe('trial end copy', () => {
     )
   })
 
-  it('the chip shows the sub-line only on the running countdown, never on a lapsed pill', () => {
+  it('the chip carries one line and opens the billing page', () => {
     const src = readFileSync(join(__dirname, '../SubscriptionTouchpoint.tsx'), 'utf8')
-    expect(src).toContain("const sublabel = showCountdown && !lapsed ? tNav('trial_then_free') : null")
+    expect(src).not.toContain('sublabel')
+    expect(src.match(/href="\/settings\/billing"/g)).toHaveLength(2)
   })
 })

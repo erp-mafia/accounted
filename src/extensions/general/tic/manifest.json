@@ -28,6 +28,6 @@
     "dataPattern": "manual",
     "hasOwnData": true,
     "description": "Hämta företagsinformation automatiskt vid registrering",
-    "longDescription": "Fyll i företagsuppgifter automatiskt genom att ange organisationsnummer. Hämtar adress, momsregistrering, F-skattestatus och bankuppgifter från offentliga register via TIC."
+    "longDescription": "Ange organisationsnumret så fylls företagsuppgifterna i automatiskt. Adress, momsregistrering, F-skattestatus och bankuppgifter hämtas från offentliga register via TIC."
   }
 }

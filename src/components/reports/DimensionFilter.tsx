@@ -49,7 +49,7 @@ interface Props {
  * Renders nothing unless company_settings.dimensions_enabled: companies
  * that never activated dimensions see literally nothing changed.
  *
- * When active it shows a persistent "Filtrerad …, ej fullständig rapport"
+ * When active it shows a persistent "Filtrerad …, inte en fullständig rapport"
  * chip: a dimension-scoped view is a partial view and must never be read as
  * the complete report. Strings are hardcoded Swedish per the report-surface
  * convention (same as DimensionCombobox); the archived-value marker reuses

@@ -652,7 +652,7 @@ describe('mapTrialBalancesToK2: comparison year and its closing entry (crm#1080)
     expect(res.totals.tillgangar).toEqual({ current: 253_000, previous: null })
     expect(res.totals.egetKapitalSkulder).toEqual({ current: 213_000, previous: null })
     expect(res.warnings).toEqual([
-      'Årets resultat enligt resultaträkningen (40000 kr) stämmer inte med konto 2099 (0 kr). Kontrollera att bokslutet är genomfört (resultatdisposition bokad).',
+      'Årets resultat enligt resultaträkningen (40000 kr) stämmer inte med konto 2099 (0 kr). Kontrollera att bokslutet är genomfört (resultatdispositionen är bokförd).',
       'Balansräkningen balanserar inte: Summa tillgångar 253000 kr ≠ Summa eget kapital och skulder 213000 kr (kontrollera-kod 3005).',
     ])
   })

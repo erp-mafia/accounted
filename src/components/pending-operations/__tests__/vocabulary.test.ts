@@ -124,7 +124,7 @@ describe('singleActionWarning', () => {
     expect(sentence).toContain('kundreskontran')
     expect(sentence).toContain('där den redan är bokförd')
     expect(sentence).toContain('Inget verifikat bokförs')
-    expect(sentence).toContain('Registreringen kan inte ångras')
+    expect(sentence).toContain('Registreringen går inte att ångra')
     expect(sentence).not.toContain('utkast')
     expect(singleActionWarning('create_invoice', { customer_id: 'c-1' }, tSv)).toBe(svWarning('create_invoice'))
   })
@@ -140,7 +140,7 @@ describe('singleActionWarning: company settings (crm#1605)', () => {
 
   it('leaves the payment clause out of a change without payment details', () => {
     const sentence = singleActionWarning('update_company_settings', { invoice_footer_text: 'Tack', invoice_late_fee_text: 'Ränta' }, tSv)
-    expect(sentence).toBe('Genom att klicka godkänn så ändras företagsinställningarna.')
+    expect(sentence).toBe('När du godkänner ändras företagsinställningarna.')
     expect(singleActionWarning('update_company_settings', { invoice_show_bankgiro: false, invoice_qr_mode: 'none' }, tSv)).not.toContain(PAYMENT_CLAUSE)
   })
 
@@ -254,7 +254,7 @@ describe('rowConsentSentence and the bulk line', () => {
   it('shows the registration\'s sentence on its pending row although it is medium risk', () => {
     const sentence = rowConsentSentence({ operation_type: 'create_invoice', status: 'pending', risk_level: 'medium', params: registration }, tSv)
     expect(sentence).toBe(singleActionWarning('create_invoice', registration, tSv))
-    expect(sentence).toContain('Registreringen kan inte ångras')
+    expect(sentence).toContain('Registreringen går inte att ångra')
   })
 
   it('keeps the rest of the rule: high risk shows its sentence, an ordinary medium draft and a resolved row do not', () => {
@@ -264,8 +264,8 @@ describe('rowConsentSentence and the bulk line', () => {
   })
 
   it('says in the bulk confirmation that registrations cannot be undone', () => {
-    expect(tCount('sv')('bulk_line_register_booked_invoice', { count: 1 })).toBe('En redan bokförd faktura registreras i kundreskontran (inget bokförs, kan inte ångras).')
-    expect(tCount('sv')('bulk_line_register_booked_invoice', { count: 12 })).toBe('12 redan bokförda fakturor registreras i kundreskontran (inget bokförs, kan inte ångras).')
+    expect(tCount('sv')('bulk_line_register_booked_invoice', { count: 1 })).toBe('En redan bokförd faktura registreras i kundreskontran (inget bokförs, går inte att ångra).')
+    expect(tCount('sv')('bulk_line_register_booked_invoice', { count: 12 })).toBe('12 redan bokförda fakturor registreras i kundreskontran (inget bokförs, går inte att ångra).')
     expect(tCount('en')('bulk_line_register_booked_invoice', { count: 12 })).toContain('cannot be undone')
   })
 })
@@ -287,7 +287,7 @@ describe('a registration of an already-booked supplier invoice', () => {
     expect(sentence).toContain('där den redan är bokförd')
     expect(sentence).toContain('fakturans rader hämtas från verifikatet')
     expect(sentence).toContain('Inget verifikat bokförs')
-    expect(sentence).toContain('Registreringen kan inte ångras')
+    expect(sentence).toContain('Registreringen går inte att ångra')
     expect(sentence).not.toContain('kundreskontran')
   })
 
@@ -309,8 +309,8 @@ describe('a registration of an already-booked supplier invoice', () => {
       expect(messages.pending.type_register_booked_supplier_invoice, locale).toBeTruthy()
       expect(messages.pending.preview_field.arrival_number, locale).toBeTruthy()
     }
-    expect(tCount('sv')('bulk_line_register_booked_supplier_invoice', { count: 1 })).toBe('En redan bokförd leverantörsfaktura registreras i leverantörsreskontran (inget bokförs, kan inte ångras).')
-    expect(tCount('sv')('bulk_line_register_booked_supplier_invoice', { count: 3 })).toBe('3 redan bokförda leverantörsfakturor registreras i leverantörsreskontran (inget bokförs, kan inte ångras).')
+    expect(tCount('sv')('bulk_line_register_booked_supplier_invoice', { count: 1 })).toBe('En redan bokförd leverantörsfaktura registreras i leverantörsreskontran (inget bokförs, går inte att ångra).')
+    expect(tCount('sv')('bulk_line_register_booked_supplier_invoice', { count: 3 })).toBe('3 redan bokförda leverantörsfakturor registreras i leverantörsreskontran (inget bokförs, går inte att ångra).')
     expect(tCount('en')('bulk_line_register_booked_supplier_invoice', { count: 3 })).toContain('cannot be undone')
   })
 
@@ -560,7 +560,7 @@ describe('a consent sentence for every high-tier operation (accounted#22)', () =
     for (const [type, expected] of Object.entries(expectations)) {
       const key = SINGLE_ACTION_WARNING_KEYS[type]
       expect(key, type).toBe(`warning_${type}`)
-      expect(sv[key]).toMatch(/^Genom att klicka godkänn så /)
+      expect(sv[key]).toMatch(/^När du godkänner /)
       expect(sv[key]).toContain(expected.sv)
       expect(en[key]).toMatch(/^By clicking approve, /)
       expect(en[key]).toContain(expected.en)
@@ -637,7 +637,7 @@ describe("consent sentences in the user's language (crm#1356)", () => {
     for (const [type, params] of CASES) {
       const sentence = singleActionWarning(type, params, tSv)
       if (!sentence) continue
-      expect(sentence, type).toMatch(/^Genom att klicka godkänn( så)? /)
+      expect(sentence, type).toMatch(/^När du godkänner /)
       // Rendered through ICU exactly as stored: no apostrophe or brace is read as syntax.
       expect(Object.values(svPending), type).toContain(sentence)
     }

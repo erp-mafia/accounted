@@ -379,7 +379,7 @@ describe('issueCreditNote: a credit note dated where no open fiscal year exists'
 
     const details = { reason: 'period_is_closed', fiscal_period_id: 'fp-2025', invoice_date: '2025-12-30' }
     expect(result.failures).toEqual([
-      { step: 'journal_entry', code: 'PERIOD_LOCKED', details, reason: 'Bokföringen är låst för denna period.' },
+      { step: 'journal_entry', code: 'PERIOD_LOCKED', details, reason: 'Bokföringen är låst för perioden.' },
     ])
     expect(creditIssueFailureCode(result, { draftRestored: true })).toEqual({ code: 'PERIOD_LOCKED', details })
   })

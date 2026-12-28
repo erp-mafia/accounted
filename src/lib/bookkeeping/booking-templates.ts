@@ -248,7 +248,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     vat_treatment: 'standard_25',
     vat_rate: 0.25,
     deductibility: 'full',
-    special_rules_sv: 'Drivmedel till firmabil, ej privat körning',
+    special_rules_sv: 'Drivmedel till firmabil, inte privat körning',
     mcc_codes: [5541, 5542, 5552, 5983],
     keywords: ['bensin', 'diesel', 'drivmedel', 'fuel', 'tank', 'okq8', 'circle k', 'preem', 'st1', 'shell', 'ingo', 'laddning', 'elbil', 'charging', 'tesla', 'ionity', 'recharge'],
     risk_level: 'LOW',
@@ -678,7 +678,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     // (ML 13 kap. 24-25 §§). The template has no participant count, so it
     // books the VAT on the whole amount: right up to the cap, and the note
     // tells the reviewer to check the moms line above it.
-    deductibility_note_sv: 'Måltider är inte avdragsgilla för inkomstskatt sedan 2017 och bokas på 6072. Momsen är avdragsgill på ett underlag om högst 300 kr exkl. moms per person och tillfälle (högst 36 kr per person för enbart mat på restaurang, schablon 46 kr vid mat och alkohol): kontrollera momsraden mot antalet deltagare. Enklare förtäring (fika, högst 60 kr per person exkl. moms) bokas på 6071.',
+    deductibility_note_sv: 'Måltider är inte avdragsgilla för inkomstskatt sedan 2017 och bokförs på 6072. Momsen är avdragsgill på ett underlag om högst 300 kr exkl. moms per person och tillfälle (högst 36 kr per person för enbart mat på restaurang, schablon 46 kr vid mat och alkohol): kontrollera momsraden mot antalet deltagare. Enklare förtäring (fika, högst 60 kr per person exkl. moms) bokas på 6071.',
     // Said where it goes: "Dokumentera" alone read as "upload a file", and
     // a written note on the verifikat is enough (crm#1342).
     special_rules_sv: 'Skriv syfte och deltagare (namn och företag) i verifikatets anteckning, eller bifoga ett underlag där de står.',
@@ -717,7 +717,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     vat_treatment: 'reduced_12',
     vat_rate: 0.12,
     deductibility: 'conditional',
-    deductibility_note_sv: 'Måltider är inte avdragsgilla för inkomstskatt sedan 2017 och bokas på 7632. Enklare förtäring (fika, högst 60 kr per person exkl. moms) och kringkostnader vid personalfest (högst 180 kr per person exkl. moms) bokas på 7631.',
+    deductibility_note_sv: 'Måltider är inte avdragsgilla för inkomstskatt sedan 2017 och bokförs på 7632. Enklare förtäring (fika, högst 60 kr per person exkl. moms) och kringkostnader vid personalfest (högst 180 kr per person exkl. moms) bokas på 7631.',
     special_rules_sv: 'Personalfest, teamlunch, fika. Momsen är avdragsgill på ett underlag om högst 300 kr exkl. moms per person och tillfälle (högst 36 kr per person för enbart mat på restaurang, schablon 46 kr vid mat och alkohol).',
     mcc_codes: [5812, 5813, 5814],
     keywords: ['personalfest', 'intern representation', 'teamlunch', 'personallunch', 'fika', 'julfest', 'after work', 'intern lunch'],
@@ -1134,7 +1134,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     vat_treatment: null,
     vat_rate: 0,
     deductibility: 'full',
-    special_rules_sv: 'OBS: Denna mall bokför nettolön. Personalskatt (2710) och arbetsgivaravgifter (2731) måste bokföras separat.',
+    special_rules_sv: 'OBS: Mallen bokför nettolönen. Personalskatt (2710) och arbetsgivaravgifter (2731) måste bokföras separat.',
     mcc_codes: [],
     keywords: ['lön', 'salary', 'nettolön', 'löneutbetalning'],
     risk_level: 'NONE',
@@ -2336,7 +2336,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     vat_treatment: null,
     vat_rate: 0,
     deductibility: 'non_deductible',
-    special_rules_sv: 'Kvittot bokförs som utlägg mot 2820 när det registreras; den här utbetalningen kvittar skulden till den anställde. Är kvittot inte registrerat: bokför utbetalningen direkt på kostnadskontot.',
+    special_rules_sv: 'Kvittot bokförs som utlägg mot 2820 när det registreras; den här utbetalningen kvittar skulden till den anställda. Är kvittot inte registrerat: bokför utbetalningen direkt på kostnadskontot.',
     mcc_codes: [],
     keywords: ['utlägg', 'ers utlägg', 'ers. utlägg', 'ersättning utlägg', 'återbetalning utlägg', 'expense reimbursement', 'reimbursement'],
     risk_level: 'LOW',

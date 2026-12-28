@@ -30,7 +30,7 @@ let inFlight: Promise<string> | null = null
 export async function getSystemAccessToken(): Promise<string> {
   if (!isSystemAuthConfigured()) {
     throw new SystemAuthUnavailableError(
-      'Systemautentiseringen mot Skatteverket är inte konfigurerad i denna miljö.'
+      'Systemautentiseringen mot Skatteverket är inte inställd i den här installationen.'
     )
   }
 

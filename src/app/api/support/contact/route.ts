@@ -145,7 +145,7 @@ export async function POST(request: Request) {
   const emailService = await getEmailService()
   if (!emailService.isConfigured()) {
     return NextResponse.json(
-      { error: 'E-posttjänsten är inte konfigurerad just nu. Försök igen senare.' },
+      { error: 'Det går inte att skicka mejl härifrån just nu. Försök igen senare.' },
       { status: 503 }
     )
   }

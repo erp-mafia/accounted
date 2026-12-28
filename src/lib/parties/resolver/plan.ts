@@ -9,7 +9,7 @@
  * confidence sets the band:
  *
  *   link       >= 0.80  shown as the counterpart
- *   tentative  >= 0.60  shown with "läst ur texten" and a one-click "inte samma"
+ *   tentative  >= 0.60  shown with "hämtat från texten" and a one-click "inte samma"
  *   nil        <  0.60  nothing named; the cleansed text shows, muted
  *
  * Pure: no IO, so the whole ladder is testable on strings.

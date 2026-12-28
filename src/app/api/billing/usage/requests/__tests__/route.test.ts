@@ -100,7 +100,7 @@ describe('POST /api/billing/usage/requests', () => {
   })
 
   it('refuses a caller whose role cannot be read, and asks for nothing', async () => {
-    roleMock.mockResolvedValue({ ok: false, response: NextResponse.json({ error: 'Du har ingen roll i detta företag.' }, { status: 403 }) })
+    roleMock.mockResolvedValue({ ok: false, response: NextResponse.json({ error: 'Du har ingen roll i det här företaget.' }, { status: 403 }) })
     expect((await post({ kind: 'signing', unit_price_ore: 1000 })).status).toBe(403)
     expect(requestMock).not.toHaveBeenCalled()
   })

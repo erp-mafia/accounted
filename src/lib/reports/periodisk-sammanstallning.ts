@@ -1130,7 +1130,7 @@ async function fileUnderBuyers(
         level: 'error',
         code: 'CUSTOMER_NOT_FOUND',
         message: !namedBuyerId
-          ? 'Kund saknas på faktura. Kontakta support innan inlämning.'
+          ? 'Kund saknas på faktura. Kontakta supporten innan inlämning.'
           : namedCard
             ? `Köparen som valts på verifikat ${voucherLabel(line.entry)} finns inte längre. Välj köparen igen innan inlämning.`
             : `Köparen som valts på verifikat ${voucherLabel(line.entry)} är sammanslagen med andra kunder i fler led än ` +
@@ -1259,7 +1259,7 @@ async function fileUnderBuyers(
           level: 'warning',
           code: 'VIES_UNVALIDATED',
           message:
-            `Kund "${customer.name}" är inte VIES-validerad (eller validering äldre än 30 dagar). ` +
+            `Kund "${customer.name}" är inte kontrollerad mot VIES de senaste 30 dagarna. ` +
             'Verifiera mot Skatteverkets VIES-tjänst.',
           customerId: customer.id,
           customerName: customer.name,

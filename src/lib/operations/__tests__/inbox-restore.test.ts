@@ -358,14 +358,14 @@ describe('restoreInboxItem', () => {
   it('keeps the supplier it was matched to while that supplier exists, and an error item stays an error', async () => {
     const supplier = uuid(7, '3')
     const { ctx, writes } = company({
-      suggestion_log: [deletion(1, { item: { status: 'error', error_message: 'Kunde inte läsas', matched_supplier_id: supplier } })],
+      suggestion_log: [deletion(1, { item: { status: 'error', error_message: 'Kunde inte hämtas', matched_supplier_id: supplier } })],
       document_attachments: [document(1)],
       suppliers: [{ id: supplier, company_id: COMPANY }],
     })
 
     await restoreInboxItem(ctx, itemId(1))
 
-    expect(inserted(writes)[0]).toMatchObject({ status: 'error', error_message: 'Kunde inte läsas', matched_supplier_id: supplier })
+    expect(inserted(writes)[0]).toMatchObject({ status: 'error', error_message: 'Kunde inte hämtas', matched_supplier_id: supplier })
   })
 
   it('is refused the second time: the item is in the inbox', async () => {

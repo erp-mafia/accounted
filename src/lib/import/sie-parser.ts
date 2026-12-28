@@ -1467,7 +1467,7 @@ export function selectObjectOpeningBalances(
 export function sieCurrencyRefusal(header: Pick<SIEHeader, 'currency'>): string | null {
   const currency = header.currency.trim().toUpperCase().slice(0, 10)
   if (isLedgerCurrency(currency)) return null
-  return `SIE-filens belopp är i ${currency} (#VALUTA ${currency}). Accounted bokför bara i svenska kronor, och beloppen skulle bokföras som kronor utan omräkning, så filen importeras inte. Exportera bokföringen i SEK om källsystemet kan det.`
+  return `SIE-filens belopp är i ${currency} (#VALUTA ${currency}). Accounted bokför bara i svenska kronor, och beloppen skulle bokföras som kronor utan omräkning, så filen importeras inte. Exportera bokföringen i SEK om det gamla programmet kan det.`
 }
 
 /**
@@ -1524,7 +1524,7 @@ export function validateSIEFile(
     const isBAS = planType.startsWith('BAS') || planType === 'EUBAS97' || planType === 'EUBAS' || planType === 'EU-BAS'
     if (!isBAS) {
       warnings.push(
-        `Kontoplanstyp "${parsed.header.kontoPlanType}" är inte BAS-baserad. Automatisk kontomappning kan bli felaktig: granska alla mappningar manuellt i nästa steg.`
+        `Kontoplanstyp "${parsed.header.kontoPlanType}" är inte BAS-baserad. Den automatiska kontokopplingen kan bli fel: granska alla kopplingar i nästa steg.`
       )
     }
   }
@@ -1543,7 +1543,7 @@ export function validateSIEFile(
     const shown = unbalancedVouchers.slice(0, 5)
     const remaining = unbalancedVouchers.length - shown.length
     errors.push(
-      `${unbalancedVouchers.length} verifikation(er) balanserar inte (debet ≠ kredit): ${shown.join(', ')}${remaining > 0 ? ` och ${remaining} till` : ''}. Kontrollera att exporten från källsystemet är komplett.`
+      `${unbalancedVouchers.length} ${unbalancedVouchers.length === 1 ? 'verifikation' : 'verifikationer'} balanserar inte (debet ≠ kredit): ${shown.join(', ')}${remaining > 0 ? ` och ${remaining} till` : ''}. Kontrollera att exporten från det gamla programmet är komplett.`
     )
   }
 
@@ -1571,7 +1571,7 @@ export function validateSIEFile(
     const shown = undefinedAccounts.slice(0, 10)
     const remaining = undefinedAccounts.length - shown.length
     warnings.push(
-      `${undefinedAccounts.length} konto(n) används i verifikationer men definieras inte i #KONTO: ${shown.join(', ')}${remaining > 0 ? ` och ${remaining} till` : ''}. Kontona skapas automatiskt vid import.`
+      `${undefinedAccounts.length} ${undefinedAccounts.length === 1 ? 'konto' : 'konton'} används i verifikationer men finns inte med under #KONTO: ${shown.join(', ')}${remaining > 0 ? ` och ${remaining} till` : ''}. Kontona skapas automatiskt vid import.`
     )
   }
 
@@ -1585,7 +1585,7 @@ export function validateSIEFile(
 
   if (importsOpeningBalances && effectiveIB.derivedFromPriorYearUB) {
     warnings.push(
-      'Filen saknar ingående balanser (#IB) för aktuellt räkenskapsår: de härleds från föregående års utgående balans (#UB -1) vid import.'
+      'Filen saknar ingående balanser (#IB) för aktuellt räkenskapsår: de hämtas från föregående års utgående balans (#UB -1) vid import.'
     )
   }
 
@@ -1631,7 +1631,7 @@ export function validateSIEFile(
   if (vouchersWithLostCharacters > 0) {
     warnings.push(
       `${vouchersWithLostCharacters === 1 ? '1 verifikation har' : `${vouchersWithLostCharacters} verifikationer har`} tecken som saknas redan i filen (visas som \uFFFD, oftast å, ä eller ö). ` +
-      'Texterna importeras som de står och kan inte återskapas vid import: exportera om filen från källsystemet om de ska bli hela.'
+      'Texterna importeras som de står och kan inte återskapas vid import: exportera om filen från det gamla programmet om de ska bli hela.'
     )
   }
 

@@ -193,7 +193,7 @@ describe('GET /api/sales-orders/[id]/confirmation/preview-email', () => {
     expect(status).toBe(200)
     expect(body.data).toEqual({
       subject: 'Orderbekräftelse OR-1 från Säljare AB',
-      message: 'Tack för din beställning! Bifogat hittar du vår orderbekräftelse.',
+      message: 'Tack för din beställning! Orderbekräftelsen är bifogad.',
     })
     expect(renderMock).not.toHaveBeenCalled()
   })

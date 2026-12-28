@@ -160,7 +160,7 @@ export async function POST(request: Request): Promise<Response> {
   // chat loop, ANY provider works here, so we gate on `configured`.
   if (!getAiStatus().configured) {
     return NextResponse.json(
-      { error: 'Assistenten är inte konfigurerad på den här installationen.', code: 'ai_unconfigured' },
+      { error: 'Assistenten är inte inställd i den här installationen.', code: 'ai_unconfigured' },
       { status: 503 },
     )
   }

@@ -13,7 +13,7 @@ import { useUndoRemoval } from './use-undo-removal'
 
 /**
  * The Inkorg list's bulk bar: the rows picked leave the Inkorg in one go.
- * It is the single "Ta bort ur Inkorgen" once per item (the same rules on
+ * It is the single "Ta bort från Inkorgen" once per item (the same rules on
  * the server, the document stays in the archive), behind one confirm that
  * says how many and what can be put back afterwards (all of them, none, or
  * how many of each); what the server refused is named afterwards, by reason,

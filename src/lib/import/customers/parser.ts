@@ -285,7 +285,7 @@ export async function parseCustomersFile(
   }
 
   if (rows.length === 0) {
-    warnings.push('Inga giltiga kundrader hittades. Kontrollera att namnkolumnen är korrekt mappad.')
+    warnings.push('Inga giltiga kundrader hittades. Kontrollera att rätt kolumn är vald för namn.')
   }
 
   return {

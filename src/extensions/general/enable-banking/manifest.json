@@ -8,13 +8,13 @@
   "optionalEnvVars": ["ENABLE_BANKING_API_URL", "ENABLE_BANKING_PSU_TYPE"],
   "npmDependencies": [],
   "definition": {
-    "name": "Bankintegration (PSD2)",
+    "name": "Bankkoppling (PSD2)",
     "category": "import",
     "icon": "Landmark",
     "dataPattern": "manual",
     "hasOwnData": true,
-    "description": "Automatisk banktransaktionssynk via PSD2",
-    "longDescription": "Koppla ditt bankkonto direkt och synka transaktioner automatiskt via säker PSD2-bankintegration. Stöder de flesta svenska banker.",
+    "description": "Automatisk hämtning av banktransaktioner via PSD2",
+    "longDescription": "Koppla bankkontot, så hämtas transaktionerna automatiskt via en säker koppling (PSD2). Fungerar med de flesta svenska banker.",
     "subscriptionNotice": "Denna integration kräver ett aktivt Enable Banking-abonnemang. Utan abonnemang kommer bankintegration inte att fungera."
   }
 }

@@ -1355,7 +1355,7 @@ describe('grants (Profiles and Suggestions, step 4)', () => {
         operation_type: 'create_grant',
         package_id: null,
         title: 'Godkänn Spotify AB automatiskt nästa gång, upp till 200 kr?',
-        reason: 'Samma motpart bokad på samma sätt 5 gånger.',
+        reason: 'Samma motpart bokförd på samma sätt 5 gånger.',
         created_at: '2026-10-16T10:00:00Z',
       },
     ])

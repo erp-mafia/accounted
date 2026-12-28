@@ -672,7 +672,7 @@ function useDigitalMailboxActions(provider: DigitalMailboxProviderId, { onConnec
   const [busy, setBusy] = useState<DigitalBusy>(null)
   const name = t(`mailbox_${provider}_name`)
 
-  /** "Hämta nu": one run of the mailbox. A waiting Kivra row asks with "Kolla igen" instead (KivraRow). */
+  /** "Hämta nu": one run of the mailbox. A waiting Kivra row asks with "Kontrollera igen" instead (KivraRow). */
   async function sync(): Promise<void> {
     setBusy('sync')
     const answer = await mailboxRequest<SyncResult>(`${provider}/sync`, 'POST', locale)
@@ -906,7 +906,7 @@ function KivraNoticeLine({ notice, onBankId }: { notice: KivraNotice; onBankId: 
 /**
  * Kivra: the company activates Accounted at Kivra (the onboarding page opens
  * in a new tab); the row waits until Kivra confirms, by its webhook, the
- * cron's lookup or "Kolla igen", and then reads the mailbox. While the
+ * cron's lookup or "Kontrollera igen", and then reads the mailbox. While the
  * activation page is open the row watches by itself (use-kivra-activation),
  * and when Kivra confirms it plays the connect moment: the confirmation
  * chip, then the documents the first run filed, rolling in.
@@ -1031,7 +1031,7 @@ export function KivraRow({
     } else void connect()
   }
 
-  /** "Kolla igen": one question to Kivra; a confirmation plays the moment instead of a toast. */
+  /** "Kontrollera igen": one question to Kivra; a confirmation plays the moment instead of a toast. */
   async function check() {
     actions.setBusy('sync')
     const outcome = await activation.askNow()

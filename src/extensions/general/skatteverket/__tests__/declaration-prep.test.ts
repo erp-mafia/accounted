@@ -243,7 +243,7 @@ describe('buildAgiUnderlag', () => {
   it('still throws "Lönekörning hittades inte" for a run that is not there', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: null })
-    await expect(buildAgiUnderlag(supabase as never, 'company-1', 'sr-1')).rejects.toThrow(/Lönekörning hittades inte/)
+    await expect(buildAgiUnderlag(supabase as never, 'company-1', 'sr-1')).rejects.toThrow(/Lönekörningen hittades inte/)
   })
 
   it('throws when salaryRunId is missing', async () => {
@@ -267,7 +267,7 @@ describe('buildAgiUnderlag', () => {
     enqueue({ data: { status: 'booked' } })
     enqueue({ data: { org_number: '5560000000', entity_type: 'aktiebolag' } })
     enqueue({ data: { xml_content: null, period_year: 2026, period_month: 3 } })
-    await expect(buildAgiUnderlag(supabase as never, 'company-1', 'sr-1')).rejects.toThrow(/AGI-XML saknas/)
+    await expect(buildAgiUnderlag(supabase as never, 'company-1', 'sr-1')).rejects.toThrow(/AGI-filen saknas/)
   })
 })
 

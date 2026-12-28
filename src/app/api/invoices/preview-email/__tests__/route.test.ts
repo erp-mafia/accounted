@@ -130,7 +130,7 @@ describe('POST /api/invoices/preview-email', () => {
     expect(response.headers.get('Cache-Control')).toBe('private, no-store')
     expect(body.data.subject).toBe('Faktura 1043 från Ekholm Konsult AB')
     expect(body.data.html).toContain('Hej Karin,')
-    expect(body.data.html).toContain('Tack för ditt förtroende! Bifogat hittar du din faktura.')
+    expect(body.data.html).toContain('Tack för ditt förtroende! Fakturan är bifogad.')
     // The same "Att betala" as the PDF preview: 8 000 + 25 % moms.
     expect(body.data.html).toMatch(/10[\s ]000,00 SEK/)
     expect(body.data.html).toContain('5050-1055')
@@ -144,7 +144,7 @@ describe('POST /api/invoices/preview-email', () => {
     // The texts to edit keep their placeholders: the send fills in the number it allocates.
     expect(body.data.editable).toEqual({
       subject: 'Faktura {fakturanummer} från {företag}',
-      body: 'Tack för ditt förtroende! Bifogat hittar du din faktura.',
+      body: 'Tack för ditt förtroende! Fakturan är bifogad.',
     })
   })
 

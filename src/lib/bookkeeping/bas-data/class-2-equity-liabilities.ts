@@ -2668,7 +2668,7 @@ export const CLASS_2_ACCOUNTS: BASReferenceAccount[] = [
     account_group: '28',
     account_type: 'liability',
     normal_balance: 'credit',
-    description: 'Beslutad men ännu ej utbetald aktieutdelning.',
+    description: 'Beslutad men ännu inte utbetald aktieutdelning.',
     sru_code: '7369',
     k2_excluded: false,
   },

@@ -134,7 +134,7 @@ describe('categorizeMatchedTransaction: null engine return fails closed (issue #
 
     expect(result.status).toBe(400)
     expect(result.errorCode).toBe('PERIOD_LOCKED')
-    expect(result.error).toBe('Bokföringen är låst för denna period.')
+    expect(result.error).toBe('Bokföringen är låst för perioden.')
     expect(result.data).toBeUndefined()
     // The #1947 defect: the update ran anyway and stranded the row as
     // categorized-but-unbooked. Nothing may be written now.

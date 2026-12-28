@@ -88,7 +88,7 @@ describe('GET /api/salary/runs/[id]/payslips/[employeeId]/pdf', () => {
   function viewer() {
     vi.mocked(requireWritePermission).mockResolvedValue({
       ok: false,
-      response: NextResponse.json({ error: 'Du har endast läsbehörighet i detta företag.' }, { status: 403 }),
+      response: NextResponse.json({ error: 'Du har bara läsbehörighet i det här företaget.' }, { status: 403 }),
     })
   }
 

@@ -64,7 +64,7 @@ function SummaryLine({ summary, className }: { summary: NonNullable<BookingWhyVi
 }
 
 /**
- * "Därför bokades den så": who booked the verifikat, how and when, with the
+ * "Därför bokfördes den så": who booked the verifikat, how and when, with the
  * recorded detail (decision, proposal, grounds, changes, checks, policy)
  * behind a disclosure that starts collapsed.
  *

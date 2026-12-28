@@ -84,7 +84,7 @@ describe('requireWritePermission', () => {
     if (!result.ok) {
       expect(result.response.status).toBe(403)
       const body = await result.response.json()
-      expect(body.error).toContain('aktivt företag')
+      expect(body.error).toContain('Inget företag är valt')
     }
   })
 })
@@ -219,7 +219,7 @@ describe('getCompanyRole', () => {
     if (!result.ok) {
       expect(result.response.status).toBe(403)
       const body = await result.response.json()
-      expect(body.error).toContain('aktivt företag')
+      expect(body.error).toContain('Inget företag är valt')
     }
   })
 })

@@ -403,7 +403,7 @@ describe('POST /api/transactions/[id]/categorize', () => {
       'company-1',
       'user-1',
       'je-1',
-      'Kategoriseringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
+      'Kategoriseringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.',
     )
   })
 
@@ -554,7 +554,7 @@ describe('POST /api/transactions/[id]/categorize', () => {
     const FILED = {
       code: 'VAT_PERIOD_ALREADY_FILED',
       message_sv:
-        'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). Bokförs raden kan deklarationen behöva rättas.',
+        'Bokföringen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). Bokförs raden kan deklarationen behöva rättas.',
       message_en:
         'The booking changes the figures behind a VAT return already filed: 2026-Q3 (filed 2026-11-11). If the row is booked, the return may need correcting.',
       details: { entry_date: '2026-09-27', filed_periods: [] },

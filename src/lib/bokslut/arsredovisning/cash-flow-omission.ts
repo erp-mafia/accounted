@@ -88,7 +88,7 @@ export function resolveCashFlowOmission(input: {
  * saved choice, saved with the texts.
  */
 const WITHDRAW_OMISSION =
-  'Välj "Ta bort valet" under Kassaflödesanalys i steget Balansräkning. I vyn med allt på en sida: avmarkera "Utelämna kassaflödesanalys" och klicka på "Spara texten".'
+  'Välj "Ta bort valet" under Kassaflödesanalys i steget Balansräkning. I vyn med allt på en sida: avmarkera "Utelämna kassaflödesanalysen" och klicka på "Spara texten".'
 
 /**
  * How the size is confirmed, by the controls each view has: in the nine

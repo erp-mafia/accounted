@@ -184,8 +184,8 @@ export async function lockPeriod(
       .join(', ')
     throw userFacing(
       new Error(
-        `Kan inte låsa period: ${blockingCount} banktransaktion(er) i perioden saknar bokföring ` +
-          `(${breakdown}). Alla affärstransaktioner måste vara bokförda innan perioden låses. ` +
+        `Perioden kan inte låsas: ${blockingCount} ${blockingCount === 1 ? 'banktransaktion' : 'banktransaktioner'} i perioden saknar bokföring ` +
+          `(${breakdown}). Alla affärshändelser måste vara bokförda innan perioden låses. ` +
           `Gå till Transaktioner, bokför dem eller markera dem som privata eller ignorerade, och lås perioden därefter.`
       ),
       'PERIOD_HAS_UNBOOKED_TRANSACTIONS',
@@ -569,8 +569,8 @@ export async function assertPeriodExternallyClosable(
       .join(', ')
     throw userFacing(
       new Error(
-        `Kan inte klarmarkera period: ${blockingCount} banktransaktion(er) i perioden saknar bokföring ` +
-          `(${breakdown}). Alla affärstransaktioner måste vara bokförda innan perioden stängs. ` +
+        `Perioden kan inte klarmarkeras: ${blockingCount} ${blockingCount === 1 ? 'banktransaktion' : 'banktransaktioner'} i perioden saknar bokföring ` +
+          `(${breakdown}). Alla affärshändelser måste vara bokförda innan perioden stängs. ` +
           `Gå till Transaktioner, bokför dem eller markera dem som privata eller ignorerade, och klarmarkera därefter.`
       ),
       'PERIOD_HAS_UNBOOKED_TRANSACTIONS',

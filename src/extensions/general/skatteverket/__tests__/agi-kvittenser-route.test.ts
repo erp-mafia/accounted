@@ -128,7 +128,7 @@ describe('GET /agi/kvittenser', () => {
     mockAgiGetKvittenser.mockRejectedValueOnce(
       new SkatteverketAuthError(
         'Skatteverkets API-gateway nekade anropet till "arbetsgivardeklaration/hanteraredovisningsperiod/v1". ' +
-          'Kontrollera att din APIGW-klient (SKATTEVERKET_APIGW_CLIENT_ID) har prenumeration på denna tjänst i Utvecklarportalen.',
+          'Kontrollera att din APIGW-klient (SKATTEVERKET_APIGW_CLIENT_ID) har prenumeration på den här tjänsten i Utvecklarportalen.',
         'ACCESS_DENIED',
         'APIGW_CLIENT_REFUSED',
       ),

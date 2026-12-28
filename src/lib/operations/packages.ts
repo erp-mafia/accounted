@@ -152,7 +152,7 @@ export const packagesList = defineOperation({
     summary: 'List the company packages with their status and what keeps a switched-off one winding down.',
     description:
       'Every package (Bokföring, Bank, Kundfakturor, Leverantörsfakturor och betalningar, Kvitton och underlag, Utlägg, Lön, ' +
-      'Inventarier, Kassa och webbshop) with its availability: on, off, winding_down, not_in_plan or not_in_country. A package ' +
+      'Inventarier, Kassa och webbutik) with its availability: on, off, winding_down, not_in_plan or not_in_country. A package ' +
       'switched off while something is still open in it (an unbooked salary run, an unfiled AGI, an unpaid invoice) is ' +
       'winding_down: its pages and tools stay, no new work starts in it (start doors answer PACKAGE_OFF), and open_obligations ' +
       'names what keeps it there. Also the profile the company started from.',
@@ -193,7 +193,7 @@ export const packagesList = defineOperation({
     name: 'gnubok_list_packages',
     title: 'List Packages',
     description:
-      'Packages (Lön, Kundfakturor, Kassa och webbshop, ...) with status on, off, winding_down, not_in_plan or not_in_country, and what keeps a switched-off one winding down. Use after a PACKAGE_OFF answer.',
+      'Packages (Lön, Kundfakturor, Kassa och webbutik, ...) with status on, off, winding_down, not_in_plan or not_in_country, and what keeps a switched-off one winding down. Use after a PACKAGE_OFF answer.',
     visibility: 'search',
     keywords: ['paket', 'anpassa', 'slå på', 'stäng av', 'avvecklas', 'package_off', 'moduler'],
   },

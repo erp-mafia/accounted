@@ -1375,7 +1375,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
    * route answers with the structured envelope ({ error: { code, message,
    * details } }), and the mapper reads it whole: for a missing payment
    * account it names what is missing for the invoice's currency and where to
-   * add it, instead of the generic "Kunde inte generera PDF".
+   * add it, instead of the generic "Kunde inte skapa PDF:en".
    */
   async function describePdfRouteFailure(response: Response): Promise<string> {
     const body: unknown = await response.json().catch(() => null)

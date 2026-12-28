@@ -304,7 +304,7 @@ export async function bookSupplierInvoice(
       userId,
       journalEntry.id,
       movedTo
-        ? 'Bokföring av leverantörsfaktura avbröts: fakturan bytte leverantör medan den bokades.'
+        ? 'Bokföringen av leverantörsfakturan avbröts: fakturan bytte leverantör medan den bokfördes.'
         : 'Bokföring av leverantörsfaktura avbröts: fakturan ändrades eller bokfördes samtidigt av en annan begäran.',
     )
     return movedTo

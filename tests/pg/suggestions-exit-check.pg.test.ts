@@ -202,7 +202,7 @@ describe('suggestions exit check: Slå på Lön?, staged by an event, accepted t
     const event = { type: 'pos.connected' as const, payload: { connectionId: randomUUID(), provider: 'heynow', userId, companyId } }
     await runEventDetectors(event)
     const [open] = await listOpenSuggestions(supabase, companyId)
-    expect(open).toMatchObject({ suggestion_key: 'enable_package:pos-and-webshop', title: 'Slå på Kassa och webbshop?' })
+    expect(open).toMatchObject({ suggestion_key: 'enable_package:pos-and-webshop', title: 'Slå på Kassa och webbutik?' })
 
     const rejected = await rejectPendingOperations(supabase, {
       companyId,

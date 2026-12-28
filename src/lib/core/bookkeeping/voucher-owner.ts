@@ -166,7 +166,7 @@ const ACTION_HINTS: Readonly<Record<VoucherOwnerAction, { sv: string; en: string
     en: 'Change it in the fixed asset register instead, or the register keeps counting the voucher.',
   },
   open_salary_run: {
-    sv: 'Korrigera hela lönekörningen i stället, så vänds alla dess verifikationer tillsammans.',
+    sv: 'Korrigera hela lönekörningen i stället, så återförs alla dess verifikationer tillsammans.',
     en: 'Correct the whole payroll run instead, so all its vouchers are reversed together.',
   },
 }

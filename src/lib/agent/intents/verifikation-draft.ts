@@ -5,7 +5,7 @@ import { renderAgentGroundRules } from './shared-rules'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 
 // verifikation.draft: "Fråga om denna verifikation" on the journal entry
-// creation/draft surfaces (Bokföring → "Skapa med assistent", the Ny
+// creation/draft surfaces (Bokföring → "Skapa med assistenten", the Ny
 // verifikat-dialog, and a draft verifikat's own page).
 //
 // Helps the user construct a balanced verifikation end to end: read the

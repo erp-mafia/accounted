@@ -44,11 +44,11 @@ describe('registrySummary', () => {
 
   it('surfaces a Bolagsverket warning and an inactive status, and is null without registry facts', () => {
     const s = registrySummary([
-      scb('company_status', { code: '9', label: 'Ej verksamt' }),
+      scb('company_status', { code: '9', label: 'Inte verksamt' }),
       scb('bolagsverket_status', { code: '31', label: 'Konkurs inledd', warning: true }),
       scb('f_tax', { code: '9', label: 'Avregistrerad för F-skatt' }),
     ])!
-    expect(s.status).toEqual({ label: 'Ej verksamt', active: false })
+    expect(s.status).toEqual({ label: 'Inte verksamt', active: false })
     expect(s.warning).toBe('Konkurs inledd')
     expect(s.registrations.f_tax).toBe(false)
     expect(s.registrations.vat).toBeNull()

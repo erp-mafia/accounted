@@ -73,7 +73,7 @@ async function resolveAccess(opts: { write: boolean }): Promise<Access> {
         {
           error: {
             code: 'FORBIDDEN',
-            message: 'Endast byråns ägare och administratörer kan ändra registreringsåtkomst.',
+            message: 'Endast byråns ägare och administratörer kan ändra vem som får registrera sig.',
             message_en: 'Only byrå owners and admins can change signup access.',
           },
         },

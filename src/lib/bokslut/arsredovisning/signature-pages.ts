@@ -62,14 +62,14 @@ export function signatureDate(signedAt: string | null | undefined): string | nul
 }
 
 export const DRAFT_SIGNATURES_NOTE =
-  'Utkast. Årsredovisningen skrivs under av samtliga styrelseledamöter och eventuell VD, ' +
+  'Utkast. Årsredovisningen skrivs under av samtliga styrelseledamöter och eventuell vd, ' +
   'och var och en anger datum för sin underskrift (ÅRL 2 kap. 7 §). ' +
   'Raderna för underskrift och datum kommer med i den version som låses för underskrift.'
 
 export const DRAFT_NO_SIGNERS = 'Inga undertecknare är registrerade ännu.'
 
 export const E_SIGNING_SIGNATURES_NOTE =
-  'Årsredovisningen undertecknas elektroniskt med BankID av samtliga styrelseledamöter och eventuell VD ' +
+  'Årsredovisningen undertecknas elektroniskt med BankID av samtliga styrelseledamöter och eventuell vd ' +
   '(ÅRL 2 kap. 7 §). Datering och datum för varje underskrift framgår av de elektroniska underskrifterna ' +
   'och av signeringsbeviset.'
 

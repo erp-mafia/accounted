@@ -248,7 +248,7 @@ describe('strings', () => {
     const c = sv.collections as Record<string, string>
     expect(c.batch_kind_open).toBe('Ny påminnelse')
     expect(c.batch_excluded_heading).toBe('Inte med i omgången')
-    expect(c.batch_skip_connector).toBe('{provider} svarade inte; försök igen från fakturan')
+    expect(c.batch_skip_connector).toBe('{provider} svarade inte. Försök igen från fakturan')
     expect((sv.customers as Record<string, string>).collections_excluded_label).toBe('Skicka aldrig till inkasso')
   })
 })

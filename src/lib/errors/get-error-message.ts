@@ -99,15 +99,15 @@ function matchForeignKeyRefusal(code: string, message: string, locale: ErrorLoca
 // Postgres error codes -> localized messages
 const POSTGRES_ERROR_MAP: Record<string, Bilingual> = {
   '23505': { sv: 'En post med samma uppgifter finns redan.', en: 'A record with the same details already exists.' },
-  '23503': { sv: 'Posten kan inte ändras eftersom den refereras av annan data.', en: 'This record cannot be changed because other data refers to it.' },
+  '23503': { sv: 'Posten kan inte ändras eftersom andra uppgifter hör till den.', en: 'This record cannot be changed because other data refers to it.' },
   '23502': { sv: 'Ett obligatoriskt fält saknas.', en: 'A required field is missing.' },
   '42501': { sv: 'Du har inte behörighet att göra det här i företaget. Be en ägare eller administratör om behörighet.', en: 'You do not have permission to do this in the company. Ask an owner or administrator for access.' },
   '42P01': { sv: 'Resursen kunde inte hittas.', en: 'The resource could not be found.' },
-  '23514': { sv: 'Värdet uppfyller inte de tillåtna kraven.', en: 'The value does not meet the allowed constraints.' },
+  '23514': { sv: 'Värdet är inte tillåtet.', en: 'The value does not meet the allowed constraints.' },
   '40001': { sv: 'En annan ändring pågick samtidigt. Försök igen.', en: 'A concurrent change was in progress. Please try again.' },
   'PT409': { sv: 'En konflikt uppstod. Ladda om sidan och försök igen.', en: 'A conflict occurred. Reload the page and try again.' },
   '40P01': { sv: 'En konflikt uppstod. Försök igen.', en: 'A conflict occurred. Please try again.' },
-  '22P02': { sv: 'Ogiltigt värde angavs.', en: 'Invalid value supplied.' },
+  '22P02': { sv: 'Värdet är ogiltigt.', en: 'Invalid value supplied.' },
   '22003': { sv: 'Värdet är utanför tillåtet intervall.', en: 'Value is out of allowed range.' },
 }
 
@@ -133,9 +133,9 @@ const HTTP_STATUS_MAP: Record<number, Bilingual> = {
   // plain-text body: the status is the only thing a caller has to go on.
   413: { sv: 'Filen är för stor för att skickas. Försök igen med en mindre fil.', en: 'The file is too large to send. Try again with a smaller file.' },
   415: { sv: 'Filtypen stöds inte.', en: 'That file type is not supported.' },
-  422: { sv: 'Uppgifterna kunde inte bearbetas. Kontrollera fälten och försök igen.', en: 'The data could not be processed. Check the fields and try again.' },
+  422: { sv: 'Uppgifterna kunde inte tas emot. Kontrollera fälten och försök igen.', en: 'The data could not be processed. Check the fields and try again.' },
   429: { sv: 'För många förfrågningar. Vänta en stund och försök igen.', en: 'Too many requests. Wait a moment and try again.' },
-  500: { sv: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta support om det fortsätter.', en: 'An unexpected error occurred. Try again in a moment, and contact support if it keeps happening.' },
+  500: { sv: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta supporten om det fortsätter.', en: 'An unexpected error occurred. Try again in a moment, and contact support if it keeps happening.' },
   502: { sv: 'Servern är tillfälligt otillgänglig. Försök igen om en stund.', en: 'The server is temporarily unavailable. Please try again shortly.' },
   503: { sv: 'Tjänsten är tillfälligt otillgänglig. Försök igen om en stund.', en: 'The service is temporarily unavailable. Please try again shortly.' },
   // 408 and 504 are answered by the browser or the hosting platform (a
@@ -164,7 +164,7 @@ const CONTEXT_FALLBACKS: Record<ErrorContext, Bilingual> = {
 // names the way out when trying again does not help (the dashboard error
 // boundary says the same).
 const GENERIC_FALLBACK: Bilingual = {
-  sv: 'Något gick fel. Försök igen, och kontakta support om det fortsätter.',
+  sv: 'Något gick fel. Försök igen, och kontakta supporten om det fortsätter.',
   en: 'Something went wrong. Try again, and contact support if it keeps happening.',
 }
 
@@ -287,7 +287,7 @@ const ERROR_PATTERN_MAP: [RegExp, string | null][] = [
     // GoTrue could not send its own mail (admin invite, confirmation,
     // recovery): almost always missing SMTP configuration on self-hosted.
     /error sending (invite|confirmation|recovery|magic link|email change) email/i,
-    'E-postmeddelandet kunde inte skickas av autentiseringstjänsten. Kontrollera installationens SMTP-inställningar och försök igen.',
+    'Inloggningstjänsten kunde inte skicka mejlet. Kontrollera installationens SMTP-inställningar och försök igen.',
   ],
 ]
 
@@ -308,7 +308,7 @@ function tryMatchKnownError(message: string): string | null {
       if (translation !== null) return translation
       // Extract the Swedish part from the message
       const match = message.match(/Bokföringen är låst t\.o\.m\. [^.]+\./)
-      return match ? match[0] : 'Bokföringen är låst för denna period.'
+      return match ? match[0] : 'Bokföringen är låst för perioden.'
     }
   }
   return null
@@ -858,11 +858,11 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
               const message = /^accounts\.\d+\.number$/.test(field)
                 ? locale === 'en'
                   ? 'The account could not be created. Select a target account with exactly four digits in the account mapping step.'
-                  : 'Kontot kunde inte skapas. Välj ett målkonto med exakt fyra siffror i kontomappningen.'
+                  : 'Kontot kunde inte skapas. Välj ett målkonto med exakt fyra siffror i kontokopplingen.'
                 : field.endsWith('targetAccount')
                 ? locale === 'en'
                   ? 'The target account must have exactly four digits. Select an account in the account mapping step.'
-                  : 'Målkontot måste ha exakt fyra siffror. Välj ett konto i kontomappningen.'
+                  : 'Målkontot måste ha exakt fyra siffror. Välj ett konto i kontokopplingen.'
                 : locale === 'en' ? 'The account number must contain four digits.' : ACCOUNT_NUMBER_MESSAGE
               return [label ? `${label}: ${message}` : message]
             }
@@ -1028,7 +1028,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           if (class9) return class9KeepRefusalSentence(accounts as string[], class9)
           const list = (accounts as string[]).join(', ')
           const subject = accounts.length === 1 ? `Målkonto ${list} ligger` : `Målkontona ${list} ligger`
-          return `${subject} utanför 1000-8999 och kan inte ta emot belopp i balans- och resultatrapporterna. Välj ett konto i 1000-8999 i kontomappningen och försök igen (observationskonton i klass 9 hör hemma på 2999 OBS-konto).`
+          return `${subject} utanför 1000-8999 och kan inte ta emot belopp i balans- och resultatrapporterna. Välj ett konto i 1000-8999 i kontokopplingen och försök igen (observationskonton i klass 9 hör hemma på 2999 OBS-konto).`
         }
       }
 
@@ -1050,15 +1050,15 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       }
 
       if (structured.code === 'JOURNAL_LINE_NEGATIVE_AMOUNT') {
-        return 'En verifikationsrad har ett negativt belopp. Boka beloppet på motsatt sida i stället.'
+        return 'En verifikationsrad har ett negativt belopp. Bokför beloppet på motsatt sida i stället.'
       }
 
       if (structured.code === 'JOURNAL_LINE_BOTH_SIDES_NONZERO') {
-        return 'En verifikationsrad kan inte ha både debet och kredit nollskilda.'
+        return 'En verifikationsrad kan inte ha belopp i både debet och kredit.'
       }
 
       if (structured.code === 'FISCAL_PERIOD_NOT_FOUND') {
-        return 'Räkenskapsperioden kunde inte hittas.'
+        return 'Räkenskapsåret hittades inte.'
       }
 
       if (structured.code === 'ENTRY_DATE_OUTSIDE_FISCAL_PERIOD') {
@@ -1070,7 +1070,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       }
 
       if (structured.code === 'CANNOT_REVERSE_NON_POSTED') {
-        return 'Endast bokförda verifikationer kan stornas.'
+        return 'Bara bokförda verifikationer kan återföras (storno).'
       }
 
       if (structured.code === 'CANNOT_CORRECT_NON_POSTED') {
@@ -1078,11 +1078,11 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       }
 
       if (structured.code === 'ENTRY_ALREADY_REVERSED') {
-        return 'Verifikationen har redan stornats. Ladda om sidan och försök igen.'
+        return 'Verifikationen är redan återförd (storno). Ladda om sidan och försök igen.'
       }
 
       if (structured.code === 'CURRENCY_REVALUATION_ALREADY_EXISTS') {
-        return 'En valutaomvärdering finns redan för denna period.'
+        return 'En valutaomvärdering finns redan för den här perioden.'
       }
 
       if (structured.code === 'FX_CLOSING_RATE_UNAVAILABLE') {
@@ -1157,8 +1157,8 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       if (structured.code === 'OB_COMPANY_LOCK_DATE') {
         const details = structured.details as { lockDate?: string } | undefined
         return details?.lockDate
-          ? `Bokföringen är låst t.o.m. ${details.lockDate} och ingående balanser kan inte korrigeras. Ta bort eller flytta låsdatumet under Inställningar → Bokföring och försök igen.`
-          : 'Bokföringen är låst av företagets låsdatum och ingående balanser kan inte korrigeras. Ta bort eller flytta låsdatumet under Inställningar → Bokföring och försök igen.'
+          ? `Bokföringen är låst t.o.m. ${details.lockDate} och ingående balanser kan inte rättas. Ta bort eller flytta låsdatumet under Inställningar → Bokföring och försök igen.`
+          : 'Bokföringen är låst av företagets låsdatum och ingående balanser kan inte rättas. Ta bort eller flytta låsdatumet under Inställningar → Bokföring och försök igen.'
       }
 
       if (structured.code === 'MEANINGLESS_CORRECTION') {
@@ -1173,9 +1173,9 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           return 'Rättelsen ändrar bara valuta, men en rads valuta är ofullständig. En rad vars original är i utländsk valuta bokförs i kronor om valutan saknas, och en rad i utländsk valuta behöver belopp i valuta och kurs. Ange valuta, belopp i valuta och kurs på raden, eller SEK om den ska bokföras i kronor.'
         }
         if (details?.reason === 'negates_original') {
-          return 'Rättelsen är originalet med debet och kredit omkastade. Stornon nollställer redan originalet, så rättelsen skulle vända beloppen en gång till. Vill du bara ta bort verifikationen: använd Återför (storno). En rättelse innehåller de rader som borde ha bokförts, och omkastade sidor är bara rätt om originalet hade debet och kredit omkastade.'
+          return 'Rättelsen är originalet med debet och kredit omkastade. Stornon nollställer redan originalet, så rättelsen skulle kasta om beloppen en gång till. Vill du bara ta bort verifikationen: använd Återför (storno). En rättelse innehåller de rader som borde ha bokförts, och omkastade sidor är bara rätt om originalet hade debet och kredit omkastade.'
         }
-        return 'Rättelsen saknar ekonomisk innebörd: varje konto netto till noll. En rättelse måste beskriva en faktisk affärshändelse (BFL 5 kap. 5 §).'
+        return 'Rättelsen ändrar ingenting: varje konto går jämnt ut. En rättelse måste beskriva en faktisk affärshändelse (BFL 5 kap. 5 §).'
       }
 
       if (structured.code === 'CORRECTION_CHAIN_TOO_DEEP') {
@@ -1189,7 +1189,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
         const rootPart = details?.chainRootVoucher
           ? ` (ursprungsverifikat ${details.chainRootVoucher})`
           : ''
-        return `${depthPart}${rootPart}. Räkna ut nettoeffekten av hela kedjan och gör EN rättelse i stället, eller skicka allow_deep_chain=true för att rätta ändå.`
+        return `${depthPart}${rootPart}. Räkna ut vad hela kedjan blir tillsammans och gör en enda rättelse i stället, eller skicka allow_deep_chain=true för att rätta ändå.`
       }
 
       if (structured.code === 'BOOKKEEPING_DATABASE_ERROR' || structured.code === 'PERIOD_LOCKED') {
@@ -1312,10 +1312,10 @@ const BANK_CONNECTION_ERROR_MAP: Record<string, string> = {
   temporarily_unavailable:
     'Bankens anslutningstjänst är tillfälligt otillgänglig. Försök igen om en stund.',
   invalid_request:
-    'Banken avvisade anslutningsförfrågan som ogiltig. Försök igen, och kontakta supporten om felet kvarstår.',
+    'Banken godtog inte anslutningen. Försök igen, och kontakta supporten om felet kvarstår.',
   // Internal callback tokens (not from the bank) that were previously shown raw.
   invalid_state:
-    'Anslutningsförsöket kunde inte matchas mot ett pågående försök. Det kan hända om försöket tog för lång tid eller om ett nytt försök startades under tiden. Starta bankkopplingen på nytt.',
+    'Anslutningen hör inte ihop med något pågående försök. Det kan hända om försöket tog för lång tid eller om ett nytt försök startades under tiden. Starta bankkopplingen på nytt.',
   missing_parameters:
     'Banken skickade ett ofullständigt svar tillbaka. Starta bankkopplingen på nytt.',
   invalid_code_format:
@@ -1340,7 +1340,7 @@ const BANK_CONNECTION_ACCOUNT_ACCESS_MESSAGE =
   'Banken har inte gett den här inloggningen tillgång till kontoinformation. Be banken aktivera åtkomst via öppna API:er (open banking) för kontot och försök sedan igen.'
 
 const BANK_CONNECTION_SESSION_EXPIRED_MESSAGE =
-  'Bankens inloggningssession hann gå ut innan anslutningen slutfördes. Starta bankkopplingen på nytt och slutför alla steg hos banken direkt.'
+  'Inloggningen hos banken hann gå ut innan anslutningen slutfördes. Starta bankkopplingen på nytt och slutför alla steg hos banken direkt.'
 
 const BANK_CONNECTION_FALLBACK_MESSAGE =
   'Banken avvisade anslutningen. Försök igen, och kontakta supporten om felet kvarstår.'

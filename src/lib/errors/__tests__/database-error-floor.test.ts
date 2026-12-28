@@ -36,7 +36,7 @@ const RAW = /violates|constraint|_fkey|_pkey|duplicate key|relation|column|table
 describe('getErrorMessage: the Swedish floor for database-authored codes', () => {
   it('an unmapped 23503 gets the generic foreign key sentence, never the constraint', () => {
     const msg = getErrorMessage(UNMAPPED_FK, { context: 'customer', statusCode: 500 })
-    expect(msg).toBe('Posten kan inte ändras eftersom den refereras av annan data.')
+    expect(msg).toBe('Posten kan inte ändras eftersom andra uppgifter hör till den.')
     expect(msg).not.toMatch(RAW)
     expect(msg).not.toContain('8c1b8f1e')
   })
@@ -50,9 +50,9 @@ describe('getErrorMessage: the Swedish floor for database-authored codes', () =>
   })
 
   it.each([
-    ['23514', 'new row for relation "invoices" violates check constraint "invoices_document_type_check"', 'Värdet uppfyller inte de tillåtna kraven.'],
+    ['23514', 'new row for relation "invoices" violates check constraint "invoices_document_type_check"', 'Värdet är inte tillåtet.'],
     ['23502', 'null value in column "company_id" of relation "invoices" violates not-null constraint', 'Ett obligatoriskt fält saknas.'],
-    ['22P02', 'invalid input syntax for type uuid: "Företag AB"', 'Ogiltigt värde angavs.'],
+    ['22P02', 'invalid input syntax for type uuid: "Företag AB"', 'Värdet är ogiltigt.'],
     ['22003', 'numeric field overflow', 'Värdet är utanför tillåtet intervall.'],
     ['42501', 'new row violates row-level security policy for table "invoices"', 'Du har inte behörighet att göra det här i företaget. Be en ägare eller administratör om behörighet.'],
     ['42501', 'permission denied for table invoices', 'Du har inte behörighet att göra det här i företaget. Be en ägare eller administratör om behörighet.'],
@@ -63,14 +63,14 @@ describe('getErrorMessage: the Swedish floor for database-authored codes', () =>
   })
 
   it('a quoted value with å/ä/ö does not make the database text pass as Swedish', () => {
-    expect(getErrorMessage(pg('22P02', 'invalid input syntax for type integer: "två"'))).toBe('Ogiltigt värde angavs.')
+    expect(getErrorMessage(pg('22P02', 'invalid input syntax for type integer: "två"'))).toBe('Värdet är ogiltigt.')
   })
 
   it('a code without its own sentence falls back to status, then context, then generic', () => {
     const tooLong = pg('22001', 'value too long for type character varying(50)')
     expect(getErrorMessage(tooLong, { statusCode: 400 })).toBe('Några uppgifter stämmer inte. Kontrollera fälten och försök igen.')
     expect(getErrorMessage(tooLong, { context: 'supplier' })).toBe('Kunde inte hantera leverantören. Försök igen.')
-    expect(getErrorMessage(tooLong)).toBe('Något gick fel. Försök igen, och kontakta support om det fortsätter.')
+    expect(getErrorMessage(tooLong)).toBe('Något gick fel. Försök igen, och kontakta supporten om det fortsätter.')
   })
 
   it('a schema error (42703) and a PostgREST error never show their text', () => {
@@ -92,7 +92,7 @@ describe('getErrorMessage: the Swedish floor for database-authored codes', () =>
 
   it('the same envelope forwarded inside { error } is floored too', () => {
     const msg = getErrorMessage({ error: UNMAPPED_FK })
-    expect(msg).toBe('Posten kan inte ändras eftersom den refereras av annan data.')
+    expect(msg).toBe('Posten kan inte ändras eftersom andra uppgifter hör till den.')
   })
 
   it('English prose our RPCs raise under 42501 around a Swedish name is floored', () => {
@@ -198,7 +198,7 @@ describe('getErrorMessage: app envelopes are not database envelopes', () => {
 
   it('the canonical { error: { code, message } } envelope keeps its registry handling', () => {
     expect(getErrorMessage({ error: { code: 'FISCAL_PERIOD_NOT_FOUND', message: '...' } })).toBe(
-      'Räkenskapsperioden kunde inte hittas.',
+      'Räkenskapsåret hittades inte.',
     )
   })
 

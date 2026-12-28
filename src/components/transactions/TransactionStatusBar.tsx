@@ -37,7 +37,7 @@ export default function TransactionStatusBar({
   const { connections, hasBankSync, syncAll, lastSyncedAt, isBusy } = useBankSync()
   const formatAge = useAgeFormatter()
 
-  // "Synka bank nu" only renders once a bank is actually connected and the
+  // "Synka banken nu" only renders once a bank is actually connected and the
   // plan includes PSD2 sync; for a connected company without the plan the
   // footer status chip ('paused') carries the upgrade link.
   const showSync = hasBankSync && (connections?.length ?? 0) > 0

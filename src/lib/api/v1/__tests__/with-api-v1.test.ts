@@ -1211,7 +1211,7 @@ describe('withApiV1: read-only role gate (viewer)', () => {
     expect(body.error.details.role).toBe('viewer')
     expect(body.error.details.required_scope).toBe('bookkeeping:write')
     // The sentence every door answers (readOnlyRefusal).
-    expect(body.error.message).toBe('Du har endast läsbehörighet i detta företag.')
+    expect(body.error.message).toBe('Du har bara läsbehörighet i det här företaget.')
     expect(body.error.request_id).toMatch(/^req_/)
     expect(handlerSpy).not.toHaveBeenCalled()
     // Refused before the seat gate: no extra read for a refused write.

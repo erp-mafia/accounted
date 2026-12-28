@@ -28,7 +28,7 @@ describe('looksSwedish', () => {
     expect(looksSwedish('Ladda upp SIE-fil')).toBe(false)
     expect(looksSwedish('Välj konto...')).toBe(true)
     expect(looksSwedish('Visa alla')).toBe(true)
-    expect(looksSwedish('{count} ej mappade')).toBe(true)
+    expect(looksSwedish('{count} inte kopplade')).toBe(true)
     expect(looksSwedish('Visar 1-50 av 60')).toBe(true)
   })
 
@@ -67,7 +67,7 @@ describe('swedish-ui-literal: shapes counted', () => {
   it('counts JSX text, attributes, expressions, label maps and template literals', () => {
     expect(matches(`export const A = () => <p>Lämna inte sidan</p>`)).toEqual(['Lämna inte sidan'])
     expect(matches(`export const A = () => <input placeholder="Sök konto..." />`)).toEqual(['Sök konto...'])
-    expect(matches(`export const A = () => <p>{'Ej mappade'}</p>`)).toEqual(['Ej mappade'])
+    expect(matches(`export const A = () => <p>{'Inte kopplade'}</p>`)).toEqual(['Inte kopplade'])
     expect(matches(`const LABELS = { upload: 'Ladda upp', preview: 'Förhandsgranskning' }`)).toEqual([
       'Förhandsgranskning',
     ])

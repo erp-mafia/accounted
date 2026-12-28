@@ -259,7 +259,7 @@ describe('gnubok_create_voucher: staging gates', () => {
       const error = await stageIn({ is_closed: false, locked_at: '2026-02-01T00:00:00Z' })
       expect(error).toMatchObject({
         code: 'PERIOD_LOCKED',
-        message_sv: 'Bokföringen är låst för denna period.',
+        message_sv: 'Bokföringen är låst för perioden.',
         message_en: 'Fiscal period "2025": Period is locked or closed; entries cannot be added.',
         remediation: { tool: 'gnubok_unlock_period' },
         retryable: false,
@@ -1499,7 +1499,7 @@ describe('gnubok_correct_entry: the corrected entry\'s text', () => {
   })
 })
 
-// The year's opening balance is corrected with Korrigera ingående balanser
+// The year's opening balance is corrected with Rätta ingående balanser
 // while that flow can act (lib/core/bookkeeping/own-correction-flow.ts):
 // refused at staging, the rule correctEntry runs again at approval.
 describe('gnubok_correct_entry: the year\'s opening balance in an open year', () => {

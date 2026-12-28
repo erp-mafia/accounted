@@ -167,7 +167,7 @@ import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 const log = createLogger('transactions/categorize-core')
 
 const ORPHAN_REVERSAL_NOTE =
-  'Kategoriseringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.'
+  'Kategoriseringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.'
 
 // ── The service's contract ───────────────────────────────────────────
 
@@ -2217,14 +2217,14 @@ export function agentDuplicateMessage(
     // (gnubok_ignore_transaction) leaves it out of the books.
     return (
       `Möjlig dubblettbokföring: ${voucher} (${candidate.entry_date}) ${claim}. ` +
-      'Transaktionen ingår troligen redan i det samlingsverifikatet: länka den till verifikationen ' +
+      'Transaktionen ingår troligen redan i det samlingsverifikatet: koppla den till verifikationen ' +
       '(gnubok_reconcile_match) eller ignorera den (gnubok_ignore_transaction) i stället för att bokföra den igen. ' +
       'Om den verkligen inte ingår, kör om med allow_duplicate=true.'
     )
   }
   return (
     `Möjlig dubblettbokföring: ${voucher} (${candidate.entry_date}) ${claim}. ` +
-    'Den här affärshändelsen ser redan ut att vara bokförd: länka transaktionen till den befintliga ' +
+    'Den här affärshändelsen ser redan ut att vara bokförd: koppla transaktionen till den befintliga ' +
     'verifikationen i stället för att bokföra den igen. Om banktransaktionen verkligen är en separat ' +
     'affärshändelse, kör om med allow_duplicate=true.'
   )

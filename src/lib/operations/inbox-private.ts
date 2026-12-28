@@ -9,7 +9,7 @@
  *      paid with the company's card, a supplier the company books);
  *   2. without any, the model is asked whether what was bought is plainly
  *      private, plainly the business, or either. Only "private" takes it out,
- *      as the Inkorg's own "Ta bort ur Inkorgen" done by the system: the
+ *      as the Inkorg's own "Ta bort från Inkorgen" done by the system: the
  *      document stays in the archive and the item comes back from Senast
  *      borttagna. "Business", "either" and any failure leave it, asking as
  *      before.

@@ -74,7 +74,7 @@ export const PREDICATES: Record<string, PredicateDef> = Object.fromEntries(
     agreement('deposit_amount', 'Deposition', 'amount'),
     agreement('index_clause', 'Indexklausul', 'text'),
     agreement('residual_value', 'Restvärde', 'amount'),
-    agreement('first_payment', 'Första förhöjd avgift', 'amount'),
+    agreement('first_payment', 'Första förhöjda avgift', 'amount'),
     agreement('amortisation_free_months', 'Amorteringsfria månader', 'int'),
     agreement('instalment_frequency', 'Amorteringsfrekvens', 'text'),
     agreement('security', 'Säkerhet', 'text'),

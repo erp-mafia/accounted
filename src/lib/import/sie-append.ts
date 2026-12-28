@@ -286,8 +286,8 @@ export function appendInvalidRefusal(invalid: SIEAppendGroupResult['invalid']): 
     code: 'SIE_IMPORT_APPEND_INVALID_VOUCHERS',
     message: [
       unbalanced.length ? `${unbalanced.length} nya verifikationer balanserar inte på öret: ${namedRefs(unbalanced)}.` : '',
-      unmapped.length ? `${unmapped.length} nya verifikationer har konton utan mappning: ${namedRefs(unmapped)}.` : '',
-      'En påfyllnad bokför verifikationerna exakt som i källsystemet. Rätta dem där eller mappa kontona, och försök igen.',
+      unmapped.length ? `${unmapped.length} nya verifikationer har konton utan koppling: ${namedRefs(unmapped)}.` : '',
+      'En påfyllnad bokför verifikationerna exakt som i det gamla programmet. Rätta dem där eller koppla kontona, och försök igen.',
     ].filter(Boolean).join(' '),
     details: { vouchers: invalid.slice(0, 200) },
   }

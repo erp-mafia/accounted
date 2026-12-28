@@ -634,7 +634,7 @@ export const enableBankingExtension: Extension = {
                 })
                 return NextResponse.json(
                   {
-                    error: `Du har redan anslutit ${resolvedAspspName}. Välj vilka konton som ska synkas för att slutföra kopplingen.`,
+                    error: `Du har redan anslutit ${resolvedAspspName}. Välj vilka konton som ska hämtas för att slutföra kopplingen.`,
                     code: 'PENDING_SELECTION',
                     existing_connection_id: waitingRow.id,
                   },
@@ -910,7 +910,7 @@ export const enableBankingExtension: Extension = {
 
           if (accounts.length === 0) {
             return NextResponse.json(
-              { error: 'Inga konton är valda för synkning. Öppna Välj konton för att aktivera minst ett.' },
+              { error: 'Inga konton är valda för hämtning. Öppna Välj konton för att aktivera minst ett.' },
               { status: 400 }
             )
           }
@@ -972,7 +972,7 @@ export const enableBankingExtension: Extension = {
             history_narrowed: historyFrom !== null,
             history_from: historyFrom,
             // The bank had not handed out every page when the read stopped:
-            // the window is incomplete, never "Synkronisering klar" (PH 195).
+            // the window is incomplete, never "Hämtningen är klar" (PH 195).
             incomplete: outcome.truncated,
             // Entries the bank sent but has not booked: a sync that imported
             // nothing says why (PH 221).
@@ -1199,7 +1199,7 @@ export const enableBankingExtension: Extension = {
         }
         if (enabled_uids.length === 0) {
           return NextResponse.json(
-            { error: 'Välj minst ett konto, eller koppla från banken om inga konton ska synkas.' },
+            { error: 'Välj minst ett konto, eller koppla från banken om inga konton ska hämtas.' },
             { status: 400 }
           )
         }
@@ -1341,7 +1341,7 @@ export const enableBankingExtension: Extension = {
         const selectedUids = enabled_uids.filter(uid => !mirrorCardUids.has(uid))
         if (selectedUids.length === 0) {
           return NextResponse.json(
-            { error: 'Välj minst ett konto, eller koppla från banken om inga konton ska synkas.' },
+            { error: 'Välj minst ett konto, eller koppla från banken om inga konton ska hämtas.' },
             { status: 400 }
           )
         }

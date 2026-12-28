@@ -190,8 +190,8 @@ describe('English chrome (crm#1356)', () => {
 
   it('says the Swedish it said before', () => {
     const text = (element: ReactElement) => visibleText(render(element, 'sv')).join(' | ')
-    expect(text(SURFACES[0][1]())).toContain('Det finns inget räkenskapsår som täcker datumet 2025-03-14. Skapa ett nytt nedan.')
-    expect(text(createElement(ExtractionStatus, { status: 'failed' }))).toContain('Kunde inte läsa automatiskt: fyll i manuellt')
+    expect(text(SURFACES[0][1]())).toContain('Det finns inget räkenskapsår för datumet 2025-03-14. Skapa ett nytt nedan.')
+    expect(text(createElement(ExtractionStatus, { status: 'failed' }))).toContain('Uppgifterna kunde inte läsas automatiskt. Fyll i dem själv')
     expect(text(createElement(Ink2FilingHelp))).toContain('Skatteverkets filöverföringstjänst')
     expect(text(createElement(AppErrorBoundary, { error: new Error('boom'), scope: 'test' }))).toContain('Något gick fel')
     expect(text(createElement(RegisterColumns, { entity: 'articles' }))).toContain('Typ (vara/tjänst)')

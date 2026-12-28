@@ -17,7 +17,7 @@ export const SKATTEKONTO_NOT_CONNECTED_MESSAGE =
   'Skattekontot är inte kopplat för bolaget. Koppla Skatteverket under Inställningar (eller gnubok_connect_skatteverket) så finns account_key skattekonto.'
 
 export const SKATTEKONTO_CONNECTION_EXPIRED_MESSAGE =
-  'Skatteverket-anslutningen har gått ut och inga skattekontohändelser har hämtats, så account_key skattekonto finns inte ännu. Be användaren ansluta igen med BankID (gnubok_connect_skatteverket ger länken): skattekontot hämtas direkt vid varje godkännande.'
+  'Anslutningen till Skatteverket har gått ut och inga skattekontohändelser har hämtats, så account_key skattekonto finns inte ännu. Be användaren ansluta igen med BankID (gnubok_connect_skatteverket ger länken): skattekontot hämtas direkt vid varje godkännande.'
 
 export const SKATTEKONTO_NOT_SYNCED_MESSAGE =
   'Skatteverket är kopplat men inga skattekontohändelser har hämtats ännu. account_key skattekonto finns när den första hämtningen är klar.'
