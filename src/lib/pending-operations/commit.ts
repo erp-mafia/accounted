@@ -74,6 +74,8 @@ import type { AttestDecisionBatch } from '@/lib/supplier-invoices/attest-decisio
 import { CreditSupplierInvoiceInputSchema, creditSupplierInvoice } from '@/lib/supplier-invoices/credit'
 import { claimInboxItemOrReverseEntry, readInboxItemBookingState } from '@/lib/documents/inbox-item-claim'
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
+import { hasOreToRound } from '@/lib/bookkeeping/invoice-rounding'
+import { equalOre } from '@/lib/money'
 import { firstVoucherSeries, resolveReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
@@ -2797,11 +2799,28 @@ async function commitUpdateInvoice(
   }
 }
 
+/**
+ * Whether the lines an approver was shown round the payment of an invoice with
+ * öre to whole kronor (params.ore_rounding): lines that do not say showed the
+ * exact amount. Undefined when there are no öre to round, no lines could be
+ * shown, or they were shown for another total (a draft changed since): the
+ * payment is then booked as from any other door.
+ */
+function shownOreRounding(
+  invoice: Pick<Invoice, 'currency' | 'total'>,
+  params: Record<string, unknown>,
+  preview: Record<string, unknown> | null | undefined,
+): boolean | undefined {
+  if (!hasOreToRound(invoice) || !preview?.journal_entry_preview) return undefined
+  return equalOre(Number(preview.total), Number(invoice.total)) ? params.ore_rounding === true : undefined
+}
+
 async function commitMarkInvoicePaid(
   supabase: SupabaseClient,
   userId: string,
   companyId: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  preview?: Record<string, unknown> | null,
 ): Promise<ExecutorResult> {
   const invoiceId = params.invoice_id as string
   const paymentDate = (params.payment_date as string) || todayIsoStockholm()
@@ -2933,6 +2952,7 @@ async function commitMarkInvoicePaid(
     entityType,
     settlementAccountNumber,
     paymentSource: 'manual',
+    oreRoundingShown: shownOreRounding(invoice as Invoice, params, preview),
     // The override goes in the behandlingshistorik with the voucher it produced.
     ...(params.allow_duplicate === true ? { duplicateGuardBypass: { user_id: userId, actor_type: 'user' as const } } : {}),
   })
@@ -3923,7 +3943,8 @@ async function commitMarkInvoiceSent(
   supabase: SupabaseClient,
   userId: string,
   companyId: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  preview?: Record<string, unknown> | null,
 ): Promise<ExecutorResult> {
   const invoiceId = params.invoice_id as string
   // The kontantfaktura (crm#1281), staged by gnubok_mark_invoice_as_sent with
@@ -3975,7 +3996,12 @@ async function commitMarkInvoiceSent(
     invoice: invoice as IssuableInvoice,
     settings: settings as CompanySettings,
     log,
-    paidAtIssue: paidAtIssue ? { settlementAccountNumber: paidAtIssue.account_number } : null,
+    paidAtIssue: paidAtIssue
+      ? {
+          settlementAccountNumber: paidAtIssue.account_number,
+          oreRoundingShown: shownOreRounding(invoice as Invoice, params, preview),
+        }
+      : null,
   })
   if (!issued.ok) {
     switch (issued.errorCode) {
@@ -7846,7 +7872,7 @@ async function commitPendingOperationInner(
         result = await commitCreateTransaction(supabase, userId, companyId, pendingOp.params, pendingOp.id)
         break
       case 'mark_invoice_paid':
-        result = await commitMarkInvoicePaid(supabase, userId, companyId, pendingOp.params)
+        result = await commitMarkInvoicePaid(supabase, userId, companyId, pendingOp.params, pendingOp.preview_data)
         break
       case 'send_invoice':
         result = await commitSendInvoice(supabase, userId, companyId, pendingOp.params, opts.userEmail)
@@ -7858,7 +7884,7 @@ async function commitPendingOperationInner(
         })
         break
       case 'mark_invoice_sent':
-        result = await commitMarkInvoiceSent(supabase, userId, companyId, pendingOp.params)
+        result = await commitMarkInvoiceSent(supabase, userId, companyId, pendingOp.params, pendingOp.preview_data)
         break
       case 'match_transaction_invoice':
         result = await commitMatchTransactionInvoice(supabase, userId, companyId, pendingOp.params)

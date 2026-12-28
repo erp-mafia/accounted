@@ -977,6 +977,87 @@ describe('issueAndBookInvoice: kontantfaktura, paid at issue (crm#1281)', () => 
     expect(findCalls('invoices', 'update')).toEqual([])
   })
 
+  // An agent's proposal shows the verifikat before it is approved: rounded to
+  // whole kronor, or with its öre.
+  describe('the öresavrundning an approver was shown', () => {
+    async function issueShown(own: boolean | null, oreRoundingShown?: boolean) {
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip to sent
+      mockSettleInvoicePayment.mockResolvedValue({
+        ok: true,
+        newStatus: 'paid',
+        newPaidAmount: 687.5,
+        newRemaining: 0,
+        journalEntryId: 'je-cash',
+        paidAt: '2026-10-17T12:00:00.000Z',
+      })
+      const result = await issueAndBookInvoice({
+        supabase: mockSupabase as never,
+        companyId: 'company-1',
+        userId: 'user-1',
+        invoice: { ...paidDraft(), total: 687.5, remaining_amount: 687.5, ore_rounding: own } as never,
+        settings,
+        log,
+        paidAtIssue: { settlementAccountNumber: '1940', oreRoundingShown },
+      })
+      expect(result).toMatchObject({ ok: true, journalEntryId: 'je-cash' })
+      const [, , , paid] = mockSettleInvoicePayment.mock.calls[0]
+      const [printed] = vi.mocked(InvoicePDF).mock.calls[0] as unknown as [{ invoice: { ore_rounding: boolean | null } }]
+      return {
+        written: findCalls('invoices', 'update')[0],
+        booked: paid.oreRoundingShown,
+        // The verifikat and the archived PDF read the same row.
+        choices: [paid.invoice.ore_rounding, printed.invoice.ore_rounding],
+      }
+    }
+
+    it.each([true, false])('%s: a draft without a choice of its own is issued, booked and printed with it', async (shown) => {
+      expect(await issueShown(null, shown)).toEqual({
+        written: [{ status: 'sent', ore_rounding: shown }],
+        booked: shown,
+        choices: [shown, shown],
+      })
+      // Compared with the draft as it was read, not with what is written.
+      expect(findCalls('invoices', 'is')).toContainEqual(['ore_rounding', null])
+    })
+
+    it('a draft that makes the same choice is booked so, also with 3740 switched off since: the engine then refuses', async () => {
+      expect(await issueShown(true, true)).toMatchObject({ booked: true, choices: [true, true] })
+    })
+
+    it.each([
+      [true, false],
+      [false, true],
+    ])('a draft that says %s itself keeps that, and is booked as shown (%s) as far as it allows', async (own, shown) => {
+      expect(await issueShown(own, shown)).toEqual({ written: [{ status: 'sent' }], booked: shown, choices: [own, own] })
+    })
+
+    it.each([
+      [null, { status: 'draft', ore_rounding: null }],
+      [true, { status: 'draft' }],
+    ])('a refused booking leaves the draft with the choice it had: %s', async (own, putBack) => {
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip to sent
+      mockSettleInvoicePayment.mockResolvedValue({ ok: false, code: 'INVOICE_PAID_NO_FISCAL_PERIOD' })
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // restore to draft
+
+      const result = await issueAndBookInvoice({
+        supabase: mockSupabase as never,
+        companyId: 'company-1',
+        userId: 'user-1',
+        invoice: { ...paidDraft(), total: 687.5, remaining_amount: 687.5, ore_rounding: own } as never,
+        settings,
+        log,
+        paidAtIssue: { settlementAccountNumber: '1940', oreRoundingShown: true },
+      })
+
+      expect(result).toMatchObject({ ok: false, errorCode: 'INVOICE_PAID_NO_FISCAL_PERIOD' })
+      expect(findCalls('invoices', 'update').at(-1)).toEqual([putBack])
+    })
+
+    it("nobody was shown anything (the editor, the API): the company's setting is taken when it is issued", async () => {
+      expect(await issueShown(null)).toEqual({ written: [{ status: 'sent' }], booked: undefined, choices: [null, null] })
+    })
+  })
+
   // crm#2324: card and Klarna money is a claim on the provider until the
   // payout (1686, or the account the store books the method to), not 19xx.
   it('pays it to 1686 without reading the stores', async () => {

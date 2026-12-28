@@ -102,3 +102,20 @@ describe.each([
     await page.unmount()
   })
 })
+
+it.each([
+  ['an invoice of its own', {}, [['1930', 688, 0], ['1510', 0, 687.5], ['3740', 0, 0.5]]],
+  ["a received självfaktura, the buyer's document", { is_self_billed: true, invoice_number: null, external_invoice_number: 'S-1' }, [['1930', 687.5, 0], ['1510', 0, 687.5]]],
+])('%s of 687,50 is paid at what it asks for', async (_which, fields, rows) => {
+  const invoice = { ...(document as object), ...fields, subtotal: 550, vat_amount: 137.5, total: 687.5, remaining_amount: 687.5 } as never
+  const sent: { lines: { account_number: string; debit_amount: number; credit_amount: number }[] }[] = []
+  vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') sent.push(JSON.parse(String(init.body)))
+    return json(200, { data: { series: 'A', next: 1 } })
+  })
+  const page = await renderHook(() => PaymentBookingDialog({ open: true, invoice, onOpenChange: vi.fn(), onSuccess: vi.fn(), onAlreadyRecorded: vi.fn() }), undefined)
+  await page.act(async () => {})
+  await press(page, 'confirm_and_book')
+  expect(sent[0]!.lines.map((line) => [line.account_number, line.debit_amount, line.credit_amount])).toEqual(rows)
+  await page.unmount()
+})

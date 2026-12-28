@@ -282,6 +282,24 @@ describe('proposePaymentLines: öresavrundning (3740)', () => {
     expect(Math.round((debit - credit) * 100)).toBe(0)
   })
 
+  it("kontantmetoden: the company's setting decides what the payment account takes, unless the invoice has its own", () => {
+    const invoice = makeInvoiceInput({ total: 1234.75, subtotal: 987.8, vat_amount: 246.95, items: [makeItem({ unit_price: 987.8, line_total: 987.8, vat_amount: 246.95 })] })
+    const bank = (ore_rounding: boolean | null, companyOreRounding?: boolean) => proposePaymentLines({
+      invoice: { ...invoice, ore_rounding }, accountingMethod: 'cash', entityType: 'enskild_firma', companyOreRounding, paymentAccount: '1930',
+    })[0]!.debit_amount
+    expect([bank(null, true), bank(null), bank(null, false), bank(true, false), bank(false, true)]).toEqual(['1235', '1235', '1234.75', '1235', '1234.75'])
+  })
+
+  it.each(['accrual', 'cash'] as const)("%s: a received självfaktura is paid as the buyer's document states it", (accountingMethod) => {
+    const invoice = makeInvoiceInput({ total: 1234.75, subtotal: 987.8, vat_amount: 246.95, items: [makeItem({ unit_price: 987.8, line_total: 987.8, vat_amount: 246.95 })] })
+    const proposed = (is_self_billed: boolean) => proposePaymentLines({
+      invoice: { ...invoice, ore_rounding: true, is_self_billed }, accountingMethod, entityType: 'aktiebolag', companyOreRounding: true, paymentAccount: '1930',
+    })
+    expect(proposed(false)[0]!.debit_amount).toBe('1235')
+    expect(proposed(true)[0]!.debit_amount).toBe('1234.75')
+    expect(proposed(true).map((line) => line.account_number)).not.toContain('3740')
+  })
+
   it('company setting off and no invoice override → unchanged 2-line proposal', () => {
     const lines = proposePaymentLines({
       invoice: makeInvoiceInput({ total: 1234.75 }),

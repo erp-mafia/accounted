@@ -27,6 +27,11 @@ vi.mock('@/lib/email/service', async (importOriginal) => ({
   getEmailService: () => ({ isConfigured: () => true }),
 }))
 
+// Whose invoice it is has its own test (lib/invoices/__tests__/paid-as-printed.test.ts):
+// here it went out from Accounted, unless a test says otherwise.
+vi.mock('@/lib/invoices/paid-as-printed', () => ({ isPaidAsPrinted: vi.fn(async () => true) }))
+
+import { isPaidAsPrinted } from '@/lib/invoices/paid-as-printed'
 import { tools } from '../server'
 
 const markPaid = tools.find((t) => t.name === 'gnubok_mark_invoice_as_paid')!
@@ -95,7 +100,7 @@ function setup(settings: Record<string, unknown>, invoice: Record<string, unknow
 function stagedInsert(findCall: (t: string, m: string) => unknown[] | undefined) {
   const args = findCall('pending_operations', 'insert')
   expect(args).toBeDefined()
-  return args![0] as { title: string; preview_data: Record<string, unknown> }
+  return args![0] as { title: string; params: Record<string, unknown>; preview_data: Record<string, unknown> }
 }
 
 type PreviewLine = { account_number: string; debit_amount: number; credit_amount: number }
@@ -757,5 +762,96 @@ describe('gnubok_send_invoice: a quote', () => {
     )) as { next: { tool: string } }
 
     expect(result.next.tool).toBe('gnubok_mark_invoice_as_paid')
+  })
+})
+
+describe('an invoice with öre: the preview shows the "Att betala" the approval books', () => {
+  const ORE = { total: 687.5, total_sek: 687.5, subtotal: 550, subtotal_sek: 550, vat_amount: 137.5, vat_amount_sek: 137.5, remaining_amount: 687.5 }
+  const ORE_ITEM = { ...ITEM, unit_price: 550, line_total: 550, vat_amount: 137.5 }
+
+  type Door = [name: string, method: 'cash' | 'accrual', run: (supabase: unknown) => Promise<unknown>, state: Record<string, unknown>]
+  const issuePaid = (supabase: unknown) => markSent.execute(
+    { invoice_id: INVOICE_ID, paid_at_issue_account: '1930' },
+    'company-1', 'user-1', supabase as never, { type: 'api_key' } as never,
+  )
+  const doors: Door[] = [
+    ['mark paid under kontantmetoden', 'cash', (supabase) => markPaid.execute(
+      { invoice_id: INVOICE_ID, payment_date: '2026-09-15' },
+      'company-1', 'user-1', supabase as never, { type: 'api_key' } as never,
+    ), {}],
+    ['issue it paid under faktureringsmetoden', 'accrual', issuePaid, { status: 'draft', invoice_number: null, invoice_date: '2026-10-17' }],
+    ['mark paid with 1510 at the exact amount', 'accrual', (supabase) => markPaid.execute(
+      { invoice_id: INVOICE_ID, payment_date: '2026-09-15' },
+      'company-1', 'user-1', supabase as never, { type: 'api_key' } as never,
+    ), { journal_entry_id: 'je-sale' }],
+  ]
+
+  async function preview([, method, run, state]: Door, overrides: Record<string, unknown>, settings: Record<string, unknown>, account: unknown = null) {
+    const { supabase, setTable, findCall } = setup(
+      { accounting_method: method, defer_invoice_booking: false, ...settings },
+      sentInvoice({ ...ORE, ...state, ...overrides }),
+      [ORE_ITEM],
+    )
+    setTable('chart_of_accounts', { data: account })
+    const result = (await run(supabase)) as { preview: { journal_entry_preview: { lines: PreviewLine[]; total_debit: number; total_credit: number } } }
+    const entry = result.preview.journal_entry_preview
+    const staged = stagedInsert(findCall)
+    expect(staged.preview_data.journal_entry_preview).toEqual(entry)
+    // What is approved is what is shown: the approval books it so, whatever is set by then.
+    expect(staged.params.ore_rounding).toBe(entry.lines.some((line) => line.account_number === '3740'))
+    expect(entry.total_debit).toBe(entry.total_credit)
+    return entry.lines
+      .map((line) => [line.account_number, line.debit_amount, line.credit_amount])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+  }
+
+  const SALE = [['2611', 0, 137.5], ['3001', 0, 550]]
+  const RECEIVABLE = [['1510', 0, 687.5]]
+  const ORE_UP = ['3740', 0, 0.5]
+
+  describe.each(doors)('%s', (...door) => {
+    const cleared = door[0].includes('1510') ? RECEIVABLE : SALE
+    const entry = (...rows: unknown[][]) => [...cleared, ...rows].sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+    const ROUNDED = entry(['1930', 688, 0], ORE_UP)
+    const EXACT = entry(['1930', 687.5, 0])
+
+    it("rounds by the invoice's choice, else by the company's", async () => {
+      expect(await preview(door, { ore_rounding: true }, { ore_rounding: false })).toEqual(ROUNDED)
+      expect(await preview(door, { ore_rounding: null }, { ore_rounding: true })).toEqual(ROUNDED)
+      expect(await preview(door, { ore_rounding: false }, { ore_rounding: true })).toEqual(EXACT)
+      expect(await preview(door, { ore_rounding: null }, { ore_rounding: false })).toEqual(EXACT)
+    })
+
+    it('shows the exact total when the company has switched 3740 off', async () => {
+      expect(await preview(door, { ore_rounding: true }, {}, { is_active: false })).toEqual(EXACT)
+    })
+
+    it('an invoice that did not go out from here: a payment of it shows the exact total, one issued now rounds', async () => {
+      vi.mocked(isPaidAsPrinted).mockResolvedValue(false)
+      expect(await preview(door, { ore_rounding: true }, {})).toEqual(door[2] === issuePaid ? ROUNDED : EXACT)
+      vi.mocked(isPaidAsPrinted).mockResolvedValue(true)
+    })
+
+    it('says nothing of öre in the proposal when the lines could not be shown', async () => {
+      const { supabase, setTable, findCall } = setup(
+        { accounting_method: door[1], defer_invoice_booking: false },
+        sentInvoice({ ...ORE, ...door[3], ore_rounding: true }),
+        [ORE_ITEM],
+      )
+      setTable('chart_of_accounts', { data: null, error: { code: '57014', message: 'statement timeout' } })
+      const result = (await door[2](supabase)) as { preview: { journal_entry_preview: unknown } }
+
+      expect(result.preview.journal_entry_preview).toBeNull()
+      expect(stagedInsert(findCall).params).not.toHaveProperty('ore_rounding')
+    })
+  })
+
+  it('says nothing of öre in the proposal for an invoice without any', async () => {
+    const { supabase, findCall } = setup({ accounting_method: 'accrual', defer_invoice_booking: false }, sentInvoice({ journal_entry_id: 'je-sale' }), [ITEM])
+    await markPaid.execute(
+      { invoice_id: INVOICE_ID, payment_date: '2026-09-15' },
+      'company-1', 'user-1', supabase as never, { type: 'api_key' } as never,
+    )
+    expect(stagedInsert(findCall).params).not.toHaveProperty('ore_rounding')
   })
 })

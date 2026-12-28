@@ -153,7 +153,7 @@ import { accrualSuggestionForReading, accrualSummary, statedPeriodDefaults } fro
 import { invoiceAmountOfRows } from '@/lib/bookkeeping/accruals/stated-period'
 import { foldSellerVatIntoCost, readVatRegistration, sellerVatAsCostNote, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
 import { supplierInvoiceRoundingItem } from '@/lib/bookkeeping/supplier-invoice-rounding-item'
-import { isWholeKronaRoundingOf } from '@/lib/bookkeeping/invoice-rounding'
+import { hasOreToRound, isWholeKronaRoundingOf } from '@/lib/bookkeeping/invoice-rounding'
 import {
   exceedsSupplierInvoiceTotalsTolerance,
   readSupplierInvoiceLinesAsGross,
@@ -1833,12 +1833,13 @@ async function refuseStandingMatchVerifikat(
  * the account (overpayment_account: 2420 any amount, 3740 under its cap).
  * A cross-currency match cannot, so it settles the invoice and books the excess
  * separately. That route depends on the invoice: a sent or
- * overdue invoice can be marked paid for exactly its remaining amount (any
+ * overdue invoice can be marked paid for its remaining amount (any
  * accounting method), with the excess as its own two-line verifikat and the
  * bank row split across both; a partially paid one cannot, so it takes one
  * verifikat linked through its 1510 credit, which only faktureringsmetoden
  * reads (kontantmetoden matches the bank debit, which here exceeds the
- * remaining amount).
+ * remaining amount). One that marked as paid books more than the row holds
+ * (öresavrundning, which the preview shows) is booked by the user in the app.
  */
 function overpaymentRefusal(
   outcome: Extract<MatchPaymentPlanResult, { code: 'MATCH_AMOUNT_EXCEEDS_REMAINING' }>,
@@ -1850,6 +1851,15 @@ function overpaymentRefusal(
     ? `only a difference under ${amount(ORE_ROUNDING_SETTLEMENT_MAX)} is settled automatically as a rounding difference on 3740`
     : 'a cross-currency match cannot settle more than the remaining amount'
   const roundingFits = excess < OVERPAYMENT_ROUNDING_MAX
+  // Marked as paid, an invoice in kronor with öre can be booked at the whole kronor it asks for (paymentOreRoundingOf).
+  const canRound = hasOreToRound({ currency: outcome.currency, total: remaining })
+  const [settles, rest, allocations] = canRound
+    ? [
+        `its preview shows what it books, ${amount(remaining)} or that rounded to whole kronor`,
+        `what is left of the ${amount(paid)}`,
+        'the amount each of them has on the bank account',
+      ]
+    : [`it books exactly ${amount(remaining)}`, `the ${amount(excess)} excess`, `${amount(remaining)} and ${amount(excess)}`]
   const separately = outcome.absorbsOre
     ? `call gnubok_match_transaction_to_invoice with overpayment_account: "${CUSTOMER_ADVANCE_ACCOUNT}" books the excess as an advance from the customer ` +
       '(a liability to refund or offset against a later invoice)' +
@@ -1861,9 +1871,14 @@ function overpaymentRefusal(
       ? `book one verifikat with gnubok_create_voucher (debit the bank account ${amount(paid)}, credit 1510 ${amount(remaining)}, ` +
         `credit the account the user chose ${amount(excess)}), settle the invoice from it with gnubok_link_invoice_to_voucher ` +
         `(faktureringsmetoden only), and link the bank row to it with gnubok_reconcile_match`
-      : `settle this invoice with gnubok_mark_invoice_as_paid (payment_date ${ctx.transactionDate}; it books exactly ${amount(remaining)}), ` +
-        `book the ${amount(excess)} excess with gnubok_create_voucher (debit the bank account, credit the account the user chose), ` +
-        `then link the bank row to both verifikat with one gnubok_reconcile_match pair (allocations ${amount(remaining)} and ${amount(excess)})`
+      : `settle this invoice with gnubok_mark_invoice_as_paid (payment_date ${ctx.transactionDate}; ${settles}), ` +
+        `book ${rest} with gnubok_create_voucher (debit the bank account, credit the account the user chose), ` +
+        `then link the bank row to both verifikat with one gnubok_reconcile_match pair (allocations ${allocations})` +
+        // Whole kronor that are more than the row holds cannot be booked from it.
+        (canRound && Math.round(remaining) > paid
+          ? `; when its preview debits the bank account more than ${amount(paid)}, reject it: the user then marks the invoice as paid in the app, ` +
+            `where the lines can be changed to the ${amount(paid)} that came in`
+          : '')
   return codedRefusal(
     'MATCH_AMOUNT_EXCEEDS_REMAINING',
     `Not staged: the transaction (${amount(paid)}) exceeds the invoice's remaining amount (${amount(remaining)}) by ${amount(excess)}. ` +
@@ -14106,7 +14121,7 @@ export const tools: McpTool[] = [
         userId,
         type: 'mark_invoice_paid',
         title: stagedTitle('mark_invoice_paid')`Betald: ${invoiceDisplayNumber(invoice)} ${invoice.customer?.name ? `${invoice.customer.name}, ` : ''}${formatAmount(Number(invoice.total))} ${invoice.currency}`,
-        params: stagedParams,
+        params: { ...stagedParams, ...(paymentPreview.ore_rounding === undefined ? {} : { ore_rounding: paymentPreview.ore_rounding }) },
         preview: {
           invoice_number: invoiceNumberOf(invoice),
           customer_name: invoice.customer?.name,
@@ -14857,7 +14872,7 @@ export const tools: McpTool[] = [
           userId,
           type: 'mark_invoice_sent',
           title: stagedTitle('mark_invoice_sent_paid')`Utfärda betald (${paidAtIssue.account_number}): ${sentLabel}`,
-          params: { invoice_id: invoiceId, paid_at_issue: paidAtIssue },
+          params: { invoice_id: invoiceId, paid_at_issue: paidAtIssue, ...(paid.ore_rounding === undefined ? {} : { ore_rounding: paid.ore_rounding }) },
           preview: {
             invoice_number: invoice.invoice_number,
             customer_name: invoice.customer?.name,

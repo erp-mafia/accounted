@@ -39,8 +39,15 @@
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
-import { buildInvoiceCashLines, buildInvoicePaymentLines } from '@/lib/bookkeeping/invoice-entries'
+import {
+  buildInvoiceCashLines,
+  buildInvoicePaymentLines,
+  paymentOreRoundingOf,
+  statedOreRoundingOf,
+} from '@/lib/bookkeeping/invoice-entries'
 import { stagedVoucherSeries } from '@/lib/bookkeeping/entry-preview'
+import type { StatedOreRounding } from '@/lib/bookkeeping/invoice-lines'
+import { hasOreToRound } from '@/lib/bookkeeping/invoice-rounding'
 import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
 import { resolveInvoicePaymentSourceType } from '@/lib/bookkeeping/propose-payment-lines'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
@@ -56,6 +63,7 @@ import {
   type InvoicePartiesCustomer,
   type InvoicePartiesVerdict,
 } from '@/lib/invoices/invoice-parties'
+import { isPaidAsPrinted } from '@/lib/invoices/paid-as-printed'
 import { paidAtIssueBlockReason, type PaidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
 import { priorEmailSends, type PriorEmailSendRow } from '@/lib/invoices/prior-email-sends'
 import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
@@ -82,6 +90,7 @@ export interface StagedInvoiceRow {
   document_type?: string | null
   credited_invoice_id?: string | null
   is_self_billed?: boolean | null
+  ore_rounding?: boolean | null
   external_invoice_number?: string | null
   journal_entry_id?: string | null
   payment_cash_account_id?: string | null
@@ -126,6 +135,12 @@ export interface MarkPaidPreview {
   payment_account: string | null
   /** The verifikationsserie the payment is numbered in (stagedVoucherSeries); null when unknown. */
   voucher_series: string | null
+  /**
+   * Whether the lines round an invoice with öre to whole kronor (3740):
+   * staged, so that the approval books what they show. Absent when there are
+   * no öre, or no lines.
+   */
+  ore_rounding?: boolean
   /** The next.description for the staged operation. */
   next_description: string
 }
@@ -195,10 +210,12 @@ export async function buildMarkPaidPreview(
 
   let journalEntryPreview: MarkPaidPreview['journal_entry_preview'] = null
   let paymentAccount: string | null = options.settlementAccount ?? null
+  let oreRounding: StatedOreRounding | undefined
   try {
     const settlementAccount = options.settlementAccount ?? (await resolveInvoiceSettlementAccount(supabase, companyId, invoice))
     paymentAccount = settlementAccount
     const customerName = invoice.customer?.name ?? undefined
+    const paysStatedAmount = () => isPaidAsPrinted(companyId, invoice.id)
     let lines: CreateJournalEntryLineInput[]
     if (useCash) {
       const entityType = await resolveCompanyEntityType(
@@ -215,13 +232,16 @@ export async function buildMarkPaidPreview(
         .order('sort_order', { ascending: true })
       if (error) throw dbError(error, null)
       const withItems = { ...invoice, items: (rows ?? []) as InvoiceItem[] } as unknown as Invoice
+      oreRounding = await statedOreRoundingOf(supabase, companyId, withItems, undefined, paysStatedAmount)
       lines = buildInvoiceCashLines(
         withItems, entityType, customerName, settlementAccount, undefined, undefined,
-        { deferDeductionShare: companyMethod === 'cash' },
+        { deferDeductionShare: companyMethod === 'cash', oreRounding },
       ).lines
     } else {
       const carried_sek = options.saleFirstReceivableSek ?? (await carriedSekOf(supabase, companyId, 'customer', invoice))
-      lines = buildInvoicePaymentLines({ ...(invoice as unknown as Invoice), carried_sek }, customerName, settlementAccount).lines
+      const cleared = { ...(invoice as unknown as Invoice), carried_sek }
+      oreRounding = await paymentOreRoundingOf(supabase, companyId, cleared, undefined, paysStatedAmount)
+      lines = buildInvoicePaymentLines(cleared, customerName, settlementAccount, undefined, undefined, oreRounding).lines
     }
     journalEntryPreview = { ...entryPreviewOf(lines), ...(voucherSeries ? { voucher_series: voucherSeries } : {}) }
   } catch (err) {
@@ -251,6 +271,7 @@ export async function buildMarkPaidPreview(
     journal_entry_preview: journalEntryPreview,
     payment_account: paymentAccount,
     voucher_series: voucherSeries,
+    ...(journalEntryPreview && hasOreToRound(invoice) ? { ore_rounding: oreRounding !== undefined } : {}),
     next_description,
   }
 }
@@ -260,6 +281,8 @@ export interface PaidAtIssuePreview {
   block_reason: PaidAtIssueBlockReason | null
   /** null when refused, or when the lines could not be built (the approval then refuses on its own terms). */
   journal_entry_preview: MarkPaidPreview['journal_entry_preview']
+  /** As MarkPaidPreview's: the approval issues and books it as the lines show. */
+  ore_rounding?: boolean
   /** The next.description for the staged operation. */
   next_description: string
 }
@@ -290,6 +313,7 @@ export async function buildPaidAtIssuePreview(
   if (blockReason) return { block_reason: blockReason, journal_entry_preview: null, next_description: '' }
 
   let journalEntryPreview: PaidAtIssuePreview['journal_entry_preview'] = null
+  let oreRounding: StatedOreRounding | undefined
   try {
     // A failed read leaves the preview out (the catch below) rather than
     // previewing the accrual entry for a kontantmetoden company.
@@ -308,10 +332,11 @@ export async function buildPaidAtIssuePreview(
     // Kontantmetoden books a ROT/RUT invoice in two steps (settleInvoicePayment
     // passes the same flag); faktureringsmetoden reports the whole moms now.
     const cashMethod = (settings as { accounting_method?: string | null } | null)?.accounting_method === 'cash'
+    oreRounding = await statedOreRoundingOf(supabase, companyId, withItems)
     journalEntryPreview = entryPreviewOf(
       buildInvoiceCashLines(
         withItems, entityType, invoice.customer?.name ?? undefined, accountNumber, undefined, undefined,
-        { deferDeductionShare: cashMethod },
+        { deferDeductionShare: cashMethod, oreRounding },
       ).lines,
     )
   } catch (err) {
@@ -327,6 +352,7 @@ export async function buildPaidAtIssuePreview(
   return {
     block_reason: null,
     journal_entry_preview: journalEntryPreview,
+    ...(journalEntryPreview && hasOreToRound(invoice) ? { ore_rounding: oreRounding !== undefined } : {}),
     next_description:
       `Once approved, the invoice is numbered and issued already paid: one verifikat on the invoice date${accounts}, ` +
       'no receivable on 1510, and its status is paid. Use gnubok_get_ar_ledger to confirm nothing is left open.',

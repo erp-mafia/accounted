@@ -67,6 +67,39 @@ function balances(lines: CreateJournalEntryLineInput[]): boolean {
   return Math.round((debit - credit) * 100) === 0 && debit > 0
 }
 
+describe('buildInvoiceCashLines paid with the "Att betala" the invoice states', () => {
+  const paid = (row: Invoice, company: { ore_rounding: boolean } | null, knownBankSek?: number) =>
+    rows(buildInvoiceCashLines(row, 'aktiebolag', undefined, '1930', knownBankSek, undefined, { oreRounding: { company } }).lines)
+  const exact = rows(buildInvoiceCashLines(invoice(), 'aktiebolag', undefined, '1930').lines)
+  const rounded = [['1930', 1235, 0], ['3001', 0, 987.65], ['2611', 0, 246.91], ['3740', 0, 0.44]]
+
+  it("rounds by the invoice's own setting, else the company's, else by default", () => {
+    expect(paid(invoice(), null)).toEqual(rounded)
+    expect(paid(invoice(), { ore_rounding: true })).toEqual(rounded)
+    expect(paid(invoice(), { ore_rounding: false })).toEqual(exact)
+    expect(paid(invoice({ ore_rounding: false }), { ore_rounding: true })).toEqual(exact)
+    expect(paid(invoice({ ore_rounding: true }), { ore_rounding: false })).toEqual(rounded)
+  })
+
+  it('a known bank amount wins over what the invoice states', () => {
+    expect(paid(invoice(), null, 1234.56)).toEqual(exact)
+    expect(paid(invoice(), null, 1234)).toEqual([['1930', 1234, 0], ['3001', 0, 987.65], ['2611', 0, 246.91], ['3740', 0.56, 0]])
+  })
+
+  it("a received självfaktura is paid as the buyer's document states it", () => {
+    expect(paid(invoice({ is_self_billed: true }), null)).toEqual(exact)
+    expect(paid(invoice({ is_self_billed: true }), null, 1235)).toEqual(rounded)
+  })
+
+  it('a foreign invoice is paid at its own amount', () => {
+    const eur = invoice({
+      currency: 'EUR', exchange_rate: 11.5, total: 125.5, subtotal: 100.4, vat_amount: 25.1,
+      items: [item({ unit_price: 100.4, line_total: 100.4, vat_amount: 25.1 })],
+    })
+    expect(paid(eur, null)).toEqual(rows(buildInvoiceCashLines(eur, 'aktiebolag', undefined, '1930').lines))
+  })
+})
+
 describe('buildInvoiceCashLines with a known bank amount', () => {
   it('paid over (1 235 on 1 234,56): 1930 takes the bank, 3740 credits the 0,44', () => {
     const { lines } = buildInvoiceCashLines(invoice(), 'aktiebolag', undefined, '1930', 1235)
