@@ -232,18 +232,18 @@ export function EfDeclarationSection({
       )
       const body = await res.json()
       if (!res.ok) {
-        setError(getUserErrorMessage(body?.error) ?? 'Kunde inte ladda EF-deklaration')
+        setError(getUserErrorMessage(body?.error) ?? t('load_failed'))
         setPreview(null)
         return
       }
       setPreview(body.data as EfPreviewResponse)
     } catch {
-      setError('Kunde inte ladda EF-deklaration')
+      setError(t('load_failed'))
       setPreview(null)
     } finally {
       setLoading(false)
     }
-  }, [fiscalPeriodId, queryString])
+  }, [fiscalPeriodId, queryString, t])
 
   // Debounce refetch so each keystroke doesn't slam the API. 350 ms feels
   // responsive without being noisy.
@@ -323,11 +323,10 @@ export function EfDeclarationSection({
           <InformationCircleIcon className="h-4 w-4 mt-0.5 text-muted-foreground shrink-0" />
           <p className="text-sm text-muted-foreground">
             <span className="font-medium text-foreground">
-              Skattemässiga justeringar: NE-bilaga
+              {t('adjustments_title')}
             </span>
             <br />
-            För enskild firma bokförs varken skatt, egenavgifter, fonder eller räntefördelning.
-            Värdena nedan visar vad du fyller i på NE-bilagan när du deklarerar. Inga verifikat skapas.
+            {t('adjustments_body')}
           </p>
         </CardContent>
       </Card>
@@ -340,10 +339,8 @@ export function EfDeclarationSection({
           <CardContent className="flex items-start gap-3">
             <ExclamationTriangleIcon className="h-4 w-4 mt-0.5 text-attn shrink-0" />
             <p className="text-sm">
-              <span className="font-medium">Inga verifikat bokförda i perioden.</span>{' '}
-              Värdena nedan baseras enbart på NE-bilagans räkenskapsschema (intäkter och
-              kostnader hittills). Bokför löpande verifikat först för att få ett realistiskt
-              överskott.
+              <span className="font-medium">{t('no_entries_title')}</span>{' '}
+              {t('no_entries_body')}
             </p>
           </CardContent>
         </Card>
@@ -352,9 +349,9 @@ export function EfDeclarationSection({
       {/* Input form */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Indata</CardTitle>
+          <CardTitle className="text-base">{t('input_title')}</CardTitle>
           <p className="text-sm text-muted-foreground">
-            Bokfört överskott:{' '}
+            {t('booked_surplus')}{' '}
             <span className="tabular-nums font-medium text-foreground">
               {formatCurrency(preview?.bookedSurplus ?? bookedSurplus)}
             </span>
@@ -431,7 +428,7 @@ export function EfDeclarationSection({
             </div>
             <div className="space-y-1">
               <Label className="text-xs">
-                Kapitalunderlag för räntefördelning (vid IB, sparat fördelningsbelopp inräknat)
+                {t('capital_base_interest')}
               </Label>
               <Input
                 type="number"
@@ -443,7 +440,7 @@ export function EfDeclarationSection({
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Sparat fördelningsbelopp från tidigare år</Label>
+              <Label className="text-xs">{t('saved_allocation')}</Label>
               <Input
                 type="number"
                 step="1"
@@ -477,7 +474,7 @@ export function EfDeclarationSection({
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Önskad periodiseringsfond (max 30 %)</Label>
+              <Label className="text-xs">{t('desired_pfond')}</Label>
               <Input
                 type="number"
                 step="1"
@@ -488,7 +485,7 @@ export function EfDeclarationSection({
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Tidigare expansionsfond: saldo</Label>
+              <Label className="text-xs">{t('prior_efond_balance')}</Label>
               <Input
                 type="number"
                 step="1"
@@ -499,7 +496,7 @@ export function EfDeclarationSection({
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Kapitalunderlag för expansionsfond (vid UB)</Label>
+              <Label className="text-xs">{t('capital_base_efond')}</Label>
               <Input
                 type="number"
                 step="1"
@@ -511,7 +508,7 @@ export function EfDeclarationSection({
             </div>
             <div className="space-y-1">
               <Label className="text-xs">
-                Ändring av expansionsfond (+ avsättning, − återföring)
+                {t('efond_change')}
               </Label>
               <Input
                 type="number"
@@ -538,7 +535,7 @@ export function EfDeclarationSection({
           </div>
           <div className="space-y-2">
             <Label className="text-xs">
-              Tidigare periodiseringsfonder (avsättningsår och belopp, från respektive års NE-bilaga R34)
+              {t('prior_pfonds')}
             </Label>
             {overrides.pfondFonder.map((row, index) => (
               <div key={index} className="grid grid-cols-[6rem_1fr_auto] items-center gap-2">
@@ -547,8 +544,8 @@ export function EfDeclarationSection({
                   step="1"
                   value={row.year}
                   onChange={(e) => updateFond(index, 'year', e.target.value)}
-                  placeholder="År"
-                  aria-label="Avsättningsår"
+                  placeholder={t('fund_year_placeholder')}
+                  aria-label={t('fund_year_aria')}
                   className="tabular-nums h-9"
                 />
                 <Input
@@ -556,12 +553,12 @@ export function EfDeclarationSection({
                   step="1"
                   value={row.balance}
                   onChange={(e) => updateFond(index, 'balance', e.target.value)}
-                  placeholder="Belopp"
-                  aria-label="Belopp kvar i fonden"
+                  placeholder={t('fund_amount_placeholder')}
+                  aria-label={t('fund_amount_aria')}
                   className="tabular-nums h-9"
                 />
                 <Button type="button" variant="ghost" onClick={() => removeFond(index)}>
-                  Ta bort
+                  {t('fund_remove')}
                 </Button>
                 <FondStatusLine
                   row={row}
@@ -573,7 +570,7 @@ export function EfDeclarationSection({
               </div>
             ))}
             <Button type="button" variant="outline" onClick={addFond}>
-              Lägg till fond
+              {t('fund_add')}
             </Button>
           </div>
         </CardContent>
@@ -637,9 +634,9 @@ export function EfDeclarationSection({
       {rutor && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">NE-bilaga sida 2</CardTitle>
+            <CardTitle className="text-base">{t('sida2_heading')}</CardTitle>
             <p className="text-sm text-muted-foreground">
-              Beloppen att fylla i, i blankettens ordning. Summarutorna visas alltid, övriga när de inte är 0.
+              {t('sida2_intro')}
             </p>
             <p className="text-sm text-muted-foreground">{t('sida2_file_note')}</p>
           </CardHeader>
@@ -647,9 +644,9 @@ export function EfDeclarationSection({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-16">Ruta</TableHead>
-                  <TableHead>Uppgift</TableHead>
-                  <TableHead className="text-right">Belopp</TableHead>
+                  <TableHead className="w-16">{t('col_ruta')}</TableHead>
+                  <TableHead>{t('ink1_uppgift')}</TableHead>
+                  <TableHead className="text-right">{t('ink1_belopp')}</TableHead>
                   <TableHead className="text-right">{t('sida2_file_header')}</TableHead>
                 </TableRow>
               </TableHeader>
@@ -669,7 +666,7 @@ export function EfDeclarationSection({
                 <TableHeader>
                   <TableRow>
                     <TableHead>Övriga uppgifter</TableHead>
-                    <TableHead className="text-right">Belopp</TableHead>
+                    <TableHead className="text-right">{t('ink1_belopp')}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -732,11 +729,10 @@ export function EfDeclarationSection({
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
             <InformationCircleIcon className="h-4 w-4 text-muted-foreground" />
-            NE-bilaga: balansräkning och räkenskapsschema
+            {t('download_title')}
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            Balansräkningen (B1-B16), räkenskapsschemat (R1-R11) och det bokförda resultatet (R12) kommer från bokföringen för räkenskapsåret {fiscalYear}.
-            Importera filen blanketter.sru i Skatteverkets e-tjänst Inkomstdeklaration 1 under Bilagor, Enskild näringsverksamhet (NE), och fyll där i resten av sidan 2 med beloppen ovan.
+            {t('download_body', { fiscalYear })}
           </p>
         </CardHeader>
         <CardContent className="space-y-2">
@@ -896,22 +892,23 @@ function FondStatusLine({
   states: EfFondState[]
   fiscalYear: number
 }) {
+  const t = useTranslations('efDeclaration')
   const year = row.year.trim()
   if (!isFiscalYear(year)) return null
   const repeated = rows.slice(0, index).some((other) => other.year.trim() === year)
   if (repeated) {
-    return <p className="col-span-3 text-xs text-attn">Året finns redan i listan och räknas en gång.</p>
+    return <p className="col-span-3 text-xs text-attn">{t('fond_repeated')}</p>
   }
   const state = states.find((s) => s.cohort_year === Number(year))
   if (!state) return null
   const text =
     state.status === 'mandatory'
-      ? `Återförs i år (senast ${state.latest_return_year}).`
+      ? t('fond_mandatory', { year: state.latest_return_year })
       : state.status === 'overdue'
-        ? `Skulle ha återförts senast ${state.latest_return_year}: återförs nu.`
+        ? t('fond_overdue', { year: state.latest_return_year })
         : state.status === 'optional'
-          ? `Kan återföras frivilligt, senast ${state.latest_return_year}.`
-          : `Avsättningsåret måste vara före ${fiscalYear}.`
+          ? t('fond_optional', { year: state.latest_return_year })
+          : t('fond_invalid', { year: fiscalYear })
   const attention = state.status === 'overdue' || state.status === 'invalid'
   return <p className={`col-span-3 text-xs ${attention ? 'text-attn' : 'text-muted-foreground'}`}>{text}</p>
 }
