@@ -91,7 +91,9 @@ describe('underlag review: cancelling the field with a reference typed in it', (
       isValidElement<Props>(child) ? [child, ...elements(child.props.children)] : [],
     )
 
-  function openField() {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function openField(running = false) {
     const onManualRefSubmit = vi.fn()
     const onPlaceCancel = vi.fn()
     const byName = { candidates: [candidate('A7')], status: 'needs_confirmation' as const }
@@ -101,7 +103,7 @@ describe('underlag review: cancelling the field with a reference typed in it', (
           id: 'row', index: 0, file_name: '7_12345678_faktura.pdf', parsed_ref: null, journal_entry_id: 'A7',
           can_place_by_hand: true, manual: false, ...byName, found: byName, ...startPlacing(), manualRef: 'D1',
         } as unknown as Parameters<typeof TargetCell>[0]['row'],
-        running: false,
+        running,
         onPick: vi.fn(),
         onPlace: vi.fn(),
         onPlaceCancel,
@@ -112,9 +114,15 @@ describe('underlag review: cancelling the field with a reference typed in it', (
     )
     const field = all.find((element) => typeof element.props.onBlur === 'function')!
     const cancel = all.find((element) => element.props.onClick === onPlaceCancel)!
-    const blurTo = (inside: boolean) =>
-      (field.props.onBlur as (e: unknown) => void)({ currentTarget: { contains: () => inside }, relatedTarget: {} })
-    return { blurTo, cancel, onManualRefSubmit }
+    const input = {}
+    // The page's focus: gone from the field when the person goes on, still there when they switch window.
+    const blurTo = (inside: boolean, activeElement: unknown = null) => {
+      vi.stubGlobal('document', { activeElement })
+      ;(field.props.onBlur as (e: unknown) => void)({
+        target: input, currentTarget: { contains: () => inside }, relatedTarget: null,
+      })
+    }
+    return { all, blurTo, input, cancel, onManualRefSubmit }
   }
 
   it('looks nothing up on the way from the field to Cancel, by key or by press', () => {
@@ -132,5 +140,18 @@ describe('underlag review: cancelling the field with a reference typed in it', (
     const { blurTo, onManualRefSubmit } = openField()
     blurTo(false)
     expect(onManualRefSubmit).toHaveBeenCalledOnce()
+  })
+
+  it('looks nothing up when the person switches window with half a number typed', () => {
+    const { blurTo, input, onManualRefSubmit } = openField()
+    blurTo(false, input)
+    expect(onManualRefSubmit).not.toHaveBeenCalled()
+  })
+
+  it('takes no reference while the files are being attached: the run would leave that file out', () => {
+    const field = (running: boolean) =>
+      openField(running).all.find((element) => element.props['aria-label'] === 'underlag_manual_label')!
+    expect(field(true).props.disabled).toBe(true)
+    expect(field(false).props.disabled).toBe(false)
   })
 })

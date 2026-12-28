@@ -725,7 +725,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                     <td className={TD_CLASS}>
                       <Checkbox
                         checked={row.selected}
-                        disabled={!row.targetId}
+                        disabled={!row.targetId || isLoading}
                         aria-label={t('underlag_col_include')}
                         onCheckedChange={(value) =>
                           updateRow(row.id, { selected: value === true })
@@ -897,6 +897,7 @@ export function TargetCell({
         <select
           className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'w-auto')}
           value={row.targetId ?? ''}
+          disabled={running}
           aria-label={t('underlag_col_target')}
           onChange={(e) => {
             const candidate = row.candidates.find((c) => c.journal_entry_id === e.target.value)
@@ -926,16 +927,20 @@ export function TargetCell({
   return (
     <div className="space-y-1">
     {/* Leaving the field looks the reference up. Going to Cancel is not leaving
-        it: the answer would tick the verifikat the person is about to drop. */}
+        it: the answer would tick the verifikat the person is about to drop.
+        Nor is switching window, to read the number in the old system: the field
+        keeps the page's focus then, and a half-typed number is another verifikat's. */}
     <div
       className="flex items-center gap-2"
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) onManualRefSubmit()
+        if (e.currentTarget.contains(e.relatedTarget) || document.activeElement === e.target) return
+        onManualRefSubmit()
       }}
     >
       <Input
         autoFocus={row.placing}
         value={row.manualRef}
+        disabled={running}
         placeholder={t('underlag_manual_placeholder')}
         aria-label={t('underlag_manual_label')}
         title={t('underlag_manual_label')}
