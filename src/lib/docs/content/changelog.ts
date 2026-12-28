@@ -35,16 +35,20 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
-### Payroll: an employee insured in another country, A1 certificate (2026-12)
+### Payroll: a recalled approval is calculated again (2026-12)
 
-- **New: \`foreign_social_insurance_from\` and \`foreign_social_insurance_to\` on \`POST /employees\` and \`PATCH /employees/{id}\`** (2026-12-29). The first and last day of the A1 certificate of somebody who works in Sweden and is insured in another EU or EEA country or Switzerland. An employee has both dates or neither: a request that would leave one without the other answers \`400\`, so a \`PATCH\` with only the end date renews a stored certificate, and \`null\` on both removes it. Pay for days it covers has no arbetsgivaravgifter and ordinary skatteavdrag, and the AGI declares it in ruta 131. The payslip's \`avgifter_category\` is then \`foreign_social_insurance\`, a new value. A payslip that also pays for time the certificate does not cover (a month covered in part, late hours or semesterersättning from before it) carries avgifter in full, and \`:calculate\` warns. Employee responses do not return the dates.
-- **New: \`a1_certificate_expired\` and \`a1_certificate_partly\` among the warnings of \`GET /salary-runs/{id}/review\`** (2026-12-29), neither blocking. Additive; the API version date is unchanged.
+- **Changed: \`POST /salary-runs/{id}/unapprove\` also clears the calculation** (2026-12-29). What the run reads, such as the employee's card, can have changed while it was approved, and it could be approved again with the figures from before. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` until the run is calculated again: \`:revert\`, \`:calculate\`, then \`:approve\`. Until then its payslips show the amounts of the previous calculation, with \`calculation_breakdown\` null. The MCP tool \`gnubok_unapprove_salary_run\` does the same. The API version date is unchanged.
 
 ### Journal entries: the number a verifikat had before the move (2026-12)
 
 - **New: \`source_voucher_series\` and \`source_voucher_number\` on \`GET /journal-entries\` and \`GET /journal-entries/{id}\`** (2026-12-29): the series and number an imported verifikat had in the system it came from, beside the ones it has here. \`GET /journal-entries\` takes both as filters. \`?fiscal_period_id=<id>\` read to the last page gives the original number of every verifikat an import booked in the year against its \`id\`, for example to link its documents. The numbers restart every fiscal year. Both fields are \`null\` on a verifikat with no original number, such as one booked in Accounted.
 - **Docs: \`status\` can be \`reversed\` on both endpoints.** They always answered it, and \`GET /journal-entries\` now takes it as a filter too.
 - Additive; the API version date is unchanged.
+
+### Payroll: an employee insured in another country, A1 certificate (2026-12)
+
+- **New: \`foreign_social_insurance_from\` and \`foreign_social_insurance_to\` on \`POST /employees\` and \`PATCH /employees/{id}\`** (2026-12-29). The first and last day of the A1 certificate of somebody who works in Sweden and is insured in another EU or EEA country or Switzerland. An employee has both dates or neither: a request that would leave one without the other answers \`400\`, so a \`PATCH\` with only the end date renews a stored certificate, and \`null\` on both removes it. Pay for days it covers has no arbetsgivaravgifter and ordinary skatteavdrag, and the AGI declares it in ruta 131. The payslip's \`avgifter_category\` is then \`foreign_social_insurance\`, a new value. A payslip that also pays for time the certificate does not cover (a month covered in part, late hours or semesterersättning from before it) carries avgifter in full, and \`:calculate\` warns. Employee responses do not return the dates.
+- **New: \`a1_certificate_expired\` and \`a1_certificate_partly\` among the warnings of \`GET /salary-runs/{id}/review\`** (2026-12-29), neither blocking. Additive; the API version date is unchanged.
 
 ### Reconciliation: a skattekonto kept outside the books can be read (2026-12)
 

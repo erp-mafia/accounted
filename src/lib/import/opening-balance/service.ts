@@ -13,8 +13,9 @@
  *     the year's pointer, or a posted IB verifikat booked without one);
  *     correct: it must have one, and no bokslut may be posted on top;
  *   - lines: zero rows dropped, at least two left, no resultatkonto (class
- *     3-8), debit equals credit. The API doors additionally refuse class 0
- *     and 9 (balance sheet accounts only, as the roll-forward does);
+ *     3-8), debit equals credit. The API doors, and the dashboard for rows
+ *     entered by hand, additionally refuse class 0 and 9 (balance sheet
+ *     accounts only, as the roll-forward does);
  *   - BAS accounts the chart lacks are activated first;
  *   - the IB verifikat is posted through the engine (source_type
  *     opening_balance, series A) and linked to the year.
@@ -73,8 +74,9 @@ export interface OpeningBalanceOptions {
   dryRun?: boolean
   /**
    * Refuse class 0 and 9 accounts as well as class 3-8. The API doors set
-   * it: an IB holds balance sheet accounts (class 1-2) only. The dashboard's
-   * file import predates the rule and keeps its class 3-8 check.
+   * it, and the dashboard for rows entered by hand: an IB holds balance sheet
+   * accounts (class 1-2) only. The dashboard's file import predates the rule
+   * and keeps its class 3-8 check.
    */
   balanceSheetOnly?: boolean
 }

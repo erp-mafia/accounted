@@ -14,6 +14,8 @@ import { FileDropzone } from '@/components/ui/file-dropzone'
 
 interface OpeningBalanceUploadStepProps {
   onFileSelect: (file: File) => void
+  /** Go on to the rows with none filled in, for the person who has no file. */
+  onStartWithoutFile: () => void
   isLoading: boolean
   error: string | null
   /** Optional action rendered under the error text (e.g. route to the bank importer) */
@@ -22,6 +24,7 @@ interface OpeningBalanceUploadStepProps {
 
 export default function OpeningBalanceUploadStep({
   onFileSelect,
+  onStartWithoutFile,
   isLoading,
   error,
   errorAction,
@@ -78,6 +81,13 @@ export default function OpeningBalanceUploadStep({
             </>
           )}
         </FileDropzone>
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p className="text-sm text-muted-foreground">{t('ob_upload_by_hand')}</p>
+          <Button variant="outline" onClick={onStartWithoutFile} disabled={isLoading}>
+            {t('ob_upload_without_file')}
+          </Button>
+        </div>
 
         {/* Error */}
         {error && (

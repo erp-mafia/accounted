@@ -59,8 +59,8 @@ describe('loadRememberedFacts', () => {
     expect(result.facts[0]).toMatchObject({ fact_id: 'm-1', origin: null, client: null })
     const selects = findCalls('agent_memory', 'select').map((args) => args[0])
     expect(selects).toEqual([
-      'id, kind, content, relevance_score, created_at, created_by_user_id, origin, client',
-      'id, kind, content, relevance_score, created_at, created_by_user_id',
+      'id, kind, content, source_ref, is_pinned, relevance_score, created_at, created_by_user_id, origin, client',
+      'id, kind, content, source_ref, is_pinned, relevance_score, created_at, created_by_user_id',
     ])
   })
 

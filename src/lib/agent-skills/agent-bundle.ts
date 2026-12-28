@@ -10,7 +10,7 @@ import { loadCompanySkillRows, ownSkill } from './company-skills'
 import { loadProfileKnowledge } from './profile-knowledge'
 import type { Skill } from './types'
 import { buildArkivMap, type ArkivMap } from '@/lib/arkiv/map'
-import { loadRememberedFacts, type RememberedFact } from '@/lib/agent-context/remembered-facts'
+import { countGivenFacts, loadRememberedFacts, type RememberedFact } from '@/lib/agent-context/remembered-facts'
 import { creatorFields } from '@/lib/attribution/person-names'
 import { createLogger } from '@/lib/logger'
 
@@ -230,7 +230,7 @@ export async function loadAgentsOverview(supabase: SupabaseClient, companyId: st
     loadConnectionStates(supabase, companyId),
     supabase.from('company_facts').select('predicate').eq('company_id', companyId).eq('subject_kind', 'company').is('sys_to', null).neq('rank', 'deprecated').eq('status', 'confirmed').limit(500),
     supabase.from('agreements').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('status', 'active'),
-    supabase.from('agent_memory').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('is_active', true),
+    countGivenFacts(supabase, companyId),
     supabase.from('document_attachments').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('admission_state', 'admitted'),
     // Every tagged section once; each agent keeps those in its areas below.
     loadIndustrySections(supabase, profileIds, AREAS, false),
@@ -249,7 +249,7 @@ export async function loadAgentsOverview(supabase: SupabaseClient, companyId: st
     own_default: metas(effectiveKnowledge(OWN_AGENT_KNOWLEDGE, undefined)),
     facts: known.size,
     agreements: agreements.error ? 0 : agreements.count ?? 0,
-    remembered: remembered.error ? 0 : remembered.count ?? 0,
+    remembered: remembered ?? 0,
     documents: documents.error ? 0 : documents.count ?? 0,
     agents: REGISTRY_SKILLS.map(({ id }) => {
       const def = AGENTS[id]

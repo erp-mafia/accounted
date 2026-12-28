@@ -39,7 +39,7 @@ export const salaryRunsReviewGet = defineOperation({
       "After gnubok_calculate_salary_run and before approval: summarise for the person what changed and what to look at (\"3 changes worth a look, all explained; Anna has no bank account\").",
     doNotUseFor: "A payslip's lines: gnubok_get_salary_run. The month's steps: gnubok_get_payroll_cycle.",
     pitfalls: [
-      'Read it after calculating: an uncalculated payslip carries the blocking warning not_calculated and gross 0.',
+      'Read it after calculating: an uncalculated payslip carries the blocking warning not_calculated, and its amounts are 0 or those of the previous calculation.',
       'A reason explains, it does not price: the amounts are on the payslip lines.',
       'The checked mark is a person\'s; there is no tool to set it.',
     ],

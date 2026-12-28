@@ -42,6 +42,8 @@ function fakeSupabase(tables: Record<string, Handler>) {
   return { client: mock.supabase as unknown as SupabaseClient, calls, tablesRead: () => [...new Set(mock.tables())] }
 }
 
+const savedFacts = (count: number) => Array.from({ length: count }, (_, i) => ({ id: `fact-${i}`, content: `Fact ${i}`, source_ref: null, is_pinned: false }))
+
 const filtered = (call: Call, method: string, column: string, value?: unknown) =>
   call.ops.some((op) => op.method === method && op.args[0] === column && (value === undefined || op.args[1] === value))
 
@@ -126,7 +128,7 @@ function tables(over: Record<string, Handler> = {}): Record<string, Handler> {
     document_attachments: { count: 86 },
     customers: { count: 38 },
     suppliers: { count: 64 },
-    agent_memory: { count: 23 },
+    agent_memory: { data: savedFacts(23) },
     agent_profiles: { data: { vertical_atoms: ['vertical/retired', 'vertical/konsult-it'], modifier_atoms: null } },
     agent_atom_registry: { data: REGISTRY },
     company_skills: { data: [] },
@@ -1369,7 +1371,7 @@ describe('loadAgentPicture: the whole answer', () => {
 describe('loadAgentActivity', () => {
   it('counts today\'s calls per connection by the Stockholm day and keeps each one\'s last call', async () => {
     const { client, calls } = fakeSupabase({
-      agent_memory: { count: 7 },
+      agent_memory: { data: savedFacts(7) },
       company_questions: { data: [{ actor_id: 'a', actor_label: 'Claude (Anthropic)' }] },
       pending_operations: { data: [{ actor_id: 'a', actor_label: 'Claude (Anthropic)' }] },
       event_log: {
@@ -1397,7 +1399,7 @@ describe('loadAgentActivity', () => {
       },
       work: { by_connection: { a: { questions: 1, proposals: 1 } }, by_label: {} },
     })
-    // One read of the log, one count of the memory, and the day's questions and proposals.
+    // One read of the log, one of the memory, and the day's questions and proposals.
     expect(calls.map((c) => c.table).sort()).toEqual(['agent_memory', 'company_questions', 'event_log', 'pending_operations'])
     for (const table of ['company_questions', 'pending_operations']) {
       const work = calls.find((c) => c.table === table)!
@@ -1434,7 +1436,7 @@ describe('loadAgentActivity', () => {
   })
 
   it('says the day\'s work is unknown when it cannot be read, and still answers the log', async () => {
-    const { client } = fakeSupabase({ event_log: { data: [{ created_at: '2026-03-02T08:00:00.000Z', actor_id: 'a' }] }, agent_memory: { count: 1 }, pending_operations: { error: { message: 'boom' } } })
+    const { client } = fakeSupabase({ event_log: { data: [{ created_at: '2026-03-02T08:00:00.000Z', actor_id: 'a' }] }, agent_memory: { data: savedFacts(1) }, pending_operations: { error: { message: 'boom' } } })
     const activity = await loadAgentActivity(client, COMPANY, NOW)
     expect(activity.work).toBeNull()
     expect(activity.actors.a.calls_today).toBe(1)
