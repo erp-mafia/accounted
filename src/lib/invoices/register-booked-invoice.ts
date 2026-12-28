@@ -1123,6 +1123,9 @@ export async function registerBookedInvoice(
       vat_amount_sek: plan.vatAmountSek,
       total: plan.total,
       total_sek: plan.totalSek,
+      // Issued elsewhere: it asks for its own total, never for the whole kronor
+      // of the company's setting, which a row without a choice gets.
+      ore_rounding: false,
       vat_rate: plan.vatRate,
       vat_treatment: plan.vatTreatment,
       moms_ruta: plan.momsRuta,

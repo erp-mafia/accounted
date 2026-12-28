@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { mapSalesInvoice, mapSupplierInvoice } from '../entity-mapper'
+import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { mapFortnoxToSalesInvoice } from '@/lib/providers/fortnox/mapper'
 import type { SalesInvoiceDto, SupplierInvoiceDto, InvoiceStatusCode, PartyDto } from '@/lib/providers/dto'
+import type { Invoice } from '@/types'
 
 /**
  * Guards the status/paid consistency hardening in mapSupplierInvoice: the
@@ -276,6 +278,41 @@ describe('mapSalesInvoice: a part-paid open invoice is partially_paid', () => {
     expect(inv.status).toBe('credited')
     expect(inv.paid_amount).toBe(0)
     expect(inv.paid_at).toBeNull()
+  })
+})
+
+/**
+ * The customer holds the source system's document, and pays what it asks for.
+ * Left without a choice of its own, the stored invoice took the company's
+ * öresavrundning: its page, the list and a reminder then asked for 688 kr on
+ * an invoice of 687.50 kr.
+ */
+describe('mapSalesInvoice: an issued invoice asks for the total its own document states', () => {
+  const asks = (row: Record<string, unknown>, companyRounds: boolean) =>
+    getAmountToPay(row as unknown as Invoice, { ore_rounding: companyRounds }).toPay
+
+  it.each(['sent', 'booked', 'overdue', 'cancelled'] as InvoiceStatusCode[])(
+    'lifecycle %s: 687.50 also when the company rounds its own invoices',
+    (status) => {
+      const row = mapSales({ status, total: 687.5 })
+      expect(row.ore_rounding).toBe(false)
+      expect(asks(row, true)).toBe(687.5)
+    },
+  )
+
+  it('one that is paid, and a credit note', () => {
+    expect(mapSales({ status: 'paid', paid: true, balance: 0, total: 687.5 }).ore_rounding).toBe(false)
+    const credit = makeSalesDto({ status: 'credited', total: 687.5 })
+    credit.invoiceTypeCode = '381'
+    const row = mapSalesInvoice(credit, 'user-1', 'company-1', 'customer-1').invoice
+    expect(asks(row, true)).toBe(-687.5)
+  })
+
+  it('a draft has asked nobody yet: issued here, it rounds as the company does', () => {
+    const row = mapSales({ status: 'draft', total: 687.5 })
+    expect(row.ore_rounding).toBeNull()
+    expect(asks(row, true)).toBe(688)
+    expect(asks(row, false)).toBe(687.5)
   })
 })
 
