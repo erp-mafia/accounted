@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import {
   createQueuedMockSupabase,
   createMockRequest,
+  createTableMockSupabase,
   parseJsonResponse,
 } from '@/tests/helpers'
 
@@ -507,5 +508,17 @@ describe('GET /api/salary/runs', () => {
       await GET(createMockRequest('/api/salary/runs'), { params: Promise.resolve({}) } as never),
     )
     expect(open.body.extra_runs).toBe(true)
+  })
+
+  it('lists the runs when it cannot be read whether their salaries have gone out', async () => {
+    const runs = [{ id: 'run-1', status: 'booked' }]
+    const { supabase, findCalls } = createTableMockSupabase({ salary_runs: { data: runs }, payment_orders: { error: { message: 'boom' } } })
+    authed(supabase)
+    const { status, body } = await parseJsonResponse<{ data: unknown[] }>(
+      await GET(createMockRequest('/api/salary/runs'), { params: Promise.resolve({}) } as never),
+    )
+    expect(findCalls('payment_orders', 'select')).not.toEqual([])
+    expect(status).toBe(200)
+    expect(body.data).toEqual(runs)
   })
 })

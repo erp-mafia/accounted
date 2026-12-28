@@ -28,6 +28,7 @@ function run(overrides: Partial<CycleRun> = {}): CycleRun {
     roster_rows: 1,
     uncalculated_rows: 0,
     payslips: { sent: 0, failed: 0 },
+    salaries_not_paid_out: 0,
     agi_filed: false,
     ...overrides,
   }
@@ -124,6 +125,34 @@ describe('buildPayrollCycle', () => {
     const cycle = buildPayrollCycle(facts({ today: '2026-12-28', runs: [run({ status: 'paid', calculation_params: {}, payslips: { sent: 4, failed: 0 } })] }))
     expect(stateOf(cycle)).toMatchObject({ approve: 'done', pay: 'done', payslips: 'done', agi: 'current', book: 'upcoming' })
     expect(cycle.next_step).toBe('agi')
+  })
+
+  describe('while the payment of a salary is stopped', () => {
+    const stopped = { calculation_params: {}, payslips: { sent: 4, failed: 0 }, salaries_not_paid_out: 1 }
+
+    it.each(['paid', 'booked'])('a %s run is still to pay, and the AGI, which has its day, comes first', (status) => {
+      const cycle = buildPayrollCycle(facts({ today: '2026-12-28', runs: [run({ ...stopped, status })] }))
+      expect(stateOf(cycle)).toMatchObject({ pay: 'attention', agi: 'current' })
+      expect(cycle.next_step).toBe('agi')
+      expect(cycle.run?.salaries_not_paid_out).toBe(1)
+    })
+
+    it('once the AGI is filed the pay is next, and a run marked paid is booked after it', () => {
+      const cycle = buildPayrollCycle(facts({ today: '2026-12-28', runs: [run({ ...stopped, status: 'paid', agi_filed: true })] }))
+      expect(stateOf(cycle)).toMatchObject({ pay: 'attention', book: 'upcoming' })
+      expect(cycle.next_step).toBe('pay')
+    })
+
+    it('an approved run with only the pay left before it is booked: the pay is next, and attention before its day too', () => {
+      const cycle = buildPayrollCycle(facts({ today: '2026-12-21', runs: [run({ ...stopped, status: 'approved', agi_filed: true })] }))
+      expect(stateOf(cycle)).toMatchObject({ pay: 'attention', book: 'upcoming' })
+      expect(cycle.next_step).toBe('pay')
+    })
+
+    it('a month booked with its AGI filed leaves the checklist all the same', () => {
+      const cycle = buildPayrollCycle(facts({ today: '2027-01-14', runs: [run({ ...stopped, status: 'booked', agi_filed: true })] }))
+      expect(cycle.period).toEqual({ period_year: 2027, period_month: 1 })
+    })
   })
 
   it('a payslip that failed to reach someone keeps the step open', () => {

@@ -17384,6 +17384,7 @@
     "status_corrected": "Rättad",
     "th_employees": "Anställda",
     "run_payout_note": "utbetalning {date}",
+    "run_payments_stopped": "{count, plural, one {# betalning stoppad} other {# betalningar stoppade}}",
     "show_all_runs": "Visa alla ({count})",
     "runs_load_failed": "Kunde inte hämta lönekörningarna"
   },

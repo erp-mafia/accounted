@@ -47,8 +47,6 @@ export function PayrollCycleSection({
   onStartRun: () => void
   canWrite: boolean
 }) {
-  const t = useTranslations('salary_cycle')
-  const locale = useLocale()
   const [cycle, setCycle] = useState<PayrollCycle | null>(null)
 
   useEffect(() => {
@@ -61,7 +59,14 @@ export function PayrollCycleSection({
     }
   }, [refreshKey])
 
-  if (!cycle) return null
+  return cycle && <PayrollCycleChecklist cycle={cycle} onStartRun={onStartRun} canWrite={canWrite} />
+}
+
+/** The checklist of a cycle that has been read. */
+export function PayrollCycleChecklist({ cycle, onStartRun, canWrite }: { cycle: PayrollCycle; onStartRun: () => void; canWrite: boolean }) {
+  const t = useTranslations('salary_cycle')
+  const tRuns = useTranslations('salary')
+  const locale = useLocale()
 
   const monthLabel = new Intl.DateTimeFormat(intlDateLocale(locale), { month: 'long', year: 'numeric' }).format(
     new Date(Date.UTC(cycle.period.period_year, cycle.period.period_month - 1, 15)),
@@ -85,6 +90,8 @@ export function PayrollCycleSection({
       case 'approve':
         return step.state === 'done' ? t('approve_done') : t('approve_by', { date })
       case 'pay':
+        // In the words of the list of runs below.
+        if (cycle.run && cycle.run.salaries_not_paid_out > 0) return tRuns('run_payments_stopped', { count: cycle.run.salaries_not_paid_out })
         return step.state === 'done' ? t('pay_done') : t('pay_on', { date })
       case 'payslips':
         return step.state === 'done' ? t('payslips_done') : t('payslips_open')
@@ -126,7 +133,8 @@ export function PayrollCycleSection({
           return (
             <li key={step.key} className="flex items-center gap-3 border-b-hairline py-2.5 text-[13px] leading-5 last:border-b-0">
               <Glyph state={step.state} />
-              <span className={cn('min-w-0 flex-1 truncate', step.state === 'upcoming' && 'text-foreground/80', step.state === 'done' && 'text-muted-foreground')}>
+              {/* On a phone one that needs attention wraps, to be read whole, where the others are cut. */}
+              <span className={cn('min-w-0 flex-1', step.state !== 'attention' && 'truncate', step.state === 'upcoming' && 'text-foreground/80', step.state === 'done' && 'text-muted-foreground')}>
                 <span className={cn(step.state !== 'done' && 'text-strong font-medium')}>{t(`step_${step.key}`)}</span>
                 <span className="text-muted-foreground"> · </span>
                 <span className="date-figures">{sentence(step)}</span>

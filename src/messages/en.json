@@ -17384,6 +17384,7 @@
     "status_corrected": "Corrected",
     "th_employees": "Employees",
     "run_payout_note": "payout {date}",
+    "run_payments_stopped": "{count, plural, one {# payment stopped} other {# payments stopped}}",
     "show_all_runs": "Show all ({count})",
     "runs_load_failed": "Could not load the payroll runs"
   },
