@@ -179,6 +179,8 @@ export type RegisterExpenseClaimResult =
         | 'INBOX_ITEM_PAIR_BOOKED'
       detail?: string
     }
+  /** A row, or the cost account, is the account the claim itself is credited on (planExpenseClaim). */
+  | { ok: false; code: 'LINE_ON_LIABILITY_ACCOUNT'; account: string; detail?: string }
   /** An earlier claim of the same inbox item has a posted verifikat the item does not name (standingClaimEntryOfItem). */
   | { ok: false; code: 'VOUCHER_POSTED_NOT_LINKED'; details: StandingClaimEntry; detail?: string }
   /** The claim and its verifikat stand, but their underlag was not settled on them. */
@@ -254,6 +256,15 @@ export async function planExpenseClaim(
     liability = '2820'
   }
   if (!claimantName) return { ok: false, code: 'CLAIMANT_REQUIRED' }
+
+  // The claim credits its liability account itself, once and with the whole
+  // amount, and the payout debits the same amount. Another row on that account
+  // moves what the books owe the person away from what they are paid: a cost
+  // row for the whole amount cancels the credit, and nothing is booked at all.
+  const takesLiabilityAccount = input.lines
+    ? input.lines.filter((l) => l.account_number === liability).length > 1
+    : input.expense_account === liability
+  if (takesLiabilityAccount) return { ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account: liability }
 
   // Custom lines: validate in claim currency before any conversion.
   if (input.lines) {
