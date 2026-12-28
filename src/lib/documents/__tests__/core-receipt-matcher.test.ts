@@ -37,6 +37,15 @@ describe('normalizeMerchantName', () => {
     expect(normalizeMerchantName('Telia AB')).toBe('telia')
   })
 
+  it.each([
+    ['Ekängens Gård AB', 'ekängens gård'],
+    ['Föräldraföreningen Ek. för.', 'föräldraföreningen'],
+    ['Stiftelsen Åhörab', 'stiftelsen åhörab'],
+    ['Föreningen för Ek', 'föreningen'],
+  ])('keeps a word that only starts or ends as a legal form does: %s', (name, key) => {
+    expect(normalizeMerchantName(name)).toBe(key)
+  })
+
   it('removes special characters but keeps Swedish letters', () => {
     expect(normalizeMerchantName('Café Överkås!')).toBe('café överkås')
   })
