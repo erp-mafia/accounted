@@ -520,7 +520,7 @@ describe('runSalaryCalculation: A1 certificate', () => {
       }
     })
 
-    it('counts no sjuklön sent in finished that the karensavdrag takes all of', async () => {
+    it('counts no sjuklön sent in finished for hourly pay that the karensavdrag takes all of', async () => {
       const sick = async (karens: number, over: Row, run: Row = {}) => {
         const seed = scenario({ ...FROM_OCTOBER, ...over })
         Object.assign(seed.salary_runs[0], { external_pay_lines: true, ...run })
@@ -536,8 +536,8 @@ describe('runSalaryCalculation: A1 certificate', () => {
       const byTheHour = { salary_type: 'hourly', monthly_salary: null, hourly_rate: 200 }
       expect(await sick(-1280, byTheHour)).toBe('foreign_social_insurance')
       expect(await sick(-1000, byTheHour)).toBe('standard')
-      expect(await sick(-1280, {}, SEPTEMBER)).toBe('foreign_social_insurance')
-      expect(await sick(-1000, {}, SEPTEMBER)).toBe('standard')
+      // Monthly pay: the karensavdrag can be made on the salary, and the row be an earlier sjukavdrag paid back.
+      expect(await sick(-1280, {}, SEPTEMBER)).toBe('standard')
     })
 
     it('reads sjuklön from day 15 sent in finished as pay for the days the run reads', async () => {
