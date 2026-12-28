@@ -327,7 +327,7 @@ export async function refundCreditNote(
     const { data, error } = await supabase
       .from('invoices')
       .select(
-        'id, total, paid_amount, credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, paid_amount, journal_entry_id, created_at)',
+        'id, total, paid_amount, credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total, paid_amount, journal_entry_id, created_at)',
       )
       .eq('id', creditNote.credited_invoice_id)
       .eq('company_id', companyId)

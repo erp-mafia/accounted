@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { fetchIssueBookedFacts } from '@/lib/bookkeeping/ledger-carried-sek'
 import { dbError } from '@/lib/errors/db-error'
+import { equalOre, roundOre } from '@/lib/money'
 import {
   creditNoteCreditUsed,
   type CreditNoteLink,
@@ -14,7 +15,9 @@ import {
  * invoice, link_invoice_to_voucher), keyed by credit note id. The
  * kundreskontra's own reading (creditNoteCreditUsed), so a set-off takes off
  * 1510 here what it does there: the öre the paid invoice's issue booked, and
- * the whole credit when it paid an invoice in another currency.
+ * the whole credit when it paid an invoice in another currency. One whose
+ * whole credit is used is used to its whole total, which is what the plan
+ * reads: 1 000,25 of a credit note that put 1 000 on 1510.
  *
  * The refund door and the credit note's page both plan the refund on it
  * (planCreditNoteRefund). Null when a row can not be read as kronor: nothing
@@ -43,7 +46,7 @@ export async function readCreditNoteCreditUsed(
     ...creditNotes.map((note) => note.id),
     ...links.map((link) => link.invoice_id),
   ])
-  return creditNoteCreditUsed(
+  const used = creditNoteCreditUsed(
     creditNotes.map((note) => ({
       ...note,
       credit_links: links.filter((link) => link.journal_entry_id === note.journal_entry_id),
@@ -51,4 +54,10 @@ export async function readCreditNoteCreditUsed(
     undefined,
     issueOre,
   )
+  for (const note of creditNotes) {
+    const total = roundOre(Number(note.total) || 0)
+    const ore = issueOre.get(note.id)?.ore
+    if (ore && equalOre(used.get(note.id) ?? 0, Math.abs(roundOre(total + ore)))) used.set(note.id, Math.abs(total))
+  }
+  return used
 }

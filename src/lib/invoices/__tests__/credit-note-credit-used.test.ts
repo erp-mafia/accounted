@@ -58,6 +58,16 @@ describe('readCreditNoteCreditUsed', () => {
       .toMatchObject({ ok: true, owed: 4700 })
   })
 
+  it('leaves nothing to pay back of a rounded credit whose whole 1510 paid another invoice', async () => {
+    // 1 000,25 issued, paid and credited as 1 000: the credit's 1 000 paid another invoice.
+    const rounded = { ...first, total: -1000.25 }
+    enqueue({ data: [setOff({ amount: 1000 })] })
+    enqueue({ data: [{ invoice_id: 'cn-1', sek: -1000, currency: 'SEK', total: -1000.25, deduction_total: 0, payments: [] }] })
+    const credit = (await readCreditNoteCreditUsed(supabase as never, 'company-1', [rounded]))!
+    expect(planCreditNoteRefund(rounded, { total: 1000.25, paid_amount: 1000.25, credit_notes: [rounded] }, credit))
+      .toMatchObject({ ok: false, code: 'CREDIT_NOTE_REFUND_NOTHING_OWED' })
+  })
+
   it('counts the whole credit when it paid an invoice in another currency', async () => {
     enqueue({ data: [setOff({ amount: 27.5, currency: 'EUR', payment_exchange_rate: 10.909091 })] })
     enqueue({ data: [] })

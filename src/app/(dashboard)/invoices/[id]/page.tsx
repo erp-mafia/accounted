@@ -1007,7 +1007,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               if (seq === fetchSeqRef.current) setCreditUsed(used)
             },
             // Not read: no refund is offered, as when the original is not.
-            () => {},
+            () => {
+              if (seq === fetchSeqRef.current) setCreditUsed(null)
+            },
           )
         }
         if (convertedRes?.data) {
