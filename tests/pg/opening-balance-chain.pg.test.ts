@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { roundOre } from '@/lib/money'
+import { insertAuthUser } from './fixtures'
 import {
   books,
   build,
+  markedOpeningBalance,
   ownOpeningBalance,
   post,
+  randomBooks,
   SCENARIOS,
   storno,
   yearOf,
@@ -14,11 +17,12 @@ import {
 import { getPool } from './setup'
 
 /**
- * A fiscal year without an IB verifikat of its own opens on the closing
- * balance of the year before it, as that year's own reports show it (ÅRL
- * 2 kap. 4 §: the opening balance of a year shall equal the closing balance of
- * the year just before it). compute_prior_opening_balances reads it from the
- * latest earlier year that has one of its own.
+ * Migration 20261229024700: a fiscal year without an IB verifikat of its own
+ * opens on the closing balance of the year before it, as that year's own
+ * reports show it (ÅRL 2 kap. 4 §: the opening balance of a year shall equal
+ * the closing balance of the year just before it).
+ * compute_prior_opening_balances reads it from the latest earlier year that
+ * has one of its own (prior_opening_balance_years).
  *
  * It added up every earlier verifikat in the app instead, with the EARLIEST
  * IB verifikat of each account, and took every later one for a restatement of
@@ -143,6 +147,15 @@ describe('a year without an opening balance of its own opens on the closing bala
     ])
   })
 
+  it.each(Array.from({ length: 16 }, (_, i) => i + 1))('answers the same on every path for random books %i', async (seed) => {
+    const b = await randomBooks(seed)
+    const days = [...b.years.flatMap((year) => [year.start, `${year.start.slice(0, 4)}-07-15`]), '2026-01-01']
+    for (const day of days) {
+      await opensOn(b.companyId, day)
+      await opensOn(b.companyId, day, { '6': 'P1' })
+    }
+  })
+
   it('opens a project on what was booked since an opening balance that is not split per project', async () => {
     const p1 = { '6': 'P1' }
     const b = await books(['2023', '2024', '2025'])
@@ -153,5 +166,64 @@ describe('a year without an opening balance of its own opens on the closing bala
     // 2024's own report opens the project at 0 and closes it at 300.
     expect(await opensOn(b.companyId, '2025-01-01', p1)).toEqual({ '1470': 300 })
     expect(await opensOn(b.companyId, '2025-01-01')).toEqual({ '1470': 390, '2099': -390 })
+  })
+})
+
+describe('prior_opening_balance_years', () => {
+  const FN = 'public.prior_opening_balance_years(uuid, date)'
+
+  it('starts from the latest earlier year that points at an opening balance, and names what opens each year', async () => {
+    const b = await books(['2022', '2023', '2024', '2025', '2026'])
+    const lines: Line[] = [['1930', 500], ['2081', -500]]
+    await ownOpeningBalance(b, '2022-01-01', lines)
+    const own = await ownOpeningBalance(b, '2023-01-01', lines)
+    const marked = await markedOpeningBalance(b, '2024-01-01', lines)
+    await markedOpeningBalance(b, '2025-01-01', lines)
+    await markedOpeningBalance(b, '2025-01-01', lines)
+    const read = async (day: string) => {
+      const { rows } = await getPool().query(
+        `SELECT period_start::text AS start, period_end::text AS "end", opening_entry_id AS opens, points_at
+         FROM public.prior_opening_balance_years($1, $2) ORDER BY period_start`,
+        [b.companyId, day],
+      )
+      return rows
+    }
+
+    expect(await read('2026-01-01')).toEqual([
+      { start: '2023-01-01', end: '2023-12-31', opens: own, points_at: true },
+      { start: '2024-01-01', end: '2024-12-31', opens: marked, points_at: false },
+      { start: '2025-01-01', end: '2025-12-31', opens: null, points_at: false },
+    ])
+    // A year the day lies inside is one of them; the year the day opens is not.
+    expect((await read('2023-01-02')).map((year) => year.start)).toEqual(['2023-01-01'])
+    expect((await read('2023-01-01')).map((year) => year.start)).toEqual(['2022-01-01'])
+    expect(await read('2022-01-01')).toEqual([])
+  })
+
+  it('answers a member for their own company and no one else', async () => {
+    const b = await books(['2024', '2025'])
+    const asUser = async (userId: string) => {
+      const client = await getPool().connect()
+      try {
+        await client.query('BEGIN')
+        await client.query(`SELECT set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: userId, role: 'authenticated' })])
+        await client.query('SET LOCAL ROLE authenticated')
+        const { rows } = await client.query('SELECT * FROM public.prior_opening_balance_years($1, $2)', [b.companyId, '2026-01-01'])
+        return rows.length
+      } finally {
+        await client.query('ROLLBACK').catch(() => {})
+        client.release()
+      }
+    }
+    expect(await asUser(b.userId)).toBe(2)
+    expect(await asUser(await insertAuthUser())).toBe(0)
+
+    const { rows } = await getPool().query(
+      `SELECT has_function_privilege('anon', $1::regprocedure, 'EXECUTE') AS anon,
+              has_function_privilege('authenticated', $1::regprocedure, 'EXECUTE') AS authenticated,
+              has_function_privilege('service_role', $1::regprocedure, 'EXECUTE') AS service_role`,
+      [FN],
+    )
+    expect(rows).toEqual([{ anon: false, authenticated: true, service_role: true }])
   })
 })

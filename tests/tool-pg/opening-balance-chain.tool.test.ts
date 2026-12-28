@@ -1,38 +1,69 @@
 /**
  * A fiscal year without an IB verifikat of its own opens on the closing
  * balance of the year before it, as that year's own reports show it (ÅRL
- * 2 kap. 4 §), through the app's reports on a real PostgREST.
+ * 2 kap. 4 §), through the app's reports on a real PostgREST
+ * (migration 20261229024700).
  *
  * The books are those of tests/pg/opening-balance-chain.pg.test.ts, where the
- * figures are worked out by hand. Here the judge is the year before: its
- * saldobalans, its result carried to the form's closing account
+ * figures are worked out by hand, and random ones. Here the judge is the year
+ * before: its saldobalans, its result carried to the form's closing account
  * (validateBalanceContinuity reads generateTrialBalance and getOpeningBalances).
  */
 import { describe, expect, it } from 'vitest'
 import { validateBalanceContinuity } from '@/lib/reports/continuity-check'
 import { openingBalanceEntryId } from '@/lib/reports/opening-balances'
-import { build, SCENARIOS } from '@/tests/pg/opening-balance-chain-books'
+import { build, randomBooks, SCENARIOS, type Books } from '@/tests/pg/opening-balance-chain-books'
 import { createToolPgClient } from './client'
+
+interface Period {
+  id: string
+  period_start: string
+  opening_balance_entry_id: string | null
+}
+
+async function judge(b: Books): Promise<void> {
+  const client = createToolPgClient()
+  const { data, error } = await client
+    .from('fiscal_periods')
+    .select('id, period_start, opening_balance_entry_id')
+    .eq('company_id', b.companyId)
+    .order('period_start')
+  if (error) throw error
+  const periods = data as Period[]
+  const opensOn = new Map<string, string | null>()
+  for (const period of periods) {
+    opensOn.set(period.id, await openingBalanceEntryId(client, b.companyId, period))
+  }
+
+  let judged = 0
+  for (const period of periods) {
+    // A year with an IB verifikat of its own opens on that one.
+    if (opensOn.get(period.id)) continue
+    const check = await validateBalanceContinuity(client, b.companyId, period.id)
+    expect(check.discrepancies, period.period_start).toEqual([])
+    if (check.previous_period_name !== null) judged += 1
+  }
+  expect(judged).toBeGreaterThan(0)
+
+  // The database and the reports name the same verifikat for each year.
+  const { data: years, error: yearsError } = await client.rpc('prior_opening_balance_years', {
+    p_company_id: b.companyId,
+    p_period_start: '2100-01-01',
+  })
+  if (yearsError) throw yearsError
+  const named = years as Array<{ fiscal_period_id: string; opening_entry_id: string | null }>
+  expect(named.length).toBeGreaterThan(0)
+  for (const year of named) {
+    expect(year.opening_entry_id).toBe(opensOn.get(year.fiscal_period_id))
+  }
+}
 
 describe('a year opens on what the reports of the year before it close with', () => {
   it.each(SCENARIOS)('$name', async (scenario) => {
-    const b = await build(scenario)
-    const client = createToolPgClient()
-    const { data, error } = await client
-      .from('fiscal_periods')
-      .select('id, period_start, opening_balance_entry_id')
-      .eq('company_id', b.companyId)
-      .order('period_start')
-    if (error) throw error
+    await judge(await build(scenario))
+  })
 
-    let judged = 0
-    for (const period of data as Array<{ id: string; period_start: string; opening_balance_entry_id: string | null }>) {
-      // A year with an IB verifikat of its own opens on that one.
-      if (await openingBalanceEntryId(client, b.companyId, period)) continue
-      const check = await validateBalanceContinuity(client, b.companyId, period.id)
-      expect(check.discrepancies, period.period_start).toEqual([])
-      if (check.previous_period_name !== null) judged += 1
-    }
-    expect(judged).toBeGreaterThan(0)
+  it.each(Array.from({ length: 16 }, (_, i) => i + 1))('random books %i', async (seed) => {
+    await judge(await randomBooks(seed))
   })
 })

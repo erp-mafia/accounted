@@ -46,7 +46,7 @@ export interface UntransferredDiagnosis {
 
 /**
  * Untransferred prior-year results, scoped to periods before the imported
- * year: only those reach its opening balance (carried on the form's closing
+ * year: only those can reach its opening balance (carried on the form's closing
  * account, prior_opening_balance_lines), and an unscoped walk
  * repeated the same culprit under every year of a multi-year migration
  * (#2462). Checked against the ledger, not the file, so it also catches gaps

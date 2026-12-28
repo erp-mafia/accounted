@@ -6,7 +6,9 @@ import { findUnlinkedOpeningBalance, type UnlinkedOpeningBalance } from '@/lib/i
 /**
  * The year's IB verifikat, the entry a read of the year's movements leaves
  * out: the one the period points at, or its posted but unlinked one. The same
- * id getOpeningBalances reports, without reading the balances.
+ * id getOpeningBalances reports, without reading the balances. Its SQL twin is
+ * opening_entry_id of prior_opening_balance_years (20261229024700), which the
+ * derived opening balance of the years after is read by.
  */
 export async function openingBalanceEntryId(
   supabase: SupabaseClient,
@@ -24,7 +26,8 @@ export async function openingBalanceEntryId(
  * (O(accounts): typically ~50 rows). Falls back to a server-side
  * aggregate via the compute_prior_opening_balances RPC when no OB entry
  * is set, which returns one row per balance-sheet account (class 1-2)
- * regardless of how many prior journal lines there are.
+ * regardless of how many prior journal lines there are: the closing balance
+ * of the year before, as that year's own reports show it (ÅRL 2 kap. 4 §).
  *
  * Returns per-account debit/credit opening balances and the OB entry ID
  * (if any) so the caller can exclude it from period queries to prevent
@@ -55,8 +58,8 @@ export async function openingBalanceEntryId(
  * so the caller leaves it out of the period, and its lines open the accounts
  * the derived balances do not cover. On an account with earlier history the
  * verifikat restates the balance carried in and adds nothing, the same rule
- * the next year's derived IB applies (prior_opening_balance_lines,
- * effective_ib). `options.unlinked` hands in a lookup the caller already made
+ * the next year's derived IB applies (prior_opening_balance_lines, opened).
+ * `options.unlinked` hands in a lookup the caller already made
  * (null: looked up, none).
  */
 export async function getOpeningBalances(
@@ -124,7 +127,8 @@ export async function getOpeningBalances(
       balances.set(line.account_number, existing)
     }
   } else {
-    // Fallback: server-side aggregate of all prior posted/reversed lines.
+    // Fallback: server-side aggregate of the posted/reversed lines since the
+    // latest earlier year that points at an IB verifikat, that one included.
     // The RPC filters to balance-sheet accounts (class 1-2) and returns
     // one row per account. P&L accounts (class 3-8) reset to zero at each
     // year transition: their balances are absorbed into årets resultat

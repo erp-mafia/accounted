@@ -110,6 +110,11 @@ export async function storno(b: Books, originalId: string, lines: readonly Line[
   return id
 }
 
+/** What a workflow that fails after its posting does to the verifikat it posted. */
+export async function cancel(b: Books, entryId: string): Promise<void> {
+  await getPool().query('SELECT public.cancel_orphaned_entry($1, $2, $3)', [b.companyId, entryId, b.userId])
+}
+
 /** The year points at `entryId` as its opening balance. */
 export async function pointAt(b: Books, yearStart: string, entryId: string): Promise<void> {
   await getPool().query('UPDATE public.fiscal_periods SET opening_balance_entry_id = $2 WHERE id = $1', [yearOf(b, yearStart).id, entryId])
@@ -287,8 +292,7 @@ export const SCENARIOS: Scenario[] = [
     years: ['2023', '2024', '2025'],
     book: async (b) => {
       await post(b, '2023-03-01', sale(9))
-      const own = await ownOpeningBalance(b, '2024-01-01', [['1930', 500], ['2081', -500]])
-      await getPool().query(`UPDATE public.journal_entries SET status = 'cancelled' WHERE id = $1`, [own])
+      await cancel(b, await ownOpeningBalance(b, '2024-01-01', [['1930', 500], ['2081', -500]]))
       await post(b, '2024-04-01', sale(50))
     },
     opens: { '2025-01-01': { '1930': 550, '2081': -500, '2099': -50 } },
@@ -447,3 +451,89 @@ export const SCENARIOS: Scenario[] = [
     },
   },
 ]
+
+/** A repeatable random source (mulberry32). */
+function random(seed: number): () => number {
+  let a = seed
+  return () => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const BALANCE_ACCOUNTS = ['1510', '1930', '1940', '2081', '2440', '2893', '2099', '2010', '2069']
+const RESULT_ACCOUNTS = ['3001', '5010', '6110']
+
+/**
+ * Five years of books nobody thought of, the same for a seed on every run:
+ * opening balances of their own that chain with nothing, some reversed or
+ * cancelled while the year points at them; marked ones, alone, in pairs and
+ * with a result line; stornos in the same year and in later ones, of stornos,
+ * and of verifikat that stay posted; verifikat dated in another year than the
+ * one they are booked in; a year missing. The last year has no opening
+ * balance of either kind, so there is always one to judge.
+ */
+export async function randomBooks(seed: number): Promise<Books> {
+  const next = random(seed)
+  const chance = (p: number) => next() < p
+  const pick = <T>(of: readonly T[]): T => of[Math.floor(next() * of.length)]
+  const calendar = ['2021', '2022', '2023', '2024', '2025']
+  const missing = chance(0.25) ? pick(['2022', '2023']) : null
+  const form = pick(['aktiebolag', 'aktiebolag', 'enskild_firma', 'ideell_forening'] as const)
+  const b = await books(calendar.filter((year) => year !== missing), form)
+
+  /** Balanced lines on `accounts`, a third of them tagged with a project. */
+  const lines = (accounts: readonly string[]): Line[] => {
+    const ore = accounts.map(() => (chance(0.5) ? 1 : -1) * Math.ceil(next() * 1_000_000))
+    ore[0] = -ore.slice(1).reduce((sum, amount) => sum + amount, 0)
+    return accounts.map((account, i): Line => [account, ore[i] / 100, chance(0.3) ? { '6': pick(['P1', 'P2']) } : {}])
+  }
+  const some = (of: readonly string[], count: number): string[] => {
+    const left = [...of]
+    return Array.from({ length: count }, () => left.splice(Math.floor(next() * left.length), 1)[0])
+  }
+  const opening = () => lines(some(BALANCE_ACCOUNTS, 2 + Math.floor(next() * 3)))
+  const dayIn = (year: FiscalYear, from = 0) => {
+    const month = Math.max(from, 1 + Math.floor(next() * 12))
+    return `${year.start.slice(0, 4)}-${String(month).padStart(2, '0')}-15`
+  }
+
+  const last = b.years[b.years.length - 1]
+  for (const [index, year] of b.years.entries()) {
+    if (year !== last) {
+      const kind = next()
+      if (kind < 0.4) {
+        const openingLines = opening()
+        const own = await ownOpeningBalance(b, year.start, openingLines)
+        if (chance(0.2)) await storno(b, own, openingLines, chance(0.5) ? year.start : dayIn(year))
+        else if (chance(0.1)) await cancel(b, own)
+      }
+      if (kind < 0.1 || (kind >= 0.4 && kind < 0.75)) await markedOpeningBalance(b, year.start, opening())
+      if (kind >= 0.4 && kind < 0.48) await markedOpeningBalance(b, year.start, opening())
+      if (kind >= 0.7 && kind < 0.8) {
+        await markedOpeningBalance(b, year.start, lines([...some(BALANCE_ACCOUNTS, 2), pick(RESULT_ACCOUNTS)]))
+      }
+    }
+    for (let i = 1 + Math.floor(next() * 3); i > 0; i -= 1) {
+      const booked = lines([...some(BALANCE_ACCOUNTS, 2), ...(chance(0.6) ? [pick(RESULT_ACCOUNTS)] : [])])
+      const day = dayIn(year)
+      const original = await post(b, day, booked)
+      if (!chance(0.4)) continue
+      const later = pick(b.years.slice(index))
+      const on = later === year ? dayIn(year, Number(day.slice(5, 7))) : dayIn(later)
+      const mirrored = booked.map(([account, net, dimensions]): Line => [account, -net, dimensions])
+      if (chance(0.2)) {
+        await post(b, on, mirrored, { sourceType: 'storno', reversesId: original })
+      } else {
+        const reversal = await storno(b, original, booked, on)
+        if (chance(0.25)) await storno(b, reversal, mirrored, on)
+      }
+    }
+    if (chance(0.2)) {
+      await post(b, dayIn(pick(b.years.filter((other) => other !== year))), lines(some(BALANCE_ACCOUNTS, 2)), { bookedIn: year.start })
+    }
+  }
+  return b
+}
