@@ -196,7 +196,7 @@ export function writeDownsOnHoldingsWarnings(writeDowns: ReadonlyMap<string, Hol
         : []),
       ...(of.allSold
         ? [
-            told('allt som stod kvar på ett konto med nedskrivna innehav har sålts, tagits ut eller betalats, och noten räknar med att nedskrivningen följde med. Finns något av det kvar, till exempel ett innehav som är nedskrivet till noll eller en fordran som inte är betald i sin helhet, ska det stå kvar i noten (ÅRL 5 kap. 8 §). Boka i så fall om nedskrivningen till ett eget konto för ackumulerade nedskrivningar, till exempel 1358 eller 1389, med datum i räkenskapsåret.'),
+            told('allt som stod kvar på ett konto med nedskrivna innehav har sålts, tagits ut eller betalats, och noten räknar med att nedskrivningen följde med. Finns något av det kvar, till exempel ett innehav som är nedskrivet till noll eller en fordran som inte är betald i sin helhet, ska det stå kvar i noten (ÅRL 5 kap. 8 §). Bokför i så fall om nedskrivningen till ett eget konto för ackumulerade nedskrivningar, till exempel 1358 eller 1389, med datum i räkenskapsåret.'),
           ]
         : []),
       ...(of.unsettled.length > 0

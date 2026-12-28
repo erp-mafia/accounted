@@ -134,7 +134,7 @@ export const maxDuration = 800
 const EXTENSION_FEATURE_FLAGS: Record<string, { envVar: string; disabledMessage: string }> = {
   skatteverket: {
     envVar: 'SKATTEVERKET_ENABLED',
-    disabledMessage: 'Skatteverket-integrationen är inte aktiverad i denna miljö.',
+    disabledMessage: 'Kopplingen till Skatteverket är inte aktiverad i den här installationen.',
   },
 }
 

@@ -77,7 +77,7 @@ async function save(selections: unknown, chart: unknown = []) {
 }
 async function liability(account: string) {
   await client.query(`INSERT INTO chart_of_accounts(company_id,user_id,account_number,account_name,account_class,account_group,account_type,normal_balance)
-    VALUES($1,$2,$3,'Skuld företagskort',2,$4,'liability','credit')`, [owner.companyId, owner.userId, account, account.slice(0, 2)])
+    VALUES($1,$2,$3,'Skuld på företagskort',2,$4,'liability','credit')`, [owner.companyId, owner.userId, account, account.slice(0, 2)])
 }
 async function row(uid: string) {
   return (await client.query(`SELECT id, ledger_account, kind, iban, bank_connection_id, card_issuer, card_last4, is_primary

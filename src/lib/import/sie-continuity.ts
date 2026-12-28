@@ -453,7 +453,7 @@ export function continuityNotices(input: {
     } else {
       warnings.push(
         `Ingående balans följer föregående års utgående balans och skiljer sig från filens ingående balans på ${count} ` +
-          `${accounts} (sammanlagt ${amount}). Stäm av mot källsystemet.`,
+          `${accounts} (sammanlagt ${amount}). Stäm av mot det gamla programmet.`,
       )
       notices.push(makeNotice('sie_ib_differs_from_file', 'action', { count, amount }))
     }
@@ -496,14 +496,14 @@ export function continuityWarnings(
   } else if (continuity.differences.length > 0 && continuity.bookedOpeningBalance) {
     lines.push(
       `Filens ingående balans bokförs inte: räkenskapsåret har redan en bokförd ingående balans (verifikation ${continuity.bookedOpeningBalance.voucher}). ` +
-        `Den skiljer sig från filen på ${accountList(continuity.differences)}. Stäm av mot källsystemet innan importen; ` +
+        `Den skiljer sig från filen på ${accountList(continuity.differences)}. Stäm av mot det gamla programmet innan importen; ` +
         'är det filens ingående balans som stämmer, korrigera den bokförda.',
     )
   } else if (continuity.differences.length > 0) {
     lines.push(
       'Filens ingående balans bokförs inte: företaget har redan bokföring fram till räkenskapsårets slut, så året ' +
         `öppnar på föregående års utgående balans. Den skiljer sig från filen på ${accountList(continuity.differences)}. ` +
-        'Stäm av mot källsystemet innan importen.',
+        'Stäm av mot det gamla programmet innan importen.',
     )
   }
   if (continuity.noVouchers) {
@@ -515,7 +515,7 @@ export function continuityWarnings(
   if (!continuity.carriedForward && continuity.sourceEdits.length > 0) {
     lines.push(
       `Filens ingående balans skiljer sig från föregående års utgående balans i samma fil på ${accountList(continuity.sourceEdits)}: ` +
-        'den har troligen ändrats för hand i källsystemet.',
+        'den har troligen ändrats för hand i det gamla programmet.',
     )
   }
   return lines

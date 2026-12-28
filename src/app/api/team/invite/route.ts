@@ -137,7 +137,7 @@ export async function POST(request: NextRequest) {
       .eq('user_id', (profile as { id: string }).id)
       .maybeSingle()
     if (existingMember) {
-      return NextResponse.json({ error: 'Denna person är redan medlem.' }, { status: 409 })
+      return NextResponse.json({ error: 'Personen är redan medlem.' }, { status: 409 })
     }
   }
 

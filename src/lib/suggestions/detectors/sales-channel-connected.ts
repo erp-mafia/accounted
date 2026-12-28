@@ -1,6 +1,6 @@
 /**
- * "Slå på Kassa och webbshop?": a till (kassasystem) or a webshop is
- * connected while the company has Kassa och webbshop switched off.
+ * "Slå på Kassa och webbutik?": a till (kassasystem) or a webshop is
+ * connected while the company has Kassa och webbutik switched off.
  *
  * Wakes on pos.connected (lib/pos-sales/service.ts connectPosVenue) and on
  * the webshop connections' events (shopify.connected, woocommerce.connected,
@@ -32,7 +32,7 @@ const CHANNEL_BY_EVENT: Partial<Record<CoreEventType, Channel>> = {
 
 const FIRST_SENTENCE: Record<Channel, string> = {
   pos: 'Du har kopplat ett kassasystem.',
-  webshop: 'Du har kopplat en webbshop.',
+  webshop: 'Du har kopplat en webbutik.',
 }
 
 export const salesChannelConnectedDetector: Detector<Subject> = {
@@ -45,7 +45,7 @@ export const salesChannelConnectedDetector: Detector<Subject> = {
   condition: (ctx, subject) => packageIsOff(ctx, subject.packageId),
   propose: (subject) =>
     enablePackageProposal(subject.packageId, {
-      reason: `${FIRST_SENTENCE[subject.channel]} Med Kassa och webbshop hämtas försäljningen in och bokförs med underlag.`,
+      reason: `${FIRST_SENTENCE[subject.channel]} Med Kassa och webbutik hämtas försäljningen in och bokförs med underlag.`,
       rank: SUGGESTION_RANKS.enableSalesChannels,
     }),
 }

@@ -193,7 +193,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       const emp = sre.employee
       if (emp?.f_skatt_status === 'not_verified') {
         fskattWarnings.push(
-          `${emp.first_name} ${emp.last_name}: F-skatt ej verifierad: 30% skatteavdrag och fulla avgifter tillämpas (f-skatt.md)`,
+          `${emp.first_name} ${emp.last_name}: F-skatten är inte kontrollerad: 30 % skatteavdrag och fulla avgifter tillämpas`,
         )
       }
     }

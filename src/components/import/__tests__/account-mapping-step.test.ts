@@ -375,7 +375,7 @@ describe('AccountMappingStep reverse-charge basis on a separate pair (crm#1096)'
       providerVatTreatment: 'reverse_charge_eu_services',
     })])
     expect(coded).toContain(
-      'Momskod i källsystemet: ITEU. Den används inte: 8 verifikat på kontot redovisar underlaget för omvänd moms på ett separat kontopar (4535, 4599), så momskoden skulle räkna de inköpen två gånger.',
+      'Momskod i det gamla programmet: ITEU. Den används inte: 8 verifikat på kontot redovisar underlaget för omvänd moms på ett separat kontopar (4535, 4599), så momskoden skulle räkna de inköpen två gånger.',
     )
 
     const labelled = render([row('6545', 'Inköp tjänster utanför EU 25%')])
@@ -401,7 +401,7 @@ describe('AccountMappingStep reverse-charge basis on a separate pair (crm#1096)'
 
     // A code nothing could translate still says so.
     const unreadable = render([row('5420', 'Programvaror', { providerVatCode: 'XYZ', providerVatTreatment: null })])
-    expect(unreadable).toContain('Momskod i källsystemet: XYZ. Den gick inte att tolka och kontonamnet ger ingen ledtråd')
+    expect(unreadable).toContain('Momskod i det gamla programmet: XYZ. Den gick inte att tolka och kontonamnet ger ingen ledtråd')
     expect(unreadable).not.toContain(PAIR_NOTE)
 
     // A code that is applied and reports elsewhere (trepartshandel, ruta 37) is in use.
@@ -410,7 +410,7 @@ describe('AccountMappingStep reverse-charge basis on a separate pair (crm#1096)'
       providerVatTreatment: 'triangulation_eu_goods',
       defaultVatTreatment: 'triangulation_eu_goods',
     })])
-    expect(applied).toContain('Momskod i källsystemet: 37')
+    expect(applied).toContain('Momskod i det gamla programmet: 37')
     expect(applied).not.toContain('Den används inte')
     expect(applied).not.toContain(PAIR_NOTE)
   })

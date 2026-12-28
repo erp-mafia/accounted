@@ -51,9 +51,9 @@ export type AccrualReplanRefusal =
 
 const REPLAN_REFUSAL_SV: Record<AccrualReplanRefusal, string> = {
   accrued_cost:
-    'En upplupen kostnad bokas på varje månads sista dag före fakturan och planeras inte om. Kreditera fakturan och registrera om den för en annan period.',
+    'En upplupen kostnad bokförs på varje månads sista dag före fakturan och planeras inte om. Kreditera fakturan och registrera om den för en annan period.',
   accrued_income:
-    'En upplupen intäkt bokas på varje månads sista dag före fakturan och planeras inte om. Kreditera fakturan och skapa en ny för en annan period.',
+    'En upplupen intäkt bokförs på varje månads sista dag före fakturan och planeras inte om. Kreditera fakturan och skapa en ny för en annan period.',
   nothing_pending: 'Alla månader är redan bokförda, så det finns inget kvar att planera om.',
   end_before_posted: 'Det nya slutdatumet ligger före en månad som redan är bokförd.',
   end_before_start: 'Slutdatumet ligger före periodens start.',

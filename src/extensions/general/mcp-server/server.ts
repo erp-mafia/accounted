@@ -3626,7 +3626,7 @@ async function stagedAccountLabel(
 
 function assertSkatteverketEnabled(): void {
   if (!isSkatteverketEnabled()) {
-    const err = new Error('Skatteverket-integrationen är inte aktiverad i denna miljö.') as Error & { code: string }
+    const err = new Error('Kopplingen till Skatteverket är inte aktiverad i den här installationen.') as Error & { code: string }
     err.code = 'EXTENSION_DISABLED'
     throw err
   }
@@ -13260,7 +13260,7 @@ export const tools: McpTool[] = [
             ? stagedTitle('confirm_sales_order')`Bekräfta kundorder ${label}`
             : action === 'cancel'
               ? stagedTitle('cancel_sales_order')`Makulera kundorder ${label}`
-              : stagedTitle('reopen_sales_order')`Återöppna kundorder ${label}`,
+              : stagedTitle('reopen_sales_order')`Öppna kundorder ${label} igen`,
         params: { sales_order_id: order.id, action },
         preview: {
           sales_order_id: order.id,
@@ -18235,7 +18235,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'bulk_book_inbox_items',
-        title: stagedTitle('bulk_book_inbox_items')`Bulkbokför ${bookable.length} underlag`,
+        title: stagedTitle('bulk_book_inbox_items')`Bokför ${bookable.length} underlag`,
         params: {
           // Stage only the bookable items: the executor re-checks each and
           // skips any that changed state between staging and approval.
@@ -18427,7 +18427,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'link_invoice_voucher',
-        title: stagedTitle('link_invoice_voucher')`Länka verifikat ${voucherLabel} → faktura ${invoiceNumberOf(invoice) ?? stagedTitle('no_number')`utan nummer`}${shareNote}`,
+        title: stagedTitle('link_invoice_voucher')`Koppla verifikat ${voucherLabel} → faktura ${invoiceNumberOf(invoice) ?? stagedTitle('no_number')`utan nummer`}${shareNote}`,
         params: amount != null
           ? { invoice_id: invoiceId, journal_entry_id: journalEntryId, notes, amount }
           : { invoice_id: invoiceId, journal_entry_id: journalEntryId, notes },
@@ -18828,7 +18828,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'link_supplier_invoice_voucher',
-        title: stagedTitle('link_supplier_invoice_voucher')`Länka verifikat ${voucherLabel} → leverantörsfaktura ${invoice.supplier_invoice_number ?? stagedTitle('no_number')`utan nummer`}${shareNote}`,
+        title: stagedTitle('link_supplier_invoice_voucher')`Koppla verifikat ${voucherLabel} → leverantörsfaktura ${invoice.supplier_invoice_number ?? stagedTitle('no_number')`utan nummer`}${shareNote}`,
         params: amount != null
           ? { supplier_invoice_id: supplierInvoiceId, journal_entry_id: journalEntryId, notes, amount }
           : { supplier_invoice_id: supplierInvoiceId, journal_entry_id: journalEntryId, notes },
@@ -24371,7 +24371,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'generate_agi',
-        title: stagedTitle('generate_agi')`Generera AGI: ${period}`,
+        title: stagedTitle('generate_agi')`Skapa AGI: ${period}`,
         params: { salary_run_id: id },
         preview: {
           period,
@@ -24460,7 +24460,7 @@ export const tools: McpTool[] = [
               : `Skatteverket: ${skvErrors} fel i deklarationen.`,
             completenessOk
               ? warningCount > 0
-                ? `Vår kontroll av underlaget: inga fel, ${warningCount} varning(ar) att granska.`
+                ? `Vår kontroll av underlaget: inga fel, ${warningCount} ${warningCount === 1 ? 'varning' : 'varningar'} att granska.`
                 : 'Vår kontroll av underlaget: inga fel.'
               : `Vår kontroll av underlaget: ${errorCount} fel, deklarationen är ofullständig och bör inte lämnas in.`,
           ].join(' '),
@@ -26475,8 +26475,8 @@ export const tools: McpTool[] = [
           .join(', ')
         throw codedRefusal(
           'PERIOD_HAS_UNBOOKED_TRANSACTIONS',
-          `Kan inte låsa period: ${blockingCount} banktransaktion(er) i perioden saknar bokföring ` +
-            `(${breakdown}). Alla affärstransaktioner måste vara bokförda innan perioden låses. ` +
+          `Perioden kan inte låsas: ${blockingCount} ${blockingCount === 1 ? 'banktransaktion' : 'banktransaktioner'} i perioden saknar bokföring ` +
+            `(${breakdown}). Alla affärshändelser måste vara bokförda innan perioden låses. ` +
             `Bokför dem eller markera dem som privata eller ignorerade, och lås perioden därefter.`,
         )
       }
@@ -31474,7 +31474,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'post_annual_depreciation',
-        title: stagedTitle('post_annual_depreciation')`Planenlig avskrivning: ${period.name}, ${pending.length} tillgång(ar), ${formatAmount(totalAmount)} SEK`,
+        title: stagedTitle('post_annual_depreciation')`Planenlig avskrivning: ${period.name}, ${pending.length} tillgångar, ${formatAmount(totalAmount)} SEK`,
         params: { fiscal_period_id: fiscalPeriodId, asset_ids: assetIds },
         preview: {
           period_name: period.name,

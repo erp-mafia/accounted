@@ -885,7 +885,7 @@ function SIEImportWizard({
   }, [preview, leavesOutUnused, effectiveMappings])
 
   // Skip the mapping step when all accounts are already mapped and none is
-  // uncertain: the preview's "Granska mappningar" leads here for an uncertain
+  // uncertain: the preview's "Granska kopplingar" leads here for an uncertain
   // row, such as a used class 9 account suggested to 2999 (#2539).
   const hasUnmapped = effectiveMappings.some((m) => !m.targetAccount)
   const needsVatReview = effectiveMappings.some((m) =>

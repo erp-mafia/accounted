@@ -631,7 +631,7 @@ export function settlementAccountDriftBlocker(drift: SettlementAccountDrift): Va
     hint:
       'Bokför Skatteverkets momsrader på skattekontot (sidan Skattekonto, eller gnubok_book_skattekonto_rows), eller betalningen till ' +
       'Skatteverket mot 2650. Hör beloppet till en period som redan är betald och bokförd på annat konto, rätta med en verifikation. ' +
-      'Beloppet är en del av kontots saldo i huvudboken samma dag, aldrig ett eget belopp att boka bort: stäm av verifikaten som nämns ' +
+      'Beloppet är en del av kontots saldo i huvudboken samma dag, aldrig ett eget belopp att bokföra bort: stäm av verifikaten som nämns ' +
       'mot Skatteverkets momsrader först. De är de senaste som förde moms till kontot före fönstret på 150 dagar, eftersom betalningar ' +
       'räknas mot äldst moms först.',
     as_of: drift.as_of,
@@ -734,7 +734,7 @@ export const RC_BASIS_MISSING_HINT =
   '(gnubok_get_general_ledger) och lägg till 45xx D / 4598 K via gnubok_correct_entry, per momssats bara det ' +
   'som saknas: fiktiv moms / sats minus det basbelopp verifikatet redan redovisar på den satsen i ruta 20-24, ' +
   'på 44xx/45xx eller på ett konto vars momskod redovisar ruta 20-24. Konton för 25/12/6 %: 4535-4537 ' +
-  'EU-tjänster ruta 21, 4531-4533 tjänster utanför EU ruta 22, 4515-4517 EU-varor ruta 20. Eller Korrigera i ' +
+  'EU-tjänster ruta 21, 4531-4533 tjänster utanför EU ruta 22, 4515-4517 EU-varor ruta 20. Eller Rätta i ' +
   'momsvyn. Har ett konto en momskod för omvänd skattskyldighet utan Standard moms 25, 12 eller 6 %, rätta ' +
   'kontot i kontoplanen först.'
 
@@ -1794,7 +1794,7 @@ export async function computeVatCloseCheck(
   if (readyToClose && sanity.anomalies.length === 0) {
     summary = `Klart för stängning. ${direction === 'pay' ? `Moms att betala: ${netDue} kr` : direction === 'refund' ? `Moms att få tillbaka: ${Math.abs(netDue)} kr` : 'Noll i moms'}.${deadline ? ` Inlämning senast ${deadline.label}.` : ''}${psNote}${cadenceNote}`
   } else if (readyToClose) {
-    summary = `Klart för stängning men ${sanity.anomalies.length} avvikelse(r) att granska.${psNote}${cadenceNote}`
+    summary = `Klart att stängas, men ${sanity.anomalies.length} ${sanity.anomalies.length === 1 ? 'avvikelse' : 'avvikelser'} att granska.${psNote}${cadenceNote}`
   } else if (declarationBlocked) {
     summary = `Inte klart: deklarationsunderlaget är ofullständigt (${declarationErrors} fel), ${highBlockers} kritiska blockerare totalt.`
   } else {

@@ -668,7 +668,7 @@ describe('salary-runs.correct', () => {
       ok: true,
       dryRun: false,
       originalRunId: RUN_ID,
-      correctionRun: { ...CORRECTION, id: CORRECTION_RUN_ID, company_id: COMPANY_ID, notes: 'Korrigering' },
+      correctionRun: { ...CORRECTION, id: CORRECTION_RUN_ID, company_id: COMPANY_ID, notes: 'Rättelse' },
       reversedEntryIds: ENTRY_IDS,
       stampedAt: '2026-06-02T10:00:00.000Z',
       warnings: ['employee x was not copied to the correction run'],

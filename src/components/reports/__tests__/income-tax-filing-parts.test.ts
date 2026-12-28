@@ -105,7 +105,7 @@ describe('whether the return is filed', () => {
   it('says "not filed" where Skatteverket says the form was sent out, and when that was read', () => {
     const { text } = panel({ status: SENT_OUT })
     expect(text).toContain('Inte inlämnad enligt Skatteverket')
-    expect(text).toContain('Status hämtad 2026-05-05 08:00.')
+    expect(text).toContain('Statusen hämtades 2026-05-05 08:00.')
     // Skatteverket's own words read as if the company had sent the return.
     expect(text).not.toContain(SENT_OUT)
     expect(help({ status: SENT_OUT })).toContain('Deklaration utskickad enligt Skatteverket')
@@ -329,7 +329,7 @@ describe('an attempt that was not saved', () => {
     expect(failed({ outcome: 'not_found' })).toContain('som slutar 2025-12-31')
     expect(failed({ outcome: 'not_open', opensOn: '2026-10-01' })).toContain('tar emot deklarationen från 2026-10-01')
     expect(failed({ outcome: 'not_open' })).toContain('tar inte emot deklarationer för perioden ännu')
-    expect(failed({ outcome: 'request_refused' })).toContain('inte i deklarationen. Kontakta support.')
+    expect(failed({ outcome: 'request_refused' })).toContain('inte i deklarationen. Kontakta supporten.')
   })
 
   it('never says it was not saved when no answer says so: where to look, and that a new one replaces it', () => {

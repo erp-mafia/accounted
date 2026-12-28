@@ -105,7 +105,7 @@ export function registeredFormNotice(
     (supported ? '' : ` Accounted stöder inte ${named} ännu.`) +
     ` ${subject} här följer reglerna för ${setAs}, inte för ${named}${stops ? `, ${stopped}` : ''}.` +
     // The form cannot be changed in the app (Inställningar: entity_form_help); support can set a form with a profile.
-    (supported ? ' Kontakta support om företagsformen behöver ändras.' : '')
+    (supported ? ' Kontakta supporten om företagsformen behöver ändras.' : '')
   return { text, stops }
 }
 

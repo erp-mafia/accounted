@@ -260,7 +260,7 @@ export function localizeVatNotice(text: string, lang: PdfLang): string {
 // locales: references Skatteverket's fakturamodell directly, which is a
 // statutory Swedish concept and has no formal English equivalent.
 export const DEDUCTION_LABOR_ONLY_NOTICE =
-  'Endast arbetskostnad har inkluderats i underlaget för ROT/RUT-avdrag enligt Skatteverkets fakturamodell.'
+  'Bara arbetskostnaden är medräknad i underlaget för ROT/RUT-avdrag enligt Skatteverkets fakturamodell.'
 
 // Grön teknik counterpart, Swedish-only for the same reason. Skatteverket
 // gives the reduction "för kostnaden för arbete och material", while

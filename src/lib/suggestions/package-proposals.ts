@@ -12,7 +12,7 @@ import type { DetectorContext, SuggestionProposal } from './types'
 export const SUGGESTION_RANKS = {
   /** Lön for a company that has registered an employee: payroll is a legal obligation. */
   enablePayroll: 30,
-  /** Kassa och webbshop for a company that has connected one. */
+  /** Kassa och webbutik for a company that has connected one. */
   enableSalesChannels: 20,
   /** A grant for a counterparty booked the same way again and again: saves an approval every month. */
   grant: 15,

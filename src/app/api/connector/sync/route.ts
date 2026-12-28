@@ -33,7 +33,7 @@ export const POST = withRouteContext(
         {
           error: {
             code: 'CONNECTOR_SYNC_COOLDOWN',
-            message: 'En synkronisering kördes nyss. Vänta en minut och försök igen.',
+            message: 'En hämtning gjordes nyss. Vänta en minut och försök igen.',
             message_en: 'A sync just ran. Wait a minute and try again.',
           },
         },

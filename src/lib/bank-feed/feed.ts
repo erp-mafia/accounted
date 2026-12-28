@@ -73,8 +73,8 @@ import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-pla
 import { mailedFileSyncOverlap } from '@/lib/bookkeeping/imported-entries'
 
 /** Shown on a connection whose consent is over; the bank notices surface it. */
-export const CONSENT_EXPIRED_MESSAGE = 'Samtycket till banken har löpt ut. Koppla banken igen med BankID för att fortsätta synka.'
-export const SYNC_FAILED_MESSAGE = 'Banksynkningen misslyckades. Försök igen om en stund.'
+export const CONSENT_EXPIRED_MESSAGE = 'Samtycket till banken har löpt ut. Koppla banken igen med BankID för att fortsätta hämta transaktioner.'
+export const SYNC_FAILED_MESSAGE = 'Hämtningen från banken misslyckades. Försök igen om en stund.'
 /**
  * Shown on a connection whose read the bank answered as not knowing the
  * consent or the account it named (isUnknownToBank): a renewal lists the
@@ -107,7 +107,7 @@ function refusedSince(connection: Pick<FeedConnection, 'status' | 'error_message
  */
 export function consentRefusedMessage(providerCode: string | null): string {
   if (isReadAuthenticationRefusal(providerCode)) return READ_AUTHENTICATION_REFUSED_MESSAGE
-  return `${consentFailureText(providerCode).sv} Förnya kopplingen med BankID för att fortsätta synka.`
+  return `${consentFailureText(providerCode).sv} Förnya kopplingen med BankID för att fortsätta hämta transaktioner.`
 }
 
 /**

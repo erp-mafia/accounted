@@ -155,7 +155,7 @@ describe('gnubok_get_trial_balance: dimensions filter', () => {
     expect(result.is_balanced).toBe(false)
     expect(result.partial_view).toEqual({
       complete: false,
-      disclosure: 'Filtrerad (dimension 6: P001), ej fullständig rapport',
+      disclosure: 'Filtrerad (dimension 6: P001), inte en fullständig rapport',
       opening_balances: 'dimension_scoped',
       opening_balances_included: true,
       is_balanced_meaningful: false,

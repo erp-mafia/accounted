@@ -70,7 +70,7 @@ export function syncCooldownMessages(until: number, now: number): HoldText {
  */
 export const SYNC_HOLD_UNTIMED: Readonly<Record<string, HoldText>> = {
   BANK_SYNC_COOLDOWN: {
-    sv: 'En synkning startades nyligen. Vänta en kvart mellan synkningarna.',
+    sv: 'En hämtning startades nyligen. Vänta en kvart mellan hämtningarna.',
     en: 'A sync was started recently. Wait a quarter of an hour between syncs.',
   },
   BANK_RATE_LIMITED: {

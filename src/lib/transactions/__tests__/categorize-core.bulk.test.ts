@@ -1002,7 +1002,7 @@ describe('bulkBookMatchedInboxItems: intra-batch duplicate handling', () => {
 describe('bulkBookMatchedInboxItems: the filed-momsperiod question', () => {
   const WARNING: VoucherWarning = {
     code: 'VAT_PERIOD_ALREADY_FILED',
-    message_sv: 'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). Görs bokningen kan deklarationen behöva rättas.',
+    message_sv: 'Bokföringen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). Bokför du ändå kan deklarationen behöva rättas.',
     message_en: 'en',
     details: {},
   }

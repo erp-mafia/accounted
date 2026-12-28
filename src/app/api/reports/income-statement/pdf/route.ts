@@ -77,7 +77,7 @@ export const GET = withRouteContext('report.income_statement.pdf', async (reques
     return fileResponse(new Uint8Array(pdfBuffer), { filename: filename, contentType: 'application/pdf' })
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera resultaträkning' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa resultaträkningen' },
       { status: 500 }
     )
   }

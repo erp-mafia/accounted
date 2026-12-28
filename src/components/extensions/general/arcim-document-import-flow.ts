@@ -346,7 +346,7 @@ export type ArcimDocumentImportAction =
   | { type: 'reconnect-cancelled'; phase: ArcimDocumentImportPhase }
 
 /**
- * What "Koppla om Fortnox" leads to, by where it was pressed. A failed import
+ * What "Koppla Fortnox igen" leads to, by where it was pressed. A failed import
  * picks the import up again. Anywhere else (a failed discovery, or the note
  * about supplier-invoice files under an offer, an empty result or a finished
  * import) looks again once Fortnox answers, so the files the permission held

@@ -247,7 +247,7 @@ describe('POST /api/inkorg/items/:id/book', () => {
   })
 
   it('passes the internals\' refusal through as it is (a locked period)', async () => {
-    bookDirectMock.mockResolvedValue({ ok: false, response: NextResponse.json({ error: { code: 'PERIOD_LOCKED', message: 'Bokföringen är låst för denna period.' } }, { status: 400 }) })
+    bookDirectMock.mockResolvedValue({ ok: false, response: NextResponse.json({ error: { code: 'PERIOD_LOCKED', message: 'Bokföringen är låst för perioden.' } }, { status: 400 }) })
     const token = await tokenFor()
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await post({ preview_token: token }))
     expect(status).toBe(400)

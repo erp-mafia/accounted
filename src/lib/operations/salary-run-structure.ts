@@ -839,7 +839,7 @@ export const salaryRunsCorrect = defineOperation({
     ],
     stage: {
       pendingType: 'correct_salary_run',
-      title: () => stagedTitle('correct_salary_run')`Rätta bokförd lönekörning (storno och ny korrigeringskörning)`,
+      title: () => stagedTitle('correct_salary_run')`Rätta bokförd lönekörning (storno och ny rättelsekörning)`,
     },
   },
   run: async (ctx, { salary_run_id }, { dryRun }) => {

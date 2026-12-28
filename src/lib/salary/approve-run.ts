@@ -185,7 +185,7 @@ export function validateRunForApproval(
     if (!emp) continue
     if (emp.f_skatt_status === 'not_verified') {
       verdict.warnings.push(
-        `${name}: F-skatt ej verifierad: 30% skatteavdrag och fulla avgifter tillämpas (f-skatt.md)`,
+        `${name}: F-skatten är inte kontrollerad: 30 % skatteavdrag och fulla avgifter tillämpas`,
       )
     }
     const bankRemark =

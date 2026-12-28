@@ -64,7 +64,7 @@ export async function POST(request: Request) {
 
   const target = ssoTarget()
   if (!target) {
-    return authError(400, 'sso_not_configured', 'SSO är inte konfigurerat.', 'SSO is not configured.')
+    return authError(400, 'sso_not_configured', 'SSO är inte inställt.', 'SSO is not configured.')
   }
 
   let origin: string

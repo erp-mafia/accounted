@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 const run = (supabase: unknown) =>
-  reverseOrphanedJournalEntry(supabase as never, 'company-1', 'user-1', 'je-1', 'Manuell avstämning krävs.')
+  reverseOrphanedJournalEntry(supabase as never, 'company-1', 'user-1', 'je-1', 'Stäm av den för hand.')
 
 describe('reverseOrphanedJournalEntry: busy bank-account lock', () => {
   it('tries the storno again when its lines insert was refused busy and the original still stands', async () => {

@@ -393,7 +393,7 @@ export async function bookInboxItemDirectly(
         ctx.companyId,
         ctx.userId,
         journalEntry.id,
-        'Bokföringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
+        'Bokföringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.',
         // ledger.storno of the verifikat's own record, system_derived
         // (no one chose it), dated the day, while POSTING_EVENTS is on.
         () => ownRowsStornoBusinessEvent(stornoSubject, todayIsoStockholm(), linkBasisColumns('system_derived')),

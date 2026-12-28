@@ -153,7 +153,7 @@ export async function approveFirstRefusal(
     // One sentence: the app drops a sentence that holds a word with an
     // underscore (approval-refusal.ts), and a code may hold one. With the
     // English beside it the app then gives this one uncut (refusal-answer.ts).
-    error: `Förslaget väntar kvar: godkänn först ${joined(namesSv, 'och')}, och sedan det här.`,
+    error: `Förslaget väntar fortfarande: godkänn först ${joined(namesSv, 'och')}, och sedan det här.`,
     errorCode: APPROVE_FIRST_CODE,
     status: 409,
     returnToPending: true,

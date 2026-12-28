@@ -32,7 +32,7 @@ interface CallResult<T> {
 
 const NETWORK_ERROR: AuthClientError = {
   code: 'network_error',
-  message: 'Kunde inte nå servern. Kontrollera anslutningen och försök igen.',
+  message: 'Kunde inte nå servern. Kontrollera internetanslutningen och försök igen.',
   message_en: 'Could not reach the server. Check your connection and try again.',
   status: 0,
 }

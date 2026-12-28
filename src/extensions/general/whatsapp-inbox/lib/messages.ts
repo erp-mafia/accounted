@@ -131,14 +131,14 @@ const SV = {
       'Två tips: skicka som _dokument_ (gem-ikonen) för bästa skärpa, och en fil per dokument. Flersidiga dokument skickas som PDF.'
     // The words for the question list only where it can reach the person.
     const outro = questionList
-      ? 'Jag är en AI-assistent. Skriv *hjälp* för mänsklig support, *stopp* för att koppla från och *inga frågor* för att slippa frågor om bokföringen.'
-      : 'Jag är en AI-assistent. Skriv *hjälp* för mänsklig support, *stopp* för att koppla från.'
+      ? 'Jag är en AI-assistent. Skriv *hjälp* för att nå en människa, *stopp* för att koppla från och *inga frågor* för att slippa frågor om bokföringen.'
+      : 'Jag är en AI-assistent. Skriv *hjälp* för att nå en människa, *stopp* för att koppla från.'
     // Two real ways to route a receipt, and the old copy named only one,
     // which read as if the per-receipt path did not exist. Own paragraph:
     // run together with the outro it read as a single sentence.
     const multi =
       companyCount > 1
-        ? `Du är med i ${companyCount} företag i Accounted. Välj antingen ett standardföretag i panelen, ` +
+        ? `Du är med i ${companyCount} företag i Accounted. Välj antingen ett standardföretag i appen, ` +
           'eller skicka ett kvitto i taget så frågar jag vilket företag det gäller direkt efter varje kvitto.\n\n'
         : ''
     return `${intro}\n\n${tips}\n\n${multi}${outro}`
@@ -242,7 +242,7 @@ const SV = {
   // and the panel shows the paused state as "Pausad": the copy must match.
   m11Stop: () =>
     'Okej, jag pausar och slutar svara här. Numret är kvar kopplat men jag tar inte emot något mer. Dina underlag i Accounted påverkas inte.\n\n' +
-    'Skicka *start* när du vill aktivera igen, eller koppla från numret helt under *Inställningar → Källor → WhatsApp* i Accounted.',
+    'Skicka *start* när du vill börja igen, eller koppla från numret helt under *Inställningar → Källor → WhatsApp* i Accounted.',
 
   m12Start: () => 'Välkommen tillbaka! Ditt nummer är aktivt igen, skicka kvitton när du vill.',
 
@@ -257,7 +257,7 @@ const SV = {
     'Jag kan ta emot bilder, PDF och Office-dokument (bild max 5 MB), inte ljud eller video. Skicka dokumentet som foto eller PDF.',
 
   m16Fallback: () =>
-    'Jag är en automatisk dokumentmottagning och kan inte svara på frågor här i chatten. Skicka ett kvitto, en faktura eller ett avtal (foto/PDF) så tar jag hand om det, eller skriv *hjälp* för mänsklig support.',
+    'Jag är en automatisk dokumentmottagning och kan inte svara på frågor här i chatten. Skicka ett kvitto, en faktura eller ett avtal (foto/PDF) så tar jag hand om det, eller skriv *hjälp* för att nå en människa.',
 
   m17RateLimited: ({ minutes = 10 }: LinkedTemplateArgs) =>
     `Det blev många filer på kort tid, jag pausar mottagningen en stund. Försök igen om cirka ${minutes} minuter.`,

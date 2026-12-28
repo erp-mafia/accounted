@@ -124,7 +124,7 @@ export function EmptyState({
 }
 
 interface LoadErrorProps {
-  /** What could not load, as a sentence ("Kunde inte ladda transaktioner"). Defaults to the generic line. */
+  /** What could not load, as a sentence ("Kunde inte hämta transaktionerna"). Defaults to the generic line. */
   title?: React.ReactNode
   description?: React.ReactNode
   onRetry: () => void

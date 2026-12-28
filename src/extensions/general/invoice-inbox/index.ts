@@ -352,7 +352,7 @@ export const invoiceInboxExtension: Extension = {
         if (isSavedMailFile(file)) return answerSavedMailUpload(ctx, file)
         if (file.size > MAX_FILE_SIZE) {
           return errorResponseFromCode('INBOX_UPLOAD_TOO_LARGE', ctx.log, {
-            messageSv: `Filen är för stor. Maxstorlek är ${MAX_FILE_SIZE / 1024 / 1024} MB.`,
+            messageSv: `Filen är för stor. Den får vara högst ${MAX_FILE_SIZE / 1024 / 1024} MB.`,
             messageEn: `File exceeds the ${MAX_FILE_SIZE / 1024 / 1024} MB size limit.`,
           })
         }
@@ -434,7 +434,7 @@ export const invoiceInboxExtension: Extension = {
         } else if (sizeBytes > MAX_FILE_SIZE) {
           return errorResponseFromCode('INBOX_UPLOAD_TOO_LARGE', ctx.log, {
             requestId: ctx.requestId,
-            messageSv: `Filen är för stor. Maxstorlek är ${MAX_FILE_SIZE / 1024 / 1024} MB.`,
+            messageSv: `Filen är för stor. Den får vara högst ${MAX_FILE_SIZE / 1024 / 1024} MB.`,
             messageEn: `File exceeds the ${MAX_FILE_SIZE / 1024 / 1024} MB size limit.`,
           })
         }
@@ -1208,7 +1208,7 @@ export const invoiceInboxExtension: Extension = {
 
         if (await isSandboxCompany(ctx.supabase, ctx.companyId)) {
           return NextResponse.json(
-            { error: 'AI-tolkning är inte tillgänglig i sandlådan.' },
+            { error: 'AI-tolkning är inte tillgänglig i testmiljön.' },
             { status: 409 },
           )
         }
@@ -1928,7 +1928,7 @@ export const invoiceInboxExtension: Extension = {
         // 22P02: an id that is not a UUID names no item (as GET /items/:id).
         if (itemError && itemError.code !== '22P02') {
           ctx.log.error('suggest-booking: inbox lookup failed', { itemId: id, error: itemError.message })
-          return NextResponse.json({ error: 'Kunde inte läsa posten' }, { status: 500 })
+          return NextResponse.json({ error: 'Kunde inte hämta posten' }, { status: 500 })
         }
         if (!item) return NextResponse.json({ error: 'Posten hittades inte' }, { status: 404 })
 

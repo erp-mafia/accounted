@@ -105,10 +105,10 @@ describe('GET /api/invoices/[id]/preview-email', () => {
     expect(response.status).toBe(200)
     expect(response.headers.get('Cache-Control')).toBe('private, no-store')
     expect(body.data.subject).toBe('Faktura 1043 från Ekholm Konsult AB')
-    expect(body.data.message).toBe('Tack för ditt förtroende! Bifogat hittar du din faktura.')
+    expect(body.data.message).toBe('Tack för ditt förtroende! Fakturan är bifogad.')
     expect(body.data.editable).toEqual({
       subject: 'Faktura {fakturanummer} från {företag}',
-      body: 'Tack för ditt förtroende! Bifogat hittar du din faktura.',
+      body: 'Tack för ditt förtroende! Fakturan är bifogad.',
     })
     // Scoped to the company on every read.
     expect(calls).toContainEqual({ table: 'invoices', method: 'eq', args: ['company_id', 'company-1'] })

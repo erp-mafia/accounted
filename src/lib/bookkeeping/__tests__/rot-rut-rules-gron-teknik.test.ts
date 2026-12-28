@@ -204,14 +204,14 @@ describe('deductionCapWarnings: the grön teknik ceiling is its own', () => {
     // Above the ceiling on its own: no remaining headroom can absorb it, so
     // the advice names the consequence instead of "check your headroom".
     expect(warnings).toEqual([
-      `${subject} på denna faktura (${sv(50000.01)} kr) överstiger årsmaximum ${GRON_TEKNIK_MAX.toLocaleString('sv-SE')} kr. ` +
+      `${subject} på den här fakturan (${sv(50000.01)} kr) överstiger årsmaximum ${GRON_TEKNIK_MAX.toLocaleString('sv-SE')} kr. ` +
         'Skatteverket betalar inte ut mer än så per person och år, så den del som överstiger det får kunden betala.',
     ])
   })
 
   it('adds prior grön teknik of the year, and only grön teknik', () => {
     expect(deductionCapWarnings({ rot: 0, rut: 0, gron_teknik: 20000 }, undefined, { rot: 0, rut: 0, gron_teknik: 35000 })).toEqual([
-      `${subject} på denna faktura (${sv(20000)} kr) plus tidigare skattereduktion för grön teknik i år (${sv(35000)} kr) ` +
+      `${subject} på den här fakturan (${sv(20000)} kr) plus tidigare skattereduktion för grön teknik i år (${sv(35000)} kr) ` +
         `överstiger årsmaximum ${GRON_TEKNIK_MAX.toLocaleString('sv-SE')} kr. Kunden behöver kontrollera sitt återstående utrymme själv.`,
     ])
     // Prior ROT/RUT does not eat into the grön teknik headroom.
@@ -228,7 +228,7 @@ describe('deductionCapWarnings: the grön teknik ceiling is its own', () => {
   it('says the ceiling cannot be checked on a foreign invoice without a rate', () => {
     const warnings = deductionCapWarnings({ rot: 0, rut: 0, gron_teknik: 1000 }, { currency: 'EUR' })
     expect(warnings).toHaveLength(1)
-    expect(warnings[0]).toMatch(/^Skattereduktionen för grön teknik på denna faktura/)
+    expect(warnings[0]).toMatch(/^Skattereduktionen för grön teknik på den här fakturan/)
     expect(warnings[0]).toContain('kan inte stämmas av')
   })
 

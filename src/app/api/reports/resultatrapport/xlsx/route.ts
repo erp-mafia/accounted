@@ -217,7 +217,7 @@ export const GET = withRouteContext('report.resultatrapport.xlsx', async (reques
     if (err instanceof ReportBudgetError) return errorResponseFromCode(err.code, log, { requestId })
     log.error('resultatrapport xlsx generation failed', err as Error, { periodId })
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera resultatrapport' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa resultatrapporten' },
       { status: 500 }
     )
   }

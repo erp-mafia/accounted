@@ -216,7 +216,7 @@ import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
  *  choice (cash-flow-omission.ts): a failure to build a statement the
  *  document leaves out is not something the user has to fix. */
 export const K3_CASH_FLOW_FAILED_WARNING =
-  'Kassaflödesanalysen kunde inte genereras automatiskt. Kontrollera att ingående och utgående saldo på 19xx finns och kör om bokslutet.'
+  'Kassaflödesanalysen kunde inte skapas automatiskt. Kontrollera att ingående och utgående saldo på 19xx finns och kör om bokslutet.'
 export const K3_CASH_FLOW_TAX_ALLOCATION_WARNING = getErrorMessage(new CashFlowTaxAllocationError())
 
 /**
@@ -1000,7 +1000,7 @@ export async function buildArsredovisningReport(
   // bostadsrättsförening) is still built from the K2 template here.
   if (isEntityType(entityType) && !supportsAccountingFramework(entityType, 'K2')) {
     warnings.push(
-      'Den här årsredovisningen genereras med K2-mallen (BFNAR 2016:10) som standard. För K3- eller annan företagsform kan strukturen behöva justeras manuellt innan inlämning.',
+      'Den här årsredovisningen skapas med K2-mallen (BFNAR 2016:10) som standard. För K3- eller annan företagsform kan strukturen behöva justeras manuellt innan inlämning.',
     )
   }
   if (isForening && accountingFramework === 'k3') {

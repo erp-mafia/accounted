@@ -309,7 +309,7 @@ describe('generateNEDeclaration: the register names another legal form', () => {
     const text =
       'Registret anger företagsformen aktiebolag för organisationsnumret, men företaget är upplagt som enskild firma i Accounted. ' +
       'NE-bilagan här följer reglerna för enskild firma, inte för aktiebolag, så SRU-filen kan inte laddas ner. ' +
-      'Kontakta support om företagsformen behöver ändras.'
+      'Kontakta supporten om företagsformen behöver ändras.'
     expect(result.sruBlockers).toEqual([text])
     expect(result.warnings[0]).toBe(text)
     expect(result.registeredForm).toEqual({ text, stops: true })

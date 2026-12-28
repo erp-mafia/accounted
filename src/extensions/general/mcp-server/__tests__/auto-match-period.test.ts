@@ -88,7 +88,7 @@ describe('gnubok_auto_match_period: dry run', () => {
       ]))
       // t2: below threshold (0.7 < 0.9)
       .mockReturnValueOnce(found([
-        { invoice: { id: 'i2', invoice_number: 'INV-2', total: 500, customer: { name: 'Foo' } }, confidence: 0.7, matchReason: 'Belopp matchar' },
+        { invoice: { id: 'i2', invoice_number: 'INV-2', total: 500, customer: { name: 'Foo' } }, confidence: 0.7, matchReason: 'Beloppet stämmer' },
       ]))
       // t3: no match
       .mockReturnValueOnce(found([]))

@@ -89,7 +89,7 @@ describe('first-employee: Slå på Lön?', () => {
   })
 })
 
-describe('sales-channel-connected: Slå på Kassa och webbshop?', () => {
+describe('sales-channel-connected: Slå på Kassa och webbutik?', () => {
   it('wakes on a till or a webshop connection, with one key for both', async () => {
     const { ctx } = contextWith(capabilitiesWith({ 'pos-and-webshop': 'off' }))
     const event = (type: string) => ({ type, payload: { companyId: COMPANY, userId: USER } }) as unknown as CoreEvent
@@ -106,12 +106,12 @@ describe('sales-channel-connected: Slå på Kassa och webbshop?', () => {
     const webshop = salesChannelConnectedDetector.propose({ packageId: 'pos-and-webshop', channel: 'webshop' })
     expect(pos.key).toBe('enable_package:pos-and-webshop')
     expect(webshop.key).toBe(pos.key)
-    expect(pos.title.text).toBe('Slå på Kassa och webbshop?')
+    expect(pos.title.text).toBe('Slå på Kassa och webbutik?')
     expect(pos.reason).toMatch(/^Du har kopplat ett kassasystem\./)
-    expect(webshop.reason).toMatch(/^Du har kopplat en webbshop\./)
+    expect(webshop.reason).toMatch(/^Du har kopplat en webbutik\./)
   })
 
-  it('holds only while Kassa och webbshop is switched off', async () => {
+  it('holds only while Kassa och webbutik is switched off', async () => {
     const subject = { packageId: 'pos-and-webshop' as const, channel: 'pos' as const }
     expect(await salesChannelConnectedDetector.condition(contextWith(capabilitiesWith({ 'pos-and-webshop': 'off' })).ctx, subject)).toBe(true)
     expect(await salesChannelConnectedDetector.condition(contextWith(capabilitiesWith({})).ctx, subject)).toBe(false)

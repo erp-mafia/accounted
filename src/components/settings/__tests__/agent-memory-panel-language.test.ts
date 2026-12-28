@@ -51,8 +51,8 @@ const SWEDISH_WORDS: readonly string[] = [
   'Preferens',
   'Preferenser',
   'Mönster',
-  'Korrigering',
-  'Korrigeringar',
+  'Rättelse',
+  'Rättelser',
   'Alla',
   'Avbryt',
   'Spara',
@@ -70,10 +70,10 @@ const SWEDISH_WORDS: readonly string[] = [
   'Bokföringsassistenten',
   'Inga minnen ännu',
   'dyker de upp här',
-  'Minnena kunde inte läsas in just nu.',
+  'Minnena kunde inte hämtas just nu.',
   'Försök igen',
   'Kunde inte uppdatera',
-  'Kunde inte spara minne',
+  'Kunde inte spara minnet',
   'Minne sparat',
 ]
 
@@ -233,12 +233,12 @@ describe('the memory panel for a Swedish reader', () => {
       'Dölj dolda',
       'Lägg till minne',
       'Nytt minne',
-      'T.ex. Vi använder Stripe för B2C-betalningar; utbetalningar landar på 1930 var måndag.',
+      'T.ex. Vi använder Stripe för B2C-betalningar; utbetalningarna kommer in på 1930 varje måndag.',
       'Typ',
       'Fakta',
       'Preferens',
       'Mönster',
-      'Korrigering',
+      'Rättelse',
       'Avbryt',
       'Spara',
       'Ändra',
@@ -253,18 +253,18 @@ describe('the memory panel for a Swedish reader', () => {
       'Filtrera minnen',
       'Alla',
       'Preferenser',
-      'Korrigeringar',
-      'Bokföringsassistenten använder dessa anteckningar för att ge dig rätt råd. Fäst det som alltid ska vara med, ändra fel, eller dölj det som inte längre stämmer. Upp till 30 minnen ingår i samtal per tur.',
+      'Rättelser',
+      'Bokföringsassistenten använder dessa anteckningar för att ge dig rätt råd. Fäst det som alltid ska vara med, ändra fel, eller dölj det som inte längre stämmer. Upp till 30 minnen tas med varje gång du ställer en fråga.',
       'Inga minnen ännu',
       'När du lär assistenten saker (eller när den noterar saker själv med ditt godkännande) dyker de upp här.',
-      'Minnena kunde inte läsas in just nu.',
-      'Minnena kunde inte läsas in just nu. Sign in again.',
+      'Minnena kunde inte hämtas just nu.',
+      'Minnena kunde inte hämtas just nu. Sign in again.',
       'Försök igen',
     ]) {
       expect(all, text).toContain(text)
     }
     const toasts: string[] = [sv.settings.memory_update_failed, sv.settings.memory_save_failed, sv.settings.memory_saved]
-    expect(toasts).toEqual(['Kunde inte uppdatera', 'Kunde inte spara minne', 'Minne sparat'])
+    expect(toasts).toEqual(['Kunde inte uppdatera', 'Kunde inte spara minnet', 'Minne sparat'])
   })
 })
 

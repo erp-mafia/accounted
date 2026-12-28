@@ -48,7 +48,7 @@ describe('profile definitions', () => {
       'Enskild firma': ['supplier-invoices-and-payments', 'expenses', 'payroll', 'assets', 'pos-and-webshop'],
       'Aktiebolag utan anställda': ['payroll', 'assets', 'pos-and-webshop'],
       'Aktiebolag med anställda': ['pos-and-webshop'],
-      'Handel med kassa eller webbshop': ['expenses', 'payroll'],
+      'Handel med kassa eller webbutik': ['expenses', 'payroll'],
       Förening: ['supplier-invoices-and-payments', 'payroll', 'assets', 'pos-and-webshop'],
       'Standard (allt på)': [],
     })
@@ -72,7 +72,7 @@ describe('profile definitions', () => {
 
 describe('getProfile and isProfileId', () => {
   it('finds an exact version, the latest without one, and nothing it does not know', () => {
-    expect(getProfile('retail', 1)?.nameSv).toBe('Handel med kassa eller webbshop')
+    expect(getProfile('retail', 1)?.nameSv).toBe('Handel med kassa eller webbutik')
     expect(getProfile('retail')?.version).toBe(latestProfile('retail').version)
     expect(getProfile('retail', 99)).toBeUndefined()
     expect(getProfile('freelancer')).toBeUndefined()

@@ -218,7 +218,7 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
     expect(sent.replyTo).toBe('owner@test.se')
     expect(sent.cc).toEqual([])
     expect(sent.bcc).toEqual([])
-    expect(sent.html).toContain('Svara direkt på detta mejl')
+    expect(sent.html).toContain('Svara direkt på det här mejlet')
   })
 
   it('emails the paid re-render as a betalningsbekräftelse without touching the invoice', async () => {

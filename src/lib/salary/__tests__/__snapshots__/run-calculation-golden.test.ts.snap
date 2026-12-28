@@ -45,7 +45,7 @@ exports[`runSalaryCalculation golden payroll fixture > A: a September run with a
   {"formula":"summa frånvaroposter","input":{"count":3},"label":"Frånvaro (sjuk, VAB, semester, föräldraledig)","output":-2614.77}
   {"formula":"grundlön + tillägg + frånvaro − bruttoavdrag","input":{"absence":-2614.77,"additions":5000,"base":42000,"gross_deductions":0,"vacation_compensation":0},"label":"Bruttolön","output":44385.23}
   {"formula":"summa förmåner","input":{"count":1},"label":"Förmånsvärden","output":4210}
-  {"formula":"förmånsvärde − betalning via nettolöneavdrag (lägst 0)","input":{"benefit_values":4210,"employee_payment":500,"reduction":500},"label":"Förmånsvärde efter den anställdes betalning","output":3710}
+  {"formula":"förmånsvärde − betalning via nettolöneavdrag (lägst 0)","input":{"benefit_values":4210,"employee_payment":500,"reduction":500},"label":"Förmånsvärde efter den anställdas betalning","output":3710}
   {"formula":"bruttolön + förmåner","input":{"benefit_values":3710,"gross_salary":44385.23},"label":"Skattegrundande inkomst","output":48095.23}
   {"formula":"skattetabell 33, kolumn 1, inkomst 43 095 kr","input":{"column":1,"table":33,"taxable_income":43095.23},"label":"Skatteavdrag (tabell 33, kolumn 1)","output":9458}
   {"formula":"engångsbelopp × 34 %, öretal bortfaller","input":{"basis":5000,"percent":34},"label":"Engångsskatt (34 %)","output":1700}

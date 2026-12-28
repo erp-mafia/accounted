@@ -36,7 +36,7 @@ describe('why it stands there (paymentOrderNotes)', () => {
 
   it('a payment the bank kept after a BankID it refused says why nobody could sign it', () => {
     const kept = { status: 'submitted', signing_stopped: true, last_signing_failure: { code: 'PSU_OPEN_BANKING_RIGHTS_MISSING', at: '2026-12-21T12:34:15Z' } } as const
-    expect(notes('sv', kept)).toEqual(['Ej signerad 2026-12-21: Behörighet saknas för Open Banking. Lägg till tredjepartstjänster (API/Open Banking) i internetbanken.'])
+    expect(notes('sv', kept)).toEqual(['Inte signerad 2026-12-21: Behörighet saknas för Open Banking. Lägg till tredjepartstjänster (API/Open Banking) i internetbanken.'])
     expect(notes('en', kept)[0]).toContain('Not authorised for Open Banking')
   })
 

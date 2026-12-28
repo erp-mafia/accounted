@@ -97,7 +97,7 @@ export async function POST(
 
   if (membershipError) {
     log.error('Failed to fetch membership', { companyId, error: membershipError.message })
-    return NextResponse.json({ error: 'Kunde inte verifiera behörighet.' }, { status: 500 })
+    return NextResponse.json({ error: 'Kunde inte kontrollera din behörighet.' }, { status: 500 })
   }
 
   if (!membership) {

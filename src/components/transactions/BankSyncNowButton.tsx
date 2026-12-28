@@ -29,7 +29,7 @@ import { isBankBusy, isSyncCooldown, OpenPaymentsClientError, syncOpenPaymentsCo
 export type { BankConn }
 
 /**
- * Shared on-demand bank sync state + actions. Powers the "Synka bank nu" row
+ * Shared on-demand bank sync state + actions. Powers the "Synka banken nu" row
  * in the Importera split-button menu (TransactionStatusBar) and the
  * collections bank check (BankCheckResult). Reuses the per-connection sync
  * endpoint that BankingSettingsPanel already calls.

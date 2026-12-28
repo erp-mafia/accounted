@@ -56,7 +56,7 @@ describe('buildAuthEmail', () => {
         appName: 'Siffra',
         actionUrl: URL_EXAMPLE,
       })
-      expect(mail.text).toContain('två mail')
+      expect(mail.text).toContain('två mejl')
       expect(mail.text).toContain('länken i båda')
     }
   })

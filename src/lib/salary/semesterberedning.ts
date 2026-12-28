@@ -805,7 +805,7 @@ export async function commitVacationYearClose(
             details: {
               closure_id: closureId,
               adjustment_entry_id: entry.id,
-              message: `Justeringsverifikatet är bokfört men kunde inte länkas till semesterårsavslutet: ${linkError.message}`,
+              message: `Justeringsverifikatet är bokfört men kunde inte kopplas till semesterårsavslutet: ${linkError.message}`,
             },
           }
         }

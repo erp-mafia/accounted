@@ -206,7 +206,7 @@ export function describeDoubleBenefitAdjustments(
     (suspect) =>
       `${employeeName}: bruttolöneavdraget "${suspect.description}" (${formatCurrency(Math.abs(suspect.amount))}) ` +
       (suspect.fromRecurringLine
-        ? 'tas bort under Återkommande lönerader på den anställde'
+        ? 'tas bort under Återkommande lönerader på den anställda'
         : 'tas bort på lönebeskedet'),
   )
 }
@@ -215,7 +215,7 @@ export function describeDoubleBenefitAdjustments(
 export function doubleBenefitAdjustmentWarning(entries: readonly string[]): string | null {
   if (entries.length === 0) return null
   return (
-    'Förmånsvärdet sätts nu ned automatiskt med den anställdes nettolöneavdrag för förmånen. ' +
+    'Förmånsvärdet sätts nu ned automatiskt med den anställdas nettolöneavdrag för förmånen. ' +
     'Ett bruttolöneavdrag med samma belopp ser ut att justera samma förmån en gång till, och då blir skatten och arbetsgivaravgifterna för låga. ' +
     'Ta bort raden och räkna om, om den inte är ett verkligt bruttolöneavdrag: ' +
     `${entries.join('; ')}.`
@@ -251,7 +251,7 @@ export function staleBenefitTotalRefusal(args: {
   return (
     `${args.who}, ${period}: lönebeskedet har ett nettolöneavdrag för förmån men är beräknat innan förmånsvärdet sattes ned med betalningen, ` +
     'så avdragen skatt och underlag stämmer inte med förmånsvärdet. ' +
-    `Räkna om lönekörningen (Tillbaka till utkast) eller, om den är bokförd, korrigera den (Korrigera lönekörning) innan ${args.document} skapas.`
+    `Räkna om lönekörningen (Tillbaka till utkast) eller, om den är bokförd, rätta den (Korrigera lönekörning) innan ${args.document} skapas.`
   )
 }
 

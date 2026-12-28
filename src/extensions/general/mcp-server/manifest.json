@@ -12,7 +12,7 @@
     "icon": "Terminal",
     "dataPattern": "manual",
     "hasOwnData": false,
-    "description": "Gör bokföring via Claude, Cursor eller annan MCP-klient",
+    "description": "Sköt bokföringen via Claude, Cursor eller någon annan MCP-klient",
     "longDescription": "Exponerar Accounteds bokföringsmotor som MCP-verktyg (Model Context Protocol). Koppla din MCP-klient med en API-nyckel och gör bokföring genom konversation: visa okategoriserade transaktioner, bokför dem, skapa fakturor."
   }
 }

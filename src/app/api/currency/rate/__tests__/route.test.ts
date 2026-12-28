@@ -100,7 +100,7 @@ describe('GET /api/currency/rate', () => {
 
   it('returns 403 for sandbox companies without any Riksbanken traffic', async () => {
     vi.mocked(guardSandbox).mockResolvedValue(
-      NextResponse.json({ error: 'Inte tillgängligt i sandlådan.' }, { status: 403 }),
+      NextResponse.json({ error: 'Inte tillgängligt i testmiljön.' }, { status: 403 }),
     )
     // Even with a cache miss the external fetch must never fire.
     vi.mocked(readCachedRate).mockResolvedValue(null)

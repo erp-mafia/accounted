@@ -116,7 +116,7 @@ describe('the proposal', () => {
         text: 'Godkänn Spotify AB automatiskt nästa gång, upp till 200 kr?',
         message: { key: 'suggest_grant', values: ['Spotify AB', '200 kr'] },
       }),
-      reason: expect.stringMatching(/^Samma motpart bokad på samma sätt 5 gånger \(konto 5420, moms 25 %\)\. /),
+      reason: expect.stringMatching(/^Samma motpart bokförd på samma sätt 5 gånger \(konto 5420, moms 25 %\)\. /),
       rank: 15,
     })
     expect(proposal.key).toMatch(/^create_grant:cp-[0-9a-f]{16}$/)

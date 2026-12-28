@@ -20,13 +20,13 @@ export const EXTENSION_DEFINITIONS: Record<string, ExtensionDefinition[]> = {
     },
     {
           "slug": "enable-banking",
-          "name": "Bankintegration (PSD2)",
+          "name": "Bankkoppling (PSD2)",
           "sector": "general",
           "category": "import",
           "icon": "Landmark",
           "dataPattern": "manual",
-          "description": "Automatisk banktransaktionssynk via PSD2",
-          "longDescription": "Koppla ditt bankkonto direkt och synka transaktioner automatiskt via säker PSD2-bankintegration. Stöder de flesta svenska banker.",
+          "description": "Automatisk hämtning av banktransaktioner via PSD2",
+          "longDescription": "Koppla bankkontot, så hämtas transaktionerna automatiskt via en säker koppling (PSD2). Fungerar med de flesta svenska banker.",
           "hasOwnData": true,
           "subscriptionNotice": "Denna integration kräver ett aktivt Enable Banking-abonnemang. Utan abonnemang kommer bankintegration inte att fungera."
     },
@@ -64,7 +64,7 @@ export const EXTENSION_DEFINITIONS: Record<string, ExtensionDefinition[]> = {
           "icon": "Briefcase",
           "dataPattern": "manual",
           "description": "Hämta företagsinformation automatiskt vid registrering",
-          "longDescription": "Fyll i företagsuppgifter automatiskt genom att ange organisationsnummer. Hämtar adress, momsregistrering, F-skattestatus och bankuppgifter från offentliga register via TIC.",
+          "longDescription": "Ange organisationsnumret så fylls företagsuppgifterna i automatiskt. Adress, momsregistrering, F-skattestatus och bankuppgifter hämtas från offentliga register via TIC.",
           "hasOwnData": true
     },
     {
@@ -74,7 +74,7 @@ export const EXTENSION_DEFINITIONS: Record<string, ExtensionDefinition[]> = {
           "category": "operations",
           "icon": "Terminal",
           "dataPattern": "manual",
-          "description": "Gör bokföring via Claude, Cursor eller annan MCP-klient",
+          "description": "Sköt bokföringen via Claude, Cursor eller någon annan MCP-klient",
           "longDescription": "Exponerar Accounteds bokföringsmotor som MCP-verktyg (Model Context Protocol). Koppla din MCP-klient med en API-nyckel och gör bokföring genom konversation: visa okategoriserade transaktioner, bokför dem, skapa fakturor."
     },
     {
@@ -84,14 +84,14 @@ export const EXTENSION_DEFINITIONS: Record<string, ExtensionDefinition[]> = {
           "category": "operations",
           "icon": "Cloud",
           "dataPattern": "manual",
-          "description": "Synka säkerhetsbackup till din egen molnlagring",
-          "longDescription": "Koppla ditt Google Drive- eller Dropbox-konto och ladda upp en fullständig säkerhetsbackup med ett klick. Accounted skapar en ZIP med SIE-filer, kvitton och behandlingshistorik och laddar upp till en egen mapp i din molnlagring. Du kan koppla båda samtidigt, med separata scheman. Perfekt för att uppfylla egna krav på redundans.",
+          "description": "Spara en säkerhetskopia i din egen molnlagring",
+          "longDescription": "Koppla ditt Google Drive- eller Dropbox-konto och ladda upp en fullständig säkerhetskopia med ett klick. Accounted skapar en ZIP med SIE-filer, kvitton och behandlingshistorik och laddar upp den till en egen mapp i din molnlagring. Du kan koppla båda samtidigt, med var sitt schema.",
           "hasOwnData": true,
           "subscriptionNotice": "Kräver ett Google- eller Dropbox-konto. Uppladdningar sker direkt till din egen molnlagring: ingen data lagras hos tredje part utöver den tjänst du väljer."
     },
     {
           "slug": "skatteverket",
-          "name": "Skatteverket Integration",
+          "name": "Koppling till Skatteverket",
           "sector": "general",
           "category": "operations",
           "icon": "FileCheck",
@@ -116,8 +116,8 @@ export const EXTENSION_DEFINITIONS: Record<string, ExtensionDefinition[]> = {
           "category": "import",
           "icon": "Inbox",
           "dataPattern": "both",
-          "description": "Vidarebefordra leverantörsfakturor till en unik adress: dokumenten landar här med extraherade fält",
-          "longDescription": "Varje bolag får en unik fakturainkorg-adress. Fakturor som skickas dit fångas automatiskt och fält som org.nr, OCR, bankgiro, belopp och förfallodatum läses av med AI. Kräver AI-funktionen i din prenumeration.",
+          "description": "Vidarebefordra leverantörsfakturor till en egen adress, så hamnar dokumenten här med uppgifterna avlästa",
+          "longDescription": "Varje bolag får en egen adress till fakturainkorgen. Fakturor som skickas dit tas emot automatiskt, och uppgifter som organisationsnummer, OCR, bankgiro, belopp och förfallodatum läses av med AI. Kräver att AI-funktionen ingår i ditt abonnemang.",
           "readsCoreTables": [
                 "document_attachments",
                 "suppliers"
@@ -127,13 +127,13 @@ export const EXTENSION_DEFINITIONS: Record<string, ExtensionDefinition[]> = {
     },
     {
           "slug": "document-extraction",
-          "name": "AI-extrahering av underlag",
+          "name": "AI-tolkning av underlag",
           "sector": "general",
           "category": "accounting",
           "icon": "MessageCircle",
           "dataPattern": "both",
           "description": "Läser kvitton och fakturor med AI och fyller i leverantör, belopp, moms och datum automatiskt",
-          "longDescription": "Lyssnar på document.uploaded-händelser och kör Claude på varje uppladdat kvitto eller faktura (PDF eller bild), via AWS Bedrock eller Anthropics API beroende på vilka nycklar som är satta. De extraherade fälten skrivs till document_attachments.extracted_data så att den specialiserade bokföringsassistenten kan föreslå rätt BAS-konto utan att fråga användaren om sådant som redan står på underlaget. Hoppar över dokument som redan extraherats av andra extensions (t.ex. invoice-inbox) för att undvika dubbla AI-anrop.",
+          "longDescription": "Varje kvitto eller faktura (PDF eller bild) som laddas upp läses av Claude, via AWS Bedrock eller Anthropics API beroende på vilka nycklar som är inlagda. Uppgifterna sparas med dokumentet, så att bokföringsassistenten kan föreslå rätt BAS-konto utan att fråga om sådant som redan står på underlaget. Dokument som redan har lästs av någon annan del, till exempel fakturainkorgen, hoppas över så att AI:n inte anropas två gånger.",
           "readsCoreTables": [
                 "document_attachments",
                 "invoice_inbox_items"
@@ -159,7 +159,7 @@ export const EXTENSION_DEFINITIONS: Record<string, ExtensionDefinition[]> = {
           "icon": "MessageCircle",
           "dataPattern": "both",
           "description": "Skicka kvitton som foto eller PDF till Accounteds WhatsApp-nummer: de landar i Underlag med avlästa fält",
-          "longDescription": "Koppla ditt mobilnummer med en engångskod och skicka sedan kvitton direkt i WhatsApp. Varje kvitto laddas upp till dokumentarkivet, fält som belopp och datum läses av med AI, och du får en bekräftelse i chatten. Bokföringen sker som vanligt i appen.",
+          "longDescription": "Koppla ditt mobilnummer med en engångskod och skicka sedan kvitton direkt i WhatsApp. Varje kvitto sparas i dokumentarkivet, uppgifter som belopp och datum läses av med AI, och du får en bekräftelse i chatten. Du bokför som vanligt i appen.",
           "readsCoreTables": [
                 "company_members",
                 "document_attachments",
@@ -219,7 +219,7 @@ export const EXTENSION_DEFINITIONS: Record<string, ExtensionDefinition[]> = {
           "icon": "Mail",
           "dataPattern": "manual",
           "description": "Kvitton och fakturor från era brevlådor till Inkorgen",
-          "longDescription": "Koppla en eller flera brevlådor, så letar Kvittojakten upp kvitton till kortköp som saknar underlag. Med automatisk läsning, som går att stänga av för varje brevlåda, läses dessutom nya kvitton och fakturor in av sig själva. Åtkomsten är läsbehörighet: vi kan aldrig skicka, ändra eller radera något i din mejl. Brevlådan kopieras aldrig: bara mejl som kan vara kvitton eller fakturor hämtas. Det som hämtas hamnar i Inkorgen, där du granskar det innan något bokförs.",
+          "longDescription": "Koppla en eller flera brevlådor, så letar Kvittojakten upp kvitton till kortköp som saknar underlag. Med automatisk läsning, som går att stänga av för varje brevlåda, läses dessutom nya kvitton och fakturor in automatiskt. Åtkomsten är läsbehörighet: vi kan aldrig skicka, ändra eller radera något i din mejl. Brevlådan kopieras aldrig: bara mejl som kan vara kvitton eller fakturor hämtas. Det som hämtas hamnar i Inkorgen, där du granskar det innan något bokförs.",
           "hasOwnData": true,
           "subscriptionNotice": "Kräver ett Google-konto. Varje brevlåda kopplas av sin egen ägare och kan kopplas från när som helst."
     },

@@ -331,7 +331,7 @@ describe('evaluateAnnualReportEligibility', () => {
       const result = k3Year('company-1')
       expect(result.digital_filing_eligible).toBe(false)
       const framework = result.digital_issues.find((item) => item.code === 'AR-DIGITAL-FRAMEWORK')
-      expect(framework?.message).toContain('iXBRL-dokumentet går att förhandsgranska och ladda ned')
+      expect(framework?.message).toContain('iXBRL-dokumentet går att förhandsgranska och ladda ner')
       expect(framework?.remediation).toBe('Lämna in årsredovisningen till Bolagsverket på papper.')
     })
 
@@ -403,7 +403,7 @@ describe('evaluateAnnualReportEligibility', () => {
     const DRAFT = 'Accounted kan ännu inte lämna in en K3-årsredovisning digitalt: K3-dokumentet finns som PDF för granskning, men inget iXBRL-dokument skapas för det än.'
     const PAPER = 'Accounted lämnar ännu inte in K3-årsredovisningar digitalt, och inget iXBRL-dokument skapas för K3-årsredovisningar än.'
     const PAPER_WITH_IXBRL =
-      'Accounted lämnar ännu inte in K3-årsredovisningar digitalt. iXBRL-dokumentet går att förhandsgranska och ladda ned, men direktinlämningen av K3 är inte öppnad.'
+      'Accounted lämnar ännu inte in K3-årsredovisningar digitalt. iXBRL-dokumentet går att förhandsgranska och ladda ner, men direktinlämningen av K3 är inte öppnad.'
     const ON_PAPER = 'Lämna in årsredovisningen till Bolagsverket på papper.'
 
     it.each([

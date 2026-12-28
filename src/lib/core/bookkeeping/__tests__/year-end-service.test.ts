@@ -633,7 +633,7 @@ describe('validateYearEndReadiness', () => {
       expect(result.ready).toBe(false)
       expect(result.trialBalanceBalanced).toBe(true)
       expect(result.blockers.map((b) => b.code)).toEqual(['CLASS_9_NOT_ZERO'])
-      expect(result.errors[0]).toMatch(/9110 .*9190 .*tillsammans 250,00\skr.*Boka om 250,00\skr/)
+      expect(result.errors[0]).toMatch(/9110 .*9190 .*tillsammans 250,00\skr.*Bokför om 250,00\skr/)
     })
 
     it('lets a year close whose class 9 nets to zero', async () => {
@@ -1981,7 +1981,7 @@ describe('validateYearEndReadiness: open FX items at balansdagen (ÅRL 4 kap. 13
     const result = await validateYearEndReadiness(supabase as never, 'company-1', 'user-1', 'fp-1')
 
     expect(result.warnings.filter(revaluationWarning)).toHaveLength(1)
-    expect(result.warnings.find(revaluationWarning)).toContain('12 post(er)')
+    expect(result.warnings.find(revaluationWarning)).toContain('12 poster i utländsk valuta')
     expect(result.warnings.find(revaluationWarning)).toContain(FX_PERIOD_END)
     // Advisory, not a blocker: executeYearEndClosing revalues in its step 2.
     expect(result.ready).toBe(true)
@@ -2004,7 +2004,7 @@ describe('validateYearEndReadiness: open FX items at balansdagen (ÅRL 4 kap. 13
     // with its own remedy, and they are never folded into the other count.
     const missing = result.warnings.find(missingRateWarning)
     expect(missing).toBeDefined()
-    expect(missing).toContain('3 post(er)')
+    expect(missing).toContain('3 poster i utländsk valuta')
     expect(missing).toContain('Registrera kursen på fakturan')
     expect(result.warnings.filter(revaluationWarning)).toHaveLength(0)
     expect(result.ready).toBe(true)
@@ -2023,8 +2023,8 @@ describe('validateYearEndReadiness: open FX items at balansdagen (ÅRL 4 kap. 13
 
     const result = await validateYearEndReadiness(supabase as never, 'company-1', 'user-1', 'fp-1')
 
-    expect(result.warnings.find(missingRateWarning)).toContain('1 post(er)')
-    expect(result.warnings.find(revaluationWarning)).toContain('2 post(er)')
+    expect(result.warnings.find(missingRateWarning)).toContain('1 post i utländsk valuta')
+    expect(result.warnings.find(revaluationWarning)).toContain('2 poster i utländsk valuta')
   })
 
   it('names a valutakonto the valuation leaves out, with its remedy, and stays ready', async () => {
@@ -2096,7 +2096,7 @@ describe('validateYearEndReadiness: open FX items at balansdagen (ÅRL 4 kap. 13
 
     const result = await validateYearEndReadiness(supabase as never, 'company-1', 'user-1', 'fp-1')
 
-    expect(result.warnings.find(revaluationWarning)).toContain('1 post(er)')
+    expect(result.warnings.find(revaluationWarning)).toContain('1 post i utländsk valuta')
   })
 
   it('counts a partially paid FX invoice: its unpaid remainder was open on balansdagen', async () => {
@@ -2129,7 +2129,7 @@ describe('validateYearEndReadiness: open FX items at balansdagen (ÅRL 4 kap. 13
 
     const result = await validateYearEndReadiness(supabase as never, 'company-1', 'user-1', 'fp-1')
 
-    expect(result.warnings.find(revaluationWarning)).toContain('1 post(er)')
+    expect(result.warnings.find(revaluationWarning)).toContain('1 post i utländsk valuta')
   })
 
   it('ignores an invoice issued after balansdagen even though it is open today', async () => {
@@ -2194,8 +2194,8 @@ describe('validateYearEndReadiness: open FX items at balansdagen (ÅRL 4 kap. 13
 
     const result = await validateYearEndReadiness(supabase as never, 'company-1', 'user-1', 'fp-1')
 
-    expect(result.warnings.find(revaluationWarning)).toContain('1 post(er)')
-    expect(result.warnings.find(missingRateWarning)).toContain('1 post(er)')
+    expect(result.warnings.find(revaluationWarning)).toContain('1 post i utländsk valuta')
+    expect(result.warnings.find(missingRateWarning)).toContain('1 post i utländsk valuta')
   })
 
   it('suppresses only the revaluation warning when a balansdagen revaluation exists', async () => {
@@ -2215,7 +2215,7 @@ describe('validateYearEndReadiness: open FX items at balansdagen (ÅRL 4 kap. 13
     expect(result.warnings.filter(revaluationWarning)).toHaveLength(0)
     // The posted revaluation provably did not include the unconverted row:
     // previewCurrencyRevaluation partitions it out. So it stays warned about.
-    expect(result.warnings.find(missingRateWarning)).toContain('1 post(er)')
+    expect(result.warnings.find(missingRateWarning)).toContain('1 post i utländsk valuta')
   })
 
   it('says the check did not run rather than reporting no exposure when it fails', async () => {

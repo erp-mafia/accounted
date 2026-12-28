@@ -15,7 +15,7 @@ export const API_KEY_SCOPES = {
   // firmatecknare the link to connect the bank and must not book, ignore,
   // match, sync or disconnect anything. Included in transactions:write.
   'transactions:bank_invite': { label: 'Transaktioner: bankinbjudan', description: 'Skapa länken där firmatecknaren kopplar, byter eller förnyar banken med BankID; inget annat i transaktioner' },
-  'transactions:write': { label: 'Transaktioner: skriv', description: 'Kategorisera, av-kategorisera, ignorera, kvittomatchning, koppling mot faktura' },
+  'transactions:write': { label: 'Transaktioner: skriv', description: 'Kategorisera, ångra kategorisering, ignorera, matcha kvitton och koppla till faktura' },
   'customers:read':     { label: 'Kunder: läs',         description: 'Lista kunder' },
   'customers:write':    { label: 'Kunder: skriv',       description: 'Skapa och uppdatera kunder' },
   'articles:read':      { label: 'Artiklar: läs',       description: 'Lista artiklar i artikelregistret' },
@@ -27,33 +27,33 @@ export const API_KEY_SCOPES = {
   // door it had; a key holding only the narrow one opens nothing else.
   'invoices:draft':     { label: 'Fakturor: utkast',    description: 'Skapa och ändra fakturautkast och offerter; aldrig skicka, bokföra, kreditera eller markera betald' },
   'invoices:write':     { label: 'Fakturor: skriv',     description: 'Skapa, skicka, markera betald/skickad; kundorder (skapa, bekräfta, leverera, fakturera)' },
-  'suppliers:read':     { label: 'Leverantörer: läs',   description: 'Lista leverantörer och leverantörsfakturor, hitta verifikat-kandidater' },
+  'suppliers:read':     { label: 'Leverantörer: läs',   description: 'Lista leverantörer och leverantörsfakturor, hitta verifikat som kan höra till en faktura' },
   'suppliers:register': { label: 'Leverantörer: registrera', description: 'Registrera och ändra leverantörsfakturor som inte bokförs vid registreringen; aldrig godkänna, bokföra, kreditera eller betala' },
-  'suppliers:write':    { label: 'Leverantörer: skriv', description: 'Skapa leverantörer; godkänn, kreditera, betal-länka och hantera leverantörsfakturor' },
+  'suppliers:write':    { label: 'Leverantörer: skriv', description: 'Skapa leverantörer; godkänna, kreditera, koppla betalningar till och hantera leverantörsfakturor' },
   'reports:read':       { label: 'Rapporter: läs',      description: 'Kontoplan, huvudbok, balansräkning, resultaträkning, moms, KPI, reskontra, perioder, bankavstämning, SIE-export' },
   // The dimension registry alone, to tag invoice lines without reading the
   // books (crm#1548). Included in reports:read and invoices:read.
   'dimensions:read':    { label: 'Dimensioner: läs',    description: 'Lista dimensioner och deras värden (kostnadsställe, projekt, egna) för att märka rader' },
-  'bookkeeping:write':  { label: 'Bokföring: skriv',    description: 'Stänga/låsa perioder, ingående balans, bokslut, SIE-import, voucher-gap-förklaringar, kontoplan (skapa/ändra konton), verifikat-anteckningar' },
+  'bookkeeping:write':  { label: 'Bokföring: skriv',    description: 'Stänga/låsa perioder, ingående balans, bokslut, SIE-import, förklaringar till luckor i verifikationsserien, kontoplan (skapa/ändra konton), anteckningar på verifikat' },
   'payroll:read':       { label: 'Löner: läs',          description: 'Lista anställda, lönekörningar, lönejournal, körjournal' },
-  'payroll:write':      { label: 'Löner: skriv',        description: 'Skapa lönekörning, beräkna, generera AGI, logga körjournalresor' },
+  'payroll:write':      { label: 'Löner: skriv',        description: 'Skapa och beräkna lönekörningar, skapa AGI, lägga in resor i körjournalen' },
   // v1 REST API: added Phase 1
   'companies:read':     { label: 'Företag: läs',        description: 'Lista och visa företagsprofiler som API-nyckeln har tillgång till' },
-  'companies:write':    { label: 'Företag: skriv',      description: 'Skapa nya företag och uppdatera företagsinställningar (gnubok_create_company, stagade verktyg, REST POST /api/v1/companies och PATCH /api/v1/companies/{companyId}/settings)' },
-  'events:read':        { label: 'Händelser: läs',      description: 'Polla händelseloggen (event_log) som webhook-fallback' },
+  'companies:write':    { label: 'Företag: skriv',      description: 'Skapa nya företag och uppdatera företagsinställningar (gnubok_create_company, verktyg som skapar förslag, REST POST /api/v1/companies och PATCH /api/v1/companies/{companyId}/settings)' },
+  'events:read':        { label: 'Händelser: läs',      description: 'Läsa händelseloggen (event_log), till exempel när webhooks inte fungerar' },
   'webhooks:manage':    { label: 'Webhooks: hantera',   description: 'Skapa, lista, uppdatera och radera webhook-prenumerationer' },
   // Service accounts (lib/service-accounts): a non-human principal with a
   // human sponsor, and the keys it acts with. Opt-in on purpose: no key held
   // it before it existed, so no existing grant silently gained the power to
   // mint credentials. A service account's own key never uses it.
-  'service_accounts:manage': { label: 'Tjänstekonton: hantera', description: 'Skapa, lista och återkalla tjänstekonton och deras nycklar (REST /api/v1/companies/{companyId}/service-accounts; MCP listar och stagar återkallelse, skapar aldrig nycklar); endast ägare och administratörer' },
-  'operations:read':    { label: 'Operationer: läs',    description: 'Hämta status för långkörande operationer (importer, bokslut, omvärdering)' },
+  'service_accounts:manage': { label: 'Tjänstekonton: hantera', description: 'Skapa, lista och återkalla tjänstekonton och deras nycklar (REST /api/v1/companies/{companyId}/service-accounts; MCP listar och föreslår återkallelse, skapar aldrig nycklar); endast ägare och administratörer' },
+  'operations:read':    { label: 'Operationer: läs',    description: 'Hämta status för jobb som tar tid (importer, bokslut, omvärdering)' },
   'documents:read':     { label: 'Dokument: läs',       description: 'Lista och hämta dokumentbilagor' },
   'documents:write':    { label: 'Dokument: skriv',     description: 'Ladda upp och koppla dokument till verifikationer' },
-  'compliance:read':    { label: 'Compliance: läs',     description: 'Pre-flight-kontroller: momsstängning, bokslutsberedskap, voucher-gap, IB/UB-kontinuitet; Skatteverket-status (moms + AGI)' },
-  'skatteverket:write': { label: 'Skatteverket: skriv', description: 'Lämna momsdeklaration och arbetsgivardeklaration (AGI) till Skatteverket (stagas; signeras med BankID)' },
-  'agent:read':         { label: 'Agent: läs',          description: 'Specialiserad bokföringsassistent: profil, laddade specialister/atomer, minnen (briefing + skill-katalog); mejla dig en sammanfattning, bara till din egen inloggningsadress' },
-  'agent:write':        { label: 'Agent: skriv',        description: 'Spara och ta bort agentens minnen om företaget (remember_fact, forget_fact), ställa och stänga frågor till företaget och koppla egna förslag till en fråga (ask_question, close_question, link_question_operation) och spara, ändra och ta bort egna skills (create_skill)' },
+  'compliance:read':    { label: 'Kontroller: läs',     description: 'Kontroller inför momsstängning och bokslut, luckor i verifikationsserien, att ingående och utgående balans stämmer, status hos Skatteverket (moms och AGI)' },
+  'skatteverket:write': { label: 'Skatteverket: skriv', description: 'Lämna momsdeklaration och arbetsgivardeklaration (AGI) till Skatteverket (blir ett förslag först; signeras med BankID)' },
+  'agent:read':         { label: 'Agent: läs',          description: 'Bokföringsassistenten: profil, specialister och minnen; mejla dig en sammanfattning, bara till din egen inloggningsadress' },
+  'agent:write':        { label: 'Agent: skriv',        description: 'Spara och ta bort assistentens minnen om företaget (remember_fact, forget_fact), ställa och stänga frågor till företaget och koppla egna förslag till en fråga (ask_question, close_question, link_question_operation) och spara, ändra och ta bort egna skills (create_skill)' },
   // Shown to users as "Agentförslag", the name of the review list under
   // Att göra (issue #3408): "stagade operationer" read as developer jargon.
   'pending_operations:read':    { label: 'Agentförslag: läs',     description: 'Lista agentförslag som väntar på ditt godkännande' },
@@ -61,9 +61,9 @@ export const API_KEY_SCOPES = {
   // Reconciliation (account-keyed: bank accounts + skattekonto). Reads cover
   // the account list, the bridge and the item buckets; writes cover links
   // (match/unmatch) and ignore flags. Links never touch the ledger.
-  'reconciliation:read':  { label: 'Avstämning: läs',   description: 'Konton att stämma av, bryggan per konto och raderna bakom den (bank + skattekonto)' },
-  'reconciliation:write': { label: 'Avstämning: skriv', description: 'Koppla och koppla från händelser mot verifikat, ignorera rader (MCP stagar; REST skriver direkt)' },
-  'reconciliation:signoff': { label: 'Avstämning: signera', description: 'Markera ett konto som avstämt t.o.m. ett datum och öppna en signering igen (MCP stagar; REST skriver direkt)' },
+  'reconciliation:read':  { label: 'Avstämning: läs',   description: 'Konton att stämma av, skillnaden per konto och raderna bakom den (bank + skattekonto)' },
+  'reconciliation:write': { label: 'Avstämning: skriv', description: 'Koppla och koppla från händelser mot verifikat, ignorera rader (MCP skapar förslag; REST skriver direkt)' },
+  'reconciliation:signoff': { label: 'Avstämning: signera', description: 'Markera ett konto som avstämt t.o.m. ett datum och öppna en signering igen (MCP skapar förslag; REST skriver direkt)' },
   // Rows of the liquidity forecast (lib/forecast): expected money in or out
   // that the books do not hold yet. Not bookkeeping, so REST and MCP both
   // write directly (decision 2026-10-28) and it is not a STAGING_SCOPE. The

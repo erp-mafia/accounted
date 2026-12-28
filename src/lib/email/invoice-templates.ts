@@ -42,12 +42,12 @@ const LABELS = {
     requestedDelivery: 'Önskad leverans:',
     orderSummary: 'Sammanfattning av ordern:',
     greeting: (firstName: string) => `Hej${firstName ? ` ${firstName}` : ''},`,
-    bodyCreditNote: 'Bifogat hittar du en kreditfaktura som korrigerar en tidigare faktura.',
-    bodyInvoice: 'Tack för ditt förtroende! Bifogat hittar du din faktura.',
-    bodyQuote: (validUntil: string) => `Tack för ditt intresse! Bifogat hittar du vår offert. Offerten är giltig till ${validUntil}.`,
-    questionsQuote: 'Har du frågor om offerten? Svara direkt på detta mejl så hjälper vi dig.',
-    bodyOrderConfirmation: 'Tack för din beställning! Bifogat hittar du vår orderbekräftelse.',
-    questionsOrderConfirmation: 'Har du frågor om ordern? Svara direkt på detta mejl så hjälper vi dig.',
+    bodyCreditNote: 'En kreditfaktura som rättar en tidigare faktura är bifogad.',
+    bodyInvoice: 'Tack för ditt förtroende! Fakturan är bifogad.',
+    bodyQuote: (validUntil: string) => `Tack för ditt intresse! Vår offert är bifogad. Offerten är giltig till ${validUntil}.`,
+    questionsQuote: 'Har du frågor om offerten? Svara direkt på det här mejlet så hjälper vi dig.',
+    bodyOrderConfirmation: 'Tack för din beställning! Orderbekräftelsen är bifogad.',
+    questionsOrderConfirmation: 'Har du frågor om ordern? Svara direkt på det här mejlet så hjälper vi dig.',
     toPay: 'Att betala:',
     // A quote or an order confirmation is not a payment request, so its grand
     // total is a neutral sum.
@@ -56,7 +56,7 @@ const LABELS = {
     // The payment rows carry their own labels, shared with the PDF
     // (lib/invoices/payment-rows.ts).
     paymentHeading: 'Betalningsinformation',
-    questions: 'Har du frågor om fakturan? Svara direkt på detta mejl så hjälper vi dig.',
+    questions: 'Har du frågor om fakturan? Svara direkt på det här mejlet så hjälper vi dig.',
     sincerely: 'Med vänliga hälsningar,',
     orgNo: 'Org.nr:',
     registeredOffice: 'Säte:',
@@ -73,10 +73,10 @@ const LABELS = {
     // Payment confirmation (#1693)
     confirmationSubject: (num: string, sender: string) => `Betalningsbekräftelse för faktura ${num} från ${sender}`,
     confirmationHeading: (sender: string) => `Betalningsbekräftelse från ${sender}`,
-    confirmationBody: (num: string) => `Tack för din betalning! Vi bekräftar att faktura ${num} är betald i sin helhet. Bifogat hittar du en betalningsbekräftelse.`,
+    confirmationBody: (num: string) => `Tack för din betalning! Vi bekräftar att faktura ${num} är betald i sin helhet. En betalningsbekräftelse är bifogad.`,
     confirmationPaidOn: 'Betald:',
     confirmationPaidAmount: 'Betalt belopp:',
-    confirmationQuestions: 'Har du frågor om betalningen? Svara direkt på detta mejl så hjälper vi dig.',
+    confirmationQuestions: 'Har du frågor om betalningen? Svara direkt på det här mejlet så hjälper vi dig.',
   },
   en: {
     docInvoice: 'Invoice',

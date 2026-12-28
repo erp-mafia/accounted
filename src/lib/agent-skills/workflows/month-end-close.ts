@@ -149,7 +149,7 @@ Unlock only when the user decides that something must be dated in the locked mon
 
 - **Validation error**: read the message, fix the argument (dates as YYYY-MM-DD, account numbers as strings), retry once. A second failure: report it.
 - **Period locked or closed** (\`PERIOD_LOCKED\`, \`TARGET_PERIOD_LOCKED\`, \`TARGET_PERIOD_CLOSED\`, or \`period_status\` in a staged result saying \`locked\`/\`closed\`): the date is behind a lock. Do not retry, do not change the entry date to dodge it, do not unlock. Report the item and let the user decide. A row that is not a business event can still be ignored in a locked period.
-- **\`PERIOD_HAS_UNBOOKED_TRANSACTIONS\`** or "Kan inte låsa period": someone tried to lock the fiscal year. Stop: this skill does not lock years.
+- **\`PERIOD_HAS_UNBOOKED_TRANSACTIONS\`** or "Perioden kan inte låsas": someone tried to lock the fiscal year. Stop: this skill does not lock years.
 - **No open period** (\`NO_OPEN_PERIOD_FOR_DATE\`): the räkenskapsår is missing; stop and tell the user.
 - **Not found**: the id is stale. Re-list and pick the current id; never guess one.
 - **Conflict (409)** or an idempotency replay: the thing already happened or is already staged. Re-read state (\`gnubok_list_pending_operations\`, the list tool) before doing anything else. Never stage the same write twice.

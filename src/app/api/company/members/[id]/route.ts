@@ -130,7 +130,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     if (member.source === 'team') {
       return NextResponse.json({
-        error: 'Denna medlem läggs till via teamet. Ändra rollen i teamet istället.',
+        error: 'Medlemmen är tillagd via teamet. Ändra rollen i teamet i stället.',
       }, { status: 400 })
     }
     // A row whose source could not be read (the lookup's fallback) might be a
@@ -215,7 +215,7 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
 
   if (member.source === 'team') {
     return NextResponse.json({
-      error: 'Denna medlem läggs till via teamet. Ta bort från teamet istället.',
+      error: 'Medlemmen är tillagd via teamet. Ta bort personen från teamet i stället.',
     }, { status: 400 })
   }
 

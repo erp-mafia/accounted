@@ -36,7 +36,7 @@ const log = createLogger('documents/inbox-item-claim')
 
 /** Gap note used only when the storno itself fails after its number was allocated. */
 const LOSER_GAP_EXPLANATION =
-  'Verifikation för ett underlag som redan var bokfört; automatisk storno misslyckades. Manuell avstämning krävs.'
+  'Verifikation för ett underlag som redan var bokfört; den kunde inte återföras automatiskt. Stäm av den för hand.'
 
 export type InboxItemClaim =
   | { status: 'claimed' }

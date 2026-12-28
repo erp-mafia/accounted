@@ -201,7 +201,7 @@ describe('POST /salary-runs/:id/calculate', () => {
     expect(body.data.warnings[1]).toContain('läser inga avvikelser')
     expect(body.data.warnings_en[1]).toContain('reads no deviations')
     expect(body.data.warnings_en[0]).toBe(lakarintyg)
-    expect(body.data.warnings[2]).toContain('Frida Testsson: F-skatt ej verifierad')
+    expect(body.data.warnings[2]).toContain('Frida Testsson: F-skatten är inte kontrollerad')
     expect(body.data.warnings_en[2]).toBe(body.data.warnings[2])
   })
 

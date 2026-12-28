@@ -607,7 +607,7 @@ const ACTION_SV: Record<DecisionAction, string> = {
   paid_from_account: 'bokför mot företagskortet eller ett annat betalkonto',
   book: 'bokför köpet',
   unmatch: 'lossa kopplingen till bankraden',
-  not_underlag: 'ta bort ur Inkorgen (dokumentet finns kvar i arkivet)',
+  not_underlag: 'ta bort från Inkorgen (dokumentet finns kvar i arkivet)',
   retry_reading: 'läs dokumentet igen',
   credit: 'kreditera fakturan som kreditnotan gäller',
   open_entry: 'öppna verifikatet',

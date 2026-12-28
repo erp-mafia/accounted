@@ -254,7 +254,7 @@ describe('planSIEAppend', () => {
     const plan = await planSIEAppend(books(), 'company-1', parseSIEFile(sie(A2)),
       mappings.filter((m) => m.sourceAccount !== '3001'))
     expect(plan.refusal?.code).toBe('SIE_IMPORT_APPEND_INVALID_VOUCHERS')
-    expect(plan.refusal?.message).toContain('konton utan mappning: A2')
+    expect(plan.refusal?.message).toContain('konton utan koppling: A2')
   })
 
   it('refuses a closed or locked year with the import\'s own sentence', async () => {

@@ -150,7 +150,7 @@ export function assertSIEReportingAccounts(accounts: Iterable<string>): void {
   if (unsupported.length) {
     throw new SIEJobValidationError(
       `Målkonton ${unsupported.slice(0, 5).join(', ')} stöds inte i balans- och resultatrapporterna. ` +
-      'Mappa konton med belopp till konton 1000-8999 innan importen startas. Oanvända kontodefinitioner kan behållas.',
+      'Koppla konton med belopp till konton 1000-8999 innan importen startas. Konton som inte används kan behållas.',
       'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
       { account_numbers: unsupported },
     )
@@ -246,7 +246,7 @@ const JOB_REFUSALS: Record<string,string> = {
 const PREFIXED_REFUSALS = ['SIE_IMPORT_PERIOD_LOCKED','SIE_IMPORT_PERIOD_HAS_OPENING_BALANCE'] as const
 
 const CHANGED_RETRY_RAISE = 'SIE retry has different mapping or options'
-const CHANGED_RETRY_SENTENCE = 'Den här filen har redan en import för räkenskapsåret, med en annan kontomappning eller andra ' +
+const CHANGED_RETRY_SENTENCE = 'Den här filen har redan en import för räkenskapsåret, med en annan kontokoppling eller andra ' +
   'inställningar än de du valde nu. Ska filen läsas in med de nya valen: öppna importhistoriken och ångra den tidigare importen först.'
 
 export function jobDatabaseError(error:{code?:string;message:string}):SIEJobDatabaseError {
@@ -564,7 +564,7 @@ export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
   if (!acceptsSIEJobs()) throw new SIEJobValidationError(sieAdmissionRefusal())
   const checkedOptions = SIEJobOptionsSchema.safeParse(options)
   const checkedMappings = SIEJobMappingsSchema.safeParse(mappings)
-  if (!checkedOptions.success || !checkedMappings.success) throw new SIEJobValidationError('Importinställningarna eller kontomappningen är ogiltiga.')
+  if (!checkedOptions.success || !checkedMappings.success) throw new SIEJobValidationError('Importinställningarna eller kontokopplingen är ogiltiga.')
   const { confirmOrgNumberMismatch, ...jobOptions } = checkedOptions.data
   options = {...jobOptions,filename:options.filename}
   mappings = checkedMappings.data

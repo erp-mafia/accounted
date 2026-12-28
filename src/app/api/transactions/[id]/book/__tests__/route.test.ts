@@ -1008,7 +1008,7 @@ describe('POST /api/transactions/[id]/book', () => {
     expect(status).toBe(500)
     expect(body.error).toMatchObject({
       code: 'INTERNAL_ERROR',
-      message: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta support om det fortsätter.',
+      message: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta supporten om det fortsätter.',
     })
     expect(mockReverseOrphanedJournalEntry).toHaveBeenCalledWith(
       expect.anything(),

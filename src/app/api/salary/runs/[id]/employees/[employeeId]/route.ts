@@ -108,7 +108,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string; employeeId
 
       if (!result.ok) {
         if (result.code === 'SALARY_RUN_NOT_FOUND') {
-          return NextResponse.json({ error: 'Lönekörning hittades inte' }, { status: 404 })
+          return NextResponse.json({ error: 'Lönekörningen hittades inte' }, { status: 404 })
         }
         if (result.code === 'SALARY_RUN_EMPLOYEES_NOT_DRAFT') {
           return NextResponse.json(
@@ -174,11 +174,11 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string; employeeId
 
     if (!result.ok) {
       if (result.code === 'SALARY_RUN_NOT_FOUND') {
-        return NextResponse.json({ error: 'Lönekörning hittades inte' }, { status: 404 })
+        return NextResponse.json({ error: 'Lönekörningen hittades inte' }, { status: 404 })
       }
       if (result.code === 'SALARY_RUN_ADJUSTMENT_NOT_REVIEW') {
         return NextResponse.json(
-          { error: 'Justering av skatt/avgifter är bara tillåten i granskningsläge (review).' },
+          { error: 'Justering av skatt/avgifter går bara att göra medan lönekörningen granskas.' },
           { status: 400 },
         )
       }

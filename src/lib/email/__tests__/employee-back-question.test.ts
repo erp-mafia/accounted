@@ -24,9 +24,9 @@ const data = { companyName: 'Bolaget & Co AB', lastDay: '2026-12-11', pageUrl: '
 
 describe('employee back question mail', () => {
   it('asks whether the person is back, says when the absence ended and what happens without an answer', () => {
-    expect(generateEmployeeBackQuestionEmailSubject()).toBe('Är du tillbaka på jobbet idag?')
+    expect(generateEmployeeBackQuestionEmailSubject()).toBe('Är du tillbaka på jobbet i dag?')
     const text = generateEmployeeBackQuestionEmailText(data)
-    expect(text).toContain('Din frånvaro hos Bolaget & Co AB gällde till och med fredag 11 december. Är du tillbaka på jobbet idag?')
+    expect(text).toContain('Din frånvaro hos Bolaget & Co AB gällde till och med fredag 11 december. Är du tillbaka på jobbet i dag?')
     expect(text).toContain('Svarar du inte räknas frånvaron som slut den dagen.')
     expect(text).toContain('Öppna din sida: https://app.accounted.se/anstalld')
   })
@@ -60,7 +60,7 @@ describe('sendEmployeeBackQuestionMail', () => {
     expect(sendEmail).toHaveBeenCalledTimes(1)
     const [mail] = sendEmail.mock.calls[0] as [{ to: string; subject: string; text: string; idempotencyKey: string }]
     expect(mail.to).toBe('anna@example.se')
-    expect(mail.subject).toBe('Är du tillbaka på jobbet idag?')
+    expect(mail.subject).toBe('Är du tillbaka på jobbet i dag?')
     expect(mail.text).toContain('Öppna din sida: https://app.accounted.se/anstalld')
     expect(mail.idempotencyKey).toBe('employee-back-question:req-1:2026-12-14')
   })

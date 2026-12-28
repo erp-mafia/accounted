@@ -689,7 +689,7 @@ export function scoreVoucherCandidate(
     const base = nameMatch ? SHARED_VOUCHER_COUNTERPARTY_CONFIDENCE : SHARED_VOUCHER_CONFIDENCE
     const closeness = dueDateCloseness(entry.entry_date, ctx.dueDate, ctx.windowDays)
     confidence = Math.round((base + SHARED_VOUCHER_PROXIMITY_SPAN * closeness) * 1000) / 1000
-    reason = `Verifikationen har ${formatNumber(amount)} ${ctx.currency} kvar, mer än fakturans belopp: betalar den flera skulder länkas fakturans del${nameMatch ? `; ${name} matchar` : ''}`
+    reason = `Verifikationen har ${formatNumber(amount)} ${ctx.currency} kvar, mer än fakturans belopp: betalar den flera skulder kopplas fakturans del${nameMatch ? `; ${name} matchar` : ''}`
   } else {
     return null
   }

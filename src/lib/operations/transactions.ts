@@ -334,8 +334,8 @@ export const transactionsLinkJournalEntry = defineOperation({
       title: (input, preview) => {
         const tx = (preview?.transaction_description as string | null) || String(input.transaction_id).slice(0, 8)
         const voucher = String(preview?.voucher_label ?? '')
-        if (!input.invoice_id) return stagedTitle('link_transaction_journal_entry')`Länka ${tx} → verifikat ${voucher}`
-        return stagedTitle('link_transaction_journal_entry_invoice')`Länka ${tx} → verifikat ${voucher} + faktura ${(preview?.invoice_number as string | null) ?? String(input.invoice_id).slice(0, 8)}`
+        if (!input.invoice_id) return stagedTitle('link_transaction_journal_entry')`Koppla ${tx} → verifikat ${voucher}`
+        return stagedTitle('link_transaction_journal_entry_invoice')`Koppla ${tx} → verifikat ${voucher} + faktura ${(preview?.invoice_number as string | null) ?? String(input.invoice_id).slice(0, 8)}`
       },
       // Staged before the operation existed with invoice_id: null when none.
       upgradeParams: (params) => {
@@ -909,7 +909,7 @@ export const transactionsBulkBook = defineOperation({
           ? stagedTitle('date_range_through')`${String(p?.tx_date ?? '')} t.o.m. ${String(p.tx_date_to)}`
           : String(p?.tx_date ?? '')
         return input.existing_journal_entry_id
-          ? stagedTitle('bulk_link_transactions')`Länka ${count} transaktioner ${amount} ${dates} till verifikat: ${lead}${rest}`
+          ? stagedTitle('bulk_link_transactions')`Koppla ${count} transaktioner ${amount} ${dates} till verifikat: ${lead}${rest}`
           : stagedTitle('bulk_book_transactions')`Samlingsverifikat ${amount} ${String(p?.tx_date ?? '')}: ${lead}${rest}`
       },
       // Staged before the operation existed: new_entry {description, lines}

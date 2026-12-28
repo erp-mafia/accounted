@@ -699,7 +699,7 @@ function apigwClientMessage(url: string, connectBaseUrl: string | null): string 
     ? connectorGatewayMessage(url, connectBaseUrl)
     : `Skatteverkets API-gateway nekade anropet till "${apiHintFromUrl(url)}". ` +
         'Kontrollera att din APIGW-klient (SKATTEVERKET_APIGW_CLIENT_ID) har ' +
-        'prenumeration på denna tjänst i Utvecklarportalen.'
+        'prenumeration på den här tjänsten i Utvecklarportalen.'
 }
 
 /**
@@ -871,7 +871,7 @@ async function sendSkvRequest(
 ): Promise<Response> {
   if (isDisabled()) {
     throw new SkatteverketAuthError(
-      'Skatteverket-integrationen är tillfälligt avstängd. Kontakta support.',
+      'Kopplingen till Skatteverket är tillfälligt avstängd. Kontakta supporten.',
       'ACCESS_DENIED'
     )
   }
@@ -1145,7 +1145,7 @@ async function sendSkvRequest(
       wwwLower.includes('invalid_scope')
     ) {
       throw new SkatteverketAuthError(
-        'Anslutningen mot Skatteverket saknar nödvändig behörighet för denna ' +
+        'Anslutningen till Skatteverket saknar nödvändig behörighet för denna ' +
         'tjänst. Koppla från och anslut igen via Inställningar → Källor → Skatteverket ' +
         'för att förnya tokenen med rätt scope.',
         'MISSING_SCOPE'
@@ -1257,7 +1257,7 @@ async function sendSkvRequest(
       }
       if (isTokenScopeRejection(text)) {
         throw new SkatteverketAuthError(
-          'Systemtokenens scope räcker inte för denna tjänst. Kontrollera ' +
+          'Systemtokenens scope räcker inte för den här tjänsten. Kontrollera ' +
           'SKATTEVERKET_SYSTEM_SCOPES mot tjänstens krav.',
           'SYSTEM_AUTH_FAILED'
         )
@@ -1293,7 +1293,7 @@ async function sendSkvRequest(
     // scope agd has been requested for that access token." }
     if (isTokenScopeRejection(text)) {
       throw new SkatteverketAuthError(
-        'Anslutningen mot Skatteverket saknar nödvändig behörighet för denna ' +
+        'Anslutningen till Skatteverket saknar nödvändig behörighet för denna ' +
         'tjänst. Koppla från och anslut igen via Inställningar → Källor → Skatteverket ' +
         'för att förnya tokenen med rätt scope.',
         'MISSING_SCOPE'
@@ -1305,7 +1305,7 @@ async function sendSkvRequest(
     // for this company, which only that person or the company can change.
     if (text.includes('Behörighet') || text.includes('behörighet') || /auktorisation saknas/i.test(text)) {
       throw new SkatteverketAuthError(
-        'Du har inte behörighet att agera för detta företag hos Skatteverket. ' +
+        'Du har inte behörighet att agera för det här företaget hos Skatteverket. ' +
         'Kontrollera att du är registrerad som firmatecknare eller deklarationsombud.',
         'BEHORIGHET_SAKNAS'
       )
@@ -1315,7 +1315,7 @@ async function sendSkvRequest(
     // "Forbidden" } (Tjänstebeskrivning v1.04 avsnitt 5.7). The detail lets
     // a service that knows what its own 403 means say it.
     throw new SkatteverketAuthError(
-      'Åtkomst nekad av Skatteverket (403). Kontakta support om problemet kvarstår.',
+      'Åtkomst nekad av Skatteverket (403). Kontakta supporten om felet kvarstår.',
       'ACCESS_DENIED',
       'FORBIDDEN_UNEXPLAINED'
     )

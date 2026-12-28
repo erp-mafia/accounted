@@ -209,7 +209,7 @@ export async function confirmBeneficialOwners(
     const register = await loadShareRegisterData(ctx, input.assessed_on)
     // "No verklig huvudman" is concluded from the owners; with no shares in the aktiebok there are none to conclude it from.
     if (input.conclusion === 'no_beneficial_owner' && register.summary.total_shares <= 0) {
-      return { ok: false, code: 'BENEFICIAL_OWNER_INVALID', messageSv: 'Aktieboken har inga aktier än. Fyll i aktieboken innan bolaget bedömer att det saknar verklig huvudman.' }
+      return { ok: false, code: 'BENEFICIAL_OWNER_INVALID', messageSv: 'Det finns inga aktier i aktieboken än. Fyll i aktieboken innan bolaget bedömer att det saknar verklig huvudman.' }
     }
     const parties = await loadRegisterParties(ctx.companyId, ownerIds)
     for (const id of ownerIds) {

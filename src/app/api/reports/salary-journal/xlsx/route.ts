@@ -144,7 +144,7 @@ export const GET = withRouteContext('report.salary_journal.xlsx', async (request
     return fileResponse(new Uint8Array(buffer), { filename: filename, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera lönejournal' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa lönejournalen' },
       { status: 500 }
     )
   }

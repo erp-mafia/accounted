@@ -106,6 +106,6 @@ describe('paymentFromPreviewLine', () => {
 describe('bank_payments_document strings', () => {
   it('has every key in both locales, and the difference names what the invoice says', () => {
     expect(Object.keys(messages('en')).sort()).toEqual(Object.keys(messages('sv')).sort())
-    expect(messages('sv').states).toBe('Fakturan anger {value}')
+    expect(messages('sv').states).toBe('På fakturan står {value}')
   })
 })

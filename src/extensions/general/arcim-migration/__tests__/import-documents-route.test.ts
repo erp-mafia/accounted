@@ -244,7 +244,7 @@ describe('POST /import-documents', () => {
 
     expect(status).toBe(403)
     expect(body.error.code).toBe('PROVIDER_DOCUMENT_SCOPES_REQUIRED')
-    expect(body.error.message).toContain('Koppla om Fortnox')
+    expect(body.error.message).toContain('Koppla Fortnox igen')
     expect(body.error.message_en).toContain('Reconnect Fortnox')
   })
 
@@ -264,7 +264,7 @@ describe('POST /import-documents', () => {
 
     expect(status).toBe(403)
     expect(body.error.code).toBe('PROVIDER_DOCUMENT_SCOPES_UNAVAILABLE')
-    expect(body.error.message).not.toContain('Koppla om Fortnox')
+    expect(body.error.message).not.toContain('Koppla Fortnox igen')
     expect(body.error.message).toContain('Att koppla om hjälper inte')
     expect(body.error.message_en).toContain('Reconnecting will not help')
   })
@@ -1072,7 +1072,7 @@ describe('POST /submit-token Bokio error mapping', () => {
 
     expect(status).toBe(422)
     expect(body.error.code).toBe('PROVIDER_TOKEN_INVALID')
-    expect(body.error.message).toContain('avvisade autentiseringen')
+    expect(body.error.message).toContain('godkände inte inloggningen')
     expect(body.error.message_en).toContain('rejected the authentication')
   })
 
@@ -1127,7 +1127,7 @@ describe('POST /submit-token Bokio error mapping', () => {
     expect(status).toBe(422)
     expect(body.error.code).toBe('BOKIO_PLAN_NO_API')
     expect(body.error.message).toContain('Plus, Premium och Business')
-    expect(body.error.message).not.toContain('avvisade autentiseringen')
+    expect(body.error.message).not.toContain('godkände inte inloggningen')
     expect(body.error.message_en).toContain('Plus, Premium and Business')
   })
 
@@ -1171,7 +1171,7 @@ describe('POST /submit-token Björn Lundén error mapping', () => {
     expect(body.error.code).toBe('BL_CONNECTION_REFUSED')
     expect(body.error.message).toContain('Björn Lundén släppte inte igenom anslutningen')
     expect(body.error.message).toContain('SIE-fil')
-    expect(body.error.message).not.toMatch(/kontrollera|avvisade autentiseringen/i)
+    expect(body.error.message).not.toMatch(/kontrollera|godkände inte inloggningen/i)
     expect(body.error.message_en).toContain('did not let the connection through')
   })
 
@@ -1219,7 +1219,7 @@ describe('POST /submit-token WINT error mapping', () => {
     expect(body.error.message).toContain('under Integrationer i WINT:s inställningar')
     expect(body.error.message).toContain('Lösenordet')
     expect(body.error.message).toContain('SIE-fil')
-    expect(body.error.message).not.toContain('avvisade autentiseringen')
+    expect(body.error.message).not.toContain('godkände inte inloggningen')
     expect(body.error.message_en).toContain('under Integrations in the WINT settings')
   })
 })

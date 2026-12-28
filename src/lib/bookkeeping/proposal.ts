@@ -1097,7 +1097,7 @@ function sourceWhySv(p: BookingProposal): string {
         ? `${ownTransferReasonSv(p.transfer_pair)}: pengarna ser ut att ha flyttats mellan egna konton. Det är ingen regel, så bokningen granskas`
         : 'Överföring mellan egna konton'
     case 'assistant':
-      return p.has_underlag ? 'Assistentens läsning av underlaget' : 'Assistentens läsning av raden'
+      return p.has_underlag ? 'Assistentens tolkning av underlaget' : 'Assistentens tolkning av raden'
     default:
       return 'Vald av användaren'
   }

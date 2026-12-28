@@ -217,7 +217,7 @@ describe('reconcileStatements: a failing generator must not read as reconciled',
     const result = await reconcileStatements(makeSupabase(), COMPANY_ID, PERIOD_ID)
 
     expect(result.isReconciled).toBe(false)
-    expect(result.disagreements.some((d) => d.includes('kunde inte genereras'))).toBe(true)
+    expect(result.disagreements.some((d) => d.includes('kunde inte skapas'))).toBe(true)
     const statutory = result.figures.find((f) => f.family === 'statutory')
     expect(statutory?.aretsResultat).toBeNull()
     expect(statutory?.note).toContain('closing_entry_id')

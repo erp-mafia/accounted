@@ -21,7 +21,7 @@ import {
 } from './receipt-display'
 
 /**
- * What the "Därför bokades den så" view needs for one verifikat, read in one
+ * What the "Därför bokfördes den så" view needs for one verifikat, read in one
  * place for the verifikat page and the Inkorg: the entry's commit actor, its
  * decisions (the newest receipt in full, the others compacted to a short
  * list and a count: the view renders nothing more, and a samlingsverifikat

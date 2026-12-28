@@ -265,7 +265,7 @@ describe('POST /api/supplier-invoices/[id]/book', () => {
       'company-1',
       'user-1',
       'je-1',
-      'Bokföring av leverantörsfaktura avbröts: fakturan bytte leverantör medan den bokades.',
+      'Bokföringen av leverantörsfakturan avbröts: fakturan bytte leverantör medan den bokfördes.',
     )
     expect(mockAnchorDocument).not.toHaveBeenCalled()
   })

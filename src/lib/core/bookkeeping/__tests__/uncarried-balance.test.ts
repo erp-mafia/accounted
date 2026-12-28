@@ -30,7 +30,7 @@ describe('uncarriedBalanceMessage', () => {
 
     expect(text).toContain('Konto 9110 Fördelad tid (250,50 kr) ligger utanför klass 1-8 och är inte noll.')
     expect(text).toContain('nästa års ingående balans går inte ihop')
-    expect(text).toContain('Boka om 250,50 kr till det konto i klass 1-8')
+    expect(text).toContain('Bokför om 250,50 kr till det konto i klass 1-8')
   })
 
   it('names every account and what they are together, leaving out those at zero', () => {
@@ -38,7 +38,7 @@ describe('uncarriedBalanceMessage', () => {
 
     expect(text).toMatch(/^Kontona 9110 Konto 9110 \(400,00 kr\), 9190 Konto 9190 \([-−]650,00 kr\) ligger/)
     expect(text).toMatch(/är tillsammans [-−]250,00 kr, inte noll/)
-    expect(text).toContain('Boka om 250,00 kr')
+    expect(text).toContain('Bokför om 250,00 kr')
     expect(text).not.toContain('9120')
   })
 

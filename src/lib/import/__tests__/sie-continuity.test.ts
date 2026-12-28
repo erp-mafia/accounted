@@ -465,7 +465,7 @@ describe('continuity texts', () => {
   it('keeps the reconcile advice otherwise', () => {
     const { notices, warnings } = continuityNotices({ differences, noVouchers: null, fileOpeningOff: false })
     expect(notices.map((n) => n.code)).toEqual(['sie_ib_differs_from_file'])
-    expect(warnings[0]).toContain('Stäm av mot källsystemet')
+    expect(warnings[0]).toContain('Stäm av mot det gamla programmet')
   })
 
   it('names the side before import too, for a carried-forward year and for a booked IB', () => {

@@ -194,12 +194,12 @@ describe('describeClaimedElsewhere', () => {
       account({ uid: 'a', claimed_by_company_id: 'x', claimed_by_company_name: 'Testbrand AB' }),
       account({ uid: 'b', claimed_by_company_id: 'x', claimed_by_company_name: 'Testbrand AB' }),
     ]
-    expect(describeClaimedElsewhere(rows)).toBe('2 konton synkas i Testbrand AB')
+    expect(describeClaimedElsewhere(rows)).toBe('2 konton hämtas i Testbrand AB')
   })
 
   it('uses the singular noun for one account', () => {
     const rows = [account({ uid: 'a', claimed_by_company_id: 'x', claimed_by_company_name: 'Testbrand AB' })]
-    expect(describeClaimedElsewhere(rows)).toBe('1 konto synkas i Testbrand AB')
+    expect(describeClaimedElsewhere(rows)).toBe('1 konto hämtas i Testbrand AB')
   })
 
   it('falls back to a generic phrase when claimants differ or a name is missing', () => {
@@ -207,10 +207,10 @@ describe('describeClaimedElsewhere', () => {
       account({ uid: 'a', claimed_by_company_id: 'x', claimed_by_company_name: 'Testbrand AB' }),
       account({ uid: 'b', claimed_by_company_id: 'y', claimed_by_company_name: 'Testbrand Holding AB' }),
     ]
-    expect(describeClaimedElsewhere(mixed)).toBe('2 konton synkas i andra bolag')
+    expect(describeClaimedElsewhere(mixed)).toBe('2 konton hämtas i andra bolag')
 
     const unnamed = [account({ uid: 'a', claimed_by_company_id: 'x' })]
-    expect(describeClaimedElsewhere(unnamed)).toBe('1 konto synkas i ett annat bolag')
+    expect(describeClaimedElsewhere(unnamed)).toBe('1 konto hämtas i ett annat bolag')
   })
 
   it('does not merge two different companies that share a display name', () => {
@@ -218,7 +218,7 @@ describe('describeClaimedElsewhere', () => {
       account({ uid: 'a', claimed_by_company_id: 'x', claimed_by_company_name: 'Testbrand AB' }),
       account({ uid: 'b', claimed_by_company_id: 'y', claimed_by_company_name: 'Testbrand AB' }),
     ]
-    expect(describeClaimedElsewhere(sameNameDifferentIds)).toBe('2 konton synkas i andra bolag')
+    expect(describeClaimedElsewhere(sameNameDifferentIds)).toBe('2 konton hämtas i andra bolag')
   })
 
   it('returns an empty string for no accounts', () => {

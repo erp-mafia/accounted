@@ -908,7 +908,7 @@ describe('commitPendingOperation: the fiscal year is gone', () => {
       status: 'rejected',
       http_status: 404,
       code: 'PERIOD_NOT_FOUND',
-      error: 'Räkenskapsperioden kunde inte hittas.',
+      error: 'Räkenskapsåret hittades inte.',
     })
   })
 })

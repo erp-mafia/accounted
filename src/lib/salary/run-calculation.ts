@@ -202,7 +202,7 @@ const CALENDAR_VACATION_HINT_EN =
 const F_SKATT_CHANGED_SINCE_CORRECTED: BilingualWarning = {
   sv:
     'Med F-skatt beräknas varken skatteavdrag eller arbetsgivaravgifter, så skatten, arbetsgivaravgifterna och beloppet som betalas ut kan skilja sig från månaden som rättas. ' +
-    'Rättelsen läser Skatteform på den anställde som den är i dag. Stämmer den inte för månaden som rättas, ändra den och beräkna om.',
+    'Rättelsen läser Skatteform på den anställda som den är i dag. Stämmer den inte för månaden som rättas, ändra den och beräkna om.',
   en:
     'With F-skatt neither tax withholding nor employer contributions are calculated, so the tax, the employer contributions and the amount paid out can differ from the month being corrected. ' +
     'The correction reads Tax status on the employee as it is today. If it is not right for the month being corrected, change it and calculate again.',
@@ -605,7 +605,7 @@ export async function runSalaryCalculation(
       validationErrors.push(`${name}: Timlön saknas eller är 0`)
     }
     if (!companyPaysSports && emp.sports_compensation === true) {
-      validationErrors.push(`${name}: ${SPORTS_COMPENSATION_FORM_ERROR}. Ta bort markeringen Idrottsersättning på den anställde`)
+      validationErrors.push(`${name}: ${SPORTS_COMPENSATION_FORM_ERROR}. Ta bort markeringen Idrottsersättning på den anställda`)
     }
     if (needsTaxTable(emp) && !emp.tax_table_number) {
       validationErrors.push(`${name}: Skattetabell saknas (krävs för A-skatt)`)
@@ -1051,7 +1051,7 @@ export async function runSalaryCalculation(
         issues: Array.from(strandedDates.entries()).map(
           ([employeeId, dates]) =>
             `${nameOf.get(employeeId) || employeeId}: dagar från en tidigare period (${describeLateDates(dates)}) är knutna till lönekörningen, ` +
-            'men den anställde finns inte på den. Lägg till den anställde igen, eller ta bort dagarna.',
+            'men den anställda finns inte på den. Lägg till den anställda igen, eller ta bort dagarna.',
         ),
       },
     }
@@ -2576,7 +2576,7 @@ export async function runSalaryCalculation(
   }
   if (hourlyKarensEmployees.length > 0) {
     warnings.push(
-      `Karensavdraget för timavlönade bygger på Timmar per vecka hos den anställde: ${hourlyKarensEmployees.join(', ')}. ` +
+      `Karensavdraget för timavlönade bygger på Timmar per vecka hos den anställda: ${hourlyKarensEmployees.join(', ')}. ` +
         `Är det inte den genomsnittliga veckoarbetstiden, ändra Timmar per vecka och beräkna om.`,
     )
   }
@@ -2609,7 +2609,7 @@ export async function runSalaryCalculation(
     const names = pricedFromEmployeeToday.join(', ')
     pushBilingual({
       sv:
-        `Timlön och sysselsättningsgrad kommer från den anställdes uppgifter i dag, inte från månaden som rättas, eftersom lönebeskedet som rättas inte har dem sparade: ${names}. ` +
+        `Timlön och sysselsättningsgrad kommer från den anställdas uppgifter i dag, inte från månaden som rättas, eftersom lönebeskedet som rättas inte har dem sparade: ${names}. ` +
         'Har de ändrats sedan dess, justera skillnaden med en egen rad på lönebeskedet.',
       en:
         `The hourly rate and employment degree come from the employee's details today, not from the month being corrected, because the payslip being corrected does not have them saved: ${names}. ` +
@@ -2640,7 +2640,7 @@ export async function runSalaryCalculation(
     pushBilingual({
       sv:
         `Årets ersättning har nått ${limit} kr (ett halvt prisbasbelopp) för ${names}, så idrottsersättningen är inte längre fri från skatteavdrag och arbetsgivaravgifter. ` +
-        'Ta bort markeringen Idrottsersättning på den anställde och beräkna om. Arbetsgivaravgifter ska då betalas även på det som betalats ut tidigare under året. ' +
+        'Ta bort markeringen Idrottsersättning på den anställda och beräkna om. Arbetsgivaravgifter ska då betalas även på det som betalats ut tidigare under året. ' +
         SPORTS_COMPENSATION_CORRECT_EARLIER.sv,
       en:
         `This year's pay has reached SEK ${limit} (half a price base amount) for ${names}, so the sports compensation is no longer free from tax withholding and employer contributions. ` +
@@ -2709,7 +2709,7 @@ export async function runSalaryCalculation(
 
   if (netRepayments.length > 0) {
     warnings.push(
-      `Ett nettolöneavdrag med positivt belopp betalas ut till den anställde som en återbetalning: ${netRepayments.join(', ')}. ` +
+      `Ett nettolöneavdrag med positivt belopp betalas ut till den anställda som en återbetalning: ${netRepayments.join(', ')}. ` +
         'Ska beloppet dras från lönen, ange det som negativt.',
     )
   }

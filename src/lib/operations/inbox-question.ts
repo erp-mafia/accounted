@@ -39,7 +39,7 @@
  *     two asked side by side never both take themselves out;
  *   - no business document: only when the reading's own rule says so too
  *     (./inbox-no-document.ts), since the mail's own text is deleted;
- *   - every other move is the Inkorg's own "Ta bort ur Inkorgen" done by the
+ *   - every other move is the Inkorg's own "Ta bort från Inkorgen" done by the
  *     system: the document stays in the archive and the item comes back from
  *     Senast borttagna, which says why. Another company's document is filed
  *     there first, so a failed filing never loses it.

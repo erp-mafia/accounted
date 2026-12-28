@@ -22,7 +22,7 @@
  * holds for one Arkiv's routing has moved to Dokument too, but never for one a
  * person has given a type there: deleting it is theirs. A file attached to
  * the mail that reads so (a contract, a report) is taken out the Inkorg's own
- * way, "Ta bort ur Inkorgen" (deleteInboxItem): the document stays in the
+ * way, "Ta bort från Inkorgen" (deleteInboxItem): the document stays in the
  * archive and the item can be put back from Senast borttagna, which says why.
  * Either is recorded as done by the system.
  *

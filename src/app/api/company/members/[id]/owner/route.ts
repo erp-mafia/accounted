@@ -7,7 +7,7 @@ import { toError } from '@/lib/errors/to-error'
 const REFUSED_MEMBER: Record<string, string> = {
   self: 'Du är redan ägare av företaget.',
   not_admin: 'Bara en administratör kan bli ägare. Gör personen till administratör först.',
-  team: 'Denna medlem läggs till via teamet och kan inte bli ägare.',
+  team: 'Medlemmen är tillagd via teamet och kan inte bli ägare.',
 }
 
 /**

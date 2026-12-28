@@ -49,7 +49,7 @@ describe('failedPaymentReasonText', () => {
 
   it('says which account Nordea takes a giro payment from, and what to do without one', () => {
     const [swedish, english] = [t, bankPayments(en, 'en')].map((texts) => failedPaymentReasonText(texts, 'failed', 'NORDEA_PLUSGIRO_ACCOUNT_REQUIRED'))
-    expect(swedish).toMatch(/plusgirokonto.*Gör betalningen igen från plusgirokontot\..*Inställningar → Källor, eller betala i Nordeas egen app\.$/)
+    expect(swedish).toMatch(/plusgirokonto.*Gör betalningen igen från plusgirokontot\..*Inställningar → Källor, eller betalar i Nordeas egen app\.$/)
     expect(english).toMatch(/PlusGiro account.*Make the payment again from the PlusGiro account\..*Settings → Sources, or pay in Nordea's own app\.$/)
   })
 
