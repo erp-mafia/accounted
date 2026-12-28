@@ -90,6 +90,7 @@
     "document_open_invalid_description": "Försök ladda om sidan eller kontakta supporten.",
     "document_open_failed_title": "Kunde inte öppna dokumentet",
     "document_open_popup_blocked": "Tillåt popupfönster för {app} i webbläsaren och försök igen.",
+    "one_file_at_a_time": "Släpp en fil i taget.",
     "ai_filled_title": "AI har fyllt i värdet utifrån dokumentet"
   },
   "nav": {
@@ -18347,6 +18348,7 @@
     "drop_refused_sie_misnamed": "{name} ser ut som en SIE-fil men heter inte {extensions}. Byt namn på filen och släpp den igen.",
     "drop_refused_archive": "{name} är ett zip-arkiv. Packa upp det och släpp filen som ligger i det.",
     "drop_refused_unsupported": "{name} går inte att importera. Släpp en SIE-fil, en bankfil, ett skattekontoutdrag eller en CSV- eller Excel-fil.",
+    "drop_refused_several": "Du valde {count} filer. Bara SIE-filer går att läsa in flera på en gång. Ta de andra en i taget.",
     "drop_refused_unreadable": "{name} gick inte att läsa. Försök igen.",
     "file_imports_label": "Eller välj själv:",
     "migration_other": "Annat system",
