@@ -35,6 +35,7 @@ import { resolveOrderPayee } from './payee'
 import { plusgiroAccountRequired } from './payment-accounts'
 import { loadInvoiceDocumentFacts, withInvoiceDocument } from './invoice-document'
 import { isOpenPaymentOrder } from './status'
+import { supplierInvoicesLookingPaid } from './supplier-looks-paid'
 import { batchInOneCurrency } from './batch-currency'
 import { logPaymentOrderEvents, type PaymentOrderRow } from './types'
 
@@ -388,8 +389,16 @@ export async function preparePaymentOrders(
     // Every rule above ran; only the database's payee_check (decided inside
     // create_payment_orders) and the rows themselves are missing.
     // Each line carries its invoice's document, so the person checks the
-    // payment against what the supplier actually wrote before signing.
-    const documents = await loadInvoiceDocumentFacts(supabase, companyId, previewLines.map((line) => String(line.supplier_invoice_id)))
+    // payment against what the supplier actually wrote before signing, and
+    // the bank rows the invoice looks paid by already.
+    const [documents, looksPaid] = await Promise.all([
+      loadInvoiceDocumentFacts(supabase, companyId, previewLines.map((line) => String(line.supplier_invoice_id))),
+      supplierInvoicesLookingPaid(
+        supabase,
+        companyId,
+        previewLines.map((line) => ({ supplier_invoice_id: String(line.supplier_invoice_id), amount: Number(line.amount), currency: String(line.currency) })),
+      ),
+    ])
     const currency = previewLines.length ? String(previewLines[0].currency) : 'SEK'
     return {
       ok: true,
@@ -397,7 +406,7 @@ export async function preparePaymentOrders(
       preview: {
         cash_account_id: input.cashAccountId,
         debtor: { bank_name: debtor.debtor.bank_name, bic: debtor.debtor.bic },
-        lines: previewLines.map((line) => withInvoiceDocument(line, documents)),
+        lines: previewLines.map((line) => withInvoiceDocument({ ...line, looks_paid: looksPaid.get(String(line.supplier_invoice_id)) ?? [] }, documents)),
         skipped,
         // A total is an amount in one currency: none for a payment abroad
         // beside kronor ones, whose lines each state their own.

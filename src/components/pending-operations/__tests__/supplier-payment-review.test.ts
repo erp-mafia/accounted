@@ -93,6 +93,29 @@ describe("an agent's staged supplier payments, as the person reviews them", () =
     expect(list).toMatch(/^<div[^>]*data-ph-mask=""/)
   })
 
+  it('names a payment whose invoice looks paid already, in a proposed payment file too', () => {
+    const sign = { code: 'unmatched_bank_row', transaction_id: 'tx-1', date: '2026-12-08', text: 'INTERNET BET 1' }
+    const paid = { ...PREVIEW, lines: PREVIEW.lines.map((stated, i) => ({ ...stated, looks_paid: i === 0 ? [sign] : [] })) }
+    // The dry run of lib/payments/batch-operations.ts, whose items the plain review does not list.
+    const file = {
+      format: 'pain001', currency: 'SEK', item_count: 2, total_amount: 15920.5,
+      items: PREVIEW.lines.slice(0, 2).map((stated, i) => ({ supplier_invoice_id: stated.supplier_invoice_id, payee_name: stated.supplier_name, amount: stated.amount, looks_paid: i === 0 ? [sign] : [] })),
+    }
+    const batch = (locale: 'sv' | 'en') =>
+      visibleText(renderInLocale(createElement(OperationPreview, { op: { operation_type: 'create_supplier_payment_batch', preview_data: file }, detail: true, template: false }), locale))
+    for (const [locale, words] of [['sv', 'Fakturan från Northwind Traders'], ['en', 'The invoice from Northwind Traders']] as const) {
+      for (const text of [review(locale, false, paid).join(' | '), batch(locale).join(' | ')]) {
+        expect(text).toContain(words)
+        expect(text).toContain('2026-12-08')
+        expect(text).toContain('INTERNET BET 1')
+        expect(text).toContain(money(12500))
+      }
+      // A proposal staged before the check says nothing of it.
+      expect(review(locale, false).join(' | ')).not.toContain(words)
+    }
+    expect(batch('en').join(' | ')).toContain(money(15920.5))
+  })
+
   it('reads nothing Swedish under the English catalogue but the data it pays', () => {
     expect(review('en', false).filter((text) => looksSwedish(text))).toEqual([])
     expect(review('en', true).filter((text) => looksSwedish(text))).toEqual([])

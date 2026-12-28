@@ -30,6 +30,7 @@ import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { VatRegistrationPreview } from './VatRegistrationPreview'
 import { WorkedDaysPreview, stagedWorkedDays } from './WorkedDaysPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
+import { LooksPaidLines, stagedLooksPaid } from '@/components/payments/LooksPaidLines'
 import { SupplierPayeeList, stagedOrderPayees, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
 import { PersonApprovalPayeeList, stagedPersonApproval } from '@/components/payments/PersonApprovalPayeeList'
 import { ProposalDocument } from './ProposalDocument'
@@ -1749,8 +1750,22 @@ export function OperationPreview({
         // preview is that dialog's dry run. A payment in to the skattekonto
         // states no lines and keeps the plain review.
         const supplier = stagedSupplierPayees(op.preview_data)
-        return supplier ? <SupplierPayeeList payees={supplier.payees} total={supplier.total} /> : <GenericPreview data={op.preview_data} detail={detail} />
+        return (
+          <div className="space-y-3">
+            {supplier ? <SupplierPayeeList payees={supplier.payees} total={supplier.total} /> : <GenericPreview data={op.preview_data} detail={detail} />}
+            <LooksPaidLines payments={stagedLooksPaid(op.preview_data.lines)} />
+          </div>
+        )
       }
+      case 'create_supplier_payment_batch':
+        // The plain review, and under it what looks paid already, as Skapa
+        // betalfil says it: the items are a list, which the plain review leaves out.
+        return (
+          <div className="space-y-3">
+            <GenericPreview data={op.preview_data} detail={detail} />
+            <LooksPaidLines payments={stagedLooksPaid(op.preview_data.items)} />
+          </div>
+        )
       case 'approve_payment_orders': {
         // An agent's approval of drafts: each payment as the dry run of
         // gnubok_approve_payment_orders states it, payee, account and amount.

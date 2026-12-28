@@ -613,6 +613,56 @@ describe('describePaymentSigningLink', () => {
     expect((await describePaymentSigningLink(db.supabase as never, linkRow())).orders.map((o) => o.looks_paid)).toEqual([undefined, undefined])
   })
 
+  it('says which bank row a supplier invoice in the basket looks paid by, without its id or the numbers in its text', async () => {
+    const invoice = (id: string) => ({ id, supplier_id: `supplier-${id}`, invoice_date: '2026-10-01', due_date: '2026-10-31', payment_reference: null, total: 737.5, currency: 'SEK', payments: [] })
+    db.setTable('payment_orders', { data: [order('o1', { supplier_invoice_id: 'inv-1' }), order('o2', { supplier_invoice_id: 'inv-2', amount: 1000 })] })
+    db.setTable('supplier_invoices', { data: [invoice('inv-1'), invoice('inv-2')] })
+    db.setTable('open_bank_rows', { data: [{ id: 'tx-1' }] })
+    db.setTable('transactions', (chain: Array<{ method: string; args: unknown[] }>) => ({
+      data: chain.some(({ method, args }) => method === 'in' && (args[1] as number[]).includes(-737.5))
+        ? [{ id: 'tx-1', date: '2026-10-23', value_date: '2026-10-23', amount: -737.5, currency: 'SEK', cash_account_id: 'acct-1', description: `INTERNET BET TILL 3300${PERSONKONTO}`, is_ignored: false }]
+        : [],
+    }))
+
+    const page = await describePaymentSigningLink(db.supabase as never, linkRow())
+
+    expect(page.orders.map((o) => o.looks_paid)).toEqual([[{ code: 'unmatched_bank_row', date: '2026-10-23', text: 'INTERNET BET TILL [nummer]' }], undefined])
+    // A bank's text may hold a personkonto number, and the link may be forwarded.
+    expect(JSON.stringify(page)).not.toContain(PERSONKONTO)
+    for (const column of ['supplier_invoice_id', 'amount', 'currency']) expect(db.findCall('payment_orders', 'select')?.[0]).toContain(column)
+
+    // Advisory: the page opens without the line when it cannot be read.
+    db.setTable('supplier_invoices', { data: null, error: { message: 'boom' } })
+    expect((await describePaymentSigningLink(db.supabase as never, linkRow())).orders.map((o) => o.looks_paid)).toEqual([undefined, undefined])
+  })
+
+  it('leaves out every number of four digits or more that a bank row carries, and keeps the words', async () => {
+    db.setTable('payment_orders', { data: [order('o1', { supplier_invoice_id: 'inv-1' })] })
+    db.setTable('supplier_invoices', { data: [{ id: 'inv-1', supplier_id: 'supplier-1', invoice_date: '2026-10-01', due_date: '2026-10-31', payment_reference: null, total: 737.5, currency: 'SEK', payments: [] }] })
+    db.setTable('open_bank_rows', { data: [{ id: 'tx-1' }] })
+    for (const [text, shown] of [
+      ['INTERNET BET 1', 'INTERNET BET 1'],
+      ['Överföring 850101-1234', 'Överföring [nummer]'],
+      ['KONTO 5012-3456789', 'KONTO [nummer]'],
+      ['BET 123 456 789 HYRA 12', 'BET [nummer] HYRA 12'],
+      ['KORTKÖP 261023 CAFÉ', 'KORTKÖP [nummer] CAFÉ'],
+    ]) {
+      db.setTable('transactions', (chain: Array<{ method: string; args: unknown[] }>) => ({
+        data: chain.some(({ method, args }) => method === 'in' && (args[1] as number[]).includes(-737.5))
+          ? [{ id: 'tx-1', date: '2026-10-23', value_date: '2026-10-23', amount: -737.5, currency: 'SEK', cash_account_id: 'acct-1', description: text, is_ignored: false }]
+          : [],
+      }))
+      const page = await describePaymentSigningLink(db.supabase as never, linkRow({ order_ids: ['o1'] }))
+      expect(page.orders[0]!.looks_paid).toEqual([{ code: 'unmatched_bank_row', date: '2026-10-23', text: shown }])
+    }
+  })
+
+  it('asks nothing of what looks paid on a link that can no longer be signed', async () => {
+    db.setTable('payment_orders', { data: [order('o1', { supplier_invoice_id: 'inv-1' }), order('o2', { status: 'cancelled' })] })
+    expect((await describePaymentSigningLink(db.supabase as never, linkRow())).state).toBe('changed')
+    expect(db.findCalls('supplier_invoices', 'select')).toEqual([])
+  })
+
   it('names the sender by name without a byrå, and reads the link\'s signing', async () => {
     db.setTable('payment_orders', { data: [order('o1', { status: 'submitted', batch_id: 'b-link' }), order('o2', { status: 'submitted', batch_id: 'b-link' })] })
     db.setTable('payment_order_batches', { data: { id: 'b-link', status: 'created' } })

@@ -79,6 +79,19 @@ const Reference = z.object({
   value: z.string(),
 })
 
+const LOOKS_PAID = z
+  .array(
+    z.object({
+      code: z.literal('unmatched_bank_row'),
+      transaction_id: z.string().describe('The bank transaction.'),
+      date: z.string().describe('The day it left the account (YYYY-MM-DD).'),
+      text: z.string().describe('The bank\'s own text on it; empty when it has none.'),
+    }),
+  )
+  .describe(
+    'The open bank transactions the invoice looks paid by already: of exactly the amount, on or after the invoice date, and matched to no invoice; at most three. Empty when there are none. A warning: the invoice can be paid all the same.',
+  )
+
 const BatchSummary = z.object({
   supplier_payment_batch_id: z.string().uuid(),
   format: FILE_FORMAT,
@@ -175,6 +188,7 @@ export const supplierPaymentBatchesPreview = defineOperation({
       'Excluded reasons: not_payable (draft, paid, credited...), nothing_remaining, credit_note, foreign_currency (only SEK), payee_missing / payee_invalid (fix the supplier\'s bankgiro, plusgiro or clearing + account number), reference_missing (no payment reference and no supplier invoice number: add one of them to the invoice), payee_unconfirmed / payee_rejected (the invoice states bank details the supplier card lacks and a person has not approved them, or rejected them: a person decides in Accounted under Att göra; gnubok_confirm_supplier_payee stages the approval), attest_required (the attest policy of the company requires attest for the invoice and it has not been given: an attester approves it first), payment_already_booked (the books hold a payment verifikat the invoice does not name: link or reverse it first), not_found, in_bank_payment, at_payment_provider (handed over to a connected payment provider to be paid there: a person takes it back in Accounted before it is paid another way), swedbank_iso2_giro_payee (the company pays through Swedbank, whose ISO 2.0 file agreement pays to bank accounts only: a supplier with a bankgiro or plusgiro is left out; pay those invoices with a bank payment or in the internet bank), lb_bank_account_payee (the company\'s bank takes only an LB file, which here pays to bankgiro and plusgiro only: a supplier paid to a bank account is left out; pay it in the internet bank).',
       'debtor_ok false means create will refuse with SI_BATCH_DEBTOR_INCOMPLETE: debtor_missing names what to fill in (iban or bic: the paying account, named in debtor_account, has no IBAN or its bank cannot be determined; fill it in on that account under Inställningar → Fakturor, Bankkonton för kundfakturor, or make another account primary under Pengar → Konton och saldo. org_number, swedbank_ids: a Swedbank company\'s swedbank_signer_id and swedbank_corporate_pay_id, which Swedbank assigns and refuses a file without, nordea_signer_id and nordea_agreement_id: a Nordea company\'s Signer ID and CCM agreement id, which Nordea assigns and refuses a file without (nordea_signer_id is named while the Signer ID is missing, nordea_agreement_id when only the agreement id is), or bankgiro: the company\'s bankgiro, which an LB file is sent from).',
       'already_batched is a warning here but a refusal at create unless confirm_already_batched is true: paying the same invoice twice is the risk.',
+      'looks_paid names the open bank transactions of exactly the amount, dated on or after the invoice date and matched to no invoice (at most three): the invoice may have been paid outside Accounted already. Tell the user their dates and texts before the batch is created. When one is the payment, match it to the invoice (POST /transactions/{id}/match-supplier-invoice) instead of paying again. A warning: the batch can be created all the same.',
       'Only SEK invoices; at most 100 per call.',
     ],
     example: {
@@ -192,6 +206,7 @@ export const supplierPaymentBatchesPreview = defineOperation({
               reference: { type: 'invoice_number', value: 'CD3014794407' },
               warnings: ['payee_city_missing'],
               active_supplier_payment_batch_id: null,
+              looks_paid: [{ code: 'unmatched_bank_row', transaction_id: '3c1d…', date: '2026-09-22', text: 'INTERNET BET 1' }],
             },
           ],
           excluded: [],
@@ -227,6 +242,7 @@ export const supplierPaymentBatchesPreview = defineOperation({
         reference: Reference,
         warnings: z.array(WARNING),
         active_supplier_payment_batch_id: z.string().uuid().nullable(),
+        looks_paid: LOOKS_PAID,
       }),
     ),
     excluded: z.array(
@@ -265,7 +281,7 @@ export const supplierPaymentBatchesPreview = defineOperation({
     name: 'gnubok_preview_supplier_payment_batch',
     title: 'Preview Supplier Payment Batch',
     description:
-      'Check which supplier invoices can go into a betalfil (pain.001; LB for Svea Bank): per invoice the amount, date, payee, reference and warnings, or why it is excluded, and whether the company bank details are complete. Read-only; call before gnubok_create_supplier_payment_batch.',
+      'Check which supplier invoices can go into a betalfil (pain.001; LB for Svea Bank): per invoice the amount, date, payee, reference, warnings and looks_paid (a bank row may have paid it already), or why it is excluded, and whether the company bank details are complete. Read-only.',
     keywords: ['betalfil', 'betala leverantörer', 'betalningsfil', 'pain.001', 'LB-fil', 'leverantörsbetalning', 'utbetalning', 'förhandsgranska betalfil'],
   },
   run: async (ctx, input) => {
@@ -283,6 +299,7 @@ export const supplierPaymentBatchesPreview = defineOperation({
           reference: line.reference,
           warnings: line.warnings,
           active_supplier_payment_batch_id: line.active_batch_id,
+          looks_paid: line.looks_paid,
         })),
         excluded: preview.excluded.map((line) => ({ supplier_invoice_id: line.id, reason: line.reason })),
         format: preview.format,
@@ -315,7 +332,7 @@ export const supplierPaymentBatchesCreate = defineOperation({
     doNotUseFor:
       'Marking invoices paid (POST /supplier-invoices/{id}/mark-paid), paying salaries (salary-runs/{id}/payment-file) or sending anything to the bank: this only produces the file.',
     pitfalls: [
-      'Money leaves the company\'s account once the file is uploaded and signed in the bank: preview first (POST /supplier-payment-batches/preview) and check amounts and payees.',
+      'Money leaves the company\'s account once the file is uploaded and signed in the bank: preview first (POST /supplier-payment-batches/preview) and check amounts, payees and looks_paid (an invoice that may be paid already; the dry run\'s items carry it too).',
       'An invoice already in an active batch answers 409 SI_BATCH_DUPLICATE_INVOICE with details.invoices; resend with confirm_already_batched true only when paying it twice is intended, otherwise cancel the old batch.',
       'Incomplete company bank details answer 400 SI_BATCH_DEBTOR_INCOMPLETE; details.missing is iban, bic, org_number, swedbank_ids, nordea_signer_id, nordea_agreement_id or bankgiro. iban and bic concern the paying account, the company\'s primary bank account (the one salaries are booked on), named in details.account: fill in its IBAN or BIC under Inställningar → Fakturor, Bankkonton för kundfakturor. The rest are company settings: swedbank_ids means a Swedbank company lacks swedbank_signer_id or swedbank_corporate_pay_id, nordea_signer_id that a Nordea company lacks its Signer ID, nordea_agreement_id that it has the Signer ID but lacks its CCM agreement id, bankgiro that a Svea Bank company lacks the bankgiro its LB file is sent from.',
       'An ineligible invoice fails the whole request with 400 SI_BATCH_INELIGIBLE_INVOICE and a reason per invoice; amount above the remaining amount answers 400 SI_BATCH_AMOUNT_EXCEEDS_REMAINING.',
@@ -404,7 +421,7 @@ export const supplierPaymentBatchesCreate = defineOperation({
     name: 'gnubok_create_supplier_payment_batch',
     title: 'Create Supplier Payment Batch',
     description:
-      'Stage a betalfil (pain.001, or an LB file for Svea Bank) for supplier invoices: one payment per invoice to the supplier\'s bankgiro/plusgiro/account. Books nothing; money moves only when the file is uploaded and signed in the bank. Run gnubok_preview_supplier_payment_batch first.',
+      'Stage a betalfil (pain.001, or LB for Svea Bank) for supplier invoices: one payment per invoice to the supplier\'s bankgiro/plusgiro/account. Books nothing; money moves when the file is signed in the bank. Run gnubok_preview_supplier_payment_batch first: it says what looks paid.',
     keywords: ['betalfil', 'skapa betalfil', 'betala leverantörsfakturor', 'betalningsfil', 'pain.001', 'LB-fil', 'leverantörsbetalning', 'betalningsuppdrag'],
     stage: {
       pendingType: 'create_supplier_payment_batch',

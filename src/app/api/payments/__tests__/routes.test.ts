@@ -512,6 +512,44 @@ describe('payment orders before the bank has them', () => {
     expect(columns).toEqual(expect.arrayContaining(['id', 'amount', 'salary_run_id', 'employee_id', 'cash_account_id', 'requested_execution_date', 'created_at']))
   })
 
+  it('says, on a supplier payment that can still be signed, which bank row the invoice looks paid by already', async () => {
+    const supplier = (id: string, status: string, invoiceId: string) =>
+      draftOrder({ id, status, amount: 575, currency: 'SEK', supplier_invoice_id: invoiceId, cash_account_id: ACCOUNT, requested_execution_date: '2026-12-24' })
+    enqueue({ data: [supplier('approved', 'approved', INVOICE), supplier('signed', 'accepted', BATCH)] })
+    enqueue({ data: [{ id: INVOICE, supplier_id: 'supplier-1', invoice_date: '2026-11-25', due_date: '2026-12-25', payment_reference: null }] })
+    enqueue({ data: [{ id: 'tx-1', date: '2026-12-23', value_date: '2026-12-23', amount: -575, currency: 'SEK', cash_account_id: ACCOUNT, description: 'INTERNET BET 1', is_ignored: false }] })
+    // What tells whose the row is: no other invoice, payment or own account explains it.
+    for (let i = 0; i < 3; i++) enqueue({ data: [] })
+    enqueue({ data: [{ id: 'tx-1', date: '2026-12-23', value_date: '2026-12-23', amount: -575, currency: 'SEK', cash_account_id: ACCOUNT, description: 'INTERNET BET 1', is_ignored: false }] })
+    enqueue({ data: [] })
+    enqueue({ data: [{ id: 'tx-1' }] })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown> & { id: string }> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.find((o) => o.id === 'approved')?.looks_paid).toEqual([{ code: 'unmatched_bank_row', transaction_id: 'tx-1', date: '2026-12-23', text: 'INTERNET BET 1' }])
+    // A payment the bank accepted is no signing to say it at: its invoice is not asked about.
+    expect(body.data.find((o) => o.id === 'signed')).not.toHaveProperty('looks_paid')
+    expect(findCalls('supplier_invoices', 'in')[0]).toEqual(['id', [INVOICE]])
+    const columns = String(findCall('payment_orders', 'select')?.[0]).split(', ')
+    expect(columns).toEqual(expect.arrayContaining(['supplier_invoice_id', 'amount', 'currency']))
+  })
+
+  it('asks it of a payment to sign again and of one that waits for the second signature, not of one being signed', async () => {
+    const [ABANDONED, SECOND, SIGNING] = ['55555555-5555-4555-8555-555555555555', '66666666-6666-4666-8666-666666666666', '77777777-7777-4777-8777-777777777777']
+    const supplier = (id: string, status: string, batch_id: string) =>
+      draftOrder({ id, status, batch_id, provider_payment_id: `pay-${id}`, amount: 575, currency: 'SEK', supplier_invoice_id: `inv-${id}` })
+    enqueue({ data: [supplier('again', 'submitted', ABANDONED), supplier('second', 'awaiting_second_signer', SECOND), supplier('signing', 'awaiting_signature', SIGNING)] })
+    enqueue({ data: [{ id: ABANDONED, status: 'created' }, { id: SIGNING, status: 'awaiting_signature' }] })
+    enqueue({ data: [{ payment_order_id: 'second', detail: { second_signature_via_api: true } }] })
+    enqueue({ data: [] })
+
+    expect((await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) })).status).toBe(200)
+    expect(findCall('supplier_invoices', 'in')).toEqual(['id', ['inv-again', 'inv-second']])
+  })
+
   it('lists the orders when the read of what looks paid fails, without the reason', async () => {
     enqueue({ data: [draftOrder({ id: 'salary', purpose: 'salary', status: 'approved', amount: 28291, salary_run_id: BATCH, employee_id: 'emp-1' })] })
     enqueue({ data: null, error: { message: 'boom' } })

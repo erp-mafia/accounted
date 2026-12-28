@@ -29,6 +29,8 @@ import { parseAmountInput } from '@/lib/money'
 import type { PayingAccountSummary } from '@/lib/payments/paying-account'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
 import type { OpenSupplierCredit } from '@/lib/supplier-invoices/open-credits'
+import { LooksPaidLines } from '@/components/payments/LooksPaidLines'
+import type { PaidSign } from '@/components/payments/payments-client'
 import { OpenSupplierCreditNotice } from './OpenSupplierCreditNotice'
 import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
@@ -43,6 +45,8 @@ interface PreviewLine {
   reference: { type: 'ocr' | 'invoice_number'; value: string }
   warnings: Array<'unattested' | 'already_batched' | 'ocr_invalid' | 'payee_city_missing'>
   active_batch_id: string | null
+  /** The bank rows the invoice looks paid by already; empty when none does. Absent from servers before it. */
+  looks_paid?: PaidSign[]
 }
 
 interface Preview {
@@ -281,6 +285,7 @@ export default function PaymentFileDialog({
             {preview.eligible.length > 0 && (
               <OpenSupplierCreditNotice credits={preview.open_credits} onLeave={() => onOpenChange(false)} disabled={creating} />
             )}
+            <LooksPaidLines payments={preview.eligible.map((line) => ({ id: line.id, payee_name: line.supplier_name, amount: line.amount, looks_paid: line.looks_paid }))} />
 
             {preview.eligible.length > 0 && (
               <div className="overflow-x-auto">
