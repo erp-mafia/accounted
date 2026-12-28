@@ -25,8 +25,10 @@ import type {
   WebshopStoreSettings,
 } from '@/types'
 import { WEBSHOP_PREFILL_ACCOUNTS, resolvePaymentAccount } from './booking-lines'
-import { isCancelledWithoutRefund, whereWebshopOrderBooked } from './booking-status'
+import { whereWebshopOrderBooked } from './booking-status'
+import { derivationFingerprint, type DerivationRow } from './derivation-fingerprint'
 import { ensureWebshopPrefillAccounts } from './ensure-accounts'
+import { releaseWebshopClaim } from './release-claim'
 import { readCompanyReleasedWebshopBookings, type ReleasedWebshopBooking } from './released-booking'
 import { deriveUnattendedOrderLines } from './unattended-lines'
 import { readSameOrderRefusals, sameOrderSourceOf, type SameOrderRefusal } from './same-order'
@@ -190,57 +192,6 @@ function dayLineFxMeta(fx: DayLineFx | undefined): Partial<CreateJournalEntryLin
 export function dayLinesSha256(lines: CreateJournalEntryLineInput[]): string {
   const canonical = lines.map((l) => [l.account_number, l.debit_amount || 0, l.credit_amount || 0])
   return createHash('sha256').update(JSON.stringify(canonical)).digest('hex')
-}
-
-/**
- * Everything an order's lines are derived from (the columns the claim
- * verification reads back). Compared after the claim
- * (which freezes the row's financial fields), so a sync that changed a row
- * between its derivation and its claim loses the day instead of posting
- * stale lines against a row that now says something else.
- */
-type DerivationRow = Pick<
-  WebshopOrder,
-  | 'id'
-  | 'row_type'
-  | 'currency'
-  | 'total'
-  | 'total_tax'
-  | 'total_sek'
-  | 'exchange_rate'
-  | 'vat_breakdown'
-  | 'paid_date'
-  | 'order_date'
-  | 'payment_method'
-  | 'is_paid'
-  | 'customer_country'
-  | 'customer_country_taxed'
-  | 'ships_nothing'
-  | 'status'
-  | 'refunded_total'
->
-
-function derivationFingerprint(row: DerivationRow): string {
-  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
-  return JSON.stringify([
-    row.row_type,
-    row.currency,
-    num(row.total),
-    num(row.total_tax),
-    num(row.total_sek),
-    num(row.exchange_rate),
-    (row.vat_breakdown ?? []).map((b) => [num(b.rate), num(b.net), num(b.tax)]),
-    row.paid_date,
-    row.order_date,
-    row.payment_method,
-    row.is_paid,
-    row.customer_country,
-    row.customer_country_taxed ?? false,
-    row.ships_nothing ?? false,
-    // The store's cancel is a guard input, not a line input: only whether
-    // it refuses the order counts, so a status that moves on does not.
-    isCancelledWithoutRefund(row),
-  ])
 }
 
 export function webshopDayDescription(date: string, storeLabel: string, paymentMethod: string): string {
@@ -620,18 +571,26 @@ export async function bookWebshopDay(
   // verifikat back, never nothing, the rest no verifikat. journal_entry_id is
   // not in the freeze trigger's protected list, and the draft is not posted,
   // so the unlink passes.
-  const releaseClaims = async () => {
+  const releaseClaims = async (): Promise<boolean> => {
+    let released = true
     for (const [from, groupIds] of claimGroups) {
       for (let i = 0; i < groupIds.length; i += CLAIM_CHUNK) {
-        const { error } = await supabase
-          .from('webshop_orders')
-          .update({ journal_entry_id: from })
-          .in('id', groupIds.slice(i, i + CLAIM_CHUNK))
-          .eq('company_id', companyId)
-          .eq('journal_entry_id', draft.id)
-        if (error) log.error('webshop day claim release failed', error, { entryId: draft.id })
+        const orderIds = groupIds.slice(i, i + CLAIM_CHUNK)
+        const error = await releaseWebshopClaim(supabase, companyId, { orderIds, draftId: draft.id, claimedFrom: from })
+        if (error) {
+          released = false
+          log.error('webshop day claim release failed', error, { entryId: draft.id, orderIds })
+        }
       }
     }
+    return released
+  }
+  // An order that could not be released reads as booked, so a new proposal
+  // for the day would miss it: that is a failure, not a changed day.
+  const dayChanged = async (details: Record<string, unknown>): Promise<Extract<OperationOutcome<never>, { ok: false }>> => {
+    const released = await releaseClaims()
+    await cancelDraft()
+    return released ? { ok: false, code: 'WEBSHOP_DAY_CHANGED', details } : { ok: false, code: 'WEBSHOP_DAY_BOOKING_FAILED' }
   }
 
   // The claim guards both links plus the manual mark and the hide, like the
@@ -664,9 +623,7 @@ export async function bookWebshopDay(
     }
   }
   if (claimedCount !== ids.length) {
-    await releaseClaims()
-    await cancelDraft()
-    return { ok: false, code: 'WEBSHOP_DAY_CHANGED', details: { claimed: claimedCount, expected: ids.length } }
+    return dayChanged({ claimed: claimedCount, expected: ids.length })
   }
 
   // Claimed rows are frozen now; check they still say what their lines were
@@ -674,20 +631,19 @@ export async function bookWebshopDay(
   const derivedFrom = new Map(included.map(({ order }) => [order.id, derivationFingerprint(order)]))
   const { data: claimedRows, error: verifyError } = await supabase
     .from('webshop_orders')
-    .select('id, row_type, currency, total, total_tax, total_sek, exchange_rate, vat_breakdown, paid_date, order_date, payment_method, is_paid, customer_country, customer_country_taxed, ships_nothing, status, refunded_total')
+    .select('id, order_number, row_type, parent_order_id, legacy_transaction_id, currency, total, total_tax, total_sek, exchange_rate, vat_breakdown, paid_date, order_date, payment_method, is_paid, customer_country, customer_country_taxed, ships_nothing, status, refunded_total')
     .eq('company_id', companyId)
     .eq('journal_entry_id', draft.id)
   const changed = ((claimedRows ?? []) as unknown as DerivationRow[])
     .filter((row) => derivedFrom.get(row.id) !== derivationFingerprint(row))
     .map((row) => row.id)
-  if (verifyError || (claimedRows ?? []).length !== ids.length || changed.length > 0) {
-    if (verifyError) log.error('webshop day claim verification failed', verifyError, { entryId: draft.id })
+  if (verifyError) {
+    log.error('webshop day claim verification failed', verifyError, { entryId: draft.id })
     await releaseClaims()
     await cancelDraft()
-    return verifyError
-      ? { ok: false, code: 'WEBSHOP_DAY_BOOKING_FAILED' }
-      : { ok: false, code: 'WEBSHOP_DAY_CHANGED', details: { webshop_order_ids: changed } }
+    return { ok: false, code: 'WEBSHOP_DAY_BOOKING_FAILED' }
   }
+  if ((claimedRows ?? []).length !== ids.length || changed.length > 0) return dayChanged({ webshop_order_ids: changed })
 
   // The same order from Kustom and the shop's feed (./same-order.ts), read
   // again with every row claimed: a row of the other source posted since the
@@ -704,11 +660,7 @@ export async function bookWebshopDay(
       return { ok: false, code: 'WEBSHOP_DAY_BOOKING_FAILED' }
     }
     const bookedElsewhere = included.filter(({ order }) => refusals.has(order.order_number)).map(({ order }) => order.id)
-    if (bookedElsewhere.length > 0) {
-      await releaseClaims()
-      await cancelDraft()
-      return { ok: false, code: 'WEBSHOP_DAY_CHANGED', details: { webshop_order_ids: bookedElsewhere } }
-    }
+    if (bookedElsewhere.length > 0) return dayChanged({ webshop_order_ids: bookedElsewhere })
   }
 
   let committed: JournalEntry | null

@@ -460,6 +460,67 @@ describe('bookWebshopDay', () => {
     expect(h.commitEntry).not.toHaveBeenCalled()
   })
 
+  it('loses the day to an order the sync found in the transactions feed before the claim', async () => {
+    const a = order()
+    seed([a])
+    h.createDraftEntry.mockImplementation(async () => {
+      h.db.tables.journal_entries.push({ id: 'je-1', status: 'draft' })
+      Object.assign(row(a.id), { legacy_transaction_id: 'tx-1' })
+      return { id: 'je-1' }
+    })
+    const outcome = await bookWebshopDay(ctx(), INPUT)
+    expect(outcome).toMatchObject({ ok: false, code: 'WEBSHOP_DAY_CHANGED', details: { webshop_order_ids: [a.id] } })
+    expect(h.commitEntry).not.toHaveBeenCalled()
+  })
+
+  it('loses the day to an order the store gave another number before the claim', async () => {
+    const a = order()
+    seed([a])
+    h.createDraftEntry.mockImplementation(async () => {
+      h.db.tables.journal_entries.push({ id: 'je-1', status: 'draft' })
+      Object.assign(row(a.id), { order_number: '#9999' })
+      return { id: 'je-1' }
+    })
+    const outcome = await bookWebshopDay(ctx(), INPUT)
+    expect(outcome).toMatchObject({ ok: false, code: 'WEBSHOP_DAY_CHANGED', details: { webshop_order_ids: [a.id] } })
+    expect(row(a.id).journal_entry_id).toBeNull()
+    expect(h.commitEntry).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['tries the release of a lost day again when it fails', 1, 'WEBSHOP_DAY_CHANGED', null],
+    ['does not ask for a new proposal when a lost day could not be released', 2, 'WEBSHOP_DAY_BOOKING_FAILED', 'je-1'],
+  ])('%s', async (_what, failures, code, leftOn) => {
+    const a = order()
+    seed([a])
+    h.createDraftEntry.mockImplementation(async () => {
+      h.db.tables.journal_entries.push({ id: 'je-1', status: 'draft' })
+      Object.assign(row(a.id), { total: 999, total_sek: 999 })
+      return { id: 'je-1' }
+    })
+    // The first `failures` releases answer an error and write nothing.
+    const db = h.db.client
+    let left = failures
+    const client = {
+      from: (table: string) => {
+        const query = db.from(table) as { update: (patch: Record<string, unknown>) => unknown }
+        const update = query.update
+        query.update = (patch) => {
+          if (table !== 'webshop_orders' || patch.journal_entry_id !== null || left === 0) return update(patch)
+          left -= 1
+          const refused = { in: () => refused, eq: () => refused, then: (done: (r: unknown) => unknown) => done({ data: null, error: { message: 'statement timeout' } }) }
+          return refused
+        }
+        return query
+      },
+    }
+    const outcome = await bookWebshopDay({ ...ctx(), supabase: client as never }, INPUT)
+    expect(outcome).toMatchObject({ ok: false, code })
+    expect(row(a.id).journal_entry_id).toBe(leftOn)
+    expect(h.db.tables.journal_entries.find((e) => e.id === 'je-1')?.status).toBe('cancelled')
+    expect(h.commitEntry).not.toHaveBeenCalled()
+  })
+
   it('keeps the day when an order\'s status moves on without a cancel', async () => {
     const a = order()
     seed([a])

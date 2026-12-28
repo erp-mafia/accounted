@@ -329,7 +329,8 @@ async function bookOrder(seed: Seed, orderId: string): Promise<Posted> {
     .single<WebshopOrder>()
   expect(error).toBeNull()
   expect(await assertOrderBookable(seed.supabase, seed.companyId, order!)).toBeNull()
-  const resolved = await resolveOrderFx(seed.supabase, seed.companyId, order!, log)
+  const resolution = await resolveOrderFx(seed.supabase, seed.companyId, order!, log)
+  const resolved = resolution.ok ? resolution.order : null
   expect(resolved).not.toBeNull()
   const entryDate = resolved!.paid_date ?? resolved!.order_date
   const fiscalPeriodId = await findFiscalPeriod(seed.supabase, seed.companyId, entryDate)
