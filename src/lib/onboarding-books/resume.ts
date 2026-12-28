@@ -5,7 +5,7 @@
  */
 
 import type { NavigationDraft } from '@/lib/onboarding/navigation'
-import type { BooksState, BooksStep } from './reducer'
+import type { BooksEntry, BooksState, BooksStep } from './reducer'
 
 export type LatestImportJob = {
   id: string
@@ -37,13 +37,32 @@ export function resolveBooksResume(latest: LatestImportJob | null, postedEntries
   return { kind: 'none' }
 }
 
+/** What a landing says once: the step it opens, and the error it brought back. */
+const LANDING_PARAMS = ['station', 'bank_error', 'bank_error_code', 'bank_error_reason', 'skv_error']
+
+/**
+ * The URL without them, for history.replaceState: a later reload follows the
+ * act (its draft, the books), never the landing again. The ids a landing
+ * names stay for the step that reads and strips them.
+ */
+export function stripLanding(href: string): string {
+  const url = new URL(href)
+  for (const name of LANDING_PARAMS) url.searchParams.delete(name)
+  return url.pathname + url.search
+}
+
 const PRE_IMPORT_STEPS = new Set<BooksStep>(['source', 'sie', 'provider', 'resume'])
 
-/** Completed server imports supersede stale drafts, including their Back history. */
+/**
+ * Completed server imports supersede stale drafts, including their Back
+ * history. A landing on the bank step goes on from the draft that was left
+ * there (a bank that signs on its own page), and from no other.
+ */
 export function reconcileBooksDraft(
   draft: NavigationDraft<BooksState>,
-  entry: { hasBooks: boolean; resumeImportId: string | null },
+  entry: Pick<BooksEntry, 'station' | 'hasBooks' | 'resumeImportId'>,
 ): NavigationDraft<BooksState> | null {
+  if (entry.station === 'bank' && draft.entries[draft.index].state.step !== 'bank') return null
   if (!entry.hasBooks || entry.resumeImportId) return draft
   if (PRE_IMPORT_STEPS.has(draft.entries[draft.index].state.step)) return null
   return {
