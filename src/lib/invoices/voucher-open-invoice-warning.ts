@@ -31,8 +31,11 @@ import { MATCHABLE_SUPPLIER_INVOICE_STATUSES, OWED_INVOICE_STATUSES } from '@/li
 import type { VoucherBlockWarningInput } from '@/lib/bookkeeping/voucher-block-warnings'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { supplierInvoicesHoldUnderlag } from '@/lib/core/documents/payment-underlag'
+import { OWNER_PRIVATE_FUNDS_ACCOUNT } from '@/lib/invoices/invoice-settlement-side'
+import { OWNER_PRIVATE_FUNDS_ACCOUNTS } from '@/lib/invoices/supplier-settlement-side'
 import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
+import { isCashAccount } from '@/lib/transactions/skattekonto-tax-accounts'
 import { formatCurrency } from '@/lib/utils'
 
 /** At most this many invoices are named; one is the usual case. */
@@ -153,6 +156,12 @@ export interface PaymentUnderlagOnInvoices {
   invoice_ids: string[]
 }
 
+/** Where the money of a typed payment moved: cash or bank, or the owner's own funds. */
+function moneyMovedOn(account: string, kind: CoveredInvoice['kind']): boolean {
+  if (isCashAccount(account)) return true
+  return kind === 'supplier' ? OWNER_PRIVATE_FUNDS_ACCOUNTS.includes(account) : account === OWNER_PRIVATE_FUNDS_ACCOUNT
+}
+
 /**
  * The invoices that carry the underlag of a typed verifikat about to be
  * proposed: the verifikat is the plain payment of an open invoice (the
@@ -160,22 +169,28 @@ export interface PaymentUnderlagOnInvoices {
  * the rule of payment-underlag.ts and of every missing-underlag surface). The
  * proposal then has no missing underlag to warn about. Null otherwise.
  *
- * Plain means two rows: the debt and where the money moved. A third row books
- * something of its own, which may have a document of its own. When several
- * invoices have the same amount left, each one must hold its underlag. A
- * supplier invoice holds it as a file; a customer invoice that is owed has
- * been issued and is the underlag itself. A failed read keeps the warning.
+ * Plain means two rows: the debt and where the money moved (moneyMovedOn). A
+ * third row books something of its own, and a second row on any other account
+ * is no payment (a credit note, a customer loss, a kvittning): each may have a
+ * document of its own. When several invoices have the same amount left, each
+ * one must hold its underlag, and the warning names at most NAMED_INVOICES:
+ * that many may not be all of them. A supplier invoice holds its underlag as a
+ * file; a customer invoice that is owed has been issued and is the underlag
+ * itself. A failed read keeps the warning.
  */
 export async function paymentUnderlagOnInvoices(
   supabase: SupabaseClient,
   companyId: string,
-  voucher: { lines: readonly unknown[]; warnings: readonly VoucherWarning[] },
+  voucher: { lines: readonly { account_number: string }[]; warnings: readonly VoucherWarning[] },
   log: Logger,
 ): Promise<PaymentUnderlagOnInvoices | null> {
   const warning = voucher.warnings.find((w) => w.code === 'OPEN_INVOICE_COVERS_POSTING')
   if (!warning || voucher.lines.length !== 2) return null
   const invoices = warning.details.invoices as Array<Pick<CoveredInvoice, 'kind' | 'id'>>
+  if (invoices.length >= NAMED_INVOICES) return null
   const { kind } = invoices[0]
+  const counter = voucher.lines.find((line) => line.account_number !== warning.details.account_number)
+  if (!counter || !moneyMovedOn(counter.account_number, kind)) return null
   const invoiceIds = invoices.map((invoice) => invoice.id)
   if (kind === 'supplier') {
     try {
@@ -192,7 +207,7 @@ export async function paymentUnderlagOnInvoices(
 export function linkPaymentToInvoiceStep({ kind, invoice_ids: ids }: PaymentUnderlagOnInvoices) {
   return {
     description:
-      'After approval, link the verifikat to the invoice it pays: the invoice is then paid, and its document counts as the underlag of the verifikat. Until then the verifikat is listed as missing underlag.',
+      'After approval, and if this is the payment of that invoice, link the two (journal_entry_id: the id of the posted verifikat): the invoice is then paid, and its document counts as the underlag of the verifikat. Until then the verifikat is listed as missing underlag.',
     tool: kind === 'supplier' ? 'gnubok_link_supplier_invoice_to_voucher' : 'gnubok_link_invoice_to_voucher',
     ...(ids.length === 1 ? { args: { [kind === 'supplier' ? 'supplier_invoice_id' : 'invoice_id']: ids[0] } } : {}),
   }

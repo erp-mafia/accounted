@@ -752,7 +752,7 @@ describe('gnubok_create_voucher: staging gates', () => {
             { account_number: '2893', account_name: 'Skulder till närstående personer', is_active: true },
           ],
         },
-        supplier_invoices: { data: [{ id: 'si-1', registration_journal_entry_id: null, ...invoiceDocument }] },
+        supplier_invoices: { data: [{ id: 'si-1', registration_journal_entry_id: 'je-registration', ...invoiceDocument }] },
         pending_operations: { data: { id: 'op-staged' } },
       })
       return (await createVoucher.execute(
