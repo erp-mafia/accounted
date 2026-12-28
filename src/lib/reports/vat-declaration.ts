@@ -38,7 +38,7 @@ import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { isInterimBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { readVatDecisions, redovisningsperiodOf, yearAfterDecidedPeriods } from './vat-skatteverket-decisions'
 import { fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
-import { fetchEntriesWithAccountLines } from '@/lib/bookkeeping/entry-lines'
+import { fetchEntriesWithAccountLines, type AccountLinesEntry } from '@/lib/bookkeeping/entry-lines'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 
 const log = createLogger('reports/vat-declaration')
@@ -495,6 +495,26 @@ export async function fetchVatAccountTotals(
     sourceTypeCounts: payload.source_type_counts ?? {},
     countedOpeningBalances: payload.counted_opening_balances ?? [],
   }
+}
+
+/** The verifikat of the period the totals treat specially, asked of the function get_vat_declaration_totals reads itself. */
+export async function fetchVatSpecialEntries(
+  supabase: SupabaseClient,
+  companyId: string,
+  start: string,
+  end: string,
+): Promise<Array<{ journal_entry_id: string; reason: string }>> {
+  const { data, error } = await supabase.rpc('vat_declaration_special_entries', {
+    p_company_id: companyId,
+    p_start: start,
+    p_end: end,
+    p_net_shape_ruta_accounts: VAT_ACCOUNTS,
+    p_net_shape_net_accounts: VAT_SETTLEMENT_NET_ACCOUNTS,
+    p_ruta_accounts: VAT_ACCOUNTS,
+    p_net_accounts: VAT_SETTLEMENT_NET_ACCOUNTS,
+  })
+  if (error) throw error
+  return (data ?? []) as Array<{ journal_entry_id: string; reason: string }>
 }
 
 /**
@@ -1113,16 +1133,43 @@ function readAssetSale(
   if (lines.some((line) => VAT_SETTLEMENT_NET_ACCOUNTS.includes(line.account_number))) return none
   const contributions = vatRutaContributions(accountTotalsOf(lines), dynamicVatAccounts)
   if (contributions.some(({ box, amount }) => MOMSLESS_SALES_BOXES.has(box) && amount !== 0)) return none
-  const bases: ReadonlySet<string> = contributions.some(({ box, amount }) => (box === 'ruta06' || box === 'ruta08') && amount !== 0)
+  const { moms, satser, read, readInRuta05, readByRate } = salesOfContributions(contributions, salesBasesOf(contributions), dynamicVatAccounts)
+  // The recorded price to the öre when the moms is the sale's own; moms over
+  // sats when a verifikat books another price or another sats.
+  if (satser.length === 0) return none
+  const ofSale = satser.length === 1 && SALES_MOMS_BOXES[satser[0]] === sale.base && Math.abs(moms[satser[0]]) === sale.moms
+  const underlag = ofSale ? Math.sign(moms[satser[0]]) * sale.price : impliedSalesBase(moms)
+  const total = roundOre(underlag - read)
+  return { underlag: total, inRuta05: roundOre(total + readInRuta05), bases: splitPerRate(total, moms, readByRate) }
+}
+
+type SalesMoms = Record<keyof typeof SALES_MOMS_BOXES, number>
+
+/** The rutor of `moms` that hold any, 10 to 12. */
+function satserOf(moms: SalesMoms): Array<keyof SalesMoms> {
+  return (Object.keys(moms) as Array<keyof SalesMoms>).filter((box) => moms[box] !== 0)
+}
+
+/** The rutor the underlag of a verifikat's moms can be in: ruta 05, with 06 and 08 when it books an underlag there. */
+function salesBasesOf(contributions: readonly VatRutaContribution[]): ReadonlySet<string> {
+  return contributions.some(({ box, amount }) => (box === 'ruta06' || box === 'ruta08') && amount !== 0)
     ? new Set(['ruta05', 'ruta06', 'ruta08'])
     : new Set(['ruta05'])
-  const moms = { ruta10: 0, ruta11: 0, ruta12: 0 }
+}
+
+/** Of one verifikat, the utgående moms whose underlag belongs in `bases`, and what its accounts put in those rutor, per momssats where one is known. */
+function salesOfContributions(
+  contributions: readonly VatRutaContribution[],
+  bases: ReadonlySet<string>,
+  dynamicVatAccounts?: DynamicRutaAccounts,
+): { moms: SalesMoms; satser: Array<keyof SalesMoms>; read: number; readInRuta05: number; readByRate: Map<AssetSale['base'], number> } {
+  const moms: SalesMoms = { ruta10: 0, ruta11: 0, ruta12: 0 }
   let read = 0
   let readInRuta05 = 0
   const readByRate = new Map<AssetSale['base'], number>()
   for (const { box, account_number, amount } of contributions) {
     if (box in SALES_MOMS_BOXES && bases.has(BASE_RUTA_OF_OUTPUT_VAT[account_number] ?? 'ruta05')) {
-      const momsBox = box as keyof typeof SALES_MOMS_BOXES
+      const momsBox = box as keyof SalesMoms
       moms[momsBox] = roundOre(moms[momsBox] + amount)
     }
     if (!bases.has(box)) continue
@@ -1131,24 +1178,27 @@ function readAssetSale(
     const rate = revenueRateBase(account_number, dynamicVatAccounts)
     if (rate) readByRate.set(rate, roundOre((readByRate.get(rate) ?? 0) + amount))
   }
-  // The recorded price to the öre when the moms is the sale's own; moms over
-  // sats when a verifikat books another price or another sats.
-  const satser = (Object.keys(moms) as Array<keyof typeof moms>).filter((box) => moms[box] !== 0)
-  if (satser.length === 0) return none
-  const ofSale = satser.length === 1 && SALES_MOMS_BOXES[satser[0]] === sale.base && Math.abs(moms[satser[0]]) === sale.moms
-  const underlag = ofSale ? Math.sign(moms[satser[0]]) * sale.price : impliedSalesBase(moms)
-  // Per sats: its own moms's share, less what the accounts of that sats hold.
-  // The rest (the öre of the recorded price, an account without a known sats)
-  // goes to the booked sats it comes closest to settling, so the split always
-  // adds up to the underlag.
-  const split = { ...none.bases }
-  for (const box of satser) split[SALES_MOMS_BOXES[box]] = roundOre(impliedSalesBase({ ruta10: 0, ruta11: 0, ruta12: 0, [box]: moms[box] }))
+  return { moms, satser: satserOf(moms), read, readInRuta05, readByRate }
+}
+
+/**
+ * `total` of ruta 05 per momssats: each sats' own moms' share, less what the
+ * accounts of that sats hold. The rest (the öre of a price, an account without
+ * a known sats) goes to the booked sats it comes closest to settling, so the
+ * split adds up to the total. Without moms the satser are the accounts' own,
+ * and a total no account names a sats for is left out of the split.
+ */
+function splitPerRate(total: number, moms: SalesMoms, readByRate: ReadonlyMap<AssetSale['base'], number>): RateBases {
+  const split: RateBases = { base25: 0, base12: 0, base6: 0 }
+  const booked = satserOf(moms)
+  for (const box of booked) split[SALES_MOMS_BOXES[box]] = roundOre(impliedSalesBase({ ruta10: 0, ruta11: 0, ruta12: 0, [box]: moms[box] }))
   for (const [rate, amount] of readByRate) split[rate] = roundOre(split[rate] - amount)
-  const total = roundOre(underlag - read)
+  const rates = booked.length > 0 ? booked.map((box) => SALES_MOMS_BOXES[box]) : [...readByRate.keys()]
+  if (rates.length === 0) return split
   const rest = roundOre(total - split.base25 - split.base12 - split.base6)
-  const main = satser.map((box) => SALES_MOMS_BOXES[box]).reduce((a, b) => (Math.abs(split[b] + rest) < Math.abs(split[a] + rest) ? b : a))
+  const main = rates.reduce((a, b) => (Math.abs(split[b] + rest) < Math.abs(split[a] + rest) ? b : a))
   split[main] = roundOre(split[main] + rest)
-  return { underlag: total, inRuta05: roundOre(total + readInRuta05), bases: split }
+  return split
 }
 
 /** A verifikat of the period in an asset's sale with moms (fetchAssetSales), what it adds to ruta 05, and that per momssats. */
@@ -1217,9 +1267,11 @@ export interface AssetSaleBookedTwice {
  * on 3973 put there. A sale taken back in the period is not one of them, nor is
  * a verifikat that is itself taken back in it, or one the rutor do not read as
  * a sale: a momsredovisning (tagged, or `settlementShaped`) and a month of a
- * periodiserad invoice (fetchInvoiceDeferralShares). Before the declaration
- * read the price from the register, such a verifikat was the way to fill ruta
- * 05. Nothing links it to the asset, so it changes no figure:
+ * periodiserad invoice (fetchInvoiceDeferralShares). An advance from a
+ * customer (CustomerAdvanceOfPeriod) is asked about the same way, its own sale
+ * with its storno. Before the declaration read the price from the register and from 242x,
+ * such a verifikat was the way to fill ruta 05. Nothing links it to the asset
+ * or the advance, so it changes no figure:
  * SALES_OUTPUT_VAT_SHORTFALL names it, also when the period's other sales are
  * too large for the comparison to show it. Reads nothing for a period without
  * such a sale. A failed read is logged and leaves the warning out: the
@@ -1230,11 +1282,11 @@ export async function fetchAssetSalesBookedTwice(
   companyId: string,
   start: string,
   end: string,
-  assetSales: readonly AssetSaleOfPeriod[],
+  assetSales: ReadonlyArray<Pick<AssetSaleOfPeriod, 'id' | 'underlag' | 'inRuta05'> & { sale: object }>,
   dynamicVatAccounts: DynamicVatAccounts,
   settlementShaped: ReadonlyArray<Pick<VatSettlementShapedEntry, 'id'>>,
 ): Promise<AssetSaleBookedTwice[]> {
-  const net = new Map<AssetSale, { underlag: number; inRuta05: number }>()
+  const net = new Map<object, { underlag: number; inRuta05: number }>()
   for (const { sale, underlag, inRuta05 } of assetSales) {
     const sum = net.get(sale) ?? { underlag: 0, inRuta05: 0 }
     net.set(sale, { underlag: roundOre(sum.underlag + underlag), inRuta05: roundOre(sum.inRuta05 + inRuta05) })
@@ -1286,6 +1338,314 @@ export async function fetchAssetSalesBookedTwice(
     log.error('asset sales booked twice could not be read', err as Error, { companyId })
     return []
   }
+}
+
+/** BAS group 242, Förskott från kunder: 2420, 2421 Ej inlösta presentkort and 2429 Övriga förskott. */
+const CUSTOMER_ADVANCE_ACCOUNTS: readonly string[] = Array.from({ length: 10 }, (_, i) => `242${i}`)
+const CUSTOMER_ADVANCE_ACCOUNT_SET: ReadonlySet<string> = new Set(CUSTOMER_ADVANCE_ACCOUNTS)
+
+/** Whether any of the lines is on an account for advances from customers (BAS 242x). */
+export function hasCustomerAdvanceLine(lines: ReadonlyArray<{ account_number: string }>): boolean {
+  return lines.some((line) => CUSTOMER_ADVANCE_ACCOUNT_SET.has(line.account_number))
+}
+
+/** A verifikat as followCustomerAdvances reads it. */
+export type AdvanceEntry =
+  Pick<AccountLinesEntry, 'id' | 'entry_date' | 'reverses_id'> & {
+    voucher_number: number | null
+    lines: AssetSaleLines
+    /** The ingående balans the books start from: it gives 242x its balance and adds nothing to ruta 05. */
+    openingBalance?: true
+  }
+
+/** What a verifikat adds to ruta 05 through its lines on 242x (followCustomerAdvances). */
+export interface CustomerAdvance {
+  /** Below 0 when an advance is used or paid back. */
+  underlag: number
+  /** All the verifikat puts in ruta 05: the underlag and what its lines put there through an account. */
+  inRuta05: number
+  bases: RateBases
+}
+
+/** One 242x account's lines of a verifikat, summed. */
+interface AdvanceMove { account: string; debit: number; credit: number }
+
+/**
+ * What each verifikat with a line on 242x adds to ruta 05 as an advance from a
+ * customer (förskott, a conto or an enfunktionsvoucher). A verifikat that adds
+ * nothing is not in the answer. `entries` are the books from their start
+ * (fetchCustomerAdvanceHistory), in any order.
+ *
+ * The moms of an advance arises when it is paid (ML 2023:200 7 kap. 7 §) and
+ * is reported in that period (7 kap. 14 § 3), while its price is no income
+ * until the delivery and stays on 242x. No class 3 account holds it then, so
+ * ruta 10 was declared without its ruta 05, and at the delivery ruta 05 took
+ * the price with no moms. Ruta 05 is the underlag of the moms in rutorna 10
+ * to 12 and follows it: "Beloppen i fält 05-08 ska gälla samma
+ * redovisningsperiod som momsen i fält 10-12" (Skatteverket, Fylla i
+ * momsdeklarationen).
+ *
+ * So each 242x account is followed with the part of its balance that ruta 05
+ * already holds. A verifikat with more moms than its sales accounts answer to
+ * adds to that part (the payment), and one with sales and no moms for them
+ * takes from it (the delivery, a final invoice). A sale can take back only
+ * what an advance booked with moms put there: against an advance without moms,
+ * or one from an ingående balans, whose moms these books do not show, the
+ * delivery is in ruta 05 as any sale is. The part is never above the balance,
+ * so an advance that leaves 242x for another account than a sales account is
+ * taken back too, and no price is declared twice or lost. A sold
+ * anläggningstillgång has its price on 10xx-12xx and its gain or loss, not on a
+ * sales account (assetPriceOf): it uses the advance as a delivery does, and the
+ * underlag stays where the advance put it.
+ *
+ * The lines name no customer: on an account that holds advances both with and
+ * without moms, a delivery without moms takes from the part with it.
+ */
+export function followCustomerAdvances(
+  entries: readonly AdvanceEntry[],
+  dynamicVatAccounts: DynamicRutaAccounts | undefined,
+  deferrals: InvoiceDeferralShares,
+): Map<string, CustomerAdvance> {
+  const advances = new Map<string, CustomerAdvance>()
+  const accounts = new Map<string, { balance: number; declared: number }>()
+  const followed = new Map<string, { underlag: number; steps: ReadonlyMap<string, number> }>()
+  const byLines = new Map<string, string>()
+  for (const entry of inBookingOrder(entries)) {
+    const totals = accountTotalsOf(readDeferredSaleLines(entry.id, entry.lines.map(amountsOf), deferrals))
+    const moves = CUSTOMER_ADVANCE_ACCOUNTS.flatMap((account): AdvanceMove[] => {
+      const total = totals.get(account)
+      return total ? [{ account, ...total }] : []
+    })
+    if (moves.length === 0) continue
+    if (entry.openingBalance) {
+      for (const { account, debit, credit } of moves) {
+        const { balance, declared } = accounts.get(account) ?? { balance: 0, declared: 0 }
+        accounts.set(account, { balance: roundOre(balance + credit - debit), declared })
+      }
+      continue
+    }
+    const contributions = vatRutaContributions(totals, dynamicVatAccounts)
+    const sales = salesOfContributions(contributions, salesBasesOf(contributions), dynamicVatAccounts)
+    const assetPrice = assetPriceOf(totals)
+    const wanted = assetPrice > 0
+      ? wantedAdvance({ moms: sales.moms, read: assetPrice }, moves, 0)
+      : wantedAdvance(sales, moves, revenueOf(totals) - revenueOf(totals, new Set(contributions.map((c) => c.account_number))))
+    // A delivery taken back by a verifikat without a link to it (typed by hand,
+    // or from an SIE file) shows no moms that says which advance it was.
+    const reverses = entry.reverses_id ?? (sales.satser.length === 0 && wanted > 0 ? byLines.get(linesKey(entry.lines, true)) : undefined)
+    const original = followed.get(reverses ?? '')
+    // Moms moved between 242x and its own account (an advance booked gross,
+    // its moms in a verifikat after it): the price is what stays on 242x.
+    const momsMoved = sales.read === 0 && sales.satser.length > 0 &&
+      Math.abs(moves.reduce((sum, { debit, credit }) => sum + credit - debit, 0) + sales.moms.ruta10 + sales.moms.ruta11 + sales.moms.ruta12) <= 0.5
+    const free = original !== undefined || momsMoved
+
+    // The declared part of each account: a storno puts back what its original
+    // changed, any other verifikat keeps what its own lines leave room for.
+    const steps = moves.map(({ account, debit, credit }) => {
+      const before = accounts.get(account) ?? { balance: 0, declared: 0 }
+      const balance = roundOre(before.balance + credit - debit)
+      const used = Math.max(0, roundOre(before.declared - debit))
+      // Nothing but the amount says which money went out: more than the part
+      // without moms was not that part, nor was, with no moms at all, exactly
+      // the part with it.
+      const untaxed = roundOre(before.balance - before.declared)
+      const taxedWentOut = wanted === 0 &&
+        (debit > untaxed + 1 || (sales.satser.length === 0 && Math.abs(debit - before.declared) <= 1 && Math.abs(debit - untaxed) > 1))
+      const kept = taxedWentOut ? used : before.declared
+      const most = Math.min(Math.max(0, balance), free ? Infinity : credit > 0 ? roundOre(before.declared + credit) : kept)
+      const least = free ? 0 : Math.min(most, used)
+      const start = roundOre(before.declared - (original?.steps.get(account) ?? 0))
+      return { account, before: before.declared, balance, most, least, declared: Math.min(most, Math.max(least, start)), exact: credit === wanted || -debit === wanted }
+    })
+    const changed = () => roundOre(steps.reduce((sum, step) => sum + step.declared - step.before, 0))
+    if (!original) {
+      for (const step of [...steps].sort((a, b) => Number(b.exact) - Number(a.exact))) {
+        step.declared = Math.min(step.most, Math.max(step.least, roundOre(step.declared + wanted - changed())))
+      }
+    }
+    for (const { account, balance, declared } of steps) accounts.set(account, { balance, declared })
+
+    let underlag = changed()
+    if (original) {
+      underlag = roundOre(underlag - original.underlag + [...original.steps.values()].reduce((sum, step) => sum + step, 0))
+    } else {
+      // The advance left 242x for a sales account, and the moms says that sale
+      // is another one (a delivery with moms of its own) or ruta 05 has no
+      // account for it (a forfeited advance on 3990): its underlag stays.
+      const taken = Math.max(0, -wanted)
+      underlag = roundOre(underlag + Math.min(Math.max(0, -underlag - taken), Math.max(0, revenueOf(totals) - taken)))
+      // So does the price of a sold asset, as far as no account puts it in ruta 05.
+      underlag = roundOre(underlag + Math.min(Math.max(0, -underlag), Math.max(0, assetPrice - sales.read)))
+    }
+    followed.set(entry.id, { underlag, steps: new Map(steps.map((step) => [step.account, roundOre(step.declared - step.before)])) })
+    byLines.set(linesKey(entry.lines), entry.id)
+    if (underlag === 0) continue
+    advances.set(entry.id, {
+      underlag,
+      inRuta05: roundOre(underlag + sales.readInRuta05),
+      bases: splitPerRate(underlag, sales.moms, sales.readByRate),
+    })
+  }
+  return advances
+}
+
+function amountsOf(line: AssetSaleLines[number]): { account_number: string; debit_amount: number; credit_amount: number } {
+  return { account_number: line.account_number, debit_amount: Number(line.debit_amount) || 0, credit_amount: Number(line.credit_amount) || 0 }
+}
+
+/** What the lines say, in any order: two verifikat with the same key are the same booking. `reversed` reads them the other way round. */
+export function linesKey(lines: AssetSaleLines, reversed = false): string {
+  return lines
+    .map(amountsOf)
+    .map(({ account_number, debit_amount, credit_amount }) => {
+      const [debit, credit] = reversed ? [credit_amount, debit_amount] : [debit_amount, credit_amount]
+      return `${account_number}|${roundOre(debit)}|${roundOre(credit)}`
+    })
+    .sort()
+    .join()
+}
+
+/** Net credit on class 3, or with `on` on those of its accounts alone. */
+function revenueOf(totals: ReadonlyMap<string, { debit: number; credit: number }>, on?: ReadonlySet<string>): number {
+  return roundOre([...totals].reduce((sum, [account, t]) => (account.startsWith('3') && (!on || on.has(account)) ? sum + t.credit - t.debit : sum), 0))
+}
+
+/**
+ * What a verifikat that sells an anläggningstillgång sells for: what it takes
+ * off 10xx-12xx with the loss on 79xx, and its income (the gain, and any goods
+ * sold with it). Avskrivning and nedskrivning (77xx-78xx) take value off
+ * 10xx-12xx for no price. 0 for one that takes nothing off 10xx-12xx.
+ */
+function assetPriceOf(totals: ReadonlyMap<string, { debit: number; credit: number }>): number {
+  let sold = false
+  let price = 0
+  for (const [account, { debit, credit }] of totals) {
+    const asset = /^1[0-2]/.test(account)
+    if (asset && credit > debit) sold = true
+    if (asset || /^(3|7[789])/.test(account)) price = roundOre(price + credit - debit)
+  }
+  return sold ? Math.max(0, price) : 0
+}
+
+/**
+ * What a verifikat's moms says its 242x lines are of ruta 05: the underlag the
+ * moms answers to, less what the lines put there through an account. The
+ * booked price to the öre when the two agree, and nothing when the moms agrees
+ * with the sales accounts alone. They agree within what moms rounded to hela
+ * kronor can be off by, 0,50 kr per sats.
+ *
+ * `unread` is what the verifikat books on class 3 accounts that no ruta reads:
+ * moms left over is theirs before it is an advance's, and
+ * REVENUE_ACCOUNT_WITHOUT_RUTA names them.
+ */
+function wantedAdvance({ moms, read }: { moms: SalesMoms; read: number }, moves: readonly AdvanceMove[], unread: number): number {
+  const missing = roundOre(impliedSalesBase(moms) - read)
+  const half = (box: keyof SalesMoms) => (moms[box] === 0 ? 0 : 0.5)
+  const tolerance = Math.max(1, impliedSalesBase({ ruta10: half('ruta10'), ruta11: half('ruta11'), ruta12: half('ruta12') }))
+  if (missing > 0 && unread > 0 && Math.abs(missing - unread) <= tolerance) return 0
+  const credit = roundOre(moves.reduce((sum, move) => sum + move.credit, 0))
+  const debit = roundOre(moves.reduce((sum, move) => sum + move.debit, 0))
+  const nearest = [0, credit, -debit, roundOre(credit - debit), ...moves.flatMap((move) => [move.credit, -move.debit])]
+    .reduce((a, b) => (Math.abs(b - missing) < Math.abs(a - missing) ? b : a))
+  if (Math.abs(nearest - missing) <= tolerance) return nearest
+  return missing > 0 ? Math.max(0, roundOre(missing - Math.max(0, unread))) : missing
+}
+
+/**
+ * In date order, and within a day what comes in on 242x ahead of what goes
+ * out: a delivery uses the advance paid the same day.
+ */
+function inBookingOrder(entries: readonly AdvanceEntry[]): AdvanceEntry[] {
+  return entries
+    .map((entry) => ({
+      entry,
+      out: entry.lines.map(amountsOf).reduce((sum, line) =>
+        CUSTOMER_ADVANCE_ACCOUNT_SET.has(line.account_number) ? sum + line.debit_amount - line.credit_amount : sum, 0) > 0 ? 1 : 0,
+    }))
+    .sort((a, b) =>
+      a.entry.entry_date.localeCompare(b.entry.entry_date) || a.out - b.out ||
+      (a.entry.voucher_number ?? Infinity) - (b.entry.voucher_number ?? Infinity) || a.entry.id.localeCompare(b.entry.id))
+    .map(({ entry }) => entry)
+}
+
+/** Before any bookkeeping in the app: the first day advances are looked for. */
+const FIRST_DAY = '2000-01-01'
+
+/** The verifikat dated in [start, end] with a line on 242x, whole. */
+async function fetchEntriesOnCustomerAdvances(supabase: SupabaseClient, companyId: string, start: string, end: string): Promise<AccountLinesEntry[]> {
+  const entries = await fetchEntriesWithAccountLines(supabase, companyId, {
+    start, end, accounts: CUSTOMER_ADVANCE_ACCOUNTS, statuses: ['posted', 'reversed'], allLines: true,
+  })
+  // Said aloud: a declaration read without the advances would miss their ruta 05.
+  if (!entries) throw new Error('customer advances: get_entries_with_account_lines is not in this database')
+  return entries
+}
+
+/**
+ * The books followCustomerAdvances follows, up to and with `end`: every
+ * verifikat with a line on 242x that the rutor read, and the ingående balans
+ * the books start from with its rättelser. A later one carries what these
+ * verifikat made, and is left out (vat_declaration_special_entries names
+ * every ingående balans and what the rutor leave out).
+ */
+export async function fetchCustomerAdvanceHistory(
+  supabase: SupabaseClient,
+  companyId: string,
+  end: string,
+): Promise<Array<AccountLinesEntry & Pick<AdvanceEntry, 'openingBalance'>>> {
+  const entries = await fetchEntriesOnCustomerAdvances(supabase, companyId, FIRST_DAY, end)
+  if (entries.length === 0) return []
+  const first = entries.reduce((earliest, { entry_date }) => (entry_date < earliest ? entry_date : earliest), end)
+  const special = new Map((await fetchVatSpecialEntries(supabase, companyId, first, end)).map((row) => [row.journal_entry_id, row.reason]))
+  const read = entries.filter((entry) => entry.source_type !== 'vat_settlement' && !special.has(entry.id))
+  const balances = entries.filter((entry) => special.get(entry.id)?.endsWith('_opening_balance'))
+  const start = balances.filter((entry) => entry.source_type === 'opening_balance').map((entry) => entry.entry_date).sort()[0]
+  if (!start || read.some((entry) => entry.entry_date < start)) return read
+  const opening = new Set(balances.filter((entry) => entry.source_type === 'opening_balance' && entry.entry_date === start).map((entry) => entry.id))
+  for (let found = 0; found !== opening.size;) {
+    found = opening.size
+    for (const { id, reverses_id, correction_of_id } of balances) {
+      if (opening.has(reverses_id ?? '') || opening.has(correction_of_id ?? '')) opening.add(id)
+    }
+  }
+  return [...balances.filter((entry) => opening.has(entry.id)).map((entry) => ({ ...entry, openingBalance: true as const })), ...read]
+}
+
+/** A verifikat of the period that adds to ruta 05 as an advance from a customer, or takes one back. */
+export type CustomerAdvanceOfPeriod =
+  Pick<AccountLinesEntry, 'id' | 'entry_date' | 'voucher_series' | 'voucher_number' | 'description' | 'reverses_id'> & CustomerAdvance
+
+/**
+ * The period's advances from customers in date order, each at what it adds to
+ * ruta 05 (followCustomerAdvances): the figure and the drill-down of ruta 05
+ * both read it. An asset sale is followed but not listed: assetSaleUnderlag
+ * reads its underlag whole. The books before the period are read only when it
+ * has a line on 242x.
+ */
+export async function fetchCustomerAdvancesOfPeriod(
+  supabase: SupabaseClient,
+  companyId: string,
+  start: string,
+  end: string,
+  dynamicVatAccounts: DynamicRutaAccounts,
+  assetSales: ReadonlyArray<Pick<AssetSaleOfPeriod, 'id'>>,
+): Promise<CustomerAdvanceOfPeriod[]> {
+  if ((await fetchEntriesOnCustomerAdvances(supabase, companyId, start, end)).length === 0) return []
+  const [history, deferrals] = await Promise.all([
+    fetchCustomerAdvanceHistory(supabase, companyId, end),
+    fetchInvoiceDeferralShares(supabase, companyId),
+  ])
+  const advances = followCustomerAdvances(history, dynamicVatAccounts, deferrals)
+  const ofAssetSale = new Set(assetSales.map(({ id }) => id))
+  return history
+    .flatMap((entry) => {
+      const advance = advances.get(entry.id)
+      if (!advance || entry.entry_date < start || ofAssetSale.has(entry.id)) return []
+      const { id, entry_date, voucher_series, voucher_number, description, reverses_id } = entry
+      return [{ id, entry_date, voucher_series, voucher_number, description, reverses_id, ...advance }]
+    })
+    .sort((a, b) => a.entry_date.localeCompare(b.entry_date) || a.voucher_number - b.voucher_number)
 }
 
 /**
@@ -1671,7 +2031,15 @@ export async function computeVatDeclaration(
   // Sold anläggningstillgångar: ruta 05 follows the utgående moms of the
   // price, which no account holds (see fetchAssetSales).
   const assetSales = await fetchAssetSalesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts)
-  const assetSalesBookedTwice = await fetchAssetSalesBookedTwice(supabase, companyId, start, end, assetSales, dynamicVatAccounts, settlementShapedEntries)
+  // Advances from customers: ruta 05 follows the utgående moms of the payment,
+  // whose price waits on 242x for the delivery (see followCustomerAdvances).
+  const customerAdvances = await fetchCustomerAdvancesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts, assetSales)
+  const advanceById = new Map(customerAdvances.map((advance) => [advance.id, advance]))
+  const assetSalesBookedTwice = await fetchAssetSalesBookedTwice(
+    supabase, companyId, start, end,
+    [...assetSales, ...customerAdvances.map((advance) => ({ ...advance, sale: advanceById.get(advance.reverses_id ?? '') ?? advance }))],
+    dynamicVatAccounts, settlementShapedEntries,
+  )
   // Whether a reverse-charge purchase of the period states a deduction
   // share: read only when the output moms in rutor 30-32 is above the input
   // moms on 2645/2647, the one case it can explain.
@@ -1686,7 +2054,7 @@ export async function computeVatDeclaration(
   const vmbForenklad = await vmbForenkladOfPeriod(supabase, companyId, periodType, start, totals, dynamicVatAccounts)
   if (vmbForenklad && vmbForenklad.ruta07 !== null) rutor.ruta07 = vmbForenklad.ruta07
   applyCustomerLossVatAdjustment(rutor, customerLoss)
-  for (const sale of assetSales) rutor.ruta05 = roundOre(rutor.ruta05 + sale.underlag)
+  for (const sale of [...assetSales, ...customerAdvances]) rutor.ruta05 = roundOre(rutor.ruta05 + sale.underlag)
   // A negative vinstmarginal is declared as 0 in ruta 07 (declareVinstmarginal).
   const negativeVinstmarginal = declareVinstmarginal(rutor)
 
@@ -1720,7 +2088,7 @@ export async function computeVatDeclaration(
   revenueByRate.base25 = roundOre(revenueByRate.base25 + customerLoss.base25)
   revenueByRate.base12 = roundOre(revenueByRate.base12 + customerLoss.base12)
   revenueByRate.base6 = roundOre(revenueByRate.base6 + customerLoss.base6)
-  for (const { bases } of assetSales) {
+  for (const { bases } of [...assetSales, ...customerAdvances]) {
     for (const rate of ['base25', 'base12', 'base6'] as const) revenueByRate[rate] = roundOre(revenueByRate[rate] + bases[rate])
   }
   // Accounts the static map ALREADY sums into ruta 05 (3000, the 30xx
@@ -1773,7 +2141,7 @@ export async function computeVatDeclaration(
     // Class 3 balances that reach no ruta, for REVENUE_ACCOUNT_WITHOUT_RUTA:
     // see VatDeclaration.revenueAccountsWithoutRuta.
     revenueAccountsWithoutRuta: revenueAccountsWithoutRuta(totals, dynamicVatAccounts, customerLoss, assetSales),
-    // The price of a sold asset booked by hand as well, for
+    // The price of a sold asset or of an advance booked by hand as well, for
     // SALES_OUTPUT_VAT_SHORTFALL: see VatDeclaration.assetSalesBookedTwice.
     ...(assetSalesBookedTwice.length > 0 ? { assetSalesBookedTwice } : {}),
     // Moms accounts whose balance reaches no ruta, for VAT_ACCOUNT_WITHOUT_RUTA:

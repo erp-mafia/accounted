@@ -193,7 +193,8 @@ export interface VatDeclarationCheckContext {
    */
   vmbForenklad?: boolean | null
   /**
-   * Verifikat that book the price of an asset sale of the period once more, as
+   * Verifikat that book the price of an asset sale of the period, or of an
+   * advance from a customer, once more, as
    * `fetchAssetSalesBookedTwice()` (lib/reports/vat-declaration.ts) finds them,
    * or as `VatDeclaration.assetSalesBookedTwice` carries them over HTTP. Feeds
    * SALES_OUTPUT_VAT_SHORTFALL below its tolerance; absent when there are none.
@@ -925,7 +926,9 @@ export function runVatDeclarationChecks(
         ? 'Negativ försäljning utan utgående moms uppstår när en tidigare försäljning krediteras eller ' +
           'flyttas från försäljningskontot utan att momsen på 2611/2621/2631 följer med, till exempel ' +
           'en kreditfaktura bokförd utan moms. Rätta försäljning och moms i samma verifikation, i den ' +
-          'period där försäljningen redovisades.'
+          'period där försäljningen redovisades. Det uppstår också när ett förskott från en kund, bokfört ' +
+          'med moms, förs bort från 242x utan moms och utan försäljning: låt det stå kvar på 242x tills du levererar, ' +
+          'och ta tillbaka momsen i samma verifikation om du betalar tillbaka det.'
         : 'Kontrollera att utgående moms är bokförd på 2611/2621/2631, eller flytta intäkterna till rätt ' +
           'momsfri ruta (35/36/39/40/42) om de inte är momspliktiga.',
       salesRutor,
@@ -982,7 +985,10 @@ export function runVatDeclarationChecks(
   // dissolving (3001 credited with moms declared earlier). A sold
   // anläggningstillgång whose price was also booked on 3001 by hand is a real
   // error it finds, not a missing momsrad, so the message names it
-  // (fetchAssetSales in vat-declaration.ts). A periodisering an
+  // (fetchAssetSales in vat-declaration.ts), and so is an advance on 242x
+  // booked on 3001 too (followCustomerAdvances). A delivery booked against an
+  // advance whose moms these books do not show, paid in an earlier system, is a
+  // legitimate one. A periodisering an
   // invoice line books with moms, a förutbetald intäkt on 29xx or an upplupen
   // intäkt on 17xx, no longer is one: the declaration reads it as the sale in
   // the invoice's period and its months net to nothing (crm#1919). So this is
@@ -1010,8 +1016,10 @@ export function runVatDeclarationChecks(
         'bokförda för varje intäktsrad, eller flytta momsfri försäljning till ' +
         'rätt ruta (35/36/39/40). Har priset för en såld anläggningstillgång ' +
         'även bokförts för hand på ett försäljningskonto räknas det två ' +
-        'gånger: vänd den bokningen. Kommer skillnaden från en upplupen intäkt ' +
-        '(17xx) eller en periodisering som lagts upp för hand är den korrekt ' +
+        'gånger: vänd den bokningen. Detsamma gäller ett förskott från en kund ' +
+        'med moms på 242x: det räknas redan i ruta 05. Kommer skillnaden från ' +
+        'en upplupen intäkt (17xx) eller en periodisering som lagts upp för ' +
+        'hand är den korrekt ' +
         '(momsen redovisas i fakturamånaden, intäkten löpande) och varningen ' +
         'kan lämnas utan åtgärd.',
       rutor: ['ruta05', 'ruta06', 'ruta07', 'ruta08', 'ruta10', 'ruta11', 'ruta12'],
@@ -1026,8 +1034,9 @@ export function runVatDeclarationChecks(
       code: 'SALES_OUTPUT_VAT_SHORTFALL',
       status: 'WARNING',
       message:
-        'Priset för en såld anläggningstillgång kan vara med två gånger i ' +
-        `ruta 05. Avyttringen räknas med från anläggningsregistret, och ${booked} ` +
+        'Priset för en såld anläggningstillgång eller ett förskott från en ' +
+        'kund kan vara med två gånger i ruta 05. Avyttringen räknas med från ' +
+        `anläggningsregistret och förskottet från 242x, och ${booked} ` +
         'bokför samma belopp på ett försäljningskonto utan moms.' +
         (reversedElsewhere.length < context.assetSalesBookedTwice.length ? ' Gäller det samma försäljning: vänd den bokningen.' : '') +
         ' Gäller det en annan försäljning: kontrollera om den ska ha moms.' +

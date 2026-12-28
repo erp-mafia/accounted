@@ -422,6 +422,75 @@ describe('previewVoucherVatDeclaration', () => {
   })
 })
 
+describe('an advance from a customer on 2420', () => {
+  const PAYMENT: Line[] = [['1930', 10000, 0], ['2420', 0, 8000], ['2611', 0, 2000]]
+  const DELIVERY: Line[] = [['2420', 8000, 0], ['3001', 0, 8000]]
+  const posted = (id: string, entry_date: string, lines: Line[]) => ({
+    id, entry_date, voucher_series: 'A', voucher_number: 1, description: id, status: 'posted', source_type: 'manual', source_id: null,
+    reverses_id: null, correction_of_id: null, lines: toLines(lines),
+  })
+  const client = (books: ReturnType<typeof posted>[]) => {
+    const { supabase } = createTableMockSupabase({
+      company_settings: { data: { vat_registered: true, moms_period: 'monthly' } },
+      chart_of_accounts: { data: [] },
+      fiscal_periods: { data: [] },
+      deadlines: { data: [] },
+      'rpc:skattekonto_shape_accounts': { data: AB },
+      'rpc:get_entries_with_account_lines': { data: books },
+      'rpc:vat_declaration_special_entries': { data: [] },
+      'rpc:vat_invoice_deferral_shares': { data: [] },
+    })
+    return supabase as unknown as SupabaseClient
+  }
+  const preview = (books: ReturnType<typeof posted>[], lines: Line[], more: Partial<Parameters<typeof previewVoucherVatDeclaration>[2]> = {}) =>
+    previewVoucherVatDeclaration(client(books), 'company-1', { entryDate: '2026-10-25', lines: toLines(lines), isOpeningBalance: false, ...more })
+  const paid = posted('paid', '2026-09-10', PAYMENT)
+
+  it('moves ruta 05 with its moms, and says so to the approver', async () => {
+    const { rutor_change, summary } = await preview([], PAYMENT)
+    expect(rutor_change).toEqual({ ruta05: 8000, ruta10: 2000, ruta49: 2000 })
+    expect(summary).toContain(`ruta 05 +${formatCurrency(8000)}, ruta 10 +${formatCurrency(2000)}`)
+  })
+
+  it('moves no ruta at the delivery of an advance with moms, the rest at a final invoice, and the sale without one', async () => {
+    expect((await preview([paid], DELIVERY)).rutor_change).toEqual({})
+    expect((await preview([paid], [['1510', 15000, 0], ['2420', 8000, 0], ['3001', 0, 20000], ['2611', 0, 3000]])).rutor_change)
+      .toEqual({ ruta05: 12000, ruta10: 3000, ruta49: 3000 })
+    expect((await preview([], DELIVERY)).rutor_change).toEqual({ ruta05: 8000 })
+  })
+
+  it('takes back exactly what the original moved when it is reversed', async () => {
+    expect((await preview([paid], flipped(PAYMENT), { storno: true })).rutor_change).toEqual({ ruta05: -8000, ruta10: -2000, ruta49: -2000 })
+    const delivered = posted('delivered', '2026-10-01', DELIVERY)
+    expect((await preview([paid, delivered], flipped(DELIVERY), { storno: true })).rutor_change).toEqual({})
+    expect((await preview([delivered], flipped(DELIVERY), { storno: true })).rutor_change).toEqual({ ruta05: -8000 })
+  })
+
+  it('counts what a delivery already in the period reads once its advance is booked', async () => {
+    const delivered = posted('delivered', '2026-10-28', DELIVERY)
+    expect((await preview([delivered], PAYMENT)).rutor_change).toEqual({ ruta10: 2000, ruta49: 2000 })
+  })
+
+  it('leaves out the verifikat a rättelse takes back', async () => {
+    const delivered = { entry_date: '2026-10-01', lines: toLines(DELIVERY) }
+    const books = [paid, posted('delivered', '2026-10-01', DELIVERY)]
+    expect((await preview(books, DELIVERY)).rutor_change).toEqual({ ruta05: 8000 })
+    expect((await preview(books, DELIVERY, { replaces: delivered })).rutor_change).toEqual({})
+  })
+
+  it('reads no advance in an ingående balans', async () => {
+    expect((await preview([], PAYMENT, { isOpeningBalance: true })).rutor_change).toEqual({ ruta10: 2000, ruta49: 2000 })
+  })
+
+  it('follows the vouchers of one approval together', async () => {
+    const changes = await plainVouchersRutorChanges(client([]), 'company-1', [
+      { entryDate: '2026-10-25', lines: toLines(DELIVERY) },
+      { entryDate: '2026-10-20', lines: toLines(PAYMENT) },
+    ])
+    expect(changes).toEqual([{}, { ruta05: 8000, ruta10: 2000, ruta49: 2000 }])
+  })
+})
+
 describe('plainVouchersRutorChanges', () => {
   /** A company's settings, an empty kontoplan of its own and the SQL's skattekonto accounts; every read recorded. */
   function company(settings: unknown) {

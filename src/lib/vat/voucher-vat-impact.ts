@@ -24,7 +24,10 @@
  *
  * The rutor a counted voucher moves come from vatRutaContributions, the fold
  * rutorFromTotals files, over the voucher's own account totals: the same
- * account-to-ruta map, including the company's own classification.
+ * account-to-ruta map, including the company's own classification. What a line
+ * on 242x adds to ruta 05 as an advance from a customer rests on the verifikat
+ * before it, so there the posted books are followed with the voucher in them
+ * (followCustomerAdvances).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MomsPeriod, VatDeclarationRutor } from '@/types'
@@ -33,14 +36,20 @@ import { formatCurrency } from '@/lib/utils'
 import { createLogger } from '@/lib/logger'
 import {
   ACCOUNT_RUTA,
+  fetchCustomerAdvanceHistory,
+  fetchInvoiceDeferralShares,
+  followCustomerAdvances,
   formatPeriodLabel,
+  hasCustomerAdvanceLine,
   isMomsAccount,
+  linesKey,
   RUTA_49_TERMS,
   VAT_ACCOUNTS,
   VAT_INPUT_ACCOUNTS,
   VAT_OUTPUT_ACCOUNTS,
   VAT_SETTLEMENT_NET_ACCOUNTS,
   vatRutaContributions,
+  type AdvanceEntry,
   type MomsredovisningDetection,
 } from '@/lib/reports/vat-declaration'
 import {
@@ -280,6 +289,8 @@ type ImpactInput = {
   dynamicVatAccounts?: Pick<DynamicVatAccounts, 'mappingByAccount' | 'explicitAccounts'>
   /** A storno of a posted verifikat (reverses_id set), whose momsredovisning shape the SQL reads the other way round. */
   storno?: boolean
+  /** What it changes in ruta 05 as an advance from a customer (customerAdvanceChanges). */
+  customerAdvance?: number
 }
 
 /** What the declaration reads of a verifikat: whether it counts it, why not, and the rutor it moves. */
@@ -299,9 +310,10 @@ function voucherDeclarationReading(input: ImpactInput): VoucherDeclarationReadin
       : { counted: null, excluded_as: null, rutor_change: rutorChangeOfLines(lines, input.dynamicVatAccounts) }
   }
   const shape = momsredovisningShapeOfLines(lines, input.taxAccounts, { storno: input.storno === true })
-  return shape
-    ? { counted: false, excluded_as: shape, rutor_change: {} }
-    : { counted: true, excluded_as: null, rutor_change: rutorChangeOfLines(lines, input.dynamicVatAccounts) }
+  if (shape) return { counted: false, excluded_as: shape, rutor_change: {} }
+  const { ruta05 = 0, ...change } = rutorChangeOfLines(lines, input.dynamicVatAccounts)
+  const underlag = roundOre(ruta05 + (input.customerAdvance ?? 0))
+  return { counted: true, excluded_as: null, rutor_change: underlag === 0 ? change : { ruta05: underlag, ...change } }
 }
 
 /** The reading in one Swedish sentence, for the approver. */
@@ -409,6 +421,59 @@ async function readImpactAccounts(
 }
 
 /**
+ * What each voucher changes in ruta 05 as an advance from a customer
+ * (followCustomerAdvances): the posted books followed with the vouchers in
+ * them. Nothing is read when none has a line on 242x. `replaces` is a posted
+ * verifikat to leave out, the one a rättelse takes back. A storno is matched
+ * to its original by the lines.
+ *
+ * With `period`, for one voucher, what the period's posted verifikat then read
+ * otherwise is part of its change: a delivery is in ruta 05 until the advance
+ * it was paid by is booked. Throws when a read fails.
+ */
+async function customerAdvanceChanges(
+  supabase: SupabaseClient,
+  companyId: string,
+  vouchers: ReadonlyArray<{ entryDate: string; lines: readonly VoucherImpactLine[]; storno?: boolean }>,
+  dynamicVatAccounts: DynamicVatAccounts,
+  { period, replaces }: { period?: { start: string; end: string } | null; replaces?: ReplacedVoucher | null } = {},
+): Promise<number[]> {
+  const onAdvances = vouchers.filter((voucher) => hasCustomerAdvanceLine(voucher.lines))
+  if (onAdvances.length === 0) return vouchers.map(() => 0)
+  const end = [period?.end ?? '', ...onAdvances.map((voucher) => voucher.entryDate)].reduce((a, b) => (a > b ? a : b))
+  const [history, deferrals] = await Promise.all([
+    fetchCustomerAdvanceHistory(supabase, companyId, end),
+    fetchInvoiceDeferralShares(supabase, companyId),
+  ])
+  const replaced = replaces && history.find((entry) => entry.entry_date === replaces.entry_date && linesKey(entry.lines) === linesKey(replaces.lines))
+  const posted = history.filter((entry) => entry !== replaced)
+  const reversed = new Set(posted.map((entry) => entry.reverses_id))
+  const staged = vouchers.map((voucher, index): AdvanceEntry => {
+    const key = voucher.storno ? linesKey(voucher.lines, true) : ''
+    const original = voucher.storno ? posted.find((entry) => !reversed.has(entry.id) && linesKey(entry.lines) === key) : undefined
+    if (original) reversed.add(original.id)
+    return {
+      id: `staged:${index}`, entry_date: voucher.entryDate, voucher_number: null,
+      reverses_id: original?.id ?? null, lines: voucher.lines,
+    }
+  })
+  const after = followCustomerAdvances([...posted, ...staged], dynamicVatAccounts, deferrals)
+  const changes = staged.map((voucher) => after.get(voucher.id)?.underlag ?? 0)
+  if (!period || changes.length !== 1) return changes
+  const before = followCustomerAdvances(posted, dynamicVatAccounts, deferrals)
+  const others = posted
+    .filter((entry) => entry.entry_date >= period.start && entry.entry_date <= period.end)
+    .reduce((sum, { id }) => sum + (after.get(id)?.underlag ?? 0) - (before.get(id)?.underlag ?? 0), 0)
+  return [roundOre(changes[0] + others)]
+}
+
+/** The posted verifikat a rättelse takes back. */
+type ReplacedVoucher = {
+  entry_date: string
+  lines: ReadonlyArray<{ account_number: string; debit_amount: number | string | null; credit_amount: number | string | null }>
+}
+
+/**
  * What the declaration reads of each of the many verifikat one approval
  * posts (an SIE file's vouchers, the stornos of an import), with the
  * company's setup read once for all of them: the rutor each moves when the
@@ -427,7 +492,8 @@ export async function plainVouchersRutorChanges(
 ): Promise<Array<Partial<Record<RutaKey, number>> | null> | null> {
   if ((await readVatSettings(supabase, companyId))?.vat_registered === false) return null
   const { taxAccounts, dynamicVatAccounts } = await readImpactAccounts(supabase, companyId, options.kontoplanAfter)
-  return vouchers.map((voucher) => {
+  const customerAdvances = await customerAdvanceChanges(supabase, companyId, vouchers, dynamicVatAccounts)
+  return vouchers.map((voucher, index) => {
     // The VAT period decides only an ingående balans and the sentence: neither is asked here.
     const reading = voucherDeclarationReading({
       lines: voucher.lines,
@@ -437,6 +503,7 @@ export async function plainVouchersRutorChanges(
       taxAccounts,
       dynamicVatAccounts,
       storno: voucher.storno === true,
+      customerAdvance: customerAdvances[index],
     })
     return reading.counted === true ? reading.rutor_change : null
   })
@@ -458,6 +525,8 @@ export async function previewVoucherVatDeclaration(
     isOpeningBalance: boolean
     /** A storno of a posted verifikat (reverses_id set), whose momsredovisning shape the SQL reads the other way round. */
     storno?: boolean
+    /** The verifikat a rättelse takes back, posted still while it is judged. */
+    replaces?: ReplacedVoucher | null
   },
 ): Promise<VoucherVatDeclarationImpact> {
   try {
@@ -479,6 +548,9 @@ export async function previewVoucherVatDeclaration(
         ? vatPeriodOfDate(supabase, companyId, row.moms_period, input.entryDate)
         : Promise.resolve(null),
     ])
+    const [customerAdvance] = input.isOpeningBalance
+      ? [0]
+      : await customerAdvanceChanges(supabase, companyId, [input], dynamicVatAccounts, { period: vatPeriod, replaces: input.replaces })
 
     return voucherVatDeclarationImpact({
       lines: input.lines,
@@ -488,6 +560,7 @@ export async function previewVoucherVatDeclaration(
       taxAccounts,
       dynamicVatAccounts,
       storno: input.storno === true,
+      customerAdvance,
     })
   } catch (err) {
     log.warn('voucher VAT impact unavailable', {

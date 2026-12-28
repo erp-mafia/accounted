@@ -111,6 +111,7 @@ export async function filedPeriodVoucherWarning(
       // change this can name, so both end as "not counted" below.
       isOpeningBalance: input.opening_balance === true,
       ...(posting.storno ? { storno: true } : {}),
+      ...(input.replaces ? { replaces: input.replaces } : {}),
     })
     if (impact.status === 'unavailable') throw new Error('voucher VAT impact unavailable')
     if (impact.status !== 'ok' || impact.counted !== true) continue

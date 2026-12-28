@@ -33,7 +33,10 @@
  * a deferred or accrued invoice sale read as that sale (readDeferredSaleLines,
  * crm#1919): the invoice moves its whole sale, a month of its periodisering
  * nets to nothing. A sold anläggningstillgång moves ruta 05 by the underlag of
- * its moms (assetSaleUnderlag).
+ * its moms (assetSaleUnderlag). What a line on 242x adds to ruta 05 as an
+ * advance from a customer rests on the verifikat before it
+ * (followCustomerAdvances), so the books are followed as they were filed and as
+ * they are: an advance posted late into an earlier period moves this one too.
  *
  * Only verifikat move a filed period here. A change to how the declaration
  * reads verifikat it already holds (crm#1919 read the 29xx and 17xx lines of
@@ -51,11 +54,15 @@ import { mailedFileBatches } from '@/lib/bookkeeping/imported-entries'
 import {
   assetSaleUnderlag,
   fetchAssetSales,
+  fetchCustomerAdvanceHistory,
   fetchInvoiceDeferralShares,
+  fetchVatSpecialEntries,
+  followCustomerAdvances,
+  hasCustomerAdvanceLine,
   readDeferredSaleLines,
-  VAT_ACCOUNTS,
-  VAT_SETTLEMENT_NET_ACCOUNTS,
+  type AdvanceEntry,
   type AssetSales,
+  type CustomerAdvance,
   type InvoiceDeferralShares,
 } from '@/lib/reports/vat-declaration'
 import { fetchDynamicVatAccounts, type DynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
@@ -236,6 +243,98 @@ async function markedNotMomsredovisningAt(
   return new Set(entries.filter((entry) => marked(entry.id) || marked(entry.reverses_id)).map((entry) => entry.id))
 }
 
+/** The books the advances from customers are followed through, for every filing at once. */
+interface AdvanceBooks {
+  /** As they are now, with those an inline rättelse took off 242x. */
+  entries: AdvanceEntry[]
+  /** The verifikat among them posted or corrected since the earliest baseline. */
+  rows: Map<string, EntryRow>
+  rattelser: Map<string, RattelseRow[]>
+}
+
+/** Null for a company with no advances: nearly every one. */
+async function readAdvanceBooks(
+  supabase: SupabaseClient,
+  companyId: string,
+  history: readonly AdvanceEntry[],
+  rattelser: readonly RattelseRow[],
+  rattelseEntries: ReadonlyMap<string, EntryRow>,
+  earliest: string,
+): Promise<AdvanceBooks | null> {
+  const inHistory = new Set(history.map((entry) => entry.id))
+  const struck = [...new Set(rattelser
+    .filter((row) => !inHistory.has(row.journal_entry_id) && hasCustomerAdvanceLine(row.struck_lines ?? []))
+    .map((row) => row.journal_entry_id))]
+  if (history.length === 0 && struck.length === 0) return null
+  const [struckLines, posted] = await Promise.all([
+    chunked(struck, async (chunk) => fetchEntryLineRows(supabase, chunk)),
+    chunked([...inHistory], async (chunk) =>
+      fetchAllRows<EntryRow>(({ from, to }) =>
+        supabase
+          .from('journal_entries')
+          .select('id, voucher_series, voucher_number, entry_date, source_type, status, committed_at, created_at, import_batch_id, reverses_id')
+          .eq('company_id', companyId)
+          .in('id', chunk)
+          .gt('committed_at', earliest)
+          .order('id')
+          .range(from, to),
+      ),
+    ),
+  ])
+  const takenOff = struck.flatMap((id): AdvanceEntry[] => {
+    const row = rattelseEntries.get(id)
+    const lines = struckLines.filter((line) => line.journal_entry_id === id)
+    // One with a 242x line still is left out of the history for another reason.
+    if (!row || row.source_type === 'opening_balance' || row.source_type === 'vat_settlement' || hasCustomerAdvanceLine(lines)) return []
+    return [{ id, entry_date: row.entry_date, voucher_number: row.voucher_number, reverses_id: row.reverses_id ?? null, lines }]
+  })
+  const byEntry = new Map<string, RattelseRow[]>()
+  for (const row of rattelser) {
+    if (row.rattelse_type === 'metadata' && row.old_entry_date === row.new_entry_date) continue
+    byEntry.set(row.journal_entry_id, [...(byEntry.get(row.journal_entry_id) ?? []), row])
+  }
+  return {
+    entries: [...history, ...takenOff],
+    rows: new Map([...posted, ...rattelseEntries.values()].map((row) => [row.id, row])),
+    rattelser: byEntry,
+  }
+}
+
+/** The verifikat with a line on 242x that changed after `baseline`, and the books as they stood at it. */
+function advancesSince(books: AdvanceBooks, filing: VatFilingRecord, baseline: string, mailedBatches: ReadonlySet<string>): {
+  changed: Map<string, { entry: EntryRow; at: string; kind: 'posted' | 'rattelse' | 'redated' }>
+  then: AdvanceEntry[]
+} {
+  const changed = new Map<string, { entry: EntryRow; at: string; kind: 'posted' | 'rattelse' | 'redated' }>()
+  const then: AdvanceEntry[] = []
+  for (const entry of books.entries) {
+    const row = books.rows.get(entry.id)
+    // Imported history of another period is the books as filed, whenever it
+    // came. A mailed SIE file's is no history (baselineAfterImports).
+    const history = row?.source_type === 'import' && !mailedBatches.has(row.import_batch_id ?? '') && !inPeriod(row.entry_date, filing)
+    if (row && instant(postedAt(row)) > instant(baseline) && !history) {
+      if (entry.entry_date <= filing.period_end) changed.set(entry.id, { entry: row, at: postedAt(row), kind: 'posted' })
+      continue
+    }
+    const since = (books.rattelser.get(entry.id) ?? []).filter((r) => instant(r.created_at) > instant(baseline))
+    if (!row || since.length === 0) {
+      then.push(entry)
+      continue
+    }
+    const [first] = since.filter((r) => r.rattelse_type === 'metadata').sort((a, b) => instant(a.created_at) - instant(b.created_at))
+    const before = { ...entry, entry_date: first?.old_entry_date ?? entry.entry_date, lines: linesBeforeRattelser(entry.lines.map(asImpactLine), since) }
+    then.push(before)
+    if (entry.entry_date > filing.period_end && before.entry_date > filing.period_end) continue
+    const last = since.reduce((a, b) => (instant(b.created_at) > instant(a.created_at) ? b : a))
+    changed.set(entry.id, { entry: row, at: last.created_at, kind: last.rattelse_type === 'lines' ? 'rattelse' : 'redated' })
+  }
+  return { changed, then }
+}
+
+function asImpactLine(line: AdvanceEntry['lines'][number]): VoucherImpactLine {
+  return { account_number: line.account_number, debit_amount: Number(line.debit_amount) || 0, credit_amount: Number(line.credit_amount) || 0 }
+}
+
 function inPeriod(date: string | null, filing: VatFilingRecord): boolean {
   return date !== null && filing.period_start <= date && date <= filing.period_end
 }
@@ -327,6 +426,17 @@ export function baselineAfterImports(
 /** Filing periods read at the same time: bounded, so a long history never fans out unbounded. */
 const FILING_READ_CONCURRENCY = 6
 
+async function fetchEntryLineRows(supabase: SupabaseClient, entryIds: string[]): Promise<LineRow[]> {
+  return fetchAllRows<LineRow>(({ from, to }) =>
+    supabase
+      .from('journal_entry_lines')
+      .select('id, journal_entry_id, account_number, debit_amount, credit_amount')
+      .in('journal_entry_id', entryIds)
+      .order('id')
+      .range(from, to),
+  )
+}
+
 async function chunked<T>(ids: readonly string[], read: (chunk: string[]) => Promise<T[]>): Promise<T[]> {
   const rows: T[] = []
   for (let i = 0; i < ids.length; i += IN_CHUNK) rows.push(...(await read(ids.slice(i, i + IN_CHUNK))))
@@ -410,12 +520,18 @@ export async function withChangesAfterFiling(
     ).map((entry) => [entry.id, entry]),
   )
 
+  const lastDay = [...filings.map((filing) => filing.period_end), ...rattelser.map((row) => row.new_entry_date ?? '')].reduce((a, b) => (a > b ? a : b))
+  const advanceBooks = await readAdvanceBooks(
+    supabase, companyId, await fetchCustomerAdvanceHistory(supabase, companyId, lastDay), rattelser, rattelseEntries, earliest,
+  )
+  let advancesNow: Map<string, CustomerAdvance> | null = null
+
   let accounts: ClassifiedAccounts | null = null
   let deferrals: InvoiceDeferralShares | null = null
   let assetSales: AssetSales | null = null
   let taxAccounts: string[] | null = null
   const result: VatFilingRecordWithChange[] = []
-  const importedBatches = lateEntries.flat()
+  const importedBatches = [...lateEntries.flat(), ...(advanceBooks?.rows.values() ?? [])]
     .filter((entry) => entry.source_type === 'import')
     .map((entry) => entry.import_batch_id)
   const mailedBatches = importedBatches.length > 0
@@ -437,7 +553,8 @@ export async function withChangesAfterFiling(
       return row.old_entry_date !== row.new_entry_date &&
         inPeriod(row.old_entry_date, filing) !== inPeriod(row.new_entry_date, filing)
     })
-    if (late.length === 0 && rattelseRows.length === 0) {
+    const advances = advanceBooks && advancesSince(advanceBooks, filing, baseline, mailedBatches)
+    if (late.length === 0 && rattelseRows.length === 0 && !advances?.changed.size) {
       result.push({ ...filing, changed_after_filing: null })
       continue
     }
@@ -445,21 +562,32 @@ export async function withChangesAfterFiling(
     accounts ??= await fetchDynamicVatAccounts(supabase, companyId)
     deferrals ??= await fetchInvoiceDeferralShares(supabase, companyId)
     assetSales ??= await fetchAssetSales(supabase, companyId)
-    const { data: special, error: specialError } = await supabase.rpc('vat_declaration_special_entries', {
-      p_company_id: companyId,
-      p_start: filing.period_start,
-      p_end: filing.period_end,
-      p_net_shape_ruta_accounts: VAT_ACCOUNTS,
-      p_net_shape_net_accounts: VAT_SETTLEMENT_NET_ACCOUNTS,
-      p_ruta_accounts: VAT_ACCOUNTS,
-      p_net_accounts: VAT_SETTLEMENT_NET_ACCOUNTS,
-    })
-    if (specialError) throw specialError
-    const leftOut = new Set(
-      ((special ?? []) as Array<{ journal_entry_id: string; reason: string }>)
-        .filter((row) => LEFT_OUT_REASONS.has(row.reason))
-        .map((row) => row.journal_entry_id),
+    // Ruta 05 of the period's advances now less what the filing read, on the
+    // verifikat that changed. A delivery that did not change itself, but reads
+    // otherwise since an advance before it did, is on the last one that did.
+    const advanceChange = new Map<string, number>()
+    const lastAdvance = [...(advances?.changed.values() ?? [])].reduce<{ entry: EntryRow; at: string; kind: 'posted' | 'rattelse' | 'redated' } | null>(
+      (a, b) => (a && instant(a.at) >= instant(b.at) ? a : b), null,
     )
+    if (advanceBooks && advances && lastAdvance) {
+      advancesNow ??= followCustomerAdvances(advanceBooks.entries, accounts, deferrals)
+      const filed = followCustomerAdvances(advances.then, accounts, deferrals)
+      for (const [entries, read, sign] of [[advanceBooks.entries, advancesNow, 1], [advances.then, filed, -1]] as const) {
+        for (const entry of entries) {
+          const amount = read.get(entry.id)?.underlag
+          if (!amount || !inPeriod(entry.entry_date, filing) || assetSales.has(entry.id)) continue
+          const on = advances.changed.has(entry.id) ? entry.id : lastAdvance.entry.id
+          advanceChange.set(on, roundOre((advanceChange.get(on) ?? 0) + sign * amount))
+        }
+      }
+    }
+    if (late.length === 0 && rattelseRows.length === 0 && advanceChange.size === 0) {
+      result.push({ ...filing, changed_after_filing: null })
+      continue
+    }
+
+    const special = await fetchVatSpecialEntries(supabase, companyId, filing.period_start, filing.period_end)
+    const leftOut = new Set(special.filter((row) => LEFT_OUT_REASONS.has(row.reason)).map((row) => row.journal_entry_id))
     const readByRutor = (entry: EntryRow) =>
       entry.source_type !== 'vat_settlement' &&
       !(entry.status === 'posted' && closingIds.has(entry.id)) &&
@@ -469,7 +597,7 @@ export async function withChangesAfterFiling(
     // opening balance chain member, a kontantmetod cut-off reversal), which
     // the shapes never apply to.
     const namedOtherwise = new Set(
-      ((special ?? []) as Array<{ journal_entry_id: string; reason: string }>)
+      special
         .filter((row) => row.reason !== 'momsredovisning_shape')
         .map((row) => row.journal_entry_id),
     )
@@ -491,21 +619,15 @@ export async function withChangesAfterFiling(
       ...redated.keys(),
       ...lineCorrected.keys(),
     ]
-    const lines = await chunked([...new Set(lineIds)], async (chunk) =>
-      fetchAllRows<LineRow>(({ from, to }) =>
-        supabase
-          .from('journal_entry_lines')
-          .select('id, journal_entry_id, account_number, debit_amount, credit_amount')
-          .in('journal_entry_id', chunk)
-          .order('id')
-          .range(from, to),
-      ),
-    )
+    const lines = await chunked([...new Set(lineIds)], async (chunk) => fetchEntryLineRows(supabase, chunk))
     const linesOf = (entryId: string) => lines.filter((line) => line.journal_entry_id === entryId)
 
     const total: RutorChange = {}
     const verifikat: VatFilingChange['verifikat'] = []
-    const record = (entry: EntryRow, changedAt: string, kind: 'posted' | 'rattelse' | 'redated', change: RutorChange) => {
+    const record = (entry: EntryRow, changedAt: string, kind: 'posted' | 'rattelse' | 'redated', ownChange: RutorChange) => {
+      const change = { ...ownChange }
+      addInto(change, { ruta05: advanceChange.get(entry.id) ?? 0 })
+      advanceChange.delete(entry.id)
       const nonZero = moved(change)
       if (Object.keys(nonZero).length === 0) return
       addInto(total, nonZero)
@@ -608,6 +730,12 @@ export async function withChangesAfterFiling(
         }
       }
       record(entry, latestOf(moves).created_at, 'redated', change)
+    }
+
+    if (lastAdvance) {
+      const rest = [...advanceChange.values()].reduce((sum, amount) => sum + amount, 0)
+      advanceChange.clear()
+      record(lastAdvance.entry, lastAdvance.at, lastAdvance.kind, { ruta05: rest })
     }
 
     const change = moved(total)

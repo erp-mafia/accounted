@@ -4346,10 +4346,11 @@ export interface VatDeclaration {
    */
   negativeVinstmarginal?: number
   /**
-   * Verifikat of the period that book the price of one of its asset sales on a
-   * försäljningskonto as well, without moms: ruta 05 has the price from the
-   * asset register already. `reversedElsewhere`: its storno is dated in another
-   * period. Changes no figure, feeds SALES_OUTPUT_VAT_SHORTFALL.
+   * Verifikat of the period that book the price of one of its asset sales, or
+   * of an advance from a customer, on a försäljningskonto as well, without
+   * moms: ruta 05 has the price from the asset register or from 242x already.
+   * `reversedElsewhere`: its storno is dated in another period. Changes no
+   * figure, feeds SALES_OUTPUT_VAT_SHORTFALL.
    * Produced by `fetchAssetSalesBookedTwice()` (lib/reports/vat-declaration.ts),
    * never by hand; absent when there are none.
    */
