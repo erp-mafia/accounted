@@ -220,7 +220,7 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
     const [reversedBy, counts, k3Transition] = await Promise.all([reversedByOf(data), countsOf(data), k3TransitionOf(data)])
     return NextResponse.json({ data, count, ...reversedBy, ...counts, ...k3Transition })
   }
-  // The rows of a page an RPC resolved to ids, read under the caller's RLS
+  // The rows of a page already resolved to ids, read under the caller's RLS
   // and put back in the page's order (the .in() read has none). In id chunks:
   // an "Alla" chunk puts up to MAX_LIMIT ids on a page, and a single .in()
   // with that many ids would blow PostgREST's URL length limit.
@@ -363,9 +363,18 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
     return pageResponse(page.ids ?? [], Number(page.total_count ?? 0), 'Journal entries by amount page rows')
   }
 
+  // PostgREST builds `lines` for every verifikat the database passes on its
+  // way to the page: all that the offset skips and, sorted by text (no index
+  // holds that order), all in scope. Each chunk of "Alla" read the lines of
+  // every verifikat before it, so on a large ledger the later chunks ran into
+  // the statement timeout. Such a page reads its ids first and its rows after,
+  // as the RPC pages above do. A page near the top of an indexed order skips
+  // little and stays one request.
+  const readsIdsFirst = offset >= MAX_ROWS_PER_REQUEST || sortKeys[0]?.column === 'description'
+  const rowColumns = readsIdsFirst ? 'id' : '*, lines:journal_entry_lines(*)'
   let query = supabase
     .from('journal_entries')
-    .select(`*, lines:journal_entry_lines(*)${needle ? verifikatSearchJoins(needle) : ''}`, { count: 'exact' })
+    .select(`${rowColumns}${needle ? verifikatSearchJoins(needle) : ''}`, { count: 'exact' })
     .eq('company_id', companyId)
 
   if (sortKeys.length > 0) {
@@ -491,6 +500,10 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // message in the log line.
   if (error) return errorResponse(dbError(error, 'Journal entries'), listLog, { requestId: ctx.requestId })
 
+  if (readsIdsFirst) {
+    const pageIds = ((data ?? []) as unknown as { id: string }[]).map((row) => row.id)
+    return pageResponse(pageIds, count ?? 0, 'Journal entries page rows')
+  }
   return listResponse(data, count)
 })
 
