@@ -227,18 +227,22 @@ export const SIEJobMappingsSchema = z.array(z.object({
 })).max(10_000).superRefine((mappings, ctx) => {
   const sources = new Map<string, string>()
   for (const [index, mapping] of mappings.entries()) {
-    const serialized = JSON.stringify(mapping)
+    // A name is the account's label and decides nothing, so two names agree.
+    const serialized = JSON.stringify({ ...mapping, sourceName: '', targetName: '' })
     const previous = sources.get(mapping.sourceAccount)
     if (previous !== undefined && previous !== serialized) {
       ctx.addIssue({ code: 'custom', path: [index, 'sourceAccount'],
-        message: `Konto ${mapping.sourceAccount} har motstridiga kontokopplingar.` })
+        message: `Konto ${mapping.sourceAccount} står flera gånger i kontokopplingen med olika uppgifter, till exempel målkonto eller momskod. Behåll en rad för kontot, eller börja om importen så görs kontokopplingen på nytt.` })
     }
     sources.set(mapping.sourceAccount, serialized)
   }
 }).transform(mappings => {
-  // Repeated #KONTO definitions must not target the same metadata upsert row
-  // twice. Conflicting definitions are rejected before any import is queued.
-  return [...new Map(mappings.map(mapping => [mapping.sourceAccount, mapping])).values()]
+  // One mapping per account, so none targets the same metadata upsert row
+  // twice: the first is kept, as the parser keeps the first name (#KONTO).
+  // Conflicting ones are rejected before any import is queued.
+  const first = new Map<string, (typeof mappings)[number]>()
+  for (const mapping of mappings) if (!first.has(mapping.sourceAccount)) first.set(mapping.sourceAccount, mapping)
+  return [...first.values()]
 })
 export const SIEJobActionSchema = z.object({action:z.enum(['resume','undo'])})
 

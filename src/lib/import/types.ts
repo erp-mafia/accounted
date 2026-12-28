@@ -66,6 +66,8 @@ export interface SIEAccount {
   /** Every #SRU code the file gives the account, in file order: the format allows more than one. */
   sruCodes?: string[]
   accountType?: string             // #KTYP
+  /** The file names the account twice and the names do not give the same momskod: neither settles it. */
+  momskodInDoubt?: true
 }
 
 /**
@@ -204,7 +206,7 @@ export interface ParsedSIEFile {
   // Header info
   header: SIEHeader
 
-  // Chart of accounts
+  // Chart of accounts, one per number: a repeated #KONTO is the same account
   accounts: SIEAccount[]
 
   // Balances
@@ -328,6 +330,13 @@ export interface AccountMapping {
    * from the file and absent when there is none.
    */
   soldWithOutputVat?: true
+  /**
+   * The file names this account twice and the names do not give the same
+   * momskod, so the one read from sourceName is a question. A fact about the
+   * source account, set by prepareSIEPreviewMappings from the file and absent
+   * when there is none.
+   */
+  momskodInDoubt?: true
   /**
    * Whether the company's chart already holds an answer of its own about this
    * account's momskod (vatDecidedInChart): it carries one, or the account was
