@@ -1597,7 +1597,7 @@ function followAdvanceAccounts(
       const sold = Math.max(0, roundOre(taken + Math.min(0, impliedSalesBase(sales.moms))))
       underlag = roundOre(underlag + Math.min(Math.max(0, -underlag - taken), Math.max(0, revenueOf(totals) - sold)))
       // So does the price of a sold asset, as far as no account puts it in ruta 05.
-      underlag = roundOre(underlag + Math.min(Math.max(0, -underlag), Math.max(0, assetPrice - sales.read)))
+      if (assetPrice > 0) underlag = roundOre(underlag + Math.min(Math.max(0, -underlag), Math.max(0, assetPrice - sales.read)))
     }
     followed.set(entry.id, { underlag, takesBack: original && reverses ? reverses : null, steps: new Map(steps.map((step) => [
       step.account, { declared: roundOre(step.declared - step.before), opening: roundOre((opened.get(step.account) ?? 0) - step.opening) },
@@ -1730,27 +1730,43 @@ function inBookingOrder(entries: readonly AdvanceEntry[], reversals: ReadonlyMap
 }
 
 /**
- * What a verifikat put back on 242x, with the one of the same day it takes back
- * by the same lines the other way round: typed by hand, or from an SIE file,
- * which has no links. The two change no account between them, whichever has the
- * lower number, so they are read as a verifikat and its storno: one by one, a
+ * What takes back a verifikat of the same day by the same lines the other way
+ * round, with the one it takes back: typed by hand, or from an SIE file, which
+ * has no links. The two change no account between them, whichever has the lower
+ * number, so they are read as a verifikat and its storno: one by one, a
  * delivery taken back would be read as other money put there and another sale.
+ * Not when a storno with a link takes the original back: that one is its storno.
  */
 function sameDayReversals(entries: readonly AdvanceEntry[]): Map<string, AdvanceEntry> {
   const linked = new Set(entries.map((entry) => entry.reverses_id))
   const unlinked = entries.filter((entry) => !entry.reverses_id && !entry.openingBalance).sort(byVoucherNumber)
-  const takenOff = new Map<string, AdvanceEntry[]>()
+  const originals = new Map<string, AdvanceEntry[]>()
   for (const entry of unlinked) {
-    if (takenOff242x(entry) <= 0 || linked.has(entry.id)) continue
+    if (originalOfPair(entry) <= 0 || linked.has(entry.id)) continue
     const key = `${entry.entry_date}|${linesKey(entry.lines)}`
-    takenOff.set(key, [...(takenOff.get(key) ?? []), entry])
+    originals.set(key, [...(originals.get(key) ?? []), entry])
   }
   const reversals = new Map<string, AdvanceEntry>()
   for (const entry of unlinked) {
-    const original = takenOff242x(entry) < 0 ? takenOff.get(`${entry.entry_date}|${linesKey(entry.lines, true)}`)?.shift() : undefined
+    const original = originalOfPair(entry) < 0 ? originals.get(`${entry.entry_date}|${linesKey(entry.lines, true)}`)?.shift() : undefined
     if (original) reversals.set(entry.id, original)
   }
   return reversals
+}
+
+/**
+ * Of two verifikat with the same lines the other way round: above 0 for the
+ * one that was booked first in substance, below 0 for the one that takes it
+ * back. That is the one that books utgående moms (a payment, a final invoice),
+ * and with no moms the one that takes money off 242x (a delivery). 0 for one
+ * that changes nothing on 242x in all.
+ */
+function originalOfPair(entry: AdvanceEntry): number {
+  const takenOff = roundOre(takenOff242x(entry))
+  if (takenOff === 0) return 0
+  const moms = entry.lines.map(amountsOf).reduce((sum, line) =>
+    /^26[123]/.test(line.account_number) ? sum + line.credit_amount - line.debit_amount : sum, 0)
+  return roundOre(moms) || takenOff
 }
 
 function byVoucherNumber(a: AdvanceEntry, b: AdvanceEntry): number {
@@ -1806,9 +1822,10 @@ export interface AdvancePaidEarlier {
 /**
  * What the period uses of advances paid before `readSince` (ADVANCE_PAID_EARLIER),
  * per payment. The part of each 242x account that ruta 05 holds is followed once
- * more, as the payments it came from: the oldest on the account is counted as
- * used first, one moved to another 242x account goes with it, and a verifikat
- * that takes another back puts back what that one used.
+ * more, as the payments it came from, those since `readSince` too: the one that
+ * came to the account first is counted as used first, one moved to another 242x
+ * account goes with it, and a verifikat that takes another back puts back what
+ * that one used.
  */
 function usedOfEarlierReturns(
   history: AdvanceHistory['read'],
@@ -1852,23 +1869,27 @@ function usedOfEarlierReturns(
           from.amount = roundOre(from.amount - moved)
           parts.push({ account, payment: from.payment, amount: moved })
         }
-        if (comes > 0 && date < readSince) parts.push({ account, payment: id, amount: comes })
+        if (comes > 0) parts.push({ account, payment: id, amount: comes })
       }
     }
     partsOf.set(id, parts)
     // Counted as far as the verifikat moves ruta 05: a price that is kept there
     // (3990, a sold asset) says nothing. Nor does one taken back after it was used.
-    let out = Math.max(0, -underlag)
-    let back = Math.max(0, underlag)
+    // Per payment: what is moved to another account is as much there as it was here.
+    const less = new Map<string, number>()
     for (const { account, payment, amount } of parts) {
       const onAccount = held.get(account) ?? new Map<string, number>()
       held.set(account, onAccount)
       const before = onAccount.get(payment) ?? 0
       const after = roundOre(before + amount)
       onAccount.set(payment, after)
-      if (date < start) continue
-      const less = roundOre(Math.max(0, before) - Math.max(0, after))
-      const counted = Math.max(-back, Math.min(out, less))
+      less.set(payment, roundOre((less.get(payment) ?? 0) + Math.max(0, before) - Math.max(0, after)))
+    }
+    if (date < start) continue
+    let out = Math.max(0, -underlag)
+    let back = Math.max(0, underlag)
+    for (const [payment, amount] of less) {
+      const counted = Math.max(-back, Math.min(out, amount))
       if (counted > 0) out = roundOre(out - counted)
       else back = roundOre(back + counted)
       used.set(payment, roundOre((used.get(payment) ?? 0) + counted))
@@ -1876,7 +1897,7 @@ function usedOfEarlierReturns(
   }
   return [...used].flatMap(([payment, amount]) => {
     const entry = byId.get(payment)
-    return entry && amount > 0 ? [{ voucher: formatVoucher(entry), paid: entry.entry_date, amount }] : []
+    return entry && entry.entry_date < readSince && amount > 0 ? [{ voucher: formatVoucher(entry), paid: entry.entry_date, amount }] : []
   })
 }
 

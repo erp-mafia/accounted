@@ -946,6 +946,33 @@ describe('calculateVatDeclaration with a corrected advance', () => {
     expect((await rutor(books([without, inJune('paid', ADVANCE), inJune('back', undo(ADVANCE))]), 6)).ruta05).toBe(0)
   })
 
+  it('takes the price back when a payment that a verifikat without a link took back the same day is stornoed as well', async () => {
+    const client = books([
+      advance, { id: 'back', entry_date: '2026-04-29', lines: undo(ADVANCE) },
+      { ...inJune('storno', undo(ADVANCE)), source_type: 'storno', reverses_id: 'advance' },
+    ])
+    expect(await rutor(client, 4)).toEqual({ ruta05: 0, ruta10: 0, ruta11: 0 })
+    expect(await rutor(client, 6)).toEqual({ ruta05: -8000, ruta10: -2000, ruta11: 0 })
+  })
+
+  it('delivers the advance again when what took its delivery back the same day is stornoed', async () => {
+    const client = books([
+      advance, inJune('delivery', DELIVERY), inJune('back', undo(DELIVERY)),
+      { id: 'storno', entry_date: '2026-07-10', lines: DELIVERY, source_type: 'storno', reverses_id: 'back' },
+    ])
+    expect([(await rutor(client, 4)).ruta05, (await rutor(client, 6)).ruta05, (await rutor(client, 7)).ruta05]).toEqual([8000, 0, 0])
+  })
+
+  it('takes the whole base back when a sale and an advance paid together are, by a verifikat without a link', async () => {
+    const both = [line('1930', 12500, 0), line('3001', 0, 2000), line('2420', 0, 8000), line('2611', 0, 2500)]
+    const paid: Entry = { id: 'paid', entry_date: '2026-04-29', lines: both }
+    expect(await rutor(books([paid, inJune('back', undo(both))]), 6)).toEqual({ ruta05: -10000, ruta10: -2500, ruta11: 0 })
+    // Taken back the same day, and once more by a storno in the next month.
+    const twice = books([paid, { ...paid, id: 'back', lines: undo(both) }, { ...inJune('storno', undo(both)), source_type: 'storno', reverses_id: 'paid' }])
+    expect([(await rutor(twice, 4)).ruta05, (await rutor(twice, 6)).ruta05]).toEqual([0, -10000])
+    expect((await calculateVatDeclaration(twice, COMPANY, 'quarterly', 2026, 2)).rutor).toMatchObject({ ruta05: -10000, ruta10: -2500 })
+  })
+
   it('reads moms moved off 242x and back the same day as nothing', async () => {
     const split = [line('2420', 2000, 0), line('2611', 0, 2000)]
     expect((await rutor(books([advance, inJune('split', split), inJune('back', undo(split))]), 6)).ruta05).toBe(0)
@@ -1077,6 +1104,24 @@ describe('an advance whose period can have been filed without its price', () => 
     it('is not said when the other one is delivered', async () => {
       const client = books([advance, ...newer, { id: 'delivery', entry_date: '2027-01-10', lines: on2421(DELIVERY) }])
       expect((await inJanuary(client)).advancesPaidEarlier).toBeUndefined()
+    })
+
+    it('is said once when the advance is moved in beside a newer one, and the move is taken back after a delivery there', async () => {
+      const move = [line('2420', 8000, 0), line('2421', 0, 8000)]
+      const client = books([
+        advance, ...newer, december('moved', move), december('newer delivered', on2421(DELIVERY)),
+        { id: 'move back', entry_date: '2026-12-20', lines: undo(move), source_type: 'storno', reverses_id: 'moved' },
+        { id: 'delivery', entry_date: '2027-01-10', lines: DELIVERY },
+      ])
+      expect(await earlier(client)).toBeUndefined()
+      expect((await inJanuary(client)).advancesPaidEarlier).toEqual([{ voucher: 'A1', paid: '2026-04-29', amount: 8000 }])
+    })
+
+    it('is said in full when a verifikat moves the advance and adds a payment to it', async () => {
+      const more = [line('1930', 2500, 0), line('2420', 8000, 0), line('2421', 0, 10000), line('2611', 0, 500)]
+      const client = books([advance, december('more', more), { ...december('delivery', on2421(DELIVERY)), entry_date: '2026-12-15' }])
+      expect((await month(client, 12)).rutor.ruta05).toBe(2000)
+      expect((await month(client, 12)).advancesPaidEarlier).toEqual([{ voucher: 'A1', paid: '2026-04-29', amount: 8000 }])
     })
 
     it('goes with an advance that is moved between them', async () => {
