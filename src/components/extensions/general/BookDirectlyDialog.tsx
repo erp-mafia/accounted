@@ -1063,7 +1063,6 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                                   rule={rule}
                                   code={code}
                                   onChange={(next) => updateLineVatCode(idx, next)}
-                                  compact={dimensionsEnabled}
                                 />
                               </fieldset>
                             )}
