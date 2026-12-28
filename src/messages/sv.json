@@ -1562,6 +1562,7 @@
   },
   "settings": {
     "memory_hidden": "dold",
+    "memory_payment_booked": "används inte längre, betalningen är bokförd",
     "memory_creator_deleted": "en borttagen användare",
     "memory_show_hidden": "Visa dolda",
     "memory_hide_hidden": "Dölj dolda",

@@ -143,7 +143,7 @@ describe('proposeForTransactions: the company\'s saved memory', () => {
 
     await proposeForTransactions(supabase as unknown as SupabaseClient, COMPANY, [perDiem])
 
-    expect(findCalls('agent_memory', 'select')).toEqual([['id, content']])
+    expect(findCalls('agent_memory', 'select')).toEqual([['id, content, source_ref, is_pinned']])
     expect(findCalls('agent_memory', 'eq')).toEqual([['company_id', COMPANY], ['is_active', true]])
     expect(findCalls('agent_memory', 'is')).toEqual([['superseded_by', null]])
     // No fact speaks of the row: the chart is never read for it.

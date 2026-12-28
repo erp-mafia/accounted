@@ -16,6 +16,7 @@ import { createLogger } from '@/lib/logger'
 import { isReadOnlyTool } from './read-only-tools'
 import { assistantShadow } from '@/lib/permissions/shadow'
 import { swedishToday } from '@/lib/utils'
+import { withoutAnswersToBookedPayments } from '@/lib/questions/payment-answers'
 import type { Locale } from '@/i18n/config'
 
 const log = createLogger('agent.chat.run-turn')
@@ -845,6 +846,9 @@ async function loadVatStatus(
   }
 }
 
+/** Memory rows read before the cap: the most one read returns, three times the largest company today. */
+const MEMORY_ROWS_READ = 1000
+
 async function loadRankedMemory(
   supabase: SupabaseClient,
   companyId: string,
@@ -852,14 +856,15 @@ async function loadRankedMemory(
 ): Promise<{ id: string; content: string; kind: string }[]> {
   const { data } = await supabase
     .from('agent_memory')
-    .select('id, content, kind, relevance_score, last_accessed_at, is_pinned')
+    .select('id, content, kind, source_ref, relevance_score, last_accessed_at, is_pinned')
     .eq('company_id', companyId)
     .eq('is_active', true)
     .order('is_pinned', { ascending: false })
     .order('relevance_score', { ascending: false })
     .order('last_accessed_at', { ascending: false, nullsFirst: false })
-    .limit(cap)
-  return (data ?? []).map((r: { id: string; content: string; kind: string }) => ({
+    .limit(MEMORY_ROWS_READ)
+  // The cap is taken after the answers to booked payments are left out, so they never crowd out a lasting fact.
+  return (await withoutAnswersToBookedPayments(supabase, companyId, data ?? [])).slice(0, cap).map((r) => ({
     id: r.id,
     content: r.content,
     kind: r.kind,

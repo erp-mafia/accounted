@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { creatorOf, resolveCreators, type Creator } from '@/lib/attribution/person-names'
+import { withoutAnswersToBookedPayments, type SavedAnswer } from '@/lib/questions/payment-answers'
 
 /**
  * Every fact agents were told about a company (agent_memory, written by
@@ -14,6 +15,8 @@ import { creatorOf, resolveCreators, type Creator } from '@/lib/attribution/pers
  * A fact retired by `replaces` (is_active false, superseded_by set) is left
  * out: filterGivenFacts is the rule, and the memory list a person reads
  * beside the agent picture (GET /api/agent/memory?given=true) applies it too.
+ * So is a person's answer about a payment that is booked since: the verifikat
+ * says it, and it is no fact about the company (lib/questions/payment-answers).
  *
  * The character budget only guards an outlier: when the facts pass it, the
  * newest that fit are kept and `truncated` says so.
@@ -77,6 +80,8 @@ interface Row {
   id: string
   kind: string
   content: string
+  source_ref?: string | null
+  is_pinned?: boolean | null
   relevance_score: number | null
   created_at: string | null
   created_by_user_id?: string | null
@@ -94,7 +99,7 @@ export async function loadRememberedFacts(supabase: SupabaseClient, companyId: s
   let result: { data: unknown; error: { code?: string; message: string } | null } = await filterGivenFacts(
     supabase
       .from('agent_memory')
-      .select('id, kind, content, relevance_score, created_at, created_by_user_id, origin, client')
+      .select('id, kind, content, source_ref, is_pinned, relevance_score, created_at, created_by_user_id, origin, client')
       .eq('company_id', companyId),
   )
     .order('created_at', { ascending: false, nullsFirst: false })
@@ -105,7 +110,7 @@ export async function loadRememberedFacts(supabase: SupabaseClient, companyId: s
     result = await filterGivenFacts(
       supabase
         .from('agent_memory')
-        .select('id, kind, content, relevance_score, created_at, created_by_user_id')
+        .select('id, kind, content, source_ref, is_pinned, relevance_score, created_at, created_by_user_id')
         .eq('company_id', companyId),
     )
       .order('created_at', { ascending: false, nullsFirst: false })
@@ -116,7 +121,7 @@ export async function loadRememberedFacts(supabase: SupabaseClient, companyId: s
   const kept: Row[] = []
   let used = 0
   let truncated = false
-  for (const row of (result.data ?? []) as unknown as Row[]) {
+  for (const row of await withoutAnswersToBookedPayments(supabase, companyId, (result.data ?? []) as unknown as Row[])) {
     used += row.content.length
     if (used > REMEMBERED_FACTS_CHAR_BUDGET) {
       truncated = true
@@ -149,14 +154,24 @@ export async function loadGivenFactTexts(
   companyId: string,
 ): Promise<Array<{ id: string; content: string }>> {
   const { data, error } = await filterGivenFacts(
-    supabase.from('agent_memory').select('id, content').eq('company_id', companyId),
+    supabase.from('agent_memory').select('id, content, source_ref, is_pinned').eq('company_id', companyId),
   )
     .order('created_at', { ascending: false, nullsFirst: false })
     .limit(ROW_BOUND)
   if (error) throw new Error(`Failed to load agent memory: ${error.message}`)
-  return ((data ?? []) as Array<{ id: string; content: string | null }>).flatMap((row) =>
-    typeof row.content === 'string' ? [{ id: row.id, content: row.content }] : [],
+  const facts = ((data ?? []) as Array<SavedAnswer & { content: string | null }>).filter((row) => typeof row.content === 'string')
+  return (await withoutAnswersToBookedPayments(supabase, companyId, facts)).map(({ id, content }) => ({ id, content }))
+}
+
+/** How many facts an agent is given; null when the read fails, never a made-up zero. */
+export async function countGivenFacts(supabase: SupabaseClient, companyId: string): Promise<number | null> {
+  const { data, error } = await filterGivenFacts(
+    supabase.from('agent_memory').select('id, content, source_ref, is_pinned').eq('company_id', companyId),
   )
+    .order('created_at', { ascending: false, nullsFirst: false })
+    .limit(ROW_BOUND)
+  if (error) return null
+  return (await withoutAnswersToBookedPayments(supabase, companyId, (data ?? []) as SavedAnswer[])).length
 }
 
 /** When the AI last offered facts from its own memory (origin session_sync), or null. */

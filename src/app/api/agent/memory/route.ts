@@ -6,6 +6,7 @@ import { validateBody, validateQuery } from '@/lib/api/validate'
 import { filterGivenFacts, filterNotReplacedFacts } from '@/lib/agent-context/remembered-facts'
 import { creatorOf, resolveCreators, type Creator } from '@/lib/attribution/person-names'
 import { answeredQuestionsOfFacts } from '@/lib/questions/fact-questions'
+import { answersToBookedPayments } from '@/lib/questions/payment-answers'
 import { createServiceClient } from '@/lib/supabase/server'
 
 // GET /api/agent/memory
@@ -16,6 +17,10 @@ import { createServiceClient } from '@/lib/supabase/server'
 // A row that answered a question carries `answered_question`: the question's
 // text and the answer as the person gave it ({ question, answer }), read with
 // the caller's own client; null on every other row.
+//
+// A person's answer about a payment that is booked since is no longer given to
+// any agent (lib/questions/payment-answers.ts): it is left out, as a hidden
+// row is, and comes with include_dismissed, marked `payment_booked`.
 //
 // Query params:
 //   include_dismissed: 'true' includes is_active=false rows (audit view).
@@ -102,7 +107,8 @@ export const GET = withRouteContext('agent.memory.list', async (request, ctx) =>
 
   const { data, error } = await query
   if (error) throw error
-  const rows = data ?? []
+  const settled = await answersToBookedPayments(supabase, companyId, data ?? [])
+  const rows = (data ?? []).filter((row) => include_dismissed === 'true' || !settled.has(row.id))
   const [named, answered] = await Promise.all([
     withCreators(rows),
     answeredQuestionsOfFacts(
@@ -111,7 +117,7 @@ export const GET = withRouteContext('agent.memory.list', async (request, ctx) =>
       rows.map((row) => row.id),
     ),
   ])
-  return NextResponse.json({ data: named.map((row) => ({ ...row, answered_question: answered.get(row.id) ?? null })) })
+  return NextResponse.json({ data: named.map((row) => ({ ...row, answered_question: answered.get(row.id) ?? null, payment_booked: settled.has(row.id) })) })
 })
 
 export const POST = withRouteContext(

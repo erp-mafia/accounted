@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { loadProfileKnowledge } from '@/lib/agent-skills/profile-knowledge'
+import { withoutAnswersToBookedPayments } from '@/lib/questions/payment-answers'
 
 // Server-side read of the agent's competence (the domain-knowledge "atoms" it
 // ships with) and its top learned facts (memory), for the read-only overview
@@ -38,12 +39,14 @@ export interface AgentCompetence {
 }
 
 const FACTS_LIMIT = 12
+/** Rows read before the overview cap: the most one read returns, three times the largest company today. */
+const FACTS_READ = 1000
 
 export async function buildAgentCompetence(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<AgentCompetence> {
-  const [atomsRes, profile, factsRes, factsCountRes] = await Promise.all([
+  const [atomsRes, profile, factsRes] = await Promise.all([
     // The atom registry is global product content, not tenant data.
     supabase
       .from('agent_atom_registry')
@@ -56,19 +59,14 @@ export async function buildAgentCompetence(
     loadProfileKnowledge(supabase, companyId),
     supabase
       .from('agent_memory')
-      .select('id, kind, content, source, is_pinned')
+      .select('id, kind, content, source, source_ref, is_pinned')
       .eq('company_id', companyId)
       .eq('is_active', true)
       .order('is_pinned', { ascending: false })
       .order('relevance_score', { ascending: false })
       .order('last_accessed_at', { ascending: false, nullsFirst: false })
       .order('created_at', { ascending: false })
-      .limit(FACTS_LIMIT),
-    supabase
-      .from('agent_memory')
-      .select('id', { count: 'exact', head: true })
-      .eq('company_id', companyId)
-      .eq('is_active', true),
+      .limit(FACTS_READ),
   ])
 
   if (atomsRes.error) throw new Error(`agent skills failed: ${atomsRes.error.message}`)
@@ -84,7 +82,8 @@ export async function buildAgentCompetence(
     return { id: a.id, tier, title: a.title, description: a.description, active }
   })
 
-  const facts: AgentFact[] = (factsRes.data ?? []).map((f) => ({
+  const known = await withoutAnswersToBookedPayments(supabase, companyId, factsRes.data ?? [])
+  const facts: AgentFact[] = known.slice(0, FACTS_LIMIT).map((f) => ({
     id: f.id,
     kind: f.kind as FactKind,
     content: f.content,
@@ -92,5 +91,5 @@ export async function buildAgentCompetence(
     is_pinned: f.is_pinned,
   }))
 
-  return { atoms, facts, factsActiveTotal: factsCountRes.count ?? facts.length }
+  return { atoms, facts, factsActiveTotal: known.length }
 }

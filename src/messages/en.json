@@ -1562,6 +1562,7 @@
   },
   "settings": {
     "memory_hidden": "hidden",
+    "memory_payment_booked": "no longer used, the payment is booked",
     "memory_creator_deleted": "a deleted user",
     "memory_show_hidden": "Show hidden",
     "memory_hide_hidden": "Hide hidden",
