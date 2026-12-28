@@ -7,6 +7,10 @@
  * remediation, a tool's schema, a guide), and one connection can reach
  * companies with either menu. /pending opens the proposals in both.
  *
+ * lib/errors/structured-errors.ts cannot import this (its browser copy is
+ * evaluated on its own), so its texts say "under Att göra (/pending)", which
+ * holds in either menu.
+ *
  * __tests__/proposals-place.test.ts reads the menu and its labels, so a row
  * that is renamed or moved fails there instead of leaving a text behind.
  *

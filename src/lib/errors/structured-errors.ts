@@ -14,8 +14,6 @@
  * shipped: agents pattern-match on them.
  */
 
-import { PROPOSALS_PLACE } from '@/lib/pending-operations/proposals-place'
-
 export interface StructuredErrorRemediation {
   description: string
   tool?: string
@@ -324,7 +322,7 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     retryable: false,
     remediation: {
       description:
-        `Nothing was posted. Do not retry and do not change the booking to get around the block. Stage it instead (on the v1 API resend with ?stage=true where the endpoint stages; over MCP the categorize tool and gnubok_create_supplier_invoice_from_inbox stage already) and tell the user it waits for their review in Accounted under ${PROPOSALS_PLACE}, or, for a supplier invoice or a document, in the Inkorg, where a person registers it. Blocks hold bank rows, supplier invoices (registered, or paid under kontantmetoden) and Inkorg documents; they are listed under Bokföringsregler, Spärrar.`,
+        'Nothing was posted. Do not retry and do not change the booking to get around the block. Stage it instead (on the v1 API resend with ?stage=true where the endpoint stages; over MCP the categorize tool and gnubok_create_supplier_invoice_from_inbox stage already) and tell the user it waits for their review in Accounted under Att göra (/pending), or, for a supplier invoice or a document, in the Inkorg, where a person registers it. Blocks hold bank rows, supplier invoices (registered, or paid under kontantmetoden) and Inkorg documents; they are listed under Bokföringsregler, Spärrar.',
     },
   },
   // A periodisering's own verifikat (source_type 'accrual') is posted only by
@@ -369,7 +367,7 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     retryable: false,
     remediation: {
       description:
-        `The operation stays pending. Do not retry the approval with a key. Tell the user it waits for their review in Accounted under ${PROPOSALS_PLACE}.`,
+        'The operation stays pending. Do not retry the approval with a key. Tell the user it waits for their review in Accounted under Att göra (/pending).',
     },
   },
   BOOKING_REVIEW_LIMIT: {
@@ -12096,7 +12094,7 @@ const AGENT_IDENTITY: Record<string, StructuredErrorEntry> = {
     retryable: false,
     remediation: {
       description:
-        `Stage the change instead of making it: use the staging tool, or ?stage=true on the REST endpoint where it is supported. Never approve it yourself; tell the user it waits for them under ${PROPOSALS_PLACE}.`,
+        'Stage the change instead of making it: use the staging tool, or ?stage=true on the REST endpoint where it is supported. Never approve it yourself; tell the user it waits for them under Att göra (/pending).',
     },
   },
 }
@@ -18762,7 +18760,7 @@ const BANKID_LINKS: Record<string, StructuredErrorEntry> = {
     retryable: false,
     remediation: {
       description:
-        `Nothing was decided and the proposal stays pending. The person signs in with the account they use for the company and approves it under ${PROPOSALS_PLACE}; once their account has a BankID login, the link works for them too.`,
+        'Nothing was decided and the proposal stays pending. The person signs in with the account they use for the company and approves it under Att göra (/pending); once their account has a BankID login, the link works for them too.',
     },
   },
   // The BankID belongs to an account that may not approve this company's
@@ -18827,7 +18825,7 @@ const PENDING_OPERATIONS: Record<string, StructuredErrorEntry> = {
     retryable: false,
     remediation: {
       description:
-        `Nothing was committed and the operation stays pending. Do not retry from a scheduled job; a person approves it in Accounted under ${PROPOSALS_PLACE}.`,
+        'Nothing was committed and the operation stays pending. Do not retry from a scheduled job; a person approves it in Accounted under Att göra (/pending).',
     },
   },
   PENDING_OPERATION_CONFIRMATION_REQUIRED: {
