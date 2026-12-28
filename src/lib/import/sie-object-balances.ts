@@ -25,7 +25,7 @@ export { splitBalanceLines, type ObjectBalanceSplit } from '@/lib/bookkeeping/di
 /**
  * The SIE convention (projekt, dimension 6, accumulates; everything else
  * resets), for the preview, which has no company registry to read. The
- * import reads `dimensions.resets_annually` (lib/bookkeeping/dimension-carry).
+ * import reads `dimensions.resets_annually` (resolveAccumulatingDimensions).
  */
 export { DEFAULT_ACCUMULATING_DIMENSIONS as SIE_DEFAULT_ACCUMULATING_DIMENSIONS } from '@/lib/bookkeeping/dimension-carry'
 

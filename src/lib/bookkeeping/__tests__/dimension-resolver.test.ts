@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   normalizeLineDimensions,
   coerceDimensionsBag,
+  archivedDimensionIssues,
   validateEntryDimensions,
 } from '@/lib/bookkeeping/dimension-resolver'
 // Imported from errors.ts on purpose: proves the re-export surface every
@@ -333,5 +334,53 @@ describe('validateEntryDimensions (soft registry validation, PR3)', () => {
     q.enqueue(enabledSettings)
     q.enqueue({ data: null, error: { message: 'transient' } })
     await expect(run(q, [{ dimensions: { '6': 'P001' } }])).resolves.toBeUndefined()
+  })
+})
+
+describe('archivedDimensionIssues (what an SIE import can be refused)', () => {
+  const issues = (q: ReturnType<typeof createQueuedMockSupabase>, lines: Parameters<typeof archivedDimensionIssues>[2]) =>
+    archivedDimensionIssues(q.supabase as unknown as SupabaseClient, 'company-1', lines)
+
+  it('names the archived tags and passes over the ones the import registers, whatever the toggle says', async () => {
+    const q = createQueuedMockSupabase()
+    q.enqueue({ data: [
+      { id: 'dim-proj', sie_dim_no: 6, name: 'Projekt', is_active: true },
+      { id: 'dim-kb', sie_dim_no: 21, name: 'Kostnadsbärare', is_active: false },
+    ] })
+    q.enqueue({ data: [{ dimension_id: 'dim-proj', code: 'GAMMAL', is_active: false }] })
+    const found = await issues(q, [{ dimensions: { '6': 'GAMMAL', '21': 'KB1' } }, { dimensions: { '6': 'NY', '7': 'OKÄND' } }])
+    expect(found.map(({ sie_dim_no, code, reason }) => [sie_dim_no, code, reason]).sort()).toEqual([
+      ['21', 'KB1', 'archived_dimension'],
+      ['6', 'GAMMAL', 'archived_value'],
+    ])
+    expect(q.supabase.from.mock.calls.map((call) => call[0])).toEqual(['dimensions', 'dimension_values'])
+  })
+
+  it('reads what is archived, all of it, and not each of the thousands of codes', async () => {
+    const archived = (code: string) => ({ dimension_id: 'dim-proj', code, is_active: false })
+    const q = createQueuedMockSupabase()
+    q.enqueue({ data: [{ id: 'dim-proj', sie_dim_no: 6, name: 'Projekt', is_active: true }] })
+    q.enqueue({ data: Array.from({ length: 1000 }, (_, i) => archived(`GAMMAL${i}`)) })
+    q.enqueue({ data: [archived('P5000')] })
+    const found = await issues(q, Array.from({ length: 5000 }, (_, i) => ({ dimensions: { '6': `P${i + 1}` } })))
+    expect(found.map(({ code, reason }) => [code, reason])).toEqual([['P5000', 'archived_value']])
+    expect(q.findCalls('dimension_values', 'range')).toEqual([[0, 999], [1000, 1999]])
+    expect(q.findCalls('dimension_values', 'eq')).toContainEqual(['is_active', false])
+    expect(q.findCalls('dimension_values', 'in')).toEqual([['dimension_id', ['dim-proj']], ['dimension_id', ['dim-proj']]])
+  })
+
+  it('does not pass for none when the registry cannot be read, and says why', async () => {
+    const failed = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+    for (const answers of [[failed], [{ data: [{ id: 'dim-proj', sie_dim_no: 6, name: 'Projekt', is_active: true }] }, failed]]) {
+      const q = createQueuedMockSupabase()
+      for (const answer of answers) q.enqueue(answer)
+      await expect(issues(q, [{ dimensions: { '6': 'P1' } }])).rejects.toMatchObject({ code: '57014' })
+    }
+  })
+
+  it('reads nothing for lines without a dimension', async () => {
+    const q = createQueuedMockSupabase()
+    expect(await issues(q, [{ dimensions: {} }, {}])).toEqual([])
+    expect(q.supabase.from).not.toHaveBeenCalled()
   })
 })
