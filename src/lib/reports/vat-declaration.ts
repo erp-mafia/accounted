@@ -504,17 +504,17 @@ export async function fetchVatSpecialEntries(
   start: string,
   end: string,
 ): Promise<Array<{ journal_entry_id: string; reason: string }>> {
-  const { data, error } = await supabase.rpc('vat_declaration_special_entries', {
-    p_company_id: companyId,
-    p_start: start,
-    p_end: end,
-    p_net_shape_ruta_accounts: VAT_ACCOUNTS,
-    p_net_shape_net_accounts: VAT_SETTLEMENT_NET_ACCOUNTS,
-    p_ruta_accounts: VAT_ACCOUNTS,
-    p_net_accounts: VAT_SETTLEMENT_NET_ACCOUNTS,
-  })
-  if (error) throw error
-  return (data ?? []) as Array<{ journal_entry_id: string; reason: string }>
+  return fetchAllRows<{ journal_entry_id: string; reason: string }>(({ from, to }) =>
+    supabase.rpc('vat_declaration_special_entries', {
+      p_company_id: companyId,
+      p_start: start,
+      p_end: end,
+      p_net_shape_ruta_accounts: VAT_ACCOUNTS,
+      p_net_shape_net_accounts: VAT_SETTLEMENT_NET_ACCOUNTS,
+      p_ruta_accounts: VAT_ACCOUNTS,
+      p_net_accounts: VAT_SETTLEMENT_NET_ACCOUNTS,
+    }).order('journal_entry_id', { ascending: true }).order('reason', { ascending: true }).range(from, to),
+  )
 }
 
 /**
@@ -1093,6 +1093,21 @@ export function assetSaleUnderlag(
   return sale ? readAssetSale(sale, lines, dynamicVatAccounts).underlag : 0
 }
 
+/**
+ * Whether assetSaleUnderlag reads the verifikat's underlag whole, an advance
+ * used in it included. It does not for one without moms of its own (the price
+ * was paid in advance), whose lines are read as any others.
+ */
+export function isReadAsAssetSale(
+  entryId: string,
+  lines: AssetSaleLines,
+  sales: AssetSales,
+  dynamicVatAccounts?: DynamicRutaAccounts,
+): boolean {
+  const sale = sales.get(entryId)
+  return sale !== undefined && readAssetSale(sale, lines, dynamicVatAccounts).bySale
+}
+
 type AssetSaleLines = ReadonlyArray<{ account_number: string; debit_amount: number | string | null; credit_amount: number | string | null }>
 
 /** One verifikat's lines summed per account, as the ruta folds take them. */
@@ -1128,8 +1143,8 @@ function readAssetSale(
   sale: AssetSale,
   lines: AssetSaleLines,
   dynamicVatAccounts?: DynamicRutaAccounts,
-): { underlag: number; inRuta05: number; bases: RateBases } {
-  const none = { underlag: 0, inRuta05: 0, bases: { base25: 0, base12: 0, base6: 0 } }
+): { bySale: boolean; underlag: number; inRuta05: number; bases: RateBases } {
+  const none = { bySale: false, underlag: 0, inRuta05: 0, bases: { base25: 0, base12: 0, base6: 0 } }
   if (lines.some((line) => VAT_SETTLEMENT_NET_ACCOUNTS.includes(line.account_number))) return none
   const contributions = vatRutaContributions(accountTotalsOf(lines), dynamicVatAccounts)
   if (contributions.some(({ box, amount }) => MOMSLESS_SALES_BOXES.has(box) && amount !== 0)) return none
@@ -1140,7 +1155,7 @@ function readAssetSale(
   const ofSale = satser.length === 1 && SALES_MOMS_BOXES[satser[0]] === sale.base && Math.abs(moms[satser[0]]) === sale.moms
   const underlag = ofSale ? Math.sign(moms[satser[0]]) * sale.price : impliedSalesBase(moms)
   const total = roundOre(underlag - read)
-  return { underlag: total, inRuta05: roundOre(total + readInRuta05), bases: splitPerRate(total, moms, readByRate) }
+  return { bySale: true, underlag: total, inRuta05: roundOre(total + readInRuta05), bases: splitPerRate(total, moms, readByRate) }
 }
 
 type SalesMoms = Record<keyof typeof SALES_MOMS_BOXES, number>
@@ -1211,6 +1226,8 @@ export interface AssetSaleOfPeriod {
   lines: Array<{ account_number: string; debit_amount: number | string; credit_amount: number | string }>
   /** The register's sale it belongs to: one and the same object for the avyttring, its storno and its rättelse. */
   sale: AssetSale
+  /** Whether its underlag is read from the sale (isReadAsAssetSale). */
+  bySale: boolean
   underlag: number
   /** All it puts in ruta 05: the underlag and what its lines put there through an account. */
   inRuta05: number
@@ -1232,7 +1249,7 @@ export async function fetchAssetSalesOfPeriod(
   const sales = await fetchAssetSales(supabase, companyId)
   const ofPeriod: AssetSaleOfPeriod[] = []
   for (const ids of chunk([...sales.keys()], 200)) {
-    const entries = await fetchAllRows<Omit<AssetSaleOfPeriod, 'sale' | 'underlag' | 'inRuta05' | 'bases'>>(({ from, to }) =>
+    const entries = await fetchAllRows<Omit<AssetSaleOfPeriod, 'sale' | 'bySale' | 'underlag' | 'inRuta05' | 'bases'>>(({ from, to }) =>
       supabase
         .from('journal_entries')
         .select('id, entry_date, voucher_series, voucher_number, description, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
@@ -1260,6 +1277,40 @@ export interface AssetSaleBookedTwice {
   reversedElsewhere?: true
 }
 
+/** A verifikat of the period that adds a price to ruta 05 no account shows, and the sale it is part of. */
+type SaleOfPeriod = Pick<AssetSaleOfPeriod, 'id' | 'underlag' | 'inRuta05'> & { sale: object }
+
+/** What each sale still in ruta 05 adds there, as one verifikat and in all: the amounts a second booking of its price can have. */
+function standingPrices(sales: readonly SaleOfPeriod[]): Set<number> {
+  const net = new Map<object, { underlag: number; inRuta05: number }>()
+  for (const { sale, underlag, inRuta05 } of sales) {
+    const sum = net.get(sale) ?? { underlag: 0, inRuta05: 0 }
+    net.set(sale, { underlag: roundOre(sum.underlag + underlag), inRuta05: roundOre(sum.inRuta05 + inRuta05) })
+  }
+  return new Set([...sales, ...[...net].map(([sale, sum]) => ({ sale, ...sum }))]
+    .filter(({ sale }) => (net.get(sale)?.inRuta05 ?? 0) > 0)
+    .flatMap(({ underlag, inRuta05 }) => [underlag, inRuta05])
+    .filter((amount) => amount > 0))
+}
+
+/**
+ * Each advance of the period with the payment it is part of: a storno with its
+ * original, and an advance whose price left ruta 05 with no sale (moved to
+ * 29xx, set off against an invoice) with a payment of that price. The sale it
+ * is recognised as after that is no second booking of the payment.
+ */
+function withTheirPayment(advances: readonly CustomerAdvanceOfPeriod[]): SaleOfPeriod[] {
+  const byId = new Map(advances.map((advance) => [advance.id, advance]))
+  const takenBack = new Set(advances.map((advance) => advance.reverses_id))
+  const payments = advances.filter((advance) => advance.inRuta05 > 0 && !takenBack.has(advance.id))
+  return advances.map((advance) => {
+    const original = byId.get(advance.reverses_id ?? '')
+    if (original) return { ...advance, sale: original }
+    const at = advance.inRuta05 < 0 ? payments.findIndex((payment) => payment.inRuta05 === -advance.inRuta05) : -1
+    return { ...advance, sale: at >= 0 ? payments.splice(at, 1)[0] : advance }
+  })
+}
+
 /**
  * The period's verifikat that look like one of its asset sales booked once
  * more: no utgående moms, and in ruta 05 through an account exactly what the
@@ -1268,10 +1319,11 @@ export interface AssetSaleBookedTwice {
  * a verifikat that is itself taken back in it, or one the rutor do not read as
  * a sale: a momsredovisning (tagged, or `settlementShaped`) and a month of a
  * periodiserad invoice (fetchInvoiceDeferralShares). An advance from a
- * customer (CustomerAdvanceOfPeriod) is asked about the same way, its own sale
- * with its storno. Before the declaration read the price from the register and from 242x,
- * such a verifikat was the way to fill ruta 05. Nothing links it to the asset
- * or the advance, so it changes no figure:
+ * customer is asked about the same way (withTheirPayment), but not of a
+ * verifikat with a line on 242x: followCustomerAdvances has read that one as
+ * the sale of other money. Before the declaration read the price from the
+ * register and from 242x, such a verifikat was the way to fill ruta 05.
+ * Nothing links it to the asset or the advance, so it changes no figure:
  * SALES_OUTPUT_VAT_SHORTFALL names it, also when the period's other sales are
  * too large for the comparison to show it. Reads nothing for a period without
  * such a sale. A failed read is logged and leaves the warning out: the
@@ -1282,33 +1334,30 @@ export async function fetchAssetSalesBookedTwice(
   companyId: string,
   start: string,
   end: string,
-  assetSales: ReadonlyArray<Pick<AssetSaleOfPeriod, 'id' | 'underlag' | 'inRuta05'> & { sale: object }>,
+  assetSales: readonly SaleOfPeriod[],
+  advances: readonly CustomerAdvanceOfPeriod[],
   dynamicVatAccounts: DynamicVatAccounts,
   settlementShaped: ReadonlyArray<Pick<VatSettlementShapedEntry, 'id'>>,
 ): Promise<AssetSaleBookedTwice[]> {
-  const net = new Map<object, { underlag: number; inRuta05: number }>()
-  for (const { sale, underlag, inRuta05 } of assetSales) {
-    const sum = net.get(sale) ?? { underlag: 0, inRuta05: 0 }
-    net.set(sale, { underlag: roundOre(sum.underlag + underlag), inRuta05: roundOre(sum.inRuta05 + inRuta05) })
-  }
-  const standing = [...assetSales, ...[...net].map(([sale, sum]) => ({ sale, ...sum }))]
-    .filter(({ sale }) => (net.get(sale)?.inRuta05 ?? 0) > 0)
-  const added = new Set(standing.flatMap(({ underlag, inRuta05 }) => [underlag, inRuta05]).filter((amount) => amount > 0))
-  if (added.size === 0) return []
+  const ofAssets = standingPrices(assetSales)
+  const ofAdvances = standingPrices(withTheirPayment(advances))
+  if (ofAssets.size === 0 && ofAdvances.size === 0) return []
   const read = (box: keyof VatDeclarationRutor) => box === 'ruta05' || box in SALES_MOMS_BOXES
   const accounts = [
     ...Object.entries(ACCOUNT_RUTA).filter(([account, { box }]) => read(box) && !dynamicVatAccounts.explicitAccounts.has(account)),
     ...[...dynamicVatAccounts.mappingByAccount].filter(([, { box }]) => read(box)),
   ].map(([account]) => account)
+  if (ofAdvances.size > 0) accounts.push(...CUSTOMER_ADVANCE_ACCOUNTS)
   try {
     const entries = await fetchEntriesWithAccountLines(supabase, companyId, { start, end, accounts, statuses: ['posted', 'reversed'], allLines: false }) ?? []
     // A storno has its original's accounts, so one dated in the period is among them.
     const takenBack = new Set(entries.map((entry) => entry.reverses_id))
-    const notByHand = new Set([...assetSales, ...settlementShaped].map(({ id }) => id))
+    const notByHand = new Set([...assetSales, ...advances, ...settlementShaped].map(({ id }) => id))
     const found = entries.flatMap((entry) => {
       if (notByHand.has(entry.id) || entry.source_type === 'vat_settlement' || entry.reverses_id || takenBack.has(entry.id)) return []
       const rutor = rutorFromTotals(accountTotalsOf(entry.lines), dynamicVatAccounts)
-      if (rutor.ruta10 !== 0 || rutor.ruta11 !== 0 || rutor.ruta12 !== 0 || !added.has(rutor.ruta05)) return []
+      if (rutor.ruta10 !== 0 || rutor.ruta11 !== 0 || rutor.ruta12 !== 0) return []
+      if (!ofAssets.has(rutor.ruta05) && (!ofAdvances.has(rutor.ruta05) || hasCustomerAdvanceLine(entry.lines))) return []
       return [{ entry, amount: rutor.ruta05 }]
     })
     if (found.length === 0) return []
@@ -1370,6 +1419,17 @@ export interface CustomerAdvance {
 /** One 242x account's lines of a verifikat, summed. */
 interface AdvanceMove { account: string; debit: number; credit: number }
 
+/** What a 242x account holds as it is followed. */
+interface AdvanceAccount {
+  balance: number
+  /** The part of the balance that ruta 05 holds. Below 0 when a payment was taken back before the delivery that used it. */
+  declared: number
+  /** What is left of an ingående balans: its moms, if any, was declared before these books. */
+  opening: number
+}
+
+const EMPTY_ADVANCE_ACCOUNT: AdvanceAccount = { balance: 0, declared: 0, opening: 0 }
+
 /**
  * What each verifikat with a line on 242x adds to ruta 05 as an advance from a
  * customer (förskott, a conto or an enfunktionsvoucher). A verifikat that adds
@@ -1393,10 +1453,13 @@ interface AdvanceMove { account: string; debit: number; credit: number }
  * or one from an ingående balans, whose moms these books do not show, the
  * delivery is in ruta 05 as any sale is. The part is never above the balance,
  * so an advance that leaves 242x for another account than a sales account is
- * taken back too, and no price is declared twice or lost. A sold
+ * taken back too, and no price is in ruta 05 twice or lost from it. A sold
  * anläggningstillgång has its price on 10xx-12xx and its gain or loss, not on a
  * sales account (assetPriceOf): it uses the advance as a delivery does, and the
  * underlag stays where the advance put it.
+ *
+ * An advance paid back with its moms was declared, also when it came with an
+ * ingående balans: the moms taken back takes its underlag with it.
  *
  * The lines name no customer: on an account that holds advances both with and
  * without moms, a delivery without moms takes from the part with it.
@@ -1407,8 +1470,8 @@ export function followCustomerAdvances(
   deferrals: InvoiceDeferralShares,
 ): Map<string, CustomerAdvance> {
   const advances = new Map<string, CustomerAdvance>()
-  const accounts = new Map<string, { balance: number; declared: number }>()
-  const followed = new Map<string, { underlag: number; steps: ReadonlyMap<string, number> }>()
+  const accounts = new Map<string, AdvanceAccount>()
+  const followed = new Map<string, { underlag: number; steps: ReadonlyMap<string, { declared: number; opening: number }> }>()
   const byLines = new Map<string, string>()
   for (const entry of inBookingOrder(entries)) {
     const totals = accountTotalsOf(readDeferredSaleLines(entry.id, entry.lines.map(amountsOf), deferrals))
@@ -1419,8 +1482,9 @@ export function followCustomerAdvances(
     if (moves.length === 0) continue
     if (entry.openingBalance) {
       for (const { account, debit, credit } of moves) {
-        const { balance, declared } = accounts.get(account) ?? { balance: 0, declared: 0 }
-        accounts.set(account, { balance: roundOre(balance + credit - debit), declared })
+        const before = accounts.get(account) ?? EMPTY_ADVANCE_ACCOUNT
+        const brought = roundOre(credit - debit)
+        accounts.set(account, { declared: before.declared, balance: roundOre(before.balance + brought), opening: roundOre(before.opening + brought) })
       }
       continue
     }
@@ -1429,7 +1493,7 @@ export function followCustomerAdvances(
     const assetPrice = assetPriceOf(totals)
     const wanted = assetPrice > 0
       ? wantedAdvance({ moms: sales.moms, read: assetPrice }, moves, 0)
-      : wantedAdvance(sales, moves, revenueOf(totals) - revenueOf(totals, new Set(contributions.map((c) => c.account_number))))
+      : wantedAdvance(sales, moves, unreadPriceOf(totals, new Set(contributions.map((c) => c.account_number))))
     // A delivery taken back by a verifikat without a link to it (typed by hand,
     // or from an SIE file) shows no moms that says which advance it was.
     const reverses = entry.reverses_id ?? (sales.satser.length === 0 && wanted > 0 ? byLines.get(linesKey(entry.lines, true)) : undefined)
@@ -1439,24 +1503,38 @@ export function followCustomerAdvances(
     const momsMoved = sales.read === 0 && sales.satser.length > 0 &&
       Math.abs(moves.reduce((sum, { debit, credit }) => sum + credit - debit, 0) + sales.moms.ruta10 + sales.moms.ruta11 + sales.moms.ruta12) <= 0.5
     const free = original !== undefined || momsMoved
+    const paidBack = !original && wanted < 0 && sales.read === 0 && impliedSalesBase(sales.moms) < 0
+    // Paid out of the bank without moms, or sold in a ruta for sales without
+    // moms: that is money without moms, also when it is as much as the part with it.
+    const wentAsUntaxed = [...totals].some(([account, t]) => account.startsWith('19') && t.credit > t.debit) ||
+      contributions.some(({ account_number, amount }) => account_number.startsWith('3') && amount > 0)
 
     // The declared part of each account: a storno puts back what its original
     // changed, any other verifikat keeps what its own lines leave room for.
     const steps = moves.map(({ account, debit, credit }) => {
-      const before = accounts.get(account) ?? { balance: 0, declared: 0 }
+      const before = accounts.get(account) ?? EMPTY_ADVANCE_ACCOUNT
+      const opening = Math.max(0, before.opening)
       const balance = roundOre(before.balance + credit - debit)
-      const used = Math.max(0, roundOre(before.declared - debit))
+      const used = Math.min(before.declared, Math.max(0, roundOre(before.declared - debit)))
       // Nothing but the amount says which money went out: more than the part
       // without moms was not that part, nor was, with no moms at all, exactly
       // the part with it.
       const untaxed = roundOre(before.balance - before.declared)
       const taxedWentOut = wanted === 0 &&
-        (debit > untaxed + 1 || (sales.satser.length === 0 && Math.abs(debit - before.declared) <= 1 && Math.abs(debit - untaxed) > 1))
+        (debit > untaxed + 1 || (sales.satser.length === 0 && !wentAsUntaxed && Math.abs(debit - before.declared) <= 1 && Math.abs(debit - untaxed) > 1))
       const kept = taxedWentOut ? used : before.declared
       const most = Math.min(Math.max(0, balance), free ? Infinity : credit > 0 ? roundOre(before.declared + credit) : kept)
-      const least = free ? 0 : Math.min(most, used)
-      const start = roundOre(before.declared - (original?.steps.get(account) ?? 0))
-      return { account, before: before.declared, balance, most, least, declared: Math.min(most, Math.max(least, start)), exact: credit === wanted || -debit === wanted }
+      // Delivered or paid back, and exactly what is left of the ingående
+      // balans: it is that advance, not one paid since.
+      const ofOpening = wanted < 0 && Math.abs(debit + wanted) <= 1 &&
+        Math.abs(debit - opening) <= 1 && Math.abs(debit - before.declared) > 1
+      const least = original ? -Infinity : momsMoved ? 0 : ofOpening ? most : Math.min(most, used)
+      const undone = original?.steps.get(account) ?? { declared: 0, opening: 0 }
+      const start = roundOre(before.declared - undone.declared)
+      return {
+        account, before: before.declared, balance, opening, openingLeft: roundOre(opening - undone.opening), debit, most, least,
+        declared: Math.min(most, Math.max(least, start)), exact: credit === wanted || -debit === wanted,
+      }
     })
     const changed = () => roundOre(steps.reduce((sum, step) => sum + step.declared - step.before, 0))
     if (!original) {
@@ -1464,11 +1542,15 @@ export function followCustomerAdvances(
         step.declared = Math.min(step.most, Math.max(step.least, roundOre(step.declared + wanted - changed())))
       }
     }
-    for (const { account, balance, declared } of steps) accounts.set(account, { balance, declared })
+    const opened = new Map(steps.map(({ account, balance, declared, openingLeft }) => [account, Math.min(openingLeft, Math.max(0, roundOre(balance - declared)))]))
+    for (const { account, balance, declared } of steps) accounts.set(account, { balance, declared, opening: opened.get(account) ?? 0 })
 
     let underlag = changed()
     if (original) {
-      underlag = roundOre(underlag - original.underlag + [...original.steps.values()].reduce((sum, step) => sum + step, 0))
+      underlag = roundOre(underlag - original.underlag + [...original.steps.values()].reduce((sum, step) => sum + step.declared, 0))
+    } else if (paidBack) {
+      const beyond = Math.max(0, roundOre(underlag - wanted))
+      underlag = roundOre(underlag - Math.min(beyond, steps.reduce((sum, step) => sum + Math.min(step.debit, step.opening), 0)))
     } else {
       // The advance left 242x for a sales account, and the moms says that sale
       // is another one (a delivery with moms of its own) or ruta 05 has no
@@ -1478,7 +1560,9 @@ export function followCustomerAdvances(
       // So does the price of a sold asset, as far as no account puts it in ruta 05.
       underlag = roundOre(underlag + Math.min(Math.max(0, -underlag), Math.max(0, assetPrice - sales.read)))
     }
-    followed.set(entry.id, { underlag, steps: new Map(steps.map((step) => [step.account, roundOre(step.declared - step.before)])) })
+    followed.set(entry.id, { underlag, steps: new Map(steps.map((step) => [
+      step.account, { declared: roundOre(step.declared - step.before), opening: roundOre((opened.get(step.account) ?? 0) - step.opening) },
+    ])) })
     byLines.set(linesKey(entry.lines), entry.id)
     if (underlag === 0) continue
     advances.set(entry.id, {
@@ -1512,6 +1596,17 @@ function revenueOf(totals: ReadonlyMap<string, { debit: number; credit: number }
 }
 
 /**
+ * What a verifikat sells that no ruta reads: its income on the class 3
+ * accounts not in `read`, and a cost billed on, credited on its own account.
+ */
+function unreadPriceOf(totals: ReadonlyMap<string, { debit: number; credit: number }>, read: ReadonlySet<string>): number {
+  return [...totals].reduce(
+    (sum, [account, { debit, credit }]) => (/^[4-7]/.test(account) && !read.has(account) ? roundOre(sum + Math.max(0, credit - debit)) : sum),
+    roundOre(revenueOf(totals) - revenueOf(totals, read)),
+  )
+}
+
+/**
  * What a verifikat that sells an anläggningstillgång sells for: what it takes
  * off 10xx-12xx with the loss on 79xx, and its income (the gain, and any goods
  * sold with it). Avskrivning and nedskrivning (77xx-78xx) take value off
@@ -1535,9 +1630,8 @@ function assetPriceOf(totals: ReadonlyMap<string, { debit: number; credit: numbe
  * with the sales accounts alone. They agree within what moms rounded to hela
  * kronor can be off by, 0,50 kr per sats.
  *
- * `unread` is what the verifikat books on class 3 accounts that no ruta reads:
- * moms left over is theirs before it is an advance's, and
- * REVENUE_ACCOUNT_WITHOUT_RUTA names them.
+ * `unread` is what the verifikat sells that no ruta reads (unreadPriceOf):
+ * moms left over is theirs before it is an advance's.
  */
 function wantedAdvance({ moms, read }: { moms: SalesMoms; read: number }, moves: readonly AdvanceMove[], unread: number): number {
   const missing = roundOre(impliedSalesBase(moms) - read)
@@ -1554,18 +1648,32 @@ function wantedAdvance({ moms, read }: { moms: SalesMoms; read: number }, moves:
 
 /**
  * In date order, and within a day what comes in on 242x ahead of what goes
- * out: a delivery uses the advance paid the same day.
+ * out: a delivery uses the advance paid the same day. A storno dated as its
+ * original comes right after it, whichever way it goes: it puts back what the
+ * original changed.
  */
 function inBookingOrder(entries: readonly AdvanceEntry[]): AdvanceEntry[] {
+  const byId = new Map(entries.map((entry) => [entry.id, entry]))
   return entries
-    .map((entry) => ({
-      entry,
-      out: entry.lines.map(amountsOf).reduce((sum, line) =>
-        CUSTOMER_ADVANCE_ACCOUNT_SET.has(line.account_number) ? sum + line.debit_amount - line.credit_amount : sum, 0) > 0 ? 1 : 0,
-    }))
-    .sort((a, b) =>
-      a.entry.entry_date.localeCompare(b.entry.entry_date) || a.out - b.out ||
-      (a.entry.voucher_number ?? Infinity) - (b.entry.voucher_number ?? Infinity) || a.entry.id.localeCompare(b.entry.id))
+    .map((entry) => {
+      // The day's verifikat that a storno (or a storno of one) takes back.
+      let of = entry
+      let after = 0
+      for (;;) {
+        const original = byId.get(of.reverses_id ?? '')
+        if (original?.entry_date !== entry.entry_date || after === entries.length) break
+        of = original
+        after += 1
+      }
+      const out = of.lines.map(amountsOf).reduce((sum, line) =>
+        CUSTOMER_ADVANCE_ACCOUNT_SET.has(line.account_number) ? sum + line.debit_amount - line.credit_amount : sum, 0) > 0 ? 1 : 0
+      return { entry, of, after, out }
+    })
+    .sort((a, b) => {
+      const [first, second] = [a.of.voucher_number ?? Infinity, b.of.voucher_number ?? Infinity]
+      return a.entry.entry_date.localeCompare(b.entry.entry_date) || a.out - b.out ||
+        (first === second ? 0 : first - second) || a.of.id.localeCompare(b.of.id) || a.after - b.after
+    })
     .map(({ entry }) => entry)
 }
 
@@ -1593,23 +1701,65 @@ export async function fetchCustomerAdvanceHistory(
   supabase: SupabaseClient,
   companyId: string,
   end: string,
-): Promise<Array<AccountLinesEntry & Pick<AdvanceEntry, 'openingBalance'>>> {
+): Promise<AdvanceHistory['read']> {
+  return (await fetchCustomerAdvanceBooks(supabase, companyId, end)).read
+}
+
+/** The verifikat with a line on 242x: those followCustomerAdvances follows, and those the rutor leave out by their shape. */
+export interface AdvanceHistory {
+  read: Array<AccountLinesEntry & Pick<AdvanceEntry, 'openingBalance'>>
+  momsredovisningar: AccountLinesEntry[]
+}
+
+/** fetchCustomerAdvanceHistory, with what an inline rättelse can have turned into a momsredovisning, or out of one. */
+export async function fetchCustomerAdvanceBooks(
+  supabase: SupabaseClient,
+  companyId: string,
+  end: string,
+): Promise<AdvanceHistory> {
   const entries = await fetchEntriesOnCustomerAdvances(supabase, companyId, FIRST_DAY, end)
-  if (entries.length === 0) return []
+  if (entries.length === 0) return { read: [], momsredovisningar: [] }
   const first = entries.reduce((earliest, { entry_date }) => (entry_date < earliest ? entry_date : earliest), end)
   const special = new Map((await fetchVatSpecialEntries(supabase, companyId, first, end)).map((row) => [row.journal_entry_id, row.reason]))
   const read = entries.filter((entry) => entry.source_type !== 'vat_settlement' && !special.has(entry.id))
+  const momsredovisningar = entries.filter((entry) => special.get(entry.id) === 'momsredovisning_shape')
+  const ofBalance = [...special].filter(([, reason]) => reason.endsWith('_opening_balance')).map(([id]) => id)
   const balances = entries.filter((entry) => special.get(entry.id)?.endsWith('_opening_balance'))
-  const start = balances.filter((entry) => entry.source_type === 'opening_balance').map((entry) => entry.entry_date).sort()[0]
-  if (!start || read.some((entry) => entry.entry_date < start)) return read
-  const opening = new Set(balances.filter((entry) => entry.source_type === 'opening_balance' && entry.entry_date === start).map((entry) => entry.id))
-  for (let found = 0; found !== opening.size;) {
-    found = opening.size
-    for (const { id, reverses_id, correction_of_id } of balances) {
-      if (opening.has(reverses_id ?? '') || opening.has(correction_of_id ?? '')) opening.add(id)
-    }
+  // A rättelse can move an ingående balans to 242x from another account: the
+  // one it corrects is then not among the entries, and is read for its date.
+  const chain: BalanceLink[] = balances.some((entry) => entry.source_type !== 'opening_balance')
+    ? await fetchBalanceLinks(supabase, companyId, ofBalance)
+    : balances
+  const links = new Map(chain.map((link) => [link.id, link]))
+  const startOf = (id: string | null): string | null => {
+    const link = links.get(id ?? '')
+    if (!link || link.source_type === 'opening_balance') return link?.entry_date ?? null
+    return startOf(link.reverses_id) ?? startOf(link.correction_of_id)
   }
-  return [...balances.filter((entry) => opening.has(entry.id)).map((entry) => ({ ...entry, openingBalance: true as const })), ...read]
+  const starts = new Map(balances.map((entry) => [entry.id, startOf(entry.id)]))
+  const start = [...starts.values()].filter((date) => date !== null).sort()[0]
+  if (!start || read.some((entry) => entry.entry_date < start)) return { read, momsredovisningar }
+  const opening = balances.filter((entry) => starts.get(entry.id) === start).map((entry) => ({ ...entry, openingBalance: true as const }))
+  return { read: [...opening, ...read], momsredovisningar }
+}
+
+/** What ties a storno or a rättelse to the ingående balans it corrects. */
+type BalanceLink = Pick<AccountLinesEntry, 'id' | 'entry_date' | 'source_type' | 'reverses_id' | 'correction_of_id'>
+
+async function fetchBalanceLinks(supabase: SupabaseClient, companyId: string, ids: readonly string[]): Promise<BalanceLink[]> {
+  const links: BalanceLink[] = []
+  for (const part of chunk([...ids], 200)) {
+    links.push(...await fetchAllRows<BalanceLink>(({ from, to }) =>
+      supabase
+        .from('journal_entries')
+        .select('id, entry_date, source_type, reverses_id, correction_of_id')
+        .eq('company_id', companyId)
+        .in('id', part)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ))
+  }
+  return links
 }
 
 /** A verifikat of the period that adds to ruta 05 as an advance from a customer, or takes one back. */
@@ -1619,9 +1769,9 @@ export type CustomerAdvanceOfPeriod =
 /**
  * The period's advances from customers in date order, each at what it adds to
  * ruta 05 (followCustomerAdvances): the figure and the drill-down of ruta 05
- * both read it. An asset sale is followed but not listed: assetSaleUnderlag
- * reads its underlag whole. The books before the period are read only when it
- * has a line on 242x.
+ * both read it. An asset sale whose underlag assetSaleUnderlag reads whole is
+ * followed but not listed (isReadAsAssetSale). The books before the period are
+ * read only when it has a line on 242x.
  */
 export async function fetchCustomerAdvancesOfPeriod(
   supabase: SupabaseClient,
@@ -1629,7 +1779,7 @@ export async function fetchCustomerAdvancesOfPeriod(
   start: string,
   end: string,
   dynamicVatAccounts: DynamicRutaAccounts,
-  assetSales: ReadonlyArray<Pick<AssetSaleOfPeriod, 'id'>>,
+  assetSales: ReadonlyArray<Pick<AssetSaleOfPeriod, 'id' | 'bySale'>>,
 ): Promise<CustomerAdvanceOfPeriod[]> {
   if ((await fetchEntriesOnCustomerAdvances(supabase, companyId, start, end)).length === 0) return []
   const [history, deferrals] = await Promise.all([
@@ -1637,7 +1787,7 @@ export async function fetchCustomerAdvancesOfPeriod(
     fetchInvoiceDeferralShares(supabase, companyId),
   ])
   const advances = followCustomerAdvances(history, dynamicVatAccounts, deferrals)
-  const ofAssetSale = new Set(assetSales.map(({ id }) => id))
+  const ofAssetSale = new Set(assetSales.filter(({ bySale }) => bySale).map(({ id }) => id))
   return history
     .flatMap((entry) => {
       const advance = advances.get(entry.id)
@@ -2034,11 +2184,8 @@ export async function computeVatDeclaration(
   // Advances from customers: ruta 05 follows the utgående moms of the payment,
   // whose price waits on 242x for the delivery (see followCustomerAdvances).
   const customerAdvances = await fetchCustomerAdvancesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts, assetSales)
-  const advanceById = new Map(customerAdvances.map((advance) => [advance.id, advance]))
   const assetSalesBookedTwice = await fetchAssetSalesBookedTwice(
-    supabase, companyId, start, end,
-    [...assetSales, ...customerAdvances.map((advance) => ({ ...advance, sale: advanceById.get(advance.reverses_id ?? '') ?? advance }))],
-    dynamicVatAccounts, settlementShapedEntries,
+    supabase, companyId, start, end, assetSales, customerAdvances, dynamicVatAccounts, settlementShapedEntries,
   )
   // Whether a reverse-charge purchase of the period states a deduction
   // share: read only when the output moms in rutor 30-32 is above the input

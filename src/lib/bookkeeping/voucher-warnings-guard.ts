@@ -35,7 +35,7 @@ export interface VoucherWarningsGuardInput {
    * The verifikat a rättelse replaces (its date and lines as posted), so a
    * block judges the pair the rättelse posts and not the new lines alone.
    */
-  replaces?: { entry_date: string; lines: readonly PlausibilityLine[] } | null
+  replaces?: { id?: string; entry_date: string; lines: readonly PlausibilityLine[] } | null
   /** The verifikat being corrected is an ingående balans. */
   opening_balance?: boolean
 }

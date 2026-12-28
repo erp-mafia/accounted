@@ -69,7 +69,8 @@ import type { OperationContext } from '@/lib/operations/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { BulkBookInboxInput } from '@/lib/transactions/categorize-core'
-import { filedVatPeriodsOfDates, type FiledVatPeriod } from '@/lib/vat/filed-period-for-date'
+import { hasCustomerAdvanceLine } from '@/lib/reports/vat-declaration'
+import { filedVatPeriodsOfDates, filedVatPeriodsReached, type FiledVatPeriod } from '@/lib/vat/filed-period-for-date'
 import {
   describeFiledPeriods,
   filedPeriodVoucherWarning,
@@ -102,8 +103,8 @@ interface PostedEntry {
   lines: PlausibilityLine[]
 }
 
-/** A verifikat an approval posts; `storno` when it is a storno (reverses_id set), which the declaration reads by a rule of its own. */
-type Posting = VoucherBlockWarningInput & { storno?: boolean }
+/** A verifikat an approval posts; `storno` when it is a storno (of `reverses_id`, when the row names it), which the declaration reads by a rule of its own. */
+type Posting = VoucherBlockWarningInput & { storno?: boolean; reverses_id?: string }
 
 interface Plan {
   /** What the note calls the operation: "bokningen", "rättelsen", "fakturans verifikation", ... */
@@ -224,20 +225,27 @@ const JUDGED_AT_ONCE = 8
 /**
  * The verifikat of each posting dated in a filed period, judged by the VAT
  * block's one check, a few at a time. `filed` is the filing record read once
- * for every date the postings name, handed to each check.
+ * for every date the postings name, handed to each check. Those on 242x are
+ * judged whatever their date, and together: one can be the advance another
+ * delivers, also in a later period (vouchersAdvanceChanges).
  */
 async function judged(
   ctx: FiledVatNoteContext,
   postings: readonly Posting[],
   filed: ReadonlyMap<string, FiledVatPeriod>,
 ): Promise<VoucherWarning[]> {
-  const inFiled = postings.filter(
-    (posting) => filed.has(posting.entry_date) || (!!posting.replaces && filed.has(posting.replaces.entry_date)),
+  const onAdvances = postings.filter((posting) => hasCustomerAdvanceLine([...posting.lines, ...(posting.replaces?.lines ?? [])]))
+  const together = onAdvances.length > 1 ? onAdvances.filter((posting) => !posting.replaces && !posting.opening_balance) : []
+  const alone = postings.filter(
+    (posting) =>
+      !together.includes(posting) &&
+      (onAdvances.includes(posting) || filed.has(posting.entry_date) || (!!posting.replaces && filed.has(posting.replaces.entry_date))),
   )
-  const answers = await mapWithConcurrency(inFiled, JUDGED_AT_ONCE, (posting) =>
+  const answers = await mapWithConcurrency(alone, JUDGED_AT_ONCE, (posting) =>
     filedPeriodVoucherWarning(ctx.supabase, ctx.companyId, posting, 'voucher', { filed }),
   )
-  return answers.filter((warning): warning is VoucherWarning => warning !== null)
+  const warnings = answers.filter((warning): warning is VoucherWarning => warning !== null)
+  return together.length > 0 ? [...warnings, ...(await plainWarnings(ctx, together, filed))] : warnings
 }
 
 /** The lines of a verifikat, debit and credit swapped: what a credit note books against the original's. */
@@ -894,8 +902,8 @@ async function selfBilledWarnings(ctx: FiledVatNoteContext, params: Bag, preview
 async function ownDateStornoWarnings(ctx: FiledVatNoteContext, entryId: string): Promise<VoucherWarning[]> {
   const original = await postedPosting(ctx, entryId)
   if (!original) return []
-  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, [original.entry_date])
-  return filed.size > 0 ? judged(ctx, [{ entry_date: original.entry_date, lines: mirrored(original.lines), storno: true }], filed) : []
+  const { filed, before } = await filedVatPeriodsReached(ctx.supabase, ctx.companyId, [original.entry_date])
+  return filed.size > 0 || before.size > 0 ? judged(ctx, [{ entry_date: original.entry_date, lines: mirrored(original.lines), storno: true, reverses_id: entryId }], filed) : []
 }
 
 /** The warning about many plain verifikat of one approval, against one read of the VAT setup, as a list. */
@@ -1132,15 +1140,17 @@ async function sieImportWarnings(ctx: FiledVatNoteContext, params: Bag, preview:
   const prepared = sie.prepareSIEVouchers(parsed, accountMap, series, JUDGED_IMPORT_ID, { startOrdinal: 0, accountIds: new Map() })
   const vouchers = prepared.preparedEntries.filter((entry) => entry.sourceType === 'import')
   const filed = filedInYear ?? (await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, vouchers.map((entry) => entry.date)))
-  let posted: VoucherBlockWarningInput[] = vouchers
-    .filter((entry) => filed.has(entry.date))
+  // With every voucher on 242x: a delivery in a filed period is read with the
+  // advance the file pays it by, whatever period that one is in.
+  const toJudge = vouchers.filter((entry) => filed.has(entry.date) || hasCustomerAdvanceLine(entry.lines))
+  let posted: VoucherBlockWarningInput[] = toJudge
     .map((entry) => ({ entry_date: entry.date, lines: linesOf(entry.lines) ?? [] }))
   // An append carries none of the file's names and sets no momskod on an
   // account already there (appendJobOptions, finalize); every import creates
   // the accounts the kontoplan lacks.
   const kontoplanAfter = await importedKontoplan(ctx, mappings, { reviewed: !append, names: !append && flags.data.updateAccountNames })
   if (append) {
-    const added = await appendedVouchers(ctx, parsed, accountMap, vouchers.filter((entry) => filed.has(entry.date)), params.include_possible_duplicates === true)
+    const added = await appendedVouchers(ctx, parsed, accountMap, toJudge, params.include_possible_duplicates === true)
     posted = added.map((entry) => ({ entry_date: entry.date, lines: linesOf(entry.lines) ?? [] }))
   } else {
     // The omföringsverifikation for the vouchers left out, built as the job
@@ -1311,7 +1321,7 @@ async function sieUndoWarnings(ctx: FiledVatNoteContext, importId: string): Prom
   )
   const stornos = whole.flatMap((entry) => {
     const lines = postedLinesOf(entry.lines)
-    return lines ? [{ entry_date: entry.entry_date, lines: mirrored(lines), storno: true }] : []
+    return lines ? [{ entry_date: entry.entry_date, lines: mirrored(lines), storno: true, reverses_id: entry.id }] : []
   })
   return plainWarnings(ctx, stornos, filed)
 }
@@ -1349,7 +1359,7 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
           what: 'makuleringen',
           dates: [date],
           entryId: idOf(op.params?.entry_id),
-          posting: (entry) => ({ entry_date: date, lines, opening_balance: isOpeningBalance(entry), storno: true }),
+          posting: (entry) => ({ entry_date: date, lines, opening_balance: isOpeningBalance(entry), storno: true, reverses_id: idOf(op.params?.entry_id) ?? undefined }),
         }
       : null
   },
@@ -1622,7 +1632,7 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
           what: 'ångrandet av krediteringen',
           dates: [date],
           entryId,
-          posting: (entry) => (entry && entry.lines.length > 0 ? { entry_date: date, lines: mirrored(entry.lines), storno: true } : null),
+          posting: (entry) => (entry && entry.lines.length > 0 ? { entry_date: date, lines: mirrored(entry.lines), storno: true, reverses_id: entryId } : null),
         }
       : null
   },
@@ -1717,12 +1727,12 @@ export async function stagedFiledVatNote(ctx: FiledVatNoteContext, op: StagedOpe
       warnings = await plan.build(ctx)
     } else {
       // The cheap question first: most proposals are dated in no filed period.
-      const filed = await filedVatPeriodsOfDates(supabase, companyId, plan.dates)
-      if (filed.size === 0) return null
+      const { filed, before } = await filedVatPeriodsReached(supabase, companyId, plan.dates)
+      if (filed.size === 0 && before.size === 0) return null
       const entry = plan.entryId ? await readPostedEntry(supabase, companyId, plan.entryId) : null
       const posting = plan.posting(entry)
       if (!posting) return null
-      // Only a verifikat with a date in a filed period can change one.
+      // Only a verifikat dated in a filed period can change one, or one on 242x dated before it.
       warnings = await judged(ctx, Array.isArray(posting) ? posting : [posting], filed)
     }
     const periods = filedPeriodsOf(warnings)

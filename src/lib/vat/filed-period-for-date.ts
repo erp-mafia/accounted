@@ -59,15 +59,30 @@ export async function filedVatPeriodsOfDates(
   companyId: string,
   dates: readonly string[],
 ): Promise<Map<string, FiledVatPeriod>> {
-  const found = new Map<string, FiledVatPeriod>()
+  return (await filedVatPeriodsReached(supabase, companyId, dates)).filed
+}
+
+/**
+ * filedVatPeriodsOfDates, and the dates that lie `before` a filed period: a
+ * verifikat on 242x dated in no filed period can still change the declaration
+ * its advance is delivered in (vouchersAdvanceChanges). History booked ahead of
+ * the first filing on record is before one too: ask it only where the lines
+ * are known already.
+ */
+export async function filedVatPeriodsReached(
+  supabase: SupabaseClient,
+  companyId: string,
+  dates: readonly string[],
+): Promise<{ filed: Map<string, FiledVatPeriod>; before: Set<string> }> {
+  const filed = new Map<string, FiledVatPeriod>()
   const wanted = [...new Set(dates)].filter((date) => !!date)
-  if (wanted.length === 0) return found
+  if (wanted.length === 0) return { filed, before: new Set() }
   const filings = await listVatFilings(supabase, companyId)
   for (const date of wanted) {
     const period = filedVatPeriodOfDate(filings, date)
-    if (period) found.set(date, period)
+    if (period) filed.set(date, period)
   }
-  return found
+  return { filed, before: new Set(wanted.filter((date) => filings.some((filing) => date < filing.period_start))) }
 }
 
 /**

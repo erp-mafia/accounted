@@ -109,6 +109,10 @@ function ledger(opts: {
     extension_data: { data: opts.submissions ?? [] },
     journal_entry_rattelse_log: { data: opts.rattelser ?? [] },
     fiscal_periods: { data: (opts.closing ?? []).map((id) => ({ closing_entry_id: id })) },
+    imported_entries: (chain): TableMockResult => {
+      const [from, to] = ['gte', 'lte'].map((method) => chain.find((c) => c.method === method)?.args[1] as string)
+      return { data: posted.filter((e) => e.source_type === 'import' && !opts.mailedBatches?.includes(e.import_batch_id ?? '') && from <= e.entry_date && e.entry_date <= to) }
+    },
     journal_entries: (chain): TableMockResult => {
       const byId = chain.find((c) => c.method === 'in' && c.args[0] === 'id')
       if (byId) {
@@ -398,7 +402,72 @@ describe('withChangesAfterFiling', () => {
     it('says nothing when both were there when it was filed, or came with imported history', async () => {
       expect(await changeOf({ earlier: [paidInJune(), deliveredInJuly], lines: [...paid, ...delivered] })).toBeNull()
       const imported = paidInJune({ committed_at: '2026-10-01T08:00:00Z', source_type: 'import', import_batch_id: 'b1' })
-      expect(await changeOf({ earlier: [imported, deliveredInJuly], lines: [...paid, ...delivered] })).toBeNull()
+      const julyImported = { ...deliveredInJuly, source_type: 'import', import_batch_id: 'b0' }
+      expect(await changeOf({ earlier: [imported, julyImported], lines: [...paid, ...delivered] })).toBeNull()
+    })
+
+    it('says nothing of the ingående balans an import books after its vouchers', async () => {
+      const at = (seconds: string) => ({ committed_at: `2026-10-01T08:00:${seconds}Z`, source_type: 'import', import_batch_id: 'b1' })
+      const balance = entry({ id: 'e29', voucher_number: 38, entry_date: '2026-01-01', ...at('05'), source_type: 'opening_balance' })
+      const old = entry({ id: 'e30', voucher_number: 39, entry_date: '2026-02-10', ...at('00') })
+      const lines = [
+        line('e29', '1930', 8000, 0), line('e29', '2420', 0, 8000), line('e30', '2420', 8000, 0), line('e30', '3001', 0, 8000),
+        ...paid.map((l) => ({ ...l, journal_entry_id: 'e25' })),
+      ]
+      const july = { ...deliveredInJuly, ...at('00') }
+      const special = [{ journal_entry_id: 'e29', reason: 'carried_opening_balance' }]
+      expect(await changeOf({ late: [july], earlier: [balance, old], lines, special })).toBeNull()
+      // Typed by hand it is a change: the advance then stands on its own, not for what went out before it.
+      const typed = { ...balance, import_batch_id: null }
+      expect((await changeOf({ late: [july], earlier: [typed, old], lines, special }))?.verifikat).toMatchObject([{ journal_entry_id: 'e29' }])
+    })
+
+    it('leaves out what a rättelse had made a momsredovisning before the filing, as the filing did', async () => {
+      const shaped = paidInJune()
+      // The rättelse is in the log read for an earlier filing.
+      const late = entry({ id: 'e31', voucher_number: 40, entry_date: '2026-07-25', committed_at: '2026-10-01T08:00:00Z' })
+      const mock = {
+        rattelseEntries: [shaped], earlier: [deliveredInJuly], late: [late],
+        rattelser: [{
+          id: 'r31', journal_entry_id: 'e24', rattelse_type: 'lines', old_entry_date: null, new_entry_date: null, created_at: '2026-07-01T10:00:00Z',
+          struck_lines: [{ account_number: '1930', debit_amount: 10000, credit_amount: 0 }],
+          added_lines: [{ account_number: '2650', debit_amount: 10000, credit_amount: 0 }],
+        }],
+        lines: [
+          line('e24', '2650', 10000, 0), paid[1], paid[2], ...delivered,
+          line('e31', '1930', 3750, 0), line('e31', '2420', 0, 3000), line('e31', '2611', 0, 750),
+        ],
+        special: [{ journal_entry_id: 'e24', reason: 'momsredovisning_shape' }],
+      }
+      // The delivery was filed at its price, and the late payment pays a part of it.
+      expect((await changeOf(mock))?.rutor_change).toEqual({ ruta10: 750, ruta49: 750 })
+    })
+
+    it('asks once per filing whether its period was imported, however many verifikat turn on it', async () => {
+      const many = Array.from({ length: 5 }, (_, i) =>
+        paidInJune({ id: `m${i}`, voucher_number: 50 + i, committed_at: '2026-10-01T08:00:00Z', source_type: 'import', import_batch_id: 'b1' }))
+      const { supabase } = ledger({ earlier: [...many, deliveredInJuly], lines: [...many.flatMap((e) => paid.map((l) => ({ ...l, journal_entry_id: e.id }))), ...delivered] })
+      const from = vi.spyOn(supabase as unknown as { from: (table: string) => unknown }, 'from')
+      await withChangesAfterFiling(supabase as never, COMPANY, [JULY])
+      expect(from.mock.calls.filter(([table]) => table === 'imported_entries')).toHaveLength(1)
+    })
+
+    it('names an advance imported after a filing of what was booked here: the delivery it filed as a sale is none now', async () => {
+      const imported = paidInJune({ committed_at: '2026-10-01T08:00:00Z', source_type: 'import', import_batch_id: 'b1' })
+      const change = await changeOf({ earlier: [imported, deliveredInJuly], lines: [...paid, ...delivered] })
+      expect(change?.verifikat).toMatchObject([{ journal_entry_id: 'e24', kind: 'posted', rutor_change: { ruta05: -8000 } }])
+    })
+
+    it('says nothing of an imported advance moved out of the filed period after the import, as of its moms', async () => {
+      const imported = paidInJune({ committed_at: '2026-10-01T08:00:00Z', source_type: 'import', import_batch_id: 'b1' })
+      const julyImported = { ...deliveredInJuly, source_type: 'import', import_batch_id: 'b0' }
+      expect(await changeOf({
+        rattelseEntries: [imported], earlier: [julyImported], lines: [...paid, ...delivered],
+        rattelser: [{
+          id: 'r24', journal_entry_id: 'e24', created_at: '2026-10-02T10:00:00Z', rattelse_type: 'metadata',
+          old_entry_date: '2026-07-02', new_entry_date: '2026-06-20', struck_lines: null, added_lines: null,
+        }],
+      })).toBeNull()
     })
 
     it('counts an advance from a mailed SIE file as one booked by hand', async () => {
@@ -536,6 +605,28 @@ describe('withChangesAfterFiling', () => {
       [bare('2420', 0, 8000), bare('2611', 0, 2000)],
       [...bankAndMoms, line('e23', '2420', 0, 8000)],
     )).toEqual({ ruta05: 8000, ruta10: 2000, ruta49: 2000 })
+  })
+
+  it.each<[string, string, string, boolean, number]>([
+    ['makes an advance a momsredovisning', '1930', '2650', true, -1],
+    ['makes a momsredovisning an advance', '2650', '1930', false, 1],
+  ])('moves ruta 05 with its moms when an inline rättelse %s', async (_, from, to, shapedNow, sign) => {
+    const booked = entry({ id: 'e28', voucher_number: 37, committed_at: '2026-08-01T09:00:00Z' })
+    const mock = ledger({
+      rattelseEntries: [booked],
+      rattelser: [{
+        id: 'r28', journal_entry_id: 'e28', rattelse_type: 'lines', old_entry_date: null, new_entry_date: null, created_at: '2026-09-04T10:00:00Z',
+        struck_lines: [{ account_number: from, debit_amount: 10000, credit_amount: 0 }],
+        added_lines: [{ account_number: to, debit_amount: 10000, credit_amount: 0 }],
+      }],
+      lines: [line('e28', to, 10000, 0), line('e28', '2420', 0, 8000), line('e28', '2611', 0, 2000)],
+      special: shapedNow ? [{ journal_entry_id: 'e28', reason: 'momsredovisning_shape' }] : [],
+    })
+
+    const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+
+    expect(record.changed_after_filing?.rutor_change).toEqual({ ruta05: 8000 * sign, ruta10: 2000 * sign, ruta49: 2000 * sign })
+    expect(record.changed_after_filing?.verifikat).toMatchObject([{ journal_entry_id: 'e28', kind: 'rattelse' }])
   })
 
   it('judges an inline rättelse of an asset sale on the whole verifikat', async () => {

@@ -5,6 +5,7 @@ import { createTableMockSupabase } from '@/tests/helpers'
 import {
   momsredovisningShapeOfLines,
   plainVouchersRutorChanges,
+  vouchersAdvanceChanges,
   previewVoucherVatDeclaration,
   rutorChangeOfLines,
   voucherVatDeclarationImpact,
@@ -429,12 +430,14 @@ describe('an advance from a customer on 2420', () => {
     id, entry_date, voucher_series: 'A', voucher_number: 1, description: id, status: 'posted', source_type: 'manual', source_id: null,
     reverses_id: null, correction_of_id: null, lines: toLines(lines),
   })
-  const client = (books: ReturnType<typeof posted>[]) => {
+  const client = (books: ReturnType<typeof posted>[], assets: Array<Record<string, unknown>> = []) => {
     const { supabase } = createTableMockSupabase({
       company_settings: { data: { vat_registered: true, moms_period: 'monthly' } },
       chart_of_accounts: { data: [] },
       fiscal_periods: { data: [] },
       deadlines: { data: [] },
+      assets: { data: assets },
+      journal_entries: { data: [] },
       'rpc:skattekonto_shape_accounts': { data: AB },
       'rpc:get_entries_with_account_lines': { data: books },
       'rpc:vat_declaration_special_entries': { data: [] },
@@ -471,11 +474,37 @@ describe('an advance from a customer on 2420', () => {
     expect((await preview([delivered], PAYMENT)).rutor_change).toEqual({ ruta10: 2000, ruta49: 2000 })
   })
 
-  it('leaves out the verifikat a rättelse takes back', async () => {
-    const delivered = { entry_date: '2026-10-01', lines: toLines(DELIVERY) }
+  const changes = (books: ReturnType<typeof posted>[], vouchers: Array<[string, Line[], { reversesId?: string; storno?: boolean }?]>, assets?: Array<Record<string, unknown>>) =>
+    vouchersAdvanceChanges(client(books, assets), 'company-1', vouchers.map(([entryDate, lines, more]) => ({ entryDate, lines: toLines(lines), ...more })))
+
+  it('uses the advance again for the new verifikat of a rättelse, whose storno puts it back', async () => {
     const books = [paid, posted('delivered', '2026-10-01', DELIVERY)]
     expect((await preview(books, DELIVERY)).rutor_change).toEqual({ ruta05: 8000 })
-    expect((await preview(books, DELIVERY, { replaces: delivered })).rutor_change).toEqual({})
+    expect(await changes(books, [['2026-10-25', DELIVERY], ['2026-10-01', flipped(DELIVERY), { storno: true }]])).toEqual([
+      { entry_date: '2026-10-25', ruta05: -8000, voucher: 0 }, { entry_date: '2026-10-01', ruta05: 8000, voucher: 1 },
+    ])
+  })
+
+  it('takes back what the original it is told of moved, not one with the same lines', async () => {
+    // The first delivery used the advance with moms, the second money without it.
+    const books = [
+      paid, posted('first', '2026-10-01', DELIVERY),
+      posted('without', '2026-10-03', [['1930', 8000, 0], ['2420', 0, 8000]]), posted('second', '2026-10-05', DELIVERY),
+    ]
+    const storno = (reversesId: string) => changes(books, [['2026-10-25', flipped(DELIVERY), { storno: true, reversesId }]])
+    expect(await storno('first')).toEqual([{ entry_date: '2026-10-25', ruta05: 8000, voucher: 0 }])
+    expect(await storno('second')).toEqual([])
+  })
+
+  it('leaves out what an asset sale of the register reads of the advance itself', async () => {
+    // Sold for 1 000 kr with goods for 3 000 kr, 2 000 kr of it paid in advance.
+    const sale = posted('sale', '2026-10-28', [
+      ['1930', 2500, 0], ['2420', 2000, 0], ['1229', 20000, 0], ['1220', 0, 20000], ['3973', 0, 1000], ['3001', 0, 3000], ['2611', 0, 500],
+    ])
+    const deposit: Line[] = [['1930', 2500, 0], ['2420', 0, 2000], ['2611', 0, 500]]
+    const registered = [{ id: 'a1', disposal_journal_entry_id: 'sale', disposed_proceeds: 1250, disposed_proceeds_vat: 250, disposed_vat_treatment: 'standard_25' }]
+    expect(await changes([sale], [['2026-10-25', deposit]], registered)).toEqual([{ entry_date: '2026-10-25', ruta05: 2000, voucher: 0 }])
+    expect(await changes([sale], [['2026-10-25', deposit]])).toHaveLength(2)
   })
 
   it('reads no advance in an ingående balans', async () => {
@@ -483,11 +512,9 @@ describe('an advance from a customer on 2420', () => {
   })
 
   it('follows the vouchers of one approval together', async () => {
-    const changes = await plainVouchersRutorChanges(client([]), 'company-1', [
-      { entryDate: '2026-10-25', lines: toLines(DELIVERY) },
-      { entryDate: '2026-10-20', lines: toLines(PAYMENT) },
+    expect(await changes([], [['2026-10-25', DELIVERY], ['2026-10-20', PAYMENT]])).toEqual([
+      { entry_date: '2026-10-25', ruta05: -8000, voucher: 0 }, { entry_date: '2026-10-20', ruta05: 8000, voucher: 1 },
     ])
-    expect(changes).toEqual([{}, { ruta05: 8000, ruta10: 2000, ruta49: 2000 }])
   })
 })
 

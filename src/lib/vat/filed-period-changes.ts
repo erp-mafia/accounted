@@ -40,7 +40,8 @@
  *
  * Only verifikat move a filed period here. A change to how the declaration
  * reads verifikat it already holds (crm#1919 read the 29xx and 17xx lines of
- * a periodiserad invoice into ruta 05) moves its figure without being listed.
+ * a periodiserad invoice into ruta 05, a mark that a verifikat is or is not a
+ * momsredovisning) moves its figure without being listed.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
@@ -50,17 +51,19 @@ import { endOfDayIsoStockholm, todayIsoStockholm } from '@/lib/dates/iso'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { mailedFileBatches } from '@/lib/bookkeeping/imported-entries'
+import { mailedFileBatches, previousSystemEntries } from '@/lib/bookkeeping/imported-entries'
 import {
   assetSaleUnderlag,
   fetchAssetSales,
-  fetchCustomerAdvanceHistory,
+  fetchCustomerAdvanceBooks,
   fetchInvoiceDeferralShares,
   fetchVatSpecialEntries,
   followCustomerAdvances,
   hasCustomerAdvanceLine,
+  isReadAsAssetSale,
   readDeferredSaleLines,
   type AdvanceEntry,
+  type AdvanceHistory,
   type AssetSales,
   type CustomerAdvance,
   type InvoiceDeferralShares,
@@ -245,8 +248,10 @@ async function markedNotMomsredovisningAt(
 
 /** The books the advances from customers are followed through, for every filing at once. */
 interface AdvanceBooks {
-  /** As they are now, with those an inline rättelse took off 242x. */
+  /** As the rutor read them now, with those an inline rättelse took off 242x. */
   entries: AdvanceEntry[]
+  /** Those with a line on 242x that an inline rättelse made a momsredovisning: read when filed, not now. */
+  leftOutNow: AdvanceEntry[]
   /** The verifikat among them posted or corrected since the earliest baseline. */
   rows: Map<string, EntryRow>
   rattelser: Map<string, RattelseRow[]>
@@ -256,16 +261,19 @@ interface AdvanceBooks {
 async function readAdvanceBooks(
   supabase: SupabaseClient,
   companyId: string,
-  history: readonly AdvanceEntry[],
+  history: AdvanceHistory,
   rattelser: readonly RattelseRow[],
   rattelseEntries: ReadonlyMap<string, EntryRow>,
   earliest: string,
 ): Promise<AdvanceBooks | null> {
-  const inHistory = new Set(history.map((entry) => entry.id))
+  const { read, momsredovisningar } = history
+  const inHistory = new Set(read.map((entry) => entry.id))
   const struck = [...new Set(rattelser
     .filter((row) => !inHistory.has(row.journal_entry_id) && hasCustomerAdvanceLine(row.struck_lines ?? []))
     .map((row) => row.journal_entry_id))]
-  if (history.length === 0 && struck.length === 0) return null
+  const byShape = new Set(rattelser.filter((row) => row.rattelse_type === 'lines').map((row) => row.journal_entry_id))
+  const leftOutNow = momsredovisningar.filter((entry) => byShape.has(entry.id))
+  if (read.length === 0 && struck.length === 0 && leftOutNow.length === 0) return null
   const [struckLines, posted] = await Promise.all([
     chunked(struck, async (chunk) => fetchEntryLineRows(supabase, chunk)),
     chunked([...inHistory], async (chunk) =>
@@ -284,7 +292,7 @@ async function readAdvanceBooks(
   const takenOff = struck.flatMap((id): AdvanceEntry[] => {
     const row = rattelseEntries.get(id)
     const lines = struckLines.filter((line) => line.journal_entry_id === id)
-    // One with a 242x line still is left out of the history for another reason.
+    // One with a 242x line still is in leftOutNow, or left out for a reason no rättelse of lines changes.
     if (!row || row.source_type === 'opening_balance' || row.source_type === 'vat_settlement' || hasCustomerAdvanceLine(lines)) return []
     return [{ id, entry_date: row.entry_date, voucher_number: row.voucher_number, reverses_id: row.reverses_id ?? null, lines }]
   })
@@ -294,36 +302,64 @@ async function readAdvanceBooks(
     byEntry.set(row.journal_entry_id, [...(byEntry.get(row.journal_entry_id) ?? []), row])
   }
   return {
-    entries: [...history, ...takenOff],
+    entries: [...read, ...takenOff],
+    leftOutNow,
     rows: new Map([...posted, ...rattelseEntries.values()].map((row) => [row.id, row])),
     rattelser: byEntry,
   }
 }
 
-/** The verifikat with a line on 242x that changed after `baseline`, and the books as they stood at it. */
-function advancesSince(books: AdvanceBooks, filing: VatFilingRecord, baseline: string, mailedBatches: ReadonlySet<string>): {
-  changed: Map<string, { entry: EntryRow; at: string; kind: 'posted' | 'rattelse' | 'redated' }>
-  then: AdvanceEntry[]
-} {
-  const changed = new Map<string, { entry: EntryRow; at: string; kind: 'posted' | 'rattelse' | 'redated' }>()
+type AdvanceSince = { entry: EntryRow; at: string; kind: 'posted' | 'rattelse' | 'redated' }
+
+/**
+ * The verifikat with a line on 242x that changed after `baseline`, and the
+ * books as they stood at it. `importedInto` says whether the filed period's
+ * own verifikat were imported, `leftOutAsShape` whether the filing left out a
+ * verifikat with these lines as a momsredovisning: both ask the database, and
+ * only when a verifikat turns on the answer.
+ */
+async function advancesSince(
+  books: AdvanceBooks,
+  filing: VatFilingRecord,
+  baseline: string,
+  mailedBatches: ReadonlySet<string>,
+  importedInto: () => Promise<boolean>,
+  leftOutAsShape: (entry: EntryRow, lines: readonly VoucherImpactLine[]) => Promise<boolean>,
+): Promise<{ changed: Map<string, AdvanceSince>; then: AdvanceEntry[] }> {
+  const changed = new Map<string, AdvanceSince>()
   const then: AdvanceEntry[] = []
-  for (const entry of books.entries) {
+  const leftOutNow = new Set(books.leftOutNow)
+  for (const entry of [...books.entries, ...books.leftOutNow]) {
     const row = books.rows.get(entry.id)
-    // Imported history of another period is the books as filed, whenever it
-    // came. A mailed SIE file's is no history (baselineAfterImports).
-    const history = row?.source_type === 'import' && !mailedBatches.has(row.import_batch_id ?? '') && !inPeriod(row.entry_date, filing)
-    if (row && instant(postedAt(row)) > instant(baseline) && !history) {
-      if (entry.entry_date <= filing.period_end) changed.set(entry.id, { entry: row, at: postedAt(row), kind: 'posted' })
-      continue
+    if (row && instant(postedAt(row)) > instant(baseline)) {
+      // Imported history of another period is the books as filed, whenever it
+      // came, when the filed period was imported too: it was declared in the
+      // earlier system. Its ingående balans too, which the import books last.
+      // A mailed SIE file's is no history (baselineAfterImports).
+      const balance = row.source_type === 'opening_balance' && Boolean(row.import_batch_id)
+      const history = (balance || (row.source_type === 'import' && !inPeriod(row.entry_date, filing))) &&
+        !mailedBatches.has(row.import_batch_id ?? '') && row.entry_date <= filing.period_end && await importedInto()
+      // Moved out of the filed period since: the filing's baseline no longer
+      // tells what it read of it, so it is read as it is now both times.
+      const movedOut = (books.rattelser.get(entry.id) ?? []).some((r) => inPeriod(r.old_entry_date, filing))
+      if (history && movedOut) {
+        then.push(entry)
+        continue
+      }
+      if (!history) {
+        if (entry.entry_date <= filing.period_end) changed.set(entry.id, { entry: row, at: postedAt(row), kind: 'posted' })
+        continue
+      }
     }
     const since = (books.rattelser.get(entry.id) ?? []).filter((r) => instant(r.created_at) > instant(baseline))
     if (!row || since.length === 0) {
-      then.push(entry)
+      // A momsredovisning already when the filing was made: left out then too.
+      if (!leftOutNow.has(entry)) then.push(entry)
       continue
     }
     const [first] = since.filter((r) => r.rattelse_type === 'metadata').sort((a, b) => instant(a.created_at) - instant(b.created_at))
     const before = { ...entry, entry_date: first?.old_entry_date ?? entry.entry_date, lines: linesBeforeRattelser(entry.lines.map(asImpactLine), since) }
-    then.push(before)
+    if (!since.some((r) => r.rattelse_type === 'lines') || !(await leftOutAsShape(row, before.lines))) then.push(before)
     if (entry.entry_date > filing.period_end && before.entry_date > filing.period_end) continue
     const last = since.reduce((a, b) => (instant(b.created_at) > instant(a.created_at) ? b : a))
     changed.set(entry.id, { entry: row, at: last.created_at, kind: last.rattelse_type === 'lines' ? 'rattelse' : 'redated' })
@@ -437,6 +473,18 @@ async function fetchEntryLineRows(supabase: SupabaseClient, entryIds: string[]):
   )
 }
 
+/** Whether the filed period holds verifikat of the previous system: it was declared there, or from what came from there. */
+async function importedInto(supabase: SupabaseClient, companyId: string, filing: VatFilingRecord): Promise<boolean> {
+  const { data, error } = await previousSystemEntries(supabase, 'id')
+    .eq('company_id', companyId)
+    .in('status', ['posted', 'reversed'])
+    .gte('entry_date', filing.period_start)
+    .lte('entry_date', filing.period_end)
+    .limit(1)
+  if (error) throw error
+  return (data ?? []).length > 0
+}
+
 async function chunked<T>(ids: readonly string[], read: (chunk: string[]) => Promise<T[]>): Promise<T[]> {
   const rows: T[] = []
   for (let i = 0; i < ids.length; i += IN_CHUNK) rows.push(...(await read(ids.slice(i, i + IN_CHUNK))))
@@ -522,7 +570,7 @@ export async function withChangesAfterFiling(
 
   const lastDay = [...filings.map((filing) => filing.period_end), ...rattelser.map((row) => row.new_entry_date ?? '')].reduce((a, b) => (a > b ? a : b))
   const advanceBooks = await readAdvanceBooks(
-    supabase, companyId, await fetchCustomerAdvanceHistory(supabase, companyId, lastDay), rattelser, rattelseEntries, earliest,
+    supabase, companyId, await fetchCustomerAdvanceBooks(supabase, companyId, lastDay), rattelser, rattelseEntries, earliest,
   )
   let advancesNow: Map<string, CustomerAdvance> | null = null
 
@@ -530,6 +578,12 @@ export async function withChangesAfterFiling(
   let deferrals: InvoiceDeferralShares | null = null
   let assetSales: AssetSales | null = null
   let taxAccounts: string[] | null = null
+  /** Whether the rutor left a verifikat with these lines out at `asOf`, as a momsredovisning no mark made by then said it was not. */
+  const leftOutAsShapeAt = async (entry: EntryRow, lines: readonly VoucherImpactLine[], asOf: string): Promise<boolean> => {
+    taxAccounts ??= await skattekontoShapeAccounts(supabase, companyId)
+    if (!momsredovisningShapeOfLines(lines, taxAccounts, { storno: Boolean(entry.reverses_id) })) return false
+    return !(await markedNotMomsredovisningAt(supabase, companyId, [entry], asOf)).has(entry.id)
+  }
   const result: VatFilingRecordWithChange[] = []
   const importedBatches = [...lateEntries.flat(), ...(advanceBooks?.rows.values() ?? [])]
     .filter((entry) => entry.source_type === 'import')
@@ -553,7 +607,10 @@ export async function withChangesAfterFiling(
       return row.old_entry_date !== row.new_entry_date &&
         inPeriod(row.old_entry_date, filing) !== inPeriod(row.new_entry_date, filing)
     })
-    const advances = advanceBooks && advancesSince(advanceBooks, filing, baseline, mailedBatches)
+    const leftOutAsShape = (entry: EntryRow, lines: readonly VoucherImpactLine[]) => leftOutAsShapeAt(entry, lines, baseline)
+    let imported: Promise<boolean> | null = null
+    const advances = advanceBooks &&
+      await advancesSince(advanceBooks, filing, baseline, mailedBatches, () => (imported ??= importedInto(supabase, companyId, filing)), leftOutAsShape)
     if (late.length === 0 && rattelseRows.length === 0 && !advances?.changed.size) {
       result.push({ ...filing, changed_after_filing: null })
       continue
@@ -566,7 +623,7 @@ export async function withChangesAfterFiling(
     // verifikat that changed. A delivery that did not change itself, but reads
     // otherwise since an advance before it did, is on the last one that did.
     const advanceChange = new Map<string, number>()
-    const lastAdvance = [...(advances?.changed.values() ?? [])].reduce<{ entry: EntryRow; at: string; kind: 'posted' | 'rattelse' | 'redated' } | null>(
+    const lastAdvance = [...(advances?.changed.values() ?? [])].reduce<AdvanceSince | null>(
       (a, b) => (a && instant(a.at) >= instant(b.at) ? a : b), null,
     )
     if (advanceBooks && advances && lastAdvance) {
@@ -575,7 +632,7 @@ export async function withChangesAfterFiling(
       for (const [entries, read, sign] of [[advanceBooks.entries, advancesNow, 1], [advances.then, filed, -1]] as const) {
         for (const entry of entries) {
           const amount = read.get(entry.id)?.underlag
-          if (!amount || !inPeriod(entry.entry_date, filing) || assetSales.has(entry.id)) continue
+          if (!amount || !inPeriod(entry.entry_date, filing) || isReadAsAssetSale(entry.id, entry.lines, assetSales, accounts)) continue
           const on = advances.changed.has(entry.id) ? entry.id : lastAdvance.entry.id
           advanceChange.set(on, roundOre((advanceChange.get(on) ?? 0) + sign * amount))
         }
@@ -723,9 +780,7 @@ export async function withChangesAfterFiling(
         // now, so the shape is judged on the lines themselves, as a staged
         // voucher is. A shaped verifikat was read by the filing only if a mark
         // made by then said so.
-        taxAccounts ??= await skattekontoShapeAccounts(supabase, companyId)
-        const shaped = momsredovisningShapeOfLines(before, taxAccounts, { storno: Boolean(entry.reverses_id) })
-        if (!shaped || (await markedNotMomsredovisningAt(supabase, companyId, [entry], baseline)).has(entryId)) {
+        if (!(await leftOutAsShape(entry, before))) {
           addInto(change, linesChange(entryId, before, accounts, deferrals, assetSales), -1)
         }
       }

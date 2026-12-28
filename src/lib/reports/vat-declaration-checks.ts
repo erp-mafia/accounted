@@ -1017,7 +1017,7 @@ export function runVatDeclarationChecks(
         'rätt ruta (35/36/39/40). Har priset för en såld anläggningstillgång ' +
         'även bokförts för hand på ett försäljningskonto räknas det två ' +
         'gånger: vänd den bokningen. Detsamma gäller ett förskott från en kund ' +
-        'med moms på 242x: det räknas redan i ruta 05. Kommer skillnaden från ' +
+        'som är bokfört här med moms på 242x: det räknas redan i ruta 05. Kommer skillnaden från ' +
         'en upplupen intäkt (17xx) eller en periodisering som lagts upp för ' +
         'hand är den korrekt ' +
         '(momsen redovisas i fakturamånaden, intäkten löpande) och varningen ' +

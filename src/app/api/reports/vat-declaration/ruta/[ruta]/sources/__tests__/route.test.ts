@@ -192,7 +192,7 @@ describe('GET /api/reports/vat-declaration/ruta/[ruta]/sources', () => {
       description: 'Faktura', debit_amount: 0, credit_amount,
     })
     const ledgerLines = [ledgerLine('early', 4, '2026-05-02', 800), ledgerLine('late', 30, '2026-05-20', 800)]
-    const noDeferrals = { order: () => noDeferrals, range: async () => ({ data: [], error: null }) }
+    const none = { order: () => none, range: async () => ({ data: [], error: null }) }
     const advance = {
       id: 'je-advance', entry_date: '2026-05-15', voucher_series: 'A', voucher_number: 27, description: 'Förskott',
       status: 'posted', source_type: 'manual', source_id: null, reverses_id: null, correction_of_id: null,
@@ -205,10 +205,10 @@ describe('GET /api/reports/vat-declaration/ruta/[ruta]/sources', () => {
     authOk({
       from: (supabase as unknown as SupabaseShape).from,
       // The advance's 8 000 kr stands on 2420, which the ledger read of ruta 05 does not ask for.
-      rpc: vi.fn((name: string) => name === 'vat_invoice_deferral_shares'
-        ? noDeferrals
+      rpc: vi.fn((name: string) => name === 'vat_invoice_deferral_shares' || name === 'vat_declaration_special_entries'
+        ? none
         : Promise.resolve({
-            data: name === 'get_entries_with_account_lines' ? [advance] : name === 'vat_declaration_special_entries' ? [] : ledgerLines,
+            data: name === 'get_entries_with_account_lines' ? [advance] : ledgerLines,
             error: null,
           })),
     })
