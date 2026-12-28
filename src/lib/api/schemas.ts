@@ -5665,6 +5665,9 @@ export const OpeningBalanceExecuteSchema = z.object({
     debit_amount: nonNegativeAmount,
     credit_amount: nonNegativeAmount,
   }).refine(isSingleSidedLine, SINGLE_SIDED_LINE_ISSUE)).min(2, 'At least two lines are required for double-entry'),
+  // Entered by hand in the wizard: the verifikat then does not say that it
+  // came from an Excel import, and class 0 and 9 accounts are refused.
+  without_file: z.boolean().optional(),
 })
 
 export const OpeningBalanceCorrectSchema = OpeningBalanceExecuteSchema.extend({
