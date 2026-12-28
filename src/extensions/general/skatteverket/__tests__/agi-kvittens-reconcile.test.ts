@@ -196,7 +196,7 @@ describe('reconcileAgiDeclaration: claim semantics', () => {
     expect(mutatedTables).toEqual(['agi_kvittenser', 'agi_declarations', 'salary_runs', 'extension_data'])
     // The period's cached state and its tracked inlämning: the draft is signed
     // now, so nothing of ours is left in Eget utrymme to take out first.
-    expect(clearedKeys).toEqual([['agi_submission_202605', 'agi_inlamning_202605']])
+    expect(clearedKeys).toEqual([['agi_submission_202605', 'agi_inlamning_202605', 'agi_upload_202605']])
     // Background runs only ever claim a declaration that is awaiting signature.
     expect(claimStatuses).toEqual([['pending_signature']])
     expect(mockCompleteTaxDeadline).toHaveBeenCalledTimes(1)
