@@ -414,6 +414,69 @@ describe('runSalaryCalculation: A1 certificate', () => {
       expect(sv).toHaveLength(1)
     })
 
+    it("takes a förmån alone as this month's, also where the hours would be the month before's", async () => {
+      const seed = scenario({ salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, ...FROM_OCTOBER })
+      Object.assign(seed.salary_runs[0], SEPTEMBER)
+      seed.salary_line_items = [
+        line(C, SRE, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', amount: 0 }),
+        line(C, SRE, 'li-home', { item_type: 'benefit_housing', description: 'Bostadsförmån oktober', amount: 4000, sort_order: 5 }),
+      ]
+      expect((await calculate(seed)).sre).toMatchObject({ avgifter_category: 'foreign_social_insurance', avgifter_basis: 0 })
+      // September hours beside it are before the certificate: avgifter, and it says so.
+      seed.salary_worked_days = worked(C, 'emp-a1', [['2026-09-02', 8, null, null]])
+      const both = await calculate(seed)
+      expect(both.sre).toMatchObject({ avgifter_category: 'standard', avgifter_basis: 5600 })
+      expect(both.sv).toHaveLength(1)
+    })
+
+    it('does not count a förmån the employee has paid for in full', async () => {
+      const seed = scenario({ salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, foreign_social_insurance_to: '2026-09-30' })
+      Object.assign(seed.salary_runs[0], SEPTEMBER)
+      const meals = (paid: number) => [
+        line(C, SRE, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', amount: 0 }),
+        line(C, SRE, 'li-meals', { item_type: 'benefit_meals', description: 'Kostförmån', amount: 500, sort_order: 5 }),
+        line(C, SRE, 'li-paid', { item_type: 'net_deduction_benefit_payment', description: 'Betalning kost', amount: -paid, sort_order: 6 }),
+      ]
+      seed.salary_worked_days = worked(C, 'emp-a1', [['2026-09-02', 8, null, null]])
+      seed.salary_line_items = meals(500)
+      expect((await calculate(seed)).sre).toMatchObject({ gross_salary: 1600, avgifter_category: 'foreign_social_insurance', avgifter_basis: 0 })
+      seed.salary_line_items = meals(200)
+      expect((await calculate(seed)).sre).toMatchObject({ avgifter_category: 'standard', avgifter_basis: 1900 })
+    })
+
+    it('reads no absence day on lines sent in finished, which pay nothing for it', async () => {
+      const seed = scenario({ ...FROM_OCTOBER, salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, vacation_rule: 'semesterersattning' })
+      Object.assign(seed.salary_runs[0], { external_pay_lines: true })
+      seed.salary_line_items = [
+        line(C, SRE, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', quantity: 100, unit_price: 200, amount: 20000 }),
+        line(C, SRE, 'li-se', { item_type: 'semesterersattning', description: 'Semesterersättning 12 %', amount: 2400, sort_order: 5 }),
+      ]
+      seed.salary_absence_days = absence(C, 'emp-a1', [['2026-09-28', 'vab', 8]]).map((day) => ({ ...day, carried_to_run_id: RUN }))
+      expect((await calculate(seed)).sre).toMatchObject({ gross_salary: 22400, avgifter_category: 'foreign_social_insurance' })
+    })
+
+    it('reads finished lines the same on every calculation after a switch from hourly to monthly pay', async () => {
+      const seed = scenario(FROM_OCTOBER)
+      Object.assign(seed.salary_runs[0], { external_pay_lines: true, ...SEPTEMBER })
+      seed.salary_line_items.push(line(C, SRE, 'li-hours', { item_type: 'hourly_salary', description: 'Timlön september', amount: 10000, sort_order: 5 }))
+      for (const stored of ['hourly', 'monthly']) {
+        Object.assign(seed.salary_run_employees[0], { salary_type: stored })
+        const { sre, sv } = await calculate(seed)
+        expect(sre).toMatchObject({ gross_salary: 40000, avgifter_category: 'standard', avgifter_basis: 40000 })
+        expect(sv).toHaveLength(1)
+      }
+    })
+
+    it('keeps them for semesterersättning typed beside the one paid with the salary', async () => {
+      const typed = { item_type: 'semesterersattning', description: 'Semesterersättning 2025', amount: 40000 }
+      const rule = { vacation_rule: 'semesterersattning', employment_start: '2019-01-01' }
+      const before = await withLine({ ...FROM_OCTOBER, ...rule }, typed)
+      expect(before.sre).toMatchObject({ gross_salary: 73600, avgifter_category: 'standard', avgifter_basis: 73600 })
+      expect(before.review).toEqual(WARNED)
+      const covered = { ...YEAR, vacation_rule: 'semesterersattning', employment_start: '2026-01-01' }
+      expect((await withLine(covered, typed)).sre.avgifter_category).toBe('foreign_social_insurance')
+    })
+
     it('takes a typed addition of somebody hired this month as for the employment', async () => {
       const hired = { ...FROM_OCTOBER, employment_start: '2026-10-01' }
       const bonus = { item_type: 'bonus', description: 'Bonus', amount: 5000 }

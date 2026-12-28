@@ -115,7 +115,7 @@ export function foreignSocialInsuranceIssueFromDbError(error: unknown): ForeignS
 /**
  * How much of the days a payslip pays for the certificate covers: `whole`,
  * `part`, `expired` (it ended before the first of them), or `none` (no
- * certificate, or one that starts after the last of them).
+ * certificate, or one that starts after the last of them and covers no other).
  *
  * `otherDays` are days outside `days` that the payslip pays for as well
  * (otherDaysPaidFor): one the certificate does not cover makes it `part`.
@@ -151,7 +151,7 @@ export function certificateCoverage(
   if (covers(days)) return otherDays.every(covers) ? 'whole' : 'part'
   const { first, last } = inEmployment(days)
   if (to < first) return 'expired'
-  return from > last ? 'none' : 'part'
+  return from > last && !otherDays.some(covers) ? 'none' : 'part'
 }
 
 /**

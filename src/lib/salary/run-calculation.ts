@@ -2018,28 +2018,31 @@ export async function runSalaryCalculation(
     // Sjuklön for hourly pay, where no salary runs on to deduct from.
     if (absenceRows.some((row) => row.item_type === 'sick_day2_14' && row.amount > 0)) paidDates.push(...absenceResult.sickPayDates)
     // Semesterersättning paid with the salary is also for the hours of sick, VAB and parental days.
-    if (emp.vacation_rule === 'semesterersattning' && absenceResult.qualifyingAbsenceHours > 0) {
+    // Not on given lines: the register is read for its warnings there and pays nothing.
+    if (!payLinesAsGiven && emp.vacation_rule === 'semesterersattning' && absenceResult.qualifyingAbsenceHours > 0) {
       const absent = [...(employeeAbsence?.periodDays ?? []), ...(employeeAbsence?.lateDays ?? [])]
       paidDates.push(...absent.filter((day) => ['sick', 'vab', 'parental'].includes(day.absence_type)).map((day) => day.absence_date))
     }
     // Paid out in money, vacation was earned from the first day. Not where it
-    // is paid with every salary, or marked as this payslip's own.
+    // is marked as this payslip's own, or the row sent in finished by somebody
+    // paid it with every salary: the calculation pays that one itself on any
+    // other run, so a typed row there is for something else.
     const vacationPaidOut = manualLineItems.some(
       (li) => li.itemType === 'semesterersattning' && li.amount > 0 && !li.settlesVariableVacationPay,
     )
-    if (vacationPaidOut && emp.vacation_rule !== 'semesterersattning') paidDates.push(emp.employment_start)
+    if (vacationPaidOut && !(payLinesAsGiven && emp.vacation_rule === 'semesterersattning')) paidDates.push(emp.employment_start)
     const benefitTypes = lineTypesWithRole('benefit')
     const paysAvgift = (li: (typeof lineItems)[number]) => li.isAvgiftBasis && li.amount > 0
-    const monthLines = [
-      ...manualLineItems.filter((li) => benefitTypes.includes(li.itemType)),
-      ...[...derivedBenefitRows, ...derivedRecurringRows].map(engineLine),
-    ]
+    // Förmåner, after what the employee paid for them, and recurring lines are
+    // the month's, also where the hours are the month before's.
+    const paidForTheMonth =
+      benefitResolution.benefits.taxableTotal > 0 ||
+      derivedRecurringRows.map(engineLine).some((li) => !benefitTypes.includes(li.itemType) && paysAvgift(li))
     const otherDays = otherDaysPaidFor({
       dates: paidDates,
       windows: [
         ...variablePayEarnedOn.map((earlier) => earlier.days),
-        // Förmåner and recurring lines are the month's, also where the hours are the month before's.
-        ...(monthLines.some(paysAvgift) ? [monthWindow(run.period_year, run.period_month)] : []),
+        ...(paidForTheMonth ? [monthWindow(run.period_year, run.period_month)] : []),
       ],
       undatedAdditions:
         undatedVacationPay ||
@@ -2049,15 +2052,16 @@ export async function runSalaryCalculation(
             li.amount > 0 &&
             li.itemType !== 'semesterersattning' &&
             !benefitTypes.includes(li.itemType) &&
-            !isBaseSalaryDisplayLine(li.itemType, [emp.salary_type, sre.salary_type]),
+            // The engine's Step 1. The stored pay type can be the one before a switch.
+            !isBaseSalaryDisplayLine(li.itemType, [emp.salary_type]),
         ),
       deviation,
     })
-    // False when all it pays for is dated elsewhere: late hours alone, say.
+    // False when all it pays for is dated elsewhere: late hours or a förmån alone, say.
     const ownDaysPaid =
       (hourlyPay ? (derivedHoursWorked ?? 0) > 0 || enteredHours > 0 : Number(runMonthlySalary) > 0) ||
       undatedVacationPay ||
-      [...manualLineItems, ...monthLines].some(paysAvgift)
+      manualLineItems.some((li) => !benefitTypes.includes(li.itemType) && paysAvgift(li))
     const coverage = certificateCoverage(emp, paidDays, otherDays, ownDaysPaid)
     // An earlier payslip with avgifter may have paid for late days outside the certificate.
     const certificate = coverage === 'whole' && variablePayEarnedOn.some((earlier) => !earlier.withoutAvgifter) ? 'part' : coverage

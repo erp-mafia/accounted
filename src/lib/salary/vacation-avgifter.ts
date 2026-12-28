@@ -142,7 +142,8 @@ export async function vacationWithoutAvgifterIds(
       .from('salary_run_employees')
       .select('employee_id, avgifter_category, avgifter_basis_override')
       .eq('company_id', companyId)
-      .or(`avgifter_basis_override.eq.0,avgifter_category.eq.${FOREIGN_SOCIAL_INSURANCE_CATEGORY}`)
+      // Written out, not built from FOREIGN_SOCIAL_INSURANCE_CATEGORY: the schema test reads the columns of a literal only.
+      .or('avgifter_basis_override.eq.0,avgifter_category.eq.foreign_social_insurance')
       .order('id', { ascending: true })
       .range(from, to),
   )
