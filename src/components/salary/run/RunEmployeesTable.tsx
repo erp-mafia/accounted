@@ -380,6 +380,9 @@ export function RunEmployeesTable({
       <span className="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
         {editableSalary ? (
           <Input
+            // A saved value arrives after a layout switch has already mounted the field
+            // with the old one, which a later blur would save back: remount on change.
+            key={basis.monthlySalary}
             type="number"
             inputMode="decimal"
             step="0.01"
