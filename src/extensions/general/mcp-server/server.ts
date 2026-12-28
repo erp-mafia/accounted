@@ -682,12 +682,13 @@ import {
 import { decryptPersonnummer, maskEmployeeForResponse, maskPersonnummer } from '@/lib/salary/personnummer'
 import { daysOffPerYear } from '@/lib/salary/vacation-net-days'
 import { findEmployeesByNumber } from '@/lib/salary/employee-number'
+import type { ForeignSocialInsuranceDates } from '@/lib/salary/foreign-social-insurance'
 import { avgifterDeductionFields } from '@/lib/salary/avgifter-to-pay'
 import { effectiveRow, effectiveRunTotals, type EffectiveFiguresInput } from '@/lib/salary/effective-figures'
 import type { RegionalSupportRunRow } from '@/lib/salary/regional-support'
 import {
   negativeNetPayees,
-  sportsAvgiftSentences,
+  noUnderlagAvgiftSentences,
   validateRunForApproval,
   type ApprovalRosterRow,
   type ApprovalRun,
@@ -2069,8 +2070,9 @@ export interface McpTool {
   // on the generated staging writes (operation-tools.ts), which the dry-run
   // answer that hands the token out announces, a renamed argument's old
   // spelling (gnubok_create_voucher's acknowledge_warnings), and the workplace
-  // fields of the two employee tools (EMPLOYEE_WORKPLACE_ARGS), which
-  // gnubok_get_employee names. Never serialized.
+  // and A1 certificate fields of the two employee tools
+  // (EMPLOYEE_UNLISTED_ARGS), which gnubok_get_employee names. Never
+  // serialized.
   undeclaredArgs?: readonly string[]
   // visibility ['app']: a tool only an MCP Apps view calls (isViewOnlyTool).
   _meta?: { ui: { resourceUri?: string; visibility?: Array<'model' | 'app'> } }
@@ -6875,10 +6877,15 @@ const GRANTS_SWITCHED_OFF_HOW =
 const INBOX_EARLIER_NAME_NOTE =
   'The address still carries an earlier company name and keeps working. An owner or admin gets one with the current name in Accounted: Inkorg, Lägg till brevlåda (the + by Brevlådor), "Skapa en med nuvarande namn". The old address keeps receiving, so suppliers can switch at their own pace. No tool changes the address.'
 
-// The employee's tjänsteställe for the AGI (fält 245, 246, 060), taken by the
-// two employee tools without being listed: gnubok_get_employee, which the
-// update tool says to call first, shows them under employment by these names.
-const EMPLOYEE_WORKPLACE_ARGS = ['workplace_street', 'workplace_city', 'workplace_several', 'arbetsstallenummer'] as const
+// The employee's tjänsteställe for the AGI (fält 245, 246, 060) and the dates
+// of an A1 certificate, taken by the two employee tools without being listed:
+// gnubok_get_employee, which the update tool says to call first, shows them
+// under employment and tax by these names, and the payroll workflow says when
+// to set the certificate.
+const EMPLOYEE_UNLISTED_ARGS = [
+  'workplace_street', 'workplace_city', 'workplace_several', 'arbetsstallenummer',
+  'foreign_social_insurance_from', 'foreign_social_insurance_to',
+] as const
 
 /**
  * The VOUCHER_NEEDS_CONFIRMATION codes a gnubok_create_voucher call confirms:
@@ -24228,12 +24235,12 @@ export const tools: McpTool[] = [
         )
       }
       // Not a missing calculation either: a recalculation keeps the adjustment.
-      const sportsAvgift = verdict.uncalculated.length === 0 ? sportsAvgiftSentences(rosterRows) : []
-      if (sportsAvgift.length > 0 && (run.status === 'draft' || run.status === 'review')) {
-        throw codedRefusal('VALIDATION_ERROR', `Salary run ${id} cannot be booked yet. ${sportsAvgift.join(' ')}`, {
+      const noUnderlagAvgift = verdict.uncalculated.length === 0 ? noUnderlagAvgiftSentences(rosterRows) : []
+      if (noUnderlagAvgift.length > 0 && (run.status === 'draft' || run.status === 'review')) {
+        throw codedRefusal('VALIDATION_ERROR', `Salary run ${id} cannot be booked yet. ${noUnderlagAvgift.join(' ')}`, {
           description:
             (run.status === 'draft' ? 'An adjustment is cleared in review: ask the user to press "Till granskning" on the run in the app first. ' : '') +
-            'Clear the adjustment with gnubok_set_payslip_adjustment (avgifter_amount_override: null), then stage gnubok_book_salary_run again. If avgifter are due, untick sports_compensation on the employee and calculate again instead.',
+            'Clear the adjustment with gnubok_set_payslip_adjustment (avgifter_amount_override: null), then stage gnubok_book_salary_run again. If avgifter are due, change sports_compensation or the foreign_social_insurance dates on the employee and calculate again instead.',
           tool: 'gnubok_set_payslip_adjustment',
         })
       }
@@ -24917,18 +24924,18 @@ export const tools: McpTool[] = [
       let read = await supabase
         .from('employees')
         .select(
-          'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer, regional_support, sports_compensation, rd_deduction',
+          'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer, regional_support, sports_compensation, rd_deduction, foreign_social_insurance_from, foreign_social_insurance_to',
         )
         .eq('id', employeeId)
         .eq('company_id', companyId)
         .maybeSingle()
-      // Before rd_deduction's migration (20261223150507, 42703): the employee
-      // without it, read as not ticked.
+      // Before foreign_social_insurance's migration (20261229034000, 42703):
+      // the employee without it, read as no certificate.
       if ((read.error as { code?: string } | null)?.code === '42703') {
         read = await supabase
           .from('employees')
           .select(
-            'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer, regional_support, sports_compensation',
+            'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer, regional_support, sports_compensation, rd_deduction',
           )
           .eq('id', employeeId)
           .eq('company_id', companyId)
@@ -24977,6 +24984,9 @@ export const tools: McpTool[] = [
           is_sidoinkomst: e.is_sidoinkomst,
           // Idrottsersättning: no tax, no avgifter (lib/salary/sports-compensation.ts).
           sports_compensation: (e as { sports_compensation?: boolean }).sports_compensation ?? false,
+          // A1 certificate: no avgifter on pay for days it covers (lib/salary/foreign-social-insurance.ts).
+          foreign_social_insurance_from: (e as ForeignSocialInsuranceDates).foreign_social_insurance_from ?? null,
+          foreign_social_insurance_to: (e as ForeignSocialInsuranceDates).foreign_social_insurance_to ?? null,
           f_skatt_status: e.f_skatt_status,
           f_skatt_verified_at: e.f_skatt_verified_at,
           jamkning_percentage: e.jamkning_percentage,
@@ -25715,7 +25725,7 @@ export const tools: McpTool[] = [
   {
     name: 'gnubok_create_employee',
     keywords: ['anställd', 'ny anställd', 'personal'],
-    undeclaredArgs: EMPLOYEE_WORKPLACE_ARGS,
+    undeclaredArgs: EMPLOYEE_UNLISTED_ARGS,
     title: 'Create Employee',
     description: 'Stage a new employee; once approved, add to a salary run.',
     inputSchema: {
@@ -25836,6 +25846,12 @@ export const tools: McpTool[] = [
           ...(body.regional_support ? { regional_support: true } : {}),
           ...(body.rd_deduction ? { rd_deduction: true } : {}),
           ...(body.sports_compensation ? { sports_compensation: true } : {}),
+          ...(body.foreign_social_insurance_to
+            ? {
+                foreign_social_insurance_from: body.foreign_social_insurance_from,
+                foreign_social_insurance_to: body.foreign_social_insurance_to,
+              }
+            : {}),
           bank_details_provided: !!(body.clearing_number && body.bank_account_number),
         },
         actor,
@@ -25850,7 +25866,7 @@ export const tools: McpTool[] = [
   {
     name: 'gnubok_update_employee',
     keywords: ['anställd', 'ändra anställd', 'personal'],
-    undeclaredArgs: EMPLOYEE_WORKPLACE_ARGS,
+    undeclaredArgs: EMPLOYEE_UNLISTED_ARGS,
     title: 'Update Employee',
     description: 'Stage an employee update; null clears; personnummer immutable. gnubok_get_employee first.',
     inputSchema: {

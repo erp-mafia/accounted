@@ -17658,6 +17658,8 @@
     "review_warning_reports_waiting": "{count, plural, one {# report waits for a decision} other {# reports wait for a decision}}",
     "review_warning_sports_compensation_limit": "This year's sports compensation has reached {limit}: tax and employer contributions are due",
     "review_warning_sports_compensation_earlier": "This year's pay has reached {limit}: {exempt} was paid without employer contributions earlier this year. If it was sports compensation, contributions are due on it too",
+    "review_warning_a1_certificate_expired": "The A1 certificate expired {to}: the pay is calculated with employer contributions",
+    "review_warning_a1_certificate_partly": "The A1 certificate ({from} to {to}) does not cover all the time the pay is for: the whole pay is calculated with employer contributions",
     "review_warning_employment_ends": "Leaves {date}: check the final pay and vacation compensation"
   },
   "salary_agi": {
@@ -18001,6 +18003,12 @@
     "tax_sidoinkomst_tooltip": "Check this if this is NOT the person's main employer. A flat 30% tax is then withheld instead of according to the table.",
     "tax_sports_label": "Sports compensation (no tax, no employer contributions)",
     "tax_sports_hint": "For athletes, coaches, team leaders, referees and similar in a public benefit association that promotes sport (not chess, bridge or e-sports), when the whole year's pay from the association is expected to stay below half a price base amount (SEK 29,600 in 2026). Not for office staff, caretakers, stewards, kitchen, sales or the board. Reported in box 131 of the employer declaration. The payroll run warns if the limit is reached.",
+    "tax_a1_label": "A1 certificate (social insurance in another country, no employer contributions)",
+    "tax_a1_tooltip": "For someone who works in Sweden with a certificate showing that they are insured in another EU or EEA country or Switzerland. When the certificate covers all the days the pay is for, the contributions are paid in that country, and the pay is reported in box 131 of the employer declaration. Otherwise employer contributions are charged on the whole pay. Tax is withheld as usual.",
+    "tax_a1_from": "Certificate valid from",
+    "tax_a1_to": "Certificate valid to",
+    "tax_a1_dates_hint": "The dates are on the certificate. When it is renewed without a gap, change only the end date. The payroll run warns when the certificate has expired or covers only part of the time the pay is for.",
+    "tax_a1_detail_label": "A1 certificate",
     "tax_municipality_label": "Registered municipality (folkbokföringskommun)",
     "tax_municipality_tooltip": "The municipality where the person is registered (as of 1 November the previous year). It determines the tax table (skattetabell): select a municipality and the table is filled in automatically.",
     "tax_table_label": "Tax table (skattetabell)",

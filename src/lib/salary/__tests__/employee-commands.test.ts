@@ -152,6 +152,19 @@ describe('updateEmployee', () => {
     },
   )
 
+  it('says which date to look at when another request changed the A1 certificate meanwhile', async () => {
+    mock.enqueue({ data: { ...STORED, foreign_social_insurance_from: '2026-01-01', foreign_social_insurance_to: '2026-12-31' } })
+    mock.enqueue({
+      data: null,
+      error: { code: '23514', message: 'new row for relation "employees" violates check constraint "employees_foreign_social_insurance_dates_check"' },
+    })
+    expect(await updateEmployee(supabase, args({ foreign_social_insurance_to: '2027-12-31' }))).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { field: 'foreign_social_insurance_to' },
+    })
+  })
+
   it('writes is_active true for an inactive employee: the reactivation reaches the row', async () => {
     mock.enqueue({ data: { ...STORED, is_active: false } }) // fetch existing
     mock.enqueue({ data: summaryRow(true) }) // update

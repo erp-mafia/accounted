@@ -53,6 +53,7 @@ import { EmployeeRecurringLinesPanel } from '@/components/salary/EmployeeRecurri
 import { OpeningBalancesPanel } from '@/components/salary/OpeningBalancesPanel'
 import EmployeeTaxCard, { type EmployeeTaxValue } from '@/components/salary/EmployeeTaxCard'
 import SemestertillaggRateInput from '@/components/salary/SemestertillaggRateInput'
+import { foreignSocialInsurancePatch } from '@/lib/salary/foreign-social-insurance'
 import { jamkningPatch } from '@/lib/salary/jamkning-patch'
 import { extraTaxPatch } from '@/lib/salary/extra-tax'
 import { clearableField } from '@/lib/salary/clearable-field'
@@ -286,6 +287,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
       // Only when changed, like the stödområde tick below.
       sports_compensation:
         tax && tax.sports_compensation !== (employee?.sports_compensation === true) ? tax.sports_compensation : undefined,
+      ...(tax ? foreignSocialInsurancePatch(tax, employee) : {}),
       tax_table_number: tax?.tax_table_number ?? undefined,
       tax_column: tax?.tax_column ?? undefined,
       tax_municipality: tax?.tax_municipality || undefined,
@@ -712,6 +714,16 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
             <span className="text-muted-foreground">{' · '}{t('tax_sports_label')}</span>
           )}
         </DefRow>
+        {employee.foreign_social_insurance_from && employee.foreign_social_insurance_to && (
+          <DefRow label={t('tax_a1_detail_label')}>
+            <span className="tabular-nums">
+              {t('tax_jamkning_detail_period', {
+                from: formatDate(employee.foreign_social_insurance_from),
+                to: formatDate(employee.foreign_social_insurance_to),
+              })}
+            </span>
+          </DefRow>
+        )}
         <DefRow label={t('tax_municipality_label')}>{employee.tax_municipality || <DefEmpty />}</DefRow>
         <DefRow label={t('tax_table_label')}>
           {employee.tax_table_number != null ? (
@@ -1195,6 +1207,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                       f_skatt_status: employee.f_skatt_status || 'a_skatt',
                       is_sidoinkomst: employee.is_sidoinkomst || false,
                       sports_compensation: employee.sports_compensation === true,
+                      foreign_social_insurance_from: employee.foreign_social_insurance_from ?? null,
+                      foreign_social_insurance_to: employee.foreign_social_insurance_to ?? null,
                       tax_table_number: employee.tax_table_number ?? null,
                       tax_column: employee.tax_column ?? 1,
                       tax_municipality: employee.tax_municipality || '',

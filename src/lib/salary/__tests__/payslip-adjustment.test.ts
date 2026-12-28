@@ -101,10 +101,10 @@ describe('setPayslipAdjustment: the rules', () => {
     expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
   })
 
-  it('refuses an avgift on idrottsersättning, which declares no avgiftsunderlag', async () => {
+  it.each(['sports_compensation', 'foreign_social_insurance'])('refuses an avgift on %s, which declares no avgiftsunderlag', async (avgifter_category) => {
     const avgift = { avgifter_amount_override: 500, reason: 'Över gränsen' }
     for (const dryRun of [true, false]) {
-      mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: { avgifter_category: 'sports_compensation' } }])
+      mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: { avgifter_category } }])
       expect(await adjust(avgift, dryRun)).toMatchObject({
         ok: false,
         code: 'VALIDATION_ERROR',

@@ -76,6 +76,7 @@ import {
 } from '@/lib/invoices/branding-constants'
 import { DIMENSION_RULE_TYPES, ruleValueProblem } from '@/lib/dimensions/rule-value'
 import { validateEmployeeBankAccount } from '@/lib/payments/bank-account'
+import { validateForeignSocialInsurance } from '@/lib/salary/foreign-social-insurance'
 import { validateJamkning } from '@/lib/salary/jamkning-rules'
 import { needsTaxTable } from '@/lib/salary/tax-table-rule'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
@@ -6091,6 +6092,12 @@ const EmployeeSchemaBase = z.object({
   // förening; the form is checked in employee-commands.ts. No default here
   // either.
   sports_compensation: z.boolean().optional(),
+  // A1 certificate from another country (migration 20261229034000,
+  // lib/salary/foreign-social-insurance.ts): its first and last day, both or
+  // neither. Pay for days it covers has no avgifter (FK131) and ordinary
+  // skatteavdrag. null clears.
+  foreign_social_insurance_from: saneIsoDate.nullable().optional(),
+  foreign_social_insurance_to: saneIsoDate.nullable().optional(),
 })
 
 export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) => {
@@ -6180,6 +6187,10 @@ export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) =
 
   // Förhöjt skatteavdrag: kronor or percentage, never both.
   for (const issue of validateExtraTax(data)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message, path: [issue.field] })
+  }
+
+  for (const issue of validateForeignSocialInsurance(data)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message, path: [issue.field] })
   }
 
@@ -6363,6 +6374,14 @@ export const UpdateEmployeeSchema = EmployeeSchemaPatchBase.partial().superRefin
   // lib/salary/employee-update-rules.ts.
   for (const issue of validateExtraTax(data)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message, path: [issue.field] })
+  }
+
+  // A1 certificate: the pair is checkable here when the body carries both
+  // dates; one alone is checked on the merged row.
+  if (data.foreign_social_insurance_from !== undefined && data.foreign_social_insurance_to !== undefined) {
+    for (const issue of validateForeignSocialInsurance(data)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message, path: [issue.field] })
+    }
   }
 })
 
