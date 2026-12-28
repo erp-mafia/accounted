@@ -136,7 +136,7 @@ describe('invoice e-mail footers print säte (crm#1604)', () => {
   })
 
   it('adds the säte to the payment confirmation e-mail', () => {
-    const data = { invoice: invoice(), customer: customer('sv'), company: ab() }
+    const data = { invoice: { ...invoice(), payment_ore: 0 }, customer: customer('sv'), company: ab() }
     expect(generatePaymentConfirmationEmailHtml(data)).toContain('| Säte: Stockholm')
     expect(generatePaymentConfirmationEmailText(data)).toContain('| Säte: Stockholm')
   })
