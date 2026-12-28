@@ -4496,7 +4496,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           // a send that fails after the create leaves it numbered, and the
           // page reads it again so it shows as created.
           createsInvoice={sendCreatesInvoice}
-          onInvoiceChanged={() => void fetchInvoice()}
+          onInvoiceChanged={fetchInvoice}
           onSuccess={(result) => {
             if (downloadAfterSend) {
               setDownloadAfterSend(false)

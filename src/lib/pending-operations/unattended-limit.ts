@@ -74,7 +74,7 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   create_self_billed_invoice: ['total_sek'],
   // Operation registry, wave 2. Dotted paths read a nested preview field.
   book_invoice: ['journal_entry.total_debit'],
-  bulk_book_invoices: ['total_debit'],
+  // bulk_book_invoices: PRICED_BY_PREVIEW below.
   // bulk_send_invoices: PRICED_BY_PREVIEW below.
   book_supplier_invoice: ['journal_entry.total_debit'],
   create_supplier_payment_batch: ['total_amount'],
@@ -113,6 +113,7 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
 const PRICED_BY_PREVIEW: Readonly<Record<string, (record: Record<string, unknown>) => number | null>> = {
   match_batch_allocate: batchAllocationPrice,
   bulk_send_invoices: bulkSendPrice,
+  bulk_book_invoices: bulkBookInvoicesPrice,
   match_ready_supplier_payments: readySupplierPaymentsPrice,
   bulk_book_transactions: bulkBookPrice,
 }
@@ -135,6 +136,16 @@ const UNKNOWN_PRICE = Number.POSITIVE_INFINITY
  */
 function bulkSendPrice(record: Record<string, unknown>): number {
   return readAmount(record, 'total_sek') ?? UNKNOWN_PRICE
+}
+
+/**
+ * bulk_book_invoices (gnubok_bulk_book_invoices): what the batch posts,
+ * total_debit, which the dry run writes for every batch. At dispatch it is
+ * priced again on what it would post then (commit.ts, bulkBookPriceAtDispatch),
+ * null when the batch cannot be read: over any ceiling, as for a batch send.
+ */
+function bulkBookInvoicesPrice(record: Record<string, unknown>): number {
+  return readAmount(record, 'total_debit') ?? UNKNOWN_PRICE
 }
 
 /**
@@ -233,7 +244,7 @@ function readAmount(record: Record<string, unknown>, field: string): number | nu
  *
  * Null always means "do not enforce". Every parse failure, missing field and
  * unknown operation type lands here on purpose. The one exception is a type
- * whose price function fails closed (bulk_send_invoices): its unknown amount
+ * whose price function fails closed (bulk_send_invoices, say): its unknown amount
  * is Infinity, over any ceiling.
  */
 export function priceOperation(

@@ -80,6 +80,13 @@ const mocks = vi.hoisted(() => ({
   linkInvoiceAttachments: vi.fn(),
   loadInvoiceEmailAttachments: vi.fn(),
   settleInvoicePayment: vi.fn(),
+  fetchExchangeRate: vi.fn(),
+}))
+
+// No rate to be had unless a test gives one: a foreign draft keeps the one it holds.
+vi.mock('@/lib/currency/riksbanken', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/riksbanken')>()),
+  fetchExchangeRate: mocks.fetchExchangeRate,
 }))
 
 // The kontantfaktura's payment at issue (crm#1281).
@@ -221,6 +228,25 @@ describe('commitPendingOperation: send_invoice issues before it emails', () => {
     )
     expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
     expect(mocks.linkToJournalEntry).toHaveBeenCalledWith(expect.anything(), 'company-1', 'document-1', 'je-1', { link_basis: 'system_derived', link_evidence: null })
+  })
+
+  it('a foreign draft saved without a rate is sent and booked at the one read now', async () => {
+    const atItsRate = { exchange_rate: 11.2465, exchange_rate_date: '2026-12-21', subtotal_sek: 112465, vat_amount_sek: 28116.25, total_sek: 140581.25 }
+    mocks.fetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 11.2465, date: '2026-12-21' })
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...draftInvoice(), currency: 'EUR', invoice_date: '2026-12-21' }, error: null })
+    enqueue({ data: [{ id: 'invoice-1' }], error: null }) // the rate, on the draft
+    enqueue({ data: { ...SETTINGS, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466', bic: 'ESSESESS' } } }, error: null })
+    enqueue({ data: [{ id: 'invoice-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result.status).toBe('committed')
+    expect(findCalls('invoices', 'update')).toEqual([[atItsRate], [{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
+    expect(mocks.createInvoiceJournalEntry.mock.calls[0]![3]).toMatchObject(atItsRate)
   })
 
   it('a refused verifikat emails nothing: the invoice is back in draft and the engine reason returned', async () => {
@@ -507,6 +533,24 @@ describe('commitPendingOperation: mark_invoice_sent issues fail closed', () => {
     await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('mark_invoice_sent'))
 
     expect(findCalls('company_settings', 'select')[0]).toEqual(['*'])
+  })
+
+  it('keeps the rate a foreign draft holds, since the customer may have the invoice already', async () => {
+    const held = { exchange_rate: 11.2235, exchange_rate_date: '2026-12-18', subtotal_sek: 112235, vat_amount_sek: 28058.75, total_sek: 140293.75 }
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...draftInvoice(), currency: 'EUR', invoice_date: '2026-12-21', ...held }, error: null })
+    enqueue({ data: { ...SETTINGS, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466', bic: 'ESSESESS' } } }, error: null })
+    enqueue({ data: [{ id: 'invoice-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('mark_invoice_sent'))
+
+    expect(result.status).toBe('committed')
+    expect(mocks.fetchExchangeRate).not.toHaveBeenCalled()
+    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
+    expect(mocks.createInvoiceJournalEntry.mock.calls[0]![3]).toMatchObject(held)
   })
 
   it('a refused verifikat never marks the invoice sent: draft restored, no delivery recorded', async () => {
@@ -1527,6 +1571,43 @@ describe("commitPendingOperation: bulk_send_invoices under a key's unattended ce
     expect(ensureInvoiceNumber).toHaveBeenCalledTimes(1)
   })
 
+  it('a foreign draft whose rate rose since it was saved is priced, and sent, at the new rate', async () => {
+    const euro = {
+      currency: 'EUR',
+      invoice_date: '2026-12-21',
+      subtotal: 1000,
+      vat_amount: 250,
+      total: 1250,
+      exchange_rate: 11.1,
+      exchange_rate_date: '2026-12-18',
+      subtotal_sek: 11100,
+      vat_amount_sek: 2775,
+      total_sek: 13875,
+    }
+    mocks.fetchExchangeRate
+      .mockResolvedValueOnce({ currency: 'EUR', rate: 11.2465, date: '2026-12-21' }) // dispatch price
+      .mockResolvedValueOnce({ currency: 'EUR', rate: 11.2465, date: '2026-12-21' }) // the send
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [draft('invoice-a', euro)], error: null }) // dispatch price
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draft('invoice-a', euro), error: null })
+    enqueue({ data: [{ id: 'invoice-a' }], error: null }) // the rate, on the draft
+    enqueue({ data: { ...SETTINGS, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466', bic: 'ESSESESS' } } }, error: null })
+    enqueue({ data: [{ id: 'invoice-a' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    enqueue({ data: [], error: null }) // the sent invoice read again after delivery
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a'], 13_875), {
+      commitMethod: 'api_key',
+      actor: keyActor(20_000),
+    })
+
+    expect(result.status).toBe('committed')
+    expect(result.data).toMatchObject({ results: [{ invoice_id: 'invoice-a', status: 'sent' }] })
+    expect(mocks.createInvoiceJournalEntry.mock.calls[0]![3]).toMatchObject({ exchange_rate: 11.2465, total_sek: 14058.13 })
+  })
+
   it('a batch whose every draft was raised after its dispatch price sends nothing and stays pending', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: [priced('invoice-a', 12_500)], error: null }) // dispatch price
@@ -1549,7 +1630,7 @@ describe("commitPendingOperation: bulk_send_invoices under a key's unattended ce
   })
 
   it('a person approving the same batch is not priced: no read before the claim, no bound on the sends', async () => {
-    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    const { supabase, enqueue, calls } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
     enqueue({ data: draft('invoice-a', { total: 90_000, total_sek: 90_000 }), error: null })
     enqueue({ data: SETTINGS, error: null })
@@ -1565,7 +1646,8 @@ describe("commitPendingOperation: bulk_send_invoices under a key's unattended ce
 
     expect(result.status).toBe('committed')
     expect(result.data).toMatchObject({ results: [{ invoice_id: 'invoice-a', status: 'sent' }] })
-    expect(findCalls('invoices', 'select').map(([columns]) => columns)).not.toContain('id, total, total_sek, currency, exchange_rate')
+    // The dispatch price would have read the drafts first.
+    expect(calls[0]!.table).toBe('pending_operations')
     expect(mocks.sendTrackedInvoiceEmail).toHaveBeenCalledTimes(1)
   })
 })

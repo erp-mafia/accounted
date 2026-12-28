@@ -4,6 +4,7 @@ import {
   type EditorVatStatement,
   type SelfBillingCarrierFields,
 } from '@/lib/invoices/editor-payload'
+import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
 
 /**
  * The request bodies of the editor's live previews (POST
@@ -66,15 +67,14 @@ export function buildEditorPreviewRequest<
 }
 
 /**
- * What a preview's exchange rate is for: the currency and the rate date (the
- * delivery date, else the invoice date, as the write path picks the rate).
- * Null for a request without a currency.
+ * What a preview's exchange rate is for: the currency and the day the write
+ * path reads the rate for. Null for a request without a currency.
  */
 export function previewRateKey(
   request: { currency?: string | null; invoice_date?: string | null; delivery_date?: string | null } | null,
 ): string | null {
   if (!request?.currency) return null
-  return `${request.currency}|${request.delivery_date || request.invoice_date || ''}`
+  return `${request.currency}|${invoiceRateDay({ invoice_date: request.invoice_date ?? '', delivery_date: request.delivery_date })}`
 }
 
 /** The same key read back from a request body as it was sent (JSON); null when unreadable. */

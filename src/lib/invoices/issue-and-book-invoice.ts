@@ -25,6 +25,7 @@ import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { issuable, type IssueRefusal } from '@/lib/invoices/issuable'
+import { refreshDraftRate } from '@/lib/invoices/refresh-draft-rate'
 import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { renewPaymentLinkOfEarlierTry } from '@/lib/extensions/payment-links'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
@@ -189,6 +190,12 @@ export interface IssueAndBookOptions {
    * booked at the exact total it prints.
    */
   paidAtIssue?: { settlementAccountNumber: string; oreRoundingShown?: boolean } | null
+  /**
+   * v1 mark-sent and the agent's: the invoice is marked sent after it was
+   * delivered outside Accounted, so a rate it holds stays (refreshDraftRate).
+   * The other doors issue first and make the customer's document after.
+   */
+  alreadyDelivered?: boolean
 }
 
 /**
@@ -878,6 +885,12 @@ export async function issueAndBookInvoice(
     if (accountRefusal) {
       return { ok: false, errorCode: 'INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED', details: accountRefusal }
     }
+  }
+
+  // The rate the invoice is issued at (no-op in kronor). Custom lines are in
+  // kronor at the rate the draft holds, so they keep it.
+  if (!opts.customLines) {
+    await refreshDraftRate(supabase, companyId, invoice, { alreadyDelivered: opts.alreadyDelivered })
   }
 
   // An invoice that chose a bank account freezes that account's payee now,

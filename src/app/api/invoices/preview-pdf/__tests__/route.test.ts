@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextResponse } from 'next/server'
 import {
   createMockRequest,
@@ -97,6 +97,9 @@ describe('POST /api/invoices/preview-pdf', () => {
     requireAuthMock.mockResolvedValue({ user, supabase: mockSupabase, error: null })
     renderToBufferMock.mockResolvedValue(Buffer.from('pdf-bytes'))
     fetchExchangeRateMock.mockResolvedValue(null)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('returns 401 when the caller is not authenticated', async () => {
@@ -560,6 +563,19 @@ describe('POST /api/invoices/preview-pdf', () => {
         total_sek: 13779.25,
         vat_amount_sek: 2755.85,
       })
+    })
+
+    it("asks for today's rate for a draft dated a few days ahead, like the write path", async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-28T08:00:00Z') })
+      enqueue({ data: { ...company, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466' } } }, error: null })
+      enqueue({ data: customer, error: null })
+      fetchExchangeRateMock.mockResolvedValue({ currency: 'EUR', rate: 11.2235, date: '2026-12-23' })
+
+      const response = await previewRequest({ ...validBody, currency: 'EUR', invoice_date: '2026-12-31', due_date: '2027-01-30' })
+
+      expect(response.status).toBe(200)
+      expect((fetchExchangeRateMock.mock.calls[0]![1] as Date).toISOString().slice(0, 10)).toBe('2026-12-28')
+      expect(lastRenderProps().invoice).toMatchObject({ exchange_rate: 11.2235, exchange_rate_date: '2026-12-23' })
     })
 
     it('renders a foreign-currency draft without SEK amounts when no rate can be fetched', async () => {

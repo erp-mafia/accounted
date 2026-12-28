@@ -60,6 +60,7 @@ import {
   type IssuableInvoice,
   type IssuePartialFailure,
 } from '@/lib/invoices/issue-and-book-invoice'
+import { refreshDraftRate } from '@/lib/invoices/refresh-draft-rate'
 import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePartiesVerdict, simplifiedInvoiceWarning } from '@/lib/invoices/invoice-parties'
@@ -290,7 +291,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
 
     if (ctx.dryRun) {
       // The guards the commit runs before it takes a number, in its order
-      // (issueAndBookInvoice), without persisting the payee snapshot.
+      // (issueAndBookInvoice), without persisting the rate or the payee snapshot.
       if (paidAtIssue) {
         const reason = paidAtIssueBlockReason(typed)
         if (reason) {
@@ -307,6 +308,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           })
         }
       }
+      await refreshDraftRate(ctx.supabase, ctx.companyId!, typed, { persist: false, alreadyDelivered: true })
       const payeeSnapshot = await snapshotInvoicePayee(ctx.supabase, ctx.companyId!, typed, { persist: false })
       if (!payeeSnapshot.ok) {
         return v1ErrorResponseFromCode(payeeSnapshot.code, ctx.log, {
@@ -381,6 +383,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       // plain faktura, as on the dashboard; a refused payment answers below
       // with settleInvoicePayment's own code.
       paidAtIssue: paidAtIssue ? { settlementAccountNumber: paidAtIssue.account_number } : null,
+      alreadyDelivered: true,
     })
     if (!issued.ok) {
       switch (issued.errorCode) {

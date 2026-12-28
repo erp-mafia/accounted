@@ -87,6 +87,7 @@ import {
 import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ensure-invoice-number'
+import { refreshDraftRate } from '@/lib/invoices/refresh-draft-rate'
 import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
@@ -403,6 +404,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       })
     }
     const paymentAccountRequired = invoiceRequiresPaymentAccount(typed)
+    // The rate the invoice is issued at (no-op in kronor).
+    await refreshDraftRate(ctx.supabase, ctx.companyId!, typed, { persist: !ctx.dryRun })
     // Freeze the chosen bank account's payee at issue (no-op without a choice).
     const payeeSnapshot = await snapshotInvoicePayee(ctx.supabase, ctx.companyId!, typed, { persist: !ctx.dryRun })
     if (!payeeSnapshot.ok) {
