@@ -51,7 +51,7 @@ import {
   cancelPaymentOrder,
   fetchCompanyVerification,
   fetchPaymentsAvailability,
-  isReleasableUnsignedRefusal,
+  releasableUnsignedRefusal,
   listPaymentOrders,
   orderInvoiceLabel,
   payeeLabel,
@@ -295,7 +295,7 @@ export function PaymentOrdersPage() {
 
   async function cancel(order: PaymentOrder) {
     const atBank = order.status !== 'draft' && order.status !== 'approved'
-    let releasable = false
+    let release: ReturnType<typeof releasableUnsignedRefusal> = null
     const label = orderInvoiceLabel(order)
     // Signed, the bank confirming it: a cancel is a recall the bank may want a login for, said as such.
     const confirming = order.bank_confirming === true
@@ -320,10 +320,8 @@ export function PaymentOrdersPage() {
         } catch (error) {
           // The bank holds the payment unsigned and will not cancel it: offered
           // as a release here once this dialog has closed (crm#1282).
-          if (isReleasableUnsignedRefusal(error)) {
-            releasable = true
-            return
-          }
+          release = releasableUnsignedRefusal(error)
+          if (release) return
           fail(t('action_failed_title'), error)
           throw error
         }
@@ -332,25 +330,27 @@ export function PaymentOrdersPage() {
     // A refused cancel may still have moved the order (an error event, a
     // status the bank reported): reload either way once the dialog closed.
     refresh()
-    if (releasable) await releaseUnsigned(order)
+    if (release) await releaseUnsigned(order, release)
   }
 
   // Släpp betalningen: the bank refused to cancel a payment nobody signed.
   // Nothing is paid without a signature, so the order is let go here and the
-  // invoice can be paid again; the bank is asked once more first.
-  async function releaseUnsigned(order: PaymentOrder) {
+  // invoice can be paid again; the bank is asked once more first. One that may
+  // be signed with the others of its signing is looked for in the online bank,
+  // and the button says that it was.
+  async function releaseUnsigned(order: PaymentOrder, { mayBeSigned }: { mayBeSigned: boolean }) {
     await confirmRelease(
       {
         title: t('release_unsigned_title'),
-        description: t('release_unsigned_description', { label: orderInvoiceLabel(order) }),
-        confirmLabel: t('release_unsigned_confirm'),
+        description: t(mayBeSigned ? 'release_maybe_signed_description' : 'release_unsigned_description', { label: orderInvoiceLabel(order) }),
+        confirmLabel: t(mayBeSigned ? 'release_maybe_signed_confirm' : 'release_unsigned_confirm'),
         cancelLabel: t('cancel_keep'),
         variant: 'warning',
       },
       async () => {
         try {
-          const result = await cancelPaymentOrder(order.id, { releaseUnsigned: true })
-          if (result.cancelled) toast({ title: t('release_unsigned_done_title'), description: t('release_unsigned_done') })
+          const result = await cancelPaymentOrder(order.id, { releaseUnsigned: true, checkedOnlineBank: mayBeSigned })
+          if (result.cancelled) toast({ title: t('release_unsigned_done_title'), description: mayBeSigned ? undefined : t('release_unsigned_done') })
           else toast({ title: t('cancel_not_confirmed_title'), description: t('cancel_not_confirmed'), variant: 'destructive' })
         } catch (error) {
           fail(t('action_failed_title'), error)
@@ -634,7 +634,7 @@ export function PaymentOrdersPage() {
                               {t('sign_second')}
                             </button>
                           )}
-                          {held && available && (
+                          {(order.not_found_at_bank || (held && available)) && (
                             <button type="button" className={QUIET_LINK_CLASS} onClick={() => setResolving(order)} disabled={busyId !== null}>
                               {t('resolve')}
                             </button>

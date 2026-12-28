@@ -10,7 +10,9 @@
 
 import { NextResponse } from 'next/server'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
+import type { Logger } from '@/lib/logger'
 import { sessionFailureResponse } from '@/lib/operations/session'
+import type { OperationOutcome } from '@/lib/operations/types'
 import type { SignerInput } from './party'
 import { pollPaymentSigning, restartPaymentSigning, type SigningMethod } from './signing'
 import type { SigningLinkRouteContext } from './signing-link-route'
@@ -49,6 +51,22 @@ export function linkSigningNote({ link, service, log }: SigningLinkRouteContext)
 }
 
 /**
+ * The refusals whose way out is on Betalningar, by the link's own code for
+ * them: the signer has no login, so it sends them to the person who has.
+ */
+const LINK_CODES: Readonly<Record<string, string>> = {
+  PAYMENT_SIGNING_NOT_REPEATABLE: 'PAYMENT_SIGNING_LINK_NOT_REPEATABLE',
+  PAYMENT_NOT_FOUND_AT_BANK: 'PAYMENT_SIGNING_LINK_NOT_FOUND_AT_BANK',
+  SAME_PAYMENT_NOT_FOUND_AT_BANK: 'PAYMENT_SIGNING_LINK_NOT_FOUND_AT_BANK',
+}
+
+/** A refused signing as the link's page is answered it: a sentence of the refusal's own speaks to a person on Betalningar, so a code of the link's own leaves it out. */
+export function linkFailureResponse(outcome: Extract<OperationOutcome<unknown>, { ok: false }>, log: Logger, requestId: string): NextResponse {
+  const code = LINK_CODES[outcome.code]
+  return sessionFailureResponse(code ? { ok: false, code, details: outcome.details, error: outcome.error } : outcome, log, requestId)
+}
+
+/**
  * Where the link's BankID stands, asked with the typed signer: for a screen
  * that shows it, or for a press that picks it up (pollPaymentSigning). A
  * finalised signing consumes the link (signingLinkDone: a failed second
@@ -56,7 +74,7 @@ export function linkSigningNote({ link, service, log }: SigningLinkRouteContext)
  */
 export async function answerLinkPoll({ link, service, op, log, requestId }: SigningLinkRouteContext, batchId: string, signer: SignerInput, pickedUp?: boolean): Promise<NextResponse> {
   const outcome = await pollPaymentSigning(op, { batchId, signer, pickedUp })
-  if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
+  if (!outcome.ok) return linkFailureResponse(outcome, log, requestId)
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
   if (!link.consumed_at && signingLinkDone(outcome.data)) {
     await consumePaymentSigningLink(service, link.id).catch((error) =>
@@ -73,7 +91,7 @@ export async function answerLinkPoll({ link, service, op, log, requestId }: Sign
  * (PAYMENT_SIGNING_LINK_ORDERS_CHANGED). The payments may move to a new
  * signing: the link follows them. A payment that cannot be signed again is
  * answered for the signer here, who has no Betalningar to cancel it on
- * (PAYMENT_SIGNING_LINK_NOT_REPEATABLE). When the start this press came after
+ * (linkFailureResponse). When the start this press came after
  * has opened its BankID meanwhile, or got it signed, nothing is left to start:
  * the press gets where that signing stands.
  */
@@ -100,8 +118,7 @@ export async function answerLinkRestart(
       const signing = linkSigningToContinue(await loadSigningLinkBasket(service, { ...link, batch_id }))
       if (signing && signing.status !== 'created') return answerLinkPoll(ctx, signing.id, input.signer, true)
     }
-    const code = outcome.code === 'PAYMENT_SIGNING_NOT_REPEATABLE' ? 'PAYMENT_SIGNING_LINK_NOT_REPEATABLE' : outcome.code
-    return sessionFailureResponse({ ...outcome, code }, log, requestId)
+    return linkFailureResponse(outcome, log, requestId)
   }
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
   await note(outcome.data.batch_id)

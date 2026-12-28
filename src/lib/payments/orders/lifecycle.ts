@@ -13,6 +13,7 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import {
   getPaymentInitiationProvider,
+  isPaymentNotFound,
   PAYMENT_NOT_FOUND,
   PaymentProviderError,
   type PaymentCancelOutcome,
@@ -22,12 +23,19 @@ import {
   type ProviderPaymentState,
 } from '@/lib/payments/initiation/provider'
 import { createServiceClient } from '@/lib/supabase/server'
-import { applyProviderState } from './apply-state'
+import { applyProviderState, readPaymentAtBank, rememberNotFoundAtBank, whileNotLostSince } from './apply-state'
+import { readSignedTogether, saysSigned, type SignedTogether } from './maybe-signed'
 import { APPROVAL_NOTE_DETAIL_KEY } from './approval-note'
 import { buildPartyContext } from './party'
-import { BANK_HELD_PAYMENT_ORDER_STATUSES, SIGNING_FINISHED_BATCH_STATUSES, UNANSWERED_READ_STOP_DAYS, type PaymentOrderStatus } from './status'
+import {
+  BANK_HELD_PAYMENT_ORDER_STATUSES,
+  isNotFoundAtBank,
+  SIGNING_FINISHED_BATCH_STATUSES,
+  UNANSWERED_READ_STOP_DAYS,
+  type PaymentOrderStatus,
+} from './status'
 import { logPaymentOrderEvents, type PaymentOrderRow } from './types'
-import { executionDateFor } from '@/lib/payments/bank-days'
+import { earliestExecutionDateIso, executionDateFor } from '@/lib/payments/bank-days'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { dayTakenRefusal, isDayTakenError, skattekontoDayRefusal } from './skattekonto-day'
 import { payeeAccountGroups, payeeAccountShown, type PayeeAccountFields } from './person-approval'
@@ -60,6 +68,19 @@ async function readSigning(ctx: OperationContext, order: PaymentOrderRow): Promi
   return data as CancelSigning
 }
 
+/** The other payments the order was signed together with (readSignedTogether). */
+async function signedWith(ctx: OperationContext, order: PaymentOrderRow): Promise<SignedTogether[]> {
+  return (await readSignedTogether(ctx.supabase, ctx.companyId, [order])).get(order.id) ?? []
+}
+
+/** The Stockholm day of the latest of these times. */
+function latestDay(times: ReadonlyArray<string | null | undefined>): string {
+  return times
+    .filter((at): at is string => Boolean(at))
+    .map((at) => todayIsoStockholm(new Date(at)))
+    .reduce((latest, day) => (day > latest ? day : latest), '')
+}
+
 /**
  * A cancel the bank refused as too late for a payment nobody signed: the bank
  * reports it unsigned (PaymentCancelResult.unsigned) and no signing of it has
@@ -83,21 +104,22 @@ function refusedWhileUnsigned(order: PaymentOrderRow, answer: PaymentCancelResul
  */
 const CLOSED_UNPAID: ReadonlySet<PaymentOrderStatus> = new Set(['cancelled', 'rejected', 'failed'])
 
-/** The payment as the bank reports it now; null when it cannot be read (the status sync reads it again). */
+/** The payment as the bank reports it now; 'not_found' when the bank does not find it, null when it cannot be read (the status sync reads it again). */
 async function readBankState(
   ctx: OperationContext,
+  writer: ReturnType<typeof createServiceClient>,
   provider: PaymentInitiationProvider,
   party: PaymentPartyContext,
   order: PaymentOrderRow,
-): Promise<ProviderPaymentState | null> {
+): Promise<ProviderPaymentState | 'not_found' | null> {
   try {
-    return await provider.getPaymentState(party, order.provider_payment_id as string, order.provider_payment_product ?? 'domestic')
+    return await readPaymentAtBank(writer, provider, party, order, ctx.log)
   } catch (error) {
     ctx.log.warn('payment status read after an unconfirmed cancel failed', {
       orderId: order.id,
       code: error instanceof PaymentProviderError ? error.code : 'UNEXPECTED_ERROR',
     })
-    return null
+    return isPaymentNotFound(error) ? 'not_found' : null
   }
 }
 
@@ -157,6 +179,55 @@ export function isReleasableUnsigned(
   return now - Math.max(...starts) >= RELEASE_UNSIGNED_AFTER_MINUTES * 60_000
 }
 
+/**
+ * When a person may let go of a payment the bank holds unsigned that may be
+ * signed all the same (saysSigned, of one it was signed together with); null
+ * when nothing says that it is. The day is that of a payment the bank does not
+ * find (releasableFromDay), and the person looks in the online bank first. The
+ * bank's answers do not move it: that the payment is unsigned is no sign that
+ * it leaves. No day while another of them waits for its second signature: that
+ * one signs the whole basket, begun at any time.
+ */
+function heldAsMaybeSigned(order: PaymentOrderRow, signing: CancelSigning | null, signedTogether: readonly SignedTogether[]): { from: string | null } | null {
+  if (!signedTogether.some(saysSigned)) return null
+  if (signedTogether.some((other) => other.status === 'awaiting_second_signer')) return { from: null }
+  const lastSigning = latestDay([order.created_at, signing?.created_at, signing?.signing_started_at, ...signaturesOf(signedTogether)])
+  return { from: releasableFromDay('not_found', order.requested_execution_date, lastSigning) }
+}
+
+/**
+ * When the others of a signing were signed, or may have been: as they say
+ * themselves, and when they stopped waiting for a second signature. Given in
+ * the online bank it signs the whole basket, and is heard of nowhere else.
+ */
+function signaturesOf(signedTogether: readonly SignedTogether[]): Array<string | null> {
+  return signedTogether.flatMap((other) => [other.signed_at, other.second_signature_wait_ended_at])
+}
+
+/** Why a payment is not let go while another of its signing waits for its second signature. */
+const SECOND_SIGNATURE_MAY_SIGN_IT = {
+  sv: 'En annan betalning i samma signering väntar på den andra signeringen. Signeras den kan den här också gå ut, så den ligger kvar här. Avbryt eller hantera den andra först,',
+  en: 'Another payment in the same signing waits for the second signature. If that one is signed, this one may go out too, so it stays here. Cancel or settle the other one first,',
+}
+
+/**
+ * What a refused cancel of a payment that may be signed says (heldAsMaybeSigned):
+ * never that an unsigned payment is not paid, which every other refusal of an
+ * unsigned one says.
+ */
+function maybeSignedRefusal(from: string | null) {
+  if (!from) {
+    return {
+      messageSv: `Banken makulerade inte betalningen. ${SECOND_SIGNATURE_MAY_SIGN_IT.sv} och avbryt sedan den här igen.`,
+      messageEn: `The bank did not cancel the payment. ${SECOND_SIGNATURE_MAY_SIGN_IT.en} then cancel this one again.`,
+    }
+  }
+  return {
+    messageSv: `Banken makulerade inte betalningen. En annan betalning i samma signering är eller kan vara signerad, och då är den här det också. Därför ligger den kvar här. Gör ingen ny betalning. Kolla i internetbanken den ${from} eller senare. Har den inte dragits då, avbryt den igen under Betalningar: nekar banken fortfarande kan du släppa den där.`,
+    messageEn: `The bank did not cancel the payment. Another payment in the same signing was signed or may have been, and then so was this one. So it stays here. Do not make a new payment. Look in the online bank on ${from} or later. If it has not been paid by then, cancel it again under Payments: if the bank still refuses, you can release it there.`,
+  }
+}
+
 const RESOLVE_CODES: Record<string, string> = {
   invalid_payload: 'VALIDATION_ERROR',
   not_found: 'PAYMENT_ORDER_NOT_FOUND',
@@ -166,6 +237,7 @@ const RESOLVE_CODES: Record<string, string> = {
   // A signing of the order began after resolvePaymentOrder counted its days.
   signing_recent: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
   bank_answer_recent: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
+  payment_day_ahead: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
 }
 
 function providerFailure(error: unknown): { code: string; details: { provider_code: string } } {
@@ -486,7 +558,8 @@ export async function unapprovePaymentOrders(
  * (resolvePaymentOrder) after checking the online bank.
  *
  * A payment the bank holds unsigned and refuses to cancel is refused with
- * PAYMENT_CANCEL_UNSIGNED_REFUSED and details.releasable (isReleasableUnsigned).
+ * PAYMENT_CANCEL_UNSIGNED_REFUSED and details.releasable (isReleasableUnsigned,
+ * and heldAsMaybeSigned when others of its signing were signed or are lost).
  * When releasable, the person may ask again with releaseUnsigned: the bank is
  * asked once more, and on the same answer the order is cancelled here (crm#1282).
  * The bank keeps an unsigned payment it never executes; the invoice is free
@@ -504,6 +577,8 @@ export async function cancelPaymentOrder(
     dryRun?: boolean
     /** Release here a payment the bank holds unsigned and will not cancel, when isReleasableUnsigned allows it. */
     releaseUnsigned?: boolean
+    /** With releaseUnsigned: the person has looked in the online bank and the payment was not made, which one that may be signed takes (heldAsMaybeSigned). */
+    checkedOnlineBank?: boolean
   },
 ): Promise<OperationOutcome<{ cancelled: boolean; status: string; released_unsigned?: boolean }>> {
   const [order] = await loadOrders(ctx, [input.orderId])
@@ -536,7 +611,10 @@ export async function cancelPaymentOrder(
         .eq('id', order.id)
         .eq('company_id', ctx.companyId)
         .eq('status', from)
-      return (bank ? update.eq('provider_payment_id', order.provider_payment_id as string) : update).select('id')
+      if (!bank) return update.select('id')
+      const itsPayment = update.eq('provider_payment_id', order.provider_payment_id as string)
+      // Let go on a person's word: not once the status sync has heard that the bank does not find it.
+      return (release ? whileNotLostSince(itsPayment, order) : itsPayment).select('id')
     }
     let { data, error } = await attempt()
     // After the bank confirmed the cancel the order must follow: one more try.
@@ -572,20 +650,37 @@ export async function cancelPaymentOrder(
   // payment, which can still be signed: never "the bank did not confirm".
   const movedOn: OperationOutcome<never> = { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { payment_order_id: order.id } }
 
+  // A bank that does not find the payment has not said that it will not pay
+  // it (isNotFoundAtBank): it has answered "not found", to the cancel and to
+  // the read, about payments of a signing whose BankID had finished, and RCVD
+  // about them too. So the order stays, is marked as one the bank does not
+  // find, and keeps what it pays from being paid again: resolvePaymentOrder is
+  // the one way a person lets go of it.
+  const notFoundAtBank: OperationOutcome<never> = {
+    ok: false,
+    code: 'PAYMENT_CANCEL_NOT_FOUND_AT_BANK',
+    details: { payment_order_id: order.id, provider_status: null, provider_code: PAYMENT_NOT_FOUND },
+  }
+
   // A payment the bank holds unsigned and refused to cancel (refusedWhileUnsigned,
   // or a refusal the bank's status read showed unsigned): released here on
   // request when isReleasableUnsigned allows it, otherwise refused with whether
   // it may be. extra: what the bank's refusal said, on the event and the refusal.
   const releaseOrRefuseUnsigned = async (
     signing: CancelSigning | null,
+    signedTogether: readonly SignedTogether[],
     answer: PaymentCancelResult,
     extra: Record<string, unknown> = {},
   ): Promise<OperationOutcome<{ cancelled: boolean; status: string; released_unsigned?: boolean }>> => {
-    const releasable = isReleasableUnsigned(order, signing, answer, Date.now())
-    if (releasable && input.releaseUnsigned) {
+    if (isNotFoundAtBank(order)) return notFoundAtBank
+    const held = heldAsMaybeSigned(order, signing, signedTogether)
+    const early = held !== null && (held.from === null || todayIsoStockholm() < held.from)
+    const releasable = !early && isReleasableUnsigned(order, signing, answer, Date.now())
+    if (releasable && input.releaseUnsigned && (!held || input.checkedOnlineBank)) {
       const done = await markCancelled(order.status, { providerStatus: answer.providerStatus }, {
         reason: 'UNSIGNED_AT_BANK_NOT_CANCELLABLE',
         released_unsigned: true,
+        ...(held ? { may_be_signed: true, checked_online_bank: true } : {}),
         ...extra,
       })
       if (!done) return movedOn
@@ -595,7 +690,14 @@ export async function cancelPaymentOrder(
     return {
       ok: false,
       code: 'PAYMENT_CANCEL_UNSIGNED_REFUSED',
-      details: { payment_order_id: order.id, provider_status: answer.providerStatus, releasable, ...extra },
+      details: {
+        payment_order_id: order.id,
+        provider_status: answer.providerStatus,
+        releasable,
+        ...(held ? { may_be_signed: true, releasable_from: held.from } : {}),
+        ...extra,
+      },
+      ...(held ? maybeSignedRefusal(held.from) : {}),
     }
   }
 
@@ -653,7 +755,15 @@ export async function cancelPaymentOrder(
         detail: { code: 'BANK_CANCEL_NOT_CONFIRMED', answer: 'refused', provider_code: providerCode, provider_payment_id: order.provider_payment_id },
       },
     ], ctx.log)
-    const state = await readBankState(ctx, provider, party.ctx, order)
+    const state = await readBankState(ctx, writer, provider, party.ctx, order)
+    // The read decides, when it says where the payment stands; else what the
+    // bank answered the cancel. That it has received the payment is no answer
+    // to that (readPaymentAtBank).
+    if (state === 'not_found') return notFoundAtBank
+    if (isPaymentNotFound(error) && (state === null || state.status === 'submitted')) {
+      await rememberNotFoundAtBank(writer, order, ctx.log)
+      return notFoundAtBank
+    }
     if (state && CLOSED_UNPAID.has(state.status)) {
       const next = await applyProviderState(writer, order, state, ctx.userId, ctx.log)
       return CLOSED_UNPAID.has(next) ? { ok: true, data: { cancelled: next === 'cancelled', status: next } } : movedOn
@@ -664,6 +774,7 @@ export async function cancelPaymentOrder(
       if (noSignatureHere(order, signing)) {
         return releaseOrRefuseUnsigned(
           signing,
+          await signedWith(ctx, order),
           { outcome: 'too_late', providerStatus: state.providerStatus, unsigned: true },
           { provider_code: providerCode },
         )
@@ -671,12 +782,7 @@ export async function cancelPaymentOrder(
     }
     return {
       ok: false,
-      // A bank that does not find the payment has not said that it will not
-      // pay it: it has answered "not found", to the cancel and to the read,
-      // about payments of a signing whose BankID had finished, and RCVD about
-      // another payment of the same signing. So the order stays, and keeps
-      // what it pays from being paid again.
-      code: providerCode === PAYMENT_NOT_FOUND && !state ? 'PAYMENT_CANCEL_NOT_FOUND_AT_BANK' : 'PAYMENT_CANCEL_NOT_CONFIRMED',
+      code: 'PAYMENT_CANCEL_NOT_CONFIRMED',
       details: { payment_order_id: order.id, provider_status: state?.providerStatus ?? null, provider_code: providerCode },
     }
   }
@@ -701,7 +807,8 @@ export async function cancelPaymentOrder(
       // payments. What the bank reports is applied as the sync applies it
       // (applyProviderState, forward only): the order closes on the bank's
       // word, never on ours.
-      const state = await readBankState(ctx, provider, party.ctx, order)
+      const state = await readBankState(ctx, writer, provider, party.ctx, order)
+      if (state === 'not_found') return notFoundAtBank
       if (state && CLOSED_UNPAID.has(state.status)) {
         const next = await applyProviderState(writer, order, state, ctx.userId, ctx.log)
         return CLOSED_UNPAID.has(next) ? { ok: true, data: { cancelled: next === 'cancelled', status: next } } : movedOn
@@ -709,30 +816,27 @@ export async function cancelPaymentOrder(
       // The bank says, in this read, that it holds the payment unsigned (its
       // 'submitted': RCVD or PDNG), and no signature of it finished here:
       // nothing is paid unless someone signs it.
-      if (state?.status === 'submitted' && answer.outcome === 'needs_authorisation') {
-        // The bank waits for a signed cancel, which is not offered here, and
-        // cancels nothing by itself (a payment answered this way stayed RCVD
-        // for weeks, through every retry): no status sync ever closes it, so
-        // it is the unsigned refusal, released here as crm#1282 allows.
+      if (state?.status === 'submitted') {
         // Read after the bank answered, so a signing started meanwhile counts.
         const signing = await readSigning(ctx, order)
         if (noSignatureHere(order, signing)) {
+          const signedTogether = await signedWith(ctx, order)
+          // Not cancelled, with nothing asked of the person: the status sync
+          // applies the bank's cancel when it comes. But one that may be
+          // signed all the same is not only waited for (heldAsMaybeSigned).
+          if (answer.outcome === 'not_cancelled' && !signedTogether.some(saysSigned)) {
+            return { ok: false, code: 'PAYMENT_CANCEL_PENDING_UNSIGNED', details: { payment_order_id: order.id, provider_status: state.providerStatus } }
+          }
+          // The bank waits for a signed cancel, which is not offered here, and
+          // cancels nothing by itself (a payment answered this way stayed RCVD
+          // for weeks, through every retry): no status sync ever closes it, so
+          // it is the unsigned refusal, released here as crm#1282 allows.
           return releaseOrRefuseUnsigned(
             signing,
+            signedTogether,
             { outcome: 'too_late', providerStatus: state.providerStatus, unsigned: true },
             { answer: answer.outcome },
           )
-        }
-      } else if (
-        state?.status === 'submitted' &&
-        noSignatureHere(order, order.status === 'awaiting_signature' ? await readSigning(ctx, order) : null)
-      ) {
-        // Not cancelled, with nothing asked of the person: the status sync
-        // applies the bank's cancel when it comes.
-        return {
-          ok: false,
-          code: 'PAYMENT_CANCEL_PENDING_UNSIGNED',
-          details: { payment_order_id: order.id, provider_status: state.providerStatus },
         }
       }
     }
@@ -741,7 +845,7 @@ export async function cancelPaymentOrder(
     if (!refusedWhileUnsigned(order, answer, signing)) {
       return { ok: false, code: CANCEL_ANSWER_CODES[answer.outcome], details: { payment_order_id: order.id, provider_status: answer.providerStatus } }
     }
-    return releaseOrRefuseUnsigned(signing, answer)
+    return releaseOrRefuseUnsigned(signing, await signedWith(ctx, order), answer)
   }
   // A cancel the bank confirmed without a code is its answer all the same, and
   // the database ends a signed payment on the code (enforce_payment_order_lifecycle).
@@ -754,6 +858,42 @@ export async function cancelPaymentOrder(
 }
 
 /**
+ * What the bank says of a payment a person wants to let go: that it does not
+ * find it, nothing any more about one it did not find, or no bank can be asked.
+ */
+type BankAnswer = 'not_found' | 'no_answer' | 'no_provider'
+
+/**
+ * The first day a person may let go of a payment on the strength of having
+ * looked in the online bank: before it, a payment that will leave need not
+ * show there yet. lastAlive: the last day the payment showed a sign of life (a
+ * BankID made or started, an answer from the bank).
+ *   not_found: the bank was asked and does not find it. The bank day after the
+ *     day it would have left, which is its payment day, or the bank day after
+ *     lastAlive when that is later: a payment signed late leaves then. Not two
+ *     weeks: an employee whose salary never left would wait as long for it.
+ *   no_answer, no_provider: nothing says that the bank does not find it today.
+ *     UNANSWERED_READ_STOP_DAYS after the later of the two.
+ */
+function releasableFromDay(bankAnswer: BankAnswer, paymentDay: string, lastAlive: string): string {
+  if (bankAnswer === 'not_found') return earliestExecutionDateIso(executionDateFor(paymentDay, lastAlive))
+  return addDaysIso(lastAlive > paymentDay ? lastAlive : paymentDay, UNANSWERED_READ_STOP_DAYS + 1)
+}
+
+/**
+ * Whether a second signature that another payment of the signing still waits
+ * for may sign the order too, for it signs the whole basket: such an order is
+ * never let go (resolve_payment_order has the same rule). An accepted one has
+ * its signatures already. Two the bank does not find never hold each other, or
+ * neither could be answered: startSecondSignature signs nothing with one that
+ * was let go.
+ */
+function mayStillBeSignedWith(order: PaymentOrderRow, other: SignedTogether, bankAnswer: BankAnswer): boolean {
+  if (other.status !== 'awaiting_second_signer') return false
+  return order.status === 'awaiting_signature' || (bankAnswer !== 'no_provider' && order.status !== 'accepted' && !isNotFoundAtBank(other))
+}
+
+/**
  * The refusal that names the day a person may let go of a payment the bank no
  * longer knows, once they have looked in the online bank (resolvePaymentOrder).
  */
@@ -762,8 +902,8 @@ function releaseNeedsBankCheck(orderId: string, bankAnswer: string | null, relea
     ok: false,
     code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
     details: { payment_order_id: orderId, bank_answer: bankAnswer, releasable_from: releasableFrom },
-    messageSv: `Banken har inte bekräftat att betalningen är stoppad. Har den signerats kan den redan vara betald eller betalas senare. Därför ligger den kvar här. Gör ingen ny betalning. Kontrollera i internetbanken den ${releasableFrom} eller senare att den inte finns bland kommande, genomförda eller osignerade betalningar.`,
-    messageEn: `The bank has not confirmed that the payment is stopped. If it was signed, it may already be paid or be paid later. So it stays here. Do not make a new payment. Check in the online bank on ${releasableFrom} or later that it is not among the upcoming, completed or unsigned payments.`,
+    messageSv: `Banken har inte bekräftat att betalningen är stoppad. Är den signerad kan den redan vara betald eller betalas senare. Därför ligger den kvar här. Gör ingen ny betalning. Kolla i internetbanken den ${releasableFrom} eller senare, och svara igen om den då inte finns bland kommande, genomförda eller osignerade betalningar.`,
+    messageEn: `The bank has not confirmed that the payment is stopped. If it was signed, it may already be paid or be paid later. So it stays here. Do not make a new payment. Look in the online bank on ${releasableFrom} or later, and answer again if it is not among the upcoming, completed or unsigned payments then.`,
   }
 }
 
@@ -776,15 +916,19 @@ function releaseNeedsBankCheck(orderId: string, bankAnswer: string | null, relea
  *   not_at_bank: the payment never reached the bank or is no longer there.
  *     For an order with a payment id the bank is asked first, and one it
  *     knows is cancelled there. Its "not found", or no provider to ask, is no
- *     proof that the payment is stopped (PAYMENT_CANCEL_NOT_FOUND_AT_BANK),
- *     so the order is let go only when the person also says that they looked
- *     in the online bank (checkedOnlineBank), and only once the payment day,
- *     the bank's last answer and the last BankID start are all more than
- *     UNANSWERED_READ_STOP_DAYS past: by then a payment that went out shows
- *     there. Signed or not: our record misses a BankID the bank never
- *     answered about. So also an order left awaiting its signature after
- *     its BankID finished, which the bank never reported on and no status
- *     read closes once the sync stops asking.
+ *     proof that the payment is stopped (isNotFoundAtBank), so the order is
+ *     let go only when the person also says that they looked in the online
+ *     bank (checkedOnlineBank), and only from the day a payment that went out
+ *     shows there (releasableFromDay). Nor does a bank that stops answering
+ *     about one it did not find keep it here for good. Signed or not: our record misses a
+ *     BankID the bank never answered about. So also an order left awaiting its
+ *     signature after its BankID finished, which the bank never reported on
+ *     and no status read closes once the sync stops asking.
+ *   at_bank: the bank does not find the payment (isNotFoundAtBank), and the
+ *     person found it in the online bank. Recorded with who and when
+ *     (seen_at_bank), on any day, and nothing is asked of the bank. The order
+ *     stays and covers what it pays until its debit comes; somebody has
+ *     looked, so it holds up no other payment of the same amount.
  *   paid: the bank paid it; the person names the payment row on the invoice
  *     that booked it (an outcome-unknown order paid in the online bank, a
  *     stranded payment whose debit was matched by hand).
@@ -793,7 +937,7 @@ export async function resolvePaymentOrder(
   ctx: OperationContext,
   input: {
     orderId: string
-    resolution: 'not_at_bank' | 'paid'
+    resolution: 'not_at_bank' | 'at_bank' | 'paid'
     supplierInvoicePaymentId?: string
     /** not_at_bank: the person found the payment neither among upcoming, completed nor unsigned payments in the online bank. */
     checkedOnlineBank?: boolean
@@ -804,7 +948,10 @@ export async function resolvePaymentOrder(
   if (!order) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' }
   if (createUnfinished(order)) return { ok: false, code: 'PAYMENT_ORDER_CREATE_IN_PROGRESS', details: { payment_order_id: order.id } }
 
-  let bankAnswer: 'not_found' | 'no_provider' | null = null
+  const writer = createServiceClient()
+  let bankAnswer: BankAnswer | null = null
+  // What the bank refused the read with, for one it did not find before.
+  let unanswered: ReturnType<typeof providerFailure> | null = null
   if (input.resolution === 'not_at_bank' && order.provider_payment_id) {
     const provider = await getPaymentInitiationProvider(ctx.companyId)
     if (!provider) {
@@ -812,41 +959,67 @@ export async function resolvePaymentOrder(
     } else {
       const party = await buildPartyContext(ctx, order, { personalNumber: null, ipAddress: input.signer?.ipAddress ?? null, userAgent: input.signer?.userAgent ?? null }, { batchId: order.batch_id, unattended: !input.signer })
       if (!party.ok) return party.outcome
+      let state: ProviderPaymentState | null = null
+      bankAnswer = 'not_found'
       try {
-        await provider.getPaymentState(party.ctx, order.provider_payment_id, order.provider_payment_product ?? 'domestic')
-        // The bank knows the payment: it is cancelled there, never by a person's word.
-        return { ok: false, code: 'PAYMENT_ORDER_AT_BANK', details: { payment_order_id: order.id } }
+        state = await readPaymentAtBank(writer, provider, party.ctx, order, ctx.log)
       } catch (error) {
-        if (!(error instanceof PaymentProviderError && error.code === PAYMENT_NOT_FOUND)) return { ok: false, ...providerFailure(error) }
-        bankAnswer = 'not_found'
+        if (!isPaymentNotFound(error)) {
+          unanswered = providerFailure(error)
+          if (!isNotFoundAtBank(order)) return { ok: false, ...unanswered }
+          bankAnswer = 'no_answer'
+        }
+      }
+      if (state) {
+        // The bank knows the payment: it is cancelled there, never by a
+        // person's word. What the bank says of it is applied, so it no longer
+        // reads as one the bank does not find.
+        const next = await applyProviderState(writer, order, state, ctx.userId, ctx.log)
+        return CLOSED_UNPAID.has(next)
+          ? { ok: true, data: { status: next } }
+          : { ok: false, code: 'PAYMENT_ORDER_AT_BANK', details: { payment_order_id: order.id } }
       }
     }
-    // The latest of the payment day, the bank's last answer (the two the status
-    // sync counts from before it stops asking, isDueForStatusRead) and the last
-    // BankID start, which may have signed it late. A signing made anew does
-    // not carry the start of the one before it, so its own making counts too,
-    // and a signing that cannot be read may have started now.
+    // The bank's last answer and the last BankID start, which may have signed
+    // it late. A signing made anew does not carry the start of the one before
+    // it, so its own making counts too, and a signing that cannot be read may
+    // have started now.
     const signing = await readSigning(ctx, order)
-    // A second signature over its basket may still sign it: never let go this way (resolve_payment_order).
-    if (order.status === 'awaiting_signature' && signing?.status === 'awaiting_second_signer') {
-      return { ok: false, code: 'PAYMENT_ORDER_NOT_RESOLVABLE', details: { payment_order_id: order.id, status: order.status } }
+    const signedTogether = await signedWith(ctx, order)
+    const answered = bankAnswer
+    if (signedTogether.some((other) => mayStillBeSignedWith(order, other, answered))) {
+      return {
+        ok: false,
+        code: 'PAYMENT_ORDER_NOT_RESOLVABLE',
+        details: { payment_order_id: order.id, status: order.status, signing_status: 'awaiting_second_signer' },
+        messageSv: `${SECOND_SIGNATURE_MAY_SIGN_IT.sv} och svara sedan här igen.`,
+        messageEn: `${SECOND_SIGNATURE_MAY_SIGN_IT.en} then answer here again.`,
+      }
     }
     const unreadable = order.batch_id && !signing ? new Date().toISOString() : null
-    const countedFrom = [order.provider_status_at, signing?.created_at, signing?.signing_started_at, unreadable]
-      .filter((at): at is string => Boolean(at))
-      .map((at) => todayIsoStockholm(new Date(at)))
-      .reduce((latest, day) => (day > latest ? day : latest), order.requested_execution_date)
-    const releasableFrom = addDaysIso(countedFrom, UNANSWERED_READ_STOP_DAYS + 1)
+    // When others known to be signed were paid is none of it: each is paid on
+    // its own day, and the day named here would move with every one.
+    const lastAlive = latestDay([
+      order.created_at,
+      order.provider_status_at,
+      order.second_signature_wait_ended_at,
+      signing?.created_at,
+      signing?.signing_started_at,
+      ...signaturesOf(signedTogether),
+      unreadable,
+    ])
+    const releasableFrom = releasableFromDay(bankAnswer, order.requested_execution_date, lastAlive)
     if (!input.checkedOnlineBank || todayIsoStockholm() < releasableFrom) {
       // resolve_payment_order never lets go of one in any other status: no day to name.
       if (!['submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted'].includes(order.status)) {
         return { ok: false, code: 'PAYMENT_ORDER_NOT_RESOLVABLE', details: { payment_order_id: order.id, status: order.status } }
       }
+      // A bank that is only down now is asked again soon, which may be a shorter wait.
+      if (unanswered?.code === 'PAYMENT_PROVIDER_UNAVAILABLE') return { ok: false, ...unanswered }
       return releaseNeedsBankCheck(order.id, bankAnswer, releasableFrom)
     }
   }
 
-  const writer = createServiceClient()
   const { data, error } = await writer.rpc('resolve_payment_order', {
     p_company_id: ctx.companyId,
     p_order_id: order.id,
@@ -863,7 +1036,7 @@ export async function resolvePaymentOrder(
     ? (result.details as { at?: string } | undefined)?.at
     : undefined
   if (!result.ok && recentAt) {
-    return releaseNeedsBankCheck(order.id, bankAnswer, addDaysIso(todayIsoStockholm(new Date(recentAt)), UNANSWERED_READ_STOP_DAYS + 1))
+    return releaseNeedsBankCheck(order.id, bankAnswer, releasableFromDay(bankAnswer ?? 'no_provider', order.requested_execution_date, todayIsoStockholm(new Date(recentAt))))
   }
   if (!result.ok || !result.status) {
     return {

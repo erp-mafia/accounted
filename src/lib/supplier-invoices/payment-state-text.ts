@@ -101,6 +101,15 @@ export function supplierInvoicePaymentStateText(
       // On time, the payment day says it; past due, that is said too.
       if (state.days_late !== null) addDue()
       break
+    case 'not_found_at_bank':
+      headline = t('state_not_found_at_bank')
+      add(t('state_not_found_at_bank_leaves'))
+      if (state.date) add(t('state_payment_day', { date: day(state.date) }))
+      break
+    case 'maybe_signed':
+      headline = t('state_maybe_signed')
+      if (state.date) add(t('state_payment_day', { date: day(state.date) }))
+      break
     case 'scheduled':
       headline = dated('state_scheduled')
       if (state.channel === 'bank_order') add(t('state_sent_to_bank'))

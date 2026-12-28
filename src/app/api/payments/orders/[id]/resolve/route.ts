@@ -12,14 +12,17 @@ const ResolveSchema = z.discriminatedUnion('resolution', [
    * bank was given also needs checked_online_bank: the person looked there.
    */
   z.object({ resolution: z.literal('not_at_bank'), checked_online_bank: z.boolean().optional() }),
+  /** The bank answers that it does not find the payment, and the person found it in the online bank. */
+  z.object({ resolution: z.literal('at_bank') }),
   /** The bank paid it: the payment row on the invoice that booked the debit. */
   z.object({ resolution: z.literal('paid'), supplier_invoice_payment_id: z.uuid() }),
 ])
 
 /**
  * POST /api/payments/orders/:id/resolve: a person settles a bank payment the
- * bank cannot settle (its outcome unknown, or the bank cannot be asked about
- * it). Session only, behind MFA: an agent never resolves a payment.
+ * bank cannot settle (its outcome unknown, the bank does not find it, or
+ * cannot be asked about it). Session only, behind MFA: an agent never resolves
+ * a payment, and no other door makes another one of it meanwhile.
  */
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'payment_orders.resolve',

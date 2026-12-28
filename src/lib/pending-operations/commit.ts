@@ -190,7 +190,7 @@ import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
-import { classifyError, isPeriodLockRefusal, isTransientFailure } from '@/lib/errors/get-structured-error'
+import { classifyError, hintedRefusalCode, isPeriodLockRefusal, isTransientFailure } from '@/lib/errors/get-structured-error'
 import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
 import { bookingReviewLimitCovers } from '@/lib/booking-review/operation-gate'
 import { stagedBookingReview } from '@/lib/pending-operations/staged-booking-review'
@@ -824,6 +824,10 @@ async function commitRegisteredOperation(
   } catch (err) {
     const refusal = missingPeriodRefusal(err)
     if (refusal) return refusal
+    // Refused by a database rule that names its code (hintedRefusalCode), as
+    // a payment like one the bank does not find: the approver reads why.
+    const code = hintedRefusalCode(err)
+    if (code) return registeredOperationFailure({ ok: false, code })
     throw err
   }
   if (!outcome.ok) return registeredOperationFailure(outcome)

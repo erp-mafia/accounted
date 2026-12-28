@@ -11,6 +11,9 @@ const order = (status: string, amount: number | string, day: string, currency = 
   amount,
   currency,
   requested_execution_date: day,
+  provider_payment_id: null as string | null,
+  provider_status_at: null as string | null,
+  provider_not_found_at: null as string | null,
 })
 
 describe('paymentOrderWaitsFor: what an order waits for from a person (crm#1925)', () => {
@@ -131,6 +134,15 @@ describe('readUnsignedPayments', () => {
     expect(await read(atBank(100, 'created'), atBank(200, 'created', { purpose: 'salary' }))).toMatchObject({ count: 2, to_approve: 0, amount: 300 })
     // In somebody's BankID, in a signing that stopped (payment_failed says so), or with an answer nobody knows.
     expect(await read(atBank(100, 'awaiting_signature'), atBank(200, 'failed'), atBank(300, 'created', { outcome_unknown_at: '2026-11-19T08:00:00Z' }))).toBeNull()
+    // The bank does not find it: a person looks in the online bank first (unheard-payments.ts).
+    const lost = { provider_status_at: '2026-11-19T08:00:00Z', provider_not_found_at: '2026-11-19T08:15:00Z' }
+    expect(await read(atBank(100, 'created', lost))).toBeNull()
+    expect(await read(atBank(100, 'created', { ...lost, provider_status_at: '2026-11-19T08:30:00Z' }))).toMatchObject({ count: 1 })
+    // Nor one that may be signed already, with such a payment or with a signed one (maybe-signed.ts).
+    for (const beside of [{ ...lost, status: 'accepted' }, { status: 'accepted', signed_at: '2026-11-19T08:00:00Z' }]) {
+      expect(await read(atBank(100, 'created'), atBank(200, 'signed', { id: 'beside', ...beside }))).toBeNull()
+      expect(await read(atBank(100, 'created'), atBank(200, 'signed', { id: 'beside', ...beside, batch_id: 'batch-2' }))).toMatchObject({ count: 1, amount: 100 })
+    }
     // The skattekonto's own row asks for the money again.
     expect(await read(atBank(100, 'created', { purpose: 'skattekonto' }))).toBeNull()
     expect(await read({ ...order('approved', 50, '2026-11-20'), purpose: 'skattekonto' })).toMatchObject({ count: 1 })

@@ -334,6 +334,7 @@ export const supplierPaymentBatchesCreate = defineOperation({
     pitfalls: [
       'Money leaves the company\'s account once the file is uploaded and signed in the bank: preview first (POST /supplier-payment-batches/preview) and check amounts, payees and looks_paid (an invoice that may be paid already; the dry run\'s items carry it too).',
       'An invoice already in an active batch answers 409 SI_BATCH_DUPLICATE_INVOICE with details.invoices; resend with confirm_already_batched true only when paying it twice is intended, otherwise cancel the old batch.',
+      '409 SAME_PAYMENT_NOT_FOUND_AT_BANK: the bank does not find an earlier payment of the same amount to the same payee as one of the lines, and that money has probably left. No batch is created. A person looks in the online bank and answers in Accounted (Betalningar, Hantera), then the same request goes through; no API call answers it, confirm_already_batched does not pass it, and a dry run does not check it.',
       'Incomplete company bank details answer 400 SI_BATCH_DEBTOR_INCOMPLETE; details.missing is iban, bic, org_number, swedbank_ids, nordea_signer_id, nordea_agreement_id or bankgiro. iban and bic concern the paying account, the company\'s primary bank account (the one salaries are booked on), named in details.account: fill in its IBAN or BIC under Inställningar → Fakturor, Bankkonton för kundfakturor. The rest are company settings: swedbank_ids means a Swedbank company lacks swedbank_signer_id or swedbank_corporate_pay_id, nordea_signer_id that a Nordea company lacks its Signer ID, nordea_agreement_id that it has the Signer ID but lacks its CCM agreement id, bankgiro that a Svea Bank company lacks the bankgiro its LB file is sent from.',
       'An ineligible invoice fails the whole request with 400 SI_BATCH_INELIGIBLE_INVOICE and a reason per invoice; amount above the remaining amount answers 400 SI_BATCH_AMOUNT_EXCEEDS_REMAINING.',
       'A Swedbank company (swedbank_signer_id set, or swedbank_ids missing) can only pay bank accounts in a file: a bankgiro or plusgiro payee is ineligible with reason swedbank_iso2_giro_payee. A Svea Bank company\'s LB file pays bankgiro and plusgiro only: a bank-account payee is ineligible with reason lb_bank_account_payee. Leave those invoices out (the preview already does) and create the batch with the rest.',
@@ -414,6 +415,7 @@ export const supplierPaymentBatchesCreate = defineOperation({
     'SI_BATCH_AMOUNT_EXCEEDS_REMAINING',
     'SI_BATCH_DUPLICATE_INVOICE',
     'SI_BATCH_PAYEE_CHANGED',
+    'SAME_PAYMENT_NOT_FOUND_AT_BANK',
     'SI_BATCH_CREATE_FAILED',
   ],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/supplier-payment-batches' },
@@ -689,6 +691,7 @@ export const supplierPaymentBatchesFile = defineOperation({
     pitfalls: [
       'Write `content` to `filename` in `charset` (UTF-8 for pain001, ISO 8859-1 for bg_lb with its CRLF line endings), exactly as returned; do not re-indent or re-encode the file.',
       'A cancelled batch answers 409 SI_BATCH_CANCELLED: its file is never served again.',
+      '409 SAME_PAYMENT_NOT_FOUND_AT_BANK: the bank does not find an earlier bank payment of the same amount to the same payee as one of the lines, and that money has probably left all the same, so the file is not given, also one made before. A person looks in the online bank and answers on Betalningar in the app; the same call then goes through.',
       'Uploading the same file twice is caught by most banks through the MsgId, but not all: check download_count and the bank before re-uploading.',
       'Needs suppliers:write although it is a GET: the file is a payment instruction and the download is recorded.',
     ],
@@ -727,7 +730,7 @@ export const supplierPaymentBatchesFile = defineOperation({
     currency: z.string(),
     download_count: z.number().int().describe('Downloads including this one.'),
   }),
-  errorCodes: ['SI_BATCH_NOT_FOUND', 'SI_BATCH_CANCELLED'],
+  errorCodes: ['SI_BATCH_NOT_FOUND', 'SI_BATCH_CANCELLED', 'SAME_PAYMENT_NOT_FOUND_AT_BANK'],
   http: {
     method: 'GET',
     path: '/api/v1/companies/:companyId/supplier-payment-batches/:id/file',

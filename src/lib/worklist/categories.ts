@@ -59,6 +59,7 @@ import { readCompanyOrgNumber } from '@/lib/company/org-number'
 import { listPeppolFailedInvoiceIds } from '@/lib/invoices/peppol-failed-invoices'
 import { switchStateFor } from '@/lib/bank-feed/switch-campaign'
 import { paymentsAdmitted } from '@/lib/payments/orders/pilot'
+import { markMaybeSigned } from '@/lib/payments/orders/maybe-signed'
 import {
   mayAwaitSkattekontoCredit,
   readSkattekontoBankRows,
@@ -1977,7 +1978,7 @@ async function readSkattekontoCovers(
   const { data, error } = await supabase
     .from('payment_orders')
     .select(
-      'amount, status, requested_execution_date, executed_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
+      'id, amount, status, requested_execution_date, executed_at, provider_payment_id, provider_status_at, provider_not_found_at, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
     )
     .eq('company_id', companyId)
     .eq('purpose', 'skattekonto')
@@ -1986,7 +1987,12 @@ async function readSkattekontoCovers(
     unread(error)
     return () => 0
   }
-  const orders = (data ?? []) as SkattekontoPaymentOrderCover[]
+  let orders = (data ?? []) as Array<SkattekontoPaymentOrderCover & { id: string }>
+  try {
+    orders = await markMaybeSigned(supabase, companyId, orders)
+  } catch (err) {
+    unread(err)
+  }
   const nowMs = Date.now()
   let outside: SkattekontoPaymentOrderCover[] = []
   if (belowZero > 0) {

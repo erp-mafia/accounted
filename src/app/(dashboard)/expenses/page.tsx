@@ -121,7 +121,7 @@ interface ExpenseClaim {
    * The bank payment that holds the claim, while it is registered and in one;
    * executed: the bank has paid and the debit has not booked the claim yet.
    */
-  bank_payment?: { payment_order_id: string; requested_execution_date: string; status: string; claim_ids?: string[] } | null
+  bank_payment?: { payment_order_id: string; requested_execution_date: string; status: string; claim_ids?: string[]; not_found_at_bank?: boolean } | null
   journal_entry_id: string | null
   document: { id: string; file_name: string | null } | null
   batch: { id: string; payout_date: string } | null
@@ -1479,9 +1479,13 @@ export default function ExpenseClaimsPage() {
                         className={`${QUIET_LINK_CLASS} whitespace-nowrap tabular-nums`}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {t(c.bank_payment.status === 'executed' ? 'status_bank_paid_unbooked' : 'status_in_bank_payment', {
-                          date: formatDate(c.bank_payment.requested_execution_date),
-                        })}
+                        {c.bank_payment.not_found_at_bank ? (
+                          <span className="text-attn">{t('status_bank_payment_not_found')}</span>
+                        ) : (
+                          t(c.bank_payment.status === 'executed' ? 'status_bank_paid_unbooked' : 'status_in_bank_payment', {
+                            date: formatDate(c.bank_payment.requested_execution_date),
+                          })
+                        )}
                       </Link>
                       {/* The bank has paid and its debit has not booked the
                           claims: an owner or admin may let them go, to book

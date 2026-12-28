@@ -14,7 +14,31 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { PaymentOrderBatchRow } from './types'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { isCancelledWithoutTheBank } from './status'
+import type { PaymentOrderBatchRow, PaymentOrderRow } from './types'
+
+/**
+ * The answer to whoever would give the second signature here (startSecondSignature,
+ * a signing link over the payments) when it would sign a payment a person let go
+ * of (signingsWithOneLetGo), which may have been made anew since: it is given
+ * nowhere, and the payments left are cancelled and made anew.
+ */
+export const SECOND_SIGNATURE_SIGNS_ONE_LET_GO = {
+  ok: false,
+  code: 'PAYMENT_SIGNING_NOT_REPEATABLE',
+  messageSv: 'En annan betalning i samma signering har släppts här, och den andra signeringen gäller alla. Signera därför inte, heller inte i internetbanken. Avbryt betalningarna som är kvar under Betalningar och gör nya.',
+  messageEn: 'Another payment in the same signing was let go here, and the second signature covers them all. So do not sign, not in the online bank either. Cancel the payments that are left under Payments and make new ones.',
+} as const
+
+/** The answer when the bank does not find one of them (isNotFoundAtBank): the online bank takes the signature all the same, whatever a person has answered here. */
+export const SECOND_SIGNATURE_WITH_ONE_NOT_FOUND = {
+  ok: false,
+  code: 'PAYMENT_NOT_FOUND_AT_BANK',
+  messageSv: 'Banken hittar inte en av betalningarna i signeringen, så den andra signeringen startas inte här. Den andra firmatecknaren signerar i internetbanken i stället. Svara under Betalningar, Hantera, om betalningen som banken inte hittar finns där.',
+  messageEn: 'The bank cannot find one of the payments in the signing, so the second signature is not started here. The other signatory signs in the online bank instead. Answer under Payments, Settle, whether the payment the bank cannot find is there.',
+} as const
 
 /** The orders, of those given, whose move to awaiting_second_signer recorded that the bank takes the second signature through the API. */
 export async function secondSignatureViaApi(reader: SupabaseClient, companyId: string, orderIds: readonly string[]): Promise<Set<string>> {
@@ -41,6 +65,31 @@ export async function secondSignatureViaApi(reader: SupabaseClient, companyId: s
  */
 export function secondSignatureHere(waiting: readonly string[], viaApi: ReadonlySet<string>): boolean {
   return waiting.length > 0 && waiting.every((id) => viaApi.has(id))
+}
+
+/**
+ * Those of the signings with a payment that a person let go of here without
+ * the bank having ended it (isCancelledWithoutTheBank). The second signature
+ * would sign that one too, so no reader asks for it
+ * (SECOND_SIGNATURE_SIGNS_ONE_LET_GO).
+ */
+export async function signingsWithOneLetGo(reader: SupabaseClient, companyId: string, batchIds: readonly string[]): Promise<ReadonlySet<string>> {
+  if (batchIds.length === 0) return new Set()
+  const { data, error } = await readInSlices<Pick<PaymentOrderRow, 'batch_id' | 'status' | 'provider_payment_id' | 'provider_status'>>([...new Set(batchIds)], async (ids) => ({
+    data: await fetchAllRows(({ from, to }) =>
+      reader
+        .from('payment_orders')
+        .select('batch_id, status, provider_payment_id, provider_status')
+        .eq('company_id', companyId)
+        .in('batch_id', ids)
+        .eq('status', 'cancelled')
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    error: null,
+  }))
+  if (error) throw error
+  return new Set(data.filter(isCancelledWithoutTheBank).flatMap((order) => order.batch_id ?? []))
 }
 
 /**

@@ -22,6 +22,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { addDaysIso } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
+import { markMaybeSigned } from '@/lib/payments/orders/maybe-signed'
 import {
   isSkattekontoPaymentUnderway,
   skattekontoPaymentsCovering,
@@ -49,10 +50,15 @@ export interface PaymentOrderRow {
   matched_at: string | null
   /** With the signing's status, whether a stopped signing kept a skattekonto payment at the bank unsigned (isSkattekontoPaymentUnderway). */
   provider_payment_id: string | null
+  /** When the bank last answered about it, and when it last did not find it (isNotFoundAtBank). */
+  provider_status_at: string | null
+  provider_not_found_at: string | null
   outcome_unknown_at: string | null
   batch_id: string | null
   /** The order's signing, for a skattekonto payment waiting for its BankID or kept by a signing that stopped (isSkattekontoPaymentUnderway). */
   signing: SkattekontoPaymentSigning | null
+  /** It may be signed whatever the bank last said of it (markMaybeSigned). */
+  maybe_signed?: boolean
 }
 
 export interface PaymentOrderCoverage {
@@ -179,7 +185,7 @@ export async function loadPaymentOrders(supabase: SupabaseClient, companyId: str
     supabase
       .from('payment_orders')
       .select(
-        'id, purpose, status, amount, currency, requested_execution_date, supplier_invoice_id, salary_run_id, cash_account_id, payee_name, reference, executed_at, matched_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
+        'id, purpose, status, amount, currency, requested_execution_date, supplier_invoice_id, salary_run_id, cash_account_id, payee_name, reference, executed_at, matched_at, provider_payment_id, provider_status_at, provider_not_found_at, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
       )
       .eq('company_id', companyId)
       .in('status', [...LIVE_STATUSES])
@@ -200,6 +206,7 @@ export async function loadPaymentOrders(supabase: SupabaseClient, companyId: str
   for (const res of [liveRes, executedRes]) {
     if (res.error) throw Object.assign(new Error(`payment orders read failed: ${res.error.message}`), { code: res.error.code })
   }
+  const live = await markMaybeSigned(supabase, companyId, liveRes.data ?? [])
   // An executed order's signing is over: only an order on its way reads it.
-  return [...(liveRes.data ?? []), ...(executedRes.data ?? []).map((row) => ({ ...row, signing: null }))] as PaymentOrderRow[]
+  return [...live, ...(executedRes.data ?? []).map((row) => ({ ...row, signing: null }))] as PaymentOrderRow[]
 }

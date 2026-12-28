@@ -25,6 +25,7 @@
  * table: expenses depends on payroll, never the other way
  * (lib/modules/manifest.ts).
  */
+import { BANK_HELD_PAYMENT_ORDER_STATUSES, isNotFoundAtBank, type NotFoundAtBankFields } from '@/lib/payments/orders/status'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
@@ -152,6 +153,29 @@ export async function readLiveBankPaymentsForClaims(
   return payments
 }
 
+/**
+ * Which of these payments the bank does not find (isNotFoundAtBank), by order
+ * id. Only one the bank holds can be, so nothing is read for the others.
+ */
+async function readNotFoundAtBank(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  payments: Iterable<ClaimBankPayment>,
+): Promise<Set<string>> {
+  const held = [...payments].filter((payment) => (BANK_HELD_PAYMENT_ORDER_STATUSES as readonly string[]).includes(payment.status))
+  const notFound = new Set<string>()
+  for (const part of chunk([...new Set(held.map((payment) => payment.payment_order_id))], CLAIM_ID_READ_CHUNK)) {
+    const { data, error } = await supabase
+      .from('payment_orders')
+      .select('id, status, provider_payment_id, provider_status_at, provider_not_found_at')
+      .eq('company_id', companyId)
+      .in('id', part)
+    if (error) throw new Error(`Failed to read whether the bank finds the claims' bank payments: ${error.message}`)
+    for (const row of (data ?? []) as Array<NotFoundAtBankFields & { id: string }>) if (isNotFoundAtBank(row)) notFound.add(row.id)
+  }
+  return notFound
+}
+
 /** What a list says about a claim's repayment, next to its status. */
 export interface ExpenseClaimPayoutState {
   /** Registered, on no payslip line and in no live bank payment: the company still owes a transfer for it. */
@@ -179,9 +203,11 @@ export async function withExpenseClaimPayoutState<T extends { id: string; status
           readLiveBankPaymentsForClaims(supabase, companyId, registeredIds),
         ])
       : [new Map<string, ClaimPayslipLine>(), new Map<string, ClaimBankPayment>()]
+  const notFound = await readNotFoundAtBank(supabase, companyId, payments.values())
   return claims.map((claim) => {
     const line = claim.status === 'registered' ? lines.get(claim.id) : undefined
-    const payment = claim.status === 'registered' ? payments.get(claim.id) : undefined
+    const held = claim.status === 'registered' ? payments.get(claim.id) : undefined
+    const payment = held && notFound.has(held.payment_order_id) ? { ...held, not_found_at_bank: true as const } : held
     return {
       ...claim,
       awaits_payout: claim.status === 'registered' && !line && !payment,

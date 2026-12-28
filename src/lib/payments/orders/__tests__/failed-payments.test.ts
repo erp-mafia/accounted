@@ -348,6 +348,18 @@ describe('listPaymentsInStoppedSignings', () => {
     ])
   })
 
+  it('leaves out one the bank does not find: it cannot be cancelled, and is told of with what to look for (unheard-payments.ts)', async () => {
+    const lost = { provider_payment_id: 'pay-1', provider_status_at: '2026-10-22T08:00:00Z', provider_not_found_at: '2026-10-22T08:15:00Z' }
+    expect(await listed([kept('o1', 'Anna', lost)])).toEqual([])
+    expect(await listed([kept('o1', 'Anna', { ...lost, provider_status_at: '2026-10-22T08:30:00Z' })])).toMatchObject([{ payee_names: ['Anna'] }])
+  })
+
+  it('leaves out one signed together with a payment the bank does not find: it may be signed after all', async () => {
+    const lost = kept('o2', 'Bertil', { status: 'accepted', batch_id: 'batch-o1', provider_status_at: '2026-10-22T08:00:00Z', provider_not_found_at: '2026-10-22T08:15:00Z' })
+    expect(await listed([kept('o1', 'Anna'), lost])).toEqual([])
+    expect(await listed([kept('o1', 'Anna'), { ...lost, batch_id: 'batch-o2' }])).toMatchObject([{ payee_names: ['Anna'] }])
+  })
+
   it('leaves out one that can be signed again or is on its way, an unknown outcome and the skattekonto', async () => {
     expect(
       await listed([

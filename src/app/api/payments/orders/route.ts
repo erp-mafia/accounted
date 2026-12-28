@@ -2,16 +2,27 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
 import { salaryPaymentsNotPaidOut } from '@/lib/payments/orders/failed-payments'
 import { paymentsLookingPaid } from '@/lib/payments/orders/looks-paid'
+import { maybeSignedOrders } from '@/lib/payments/orders/maybe-signed'
 import { skattekontoOrdersDuplicates } from '@/lib/payments/orders/skattekonto-day'
-import { endedAtBank, isBankConfirming, isKeptInStoppedSigning, isSignableAgain, PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
+import {
+  BANK_HELD_PAYMENT_ORDER_STATUSES,
+  endedAtBank,
+  isBankConfirming,
+  isKeptInStoppedSigning,
+  isNotFoundAtBank,
+  isSignableAgain,
+  PAYMENT_ORDER_STATUSES,
+  seenAtBankAt,
+} from '@/lib/payments/orders/status'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { INVOICE_DOCUMENT_COLUMNS } from '@/lib/payments/orders/invoice-document'
-import { secondSignatureHere, secondSignatureViaApi } from '@/lib/payments/orders/second-signature'
+import { secondSignatureHere, secondSignatureViaApi, signingsWithOneLetGo } from '@/lib/payments/orders/second-signature'
 import { latestApprovalNotes } from '@/lib/payments/orders/approval-note'
 import { paymentOrderEndings, type PaymentOrderEnding } from '@/lib/payments/orders/order-ending'
 import { correctedSalariesToSettle } from '@/lib/salary/payment/earlier-pay'
@@ -26,15 +37,27 @@ const PrepareSchema = z.object({
   dry_run: z.boolean().optional(),
 })
 
+/** The payments listed: the newest, and with them any older one the bank does not find. */
+const MOST_LISTED = 200
+
 /**
  * GET /api/payments/orders: the company's bank payment orders, newest first.
  * ?status=draft,approved narrows; ?supplier_invoice_id=... finds one invoice's orders,
  * ?salary_run_id=... one salary run's payments.
+ * not_found_at_bank: the bank does not find the payment, and it probably leaves
+ * all the same (isNotFoundAtBank): a person looks in the online bank and
+ * answers, so sign_again, signing_stopped and sign_second are not said of it.
+ * seen_at_bank_at: when a person found such a payment there (seenAtBankAt).
+ * maybe_signed: unsigned as far as the bank says, but signed together with one
+ * that is or may be signed, so it may leave too (maybe-signed.ts): neither
+ * sign_again nor signing_stopped is said of it.
  * bank_confirming: signed, and the bank has not confirmed the payment yet.
  * sign_again: unsigned at the bank in a signing nobody is in (isSignableAgain).
  * signing_stopped: unsigned at the bank in a signing that stopped (the bank
  * did not confirm its cancel, or takes no more BankID on it): not on its way,
- * a person cancels it (isKeptInStoppedSigning).
+ * a person cancels it (isKeptInStoppedSigning). So is one whose second
+ * signature is given nowhere any more (signingsWithOneLetGo), which
+ * second_signature_let_go says of any payment, one the bank does not find too.
  * ended_at_bank: it ended at the bank with what it was to pay still to pay
  * (endedAtBank).
  * sign_second: the bank waits for another signatory and takes that signature
@@ -67,22 +90,38 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   // Named columns: what a person needs to follow a payment, never internals
   // such as the idempotency key. provider_error_message is a sanitised text.
   // The invoice brings what its document states, so the approver checks the
-  // payment against the supplier's own invoice. provider_payment_id and the
-  // user in cancelled_by are read for the flags only and left out of the answer.
-  let query = supabase
-    .from('payment_orders')
-    .select(
-      `id, purpose, supplier_invoice_id, salary_run_id, employee_id, batch_id, status, amount, currency, requested_execution_date, cash_account_id, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, payee_check, reference_type, reference, counter_account, end_to_end_id, provider, provider_payment_id, provider_status, provider_status_at, provider_error_code, provider_error_message, create_started_at, outcome_unknown_at, fx_total_amount, fx_fee, approved_by, approved_at, submitted_at, signed_at, executed_at, cancelled_at, cancelled_by, matched_at, created_at, updated_at, supplier_invoice:supplier_invoices(supplier_invoice_number, supplier:suppliers(name), ${INVOICE_DOCUMENT_COLUMNS})`,
-    )
-    .eq('company_id', companyId)
-    .order('created_at', { ascending: false })
-    .limit(200)
-  if (statuses.length) query = query.in('status', statuses)
-  if (invoiceId && z.uuid().safeParse(invoiceId).success) query = query.eq('supplier_invoice_id', invoiceId)
-  if (salaryRunId && z.uuid().safeParse(salaryRunId).success) query = query.eq('salary_run_id', salaryRunId)
-  const { data, error } = await query
+  // payment against the supplier's own invoice. provider_payment_id,
+  // provider_not_found_at and the user in cancelled_by are read for the flags
+  // only and left out of the answer.
+  const read = () => {
+    let query = supabase
+      .from('payment_orders')
+      .select(
+        `id, purpose, supplier_invoice_id, salary_run_id, employee_id, batch_id, status, amount, currency, requested_execution_date, cash_account_id, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, payee_check, reference_type, reference, counter_account, end_to_end_id, provider, provider_payment_id, provider_status, provider_status_at, provider_error_code, provider_error_message, create_started_at, outcome_unknown_at, provider_not_found_at, seen_at_bank_at, fx_total_amount, fx_fee, approved_by, approved_at, submitted_at, signed_at, executed_at, cancelled_at, cancelled_by, matched_at, created_at, updated_at, supplier_invoice:supplier_invoices(supplier_invoice_number, supplier:suppliers(name), ${INVOICE_DOCUMENT_COLUMNS})`,
+      )
+      .eq('company_id', companyId)
+      .order('created_at', { ascending: false })
+    if (statuses.length) query = query.in('status', statuses)
+    if (invoiceId && z.uuid().safeParse(invoiceId).success) query = query.eq('supplier_invoice_id', invoiceId)
+    if (salaryRunId && z.uuid().safeParse(salaryRunId).success) query = query.eq('salary_run_id', salaryRunId)
+    return query
+  }
+  const { data, error } = await read().limit(MOST_LISTED)
   if (error) throw error
   const rows = data ?? []
+  // One the bank does not find holds up others until a person has answered
+  // about it, here, so it is listed however many were made after it.
+  if (rows.length === MOST_LISTED) {
+    const older = await fetchAllRows(({ from, to }) =>
+      read()
+        .in('status', [...BANK_HELD_PAYMENT_ORDER_STATUSES])
+        .not('provider_not_found_at', 'is', null)
+        .order('id')
+        .range(from, to),
+    )
+    const newest = new Set(rows.map((row) => row.id))
+    rows.push(...older.filter((row) => isNotFoundAtBank(row) && !newest.has(row.id)))
+  }
 
   // An order still awaiting_signature in a signing that finished is not
   // waiting for anyone: the bank is confirming it (isBankConfirming). A
@@ -111,15 +150,28 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   for (const r of rows) {
     if (r.status === 'awaiting_second_signer' && r.batch_id) waitingForSecond.set(r.batch_id, [...(waitingForSecond.get(r.batch_id) ?? []), r.id])
   }
+  // It signs the whole basket, so it is not offered with a payment the bank
+  // does not find, or one let go of here (startSecondSignature refuses both).
+  const withOneLetGo = await signingsWithOneLetGo(supabase, companyId, [...waitingForSecond.keys()])
+  for (const r of rows) {
+    if (r.batch_id && r.status === 'awaiting_second_signer' && (isNotFoundAtBank(r) || withOneLetGo.has(r.batch_id))) waitingForSecond.delete(r.batch_id)
+  }
   const viaApi = await secondSignatureViaApi(supabase, companyId, [...waitingForSecond.values()].flat())
   const secondHere = new Set([...waitingForSecond].filter(([, ids]) => secondSignatureHere(ids, viaApi)).map(([batchId]) => batchId))
+  const maybeSigned = await maybeSignedOrders(supabase, companyId, rows)
   const listed = rows.map((row) => {
     const signing = row.batch_id ? signingStatus.get(row.batch_id) : null
+    const notFound = isNotFoundAtBank(row)
+    const neverSigned = !notFound && !maybeSigned.has(row.id)
+    const notCountersigned = row.status === 'awaiting_second_signer' && row.batch_id !== null && withOneLetGo.has(row.batch_id)
     return {
       row,
+      not_found_at_bank: notFound,
+      maybe_signed: maybeSigned.has(row.id),
       bank_confirming: isBankConfirming(row, signing),
-      sign_again: isSignableAgain(row, signing),
-      signing_stopped: isKeptInStoppedSigning(row, signing),
+      sign_again: neverSigned && isSignableAgain(row, signing),
+      signing_stopped: neverSigned && (isKeptInStoppedSigning(row, signing) || notCountersigned),
+      second_signature_let_go: notCountersigned,
       ended_at_bank: endedAtBank(row),
       sign_second: row.status === 'awaiting_second_signer' && row.batch_id !== null && secondHere.has(row.batch_id),
     }
@@ -170,7 +222,7 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   }
   return NextResponse.json({
     data: listed.map(({ row, ...flags }) => {
-      const { provider_payment_id: _bankPaymentId, cancelled_by: _userId, ...r } = row
+      const { provider_payment_id: _bankPaymentId, provider_not_found_at: _notFoundAt, cancelled_by: _userId, ...r } = row
       const possible = duplicates.get(row.id)
       const paid = looksPaid.get(row.id)
       const note = approvalNotes.get(row.id)
@@ -178,6 +230,7 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
       return {
         ...r,
         ...flags,
+        seen_at_bank_at: seenAtBankAt(row),
         ...(possible ? { possible_duplicates: possible } : {}),
         ...(paid ? { looks_paid: paid } : {}),
         ...(notPaidOut.has(row.id) ? { not_paid_out: true } : {}),

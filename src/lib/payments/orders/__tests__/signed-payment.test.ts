@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase, type TableMockResult } from '@/tests/helpers'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { ResponseMetaSchema, zodToJsonSchema } from '@/lib/api/v1/registry'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
@@ -13,6 +13,7 @@ import {
   checkBankHeldPayments,
   findBankHeldPayments,
   findSignedBankPayment,
+  NOT_FOUND_BANK_PAYMENT_WARNING,
   signedBankPaymentDetails,
   SIGNED_BANK_PAYMENT_WARNING,
   UNSIGNED_BANK_PAYMENT_WARNING,
@@ -33,11 +34,13 @@ describe('SI_BANK_PAYMENT_UNDER_WAY', () => {
     expect(entry?.message_sv).toContain('koppla bankraden till fakturan')
     expect(entry?.message_en).toContain('match the bank row to the invoice')
     expect(entry?.remediation?.description).toContain('storno_existing')
+    // One the bank does not find is not stopped by a cancel.
+    expect(entry?.remediation?.description).toContain('details.not_found_at_bank')
   })
 })
 
 describe('findSignedBankPayment (crm#1243)', () => {
-  it('asks for the invoice\'s orders that are signed or being signed, inside the company', async () => {
+  it('asks for the invoice\'s orders that the bank holds, inside the company', async () => {
     setTable('payment_orders', { data: [] })
 
     expect(await findSignedBankPayment(client, 'company-1', 'si-1')).toBeNull()
@@ -46,7 +49,35 @@ describe('findSignedBankPayment (crm#1243)', () => {
       ['company_id', 'company-1'],
       ['supplier_invoice_id', 'si-1'],
     ])
-    expect(findCall('payment_orders', 'in')).toEqual(['status', ['awaiting_signature', 'awaiting_second_signer', 'accepted']])
+    expect(findCall('payment_orders', 'in')).toEqual(['status', ['submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted']])
+  })
+
+  it.each([
+    { name: 'unsigned at the bank', over: {}, found: false },
+    { name: 'one the bank does not find, unsigned as far as we know', over: { provider_not_found_at: '2026-10-29T10:00:00Z' }, found: true },
+    { name: 'one the bank does not find, seen in the online bank since: it is there, and goes out', over: { provider_not_found_at: '2026-10-29T10:00:00Z', seen_at_bank_at: '2026-10-30T08:00:00Z' }, found: true },
+    { name: 'one the bank finds again', over: { provider_not_found_at: '2026-10-29T10:00:00Z', provider_status_at: '2026-10-29T11:00:00Z' }, found: false },
+  ])('$name: it will pay the invoice, $found', async ({ over, found }) => {
+    setTable('payment_orders', {
+      data: [{ id: 'order-1', status: 'submitted', requested_execution_date: '2026-10-30', provider_payment_id: 'pay-1', provider_status_at: '2026-10-28T10:00:00Z', provider_not_found_at: null, seen_at_bank_at: null, ...over }],
+    })
+    expect((await findSignedBankPayment(client, 'company-1', 'si-1'))?.id ?? null).toBe(found ? 'order-1' : null)
+  })
+
+  it('takes an unsigned one for signed when another payment of its signing was signed, or is one the bank does not find', async () => {
+    const own = { id: 'order-1', status: 'submitted', batch_id: 'batch-1', requested_execution_date: '2026-10-30', provider_payment_id: 'pay-1', provider_status_at: '2026-10-29T12:00:00Z', provider_not_found_at: null }
+    const lost = { id: 'order-2', batch_id: 'batch-1', status: 'accepted', provider_payment_id: 'pay-2', provider_status_at: '2026-10-28T10:00:00Z', provider_not_found_at: '2026-10-29T10:00:00Z' }
+    const found = async (others: TableMockResult) => {
+      setTable('payment_orders', [{ data: [own] }, others])
+      return findSignedBankPayment(client, 'company-1', 'si-1')
+    }
+
+    // The bank still finds this one, so a cancel stops it.
+    expect(await found({ data: [lost] })).toEqual({ id: 'order-1', status: 'submitted', requested_execution_date: '2026-10-30', not_found_at_bank: false })
+    expect(await found({ data: [{ ...lost, batch_id: 'batch-2' }] })).toBeNull()
+    expect(await found({ data: [{ ...lost, provider_status_at: '2026-10-29T11:00:00Z' }] })).toBeNull()
+    expect(await found({ data: [{ ...lost, provider_not_found_at: null, signed_at: '2026-10-28T09:00:00Z' }] })).toMatchObject({ id: 'order-1' })
+    await expect(found({ data: null, error: { message: 'boom' } })).rejects.toMatchObject({ message: 'boom' })
   })
 
   it('answers the newest such order', async () => {
@@ -54,12 +85,13 @@ describe('findSignedBankPayment (crm#1243)', () => {
 
     const found = await findSignedBankPayment(client, 'company-1', 'si-1')
 
-    expect(found).toEqual({ id: 'order-1', status: 'accepted', requested_execution_date: '2026-10-30' })
+    expect(found).toEqual({ id: 'order-1', status: 'accepted', requested_execution_date: '2026-10-30', not_found_at_bank: false })
     expect(findCall('payment_orders', 'order')).toEqual(['created_at', { ascending: false }])
     expect(signedBankPaymentDetails(found!)).toEqual({
       payment_order_id: 'order-1',
       payment_order_status: 'accepted',
       requested_execution_date: '2026-10-30',
+      not_found_at_bank: false,
     })
   })
 
@@ -120,12 +152,16 @@ const SIGNED: BankHeldPayment = {
   payment_order_id: 'order-1',
   status: 'accepted',
   signed: true,
+  bank_confirming: false,
+  not_found_at_bank: false,
   requested_execution_date: '2026-12-01',
   amount: 12500,
   currency: 'SEK',
   payee_name: 'Leverantören AB',
 }
 const UNSIGNED: BankHeldPayment = { ...SIGNED, status: 'submitted', signed: false }
+const LOST: BankHeldPayment = { ...SIGNED, not_found_at_bank: true }
+const LOST_UNSIGNED: BankHeldPayment = { ...UNSIGNED, not_found_at_bank: true }
 
 describe('findBankHeldPayments', () => {
   it('asks for the orders the bank holds, inside the company: the statuses the closed-invoice trigger leaves to the bank', async () => {
@@ -167,6 +203,52 @@ describe('findBankHeldPayments', () => {
     })
   })
 
+  it('answers whether the bank finds it: its 404 is newer than its last answer', async () => {
+    const lost = { provider_payment_id: 'pay-1', provider_status_at: '2026-11-28T08:00:00Z', provider_not_found_at: '2026-11-28T09:00:00Z' }
+    setTable('payment_orders', {
+      data: [
+        { ...ORDER_ROW, ...lost },
+        { ...ORDER_ROW, ...lost, id: 'order-2', supplier_invoice_id: 'si-2', provider_status_at: '2026-11-28T10:00:00Z' },
+      ],
+    })
+
+    const held = await findBankHeldPayments(client, 'company-1', ['si-1', 'si-2'])
+
+    expect(held.get('si-1')).toEqual(LOST)
+    expect(held.get('si-2')?.not_found_at_bank).toBe(false)
+    const [columns] = findCall('payment_orders', 'select') as [string]
+    for (const column of ['provider_payment_id', 'provider_status_at', 'provider_not_found_at']) expect(columns).toContain(column)
+  })
+
+  it('answers whether its BankID finished while the bank still has to confirm it: it has every signature', async () => {
+    const row = { ...ORDER_ROW, status: 'awaiting_signature', outcome_unknown_at: null }
+    setTable('payment_orders', {
+      data: [
+        { ...row, signing: { status: 'signed' } },
+        { ...row, id: 'order-2', supplier_invoice_id: 'si-2', signing: { status: 'awaiting_signature' } },
+      ],
+    })
+
+    const held = await findBankHeldPayments(client, 'company-1', ['si-1', 'si-2'])
+
+    expect([held.get('si-1')?.bank_confirming, held.get('si-2')?.bank_confirming]).toEqual([true, false])
+    const [columns] = findCall('payment_orders', 'select') as [string]
+    for (const column of ['outcome_unknown_at', 'signing:payment_order_batches!fk_payment_orders_batch(status)']) expect(columns).toContain(column)
+  })
+
+  it('answers an unsigned one as signed while the bank does not find another payment of its signing', async () => {
+    const row = { ...ORDER_ROW, status: 'submitted', batch_id: 'batch-1', provider_payment_id: 'pay-1', provider_status_at: '2026-11-28T10:00:00Z', provider_not_found_at: null }
+    setTable('payment_orders', [
+      { data: [row, { ...row, id: 'order-2', supplier_invoice_id: 'si-2', batch_id: 'batch-2' }] },
+      { data: [{ batch_id: 'batch-1', status: 'accepted', provider_payment_id: 'pay-2', provider_status_at: '2026-11-28T08:00:00Z', provider_not_found_at: '2026-11-28T09:00:00Z' }] },
+    ])
+
+    const held = await findBankHeldPayments(client, 'company-1', ['si-1', 'si-2'])
+
+    expect([held.get('si-1')?.signed, held.get('si-1')?.not_found_at_bank]).toEqual([true, false])
+    expect(held.get('si-2')?.signed).toBe(false)
+  })
+
   it('answers the signed order when an invoice has two: it is the one that still executes', async () => {
     setTable('payment_orders', {
       data: [{ ...ORDER_ROW, id: 'order-new', status: 'submitted' }, ORDER_ROW, { ...ORDER_ROW, id: 'order-old', status: 'awaiting_second_signer' }],
@@ -196,22 +278,22 @@ describe('bankHeldPaymentWarning', () => {
     const warning = bankHeldPaymentWarning(SIGNED, 'bank_row')
 
     expect(warning.code).toBe(SIGNED_BANK_PAYMENT_WARNING)
-    // Signed or being signed, in the refusal's words (SI_BANK_PAYMENT_UNDER_WAY):
-    // awaiting_signature and awaiting_second_signer are not fully signed yet.
+    // Is or may be signed, in the refusal's words (SI_BANK_PAYMENT_UNDER_WAY):
+    // one in a BankID, or one the bank says is not signed, is not known to be.
     expect(warning.message_sv).toBe(
-      `Leverantörsfaktura F-1001 har en betalning på ${formatCurrency(12500, 'SEK')} via banken som är signerad eller signeras just nu, med betalningsdag 2026-12-01. ` +
+      `Leverantörsfaktura F-1001 har en betalning på ${formatCurrency(12500, 'SEK')} via banken som är eller kan vara signerad, med betalningsdag 2026-12-01. ` +
         'Är den här bankraden inte den betalningen betalar banken ändå: avbryt betalningen under Betalningar eller i banken, eller välj en annan rad.',
     )
     expect(warning.message_en).toBe(
-      `Supplier invoice F-1001 has a bank payment of ${formatCurrency(12500, 'SEK')} that is signed or being signed, with payment date 2026-12-01. ` +
+      `Supplier invoice F-1001 has a bank payment of ${formatCurrency(12500, 'SEK')} that is or may be signed, with payment date 2026-12-01. ` +
         'If this bank row is not that payment, the bank pays anyway: cancel the payment under Payments or in the bank, or pick another row.',
     )
-    expect(getErrorEntry('SI_BANK_PAYMENT_UNDER_WAY')?.message_sv).toContain('signerad eller signeras just nu')
-    expect(getErrorEntry('SI_BANK_PAYMENT_UNDER_WAY')?.message_en).toContain('signed or being signed')
+    expect(getErrorEntry('SI_BANK_PAYMENT_UNDER_WAY')?.message_sv).toContain('är eller kan vara signerad')
+    expect(getErrorEntry('SI_BANK_PAYMENT_UNDER_WAY')?.message_en).toContain('is or may be signed')
   })
 
   it('names the order and its invoice, so a client can cancel it (POST /payment-orders/{id}/cancel)', () => {
-    for (const payment of [SIGNED, UNSIGNED]) {
+    for (const payment of [SIGNED, UNSIGNED, LOST, LOST_UNSIGNED]) {
       for (const via of ['bank_row', 'other'] as const) {
         expect(bankHeldPaymentWarning(payment, via)).toMatchObject({ payment_order_id: 'order-1', supplier_invoice_id: 'si-1' })
       }
@@ -221,7 +303,7 @@ describe('bankHeldPaymentWarning', () => {
   it('carries only fields the published warning schema declares, so a client validating against openapi.json accepts it', () => {
     const meta = zodToJsonSchema(ResponseMetaSchema) as { properties: { warnings: { items: { properties: Record<string, unknown> } } } }
     const declared = Object.keys(meta.properties.warnings.items.properties)
-    for (const payment of [SIGNED, UNSIGNED]) {
+    for (const payment of [SIGNED, UNSIGNED, LOST, LOST_UNSIGNED]) {
       for (const via of ['bank_row', 'other'] as const) {
         for (const field of Object.keys(bankHeldPaymentWarning(payment, via))) expect(declared).toContain(field)
       }
@@ -249,6 +331,36 @@ describe('bankHeldPaymentWarning', () => {
     }
   })
 
+  it('a payment the bank does not find: it probably goes out anyway, and a person looks in the online bank', () => {
+    const beside = bankHeldPaymentWarning(LOST, 'bank_row')
+    expect(beside.code).toBe(NOT_FOUND_BANK_PAYMENT_WARNING)
+    expect(beside.message_sv).toBe(
+      `Leverantörsfaktura F-1001 har en betalning på ${formatCurrency(12500, 'SEK')} som banken inte hittar, med betalningsdag 2026-12-01. Den går troligen ut ändå. ` +
+        'Är den här bankraden inte den betalningen: kolla i internetbanken och svara under Betalningar, Hantera.',
+    )
+    expect(beside.message_en).toBe(
+      `Supplier invoice F-1001 has a payment of ${formatCurrency(12500, 'SEK')} that the bank cannot find, with payment date 2026-12-01. It will probably go out anyway. ` +
+        'If this bank row is not that payment, look in the online bank and answer under Payments, Settle.',
+    )
+    // Never told to cancel it: the bank does not find it to cancel.
+    for (const payment of [LOST, LOST_UNSIGNED]) {
+      const other = bankHeldPaymentWarning(payment, 'other')
+      expect(other.code).toBe(NOT_FOUND_BANK_PAYMENT_WARNING)
+      expect(other.message_sv).not.toContain('avbryt')
+      expect(other.message_en).not.toContain('cancel it')
+      expect(other.message_sv).toContain('Kolla i internetbanken och svara under Betalningar, Hantera.')
+    }
+    // Nobody knows that one of these has every signature.
+    for (const payment of [LOST_UNSIGNED, { ...LOST, status: 'awaiting_second_signer' as const }, { ...LOST, status: 'awaiting_signature' as const }]) {
+      expect(bankHeldPaymentWarning(payment, 'other').message_sv).toContain('Är den signerad går den troligen ut ändå.')
+      expect(bankHeldPaymentWarning(payment, 'other').message_en).toContain('If it was signed, it will probably go out anyway.')
+    }
+    // Its BankID finished, so it does have them.
+    const confirming = { ...LOST, status: 'awaiting_signature' as const, bank_confirming: true }
+    expect(bankHeldPaymentWarning(confirming, 'other').message_sv).toContain('med betalningsdag 2026-12-01. Den går troligen ut ändå.')
+    expect(bankHeldPaymentWarning(confirming, 'other').message_en).toContain('with payment date 2026-12-01. It will probably go out anyway.')
+  })
+
   it('names an invoice without a number as the invoice', () => {
     const warning = bankHeldPaymentWarning({ ...SIGNED, supplier_invoice_number: '  ' }, 'bank_row')
     expect(warning.message_sv.startsWith('Fakturan har en betalning på')).toBe(true)
@@ -256,7 +368,7 @@ describe('bankHeldPaymentWarning', () => {
   })
 
   it('writes no en or em dash in either language', () => {
-    for (const payment of [SIGNED, UNSIGNED]) {
+    for (const payment of [SIGNED, UNSIGNED, LOST, LOST_UNSIGNED]) {
       for (const via of ['bank_row', 'other'] as const) {
         const { message_sv, message_en } = bankHeldPaymentWarning(payment, via)
         expect(`${message_sv} ${message_en}`).not.toMatch(/[\u2013\u2014]/)

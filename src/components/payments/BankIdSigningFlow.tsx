@@ -18,6 +18,7 @@ import { PsuAuthoriserField } from '@/components/bankid/PsuAuthoriserField'
 import { normalizePsuAuthoriserId, takesPsuAuthoriserId } from '@/lib/bank-feed/psu-authoriser'
 import type { PaymentSigningReturn } from '@/lib/payments/orders/return-url'
 import { PERMANENT_SIGNING_FAILURES } from '@/lib/payments/orders/failed-payment-reason'
+import { isFullySigned } from '@/lib/payments/orders/status'
 import { asksForPersonalNumber, followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, refusalAsksForNumber, saysAccountHolderSigns, signsAnew } from './payment-order-status'
 import { VerificationStateText } from './VerificationStateText'
 import { verificationStep } from '@/lib/payments/orders/readiness'
@@ -230,6 +231,10 @@ const SIGNING_OVER_CODES: ReadonlySet<string> = new Set([
   'PAYMENT_SIGNING_NOT_REPEATABLE',
   'PAYMENT_SIGNING_LINK_NOT_REPEATABLE',
   'PAYMENT_SIGNING_REDIRECT_UNSUPPORTED',
+  // The bank does not find a payment of the signing, or one like it: a person looks in the online bank first.
+  'PAYMENT_NOT_FOUND_AT_BANK',
+  'SAME_PAYMENT_NOT_FOUND_AT_BANK',
+  'PAYMENT_SIGNING_LINK_NOT_FOUND_AT_BANK',
 ])
 
 /** The bank's code on a refused start, or null. */
@@ -718,6 +723,12 @@ export function BankIdSigningFlow({
       } catch (error) {
         // A missed poll (network, a 5xx) is retried on the next tick; an abort ends here.
         if (stopped) return
+        // Asking again changes nothing: what the refusal says stands in place of the BankID.
+        if (error instanceof PaymentsClientError && error.code && SIGNING_OVER_CODES.has(error.code)) {
+          setStopped({ sentence: refusedStartText(t, error, locale), code: refusedStartCode(error) })
+          setStage('stopped')
+          return
+        }
         if (client.pollEnds?.(error)) {
           setPollEndedFor(batchId)
           return
@@ -731,7 +742,7 @@ export function BankIdSigningFlow({
       controller.abort()
       if (timer) clearTimeout(timer)
     }
-  }, [polling, batchId, typedNumber, typedAuthoriser, setStage, client])
+  }, [polling, batchId, typedNumber, typedAuthoriser, setStage, client, t, locale])
 
   // After the BankID: a payment the bank is still confirming (crm desk #1267)
   // is read again, with a growing pause, while the server follows it
@@ -1061,11 +1072,14 @@ export function BankIdSigningFlow({
   const anyWithBank = (signing?.orders ?? []).some((o) =>
     ['submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed'].includes(o.status),
   )
+  // The bank does not find them: they probably leave all the same.
+  const notFound = (signing?.orders ?? []).filter((o) => o.not_found_at_bank)
   // Signed, and the bank has not confirmed them yet: nothing waits for a signature.
-  const confirming = (signing?.orders ?? []).filter((o) => o.bank_confirming).length
+  const confirming = (signing?.orders ?? []).filter((o) => o.bank_confirming && !o.not_found_at_bank).length
   return (
     <div className="space-y-4">
       {refusedLines ?? (doneFailureText && <AttnLine>{doneFailureText}</AttnLine>)}
+      {notFound.length > 0 && <AttnLine>{t('result_not_found_at_bank', { count: notFound.length, signed: notFound.every(isFullySigned) ? 'yes' : 'no' })}</AttnLine>}
       <ul className="space-y-2 text-[13px]">
         {(signing?.orders ?? []).map((o) => {
           const order = orders.find((p) => p.id === o.id)
@@ -1077,6 +1091,8 @@ export function BankIdSigningFlow({
                 {order && <span className="tabular-nums">{formatCurrency(Number(order.amount), order.currency)}</span>}
                 {o.outcome_unknown ? (
                   <Badge variant="warning">{t('status_outcome_unknown')}</Badge>
+                ) : o.not_found_at_bank ? (
+                  <Badge variant="warning">{t('status_not_found_at_bank')}</Badge>
                 ) : o.bank_confirming ? (
                   <Badge variant="outline">{t('status_bank_confirming')}</Badge>
                 ) : variant ? (

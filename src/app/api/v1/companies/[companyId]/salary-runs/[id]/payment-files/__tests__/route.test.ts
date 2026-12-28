@@ -49,7 +49,7 @@ interface RecordedCall {
   args: unknown[]
 }
 
-function makeRecordingSupabase(byTable: Record<string, TableResp | TableResp[]>) {
+function makeRecordingSupabase(byTable: Record<string, TableResp | TableResp[]>, mayPayTwice: TableResp = { data: false }) {
   const queues = new Map<string, TableResp[]>()
   for (const [t, val] of Object.entries(byTable)) {
     queues.set(t, Array.isArray(val) ? [...val] : [val])
@@ -75,6 +75,8 @@ function makeRecordingSupabase(byTable: Record<string, TableResp | TableResp[]>)
   }
   const supabase = {
     from: vi.fn((table: string) => buildChain(table)),
+    // salary_run_like_one_not_found_at_bank
+    rpc: vi.fn(async () => ({ data: mayPayTwice.data ?? null, error: mayPayTwice.error ?? null })),
   }
   return { supabase, calls }
 }
@@ -255,6 +257,28 @@ describe('GET /salary-runs/:id/payment-files', () => {
         ['order', 'id', { ascending: false }],
       ]),
     )
+  })
+
+  it('hands out no file while the bank does not find a payment to one of the employees, whatever the amount: a file made earlier may pay another than the run would now', async () => {
+    const { supabase } = makeRecordingSupabase(happyTables(), { data: true })
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await listPaymentFiles(makeRequest(URL), listParams(COMPANY_ID, RUN_ID))
+    expect(res.status).toBe(409)
+    const text = await res.text()
+    expect(JSON.parse(text).error.code).toBe('SAME_PAYMENT_NOT_FOUND_AT_BANK')
+    expect(text).toContain('The bank cannot find an earlier payment to one of the employees')
+    for (const wrongHere of ['same amount', 'Nothing was created', 'Idempotency-Key']) expect(text).not.toContain(wrongHere)
+    expect(text).not.toContain(FILE_NEW)
+    expect(supabase.rpc).toHaveBeenCalledWith('salary_run_like_one_not_found_at_bank', { p_company_id: COMPANY_ID, p_salary_run_id: RUN_ID, p_made_earlier: true })
+  })
+
+  it('hands out no file when that can not be told', async () => {
+    mockServiceClient.mockReturnValue(makeRecordingSupabase(happyTables(), { error: { code: '57014', message: 'canceling statement due to statement timeout' } }).supabase)
+
+    const res = await listPaymentFiles(makeRequest(URL), listParams(COMPANY_ID, RUN_ID))
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    expect(await res.text()).not.toContain(FILE_NEW)
   })
 
   it('returns an empty list for a run with no archived file yet', async () => {

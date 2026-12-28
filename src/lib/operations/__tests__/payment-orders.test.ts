@@ -216,6 +216,30 @@ describe('toOrderOut', () => {
     // A draft is in no signing (prepare answers it without the embed).
     expect(toOrderOut(orderRow(ORDER_A) as never).bank_confirming).toBe(false)
   })
+
+  it('not_found_at_bank: the bank was given it and does not find it, until it answers again; seen_at_bank_at once a person has looked', () => {
+    const lost = { status: 'accepted', provider_payment_id: 'op-1', provider_status_at: '2026-10-18T13:45:00Z', provider_not_found_at: '2026-10-18T14:00:00Z' }
+    const flags = (overrides: Record<string, unknown>) => {
+      const out = toOrderOut(orderRow(ORDER_A, overrides) as never)
+      return [out.not_found_at_bank, out.seen_at_bank_at]
+    }
+    expect(flags(lost)).toEqual([true, null])
+    expect(flags({ ...lost, seen_at_bank_at: '2026-10-19T08:00:00Z' })).toEqual([true, '2026-10-19T08:00:00Z'])
+    expect(flags({ ...lost, seen_at_bank_at: '2026-10-19T08:00:00Z', provider_status_at: '2026-10-20T08:00:00Z' })).toEqual([false, null])
+    expect(flags({})).toEqual([false, null])
+  })
+})
+
+it('maybe_signed: a payment the bank calls unsigned that was signed together with a signed one, in the list and by itself', async () => {
+  const unsigned = orderRow(ORDER_A, { status: 'submitted', batch_id: 'batch-1', provider_payment_id: 'op-1', provider_status: 'RCVD' })
+  const signed = orderRow(ORDER_B, { status: 'accepted', batch_id: 'batch-1', provider_payment_id: 'op-2', signed_at: '2026-10-10T10:05:00Z' })
+  db.setTable('payment_orders', { data: [unsigned, signed] })
+  const list = await run(paymentOrdersList, { status: 'open', limit: 50 })
+  if (!list.ok || list.dryRun) throw new Error('unexpected')
+  expect(list.data.payment_orders.map((o) => o.maybe_signed)).toEqual([true, false])
+
+  db.setTable('payment_orders', [{ data: unsigned }, { data: [unsigned, signed] }])
+  expect(await run(paymentOrdersGet, { payment_order_id: ORDER_A })).toMatchObject({ ok: true, data: { status: 'submitted', maybe_signed: true } })
 })
 
 describe('payment-orders.list', () => {

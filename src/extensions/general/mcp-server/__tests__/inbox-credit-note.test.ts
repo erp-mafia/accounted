@@ -48,14 +48,14 @@ const resolution = (overrides: Partial<CreditTargetResolution>): CreditTargetRes
   ...overrides,
 })
 
-/** A client that answers every read with `row` and records inserts. */
+/** A client that answers every read with `row`, but for bank payments, of which there are none, and records inserts. */
 function client(row: Record<string, unknown> | null, inserts: Array<{ table: string; payload: unknown }> = []) {
   const chain = (table: string): unknown =>
     new Proxy(
       {},
       {
         get(_t, prop) {
-          if (prop === 'then') return (resolve: (v: unknown) => void) => resolve({ data: row, error: null })
+          if (prop === 'then') return (resolve: (v: unknown) => void) => resolve({ data: table === 'payment_orders' ? [] : row, error: null })
           if (prop === 'single' || prop === 'maybeSingle') {
             if (table === 'pending_operations') return () => Promise.resolve({ data: { id: 'op-1' }, error: null })
             // The credit refuses a settings row it cannot read (accounted#58).

@@ -230,6 +230,28 @@ describe('issuePaymentSigningLink', () => {
       expect(inserted()).toEqual([expect.objectContaining({ order_ids: ['o1'], batch_id: 'b-seb' })])
     })
 
+    it.each([
+      ['a payment a person let go of without the bank confirming it', { status: 'cancelled' as const, provider_payment_id: 'pay-2', provider_status: 'PATC' }, ['o1'], 'PAYMENT_SIGNING_NOT_REPEATABLE', 'heller inte i internetbanken'],
+      ['a payment the bank does not find', { provider_payment_id: 'pay-2', provider_status_at: '2026-10-01T10:00:00Z', provider_not_found_at: '2026-10-01T10:15:00Z' }, ['o1', 'o2'], 'PAYMENT_NOT_FOUND_AT_BANK', 'signerar i internetbanken i stället'],
+    ])('asks nobody to sign over %s, as the page would refuse it', async (_, other, orderIds, code, says) => {
+      const signing = [second[0]!, { ...second[1]!, ...other }]
+      const read = () => db.setTable('payment_orders', [{ data: signing.filter((o) => orderIds.includes(o.id)) }, { data: signing }])
+      db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1', detail: API }, { payment_order_id: 'o2', detail: API }] })
+      read()
+      expect(await issuePaymentSigningLink(ctx, { orderIds, recipientEmail: 'anna@example.se' })).toMatchObject({ ok: false, code, messageSv: expect.stringContaining(says) })
+      // An agent's request is refused as it is staged.
+      read()
+      expect(await previewPaymentSigningLink(ctx, { orderIds })).toMatchObject({ ok: false, code })
+      expect(inserted()).toEqual([])
+      expect(mail.sendPaymentSigningRequestMail).not.toHaveBeenCalled()
+    })
+
+    it('says that nobody signs, not that the online bank does, at a bank that takes the signature there', async () => {
+      db.setTable('payment_orders', [{ data: [second[0]!] }, { data: [second[0]!, { ...second[1]!, status: 'cancelled', provider_payment_id: 'pay-2', provider_status: 'PATC' }] }])
+      db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1', detail: {} }] })
+      expect(await issuePaymentSigningLink(ctx, { orderIds: ['o1'] })).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_NOT_REPEATABLE' })
+    })
+
     it('refuses a basket where the bank did not say the API for every payment', async () => {
       db.setTable('payment_orders', { data: second })
       db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1', detail: API }, { payment_order_id: 'o2', detail: {} }] })

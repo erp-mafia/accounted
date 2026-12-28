@@ -302,6 +302,18 @@ describe('startPaymentSigning', () => {
     expect(ctx.log.warn).toHaveBeenCalledWith('payments verification not stored at signing', { err: 'boom' })
   })
 
+  it('sends the bank nothing when the database refuses the claim: the bank does not find a payment like one of them', async () => {
+    const provider = fakeProvider()
+    registerPaymentInitiationProvider(provider)
+    db.setTable('payment_orders', { data: [order('o1')] })
+    const refusal = { code: '23514', message: 'the bank does not find a payment of the same amount to the same payee', details: null, hint: 'same_payment_not_found_at_bank' }
+    db.setTable('rpc:claim_payment_orders_for_signing', { error: refusal })
+
+    expect(await startPaymentSigning(ctx, { orderIds: ['o1'], method: 'qr', signer: SIGNER })).toEqual({ ok: false, code: 'SAME_PAYMENT_NOT_FOUND_AT_BANK' })
+    expect(provider.createPayment).not.toHaveBeenCalled()
+    expect(provider.startSigning).not.toHaveBeenCalled()
+  })
+
   it('asks for the company verification in the corporate context only', async () => {
     const unverified = fakeProvider({ getCompanyVerification: vi.fn().mockResolvedValue({ status: 'invalid', validUntil: null }) })
     registerPaymentInitiationProvider(unverified)
@@ -1756,7 +1768,7 @@ describe('restartPaymentSigning', () => {
 
     expect(await restart()).toMatchObject({ ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE', details: { payment_order_id: 'o1' } })
     expect(releases()).toEqual([])
-    expect(db.supabase.rpc).not.toHaveBeenCalled()
+    expect(db.findCalls('rpc:rebatch_payment_orders_for_signing', 'rpc')).toEqual([])
     expect(provider.startSigning).not.toHaveBeenCalled()
   })
 

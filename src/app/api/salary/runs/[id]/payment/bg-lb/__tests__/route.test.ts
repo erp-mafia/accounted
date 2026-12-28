@@ -32,6 +32,7 @@ import { GET } from '../route'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { requireWritePermission } from '@/lib/auth/require-write'
 import { generateBgLb } from '@/lib/salary/payment/bg-lb-generator'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }
 
@@ -203,6 +204,22 @@ describe('GET /api/salary/runs/[id]/payment/bg-lb', () => {
     const employees = vi.mocked(generateBgLb).mock.calls[0][1]
     expect(employees.map((e) => e.name)).toEqual(['Anna A', 'Sara S', 'Sven T'])
     expect(employees.map((e) => e.payeeNumber)).toEqual([1, 2, 3])
+  })
+
+  it('returns 409 with what to do, and hands out no file, when the bank does not find a payment like one of it', async () => {
+    const { enqueueMany } = authed()
+    enqueueMany([
+      { data: { id: 'run-1', status: 'approved', period_year: 2026, period_month: 3, payment_date: '2026-03-25' } },
+      { data: { name: 'Bolaget AB' } }, // companies
+      { data: { company_name: 'Bolaget AB', bankgiro: '123-4567' } }, // company_settings
+      { data: [{ employee: { first_name: 'Anna', last_name: 'A', clearing_number: '1234', bank_account_number: '567890' } }] }, // salary_run_employees
+      { data: null, error: { code: '23514', message: 'the bank does not find a payment of the same amount to an employee of salary run', hint: 'same_payment_not_found_at_bank' } }, // the archive
+    ])
+
+    const response = await GET(createMockRequest('/api/salary/runs/run-1/payment/bg-lb'), createMockRouteParams({ id: 'run-1' }))
+
+    expect(response.status).toBe(409)
+    expect((await response.json()).error).toBe(getErrorEntry('SAME_PAYMENT_NOT_FOUND_AT_BANK')!.message_sv)
   })
 
   it('generates a Bankgirot LB file for an approved run', async () => {

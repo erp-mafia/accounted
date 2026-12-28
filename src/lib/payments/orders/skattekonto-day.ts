@@ -12,7 +12,8 @@ import type { OperationOutcome } from '@/lib/operations/types'
 import { addMonthsIso, stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { executionDateFor, previousBankDayIso } from '@/lib/payments/bank-days'
-import { SIGNED_PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from './status'
+import { markMaybeSigned } from './maybe-signed'
+import { isNotFoundAtBank, SIGNED_PAYMENT_ORDER_STATUSES, type NotFoundAtBankFields, type PaymentOrderStatus } from './status'
 import { isSkattekontoPaymentUnderway, skattekontoDuplicateRank, type SkattekontoPaymentSigning } from './skattekonto-underway'
 import type { PaymentOrderRow } from './types'
 import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
@@ -77,10 +78,12 @@ export function isSkattekontoDayInPayment(order: Pick<OpenSkattekontoOrder, 'sta
 }
 
 /** A bank payment to the skattekonto made towards a due date (readSkattekontoPaymentsTowards). */
-export interface SkattekontoPaymentTowards extends OpenSkattekontoOrder {
+export interface SkattekontoPaymentTowards extends OpenSkattekontoOrder, NotFoundAtBankFields {
   requested_execution_date: string
   /** The order's signing, as Hem's cover rule reads it (SkattekontoPaymentOrderCover). */
   signing: SkattekontoPaymentSigning | SkattekontoPaymentSigning[] | null
+  /** It may be signed whatever the bank last said of it (markMaybeSigned). */
+  maybe_signed?: boolean
 }
 
 /**
@@ -92,10 +95,15 @@ export interface SkattekontoPaymentTowards extends OpenSkattekontoOrder {
  * sync cannot read, never pays. One that reached the bank unsigned
  * (submitted) never executes (status.ts), and one claimed for signing is not
  * signed yet: both are in payment for the day (isSkattekontoDayInPayment),
- * and neither pays.
+ * and neither pays. One the bank does not find (isNotFoundAtBank) is read as
+ * one that pays, whatever was heard of its signing: it has probably left. So
+ * is one that may be signed all the same (maybe_signed).
  */
-export function isSkattekontoPaymentSigned(order: Pick<SkattekontoPaymentTowards, 'status' | 'signing'>, nowMs: number): boolean {
-  if (order.status === 'executed') return true
+export function isSkattekontoPaymentSigned(
+  order: Pick<SkattekontoPaymentTowards, 'signing' | 'requested_execution_date' | 'maybe_signed' | keyof NotFoundAtBankFields>,
+  nowMs: number,
+): boolean {
+  if (order.status === 'executed' || order.maybe_signed || isNotFoundAtBank(order)) return true
   return SIGNED_PAYMENT_ORDER_STATUSES.has(order.status as PaymentOrderStatus) && isSkattekontoPaymentUnderway(order, nowMs)
 }
 
@@ -120,7 +128,7 @@ export async function readSkattekontoPaymentsTowards(
   const { data, error } = await client
     .from('payment_orders')
     .select(
-      'id, status, amount, batch_id, requested_execution_date, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
+      'id, status, amount, batch_id, requested_execution_date, provider_payment_id, provider_status_at, provider_not_found_at, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
     )
     .eq('company_id', companyId)
     .eq('purpose', 'skattekonto')
@@ -128,7 +136,7 @@ export async function readSkattekontoPaymentsTowards(
     .lte('requested_execution_date', dueDate)
     .in('status', [...OPEN_SKATTEKONTO_ORDER_STATUSES, 'executed'])
   if (error) throw error
-  return ((data ?? []) as SkattekontoPaymentTowards[])
+  return (await markMaybeSigned(client, companyId, (data ?? []) as SkattekontoPaymentTowards[]))
     .filter((order) => order.status === 'executed' || isSkattekontoDayInPayment(order))
     .sort((a, b) => a.requested_execution_date.localeCompare(b.requested_execution_date))
 }
@@ -143,7 +151,7 @@ export async function readSkattekontoPaymentsTowards(
  * the AGI), so a larger amount is never read as paying this one.
  */
 export function skattekontoPaymentPaysDeclaration(
-  payment: Pick<SkattekontoPaymentTowards, 'status' | 'amount' | 'signing'>,
+  payment: Pick<SkattekontoPaymentTowards, 'amount' | 'signing' | 'requested_execution_date' | 'maybe_signed' | keyof NotFoundAtBankFields>,
   declared: number,
   nowMs: number,
 ): boolean {
@@ -208,7 +216,7 @@ export async function skattekontoDayRefusal(
 }
 
 /** A bank payment to the skattekonto that may already pay a declaration (possible_duplicate). */
-export interface SkattekontoPaymentLike {
+export interface SkattekontoPaymentLike extends NotFoundAtBankFields {
   id: string
   status: PaymentOrderStatus
   amount: number | string
@@ -217,6 +225,8 @@ export interface SkattekontoPaymentLike {
   created_at: string
   /** The order's signing, as the signed rule reads it (skattekonto-underway.ts). */
   signing: SkattekontoPaymentSigning | SkattekontoPaymentSigning[] | null
+  /** It may be signed, though the bank says that it is not (maybe-signed.ts). */
+  maybe_signed?: boolean
   /** Executed or signed: the bank pays it (skattekontoPaymentPaysDeclaration). */
   pays: boolean
 }
@@ -251,7 +261,7 @@ async function readSkattekontoPaymentsSince(supabase: SupabaseClient, companyId:
   const { data, error } = await supabase
     .from('payment_orders')
     .select(
-      'id, status, amount, requested_execution_date, executed_at, created_at, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
+      'id, status, amount, batch_id, requested_execution_date, executed_at, created_at, provider_payment_id, provider_status_at, provider_not_found_at, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
     )
     .eq('company_id', companyId)
     .eq('purpose', 'skattekonto')
@@ -259,7 +269,7 @@ async function readSkattekontoPaymentsSince(supabase: SupabaseClient, companyId:
     .gte('created_at', stockholmWallTimeToUtc(since, '00:00').toISOString())
   if (error) throw error
   const nowMs = Date.now()
-  return ((data ?? []) as Array<Omit<SkattekontoPaymentLike, 'pays'>>).map((row) => ({
+  return (await markMaybeSigned(supabase, companyId, (data ?? []) as Array<Omit<SkattekontoPaymentLike, 'pays'>>)).map((row) => ({
     ...row,
     pays: skattekontoPaymentPaysDeclaration(row, roundOre(Number(row.amount)), nowMs),
   }))
@@ -279,6 +289,8 @@ export function possibleDuplicateOf(paid: SkattekontoPaymentLike): SkattekontoPa
     status: paid.status,
     requested_execution_date: paid.requested_execution_date,
     pays_declaration: paid.pays,
+    ...(isNotFoundAtBank(paid) ? { not_found_at_bank: true } : {}),
+    ...(paid.maybe_signed ? { maybe_signed: true } : {}),
   }
 }
 

@@ -65,6 +65,17 @@ describe('supplierInvoicePaymentDisplay: one chip, a marker only where it adds a
     expect(supplierInvoicePaymentDisplay(t, signs, supplierInvoicePaymentState(signs, { today: TODAY }), { locale: 'sv', today: TODAY }).toPayments).toBe(true)
   })
 
+  it.each([
+    ['the bank does not find', { ...order('accepted').payment_order, not_found_at_bank: true as const }, 'Hittas inte hos banken'],
+    ['that may be signed, though the bank says that it is not', { ...order('submitted').payment_order, maybe_signed: true as const }, 'Kan vara signerad'],
+  ])('a bank payment %s is an ochre chip that leads to Betalningar', (_name, payment_order, label) => {
+    const facts = invoice({ open_payment: { batch: null, payment_order } })
+    const d = supplierInvoicePaymentDisplay(t, facts, supplierInvoicePaymentState(facts, { today: TODAY }), { locale: 'sv', today: TODAY })
+    expect(d).toMatchObject({ label, chip: 'outline', attn: true, toPayments: true })
+    // Never with a day the money is promised to leave.
+    expect(shows(facts)).toBe(`${label} | outline`)
+  })
+
   it('shows the stored status, as it always read, when no state could be told', () => {
     const unread = (facts: SupplierInvoicePaymentStateFacts) => {
       const d = supplierInvoicePaymentDisplay(t, facts, null, { locale: 'sv', today: TODAY, attests: true })

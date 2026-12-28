@@ -448,13 +448,15 @@ export const WORKLIST_CATEGORIES = [
    * betalningen till {mottagare}"), of whatever purpose, one item for those of
    * which the same is known, opening the item's own step, which says what to
    * check and leads to Betalningar.
-   * Pending:  a signed payment whose day has passed without the bank
-   *           confirming it, one the bank has not answered about for days, one
-   *           that waits for a second signatory, or one whose making the bank
-   *           never answered: lib/payments/orders/unheard-payments.ts
-   *           listUnheardPayments.
+   * Pending:  one the bank answers that it does not find ("Banken hittar inte
+   *           betalningen till {mottagare}"), a signed payment whose day has
+   *           passed without the bank confirming it, one the bank has not
+   *           answered about for days, one that waits for a second signatory, or
+   *           one whose making the bank never answered:
+   *           lib/payments/orders/unheard-payments.ts listUnheardPayments.
    * Done:     the bank answers, its debit is matched to it or booked as what
-   *           it pays, or a person settles or cancels it on Betalningar.
+   *           it pays, or a person settles or cancels it on Betalningar, or says
+   *           there that the online bank shows the one the bank does not find.
    *
    * The people behind a payment the bank refused are also mailed once
    * (lib/payments/orders/outcome-notify.ts).
@@ -595,20 +597,30 @@ export interface PaymentsInStoppedSigningDue extends PaymentNotMade {
 
 /**
  * The payments at the bank that nobody hears the end of and of which the same
- * is known: the Att göra rows "Banken har inte bekräftat betalningen till
- * {mottagare}", "Inget svar från banken om ...", or how many they are.
+ * is known: the Att göra rows "Banken hittar inte betalningen till
+ * {mottagare}", "Banken har inte bekräftat ...", "Inget svar från banken om
+ * ...", or how many they are.
  */
 export interface PaymentsUnheardDue extends Pick<PaymentNotMade, 'amount' | 'currency'> {
   kind: 'unheard'
   /**
+   * not_found, not_found_unsigned: the bank does not find it, and it has
+   * probably left all the same (isNotFoundAtBank). Signed; or not, as far as
+   * is known here.
    * day_passed: signed, and its day has passed without the bank confirming it.
    * no_answer: signed, and the bank has not answered about it for days. Both
    * hold one whose BankID the bank has said nothing of for days: it may be signed.
    * second_signature, second_signature_in_bank: the bank waits for another
    * signatory, who signs through Betalningar or in the online bank.
+   * second_signature_let_go, second_signature_let_go_not_found,
+   * second_signature_let_go_seen: it waits for one who must not sign, for that
+   * would sign a payment let go of here too (signingsWithOneLetGo), whatever
+   * else is known of it. A person cancels it; or, when the bank does not find
+   * it, looks in the online bank and answers; or has found it there, and
+   * removes it.
    * answer_lost: the bank never answered when it was made. Nobody has signed it.
    */
-  state: 'day_passed' | 'no_answer' | 'second_signature' | 'second_signature_in_bank' | 'answer_lost'
+  state: 'not_found' | 'not_found_unsigned' | 'day_passed' | 'no_answer' | 'second_signature' | 'second_signature_in_bank' | 'second_signature_let_go' | 'second_signature_let_go_not_found' | 'second_signature_let_go_seen' | 'answer_lost'
   /** Who the payments are to (payment_orders.payee_name), by name; never empty. */
   payee_names: string[]
   /** The earliest day the bank was asked to pay one of them. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { mayPaySkatteverket } from '@/lib/bookkeeping/skatteverket-payment'
-import { UNANSWERED_SIGNING_MINUTES } from '../status'
+import { UNANSWERED_SIGNING_MINUTES, type NotFoundAtBankFields } from '../status'
 import {
   isSkattekontoPaymentUnderway,
   readSkattekontoBankRows,
@@ -18,15 +18,18 @@ const FETCHED = Date.parse('2026-10-16T05:00:00Z')
 const NOW = Date.parse('2026-10-16T10:00:00Z')
 const minutesBefore = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
 
+/** The bank has never lost it. */
+const FOUND = { provider_payment_id: null, provider_status_at: null, provider_not_found_at: null }
+
 /** What orders that all go out in time cover: the statuses, the signing and the deposits alone decide. */
 function covering(
-  orders: Array<Omit<SkattekontoPaymentOrderCover, 'requested_execution_date'>>,
+  orders: Array<Omit<SkattekontoPaymentOrderCover, 'requested_execution_date' | keyof NotFoundAtBankFields> & Pick<NotFoundAtBankFields, 'status'> & Partial<NotFoundAtBankFields>>,
   fetchedAtMs: number | null,
   nowMs: number,
   credits?: readonly SkattekontoCredit[] | null,
 ): number {
   return skattekontoPaymentsCovering(
-    orders.map((order) => ({ ...order, requested_execution_date: '2026-09-01' })),
+    orders.map((order) => ({ ...FOUND, ...order, requested_execution_date: '2026-09-01' })),
     '2026-12-14',
     fetchedAtMs,
     nowMs,
@@ -103,7 +106,7 @@ describe('skattekontoPaymentsCovering', () => {
     })
 
     it('measures the window from the signing start alone: every later run whose read failed finds the same start and the same answer', () => {
-      const order = { status: 'awaiting_signature', signing: openSigning(UNANSWERED_SIGNING_MINUTES - 10) }
+      const order = { ...FOUND, status: 'awaiting_signature', requested_execution_date: '2026-10-16', signing: openSigning(UNANSWERED_SIGNING_MINUTES - 10) }
       // A failed read writes nothing, so each run past the start sees this same row.
       const runs = [0, 5, 9, 10, 15, 60, 24 * 60].map((minutesLater) => isSkattekontoPaymentUnderway(order, NOW + minutesLater * 60_000))
       expect(runs).toEqual([true, true, true, false, false, false, false])
@@ -116,7 +119,9 @@ describe('skattekontoPaymentsCovering', () => {
     // failed signing (isKeptInStoppedSigning), days after it was made.
     const stopped = { status: 'failed', signing_started_at: minutesBefore(8 * 24 * 60) }
     const kept = {
+      ...FOUND,
       amount: '7500.00',
+      requested_execution_date: '2026-10-09',
       status: 'submitted',
       executed_at: null,
       provider_payment_id: 'pay-1',
@@ -130,6 +135,30 @@ describe('skattekontoPaymentsCovering', () => {
       expect(covering([kept], FETCHED, NOW)).toBe(0)
       expect(covering([{ ...kept, signing: [stopped] }], FETCHED, NOW)).toBe(0)
       expect(covering([kept], null, NOW)).toBe(0)
+    })
+
+    it('covers its amount once the bank does not find it: it has probably left, whatever its signing says', () => {
+      const lost = { ...kept, provider_status_at: '2026-10-08T06:00:00Z', provider_not_found_at: '2026-10-08T07:00:00Z' }
+      const covers = (order: typeof lost) => skattekontoPaymentsCovering([order], '2026-12-14', FETCHED, NOW)
+      expect(isSkattekontoPaymentUnderway(lost, NOW)).toBe(true)
+      expect(covers(lost)).toBe(7500)
+      // The bank answered about it since: the answer decides again.
+      expect(covers({ ...lost, provider_status_at: '2026-10-08T08:00:00Z' })).toBe(0)
+    })
+
+    it('covers its amount when it may be signed all the same, for as long as one the bank does not find does', () => {
+      const beside = (overrides: Partial<SkattekontoPaymentOrderCover> = {}) => isSkattekontoPaymentUnderway({ ...kept, maybe_signed: true, ...overrides }, NOW)
+      expect(beside()).toBe(true)
+      expect(beside({ requested_execution_date: '2026-10-06' })).toBe(false)
+      expect(beside({ status: 'draft' })).toBe(false)
+    })
+
+    it.each(['submitted', 'accepted'])('no longer covers it once the saldo must show a payment of its day, %s as far as we know', (status) => {
+      const lost = { ...kept, status, provider_status_at: '2026-10-05T06:00:00Z', provider_not_found_at: '2026-10-05T07:00:00Z' }
+      const paidOn = (day: string) => isSkattekontoPaymentUnderway({ ...lost, requested_execution_date: day }, NOW)
+      expect(SKATTEKONTO_CREDIT_WINDOW_DAYS).toBe(10)
+      expect(paidOn('2026-10-07')).toBe(true)
+      expect(paidOn('2026-10-06')).toBe(false)
     })
 
     it('leaves every other payment of a stopped signing as it counts today', () => {
@@ -193,7 +222,7 @@ describe('skattekontoPaymentsCovering: the day a payment goes out', () => {
   const DUE = '2026-12-14'
   const THURSDAY_BEFORE = Date.parse('2026-12-10T13:00:00Z')
   const payment = (day: string, overrides: Partial<SkattekontoPaymentOrderCover> = {}): SkattekontoPaymentOrderCover[] => [
-    { amount: '1800.00', status: 'accepted', requested_execution_date: day, executed_at: null, signing: null, ...overrides },
+    { ...FOUND, amount: '1800.00', status: 'accepted', requested_execution_date: day, executed_at: null, signing: null, ...overrides },
   ]
 
   it('covers a charge due on that day or later, never one due before it', () => {
@@ -321,6 +350,7 @@ describe('skattekontoBankRowCovers: a payment made outside the app', () => {
     ...over,
   })
   const order = (over: Partial<SkattekontoPaymentOrderCover>): SkattekontoPaymentOrderCover => ({
+    ...FOUND,
     amount: '5000.00',
     status: 'executed',
     requested_execution_date: '2026-12-09',

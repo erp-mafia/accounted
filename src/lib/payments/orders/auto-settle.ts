@@ -44,6 +44,7 @@ import { addDaysIso } from '@/lib/dates/iso'
 import { createLogger, type Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { dbError } from '@/lib/errors/db-error'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { createServiceClient } from '@/lib/supabase/server'
 import { bookSupplierBankMatch } from '@/lib/invoices/book-supplier-bank-match'
 import { unattendedSettlementMayMatch } from '@/lib/booking-review/check'
@@ -62,6 +63,7 @@ import {
   type DebitLinkBasis,
   type DebitMatchBasis,
 } from './debit-match'
+import { markMaybeSigned } from './maybe-signed'
 import { SIGNING_FINISHED_BATCH_STATUSES } from './status'
 import { logPaymentOrderEvents, type PaymentOrderBatchRow, type PaymentOrderRow } from './types'
 
@@ -113,21 +115,25 @@ export async function loadOpenPaymentOrders(
 ): Promise<PaymentOrderRow[]> {
   try {
     const since = new Date(now.getTime() - OPEN_ORDER_LOOKBACK_DAYS * 86_400_000).toISOString()
-    const { data, error } = await supabase
-      .from('payment_orders')
-      .select('*')
-      .eq('company_id', companyId)
-      // The settleable statuses and awaiting_signature, for an order without
-      // an invoice whose signing finished while the bank still answers RCVD.
-      .in('status', [...DEBIT_LINKABLE_ORDER_STATUSES])
-      .is('supplier_invoice_payment_id', null)
-      .not('provider_payment_id', 'is', null)
-      .gte('created_at', since)
-      .order('created_at', { ascending: true })
-      .limit(500)
-    // Logged with the thrown failures below.
-    if (error) throw new Error(error.message)
-    const orders = await withFinishedSignings(supabase, Array.isArray(data) ? (data as PaymentOrderRow[]) : [])
+    const rows = await fetchAllRows<PaymentOrderRow>(({ from, to }) =>
+      supabase
+        .from('payment_orders')
+        .select('*')
+        .eq('company_id', companyId)
+        // The settleable statuses, awaiting_signature, for an order without an
+        // invoice whose signing finished while the bank still answers RCVD, and
+        // submitted, for one the bank has not found or that may be signed. Every
+        // one is read: a limit would let those nobody signed hide a signed one.
+        .in('status', [...DEBIT_LINKABLE_ORDER_STATUSES, 'submitted'])
+        .is('supplier_invoice_payment_id', null)
+        .not('provider_payment_id', 'is', null)
+        .gte('created_at', since)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+    const read = await withFinishedSignings(supabase, rows)
+    const orders = await markMaybeSigned(supabase, companyId, read)
     return orders.filter((order) => isDebitSettleableOrder(order) || isDebitLinkableOrder(order))
   } catch (err) {
     // Never throws (see above): the batch's other heuristics run without the orders.
@@ -504,8 +510,8 @@ export interface LinkOrderToDebitArgs {
  * debit and move it to executed: the money left the account, whatever the
  * bank's status API still says. Books nothing and writes nothing on the
  * transaction: the row is booked the way it always is. The order, its
- * signing and the debit are read again first, so an unsigned order is never
- * linked, a debit never links two orders, and the update is a
+ * signing and the debit are read again first, so an unsigned order the bank
+ * answers about is never linked, a debit never links two orders, and the update is a
  * compare-and-set on the status read. An order the bank already reported
  * executed keeps the bank's executed_at; any other gets the debit's day.
  * A refused link is an error with the order's id; a lost compare-and-set on
@@ -523,7 +529,7 @@ export async function linkOrderToDebit(supabase: SupabaseClient, args: LinkOrder
       .maybeSingle()
     if (orderError) return { ok: false, reason: 'link_failed' }
     const read = (orderData ?? null) as PaymentOrderRow | null
-    const [order] = read ? await withFinishedSignings(supabase, [read]) : []
+    const [order] = read ? await markMaybeSigned(supabase, companyId, await withFinishedSignings(supabase, [read])) : []
     if (!order || !isDebitLinkableOrder(order)) return { ok: false, reason: 'order_not_linkable' }
 
     const { data: txData, error: txError } = await supabase

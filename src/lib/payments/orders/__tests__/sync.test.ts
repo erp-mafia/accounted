@@ -1045,7 +1045,9 @@ describe('syncPaymentOrderStatuses: the link sweep for orders without an invoice
       const result = await run()
 
       expect(result).toMatchObject({ checked: 1, moved: 0, linkedByDebit: 1, settledByDebit: 0, errors: 0 })
-      // Orders without an invoice from 14 days back to tomorrow, unlinked, at the bank.
+      // Orders without an invoice from 14 days back to tomorrow, unlinked, at the bank: an unsigned one only when the bank has not found it.
+      expect(db.findCalls('payment_orders', 'in')).toContainEqual(['status', ['awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed', 'submitted']])
+      expect(db.findCalls('payment_orders', 'or')).toEqual([['status.neq.submitted,provider_not_found_at.not.is.null']])
       expect(db.findCalls('payment_orders', 'gte')).toContainEqual(['requested_execution_date', '2026-10-16'])
       expect(db.findCalls('payment_orders', 'lte')).toContainEqual(['requested_execution_date', '2026-10-31'])
       expect(db.findCalls('payment_orders', 'is')).toEqual(

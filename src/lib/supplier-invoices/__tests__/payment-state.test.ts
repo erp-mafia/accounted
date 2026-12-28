@@ -50,6 +50,16 @@ const order = (status: string, day = '2026-12-20') => ({
     provider_error_code: null,
   },
 })
+/** The bank does not find the order's payment (isNotFoundAtBank). */
+const lostOrder = (status: string, day?: string) => {
+  const { batch, payment_order } = order(status, day)
+  return { batch, payment_order: { ...payment_order, not_found_at_bank: true as const } }
+}
+/** The bank calls it unsigned, and another payment of its signing was signed (payments/orders/maybe-signed.ts). */
+const maybeSignedOrder = () => {
+  const { batch, payment_order } = order('submitted')
+  return { batch, payment_order: { ...payment_order, maybe_signed: true as const } }
+}
 const file = { batch: { id: 'file-1', created_at: '2026-12-12T08:00:00Z' }, payment_order: null }
 const proof = (over: Partial<SupplierInvoicePaymentProof> = {}): SupplierInvoicePaymentProof => ({
   paid: null,
@@ -89,12 +99,17 @@ describe('supplierInvoicePaymentState: what each invoice says', () => {
     ['an order nobody signed', invoice({ open_payment: order('approved') }), undefined, 'Väntar på signering · betalningsdag 20 dec'],
     ['an unsigned order past due says so too', invoice({ status: 'overdue', due_date: '2026-12-03', open_payment: order('approved') }), undefined, 'Väntar på signering · betalningsdag 20 dec, förfallen sedan 3 dec'],
     ['at the bank and unsigned', invoice({ open_payment: order('submitted') }), undefined, 'Väntar på signering · betalningsdag 20 dec'],
+    ['at the bank, unsigned as it says, and signed with the others of its signing: nobody is to sign it', invoice({ open_payment: maybeSignedOrder() }), undefined, 'Kan vara signerad · betalningsdag 20 dec'],
     ['in its signing', invoice({ open_payment: order('awaiting_signature') }), undefined, 'Väntar på signering · betalningsdag 20 dec'],
     ['the other signatory is left', invoice({ open_payment: order('awaiting_second_signer') }), undefined, 'Väntar på signering · andra firmatecknaren, betalningsdag 20 dec'],
     ['signed, the bank is confirming', invoice({ open_payment: order('awaiting_signature') }), proof({ bank_confirming: true }), 'Betalas 20 dec · skickad till banken'],
     ['a payment file', invoice({ open_payment: file }), proof({ file_payment_day: '2026-12-18' }), 'Väntar på signering · i betalfil, betalningsdag 18 dec'],
     ['a payment file, its day unread', invoice({ open_payment: file }), undefined, 'Väntar på signering · i betalfil'],
     ['the bank has it', invoice({ open_payment: order('accepted') }), undefined, 'Betalas 20 dec · skickad till banken'],
+    ['the bank had it and does not find it', invoice({ open_payment: lostOrder('accepted') }), undefined, 'Hittas inte hos banken · går troligen ut ändå om den är signerad, betalningsdag 20 dec'],
+    ['the bank does not find it after its BankID', invoice({ open_payment: lostOrder('awaiting_signature') }), proof({ bank_confirming: true }), 'Hittas inte hos banken · går troligen ut ändå om den är signerad, betalningsdag 20 dec'],
+    ['the bank does not find it and nobody is known to have signed it', invoice({ status: 'overdue', due_date: '2026-12-03', open_payment: lostOrder('submitted', '2026-12-14') }), undefined, 'Hittas inte hos banken · går troligen ut ändå om den är signerad, betalningsdag 14 dec'],
+    ['executed after all', invoice({ open_payment: lostOrder('executed', '2026-12-14') }), undefined, 'Betald enligt banken 14 dec · bankraden kommer'],
     ['debited by the supplier', invoice({ auto_debit: true }), undefined, 'Betalas 20 dec · dras automatiskt'],
     ['paid by hand in the bank', invoice({ bank_entered_at: '2026-12-10T08:00:00Z' }), undefined, 'Betalas 20 dec · du betalar i banken'],
     ['executed, the bank row not matched', invoice({ status: 'overdue', due_date: '2026-12-14', open_payment: order('executed', '2026-12-14') }), undefined, 'Betald enligt banken 14 dec · bankraden kommer'],
@@ -136,6 +151,9 @@ describe('supplierInvoicePaymentState: what each invoice says', () => {
       'Overdue since 3 Dec · 13 days, no payment found in your accounts',
     )
     expect(says(invoice({ auto_debit: true }), undefined, { locale: 'en' })).toBe('To be paid 20 Dec · debited automatically')
+    expect(says(invoice({ open_payment: lostOrder('accepted') }), undefined, { locale: 'en' })).toBe(
+      'Not found at the bank · will probably go out anyway if it was signed, payment day 20 Dec',
+    )
     expect(
       says(invoice({ status: 'overdue', due_date: '2026-12-03' }), proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'stark' } }), { locale: 'en' }),
     ).toBe('Looks paid? · bank row 8 Dec, strong, overdue since 3 Dec')
@@ -254,6 +272,8 @@ describe('supplierInvoicePaymentState: the rules it composes', () => {
       invoice({ bank_entered_at: '2026-12-01T08:00:00Z', due_date: '2099-01-01' }),
       invoice({ open_payment: order('draft') }),
       invoice({ open_payment: order('accepted') }),
+      invoice({ open_payment: lostOrder('accepted') }),
+      invoice({ open_payment: lostOrder('submitted') }),
       invoice({ status: 'paid', remaining_amount: 0 }),
       invoice({ status: 'credited', remaining_amount: 0 }),
       invoice({ remaining_amount: 0 }),

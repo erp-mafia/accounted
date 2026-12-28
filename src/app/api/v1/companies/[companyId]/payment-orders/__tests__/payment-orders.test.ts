@@ -293,6 +293,27 @@ describe('GET /payment-orders', () => {
     ])
     expect(orders[0]).not.toHaveProperty('signing')
   })
+
+  it('tells a payment the bank does not find from one on its way, and when a person saw it in the online bank', async () => {
+    const lost = { status: 'accepted', provider_payment_id: 'op-1', provider_status_at: '2026-10-18T13:45:00Z', provider_not_found_at: '2026-10-18T14:00:00Z' }
+    client({
+      payment_orders: {
+        data: [
+          orderRow(lost),
+          orderRow({ ...lost, id: 'b2222222-2222-4222-8222-222222222222', seen_at_bank_at: '2026-10-19T08:00:00Z' }),
+          orderRow({ ...lost, id: 'b3333333-3333-4333-8333-333333333333', provider_status_at: '2026-10-18T14:15:00Z' }),
+        ],
+        error: null,
+      },
+    })
+    const orders = (await (await listOrders(request(BASE), companyParams)).json()).data.payment_orders
+    expect(orders.map((o: { not_found_at_bank: boolean; seen_at_bank_at: string | null }) => [o.not_found_at_bank, o.seen_at_bank_at])).toEqual([
+      [true, null],
+      [true, '2026-10-19T08:00:00Z'],
+      [false, null],
+    ])
+    expect(orders[0]).not.toHaveProperty('provider_not_found_at')
+  })
 })
 
 describe('GET /payment-orders/:id', () => {
@@ -404,6 +425,23 @@ describe('POST /payment-orders (prepare)', () => {
       recovery_hint: expect.stringContaining('details.suggested_cash_account_id'),
     })
     expect(c.calls.some((call) => call.table === 'rpc:create_payment_orders')).toBe(false)
+  })
+
+  it('409 when the bank does not find a payment of the same amount to the payee, with a person as the only way on', async () => {
+    client({
+      'rpc:create_payment_orders': {
+        data: null,
+        error: { code: '23514', message: 'the bank does not find a payment of the same amount to the same payee', details: null, hint: 'same_payment_not_found_at_bank' },
+      },
+    })
+    const res = await post({ supplier_invoice_ids: [INVOICE_A], cash_account_id: ACCOUNT_ID })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatchObject({
+      code: 'SAME_PAYMENT_NOT_FOUND_AT_BANK',
+      message: expect.stringContaining('internetbanken'),
+      message_en: expect.stringContaining('online bank'),
+      recovery_hint: expect.stringContaining('no API call does'),
+    })
   })
 
   it('PAYMENTS_UNAVAILABLE when no provider serves the company', async () => {

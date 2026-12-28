@@ -45,7 +45,7 @@ describe('GET /api/skatteverket/tax-payments/[period]/payment-file: the paying a
 
   it('pays the tax from the primary bank account, not the savings account invoices print', async () => {
     const { supabase } = createTableMockSupabase({
-      agi_declarations: { data: { id: 'agi-1', total_tax: 1000, total_avgifter: 500 } },
+      agi_declarations: [{ data: { id: 'agi-1', total_tax: 1000, total_avgifter: 500 } }, { data: [{ id: 'agi-1' }] }],
       companies: { data: { name: 'Test AB', org_number: '5566778899', entity_type: 'aktiebolag' } },
       // No company bankgiro: the bankgiro payee is then debited from the IBAN.
       company_settings: {

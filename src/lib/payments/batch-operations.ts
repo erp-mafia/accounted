@@ -18,6 +18,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
 import { ORE_TOLERANCE } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { decodeDefaultCursor, nextCursorFromPage } from '@/lib/api/v1/pagination'
@@ -384,8 +385,9 @@ export interface DownloadedBatchFile {
  * (file_generated_at, download_count). The file regenerates
  * deterministically from the stored rows: msg_id and created_at were fixed
  * at creation, so every download is byte-identical and the bank's duplicate
- * detection (keyed on MsgId) stays meaningful. The stamp is bookkeeping
- * about the batch, so a failed stamp never withholds the file.
+ * detection (keyed on MsgId) stays meaningful. No file without its stamp: the
+ * database refuses the stamp while the bank does not find a payment like one
+ * of the file's (SAME_PAYMENT_NOT_FOUND_AT_BANK), whenever the file was made.
  */
 export async function downloadPaymentBatchFile(
   ctx: OperationContext,
@@ -417,7 +419,7 @@ export async function downloadPaymentBatchFile(
   const rendered = renderSupplierPaymentBatchFile(batch, items as SupplierPaymentBatchItem[])
   const downloadCount = (batch.download_count ?? 0) + 1
 
-  await supabase
+  const { error: stampError } = await supabase
     .from('supplier_payment_batches')
     .update({
       file_generated_at: new Date().toISOString(),
@@ -425,6 +427,10 @@ export async function downloadPaymentBatchFile(
     })
     .eq('id', batchId)
     .eq('company_id', companyId)
+  if (stampError) {
+    const refused = hintedRefusalCode(stampError)
+    return refused ? { ok: false, code: refused } : { ok: false, code: 'INTERNAL_ERROR', error: stampError }
+  }
 
   return {
     ok: true,

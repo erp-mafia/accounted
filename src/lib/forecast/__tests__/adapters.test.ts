@@ -102,6 +102,8 @@ function order(overrides: Partial<PaymentOrderRow>): PaymentOrderRow {
     executed_at: null,
     matched_at: null,
     provider_payment_id: null,
+    provider_status_at: null,
+    provider_not_found_at: null,
     outcome_unknown_at: null,
     batch_id: null,
     signing: null,
@@ -330,11 +332,38 @@ describe('payment queue and supplier invoices', () => {
     expect(skattekontoPaymentsInFlight(queue.skattekontoOrders, null, now)).toBe(7500)
   })
 
+  it('keeps a payment the bank does not find as money leaving, whatever its signing says: it has probably left', () => {
+    const now = Date.parse('2026-10-28T10:00:00Z')
+    const lost = order({
+      id: 'lost',
+      purpose: 'skattekonto',
+      status: 'submitted',
+      supplier_invoice_id: null,
+      amount: 7500,
+      provider_payment_id: 'pay-lost',
+      provider_status_at: '2026-10-27T10:00:00Z',
+      provider_not_found_at: '2026-10-27T11:00:00Z',
+      batch_id: 'signing-lost',
+      signing: { status: 'failed', signing_started_at: '2026-10-27T09:59:00Z' },
+    })
+    const queue = paymentOrderFlows([lost], WINDOW, new Map(), now)
+    expect(queue.flows.map((f) => f.ref?.id)).toEqual(['lost'])
+    expect(skattekontoPaymentsInFlight(queue.skattekontoOrders, null, now)).toBe(7500)
+  })
+
+  it('marks a payment that may be signed though the bank calls it unsigned, which counts as leaving too', async () => {
+    const lost = { id: 'lost', batch_id: 'signing-1', status: 'accepted', provider_payment_id: 'pay-2', provider_status_at: '2026-10-27T10:00:00Z', provider_not_found_at: '2026-10-27T11:00:00Z' }
+    const live = ['signing-1', 'signing-2'].map((batch_id) => order({ id: batch_id, batch_id, status: 'submitted', provider_payment_id: `pay-${batch_id}` }))
+    const { supabase } = createTableMockSupabase({ payment_orders: [{ data: live }, { data: [] }, { data: [lost] }], payment_order_events: { data: [] } })
+    const orders = await loadPaymentOrders(supabase as never, 'company-1', TODAY)
+    expect(orders.filter((o) => o.maybe_signed).map((o) => o.id)).toEqual(['signing-1'])
+  })
+
   it('reads with every order on its way what tells a payment nobody signed at the bank: without it, the payment would count', async () => {
     const { supabase, findCalls } = createTableMockSupabase({ payment_orders: { data: [] } })
     await loadPaymentOrders(supabase as never, 'company-1', TODAY)
     const [live] = findCalls('payment_orders', 'select').map(([columns]) => String(columns))
-    for (const column of ['provider_payment_id', 'outcome_unknown_at', 'batch_id', 'signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)']) {
+    for (const column of ['provider_payment_id', 'provider_status_at', 'provider_not_found_at', 'outcome_unknown_at', 'batch_id', 'signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)']) {
       expect(live).toContain(column)
     }
   })

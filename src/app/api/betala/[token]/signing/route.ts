@@ -5,7 +5,7 @@ import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { startPaymentSigning, startSecondSignature } from '@/lib/payments/orders/signing'
 import { typedPersonalNumber, withSigningLinkToken } from '@/lib/payments/orders/signing-link-route'
-import { answerLinkPoll, answerLinkRestart, linkSigningNote, linkSigningToContinue } from '@/lib/payments/orders/signing-link-signing'
+import { answerLinkPoll, answerLinkRestart, linkFailureResponse, linkSigningNote, linkSigningToContinue } from '@/lib/payments/orders/signing-link-signing'
 import { loadSigningLinkBasket } from '@/lib/payments/orders/signing-links'
 
 // One bank call per payment (up to 100), a basket and BankID, as the session
@@ -55,7 +55,7 @@ export const POST = withSigningLinkToken<{ token: string }>('payment_signing.sta
       returnOrigin: await resolveRequestAppOrigin(request, { onLookupFailure: 'canonical' }),
       returnPath,
     })
-    if (!second.ok) return sessionFailureResponse(second, log, requestId)
+    if (!second.ok) return linkFailureResponse(second, log, requestId)
     if (second.dryRun) return NextResponse.json({ data: second.preview })
     return NextResponse.json({ data: second.data })
   }
@@ -83,7 +83,7 @@ export const POST = withSigningLinkToken<{ token: string }>('payment_signing.sta
   })
   if (!outcome.ok) {
     await note()
-    return sessionFailureResponse(outcome, log, requestId)
+    return linkFailureResponse(outcome, log, requestId)
   }
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
   await note(outcome.data.batch_id)

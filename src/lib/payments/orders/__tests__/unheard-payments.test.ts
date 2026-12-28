@@ -31,7 +31,10 @@ const salary = (id: string, payee: string, overrides: Row = {}): Row => ({
   cash_account_id: 'acct-1',
   end_to_end_id: `ACC${id}`,
   requested_execution_date: '2026-12-23',
+  provider_payment_id: `pay-${id}`,
   provider_status_at: '2026-12-24T08:45:00Z',
+  provider_not_found_at: null,
+  seen_at_bank_at: null,
   outcome_unknown_at: null,
   matched_transaction_id: null,
   created_at: '2026-12-15T09:00:00Z',
@@ -183,6 +186,115 @@ describe('listUnheardPayments: which payments are told', () => {
     for (const status of ['executed', 'cancelled', 'failed']) expect(await told([{ ...lost, status }])).toEqual([])
   })
 
+  describe('one the bank does not find', () => {
+    /** The bank answered about it a quarter ago, does not find it since, and is to pay it in the new year. */
+    const LOST = { provider_status_at: '2026-12-24T08:30:00Z', provider_not_found_at: '2026-12-24T08:45:00Z', requested_execution_date: '2027-01-05' }
+
+    it('is told at once, whatever it pays, apart from one that may never have been signed', async () => {
+      const orders = [
+        invoice('o1', 'Derome Bygg AB', LOST),
+        salary('o2', 'Anna', { ...LOST, status: 'awaiting_signature' }),
+        tax('o3', LOST),
+        other('expense_payout', 'o4', 'Bertil', LOST),
+        other('manual', 'o5', 'Bygg AB', LOST),
+        salary('o6', 'Cecilia', { ...LOST, status: 'submitted', signing: { status: 'failed' } }),
+        salary('o7', 'David', { ...LOST, status: 'awaiting_second_signer' }),
+        // The bank answers about these two again.
+        salary('o8', 'Eva', { ...LOST, provider_status_at: '2026-12-24T08:46:00Z' }),
+        salary('o9', 'Fredrik', { ...LOST, provider_not_found_at: '2026-12-20T08:45:00Z' }),
+      ]
+      expect(await told(orders)).toEqual([
+        ['not_found', ['Anna', 'Bertil', 'Bygg AB', 'Derome Bygg AB', 'Skatteverket']],
+        ['not_found_unsigned', ['Cecilia', 'David']],
+      ])
+    })
+
+    it('asks for nothing more once a person has seen it in the online bank, until its payment day has passed since', async () => {
+      const seen = (seenAt: string | null, day: string, lostAt = LOST.provider_not_found_at) =>
+        told([invoice('o1', 'Bygg AB', { ...LOST, provider_status_at: '2026-12-18T13:00:00Z', provider_not_found_at: lostAt, seen_at_bank_at: seenAt, requested_execution_date: day })])
+      const lostOnThe18th = '2026-12-18T14:00:00Z'
+      expect(await seen('2026-12-24T08:50:00Z', '2027-01-05')).toEqual([])
+      // It leaves today.
+      expect(await seen('2026-12-19T08:00:00Z', '2026-12-24', lostOnThe18th)).toEqual([])
+      // It should have left yesterday, and nobody has looked since.
+      expect(await seen('2026-12-19T08:00:00Z', '2026-12-23', lostOnThe18th)).toEqual([['not_found', ['Bygg AB']]])
+      expect(await seen('2026-12-23T08:00:00Z', '2026-12-23', lostOnThe18th)).toEqual([['not_found', ['Bygg AB']]])
+      expect(await seen('2026-12-24T08:00:00Z', '2026-12-23', lostOnThe18th)).toEqual([])
+      // Seen, found by the bank, and lost again.
+      expect(await seen('2026-12-19T08:00:00Z', '2027-01-05')).toEqual([['not_found', ['Bygg AB']]])
+    })
+
+    it('asks for the second signature it waits for once it has been seen, in the online bank: none is started here', async () => {
+      const waiting = (overrides: Row = {}) =>
+        told([salary('o1', 'Anna', { ...LOST, status: 'awaiting_second_signer', seen_at_bank_at: '2026-12-24T08:50:00Z', ...overrides })], { events: [viaApi('o1')] })
+      expect(await waiting()).toEqual([['second_signature_in_bank', ['Anna']]])
+      // Its day has passed: whether the money left, until somebody has looked since.
+      const day = { provider_not_found_at: '2026-12-18T14:00:00Z', provider_status_at: '2026-12-18T13:00:00Z', requested_execution_date: '2026-12-23' }
+      expect(await waiting({ ...day, seen_at_bank_at: '2026-12-19T08:00:00Z' })).toEqual([['not_found_unsigned', ['Anna']]])
+      expect(await waiting({ ...day, seen_at_bank_at: '2026-12-24T08:00:00Z' })).toEqual([])
+    })
+
+    it('is not told once its debit is booked as what it pays', async () => {
+      expect(await told([salary('o1', 'Anna', { ...LOST, requested_execution_date: '2026-12-23' })], onRun([debit('tx-1', 28291, '2026-12-23')]))).toEqual([])
+    })
+
+    it('is told also when its invoice needs no payment any more: it may leave as a second one, and holds up others until somebody has looked', async () => {
+      for (const status of ['paid', 'credited', 'reversed']) {
+        expect(await told([invoice('o1', 'Bygg AB', { ...LOST, supplier_invoice: { status } })])).toEqual([['not_found', ['Bygg AB']]])
+        // Found by the bank again, it is as any other of an invoice that needs none.
+        expect(await told([invoice('o1', 'Bygg AB', { ...LOST, provider_status_at: '2026-12-24T08:46:00Z', supplier_invoice: { status } })])).toEqual([])
+      }
+    })
+  })
+
+  describe('one signed together with a payment that was signed, or that the bank does not find', () => {
+    const LOST = { provider_status_at: '2026-12-24T08:30:00Z', provider_not_found_at: '2026-12-24T08:45:00Z', requested_execution_date: '2027-01-05' }
+
+    it('is asked about once its day has passed, though it reads unsigned: the bank may have paid it too', async () => {
+      const unsigned = (overrides: Row = {}) => salary('o2', 'Bertil', { status: 'submitted', signing: { status: 'failed' }, ...overrides })
+      const signed = salary('o1', 'Anna', { signed_at: '2026-12-15T09:30:00Z', requested_execution_date: '2027-01-05' })
+      expect(await told([signed, unsigned()])).toEqual([['day_passed', ['Bertil']]])
+      expect(await told([{ ...signed, signed_at: null }, unsigned()])).toEqual([])
+      const lost = salary('o1', 'Anna', LOST)
+      expect(await told([lost, unsigned()])).toEqual([
+        ['day_passed', ['Bertil']],
+        ['not_found', ['Anna']],
+      ])
+      expect(await told([lost, unsigned({ requested_execution_date: '2027-01-05' })])).toEqual([['not_found', ['Anna']]])
+      expect(await told([lost, unsigned({ batch_id: 'batch-2' })])).toEqual([['not_found', ['Anna']]])
+    })
+
+    it('is signed by the second signatory in the online bank: no signing with the other is started here', async () => {
+      const waiting = (id: string, payee: string, overrides: Row = {}) => salary(id, payee, { status: 'awaiting_second_signer', requested_execution_date: '2027-01-05', ...overrides })
+      expect(await told([waiting('o1', 'Anna'), waiting('o2', 'Bertil', LOST)], { events: ['o1', 'o2'].map(viaApi) })).toEqual([
+        ['not_found_unsigned', ['Bertil']],
+        ['second_signature_in_bank', ['Anna']],
+      ])
+    })
+
+    it('is signed nowhere once the other has been let go here, for the signature would cover it: the row says to cancel it', async () => {
+      const waiting = salary('o1', 'Anna', { status: 'awaiting_second_signer', requested_execution_date: '2027-01-05' })
+      const letGo = salary('o2', 'Bertil', { status: 'cancelled', provider_status: 'PATC' })
+      expect(await told([waiting, letGo], { events: [viaApi('o1')] })).toEqual([['second_signature_let_go', ['Anna']]])
+      // Ended by the bank, it is in no basket any more.
+      expect(await told([waiting, { ...letGo, provider_status: 'CANC' }], { events: [viaApi('o1')] })).toEqual([['second_signature', ['Anna']]])
+      // Said before all else that is known of it, such as that its day has passed.
+      expect(await told([{ ...waiting, requested_execution_date: '2026-12-23' }, letGo], { events: [viaApi('o1')] })).toEqual([['second_signature_let_go', ['Anna']]])
+    })
+
+    it('nor is one the bank does not find, which can not be cancelled: the row says to answer about it, and once it is seen there to remove it', async () => {
+      const waiting = salary('o1', 'Anna', { status: 'awaiting_second_signer', ...LOST })
+      const letGo = salary('o2', 'Bertil', { status: 'cancelled', provider_status: 'PATC' })
+      const events = [viaApi('o1')]
+      expect(await told([waiting, letGo], { events })).toEqual([['second_signature_let_go_not_found', ['Anna']]])
+      const seen = { ...waiting, seen_at_bank_at: '2026-12-24T08:50:00Z' }
+      expect(await told([seen, letGo], { events })).toEqual([['second_signature_let_go_seen', ['Anna']]])
+      // Its payment day has passed since: whether it is still there is asked again.
+      const before = { ...seen, requested_execution_date: '2026-12-23', seen_at_bank_at: '2026-12-22T08:50:00Z', provider_not_found_at: '2026-12-22T08:45:00Z', provider_status_at: '2026-12-22T08:30:00Z' }
+      expect(await told([before, letGo], { events })).toEqual([['second_signature_let_go_not_found', ['Anna']]])
+    })
+  })
+
   it('takes a payment whose BankID finished for signed while the bank confirms it, and no other that nobody has signed', async () => {
     const unsigned = (id: string, status: string, signing: string, overrides: Row = {}) => salary(id, id, { status, signing: { status: signing }, ...overrides })
     const silent = { provider_status_at: '2026-12-07T10:00:00Z' }
@@ -190,8 +302,8 @@ describe('listUnheardPayments: which payments are told', () => {
       unsigned('confirming', 'awaiting_signature', 'signed'),
       unsigned('in BankID', 'awaiting_signature', 'awaiting_signature'),
       // Told as "signerades aldrig", and asked for as Signera igen (failed-payments.ts, unsigned-payments.ts).
-      unsigned('stopped', 'submitted', 'failed', silent),
-      unsigned('to sign again', 'submitted', 'created', silent),
+      unsigned('stopped', 'submitted', 'failed', { ...silent, batch_id: 'batch-2' }),
+      unsigned('to sign again', 'submitted', 'created', { ...silent, batch_id: 'batch-3' }),
       ...['draft', 'approved', 'executed', 'rejected', 'cancelled', 'failed'].map((status) => unsigned(status, status, 'signed', silent)),
     ]
     expect(await told(orders)).toEqual([['day_passed', ['confirming']]])

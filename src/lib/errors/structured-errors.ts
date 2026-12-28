@@ -9559,12 +9559,12 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
   SI_BANK_PAYMENT_UNDER_WAY: {
     httpStatus: 409,
     message_sv:
-      'Fakturan har redan en betalning via banken som är signerad eller signeras just nu, och banken genomför den ändå. Har pengarna redan lämnat kontot: koppla bankraden till fakturan under Transaktioner. Har fakturan betalats på annat sätt eller ska krediteras: avbryt betalningen under Betalningar först.',
+      'Fakturan har redan en betalning via banken som är eller kan vara signerad, och då genomför banken den ändå. Har pengarna redan lämnat kontot: koppla bankraden till fakturan under Transaktioner. Har fakturan betalats på annat sätt eller ska krediteras: avbryt betalningen under Betalningar först. Hittar banken inte betalningen går den troligen ut ändå: kolla i internetbanken och svara under Betalningar, Hantera.',
     message_en:
-      'The invoice already has a bank payment that is signed or being signed, and the bank will still execute it. If the money has already left the account, match the bank row to the invoice under Transactions. If the invoice was paid another way or is to be credited, cancel that payment under Payments first.',
+      'The invoice already has a bank payment that is or may be signed, and then the bank will still execute it. If the money has already left the account, match the bank row to the invoice under Transactions. If the invoice was paid another way or is to be credited, cancel that payment under Payments first. If the bank cannot find the payment, it will probably go out anyway: look in the online bank and answer under Payments, Settle.',
     remediation: {
       description:
-        'details.payment_order_id is the open bank payment and details.requested_execution_date the day the bank pays it. Once the money has left, the bank refuses a cancel: match the bank row to the invoice (POST /api/transactions/{id}/match-supplier-invoice, with storno_existing on a row already booked as a verifikat), or wait for the status sync, which lifts this refusal when the bank reports the payment executed. Before that, leave the invoice alone and let that payment settle it when its debit is matched, or cancel the payment order first (POST /api/payments/orders/{id}/cancel; the bank must confirm) and then record the other payment, link the verifikat or credit the invoice.',
+        'details.payment_order_id is the open bank payment and details.requested_execution_date the day the bank pays it. Once the money has left, the bank refuses a cancel: match the bank row to the invoice (POST /api/transactions/{id}/match-supplier-invoice, with storno_existing on a row already booked as a verifikat), or wait for the status sync, which lifts this refusal when the bank reports the payment executed. Before that, leave the invoice alone and let that payment settle it when its debit is matched, or cancel the payment order first (POST /api/payments/orders/{id}/cancel; the bank must confirm) and then record the other payment, link the verifikat or credit the invoice. With details.not_found_at_bank true the bank does not find that payment, and it has probably left all the same: a cancel does not stop it, so record no other payment. A person looks in the online bank and answers in Accounted (Betalningar, Hantera).',
     },
   },
   SI_PAID_PERIOD_LOCKED: {
@@ -11645,9 +11645,9 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_RUN_IN_BANK_PAYMENT: {
     httpStatus: 409,
     message_sv:
-      'Lönen betalas via banken. Avbryt betalningarna under Betalningar först, annars betalas lönen ut två gånger.',
+      'Lönen betalas via banken. Avbryt betalningarna under Betalningar först, annars betalas lönen ut två gånger. Hittar banken inte en av dem går den troligen ut ändå: kolla i internetbanken och svara under Betalningar, Hantera.',
     message_en:
-      'The salaries are being paid through the bank. Cancel those payments under Payments first, or the salaries are paid twice.',
+      'The salaries are being paid through the bank. Cancel those payments under Payments first, or the salaries are paid twice. If the bank cannot find one of them, it will probably go out anyway: look in the online bank and answer under Payments, Settle.',
   },
   // A correction whose earlier bank payment ended without paying, and nobody
   // has said how much the employee has got (lib/salary/payment/payable.ts: earlierPayUnknown).
@@ -17211,7 +17211,7 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_en: 'The payment is not signed at the bank and will not be paid without a signature. The bank still refused the cancellation, usually because a BankID signing was started and has not expired yet. Try again in half an hour: if the bank still refuses, you can release the payment here.',
     remediation: {
       description:
-        'Nothing was paid: the bank holds the payment unsigned (provider_status RCVD or PDNG) and refused the cancel. The order is unchanged. With details.releasable false, retry the cancel in half an hour. With details.releasable true, a person can release it in Accounted (Betalningar, Släpp betalningen): the order is cancelled there, and the bank keeps an unsigned payment it never executes.',
+        'The bank holds the payment unsigned (provider_status RCVD or PDNG) and refused the cancel: nothing is paid without a signature. The order is unchanged. With details.releasable false, retry the cancel in half an hour. With details.may_be_signed true, another payment of the same signing was signed or is not found by the bank, so this one may be paid after all: do not prepare a new payment, and retry from details.releasable_from (null while another payment of the signing waits for its second signature). With details.releasable true, a person can release it in Accounted (Betalningar, Släpp betalningen), with details.may_be_signed true only after a look in the online bank: the order is cancelled there, and the bank keeps an unsigned payment it never executes.',
     },
   },
   // The bank did not confirm the cancel of a payment it reports unsigned in a
@@ -17234,25 +17234,45 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   },
   // The bank answers "not found" to the cancel, and no read shows the payment
   // (cancelPaymentOrder in lib/payments/orders/lifecycle.ts): no proof that it
-  // is not paid, so the order is kept.
+  // is not paid, so the order is kept and marked (isNotFoundAtBank).
   PAYMENT_CANCEL_NOT_FOUND_AT_BANK: {
     httpStatus: 409,
-    message_sv: 'Banken svarar att den inte hittar betalningen. Det visar inte att den är stoppad: har den signerats kan den redan vara betald eller betalas senare. Därför ligger den kvar här. Gör ingen ny betalning förrän du har kontrollerat i internetbanken att den inte finns bland kommande eller genomförda betalningar, och försök makulera igen senare.',
-    message_en: 'The bank answers that it cannot find the payment. That does not show that it is stopped: if it was signed, it may already be paid or be paid later. So it stays here. Do not make a new payment until you have checked in the online bank that it is not among the upcoming or completed payments, and try the cancellation again later.',
+    message_sv: 'Banken hittar inte betalningen, så den går inte att avbryta här. Är den signerad går den troligen ut ändå. Gör ingen ny betalning på samma belopp innan du har kollat i internetbanken: syns den inte där före betalningsdagen kan den ändå gå ut. Svara sedan under Betalningar (Hantera).',
+    message_en: 'The bank cannot find the payment, so it cannot be cancelled here. If it was signed, it will probably go out anyway. Do not make a new payment of the same amount before you have looked in the online bank: even if it does not show there before the payment date, it may still go out. Then answer under Payments (Settle).',
     remediation: {
       description:
-        'The order is unchanged and still counts as a payment in progress. "Not found" (details.provider_code PAYMENT_NOT_FOUND) is no confirmation of a cancel: a bank has answered it about payments of a finished BankID signing. Never prepare a replacement on this answer. Call the cancel again later, with a new Idempotency-Key (the same key answers this refusal again without asking the bank); a person checks upcoming and completed payments in the online bank meanwhile.',
+        'The order still counts as a payment in progress, now with not_found_at_bank true. "Not found" (details.provider_code PAYMENT_NOT_FOUND) is no confirmation of a cancel: a bank has answered it about payments of a finished BankID signing and paid them. Never prepare a replacement on this answer, and do not retry the cancel as a way round it. A person looks in the online bank and answers in Accounted (Betalningar, Hantera); no API call does.',
     },
+  },
+  // The database refuses a payment like one the bank does not find while nobody
+  // has looked (migration 20261229072000): the same amount to the same payee, by
+  // a bank payment or a payment file, whoever or whatever asks for it.
+  SAME_PAYMENT_NOT_FOUND_AT_BANK: {
+    httpStatus: 409,
+    message_sv: 'Banken hittar inte en tidigare betalning på samma belopp till samma mottagare, och den går troligen ut ändå. Kolla i internetbanken och svara under Betalningar innan du gör en ny: välj Hantera på betalningen som är märkt Hittas inte hos banken.',
+    message_en: 'The bank cannot find an earlier payment of the same amount to the same payee, and it will probably go out anyway. Look in the online bank and answer under Payments before you make a new one: choose Settle on the payment marked Not found at the bank.',
+    remediation: {
+      description:
+        'Nothing was created. The money of the earlier payment (not_found_at_bank true on GET /payment-orders) has probably left, so a new one would pay twice. Only a person can answer, in Accounted (Betalningar, Hantera), after looking in the online bank; no API call does. The same request goes through once they have, over REST with a new Idempotency-Key (the old one may answer with this refusal). Do not suggest paying it another way meanwhile.',
+    },
+  },
+  // Signera igen and the second signature read each payment first (signing.ts):
+  // one the bank does not find holds the signing, whose others may be signed
+  // with it (heldAsMaybeSigned in lifecycle.ts), and is not a refusal.
+  PAYMENT_NOT_FOUND_AT_BANK: {
+    httpStatus: 409,
+    message_sv: 'Banken hittar inte en av betalningarna. Är den signerad går den troligen ut ändå, och då är de andra i samma signering också signerade. Därför startas ingen ny signering. Kolla i internetbanken och svara under Betalningar: välj Hantera på betalningen som är märkt Hittas inte hos banken.',
+    message_en: 'The bank cannot find one of the payments. If it was signed, it will probably go out anyway, and then the others in the same signing were signed too. So no new signing is started. Look in the online bank and answer under Payments: choose Settle on the payment marked Not found at the bank.',
   },
   // resolvePaymentOrder (lib/payments/orders/lifecycle.ts): the same answer to
   // a person who says that the payment is not at the bank.
   PAYMENT_RELEASE_NEEDS_BANK_CHECK: {
     httpStatus: 409,
-    message_sv: 'Banken har inte bekräftat att betalningen är stoppad. Har den signerats kan den redan vara betald eller betalas senare. Därför ligger den kvar här. Gör ingen ny betalning. Kontrollera i internetbanken, tidigast två veckor efter betalningsdagen och bankens senaste svar, att den inte finns bland kommande, genomförda eller osignerade betalningar.',
-    message_en: 'The bank has not confirmed that the payment is stopped. If it was signed, it may already be paid or be paid later. So it stays here. Do not make a new payment. Check in the online bank, at the earliest two weeks after the payment day and the last answer from the bank, that it is not among the upcoming, completed or unsigned payments.',
+    message_sv: 'Banken har inte bekräftat att betalningen är stoppad. Är den signerad kan den redan vara betald eller betalas senare. Därför ligger den kvar här. Gör ingen ny betalning. Kolla i internetbanken när betalningsdagen har passerat, och svara igen om den då inte finns bland kommande, genomförda eller osignerade betalningar.',
+    message_en: 'The bank has not confirmed that the payment is stopped. If it was signed, it may already be paid or be paid later. So it stays here. Do not make a new payment. Look in the online bank once the payment day has passed, and answer again if it is not among the upcoming, completed or unsigned payments then.',
     remediation: {
       description:
-        'The order is unchanged and still counts as a payment in progress. The person may let it go from details.releasable_from (more than two weeks after the payment day, the last answer from the bank and the last BankID start), with checked_online_bank true, when the payment is in none of those lists in the online bank. A supplier invoice that the online bank shows as paid is settled with resolution paid instead.',
+        'The order is unchanged and still counts as a payment in progress. The person may let it go from details.releasable_from, with checked_online_bank true, when the payment is in none of those lists in the online bank: from the bank day after the payment day (or after the last answer from the bank or the last BankID start, when later) for one the bank answers that it does not find, and more than two weeks after them when no bank can be asked, or the bank gives no answer any more about one it did not find. One the online bank shows is answered with resolution at_bank, and a supplier invoice it shows as paid is settled with resolution paid.',
     },
   },
   PAYMENT_ORDER_AT_BANK: {
@@ -17264,6 +17284,10 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Betalningen kan inte avgöras på det sättet i sitt nuvarande läge. Ladda om sidan.',
     message_en: 'The payment cannot be resolved that way in its current state. Reload the page.',
+    remediation: {
+      description:
+        'With details.signing_status awaiting_second_signer another payment of the same signing still waits for its second signature, which signs this one too: that one is cancelled or settled first, and then the person answers again.',
+    },
   },
   PAYMENT_ORDER_PAYMENT_NOT_FOUND: {
     httpStatus: 404,
@@ -17978,8 +18002,15 @@ const PAYMENT_SIGNING_LINKS: Record<string, StructuredErrorEntry> = {
   // PAYMENT_SIGNING_NOT_REPEATABLE for the signer on the link, who has no login and no Betalningar.
   PAYMENT_SIGNING_LINK_NOT_REPEATABLE: {
     httpStatus: 409,
-    message_sv: 'Betalningen kan inte signeras igen, och utan signering betalar banken inget. Be den som skickade länken att avbryta betalningen och göra en ny.',
-    message_en: 'The payment cannot be signed again, and without a signature the bank pays nothing. Ask the sender of the link to cancel the payment and make a new one.',
+    message_sv: 'Betalningen kan inte signeras igen, och utan signering betalar banken inget. Signera den inte i internetbanken heller. Be den som skickade länken att avbryta betalningen och göra en ny.',
+    message_en: 'The payment cannot be signed again, and without a signature the bank pays nothing. Do not sign it in the online bank either. Ask the sender of the link to cancel the payment and make a new one.',
+  },
+  // PAYMENT_NOT_FOUND_AT_BANK and SAME_PAYMENT_NOT_FOUND_AT_BANK behind the
+  // signing link: only a person with a login can answer them.
+  PAYMENT_SIGNING_LINK_NOT_FOUND_AT_BANK: {
+    httpStatus: 409,
+    message_sv: 'Banken hittar inte en av betalningarna, eller en tidigare på samma belopp till samma mottagare. Är den signerad går den troligen ut ändå, så inget signeras här nu. Be den som skickade länken att kolla i internetbanken och svara under Betalningar.',
+    message_en: 'The bank cannot find one of the payments, or an earlier one of the same amount to the same payee. If it was signed, it will probably go out anyway, so nothing is signed here now. Ask the sender of the link to look in the online bank and answer under Payments.',
   },
   PAYMENT_SIGNING_LINK_NOT_FOUND: {
     httpStatus: 404,

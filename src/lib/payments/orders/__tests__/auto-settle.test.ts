@@ -10,7 +10,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import type { Logger } from '@/lib/logger'
 import { TargetPeriodLockedError } from '@/lib/bookkeeping/errors'
 import type { CreateJournalEntryInput } from '@/types'
@@ -372,12 +372,22 @@ describe('loadOpenPaymentOrders', () => {
 
     expect(orders.map((o) => o.id)).toEqual([ARCIM.orderId])
     expect(db.findCalls('payment_orders', 'eq')).toContainEqual(['company_id', ARCIM.companyId])
-    // The settleable statuses and awaiting_signature, for an order without an
-    // invoice whose signing finished while the bank still answers RCVD (link-by-debit.test.ts).
-    expect(db.findCalls('payment_orders', 'in')).toContainEqual(['status', ['awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed']])
+    // The settleable statuses and, for an order without an invoice, awaiting_signature
+    // (its signing finished while the bank still answers RCVD) and submitted when the
+    // bank does not find it or it may be signed all the same: link-by-debit.test.ts.
+    expect(db.findCalls('payment_orders', 'in')).toContainEqual(['status', ['awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed', 'submitted']])
     expect(db.findCalls('payment_orders', 'is')).toContainEqual(['supplier_invoice_payment_id', null])
     expect(db.findCalls('payment_orders', 'not')).toContainEqual(['provider_payment_id', 'is', null])
     expect(db.findCalls('payment_orders', 'gte')).toEqual([['created_at', '2026-08-14T12:00:00.000Z']])
+  })
+
+  it('reads a signed order however many older ones nobody signed there are', async () => {
+    const unsigned = Array.from({ length: 1100 }, (_, i) =>
+      arcimOrder({ id: `unsigned-${String(i).padStart(4, '0')}`, status: 'submitted', batch_id: null, signed_at: null, created_at: '2026-10-01T08:00:00Z' }),
+    )
+    const { supabase } = createRowsMockSupabase({ payment_orders: [...unsigned, arcimOrder()] as unknown as Record<string, unknown>[] })
+    const orders = await loadOpenPaymentOrders(supabase as unknown as SupabaseClient, ARCIM.companyId, new Date('2026-10-13T12:00:00Z'))
+    expect(orders.map((o) => o.id)).toEqual([ARCIM.orderId])
   })
 
   it('answers an empty list when the read fails', async () => {

@@ -54,6 +54,8 @@ export const SUPPLIER_INVOICE_PAYMENT_STATES = [
   'looks_booked',
   'awaiting_approval',
   'awaiting_signature',
+  'not_found_at_bank',
+  'maybe_signed',
   'scheduled',
   'at_payment_provider',
   'paid_per_bank',
@@ -70,6 +72,11 @@ export const SUPPLIER_INVOICE_PAYMENT_STATES = [
  * - to_pay: money is owed and nothing is on its way.
  * - awaiting_approval, awaiting_signature: a bank payment order waits for a
  *   person here, or at the bank, or a payment file has to be signed there.
+ * - not_found_at_bank: the bank does not find the bank payment order that pays
+ *   it (isNotFoundAtBank). The money has probably left, or leaves on `date`,
+ *   all the same: a person looks in the online bank and answers on Betalningar.
+ * - maybe_signed: the bank payment order that pays it may be signed, though the
+ *   bank says that it is not (maybe-signed.ts), and is then paid on `date`.
  * - scheduled: it is paid on `date`, by `channel`.
  * - at_payment_provider: a connected payment provider holds it, to be paid
  *   there (channel payment_provider); no other payment is made of it.
@@ -247,6 +254,8 @@ export function supplierInvoicePaymentState(
   if (order && (marker === 'bank_payment' || marker === 'bank_payment_unsigned')) {
     const covered = { date: order.requested_execution_date, remaining, channel: 'bank_order' as const }
     if (order.status === 'executed') return state('paid_per_bank', covered)
+    if (order.not_found_at_bank) return state('not_found_at_bank', covered)
+    if (order.maybe_signed) return state('maybe_signed', covered)
     if (order.status === 'accepted' || proof?.bank_confirming) return state('scheduled', covered)
     // Everything else is unsigned: here, or in a signing at the bank.
     if (paymentOrderWaitsFor(order) === 'approval') return state('awaiting_approval', { ...covered, days_late: late })
@@ -347,6 +356,8 @@ const TONES: Record<SupplierInvoicePaymentStateCode, SupplierInvoicePaymentTone>
   to_pay: 'plain',
   awaiting_approval: 'waits',
   awaiting_signature: 'waits',
+  not_found_at_bank: 'waits',
+  maybe_signed: 'waits',
   partially_paid: 'plain',
   scheduled: 'plain',
   at_payment_provider: 'plain',

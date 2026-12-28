@@ -1,7 +1,9 @@
 /**
  * The bank payment that will pay a supplier invoice unless someone cancels
  * it: an order signed, or being signed, with BankID
- * (SIGNED_PAYMENT_ORDER_STATUSES).
+ * (SIGNED_PAYMENT_ORDER_STATUSES), one the bank does not find
+ * (isNotFoundAtBank), or one that may be signed whatever the bank last said of
+ * it (maybe-signed.ts): those have probably left whatever they read here.
  *
  * While one exists, every door that settles or closes the invoice some other
  * way pays the supplier twice, because the bank still executes the signed
@@ -22,7 +24,8 @@
  *     warned before confirming instead (checkBankHeldPayments below);
  *   - a draft or approved order: never sent (the database cancels it when the
  *     invoice is paid);
- *   - an unsigned one: never executes (the status sync cancels it at the bank);
+ *   - any other unsigned one: never executes (the status sync cancels it at
+ *     the bank);
  *   - an executed one: settled by the payment that records it, so marking it
  *     paid by hand is one of the ways its debit gets booked.
  */
@@ -34,15 +37,29 @@ import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { formatCurrency } from '@/lib/utils'
 import {
   BANK_PAYMENT_CHECK_FAILED_WARNING,
+  NOT_FOUND_BANK_PAYMENT_WARNING,
   SIGNED_BANK_PAYMENT_WARNING,
   UNSIGNED_BANK_PAYMENT_WARNING,
 } from './bank-held-codes'
-import { BANK_HELD_PAYMENT_ORDER_STATUSES, SIGNED_PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from './status'
+import {
+  BANK_HELD_PAYMENT_ORDER_STATUSES,
+  embeddedStatusOf,
+  isBankConfirming,
+  isFullySigned,
+  isNotFoundAtBank,
+  SIGNED_PAYMENT_ORDER_STATUSES,
+  type EmbeddedStatus,
+  type NotFoundAtBankFields,
+  type PaymentOrderStatus,
+} from './status'
+import { maybeSignedOrders } from './maybe-signed'
 
 export interface SignedBankPayment {
   id: string
   status: string
   requested_execution_date: string | null
+  /** The bank does not find it (isNotFoundAtBank): a cancel does not stop it. */
+  not_found_at_bank: boolean
 }
 
 export async function findSignedBankPayment(
@@ -52,15 +69,19 @@ export async function findSignedBankPayment(
 ): Promise<SignedBankPayment | null> {
   const { data, error } = await supabase
     .from('payment_orders')
-    .select('id, status, requested_execution_date')
+    .select('id, status, batch_id, requested_execution_date, provider_payment_id, provider_status_at, provider_not_found_at')
     .eq('company_id', companyId)
     .eq('supplier_invoice_id', supplierInvoiceId)
-    .in('status', [...SIGNED_PAYMENT_ORDER_STATUSES])
+    .in('status', [...BANK_HELD_PAYMENT_ORDER_STATUSES])
     .order('created_at', { ascending: false })
-    .limit(1)
   if (error) throw error
-  const row = ((data ?? []) as SignedBankPayment[])[0]
-  return row ?? null
+  const held = (data ?? []) as Array<SignedBankPayment & NotFoundAtBankFields & { batch_id: string | null }>
+  let row = held.find((order) => SIGNED_PAYMENT_ORDER_STATUSES.has(order.status as PaymentOrderStatus) || isNotFoundAtBank(order))
+  if (!row) {
+    const maybeSigned = await maybeSignedOrders(supabase, companyId, held)
+    row = held.find((order) => maybeSigned.has(order.id))
+  }
+  return row ? { id: row.id, status: row.status, requested_execution_date: row.requested_execution_date, not_found_at_bank: isNotFoundAtBank(row) } : null
 }
 
 /** The refusal's details: which payment, where it stands and when the bank pays it. */
@@ -69,6 +90,7 @@ export function signedBankPaymentDetails(payment: SignedBankPayment): Record<str
     payment_order_id: payment.id,
     payment_order_status: payment.status,
     requested_execution_date: payment.requested_execution_date,
+    not_found_at_bank: payment.not_found_at_bank,
   }
 }
 
@@ -80,22 +102,30 @@ export interface BankHeldPayment {
   payment_order_id: string
   status: PaymentOrderStatus
   /**
-   * Signed, or being signed: the bank pays it on requested_execution_date
+   * Signed, being signed, or maybe signed whatever the bank last said of it
+   * (maybe-signed.ts): the bank pays it on requested_execution_date
    * unless it is cancelled there. False for an unsigned one: nothing leaves
    * without a signature, and once its invoice no longer needs paying the
    * status sync asks the bank to cancel it.
    */
   signed: boolean
+  /** Its BankID finished and the bank has not confirmed it (isBankConfirming): it has every signature, whatever its status says. */
+  bank_confirming: boolean
+  /** The bank does not find it (isNotFoundAtBank): it has probably left, or leaves, all the same. */
+  not_found_at_bank: boolean
   requested_execution_date: string
   amount: number
   currency: string
   payee_name: string
 }
 
-interface BankHeldPaymentRow {
+interface BankHeldPaymentRow extends NotFoundAtBankFields {
   id: string
+  batch_id: string | null
   supplier_invoice_id: string
   status: PaymentOrderStatus
+  outcome_unknown_at: string | null
+  signing: EmbeddedStatus
   requested_execution_date: string
   amount: number | string
   currency: string
@@ -123,7 +153,7 @@ export async function findBankHeldPayments(
     supabase
       .from('payment_orders')
       .select(
-        'id, supplier_invoice_id, status, requested_execution_date, amount, currency, payee_name, supplier_invoice:supplier_invoices(supplier_invoice_number)',
+        'id, batch_id, supplier_invoice_id, status, provider_payment_id, provider_status_at, provider_not_found_at, outcome_unknown_at, requested_execution_date, amount, currency, payee_name, signing:payment_order_batches!fk_payment_orders_batch(status), supplier_invoice:supplier_invoices(supplier_invoice_number)',
       )
       .eq('company_id', companyId)
       .in('supplier_invoice_id', slice)
@@ -131,8 +161,9 @@ export async function findBankHeldPayments(
       .order('created_at', { ascending: false }),
   )
   if (error) throw error
+  const maybeSigned = await maybeSignedOrders(supabase, companyId, data)
   for (const row of data) {
-    const signed = SIGNED_PAYMENT_ORDER_STATUSES.has(row.status)
+    const signed = SIGNED_PAYMENT_ORDER_STATUSES.has(row.status) || maybeSigned.has(row.id)
     const kept = held.get(row.supplier_invoice_id)
     if (kept && (kept.signed || !signed)) continue
     const invoice = Array.isArray(row.supplier_invoice) ? (row.supplier_invoice[0] ?? null) : row.supplier_invoice
@@ -142,6 +173,8 @@ export async function findBankHeldPayments(
       payment_order_id: row.id,
       status: row.status,
       signed,
+      bank_confirming: isBankConfirming(row, embeddedStatusOf(row.signing)),
+      not_found_at_bank: isNotFoundAtBank(row),
       requested_execution_date: row.requested_execution_date,
       amount: Number(row.amount),
       currency: row.currency,
@@ -159,7 +192,7 @@ export async function findBankHeldPayments(
  */
 export type BankHeldPaymentVia = 'bank_row' | 'other'
 
-export { BANK_PAYMENT_CHECK_FAILED_WARNING, SIGNED_BANK_PAYMENT_WARNING, UNSIGNED_BANK_PAYMENT_WARNING }
+export { BANK_PAYMENT_CHECK_FAILED_WARNING, NOT_FOUND_BANK_PAYMENT_WARNING, SIGNED_BANK_PAYMENT_WARNING, UNSIGNED_BANK_PAYMENT_WARNING }
 
 /**
  * A warning about a payment the bank holds, naming the order and its invoice,
@@ -176,8 +209,11 @@ export interface BankHeldPaymentWarning extends OperationWarning {
  * What a person or an agent is told about a payment the bank holds, before
  * the invoice is paid or closed another way: a warning, never a refusal. One
  * sentence in each language, for the API's warnings and the dialogs alike.
- * "Signed or being signed", as the refusal SI_BANK_PAYMENT_UNDER_WAY says it:
- * awaiting_signature and awaiting_second_signer are not fully signed yet.
+ * "Is or may be signed", as the refusal SI_BANK_PAYMENT_UNDER_WAY says it:
+ * one in a BankID, and one that may be signed whatever the bank says
+ * (maybe-signed.ts), are not known to be.
+ * One the bank does not find is told apart, signed or not: a cancel does not
+ * stop it, so the way out is to look in the online bank.
  */
 export function bankHeldPaymentWarning(payment: BankHeldPayment, via: BankHeldPaymentVia): BankHeldPaymentWarning {
   const ids = { payment_order_id: payment.payment_order_id, supplier_invoice_id: payment.supplier_invoice_id }
@@ -185,6 +221,17 @@ export function bankHeldPaymentWarning(payment: BankHeldPayment, via: BankHeldPa
   const number = payment.supplier_invoice_number?.trim()
   const invoiceSv = number ? `Leverantörsfaktura ${number}` : 'Fakturan'
   const invoiceEn = number ? `Supplier invoice ${number}` : 'The invoice'
+  if (payment.not_found_at_bank) {
+    const signed = isFullySigned(payment)
+    const lostSv = `${invoiceSv} har en betalning på ${amount} som banken inte hittar, med betalningsdag ${payment.requested_execution_date}. ${signed ? 'Den går troligen ut ändå' : 'Är den signerad går den troligen ut ändå'}.`
+    const lostEn = `${invoiceEn} has a payment of ${amount} that the bank cannot find, with payment date ${payment.requested_execution_date}. ${signed ? 'It will probably go out anyway' : 'If it was signed, it will probably go out anyway'}.`
+    return {
+      code: NOT_FOUND_BANK_PAYMENT_WARNING,
+      message_sv: `${lostSv} ${via === 'bank_row' ? 'Är den här bankraden inte den betalningen: kolla' : 'Kolla'} i internetbanken och svara under Betalningar, Hantera.`,
+      message_en: `${lostEn} ${via === 'bank_row' ? 'If this bank row is not that payment, look' : 'Look'} in the online bank and answer under Payments, Settle.`,
+      ...ids,
+    }
+  }
   if (!payment.signed) {
     return {
       code: UNSIGNED_BANK_PAYMENT_WARNING,
@@ -194,8 +241,8 @@ export function bankHeldPaymentWarning(payment: BankHeldPayment, via: BankHeldPa
     }
   }
   const date = payment.requested_execution_date
-  const signedSv = `${invoiceSv} har en betalning på ${amount} via banken som är signerad eller signeras just nu, med betalningsdag ${date}.`
-  const signedEn = `${invoiceEn} has a bank payment of ${amount} that is signed or being signed, with payment date ${date}.`
+  const signedSv = `${invoiceSv} har en betalning på ${amount} via banken som är eller kan vara signerad, med betalningsdag ${date}.`
+  const signedEn = `${invoiceEn} has a bank payment of ${amount} that is or may be signed, with payment date ${date}.`
   return via === 'bank_row'
     ? {
         code: SIGNED_BANK_PAYMENT_WARNING,
