@@ -3,9 +3,10 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 import type { Logger } from '@/lib/logger'
 
 const mocks = vi.hoisted(() => ({
-  post: vi.fn(),
-  link: vi.fn(),
-  reverse: vi.fn(async (..._args: unknown[]): Promise<'reversed' | 'stands'> => 'reversed'),
+  postable: vi.fn(async (..._args: unknown[]) => {}),
+  draft: vi.fn(),
+  commit: vi.fn(),
+  after: vi.fn(async (..._args: unknown[]) => null),
   lock: vi.fn(async (..._args: unknown[]): Promise<Record<string, unknown>> => ({ locked: false, fiscal_period_id: 'fp-1' })),
   inFlight: vi.fn(async (..._args: unknown[]) => new Set<string>()),
 }))
@@ -15,12 +16,15 @@ vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
   unlinkedVerifikatRefusal: vi.fn(async () => null),
   unlinkedVerifikat: vi.fn(async () => new Map()),
 }))
-vi.mock('@/lib/posting/port', () => ({ postingPort: { postJournalEntry: (...args: unknown[]) => mocks.post(...args) } }))
-vi.mock('@/lib/invoices/supplier-voucher-matching', () => ({
-  linkSupplierInvoiceToVoucher: (...args: unknown[]) => mocks.link(...args),
+vi.mock('@/lib/posting/port', () => ({
+  postingPort: {
+    draftJournalEntry: (...args: unknown[]) => mocks.draft(...args),
+    commitSqlPosting: (...args: unknown[]) => mocks.commit(...args),
+  },
 }))
-vi.mock('@/lib/bookkeeping/cancel-orphaned-entry', () => ({
-  reverseOrphanedJournalEntry: (...args: unknown[]) => mocks.reverse(...args),
+vi.mock('@/lib/bookkeeping/engine', () => ({ assertEntryLinesPostable: (...args: unknown[]) => mocks.postable(...args) }))
+vi.mock('@/lib/invoices/supplier-voucher-matching', () => ({
+  afterSupplierInvoiceLinked: (...args: unknown[]) => mocks.after(...args),
 }))
 vi.mock('@/lib/api/v1/check-period-lock', () => ({ checkPeriodLock: (...args: unknown[]) => mocks.lock(...args) }))
 vi.mock('@/lib/invoices/counterparty-setoff/state', () => ({
@@ -73,12 +77,12 @@ const accrual = { data: { accounting_method: 'accrual', defer_invoice_booking: f
 const noCarry = { data: [] }
 const supplier = { data: { name: 'Leverantör AB' } }
 
-const linked = (invoiceStatus: string, remainingAmount: number) => ({ ok: true, result: { invoiceStatus, remainingAmount } })
-
 beforeEach(() => {
   vi.clearAllMocks()
   reset()
-  mocks.post.mockResolvedValue({ id: 'je-1', voucher_series: 'A', voucher_number: 12 })
+  mocks.postable.mockResolvedValue(undefined)
+  mocks.draft.mockResolvedValue({ id: 'je-1', status: 'draft' })
+  mocks.commit.mockResolvedValue({ outcome: 'posted', entry: { id: 'je-1', voucher_series: 'A', voucher_number: 12 } })
   mocks.lock.mockResolvedValue({ locked: false, fiscal_period_id: 'fp-1' })
   mocks.inFlight.mockResolvedValue(new Set())
 })
@@ -95,7 +99,7 @@ describe('bookCreditSetoff', () => {
     expect([...vi.mocked(unlinkedVerifikatRefusal).mock.calls[0][2]].sort()).toEqual(['cre-1', 'inv-1'])
     reset()
     expect(await ask()).toMatchObject({ ok: false })
-    expect(mocks.post).not.toHaveBeenCalled()
+    expect(mocks.draft).not.toHaveBeenCalled()
   })
 
   it("posts nothing when the supplier's name cannot be read: it would be missing from the verifikat for good", async () => {
@@ -113,21 +117,24 @@ describe('bookCreditSetoff', () => {
     })
 
     expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
-    expect(mocks.post).not.toHaveBeenCalled()
-    expect(mocks.link).not.toHaveBeenCalled()
+    expect(mocks.draft).not.toHaveBeenCalled()
+    expect(mocks.commit).not.toHaveBeenCalled()
   })
 
-  it('posts one balanced verifikat on 2440 and links the credit and each invoice to it with its share', async () => {
+  it('posts one balanced verifikat on 2440 and settles the credit and each invoice with it, in one commit', async () => {
     enqueueMany([
       { data: [credit({ default_dimensions: { '6': 'P1' } }), row(), row({ id: 'inv-2', supplier_invoice_number: null, arrival_number: 9, total: 80, remaining_amount: 80 })] },
       accrual,
       noCarry,
       supplier,
+      {
+        data: [
+          credit({ status: 'partially_paid', remaining_amount: -20 }),
+          row({ status: 'partially_paid', remaining_amount: 850 }),
+          row({ id: 'inv-2', status: 'paid', remaining_amount: 0 }),
+        ],
+      },
     ])
-    mocks.link
-      .mockResolvedValueOnce(linked('partially_paid', -20))
-      .mockResolvedValueOnce(linked('partially_paid', 850))
-      .mockResolvedValueOnce(linked('paid', 0))
 
     const outcome = await bookCreditSetoff(ctx, {
       creditId: 'cre-1',
@@ -138,7 +145,8 @@ describe('bookCreditSetoff', () => {
       setoffDate: '2026-05-20',
     })
 
-    const { input } = mocks.post.mock.calls[0]![0] as { input: Record<string, unknown> }
+    const { input } = mocks.draft.mock.calls[0]![0] as { input: Record<string, unknown> }
+    expect(mocks.postable).toHaveBeenCalledWith(supabase, 'co-1', input)
     expect(input).toMatchObject({
       fiscal_period_id: 'fp-1',
       entry_date: '2026-05-20',
@@ -158,12 +166,30 @@ describe('bookCreditSetoff', () => {
         dimensions: { '6': 'P1' },
       },
     ])
-    expect(mocks.link.mock.calls.map((c) => c[3])).toEqual([
-      { supplierInvoiceId: 'cre-1', journalEntryId: 'je-1', amount: 480 },
-      { supplierInvoiceId: 'inv-1', journalEntryId: 'je-1', amount: 400 },
-      { supplierInvoiceId: 'inv-2', journalEntryId: 'je-1', amount: 80 },
+    // The credit first: two bookings of one credit meet there.
+    expect(mocks.commit.mock.calls).toEqual([
+      [
+        {
+          supabase,
+          companyId: 'co-1',
+          userId: 'user-1',
+          fn: 'commit_supplier_credit_setoff',
+          args: [
+            { id: 'je-1', status: 'draft' },
+            [
+              { supplierInvoiceId: 'cre-1', amount: 480 },
+              { supplierInvoiceId: 'inv-1', amount: 400 },
+              { supplierInvoiceId: 'inv-2', amount: 80 },
+            ],
+          ],
+        },
+      ],
     ])
-    expect(mocks.reverse).not.toHaveBeenCalled()
+    expect(mocks.after.mock.calls.map((c) => c[3])).toEqual([
+      { supplierInvoiceId: 'cre-1', journalEntryId: 'je-1', invoiceStatus: 'partially_paid', paymentAmount: -480 },
+      { supplierInvoiceId: 'inv-1', journalEntryId: 'je-1', invoiceStatus: 'partially_paid', paymentAmount: 400 },
+      { supplierInvoiceId: 'inv-2', journalEntryId: 'je-1', invoiceStatus: 'paid', paymentAmount: 80 },
+    ])
     expect(outcome).toEqual({
       ok: true,
       data: {
@@ -183,10 +209,9 @@ describe('bookCreditSetoff', () => {
 
   it('takes an invoice from before the SIE import: no registration link, in a company that books at registration', async () => {
     enqueueMany([{ data: [credit(), row({ registration_journal_entry_id: null })] }, accrual, noCarry, supplier])
-    mocks.link.mockResolvedValue(linked('partially_paid', 750))
     const outcome = await bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 500 }] })
     expect(outcome.ok).toBe(true)
-    expect(mocks.post.mock.calls[0]![0].input.entry_date).toBe('2026-06-01')
+    expect(mocks.draft.mock.calls[0]![0].input.entry_date).toBe('2026-06-01')
   })
 
   it.each([
@@ -197,7 +222,7 @@ describe('bookCreditSetoff', () => {
     expect(
       await bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 500 }] }),
     ).toMatchObject({ ok: false, code: 'SETOFF_INVOICE_NOT_BOOKED' })
-    expect(mocks.post).not.toHaveBeenCalled()
+    expect(mocks.draft).not.toHaveBeenCalled()
   })
 
   it('refuses an invoice whose registration was reversed: it is no longer on 2440', async () => {
@@ -209,7 +234,7 @@ describe('bookCreditSetoff', () => {
     expect(
       await bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 500 }] }),
     ).toMatchObject({ ok: false, code: 'SETOFF_INVOICE_NOT_BOOKED', details: { supplier_invoice_id: 'inv-1' } })
-    expect(mocks.post).not.toHaveBeenCalled()
+    expect(mocks.draft).not.toHaveBeenCalled()
   })
 
   it('refuses an invoice with a payment on its way', async () => {
@@ -218,7 +243,7 @@ describe('bookCreditSetoff', () => {
     expect(
       await bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 500 }] }),
     ).toMatchObject({ ok: false, code: 'SETOFF_PAYMENT_IN_FLIGHT' })
-    expect(mocks.post).not.toHaveBeenCalled()
+    expect(mocks.draft).not.toHaveBeenCalled()
   })
 
   it("answers not found for a credit that is not the company's", async () => {
@@ -237,58 +262,55 @@ describe('bookCreditSetoff', () => {
     expect(
       await bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 500 }] }),
     ).toMatchObject({ ok: false, code })
-    expect(mocks.post).not.toHaveBeenCalled()
+    expect(mocks.draft).not.toHaveBeenCalled()
   })
 
-  it('links nothing when the verifikat is refused', async () => {
+  it.each([
+    ['the lines are refused, before a draft is written', () => mocks.postable.mockRejectedValueOnce(new Error('no'))],
+    ['the draft is refused', () => mocks.draft.mockRejectedValueOnce(new Error('no'))],
+    ['the commit is refused', () => mocks.commit.mockRejectedValueOnce(new Error('no'))],
+  ])('nothing follows when %s', async (name, refuse) => {
     enqueueMany([{ data: [credit(), row()] }, accrual, noCarry, supplier])
-    mocks.post.mockRejectedValue(new Error('no'))
+    refuse()
     expect(
       await bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 500 }] }),
     ).toMatchObject({ ok: false, code: 'SETOFF_BOOKING_FAILED' })
-    expect(mocks.link).not.toHaveBeenCalled()
-    expect(mocks.reverse).not.toHaveBeenCalled()
+    expect(mocks.draft).toHaveBeenCalledTimes(name.startsWith('the lines') ? 0 : 1)
+    expect(mocks.after).not.toHaveBeenCalled()
   })
 
-  it('reverses the verifikat when an invoice refuses its link, and links no further', async () => {
+  it('names the invoice that could no longer be settled: nothing was booked', async () => {
     enqueueMany([{ data: [credit(), row(), row({ id: 'inv-2' })] }, accrual, noCarry, supplier])
-    mocks.reverse.mockResolvedValueOnce('reversed')
-    mocks.link
-      .mockResolvedValueOnce(linked('paid', 0))
-      .mockResolvedValueOnce({ ok: false, code: 'LINK_SI_VOUCHER_INVOICE_FULLY_PAID' })
-    const outcome = await bookCreditSetoff(ctx, {
-      creditId: 'cre-1',
-      allocations: [
-        { supplierInvoiceId: 'inv-1', amount: 300 },
-        { supplierInvoiceId: 'inv-2', amount: 200 },
-      ],
-    })
-    expect(outcome).toMatchObject({
+    mocks.commit.mockResolvedValueOnce({ outcome: 'refused', code: 'LINK_SI_VOUCHER_INVOICE_FULLY_PAID', supplierInvoiceId: 'inv-2' })
+    expect(
+      await bookCreditSetoff(ctx, {
+        creditId: 'cre-1',
+        allocations: [
+          { supplierInvoiceId: 'inv-1', amount: 300 },
+          { supplierInvoiceId: 'inv-2', amount: 200 },
+        ],
+      }),
+    ).toEqual({
       ok: false,
-      code: 'SI_SETOFF_REVERSED',
-      details: { supplier_invoice_id: 'inv-1', journal_entry_id: 'je-1', reason: 'LINK_SI_VOUCHER_INVOICE_FULLY_PAID' },
+      code: 'SI_SETOFF_INVOICE_CHANGED',
+      details: { supplier_invoice_id: 'inv-2', reason: 'LINK_SI_VOUCHER_INVOICE_FULLY_PAID' },
     })
-    expect(mocks.link).toHaveBeenCalledTimes(2)
-    expect(mocks.reverse.mock.calls[0]!.slice(1, 4)).toEqual(['co-1', 'user-1', 'je-1'])
+    expect(mocks.after).not.toHaveBeenCalled()
   })
 
-  it('reverses the verifikat when a link throws', async () => {
-    enqueueMany([{ data: [credit(), row()] }, accrual, noCarry, supplier])
-    mocks.reverse.mockResolvedValueOnce('reversed')
-    mocks.link.mockResolvedValueOnce(linked('paid', 0)).mockRejectedValueOnce(new Error('read failed'))
+  it('answers a booked set-off as booked when the invoices cannot be read back', async () => {
+    enqueueMany([{ data: [credit(), row()] }, accrual, noCarry, supplier, { data: null, error: { message: 'timeout' } }])
     expect(
       await bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 500 }] }),
-    ).toMatchObject({ ok: false, code: 'SI_SETOFF_REVERSED', details: { reason: 'LINK_FAILED' } })
-    expect(mocks.reverse).toHaveBeenCalledTimes(1)
-  })
-
-  it('never says the set-off was reversed when the verifikat still stands', async () => {
-    enqueueMany([{ data: [credit(), row()] }, accrual, noCarry, supplier])
-    mocks.reverse.mockResolvedValueOnce('stands')
-    mocks.link.mockResolvedValueOnce({ ok: false, code: 'LINK_SI_VOUCHER_INVOICE_FULLY_PAID' })
-    expect(
-      await bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 500 }] }),
-    ).toMatchObject({ ok: false, code: 'SI_SETOFF_INCOMPLETE', details: { journal_entry_id: 'je-1' } })
+    ).toMatchObject({
+      ok: true,
+      data: {
+        voucher_number: 12,
+        credit: { status: 'paid', remaining_amount: 0 },
+        invoices: [{ supplier_invoice_id: 'inv-1', status: 'partially_paid', remaining_amount: 750 }],
+      },
+    })
+    expect(mocks.after).toHaveBeenCalledTimes(2)
   })
 
   it('posts nothing on or before the year-end carry that says the invoice stood unpaid', async () => {
@@ -300,7 +322,7 @@ describe('bookCreditSetoff', () => {
       code: 'SETOFF_DATE_INVALID',
       details: { earliest: '2026-06-01' },
     })
-    expect(mocks.post).not.toHaveBeenCalled()
+    expect(mocks.draft).not.toHaveBeenCalled()
   })
 })
 

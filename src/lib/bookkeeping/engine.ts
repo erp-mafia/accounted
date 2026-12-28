@@ -3254,6 +3254,90 @@ export async function commitSupplierInvoiceVoucherLink(
   return { data, error: null }
 }
 
+/** Set-off links: the credit first, then each invoice; amounts above zero. */
+export type SupplierCreditSetoffLinks = ReadonlyArray<{ supplierInvoiceId: string; amount: number }>
+
+export type SupplierCreditSetoffCommit =
+  | { outcome: 'posted'; entry: JournalEntry }
+  /** One of the invoices could not be settled any more: nothing is posted. */
+  | { outcome: 'refused'; code: string; supplierInvoiceId: string; details?: Record<string, unknown> }
+
+/**
+ * Commit a supplier credit set-off draft: the verifikat AND what it settles,
+ * the credit and every invoice, in one database transaction
+ * (commit_supplier_credit_setoff, which delegates numbering to
+ * commit_journal_entry and each settlement to
+ * link_supplier_invoice_to_voucher). A refused link is an answer: the draft,
+ * which has no number, is cancelled. Any other error throws, the draft
+ * cancelled too, unless the database posted it and only the answer was lost.
+ */
+export async function commitSupplierCreditSetoff(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  draft: JournalEntry,
+  links: SupplierCreditSetoffLinks,
+): Promise<SupplierCreditSetoffCommit> {
+  const fn = 'commit_supplier_credit_setoff'
+  const actor = getActor()
+  const context = { operation: fn, fetchOperation: 'fetch_supplier_credit_setoff_entry', what: 'supplier credit set-off' } as const
+
+  const overCeiling = await entryUnattendedCeilingRefusal(supabase, { companyId, entryId: draft.id }, actor)
+  if (overCeiling) {
+    await cancelRefusedSqlDraft(supabase, companyId, draft.id, fn)
+    throw overCeiling
+  }
+
+  const { data, error } = await supabase.rpc(fn, {
+    p_company_id: companyId,
+    p_user_id: userId,
+    p_entry_id: draft.id,
+    p_links: links.map((link) => ({ supplier_invoice_id: link.supplierInvoiceId, amount: link.amount })),
+    p_commit_method: defaultCommitMethod(actor),
+    p_actor_type: actor?.type ?? null,
+    p_actor_label: actor?.label ?? null,
+  })
+
+  if (error) {
+    // As commitAccrualDraft: the cancel takes only a draft, and waits for a
+    // commit still running, so what it leaves posted was posted.
+    await cancelRefusedSqlDraft(supabase, companyId, draft.id, fn)
+    const booked = await entryPostedDespiteError(supabase, companyId, userId, draft, error, context)
+    if (booked) return { outcome: 'posted', entry: booked }
+    logWriteFailure(`${fn} RPC failed`, error, {
+      operation: fn,
+      companyId,
+      userId,
+      entityType: 'supplier_invoice',
+      entityId: links[0]?.supplierInvoiceId,
+      journalEntryId: draft.id,
+      pgCode: error.code,
+    })
+    throw new BookkeepingDatabaseError(fn, error.message, error.code)
+  }
+
+  const result = data as
+    | { ok: true; voucher_number: number }
+    | { ok: false; code: string; supplier_invoice_id: string; details?: Record<string, unknown> | null }
+    | null
+  if (!result) throw new BookkeepingDatabaseError(fn, 'RPC returned no answer for a set-off draft')
+  if (!result.ok) {
+    await cancelRefusedSqlDraft(supabase, companyId, draft.id, fn)
+    return {
+      outcome: 'refused',
+      code: result.code,
+      supplierInvoiceId: result.supplier_invoice_id,
+      ...(result.details ? { details: result.details } : {}),
+    }
+  }
+
+  const entry = await reloadCommittedSqlEntry(supabase, companyId, userId, draft.id, {
+    ...context,
+    standIn: { ...draft, status: 'posted', voucher_number: result.voucher_number },
+  })
+  return { outcome: 'posted', entry }
+}
+
 export interface CounterpartySetoffInput {
   /** The set-off's id (lib/invoices/counterparty-setoff/ids.ts), the voucher's source_id. */
   setoffId: string
