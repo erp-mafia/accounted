@@ -792,9 +792,11 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // Edit this month's monthly salary for one employee (draft only). The engine
   // reads this per-run value at calc time. Saved on blur; the user then clicks
   // Beräkna to refresh the outcome.
-  async function handleSalaryEdit(employeeId: string, raw: string, previous: number) {
+  // Answers whether the typed value is in: the table keeps it until then.
+  async function handleSalaryEdit(employeeId: string, raw: string, previous: number): Promise<boolean> {
     const monthly = parseAmountInput(raw)
-    if (monthly === null || monthly < 0 || monthly === previous) return
+    if (monthly === null || monthly < 0) return false
+    if (monthly === previous) return true
     setActionLoading(`salary-${employeeId}`)
     try {
       const res = await fetch(`/api/salary/runs/${id}/employees/${employeeId}`, {
@@ -805,6 +807,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       if (res.ok) {
         await loadRun()
         toast({ title: t('toast_salary_updated'), description: t('toast_salary_updated_hint') })
+        return true
       } else {
         const result = await res.json().catch(() => ({}))
         toast({
@@ -822,6 +825,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     } finally {
       setActionLoading(null)
     }
+    return false
   }
 
   // Beräkna / Beräkna om. fromReview: a run in review whose calculation is not

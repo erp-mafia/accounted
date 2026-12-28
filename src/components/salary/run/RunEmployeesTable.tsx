@@ -89,7 +89,7 @@ interface RunEmployeesTableProps {
   isCalculated: boolean
   onAddEmployee: (employeeId: string) => void
   onRemoveEmployee: (employeeId: string, name: string) => void
-  onSalaryEdit: (employeeId: string, raw: string, previous: number) => void
+  onSalaryEdit: (employeeId: string, raw: string, previous: number) => Promise<boolean>
   /**
    * Registered utlägg per employee that are not yet on any payslip (#2331):
    * drives the per-row "Lägg till utlägg" control in a draft.
@@ -131,6 +131,19 @@ export function RunEmployeesTable({
   const t = useTranslations('salary_run')
   const router = useRouter()
   const [addEmployeeKey, setAddEmployeeKey] = useState(0)
+  // Typed salaries not yet saved. Held above the table and card layouts, so a
+  // value survives a layout switch and a failed save.
+  const [salaryDrafts, setSalaryDrafts] = useState<Record<string, string>>({})
+
+  async function commitSalary(employeeId: string, previous: number) {
+    const raw = salaryDrafts[employeeId]
+    if (raw === undefined || !(await onSalaryEdit(employeeId, raw, previous))) return
+    // Drop it unless something newer was typed while it saved.
+    setSalaryDrafts(current => {
+      if (current[employeeId] !== raw) return current
+      return Object.fromEntries(Object.entries(current).filter(([id]) => id !== employeeId))
+    })
+  }
 
   const addedEmployeeIds = new Set(employees.map(e => e.employee_id))
   const notAdded = availableEmployees.filter(e => !addedEmployeeIds.has(e.id))
@@ -222,15 +235,15 @@ export function RunEmployeesTable({
     // data-ph-mask: the reasons are the employee's (sick days are health
     // data); the tooltip itself is unmasked chrome in session replays.
     return (
-      <InfoTooltip content={<span data-ph-mask="">{reasons}</span>} iconClassName="hidden">
-        {/* The tap is for the reasons, not for opening the employee. */}
-        <span
-          className="underline decoration-dotted decoration-foreground/40 underline-offset-[3px]"
-          onClick={e => e.stopPropagation()}
-        >
-          {amount}
-        </span>
-      </InfoTooltip>
+      // The tap is for the reasons, not for opening the employee. Stopped outside
+      // the tooltip: its own trigger has to see the click to open on touch.
+      <span onClick={e => e.stopPropagation()}>
+        <InfoTooltip content={<span data-ph-mask="">{reasons}</span>} iconClassName="hidden">
+          <span className="underline decoration-dotted decoration-foreground/40 underline-offset-[3px]">
+            {amount}
+          </span>
+        </InfoTooltip>
+      </span>
     )
   }
 
@@ -387,9 +400,13 @@ export function RunEmployeesTable({
             inputMode="decimal"
             step="0.01"
             min="0"
-            defaultValue={basis.monthlySalary}
+            value={salaryDrafts[sre.employee_id] ?? basis.monthlySalary}
+            onChange={e => {
+              const { value } = e.target
+              setSalaryDrafts(current => ({ ...current, [sre.employee_id]: value }))
+            }}
             onClick={e => e.stopPropagation()}
-            onBlur={e => onSalaryEdit(sre.employee_id, e.target.value, basis.monthlySalary)}
+            onBlur={() => void commitSalary(sre.employee_id, basis.monthlySalary)}
             disabled={actionLoading === `salary-${sre.employee_id}`}
             aria-label={t('salary_input_aria', { name })}
             data-run-salary=""
