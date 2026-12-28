@@ -47,7 +47,10 @@
  * the side.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
+import { REVERSE_CHARGE_VAT_ACCOUNTS } from '@/lib/bookkeeping/vat-entries'
+import { VAT_INPUT_ACCOUNTS } from '@/lib/reports/vat-declaration'
 import { SE_AKTIEBOLAG } from '@/lib/company/forms/se-aktiebolag'
 import { SE_ENSKILD_FIRMA } from '@/lib/company/forms/se-enskild-firma'
 import { createLogger } from '@/lib/logger'
@@ -299,19 +302,82 @@ export function voucherRefundsPurchase(
   )
 }
 
+/** Accounts beside the purchase's own that a refund verifikat credits for it:
+ *  input VAT, the output side of a reverse charge (the two cancel), rounding
+ *  and exchange difference. */
+const REFUND_COMPANION_ACCOUNTS: ReadonlySet<string> = new Set([
+  ...VAT_INPUT_ACCOUNTS,
+  ...REVERSE_CHARGE_VAT_ACCOUNTS,
+  resolveAccountRole(PINNED_JURISDICTION, 'rounding'),
+  resolveAccountRole(PINNED_JURISDICTION, 'operating_fx_gain'),
+  resolveAccountRole(PINNED_JURISDICTION, 'operating_fx_loss'),
+])
+
+/**
+ * How much of a verifikat's 19xx debit is a refund of this purchase, 0 to 1:
+ * the net it credits on the credit note's accounts and their companions. A
+ * verifikat that mixes a refund with sales receipts refunds only that part.
+ * The TypeScript twin of the cap in link_supplier_invoice_to_voucher
+ * (20261228010000).
+ */
+export function voucherRefundShare(
+  lines: readonly PurchaseCheckLine[],
+  invoiceLineAccounts: readonly string[],
+): number {
+  if (!voucherRefundsPurchase(lines, invoiceLineAccounts)) return 0
+  let refundOre = 0
+  let bankOre = 0
+  for (const line of lines) {
+    const account = line.account_number
+    if (!account) continue
+    if (account.startsWith(BANK_CREDIT_PREFIX)) bankOre += Math.round((Number(line.debit_amount) || 0) * 100)
+    if (invoiceLineAccounts.includes(account) || REFUND_COMPANION_ACCOUNTS.has(account)) {
+      refundOre += Math.round(((Number(line.credit_amount) || 0) - (Number(line.debit_amount) || 0)) * 100)
+    }
+  }
+  return bankOre > 0 ? Math.min(1, Math.max(refundOre, 0) / bankOre) : 0
+}
+
+/**
+ * What the other credit notes on the same accounts already took from these
+ * verifikat, per entry id: it comes off what is left of the refunded share.
+ * Throws on a failed read.
+ */
+export async function refundedToSameAccounts(
+  supabase: SupabaseClient,
+  supplierInvoiceId: string,
+  rows: readonly { journal_entry_id: string | null; supplier_invoice_id: string; amount: number | string | null }[],
+): Promise<Map<string, number>> {
+  const others = rows.filter((r) => r.supplier_invoice_id !== supplierInvoiceId && Number(r.amount) < 0)
+  const taken = new Map<string, number>()
+  if (others.length === 0) return taken
+  const mine = new Set(await supplierInvoiceLinePostingAccounts(supabase, supplierInvoiceId))
+  const shares = new Map<string, boolean>()
+  for (const row of others) {
+    if (!row.journal_entry_id) continue
+    let shared = shares.get(row.supplier_invoice_id)
+    if (shared === undefined) {
+      shared = (await supplierInvoiceLinePostingAccounts(supabase, row.supplier_invoice_id)).some((a) => mine.has(a))
+      shares.set(row.supplier_invoice_id, shared)
+    }
+    if (shared) taken.set(row.journal_entry_id, (taken.get(row.journal_entry_id) ?? 0) - Number(row.amount))
+  }
+  return taken
+}
+
 /**
  * The vouchers among `entryIds` that take a purchase of `supplierInvoiceId`
- * back (voucherRefundsPurchase), for the bank_debit candidate search. Throws
- * on a failed read.
+ * back, with the refunded share of each (voucherRefundShare), for the
+ * bank_debit candidate search. Throws on a failed read.
  */
 export async function vouchersRefundingPurchase(
   supabase: SupabaseClient,
   supplierInvoiceId: string,
   entryIds: readonly string[],
-): Promise<Set<string>> {
-  if (entryIds.length === 0) return new Set()
+): Promise<Map<string, number>> {
+  if (entryIds.length === 0) return new Map()
   const lineAccounts = await supplierInvoiceLinePostingAccounts(supabase, supplierInvoiceId)
-  if (lineAccounts.length === 0) return new Set()
+  if (lineAccounts.length === 0) return new Map()
   const lines = await fetchLinesByEntryIds<PurchaseCheckLine & { id: string; journal_entry_id: string }>(
     supabase,
     [...entryIds],
@@ -323,9 +389,10 @@ export async function vouchersRefundingPurchase(
     list.push(line)
     linesByEntry.set(line.journal_entry_id, list)
   }
-  const refunds = new Set<string>()
+  const refunds = new Map<string, number>()
   for (const [entryId, entryLines] of linesByEntry) {
-    if (voucherRefundsPurchase(entryLines, lineAccounts)) refunds.add(entryId)
+    const share = voucherRefundShare(entryLines, lineAccounts)
+    if (share > 0) refunds.set(entryId, share)
   }
   return refunds
 }

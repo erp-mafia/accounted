@@ -30,7 +30,7 @@ import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { creditWaitsForRefund } from '@/lib/invoices/supplier-credit-setoff/plan'
 import { cutoffCovers, latestPayableCutoffEnd } from '@/lib/invoices/supplier-link-guards'
 import { linkSupplierInvoiceToVoucher } from '@/lib/invoices/supplier-voucher-matching'
-import { supplierInvoiceLinePostingAccounts, voucherRefundsPurchase } from '@/lib/invoices/supplier-settlement-side'
+import { supplierInvoiceLinePostingAccounts, voucherRefundShare } from '@/lib/invoices/supplier-settlement-side'
 import { detectDuplicatePaymentVoucher } from '@/lib/invoices/duplicate-payment-detection'
 import { logMatchEvent } from '@/lib/invoices/match-log'
 import { decideBankRowRebooking, bankRowRefusalCode } from '@/lib/transactions/is-booked'
@@ -183,8 +183,11 @@ export async function bookSupplierCreditRefund(
 
   // Edited rows must still take the purchase back, or nothing can settle the
   // credit note; refused before anything is posted.
-  if (customLines && !voucherRefundsPurchase(lines, await supplierInvoiceLinePostingAccounts(supabase, invoice.id))) {
-    return { ok: false, code: 'LINK_SI_VOUCHER_NO_BANK_DEBIT' }
+  if (customLines) {
+    const share = voucherRefundShare(lines, await supplierInvoiceLinePostingAccounts(supabase, invoice.id))
+    if (share <= 0) return { ok: false, code: 'LINK_SI_VOUCHER_NO_BANK_DEBIT' }
+    // The whole row is marked booked, so all of it must be the refund.
+    if (bankOre - Math.round(bankOre * share) > 1) return { ok: false, code: 'LINK_SI_VOUCHER_AMOUNT_EXCEEDS_VOUCHER' }
   }
 
   let journalEntryId: string

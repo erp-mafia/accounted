@@ -223,6 +223,36 @@ describe('link_supplier_invoice_to_voucher: a kontantmetod credit note', () => {
     })
   })
 
+  it('takes only the refunded part of a verifikat that mixes a refund with sales receipts', async () => {
+    const company = await seedCompanyWithMethod('cash')
+    const invoiceId = await seedUnbookedInvoice(company, -2234)
+    // 125 comes back from the supplier; 2 109 is a customer paying.
+    const mixed = await seedVoucher(company, [
+      { accountNumber: '1930', debitAmount: 2234, creditAmount: 0 },
+      { accountNumber: '6212', debitAmount: 0, creditAmount: 100 },
+      { accountNumber: '2641', debitAmount: 0, creditAmount: 25 },
+      { accountNumber: '1510', debitAmount: 0, creditAmount: 2109 },
+    ])
+
+    expect(await link(company, invoiceId, mixed)).toMatchObject({ ok: true, payment_amount: -125, remaining_amount: -2109 })
+    expect(await invoiceRow(invoiceId)).toMatchObject({ paid: -125, remaining: -2109 })
+  })
+
+  it('does not give the same refunded cost to two credit notes', async () => {
+    const company = await seedCompanyWithMethod('cash')
+    const first = await seedUnbookedInvoice(company, -125)
+    const second = await seedUnbookedInvoice(company, -125)
+    const mixed = await seedVoucher(company, [
+      { accountNumber: '1930', debitAmount: 1000, creditAmount: 0 },
+      { accountNumber: '6212', debitAmount: 0, creditAmount: 100 },
+      { accountNumber: '2641', debitAmount: 0, creditAmount: 25 },
+      { accountNumber: '1510', debitAmount: 0, creditAmount: 875 },
+    ])
+
+    expect(await link(company, first, mixed)).toMatchObject({ ok: true, payment_amount: -125 })
+    expect(await link(company, second, mixed)).toMatchObject({ ok: false, code: 'LINK_SI_VOUCHER_FULLY_ALLOCATED' })
+  })
+
   it('settles nothing on money in that takes no purchase back, nor on a payment out', async () => {
     const company = await seedCompanyWithMethod('cash')
     const invoiceId = await seedUnbookedInvoice(company, -2234)

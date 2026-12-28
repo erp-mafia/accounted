@@ -30,7 +30,8 @@ vi.mock('@/lib/payments/orders/signed-payment', async (importOriginal) => ({
   findSignedBankPayment: vi.fn(async () => null),
 }))
 import { validateVoucherForSupplierInvoiceLink } from '../supplier-voucher-matching'
-import { settlementSign, voucherRefundsPurchase, type SupplierSettlementSide } from '../supplier-settlement-side'
+import { settlementSign, voucherRefundsPurchase,
+  voucherRefundShare, type SupplierSettlementSide } from '../supplier-settlement-side'
 import { makeSupplierInvoice, createQueuedMockSupabase } from '@/tests/helpers'
 import { roundOre } from '@/lib/money'
 
@@ -109,6 +110,22 @@ describe('settlementSign and voucherRefundsPurchase on bank_debit', () => {
       ),
     ).toBe(false)
     expect(voucherRefundsPurchase(refundLines(2234), [])).toBe(false)
+  })
+})
+
+describe('voucherRefundShare', () => {
+  const line = (account_number: string, debit_amount: number, credit_amount: number) => ({ account_number, debit_amount, credit_amount })
+
+  it('is the whole debit for a plain refund, also with reverse charge, rounding and exchange difference', () => {
+    expect(voucherRefundShare([line('1930', 125, 0), line('6212', 0, 100), line('2641', 0, 25)], ['6212'])).toBe(1)
+    expect(voucherRefundShare([line('1930', 100, 0), line('4535', 0, 100), line('2614', 25, 0), line('2645', 0, 25)], ['4535'])).toBe(1)
+    expect(voucherRefundShare([line('1930', 110, 0), line('6212', 0, 99.6), line('3740', 0, 0.4), line('3960', 0, 10)], ['6212'])).toBe(1)
+  })
+
+  it('is only the taken-back part of a verifikat mixed with sales receipts', () => {
+    const mixed = [line('1930', 1000, 0), line('6212', 0, 100), line('2641', 0, 25), line('3001', 0, 700), line('2611', 0, 175)]
+    expect(voucherRefundShare(mixed, ['6212'])).toBe(0.125)
+    expect(voucherRefundShare(mixed, ['5010'])).toBe(0)
   })
 })
 

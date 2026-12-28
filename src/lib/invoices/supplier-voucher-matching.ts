@@ -58,8 +58,9 @@ import {
   supplierInvoiceLinePostingAccounts,
   voucherBooksPurchase,
   vouchersBookingPurchase,
-  voucherRefundsPurchase,
   vouchersRefundingPurchase,
+  voucherRefundShare,
+  refundedToSameAccounts,
   type PurchaseCheckLine,
   type SupplierSettlementSide,
   type SupplierSettlementSideName,
@@ -130,6 +131,18 @@ async function rowsUsingSide<R extends { supplier_invoice_id: string; amount: nu
   const negative = rows.filter((r) => Number(r.amount) < 0).map((r) => r.supplier_invoice_id)
   const refunds = await bankRefundInvoiceIds(supabase, companyId, negative)
   return refunds.size === 0 ? rows : rows.filter((r) => !refunds.has(r.supplier_invoice_id))
+}
+
+/** The rows that are 19xx refunds: a booked credit's row uses the 244x credit,
+ *  not the verifikat's cost lines. */
+async function refundRowsOnly<R extends { supplier_invoice_id: string; amount: number | string | null }>(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: R[],
+): Promise<R[]> {
+  const negative = rows.filter((r) => Number(r.amount) < 0).map((r) => r.supplier_invoice_id)
+  const refunds = await bankRefundInvoiceIds(supabase, companyId, negative)
+  return rows.filter((r) => refunds.has(r.supplier_invoice_id))
 }
 
 /** The source type of a supplier invoice's registration verifikat. */
@@ -366,8 +379,9 @@ export async function findMatchingVouchersForSupplierInvoice(
   // accounts, as the RPC judges it (20261222120000): never a customer
   // payment or an owner's deposit that happens to fit the amount. A failed
   // read offers none.
+  // The refunded share of each voucher caps what it has left, further down.
+  let refunds = new Map<string, number>()
   if (settlement.side === 'bank_debit') {
-    let refunds = new Set<string>()
     try {
       refunds = await vouchersRefundingPurchase(supabase, invoice.id, Array.from(byEntry.keys()))
     } catch (error) {
@@ -435,6 +449,18 @@ export async function findMatchingVouchersForSupplierInvoice(
     if (throwOnReadError) throw error
     return []
   }
+  let sameAccounts = new Map<string, number>()
+  if (settlement.side === 'bank_debit') {
+    try {
+      sameAccounts = await refundedToSameAccounts(supabase, invoice.id, await refundRowsOnly(supabase, companyId, rows))
+    } catch (error) {
+      log.warn('refund share read failed; no bank_debit voucher candidates', {
+        ...logContext,
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return []
+    }
+  }
   const usedByEntry = new Map<string, number>()
   for (const [entryId, voucher] of byEntry) {
     const voucherRows = rows
@@ -445,7 +471,13 @@ export async function findMatchingVouchersForSupplierInvoice(
       byEntry.delete(entryId)
       continue
     }
-    voucher.amount = capacity.left
+    voucher.amount = settlement.side === 'bank_debit'
+      ? Math.min(capacity.left, roundOre(voucher.amount * (refunds.get(entryId) ?? 0) - (sameAccounts.get(entryId) ?? 0)))
+      : capacity.left
+    if (voucher.amount <= AMOUNT_TOLERANCE) {
+      byEntry.delete(entryId)
+      continue
+    }
     usedByEntry.set(entryId, capacity.used)
   }
   if (byEntry.size === 0) return []
@@ -700,10 +732,10 @@ export async function validateVoucherForSupplierInvoiceLink(
     }
   }
 
+  let refundShare = 1
   if (settlement.side === 'bank_debit') {
-    let refunds: boolean
     try {
-      refunds = voucherRefundsPurchase(purchaseLines, await supplierInvoiceLinePostingAccounts(supabase, invoice.id))
+      refundShare = voucherRefundShare(purchaseLines, await supplierInvoiceLinePostingAccounts(supabase, invoice.id))
     } catch (error) {
       return {
         ok: false,
@@ -711,7 +743,7 @@ export async function validateVoucherForSupplierInvoiceLink(
         details: { reason: error instanceof Error ? error.message : String(error) },
       }
     }
-    if (!refunds) {
+    if (refundShare <= 0) {
       return { ok: false, code: noSideCode, details: { reason: 'no_refund_of_the_purchase' } }
     }
   }
@@ -878,6 +910,20 @@ export async function validateVoucherForSupplierInvoiceLink(
   }
   // From here on apDebitTotal is what the voucher has LEFT.
   apDebitTotal = roundOre(apDebitTotal - used)
+  // A refund is only what the verifikat takes back of the purchase, less what
+  // other credit notes on the same accounts already took, as in the RPC.
+  if (settlement.side === 'bank_debit') {
+    let taken: number
+    try {
+      taken = (await refundedToSameAccounts(supabase, invoice.id, await refundRowsOnly(supabase, companyId, rows))).get(journalEntryId) ?? 0
+    } catch (error) {
+      return { ok: false, code: 'LINK_SI_VOUCHER_DB_ERROR', details: { reason: error instanceof Error ? error.message : String(error) } }
+    }
+    apDebitTotal = Math.min(apDebitTotal, roundOre(sideTotal * refundShare - taken))
+    if (apDebitTotal <= AMOUNT_TOLERANCE) {
+      return { ok: false, code: 'LINK_SI_VOUCHER_FULLY_ALLOCATED', details: { [sideKey]: sideTotal, already_linked: used } }
+    }
+  }
 
   if (statedAmount === null) {
     // No stated share: nothing is split on a guess. What the voucher has left
