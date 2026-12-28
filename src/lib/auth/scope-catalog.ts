@@ -757,6 +757,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_delete_expense_claim: 'suppliers:write',
   gnubok_record_expense_payout: 'suppliers:write',
   gnubok_match_expense_payout: 'transactions:write',
+  gnubok_link_expense_payout: 'suppliers:write',
   // Operation registry, wave 1: setup capabilities.
   gnubok_create_cash_account: 'companies:write',
   gnubok_update_cash_account: 'companies:write',

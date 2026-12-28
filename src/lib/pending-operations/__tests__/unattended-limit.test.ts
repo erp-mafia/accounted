@@ -317,6 +317,7 @@ describe('priceOperation: operation-registry writes that move money', () => {
     expect(priceOperation('create_expense_claim', { amount_sek: 350 })).toBe(350)
     expect(priceOperation('record_expense_payout', { total_sek: 1200 })).toBe(1200)
     expect(priceOperation('match_expense_payout', { total_sek: 1200 })).toBe(1200)
+    expect(priceOperation('link_expense_payout', { total_sek: 1200 })).toBe(1200)
   })
 
   it('stays unpriced (not enforced) when the nested path is missing', () => {

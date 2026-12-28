@@ -368,7 +368,7 @@ Example response `200`:
 Books one repayment of N registered claims of ONE person: Debit the liability account (2013 eget uttag for an enskild firma owner's 2018), Credit cash_account (19xx), for the claims' total, and marks them paid, all in one transaction that locks the claims. No money moves: this records a transfer made outside Accounted. Idempotent. Dry-runnable.
 
 **Use when:** The person was paid back from an account without a bank feed, or the transfer cannot be matched to a bank row.
-**Do not use for:** A repayment that is a bank transaction in Accounted: match it (POST /transactions/{id}/match-expense-payout), or the row gets booked twice. Repayment through salary is the payroll flow.
+**Do not use for:** A repayment that is a bank transaction in Accounted: match it (POST /transactions/{id}/match-expense-payout), or the row gets booked twice. A repayment whose verifikat is already booked: link it (POST /expense-claims/payouts/link). Repayment through salary is the payroll flow.
 
 **Pitfalls:**
 - All claims must belong to one person (400 EXPENSE_PAYOUT_MIXED_CLAIMANTS). Claims on different liability accounts are fine: each account is debited with what is owed there.
@@ -427,6 +427,93 @@ Example response `200`:
     "batch_id": "e1f0…",
     "journal_entry_id": "4d2a…",
     "voucher_number": 118,
+    "total_sek": 500,
+    "claim_count": 1
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/expense-claims/payouts/link`
+
+**Mark expense claims paid by a verifikat that is already booked.**
+`scope:suppliers:write · risk:medium · idempotent · dry-run`
+
+Links N registered claims of ONE person to the posted verifikat that already repaid them, and marks them paid. Books nothing and changes no verifikat. The verifikat must debit each liability account the claims are owed on (2013 for an enskild firma owner's 2018) with at least their sum; claims already linked to it count too, so one debit never pays two claims. Idempotent. Dry-runnable.
+
+**Use when:** The repayment was booked by hand, for instance as one part of a larger transfer, and the claims still read as unpaid.
+**Do not use for:** A repayment that is not booked yet: record it (POST /expense-claims/payouts) or match its bank row (POST /transactions/{id}/match-expense-payout).
+
+**Pitfalls:**
+- The verifikat must be booked by hand, from a bank row, from an inbox document or by import, or be a correction of one (409 EXPENSE_PAYOUT_LINK_VOUCHER_NOT_ELIGIBLE). A storno, a salary run, an opening balance and a payout Accounted booked are refused.
+- A verifikat that debits too little answers 409 EXPENSE_PAYOUT_LINK_VOUCHER_TOO_SMALL, with claims_sek and debited_sek per account in details.accounts.
+- The link follows the verifikat: a correction that still covers the claims takes it over. When the verifikat is reversed or deleted, the claims are registered again; when it is corrected to debit less, the links it no longer covers go, the newest first. A claim whose own verifikat is corrected to another debt account keeps its link only if the verifikat debits that account too. A verifikat in a locked period that is corrected in a later one keeps the link, and the correction counts those claims as its own.
+- No API or MCP call takes a link back: a person does it in Accounted (Utlägg, Koppla bort).
+- All claims must belong to one person (400 EXPENSE_PAYOUT_MIXED_CLAIMANTS).
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{ claim_ids: string[], journal_entry_id: string }
+```
+
+Example request:
+```json
+{
+  "claim_ids": [
+    "5a0a…"
+  ],
+  "journal_entry_id": "4d2a…"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    batch_id: string,
+    journal_entry_id: string,
+    voucher_number: number | null,
+    total_sek: number,
+    claim_count: number,
+    voucher_series: string | null,
+    entry_date: string,
+    description: string | null,
+    claimant_name: string
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "batch_id": "e1f0…",
+    "journal_entry_id": "4d2a…",
+    "voucher_series": "A",
+    "voucher_number": 118,
+    "entry_date": "2026-09-05",
+    "description": "Återbetalning lån och utlägg",
+    "claimant_name": "Anna Svensson",
     "total_sek": 500,
     "claim_count": 1
   },

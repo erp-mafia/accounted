@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import useSWR from 'swr'
+import { VoucherChoiceList } from '@/components/bookkeeping/VoucherChoiceList'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -21,7 +22,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage, getResponseErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import type { BookedVoucherOffer } from '@/lib/bookkeeping/booked-voucher-candidates'
-import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
 
 /**
  * "Koppla till verifikat": the invoice is in the books already (an SIE file
@@ -120,30 +121,13 @@ export function LinkBookedVoucherDialog({
             <p>{t('empty_opening_balance')}</p>
           </div>
         ) : (
-          <div className="max-h-64 space-y-2 overflow-y-auto p-0.5" role="radiogroup" aria-label={t('title')}>
-            {candidates.map((candidate) => {
-              const isChosen = candidate === chosen
-              return (
-                <button
-                  key={candidate.journal_entry_id}
-                  type="button"
-                  role="radio"
-                  aria-checked={isChosen}
-                  disabled={linking}
-                  onClick={() => setChosenId(candidate.journal_entry_id)}
-                  className={cn(
-                    'block w-full rounded-lg bg-control px-3 py-2 text-left text-sm shadow-raised transition-colors duration-150 hover:bg-secondary/60',
-                    isChosen && 'ring-[1.5px] ring-strong',
-                  )}
-                >
-                  <span className="block font-medium">
-                    {candidate.label} · {formatDate(candidate.entry_date)}
-                  </span>
-                  <span className="block truncate text-xs text-muted-foreground">{candidate.description ?? '-'}</span>
-                </button>
-              )
-            })}
-          </div>
+          <VoucherChoiceList
+            label={t('title')}
+            choices={candidates}
+            chosenId={chosen?.journal_entry_id}
+            disabled={linking}
+            onChoose={setChosenId}
+          />
         )}
 
         {!failed && offer && offer.more > 0 && (
