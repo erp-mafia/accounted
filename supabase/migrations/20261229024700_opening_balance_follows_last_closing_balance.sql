@@ -48,8 +48,9 @@
 -- Bodies are restated from their newest definitions
 -- (prior_opening_balance_lines 20261210140000, compute_prior_opening_balances
 -- 20261211055200). Kept from the latter: the left-out verifikat are found by
--- window passes over one index range, never by joining it to itself, and the
--- locator is read once into a MATERIALIZED CTE, only when many are left out.
+-- window passes over one index range, never by joining it to itself, the
+-- locator is read once into a MATERIALIZED CTE, only when many are left out,
+-- and the locator and the summaries are each read as one range of the company.
 -- Signatures, SECURITY DEFINER and INVOKER, the SET clauses, owners and grants
 -- are unchanged (CREATE OR REPLACE keeps them; the grants are restated as
 -- those migrations state them). No verifikat and no year is changed.
@@ -136,25 +137,6 @@ AS $$
     SELECT y.fiscal_period_id, y.period_start, y.period_end, y.opening_entry_id, y.points_at
     FROM public.prior_opening_balance_years(p_company_id, p_period_start) y
   ),
-  events AS MATERIALIZED (
-    -- What the trial balances of the years count as events: every posted and
-    -- reversed verifikat booked in the year but the one that opens it. In a
-    -- year the start lies inside, those dated before the start.
-    SELECT
-      je.id,
-      je.status,
-      je.source_type,
-      je.reversed_by_id,
-      je.reverses_id,
-      y.period_start AS year_start,
-      je.entry_date BETWEEN y.period_start AND y.period_end AS dated_in_year
-    FROM years y
-    JOIN public.journal_entries je ON je.fiscal_period_id = y.fiscal_period_id
-    WHERE je.company_id = p_company_id
-      AND je.status IN ('posted', 'reversed')
-      AND (y.period_end < p_period_start OR je.entry_date < p_period_start)
-      AND je.id IS DISTINCT FROM y.opening_entry_id
-  ),
   cancelled AS (
     -- The pairs that net to zero inside one year: a reversed verifikat that
     -- is not itself a storno and the storno it names, both booked and dated
@@ -164,25 +146,45 @@ AS $$
     -- out of a locked year, a storno of a storno and a pair split by a new
     -- year.
     SELECT x.id
-    FROM events o
-    JOIN events s ON s.id = o.reversed_by_id AND s.reverses_id = o.id AND s.year_start = o.year_start
+    FROM years y
+    JOIN public.journal_entries o ON o.fiscal_period_id = y.fiscal_period_id
+    JOIN public.journal_entries s ON s.id = o.reversed_by_id AND s.reverses_id = o.id
     CROSS JOIN LATERAL (VALUES (o.id), (s.id)) AS x(id)
-    WHERE o.status = 'reversed'
+    WHERE o.company_id = p_company_id
+      AND o.status = 'reversed'
       AND o.source_type <> 'storno'
-      AND o.dated_in_year
+      AND o.entry_date BETWEEN y.period_start AND y.period_end
+      AND o.entry_date < p_period_start
+      AND o.id IS DISTINCT FROM y.opening_entry_id
+      AND s.company_id = p_company_id
+      AND s.fiscal_period_id = y.fiscal_period_id
+      AND s.status IN ('posted', 'reversed')
       AND s.source_type = 'storno'
-      AND s.dated_in_year
+      AND s.entry_date BETWEEN y.period_start AND y.period_end
+      AND s.entry_date < p_period_start
+      AND s.id IS DISTINCT FROM y.opening_entry_id
   ),
   event_lines AS (
+    -- What the trial balances of the years count as events: every posted and
+    -- reversed verifikat booked in the year but the one that opens it, less
+    -- the pairs. In a year the start lies inside, those dated before the
+    -- start.
     SELECT
       jel.account_number,
       jel.debit_amount,
       jel.credit_amount,
       jel.dimensions,
-      e.year_start
-    FROM events e
-    JOIN public.journal_entry_lines jel ON jel.journal_entry_id = e.id
-    WHERE NOT EXISTS (SELECT 1 FROM cancelled c WHERE c.id = e.id)
+      y.period_start AS year_start
+    FROM years y
+    JOIN public.journal_entries je ON je.fiscal_period_id = y.fiscal_period_id
+    JOIN public.journal_entry_lines jel ON jel.journal_entry_id = je.id
+    WHERE je.company_id = p_company_id
+      AND je.status IN ('posted', 'reversed')
+      AND (y.period_end < p_period_start OR je.entry_date < p_period_start)
+      AND je.id IS DISTINCT FROM y.opening_entry_id
+      -- NOT IN, so the pairs are looked up once and hashed. The planner cannot
+      -- size them here: as NOT EXISTS it looks them up again for every line.
+      AND je.id NOT IN (SELECT c.id FROM cancelled c)
       AND substr(jel.account_number, 1, 1) BETWEEN '1' AND '2'
   ),
   opening_lines AS (
@@ -388,28 +390,30 @@ BEGIN
     WHERE p.half AND p.complete
   ),
   locator AS MATERIALIZED (
-    -- The years' locator rows on the balance-sheet accounts: one index range
-    -- per year, read once, and only when left_out_lines reads the sums.
-    -- Nothing tells the planner how many entries are left out. Expecting a
-    -- handful, it would join left_out_entries to the table by looking each
-    -- entry up in its primary key, and as that key starts with the company
-    -- and the year and ends with the verifikat, each lookup reads this whole
-    -- range.
+    -- The company's locator rows before the start on the balance-sheet
+    -- accounts: one index range, read once, and only when left_out_lines
+    -- reads the sums. Nothing tells the planner how many entries are left
+    -- out. Expecting a handful, it would join left_out_entries to the table
+    -- by looking each entry up in its primary key, and as that key starts
+    -- with the company and ends with the verifikat, each lookup reads this
+    -- whole range. By company and day, not by the years: the planner cannot
+    -- size a list of years it does not know, and fetches a large company's
+    -- rows one at a time.
     SELECT a.journal_entry_id, a.account_number, a.debit, a.credit, a.line_count
     FROM public.ledger_account_entries a
     WHERE a.company_id = p_company_id
-      AND a.fiscal_period_id = ANY (ARRAY(SELECT y.fiscal_period_id FROM years y))
+      AND a.entry_date < p_period_start
       AND substr(a.account_number, 1, 1) BETWEEN '1' AND '2'
   ),
   left_out_lines AS MATERIALIZED (
     -- Their lines on the balance-sheet accounts. With the locator's sums:
-    -- the locator rows above joined by hash instead of an index probe into
-    -- journal_entry_lines per verifikat, summed per account and year. That is
-    -- every verifikat of the years, so the sums are read only for at least
-    -- v_min_left_out left-out entries (the count is a one-time filter over
-    -- the materialized entries, which skips the other branch). Otherwise,
-    -- and always under a filter, which needs each line's dimensions: the
-    -- lines themselves.
+    -- the company's locator rows (locator above) joined by hash instead of
+    -- an index probe into journal_entry_lines per verifikat, summed per
+    -- account and year. That range is the company's whole locator, so the
+    -- sums are read only for at least v_min_left_out left-out entries (the
+    -- count is a one-time filter over the materialized entries, which skips
+    -- the other branch). Otherwise, and always under a filter, which needs
+    -- each line's dimensions: the lines themselves.
     SELECT a.account_number,
            e.year_start,
            sum(a.debit) AS debit,
@@ -451,21 +455,33 @@ BEGIN
     WHERE e.company_id = p_company_id
       AND substr(l.account_number, 1, 1) BETWEEN '1' AND '2'
   ),
-  account_years AS (
-    -- The years' summaries on the balance-sheet accounts, per account and
-    -- year; of a year the start lies inside, the days before the start.
+  account_periods AS MATERIALIZED (
+    -- The company's summaries on the balance-sheet accounts, per account and
+    -- the year booked in, the days before the start apart. One range, read by
+    -- company for the same reason as the locator.
     SELECT d.account_number,
-           y.period_start AS year_start,
+           d.fiscal_period_id,
+           d.entry_date < p_period_start AS before_start,
            sum(d.debit) AS debit,
            sum(d.credit) AS credit,
            sum(d.line_count) AS line_count
     FROM public.ledger_account_days d
-    JOIN years y ON y.fiscal_period_id = d.fiscal_period_id
     WHERE d.company_id = p_company_id
-      AND d.fiscal_period_id = ANY (ARRAY(SELECT f.fiscal_period_id FROM years f))
-      AND (y.period_end < p_period_start OR d.entry_date < p_period_start)
       AND substr(d.account_number, 1, 1) BETWEEN '1' AND '2'
-    GROUP BY d.account_number, y.period_start
+    GROUP BY d.account_number, d.fiscal_period_id, d.entry_date < p_period_start
+  ),
+  account_years AS (
+    -- Those of the years, per account and year; of a year the start lies
+    -- inside, the days before the start.
+    SELECT p.account_number,
+           y.period_start AS year_start,
+           sum(p.debit) AS debit,
+           sum(p.credit) AS credit,
+           sum(p.line_count) AS line_count
+    FROM account_periods p
+    JOIN years y ON y.fiscal_period_id = p.fiscal_period_id
+    WHERE y.period_end < p_period_start OR p.before_start
+    GROUP BY p.account_number, y.period_start
   ),
   events AS MATERIALIZED (
     -- What the line path counts as events, per account and year: the
@@ -482,7 +498,9 @@ BEGIN
     HAVING sum(s.line_count) > 0
   ),
   dimension_events AS (
-    -- The same under a filter, for all the years at once.
+    -- The same under a filter, for all the years at once. The key starts with
+    -- the company, the year, the dimension and its code, so this reads the
+    -- filter's own rows year by year.
     SELECT s.account_number, sum(s.debit) AS debit, sum(s.credit) AS credit
     FROM (
       SELECT m.account_number, m.debit, m.credit, m.line_count

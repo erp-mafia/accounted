@@ -14,6 +14,7 @@ import {
   type Line,
   type Nets,
 } from './opening-balance-chain-books'
+import { nestedPlans, type PlanNode } from './nested-plans'
 import { getPool, withUserContext } from './setup'
 
 /**
@@ -166,6 +167,24 @@ describe('a year without an opening balance of its own opens on the closing bala
     // 2024's own report opens the project at 0 and closes it at 300.
     expect(await opensOn(b.companyId, '2025-01-01', p1)).toEqual({ '1470': 300 })
     expect(await opensOn(b.companyId, '2025-01-01')).toEqual({ '1470': 390, '2099': -390 })
+  })
+
+  it('looks up the cancelled pairs once on the line path, not again for every line', async () => {
+    const b = await books(['2024', '2025'])
+    const cancelled: Line[] = [['5010', 40], ['1930', -40]]
+    await storno(b, await post(b, '2024-02-01', cancelled), cancelled, '2024-02-02')
+    await post(b, '2024-03-01', [['1930', 100], ['3001', -100]])
+
+    // A filter on two dimensions is read on the lines.
+    const plans = await nestedPlans(b.userId, 'SELECT * FROM public.compute_prior_opening_balances($1, $2, $3::jsonb)', [
+      b.companyId,
+      '2025-01-01',
+      JSON.stringify({ '1': 'K1', '6': 'P1' }),
+    ])
+    const linePath = plans.filter(({ query }) => query.includes('cancelled AS'))
+    expect(linePath).toHaveLength(1)
+    const filters = (node: PlanNode): string[] => [node.Filter ?? '', ...(node.Plans ?? []).flatMap(filters)]
+    expect(filters(linePath[0].plan).filter((filter) => filter.includes('hashed SubPlan'))).toHaveLength(1)
   })
 })
 
