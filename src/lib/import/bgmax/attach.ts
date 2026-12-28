@@ -36,6 +36,10 @@
  * other tie is ambiguous and left for the person: a wrong split would
  * suggest the wrong customer's invoices.
  *
+ * A deposit left without a row by all that is then offered the rows that say
+ * bankgiro as their reference only (saysBankgiroAsReference). They come last,
+ * so they never change which row another deposit gets.
+ *
  * The bank's own notification (camt.054, lib/import/camt054/parser.ts)
  * brings the same thing by the same road: each booked credit entry is a
  * deposit with its payments. An entry is the booking itself, on the account
@@ -60,7 +64,7 @@ import { loadInvoiceMatchPool } from '@/lib/invoices/invoice-matching'
 import { createLogger } from '@/lib/logger'
 import { logMatchEvent } from '@/lib/invoices/match-log'
 import { amountToOre } from '@/lib/transactions/external-id'
-import { giroKey, readGiroCounterparty, type GiroRegister, type GiroRow } from '@/lib/transactions/giro-counterparty'
+import { BARE_DEPOSIT_PHRASE, giroKey, readGiroCounterparty, type GiroRegister, type GiroRow } from '@/lib/transactions/giro-counterparty'
 import { loadGiroRegister } from '@/lib/transactions/giro-register'
 import { applyTransactionSplit } from '@/lib/transactions/parts-apply'
 import { isFileAccount, type FileAccountCandidate } from '@/lib/cash-accounts/file-account'
@@ -198,8 +202,7 @@ interface Candidate {
 function candidatesFor(
   deposit: AttachableDeposit,
   rows: readonly DepositRow[],
-  register: GiroRegister,
-  accountIds: ReadonlySet<string> | null,
+  evidenceOf: (row: DepositRow) => Evidence | null,
 ): Candidate[] {
   const ore = amountToOre(deposit.amount)
   const out: Candidate[] = []
@@ -210,7 +213,7 @@ function candidatesFor(
     if (!Number.isFinite(distance)) continue
     const dated = deposit.booked ? distance === 0 || row.date === deposit.value_date : distance <= DATE_WINDOW_DAYS
     if (!dated) continue
-    const evidence = depositEvidence(row, deposit, register, accountIds)
+    const evidence = evidenceOf(row)
     if (!evidence) continue
     out.push({ row, rank: [serialOnRow(row, deposit.serial) ? 0 : 1, distance, EVIDENCE_RANK[evidence]] })
   }
@@ -241,6 +244,38 @@ function agreement(row: DepositRow, deposit: AttachableDeposit): number {
     if (payer.length >= 4 && text.includes(payer)) score = 1
   }
   return score
+}
+
+/** Swedbank's own id for a row, which is all its text says when it names no payer. */
+const BANK_ID_ONLY = /^SWED\d{6}[0-9A-Z]*$/
+
+/**
+ * Swedbank and the savings banks through Open Payments: the deposit phrase is
+ * the reference, and the text is only the bank's own id, or the payer's
+ * message and name. The whole phrase, never the wording: a reference can also
+ * be the payer's own words. A row with a payer's details is another payment
+ * unless they are one of the deposit's (isPaymentOnRow). A source that names
+ * the account is not read this way: a row on that account is evidence already.
+ */
+function saysBankgiroAsReference(row: DepositRow, deposit: AttachableDeposit): boolean {
+  if (deposit.account || !BARE_DEPOSIT_PHRASE.test((row.reference ?? '').trim())) return false
+  if (!row.merchant_name && BANK_ID_ONLY.test(bankText(row))) return true
+  return deposit.payments.some((payment) => isPaymentOnRow(row, payment))
+}
+
+/**
+ * Whether the payer's details on a row are this payment's: its OCR stands in
+ * the text, or the row names its payer and any number in the text is the
+ * payment's too. Digits inside a free text ("Hyra 2026") are no OCR.
+ */
+function isPaymentOnRow(row: DepositRow, payment: BgMaxPayment): boolean {
+  const text = bankText(row).toLowerCase()
+  const references = [payment.reference, ...payment.extra_references, payment.message].map((r) => (r ?? '').trim().toLowerCase()).filter(Boolean)
+  const numbers = references.filter((r) => /^\d+$/.test(r) && new RegExp(`(?<!\\d)${r}(?!\\d)`).test(text))
+  if (numbers.some((n) => n.length >= MIN_REFERENCE_DIGITS)) return true
+  const payer = (payment.payer_name ?? '').trim().toLowerCase()
+  if (payer.length < 4 || !`${text} ${row.merchant_name ?? ''}`.toLowerCase().includes(payer)) return false
+  return !/\d/.test(text) || numbers.length > 0 || references.includes(text)
 }
 
 /** What a row says of itself, for telling rows apart. */
@@ -285,13 +320,9 @@ function pairTier(
 }
 
 /**
- * The bank row of each deposit, in the deposits' order. Deposits that look
- * the same (date, value date, amount, bankgiro, serial and account) share
- * their candidate rows and are paired with them by pairTier. The deposit
- * whose closest row is closest claims first, and between equals the one with
- * the fewest rows to choose from, so a deposit whose own row has not synced
- * never takes a neighbour's row the neighbour fits better, and a deposit
- * with one possible row is not left without it by one that has two.
+ * The bank row of each deposit, in the deposits' order: by what the rows say
+ * in their text or by their account, then, for the deposits left without a
+ * row, by their reference.
  * `accounts` holds, per deposit, the cash accounts that are the account its
  * source names (depositAccounts); absent for a source that names none.
  */
@@ -301,12 +332,43 @@ export function matchDepositsToRows(
   register: GiroRegister,
   accounts?: ReadonlyArray<ReadonlySet<string> | null>,
 ): DepositMatch[] {
+  const results = pairDeposits(
+    deposits,
+    deposits.map((deposit, index) => candidatesFor(deposit, rows, (row) => depositEvidence(row, deposit, register, accounts?.[index] ?? null))),
+    accounts,
+  )
+  const left = deposits.map((_, index) => index).filter((index) => results[index]!.status === 'no_row')
+  const taken = new Set(results.flatMap((r) => (r.status === 'matched' ? [r.row.id] : [])))
+  const free = rows.filter((row) => !taken.has(row.id) && !readGiroCounterparty(row, register))
+  const byReference = pairDeposits(
+    left.map((index) => deposits[index]!),
+    left.map((index) => candidatesFor(deposits[index]!, free, (row) => (saysBankgiroAsReference(row, deposits[index]!) ? 'worded' : null))),
+  )
+  left.forEach((index, position) => {
+    results[index] = byReference[position]!
+  })
+  return results
+}
+
+/**
+ * Pairs deposits with their candidate rows. Deposits that look the same
+ * (date, value date, amount, bankgiro, serial, account and candidate rows)
+ * are paired with those rows by pairTier. The deposit whose closest row is
+ * closest claims first, and between equals the one with the fewest rows to
+ * choose from, so a deposit whose own row has not synced never takes a
+ * neighbour's row the neighbour fits better, and a deposit with one possible
+ * row is not left without it by one that has two.
+ */
+function pairDeposits(
+  deposits: readonly AttachableDeposit[],
+  candidates: ReadonlyArray<readonly Candidate[]>,
+  accounts?: ReadonlyArray<ReadonlySet<string> | null>,
+): DepositMatch[] {
   const results: DepositMatch[] = deposits.map(() => ({ status: 'no_row' }))
-  const candidates = deposits.map((deposit, index) => candidatesFor(deposit, rows, register, accounts?.[index] ?? null))
   const groups = new Map<string, number[]>()
   deposits.forEach((d, index) => {
     const account = [...(accounts?.[index] ?? [])].sort().join(',')
-    const key = `${d.date}|${d.value_date ?? ''}|${amountToOre(d.amount)}|${d.currency}|${giroKey(d.bankgiro)}|${d.serial ?? ''}|${account}`
+    const key = `${d.date}|${d.value_date ?? ''}|${amountToOre(d.amount)}|${d.currency}|${giroKey(d.bankgiro)}|${d.serial ?? ''}|${account}|${candidates[index]!.map((c) => c.row.id).join(',')}`
     groups.set(key, [...(groups.get(key) ?? []), index])
   })
   const pending = [...groups.values()]

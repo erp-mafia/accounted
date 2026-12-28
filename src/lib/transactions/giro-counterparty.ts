@@ -141,8 +141,12 @@ const OWN_DEPOSIT_PHRASES: readonly RegExp[] = [
 const OWN_PAYOUT_PHRASES: readonly RegExp[] = [
   /^LB[A-Z]?\s*0*(\d{3,4}-?\d{4})$/i, // SEB leverantörsbetalningar: "LBE 123-4567", "LBS1234-5678"
 ]
-/** Swedbank's feed says only "Bankgiro inbetalning" and sends the number as the reference. */
-const BARE_DEPOSIT_PHRASE = /^Bankgiro\s*inbetalning$/i
+/**
+ * Swedbank's feed says only "Bankgiro inbetalning" and sends the number as
+ * the reference. Through Open Payments the phrase itself is the reference
+ * and no number is sent (lib/import/bgmax/attach.ts reads it there).
+ */
+export const BARE_DEPOSIT_PHRASE = /^Bankgiro\s*inbetalning$/i
 
 function ownPhrase(row: GiroRow): { kind: 'own_deposit' | 'own_payout'; digits: string } | null {
   const text = bankText(row)
