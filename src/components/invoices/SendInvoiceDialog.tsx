@@ -28,6 +28,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { KonteringLinesEditor } from '@/components/bookkeeping/KonteringLinesEditor'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { proposeSendLines } from '@/lib/bookkeeping/propose-send-lines'
 import { fiscalYearOpenedBy } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -113,10 +114,10 @@ interface SendInvoiceDialogProps {
   createsInvoice?: boolean
   /**
    * The invoice may have changed without being sent (created but not sent, a
-   * series continued, its VAT treatment by the VIES check): the caller reads
-   * it again.
+   * series continued, its VAT treatment by the VIES check, its exchange
+   * rate): the caller reads it again.
    */
-  onInvoiceChanged?: () => void
+  onInvoiceChanged?: () => void | Promise<void>
 }
 
 /** Refusals of a send that leave the invoice issued: it is no longer a draft to send. */
@@ -164,6 +165,7 @@ export default function SendInvoiceDialog({
   const tShell = useTranslations('invoice_editor_shell')
   const tEditor = useTranslations('invoice_editor')
   const tDetail = useTranslations('invoice_detail')
+  const tForm = useTranslations('invoice_editor_form')
   const locale = useLocale() as 'sv' | 'en'
   const isCreditNote = !!invoice.credited_invoice_id
   const isCreditRepair = isCreditNote && invoice.status === 'sent'
@@ -171,6 +173,9 @@ export default function SendInvoiceDialog({
   // must not title it "Skicka faktura" or show a verifikat it will not post.
   const isQuote = invoice.document_type === 'quote'
   const isRealInvoice = !invoice.document_type || invoice.document_type === 'invoice'
+  // The send reads a foreign draft's rate again before it books (refreshDraftRate).
+  const readsRateAtIssue =
+    isRealInvoice && !isCreditNote && invoice.status === 'draft' && !isKronorCurrency(invoice.currency)
 
   const [isSubmitting, setIsSubmitting] = useState(false)
   // A file still uploading to the invoice's attachments holds the send.
@@ -386,6 +391,19 @@ export default function SendInvoiceDialog({
         if (!company?.id) throw new Error(t('no_active_company'))
         if (settingsError) throw new Error(t('company_settings_failed'))
         if (periodsError) throw new Error(t('fiscal_period_failed'))
+
+        // Read here first, so the kronor below are the ones that book. With no
+        // answer they are at the stored rate, as on the page.
+        if (readsRateAtIssue) {
+          const rate = await fetch(`/api/invoices/${invoice.id}/refresh-exchange-rate?draft=true`, {
+            method: 'POST',
+            signal: AbortSignal.timeout(5000),
+          })
+            .then(async (response) => (response.ok ? ((await response.json()).data.exchange_rate as number) : null))
+            .catch(() => null) // The send reads it again itself.
+          if (cancelled) return
+          if (rate !== invoice.exchange_rate) await onInvoiceChanged?.()
+        }
 
         const originalResult = invoice.credited_invoice_id
           ? await supabase
@@ -1281,6 +1299,9 @@ export default function SendInvoiceDialog({
             )}
             {showJournalPreview && booksBeforePayment && (
               <p className="text-[13px] text-muted-foreground">{t('explain_eu_sale_cash')}</p>
+            )}
+            {readsRateAtIssue && !!invoice.exchange_rate && (
+              <p className="text-[13px] text-muted-foreground">{tForm('rate_pending')}</p>
             )}
 
             {/* Extra copies for this send only (owner/admin), behind "Fler

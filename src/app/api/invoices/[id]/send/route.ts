@@ -23,6 +23,7 @@ import {
 } from '@/lib/invoices/issue-and-book-invoice'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ensure-invoice-number'
+import { refreshDraftRate } from '@/lib/invoices/refresh-draft-rate'
 import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
@@ -231,6 +232,10 @@ export const POST = withRouteContext(
     if (companyError || !company) {
       return errorResponseFromCode('INVOICE_SEND_COMPANY_SETTINGS_MISSING', opLog, { requestId })
     }
+
+    // The rate the invoice is issued at (no-op in kronor). Custom lines are in
+    // kronor at the rate the draft holds, so they keep it.
+    if (!customLines) await refreshDraftRate(supabase, companyId, invoice as Invoice)
 
     // Freeze the chosen bank account's payee at issue (no-op without a choice).
     const payeeSnapshot = await snapshotInvoicePayee(supabase, companyId, invoice as Invoice)

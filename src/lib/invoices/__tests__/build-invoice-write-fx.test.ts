@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { makeCustomer } from '@/tests/helpers'
 import { buildInvoiceWriteData, type InvoiceWriteInput } from '@/lib/invoices/build-invoice-write'
@@ -247,6 +247,68 @@ describe('buildInvoiceWriteData exchange rate', () => {
     // POST /api/invoices/{id}/refresh-exchange-rate.
     expect(result.invoiceFields.exchange_rate).toBeNull()
     expect(result.invoiceFields.total_sek).toBeNull()
+  })
+
+  describe('an invoice dated ahead over a long holiday', () => {
+    // Monday 28 December, 09:00: the latest rate is Wednesday 23 December's,
+    // the next one comes in the afternoon.
+    const LAST_BEFORE_CHRISTMAS = { date: '2026-12-23', value: '11.2235' }
+
+    /** Riksbanken as the API answers: the observations inside the range asked for, 204 for none. */
+    function riksbankenHas(observations: Array<{ date: string; value: string }>) {
+      const fetchMock = vi.fn(async (url: string) => {
+        const [from, to] = url.split('/').slice(-2)
+        const found = observations.filter((o) => o.date >= from && o.date <= to)
+        return found.length > 0 ? new Response(JSON.stringify(found), { status: 200 }) : new Response(null, { status: 204 })
+      })
+      vi.stubGlobal('fetch', fetchMock)
+    }
+
+    function emptyCache() {
+      return createRecordingSupabase((q) =>
+        q.table === 'company_settings' ? { data: { vat_registered: true }, error: null } : { data: null, error: null },
+      ).supabase
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-28T08:00:00Z') })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it.each(['2026-12-31', '2027-01-01', '2027-01-04'])('takes the latest known rate for %s', async (invoiceDate) => {
+      riksbankenHas([LAST_BEFORE_CHRISTMAS])
+
+      const result = await build(emptyCache(), { invoice_date: invoiceDate })
+
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.invoiceFields.exchange_rate).toBe(11.2235)
+      expect(result.invoiceFields.exchange_rate_date).toBe('2026-12-23')
+      expect(result.invoiceFields.total_sek).toBe(11223.5)
+    })
+
+    it('goes by a delivery date ahead, not by the invoice date before it', async () => {
+      riksbankenHas([{ date: '2026-12-21', value: '11.2465' }, LAST_BEFORE_CHRISTMAS])
+
+      const result = await build(emptyCache(), { invoice_date: '2026-12-21', delivery_date: '2027-01-04' })
+
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.invoiceFields.exchange_rate).toBe(11.2235)
+    })
+
+    it('still has no rate for a day more than a week ahead', async () => {
+      riksbankenHas([LAST_BEFORE_CHRISTMAS])
+
+      const result = await build(emptyCache(), { invoice_date: '2027-01-05' })
+
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.invoiceFields.exchange_rate).toBeNull()
+      expect(result.invoiceFields.total_sek).toBeNull()
+    })
   })
 
   it('never queries exchange_rates for a SEK invoice', async () => {

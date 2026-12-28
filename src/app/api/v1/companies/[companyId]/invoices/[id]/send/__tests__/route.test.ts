@@ -154,6 +154,12 @@ vi.mock('@/lib/sandbox/guard', () => ({
 // Every plan emails; the month's free emails are their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
 vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
+// No rate to be had unless a test gives one: a foreign draft keeps the one it holds.
+const mockFetchExchangeRate = vi.fn()
+vi.mock('@/lib/currency/riksbanken', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/riksbanken')>()),
+  fetchExchangeRate: (...args: unknown[]) => mockFetchExchangeRate(...args),
+}))
 import { InvoicePDF } from '@/lib/invoices/pdf-template'
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
@@ -1052,6 +1058,50 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send', () => {
     expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
     expect(mockSendEmail).not.toHaveBeenCalled()
     expect(mock.payloads('invoices', 'update')).toEqual([{ status: 'sent' }, { status: 'draft' }])
+  })
+
+  describe('a foreign draft saved without a rate', () => {
+    const atItsRate = { exchange_rate: 11.2465, exchange_rate_date: '2026-12-21', subtotal_sek: 112465, vat_amount_sek: 28116.25, total_sek: 140581.25 }
+    const tables = () =>
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        invoices: { data: { ...DRAFT_INVOICE, invoice_number: '2026-0042', currency: 'EUR', invoice_date: '2026-12-21', delivery_date: null }, error: null },
+        company_settings: { data: { ...COMPANY_SETTINGS, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466', bic: 'ESSESESS' } } }, error: null },
+      })
+
+    beforeEach(() => {
+      mockFetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 11.2465, date: '2026-12-21' })
+    })
+
+    it('is sent and booked at the one read now', async () => {
+      const db = tables()
+      mockServiceClient.mockReturnValue(db.supabase)
+
+      const res = await sendInvoice(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/send`),
+        detailParams(COMPANY_ID, INVOICE_ID),
+      )
+
+      expect(res.status).toBe(200)
+      expect(db.payloads('invoices', 'update')[0]).toEqual(atItsRate)
+      const { createInvoiceJournalEntry } = await import('@/lib/bookkeeping/invoice-entries')
+      expect(vi.mocked(createInvoiceJournalEntry).mock.calls[0]![3]).toMatchObject(atItsRate)
+      expect(vi.mocked(InvoicePDF).mock.calls.at(-1)![0].invoice).toMatchObject(atItsRate)
+    })
+
+    it('shows that rate in a dry run, which stores nothing', async () => {
+      const db = tables()
+      mockServiceClient.mockReturnValue(db.supabase)
+
+      const res = await sendInvoice(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/send?dry_run=true`),
+        detailParams(COMPANY_ID, INVOICE_ID),
+      )
+
+      expect(res.status).toBe(200)
+      expect((await res.json()).data.preview).toMatchObject(atItsRate)
+      expect(db.payloads('invoices', 'update')).toEqual([])
+    })
   })
 
   it('dry-run validates the pipeline without sending email or allocating a number', async () => {

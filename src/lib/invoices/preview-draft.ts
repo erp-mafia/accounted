@@ -14,6 +14,7 @@ import type {
 import { carriedRegistration, statesOwnVat, type InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
 import { registrationInvoiceRefusal } from '@/lib/invoices/registration-vat-rules'
 import { deriveInvoiceVatHeader, resolveInvoiceVatRules } from '@/lib/invoices/vat-rules'
+import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
 import { fetchVatRegistration } from '@/lib/vat/vat-registrations'
 import { smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
@@ -618,7 +619,8 @@ async function buildDraftPreview(params: {
   let exchangeRate: { rate: number; date: string } | null = null
   if (currency !== 'SEK') {
     try {
-      const rateData = await fetchExchangeRate(currency, new Date(input.delivery_date ?? invoiceDate), supabase)
+      const rateDay = invoiceRateDay({ invoice_date: invoiceDate, delivery_date: input.delivery_date })
+      const rateData = await fetchExchangeRate(currency, new Date(rateDay), supabase)
       if (rateData) exchangeRate = { rate: rateData.rate, date: rateData.date }
     } catch (err) {
       log.warn('preview exchange rate unavailable; rendering without SEK amounts', {

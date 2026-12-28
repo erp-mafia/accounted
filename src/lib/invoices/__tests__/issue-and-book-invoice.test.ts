@@ -84,6 +84,12 @@ vi.mock('@/lib/invoices/settle-invoice-payment', () => ({
   settleInvoicePayment: (...args: unknown[]) => mockSettleInvoicePayment(...args),
 }))
 
+// No rate to be had unless a test gives one: a foreign draft keeps the one it holds.
+const mockFetchExchangeRate = vi.fn()
+vi.mock('@/lib/currency/riksbanken', () => ({
+  fetchExchangeRate: (...args: unknown[]) => mockFetchExchangeRate(...args),
+}))
+
 import {
   archiveIssuedInvoicePdf,
   emailRefusal,
@@ -461,6 +467,50 @@ describe('issueAndBookInvoice', () => {
     expect(mockEnsureInvoiceNumber).not.toHaveBeenCalled()
     expect(findCalls('invoices', 'update')).toEqual([])
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+  })
+
+  describe('a foreign draft', () => {
+    const paidInEuro = { ...settings, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466', bic: 'ESSESESS' } } } as CompanySettings
+    const euroDraft = (overrides: Record<string, unknown> = {}) =>
+      makeDraft({ currency: 'EUR', invoice_date: '2026-12-21', subtotal: 1000, vat_amount: 250, total: 1250, ...overrides })
+
+    it('saved without a rate is issued and booked at the one read now', async () => {
+      const atItsRate = { exchange_rate: 11.2465, exchange_rate_date: '2026-12-21', subtotal_sek: 11246.5, vat_amount_sek: 2811.63, total_sek: 14058.13 }
+      mockFetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 11.2465, date: '2026-12-21' })
+      mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // the rate, on the draft
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+      enqueue({ data: null, error: null }) // journal_entry_id link
+
+      expect(await issue(euroDraft(), paidInEuro)).toEqual({ ok: true, journalEntryId: 'je-1', partialFailures: [] })
+
+      expect(findCalls('invoices', 'update')).toEqual([[atItsRate], [{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
+      expect(mockCreateInvoiceJournalEntry.mock.calls[0]![3]).toMatchObject(atItsRate)
+      // The issue step compares the row with the rate just stored on it.
+      expect(findCalls('invoices', 'match').at(-1)).toEqual([expect.objectContaining({ exchange_rate: 11.2465 })])
+    })
+
+    it('with edited lines keeps the rate those lines were worked out at', async () => {
+      mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+      enqueue({ data: null, error: null }) // journal_entry_id link
+
+      await issueAndBookInvoice({
+        supabase: mockSupabase as never,
+        companyId: 'company-1',
+        userId: 'user-1',
+        invoice: euroDraft({ exchange_rate: 11.2235, exchange_rate_date: '2026-12-18', total_sek: 14029.38 }) as never,
+        settings: paidInEuro,
+        log,
+        customLines: [
+          { account_number: '1510', debit_amount: 14029.38, credit_amount: 0 },
+          { account_number: '3001', debit_amount: 0, credit_amount: 14029.38 },
+        ] as never,
+      })
+
+      expect(mockFetchExchangeRate).not.toHaveBeenCalled()
+      expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
+    })
   })
 
   it('refuses a draft that no longer fits its VAT registration abroad, before anything is written', async () => {

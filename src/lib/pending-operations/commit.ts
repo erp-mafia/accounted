@@ -52,6 +52,7 @@ import {
   type IssuableInvoice,
   type IssueRefusal,
 } from '@/lib/invoices/issue-and-book-invoice'
+import { refreshDraftRate } from '@/lib/invoices/refresh-draft-rate'
 import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { findCardCashAccount } from '@/lib/cash-accounts/load-card-ledgers'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
@@ -272,6 +273,7 @@ import {
 } from '@/lib/invoices/bulk-send'
 import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
 import { bulkSendPriceAtDispatch, draftAmountSek } from '@/lib/invoices/bulk-send-price'
+import { bulkBookPriceAtDispatch } from '@/lib/invoices/book-service'
 import { createLogger } from '@/lib/logger'
 import { createSupplier } from '@/lib/suppliers/create-supplier'
 import { createArticle, updateArticle } from '@/lib/articles/article-commands'
@@ -3434,9 +3436,13 @@ async function commitSendInvoice(
 
   if (invoiceError && invoiceError.code !== '22P02') return readFailureKeepsPending(invoiceError, companyId, 'invoices')
   if (!invoice) return { error: 'Invoice not found', status: 404 }
+  // The rate the invoice is issued at (no-op in kronor), before it is held
+  // against the price below.
+  await refreshDraftRate(supabase, companyId, invoice as Invoice)
   // Priced at dispatch for a key's ceiling: the invoice goes out at that SEK
   // amount or less. One edited since, or whose amount in kronor is no longer
-  // known, is not sent; it stays a draft for a person (403: nothing written).
+  // known, is not sent; it stays a draft for a person (403: nothing sent or
+  // booked).
   if (priced.maxAmountSek !== undefined) {
     const amount = draftAmountSek(invoice)
     if (amount === null || amount > priced.maxAmountSek) {
@@ -4002,6 +4008,7 @@ async function commitMarkInvoiceSent(
           oreRoundingShown: shownOreRounding(invoice as Invoice, params, preview),
         }
       : null,
+    alreadyDelivered: true,
   })
   if (!issued.ok) {
     switch (issued.errorCode) {
@@ -7735,11 +7742,19 @@ async function commitPendingOperationInner(
     pendingOp.operation_type === 'bulk_send_invoices' && unattendedCeiling(opts.actor?.type, keyCeiling) !== null
       ? await bulkSendPriceAtDispatch(supabase, companyId, pendingOp.params, pendingOp.preview_data)
       : null
+  //    A bulk Bokför (bulk_book_invoices) issues each draft at the rate read
+  //    when it runs, so it is priced again the same way.
+  const bulkBookPrice =
+    pendingOp.operation_type === 'bulk_book_invoices' && unattendedCeiling(opts.actor?.type, keyCeiling) !== null
+      ? { total_debit: await bulkBookPriceAtDispatch({ supabase, companyId, userId, log }, pendingOp.params, pendingOp.preview_data) }
+      : null
   const unattended = exceedsUnattendedLimit({
     actorType: opts.actor?.type,
     limit: attestCap !== null && (keyCeiling === null || keyCeiling <= 0 || attestCap < keyCeiling) ? attestCap : keyCeiling,
     operationType: pendingOp.operation_type,
-    previewData: bulkSendPrice ? { ...pendingOp.preview_data, total_sek: bulkSendPrice.totalSek } : pendingOp.preview_data,
+    previewData: bulkSendPrice
+      ? { ...pendingOp.preview_data, total_sek: bulkSendPrice.totalSek }
+      : (bulkBookPrice ?? pendingOp.preview_data),
   })
   if (unattended.exceeded) {
     return {

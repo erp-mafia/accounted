@@ -734,6 +734,10 @@ describe('commitPendingOperation: invoice send payment account guard', () => {
       }),
       error: null,
     })
+    if (currency === 'EUR') {
+      enqueue({ data: [], error: null }) // no verifikat stands for it
+      enqueue({ data: [{ id: 'invoice-1' }], error: null }) // the rate, on the draft
+    }
     enqueue({
       data: {
         company_name: 'Test AB',
