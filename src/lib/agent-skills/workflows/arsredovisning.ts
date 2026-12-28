@@ -1,3 +1,4 @@
+import { PROPOSALS_PLACE } from '@/lib/pending-operations/proposals-place'
 import type { Skill } from '../types'
 
 const body = `# Årsredovisning to Bolagsverket: Accounted
@@ -119,7 +120,7 @@ The inkomstdeklaration is separate from the årsredovisning, and goes to Skattev
 
 ## Rules
 
-- You stage; a person approves in Accounted. If your connection cannot approve, the proposal waits under Att göra › Att godkänna: say so.
+- You stage; a person approves in Accounted. If your connection cannot approve, the proposal waits under ${PROPOSALS_PLACE}: say so.
 - Never sign, attest a signature, or do a BankID act for anyone, and never ask for a personnummer.
 - Never invent a text, a name, a date or an amount: ask.
 - Never tell the user the årsredovisning is filed before the status says so, and never file twice.
