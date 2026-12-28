@@ -17,6 +17,7 @@ import { buildSIEAccountRows } from '../account-sync'
 import { enrichAccountMappingsWithVat, vatReviewToAsk } from '../account-vat-treatment'
 import { buildSIEOpeningBalanceEntry, generateImportPreview, prepareSIEVouchers } from '../sie-import'
 import { submitSIEJob } from '../sie-jobs'
+import { mergeParsedSIEFiles } from '../sie-merge'
 import { parseSIEFile, validateSIEFile } from '../sie-parser'
 import { suggestSIEMappings } from '../sie-preview-mappings'
 import type { AccountMapping } from '../types'
@@ -136,6 +137,14 @@ describe('an account the file names twice', () => {
           `Konto ${number} heter redan "${first}" i filen. Namnet "${second}" på den här raden används inte. ` +
           'Beloppen påverkas inte, men momsen kan bero på vilket namn som stämmer. Kontrollera kontots momskod.')
       }
+    })
+
+    it('the mapping step asks when it is one year of several that names the account twice', () => {
+      const once = named('3045', ['Försäljning tjänster EU'])
+      const twice = named('3045', ['Försäljning tjänster EU', 'Försäljning tjänster 25 %'])
+      expect(asked(mergeParsedSIEFiles([once, once]))).toEqual([])
+      expect(asked(mergeParsedSIEFiles([once, twice]))).toEqual(['3045'])
+      expect(asked(mergeParsedSIEFiles([twice, once]))).toEqual(['3045'])
     })
 
     it('asks nothing when the names give the same one', () => {
