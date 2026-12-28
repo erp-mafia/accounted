@@ -493,6 +493,7 @@ describe('runSalaryCalculation: A1 certificate', () => {
         [[{ item_type: 'sick_day2_14', description: 'Sjuklön', amount: 640 }], away('sick'), {}],
         [[{ item_type: 'vacation', description: 'Semesterlön', quantity: 2, amount: 3200 }], away('vacation'), {}],
         [[{ item_type: 'parental_leave', description: 'Föräldralön', amount: 3000 }], away('parental'), monthly],
+        [[{ item_type: 'parental_leave', description: 'Havandeskapslön', amount: 3000 }], away('pregnancy'), monthly],
         [[], hours, {}],
         [[{ item_type: 'ob_weekend', description: 'OB helg', amount: 500 }], hours, monthly],
         [[{ item_type: 'other', description: 'Arbete 30 september', amount: 1600 }], hours, monthly],
@@ -505,9 +506,28 @@ describe('runSalaryCalculation: A1 certificate', () => {
         expect((await sent({ ...YEAR, ...pay }, rows, tables)).sre.avgifter_category).toBe('foreign_social_insurance')
       }
       // Registered days that no sent row pays for.
-      for (const [tables, pay] of [[away('sick'), {}], [away('vacation'), {}], [away('parental'), monthly], [hours, monthly]] as Array<[Record<string, Row[]>, Row]>) {
-        expect((await sent({ ...FROM_OCTOBER, ...pay }, [], tables)).sre.avgifter_category).toBe('foreign_social_insurance')
+      const sickPay = { item_type: 'sick_day2_14', description: 'Sjuklön oktober', amount: 640 }
+      for (const [rows, tables, pay] of [
+        [[], away('sick'), {}],
+        [[], away('vacation'), {}],
+        [[], away('parental'), monthly],
+        [[], away('pregnancy'), monthly],
+        [[], hours, monthly],
+        [[sickPay], away('vab'), monthly],
+        [[sickPay], hours, monthly],
+      ] as Array<[Row[], Record<string, Row[]>, Row]>) {
+        expect((await sent({ ...FROM_OCTOBER, ...pay }, rows, tables)).sre.avgifter_category).toBe('foreign_social_insurance')
       }
+    })
+
+    it('reads sjuklön from day 15 sent in finished as pay for the days the run reads', async () => {
+      const seed = scenario(FROM_OCTOBER)
+      Object.assign(seed.salary_runs[0], { external_pay_lines: true, ...SEPTEMBER })
+      seed.salary_line_items.push(line(C, SRE, 'li-sick', { item_type: 'sick_day15_plus', description: 'Sjuklön dag 15-', amount: 1500, sort_order: 5 }))
+      const { sre, sv, review } = await calculate(seed)
+      expect(sre).toMatchObject({ gross_salary: 31500, avgifter_category: 'standard', avgifter_basis: 31500 })
+      expect(sv).toHaveLength(1)
+      expect(review).toEqual(WARNED)
     })
 
     it('reads semesterersättning sent in finished as earned with the pay beside it, and what is above that as older', async () => {

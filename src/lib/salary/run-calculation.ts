@@ -271,6 +271,7 @@ const SENT_ROW_KIND: Partial<Record<SalaryLineItemType, string>> = {
   overtime: 'worked',
   ...Object.fromEntries(DERIVED_PREMIUM_TYPES.map((type) => [type, 'worked'])),
 }
+const SENT_ROW_KINDS = new Set(Object.values(SENT_ROW_KIND))
 /** The absence types a run whose pay lines are given still reads from the register, by their Swedish name. */
 const REGISTER_READ_ABSENCE_LABELS = new Map([
   ['sick', 'sjukfrånvaro'],
@@ -2024,7 +2025,9 @@ export async function runSalaryCalculation(
     //     Nothing has been written yet.
     const paidDays = payslipPaidDays(emp.salary_type, run as RunDeviationSource)
     const benefitTypes = lineTypesWithRole('benefit')
-    const paysAvgift = (li: (typeof lineItems)[number]) => li.isAvgiftBasis && li.amount > 0
+    // What the engine counts in the avgiftsunderlag. It takes every absence row,
+    // sick_day15_plus too, which is flagged as outside it.
+    const paysAvgift = (li: (typeof lineItems)[number]) => li.isTaxable && li.amount > 0
     // Typed or sent in finished, so without a date. Not the engine's Step 1:
     // the stored pay type can be the one before a switch.
     const undatedRows = manualLineItems.filter(
@@ -2039,9 +2042,11 @@ export async function runSalaryCalculation(
     if (payLinesAsGiven) {
       // A row sent in finished can pay for every registered day of its kind,
       // the late ones included, and one of no kind (other, bonus) for any.
+      // A day no row type is for (pregnancy, study) comes on any absence row.
       const kinds = new Set<string>(undatedRows.map((li) => SENT_ROW_KIND[li.itemType] ?? 'any'))
       if (hourlyPay && manualLineItems.some((li) => li.itemType === 'hourly_salary' && paysAvgift(li))) kinds.add('worked')
-      const paidFor = (kind: string) => kinds.has(kind) || kinds.has('any')
+      const absenceRowSent = [...kinds].some((kind) => kind !== 'worked')
+      const paidFor = (kind: string) => kinds.has(kind) || kinds.has('any') || (absenceRowSent && !SENT_ROW_KINDS.has(kind))
       paidDates.push(...registeredDays.filter((day) => paidFor(day.absence_type)).map((day) => day.absence_date))
       if (paidFor('worked')) paidDates.push(...employeeWorkedDays.map((day) => day.work_date))
     } else {
