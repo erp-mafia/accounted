@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import { useTranslations } from 'next-intl'
 import { CheckIcon, MagnifyingGlassIcon } from '@/components/icons'
+import { isComposingKey } from '@/components/invoices/invoice-editor-flow'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import {
@@ -127,6 +128,8 @@ export function PurchaseCategoryPicker({
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    // Enter that confirms composed text belongs to the input method: it picks nothing and leads nowhere.
+    if (isComposingKey(e.nativeEvent)) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       move(activeIndex + 1)

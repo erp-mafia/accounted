@@ -64,6 +64,11 @@ describe('Inkorg supplier invoice: where the accounts are changed', () => {
     for (const messages of [sv, en]) expect(messages.purchase_category_picker.choose_account).toContain('{account}')
   })
 
+  it('Enter that confirms composed text in the category search does not lead there', () => {
+    const picker = fs.readFileSync(path.resolve(__dirname, '../../inbox/PurchaseCategoryPicker.tsx'), 'utf8')
+    expect(picker).toMatch(/function onKeyDown\([^)]*\) \{\s*(\/\/[^\n]*\n\s*)?if \(isComposingKey\(e\.nativeEvent\)\) return/)
+  })
+
   it('the verifikat editor link says it makes no supplier invoice whenever the item is on its way to one', () => {
     expect(source).toMatch(/registersInvoice \? t\('action_book_without_invoice'\) : tWork\('payer_open_editor'\)/)
     expect(source).toMatch(/const registersInvoice = decision\.actions\.includes\('register_invoice'\) \|\| decision\.actions\.includes\('register_and_settle'\)/)
