@@ -1402,7 +1402,7 @@ export async function restartPaymentSigning(
       state = await provider.getPaymentState(party.ctx, order.provider_payment_id as string, order.provider_payment_product ?? 'domestic')
     } catch (error) {
       // Not knowing where a payment stands holds the whole signing.
-      return { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error), payment_order_id: order.id } }
+      return refusedAgain(ctx, batch.id, { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error), payment_order_id: order.id } })
     }
     if (state.status === 'cancelled') {
       await releasePaymentOrder(writer, ctx, {

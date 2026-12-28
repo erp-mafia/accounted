@@ -784,20 +784,20 @@ describe('syncPaymentOrderStatuses', () => {
       detail: { code: 'BANK_CANCEL_NOT_CONFIRMED', answer: 'not_cancelled', provider_payment_id: paymentId, reason },
     })
     const LIMIT = stoppedFor('DAILY_PAYMENT_LIMIT_EXCEEDED')
+    const CANCEL = { event_type: 'cancel_requested', detail: {} }
 
     /** The order's events, given in the order they happened, as the database answers them. */
-    function happened(...rows: Array<{ event_type: string; detail: Record<string, unknown> }>) {
-      const all = rows.map((row) => ({ company_id: COMPANY, payment_order_id: 'o1', ...row }))
+    function happened(...rows: Array<{ event_type: string; batch_id?: string; detail: Record<string, unknown> }>) {
+      const all = rows.map((row) => ({ company_id: COMPANY, payment_order_id: 'o1', batch_id: 'batch-1', ...row }))
       db.setTable('payment_order_events', (chain) => {
         const newestFirst = chain.some(({ method, args }) => method === 'order' && args[0] === 'occurred_at' && (args[1] as { ascending: boolean }).ascending === false)
         return rowsTable(newestFirst ? [...all].reverse() : all)(chain)
       })
     }
 
-    function bankReports(providerStatus: 'RJCT' | 'CANC', refusalCode?: string) {
-      registerPaymentInitiationProvider(
-        provider(vi.fn().mockResolvedValue({ providerStatus, status: providerStatus === 'RJCT' ? 'rejected' : 'cancelled', messages: [], refusalCode })),
-      )
+    function bankReports(providerStatus: 'RJCT' | 'CANC' | 'RCVD', messages: string[] = []) {
+      const status = { RJCT: 'rejected', CANC: 'cancelled', RCVD: 'submitted' }[providerStatus]
+      registerPaymentInitiationProvider(provider(vi.fn().mockResolvedValue({ providerStatus, status, messages })))
     }
 
     beforeEach(() => {
@@ -807,8 +807,9 @@ describe('syncPaymentOrderStatuses', () => {
     })
 
     it.each(['RJCT', 'CANC'] as const)("goes back to be signed when the bank refused the signing for good, as for the day's limit (%s)", async (providerStatus) => {
-      bankReports(providerStatus)
-      happened({ event_type: 'error', detail: { code: 'SOMETHING_EARLIER' } }, LIMIT)
+      bankReports(providerStatus, providerStatus === 'RJCT' ? ['DAILY_PAYMENT_LIMIT_EXCEEDED'] : [])
+      // Cancelled once before, then approved and sent to the bank anew.
+      happened(CANCEL, { event_type: 'submitted', detail: {} }, { event_type: 'error', detail: { code: 'SOMETHING_EARLIER' } }, LIMIT)
 
       expect(await run()).toMatchObject({ checked: 1, moved: 1, errors: 0 })
 
@@ -828,14 +829,18 @@ describe('syncPaymentOrderStatuses', () => {
     })
 
     it.each([
-      { when: 'a person asked to cancel it since', rows: [LIMIT, { event_type: 'cancel_requested', detail: {} }] },
+      { when: 'a person asked to cancel it since', rows: [LIMIT, CANCEL] },
+      { when: 'a person had asked to cancel it while its BankID was open', rows: [{ event_type: 'submitted', detail: {} }, CANCEL, LIMIT] },
       { when: 'its BankID ended unsigned for another reason', rows: [stoppedFor('SIGNING_SESSION_EXPIRED')] },
       { when: 'the refusal was of an earlier payment of the order', rows: [stoppedFor('DAILY_PAYMENT_LIMIT_EXCEEDED', 'pay-earlier')] },
+      { when: 'the refusal was of an earlier signing of the payment', rows: [{ ...LIMIT, batch_id: 'batch-0' }] },
       { when: 'nothing was refused', rows: [] },
-      { when: 'the bank refused what is in the payment', rows: [LIMIT], refusalCode: 'CREDITOR_ACCOUNT_INVALID' },
-    ])("ends with the bank's answer when $when", async ({ rows, refusalCode }) => {
-      bankReports('RJCT', refusalCode)
+      { when: 'the bank refused what is in the payment', rows: [LIMIT], messages: ['RAW', 'CREDITOR_ACCOUNT_INVALID'] },
+      { when: 'it pays tax, which a kept payment does not cover, so another may have been made', rows: [LIMIT], purpose: 'skattekonto' as const },
+    ])("ends with the bank's answer when $when", async ({ rows, messages, purpose }) => {
+      bankReports('RJCT', messages)
       happened(...rows)
+      if (purpose) db.setTable('payment_orders', [{ data: [order('o1', { status: 'submitted', purpose, supplier_invoice_id: null })] }, { data: [{ id: 'o1' }] }])
 
       expect(await run()).toMatchObject({ checked: 1, moved: 1, errors: 0 })
 
@@ -843,11 +848,21 @@ describe('syncPaymentOrderStatuses', () => {
       expect(patches('payment_orders')).toEqual([expect.objectContaining({ status: 'rejected', provider_status: 'RJCT' })])
     })
 
+    it('stays where it is while the bank still holds it: it could be signed there', async () => {
+      bankReports('RCVD')
+      happened(LIMIT)
+
+      expect(await run()).toMatchObject({ checked: 1, moved: 0, errors: 0 })
+
+      expect(db.findCalls('rpc:release_payment_order', 'rpc')).toEqual([])
+      expect(patches('payment_orders').filter((patch) => 'status' in patch && patch.status !== undefined)).toEqual([])
+    })
+
     it('is left for the next run when the release cannot be written, or its events cannot be read', async () => {
       bankReports('RJCT')
       happened(LIMIT)
       db.setTable('rpc:release_payment_order', { data: null, error: { message: 'connection lost' } })
-      expect(await run()).toMatchObject({ checked: 1, moved: 0 })
+      expect(await run()).toMatchObject({ checked: 1, moved: 0, errors: 1 })
       expect(patches('payment_orders')).toEqual([])
 
       db.setTable('payment_orders', { data: [order('o1', { status: 'submitted' })] })
