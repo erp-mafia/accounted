@@ -14,7 +14,7 @@ import {
   type Line,
   type Nets,
 } from './opening-balance-chain-books'
-import { getPool } from './setup'
+import { getPool, withUserContext } from './setup'
 
 /**
  * Migration 20261229024700: a fiscal year without an IB verifikat of its own
@@ -202,19 +202,11 @@ describe('prior_opening_balance_years', () => {
 
   it('answers a member for their own company and no one else', async () => {
     const b = await books(['2024', '2025'])
-    const asUser = async (userId: string) => {
-      const client = await getPool().connect()
-      try {
-        await client.query('BEGIN')
-        await client.query(`SELECT set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: userId, role: 'authenticated' })])
-        await client.query('SET LOCAL ROLE authenticated')
+    const asUser = (userId: string) =>
+      withUserContext(userId, async (client) => {
         const { rows } = await client.query('SELECT * FROM public.prior_opening_balance_years($1, $2)', [b.companyId, '2026-01-01'])
         return rows.length
-      } finally {
-        await client.query('ROLLBACK').catch(() => {})
-        client.release()
-      }
-    }
+      })
     expect(await asUser(b.userId)).toBe(2)
     expect(await asUser(await insertAuthUser())).toBe(0)
 
