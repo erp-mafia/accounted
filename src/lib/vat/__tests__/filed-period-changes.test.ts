@@ -443,6 +443,24 @@ describe('withChangesAfterFiling', () => {
       expect((await changeOf(mock))?.rutor_change).toEqual({ ruta10: 750, ruta49: 750 })
     })
 
+    it('keeps an ingående balans that a rättelse of lines corrected, though its lines had the shape of a momsredovisning', async () => {
+      const balance = entry({ id: 'e32', voucher_number: 41, entry_date: '2026-01-01', source_type: 'opening_balance', committed_at: '2026-01-01T10:00:00Z' })
+      // The delivery is of its 5 000 kr, in ruta 05 when it was filed as now.
+      expect(await changeOf({
+        rattelseEntries: [balance], earlier: [paidInJune(), deliveredInJuly],
+        rattelser: [{
+          id: 'r32', journal_entry_id: 'e32', rattelse_type: 'lines', old_entry_date: null, new_entry_date: null, created_at: '2026-10-01T10:00:00Z',
+          struck_lines: [{ account_number: '2650', debit_amount: 6250, credit_amount: 0 }],
+          added_lines: [{ account_number: '1930', debit_amount: 6250, credit_amount: 0 }],
+        }],
+        lines: [
+          line('e32', '1930', 6250, 0), line('e32', '2420', 0, 5000), line('e32', '2611', 0, 1250), ...paid,
+          line('e25', '2420', 5000, 0), line('e25', '3001', 0, 5000),
+        ],
+        special: [{ journal_entry_id: 'e32', reason: 'carried_opening_balance' }],
+      })).toBeNull()
+    })
+
     it('asks once per filing whether its period was imported, however many verifikat turn on it', async () => {
       const many = Array.from({ length: 5 }, (_, i) =>
         paidInJune({ id: `m${i}`, voucher_number: 50 + i, committed_at: '2026-10-01T08:00:00Z', source_type: 'import', import_batch_id: 'b1' }))

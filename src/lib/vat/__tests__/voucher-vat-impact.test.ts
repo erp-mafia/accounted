@@ -439,7 +439,10 @@ describe('an advance from a customer on 2420', () => {
       assets: { data: assets },
       journal_entries: { data: [] },
       'rpc:skattekonto_shape_accounts': { data: AB },
-      'rpc:get_entries_with_account_lines': { data: books },
+      'rpc:get_entries_with_account_lines': (chain) => {
+        const { p_end: end } = chain.find((c) => c.method === 'rpc')?.args[0] as { p_end: string }
+        return { data: books.filter((entry) => entry.entry_date <= end) }
+      },
       'rpc:vat_declaration_special_entries': { data: [] },
       'rpc:vat_invoice_deferral_shares': { data: [] },
     })
@@ -472,6 +475,9 @@ describe('an advance from a customer on 2420', () => {
   it('counts what a delivery already in the period reads once its advance is booked', async () => {
     const delivered = posted('delivered', '2026-10-28', DELIVERY)
     expect((await preview([delivered], PAYMENT)).rutor_change).toEqual({ ruta10: 2000, ruta49: 2000 })
+    // Also one dated ahead of today, in a period that is not over yet.
+    const ahead = posted('ahead', '2099-10-28', DELIVERY)
+    expect((await preview([ahead], PAYMENT, { entryDate: '2099-10-25' })).rutor_change).toEqual({ ruta10: 2000, ruta49: 2000 })
   })
 
   const changes = (books: ReturnType<typeof posted>[], vouchers: Array<[string, Line[], { reversesId?: string; storno?: boolean }?]>, assets?: Array<Record<string, unknown>>) =>

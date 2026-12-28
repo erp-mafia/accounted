@@ -1577,6 +1577,25 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
     expect(leaf.filedPeriodVouchersWarning).not.toHaveBeenCalled()
   })
 
+  it('an SIE file of a year with no filed period: its advances on 242x only, which change the filed period they are delivered in', async () => {
+    filed.dates = new Set()
+    filed.before = new Set(['2026-10-05'])
+    leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: -500 }))
+    const { client } = tables({})
+    // The file's 3010 is booked on 2420: an advance with its moms. Its 3001 is not used.
+    const onAdvances = MAPPINGS.map((m) => (m.sourceAccount === '3010' ? { ...m, targetAccount: '2420' } : m))
+    const staged = (mappings: typeof MAPPINGS) =>
+      stagedNote(client, 'c-1', { operation_type: 'import_sie', params: { ...sieParams, mappings }, preview_data: siePreview }, log)
+
+    // Without an account for advances the file is not even parsed again.
+    expect(await staged(MAPPINGS)).toBeNull()
+    expect(sieParsed.files).toEqual([])
+
+    expect(await staged(onAdvances)).toBe(ONE_Q3('importen'))
+    expect((batchPostings() as Array<{ entry_date: string }>).map((posting) => posting.entry_date)).toEqual(['2026-09-27', '2026-10-05', '2026-09-30'])
+    filed.before = new Set()
+  })
+
   it('an SIE file without #RAR topping up an imported year: the year staging resolved, and only the vouchers the books do not hold', async () => {
     filed.dates = new Set(['2026-09-27', '2026-09-30'])
     leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: 500 }))
@@ -1725,6 +1744,26 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
     // Counted first, then read: both in the filed span only.
     expect(calls('journal_entries', 'gte')).toEqual([['entry_date', '2026-09-27'], ['entry_date', '2026-09-27']])
     expect(calls('journal_entries', 'lte')).toEqual([['entry_date', '2026-09-27'], ['entry_date', '2026-09-27']])
+  })
+
+  it('an SIE import undone: an advance on 242x dated before a filed period too, which was delivered in it; another import\'s never', async () => {
+    filed.dates = new Set()
+    filed.before = new Set(['2026-06-20'])
+    leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: 8000 }))
+    const paid = [{ account_number: '1930', debit_amount: 10000, credit_amount: 0 }, { account_number: '2420', debit_amount: 0, credit_amount: 8000 }, { account_number: '2611', debit_amount: 0, credit_amount: 2000 }]
+    const advance = (id: string, more: Record<string, unknown> = {}) => ({ id, entry_date: '2026-06-20', source_type: 'import', status: 'posted', reverses_id: null, correction_of_id: null, lines: paid, ...more })
+    const { client, calls } = tables({
+      sie_imports: { fiscal_year_start: '2026-01-01', fiscal_year_end: '2026-12-31' },
+      'rpc:get_entries_with_account_lines': [advance('a-1'), advance('a-2'), advance('a-3', { entry_date: '2026-06-21' }), advance('a-4', { status: 'reversed' })],
+      'rpc:vat_declaration_special_entries': [],
+      journal_entries: [{ id: 'a-1' }],
+    })
+
+    expect(await stagedNote(client, 'c-1', { operation_type: 'undo_sie_import', params: { import_id: 'imp-1' }, preview_data: {} }, log)).toBe(ONE_Q3('ångrandet av importen'))
+    expect(batchPostings()).toEqual([{ entry_date: '2026-06-20', lines: swapped(paid), storno: true, reverses_id: 'a-1' }])
+    expect(calls('journal_entries', 'eq')).toEqual([['company_id', 'c-1'], ['import_batch_id', 'imp-1']])
+    expect(calls('journal_entries', 'in')).toEqual([['id', ['a-1', 'a-2']]])
+    filed.before = new Set()
   })
 
   it('an SIE import undone: a year with no filed period reads none of its verifikat; too many to read says nothing', async () => {

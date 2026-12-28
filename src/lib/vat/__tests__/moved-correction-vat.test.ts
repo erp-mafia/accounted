@@ -66,6 +66,8 @@ describe('movedCorrectionVatWarning', () => {
     expect(warning?.message_sv).toContain('felet hör till 2025 Q4')
     expect(warning?.message_sv).toContain('redan inlämnad (2026-02-12): rätta den i stället')
     expect(warning?.message_sv).toContain('SFL 49 kap. 13 §')
+    // The period alone is asked: the advances on 242x are not read for it.
+    expect(preview.fn).toHaveBeenCalledWith({}, 'company-1', expect.objectContaining({ withoutAdvances: true }))
     expect(warning?.details).toMatchObject({
       original_vat_period: '2025 Q4',
       original_vat_period_filed_on: '2026-02-12',

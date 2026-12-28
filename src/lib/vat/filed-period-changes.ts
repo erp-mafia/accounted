@@ -359,7 +359,8 @@ async function advancesSince(
     }
     const [first] = since.filter((r) => r.rattelse_type === 'metadata').sort((a, b) => instant(a.created_at) - instant(b.created_at))
     const before = { ...entry, entry_date: first?.old_entry_date ?? entry.entry_date, lines: linesBeforeRattelser(entry.lines.map(asImpactLine), since) }
-    if (!since.some((r) => r.rattelse_type === 'lines') || !(await leftOutAsShape(row, before.lines))) then.push(before)
+    // An ingående balans is one whatever shape its lines have.
+    if (entry.openingBalance || !since.some((r) => r.rattelse_type === 'lines') || !(await leftOutAsShape(row, before.lines))) then.push(before)
     if (entry.entry_date > filing.period_end && before.entry_date > filing.period_end) continue
     const last = since.reduce((a, b) => (instant(b.created_at) > instant(a.created_at) ? b : a))
     changed.set(entry.id, { entry: row, at: last.created_at, kind: last.rattelse_type === 'lines' ? 'rattelse' : 'redated' })

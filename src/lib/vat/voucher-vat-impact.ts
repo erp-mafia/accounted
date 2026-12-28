@@ -449,20 +449,23 @@ export interface AdvanceChange {
  * Left out, as the declaration leaves them out: a voucher that is a
  * momsredovisning, and an advance an asset sale's own reading holds
  * (isReadAsAssetSale). A storno whose original the caller does not name is
- * matched by its lines. Nothing is read when no voucher has a line on 242x.
- * Throws when a read fails.
+ * matched by its lines. The books are read to today, to the last voucher, and
+ * to `until` when the caller names a later day: a posted verifikat can be
+ * dated ahead. Nothing is read when no voucher has a line on 242x. Throws when
+ * a read fails.
  */
 async function customerAdvanceChanges(
   supabase: SupabaseClient,
   companyId: string,
   vouchers: readonly StagedVoucher[],
   { taxAccounts, dynamicVatAccounts }: { taxAccounts: string[]; dynamicVatAccounts: DynamicVatAccounts },
+  until = '',
 ): Promise<AdvanceChange[]> {
   const onAdvances = vouchers
     .map((voucher, index) => ({ ...voucher, index }))
     .filter(({ lines, storno }) => hasCustomerAdvanceLine(lines) && !momsredovisningShapeOfLines(lines, taxAccounts, { storno: storno === true }))
   if (onAdvances.length === 0) return []
-  const end = [todayIsoStockholm(), ...onAdvances.map((voucher) => voucher.entryDate)].reduce((a, b) => (a > b ? a : b))
+  const end = [todayIsoStockholm(), until, ...onAdvances.map((voucher) => voucher.entryDate)].reduce((a, b) => (a > b ? a : b))
   const [posted, deferrals, assetSales] = await Promise.all([
     fetchCustomerAdvanceHistory(supabase, companyId, end),
     fetchInvoiceDeferralShares(supabase, companyId),
@@ -584,7 +587,7 @@ export async function previewVoucherVatDeclaration(
     // What the period's posted verifikat then read otherwise is part of its change.
     const customerAdvance = input.isOpeningBalance || input.withoutAdvances
       ? 0
-      : (await customerAdvanceChanges(supabase, companyId, [input], { taxAccounts, dynamicVatAccounts }))
+      : (await customerAdvanceChanges(supabase, companyId, [input], { taxAccounts, dynamicVatAccounts }, vatPeriod?.end))
           .filter(({ voucher, entry_date }) => voucher !== null || (vatPeriod && vatPeriod.start <= entry_date && entry_date <= vatPeriod.end))
           .reduce((sum, { ruta05 }) => roundOre(sum + ruta05), 0)
 
