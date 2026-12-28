@@ -1,11 +1,12 @@
 -- Every fixture and mutation is rolled back. Run only against an already
--- migrated test database (migration 20261217070914 or later).
+-- migrated test database (migration 20261229041723 or later).
 --
 -- A sales invoice an earlier import stored as a draft, and that the provider
 -- says went out, is found again by a later register job (adopted on its
 -- number, or by its source map). The job keeps the stored header and gives it
--- the status and the payment columns the import writes for a new row: sent,
--- paid, part paid, or credited for a credit note, paired by the import or not.
+-- the status, the payment columns and the öresavrundning the import writes for
+-- a new row: sent, paid, part paid, or credited for a credit note, paired by
+-- the import or not, and none of them asks for whole kronor.
 -- A draft the provider still calls a draft or has voided, one that is no longer
 -- the provider's invoice (number, dates, customer, VAT), and one with a deduction or
 -- a payment here is left exactly as it is, one condition at a time. A later
