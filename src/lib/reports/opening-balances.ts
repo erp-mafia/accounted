@@ -8,7 +8,7 @@ import { findUnlinkedOpeningBalance, type UnlinkedOpeningBalance } from '@/lib/i
  * The year's IB verifikat, the entry a read of the year's movements leaves
  * out: the one the period points at, or its posted but unlinked one. The same
  * id getOpeningBalances reports, without reading the balances. Its SQL twin is
- * opening_entry_id of prior_opening_balance_years (20261229024700), which the
+ * opening_entry_id of prior_opening_balance_years (20261229045100), which the
  * derived opening balance of the years after is read by.
  */
 export async function openingBalanceEntryId(
@@ -200,9 +200,10 @@ async function fetchPriorOpeningBalances(
 }
 
 /**
- * Whether the year just before is in the app and an earlier year points at an
- * IB verifikat: the derived balances then hold every balance it closed with,
- * zero on an account they do not name.
+ * Whether the closing balance before the year is known (closing_before_known
+ * of prior_opening_balance_years): the derived balances then hold every balance
+ * the year before closed with, zero on an account they do not name. No for a
+ * year that points at an IB verifikat itself, which opens on that one.
  */
 async function closingBeforeIsKnown(supabase: SupabaseClient, companyId: string, periodStart: string): Promise<boolean> {
   const { data, error } = await supabase.rpc('prior_opening_balance_years', {

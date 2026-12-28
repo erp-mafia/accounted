@@ -15,7 +15,7 @@ import { getClient, getPool } from './setup'
  *
  * What is held here is that no estimate can bring that plan back: the range is
  * read on its own, once, and never as a side of a join. So are the company's
- * summaries, ledger_account_days (20261229024700). Which join a small test
+ * summaries, ledger_account_days (20261229045100). Which join a small test
  * ledger gets is the planner's business. The amounts are held by
  * derived-ib-storno-pairs.pg.test.ts and prior-opening-balances-summaries.pg.test.ts.
  */

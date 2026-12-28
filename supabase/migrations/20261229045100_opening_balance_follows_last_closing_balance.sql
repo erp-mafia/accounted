@@ -37,9 +37,9 @@
 --     closing balance before the year is known, it adds nothing: the year
 --     opens on that. It is known when the year just before is in the app and
 --     an earlier year points at an IB verifikat. Elsewhere it opens the
---     accounts nothing in the years read is on before it, as before. Several
---     in one year, one beside the verifikat the year points at, and one with a
---     line on a result account are events of the year.
+--     accounts nothing in the years read is on before it. Several in one year,
+--     one beside the verifikat the year points at, and one with a line on a
+--     result account are events of the year.
 --   * A reversed verifikat and the storno it names leave nothing behind when
 --     both are in one year. In different years each counts in its own, so a
 --     year carries the same into every year after it.
@@ -137,7 +137,7 @@ REVOKE ALL ON FUNCTION public.prior_opening_balance_years(uuid, date) FROM PUBLI
 GRANT EXECUTE ON FUNCTION public.prior_opening_balance_years(uuid, date) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.prior_opening_balance_years(uuid, date) IS
-  'The fiscal years a derived opening balance on the given day is read from: the latest earlier year that points at an IB verifikat of its own and every year after it, or every earlier year when none does. opening_entry_id is the year''s IB verifikat, no event of the year: the one it points at (points_at), or its only posted one on the first day with balance-sheet lines alone (findUnlinkedOpeningBalance). closing_before_known: the year just before is in the app, and read from a year that points at an IB verifikat, so every balance it closed with is known. ÅRL 2 kap. 4 §.';
+  'The fiscal years a derived opening balance on the given day is read from: the latest earlier year that points at an IB verifikat of its own and every year after it, or every earlier year when none does. opening_entry_id is the year''s IB verifikat, no event of the year: the one it points at (points_at), or its only posted one on the first day with balance-sheet lines alone (findUnlinkedOpeningBalance). closing_before_known: the year just before is in the app, and read from a year that points at an IB verifikat, so what its own reports close with is what this one opens on. ÅRL 2 kap. 4 §.';
 
 -- 2 ---------------------------------------------------------------------------
 

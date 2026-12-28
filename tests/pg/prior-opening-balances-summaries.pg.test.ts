@@ -45,7 +45,7 @@ import { insertAuthUser, insertDraftJournalEntry, insertFiscalPeriod, seedCompan
 // count them (judged in derived-ib-storno-pairs.pg.test.ts). The oracle for
 // 4 to 6 is the line path, created as a session function.
 //
-// Migration 20261229024700_opening_balance_follows_last_closing_balance.sql:
+// Migration 20261229045100_opening_balance_follows_last_closing_balance.sql:
 // both paths read each year by the verifikat booked in it, from the latest
 // earlier year that points at an IB verifikat of its own, and leave out a pair
 // only inside one year (judged in opening-balance-chain.pg.test.ts). No year
@@ -486,7 +486,7 @@ describe('compute_prior_opening_balances on the summaries', () => {
 
 /**
  * How many entries the derived IB before `start` leaves out (left_out_entries
- * of 20261229024700): both halves of every reversed verifikat (not itself a
+ * of 20261229045100): both halves of every reversed verifikat (not itself a
  * storno) whose storno is in the same year, before the start.
  */
 async function leftOutCount(companyId: string, start: string): Promise<number> {
