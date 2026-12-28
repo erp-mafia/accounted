@@ -126,8 +126,8 @@ const ListFilters = z.object({
     .optional()
     .describe('Only entries whose original series is exactly this, as the imported file writes it (case-sensitive).'),
   source_voucher_number: z
-    // Number('') is 0, a number a verifikat can have: an empty value is refused instead.
-    .preprocess((value) => (value === '' ? NaN : value), z.coerce.number().int().min(0).max(2_147_483_647))
+    // Number() reads '' and ' ' as 0, a number a verifikat can have, and '0x1F' as 31: digits only.
+    .preprocess((value) => (typeof value === 'string' && !/^\d+$/.test(value) ? NaN : value), z.coerce.number().int().min(0).max(2_147_483_647))
     .optional()
     .describe('Only entries with this original number. Numbers restart every fiscal year: combine with fiscal_period_id and source_voucher_series.'),
   include: z
@@ -154,9 +154,9 @@ registerEndpoint({
     'voucher_number=0 indicates a draft that has not been committed. Posted entries always have voucher_number > 0.',
     'Ordering is by created_at (when the verifikat was booked), not entry_date. A backdated verifikat appears where it was booked: filter on ?date_from / ?date_to when you need entry_date ranges, and walk the whole cursor chain when you need a full period.',
     'Cursor pagination: pass ?cursor=<next_cursor> from the previous response. A stale or tampered cursor is ignored and the first page is returned again.',
-    'To match a moved year on its original numbers, walk ?fiscal_period_id=<id>&status=posted&limit=100 to the last page and read source_voucher_series and source_voucher_number beside id, or give both as filters to find one verifikat. Numbers restart every fiscal year, so the key is fiscal_period_id, series and number together. Never match on voucher_number: that is the number here, often the same but not always.',
-    `source_voucher_number ${NO_SOURCE_VOUCHER} source_voucher_series is null too when the file gave no series.`,
-    'Without status=posted, reversed entries are listed too, with their original number: a year that was imported again keeps its first copy that way.',
+    'To match a moved year on its original numbers, wait until its import has completed, then walk ?fiscal_period_id=<id>&limit=100 to the last page and read source_voucher_series and source_voucher_number beside id, or add both as filters to look one up in that year. Numbers restart every fiscal year, so the key is fiscal_period_id, series and number together. Compare entry_date too before you act on a match: a file can use one number for two verifikat of the same year. Never match on voucher_number: that is the number here, often the same but not always.',
+    'Leave status out when you match on original numbers. A number with a posted row is that verifikat. One with only a reversed row was imported and has since been corrected, reversed or undone here: the reversed row is the imported verifikat, and its storno and rättelse carry no original number. With both, the reversed row is from an import that was undone. A number with no row is not in the books: the import leaves out a verifikat with no amounts (its finished operation counts what it left out in result.details.skippedVouchers), and an append one it takes for a duplicate.',
+    `source_voucher_number ${NO_SOURCE_VOUCHER} When a file used a number twice in one series, the first verifikat has it, and the description of the other ends with it ("A5 i filen, numret upprepas"). source_voucher_series is null too when the file gave no series.`,
     'include takes only `lines`; any other value is 400 VALIDATION_ERROR. Without it the entries carry no `lines` key at all, which is not the same as an entry with no lines. The lines carry no decision_receipts or links: those stay on GET /{id}.',
     'With include=lines, limit counts entries, not lines. On the hosted service the platform refuses a response over its size limit before it reaches you (a plain-text error, no error envelope): when a page of entries with many lines fails that way, ask for the same cursor again with a smaller limit.',
   ],

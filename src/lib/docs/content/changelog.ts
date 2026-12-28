@@ -37,7 +37,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Journal entries: the number a verifikat had before the move (2026-12)
 
-- **New: \`source_voucher_series\` and \`source_voucher_number\` on \`GET /journal-entries\` and \`GET /journal-entries/{id}\`** (2026-12-29): the series and number an imported verifikat had in the system it came from, beside the ones it has here. \`GET /journal-entries\` takes both as filters. \`?fiscal_period_id=<id>&status=posted\` read to the last page gives the original number of every verifikat of a moved year against its \`id\`, for example to link its documents. The numbers restart every fiscal year. Both fields are \`null\` on a verifikat with no original number, such as one booked in Accounted.
+- **New: \`source_voucher_series\` and \`source_voucher_number\` on \`GET /journal-entries\` and \`GET /journal-entries/{id}\`** (2026-12-29): the series and number an imported verifikat had in the system it came from, beside the ones it has here. \`GET /journal-entries\` takes both as filters. \`?fiscal_period_id=<id>\` read to the last page gives the original number of every verifikat an import booked in the year against its \`id\`, for example to link its documents. The numbers restart every fiscal year. Both fields are \`null\` on a verifikat with no original number, such as one booked in Accounted.
 - **Docs: \`status\` can be \`reversed\` on both endpoints.** They always answered it, and \`GET /journal-entries\` now takes it as a filter too.
 - Additive; the API version date is unchanged.
 

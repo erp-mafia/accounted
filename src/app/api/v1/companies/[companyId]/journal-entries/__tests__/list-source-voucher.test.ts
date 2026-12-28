@@ -111,8 +111,8 @@ describe('GET /journal-entries: the original series and number', () => {
   })
 
   // An empty value read as 0, or as no filter, would answer another verifikat than the one asked for.
-  it.each(['source_voucher_number=', 'source_voucher_number=A31', 'source_voucher_number=1.5', 'source_voucher_number=-1',
-    'source_voucher_number=2147483648', 'source_voucher_series='])('400 VALIDATION_ERROR on %s, asking the database nothing', async (query) => {
+  it.each(['source_voucher_number=', 'source_voucher_number=%20', 'source_voucher_number=0x1F', 'source_voucher_number=A31',
+    'source_voucher_number=1.5', 'source_voucher_number=-1', 'source_voucher_number=2147483648', 'source_voucher_series='])('400 VALIDATION_ERROR on %s, asking the database nothing', async (query) => {
     const mock = books([])
     const res = await list(`?${query}`)
     expect(res.status).toBe(400)
@@ -130,6 +130,9 @@ describe('GET /journal-entries: the original series and number', () => {
     const next = books(all.slice(2))
     const second = await (await list(`?limit=2&cursor=${first.meta.next_cursor}`)).json()
     expect(second.data.map((e: { source_voucher_number: number }) => e.source_voucher_number)).toEqual([3, 4])
+    // One more than the page, in the order the cursor is a place in.
+    expect(next.findCalls('journal_entries', 'limit')).toEqual([[3]])
+    expect(next.findCalls('journal_entries', 'order')).toEqual([['created_at', { ascending: false }], ['id', { ascending: true }]])
     // The whole microsecond timestamp, and the id where it is the same.
     expect(next.findCall('journal_entries', 'or')).toEqual([
       `created_at.lt.${all[1].created_at},and(created_at.eq.${all[1].created_at},id.gt.${all[1].id})`])
