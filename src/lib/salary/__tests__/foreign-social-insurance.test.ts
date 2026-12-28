@@ -37,6 +37,16 @@ describe('certificateCoverage', () => {
     expect(coverage(null, null)).toBe('none')
   })
 
+  it('covers part of the pay when it begins or ends among the other days paid for', () => {
+    const november = { start: '2026-11-01', end: '2026-11-30' }
+    const withDecember = (from: string, to = '2027-12-31') =>
+      certificateCoverage({ employment_start: '2026-01-01', ...dates(from, to) }, november, [december])
+    expect(withDecember('2026-12-01')).toBe('part')
+    expect(withDecember('2026-12-15')).toBe('part')
+    expect(withDecember('2026-12-10', '2026-12-20')).toBe('part')
+    expect(withDecember('2027-01-01')).toBe('none')
+  })
+
   it('counts only the days in the employment', () => {
     expect(coverage('2026-12-25', '2027-12-24', { employment_start: '2026-12-25' })).toBe('whole')
     expect(coverage('2026-12-25', '2027-12-24', { employment_start: '2026-12-24' })).toBe('part')

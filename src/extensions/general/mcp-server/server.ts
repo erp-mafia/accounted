@@ -24928,7 +24928,7 @@ export const tools: McpTool[] = [
         .eq('id', employeeId)
         .eq('company_id', companyId)
         .maybeSingle()
-      // Before foreign_social_insurance's migration (20261227162110, 42703):
+      // Before foreign_social_insurance's migration (20261228170000, 42703):
       // the employee without it, read as no certificate.
       if ((read.error as { code?: string } | null)?.code === '42703') {
         read = await supabase

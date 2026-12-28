@@ -13,7 +13,7 @@
 -- freezes on a payslip the certificate covers, so the AGI declares the month as
 -- it was calculated whatever the dates say later. The new CHECK allows
 -- everything the one from 20261220180537 did, so the stored rows cannot break
--- it. NOT VALID skips the scans under this file's locks; 20261227162210
+-- it. NOT VALID skips the scans under this file's locks; 20261228170100
 -- validates both in a transaction of its own.
 --
 -- The dates decide a booking and a declaration, so they belong to the

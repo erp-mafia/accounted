@@ -16,7 +16,7 @@ import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 import { adjustedToNoAvgiftUnderlag, type AvgiftUnderlagColumns } from './declared-avgifter'
 import { payslipPaidDays, type RunDeviationSource } from './deviation-period'
-import { FOREIGN_SOCIAL_INSURANCE_CATEGORY, certificateCoverage } from './foreign-social-insurance'
+import { FOREIGN_SOCIAL_INSURANCE_CATEGORY, certificateCoverage, certificateValidOn } from './foreign-social-insurance'
 import { foreignSocialInsuranceRows } from './foreign-social-insurance-read'
 import { isAdvanceOnlyOpening } from './opening-row'
 import { sportsCompensationEmployeeIds } from './sports-compensation-year'
@@ -110,7 +110,8 @@ function earnedOnPayslips(
  * idrottsersättning today, covered by an A1 certificate for the whole
  * employment up to the date with no payslip that carries them, or paid for
  * every month since the employment began on payslips without avgifter
- * (paidWithoutAvgifter).
+ * (paidWithoutAvgifter). A payslip a certificate covered counts while the one
+ * on the card is valid: vacation taken after it is pay for days with avgifter.
  *
  * Everything else keeps them on the whole liability, since the adjustment
  * says nothing about vacation it did not earn: it is made payslip by payslip,
@@ -133,7 +134,9 @@ export async function vacationWithoutAvgifterIds(
   inFlightRunId?: string,
 ): Promise<Set<string>> {
   const ids = await sportsCompensationEmployeeIds(supabase, companyId)
-  const certified = [...(await foreignSocialInsuranceRows(supabase, companyId)).values()]
+  const certificates = [...(await foreignSocialInsuranceRows(supabase, companyId)).values()]
+  const validOnDate = new Set(certificates.filter((employee) => certificateValidOn(employee, asOfDate)).map((employee) => employee.id))
+  const certified = certificates
     .filter((employee) => certificateCoverage(employee, { start: employee.employment_start, end: asOfDate }) === 'whole')
     .map((employee) => employee.id)
 
@@ -155,6 +158,7 @@ export async function vacationWithoutAvgifterIds(
     (run.payment_date <= asOfDate || (YTD_COUNTED_STATUSES as readonly string[]).includes(run.status))
   const counts = ({ salary_run: run, ...row }: LiabilityPayslip) =>
     paidWithoutAvgifter(row) &&
+    (row.avgifter_category !== FOREIGN_SOCIAL_INSURANCE_CATEGORY || validOnDate.has(row.employee_id)) &&
     (run.id === inFlightRunId || (run.status === 'booked' && run.payment_date <= asOfDate))
 
   // Decided from this read alone: every payslip of those with a certificate or one without avgifter.

@@ -5999,7 +5999,7 @@ export interface Employee {
   /**
    * An A1 certificate from another country, first and last day, both or
    * neither: no arbetsgivaravgifter on pay for days it covers
-   * (lib/salary/foreign-social-insurance.ts, migration 20261227162110).
+   * (lib/salary/foreign-social-insurance.ts, migration 20261228170000).
    * Absent before the migration.
    */
   foreign_social_insurance_from?: string | null

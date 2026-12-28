@@ -453,6 +453,19 @@ describe('avgifter on the liability of somebody whose pay is no underlag for the
       const ended = { card: certified('2026-11-01', '2026-11-30') }
       expect(await rateOn('2026-12-31', [insured(11), avgifterSlip(12, false)], undefined, ended)).toBe(0.3142)
     })
+
+    it('has them again from the day after it ran out, before the month has a payslip', async () => {
+      const paid = [insured(11), insured(12)]
+      const on = (card: Record<string, unknown>) => rateOn('2027-01-15', paid, undefined, { card })
+      expect(await on(certified('2026-11-01', '2026-12-31'))).toBe(0.3142)
+      // The one on the card today follows the one the payslips were paid under.
+      expect(await on(certified('2027-01-01', '2027-12-31'))).toBe(0)
+      // It was valid on the last day of an employment that has ended.
+      const left = { ...certified('2026-12-01', '2026-12-10'), employment_end: '2026-12-10' }
+      expect(await rateOn('2026-12-31', [avgifterSlip(11, true), insured(12)], undefined, { card: left })).toBe(0)
+      // Adjusted to 0 kr by hand instead: until the month has ended.
+      expect(await rateOn('2027-01-15', [avgifterSlip(11, true), avgifterSlip(12, true)])).toBe(0)
+    })
   })
 
   it('is per employee', async () => {

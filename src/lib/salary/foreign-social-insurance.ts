@@ -98,7 +98,7 @@ export function foreignSocialInsurancePatch(
   return asksForeignSocialInsurance(tax) && changed ? { foreign_social_insurance_from, foreign_social_insurance_to } : {}
 }
 
-/** The database's own copy of validateForeignSocialInsurance (migration 20261227162110). */
+/** The database's own copy of validateForeignSocialInsurance (migration 20261228170000). */
 export const FOREIGN_SOCIAL_INSURANCE_CHECK = 'employees_foreign_social_insurance_dates_check'
 
 /** The issue behind a rejection by the CHECK: another request changed the other date meanwhile. */
@@ -115,7 +115,8 @@ export function foreignSocialInsuranceIssueFromDbError(error: unknown): ForeignS
 /**
  * How much of the days a payslip pays for the certificate covers: `whole`,
  * `part`, `expired` (it ended before the first of them), or `none` (no
- * certificate, or one that starts after the last of them and covers no other).
+ * certificate, or one that starts after the last of them and covers no part of
+ * another).
  *
  * `otherDays` are days outside `days` that the payslip pays for as well
  * (otherDaysPaidFor): one the certificate does not cover makes it `part`.
@@ -143,15 +144,31 @@ export function certificateCoverage(
     first: withinEmployment(start <= end ? start : end, employee),
     last: withinEmployment(start <= end ? end : start, employee),
   })
+  const bounds = (window: DateWindow) =>
+    window.start === window.end ? { first: window.start, last: window.end } : inEmployment(window)
   const covers = (window: DateWindow) => {
-    const { first, last } = window.start === window.end ? { first: window.start, last: window.end } : inEmployment(window)
+    const { first, last } = bounds(window)
     return from <= first && last <= to
+  }
+  const touches = (window: DateWindow) => {
+    const { first, last } = bounds(window)
+    return from <= last && first <= to
   }
   if (!ownDaysPaid && otherDays.length > 0 && otherDays.every(covers)) return 'whole'
   if (covers(days)) return otherDays.every(covers) ? 'whole' : 'part'
   const { first, last } = inEmployment(days)
   if (to < first) return 'expired'
-  return from > last && !otherDays.some(covers) ? 'none' : 'part'
+  return from > last && !otherDays.some(touches) ? 'none' : 'part'
+}
+
+/** Whether the certificate is valid on the day, or was on the last day of an employment that has ended by then. */
+export function certificateValidOn(
+  employee: ForeignSocialInsuranceDates & { employment_start: string; employment_end?: string | null },
+  day: string,
+): boolean {
+  const { foreign_social_insurance_from: from, foreign_social_insurance_to: to } = employee
+  const counted = withinEmployment(day, employee)
+  return Boolean(from && to && from <= counted && counted <= to)
 }
 
 /**

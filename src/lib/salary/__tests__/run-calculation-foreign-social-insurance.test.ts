@@ -377,14 +377,24 @@ describe('runSalaryCalculation: A1 certificate', () => {
     })
 
     it('reads the days of the vacation a semestertillägg is for', async () => {
-      const vacation = (over: Row) =>
+      const vacation = (over: Row, tables: Record<string, Row[]> = {}) =>
         withTables(
           { vacation_rule: 'sammaloneregeln', ...over },
-          { salary_absence_days: absence(C, 'emp-a1', [['2026-09-21', 'vacation', 8], ['2026-09-22', 'vacation', 8]]) },
+          { salary_absence_days: absence(C, 'emp-a1', [['2026-09-21', 'vacation', 8], ['2026-09-22', 'vacation', 8]]), ...tables },
           SEPTEMBER,
         )
+      const fromThe15th = { foreign_social_insurance_from: '2026-09-15' }
       expect((await vacation(FROM_OCTOBER)).sre.avgifter_category).toBe('standard')
-      expect((await vacation({ foreign_social_insurance_from: '2026-09-15' })).sre.avgifter_category).toBe('foreign_social_insurance')
+      expect((await vacation(fromThe15th)).sre.avgifter_category).toBe('foreign_social_insurance')
+      // A day typed as a number can be any day the run reads, when it is paid.
+      const typed = (category: string) => ({
+        salary_line_items: [
+          line(C, SRE, 'li-base', { item_type: 'monthly_salary', description: 'Grundlön', amount: 30000 }),
+          line(C, SRE, 'li-days', { item_type: 'vacation', description: 'Semester', quantity: 1, amount: 0, vacation_category: category, sort_order: 5 }),
+        ],
+      })
+      expect((await vacation(fromThe15th, typed('paid'))).sre.avgifter_category).toBe('standard')
+      expect((await vacation(fromThe15th, typed('unpaid'))).sre.avgifter_category).toBe('foreign_social_insurance')
     })
 
     it('takes a typed förmån as this month\'s', async () => {
@@ -427,6 +437,15 @@ describe('runSalaryCalculation: A1 certificate', () => {
       const both = await calculate(seed)
       expect(both.sre).toMatchObject({ avgifter_category: 'standard', avgifter_basis: 5600 })
       expect(both.sv).toHaveLength(1)
+      expect(both.review).toEqual(WARNED)
+    })
+
+    it("takes a förmån sent in finished as this month's, whatever hours the payslip still holds from before", async () => {
+      const seed = scenario({ salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, ...FROM_OCTOBER })
+      Object.assign(seed.salary_runs[0], { external_pay_lines: true, ...SEPTEMBER })
+      Object.assign(seed.salary_run_employees[0], { hours_worked: 100 })
+      seed.salary_line_items = [line(C, SRE, 'li-home', { item_type: 'benefit_housing', description: 'Bostadsförmån oktober', amount: 4000 })]
+      expect((await calculate(seed)).sre).toMatchObject({ avgifter_category: 'foreign_social_insurance', avgifter_basis: 0 })
     })
 
     it('does not count a förmån the employee has paid for in full', async () => {
@@ -453,6 +472,69 @@ describe('runSalaryCalculation: A1 certificate', () => {
       ]
       seed.salary_absence_days = absence(C, 'emp-a1', [['2026-09-28', 'vab', 8]]).map((day) => ({ ...day, carried_to_run_id: RUN }))
       expect((await calculate(seed)).sre).toMatchObject({ gross_salary: 22400, avgifter_category: 'foreign_social_insurance' })
+    })
+
+    it('reads the late days a row sent in finished pays for', async () => {
+      const monthly = { salary_type: 'monthly', monthly_salary: 30000, hourly_rate: null }
+      const sent = (over: Row, rows: Row[], tables: Record<string, Row[]>) => {
+        const seed = scenario({ salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, ...over })
+        Object.assign(seed.salary_runs[0], { external_pay_lines: true })
+        const base = over.salary_type === 'monthly' ? 'monthly_salary' : 'hourly_salary'
+        seed.salary_line_items = [
+          line(C, SRE, 'li-base', { item_type: base, description: 'Lön', amount: 20000 }),
+          ...rows.map((row, i) => line(C, SRE, `li-sent-${i}`, { sort_order: 5 + i, ...row })),
+        ]
+        const late = Object.entries(tables).map(([table, days]) => [table, days.map((day) => ({ ...day, carried_to_run_id: RUN }))])
+        return calculate({ ...seed, ...Object.fromEntries(late) })
+      }
+      const away = (type: string) => ({ salary_absence_days: absence(C, 'emp-a1', [['2026-09-29', type, 8], ['2026-09-30', type, 8]]) })
+      const hours = { salary_worked_days: worked(C, 'emp-a1', [['2026-09-30', 8, null, null]]) }
+      for (const [rows, tables, pay] of [
+        [[{ item_type: 'sick_day2_14', description: 'Sjuklön', amount: 640 }], away('sick'), {}],
+        [[{ item_type: 'vacation', description: 'Semesterlön', quantity: 2, amount: 3200 }], away('vacation'), {}],
+        [[{ item_type: 'parental_leave', description: 'Föräldralön', amount: 3000 }], away('parental'), monthly],
+        [[], hours, {}],
+        [[{ item_type: 'ob_weekend', description: 'OB helg', amount: 500 }], hours, monthly],
+        [[{ item_type: 'other', description: 'Arbete 30 september', amount: 1600 }], hours, monthly],
+        [[{ item_type: 'other', description: 'Föräldralön september', amount: 1600 }], away('parental'), monthly],
+      ] as Array<[Row[], Record<string, Row[]>, Row]>) {
+        const before = await sent({ ...FROM_OCTOBER, ...pay }, rows, tables)
+        expect(before.sre.avgifter_category).toBe('standard')
+        expect(before.sv).toHaveLength(1)
+        expect(before.review).toEqual(WARNED)
+        expect((await sent({ ...YEAR, ...pay }, rows, tables)).sre.avgifter_category).toBe('foreign_social_insurance')
+      }
+      // Registered days that no sent row pays for.
+      for (const [tables, pay] of [[away('sick'), {}], [away('vacation'), {}], [away('parental'), monthly], [hours, monthly]] as Array<[Record<string, Row[]>, Row]>) {
+        expect((await sent({ ...FROM_OCTOBER, ...pay }, [], tables)).sre.avgifter_category).toBe('foreign_social_insurance')
+      }
+    })
+
+    it('reads semesterersättning sent in finished as earned with the pay beside it, and what is above that as older', async () => {
+      const sent = async (amounts: number[], sick: string[] = [], over: Row = {}) => {
+        const seed = scenario({
+          ...FROM_OCTOBER, salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, vacation_rule: 'semesterersattning', employment_start: '2019-01-01', ...over,
+        })
+        Object.assign(seed.salary_runs[0], { external_pay_lines: true })
+        seed.salary_line_items = [
+          line(C, SRE, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', amount: 20000 }),
+          ...amounts.map((amount, i) => line(C, SRE, `li-se-${i}`, { item_type: 'semesterersattning', description: 'Semesterersättning', amount, sort_order: 5 + i })),
+        ]
+        seed.salary_absence_days = absence(C, 'emp-a1', sick.map((day) => [day, 'sick', 8])).map((day) => ({
+          ...day,
+          carried_to_run_id: String(day.absence_date) < '2026-10-01' ? RUN : null,
+        }))
+        return (await calculate(seed)).sre.avgifter_category
+      }
+      for (const amounts of [[2400, 40000], [42400], [2402]]) {
+        expect(await sent(amounts)).toBe('standard')
+        expect(await sent(amounts, [], { ...YEAR, employment_start: '2026-01-01' })).toBe('foreign_social_insurance')
+      }
+      // 12 % of 20 000 kr, and of the 1 600 kr that eight sick hours would have paid.
+      expect(await sent([2401])).toBe('foreign_social_insurance')
+      expect(await sent([2592], ['2026-10-20'])).toBe('foreign_social_insurance')
+      expect(await sent([2592], ['2026-09-30'])).toBe('standard')
+      expect(await sent([2400], ['2026-09-30'])).toBe('foreign_social_insurance')
     })
 
     it('reads finished lines the same on every calculation after a switch from hourly to monthly pay', async () => {
