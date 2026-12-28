@@ -30,6 +30,8 @@ import { invoiceNumberOf, type InvoiceNumbers } from '@/lib/bookkeeping/invoice-
 import { MATCHABLE_SUPPLIER_INVOICE_STATUSES, OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { VoucherBlockWarningInput } from '@/lib/bookkeeping/voucher-block-warnings'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
+import { supplierInvoicesHoldUnderlag } from '@/lib/core/documents/payment-underlag'
+import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 
@@ -142,5 +144,56 @@ export async function openInvoiceVoucherWarning(
       amount,
       invoices: covered.map((c) => ({ kind: c.kind, id: c.id })),
     },
+  }
+}
+
+/** The open invoices whose underlag backs a typed payment, as its proposal states them. */
+export interface PaymentUnderlagOnInvoices {
+  kind: 'customer' | 'supplier'
+  invoice_ids: string[]
+}
+
+/**
+ * The invoices that carry the underlag of a typed verifikat about to be
+ * proposed: the verifikat is the plain payment of an open invoice (the
+ * warning above names it) and the invoice is its underlag (BFL 5 kap 7 §,
+ * the rule of payment-underlag.ts and of every missing-underlag surface). The
+ * proposal then has no missing underlag to warn about. Null otherwise.
+ *
+ * Plain means two rows: the debt and where the money moved. A third row books
+ * something of its own, which may have a document of its own. When several
+ * invoices have the same amount left, each one must hold its underlag. A
+ * supplier invoice holds it as a file; a customer invoice that is owed has
+ * been issued and is the underlag itself. A failed read keeps the warning.
+ */
+export async function paymentUnderlagOnInvoices(
+  supabase: SupabaseClient,
+  companyId: string,
+  voucher: { lines: readonly unknown[]; warnings: readonly VoucherWarning[] },
+  log: Logger,
+): Promise<PaymentUnderlagOnInvoices | null> {
+  const warning = voucher.warnings.find((w) => w.code === 'OPEN_INVOICE_COVERS_POSTING')
+  if (!warning || voucher.lines.length !== 2) return null
+  const invoices = warning.details.invoices as Array<Pick<CoveredInvoice, 'kind' | 'id'>>
+  const { kind } = invoices[0]
+  const invoiceIds = invoices.map((invoice) => invoice.id)
+  if (kind === 'supplier') {
+    try {
+      if (!(await supplierInvoicesHoldUnderlag(supabase, companyId, invoiceIds))) return null
+    } catch (err) {
+      log.warn('underlag of the invoice a typed payment settles could not be read (warning kept)', err as Error)
+      return null
+    }
+  }
+  return { kind, invoice_ids: invoiceIds }
+}
+
+/** The step after such a payment is posted: the link that makes the invoice paid and its underlag the verifikat's. */
+export function linkPaymentToInvoiceStep({ kind, invoice_ids: ids }: PaymentUnderlagOnInvoices) {
+  return {
+    description:
+      'After approval, link the verifikat to the invoice it pays: the invoice is then paid, and its document counts as the underlag of the verifikat. Until then the verifikat is listed as missing underlag.',
+    tool: kind === 'supplier' ? 'gnubok_link_supplier_invoice_to_voucher' : 'gnubok_link_invoice_to_voucher',
+    ...(ids.length === 1 ? { args: { [kind === 'supplier' ? 'supplier_invoice_id' : 'invoice_id']: ids[0] } } : {}),
   }
 }
