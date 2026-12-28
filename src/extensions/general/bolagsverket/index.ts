@@ -12,6 +12,7 @@ import {
   BolagsverketApiError,
   configFromEnv,
   isBolagsverketEnvironment,
+  isFirewallRejection,
   bolagsverketErrorDetail,
 } from './lib/client'
 import { BolagsverketSubmissionError, MAX_HANDLING_BYTES } from './lib/submission-error'
@@ -199,6 +200,9 @@ function describeError(err: unknown): {
     return { code: err.code, reason: err.message, details: err.details }
   }
   if (err instanceof BolagsverketApiError) {
+    if (isFirewallRejection(err.body)) {
+      return { code: 'BOLAGSVERKET_CALL_BLOCKED', reason: err.message }
+    }
     return {
       code: 'BOLAGSVERKET_API_ERROR',
       reason: err.message,
@@ -211,6 +215,11 @@ function describeError(err: unknown): {
 }
 
 function apiErrorResponse(err: unknown, ctx: ExtensionContext): NextResponse {
+  // The envelope carries the message alone. What Bolagsverket answered, a
+  // firewall page's support ID included, is only in the log.
+  if (err instanceof BolagsverketApiError) {
+    ctx.log.warn('a call to Bolagsverket failed', { companyId: ctx.companyId, ...bolagsverketErrorDetail(err) })
+  }
   const { code, reason, status, details } = describeError(err)
   return errorResponseFromCode(code, ctx.log, {
     requestId: ctx.requestId,
@@ -427,7 +436,7 @@ const filingServices: BolagsverketFilingServices = {
       const result = await submitParsedArsredovisning(ctx, parsed.data)
       return { ok: true, data: publicSubmitResult(result) }
     } catch (err) {
-      servicesLog.error('bolagsverket submission failed', err)
+      servicesLog.error('bolagsverket submission failed', err, { companyId, ...bolagsverketErrorDetail(err) })
       return filingFailure(describeError(err))
     }
   },
