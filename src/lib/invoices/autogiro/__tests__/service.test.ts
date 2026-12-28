@@ -47,7 +47,7 @@ function setup(options: {
   liveDebits?: Array<{ invoice_id: string }>
   deliveries?: Array<{ invoice_id: string; sent_at: string }>
   mandates?: Array<{ id: string; payer_number: string }>
-  debitInsert?: { data?: unknown; error?: unknown }
+  fileWrite?: { data?: unknown; error?: unknown }
 } = {}) {
   return createTableMockSupabase({
     autogiro_settings: (chain) => (has(chain, 'upsert') ? { data: null } : { data: options.settings === undefined ? SETTINGS : options.settings }),
@@ -56,11 +56,10 @@ function setup(options: {
     company_settings: { data: { ore_rounding: false } },
     autogiro_mandates: { data: options.mandates ?? [{ id: 'man-1', payer_number: '5501' }] },
     autogiro_debits: (chain) => {
-      if (has(chain, 'insert')) return (options.debitInsert as never) ?? { data: [{ id: 'deb-1' }] }
       if (has(chain, 'update')) return { data: null }
       return { data: options.liveDebits ?? [] }
     },
-    autogiro_files: (chain) => (has(chain, 'insert') ? { data: { id: 'file-1' } } : { data: null }),
+    'rpc:create_autogiro_debit_file': (options.fileWrite as never) ?? { data: 'file-1' },
   })
 }
 
@@ -141,34 +140,37 @@ describe('loadDueAutogiroInvoices', () => {
 })
 
 describe('createDebitFile', () => {
-  it('writes one TK82 per invoice on its payment day, records the debits and stores the file', async () => {
+  it('writes one TK82 per invoice on its payment day, and stores the file with its debits in one call', async () => {
     const mock = setup()
     const result = await createDebitFile(db(mock), 'company-1', 'user-1', { today: '2026-11-20' })
     expect(result).toMatchObject({ ok: true, file: { id: 'file-1', filename: 'autogiro-betalningar-2026-11-20.txt' }, debits: 1, total: 1000 })
 
-    expect(mock.payloads('autogiro_debits', 'insert')).toEqual([
-      [
-        {
-          company_id: 'company-1',
-          invoice_id: 'inv-1',
-          mandate_id: 'man-1',
-          payer_number: '5501',
-          amount: 1000,
-          debit_date: '2026-11-30',
-          reference: '10017',
-          status: 'sent',
+    expect(mock.payloads('rpc:create_autogiro_debit_file', 'rpc')).toEqual([
+      {
+        p_company_id: 'company-1',
+        p_user_id: 'user-1',
+        p_file: {
+          filename: 'autogiro-betalningar-2026-11-20.txt',
+          file_hash: expect.stringMatching(/^[0-9a-f]{64}$/),
+          content: expect.any(String),
+          summary: { debits: 1, total: 1000, first_date: '2026-11-30', last_date: '2026-11-30' },
         },
-      ],
+        p_debits: [
+          { invoice_id: 'inv-1', mandate_id: 'man-1', payer_number: '5501', amount: 1000, debit_date: '2026-11-30', reference: '10017' },
+        ],
+      },
     ])
-    const stored = mock.payloads('autogiro_files', 'insert')[0] as { content: string; kind: string; direction: string }
-    expect(stored).toMatchObject({ kind: 'debits', direction: 'to_bankgirot' })
+    // Nothing is written outside that call: a debit alone could never be withdrawn.
+    for (const table of ['autogiro_debits', 'autogiro_files']) {
+      expect([...mock.payloads(table, 'insert'), ...mock.payloads(table, 'update')]).toEqual([])
+    }
+    const [{ p_file: stored }] = mock.payloads('rpc:create_autogiro_debit_file', 'rpc') as [{ p_file: { content: string } }]
     const lines = stored.content.split('\r\n').filter(Boolean)
     expect(lines).toHaveLength(2)
     expect(lines[0]!.startsWith('0120261120AUTOGIRO')).toBe(true)
     expect(lines[1]).toBe(
       `8220261130${'0'}${' '.repeat(4)}${'5501'.padStart(16, '0')}${'100000'.padStart(12, '0')}${PAYEE_BG_DIGITS.padStart(10, '0')}${'10017'.padEnd(16)}${' '.repeat(11)}`,
     )
-    expect(mock.payloads('autogiro_debits', 'update')).toEqual([{ file_id: 'file-1' }])
   })
 
   it('refuses when no invoice can go in, and without the agreement', async () => {
@@ -182,10 +184,11 @@ describe('createDebitFile', () => {
     })
   })
 
-  it('refuses an invoice another request just put in a file, before any file is stored', async () => {
-    const mock = setup({ debitInsert: { error: { code: '23505', message: 'duplicate key' } } })
-    expect(await createDebitFile(db(mock), 'company-1', 'user-1', { today: '2026-11-20' })).toEqual({ ok: false, code: 'AUTOGIRO_DEBIT_ALREADY_LIVE' })
-    expect(mock.payloads('autogiro_files', 'insert')).toEqual([])
+  it('refuses an invoice another request just put in a file, and throws what is not that', async () => {
+    const taken = setup({ fileWrite: { error: { code: '23505', message: 'duplicate key' } } })
+    expect(await createDebitFile(db(taken), 'company-1', 'user-1', { today: '2026-11-20' })).toEqual({ ok: false, code: 'AUTOGIRO_DEBIT_ALREADY_LIVE' })
+    const denied = setup({ fileWrite: { error: { code: '42501', message: 'row-level security' } } })
+    await expect(createDebitFile(db(denied), 'company-1', 'user-1', { today: '2026-11-20' })).rejects.toMatchObject({ code: '42501' })
   })
 })
 

@@ -7,7 +7,8 @@ import { insertAuthUser, insertCompanyMember, seedCompany, setActiveCompany } fr
  * Autogiro v1 (migration 20261025084700_autogiro.sql): members reach their
  * own company's rows only, one active mandate per customer, one live debit
  * per invoice, and invoices.autogiro_payer_number: a draft follows its
- * customer's active mandate and the value freezes at issue.
+ * customer's active mandate and the value freezes at issue. A debit file and
+ * its debits are one step (create_autogiro_debit_file, 20261228111000).
  */
 
 async function insertCustomer(companyId: string, userId: string): Promise<string> {
@@ -167,6 +168,60 @@ describe('autogiro tables (pg)', () => {
     for (const table of ['autogiro_settings', 'autogiro_mandates', 'autogiro_debits']) {
       expect(of(table, 'authenticated')).toEqual(['INSERT', 'SELECT', 'UPDATE'])
     }
+  })
+})
+
+describe('create_autogiro_debit_file (pg)', () => {
+  const FILE = { filename: 'autogiro.txt', file_hash: 'b'.repeat(64), content: '01...', summary: { debits: 2, total: 2500 } }
+  const debitOf = (invoiceId: string) => ({ invoice_id: invoiceId, mandate_id: null, payer_number: '1001', amount: 1250, debit_date: '2026-12-02', reference: '12345' })
+
+  async function companyWithInvoices() {
+    const company = await seedCompany()
+    const customer = await insertCustomer(company.companyId, company.userId)
+    const draft = () => insertDraft({ companyId: company.companyId, userId: company.userId, customerId: customer })
+    const invoices = [await draft(), await draft()]
+    await setActiveCompany(company.userId, company.companyId)
+    return { ...company, invoices }
+  }
+
+  const write = (client: { query: (sql: string, params: unknown[]) => Promise<{ rows: Array<{ id: string }> }> }, companyId: string, userId: string, invoices: string[]) =>
+    client.query(`SELECT public.create_autogiro_debit_file($1, $2, $3, $4) AS id`, [companyId, userId, JSON.stringify(FILE), JSON.stringify(invoices.map(debitOf))])
+
+  it('stores the file with every debit on it', async () => {
+    const { companyId, userId, invoices } = await companyWithInvoices()
+    await withUserContext(userId, async (client) => {
+      const { rows } = await write(client, companyId, userId, invoices)
+      const file = await client.query(`SELECT direction, kind, filename, content, summary, created_by FROM public.autogiro_files WHERE id = $1`, [rows[0]!.id])
+      expect(file.rows).toEqual([{ direction: 'to_bankgirot', kind: 'debits', filename: FILE.filename, content: FILE.content, summary: FILE.summary, created_by: userId }])
+      const debits = await client.query(`SELECT invoice_id, status, file_id, amount::float AS amount FROM public.autogiro_debits WHERE company_id = $1 ORDER BY invoice_id`, [companyId])
+      expect(debits.rows).toEqual([...invoices].sort().map((id) => ({ invoice_id: id, status: 'sent', file_id: rows[0]!.id, amount: 1250 })))
+    })
+  })
+
+  it('stores neither the file nor any debit when one of the invoices is already in a live debit', async () => {
+    const { companyId, userId, invoices } = await companyWithInvoices()
+    await getPool().query(`SELECT public.create_autogiro_debit_file($1, $2, $3, $4)`, [companyId, userId, JSON.stringify(FILE), JSON.stringify([debitOf(invoices[0]!)])])
+    await expect(write(getPool() as never, companyId, userId, [invoices[1]!, invoices[0]!])).rejects.toMatchObject({ code: '23505' })
+    const { rows } = await getPool().query(
+      `SELECT (SELECT count(*)::int FROM public.autogiro_files WHERE company_id = $1) AS files,
+              (SELECT array_agg(invoice_id) FROM public.autogiro_debits WHERE company_id = $1) AS invoices`,
+      [companyId],
+    )
+    expect(rows).toEqual([{ files: 1, invoices: [invoices[0]] }])
+  })
+
+  it('refuses a file without debits, and writes under the caller\'s own rights', async () => {
+    const { companyId, userId, invoices } = await companyWithInvoices()
+    await expect(write(getPool() as never, companyId, userId, [])).rejects.toMatchObject({ code: '22023' })
+    const outsider = await seedCompany()
+    await setActiveCompany(outsider.userId, outsider.companyId)
+    await withUserContext(outsider.userId, async (client) => {
+      await expect(write(client, companyId, userId, invoices)).rejects.toThrow(/row-level security/)
+    })
+    const { rows } = await getPool().query(
+      `SELECT has_function_privilege('anon', 'public.create_autogiro_debit_file(uuid, uuid, jsonb, jsonb)', 'EXECUTE') AS anon`,
+    )
+    expect(rows).toEqual([{ anon: false }])
   })
 })
 
