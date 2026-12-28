@@ -115,10 +115,12 @@ describe('matchDepositsToRows', () => {
   it('takes a row whose reference says bankgiro when its text is only the bank\'s own id', () => {
     // Swedbank and the savings banks through Open Payments.
     const idOnly = row({ id: 'tx-id', date: '2026-09-16', amount: 750, description: 'SWED2609160AB1CD', reference: 'Bankgiro inbetalning' })
-    expect(matchDepositsToRows(deposits().slice(2, 3), [idOnly], REGISTER)).toEqual([{ status: 'matched', row: idOnly }])
+    expect(matchDepositsToRows(deposits().slice(2, 3), [idOnly], REGISTER)).toEqual([{ status: 'matched', row: idOnly, unconfirmed: true }])
     // A deposit of one payment carries the payer's message and name instead of the id.
     const named = row({ ...idOnly, id: 'tx-named', description: 'Tack', original_description: 'Tack', merchant_name: 'Fjärde Kunden AB' })
-    expect(matchDepositsToRows(deposits().slice(2, 3), [named], REGISTER)).toEqual([{ status: 'matched', row: named }])
+    expect(matchDepositsToRows(deposits().slice(2, 3), [named], REGISTER)).toEqual([{ status: 'matched', row: named, unconfirmed: true }])
+    const withOcr = row({ ...named, id: 'tx-ocr', description: '10041', original_description: '10041' })
+    expect(matchDepositsToRows(deposits().slice(2, 3), [withOcr], REGISTER)).toEqual([{ status: 'matched', row: withOcr }])
 
     // The bank's id alone, or a reference that is not the whole phrase, is no bankgiro deposit.
     for (const reference of [null, 'Insättning', 'BG projekt 20025', `BG ${OTHER_BG}`]) {
@@ -147,6 +149,132 @@ describe('matchDepositsToRows', () => {
       expect(ids(matchDepositsToRows([alfas], [phrase({ id: 'tx-message', description: 'Hyra 20025' })], REGISTER))).toEqual(['no_row'])
       // The same payer's payment of another invoice.
       expect(ids(matchDepositsToRows([paidBy('Beta Måleri AB', '20033', '18')], [betasRow], REGISTER))).toEqual(['no_row'])
+      // Another payer with the same reference, and a payer whose name is only part of the row's.
+      expect(ids(matchDepositsToRows([paidBy('Alfa Bygg AB', '20025', '16')], [betasRow], REGISTER))).toEqual(['no_row'])
+      const thanks = phrase({ id: 'tx-thanks', description: 'Tack', merchant_name: 'Alfa Bygg AB' })
+      expect(ids(matchDepositsToRows([paidBy('Bygg AB', '20025', '16')], [thanks], REGISTER))).toEqual(['no_row'])
+      expect(ids(matchDepositsToRows([paidBy('ALFA  BYGG AB', '20017', '16')], [thanks], REGISTER))).toEqual(['tx-thanks'])
+    })
+
+    it('is never the deposit when its text also names another invoice', () => {
+      const text = (description: string) => phrase({ id: 'tx-text', description, merchant_name: 'Beta Måleri AB' })
+      expect(ids(matchDepositsToRows([paidBy('Beta Måleri AB', '102', '16')], [text('Faktura 103 kundnummer 102')], REGISTER))).toEqual(['no_row'])
+      expect(ids(matchDepositsToRows([paidBy('Beta Måleri AB', '20025', '16')], [text('20033 kund 20025')], REGISTER))).toEqual(['no_row'])
+    })
+
+    it('is never a deposit of several payments when it names one payer', () => {
+      const both: BgMaxDeposit = { ...fjardes, serial: '16', payments: [{ ...alfas.payments[0]!, amount: 400 }, { ...betas.payments[0]!, amount: 350 }] }
+      const alone = { ...alfas, serial: '17' }
+      const thanks = phrase({ id: 'tx-thanks', description: 'Tack', merchant_name: 'Alfa Bygg AB' })
+      const idOnly = phrase({ id: 'tx-id' })
+      expect(ids(matchDepositsToRows([both], [thanks], REGISTER))).toEqual(['no_row'])
+      expect(ids(matchDepositsToRows([both, alone], [idOnly, thanks], REGISTER))).toEqual(['tx-id', 'tx-thanks'])
+      expect(ids(matchDepositsToRows([alone, both], [idOnly, thanks], REGISTER))).toEqual(['tx-thanks', 'tx-id'])
+    })
+
+    it('takes a row of another day only by the OCR in its text', () => {
+      const thanks = phrase({ id: 'tx-thanks', date: '2026-09-15', description: 'Tack', merchant_name: 'Alfa Bygg AB' })
+      expect(ids(matchDepositsToRows([alfas], [thanks], REGISTER))).toEqual(['no_row'])
+      expect(ids(matchDepositsToRows([alfas], [{ ...thanks, original_description: '20017' }], REGISTER))).toEqual(['tx-thanks'])
+      // And before a row of the day itself that says nothing of its payer.
+      const late = { ...betasRow, date: '2026-09-17' }
+      expect(ids(matchDepositsToRows([betas], [phrase({ id: 'tx-id' }), late], REGISTER))).toEqual(['tx-beta'])
+    })
+
+    it('knows the payer where the bank and the file write the same thing differently', () => {
+      const from = (name: string, description: string) => phrase({ id: 'tx-from', description, merchant_name: name })
+      // A number in the payer's own name, the name as the text when there is no message.
+      expect(ids(matchDepositsToRows([paidBy('Bygg 2000 AB', '20017', '16')], [from('Bygg 2000 AB', 'Bygg 2000 AB')], REGISTER))).toEqual(['tx-from'])
+      // The file's extra name field, and zeros in front of the OCR: only with the OCR in the text.
+      expect(ids(matchDepositsToRows([paidBy('Alfa Bygg AB Att Ekonomi', '20017', '16')], [from('Alfa Bygg AB', '0020017')], REGISTER))).toEqual(['tx-from'])
+      expect(ids(matchDepositsToRows([paidBy('Alfa Bygg AB Att Ekonomi', '20017', '16')], [from('Alfa Bygg AB', 'Tack')], REGISTER))).toEqual(['no_row'])
+    })
+
+    it('leaves a row that may be an earlier deposit booked late', () => {
+      const dayBefore = { ...betas, date: '2026-09-15' }
+      const idOnly = phrase({ id: 'tx-id' })
+      expect(ids(matchDepositsToRows([dayBefore, alfas], [idOnly], REGISTER))).toEqual(['no_row', 'no_row'])
+      // The earlier one has its row, or the deposit without a row is a later one: nothing speaks against it.
+      expect(ids(matchDepositsToRows([dayBefore, alfas], [phrase({ id: 'tx-day-before', date: '2026-09-15' }), idOnly], REGISTER))).toEqual(['tx-day-before', 'tx-id'])
+      expect(ids(matchDepositsToRows([alfas, { ...betas, date: '2026-09-17' }], [idOnly], REGISTER))).toEqual(['tx-id', 'no_row'])
+    })
+
+    it('takes a row that names no payer by the OCR in its text', () => {
+      const ocrOnly = phrase({ id: 'tx-ocr', description: '20025' })
+      expect(ids(matchDepositsToRows([alfas, betas], [ocrOnly], REGISTER))).toEqual(['no_row', 'tx-ocr'])
+    })
+
+    it('goes to neither of two deposits it fits equally well, in either order', () => {
+      const idOnly = phrase({ id: 'tx-id' })
+      for (const serials of [['16', '17'], [null, null]] as const) {
+        const [alfa, beta] = [{ ...alfas, serial: serials[0] }, { ...betas, serial: serials[1] }]
+        expect(ids(matchDepositsToRows([alfa, beta], [idOnly], REGISTER))).toEqual(['no_row', 'no_row'])
+        expect(ids(matchDepositsToRows([beta, alfa], [idOnly], REGISTER))).toEqual(['no_row', 'no_row'])
+        // Both rows are there, and neither says whose it is.
+        expect(ids(matchDepositsToRows([alfa, beta], [idOnly, phrase({ id: 'tx-id2', description: 'SWED2609160XY9ZZ' })], REGISTER))).toEqual(['ambiguous', 'ambiguous'])
+      }
+      // The same payer's two invoices, and a row that says only who paid.
+      const thanks = phrase({ id: 'tx-thanks', description: 'Tack', merchant_name: 'Beta Måleri AB' })
+      expect(ids(matchDepositsToRows([betas, paidBy('Beta Måleri AB', '20033', '18')], [thanks], REGISTER))).toEqual(['no_row', 'no_row'])
+    })
+
+    it('takes a row that names no payer on the payment date alone', () => {
+      // Equal rents: yesterday's row is another tenant's while today's has not synced.
+      for (const date of ['2026-09-15', '2026-09-17']) {
+        expect(ids(matchDepositsToRows([alfas], [phrase({ id: 'tx-id', date })], REGISTER))).toEqual(['no_row'])
+      }
+      expect(ids(matchDepositsToRows([betas], [{ ...betasRow, date: '2026-09-17' }], REGISTER))).toEqual(['tx-beta'])
+    })
+
+    it('leaves a row that already carries another deposit\'s payments to that deposit', () => {
+      const stored = (deposit: BgMaxDeposit, serial: string | null) =>
+        deposit.payments.map((p) => ({ provider_part_id: serial, amount: p.amount, reference: p.reference, counterparty_name: p.payer_name }))
+      const numbered = (deposit: BgMaxDeposit, bgc_serial: string) => ({ ...deposit, payments: [{ ...deposit.payments[0]!, bgc_serial }] })
+      const alfa = numbered(alfas, '000000000201')
+      const beta = numbered(betas, '000000000202')
+      const alfasRow = { ...phrase({ id: 'tx-a' }), parts: stored(alfas, '000000000201') }
+      const free = phrase({ id: 'tx-b', description: 'SWED2609160XY9ZZ' })
+      expect(ids(matchDepositsToRows([beta], [alfasRow], REGISTER))).toEqual(['no_row'])
+      expect(ids(matchDepositsToRows([alfa], [alfasRow], REGISTER))).toEqual(['tx-a'])
+      expect(ids(matchDepositsToRows([alfa, beta], [alfasRow, free], REGISTER))).toEqual(['tx-a', 'tx-b'])
+      // The same file again finds its row, also beside one that looks the same.
+      expect(ids(matchDepositsToRows([alfa], [alfasRow, free], REGISTER))).toEqual(['tx-a'])
+      // Two halves of one invoice, told apart by Bankgirot's serial numbers.
+      expect(ids(matchDepositsToRows([numbered(alfas, '000000000203')], [alfasRow], REGISTER))).toEqual(['no_row'])
+      // A source without serials (camt.054 before BG Max): the amount and the reference say it.
+      expect(ids(matchDepositsToRows([alfa], [{ ...alfasRow, parts: stored(alfas, 'CAMT-1') }], REGISTER))).toEqual(['tx-a'])
+      // But not the amount and a word, nor another payer's payment of the same reference.
+      const rent = paidBy('Alfa Bygg AB', 'Hyra', '16')
+      expect(ids(matchDepositsToRows([paidBy('Beta Måleri AB', 'Hyra', '17')], [{ ...alfasRow, parts: stored(rent, 'CAMT-1') }], REGISTER))).toEqual(['no_row'])
+      expect(ids(matchDepositsToRows([paidBy('Beta Måleri AB', '20017', '17')], [{ ...alfasRow, parts: stored(alfas, 'CAMT-1') }], REGISTER))).toEqual(['no_row'])
+      // Alfa's payments went to Beta's row while Alfa's own had not synced. Now it has.
+      const alfasOwn = phrase({ id: 'tx-own', description: '20017', merchant_name: 'Alfa Bygg AB' })
+      expect(ids(matchDepositsToRows([alfa, beta], [alfasRow, alfasOwn], REGISTER))).toEqual(['tx-own', 'tx-a'])
+      // Not when a person has booked the row, nor when Alfa's new row does not carry the OCR.
+      expect(ids(matchDepositsToRows([alfa, beta], [{ ...alfasRow, journal_entry_id: 'je-1' }, alfasOwn], REGISTER))).toEqual(['tx-own', 'no_row'])
+      const thanks = phrase({ id: 'tx-thanks', description: 'Tack', merchant_name: 'Alfa Bygg AB' })
+      expect(ids(matchDepositsToRows([alfa, beta], [alfasRow, thanks], REGISTER))).toEqual(['tx-thanks', 'no_row'])
+    })
+
+    it('does not keep a later day waiting for two rows that cannot be told apart', () => {
+      const gammas = { ...paidBy('Gamma Golv AB', '20033', '18'), date: '2026-09-17' }
+      const rows = [phrase({ id: 'tx-1' }), phrase({ id: 'tx-2', description: 'SWED2609160XY9ZZ' }), phrase({ id: 'tx-3', date: '2026-09-17', description: 'SWED2609170QQ1AA' })]
+      expect(ids(matchDepositsToRows([alfas, betas, gammas], rows, REGISTER))).toEqual(['ambiguous', 'ambiguous', 'tx-3'])
+      // Three deposits and two rows: the third may be the row of the day after.
+      const deltas = paidBy('Delta El AB', '20041', '19')
+      expect(ids(matchDepositsToRows([alfas, betas, deltas, gammas], rows, REGISTER))).toEqual(['ambiguous', 'ambiguous', 'ambiguous', 'no_row'])
+    })
+
+    it('never reads the bank\'s own id as an OCR', () => {
+      const idOnly = phrase({ id: 'tx-id', description: 'SWED2609162AB1CD' })
+      expect(matchDepositsToRows([paidBy('Alfa Bygg AB', '2609162', '16')], [idOnly], REGISTER)).toEqual([{ status: 'matched', row: idOnly, unconfirmed: true }])
+    })
+
+    it('is no proof that our own debits were paid', () => {
+      const idOnly = phrase({ id: 'tx-id' })
+      expect(ids(matchDepositsToRows([{ ...alfas, expected: true }], [idOnly], REGISTER))).toEqual(['no_row'])
+      const worded = row({ id: 'tx-worded', date: '2026-09-16', amount: 750, description: 'BANKGIRO INBET' })
+      expect(ids(matchDepositsToRows([{ ...alfas, expected: true }], [worded], REGISTER))).toEqual(['tx-worded'])
     })
 
     it('reads a free text as the payer\'s words, not as an OCR', () => {
@@ -407,6 +535,23 @@ describe('attachBgMaxDeposits with auto_book_customer_payments (crm#2226)', () =
       { potential_match_method: 'bankgiro_split', potential_match_confidence: 0.95, potential_invoice_id: null, potential_supplier_invoice_id: null },
     ])
     expect(summary).toMatchObject({ ready_rows: 1, booked_rows: 1 })
+  })
+
+  it('suggests the invoice, and books nothing, on a row found by its reference without the OCR', async () => {
+    mockReadSwitch.mockResolvedValue(true)
+    mockAutoBookPayment.mockResolvedValue({ ok: true, journalEntryId: 'je-1' })
+    const idOnly = row({ id: 'tx-id', date: '2026-09-16', amount: 750, description: 'SWED2609160AB1CD', reference: 'Bankgiro inbetalning' })
+    const mock = setup([idOnly])
+    expect(await apply(mock)).toMatchObject({ matched_deposits: 1, ready_rows: 1, booked_rows: 0 })
+    expect(mockAutoBookPayment).not.toHaveBeenCalled()
+    expect(mock.payloads('transactions', 'update')).toEqual([{ potential_invoice_id: 'inv-1004' }])
+    const thanks = setup([{ ...idOnly, description: 'Tack', original_description: 'Tack', merchant_name: 'Fjärde Kunden AB' }])
+    expect(await apply(thanks)).toMatchObject({ matched_deposits: 1, ready_rows: 1, booked_rows: 0 })
+    expect(mockAutoBookPayment).not.toHaveBeenCalled()
+
+    // The same deposit's row with its payer and OCR books as it does at other banks.
+    const named = setup([{ ...idOnly, description: '10041', original_description: '10041', merchant_name: 'Fjärde Kunden AB' }])
+    expect(await apply(named)).toMatchObject({ matched_deposits: 1, booked_rows: 1 })
   })
 
   it('books a complete split whose every part names its invoice by OCR', async () => {

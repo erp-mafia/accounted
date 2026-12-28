@@ -9,10 +9,10 @@ import { depositsFromOwnDebits, markDebitsDebited } from '@/lib/invoices/autogir
  * POST /api/invoices/autogiro/settle: settles the debits whose payment day
  * has come without Bankgirot's report, for a company that reads its reports
  * in Autogiro Online. Each day's debits are offered to the bank rows as one
- * deposit (lib/import/bgmax/attach.ts); a row with exactly that amount takes
- * them, each invoice gets its payment suggested by OCR, and those debits
- * become debited. A day where one debit failed has another sum and waits for
- * the report.
+ * deposit (lib/import/bgmax/attach.ts); a row with exactly that amount that
+ * says bankgiro or Autogiro in its text takes them, each invoice gets its
+ * payment suggested by OCR, and those debits become debited. A day where one
+ * debit failed has another sum and waits for the report.
  */
 export const POST = withRouteContext(
   'autogiro.settle',
