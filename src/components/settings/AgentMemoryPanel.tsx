@@ -12,7 +12,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { SettingsSeg, SettingsSelect, SettingsTextarea } from '@/components/settings/SettingsRows'
-import { memoryLineWordsFrom, memoryRowLine, memoryRowText } from '@/components/settings/agent-memory-row'
+import { memoryLineWordsFrom, memoryRowLine, memoryRowPaymentBooked, memoryRowText } from '@/components/settings/agent-memory-row'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -39,6 +39,8 @@ export interface AgentMemoryRow {
   client: string | null
   /** The question the row answered, with the answer as the person gave it (GET only). */
   answered_question?: AnsweredQuestionOfFact | null
+  /** An answer about a payment that is booked since, given to no agent (GET only). */
+  payment_booked?: boolean
 }
 
 /** RowFailure key of the add form (a memory row is keyed by its id). */
@@ -73,7 +75,9 @@ export function memoryListQuery({ given, includeDismissed, kind }: { given: bool
  * `given`): a row a later fact replaced is not in it, shown or hidden, as it
  * is not in the count on the agent picture's company card. The full list
  * keeps every row that is not hidden, which is what the built-in assistant
- * reads and what its own count line counts.
+ * reads and what its own count line counts. Both leave out a person's answer
+ * about a payment that is booked since; it shows among the hidden rows, and
+ * pinning it gives it to the agents again.
  *
  * Every text is read from the message files (settings.memory_*, the kind
  * names from agentKnowledge), so the panel follows the reader's language.
@@ -337,9 +341,9 @@ export function AgentMemoryView({ plain = false, memory }: { plain?: boolean; me
   ]
 
   const counts = useMemo(() => {
-    const active = rows?.filter((r) => r.is_active).length ?? 0
+    const dismissed = rows?.filter((r) => !r.is_active || memoryRowPaymentBooked(r)).length ?? 0
+    const active = (rows?.length ?? 0) - dismissed
     const pinned = rows?.filter((r) => r.is_active && r.is_pinned).length ?? 0
-    const dismissed = rows?.filter((r) => !r.is_active).length ?? 0
     return { active, pinned, dismissed }
   }, [rows])
 
@@ -455,7 +459,7 @@ export function AgentMemoryView({ plain = false, memory }: { plain?: boolean; me
           {shownRows.map((row) => {
             const isEditing = editingId === row.id
             const isBusy = busyId === row.id
-            const dimmed = !row.is_active
+            const dimmed = !row.is_active || memoryRowPaymentBooked(row)
             const text = memoryRowText(row)
             return (
               <li key={row.id} className={cn('group flex items-start gap-3 border-b-hairline py-3.5', dimmed && 'opacity-60')}>

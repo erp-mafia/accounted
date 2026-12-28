@@ -34,7 +34,7 @@ import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import { isUuid } from '@/lib/invariants/uuid'
 import { createLogger } from '@/lib/logger'
 import { answerQuestion, closeQuestion } from './answer'
-import { answerAsGiven, answerFactContent, type AnswerLocale } from './answer-fact'
+import { answerAsGiven, answerFactContent, questionFactRef, type AnswerLocale } from './answer-fact'
 import { emitQuestionEvent } from './events'
 import { evidenceLines, type EvidenceLine } from './evidence-lines'
 import { listQuestions, listSettledQuestions } from './list'
@@ -64,8 +64,8 @@ export const APP_ANSWER_MAX = 1000
 export const APP_CLOSE_REASONS = ['dont_know', 'not_relevant'] as const
 export type AppCloseReason = (typeof APP_CLOSE_REASONS)[number]
 
-// The sentence an answer saves, and the languages it is saved in, are defined in answer-fact.ts.
-export { answerFactContent, type AnswerLocale }
+// The sentence an answer saves, the languages it is saved in and the reference it carries are defined in answer-fact.ts.
+export { answerFactContent, questionFactRef, type AnswerLocale }
 
 /** Questions closed as settled that the app's page lists at most. */
 export const SETTLED_SHOWN_MAX = 20
@@ -114,11 +114,6 @@ export interface AppQuestion {
    * linked. Absent on an open one.
    */
   operations?: AppOperation[]
-}
-
-/** The source_ref of the fact a person's answer saves. */
-export function questionFactRef(questionId: string): string {
-  return `question:${questionId}`
 }
 
 /** The company's open questions with their evidence lines, the oldest first. */
