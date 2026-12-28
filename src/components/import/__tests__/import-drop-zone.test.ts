@@ -4,7 +4,7 @@ import { renderHook } from '@/tests/render-hook'
 
 vi.mock('next-intl', () => {
   const t = (key: string, values?: { count?: number }) => (values?.count === undefined ? key : `${key}:${values.count}`)
-  return { useTranslations: () => t }
+  return { useLocale: () => 'sv', useTranslations: () => t }
 })
 
 import { FileDropzone } from '@/components/ui/file-dropzone'
