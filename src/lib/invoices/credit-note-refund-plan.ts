@@ -1,8 +1,13 @@
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { bookedOreRounding } from '@/lib/bookkeeping/ore-rounding'
-import { creditNotePaidBack } from '@/lib/bookkeeping/invoice-open-amount'
-import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre } from '@/lib/money'
+import {
+  creditNotePaidBack,
+  invoiceOpenAmount,
+  isIssuedCreditNote,
+  type CreditNoteAgainstInvoice,
+} from '@/lib/bookkeeping/invoice-open-amount'
+import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre, sumOre } from '@/lib/money'
 
 /**
  * What a customer has tillgodo on a kreditfaktura, and whether its refund can
@@ -27,6 +32,7 @@ import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre } from '@/lib/money'
 
 /** What the plan reads off the credit note. */
 export interface RefundPlanCreditNote {
+  id?: string
   status: string
   total: number | string
   paid_amount?: number | string | null
@@ -35,10 +41,19 @@ export interface RefundPlanCreditNote {
   deduction_total?: number | string | null
 }
 
+/** One of the invoice's credit notes, as an embed of credited_invoice_id gives it. */
+export interface RefundPlanInvoiceCredit extends CreditNoteAgainstInvoice {
+  id: string
+  created_at?: string | null
+  journal_entry_id?: string | null
+}
+
 /** What the plan reads off the invoice the credit note credits. */
 export interface RefundPlanOriginal {
   total: number | string
   paid_amount?: number | string | null
+  /** Every credit note against it, the one being refunded among them (earlierCreditNotes). */
+  credit_notes?: readonly RefundPlanInvoiceCredit[] | null
 }
 
 /**
@@ -97,23 +112,48 @@ export function creditNoteRefundedAmount(
 }
 
 /**
+ * The issued credit notes the invoice had when `creditNote` was made, oldest
+ * first: what they took off the invoice was not the customer's to pay any
+ * more. None when `creditNotes` does not hold `creditNote` itself: nothing
+ * says which came first then.
+ */
+export function earlierCreditNotes(
+  creditNote: Pick<RefundPlanCreditNote, 'id'>,
+  creditNotes: readonly RefundPlanInvoiceCredit[] | null | undefined,
+): RefundPlanInvoiceCredit[] {
+  const inOrder = (creditNotes ?? [])
+    .filter((note) => isIssuedCreditNote(note) || note.id === creditNote.id)
+    .sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')) || String(a.id).localeCompare(String(b.id)))
+  const own = creditNote.id ? inOrder.findIndex((note) => note.id === creditNote.id) : -1
+  return own > 0 ? inOrder.slice(0, own) : []
+}
+
+/**
  * The refund still owed on a credit note.
  *
  * Both documents are read the reskontra's way, outstanding = total -
  * paid_amount: the original's open remainder and the credit note's open
  * credit (negative) net to what the customer has tillgodo from this pair.
- * The credit an earlier set-off used (the credit note's verifikat linked as a
- * payment of another invoice, credit-note-settlement.ts) is no longer the
- * customer's. A refund never exceeds the credit note's own open credit.
+ * The original's remainder is what its earlier credit notes left
+ * (invoiceOpenAmount of earlierCreditNotes), so on an invoice credited in
+ * parts each credit note has a refund of its own, and together they are what
+ * the customer paid too much. The credit an earlier set-off used (the credit
+ * note's verifikat linked as a payment of another invoice,
+ * credit-note-settlement.ts) is no longer the customer's: this credit note's
+ * comes off its own credit, and an earlier one's is what the customer then
+ * still owes here. `creditUsed` is both, keyed by credit note id
+ * (readCreditNoteCreditUsed). A refund never exceeds the credit note's own
+ * open credit.
  *
- *   original 10 000 paid in full, credited:    owed 10 000
- *   original 10 000 paid 7 000, credited:      owed  7 000
- *   original unpaid, credited:                 owed      0
+ *   original 10 000 paid in full, credited:               owed 10 000
+ *   original 10 000 paid 7 000, credited:                 owed  7 000
+ *   original unpaid, credited:                            owed      0
+ *   credited 3 000, then 7 000 paid, then 2 000 credited: owed  2 000
  */
 export function planCreditNoteRefund(
   creditNote: RefundPlanCreditNote,
   original: RefundPlanOriginal | null | undefined,
-  creditUsed = 0,
+  creditUsed: ReadonlyMap<string, number> = new Map(),
 ): CreditNoteRefundPlan {
   const unsupported = (reason: CreditNoteRefundUnsupportedReason): CreditNoteRefundPlan => ({
     ok: false,
@@ -130,11 +170,16 @@ export function planCreditNoteRefund(
 
   // + 0 turns a -0 (nothing refunded) into 0.
   const refunded = creditNotePaidBack(creditNote) + 0
-  const creditOpen = roundOre(num(creditNote.total) - num(creditNote.paid_amount) + creditUsed)
-  const originalOpen = roundOre(num(original.total) - num(original.paid_amount))
+  const ownUsed = creditUsed.get(creditNote.id ?? '') ?? 0
+  const creditOpen = roundOre(num(creditNote.total) - num(creditNote.paid_amount) + ownUsed)
+  const earlier = earlierCreditNotes(creditNote, original.credit_notes)
+  const originalOpen = roundOre(
+    invoiceOpenAmount({ total: num(original.total) }, num(original.paid_amount), earlier) +
+      sumOre(earlier.map((note) => creditUsed.get(note.id) ?? 0)),
+  )
   const owed = roundOre(Math.min(-creditOpen, -(originalOpen + creditOpen)))
   if (!(owed > 0.005)) {
-    return { ok: false, code: 'CREDIT_NOTE_REFUND_NOTHING_OWED', details: { refunded, credit_used: creditUsed } }
+    return { ok: false, code: 'CREDIT_NOTE_REFUND_NOTHING_OWED', details: { refunded, credit_used: ownUsed } }
   }
   return { ok: true, owed, refunded, settlesCredit: roundOre(owed + creditOpen) === 0 }
 }
