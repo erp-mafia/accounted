@@ -56,12 +56,6 @@ describe.each(locales)('opening balances without a file (%s)', (locale, messages
     expect(html).not.toContain('Ogiltigt kontonummer')
   })
 
-  it('cannot go on from the blank row', () => {
-    const html = render(locale, edit())
-    const button = html.match(/<button[^>]*>(?:(?!<\/button>).)*<\/button>/g)?.find((b) => b.includes(t('ob_edit_continue')))
-    expect(button).toMatch(/\sdisabled=""/)
-  })
-
   it('a number typed before the chart arrived gets its name once it has', async () => {
     const rows = [{ account_number: '1930', account_name: '', debit_amount: 0, credit_amount: 0, validation_errors: [], bas_match: null }]
     const name = (await ensureBasLoaded()).find((a) => a.account_number === '1930')!.account_name

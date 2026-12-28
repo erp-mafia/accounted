@@ -73,8 +73,9 @@ export interface OpeningBalanceOptions {
   dryRun?: boolean
   /**
    * Refuse class 0 and 9 accounts as well as class 3-8. The API doors set
-   * it: an IB holds balance sheet accounts (class 1-2) only. The dashboard's
-   * file import predates the rule and keeps its class 3-8 check.
+   * it, and the dashboard for rows entered by hand: an IB holds balance sheet
+   * accounts (class 1-2) only. The dashboard's file import predates the rule
+   * and keeps its class 3-8 check.
    */
   balanceSheetOnly?: boolean
 }
