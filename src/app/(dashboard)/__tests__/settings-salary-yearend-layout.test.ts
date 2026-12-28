@@ -13,7 +13,7 @@ describe('settings, salary and year-end layout', () => {
   it('skattekonto table bleeds exactly the panel padding (16px phone, 24px desktop)', () => {
     const src = read('app/(dashboard)/skattekonto/page.tsx')
     // Stil v3: the inner padding is 8px less than the panel padding (the 8px list bleed).
-    expect(src).toContain('className="-mx-4 overflow-x-auto px-2 md:-mx-6 md:px-4"')
+    expect(src).toContain('className="@container -mx-4 overflow-x-auto px-2 md:-mx-6 md:px-4"')
     expect(src).not.toMatch(/-mx-5|md:-mx-8|-left-5/)
   })
 

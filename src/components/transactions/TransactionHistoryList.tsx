@@ -784,7 +784,15 @@ function SkattekontoHistoryRow({
               )}
               {!row.match_suggestion && onBokfor && (
                 <button type="button" className={QUIET_LINK_CLASS} onClick={() => onBokfor(row)} disabled={!skvLock.canWrite} title={skvLock.lockedTitle}>
-                  {t('book')}
+                  {row.booking_suggestion ? (
+                    t('book')
+                  ) : (
+                    // No rule matches the row: it opens a verifikat to fill in.
+                    <>
+                      <span className="@lg:hidden">{t('review')}</span>
+                      <span className="hidden @lg:inline">{t('review_and_book')}</span>
+                    </>
+                  )}
                 </button>
               )}
             </>
