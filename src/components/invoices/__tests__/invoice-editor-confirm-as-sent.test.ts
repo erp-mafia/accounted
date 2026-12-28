@@ -7,7 +7,7 @@
  */
 import { Controller, type Control } from 'react-hook-form'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { drawn, json, press, type Drawn } from '@/tests/drawn'
+import { drawn, json, press, textOf, type Drawn } from '@/tests/drawn'
 import {
   createMockSupabase, createRowsMockSupabase, makeCompanySettings, makeCustomer, makeVatRegistration, vatRegistrationChart, vatRegistrationRow,
 } from '@/tests/helpers'
@@ -61,6 +61,7 @@ vi.mock('@/lib/reference-data/hooks', () => {
 })
 
 import InvoiceEditor from '@/components/invoices/InvoiceEditor'
+import { NoMailDomainsNotice } from '@/components/invoices/NoMailDomainsNotice'
 import { CreateInvoiceSchema } from '@/lib/api/schemas'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
@@ -1093,4 +1094,59 @@ it('the invoice that the confirm showed when it was pressed is sent, whatever th
     await editor.act(seriesContinued)
   })
   await editor.unmount()
+})
+
+describe('a recipient domain that takes no mail is named in the confirm', () => {
+  beforeEach(() => {
+    world.settings = { ...world.settings, ...PAYMENT_DETAILS, invoice_email_cc_addresses: ['arkiv@arkviet.se'] }
+    customerOf(SWEDISH).email = 'faktura@exmaple.se'
+    answers['/api/invoices/email-domain'] = async () => json(200, { data: { status: 'no_mail' } })
+  })
+
+  /** What the confirm says of the addresses it sends to, once DNS has answered. */
+  async function saidOfRecipients(editor: Editor) {
+    const props = editor.component('NoMailDomainsNotice') as Parameters<typeof NoMailDomainsNotice>[0] | undefined
+    if (!props) return null
+    const notice = await renderHook(() => NoMailDomainsNotice(props), undefined)
+    await notice.act(() => vi.advanceTimersByTimeAsync(1000).then(() => {}))
+    const said = textOf(notice.current)
+    await notice.unmount()
+    return said
+  }
+
+  it.each([
+    ['email', 'recipient_domains_no_mail {"domains":"exmaple.se, arkviet.se"}'],
+    ['issue_paid', 'recipient_domains_no_mail {"domains":"exmaple.se, arkviet.se"}'],
+    // By hand it goes where the person sends it: to the customer's own address.
+    ['manual', 'recipient_domain_no_mail {"domain":"exmaple.se"}'],
+    ['peppol', null],
+    ['kivra', null],
+    ['create', null],
+  ])('%s', async (way, said) => {
+    const editor = await openEditor()
+    await editor.send(way)
+    expect(editor.confirm().open).toBe(true)
+    expect(await saidOfRecipients(editor)).toBe(said)
+    await editor.unmount()
+  })
+
+  it('and the customer card opens over the invoice, which stays as it was written', async () => {
+    const editor = await openEditor()
+    await editor.send('email')
+    await editor.act(() => editor.component('NoMailDomainsNotice').onOpenCustomer())
+    expect(editor.confirm().open).toBe(false)
+    expect(editor.component('EditCustomerDialog')).toMatchObject({ customerId: SWEDISH, open: true })
+    await editor.unmount()
+  })
+
+  it('but not while the invoice is sent: the confirm stays until the answer is in', async () => {
+    const editor = await openEditor()
+    await editor.send('email')
+    const sent = takesItsTime('/api/invoices', () => json(200, { data: { id: 'saved', invoice_number: 'F-7' } }))
+    await editor.act(() => editor.confirm().onConfirm())
+    expect(editor.confirm()).toMatchObject({ open: true, busy: true })
+    expect(editor.component('NoMailDomainsNotice').onOpenCustomer).toBeUndefined()
+    await editor.act(sent)
+    await editor.unmount()
+  })
 })
