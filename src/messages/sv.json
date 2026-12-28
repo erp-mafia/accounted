@@ -26964,6 +26964,7 @@
     "removed_when_not_document": "Borttagen {date}: ett mejl utan underlag, som en konversation eller en avisering",
     "removed_when_other_company": "Borttagen {date}: hör till ett annat av dina bolag och ligger nu i dess Inkorg",
     "removed_when_not_companys": "Borttagen {date}: inte bolagets, ställd till någon annan eller ett test",
+    "removed_when_settled": "Borttagen {date}: fakturan är redan betald eller krediterad",
     "removed_restore": "Lägg tillbaka",
     "removed_restore_aria": "Lägg tillbaka {name}",
     "removed_restored": "{count, plural, one {Dokumentet ligger i Inkorgen igen} other {# dokument ligger i Inkorgen igen}}",
