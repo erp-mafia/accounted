@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import sv from '@/messages/sv.json'
 import {
   firstYearStartDifference,
   firstYearStartSentence,
@@ -189,7 +190,16 @@ describe('firstYearStartSentence', () => {
     expect(sentence).toContain(
       'börjar 2025-01-01 i Accounted, men företaget registrerades hos Bolagsverket 2025-03-17.',
     )
-    expect(sentence).toContain('Inställningar > Bokföring och skatt > Räkenskapsår innan året stängs')
+    expect(sentence).toContain('Inställningar > Bokföring och skatt > Räkenskapsår')
+  })
+
+  it('says to wait for the last import, to do it before the close, and where to turn when it is refused', () => {
+    const { sie_first_year_starts_before_registration, sie_first_year_start_unlike_annual_report } = sv.import_notices
+    const sentence = firstYearStartSentence({ recorded: '2025-01-01', registered: '2025-03-17', source: 'registration' })
+    for (const text of [sentence, sie_first_year_starts_before_registration, sie_first_year_start_unlike_annual_report]) {
+      expect(text).toContain('när allt för året är importerat, men innan året stängs')
+      expect(text).toContain('Går det inte att ändra, kontakta supporten')
+    }
   })
 
   it('names the annual report when that is what differs', () => {

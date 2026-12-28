@@ -141,7 +141,14 @@ export async function readFirstYearStartDifference(
   )
 }
 
-/** Swedish, user-facing: the bokslut's warning and the import result's. */
+/**
+ * Swedish, user-facing: the bokslut's warning and the import result's.
+ *
+ * "När allt för året är importerat": a file, or the nightly Fortnox top-up,
+ * whose year starts before the corrected day no longer finds the year. The
+ * last sentence is for a move redate_fiscal_period refuses, such as one that
+ * would leave a verifikat outside the year.
+ */
 export function firstYearStartSentence({ recorded, registered, source }: FirstYearStartDifference): string {
   const register =
     source === 'annual_report'
@@ -149,8 +156,8 @@ export function firstYearStartSentence({ recorded, registered, source }: FirstYe
       : `företaget registrerades hos Bolagsverket ${registered}`
   return (
     `Räkenskapsåret börjar ${recorded} i Accounted, men ${register}. ` +
-    'Kontrollera startdatumet. Är det fel rättar du det under Inställningar > Bokföring och skatt > Räkenskapsår innan året stängs: ' +
-    'sedan går det bara att ändra inom samma månad.'
+    'Kontrollera startdatumet. Är det fel rättar du det under Inställningar > Bokföring och skatt > Räkenskapsår när allt för året är importerat, ' +
+    'men innan året stängs: sedan går det bara att ändra inom samma månad. Går det inte att ändra, kontakta supporten så hjälper vi dig.'
   )
 }
 
