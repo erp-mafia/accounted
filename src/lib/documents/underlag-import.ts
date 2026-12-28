@@ -541,3 +541,14 @@ export function underlagHeldElsewhereMessages(
       `If it belongs to both, open ${here ? targetLabel : 'the verifikat'} and add the file with Add document.`,
   }
 }
+
+/** The refusal of a filename that points at a verifikat its link was struck from, in both languages. */
+export function underlagStruckHereMessages(
+  target: { voucher_series?: string | null; voucher_number?: number | null; entry_date?: string | null },
+): { message_sv: string; message_en: string } {
+  const here = namedVoucher(formatVoucher(target), target.entry_date ?? null)
+  return {
+    message_sv: `Filen kopplades inte: dess koppling till ${here ? `verifikation ${here}` : 'verifikationen'} är struken.`,
+    message_en: `The file was not attached: its link to ${here ? `verifikat ${here}` : 'the verifikat'} is struck.`,
+  }
+}

@@ -647,9 +647,10 @@ describe('POST /api/import/documents/attach', () => {
       // reads as attached while the verifikat has no underlag.
       struckOnTarget = [{ id: 'doc-struck', link_struck_at: '2026-12-01T08:00:00Z' }]
 
-      const byName = await parseJsonResponse<{ error: { code: string } }>(await POST(makeRequest({}), emptyParams))
+      const byName = await parseJsonResponse<{ error: { code: string; message: string } }>(await POST(makeRequest({}), emptyParams))
       expect(byName.status).toBe(409)
       expect(byName.body.error.code).toBe('DOC_STRIKE_ALREADY_STRUCK')
+      expect(byName.body.error.message).toContain('kopplades inte')
       expect(uploadDocumentMock).not.toHaveBeenCalled()
 
       const byHand = await POST(makeRequest({ fileName: 'kvitto ica.pdf', override: true }), emptyParams)

@@ -236,14 +236,20 @@ export function settleLookup<T extends Pick<ReviewRow, 'lookup'>>(row: T, lookup
 /**
  * Cancel that field: the row is back to what its filename found, unticked.
  * Never to a verifikat placed by hand before: the person just let go of that one.
+ * The typed reference goes too: a row that found nothing keeps its field, and
+ * leaving it would look up what was cancelled.
  */
 export function stopPlacing(
   row: Pick<ReviewRow, 'found'>,
-): Pick<ReviewRow, 'candidates' | 'status' | 'manual' | 'placing' | 'lookup' | 'refFailure' | 'targetId' | 'selected'> {
+): Pick<
+  ReviewRow,
+  'candidates' | 'status' | 'manual' | 'placing' | 'manualRef' | 'lookup' | 'refFailure' | 'targetId' | 'selected'
+> {
   return {
     ...row.found,
     manual: false,
     placing: false,
+    manualRef: '',
     lookup: null,
     refFailure: null,
     targetId: onlyOpenTarget(row.found.candidates),
@@ -837,7 +843,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
   )
 }
 
-function TargetCell({
+export function TargetCell({
   row,
   running,
   onPick,
@@ -919,7 +925,14 @@ function TargetCell({
 
   return (
     <div className="space-y-1">
-    <div className="flex items-center gap-2">
+    {/* Leaving the field looks the reference up. Going to Cancel is not leaving
+        it: the answer would tick the verifikat the person is about to drop. */}
+    <div
+      className="flex items-center gap-2"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) onManualRefSubmit()
+      }}
+    >
       <Input
         autoFocus={row.placing}
         value={row.manualRef}
@@ -928,7 +941,6 @@ function TargetCell({
         title={t('underlag_manual_label')}
         className="h-8 w-32 text-[13px]"
         onChange={(e) => onManualRefChange(e.target.value)}
-        onBlur={onManualRefSubmit}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault()
@@ -944,7 +956,9 @@ function TargetCell({
         </Badge>
       )}
       {row.placing && (
-        <Button variant="link" onClick={onPlaceCancel} disabled={running}>
+        // A press keeps the focus in the field: Safari gives a pressed button none,
+        // so the press would read as leaving, and the spinner would move the button away.
+        <Button variant="link" onMouseDown={(e) => e.preventDefault()} onClick={onPlaceCancel} disabled={running}>
           {tCommon('cancel')}
         </Button>
       )}

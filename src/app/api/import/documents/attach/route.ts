@@ -11,6 +11,7 @@ import {
   UNDERLAG_FILENAME_RULE_ID,
   underlagHeldElsewhere,
   underlagHeldElsewhereMessages,
+  underlagStruckHereMessages,
   type UnderlagHeldElsewhere,
 } from '@/lib/documents/underlag-import'
 import { uploadedFileBaseName } from '@/lib/documents/upload-file-name'
@@ -236,7 +237,12 @@ export const POST = withRouteContext(
     // bring them back; only a person placing the file there by hand does.
     if (onTarget.struckIds.length > 0 && !override) {
       opLog.warn('underlag attach refused: the link was struck on this verifikat')
-      return errorResponseFromCode('DOC_STRIKE_ALREADY_STRUCK', opLog, { requestId })
+      const messages = underlagStruckHereMessages(entry)
+      return errorResponseFromCode('DOC_STRIKE_ALREADY_STRUCK', opLog, {
+        requestId,
+        messageSv: messages.message_sv,
+        messageEn: messages.message_en,
+      })
     }
 
     try {

@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchPlan, includeAllState, setIncludeAll, settleLookup, startPlacing, stopPlacing, typeManualRef } from '../UnderlagImportWizard'
+import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
+import { fetchPlan, includeAllState, setIncludeAll, settleLookup, startPlacing, stopPlacing, TargetCell, typeManualRef } from '../UnderlagImportWizard'
+
+vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }))
 
 const candidate = (id: string, period_locked = false) => ({
   journal_entry_id: id,
@@ -38,6 +41,8 @@ describe('underlag review: naming another verifikat than the filename found', ()
 
     const unread = { candidates: [], status: 'unparsed' as const }
     expect(stopPlacing({ found: unread })).toMatchObject({ ...unread, targetId: null, manual: false })
+    // Its field stays on the page, so a reference left in it would be looked up.
+    expect({ ...typeManualRef('D12'), ...stopPlacing({ found: unread }) }.manualRef).toBe('')
   })
 
   it('takes the answer of the lookup the row waits for, and no answer the person has moved on from', () => {
@@ -74,5 +79,58 @@ describe('underlag review: a lookup that was refused', () => {
     const row = { lookup: 1 as number | null, refFailure: null as string | null }
     expect(settleLookup(row, 1, { refFailure: answer.failure }).refFailure).toBe(answer.failure)
     expect(settleLookup({ ...row, lookup: 2 }, 1, { refFailure: answer.failure }).refFailure).toBeNull()
+  })
+})
+
+// Leaving the field starts the lookup, and its answer ticks the verifikat. The
+// way to Cancel must not count as leaving, or Cancel attaches what it cancels.
+describe('underlag review: cancelling the field with a reference typed in it', () => {
+  type Props = Record<string, unknown> & { children?: ReactNode }
+  const elements = (node: ReactNode): ReactElement<Props>[] =>
+    Children.toArray(node).flatMap((child) =>
+      isValidElement<Props>(child) ? [child, ...elements(child.props.children)] : [],
+    )
+
+  function openField() {
+    const onManualRefSubmit = vi.fn()
+    const onPlaceCancel = vi.fn()
+    const byName = { candidates: [candidate('A7')], status: 'needs_confirmation' as const }
+    const all = elements(
+      TargetCell({
+        row: {
+          id: 'row', index: 0, file_name: '7_12345678_faktura.pdf', parsed_ref: null, journal_entry_id: 'A7',
+          can_place_by_hand: true, manual: false, ...byName, found: byName, ...startPlacing(), manualRef: 'D1',
+        } as unknown as Parameters<typeof TargetCell>[0]['row'],
+        running: false,
+        onPick: vi.fn(),
+        onPlace: vi.fn(),
+        onPlaceCancel,
+        onManualRefChange: vi.fn(),
+        onManualRefSubmit,
+        t: ((key: string) => key) as unknown as Parameters<typeof TargetCell>[0]['t'],
+      }),
+    )
+    const field = all.find((element) => typeof element.props.onBlur === 'function')!
+    const cancel = all.find((element) => element.props.onClick === onPlaceCancel)!
+    const blurTo = (inside: boolean) =>
+      (field.props.onBlur as (e: unknown) => void)({ currentTarget: { contains: () => inside }, relatedTarget: {} })
+    return { blurTo, cancel, onManualRefSubmit }
+  }
+
+  it('looks nothing up on the way from the field to Cancel, by key or by press', () => {
+    const { blurTo, cancel, onManualRefSubmit } = openField()
+    blurTo(true)
+    expect(onManualRefSubmit).not.toHaveBeenCalled()
+
+    // A press takes no focus from the field, so it is no blur at all.
+    const preventDefault = vi.fn()
+    ;(cancel.props.onMouseDown as (e: unknown) => void)({ preventDefault })
+    expect(preventDefault).toHaveBeenCalled()
+  })
+
+  it('looks the reference up when the person goes on to something else', () => {
+    const { blurTo, onManualRefSubmit } = openField()
+    blurTo(false)
+    expect(onManualRefSubmit).toHaveBeenCalledOnce()
   })
 })

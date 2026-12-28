@@ -10,6 +10,7 @@ import {
   sameBytesOnVoucher,
   underlagHeldElsewhere,
   underlagHeldElsewhereMessages,
+  underlagStruckHereMessages,
   UNDERLAG_FILENAME_RULE_ID,
   type UnderlagAttachTarget,
 } from '@/lib/documents/underlag-import'
@@ -832,5 +833,21 @@ describe('underlagHeldElsewhereMessages', () => {
     expect(entry?.httpStatus).toBe(409)
     expect(messages.message_sv).toBe(entry?.message_sv)
     expect(messages.message_en).toBe(entry?.message_en)
+  })
+})
+
+describe('underlagStruckHereMessages', () => {
+  it('says the file was not attached and names the verifikat its link was struck from', () => {
+    const named = underlagStruckHereMessages({ voucher_series: 'A', voucher_number: 31, entry_date: '2024-03-14' })
+    expect(named.message_sv).toContain('kopplades inte')
+    expect(named.message_sv).toContain('A31 (2024-03-14)')
+    expect(named.message_en).toContain('not attached')
+    expect(named.message_en).toContain('A31 (2024-03-14)')
+  })
+
+  it('stays a whole sentence when the verifikat has no number to show', () => {
+    const { message_sv, message_en } = underlagStruckHereMessages({})
+    expect(message_sv).toBe('Filen kopplades inte: dess koppling till verifikationen är struken.')
+    expect(message_en).toBe('The file was not attached: its link to the verifikat is struck.')
   })
 })
