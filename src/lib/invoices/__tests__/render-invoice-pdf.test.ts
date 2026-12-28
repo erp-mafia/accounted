@@ -419,22 +419,21 @@ describe('what the customer paid', () => {
     sentInvoice({ id: 'inv-1', status: 'paid', total: 687.5, paid_amount: 687.5, remaining_amount: 0, ...overrides })
   const render = (invoice: Parameters<typeof renderInvoicePdfBuffer>[0]['invoice']) =>
     renderInvoicePdfBuffer({ supabase: db, companyId: 'company-1', invoice, customer: makeCustomer(), items: [], company: company() })
-  const payment = { id: 'pay-1', amount: 687.5, currency: 'SEK', journal_entry_id: 'je-1' }
+  const payment = { id: 'pay-1', invoice_id: 'inv-1', amount: 687.5, currency: 'SEK', journal_entry_id: 'je-1' }
 
   it("reaches the page: the payment's öre are read from its verifikat", async () => {
     queued.enqueueMany([
+      { data: [payment] },
       { data: [payment] },
       { data: [{ entry_id: 'je-1' }] },
       {
         data: {
           status: 'posted',
-          source_type: 'invoice_cash_payment',
-          source_id: 'inv-1',
           lines: [
-            { account_number: '1930', debit_amount: 688, credit_amount: 0, sort_order: 0 },
-            { account_number: '3001', debit_amount: 0, credit_amount: 550, sort_order: 1 },
-            { account_number: '2611', debit_amount: 0, credit_amount: 137.5, sort_order: 2 },
-            { account_number: '3740', debit_amount: 0, credit_amount: 0.5, sort_order: 3 },
+            { account_number: '1930', debit_amount: 688, credit_amount: 0 },
+            { account_number: '3001', debit_amount: 0, credit_amount: 550 },
+            { account_number: '2611', debit_amount: 0, credit_amount: 137.5 },
+            { account_number: '3740', debit_amount: 0, credit_amount: 0.5 },
           ],
         },
       },

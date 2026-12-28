@@ -9,6 +9,7 @@ import {
   generatePaymentConfirmationEmailText,
 } from '@/lib/email/invoice-templates'
 import { paymentConfirmationPdfFilename } from '@/lib/invoices/pdf-filename'
+import { withPaymentOre } from '@/lib/invoices/paid-by-customer'
 import { isPaymentConfirmationEligible } from '@/lib/invoices/payment-confirmation'
 import {
   EMAIL_PATTERN,
@@ -155,6 +156,8 @@ export async function sendInvoicePaymentConfirmation(
   }
 
   const items = (invoice.items as InvoiceItem[]).sort((a, b) => a.sort_order - b.sort_order)
+  // What the customer paid, read once: the mail and the attached PDF state it.
+  const paidInvoice = await withPaymentOre(supabase, companyId, invoice as Invoice)
 
   let pdfBuffer: Buffer
   try {
@@ -164,7 +167,7 @@ export async function sendInvoicePaymentConfirmation(
       await renderInvoicePdfBuffer({
         supabase,
         companyId,
-        invoice: invoice as Invoice,
+        invoice: paidInvoice,
         customer,
         items,
         company: company as CompanySettings,
@@ -178,7 +181,7 @@ export async function sendInvoicePaymentConfirmation(
 
   const replyTo = resolveInvoiceReplyTo(company as CompanySettings, options.senderEmail)
   const emailData = {
-    invoice: invoice as Invoice,
+    invoice: paidInvoice,
     customer,
     company: company as CompanySettings,
     replyTo,

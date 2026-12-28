@@ -276,17 +276,17 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
     // invoice, and its verifikat has the other 0,50 on 3740.
     enqueue({ data: { ...paidInvoice, total: 687.5, paid_amount: 687.5 }, error: null })
     enqueue({ data: company, error: null })
-    enqueue({ data: [{ id: 'pay-1', amount: 687.5, currency: 'SEK', journal_entry_id: 'je-1' }], error: null })
+    const payment = { id: 'pay-1', invoice_id: paidInvoice.id, amount: 687.5, currency: 'SEK', journal_entry_id: 'je-1' }
+    enqueue({ data: [payment], error: null })
+    enqueue({ data: [payment], error: null })
     enqueue({ data: [{ entry_id: 'je-1' }], error: null })
     enqueue({
       data: {
         status: 'posted',
-        source_type: 'invoice_paid',
-        source_id: 'inv-1',
         lines: [
-          { account_number: '1930', debit_amount: 688, credit_amount: 0, sort_order: 0 },
-          { account_number: '1510', debit_amount: 0, credit_amount: 687.5, sort_order: 1 },
-          { account_number: '3740', debit_amount: 0, credit_amount: 0.5, sort_order: 2 },
+          { account_number: '1930', debit_amount: 688, credit_amount: 0 },
+          { account_number: '1510', debit_amount: 0, credit_amount: 687.5 },
+          { account_number: '3740', debit_amount: 0, credit_amount: 0.5 },
         ],
       },
       error: null,
