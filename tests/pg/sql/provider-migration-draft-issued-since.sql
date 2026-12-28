@@ -55,7 +55,7 @@ BEGIN
     party_name text NOT NULL DEFAULT 'Kund AB', warnings jsonb NOT NULL DEFAULT '{}') ON COMMIT DROP;
   INSERT INTO fixture(label,source,mapped,overrides,settlement,expected) VALUES
     ('paid','6001',false,'{}','{"status":"paid","paid_amount":1250,"remaining_amount":0}','paid'),
-    ('sent','6002',true,'{}','{"status":"sent","paid_amount":0,"remaining_amount":1250}','sent'),
+    ('sent','6002',true,'{"ore_rounding":true}','{"status":"sent","paid_amount":0,"remaining_amount":1250}','sent'),
     ('part paid','6003',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
     ('credit note','6004',true,credit,credit||'{"status":"credited","paid_amount":0}','credited'),
     ('credited original','6005',true,'{}','{"status":"paid","paid_amount":1250,"remaining_amount":0}','paid'),
@@ -128,7 +128,8 @@ BEGIN
     PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object(
       'id',(SELECT id FROM migration_job_chunks WHERE job_id=j.id AND source_id=probe.source),
       'party_source_id',probe.party_source,'party',jsonb_build_object('name',probe.party_name,'org_number',probe.party_org),
-      'row',base||probe.settlement||jsonb_build_object('invoice_number',probe.source),'items','[]'::jsonb,
+      'row',base||probe.settlement||jsonb_build_object('invoice_number',probe.source,
+        'ore_rounding',CASE WHEN probe.settlement->>'status'<>'draft' THEN false END),'items','[]'::jsonb,
       'warnings',probe.warnings,'link',jsonb_build_object('kind','customer','invoiceDate','2026-08-14','totalSek',1250))));
   END LOOP;
 
@@ -144,12 +145,14 @@ BEGIN
   ASSERT wrong IS NULL,wrong;
 
   -- An issued one took the provider's amounts and nothing else: the header and
-  -- the pairing stay, and the Autogiro number is gone (ore_rounding is frozen
-  -- when an invoice is issued, as on every other way to issue one).
+  -- the pairing stay, and the Autogiro number is gone. It asks for its exact
+  -- total, as the provider's document does, and not for whole kronor by the
+  -- company's setting or by the choice the draft had here (6002).
   SELECT string_agg(f.label,', ') INTO wrong FROM fixture f JOIN invoices i ON i.id=f.id
     WHERE f.source<'6100' AND (i.paid_amount IS DISTINCT FROM (f.settlement->>'paid_amount')::numeric
       OR i.remaining_amount IS DISTINCT FROM (f.settlement->>'remaining_amount')::numeric OR i.paid_at IS NOT NULL
       OR i.autogiro_payer_number IS NOT NULL OR i.journal_entry_id IS NOT NULL
+      OR i.ore_rounding IS DISTINCT FROM false
       OR to_jsonb(i)-ARRAY['updated_at','status','paid_amount','remaining_amount','autogiro_payer_number','ore_rounding']
         <>(before->f.id::text)-ARRAY['status','paid_amount','remaining_amount','autogiro_payer_number','ore_rounding']);
   ASSERT wrong IS NULL,'issued with something else changed: '||wrong;
