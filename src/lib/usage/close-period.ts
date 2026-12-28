@@ -26,9 +26,10 @@
  * kind ("Betalningar via banken, oktober 2026: 4 st à 2,00 kr", Stripe Tax,
  * prices exkl. moms). A monthly plan's lines wait for its next subscription
  * invoice; a yearly plan renews once a year, so its lines get an invoice for
- * the subscription each month instead of waiting. A subscription started
- * during the trial gets no invoice of its own: its lines wait for its first
- * payment, at the trial's end, whatever the plan.
+ * the subscription each month instead of waiting, paid the way the
+ * subscription is: charged to its card, or mailed with its days to pay. A
+ * subscription started during the trial gets no invoice of its own: its lines
+ * wait for its first payment, at the trial's end, whatever the plan.
  *
  * A byrå client's lines go on its byrå's own subscription where the byrå
  * pays for the client there (paying.ts readByraSubscriptions) and the lines
@@ -264,9 +265,10 @@ export class UsageBillingError extends Error {
 /**
  * One company's lines on its subscription: one pending item per kind for the
  * subscription, then, for a yearly plan, an invoice for the subscription that
- * takes them and is charged at once. A monthly plan's items wait for its next
- * subscription invoice, and so do the items of a subscription started during
- * the trial, whatever its plan: they are charged with its first payment.
+ * takes them and is charged at once, or mailed where the subscription is paid
+ * by invoice. A monthly plan's items wait for its next subscription invoice,
+ * and so do the items of a subscription started during the trial, whatever
+ * its plan: they are charged with its first payment.
  *
  * With `byra`, the lines go on the byrå's subscription instead, each named
  * after the client and its statements marked byra_subscription: pending
@@ -319,6 +321,10 @@ async function billCompany(input: {
     const firstChargePending = context.subscriptionStatus === 'trialing'
     // The plan and status are the company's own: they say nothing about its byrå's subscription.
     if (!byra && context.plan === 'yearly' && !firstChargePending) {
+      // How the company pays is set on its subscription, and an invoice made
+      // here does not follow it: it is charged automatically unless told
+      // otherwise, and Stripe mails no invoice that is charged automatically.
+      const { collection_method, days_until_due } = await stripe.subscriptions.retrieve(subscription)
       // With `subscription`, the invoice takes every item pending on that
       // subscription, these among them. Stripe refuses it together with
       // pending_invoice_items_behavior, which only an invoice without one takes.
@@ -326,7 +332,9 @@ async function billCompany(input: {
         {
           customer,
           subscription,
-          collection_method: 'charge_automatically',
+          collection_method,
+          // Stripe holds it only for a subscription paid by invoice.
+          days_until_due: days_until_due ?? undefined,
           auto_advance: true,
           automatic_tax: { enabled: true },
           description: `Styckavgifter ${swedishMonthName(period)} ${period.slice(0, 4)}`,
