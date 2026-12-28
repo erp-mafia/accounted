@@ -71,6 +71,7 @@ vi.mock('@/lib/webshop-orders/order-underlag', () => ({
 }))
 
 import { POST } from '../[id]/book/route'
+import { derivationFingerprint, type DerivationRow } from '@/lib/webshop-orders/derivation-fingerprint'
 
 const PERIOD_UUID = '550e8400-e29b-41d4-a716-446655440000'
 
@@ -113,7 +114,10 @@ const validBody = {
   ],
 }
 
-function postBook(body: unknown = validBody, id = 'order-1') {
+/** The dialog's body: made from the order as the door reads it, unless the test says another. */
+function postBook(sent: Record<string, unknown> = validBody, id = 'order-1') {
+  const madeFrom = derivationFingerprint((orderRead ?? makeOrderRow()) as unknown as DerivationRow)
+  const body = { order_fingerprint: madeFrom, ...sent }
   const request = createMockRequest(`/api/webshop-orders/${id}/book`, {
     method: 'POST',
     body,
@@ -445,6 +449,32 @@ describe('POST /api/webshop-orders/[id]/book', () => {
       { journal_entry_id: null },
     ])
     expect(findCall('journal_entries', 'update')).toEqual([{ status: 'cancelled' }])
+  })
+
+  it('asks a page loaded before the field existed to load again', async () => {
+    const { status, body } = await parseJsonResponse<{ error: string }>(await postBook({ ...validBody, order_fingerprint: undefined }))
+    expect(status).toBe(400)
+    expect(body.error).toBe('Valideringsfel: Ordern: Ladda om sidan och bokför den igen.')
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
+  it('returns 409 on every press when a store sync changed the order after the dialog loaded it', async () => {
+    const changed = { total: 1000, total_tax: 200, total_sek: 1000, vat_breakdown: [{ rate: 25, net: 800, tax: 200 }] }
+    const asLoaded = derivationFingerprint(makeOrderRow() as unknown as DerivationRow)
+    for (let press = 0; press < 2; press++) {
+      reset()
+      enqueue({ data: makeOrderRow(changed) }) // fetch: the row the sync left
+      enqueue({ data: null }) // store settings: no series of its own
+      enqueue(claimed()) // claim: unchanged since the fetch
+      const { status, body } = await parseJsonResponse<{ error: { code: string; details?: Record<string, unknown> } }>(
+        await postBook({ ...validBody, order_fingerprint: asLoaded }),
+      )
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('WEBSHOP_ORDER_CHANGED')
+      expect(body.error.details).toMatchObject({ order_number: '1001' })
+    }
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+    expect(mockCommitEntry).not.toHaveBeenCalled()
   })
 
   it('tries the release of a changed order again when it fails', async () => {

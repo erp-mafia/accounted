@@ -3306,6 +3306,10 @@ export const BookWebshopOrderSchema = z.object({
     .regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z')
     .optional(),
   notes: z.string().max(2000).optional(),
+  // The order the dialog made its lines from (derivationFingerprint), so a
+  // store sync since then is refused. Required: a page loaded before the
+  // field existed is asked to load again.
+  order_fingerprint: z.string({ error: 'Ladda om sidan och bokför den igen' }).max(4000),
 })
 
 /**
