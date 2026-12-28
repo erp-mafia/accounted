@@ -12,6 +12,10 @@ const executor = vi.hoisted(() => ({
   advanceAndBookSalaryRun: vi.fn(),
   closePeriod: vi.fn(),
   unmatchLink: vi.fn(),
+  linkRotRutPayoutVoucher: vi.fn(),
+  convertToInvoice: vi.fn(),
+  createEmployee: vi.fn(),
+  updateEmployee: vi.fn(),
 }))
 vi.mock('@/lib/transactions/ignore', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/transactions/ignore')>()),
@@ -29,9 +33,22 @@ vi.mock('@/lib/reconciliation/actions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/reconciliation/actions')>()),
   unmatchLink: executor.unmatchLink,
 }))
+vi.mock('@/lib/invoices/rot-rut-link-voucher', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/rot-rut-link-voucher')>()),
+  linkRotRutPayoutVoucher: executor.linkRotRutPayoutVoucher,
+}))
+vi.mock('@/lib/invoices/convert-to-invoice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/convert-to-invoice')>()),
+  convertToInvoice: executor.convertToInvoice,
+}))
+vi.mock('@/lib/salary/employee-commands', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/salary/employee-commands')>()),
+  createEmployee: executor.createEmployee,
+  updateEmployee: executor.updateEmployee,
+}))
 
 import { DimensionValidationError } from '@/lib/bookkeeping/dimension-errors'
-import { BookedSalaryRunStornoError, JournalEntryNotBalancedError } from '@/lib/bookkeeping/errors'
+import { BookedSalaryRunStornoError, BookkeepingDatabaseError, JournalEntryNotBalancedError } from '@/lib/bookkeeping/errors'
 import { dbError } from '@/lib/errors/db-error'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -43,7 +60,6 @@ import { PartialCommitError } from '../errors'
 import { pendingOperationTaskState } from '../task-state'
 
 const TX = '22222222-2222-4222-8222-222222222222'
-const RAW = 'invalid input syntax for type uuid: "x"'
 const UNEXPECTED_SV = 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta supporten om det fortsätter.'
 
 const THROWS = { operation_type: 'ignore_transaction', params: { transaction_id: TX, ignored: true } } as const
@@ -56,7 +72,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   eventBus.clear()
   logged = []
-  vi.spyOn(console, 'error').mockImplementation((...args) => void logged.push(args.join(' ')))
+  vi.spyOn(console, 'error').mockImplementation((...args) => void logged.push(JSON.stringify(args)))
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -135,15 +151,22 @@ describe('an operation that throws an error the registry knows', () => {
   })
 })
 
-describe('the database\'s own words', () => {
-  /** Neither the answer nor the row holds them; the log does. */
+describe.each([
+  ['in a wording that is known', 'invalid input syntax for type uuid: "x"'],
+  ['in any other wording', 'unexpected data beyond EOF in block 4 of relation base/16384/16402'],
+])('the database\'s own words, %s', (_kind, raw) => {
+  /** Neither the answer nor the row holds them; the log does, with the proposal's id. */
   function expectWithheld({ answer, row }: Awaited<ReturnType<typeof approve>>) {
-    expect(JSON.stringify([answer, row])).not.toContain('invalid input syntax')
-    expect(logged.join('\n')).toContain('invalid input syntax')
+    const words = raw.slice(0, 20)
+    expect(JSON.stringify([answer, row])).not.toContain(words)
+    // Under 500 it is a warning, which the logger leaves out in a test.
+    if (answer.http_status! < 500) return
+    expect(logged.join('\n')).toContain(words)
+    expect(logged.join('\n')).toContain('op-1')
   }
 
   it('are not answered or stored when an operation throws them', async () => {
-    executor.setTransactionIgnored.mockRejectedValue(dbError({ message: RAW, code: '22P02' }))
+    executor.setTransactionIgnored.mockRejectedValue(dbError({ message: raw, code: '22P02' }))
     const refused = await approve(THROWS)
     expectWithheld(refused)
     expect(refused.answer).toMatchObject({ status: 'failed', error: UNEXPECTED_SV, http_status: 500, operation_status: 'rejected' })
@@ -153,7 +176,7 @@ describe('the database\'s own words', () => {
   })
 
   it('are not answered or stored when an executor catches them, nor the SQLSTATE as a code', async () => {
-    executor.unmatchLink.mockRejectedValue(dbError({ message: RAW, code: '22P02' }, 'Kunde inte läsa banktransaktionen'))
+    executor.unmatchLink.mockRejectedValue(dbError({ message: raw, code: '22P02' }, 'Kunde inte läsa banktransaktionen'))
     const refused = await approve(UNMATCH)
     expectWithheld(refused)
     expect(refused.answer).toMatchObject({ error: 'Kunde inte läsa banktransaktionen.', http_status: 500, operation_status: 'rejected' })
@@ -161,17 +184,108 @@ describe('the database\'s own words', () => {
     expect(closedByRefusalReason(refused.row)).toBe('Kunde inte läsa banktransaktionen.')
   })
 
-  it('are not answered or stored when an executor returns them as its sentence', async () => {
+  it.each([
+    ['throws', THROWS, executor.setTransactionIgnored],
+    ['catches', CLOSE, executor.closePeriod],
+  ])('are not answered or stored when our code rethrows them in a sentence of its own, which an executor %s', async (_way, proposal, fails) => {
+    fails.mockRejectedValue(new Error(`Kunde inte läsa perioden: ${raw}`))
+    const swedish = await approve(proposal)
+    expectWithheld(swedish)
+    expect(swedish.answer.error).toBe('Kunde inte läsa perioden.')
+
+    fails.mockRejectedValue(new Error(`Failed to read the period: ${raw}`))
+    const english = await approve(proposal)
+    expectWithheld(english)
+    expect(english.answer).toMatchObject({ error: UNEXPECTED_SV, data: { message_en: 'Failed to read the period.' } })
+  })
+
+  it('are not in what is said of a link that could not be removed', async () => {
+    executor.unmatchLink.mockRejectedValue(new SkattekontoLinkError(`Kunde inte koppla från: ${raw}`, 'LINK_RACE'))
+    const refused = await approve(UNMATCH)
+    expectWithheld(refused)
+    expect(refused.answer).toMatchObject({ code: 'LINK_RACE', error: 'Kunde inte koppla från.', http_status: 400 })
+  })
+
+  it.each([
+    ['link_rot_rut_payout_voucher', { journal_entry_id: 'je-1', request_ids: ['r-1'] }, executor.linkRotRutPayoutVoucher, { kind: 'error' }],
+    ['convert_invoice', { invoice_id: 'inv-1' }, executor.convertToInvoice, { code: 'INVOICE_CONVERT_FAILED' }],
+    ['create_employee', { first_name: 'Test' }, executor.createEmployee, { code: 'INTERNAL_ERROR' }],
+    ['update_employee', { employee_id: 'emp-1', patch: { is_active: true } }, executor.updateEmployee, { code: 'INTERNAL_ERROR' }],
+  ])('are not answered or stored when a service hands them on: %s', async (operation_type, params, service, failure) => {
+    const error = { message: raw, code: '22P02' }
+    service.mockResolvedValue({ ok: false, ...failure, details: { message: raw }, error, cause: error })
+    const refused = await approve({ operation_type, params })
+    expectWithheld(refused)
+    expect(refused.answer).toMatchObject({ status: 'failed', error: UNEXPECTED_SV, http_status: 500, operation_status: 'rejected' })
+  })
+
+  it('are not answered or stored when an executor reads them in the answer of a call', async () => {
     const refused = await approve(
       { operation_type: 'link_invoice_voucher', params: { invoice_id: 'inv-1', journal_entry_id: 'je-1' } },
-      { invoices: { error: { message: RAW, code: '22P02' } } },
+      { invoices: { error: { message: raw, code: '22P02' } } },
     )
     expectWithheld(refused)
     expect(refused.answer).toMatchObject({ status: 'failed', error: UNEXPECTED_SV, http_status: 500, operation_status: 'rejected' })
   })
 
+  it('are not answered or stored when an executor returns them in its sentence', async () => {
+    const refused = await approve(
+      { operation_type: 'create_dimension_value', params: { sie_dim_no: 6, code: 'P1', name: 'Etapp 1' } },
+      { 'rpc:ensure_company_dimensions': { error: { message: raw, code: '22P02' } } },
+    )
+    expectWithheld(refused)
+    expect(refused.answer).toMatchObject({ error: 'Kunde inte skapa systemdimensionerna.', http_status: 500, operation_status: 'rejected' })
+    expect(closedByRefusalReason(refused.row)).toBe('Kunde inte skapa systemdimensionerna.')
+  })
+
+  it('are not answered or stored when an executor returns them in its details', async () => {
+    const refused = await approve(
+      { operation_type: 'create_fiscal_period', params: { name: 'Räkenskapsår 2026', period_start: '2026-01-01', period_end: '2026-12-31' } },
+      {
+        companies: { data: { entity_type: 'aktiebolag' } },
+        fiscal_periods: (calls) => (calls.some(({ method }) => method === 'insert') ? { error: { message: raw, code: '22P02' } } : { data: [] }),
+      },
+    )
+    expectWithheld(refused)
+    expect(refused.answer).toMatchObject({
+      code: 'FISCAL_PERIOD_CREATE_FAILED',
+      error: getErrorEntry('FISCAL_PERIOD_CREATE_FAILED')!.message_sv,
+      operation_status: 'rejected',
+    })
+  })
+
+  it('are not answered when a period cannot be read for want of a grant, and the proposal still waits', async () => {
+    executor.closePeriod.mockRejectedValue(dbError({ message: 'permission denied for table fiscal_periods', code: '42501' }))
+    const { answer, row } = await approve(CLOSE)
+    expect(answer).toMatchObject({ code: 'FORBIDDEN', error: UNEXPECTED_SV, http_status: 403, operation_status: 'pending' })
+    expect(JSON.stringify(answer)).not.toContain('permission denied')
+    expect(row).toEqual({ status: 'pending' })
+  })
+
+  it.each([
+    ['throws it', THROWS, executor.setTransactionIgnored],
+    ['catches it', BOOK_RUN, executor.advanceAndBookSalaryRun],
+  ])('are not in what is said of a verifikat that is posted but could not be read back, which is half done: an executor that %s', async (_way, proposal, fails) => {
+    fails.mockRejectedValue(
+      new BookkeepingDatabaseError('fetch_committed_entry', `storno voucher is committed but could not be reloaded: ${raw}`, undefined, 'je-1'),
+    )
+    const refused = await approve(proposal)
+    expectWithheld(refused)
+    const { message_sv, message_en } = getErrorEntry('VOUCHER_POSTED_THEN_FAILED')!
+    expect(refused.answer).toMatchObject({
+      code: 'partial_commit',
+      error: message_sv,
+      data: { posted_ids: { journal_entry_id: 'je-1' }, message_en },
+      operation_status: 'failed_partial',
+    })
+    expect(refused.row).toMatchObject({
+      status: 'failed_partial',
+      result_data: { error: message_sv, error_code: 'VOUCHER_POSTED_THEN_FAILED', details: { message_en }, posted_ids: { journal_entry_id: 'je-1' } },
+    })
+  })
+
   it('are not in what is said of an operation that failed after it had posted', async () => {
-    executor.setTransactionIgnored.mockRejectedValue(new PartialCommitError(`Kunde inte spara: ${RAW}`, { journal_entry_id: 'je-1' }))
+    executor.setTransactionIgnored.mockRejectedValue(new PartialCommitError(`Kunde inte spara: ${raw}`, { journal_entry_id: 'je-1' }))
     const refused = await approve(THROWS)
     expectWithheld(refused)
     expect(refused.answer).toMatchObject({

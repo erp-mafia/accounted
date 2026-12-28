@@ -733,7 +733,8 @@ describe('gnubok_approve_pending_operation with batch_id', () => {
     expect(result.results[1]).toMatchObject({
       operation_id: 'op-2',
       status: 'failed',
-      error: expect.stringMatching(/read-only access/),
+      error_code: 'FORBIDDEN',
+      message_en: expect.stringMatching(/read-only access/),
     })
   })
 

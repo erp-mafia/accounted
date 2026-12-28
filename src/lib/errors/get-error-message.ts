@@ -416,9 +416,14 @@ function sentEnglish(message_en: unknown, options: GetErrorMessageOptions): stri
   return typeof message_en === 'string' && message_en.trim() ? message_en : fallbackMessage(options)
 }
 
-/** A message that opens with a registered code ("CODE" or "CODE: detail"). */
+/** The code a message opens with ("CODE" or "CODE: detail"), as our database functions raise some refusals. */
+export function openingCode(message: string): string | undefined {
+  return /^([A-Z][A-Z0-9_]*)(?::|$)/.exec(message)?.[1]
+}
+
+/** A message that opens with a registered code. */
 function registeredCodeMessage(message: string, options: GetErrorMessageOptions): string | null {
-  const code = /^([A-Z][A-Z0-9_]*)(?::|$)/.exec(message)?.[1]
+  const code = openingCode(message)
   if (awaitingRegistryText(code)) return fallbackMessage(options)
   const entry = code ? getErrorEntry(code) : undefined
   return entry ? pick({ sv: entry.message_sv, en: entry.message_en }, options.locale ?? 'sv') : null
@@ -579,7 +584,7 @@ function hasSwedishWords(text: string): boolean {
  * the rejected value verbatim (22P02: invalid input syntax for type uuid:
  * "Företag"), so quoted text does not count either.
  */
-function isSwedishDatabaseMessage(text: string): boolean {
+export function isSwedishDatabaseMessage(text: string): boolean {
   if (TECHNICAL_LEAK_PATTERNS.some((p) => p.test(text))) return false
   return hasSwedishWords(text.replace(/"[^"]*"/g, ''))
 }

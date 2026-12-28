@@ -1589,6 +1589,8 @@ export async function commitAssetDisposal(
       `disposal voucher is committed but could not be reloaded: ${
         lastFetchError?.message ?? 'posted entry not found'
       }`,
+      undefined,
+      entryId,
     )
   }
 
@@ -1784,6 +1786,8 @@ export async function commitAssetDepreciation(
       `depreciation voucher is committed but could not be reloaded: ${
         lastFetchError?.message ?? 'posted entry not found'
       }`,
+      undefined,
+      draft.id,
     )
   }
 
@@ -1942,6 +1946,8 @@ async function reloadCommittedSqlEntry(
       throw new BookkeepingDatabaseError(
         context.fetchOperation,
         `${context.what} voucher is committed but could not be reloaded: ${lastFetchError?.message ?? 'posted entry not found'}`,
+        undefined,
+        entryId,
       )
     }
     completeEntry = context.standIn

@@ -49,6 +49,8 @@ export const INVALID_MAPPING_RESULT = 'INVALID_MAPPING_RESULT' as const
 export const TX_MISSING_SEK_VALUE = 'TX_MISSING_SEK_VALUE' as const
 export const TX_LINES_NOT_BALANCED = 'TX_LINES_NOT_BALANCED' as const
 export const BOOKKEEPING_DATABASE_ERROR = 'BOOKKEEPING_DATABASE_ERROR' as const
+/** A verifikat is posted, and something after it failed. */
+export const VOUCHER_POSTED_THEN_FAILED = 'VOUCHER_POSTED_THEN_FAILED' as const
 /** guard_bank_booking_context's refusal of a bank row's verifikat that does not name its row (23514). */
 export const BANK_BOOKING_CONTEXT_REQUIRED = 'BANK_BOOKING_CONTEXT_REQUIRED' as const
 export const MEANINGLESS_CORRECTION = 'MEANINGLESS_CORRECTION' as const
@@ -1511,12 +1513,15 @@ export class BookkeepingDatabaseError extends Error {
   readonly code:
     | typeof BOOKKEEPING_DATABASE_ERROR
     | typeof BANK_BOOKING_CONTEXT_REQUIRED
+    | typeof VOUCHER_POSTED_THEN_FAILED
     | ReturnType<typeof conflictCode>
     | DatabaseRefusalCode
   constructor(
     public readonly operation: BookkeepingOperation,
     public readonly cause: string | undefined,
     public readonly pgCode?: string,
+    /** The verifikat that is posted all the same: what failed came after it. */
+    public readonly postedEntryId?: string,
   ) {
     super(cause ? `Database operation "${operation}" failed: ${cause}` : `Database operation "${operation}" failed`)
     this.name = 'BookkeepingDatabaseError'
@@ -1527,9 +1532,11 @@ export class BookkeepingDatabaseError extends Error {
     // Försök igen." sent a person round that loop (2026-11-16). And so does a
     // write behind a period lock, a closed year or the lock date: the lock
     // holds, so it is PERIOD_LOCKED, not a retryable 500 (2026-11-22).
+    // A verifikat that is posted is never one that "kunde inte sparas".
     const refusal = cause ? databaseRefusal(cause) : null
-    this.code =
-      pgCode === 'PT409'
+    this.code = postedEntryId
+      ? VOUCHER_POSTED_THEN_FAILED
+      : pgCode === 'PT409'
         ? conflictCode(cause)
         : isBankBookingContextRefusal(pgCode, cause)
           ? BANK_BOOKING_CONTEXT_REQUIRED
@@ -2283,7 +2290,7 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
         error: {
           code: err.code,
           message: err.message,
-          details: { operation: err.operation },
+          details: { operation: err.operation, ...(err.postedEntryId ? { journal_entry_id: err.postedEntryId } : {}) },
         },
       },
       { status: err.code === BOOKKEEPING_DATABASE_ERROR ? 500 : (getErrorEntry(err.code)?.httpStatus ?? 409) }

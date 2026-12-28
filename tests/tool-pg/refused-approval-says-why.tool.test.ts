@@ -117,7 +117,11 @@ describe('an approval that fails says why', () => {
       operation_status: 'rejected',
       error: entry.message_sv,
       error_code: 'SALARY_RUN_STORNO_BOOKED',
-      data: { salaryRunId: runId, message_en: entry.message_en, remediation: entry.remediation },
+      data: {
+        salaryRunId: runId,
+        message_en: 'The voucher belongs to a booked payroll run. Correct the payroll run instead.',
+        remediation: entry.remediation,
+      },
     }
     expect(answer).toMatchObject(said)
     expect(again).toMatchObject({ ...said, status: 'rejected' })

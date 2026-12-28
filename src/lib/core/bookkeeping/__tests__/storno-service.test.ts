@@ -604,6 +604,7 @@ describe('correctEntry', () => {
       }).catch((e) => e)
 
       expect(err).toBeInstanceOf(BookkeepingDatabaseError)
+      expect(err).toMatchObject({ code: 'VOUCHER_POSTED_THEN_FAILED', postedEntryId: 'reversal-1' })
       expect(String(err.cause)).toContain('reversal-1')
       expect(inserts.filter((i) => i.table === 'journal_entries')).toHaveLength(1)
     })

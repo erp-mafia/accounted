@@ -178,7 +178,7 @@ describe('commitPendingOperation: create_sales_order', () => {
     expect(createSalesOrder).not.toHaveBeenCalled()
   })
 
-  it('surfaces a raw DB failure as a 500 with the driver message', async () => {
+  it('answers a raw DB failure as a 500 without the driver message', async () => {
     vi.mocked(createSalesOrder).mockResolvedValue({ ok: false, dbError: { message: 'connection reset' } })
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' } })
@@ -191,7 +191,8 @@ describe('commitPendingOperation: create_sales_order', () => {
 
     expect(result.status).toBe('failed')
     expect(result.http_status).toBe(500)
-    expect(result.error).toBe('connection reset')
+    expect(result.error).toContain('Ett oväntat fel uppstod.')
+    expect(JSON.stringify(result)).not.toContain('connection reset')
   })
 })
 

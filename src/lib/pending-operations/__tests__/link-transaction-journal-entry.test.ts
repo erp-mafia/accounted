@@ -358,12 +358,11 @@ describe('commitPendingOperation: link_transaction_journal_entry', () => {
     expect(result.error).toBe('Kreditfakturor kan inte registreras som betalda.')
   })
 
-  it('surfaces the database reason and code when the transaction UPDATE fails (LINK_TX_DB_ERROR)', async () => {
-    // A customer hit LINK_TX_DB_ERROR reproducibly on certain incoming
-    // payments and could not tell us why: the Postgres message was logged
-    // but dropped on the way to the approver. The operation hands the
-    // database failure to the door as an error (v1 answers it as an internal
-    // error), and the approval carries its message through.
+  it('keeps the database reason in the log, and says none of it, when the transaction UPDATE fails (LINK_TX_DB_ERROR)', async () => {
+    // Certain incoming payments failed here every time, and nobody could tell
+    // why. The reason is written to the log with the proposal's id; the
+    // approver gets a sentence, never the constraint.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
     enqueue({
@@ -393,7 +392,12 @@ describe('commitPendingOperation: link_transaction_journal_entry', () => {
 
     expect(result.status).toBe('failed')
     expect(result.http_status).toBe(500)
-    expect(result.error).toContain(pgMessage)
+    expect(result.error).toMatch(/^Ett oväntat fel uppstod/)
+    expect(JSON.stringify(result)).not.toContain('constraint')
+    const said = logged.mock.calls.map((args) => args.map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg))).join(' ')).join('\n')
+    logged.mockRestore()
+    expect(said).toContain('transactions_is_ignored_no_journal_entry')
+    expect(said).toContain('op-1')
   })
 
   it('stays pending, TRANSIENT_ERROR, while an SIE import holds the verifikat\'s year (55P03): the same approval goes through shortly', async () => {

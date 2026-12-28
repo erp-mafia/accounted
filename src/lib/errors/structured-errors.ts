@@ -768,6 +768,20 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     message_en: 'Bookkeeping database operation failed.',
     retryable: true,
   },
+  // The verifikat is posted and stands, and something after it failed: it
+  // could not be read back, or it is the storno of a rättelse that never came
+  // and could not be cancelled. 409 and not retryable: as a
+  // BOOKKEEPING_DATABASE_ERROR it told the person to do it again.
+  VOUCHER_POSTED_THEN_FAILED: {
+    httpStatus: 409,
+    message_sv:
+      'En verifikation bokfördes, men sedan gick något fel. Gör inte om samma sak: ladda om sidan och öppna verifikationen i bokföringen.',
+    message_en:
+      'A voucher was booked, but then something went wrong. Do not do the same thing again: reload the page and open the voucher in the books.',
+    remediation: {
+      description: 'details.journal_entry_id names the posted verifikat: read it to see what is missing. Do not send the call again.',
+    },
+  },
   MEANINGLESS_CORRECTION: {
     httpStatus: 400,
     message_sv: 'Rättelsen motsvarar ingen ekonomisk händelse: det finns inget att rätta.',
