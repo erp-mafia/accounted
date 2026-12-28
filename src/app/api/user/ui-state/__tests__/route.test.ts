@@ -366,6 +366,69 @@ describe('POST /api/user/ui-state', () => {
     }
   })
 
+  it('keeps each company its own Hem blocks, replaces one company\'s choice whole, and clears it on null', async () => {
+    const [first, second] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
+    const stored = { [first]: { order: ['bank', 'result'], on: ['bank'] }, [second]: { order: ['vat'], on: ['vat'] } }
+    type Body = { data: { ui_state: { hem_blocks: Record<string, unknown> } } }
+    enqueue({ data: { ui_state: { hem_blocks: stored } } })
+    enqueue({ data: null })
+    const changed = await parseJsonResponse<Body>(await POST(request({ hem_blocks: { [first]: { order: ['result', 'bank'], on: [] } } })))
+    expect(changed.status).toBe(200)
+    expect(changed.body.data.ui_state.hem_blocks).toEqual({ [first]: { order: ['result', 'bank'], on: [] }, [second]: stored[second] })
+
+    enqueue({ data: { ui_state: { hem_blocks: stored } } })
+    enqueue({ data: null })
+    const cleared = await parseJsonResponse<Body>(await POST(request({ hem_blocks: { [first]: null } })))
+    expect(cleared.body.data.ui_state.hem_blocks).toEqual({ [second]: stored[second] })
+
+    for (const refused of [{ order: ['bank'] }, { order: ['made_up'], on: [] }, { order: [], on: [], extra: 1 }]) {
+      expect((await POST(request({ hem_blocks: { [first]: refused } }))).status).toBe(400)
+    }
+  })
+
+  it('changes the stored list of pages on Hem, so a tab with an older list takes nothing back', async () => {
+    const [first, second] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
+    const pages = ['a', 'b', 'c'].map((id) => ({ title: id, url: `https://claude.ai/artifact/${id}` }))
+    type Body = { data: { ui_state: { hem_pages: Record<string, unknown> } } }
+    // Two pages stored by another tab: this one adds a third without naming them.
+    enqueue({ data: { ui_state: { hem_pages: { [first]: pages.slice(0, 2), [second]: [pages[0]] } } } })
+    enqueue({ data: null })
+    const added = await parseJsonResponse<Body>(await POST(request({ hem_pages: { [first]: { add: pages[2] } } })))
+    expect(added.body.data.ui_state.hem_pages).toEqual({ [first]: pages, [second]: [pages[0]] })
+
+    enqueue({ data: { ui_state: { hem_pages: { [first]: pages } } } })
+    enqueue({ data: null })
+    const removed = await parseJsonResponse<Body>(await POST(request({ hem_pages: { [first]: { remove: pages[1].url } } })))
+    expect(removed.body.data.ui_state.hem_pages).toEqual({ [first]: [pages[0], pages[2]] })
+  })
+
+  it('links only a page in Claude, in the form Hem opens it, and no more than Hem holds', async () => {
+    const [first, second] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
+    const page = { title: 'Kassan', url: 'https://claude.ai/artifact/FJMSKtcEoBmGrkGQdT35gD' }
+    enqueue({ data: { ui_state: { hem_pages: { [first]: [page] } } } })
+    enqueue({ data: null })
+    const { status, body } = await parseJsonResponse<{ data: { ui_state: { hem_pages: Record<string, unknown> } } }>(
+      await POST(request({ hem_pages: { [second]: { add: { ...page, title: '  Kunder ' } } } })),
+    )
+    expect(status).toBe(200)
+    expect(body.data.ui_state.hem_pages).toEqual({ [first]: [page], [second]: [{ ...page, title: 'Kunder' }] })
+
+    for (const refused of [
+      { ...page, url: 'https://example.com/artifact/x' },
+      { ...page, url: 'javascript:alert(1)' },
+      { ...page, url: `${page.url}?q=x` },
+      { ...page, title: ' ' },
+      { url: page.url },
+    ]) {
+      expect((await POST(request({ hem_pages: { [first]: { add: refused } } }))).status).toBe(400)
+    }
+    expect((await POST(request({ hem_pages: { [first]: [page] } }))).status).toBe(400)
+
+    const full = Array.from({ length: 12 }, (_, i) => ({ title: `${i}`, url: `https://claude.ai/artifact/p${i}` }))
+    enqueue({ data: { ui_state: { hem_pages: { [first]: full } } } })
+    expect((await POST(request({ hem_pages: { [first]: { add: page } } }))).status).toBe(400)
+  })
+
   it('merges inbox_unsaved_seen per company: seeing one company\'s unsaved mail keeps the mark of another', async () => {
     enqueue({
       data: { ui_state: { inbox_unsaved_seen: { '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z' } } },

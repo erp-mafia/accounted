@@ -8,7 +8,10 @@ import type { AiClient, AiConnection } from '@/lib/onboarding/ai-clients'
 import { readAiConnection, readFirstTaskClient } from '@/lib/onboarding/ai-clients.server'
 import { awaitsAgentQuestionsAnswer, putOffAgentQuestions } from '@/lib/questions/consent'
 import { readMoveReceipt, type MoveReceipt } from '@/lib/providers/move-receipt'
+import { isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { roleMayWrite } from '@/lib/auth/role-may-write'
+import { loadLeftAfterKnownPayments, type LeftAfterKnownPayments } from '@/lib/forecast/known-left'
+import { listSkattekontoPaymentDue } from '@/lib/worklist'
 import { hasSkatteverketOmbudReadAccess } from '@/lib/skatteverket/ombud-access'
 import { createServiceClient } from '@/lib/supabase/server'
 import { createLogger } from '@/lib/logger'
@@ -52,6 +55,63 @@ export const readNextDeadline = cache(async (companyId: string, today: string) =
     .order('due_date', { ascending: true })
     .limit(1)
     .maybeSingle()
+})
+
+/** How many deadlines Hem's block lists. */
+const DEADLINES_SHOWN = 4
+
+/** The open deadlines from `today` on, soonest first: the block's rows, the same as readNextDeadline's one. */
+export const readNextDeadlines = cache(async (companyId: string, today: string) => {
+  const { supabase } = await getDashboardAuthContext()
+  return filterOpenDeadlines(supabase.from('deadlines').select('id, title, due_date').eq('company_id', companyId))
+    .gte('due_date', today)
+    .order('due_date', { ascending: true })
+    .limit(DEADLINES_SHOWN)
+})
+
+/** The next open momsdeklaration from `today` on. */
+export const readNextVatDeadline = cache(async (companyId: string, today: string) => {
+  const { supabase } = await getDashboardAuthContext()
+  return filterOpenDeadlines(supabase.from('deadlines').select('due_date').eq('company_id', companyId))
+    .in('tax_deadline_type', ['moms_monthly', 'moms_quarterly', 'moms_yearly'])
+    .gte('due_date', today)
+    .order('due_date', { ascending: true })
+    .limit(1)
+    .maybeSingle()
+})
+
+/** What has to be paid in to the skattekonto: Hem's Betala row and the tax account block. */
+export const readSkattekontoPaymentDue = cache(async (companyId: string) => {
+  const { supabase } = await getDashboardAuthContext()
+  return listSkattekontoPaymentDue(supabase, companyId)
+})
+
+/**
+ * What is left in the bank after the known payments, read once per request:
+ * PageHeader writes its facts line twice (in the bar, and under it on a
+ * phone), and Hem as an overview draws it as a block. Nothing for a role that
+ * does not see the bank (an invoicer, who is sent off Hem before this
+ * anyway), without a balance to start from, or when the read fails: Hem never
+ * shows a figure with a part missing.
+ */
+export const readLeftAfterKnownPayments = cache(async (companyId: string, today: string): Promise<LeftAfterKnownPayments | null> => {
+  const role = await getDashboardCompanyRole()
+  if (!role || isInvoicerRole(role)) return null
+  const { supabase } = await getDashboardAuthContext()
+  try {
+    return await loadLeftAfterKnownPayments(supabase, companyId, today)
+  } catch (err) {
+    log.warn('left after known payments unavailable', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return null
+  }
+})
+
+/** This person's ui_state for Hem as an overview (its blocks and linked pages). Throws on a failed read: it is not the same as nothing chosen. */
+export const readHemUiState = cache(async (userId: string): Promise<UserUiState | null> => {
+  const { supabase } = await getDashboardAuthContext()
+  const { data, error } = await supabase.from('user_preferences').select('ui_state').eq('user_id', userId).maybeSingle()
+  if (error) throw new Error(error.message)
+  return (data?.ui_state as UserUiState | null | undefined) ?? null
 })
 
 /**

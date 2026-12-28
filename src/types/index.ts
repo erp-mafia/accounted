@@ -298,6 +298,13 @@ export interface UserUiState {
   // for, never proof that it runs: Claude holds the schedule, and a run is seen
   // when it reaches Accounted (lib/agent-skills/unattended-run.ts).
   weekly_run_choice?: Record<string, { day: string; time: string }>
+  // Hem's blocks as this user ordered them and the ones shown, keyed per
+  // company (companyId -> choice, lib/hem/blocks.ts). Null in a patch goes
+  // back to the default.
+  hem_blocks?: Record<string, { order: string[]; on: string[] } | null>
+  // The pages this user's own AI built, linked on Hem, keyed per company
+  // (companyId -> name and link, lib/hem/pages.ts). Never what a page shows.
+  hem_pages?: Record<string, Array<{ title: string; url: string }>>
   // The newest mailed file this user has seen not saved, keyed per company
   // (companyId -> ISO timestamp of its arrival, lib/inkorg/unsaved-arrivals):
   // the line at the top of Inkommande shows only what came in after it.

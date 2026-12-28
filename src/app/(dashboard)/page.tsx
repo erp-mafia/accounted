@@ -26,6 +26,7 @@ import { HemChecklistSection, HemLeftAfterKnownSection, HemNoticesSection, HemPa
 import { HemFirstThingSection } from './hem-first-thing-section'
 import { isHemFirstThingEnabled } from '@/lib/onboarding/first-thing-rollout'
 import { isAttGoraListEnabled } from '@/lib/env/att-gora-list-switch'
+import { isHemOverviewEnabled } from '@/lib/env/hem-overview-switch'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { getTranslations } from 'next-intl/server'
@@ -172,7 +173,7 @@ export default async function DashboardPage({
   // with the date and the headline and carries Kom igång right under it.
   // Hem lists what needs the person; Börja and Gjort are views of the same
   // page (?vy=), so every count comes from one read.
-  const tHem = await getTranslations('hem')
+  const [tHem, tOverview] = await Promise.all([getTranslations('hem'), getTranslations('hem_overview')])
   const hem = (
     <DashboardContent
       panes={
@@ -203,20 +204,23 @@ export default async function DashboardPage({
   // Hem's facts line, what is left after the known payments: its own
   // boundary with no fallback, so the bar never waits for it and shows no
   // placeholder; the line appears when its read lands, or not at all. Its
-  // line on a phone is kept either way (reserveMeta).
+  // line on a phone is kept either way (reserveMeta). Hem as an overview
+  // draws the same figure as a block, so the bar carries none there.
+  const overview = vy === 'hem' && isHemOverviewEnabled(companyId)
+  const factsLine = vy === 'hem' && !overview
   const header = (
     <PageHeader
       title={title}
       parent={vy === 'borja' ? { label: tHem('title'), href: HEM_HREF } : undefined}
-      help={vy === 'hem' ? <HelpPopover>{tHem('help')}</HelpPopover> : undefined}
+      help={vy === 'hem' ? <HelpPopover>{overview ? tOverview('help') : tHem('help')}</HelpPopover> : undefined}
       meta={
-        vy === 'hem' ? (
+        factsLine ? (
           <Suspense fallback={null}>
             <HemLeftAfterKnownSection companyId={companyId} now={now} />
           </Suspense>
         ) : undefined
       }
-      reserveMeta={vy === 'hem'}
+      reserveMeta={factsLine}
       action={
         vy === 'gjort' ? undefined : (
           <>
@@ -224,7 +228,7 @@ export default async function DashboardPage({
             {vy === 'hem' && <HemPhoneUpload />}
             {/* The view's primary is drawn here from md up only (on a phone it is a button in the
                 page), so on a phone the slot takes no room beside the upload. */}
-            <div id={HEM_ACTION_SLOT_ID} className="hidden items-center justify-end md:flex" />
+            <div id={HEM_ACTION_SLOT_ID} className="hidden items-center justify-end gap-2 md:flex" />
           </>
         )
       }
