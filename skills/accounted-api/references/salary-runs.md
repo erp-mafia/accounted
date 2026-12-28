@@ -888,7 +888,7 @@ Returns the full payslip for one employee in a run: gross/tax/net aggregates, ar
 **Do not use for:** The rendered PDF payslip: use GET /salary-runs/{id}/payslips/{employeeId}/pdf. Editing line items: POST/PATCH/DELETE on the lines endpoints.
 
 **Pitfalls:**
-- calculation_breakdown is null and aggregates are 0 until POST /calculate has run.
+- calculation_breakdown is null until POST /calculate has run, and again after a changed input or a recalled approval. Without it the aggregates are 0 or those of the previous calculation, so calculate before relying on them.
 - On an ordinary run, line_items include engine-derived rows (absence, benefits) that are regenerated on every :calculate; manual rows survive recalculation.
 - effective is what is booked, declared and paid; the plain columns are the calculation's values. A tax override also moves the net payout, and an avgifter override is ignored for an F-skatt payee, so read effective instead of applying the overrides yourself.
 - personnummer is masked here (GDPR Art.5(1)(c)); GET /employees/{id} is the identity drill-in.
@@ -1925,7 +1925,7 @@ Returns one row per employee, sorted by the size of the change: gross and net, l
 **Do not use for:** A payslip's lines: accounted_get_salary_run. The month's steps: accounted_get_payroll_cycle.
 
 **Pitfalls:**
-- Read it after calculating: an uncalculated payslip carries the blocking warning not_calculated and gross 0.
+- Read it after calculating: an uncalculated payslip carries the blocking warning not_calculated, and its amounts are 0 or those of the previous calculation.
 - A reason explains, it does not price: the amounts are on the payslip lines.
 - The checked mark is a person's; there is no tool to set it.
 
@@ -2110,7 +2110,7 @@ Example response `200`:
 **Recall the approval of a salary run (approved back to review).**
 `scope:payroll:write · risk:medium · idempotent · dry-run · reversible`
 
-Moves an approved run back to `review` and clears the approver, the AGI generation stamp and the payment-file tracking. A generated AGI declaration that never reached Skatteverket is deleted, because its amounts may change; one whose underlag Skatteverket holds, or that the tax was paid from, is kept. Refused once the AGI is being signed, has been filed or was exported as a file (which may have been filed by hand): the period is then changed with a corrected AGI. A paid or booked run is never unapproved: a paid run nothing has booked is first taken back to approved in the app (Ångra betald), a booked one is corrected. Payslips already emailed are not recalled. Idempotent. Dry-runnable: the dry run names the AGI declaration it would delete, whether a payment file was generated and how many payslips were sent.
+Moves an approved run back to `review` and clears the approver, the AGI generation stamp, the payment-file tracking and the calculation: what the run reads can have changed while it was approved, so it is calculated again before it can be approved. A generated AGI declaration that never reached Skatteverket is deleted, because its amounts may change; one whose underlag Skatteverket holds, or that the tax was paid from, is kept. Refused once the AGI is being signed, has been filed or was exported as a file (which may have been filed by hand): the period is then changed with a corrected AGI. A paid or booked run is never unapproved: a paid run nothing has booked is first taken back to approved in the app (Ångra betald), a booked one is corrected. Payslips already emailed are not recalled. Idempotent. Dry-runnable: the dry run names the AGI declaration it would delete, whether a payment file was generated and how many payslips were sent.
 
 **Use when:** An approved run turns out wrong before it was paid and before the AGI was filed, and must be recalculated.
 **Do not use for:** A paid or booked run (POST /salary-runs/{id}/correct) or a period whose AGI was filed (file a corrected AGI).
@@ -2119,7 +2119,7 @@ Moves an approved run back to `review` and clears the approver, the AGI generati
 - Only an `approved` run: anything else returns 400 SALARY_RUN_UNAPPROVE_NOT_APPROVED.
 - An AGI in pending_signature, exported, submitted or accepted (or agi_submitted_at set) returns 409 SALARY_RUN_UNAPPROVE_AGI_FILED.
 - A payment file generated for the run may already be with the bank: the API cannot know. Check before recalling, or salaries may be paid on the old amounts.
-- To edit the run afterwards, also revert it to draft (POST /salary-runs/{id}/revert).
+- The run cannot be approved again as it is: revert it to draft (POST /salary-runs/{id}/revert), change what was wrong, calculate it (POST /salary-runs/{id}/calculate) and approve it.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
