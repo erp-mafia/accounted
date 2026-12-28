@@ -6,6 +6,7 @@ import type { SIEAppendOptions, SIEAppendPlan, SIEAppendVoucher } from './sie-ap
 import { formatSieArtifactWarning, scanSieForCp1252Artifacts } from './sie-artifact-scan'
 import { class9OffZeroNoticeOf } from './sie-class9'
 import { continuityWarnings, diagnoseOpeningBalanceContinuity } from './sie-continuity'
+import { OPENING_DIFFERENCE_NEEDS_OPENING_BALANCE, openingDifferenceReason, openingDifferenceRefusal } from './sie-opening-difference'
 import { collectSIEDimensionUsage } from './sie-dimensions'
 import { generateImportPreview } from './sie-import'
 import {
@@ -15,7 +16,7 @@ import {
 import { calculateFileHash, getEffectiveOpeningBalances, validateSIEFile } from './sie-parser'
 import { remappedSIEAccounts, remappedSIEAccountsText } from './sie-preview-mappings'
 import { previewLine, previewSIEVouchers, VOUCHER_PAGE_MAX, type SIEPreviewLine, type SIEVoucherPage } from './sie-voucher-preview'
-import type { AccountMapping } from './types'
+import type { AccountMapping, OpeningBalanceContinuity, OpeningBalanceDifference } from './types'
 
 /**
  * What submitting an SIE file would import, snake_case as the v1 API answers
@@ -43,7 +44,22 @@ export interface SIEJobPreview extends Partial<Pick<SIEVoucherPage, 'voucher_cou
   org_number_match: boolean | null
   /** Errors do not stop the import here, but the file should be exported again. Swedish. */
   validation: { valid: boolean; errors: string[]; warnings: string[] }
+  /**
+   * Every account where the year opens on another balance than the file's #IB,
+   * and whether options.bookOpeningBalanceDifference, given these rows, has it
+   * booked. Null when nothing differs, when the books could not be compared
+   * with the file, and for an append.
+   */
+  opening_balance_difference: SIEOpeningDifferencePreview | null
   append: SIEAppendPreview | null
+}
+
+export interface SIEOpeningDifferencePreview {
+  /** In SEK, debit positive; difference is books minus file. */
+  accounts: OpeningBalanceDifference[]
+  can_book: boolean
+  /** Why it cannot be booked and what to do instead. Swedish; null when it can. */
+  reason: string | null
 }
 
 export interface SIEAppendPreview {
@@ -182,21 +198,31 @@ function dimensionCodeWarnings({ parsed }: CheckedSIEJob): string[] {
     'En kod får ha högst 40 tecken och inte innehålla ", { eller }. Rätta filen före importen, annars stoppas den.']
 }
 
+function openingDifferencePreview(
+  continuity: OpeningBalanceContinuity | null, yearStart: string, options: Pick<SIEJobOptions, 'importOpeningBalances'>,
+): SIEOpeningDifferencePreview | null {
+  if (!continuity?.booking) return null
+  const { differences, booking, movedBy } = continuity
+  const reason = openingDifferenceReason({ booking, movedBy }, yearStart)
+    ?? (options.importOpeningBalances ? null : OPENING_DIFFERENCE_NEEDS_OPENING_BALANCE)
+  return { accounts: differences, can_book: reason === null, reason }
+}
+
 /** Swedish, as the MCP preflight words them. */
 async function previewWarnings(
-  supabase: SupabaseClient, companyId: string, checked: CheckedSIEJob, fiscalYear: { start: string; end: string },
-  openingBalanceOn: string | null,
+  supabase: SupabaseClient, companyId: string, checked: CheckedSIEJob, continuity: OpeningBalanceContinuity | null,
+  fiscalYear: { start: string; end: string }, openingBalanceOn: string | null,
 ): Promise<string[]> {
   const { parsed, mappings, options, appendPlan } = checked
   const artifacts = scanSieForCp1252Artifacts(parsed)
   const remapped = remappedSIEAccounts(parsed, mappings)
-  // An append's plan compares the IB itself: it refuses, or warns in its own warnings.
-  const continuity = appendPlan ? null : await diagnoseOpeningBalanceContinuity(supabase, companyId, parsed, mappings)
-  // So does its class 9, against what the year already holds there.
+  const booksDifference = !!options.bookOpeningBalanceDifference && continuity?.booking === 'offered'
+  // An append's plan compares class 9 with what the year already holds there.
   const class9 = appendPlan || !options.importTransactions ? null : class9OffZeroNoticeOf(parsed, mappings)
   return [
     ...(artifacts.flagged ? [formatSieArtifactWarning(artifacts)] : []),
     ...(continuity ? continuityWarnings(continuity, fiscalYear) : []),
+    ...(booksDifference ? [`Skillnaden bokförs med en egen verifikation den ${fiscalYear.start}.`] : []),
     ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
     ...(class9 ? [class9] : []),
     ...dimensionCodeWarnings(checked),
@@ -248,6 +274,15 @@ export async function previewSIEJob(
   const year = { periodId, priorActivity: opens && await priorActivity(supabase, companyId, periodId, fiscalYear.end) }
   const openingBalanceOn = opens && !year.priorActivity ? fiscalYear.start : null
 
+  // An append's plan compares the IB itself: it refuses, or warns in its own warnings.
+  const continuity = appendPlan ? null : await diagnoseOpeningBalanceContinuity(supabase, companyId, parsed, checked.mappings)
+  const approved = checked.options.bookOpeningBalanceDifference
+  if (approved) {
+    if (!continuity) throw new Error('SIE preview: the opening balance could not be compared with the books')
+    const refusal = openingDifferenceRefusal(approved, continuity, fiscalYear.start)
+    if (refusal) throw new SIEJobValidationError(refusal)
+  }
+
   const summary = generateImportPreview(parsed, checked.mappings)
   // What the parser says of the whole file has line 0, and stays.
   const unlisted = new Set(parsed.issues.filter((issue) => issue.severity === 'warning' && issue.line > 0).slice(ROW_WARNINGS_SHOWN))
@@ -275,9 +310,10 @@ export async function previewSIEJob(
       warnings: [
         ...validation.warnings,
         ...(unlisted.size ? [`Filen har ${unlisted.size} ${unlisted.size === 1 ? 'varning' : 'varningar'} till om enskilda rader.`] : []),
-        ...(await previewWarnings(supabase, companyId, checked, fiscalYear, openingBalanceOn)),
+        ...(await previewWarnings(supabase, companyId, checked, continuity, fiscalYear, openingBalanceOn)),
       ],
     },
+    opening_balance_difference: openingDifferencePreview(continuity, fiscalYear.start, checked.options),
     append: appendPlan ? appendPreview(appendPlan, checked.options, null) : null,
   }
   if (!shown.includeLines) return preview

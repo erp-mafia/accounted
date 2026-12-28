@@ -29933,13 +29933,9 @@ export const tools: McpTool[] = [
       // (crm#1099): a continuation import never books the file's IB, so the
       // differences go to the user before the import is staged.
       const { diagnoseOpeningBalanceContinuity, continuityWarnings } = await import('@/lib/import/sie-continuity')
-      const continuity = await diagnoseOpeningBalanceContinuity(supabase, companyId, parsed, mappings, {
+      const compared = await diagnoseOpeningBalanceContinuity(supabase, companyId, parsed, mappings, {
         replacesImportId: duplicatePeriod?.id ?? null,
       })
-      const continuityTexts =
-        continuity && parsed.stats.fiscalYearStart && parsed.stats.fiscalYearEnd
-          ? continuityWarnings(continuity, { start: parsed.stats.fiscalYearStart, end: parsed.stats.fiscalYearEnd })
-          : []
 
       // What would refuse the import now although the file is fine: the
       // fiscal year conflicts with the company's years, or another import is
@@ -29956,6 +29952,14 @@ export const tools: McpTool[] = [
         const { planSIEAppend } = await import('@/lib/import/sie-append')
         appendPlan = await planSIEAppend(supabase, companyId, parsed, mappings)
       }
+      // An append finds the difference the year's import booked (sie-opening-difference.ts) in the books.
+      const continuity = appendPlan && compared?.bookedByReplacedImport
+        ? { ...compared, differences: [], fileOpeningOff: undefined, booking: undefined, movedBy: undefined }
+        : compared
+      const continuityTexts =
+        continuity && parsed.stats.fiscalYearStart && parsed.stats.fiscalYearEnd
+          ? continuityWarnings(continuity, { start: parsed.stats.fiscalYearStart, end: parsed.stats.fiscalYearEnd })
+          : []
       const blockingTexts = [
         ...(fiscalYearRefusal ? [fiscalYearRefusal] : []),
         ...(unfinishedImport

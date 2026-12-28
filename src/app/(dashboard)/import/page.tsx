@@ -8,6 +8,7 @@ import { resultTransferAccounts } from '@/lib/import/sie-result-transfer-shape'
 import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
 import { ImportWizardRail } from '@/components/import/ImportWizardRail'
 import { useInitialFile } from '@/components/import/use-initial-file'
+import { useComparisonReread } from '@/components/import/use-comparison-reread'
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
 import { uploadSIEFile } from '@/lib/import/sie-job-client'
 import { describeImportResponseFailure, formatImportFailure } from '@/lib/import/import-failure'
@@ -826,6 +827,8 @@ function SIEImportWizard({
   const [includePossibleDuplicates,setIncludePossibleDuplicates] = useState(false)
   const [seriesMap,setSeriesMap] = useState<Record<string,string>>({})
   const [appendPlan,setAppendPlan] = useState<SIEAppendPlan | null>(null)
+  // The mapping the preview's comparison with the books was measured through (use-comparison-reread.ts).
+  const [measuredThrough,setMeasuredThrough] = useState<AccountMapping[]>([])
   const [storagePath,setStoragePath] = useState<string|null>(null)
   // Several files picked at once (sie-batch.ts): the files oldest first, and
   // how far their import has come. The first file is the lead: the state
@@ -853,6 +856,7 @@ function SIEImportWizard({
   const resultAccounts = useMemo(() => activeCompany ? resultTransferAccounts(activeCompany.entity_type) : null, [activeCompany])
   const batchT = useTranslations('import.sie_batch')
   const flowT = useTranslations('import.sie_flow')
+  const comparisonT = useTranslations('import')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const stepLabel = (s: ImportWizardStep) => flowT(`step_${s}`)
   const [isCreatingAccounts, setIsCreatingAccounts] = useState(false)
@@ -896,6 +900,20 @@ function SIEImportWizard({
   // the way back to them must not go with the last one.
   const [mappingOpened, setMappingOpened] = useState(false)
   const showMappingStep = mappingOpened || hasUnmapped || needsVatReview || effectiveMappings.some(isLowConfidenceMapping)
+
+  // An imported year is compared as if this file replaced its import. An
+  // append's plan compares the opening balance itself.
+  const comparisonHolds = !(duplicateImportId && existingYearMode === 'append')
+  const comparison = useComparisonReread({
+    active: step === 'review' && comparisonHolds && preview?.openingBalanceContinuity?.carriedForward === true,
+    storagePath, filename: file?.name ?? null, measuredThrough, mappings: effectiveMappings,
+    onRead: (continuity, through) => {
+      setMeasuredThrough(through)
+      // A batch's preview has left out the missing years its own files bring (sieBatchPreview).
+      setPreview((prev) => prev && { ...prev, openingBalanceContinuity: { ...continuity,
+        missingYears: prev.openingBalanceContinuity?.missingYears ?? continuity.missingYears } })
+    },
+  })
   const sieSteps: ImportWizardStep[] = showMappingStep
     ? ['upload', 'preview', 'mapping', 'review', 'result']
     : ['upload', 'preview', 'review', 'result']
@@ -991,6 +1009,7 @@ function SIEImportWizard({
       }
       setBasAccounts(accounts)
       setMappings(enrichAccountMappingsWithVat(data.mappings, accounts))
+      setMeasuredThrough(data.mappings)
       // These are another file's mappings, so the chart the last one carried
       // no longer describes them and the line above the table would announce
       // momskoder that are not in there. The bump invalidates a read still in
@@ -1063,6 +1082,7 @@ function SIEImportWizard({
       setIssues(sieBatchIssues(plan.ordered))
       setBasAccounts(accounts)
       setMappings(merged)
+      setMeasuredThrough(lead.mappings)
       sourceChartPick.current++
       setSourceChart(null)
 
@@ -1309,7 +1329,7 @@ function SIEImportWizard({
     }
   }, [missingAccounts, toast, flowT, locale])
 
-  const handleExecuteImport = useCallback(async (options: ImportExecuteOptions) => {
+  const handleExecuteImport = useCallback(async ({ bookOpeningBalanceDifference, ...options }: ImportExecuteOptions) => {
     if (!file) { setError(flowT('no_file')); return }
     // A later year of a batch with no fiscal year in Accounted would be
     // refused only after the years before it are booked.
@@ -1331,14 +1351,15 @@ function SIEImportWizard({
       formData.append('mappings', submittedMappings)
       const mode: ExistingYearMode = duplicateImportId ? existingYearMode : 'block'
       if (batch) setBatchSending(true)
-      const submittedOptions = JSON.stringify({...options,onExistingPeriod:mode,
+      const reviewed = {...options,onExistingPeriod:mode,
         supersedesImportId:mode === 'replace' ? duplicateImportId : undefined,
         // An append books what its plan showed: series-less vouchers under B,
         // moved by the plan's series map, so the review step's series stays out (crm#1751).
         ...(mode === 'append' ? { voucherSeries: undefined, includePossibleDuplicates,
           ...(Object.keys(seriesMap).length ? { seriesMap } : {}) } : {}),
-        ...(leavesOutUnused ? { onlyUsedAccounts: true } : {})})
-      formData.append('options', submittedOptions)
+        ...(leavesOutUnused ? { onlyUsedAccounts: true } : {})}
+      // Approved for the amounts on screen, this file's: never sent with the later files of a batch.
+      formData.append('options', JSON.stringify({...reviewed,bookOpeningBalanceDifference}))
 
       const res = await fetch('/api/import/sie/execute', { method: 'POST', body: formData })
       const data = await res.json()
@@ -1357,7 +1378,7 @@ function SIEImportWizard({
       // Its jobs stay out of the URL: the page remounts this wizard on a new
       // ?job=, which would drop the files still to come.
       if (batch) {
-        batchSubmission.current = { mappings: submittedMappings, options: submittedOptions }
+        batchSubmission.current = { mappings: submittedMappings, options: JSON.stringify(reviewed) }
         setBatchProgress({ imported: [], stopped: false, reason: null })
         setBatchResults([])
         setJobId(data.data.importId)
@@ -1495,7 +1516,7 @@ function SIEImportWizard({
         <SIEPreviewStep preview={effectivePreview} issues={issues} missingAccounts={missingAccounts}
           onlyUsedAccounts={unusedSourceAccounts.size > 0 ? { on: onlyUsedAccounts, onChange: setOnlyUsedAccounts,
             unused: unusedSourceAccounts.size, own: preview?.unusedOwnAccounts?.length ?? 0, total: mappings.length } : undefined}
-          onCreateAccounts={handleCreateAccounts} isCreatingAccounts={isCreatingAccounts}
+          onCreateAccounts={handleCreateAccounts} isCreatingAccounts={isCreatingAccounts} comparisonHolds={comparisonHolds}
           onContinue={() => goToStep(showMappingStep ? 'mapping' : 'review')} onBack={goBack}
           onOpenManualOpeningBalances={onOpenManualOpeningBalances && !batch ? () => onOpenManualOpeningBalances(file) : undefined} />
       )}
@@ -1514,11 +1535,15 @@ function SIEImportWizard({
           includePossibleDuplicates={includePossibleDuplicates} onIncludePossibleDuplicatesChange={setIncludePossibleDuplicates}
           seriesMap={seriesMap} onSeriesMapChange={setSeriesMap} onPlan={setAppendPlan} />
       )}
+      {step === 'review' && comparison.stale && (comparison.failure === null
+        ? <p className="text-[13px] text-muted-foreground">{comparisonT('ib_difference_rereading')}</p>
+        : <RowFailure>{`${comparisonT('ib_difference_reread_failed')} ${comparison.failure}`.trim()}</RowFailure>)}
       {step === 'review' && effectivePreview && (
         <ImportReviewStep preview={effectivePreview} mappings={effectiveMappings} onlyUsedAccounts={leavesOutUnused}
           onExecute={handleExecuteImport} onBack={goBack} isLoading={isLoading}
           theaterModel={theaterModel} error={error}
-          blocked={Boolean(duplicateImportId) && existingYearMode === 'append' && (!appendPlan || appendPlan.refusal !== null)}
+          blocked={comparison.stale || (!comparisonHolds && (!appendPlan || appendPlan.refusal !== null))}
+          comparisonHolds={comparisonHolds && !comparison.stale}
           replacingImportId={duplicateImportId && existingYearMode === 'replace' ? duplicateImportId : null} />
       )}
       {step === 'result' && importResult && batch && batchResults.length > 1 && (

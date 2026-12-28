@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { SIEJobMappingsSchema } from '@/lib/api/schemas'
+import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { parseSIEFile } from '../sie-parser'
 import { suggestMappings } from '../account-mapper'
@@ -91,6 +91,27 @@ describe('SIE durable input boundaries', () => {
 
     expect(await submit('email')).toMatchObject({ mailedFile: true })
     for (const via of ['app', 'mcp', null] as const) expect(await submit(via)).not.toHaveProperty('mailedFile')
+  })
+
+  describe('the approved difference from the file\'s #IB', () => {
+    const approved = [{ account: '2350', difference: -400 }, { account: '2390', difference: 400 }]
+
+    it('is the list that was shown, never a yes', () => {
+      const read = (bookOpeningBalanceDifference: unknown) => SIEJobOptionsSchema.safeParse({ bookOpeningBalanceDifference })
+      expect(read(approved).data?.bookOpeningBalanceDifference).toEqual(approved)
+      // The dry run's rows can be sent back as they are.
+      expect(read(approved.map((row) => ({ ...row, file: -600, books: -1000 }))).data?.bookOpeningBalanceDifference).toEqual(approved)
+      for (const other of [true, [], [{ account: '235', difference: 1 }], [{ account: '2350' }]]) expect(read(other).success).toBe(false)
+      expect(SIEJobOptionsSchema.parse({})).not.toHaveProperty('bookOpeningBalanceDifference')
+    })
+
+    it('is refused without the opening balances it belongs to', () => {
+      const source = '#RAR 0 20260101 20261231\n' + content
+      const submit = (importOpeningBalances: boolean) => validateSIEJobInput(source, parseSIEFile(source), mappings,
+        { ...options, importOpeningBalances, bookOpeningBalanceDifference: approved })
+      expect(() => submit(false)).toThrow('kan bara bokföras när ingående balanser importeras')
+      expect(() => submit(true)).not.toThrow()
+    })
   })
 
   it('retains an empty target for accounts the import will treat as unmapped', () => {

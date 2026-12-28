@@ -376,11 +376,14 @@ describe('the series of an append (crm#1751)', () => {
   it('seals the chosen series, and the job books what the plan showed', () => {
     const parsed = file()
     const sealed = appendJobOptions({ ...base, voucherSeries: 'N', seriesMap: { K: 'A' }, openingBalanceSeries: 'Z',
-      supersedesImportId: '00000000-0000-0000-0000-000000000001' }, parsed)
+      supersedesImportId: '00000000-0000-0000-0000-000000000001',
+      bookOpeningBalanceDifference: [{ account: '2350', difference: -400 }, { account: '2390', difference: 400 }] }, parsed)
     expect(sealed).toMatchObject({ voucherSeries: 'N', seriesMap: { K: 'A' }, onExistingPeriod: 'append',
       createFiscalPeriod: false, importOpeningBalances: false, importTransactions: true, updateAccountNames: false })
     expect(sealed).not.toHaveProperty('openingBalanceSeries')
     expect(sealed).not.toHaveProperty('supersedesImportId')
+    // An append never asks about the year's opening balance: it books vouchers.
+    expect(sealed).not.toHaveProperty('bookOpeningBalanceDifference')
     // The job's preparation (sie-job-preparation.ts): the sealed series as
     // the fallback, then the append's selection with the sealed options.
     const accountMap = new Map(ACCOUNTS.map((n) => [n, n]))
