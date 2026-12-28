@@ -3,8 +3,8 @@ import { analysisSkills } from '../analyses'
 import { workflowSkills } from '../workflows'
 
 describe("Accounted's own analyses", () => {
-  it('ships three analyses, loadable like any built-in skill', () => {
-    expect(analysisSkills.map((s) => s.slug)).toEqual(['analys-manadsoversikt', 'analys-kassaprognos', 'analys-kostnadskoll'])
+  it('ships its analyses, loadable like any built-in skill', () => {
+    expect(analysisSkills.map((s) => s.slug)).toEqual(['analys-manadsoversikt', 'analys-kassaprognos', 'analys-kostnadskoll', 'analys-egen-sida'])
     for (const s of analysisSkills) {
       expect(workflowSkills).toContain(s)
       expect(s).toMatchObject({ itemKind: 'analysis', source: 'accounted', tier: 'workflow' })

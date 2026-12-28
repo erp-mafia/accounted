@@ -107,11 +107,19 @@ describe('leftAfterKnownPayments', () => {
     })
     expect(left).toEqual({
       through: '2026-12-31',
-      bank: { amount: 182400, source: 'bank', reported_on: '2026-11-30', stale: false },
+      bank: { amount: 182400, source: 'bank', reported_on: '2026-11-30', stale: false, account_ids: [] },
       payments: [
         { group: 'vat', date: '2026-12-14', period: '2026-10', count: null, amount: 34100 },
         { group: 'supplier_invoices', date: null, period: null, count: 4, amount: 45230 },
         { group: 'tax', date: '2026-12-14', period: null, count: null, amount: 6870 },
+      ],
+      steps: [
+        { date: '2026-11-30', group: 'supplier_invoices', amount: 5000 },
+        { date: '2026-12-05', group: 'supplier_invoices', amount: 20000 },
+        { date: '2026-12-14', group: 'vat', amount: 34100 },
+        { date: '2026-12-14', group: 'tax', amount: 6870 },
+        { date: '2026-12-20', group: 'supplier_invoices', amount: 15000 },
+        { date: '2026-12-28', group: 'supplier_invoices', amount: 5230 },
       ],
       left: 96200,
     })
@@ -140,6 +148,17 @@ describe('leftAfterKnownPayments', () => {
       { group: 'payment_orders', date: null, period: null, count: 2, amount: 5500 },
     ])
     expect(left?.left).toBe(51500)
+  })
+
+  it('names the accounts the banks reported on', () => {
+    const left = leftAfterKnownPayments({
+      window: WINDOW,
+      opening: bankOpening(5000, { accounts: [{ cash_account_id: 'ca-1', ledger_account: '1930', name: 'Företagskonto', balance: 5000, balance_updated_at: null }] }),
+      flows: [],
+      overduePayables: [],
+      complete: true,
+    })
+    expect(left).toMatchObject({ bank: { account_ids: ['ca-1'] }, steps: [] })
   })
 
   it('gives each VAT period its own row, also when two fall due the same day', () => {
@@ -195,7 +214,7 @@ describe('leftAfterKnownPayments', () => {
       complete: true,
     })
     // Half past eleven at night UTC is the next day in Stockholm.
-    expect(stale?.bank).toEqual({ amount: 5000, source: 'bank', reported_on: '2026-11-21', stale: true })
+    expect(stale?.bank).toEqual({ amount: 5000, source: 'bank', reported_on: '2026-11-21', stale: true, account_ids: [] })
 
     const booked = leftAfterKnownPayments({
       window: WINDOW,
@@ -305,7 +324,7 @@ describe('loadLeftAfterKnownPayments', () => {
     const left = await loadLeftAfterKnownPayments(supabase, 'company-1', TODAY)
     expect(left).toEqual({
       through: '2026-12-31',
-      bank: { amount: 200000, source: 'bank', reported_on: '2026-11-30', stale: false },
+      bank: { amount: 200000, source: 'bank', reported_on: '2026-11-30', stale: false, account_ids: [] },
       payments: [
         { group: 'vat', date: '2026-12-01', period: '2026-09', count: null, amount: 8000 },
         { group: 'vat', date: '2026-12-14', period: '2026-10', count: null, amount: 34100 },
@@ -313,6 +332,15 @@ describe('loadLeftAfterKnownPayments', () => {
         { group: 'salary', date: '2026-12-25', period: null, count: null, amount: 30000 },
         { group: 'tax', date: '2026-12-14', period: null, count: null, amount: 5000 },
         { group: 'payment_orders', date: null, period: null, count: 1, amount: 4000 },
+      ],
+      steps: [
+        { date: '2026-11-30', group: 'supplier_invoices', amount: 3000 },
+        { date: '2026-12-01', group: 'vat', amount: 8000 },
+        { date: '2026-12-02', group: 'payment_orders', amount: 4000 },
+        { date: '2026-12-14', group: 'vat', amount: 34100 },
+        { date: '2026-12-14', group: 'tax', amount: 5000 },
+        { date: '2026-12-20', group: 'supplier_invoices', amount: 12000 },
+        { date: '2026-12-25', group: 'salary', amount: 30000 },
       ],
       left: 103900,
     })
