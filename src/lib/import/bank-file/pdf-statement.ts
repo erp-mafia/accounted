@@ -1,4 +1,5 @@
 import { ISO_DATE_RE } from '@/lib/invariants'
+import { receivedFileType } from '@/lib/core/documents/file-type'
 
 /**
  * Bank statements that only come as PDF, read into text the bank-file formats can parse (as a
@@ -21,7 +22,7 @@ const PDF_HEADER_WINDOW = 1024
 export function isPdf(buffer: ArrayBuffer): boolean {
   const latin1 = (bytes: ArrayBuffer) => String.fromCharCode(...new Uint8Array(bytes))
   const head = latin1(buffer.slice(0, PDF_HEADER_WINDOW))
-  if (head.startsWith('%PDF-')) return true
+  if (receivedFileType(buffer, '') === 'application/pdf') return true
   if (!/%PDF-[12]\./.test(head)) return false
   return latin1(buffer.slice(Math.max(0, buffer.byteLength - PDF_HEADER_WINDOW))).includes('%%EOF')
 }
