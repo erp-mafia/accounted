@@ -303,8 +303,8 @@ export async function createSelfBilledSaleInvoice(
       vat_amount_sek: draft.vatAmountSek,
       total: draft.total,
       total_sek: draft.totalSek,
-      // The customer issued it and pays the total it states, never the whole
-      // kronor of the company's setting, which a row without a choice gets.
+      // The customer issued it: the company's setting, which a row without a
+      // choice gets, is about the documents the company issues itself.
       ore_rounding: false,
       remaining_amount: draft.total,
       vat_treatment: draft.vatTreatment,

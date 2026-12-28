@@ -72,6 +72,7 @@ BEGIN
     ('part paid by another account','6015',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
     ('part paid by another record','6016',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
     ('part paid, from an open one','6012',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
+    ('overdue','6019',true,'{}','{"status":"overdue","paid_amount":0,"remaining_amount":1250}','overdue'),
     ('sent, its VAT not readable','6018',true,'{}','{"status":"sent","paid_amount":0,"remaining_amount":1250,"vat_amount":0}','sent'),
     ('another VAT in the same total','6117',true,'{}','{"status":"sent","paid_amount":0,"remaining_amount":1250,"subtotal":1116.07,"vat_amount":133.93}','draft'),
     ('still a draft','6101',true,'{}','{"status":"draft","paid_amount":0,"remaining_amount":1250}','draft'),
@@ -213,7 +214,7 @@ BEGIN
     ('6116','{"status":"paid","paid_amount":1250,"remaining_amount":0}','["draft",0,1250,false]')
   ) v(source,settlement,expected) JOIN fixture f USING(source);
   INSERT INTO later VALUES('6201','{"status":"paid","paid_amount":1250,"remaining_amount":0}','["partially_paid",400,850,false]',
-    insert_provider_migration_row('invoices',stored||'{"invoice_number":"6201","status":"partially_paid","paid_amount":400,"remaining_amount":850}'));
+    insert_provider_migration_row('invoices',stored||'{"invoice_number":"6201","status":"partially_paid","paid_amount":400,"remaining_amount":850,"ore_rounding":false}'));
   UPDATE later SET party_org='5560000021' WHERE source='6014';
   UPDATE later SET party_org=NULL,party_name='Kund i Norr AB' WHERE source='6101';
   UPDATE later SET party_source='cust-4',party_org=NULL,party_name='Tredje Kund AB' WHERE source='6116';
@@ -236,6 +237,10 @@ BEGIN
       COALESCE((c.receipt->>'paymentStateFromProvider')::boolean,false)) AS state) got
     WHERE c.state IS DISTINCT FROM 'imported' OR got.state IS DISTINCT FROM l.expected;
   ASSERT wrong IS NULL,'the later job left an invoice wrong: '||wrong;
+  -- A new row stored as issued keeps the choice it came with. A record that
+  -- brings none (6101) leaves the draft its own: empty, it takes the setting.
+  ASSERT (SELECT i.ore_rounding IS FALSE FROM invoices i JOIN later l USING(id) WHERE l.source='6201'),'a new issued row asks for whole kronor';
+  ASSERT (SELECT i.ore_rounding IS TRUE FROM invoices i JOIN later l USING(id) WHERE l.source='6101'),'a record without a choice was given one';
   ASSERT (SELECT count(*) FROM journal_entries WHERE company_id=company)=entries_before,'a verifikat was written';
   ASSERT (SELECT count(*) FROM invoice_payments WHERE company_id=company)=payments_before,'a payment row was written';
 END $$;
