@@ -38,6 +38,7 @@ import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { ownerFallbackName, resolveExpenseLiabilityAccount } from '@/lib/expenses/payer'
 import {
   ACCRUAL_RELEASE_FAILED_WARNING,
+  ACCRUAL_SCHEDULE_FAILED_WARNING,
   createSchedulesForSupplierInvoice,
 } from '@/lib/bookkeeping/accruals/from-invoices'
 import { assertAccruedCostLinesBookable } from '@/lib/bookkeeping/accruals/accrued-cost-guard'
@@ -1394,17 +1395,7 @@ export async function createSupplierInvoice(
         itemsWithIds as unknown as SupplierInvoiceItem[],
         entryId,
       )
-      if (scheduleResult.failed > 0) {
-        warnings.push({
-          code: 'ACCRUAL_SCHEDULE_FAILED',
-          message_sv:
-            'Fakturan bokfördes, men en eller flera periodiseringar kunde inte ' +
-            'skapas. Kontrollera under Bokföring → Periodiseringar.',
-          message_en:
-            'The invoice was booked, but one or more accrual schedules could not ' +
-            'be created. Check Bookkeeping → Accruals.',
-        })
-      }
+      if (scheduleResult.failed > 0) warnings.push({ ...ACCRUAL_SCHEDULE_FAILED_WARNING })
       if ((scheduleResult.releasesFailed ?? 0) > 0) warnings.push({ ...ACCRUAL_RELEASE_FAILED_WARNING })
     }
   }
@@ -1441,8 +1432,8 @@ export async function createSupplierInvoice(
       })
       warnings.push({
         code: 'DOCUMENT_LINK_FAILED',
-        message_sv: 'Fakturan registrerades, men underlaget kunde inte kopplas till verifikationen.',
-        message_en: 'The invoice was registered, but the document could not be linked to the voucher.',
+        message_sv: 'Fakturan registrerades, men underlaget saknas på verifikatet. Öppna verifikatet och bifoga underlaget där.',
+        message_en: 'The invoice was registered, but the document is missing from the verifikat. Open the verifikat and attach the document there.',
       })
     }
   }

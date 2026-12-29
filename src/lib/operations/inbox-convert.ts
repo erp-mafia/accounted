@@ -103,6 +103,7 @@ import { foldSellerVatIntoCost, sellerVatAsCostNote, sellerVatIsCost } from '@/l
 import { createSupplierInvoiceRegistrationEntry } from '@/lib/bookkeeping/supplier-invoice-entries'
 import {
   ACCRUAL_RELEASE_FAILED_WARNING,
+  ACCRUAL_SCHEDULE_FAILED_WARNING,
   createSchedulesForSupplierInvoice,
 } from '@/lib/bookkeeping/accruals/from-invoices'
 import { assertAccruedCostLinesBookable } from '@/lib/bookkeeping/accruals/accrued-cost-guard'
@@ -1135,7 +1136,9 @@ export async function convertInboxItemToSupplierInvoice(
   itemClaimed = true
 
   let registrationJournalEntryId: string | null = null
-  // A periodisering month that could not be posted after the registration.
+  // A periodisering that could not be created after the registration, and a
+  // month of one that could not be posted.
+  let scheduleFailed = false
   let releaseFailed = false
   // The released underlag got no copy: the invoice keeps the original, and
   // the person is told (the verifikat is posted and stands).
@@ -1211,6 +1214,7 @@ export async function convertInboxItemToSupplierInvoice(
               journalEntry.id,
             )
             if (scheduleResult.failed > 0) {
+              scheduleFailed = true
               log.error('accrual schedule creation failed on inbox convert', {
                 supplierInvoiceId: invoice.id,
                 failed: scheduleResult.failed,
@@ -1355,11 +1359,12 @@ export async function convertInboxItemToSupplierInvoice(
       inbox_item_id: inboxItemId,
       ...(statedPeriod ? { stated_period: statedPeriod } : {}),
     },
-    ...(payeeAssessment.alert || lineWarning || releaseFailed || copyFailed
+    ...(payeeAssessment.alert || lineWarning || scheduleFailed || releaseFailed || copyFailed
       ? {
           warnings: [
             ...(payeeAssessment.alert ? [payeeAlertWarning(payeeAssessment.alert)] : []),
             ...(lineWarning ? [lineWarning] : []),
+            ...(scheduleFailed ? [{ ...ACCRUAL_SCHEDULE_FAILED_WARNING }] : []),
             ...(releaseFailed ? [{ ...ACCRUAL_RELEASE_FAILED_WARNING }] : []),
             ...(copyFailed ? [{ ...RELEASED_UNDERLAG_COPY_FAILED_WARNING }] : []),
           ],

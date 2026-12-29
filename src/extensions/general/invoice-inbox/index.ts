@@ -1784,7 +1784,7 @@ export const invoiceInboxExtension: Extension = {
             inbox_item_id: outcome.data.inbox_item_id,
           },
           // A non-blocking note, e.g. bank details the supplier card lacks (lib/payments/payee-alerts.ts).
-          ...(outcome.warnings?.length ? { warnings: outcome.warnings.map((w) => ({ code: w.code, message: w.message_sv })) } : {}),
+          ...(outcome.warnings?.length ? { warnings: outcome.warnings.map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en })) } : {}),
         })
       },
     },

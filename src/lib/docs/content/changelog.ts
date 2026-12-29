@@ -90,6 +90,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **New code in \`skipped[]\` of \`POST /reconciliation/accounts/{accountKey}/links\`: \`TRANSIENT_ERROR\`** (2026-12-30): the database did not answer in time, so the same pair can be sent again, with a new \`Idempotency-Key\`. It was \`LINK_RACE\` or \`UNKNOWN\`, with the database's own text in \`message\`. The API version date is unchanged.
 
+### Inbox: converting an item warns about a periodisering that was not created (2026-12)
+
+- **Changed: \`POST /inbox-items/{id}/convert\` answers with the warning \`ACCRUAL_SCHEDULE_FAILED\`** (2026-12-29) in \`meta.warnings\`, as \`POST /supplier-invoices\` does, when the verifikat was booked and the periodisering of a line could not be created: the cost stands on its interim account with nothing planned to release it. It answered as if all was well. A \`POST /transactions/{id}/match-supplier-invoice\` that goes through says the same, and any other warning of the registration it books first for a company that registers without booking. Additive; the API version date is unchanged.
+
 ### Reconciliation: a skattekonto kept outside the books can be read (2026-12)
 
 - **Changed: \`GET /reconciliation/accounts/skattekonto/items\` answers the rows of an enskild firma that keeps its skattekonto outside the books** (2026-12-27). It answered \`404\`. The rows are there to read, for example to see whether a payment to Skatteverket has arrived: \`outside_books\` is present, \`actions\` is empty on every row, no row has a \`proposal\`, and each bucket lists its newest rows first. No row is open work, also in the bucket \`unmatched_external\`: do not book, link or ignore them. \`outside_books.fetched_at\` is when Skatteverket was last read, \`null\` when the rows come from an imported statement. The account is still not in \`GET /reconciliation/accounts\`, and booking, linking and sign-off refuse as before. The MCP tool \`gnubok_list_reconciliation_items\` answers the same. For every other company nothing changes, and the API version date is unchanged.
