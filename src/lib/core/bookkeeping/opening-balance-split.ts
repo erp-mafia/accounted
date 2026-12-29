@@ -3,11 +3,13 @@ import type { CreateJournalEntryLineInput } from '@/types'
 import { roundOre, ORE_TOLERANCE } from '@/lib/money'
 import {
   carriesObjectBalances,
+  dimensionBagKey,
   fetchAccumulatingDimensions,
   splitBalanceLines,
   type ObjectBalanceSplit,
 } from '@/lib/bookkeeping/dimension-carry'
 import { isValidRegistryCode } from '@/lib/import/sie-object-balances'
+import { fetchRestatedOpeningLines } from '@/lib/reports/restated-opening-lines'
 
 /**
  * Year-end IB split per project (issue #3313).
@@ -29,9 +31,10 @@ import { isValidRegistryCode } from '@/lib/import/sie-object-balances'
  * onto the company's accumulating dimensions), from
  * compute_object_closing_balances: the same basis as the trial balance (the
  * year's IB entry, or the prior-history fallback after a continuation import,
- * plus the year's lines). Empty when no dimension accumulates. A caller that
- * already read the registry passes its accumulating dimensions; otherwise
- * they are read here.
+ * plus the year's lines). What the RPC counts twice of an IB verifikat the
+ * year does not point at is taken out (fetchRestatedObjectLines). Empty when
+ * no dimension accumulates. A caller that already read the registry passes
+ * its accumulating dimensions; otherwise they are read here.
  */
 export async function fetchObjectClosingBalances(
   supabase: SupabaseClient,
@@ -60,7 +63,41 @@ export async function fetchObjectClosingBalances(
     parts.push({ dimensions, amount })
     out.set(account, parts)
   }
+
+  for (const { account, dimensions, amount } of await fetchRestatedObjectLines(supabase, companyId, fiscalPeriodId, accumulating)) {
+    const key = dimensionBagKey(dimensions)
+    const parts = out.get(account) ?? []
+    const counted = parts.find((part) => dimensionBagKey(part.dimensions) === key)
+    // The RPC leaves out an object it sums to zero.
+    if (counted) counted.amount = roundOre(counted.amount - amount)
+    else parts.push({ dimensions, amount: roundOre(-amount) })
+    const left = parts.filter((part) => part.amount !== 0)
+    if (left.length > 0) out.set(account, left)
+    else out.delete(account)
+  }
   return out
+}
+
+/**
+ * The object lines compute_object_closing_balances counts once too often. It
+ * knows a year's IB only by the period's opening_balance_entry_id, so an IB
+ * verifikat the year does not point at is in its sum as a movement of the
+ * year, also where the reports have it only restate the balance carried in
+ * (fetchRestatedOpeningLines). Projected as the RPC projects its lines.
+ */
+async function fetchRestatedObjectLines(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+  accumulating: ReadonlySet<string>
+): Promise<Array<ObjectBalanceSplit & { account: string }>> {
+  return (await fetchRestatedOpeningLines(supabase, companyId, fiscalPeriodId)).flatMap((line) => {
+    const dimensions = wellFormedBag(
+      Object.fromEntries(Object.entries(line.dimensions ?? {}).filter(([dimNo]) => accumulating.has(dimNo)))
+    )
+    const amount = roundOre((Number(line.debit_amount) || 0) - (Number(line.credit_amount) || 0))
+    return dimensions && amount !== 0 ? [{ account: line.account_number, dimensions, amount }] : []
+  })
 }
 
 /**
