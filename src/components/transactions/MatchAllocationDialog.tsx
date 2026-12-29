@@ -67,7 +67,7 @@ import { beslutFileIsForCompany, readBeslutFile } from '@/lib/invoices/rot-rut-b
 import { openAmountAsked } from '@/lib/invoices/amount-due'
 import { loadOpenRotRutPayoutRequests, type OpenRotRutPayoutRequest } from '@/lib/invoices/open-rot-rut-payout-requests'
 import { expectedRotRutPayoutAmount } from '@/lib/invoices/rot-rut-payout-matching'
-import { paysAskedAmounts } from '@/lib/transactions/split-match'
+import { isFilledInAmount, paysAskedAmounts } from '@/lib/transactions/split-match'
 import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { useAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
@@ -862,9 +862,7 @@ export default function MatchAllocationDialog({
       }
       // The row is what the invoices ask for together: each gets that. An
       // amount someone typed is theirs, so then every row stays as it is.
-      const untouched = Object.values(prev).every(
-        (d) => parseAmount(d.amount) === owedInRowCurrency(d.candidate, txCurrency),
-      )
+      const untouched = Object.values(prev).every((d) => isFilledInAmount(parseAmount(d.amount), d.candidate))
       const picked = Object.values(next)
       if (!hasExtraRows && untouched && rowPaysWhatIsAsked(picked.map((d) => d.candidate), txAmountAbs, txCurrency)) {
         for (const draft of picked) next[draft.candidate.id] = { ...draft, amount: formatAmountInput(draft.candidate.asked) }

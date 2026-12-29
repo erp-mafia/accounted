@@ -84,6 +84,14 @@ export function paysAskedAmounts(
   )
 }
 
+/**
+ * Whether a split row still holds an amount that was filled in for it (what
+ * the invoice owes, or what it asks for) and not one a person typed.
+ */
+export function isFilledInAmount(amount: number, invoice: Pick<PickedInvoice, 'remaining' | 'asked'>): boolean {
+  return equalOre(amount, invoice.remaining) || equalOre(amount, invoice.asked ?? invoice.remaining)
+}
+
 function allocationOf(invoice: PickedInvoice, amount: number): BatchAllocationPrefill {
   return invoice.kind === 'customer_invoice'
     ? { kind: 'customer_invoice', invoice_id: invoice.id, amount }

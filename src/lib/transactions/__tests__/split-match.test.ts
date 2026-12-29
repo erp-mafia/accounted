@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canOfferSplitMatch, planPickedAllocations, type PickedInvoice } from '../split-match'
+import { canOfferSplitMatch, isFilledInAmount, planPickedAllocations, type PickedInvoice } from '../split-match'
 
 const base = { isUnbooked: true, hasRotRutPayoutMatch: false, hasExpensePayoutMatch: false }
 
@@ -155,5 +155,20 @@ describe('planPickedAllocations: invoices with öresavrundning', () => {
     const plan = planPickedAllocations(2510.72, picked)
     expect(plan.outcome).toBe('exact')
     expect(plan.allocations.map((a) => a.amount)).toEqual([1480.72, 930.5, 99.5])
+  })
+})
+
+describe('isFilledInAmount', () => {
+  it('is the open amount or the asked one, so a row prefilled at either is not read as typed', () => {
+    // A Bankgirot part prefilled at 531 kr, then a second invoice is picked:
+    // both rows still take what their invoices ask for.
+    expect(isFilledInAmount(531, { remaining: 530.8, asked: 531 })).toBe(true)
+    expect(isFilledInAmount(530.8, { remaining: 530.8, asked: 531 })).toBe(true)
+  })
+
+  it('is no other amount, and only the open one where nothing else is asked', () => {
+    expect(isFilledInAmount(500, { remaining: 530.8, asked: 531 })).toBe(false)
+    expect(isFilledInAmount(530.9, { remaining: 530.8, asked: 531 })).toBe(false)
+    expect(isFilledInAmount(531, { remaining: 530.8 })).toBe(false)
   })
 })
