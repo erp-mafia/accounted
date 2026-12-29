@@ -69,10 +69,13 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [waitSec, setWaitSec] = useState<number | null>(null)
 
-  /** Sends the files; resolves to how many went in (a duplicate counts) and how many did not. */
-  async function upload(files: File[]): Promise<{ sent: number; failed: number }> {
-    if (files.length === 0 || progress) return { sent: 0, failed: 0 }
-    setProgress({ done: 0, total: files.length })
+  /**
+   * Sends the files; resolves to how many went in (a duplicate counts) and how many did not.
+   * `choose` reads them first and says which go up: the queue is taken while it reads.
+   */
+  async function upload(picked: File[], choose?: (picked: File[]) => Promise<File[]>): Promise<{ sent: number; failed: number }> {
+    if (picked.length === 0 || progress) return { sent: 0, failed: 0 }
+    setProgress({ done: 0, total: picked.length })
     const failures: Extract<UploadOutcome, { ok: false }>[] = []
     // Every file that went in, a new one or one the company already had, with where it is now.
     const landed: UploadedFile[] = []
@@ -83,6 +86,8 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
     // Set when the upload limit still refuses after waiting: this file and the rest are not uploaded.
     let stopped: { count: number; message: string } | null = null
     try {
+      const files = choose ? await choose(picked) : picked
+      setProgress({ done: 0, total: files.length })
       for (const [index, file] of files.entries()) {
         const outcome = isSavedMailFile(file)
           ? await uploadSavedMail(file, locale, { onWait: setWaitSec })

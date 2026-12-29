@@ -414,7 +414,11 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
   const handleFolderSelected = useCallback(
     async (fileList: FileList | null) => {
       if (!fileList || fileList.length === 0) return
-      const files = await filesOfTypes(Array.from(fileList).filter((f) => !f.name.startsWith('.')), ACCEPTED_MIME)
+      const picked = Array.from(fileList).filter((f) => !f.name.startsWith('.'))
+      // The year stands still while the files are read: the plan is made for the one shown.
+      setIsLoading(true)
+      const files = await filesOfTypes(picked, ACCEPTED_MIME)
+      setIsLoading(false)
       if (files.length === 0) {
         setError(t('underlag_folder_no_documents'))
         return
