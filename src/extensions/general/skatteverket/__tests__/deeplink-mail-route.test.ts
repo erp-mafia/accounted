@@ -60,6 +60,7 @@ vi.mock('@/lib/email/brand-sender', async (importOriginal) => ({
 
 import { NextResponse } from 'next/server'
 import { POST as dispatch } from '@/app/api/extensions/ext/[...path]/route'
+import { htmlToText } from '@/lib/documents/read/text'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import type { ExtensionContext } from '@/lib/extensions/types'
@@ -341,7 +342,7 @@ describe('who may mail it', () => {
 })
 
 describe('POST /system-connection/deeplink/mail/preview', () => {
-  const visible = (html: string) => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+  const visible = (html: string) => htmlToText(html).replace(/\s+/g, ' ').trim()
 
   it('shows the mail that is then sent, without its link, and makes nothing', async () => {
     const res = await call(PREVIEW, { email: ADDRESS })

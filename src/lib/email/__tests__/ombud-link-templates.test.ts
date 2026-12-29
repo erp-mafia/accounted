@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { htmlToText } from '@/lib/documents/read/text'
 import { LEGAL_PROVIDER } from '@/lib/legal/documents'
 import { ombudLinkEmail, type OmbudLinkEmailData } from '../ombud-link-templates'
 
@@ -17,14 +18,7 @@ const mail = (over: Partial<OmbudLinkEmailData> = {}) =>
   })
 
 /** What a reader sees of the HTML. */
-const visible = (html: string) =>
-  html
-    .replace(/<head>[\s\S]*?<\/head>/g, '')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/\s+/g, ' ')
-    .trim()
+const visible = (html: string) => htmlToText(html).replace(/\s+/g, ' ').trim()
 
 const addresses = (text: string) => [...new Set(text.match(/https?:\/\/[^\s"<]+/g) ?? [])]
 
@@ -65,7 +59,7 @@ describe('the mail with the ombud link', () => {
     const { html, text } = mail({ locale })
     expect(html.split('href="https://sso.skatteverket.se/ombud?x=1&amp;y=2"')).toHaveLength(3)
     expect(visible(html)).toContain(LINK)
-    expect(addresses(html)).toEqual([LINK.replace('&', '&amp;')])
+    expect(addresses(html)).toEqual(['https://sso.skatteverket.se/ombud?x=1&amp;y=2'])
     expect(addresses(text)).toEqual([LINK])
   })
 
