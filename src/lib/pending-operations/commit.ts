@@ -197,6 +197,7 @@ import { bookingReviewLimitCovers } from '@/lib/booking-review/operation-gate'
 import { stagedBookingReview } from '@/lib/pending-operations/staged-booking-review'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import { storedDeductionBuyers, withDeductionBuyers } from '@/lib/invoices/deduction-buyers-stored'
+import { fetchOwnDeduction } from '@/lib/invoices/own-deduction-stored'
 import { sendInvoiceToDigitalMailbox } from '@/lib/invoices/digital-mailbox-send'
 import { createDimensionValue } from '@/lib/dimensions/registry-service'
 import { SIEJobDatabaseError, SIEJobValidationError, submitSIEJob } from '@/lib/import/sie-jobs'
@@ -2771,6 +2772,8 @@ async function commitUpdateInvoice(
     deduction_brf_org_number: firstDeduction?.brf_org_number ?? undefined,
     // Sealed at staging; omitted keeps the draft's buyers.
     deduction_buyers: changes.deduction_buyers,
+    // Omitted keeps the draft's own amount; null is the full deduction again.
+    deduction_amount: changes.deduction_amount,
     default_dimensions:
       changes.default_dimensions ??
       ((existing.default_dimensions as Record<string, string> | null) ?? {}),
@@ -2778,10 +2781,12 @@ async function commitUpdateInvoice(
   }
 
   let existingDeductionBuyers: StoredDeductionBuyer[] | null
+  let existingOwnDeduction: number | null
   try {
     existingDeductionBuyers = storedDeductionBuyers(await withDeductionBuyers(supabase, companyId, existing))
-  } catch (buyersError) {
-    return readFailureKeepsPending(buyersError as { code?: string; message: string }, companyId, 'invoices')
+    existingOwnDeduction = await fetchOwnDeduction(supabase, companyId, existing)
+  } catch (deductionError) {
+    return readFailureKeepsPending(deductionError as { code?: string; message: string }, companyId, 'invoices')
   }
 
   const build = await buildInvoiceWriteData({
@@ -2799,6 +2804,7 @@ async function commitUpdateInvoice(
         }
       : null,
     existingDeductionBuyers,
+    existingOwnDeduction,
     // A draft that stated its own VAT treatment (#2906) keeps it: this
     // operation does not carry the fields.
     existingVatOverride: storedVatOverride(existing),

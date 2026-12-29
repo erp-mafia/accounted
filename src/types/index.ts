@@ -2244,6 +2244,10 @@ export interface Invoice {
   // two columns above are then null (lib/invoices/deduction-buyers-stored.ts).
   // Null for one buyer, absent on a row read before the column existed.
   deduction_buyers?: StoredDeductionBuyer[] | null
+  // The ROT or RUT somebody stated for the invoice; `deduction_total` is then
+  // the same amount. Null when the deduction is what the lines give, absent on
+  // a row read before the column existed.
+  deduction_own_amount?: number | null
   // The part of `deduction_total` Skatteverket refused and that was moved
   // back onto the customer by a rot_rut_reclaim voucher (debit 1510 / credit
   // 1513). The document keeps its printed deduction; the customer share is

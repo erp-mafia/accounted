@@ -72,7 +72,12 @@ const KONTOPLAN_WITHOUT_ROWS = {
   },
 }
 
-async function bookedRows(items: ReturnType<typeof formRow>[], defaultDims: Record<string, string>, oreRounding = false): Promise<Row[]> {
+async function bookedRows(
+  items: ReturnType<typeof formRow>[],
+  defaultDims: Record<string, string>,
+  oreRounding = false,
+  deduction: { deduction_personnummer?: string; deduction_housing_designation?: string; deduction_amount?: string } = {},
+): Promise<Row[]> {
   const body = buildInvoiceWritePayload(
     {
       customer_id: CUSTOMER_ID,
@@ -81,6 +86,7 @@ async function bookedRows(items: ReturnType<typeof formRow>[], defaultDims: Reco
       currency: 'SEK',
       document_type: 'invoice',
       items,
+      ...deduction,
     },
     { oreRounding, defaultDims },
   )
@@ -125,7 +131,12 @@ async function bookedRows(items: ReturnType<typeof formRow>[], defaultDims: Reco
 }
 
 /** The verifikat the editor's confirm shows for the same rows. */
-function previewRows(items: ReturnType<typeof formRow>[], defaultDims: Record<string, string>, oreRounding?: boolean): Row[] {
+function previewRows(
+  items: ReturnType<typeof formRow>[],
+  defaultDims: Record<string, string>,
+  oreRounding?: boolean,
+  ownDeduction?: number,
+): Row[] {
   return proposeDraftSendLines({
     invoiceNumber: '1043',
     invoiceDate: INVOICE_DATE,
@@ -137,6 +148,7 @@ function previewRows(items: ReturnType<typeof formRow>[], defaultDims: Record<st
     defaultDimensions: defaultDims,
     entityType: 'aktiebolag',
     oreRounding,
+    ownDeduction,
   }).map((l) => [l.account_number, Number(l.debit_amount || 0), Number(l.credit_amount || 0), l.dimensions])
 }
 
@@ -174,6 +186,22 @@ describe('the editor confirm previews the verifikat the send books (#114)', () =
     const booked = await bookedRows(items, defaultDims)
     expect(booked.map((row) => row[0])).toEqual(['1510', '2970', '1790', '3041', '3001', '2611', '3002', '2621'])
     expect(previewRows(items, defaultDims)).toEqual(booked)
+  })
+
+  it('a lower ROT than the lines give: 1513 carries it and the customer owes the rest', async () => {
+    const rot = { deduction_type: 'rot' as const, work_type: 'BYGG', labor_hours: 8 }
+    const items = [formRow({ unit_price: 10000, ...rot }), formRow({ unit_price: 6000, ...rot }), formRow({ unit_price: 2000 })]
+    const booked = await bookedRows(items, {}, false, {
+      deduction_personnummer: '199001012385',
+      deduction_housing_designation: 'Exempelby 1:1',
+      deduction_amount: '1 601',
+    })
+    expect(booked.filter(([account]) => account.startsWith('15'))).toEqual([
+      ['1510', 20899, 0, undefined],
+      ['1513', 1000.63, 0, undefined],
+      ['1513', 600.37, 0, undefined],
+    ])
+    expect(previewRows(items, {}, false, 1601)).toEqual(booked)
   })
 
   it('öresavrundning on: the confirm shows the 3740 row the send books', async () => {

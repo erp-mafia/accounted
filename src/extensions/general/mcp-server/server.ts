@@ -746,6 +746,7 @@ import {
   ConvertQuotePartSchema,
   CreateSalesOrderSchema,
   MarkInvoiceSentPaidAtIssueSchema,
+  OwnDeductionAmountSchema,
   RegisterSalesOrderDeliverySchema,
   RotRutBeslutFileSchema,
   SalesOrderTransitionSchema,
@@ -1000,7 +1001,7 @@ import { thrownRefusal, withoutDatabaseText } from '@/lib/pending-operations/thr
 import { resolveUserEmail } from '@/lib/pending-operations/api-approval'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
 import { buildStagedInvoice, describeInvoiceBuildRefusal } from '@/lib/pending-operations/build-staged-invoice'
-import { previewBuyers, previewEditedBuyers, type PreviewDeductionBuyer } from '@/lib/pending-operations/edited-deduction-buyers'
+import { previewBuyers, previewEditedDeduction, type PreviewDeductionBuyer } from '@/lib/pending-operations/edited-deduction'
 import {
   sealDeductionBuyers,
   shownDeductionBuyers,
@@ -12697,6 +12698,7 @@ export const tools: McpTool[] = [
           items: { type: 'object' },
           description: '2-10 buyers sharing the ROT/RUT/grön teknik: {name, personnummer, share_percent}; no shares = equal',
         },
+        deduction_amount: { type: 'integer', description: 'Lower ROT/RUT than the lines give, whole SEK' },
       },
       required: ['customer_id', 'items'],
     },
@@ -12898,6 +12900,7 @@ export const tools: McpTool[] = [
         ...(args.delivery_country !== undefined ? { delivery_country: args.delivery_country } : {}),
         ...(args.vat_registration_id !== undefined ? { vat_registration_id: args.vat_registration_id } : {}),
         ...(deductionBuyers ? { deduction_buyers: deductionBuyers } : {}),
+        ...(args.deduction_amount != null ? { deduction_amount: args.deduction_amount } : {}),
       }
 
       // A dry run of the approval: commitCreateInvoice runs this same build
@@ -29213,6 +29216,7 @@ export const tools: McpTool[] = [
           items: { type: 'object' },
           description: 'As on gnubok_create_invoice; replaces all, buyer_id keeps a stored number, one = no sharing',
         },
+        deduction_amount: { type: ['integer', 'null'], description: 'As on gnubok_create_invoice; null = full' },
         items: {
           type: 'array',
           items: {
@@ -29255,12 +29259,12 @@ export const tools: McpTool[] = [
             },
             required: ['quantity'],
           },
-          description: `FULL REPLACE; omit to keep the lines. Read them with gnubok_call_tool({tool: "gnubok_get_invoice"}); pass unchanged lines back with every field. ${PRODUCT_LINE_FIELDS_NOTE}`,
+          description: `FULL REPLACE; omit to keep. Resend unchanged lines whole (gnubok_call_tool gnubok_get_invoice reads them). ${PRODUCT_LINE_FIELDS_NOTE}`,
         },
         default_dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
-          description: 'Dims bag {sie_dim_no: code or name}; replaces the stored bag, {} clears it. Omit to keep.',
+          description: 'As on gnubok_create_invoice; replaces the bag, {} clears.',
         },
         dry_run: STAGING_ARGS_PROPERTIES.dry_run,
         idempotency_key: STAGING_ARGS_PROPERTIES.idempotency_key,
@@ -29309,6 +29313,13 @@ export const tools: McpTool[] = [
       // null is a real change here (back to the company default), so only an
       // omitted qr_mode leaves it alone.
       if (args.qr_mode !== undefined) headerChanges.qr_mode = parseQrModeArg(args.qr_mode)
+      // null is a real change here too: back to the full deduction. Its shape
+      // is refused before the draft is read against it.
+      const ownDeduction = OwnDeductionAmountSchema.nullable().optional().safeParse(args.deduction_amount)
+      if (!ownDeduction.success) {
+        throw badArgument('deduction_amount', `deduction_amount: ${ownDeduction.error.issues[0]?.message ?? 'whole kronor'}`)
+      }
+      if (ownDeduction.data !== undefined) headerChanges.deduction_amount = ownDeduction.data
       const givenBuyers = sealedDeductionBuyersArg(args.deduction_buyers)
       if (
         rawItems === undefined && givenBuyers === undefined && args.default_dimensions === undefined &&
@@ -29595,19 +29606,24 @@ export const tools: McpTool[] = [
         }))
       }
 
-      // The buyers the edit leaves on the draft, refused here where approval
-      // would refuse them. An edit of neither lines nor buyers changes nothing
-      // about them.
+      // The deduction the edit leaves on the draft and the buyers who share
+      // it, refused here where approval would refuse them. An edit of neither
+      // lines, amount nor buyers changes nothing about them.
       let editedBuyers: PreviewDeductionBuyer[] = []
-      if (givenBuyers || (storedBuyers && items)) {
-        const edited = await previewEditedBuyers(supabase, companyId, {
+      let editedDeduction: number | undefined
+      const linesTouchDeduction =
+        items !== undefined && (Number(invoice.deduction_total) > 0 || items.some((item) => item.deduction_type))
+      if (givenBuyers || ownDeduction.data !== undefined || linesTouchDeduction) {
+        const edited = await previewEditedDeduction(supabase, companyId, {
           invoice,
           existing: storedBuyers,
           given: givenBuyers,
+          ownAmount: ownDeduction.data,
           lines: items?.map((item) => ({ ...item, vat_rate: item.vat_rate ?? defaultVatRate })),
         })
         if (!edited.ok) throw codedRefusal('INVOICE_CREATE_ROT_RUT_VALIDATION', `Skattereduktion: ${edited.error}`)
         editedBuyers = edited.buyers
+        editedDeduction = edited.deductionTotal
       }
 
       // Resolve-don't-select (same pass as gnubok_create_invoice): parse the
@@ -29673,6 +29689,7 @@ export const tools: McpTool[] = [
           currency,
           changes: shownChanges,
           ...(editedBuyers.length > 0 ? { deduction_buyers: editedBuyers } : {}),
+          ...(editedDeduction !== undefined ? { deduction_total: editedDeduction } : {}),
           ...(stagedItems
             ? {
                 items_replace: true,

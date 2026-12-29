@@ -27,7 +27,7 @@ import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
 import { useHeaderFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
-import { cn, formatCurrency, formatDate, withTimeout } from '@/lib/utils'
+import { cn, formatCurrency, formatDate, formatWholeKr, withTimeout } from '@/lib/utils'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import {
   deriveInvoiceVatHeader,
@@ -107,6 +107,7 @@ import ArticleCombobox from '@/components/invoices/ArticleCombobox'
 import { DeductionBuyersFields, buyerNameFieldId } from '@/components/invoices/DeductionBuyersFields'
 import { isCustomerName } from '@/lib/invoices/deduction-buyers'
 import { buyerFormRows, buyerFormState, isSharing, removeBuyer, startSharing } from '@/lib/invoices/deduction-buyers-form'
+import { ownDeductionField, typedOwnDeduction } from '@/lib/invoices/own-deduction-form'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { computeLineNet, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
@@ -163,12 +164,14 @@ import {
   ROT_WORK_TYPES,
   RUT_WORK_TYPES,
   articleDeductionPrefill,
+  computeInvoiceDeductionTotal,
   computeLineDeductions,
   deductionCapWarnings,
   deductionLineIssues,
   deductionTypeForWorkType,
   gronTeknikWorkType,
   laborCostShare,
+  ownDeductionIssue,
   SCHABLON_WORK_TYPES,
   type DeductionType,
   type PriorYearDeductions,
@@ -840,6 +843,9 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       deduction_buyers: z
         .array(z.object({ id: z.string().optional(), name: z.string(), personnummer: z.string(), share: z.string() }))
         .optional(),
+      // The ROT or RUT to deduct when it is less than the rows give, as
+      // typed. Empty is the full deduction. Judged by ownDeductionIssue.
+      deduction_amount: z.string().optional(),
       deduction_housing_designation: z.string().optional(),
       items: z.array(itemSchema).min(1, t('validation_min_one_row')),
     }).superRefine((data, ctx) => {
@@ -1243,6 +1249,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
           received_date: '',
           deduction_personnummer: '',
           deduction_buyers: buyerFormRows(initial.deduction_buyers),
+          deduction_amount: ownDeductionField(initial),
           deduction_housing_designation: initialRotLine?.housing_designation ?? '',
           items: (initial.items ?? []).map((item) => ({
             line_type: (item.line_type ?? 'product') as 'product' | 'text',
@@ -1291,6 +1298,8 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
             received_date: '',
             deduction_personnummer: '',
             deduction_buyers: copyInitial.deduction_buyers,
+            // How much the buyer had left was true of the source's year.
+            deduction_amount: '',
             deduction_housing_designation: '',
             items: copyInitial.items,
           }
@@ -1475,6 +1484,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   const watchPaymentLinkAuto = watch('payment_link_auto')
   const watchPersonnummer = watch('deduction_personnummer')
   const buyerRows = watch('deduction_buyers') ?? []
+  const watchOwnDeduction = watch('deduction_amount')
   const watchHousingDesignation = watch('deduction_housing_designation')
   const watchExternalNumber = watch('external_invoice_number')
 
@@ -3004,22 +3014,23 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // What saving stores per row (computeLineDeductions, the write path's
   // rule): whole kronor per claim on a SEK invoice, so the deduction and
   // "Att betala" shown here are the ones the invoice gets.
-  const lineDeductions = isInvoiceDoc
-    ? computeLineDeductions(
-        watchItems.map((item) => ({
-          unit_price: item.unit_price || 0,
-          quantity: item.quantity || 0,
-          discount_percent: item.discount_percent,
-          deduction_type: item.deduction_type,
-          // Grön teknik's rate follows the installation type.
-          work_type: item.work_type,
-          // Same rate resolution as the VAT totals loop above: the deduction
-          // base is the line total inkl. moms (HUSFL 6-9 §§).
-          vat_rate: vatRegistered ? (item.vat_rate ?? (vatRules?.rate || 25)) : 0,
-        })),
-        { currency: watchCurrency },
-      )
+  const deductionItems = isInvoiceDoc
+    ? watchItems.map((item) => ({
+        unit_price: item.unit_price || 0,
+        quantity: item.quantity || 0,
+        discount_percent: item.discount_percent,
+        deduction_type: item.deduction_type,
+        // Grön teknik's rate follows the installation type.
+        work_type: item.work_type,
+        // Same rate resolution as the VAT totals loop above: the deduction
+        // base is the line total inkl. moms (HUSFL 6-9 §§).
+        vat_rate: vatRegistered ? (item.vat_rate ?? (vatRules?.rate || 25)) : 0,
+      }))
     : []
+  // An amount that cannot be used leaves the full deduction in the figures and
+  // its reason by the field; nothing is saved until it is corrected.
+  const ownDeduction = typedOwnDeduction(watchOwnDeduction)
+  const lineDeductions = computeLineDeductions(deductionItems, { currency: watchCurrency, ownAmount: ownDeduction })
   const deductionByKind = { rot: 0, rut: 0, gron_teknik: 0 }
   if (isInvoiceDoc) {
     watchItems.forEach((item, index) => {
@@ -3086,6 +3097,10 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // the personnummer the server will demand) must appear on the same predicate.
   const hasAnyDeduction = deductionTotal > 0 || (isInvoiceDoc && watchItems.some((i) => Boolean(i.deduction_type)))
   const buyersOpen = hasAnyDeduction && sharedBuyers !== null && (!sharedBuyers.complete || sharedBuyers.problem !== null)
+  const ownDeductionProblem =
+    hasAnyDeduction && ownDeduction !== null
+      ? ownDeductionIssue(deductionItems, { currency: watchCurrency, ownAmount: ownDeduction })
+      : null
   const hasAnyRotLine = isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'rot')
   // Grön teknik names the property like ROT does, and never shares the
   // invoice with ROT/RUT (the form refuses the mix).
@@ -3379,6 +3394,13 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       setPane('form')
       setPaymentPanelOpen(false)
       window.setTimeout(() => focusStep({ kind: 'buyers' }), 0)
+      return
+    }
+    // Nor with an own ROT or RUT amount that cannot be used.
+    if (ownDeductionProblem) {
+      setPane('form')
+      setPaymentPanelOpen(false)
+      window.setTimeout(() => focusStep({ kind: 'deduction_amount' }), 0)
       return
     }
     // A statement the server refuses for this customer: say why before the
@@ -3922,6 +3944,10 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         setPaymentPanelOpen(false)
         window.setTimeout(() => document.getElementById(buyerNameFieldId(0))?.focus(), 0)
         break
+      case 'deduction_amount':
+        setPaymentPanelOpen(false)
+        window.setTimeout(() => setFocus('deduction_amount'), 0)
+        break
       case 'housing':
         setPaymentPanelOpen(false)
         window.setTimeout(() => setFocus('deduction_housing_designation'), 0)
@@ -4108,6 +4134,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       !(initial?.deduction_personnummer_last4 || customerHasPersonalNumber || buyerRows[0]?.id),
     personnummer: watchPersonnummer || '',
     buyersOpen,
+    ownDeductionOpen: ownDeductionProblem !== null,
     // Gated on the claimed amount to match the claim card's mount condition
     // (hasAnyDeduction): a ROT-flagged line with a zero amount renders no
     // card, so the housing field the next-step link would focus does not
@@ -4129,6 +4156,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     payment_link: t('next_step_payment_link'),
     personnummer: t('next_step_personnummer'),
     buyers: t('next_step_buyers'),
+    deduction_amount: t('next_step_deduction_amount'),
     housing: t('next_step_housing'),
     external_number: t('next_step_external_number'),
     received_date: t('next_step_received_date'),
@@ -4447,6 +4475,12 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   const hasAnyRotRutLine =
     isInvoiceDoc && (watchItems ?? []).some((i) => i?.deduction_type === 'rot' || i?.deduction_type === 'rut')
   const deductionKinds = new Set(deductionRowIndexes.map((index) => watchItems[index]?.deduction_type))
+  // The one ROT or RUT amount an invoice can set itself. Kept on screen with
+  // its reason when a typed one no longer goes with the rows.
+  const fullDeduction = computeInvoiceDeductionTotal(deductionItems, { currency: watchCurrency })
+  const offersOwnDeduction =
+    ownDeduction !== null ||
+    (isLedgerCurrency(watchCurrency) && deductionKinds.size === 1 && !deductionKinds.has('gron_teknik'))
   const deductionAside =
     deductionKinds.size === 1
       ? deductionKinds.has('rot')
@@ -4865,6 +4899,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         defaultDimensions: defaultDims,
         entityType,
         oreRounding: oreAccountOff ? undefined : oreRounding,
+        ownDeduction: typedOwnDeduction(confirmData.deduction_amount),
       }
     : null
   let confirmVoucher: ConfirmVoucher | null = null
@@ -6802,7 +6837,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                   }}
                 />
               )}
-              {(!sharedBuyers || hasAnyRotLine || hasAnyGronTeknikLine) && (
+              {(!sharedBuyers || hasAnyRotLine || hasAnyGronTeknikLine || offersOwnDeduction) && (
                 <div className={cn('grid gap-4 sm:grid-cols-2', sharedBuyers && 'mt-4 border-t-hairline pt-4')}>
                   {!sharedBuyers && (
                     <div className="space-y-2">
@@ -6857,6 +6892,32 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                         placeholder={t('deduction_housing_placeholder')}
                         {...register('deduction_housing_designation')}
                       />
+                    </div>
+                  )}
+                  {offersOwnDeduction && (
+                    <div className="space-y-2">
+                      <Label htmlFor="deduction_amount" className={FIELD_LABEL_CLASS}>
+                        {t('deduction_amount_label')}
+                      </Label>
+                      <Input
+                        id="deduction_amount"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={20}
+                        className="text-right tabular-nums"
+                        placeholder={formatWholeKr(fullDeduction)}
+                        aria-invalid={ownDeductionProblem !== null || undefined}
+                        aria-describedby="deduction_amount_hint"
+                        {...register('deduction_amount')}
+                      />
+                      <p
+                        id="deduction_amount_hint"
+                        className={ownDeductionProblem ? 'text-sm text-destructive' : FIELD_HINT_CLASS}
+                      >
+                        {ownDeductionProblem
+                          ? t(`deduction_amount_error_${ownDeductionProblem.code}`, { max: formatWholeKr(fullDeduction) })
+                          : t('deduction_amount_hint')}
+                      </p>
                     </div>
                   )}
                 </div>

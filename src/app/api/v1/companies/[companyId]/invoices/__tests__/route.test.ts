@@ -1644,6 +1644,61 @@ describe('POST /api/v1/companies/:companyId/invoices', () => {
     expect(body.data.preview.items[0].deduction_amount).toBe(1250)
   })
 
+  it.each([
+    ['takes a lower RUT than the lines give', 400, 200, 400],
+    ['takes null as the full deduction', null, 200, 1250],
+    ['refuses more than the lines give', 1251, 400, 'INVOICE_CREATE_ROT_RUT_VALIDATION'],
+    ['refuses öre', 400.5, 400, 'VALIDATION_ERROR'],
+  ])('deduction_amount: %s', async (_what, deduction_amount, status, expected) => {
+    withInvoiceWriteScope()
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        customers: { data: SWEDISH_BUSINESS_CUSTOMER, error: null },
+      }),
+    )
+    const res = await createInvoice(
+      makePostInvoice(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices?dry_run=true`, {
+        customer_id: CUSTOMER_ID,
+        invoice_date: '2026-05-12',
+        due_date: '2026-06-11',
+        currency: 'SEK',
+        deduction_personnummer: VALID_PNR,
+        deduction_amount,
+        items: [{ description: 'Städning', quantity: 4, unit: 'tim', unit_price: 500, deduction_type: 'rut', labor_hours: 4, work_type: 'STAD' }],
+      }),
+      companyParams(COMPANY_ID),
+    )
+    const body = await res.json()
+    expect(res.status).toBe(status)
+    expect(status === 200 ? body.data.preview.deduction_total : body.error.code).toBe(expected)
+  })
+
+  it('refuses deduction_amount on a received self-billing invoice instead of leaving it out', async () => {
+    withInvoiceWriteScope()
+    const { supabase, findCalls } = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+    })
+    mockServiceClient.mockReturnValue(supabase)
+    const res = await createInvoice(
+      makePostInvoice(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices`, {
+        customer_id: CUSTOMER_ID,
+        invoice_date: '2026-05-12',
+        due_date: '2026-06-11',
+        currency: 'SEK',
+        is_self_billed: true,
+        external_invoice_number: 'SF-1',
+        received_date: '2026-05-12',
+        deduction_amount: 400,
+        items: [{ description: 'Provision', quantity: 1, unit: 'st', unit_price: 1000 }],
+      }),
+      companyParams(COMPANY_ID),
+    )
+    expect(res.status).toBe(400)
+    expect(JSON.stringify(await res.json())).toContain('deduction_amount')
+    expect(findCalls('invoices', 'insert')).toEqual([])
+  })
+
   // ── ROT/RUT personnummer from the customer card ─────────────────
   // The customers mock honours select(), so the card's personal_number only
   // reaches the builder when the route reads it.
