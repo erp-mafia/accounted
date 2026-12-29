@@ -1,8 +1,9 @@
 /**
  * A kreditfaktura's verifikat as another invoice's payment, asked of the
  * matcher, the validator and link_invoice_to_voucher over a real PostgREST:
- * what the credit note has paid back to the customer is used for all three
- * (20261227193710). The TypeScript half counts it in creditNoteRefundUses,
+ * what the credit note has paid back to the customer (20261227193710), and what
+ * it took off its own invoice (20261230003000), is used for all three. The
+ * TypeScript half counts it in creditNoteVoucherUses,
  * whose read is parsed here by PostgREST, not answered by a mock.
  */
 import { randomUUID } from 'node:crypto'
@@ -54,7 +55,7 @@ async function seedInvoice(
   return { id, entryId }
 }
 
-async function seedRefundedCredit(refunded: number) {
+async function seedRefundedCredit(refunded: number, paid = 1000) {
   const company = await seedCompany()
   await getPool().query(
     `INSERT INTO public.company_settings (user_id, company_id, accounting_method) VALUES ($1, $2, 'accrual')`,
@@ -66,7 +67,7 @@ async function seedRefundedCredit(refunded: number) {
      VALUES ($1, $2, $3, 'Paritet Kund AB', 'swedish_business')`,
     [customerId, company.userId, company.companyId],
   )
-  const original = await seedInvoice(company, customerId, 1000, { status: 'paid', paid: 1000 })
+  const original = await seedInvoice(company, customerId, 1000, { status: paid === 1000 ? 'paid' : 'credited', paid })
   const note = await seedInvoice(company, customerId, -1000, { creditedInvoiceId: original.id, paid: -refunded })
   return { company, customerId, note }
 }
@@ -114,5 +115,21 @@ describe('a refunded credit as another invoice\'s payment: matcher, validator an
     const { rpc, offered } = await askAllThree(company, open.id, note.entryId)
     expect(rpc).toMatchObject({ ok: true, payment_amount: 600 })
     expect(offered).toMatchObject({ ar_credit_amount: 600, already_linked: 400 })
+  })
+
+  it('a credit of an unpaid invoice settled that one: neither offered nor accepted', async () => {
+    const { company, customerId, note } = await seedRefundedCredit(0, 0)
+    const open = await seedInvoice(company, customerId, 1000)
+    const { rpc, offered } = await askAllThree(company, open.id, note.entryId)
+    expect(rpc).toMatchObject({ ok: false, code: 'LINK_VOUCHER_FULLY_ALLOCATED', details: { refunded: 0, own_invoice: 1000 } })
+    expect(offered).toBeUndefined()
+  })
+
+  it('a credit of a partly paid invoice: what was paid is left', async () => {
+    const { company, customerId, note } = await seedRefundedCredit(100, 400)
+    const open = await seedInvoice(company, customerId, 300)
+    const { rpc, offered } = await askAllThree(company, open.id, note.entryId)
+    expect(rpc).toMatchObject({ ok: true, payment_amount: 300 })
+    expect(offered).toMatchObject({ ar_credit_amount: 300, already_linked: 700 })
   })
 })
