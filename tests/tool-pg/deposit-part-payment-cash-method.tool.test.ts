@@ -8,7 +8,7 @@
  * what the installment took. The figures are worked out by hand.
  */
 import { randomUUID } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/supabase/server', async () => {
   const { createToolPgClient } = await import('./client')
@@ -21,13 +21,17 @@ import { settleInvoicePayment, type SettleInvoicePaymentParams } from '@/lib/inv
 import { matchTransactionBatch } from '@/lib/transactions/match-batch'
 import { insertCashAccount, insertTransaction, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
+import { installClaimsAuthUid } from './claims-auth-uid'
 import { createToolPgClient } from './client'
 
 const DAY = '2026-03-10'
-const supabase = createToolPgClient()
+
+// match_batch_allocate asks who calls it (auth.uid()).
+beforeAll(installClaimsAuthUid)
 
 async function company() {
   const { userId, companyId } = await seedCompany()
+  const supabase = createToolPgClient({ actingUserId: userId })
   const pool = getPool()
   await pool.query(
     `INSERT INTO public.company_settings (user_id, company_id, company_name, entity_type, accounting_method, vat_registered)
