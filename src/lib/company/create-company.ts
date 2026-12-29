@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { normalizeOrgNumber } from '@/lib/company-lookup/normalize-org-number'
+import { normalizeOrgNumber } from '@/lib/invariants/org-number'
 import {
   normalizeVatNumber,
   isValidSwedishVatNumber,
