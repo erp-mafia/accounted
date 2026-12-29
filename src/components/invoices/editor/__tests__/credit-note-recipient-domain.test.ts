@@ -41,7 +41,7 @@ beforeEach(() => {
     unit_price: 10000, line_total: 10000, vat_rate: 25, vat_amount: 2500, article_id: null, revenue_account: null, deduction_type: null,
   }
   books.invoices = [{ ...makeInvoice({ id: 'invoice-1', status: 'sent' }), customer, items: [item] }]
-  vi.stubGlobal('fetch', async () => json(200, { data: { status: 'no_mail' } }))
+  vi.stubGlobal('fetch', async () => json(200, { data: { domains: [{ status: 'no_mail' }, { status: 'no_mail' }] } }))
 })
 afterEach(() => {
   vi.useRealTimers()

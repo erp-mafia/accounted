@@ -11201,6 +11201,8 @@
     "recipient_too_many": "An invoice email can have at most {count} recipients in total.",
     "recipient_domain_no_mail": "The domain {domain} does not receive email. Check the address.",
     "recipient_domains_no_mail": "The domains {domains} do not receive email. Check the addresses.",
+    "recipient_domain_invoices_no_mail": "{domains, plural, one {{invoices}: the domain does not receive email. Check the address.} other {{invoices}: the domains do not receive email. Check the addresses.}}",
+    "recipient_domain_all_no_mail": "{count, plural, one {The domain {domains} does not receive email. This applies to every email in this send. Check the address.} other {The domains {domains} do not receive email. This applies to every email in this send. Check the addresses.}}",
     "recipient_domain_open_customer": "Open the customer",
     "cancel": "Cancel",
     "later": "Do later",

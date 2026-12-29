@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
+import { NoMailDomainsNotice } from '@/components/invoices/NoMailDomainsNotice'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogFailure, DialogHeader, DialogTitle, DialogConsequence } from '@/components/ui/dialog'
 import { REMINDERS_SENDING_ENABLED } from '@/lib/invoices/reminders-enabled'
@@ -125,6 +126,7 @@ function SendReminderDialogContent({ open, onOpenChange, invoiceId, companyId, c
                 : t('invoice_dialog_no_email')}
           </p>
         )}
+        {mail?.to && !results && !skip && <NoMailDomainsNotice domains={mail.mailDomains} customerId={mail.customerId} />}
         {imported && !results && !skip && <p className="attn text-xs">{t('invoice_imported_warning')}</p>}
         {results ? (
           <ReminderSendResults results={results} canWrite={canWrite} onAttestedRetry={() => confirm(true)} />

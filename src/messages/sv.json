@@ -11201,6 +11201,8 @@
     "recipient_too_many": "Ett fakturautskick får ha högst {count} mottagare totalt.",
     "recipient_domain_no_mail": "Domänen {domain} tar inte emot e-post. Kontrollera adressen.",
     "recipient_domains_no_mail": "Domänerna {domains} tar inte emot e-post. Kontrollera adresserna.",
+    "recipient_domain_invoices_no_mail": "{domains, plural, one {{invoices} går till en domän som inte tar emot e-post. Kontrollera adressen.} other {{invoices} går till domäner som inte tar emot e-post. Kontrollera adresserna.}}",
+    "recipient_domain_all_no_mail": "{count, plural, one {Domänen {domains} tar inte emot e-post. Det gäller alla mejl i utskicket. Kontrollera adressen.} other {Domänerna {domains} tar inte emot e-post. Det gäller alla mejl i utskicket. Kontrollera adresserna.}}",
     "recipient_domain_open_customer": "Öppna kunden",
     "cancel": "Avbryt",
     "later": "Gör senare",

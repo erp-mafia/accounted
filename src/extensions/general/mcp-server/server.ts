@@ -198,6 +198,7 @@ import { isUuid } from '@/lib/invariants/uuid'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import {
   buildIssuePreview,
+  bulkRecipientDomainNote,
   priorEmailSendsStaging,
   recipientDomainNote,
   simplifiedInvoiceNote,
@@ -14540,6 +14541,15 @@ export const tools: McpTool[] = [
       const postsOnIssue = (invoice: Invoice): boolean =>
         issueBooksDocument(invoice, settings as Parameters<typeof issueBooksDocument>[1])
       const willPost = invoiceIds.some((invoiceId) => postsOnIssue(byId.get(invoiceId) as Invoice))
+      const domainNote = await bulkRecipientDomainNote(
+        supabase,
+        companyId,
+        invoiceIds.map((invoiceId) => {
+          const invoice = byId.get(invoiceId) as Invoice
+          return { id: invoiceId, total: invoice.total, currency: invoice.currency, customer: invoice.customer as Customer }
+        }),
+      )
+      if (domainNote) notes.add(domainNote)
       const count = invoiceIds.length
       const what =
         count === 1
