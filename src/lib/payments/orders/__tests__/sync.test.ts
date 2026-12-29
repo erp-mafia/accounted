@@ -828,6 +828,16 @@ describe('syncPaymentOrderStatuses', () => {
       expect(patches('payment_orders')).toEqual([])
     })
 
+    it('goes back to be signed when a person had asked to cancel it, and signed it again before the bank refused', async () => {
+      bankReports('RJCT')
+      happened({ event_type: 'submitted', detail: {} }, CANCEL, { event_type: 'rebatched', detail: {} }, LIMIT)
+
+      expect(await run()).toMatchObject({ checked: 1, moved: 1, errors: 0 })
+
+      expect(db.findCalls('rpc:release_payment_order', 'rpc')).toEqual([[expect.objectContaining({ p_order_id: 'o1', p_reason: 'DAILY_PAYMENT_LIMIT_EXCEEDED' })]])
+      expect(patches('payment_orders')).toEqual([])
+    })
+
     it.each([
       { when: 'a person asked to cancel it since', rows: [LIMIT, CANCEL] },
       { when: 'a person had asked to cancel it while its BankID was open', rows: [{ event_type: 'submitted', detail: {} }, CANCEL, LIMIT] },

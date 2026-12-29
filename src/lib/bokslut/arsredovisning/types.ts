@@ -47,8 +47,9 @@ export interface K3PreviousYear {
 export interface FlerarsoversiktRow {
   /** Fiscal-year name (e.g. "2025"). */
   year: string
-  net_revenue: number
-  result_after_financial: number
+  /** Null, as every figure of the row, when the year's books could not be read: not known is never 0. */
+  net_revenue: number | null
+  result_after_financial: number | null
   /** Soliditet = eget kapital / totala tillgångar, in percent. */
   soliditet_pct: number | null
   /**

@@ -624,13 +624,18 @@ export async function cancelPaymentOrder(
   // The PSU-ID the payment was created with leads (several banks require it on a cancel).
   const party = await buildPartyContext(ctx, order, { personalNumber: null, ipAddress: input.signer?.ipAddress ?? null, userAgent: input.signer?.userAgent ?? null }, { batchId: order.batch_id, unattended: !input.signer })
   if (!party.ok) return party.outcome
-  await logPaymentOrderEvents(writer, [
-    { company_id: ctx.companyId, payment_order_id: order.id, event_type: 'cancel_requested', from_status: order.status, actor_user_id: ctx.userId },
-  ], ctx.log)
+  const requested = { company_id: ctx.companyId, payment_order_id: order.id, event_type: 'cancel_requested' as const, from_status: order.status, actor_user_id: ctx.userId }
+  // A request that cannot be recorded stops no cancel. It is written once more
+  // when the bank has answered: what ends the payment later goes by it (release.ts).
+  const recorded = await logPaymentOrderEvents(writer, [requested], ctx.log)
+  const recordAfterAll = async () => {
+    if (!recorded) await logPaymentOrderEvents(writer, [requested], ctx.log)
+  }
   let answer: PaymentCancelResult
   try {
     answer = await provider.cancelPayment(party.ctx, order.provider_payment_id, order.provider_payment_product ?? 'domestic')
   } catch (error) {
+    await recordAfterAll()
     const failure = providerFailure(error)
     ctx.log.warn('bank payment cancel failed', { orderId: order.id, code: failure.details.provider_code })
     // The bank could not be reached, or its answer was lost: nothing more is known now.
@@ -680,6 +685,7 @@ export async function cancelPaymentOrder(
       details: { payment_order_id: order.id, provider_status: state?.providerStatus ?? null, provider_code: providerCode },
     }
   }
+  await recordAfterAll()
   if (answer.outcome !== 'cancelled') {
     await logPaymentOrderEvents(writer, [
       {
