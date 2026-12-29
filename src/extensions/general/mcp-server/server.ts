@@ -12675,7 +12675,7 @@ export const tools: McpTool[] = [
         default_dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
-          description: 'Dims {sie_dim_no: code or name}, e.g. {"6":"P001"}, for items without the key; unknown values rejected',
+          description: 'Dims {sie_dim_no: code or name}, e.g. {"6":"P001"}, for items without the key',
         },
         invoice_date: { type: 'string', description: 'YYYY-MM-DD, default today' },
         due_date: { type: 'string', description: 'Default: payment terms' },
@@ -29195,7 +29195,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_update_invoice',
     keywords: ['ändra faktura', 'kundfaktura', 'faktura'],
     title: 'Update Draft Invoice',
-    description: 'Stage an edit to a DRAFT invoice: header and/or items (FULL REPLACE: read current lines with gnubok_get_invoice via gnubok_call_tool first). Drafts only: no verifikat, not self-billed, not a credit note; else gnubok_credit_invoice.',
+    description: 'Stage an edit to a DRAFT invoice (no verifikat, not self-billed, not a credit note; else gnubok_credit_invoice): header and/or items (FULL REPLACE: read them first with gnubok_get_invoice via gnubok_call_tool).',
     outputSchema: STAGED_OPERATION_SCHEMA,
     inputSchema: {
       type: 'object',
@@ -29208,7 +29208,7 @@ export const tools: McpTool[] = [
         delivery_date: { type: ['string', 'null'], description: 'YYYY-MM-DD; null clears.' },
         your_reference: { type: 'string' },
         our_reference: { type: 'string' },
-        invoice_marking: { type: 'string', description: 'Märkning (buyer marking), not your_reference.' },
+        invoice_marking: { type: 'string', description: 'As on gnubok_create_invoice' },
         delivery_address: { type: ['object', 'null'], description: 'As on gnubok_create_invoice; null clears.' },
         qr_mode: { type: ['string', 'null'], enum: [...INVOICE_QR_MODES, null], description: 'null = company default' },
         deduction_buyers: {
@@ -29225,10 +29225,10 @@ export const tools: McpTool[] = [
               description: { type: 'string' },
               quantity: { type: 'number' },
               unit: { type: 'string', description: 'st, tim, dag, mån' },
-              unit_price: { type: 'number', description: 'Price per unit excl. VAT' },
+              unit_price: { type: 'number', description: 'Excl. VAT' },
               discount_percent: { type: 'number', description: '0-100' },
               amount_only: { type: 'boolean', description: 'Print amount, not qty/price; qty 1, no discount' },
-              vat_rate: { type: 'number', description: '0-100; optional' },
+              vat_rate: { type: 'number', description: '0-100' },
               article_id: {
                 type: 'string',
                 description: 'Article UUID (gnubok_list_articles); fills what the line omits, vat_rate if VAT rules allow.',
@@ -29259,7 +29259,7 @@ export const tools: McpTool[] = [
             },
             required: ['quantity'],
           },
-          description: `FULL REPLACE; omit to keep. Resend unchanged lines whole (gnubok_call_tool gnubok_get_invoice reads them). ${PRODUCT_LINE_FIELDS_NOTE}`,
+          description: `FULL REPLACE; omit to keep. Resend unchanged lines whole (gnubok_call_tool > gnubok_get_invoice). ${PRODUCT_LINE_FIELDS_NOTE}`,
         },
         default_dimensions: {
           type: 'object',

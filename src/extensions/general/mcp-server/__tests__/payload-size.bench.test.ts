@@ -891,7 +891,7 @@ describe('tools/list payload size guard', () => {
     //   * 2026-12-30: deduction_amount on gnubok_create_invoice and
     //     gnubok_update_invoice (a lower ROT or RUT than the lines give), paid
     //     for on the update tool, whose items note repeated the description's
-    //     way to read the lines. Measured 67 558. Ceiling unchanged.
+    //     way to read the lines. Measured 67 551. Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1193,7 +1193,7 @@ describe('tools/list payload size guard', () => {
     // gnubok_set_inbox_extracted_data, paid for on the same tool (see the full
     // catalog case). Measured 63 142. Ceiling unchanged.
     // 2026-12-30: deduction_amount on the two invoice tools, paid for on the
-    // update tool (see the full catalog case). Measured 63 149. Ceiling
+    // update tool (see the full catalog case). Measured 63 142. Ceiling
     // unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
