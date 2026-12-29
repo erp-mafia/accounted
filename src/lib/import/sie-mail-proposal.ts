@@ -321,7 +321,7 @@ async function entriesToAdd(supabase: SupabaseClient, companyId: string, checked
   if (prepared.preparedEntries.length === 0) throw new MailedSIERefusal('Filen innehåller inga verifikationer med belopp.')
   await refuseLockedDate(supabase, companyId, prepared.preparedEntries.map((entry) => entry.date).sort()[0])
   if (jumpsTooWideToHold(parsed.vouchers).length > 0 || heldNumbers(prepared.preparedEntries) > MAX_HELD_NUMBERS) {
-    throw new MailedSIERefusal(`Numren på filens verifikationer ligger för långt ifrån varandra för att läsas in från ett mejl. Läs in filen under ${IMPORT_PAGE}: förhandsvisningen där visar hur den numreras.`)
+    throw new MailedSIERefusal(`Numren på filens verifikationer ligger för långt ifrån varandra för att läsas in från ett mejl. Läs in filen under ${IMPORT_PAGE} i stället.`)
   }
   return prepared.preparedEntries
 }

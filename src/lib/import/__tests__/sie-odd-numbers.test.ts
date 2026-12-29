@@ -69,6 +69,13 @@ describe('a jump in the numbers of a series', () => {
     expect([held.booked, held.jumpWarnings]).toEqual([[['A100000', 100_000, 99_999]], []])
   })
 
+  it('is counted when there are more than the preview names', () => {
+    const { jumpWarnings } = read(...Array.from({ length: 13 }, (_, i) => ver('A', 1 + i * 200_000)))
+    expect(jumpWarnings).toHaveLength(10)
+    const parsed = parseSIEFile(['#RAR 0 20260101 20261231', ...Array.from({ length: 13 }, (_, i) => ver('A', 1 + i * 200_000)).flat()].join('\n'))
+    expect(validateSIEFile(parsed).warnings).toContainEqual(expect.stringContaining('på 2 ställen till (12 totalt)'))
+  })
+
   it('is not named when nothing is booked after it, or in a series out of order, which holds no missing number', () => {
     const trailing = read(ver('A', 1), ver('A', 5), ver('A', 200_000, ZERO))
     expect(trailing.booked).toEqual([['A1', 1, 0], ['A5', 5, 3]])
@@ -86,8 +93,8 @@ describe('an amount too large to hold every öre', () => {
     const check = (amount: string) => () => validateSIEAccountingAmounts(parseSIEFile(content(amount)), mapped, { importTransactions: true, importOpeningBalances: true })
     expect(check('900000000000000.00')).toThrow(/Rad 8: Beloppet i #TRANS är för stort för att bokföras på öret/)
     expect(check('1e307')).toThrow('för stort')
-    expect(check('70368744177664.01')).toThrow('för stort')
-    expect(check('70368744177663.99')).not.toThrow()
+    expect(check('1099511627776.00')).toThrow('för stort')
+    expect(check('1099511627775.99')).not.toThrow()
   })
 })
 

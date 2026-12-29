@@ -1,7 +1,6 @@
 import { isBasInternalAccount, OBS_ACCOUNT } from '@/lib/bookkeeping/result-account-ranges'
 import { isZeroOre, roundOre, sumOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
-import { asBooked } from './sie-parser'
 import type { AccountMapping, ParsedSIEFile, SIEAccountMappingRecord } from './types'
 
 /**
@@ -52,6 +51,9 @@ export type Class9KeepRefusal =
   | { reason: 'opening_balance'; accounts: string[] }
 
 const kronor = (amount: number) => formatCurrency(amount, 'SEK', { minimumFractionDigits: 2 })
+
+/** The amount as the import books it: rounded without its sign (prepareSIEVouchers). */
+export const asBooked = (amount: number) => (amount < 0 ? -roundOre(-amount) : roundOre(amount))
 
 /**
  * What a file's verifikat book on each class 9 account they use, the ones an

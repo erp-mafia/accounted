@@ -14,6 +14,7 @@ import { exceedsFiscalYearCap, monthsBetween } from '@/lib/bookkeeping/validate-
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre, sumOre } from '@/lib/money'
 import { suggestVatTreatment } from '@/lib/vat/account-vat-treatment'
+import { asBooked } from './sie-class9'
 import {
   describeObjectBalancePlan,
   planObjectBalances,
@@ -488,8 +489,11 @@ function registryName(issues: ParseIssue[], line: number, tag: string, what: str
   return kept
 }
 
-/** 2^46 kr, about 70 000 miljarder. Below it a number still holds every öre. */
-const MAX_EXACT_AMOUNT = 2 ** 46
+/**
+ * 2^40 kr, about 1 100 miljarder. A number holds every öre up to 2^46 kr, so
+ * the sums of a voucher with 64 such rows a side still do.
+ */
+const MAX_EXACT_AMOUNT = 2 ** 40
 
 /** Keep preview tolerant without turning damaged financial records into zero. */
 function parseAmountField(
@@ -509,9 +513,9 @@ function parseAmountField(
     addIssue(issues, 'warning', line, message, tag, { code: 'invalid_amount', account, yearIndex })
     return null
   }
-  // SIE sets no upper limit (5.9), so the reader has its own: from here on two
-  // amounts one öre apart can be the same number, and debit and credit that
-  // agree here differ in the database, which refuses the voucher at its own chunk.
+  // SIE sets no upper limit (5.9), so the reader has its own: with larger
+  // amounts, two sums one öre apart can be the same number, and debit and credit
+  // that agree here differ in the database, which refuses the voucher at its own chunk.
   if (Math.abs(amount) >= MAX_EXACT_AMOUNT) {
     addIssue(issues, 'warning', line, `Beloppet i #${tag} är för stort för att bokföras på öret: raden hoppas över`, tag,
       { code: 'invalid_amount', account, yearIndex })
@@ -645,9 +649,6 @@ export function moveRepeatedVoucherNumbersLast(vouchers: SIEVoucher[]): string[]
 
 /** The most numbers the writer holds empty before one voucher (write_sie_job_entries: numberGap.count, five digits). */
 export const MAX_HELD_NUMBERS = 99_999
-
-/** The amount as the import books it: rounded without its sign (prepareSIEVouchers). */
-export const asBooked = (amount: number) => (amount < 0 ? -roundOre(-amount) : roundOre(amount))
 
 /** Whether the import books the voucher when all its accounts have a target (the skips of prepareSIEVouchers). */
 function isBookable(voucher: SIEVoucher): boolean {
@@ -1274,6 +1275,10 @@ export function parseSIEFile(content: string): ParsedSIEFile {
         `${series}${to} får ${after === null ? 'seriens nästa nummer' : `numret närmast efter ${series}${after}`}, och serien numreras vidare därifrån.`,
       'VER'
     )
+  }
+  if (jumps.length > REPEATED_REFS_NAMED) {
+    addIssue(issues, 'warning', 0,
+      `Verifikationsnumren hoppar lika långt på ${jumps.length - REPEATED_REFS_NAMED} ställen till (${jumps.length} totalt). Även där numreras serien vidare utan tomma nummer.`, 'VER')
   }
 
   for (const accountNumber of referencedAccounts) {
