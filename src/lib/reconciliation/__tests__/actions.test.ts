@@ -1364,6 +1364,11 @@ describe('matchPairs: skattekonto rows against a summarised verifikat (allow_rem
     const failed = await matchPairs(supabase as never, COMPANY, USER, 'skattekonto', { pairs })
     expect(failed?.skipped).toEqual([{ pair: pairs[0], code: 'TRANSIENT_ERROR', message: 'Kunde inte koppla skattekonto-transaktionen.' }])
 
+    // A gateway's page: the database gave no answer, so no code either.
+    linkMock.mockRejectedValueOnce(dbError({ message: 'Supabase answered HTTP 502 without JSON' }, 'Kunde inte koppla skattekonto-transaktionen'))
+    const away = await matchPairs(supabase as never, COMPANY, USER, 'skattekonto', { pairs })
+    expect(away?.skipped).toEqual([{ pair: pairs[0], code: 'TRANSIENT_ERROR', message: 'Kunde inte koppla skattekonto-transaktionen.' }])
+
     linkMock.mockRejectedValueOnce(new Error('unexpected data beyond EOF in block 4 of relation base/16384/16402'))
     const unknown = await matchPairs(supabase as never, COMPANY, USER, 'skattekonto', { pairs })
     expect(unknown?.skipped).toEqual([{ pair: pairs[0], code: 'UNKNOWN', message: getErrorMessage(null, { statusCode: 500 }) }])

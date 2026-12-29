@@ -207,7 +207,10 @@ function skipCodeFor(err: unknown): { code: PairSkipCode; message: string; linke
   // A call that failed, no refusal of the pair: its own text is for the log,
   // so what that text says of a retry goes in the code.
   log.error('reconciliation pair skipped on a failed call', toError(err))
-  const transient = isTransientFailure(err, err instanceof Error ? err.message : String(err))
+  // dbError's outage: the database gave no answer, so there is no code to read.
+  const transient =
+    (err as { outage?: unknown } | null)?.outage === true ||
+    isTransientFailure(err, err instanceof Error ? err.message : String(err))
   return { code: transient ? 'TRANSIENT_ERROR' : 'UNKNOWN', message: thrownRefusal(err).error }
 }
 

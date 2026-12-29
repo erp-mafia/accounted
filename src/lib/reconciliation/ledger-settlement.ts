@@ -217,7 +217,7 @@ export async function settleLedgerEntries(
     if (written.duplicate) {
       return refuse('LINK_RACE', 'Ett av verifikaten kopplades precis av någon annan. Ladda om och försök igen.')
     }
-    throw new Error(`Kunde inte koppla verifikaten: ${written.message}`)
+    throw dbError(written.error, 'Kunde inte koppla verifikaten')
   }
   log.info('ledger entries settled', { companyId, accountKey, settlementId, entries: settled.length })
   return { ok: true, settlement: { settlement_id: settlementId, account_number: ledgerAccount, entries: settled } }

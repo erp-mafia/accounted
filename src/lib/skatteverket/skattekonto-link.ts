@@ -428,7 +428,8 @@ async function fetchLinkedRows(
     .select('id, belopp_skatteverket')
     .eq('company_id', companyId)
     .eq('journal_entry_id', journalEntryId)
-  if (error) throw new Error(LINKED_ROWS_READ_FAILED)
+  // Our sentence, with the code that says whether asking again can help.
+  if (error) throw Object.assign(dbError(error), { message: LINKED_ROWS_READ_FAILED })
   if (Array.isArray(data)) return data as Array<{ id: string; belopp_skatteverket: number | string }>
   return data ? [data as { id: string; belopp_skatteverket: number | string }] : []
 }

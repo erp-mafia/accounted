@@ -114,9 +114,12 @@ describe('PATCH /skattekonto/transaktioner/:id/ignore', () => {
     expect(res.status).toBe(409)
   })
 
-  it("answers a failed write in our words, never in the database's", async () => {
+  it.each([
+    ['57014', 'canceling statement due to statement timeout'],
+    ['XX001', 'unexpected data beyond EOF in block 4 of relation base/16384/16402'],
+  ])("answers a failed write in our words, never in the database's (%s)", async (code, message) => {
     enqueue({ data: { id: ROW_ID, journal_entry_id: null, is_ignored: false } })
-    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    enqueue({ data: null, error: { code, message } })
     const res = await findRoute().handler(makeRequest({ is_ignored: true }), makeContext())
     expect(res.status).toBe(500)
     expect((await res.json()).error).toBe('Kunde inte uppdatera skattekonto-transaktionen.')

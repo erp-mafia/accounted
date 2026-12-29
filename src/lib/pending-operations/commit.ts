@@ -7361,7 +7361,13 @@ async function commitReconciliationUnmatch(
     if (!result) return { error: `Unknown account_key ${accountKey}`, status: 404 }
     return { data: { account_key: accountKey, ...result } }
   } catch (err) {
-    if (!(err instanceof SkattekontoLinkError)) return caughtFailure(err, 500)
+    if (!(err instanceof SkattekontoLinkError)) {
+      // As for the match above: the same approval can be given again.
+      if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
+        return readFailureKeepsPending(err, companyId, 'reconciliation_unmatch')
+      }
+      return caughtFailure(err, 500)
+    }
     const error = skipMessage(err.message)
     if (error !== err.message) {
       log.error('reconciliation link not removed: the call failed', err, { pendingOperationId: committingOperationId(), companyId, accountKey })

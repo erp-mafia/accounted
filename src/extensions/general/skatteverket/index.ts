@@ -245,7 +245,7 @@ const SKV_UNEXPECTED_FAILURE_MESSAGE =
 function skvUnexpectedFailureMessage(err: unknown): string {
   if (isTimeoutError(err)) return skvUnavailableAnswer().messageSv
   // A Swedish label in front of the database's words does not make them ours.
-  return withoutDatabaseText({ error: userFacingFailure(err, SKV_UNEXPECTED_FAILURE_MESSAGE) }).error
+  return withoutDatabaseText({ error: userFacingFailure(err, SKV_UNEXPECTED_FAILURE_MESSAGE), status: 500 }).error
 }
 
 /**

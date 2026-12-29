@@ -60,7 +60,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Reconciliation: a pair skipped because the database did not answer (2026-12)
 
-- **New code in \`skipped[]\` of \`POST /reconciliation/accounts/skattekonto/links\`: \`TRANSIENT_ERROR\`** (2026-12-30): the database did not answer in time, so the same pair can be sent again. It was \`LINK_RACE\` or \`UNKNOWN\`, with the database's own text in \`message\`. The API version date is unchanged.
+- **New code in \`skipped[]\` of \`POST /reconciliation/accounts/{accountKey}/links\`: \`TRANSIENT_ERROR\`** (2026-12-30): the database did not answer in time, so the same pair can be sent again, with a new \`Idempotency-Key\`. It was \`LINK_RACE\` or \`UNKNOWN\`, with the database's own text in \`message\`. The API version date is unchanged.
 
 ### Reconciliation: a skattekonto kept outside the books can be read (2026-12)
 

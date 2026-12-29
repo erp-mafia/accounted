@@ -208,6 +208,14 @@ describe.each([
     expect(closedByRefusalReason(refused.row)).toBe('Kunde inte läsa banktransaktionen.')
   })
 
+  it('leave an unlink that timed out open, to be approved again', async () => {
+    executor.unmatchLink.mockRejectedValue(dbError({ message: raw, code: '57014' }, 'Kunde inte koppla från'))
+    const waiting = await approve(UNMATCH)
+    expectWithheld(waiting)
+    expect(waiting.answer).toMatchObject({ code: 'TRANSIENT_ERROR', operation_status: 'pending' })
+    expect(waiting.row).toEqual({ status: 'pending' })
+  })
+
   it.each([
     ['throws', THROWS, executor.setTransactionIgnored],
     ['catches', CLOSE, executor.closePeriod],

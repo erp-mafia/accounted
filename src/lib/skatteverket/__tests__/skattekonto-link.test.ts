@@ -729,6 +729,7 @@ describe('a failed read is not "not found"', () => {
   it.each([
     ['linkSkattekontoRow, the row', (s: never) => linkSkattekontoRow(s, COMPANY, ROW, ENTRY), [] as unknown[]],
     ['linkSkattekontoRow, the verifikat', (s: never) => linkSkattekontoRow(s, COMPANY, ROW, ENTRY), [row()]],
+    ['linkSkattekontoRow, the rows already on the verifikat', (s: never) => linkSkattekontoRow(s, COMPANY, ROW, ENTRY), [row(), entry([{ account_number: '1630', debit_amount: 5000, credit_amount: 0 }])]],
     ['linkSkattekontoRows, the verifikat', (s: never) => linkSkattekontoRows(s, COMPANY, [ROW, 'row-2'], ENTRY), [[row({ belopp_skatteverket: 3000 }), row({ id: 'row-2', belopp_skatteverket: 2000 })]]],
     ['unlinkSkattekontoRow, the row', (s: never) => unlinkSkattekontoRow(s, COMPANY, ROW), []],
     ['setSkattekontoRowIgnored, the row', (s: never) => setSkattekontoRowIgnored(s, COMPANY, ROW, true), []],
