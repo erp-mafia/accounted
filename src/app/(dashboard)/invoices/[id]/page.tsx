@@ -58,6 +58,7 @@ import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { readCreditNoteCreditUsed } from '@/lib/invoices/credit-note-credit-used'
 import {
   creditNoteRefundedAmount,
+  refundLedgerAmount,
   earlierCreditNotes,
   planCreditNoteRefund,
   type RefundPlanOriginal,
@@ -84,6 +85,7 @@ import {
   type InvoicePdfRerenderReason,
   type InvoicePdfSource,
 } from '@/lib/invoices/invoice-pdf-source'
+import { readCreditNoteBookedOre } from '@/lib/invoices/credit-note-booked-ore'
 import { fetchPaymentOre, paidByCustomer, statesPaid } from '@/lib/invoices/paid-by-customer'
 import { fixedInvoiceEmailRecipients } from '@/lib/invoices/email-recipients'
 import { isPaymentConfirmationEligible } from '@/lib/invoices/payment-confirmation'
@@ -466,6 +468,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // The credit this credit note and the invoice's earlier ones paid other
   // invoices with; null until it is read, and no refund is offered before.
   const [creditUsed, setCreditUsed] = useState<Map<string, number> | null>(null)
+  // The öresavrundning this credit note booked, read when a part of it has been
+  // paid back: what is left to refund is told with it (refundLedgerAmount).
+  const [creditBookedOre, setCreditBookedOre] = useState(0)
   const [convertedFromInvoice, setConvertedFromInvoice] = useState<Invoice | null>(null)
   // Offert: the invoice created from this quote (converted_from_id points
   // back here), and the accept/decline round trip.
@@ -862,12 +867,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         // Payment vouchers keyed on the invoice: what the Betalningar row
         // falls back to when the header reads paid but no row exists.
         fetchInvoicePaymentVouchers(supabase, id),
-        // The öre the customer paid beside each payment's amount: not read for
-        // Fakturering, which reads no payments.
+        // The öre beside each payment's amount, paid by the customer or back to
+        // them: not read for Fakturering, which reads no payments.
         invoiceRead
           .then(({ data }) => {
             if (isInvoicer) return null
-            return data && statesPaid(data) ? fetchPaymentOre(supabase, data.company_id, id) : new Map<string, number>()
+            return data && (statesPaid(data) || creditNoteRefundedAmount(data) > 0)
+              ? fetchPaymentOre(supabase, data.company_id, id)
+              : new Map<string, number>()
           })
           .catch(() => {
             // Said on the page: the payments could not be read (paymentGap).
@@ -1032,9 +1039,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           // Its credit notes ride along (credit_notes) for settledByCredits and the refund.
           const original = originalRes.data as unknown as Invoice & OriginalAfterCredits & RefundPlanOriginal
           setOriginalInvoice(original)
-          readCreditNoteCreditUsed(supabase, data.company_id, [data, ...earlierCreditNotes(data, original.credit_notes)]).then(
-            (used) => {
-              if (seq === fetchSeqRef.current) setCreditUsed(used)
+          Promise.all([
+            readCreditNoteCreditUsed(supabase, data.company_id, [data, ...earlierCreditNotes(data, original.credit_notes)]),
+            creditNoteRefundedAmount(data) > 0 ? readCreditNoteBookedOre(supabase, data.company_id, data) : 0,
+          ]).then(
+            ([used, bookedOre]) => {
+              if (seq !== fetchSeqRef.current) return
+              setCreditUsed(used)
+              setCreditBookedOre(bookedOre)
             },
             // Not read: no refund is offered, as when the original is not.
             () => {
@@ -2190,7 +2202,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // crm#1435): the same rule the mark-paid door records the refund by.
   const refundPlan =
     isCreditNote && originalInvoice && creditUsed ? planCreditNoteRefund(invoice, originalInvoice, creditUsed) : null
-  const refundedAmount = creditNoteRefundedAmount(invoice)
+  // What left the bank, as paidAmount says what came in. Null when it could not be read.
+  const isRefunded = creditNoteRefundedAmount(invoice) > 0
+  const refundedAmount = paymentOre && roundOre(creditNoteRefundedAmount(invoice) - sumOre([...paymentOre.values()]))
   const booksOnIssue = isCreditNote
     ? !!originalInvoice && creditNoteNeedsJournalEntry(accountingMethod, originalInvoice)
     : accountingMethod === 'accrual' && !deferInvoiceBooking
@@ -3817,17 +3831,22 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                   </Link>
                 </DefRow>
               )}
-              {refundedAmount > 0 && (
+              {/* The role Fakturering reads no payments, so it is told no amount. */}
+              {isRefunded && !isInvoicer && (
                 <DefRow label={t('def_refunded')}>
-                  <span className="tabular-nums">
-                    {formatCurrency(refundedAmount, invoice.currency)}
-                    {invoice.paid_at ? ` · ${formatDate(invoice.paid_at)}` : ''}
-                  </span>
+                  {refundedAmount === null ? (
+                    <span className="text-muted-foreground">{t('payment_status_unavailable')}</span>
+                  ) : (
+                    <span className="tabular-nums">
+                      {formatCurrency(refundedAmount, invoice.currency)}
+                      {invoice.paid_at ? ` · ${formatDate(invoice.paid_at)}` : ''}
+                    </span>
+                  )}
                 </DefRow>
               )}
-              {refundPlan?.ok && refundedAmount > 0 && (
+              {refundPlan?.ok && isRefunded && (
                 <DefRow label={t('def_refund_owed')}>
-                  <span className="tabular-nums">{formatCurrency(refundPlan.owed, invoice.currency)}</span>
+                  <span className="tabular-nums">{formatCurrency(refundLedgerAmount(refundPlan, creditBookedOre), invoice.currency)}</span>
                 </DefRow>
               )}
               {convertedFromInvoice && (
