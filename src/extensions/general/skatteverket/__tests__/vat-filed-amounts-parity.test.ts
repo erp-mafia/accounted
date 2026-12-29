@@ -233,10 +233,13 @@ function makeClient(ledger: Ledger) {
     company_settings: { org_number: '5560000000', entity_type: 'aktiebolag' },
   }
   return {
-    rpc: vi.fn().mockResolvedValue({
-      data: { totals: ledger.totals, settlement_shaped_entries: [], source_type_counts: {} },
+    rpc: vi.fn(async (name: string) => ({
+      // No verifikat has a line on 242x.
+      data: name === 'get_entries_with_account_lines'
+        ? []
+        : { totals: ledger.totals, settlement_shaped_entries: [], source_type_counts: {} },
       error: null,
-    }),
+    })),
     from: vi.fn().mockImplementation((table: string) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const b: Record<string, any> = {}

@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import {
   ACCOUNT_RUTA,
   fetchAssetSalesOfPeriod,
+  fetchCustomerAdvancesOfPeriod,
   resolvePeriodDates,
   VAT_ACCOUNTS,
   VAT_SETTLEMENT_NET_ACCOUNTS,
@@ -194,9 +195,13 @@ export const GET = withRouteContext<{ params: Promise<{ ruta: string }> }>(
   // the figure adds the underlag of its moms (fetchAssetSalesOfPeriod). The
   // first page lists every sale of the period, in date order with its lines,
   // also one dated after its last line: the panel reads that page only, and
-  // no account shows the amount. The later pages hold ledger lines alone.
+  // no account shows the amount. The later pages hold ledger lines alone. An
+  // advance from a customer is listed the same way (fetchCustomerAdvancesOfPeriod):
+  // its price waits on 242x, which no ruta reads by number.
   if (rutaKey === 'ruta05' && !cursor) {
-    for (const sale of await fetchAssetSalesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts)) {
+    const assetSales = await fetchAssetSalesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts)
+    const { ofPeriod: advances } = await fetchCustomerAdvancesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts, assetSales)
+    for (const sale of [...assetSales, ...advances]) {
       if (sale.underlag === 0) continue
       lines.push({
         journal_entry_id: sale.id,

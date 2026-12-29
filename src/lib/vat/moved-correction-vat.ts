@@ -75,6 +75,8 @@ export async function movedCorrectionVatWarning(
     entryDate: input.originalDate,
     lines: input.originalLines,
     isOpeningBalance: false,
+    // Only the period is read here: a failed read of the advances must not lose it.
+    withoutAdvances: true,
   })
   if (impact.status === 'not_vat_registered') return null
   const period = impact.status === 'ok' ? impact.vat_period : null

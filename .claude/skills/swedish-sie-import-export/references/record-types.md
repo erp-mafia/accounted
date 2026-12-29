@@ -44,7 +44,7 @@ Complete specification of all SIE4 record types, fields, and rules, per SIE filf
 
 ## Field format rules
 
-- **Quoting**: Double quotes around fields with spaces. Escape internal quotes as `\"`
+- **Quoting**: Any field may stand in double quotes, account numbers, amounts and dates too; only a field with spaces has to (spec 5.7). Read every field without its quotes: `"1930"` is account 1930. Escape internal quotes as `\"`
 - **Empty fields**: Fields are positional. An empty field before a field with a value is written as `""` (`#VER "" "" 20251216 "Porto"`); trailing empty fields may be left out
 - **Dates**: YYYYMMDD. Periods: YYYYMM
 - **Amounts**: Dot decimal separator, max 2 decimals, no plus sign

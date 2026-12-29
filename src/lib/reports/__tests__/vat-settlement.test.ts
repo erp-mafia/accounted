@@ -47,6 +47,8 @@ function makeClient(data: MockData) {
   journalFilters = []
   return {
     rpc: vi.fn().mockImplementation(async (fn: string, params: Record<string, unknown>) => {
+      // No verifikat has a line on 242x.
+      if (fn === 'get_entries_with_account_lines') return { data: [], error: null }
       rpcCalls.push({ fn, params })
       // The seeded ledger is the period's own range (the first read); the
       // look-ahead and look-back over other ranges find nothing here (they

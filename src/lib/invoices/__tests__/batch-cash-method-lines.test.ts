@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { roundOre } from '@/lib/money'
+import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import type { Invoice, InvoiceItem } from '@/types'
-import { buildBatchCashLines, type BatchCashLine } from '../batch-cash-method-guard'
+import { buildBatchCashLines, planBatchCashLines, type BatchCashLine } from '../batch-cash-method-guard'
 
 /**
  * crm#1539: one Bankgiro row of 1 063 kr pays two RUT invoices of a
@@ -158,5 +159,44 @@ describe('buildBatchCashLines (crm#1539)', () => {
     expect(
       buildBatchCashLines([{ kind: 'supplier_invoice', supplier_invoice_id: A, amount: 10 }], ticketInvoices(), 'SEK', 'aktiebolag'),
     ).toEqual({ ok: false, unsupported: 'supplier_invoice' })
+  })
+})
+
+/** Answers as the database does: the row's columns that the select names, and no others. */
+function answerSelected(row: Record<string, unknown>): TableMockResolver {
+  return (chain) => {
+    const select = String(chain.find(({ method }) => method === 'select')?.args[0] ?? '')
+    const names = select.replace(/\([^)]*\)/g, '').split(',').map((name) => name.trim().split(':')[0])
+    return { data: [Object.fromEntries(Object.entries(row).filter(([name]) => names.includes(name)))] }
+  }
+}
+
+describe('planBatchCashLines', () => {
+  it("names a self-billed invoice by the customer's number in its rows, not by a draft tag", async () => {
+    const selfBilled = rutInvoice(A, 800, 200, 0, {
+      invoice_number: null,
+      external_invoice_number: 'S2263',
+      is_self_billed: true,
+      items: [{ ...rutItem(A, 800, 200, 0), deduction_type: null }],
+    })
+    const { supabase } = createTableMockSupabase({
+      transactions: { data: { currency: 'SEK' } },
+      invoices: answerSelected({ ...selfBilled }),
+      companies: { data: { entity_type: 'aktiebolag' } },
+    })
+
+    const plan = await planBatchCashLines(
+      supabase as never,
+      'company-1',
+      'tx-1',
+      [{ kind: 'customer_invoice', invoice_id: A, amount: 1000 }],
+      [{ kind: 'customer_invoice', id: A, invoice_number: 'S2263' }],
+    )
+
+    if (!('cashLines' in plan)) throw new Error('no plan')
+    expect(plan.cashLines[A]!.map((line) => [line.account_number, line.line_description])).toEqual([
+      ['3001', 'Försäljning faktura S2263'],
+      ['2611', 'Utgående moms 25% faktura S2263'],
+    ])
   })
 })

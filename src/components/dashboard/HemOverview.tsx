@@ -31,6 +31,9 @@ import { countThings, countUrgentThings, overviewRows } from './need-model'
 const HemCustomize = dynamic(() => import('./HemCustomize').then((m) => m.HemCustomize), { ssr: false })
 const HemPageDialog = dynamic(() => import('./HemPageDialog').then((m) => m.HemPageDialog), { ssr: false })
 
+/** Which of the blocks connect what fills them (HemConnect), when they are shown. */
+export type HemConnects = Record<'bank' | 'tax_account', boolean>
+
 /** What the server read for Hem as an overview (app/(dashboard)/hem-sections.tsx). */
 export interface HemOverviewData {
   choice: HemBlockChoice
@@ -41,6 +44,9 @@ export interface HemOverviewData {
   claude: 'here' | 'elsewhere' | 'none'
   /** The blocks shown when the page was read, each streaming by itself. */
   blocks: Partial<Record<HemBlockId, ReactNode>>
+  /** The blocks with nothing to show while Kom igång is open (lib/hem/blocks waitingHemBlocks): left out until there is. */
+  waiting: HemBlockId[]
+  connects: HemConnects
   /** There are drafts to go on with (the Fortsätt pane has rows). */
   hasDrafts: boolean
 }
@@ -81,10 +87,10 @@ function useBlockChoice(data: HemOverviewData, companyId: string) {
   const [reading, startReading] = useTransition()
   const newest = useRef<HemBlockChoice | null>(null)
   // The page as it is once a save has been answered, not as it was at the press.
-  const page = useRef({ blocks: data.blocks, reading })
+  const page = useRef({ blocks: data.blocks, waiting: data.waiting, reading })
   useEffect(() => {
-    page.current = { blocks: data.blocks, reading }
-  }, [data.blocks, reading])
+    page.current = { blocks: data.blocks, waiting: data.waiting, reading }
+  }, [data.blocks, data.waiting, reading])
 
   async function store(next: HemBlockChoice) {
     newest.current = next
@@ -107,7 +113,7 @@ function useBlockChoice(data: HemOverviewData, companyId: string) {
     }
     setHeld(next)
     // Also when a reading is under way: it may have begun before this was stored.
-    if (page.current.reading || shownHemBlocks(next).some((id) => page.current.blocks[id] === undefined)) {
+    if (page.current.reading || shownHemBlocks(next).some((id) => page.current.blocks[id] === undefined && !page.current.waiting.includes(id))) {
       startReading(() => router.refresh())
     }
   }
@@ -220,7 +226,8 @@ export function HemOverview({
   incomplete: boolean
   afterHeadline?: ReactNode
   resume?: ReactNode
-  connections?: ReactNode
+  /** The connections still to make, without the ones a block here makes. */
+  connections: (inBlocks: HemConnects) => ReactNode
 }) {
   const t = useTranslations('hem_overview')
   const tHem = useTranslations('hem')
@@ -246,8 +253,14 @@ export function HemOverview({
   const urgentThings = countUrgentThings(rows, todayIso)
   // Nothing booked and nothing waiting: the page leads with getting started.
   const starting = notStarted && rows.length === 0
-  const primary = stepLead(step, tHem, approveHref, tHem('step_prepare_prompt'), handedOff) ?? (starting ? lead : null)
-  const shown = hemBlockRows(shownHemBlocks(choice))
+  const chosen = shownHemBlocks(choice)
+  const shown = chosen.filter((id) => !data.waiting.includes(id))
+  const inBlocks: HemConnects = {
+    bank: data.connects.bank && shown.includes('bank'),
+    tax_account: data.connects.tax_account && shown.includes('tax_account'),
+  }
+  // The bank block is the way to a first row then: one ask, never three on a page.
+  const primary = stepLead(step, tHem, approveHref, tHem('step_prepare_prompt'), handedOff) ?? (starting && !inBlocks.bank ? lead : null)
   const customize = (className?: string) => !data.unread && (
     <Button variant="outline" size="toolbar" className={className} onClick={() => setCustomizing(true)} aria-haspopup="dialog">
       <AdjustmentsHorizontalIcon className="h-4 w-4" aria-hidden />
@@ -284,7 +297,7 @@ export function HemOverview({
             </button>
           </div>
         ) : (
-          starting && clearBody && <div className="mt-1.5 max-w-[560px] text-[13px] text-muted-foreground">{clearBody}</div>
+          starting && clearBody && !inBlocks.bank && <div className="mt-1.5 max-w-[560px] text-[13px] text-muted-foreground">{clearBody}</div>
         )}
         {/* The offers have their link in the line; the other steps are the page's button. */}
         {(step?.kind === 'connect_ai' || step?.kind === 'weekly') && (
@@ -326,9 +339,9 @@ export function HemOverview({
       {(other.length > 0 || data.hasDrafts) && <OtherRows rows={other} todayIso={todayIso} resume={resume} />}
 
       <div className="@container">
-        {shown.length > 0 ? (
+        {chosen.length > 0 ? (
           <div className="grid grid-cols-1 gap-x-12 @2xl:grid-cols-2">
-            {shown.map(({ id, full }) => (
+            {hemBlockRows(shown).map(({ id, full }) => (
               <section key={id} aria-label={t(`block_${id}`)} className={cn('min-w-0 border-t-hairline py-6', full && '@2xl:col-span-2')}>
                 {data.blocks[id] ?? <HemBlockSkeleton id={id} />}
               </section>
@@ -347,7 +360,7 @@ export function HemOverview({
         />
       </div>
 
-      {connections}
+      {connections(inBlocks)}
 
       {customizing && (
         <HemCustomize

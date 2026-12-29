@@ -61,7 +61,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         entry_date: validation.data.entry_date ?? (landing?.target.moved ? landing.target.date : ''),
         description: validation.data.description ?? '',
         lines: validation.data.lines,
-        replaces: original && stornoDate ? { entry_date: stornoDate, lines: original.lines ?? [] } : null,
+        replaces: original && stornoDate ? { id: original.id, entry_date: stornoDate, lines: original.lines ?? [] } : null,
         opening_balance: original?.source_type === 'opening_balance',
       },
       log,
