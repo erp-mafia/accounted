@@ -15,7 +15,10 @@
  * The cheap question comes first: only a booking that names a personbil
  * account pays for the dry run.
  *
- * A check that cannot be made is null, logged: it never stops a booking.
+ * A check that cannot be made is null, logged: it never stops a booking a
+ * person or an integration asked for. The autopilot asks with
+ * personbilVatOfCategorize, which throws, or says that there were no lines to
+ * judge: a row nobody chose to book waits.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { mappingRuleAccount } from '@/lib/bookkeeping/bank-leg'
@@ -42,9 +45,8 @@ export async function personbilVatCategorizeWarning(
   options: CategorizeBookingLinesOptions,
 ): Promise<VoucherWarning | null> {
   try {
-    if (!(await accountsNamed(supabase, companyId, booking)).some(isPersonbilLeaseOrHireAccount)) return null
-    const lines = await categorizeBookingLines(supabase, userId, companyId, transactionId, booking, options)
-    return lines && personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+    const asked = await personbilVatOfCategorize(supabase, userId, companyId, transactionId, booking, options)
+    return asked === 'no_lines' ? null : asked
   } catch (err) {
     options.log.warn('personbil VAT check failed before a category booking (continuing)', {
       transactionId,
@@ -52,6 +54,25 @@ export async function personbilVatCategorizeWarning(
     })
     return null
   }
+}
+
+/**
+ * The same warning, for a caller that must not book when it cannot be read: a
+ * failed check throws, and a booking on a personbil account whose dry run gives
+ * no lines (refused, or nothing to post) is 'no_lines', not a no.
+ */
+export async function personbilVatOfCategorize(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  transactionId: string,
+  booking: CategorizeInput,
+  options: CategorizeBookingLinesOptions,
+): Promise<VoucherWarning | 'no_lines' | null> {
+  if (!(await accountsNamed(supabase, companyId, booking)).some(isPersonbilLeaseOrHireAccount)) return null
+  const lines = await categorizeBookingLines(supabase, userId, companyId, transactionId, booking, options)
+  if (!lines) return 'no_lines'
+  return personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
 }
 
 /**

@@ -30,7 +30,10 @@
  * possible duplicate, an open invoice the row may pay, a closed or locked
  * period, a booking review rule (withoutReview). A line dated in a
  * momsperiod whose declaration is filed is never booked here: that question
- * is a person's (filedPeriodCategorizeWarning).
+ * is a person's (filedPeriodCategorizeWarning). Nor is one that deducts more
+ * than half the moms of a personbil's leasing or hire: whether the exceptions
+ * hold is a person's to say too (personbilVatOfCategorize; a check that fails
+ * or gives no lines leaves the line as well).
  *
  * Undo is the bank line's own Ångra (a storno through the engine; the row
  * goes back to Att bokföra). A booking on the rule's accounts that is
@@ -52,6 +55,7 @@ import { snapshotSuggestions } from '@/lib/suggestion-log/record'
 import { categorizeTransaction, type CategorizeInput } from '@/lib/transactions/categorize-core'
 import { reviewReason } from '@/lib/transactions/direct-booking'
 import { filedPeriodCategorizeWarning } from '@/lib/transactions/filed-vat-categorize'
+import { personbilVatOfCategorize } from '@/lib/transactions/personbil-vat-booking'
 import { AUTOPILOT_GATE_VERSION, lineFitsRule, ruleEarnsAutopilot } from './autopilot-gate'
 import { RULE_AUTOPILOT_ACTOR_LABEL } from './model'
 import { lineCounterparty, readRuleRecentDecisions, type LineTexts } from './track-record'
@@ -137,12 +141,18 @@ export async function autoBookByRule(
       withoutReview: true as const,
       unattended: { basis: 'system_derived' as const, evidence: { rule_id: top.template_id } },
     }
-    const filedVat = await filedPeriodCategorizeWarning(supabase, userId, companyId, tx.id, input, { ...coreOptions, log })
+    // The questions are asked as the booking is made, by the same actor: a sync
+    // an API key started has a ceiling of its own, which would refuse their dry
+    // run and say nothing about the lines the booking posts.
+    const asAutopilot = <T>(run: () => Promise<T>) =>
+      runWithActor({ type: 'system', label: RULE_AUTOPILOT_ACTOR_LABEL, userId, withoutReview: true }, run)
+    const filedVat = await asAutopilot(() => filedPeriodCategorizeWarning(supabase, userId, companyId, tx.id, input, { ...coreOptions, log }))
     if (filedVat) return { booked: false, reason: 'filed_vat_period', templateId }
+    const personbilVat = await asAutopilot(() => personbilVatOfCategorize(supabase, userId, companyId, tx.id, input, { ...coreOptions, log }))
+    if (personbilVat) return { booked: false, reason: personbilVat === 'no_lines' ? 'personbil_vat_unread' : 'personbil_vat', templateId }
 
-    const outcome = await runWithActor(
-      { type: 'system', label: RULE_AUTOPILOT_ACTOR_LABEL, userId, withoutReview: true },
-      () => categorizeTransaction(supabase, userId, companyId, tx.id, input, { ...coreOptions, suggestionSnapshot: snapshot, log }),
+    const outcome = await asAutopilot(() =>
+      categorizeTransaction(supabase, userId, companyId, tx.id, input, { ...coreOptions, suggestionSnapshot: snapshot, log }),
     )
     if (!outcome.ok) return { booked: false, reason: `refused_${outcome.code}`, templateId }
     if (outcome.dryRun) return { booked: false, reason: 'dry_run', templateId }
