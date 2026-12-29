@@ -366,6 +366,66 @@ describe('generateOssUnderlag: the orders it reads', () => {
   })
 })
 
+describe('generateOssUnderlag: more rows than one read answers', () => {
+  /** As PostgREST answers: the asked-for range in id order, and never more than 1000 rows. */
+  const page = (chain: Chain, rows: Array<Record<string, unknown>>) => {
+    const ordered = chain.some((call) => call.method === 'order' && call.args[0] === 'id')
+      ? [...rows].sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      : rows
+    const [from = 0, to = 999] = (chain.find((call) => call.method === 'range')?.args ?? []) as number[]
+    return { data: ordered.slice(from, Math.min(to + 1, from + 1000)) }
+  }
+  const orders = (prefix: string, count: number, link: Record<string, unknown>) =>
+    Array.from({ length: count }, (_, i) => ({
+      ...ORDER, id: `${prefix}${String(i).padStart(5, '0')}`, order_number: `#${prefix}${i}`, journal_entry_id: null, ...link,
+      vat_breakdown: [{ rate: 19, net: 100, tax: 19 }], total: 119, total_tax: 19,
+    }))
+  const dayVoucher = (id: string, count: number) => ({
+    ...ENTRIES[0], id, source_id: null,
+    lines: [
+      { id: `${id}-1`, account_number: '2670', debit_amount: 0, credit_amount: 19 * count },
+      { id: `${id}-2`, account_number: '3106', debit_amount: 0, credit_amount: 100 * count },
+    ],
+  })
+  const read = async (entries: unknown[], linked: Array<Record<string, unknown>>, paged: { entries: Array<Record<string, unknown>>; lines: Array<Record<string, unknown>> } | null = null) => {
+    const { supabase } = createTableMockSupabase({
+      vat_registration_accounts: { data: [] },
+      chart_of_accounts: (chain: Chain) => ({ data: likeArg(chain, 'account_number') === '26%' ? SHARED_CHART.class26 : SHARED_CHART.sales }),
+      webshop_store_settings: { data: [] },
+      'rpc:get_entries_with_account_lines': paged ? { data: null, error: { code: 'PGRST202', message: 'not found' } } : { data: entries },
+      webshop_orders: (chain: Chain) => {
+        for (const link of ['journal_entry_id', 'manually_booked_journal_entry_id']) {
+          const ids = inArg(chain, link)
+          if (ids) return page(chain, linked.filter((order) => ids.includes(order[link])))
+        }
+        return { data: [] }
+      },
+      journal_entries: (chain: Chain) => (chain.some((call) => call.method === 'gte') ? page(chain, paged?.entries ?? []) : { data: [] }),
+      journal_entry_lines: (chain: Chain) => page(chain, paged?.lines ?? []),
+    })
+    return generateOssUnderlag(supabase as never, 'company-1', 2026, 4)
+  }
+
+  it('counts every order of the verifikat it reads together, booked and marked as booked', async () => {
+    const result = await read(
+      [dayVoucher('d1', 1200), dayVoucher('d2', 2100)],
+      [...orders('b', 1200, { journal_entry_id: 'd1' }), ...orders('m', 2100, { manually_booked_journal_entry_id: 'd2' })],
+    )
+    expect(result.rows.map((row) => [row.country, row.order_count, row.vat_sek])).toEqual([['DE', 3300, 62700]])
+    expect(result.totals.vat_sek).toBe(result.ledger_vat_sek)
+    expect(result.warnings).toEqual([])
+  })
+
+  it('reads every line of a verifikat on a database without get_entries_with_account_lines', async () => {
+    const lines = Array.from({ length: 1500 }, (_, i) => ({
+      id: `l${String(i).padStart(5, '0')}`, journal_entry_id: 'v1', account_number: '2670', debit_amount: 0, credit_amount: 1,
+    }))
+    const { lines: _none, ...entry } = dayVoucher('v1', 1)
+    const result = await read([], [], { entries: [{ ...entry, journal_entry_lines: lines.slice(0, 1000) }], lines })
+    expect(result.ledger_vat_sek).toBe(1500)
+  })
+})
+
 describe('generateOssUnderlag: unbooked WooCommerce orders', () => {
   const unbooked = (overrides: Record<string, unknown>) => ({
     ...ORDER,

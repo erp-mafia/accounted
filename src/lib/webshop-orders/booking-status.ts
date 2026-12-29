@@ -18,6 +18,14 @@ export type WebshopOrderBookingStatus =
  */
 export const WEBSHOP_ORDER_CANCELLED_STATUS = 'cancelled'
 
+/**
+ * The row status of a paid order the Shopify or Nyehandel sync holds for
+ * booking by hand (a split payment, a gift card, an unclear payment method).
+ * It is stored with is_paid false, which every booking door refuses, so a
+ * reader who asks whether the customer paid reads this too.
+ */
+export const WEBSHOP_ORDER_HELD_STATUS = 'needs_review'
+
 /** Whether the store reports the order cancelled. Refund rows never are. */
 export function isCancelledInStore(order: Pick<WebshopOrder, 'row_type' | 'status'>): boolean {
   return order.row_type === 'order' && order.status === WEBSHOP_ORDER_CANCELLED_STATUS
