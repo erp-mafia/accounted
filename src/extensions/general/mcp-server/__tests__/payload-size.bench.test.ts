@@ -1192,6 +1192,8 @@ describe('tools/list payload size guard', () => {
     // 2026-12-27: the order and article numbers on
     // gnubok_set_inbox_extracted_data, paid for on the same tool (see the full
     // catalog case). Measured 63 142. Ceiling unchanged.
+    // 2026-12-29: invoice_design_id on the two invoice tools, paid for on the
+    // update tool (shorter field and items descriptions). Ceiling unchanged.
     // 2026-12-30: deduction_amount on the two invoice tools, paid for on the
     // update tool (see the full catalog case). Measured 63 142. Ceiling
     // unchanged.
