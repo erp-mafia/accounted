@@ -1355,9 +1355,8 @@ async function commitIgnoreTransaction(
       return { data: { skattekonto_transaction_id: result.external_id, is_ignored: result.is_ignored } }
     } catch (err) {
       if (!(err instanceof SkattekontoLinkError)) {
-        // A failed read of the row changed nothing: the proposal stays
-        // pending instead of being used up. (A failed update is
-        // SkattekontoLinkError LINK_RACE, rethrown below.)
+        // A failed read or write of the row: the same approval can be given
+        // again, so the proposal stays pending instead of being used up.
         if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
           return readFailureKeepsPending(err, companyId, 'skattekonto_transactions')
         }
@@ -7350,6 +7349,11 @@ async function commitReconciliationMatch(
     log.error('reconciliation pairs skipped on a failed call', { pendingOperationId: committingOperationId(), companyId, accountKey, failed })
   }
   if (result.applied.length + settled.length === 0) {
+    // Nothing is linked, and only because the database did not answer: the
+    // same approval can be given again.
+    if (result.skipped.length > 0 && result.skipped.every((pair) => pair.code === 'TRANSIENT_ERROR')) {
+      return readFailureKeepsPending(new Error(result.skipped[0].message), companyId, 'reconciliation_match')
+    }
     return {
       error: nothingLinked(result.skipped),
       errorCode: result.skipped[0]?.code,
@@ -7387,7 +7391,13 @@ async function commitReconciliationUnmatch(
     if (!result) return { error: `Unknown account_key ${accountKey}`, status: 404 }
     return { data: { account_key: accountKey, ...result } }
   } catch (err) {
-    if (!(err instanceof SkattekontoLinkError)) return caughtFailure(err, 500)
+    if (!(err instanceof SkattekontoLinkError)) {
+      // As for the match above: the same approval can be given again.
+      if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
+        return readFailureKeepsPending(err, companyId, 'reconciliation_unmatch')
+      }
+      return caughtFailure(err, 500)
+    }
     const error = skipMessage(err.message)
     if (error !== err.message) {
       log.error('reconciliation link not removed: the call failed', err, { pendingOperationId: committingOperationId(), companyId, accountKey })
