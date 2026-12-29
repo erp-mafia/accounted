@@ -27,7 +27,7 @@ const CARD_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan 
 const CARD_ADMIN_MESSAGE_EN = 'Only the company\'s owner or an administrator can book an account of the bank connection as a company card.'
 
 /** Owner or admin, as for a card added by hand (./manage.ts): the refusal, or null. */
-export async function requireCardDecision(ctx: OperationContext): Promise<Failure | null> {
+export async function requireCardDecision(ctx: Pick<OperationContext, 'supabase' | 'companyId' | 'userId'>): Promise<Failure | null> {
   const denied = await requireCompanyAdmin(ctx, CARD_ADMIN_MESSAGE)
   return denied ? { ...denied, messageEn: CARD_ADMIN_MESSAGE_EN } : null
 }

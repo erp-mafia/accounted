@@ -1507,8 +1507,7 @@ export const enableBankingExtension: Extension = {
           )
         }
         if (newCards.length > 0) {
-          const cardCtx = { supabase, companyId, userId: ctx.userId, log }
-          let refused = await requireCardDecision(cardCtx)
+          let refused = await requireCardDecision({ supabase, companyId, userId: ctx.userId })
           for (const { account, ledger } of newCards) {
             refused ??= refuseNewCardAtConnect({ connectionId: connection.id, account, ledger, rows: cashRows })
           }
