@@ -24,6 +24,12 @@
 --     account again still has its card fields cleared. Everything else is
 --     the definition of 20261213190000, unchanged.
 --
+--   cash_accounts_card_numbers_admin_only (new trigger)
+--     Which cards pay from an account decides which account their receipts
+--     name, and the application lets an owner or admin alone set it. An
+--     end-user session that writes the table directly is held to the same
+--     rule, as cash_accounts_card_admin_only holds the other card fields.
+--
 -- Same signature, so CREATE OR REPLACE keeps the grants. Schema only, no data
 -- UPDATE.
 --
@@ -296,5 +302,41 @@ BEGIN
     'yielded', v_yielded);
 END;
 $function$;
+
+-- public.cash_accounts_card_numbers_admin_only: the owner/admin rule for the
+-- card numbers of any account.
+CREATE FUNCTION public.cash_accounts_card_numbers_admin_only()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path = ''
+AS $$
+DECLARE
+  v_changed boolean;
+BEGIN
+  -- Only an end-user session is held here, as in
+  -- cash_accounts_card_admin_only: the service role, pg_cron and migrations
+  -- pass, and the application asks for the role before it writes through them.
+  IF auth.uid() IS NULL OR pg_trigger_depth() > 1 THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    v_changed := NEW.card_last4 IS NOT NULL;
+  ELSE
+    v_changed := NEW.card_last4 IS DISTINCT FROM OLD.card_last4;
+  END IF;
+  IF v_changed AND NOT public.user_is_company_admin(NEW.company_id) THEN
+    RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY' USING ERRCODE = '42501',
+      HINT = 'Only an owner or admin sets which cards pay from an account.';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.cash_accounts_card_numbers_admin_only() FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER cash_accounts_card_numbers_admin_only
+  BEFORE INSERT OR UPDATE OF card_last4
+  ON public.cash_accounts
+  FOR EACH ROW EXECUTE FUNCTION public.cash_accounts_card_numbers_admin_only();
 
 NOTIFY pgrst, 'reload schema';
