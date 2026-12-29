@@ -275,6 +275,25 @@ describe('commitAnnualPostings', () => {
     })
   })
 
+  // Answered as any other posted verifikat, it said not to do it again, and
+  // the assets after it were never booked.
+  it('says to run it again for the rest when the first asset itself was posted and not read back', async () => {
+    listAssets.mockResolvedValue([makeAsset('a1', 'Maskin'), makeAsset('a2', 'Truck')])
+    commitAssetDepreciation.mockRejectedValueOnce(
+      new BookkeepingDatabaseError('fetch_asset_depreciation_entry', 'fetch failed', undefined, 'je-1'),
+    )
+
+    await expect(commitAnnualPostings(makeSupabase().supabase, 'co', 'user-1', 'period-1')).rejects.toMatchObject({
+      message: 'Redan bokfört: avskrivningen på Maskin. Det ska inte bokföras igen. Kör om för resten.',
+      postedIds: { depreciation_a1: 'je-1' },
+    })
+  })
+
+  it('ends the reason with a full stop when it has none', async () => {
+    const err = await stopAtThird(Object.assign(new Error('Räkenskapsåret är låst'), { code: 'P0001' }))
+    expect((err as Error).message).toMatch(/Dator: [^]*[^.]\. Kör om för resten\.$/)
+  })
+
   it('honours the assetIds filter', async () => {
     listAssets.mockResolvedValue([makeAsset('a1', 'Maskin'), makeAsset('a2', 'Truck')])
     commitAssetDepreciation.mockResolvedValueOnce(posted('je-2', 'sched-2'))

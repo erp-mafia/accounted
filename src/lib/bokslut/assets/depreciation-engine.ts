@@ -791,7 +791,8 @@ interface PostedDepreciation {
 }
 
 /**
- * An asset failed after others had their verifikat posted. Each of those
+ * The batch stopped with verifikat posted: an asset failed after others had
+ * theirs, or its own was posted and could not be read back. Each of them
  * stands on its own, so the answer names them and why the rest was not
  * booked. Running it again is safe: an asset that is posted is skipped.
  */
@@ -810,7 +811,8 @@ export class DepreciationPartlyPostedError extends Error {
     const vouchers = posted.map((p) => formatVoucher(p.entry))
     const sv = [...vouchers, ...(alsoPosted ? [`avskrivningen på ${failed.name}`] : [])].join(', ')
     const en = [...vouchers, ...(alsoPosted ? [`the depreciation of ${failed.name}`] : [])].join(', ')
-    const whySv = alsoPosted ? '' : ` Avskrivningarna avbröts vid ${failed.name}: ${thrownRefusal(cause).error}`
+    const reason = thrownRefusal(cause).error
+    const whySv = alsoPosted ? '' : ` Avskrivningarna avbröts vid ${failed.name}: ${/[.!?]$/.test(reason) ? reason : `${reason}.`}`
     const whyEn = alsoPosted ? '' : ` The depreciation stopped at ${failed.name}: ${thrownReason(cause)}.`
     super(`Redan bokfört: ${sv}. Det ska inte bokföras igen.${whySv} Kör om för resten.`)
     this.messageEn = `Already posted: ${en}. Do not book them again.${whyEn} Run it again for the rest.`
@@ -830,7 +832,7 @@ export class DepreciationPartlyPostedError extends Error {
  * Skips assets that already have a posted schedule för this period: the
  * unique constraint would block them, and silently skipping is more useful
  * than throwing. Returns the list of (asset_id, schedule, entry) tuples; a
- * failure after the first of them throws DepreciationPartlyPostedError.
+ * failure with a verifikat posted throws DepreciationPartlyPostedError.
  */
 export async function commitAnnualPostings(
   supabase: SupabaseClient,
@@ -930,7 +932,8 @@ export async function commitAnnualPostings(
         skipped.push({ assetId: item.asset.id, reason: error.reason })
         continue
       }
-      if (posted.length > 0) throw new DepreciationPartlyPostedError(posted, item.asset, error)
+      const itselfPosted = error instanceof BookkeepingDatabaseError && error.postedEntryId !== undefined
+      if (posted.length > 0 || itselfPosted) throw new DepreciationPartlyPostedError(posted, item.asset, error)
       throw error
     }
   }

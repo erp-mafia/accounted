@@ -185,7 +185,7 @@ import { jobDatabaseError, requestSIEJobAction, submitSIEJob } from '@/lib/impor
 import { commitAnnualPostings, DepreciationPartlyPostedError } from '@/lib/bokslut/assets/depreciation-engine'
 import { postValueAdjustment } from '@/lib/bokslut/assets/value-adjustment-service'
 import { replaceAssetComponent } from '@/lib/bokslut/assets/component-service'
-import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
+import { AccountsNotInChartError, BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { fiscalPeriodNotFound } from '@/lib/bookkeeping/fiscal-period-row'
 import { createSupplierCreditNoteEntry } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { categorizeMatchedTransaction } from '@/lib/transactions/categorize-core'
@@ -992,6 +992,25 @@ describe('commitPendingOperation: post_annual_depreciation', () => {
       status: 'failed_partial',
       result_data: { error: result.error, posted_ids: { 'depreciation_asset-1': 'je-1' } },
     })
+  })
+
+  // Approved again it skips every asset that is posted, so nothing is booked twice.
+  it('waits for the accounts to be activated also when some assets are posted', async () => {
+    vi.mocked(commitAnnualPostings).mockRejectedValueOnce(
+      new DepreciationPartlyPostedError(
+        [{ assetId: 'asset-1', entry: { id: 'je-1', voucher_series: 'A', voucher_number: 7 } as never, scheduleId: 'sch-1' }],
+        { id: 'asset-2', name: 'Truck' },
+        new AccountsNotInChartError(['7834']),
+      ),
+    )
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // back to pending
+    const op = makePendingOp({ operation_type: 'post_annual_depreciation', params: { fiscal_period_id: 'fp-1' } })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result).toMatchObject({ code: 'ACCOUNTS_NOT_IN_CHART', account_numbers: ['7834'], operation_status: 'pending' })
   })
 
   it('surfaces engine errors (e.g. locked period) as a failed commit', async () => {

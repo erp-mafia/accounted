@@ -4961,6 +4961,16 @@ async function commitPostAnnualDepreciation(
     }
   } catch (err) {
     if (err instanceof DepreciationPartlyPostedError) {
+      // The dispatcher hands the proposal back for these, as when nothing was
+      // posted yet: approved again it skips every asset that is posted.
+      const { cause } = err
+      if (
+        cause instanceof AccountsNotInChartError ||
+        cause instanceof BookingReviewRequiredError ||
+        cause instanceof BookingReviewLimitError
+      ) {
+        throw cause
+      }
       throw new PartialCommitError(err.message, err.postedIds, err.cause, err.messageEn)
     }
     return failUnlessBookkeepingError(err, 400)
