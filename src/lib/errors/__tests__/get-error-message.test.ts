@@ -263,6 +263,21 @@ describe('getErrorMessage: a verifikat posted before something after it failed',
     expect(getErrorMessage(body, { locale: 'en' })).toBe(`${entry.message_en} The voucher is A7.`)
   })
 
+  it('names it when the error itself is given', () => {
+    const error = new BookkeepingDatabaseError('post_reversal_entry', 'fetch failed', undefined, 'je-1', 'A7')
+
+    expect(getErrorMessage(error, { locale: 'sv' })).toBe(`${entry.message_sv} Verifikationen är A7.`)
+    expect(getErrorMessage(error, { locale: 'en' })).toBe(`${entry.message_en} The voucher is A7.`)
+  })
+
+  // The browser has the registry's sentences only a moment after the page.
+  it('is answered with the sentence itself, for a page that does not have the registry yet', async () => {
+    const error = new BookkeepingDatabaseError('post_reversal_entry', 'fetch failed', undefined, 'je-1', 'A7')
+    const body = await bookkeepingErrorResponse(error)!.json()
+
+    expect(body.error).toMatchObject({ message: entry.message_sv, message_en: entry.message_en })
+  })
+
   it('says it without a number when none is known', async () => {
     const error = new BookkeepingDatabaseError('post_reversal_entry', 'fetch failed', undefined, 'je-1')
     const body = await bookkeepingErrorResponse(error)!.json()

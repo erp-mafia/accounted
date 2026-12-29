@@ -2290,11 +2290,15 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
     // A refusal the database raised on purpose answers with its code's
     // registry status: 409 for a conflict or the bank-booking guard, 400 for
     // a lock (PERIOD_LOCKED, as the doors that check the lock first answer).
+    // For a verifikat that stands, the sentence goes with it in both
+    // languages: a page names the voucher in it before it has the registry.
+    const posted = err.postedEntryId ? getErrorEntry(err.code) : undefined
     return NextResponse.json(
       {
         error: {
           code: err.code,
-          message: err.message,
+          message: posted?.message_sv ?? err.message,
+          ...(posted ? { message_en: posted.message_en } : {}),
           details: {
             operation: err.operation,
             ...(err.postedEntryId ? { journal_entry_id: err.postedEntryId } : {}),

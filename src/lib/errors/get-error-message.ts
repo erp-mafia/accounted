@@ -923,14 +923,14 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
         structured.code === 'VOUCHER_POSTED_THEN_FAILED' ||
         structured.code === 'PAYMENT_ALREADY_RECORDED'
       ) {
-        const voucher = (structured.details as { voucher?: unknown } | undefined)?.voucher
-        // The engine's error comes with its own English as the message: the
-        // registry's sentence is the one to name it in.
-        const { message, message_en } =
-          structured.code === 'VOUCHER_POSTED_THEN_FAILED'
-            ? { message: getErrorEntry(structured.code)?.message_sv, message_en: getErrorEntry(structured.code)?.message_en }
-            : structured
-        const sentence = locale === 'en' ? message_en : message
+        // postedVoucher: the engine's error itself, spread into details above.
+        const named = structured.details as { voucher?: unknown; postedVoucher?: unknown } | undefined
+        const voucher = named?.voucher ?? named?.postedVoucher
+        // The engine's error has its own English as the message: the sentence
+        // is the registry's, or the server's until the registry is here.
+        const entry = structured.code === 'VOUCHER_POSTED_THEN_FAILED' ? getErrorEntry(structured.code) : undefined
+        const sentence =
+          locale === 'en' ? (entry?.message_en ?? structured.message_en) : (entry?.message_sv ?? structured.message)
         if (typeof voucher === 'string' && typeof sentence === 'string' && !sentence.includes(voucher)) {
           return locale === 'en' ? `${sentence} The voucher is ${voucher}.` : `${sentence} Verifikationen är ${voucher}.`
         }
