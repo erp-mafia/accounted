@@ -5,7 +5,7 @@ import { insertAuthUser, insertCompany, insertCompanyMember, insertFiscalPeriod,
 import { getPool, withUserContext } from '@/tests/pg/setup'
 
 /**
- * Covers 20261229062811_match_batch_allocate_cash_installments: a deposit
+ * Covers 20261229155351_match_batch_allocate_cash_installments: a deposit
  * that pays a whole unbooked kontantmetoden invoice and one installment of
  * another. The installment is an allocation with cash_paid_before, its lines
  * are its share of the sale, and its payment row keeps what it booked.

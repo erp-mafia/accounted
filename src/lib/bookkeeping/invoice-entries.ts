@@ -761,7 +761,7 @@ export type PriorCashRecognitionResult =
 
 /**
  * What match_batch_allocate leaves on the payment row of an installment it
- * booked (invoice_payments.cash_installment, 20261229062811): the net credit
+ * booked (invoice_payments.cash_installment, 20261229155351): the net credit
  * per account of this invoice's rows in the samlingsverifikat, and which
  * verifikat that was.
  */

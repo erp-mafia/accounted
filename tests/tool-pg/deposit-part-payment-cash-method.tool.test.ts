@@ -16,12 +16,12 @@ vi.mock('@/lib/supabase/server', async () => {
 })
 
 import { reverseEntry } from '@/lib/bookkeeping/engine'
+import { createLogger } from '@/lib/logger'
 import { settleInvoicePayment, type SettleInvoicePaymentParams } from '@/lib/invoices/settle-invoice-payment'
 import { matchTransactionBatch } from '@/lib/transactions/match-batch'
 import { insertCashAccount, insertTransaction, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
-import { contextOf } from './lost-answer'
 
 const DAY = '2026-03-10'
 const supabase = createToolPgClient()
@@ -65,7 +65,7 @@ async function company() {
     const amount = Math.round(pays.reduce((sum, [, paid]) => sum + paid, 0) * 100) / 100
     const txId = await insertTransaction({ companyId, userId, amount, date: DAY, description: 'Bankgiro', cashAccountId })
     const allocations = pays.map(([invoice_id, paid]) => ({ kind: 'customer_invoice' as const, invoice_id, amount: paid }))
-    return matchTransactionBatch(contextOf(c, supabase), txId, { allocations })
+    return matchTransactionBatch({ ...c, supabase, log: createLogger('test/deposit') }, txId, { allocations })
   }
   const booked = async (pays: Parameters<typeof deposit>[0]) => {
     const outcome = await deposit(pays)

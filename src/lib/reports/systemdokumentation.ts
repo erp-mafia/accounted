@@ -634,7 +634,7 @@ export async function loadSystemdokumentationFacts(
     required<{ id: string }>('verifikationer', supabase.from('journal_entries').select('id').eq('company_id', companyId).eq('source_type', 'counterparty_setoff').neq('status', 'draft').limit(1)),
     // A part payment in a deposit stands in a samlingsverifikat, whose text
     // does not say so: its payment row does. Optional: a database without the
-    // column (20261229062811) has none.
+    // column (20261229155351) has none.
     optional<{ id: string }>(
       companyId,
       'invoice_payments.cash_installment',

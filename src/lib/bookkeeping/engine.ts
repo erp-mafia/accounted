@@ -2989,7 +2989,7 @@ export interface MatchBatchAllocationInput {
   /**
    * The allocations exactly as match_batch_allocate takes them. One installment
    * of an unbooked kontantmetoden invoice carries cash_paid_before (migration
-   * 20261229062811); a database without it refuses the allocation.
+   * 20261229155351); a database without it refuses the allocation.
    */
   allocations: unknown[]
   /**
