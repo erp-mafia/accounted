@@ -188,8 +188,8 @@ function enqueueHotPath(
   enqueue({ data: prefs }) // extension_data prefs
   enqueue({ data: paid }) // rpc get_paid_invoice_days
   enqueue({ data: supplierRows }) // rpc get_kpi_supplier_invoices
-  enqueue({ data: aggPayload() }) // rpc get_kpi_report_aggregates
   enqueue({ data: prior }) // rpc compute_prior_opening_balances
+  enqueue({ data: aggPayload() }) // rpc get_kpi_report_aggregates
 }
 
 function kpiRequest(searchParams: Record<string, string> = { period_id: 'period-1' }) {

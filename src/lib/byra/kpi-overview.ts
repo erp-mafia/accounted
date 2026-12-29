@@ -5,12 +5,13 @@
  * cross-membership READ that RLS already allows via user_company_ids().
  * Per client company the numbers come from the get_kpi_report_aggregates
  * RPC (SECURITY INVOKER, one SQL pass per fiscal period; the same fast
- * path the in-company KPI route uses), so nothing here scans journal
- * lines through PostgREST.
+ * path the in-company KPI route uses), so nothing here scans a year's
+ * journal lines through PostgREST.
  *
- * One RPC call per (company, fiscal period): with the byrå scale this is
- * designed for (~10 clients, 1-2 periods per range) that is a couple of
- * dozen parallel round trips. Past ~15 clients the right move is a new
+ * One RPC call per (company, fiscal period), and for a current year that
+ * points at no IB verifikat what it opens on (fetchKpiLedger): with the byrå
+ * scale this is designed for (~10 clients, 1-2 periods per range) that is a
+ * couple of dozen round trips. Past ~15 clients the right move is a new
  * RPC taking uuid[] (see DECISIONS.md).
  */
 
