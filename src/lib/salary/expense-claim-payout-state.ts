@@ -89,10 +89,11 @@ export interface WithClaimVerifikat {
 
 /**
  * Whether a claim's own verifikat is reversed: the storno took the debt back,
- * so nothing is owed on the claim and no way of paying it takes it. The
- * database asks the same before a payout, a bank payment and a link to a
- * booked verifikat (create_expense_payout_batch,
- * create_expense_payout_payment_order, expense_payout_link_verdict).
+ * so nothing is owed on the claim. The database asks the same before a payout,
+ * a bank payment and a link to a booked verifikat
+ * (create_expense_payout_batch, create_expense_payout_payment_order,
+ * expense_payout_link_verdict). Only a claim that is on a payslip already is
+ * still settled when the salary run is booked: the salary may be paid.
  */
 export function claimVerifikatReversed(claim: WithClaimVerifikat): boolean {
   const entry = one(claim.entry)

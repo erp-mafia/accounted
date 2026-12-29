@@ -731,7 +731,7 @@ async function previewPayout(
 
 function payoutFailure(
   ctx: OperationContext,
-  result: { code: CreatePayoutBatchFailureCode; detail?: string; error?: unknown },
+  result: { code: CreatePayoutBatchFailureCode; detail?: string; details?: Record<string, unknown>; error?: unknown },
 ): Failure {
   // An RPC exception (a period-lock or lock-date trigger) keeps its own
   // error, so the doors classify it (PERIOD_LOCKED, ...) instead of a 500.
@@ -742,7 +742,7 @@ function payoutFailure(
   if (code === 'EXPENSE_PAYOUT_FAILED') {
     ctx.log.error('expense payout failed', new Error(result.detail ?? result.code))
   }
-  return { ok: false, code }
+  return { ok: false, code, ...(result.details ? { details: result.details } : {}) }
 }
 
 /** The company pays one person back for N of their registered claims. */

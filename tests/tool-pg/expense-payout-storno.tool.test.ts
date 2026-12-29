@@ -144,8 +144,8 @@ describe('a claim whose own verifikat is reversed', () => {
 
     const input = { claim_ids: [id, stands], payout_date: '2026-03-31', cash_account: '1930' }
     const ctx = { supabase, companyId, userId, log: createLogger('test') }
-    const refused = { ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND' }
-    expect(await recordExpensePayout(ctx, input, { dryRun: true })).toEqual({ ...refused, details: { claim_id: id } })
+    const refused = { ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND', details: { claim_id: id } }
+    expect(await recordExpensePayout(ctx, input, { dryRun: true })).toEqual(refused)
     expect(await recordExpensePayout(ctx, input)).toEqual(refused)
     expect(await claims([id, stands])).toEqual([OPEN, OPEN])
     expect(await owed()).toBe(before)
