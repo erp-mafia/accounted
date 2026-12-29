@@ -55,19 +55,29 @@ interface StoredRole {
   companyStatus?: unknown
 }
 
+/** The signers a "var för sig" clause may list for the deputies in it to count, as Bolagsverket writes them. */
+const DEPUTY_SIGNERS: ReadonlySet<string> = new Set(['suppleanten', 'suppleanterna'])
+const OTHER_SIGNERS: ReadonlySet<string> = new Set(['ledamoten', 'ledamöterna', 'externa firmatecknaren', 'externa firmatecknarna'])
+
 /**
  * Whether a company's registered firmateckning lets its deputies sign alone.
  * Bolagsverket writes one clause per rule, run together, with ">" before each
- * signer: "Firman tecknas av styrelsen Firman tecknas var för sig av >ledamoten
- * >suppleanten". Only a "var för sig" clause that lists the deputies as they
- * are counts: a deputy who signs with someone else (8 kap. 39 §), one deputy
- * singled out by name and any wording not known here prove nothing.
+ * signer or "/" where a line ended: "Firman tecknas av styrelsen Firman tecknas
+ * var för sig av >ledamoten >suppleanten". Only a "var för sig" clause that
+ * lists the deputies, and nothing but signers known here, counts. Anything else
+ * in it may bind the deputy to another signer (8 kap. 39 §: "ledamöterna eller
+ * en av dem i förening med >suppleanten"), so it proves nothing.
  */
 function deputySignsAlone(signatureDescription: unknown): boolean {
   if (typeof signatureDescription !== 'string') return false
   return signatureDescription.split(/(?=Firman tecknas|Dessutom har)/).some((clause) => {
-    const [rule, ...signers] = clause.split('>').map((part) => part.replace(/\s+/g, ' ').trim().replace(/\.$/, ''))
-    return rule === 'Firman tecknas var för sig av' && signers.some((signer) => signer === 'suppleanten' || signer === 'suppleanterna')
+    const [rule, ...parts] = clause.split(/[>/]/).map((part) => part.replace(/\s+/g, ' ').trim().replace(/\.$/, ''))
+    const signers = parts.filter(Boolean)
+    return (
+      rule === 'Firman tecknas var för sig av' &&
+      signers.some((signer) => DEPUTY_SIGNERS.has(signer)) &&
+      signers.every((signer) => DEPUTY_SIGNERS.has(signer) || OTHER_SIGNERS.has(signer))
+    )
   })
 }
 
