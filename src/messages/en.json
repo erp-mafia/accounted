@@ -15723,6 +15723,8 @@
     "validation_quantity_positive": "The quantity must be above 0",
     "validation_received_date_required": "Date received is required",
     "from_inbox_note": "Filled in from the document in the Inbox. Check the customer and the details against the document.",
+    "from_inbox_note_only_customer": "Filled in from the document in the Inbox. The customer is preselected because every self-billing invoice so far comes from them. Check the customer and the details against the document.",
+    "from_inbox_note_only_customer_other_name": "Filled in from the document in the Inbox. The customer is preselected because every self-billing invoice so far comes from them. The document says {name}: check that it is the same customer, and the details against the document.",
     "from_inbox_note_pick_customer": "Filled in from the document in the Inbox. Choose the customer who issued the self-billing invoice and check the details against the document.",
     "from_inbox_open_document": "Show the document",
     "inbox_link_failed_title": "The document was not attached",
