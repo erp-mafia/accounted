@@ -5549,7 +5549,8 @@ export interface WebshopOrder {
    * Nyehandel and api order rows (null on the other platforms' rows, on refund rows and on
    * rows synced before it was stored). A customer that the create-invoice
    * route creates from the order gets it when VIES confirms it
-   * (orderBuyerVatNumber).
+   * (orderBuyerVatNumber), and one already in the register without a number
+   * when the call asks for it (orderVatNumberForCard).
    */
   customer_vat_number: string | null
   /**

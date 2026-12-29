@@ -3407,6 +3407,12 @@ export const CreateInvoiceFromWebshopOrderSchema = z.object({
    * sale and its VAT land on the day the customer paid.
    */
   paid_at_issue: z.boolean().optional(),
+  /**
+   * The buyer's VAT number from the checkout on the customer's card. True:
+   * also on a customer already in the register who has none. False: on no
+   * card. Omitted: only on a customer this call creates.
+   */
+  fill_customer_vat_number: z.boolean().optional(),
 })
 
 /**
