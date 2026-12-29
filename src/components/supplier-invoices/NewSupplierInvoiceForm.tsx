@@ -32,6 +32,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { exceedsHostedUploadLimit } from '@/lib/documents/upload-size'
 import { postDocumentForm, uploadViaSignedUrl } from '@/lib/documents/direct-upload'
 import { INBOX_UPLOAD_ACCEPT, isAllowedInboxFile } from '@/lib/documents/upload-types'
+import { withContentType } from '@/lib/documents/picked-file'
 import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import {
   invoiceTotalsCrosscheck,
@@ -2071,15 +2072,18 @@ export default function NewSupplierInvoiceForm({
     }
   }
 
-  async function handleUnderlagFile(file: File) {
-    const uploadKey = `underlag-${Date.now()}`
-    const entry: UploadedFile = {
-      file,
+  async function handleUnderlagFile(picked: File) {
+    const row: UploadedFile = {
+      file: picked,
       status: 'uploading',
-      fileName: file.name,
-      fileSize: file.size,
-      uploadKey,
+      fileName: picked.name,
+      fileSize: picked.size,
+      uploadKey: `underlag-${Date.now()}`,
     }
+    // Listed before the file is read: the form is not saved without it meanwhile.
+    setDocumentFiles([row])
+    const file = await withContentType(picked)
+    const entry: UploadedFile = { ...row, file }
     if (!isAllowedInboxFile(file)) {
       setDocumentFiles([{ ...entry, status: 'error', error: t('underlag_unsupported_type') }])
       return
