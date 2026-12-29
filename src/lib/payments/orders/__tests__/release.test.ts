@@ -1,19 +1,23 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import type { ProviderPaymentState } from '@/lib/payments/initiation/provider'
-import { followPayment } from '../release'
+import { cancelAndRelease, followPayment } from '../release'
 import type { PaymentOrderBatchRow, PaymentOrderRow } from '../types'
-import { batch, eventsTable, holdSigning, order, rowsTable, waitingOrder, type HistoryEvent } from './fixtures'
+import { batch, eventsTable, fakeProvider, holdSigning, order, rowsTable, waitingOrder, type HistoryEvent } from './fixtures'
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
 const actor = { userId: null, log: log as never }
-const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+/** The clock stands still: the cases are made when the file is read, and one that runs seconds later has not aged. */
+const NOW = Date.parse('2026-12-29T12:00:00Z')
+const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
 
 let db: ReturnType<typeof createTableMockSupabase>
 beforeEach(() => {
+  vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
   vi.clearAllMocks()
   db = createTableMockSupabase()
 })
+afterEach(() => vi.useRealTimers())
 
 const RCVD: ProviderPaymentState = { providerStatus: 'RCVD', status: 'submitted', messages: [] }
 const PDNG: ProviderPaymentState = { providerStatus: 'PDNG', status: 'submitted', messages: [] }
@@ -89,6 +93,7 @@ describe('followPayment, of a payment that a stopped signing kept', () => {
     { when: 'the bank has rejected it', bank: RJCT, history: stopped(CANCELLED, 3), reason: CANCELLED },
     { when: 'the bank has cancelled it', bank: CANC, history: stopped('DAILY_PAYMENT_LIMIT_EXCEEDED', 3), reason: 'DAILY_PAYMENT_LIMIT_EXCEEDED' },
     { when: 'the bank has rejected it with how its signing failed', bank: rejectedFor('SIGNING_SESSION_EXPIRED'), history: stopped('SIGNING_SESSION_EXPIRED', 3), reason: 'SIGNING_SESSION_EXPIRED' },
+    { when: 'the bank has rejected it with the same word that its signing failed with, which says nothing of either', bank: rejectedFor('BANK_SERVICE_UNAVAILABLE'), history: stopped('BANK_SERVICE_UNAVAILABLE', 3), reason: 'BANK_SERVICE_UNAVAILABLE' },
     { when: 'the bank has rejected it, a moment after a stop without a reason', bank: RJCT, history: stopped('RAW', 0.5), reason: 'RAW' },
     { when: 'the bank has rejected it because the person cancelled', bank: rejectedFor('PAYMENT_PSU_CANCELLED'), history: stopped('SCA_FAILED', 1), reason: 'SCA_FAILED' },
     { when: 'the bank has rejected it, though nobody knows how its BankID ended', bank: RJCT, history: neverHeardOf('unreadable'), signing: { signing_started_at: ago(700) }, reason: 'SIGNING_EXPIRED' },
@@ -110,18 +115,27 @@ describe('followPayment, of a payment that a stopped signing kept', () => {
     { when: 'Accounted asked to cancel it for a closed invoice, which the database reads again', bank: RCVD, history: [sent(60), ...stopped(CANCELLED, 40), askedToCancel(20, { source: 'invoice_closed' })], signing: { signing_started_at: ago(45) }, reason: CANCELLED },
     { when: 'it pays tax and stopped less than a day ago', bank: RCVD, history: stopped(CANCELLED, 60), signing: AN_HOUR_AGO, order: TAX, reason: CANCELLED },
     {
+      when: 'it is a manual payment, and one made before its BankID has been signed since: that one was ordered beside it',
+      bank: RCVD,
+      history: stopped(CANCELLED, 60),
+      signing: AN_HOUR_AGO,
+      order: MANUAL,
+      others: [{ made: 62, status: 'accepted', submitted_at: ago(30), signed_at: ago(29) }],
+      reason: CANCELLED,
+    },
+    {
       when: 'it pays tax, and what was made since then pays something else or came to nothing',
       bank: RCVD,
       history: stopped(CANCELLED, 60),
       signing: AN_HOUR_AGO,
       order: TAX,
-      others: [{ made: 61 }, { made: 59, status: 'cancelled' }, { made: 58, status: 'rejected' }, { made: 57, purpose: 'supplier_invoice' }, { made: 56, company_id: 'company-2' }],
+      others: [{ made: 62 }, { made: 59, status: 'cancelled' }, { made: 58, status: 'rejected' }, { made: 57, purpose: 'supplier_invoice' }, { made: 56, company_id: 'company-2' }],
       reason: CANCELLED,
     },
     { when: 'it is a manual payment, and another was made to somebody else', bank: RCVD, history: stopped(CANCELLED, 60), signing: AN_HOUR_AGO, order: MANUAL, others: [{ made: 5, payee_bankgiro: '53016226' }], reason: CANCELLED },
     { when: 'it pays an invoice, whatever else is paid to the same account', bank: RCVD, history: stopped(CANCELLED, 60), signing: AN_HOUR_AGO, others: [{ made: 5 }], reason: CANCELLED },
     {
-      when: 'it pays tax, and an older payment was only added to before it stopped, or moved to another day since',
+      when: 'it pays tax, and an older payment was only added to before its BankID, or moved to another day since',
       bank: RCVD,
       history: [edited('other-0', 'amount_added', 90), edited('other-0', 'date', 30), { ...edited('other-0', 'amount_added', 30), company_id: 'company-2' }, ...stopped(CANCELLED, 60)],
       signing: AN_HOUR_AGO,
@@ -131,6 +145,13 @@ describe('followPayment, of a payment that a stopped signing kept', () => {
     },
     { when: 'it was refused before its BankID less than a day ago', bank: CANC, history: [kept('PSU_RIGHTS_MISSING', 23 * 60)], signing: refusedAtStart(23 * 60), reason: 'PSU_RIGHTS_MISSING' },
     { when: 'the call that stopped its signing never got to ask the bank to cancel it', bank: RCVD, history: [ended(CANCELLED, 5)], signing: { signing_started_at: ago(6) }, reason: CANCELLED },
+    {
+      when: 'the bank took no other BankID on it an hour ago, and had refused one more than a day before that',
+      bank: CANC,
+      history: [ended('BANK_SERVICE_UNAVAILABLE', 26 * 60, 'start'), ended('PAYMENT_SIGNING_NOT_REPEATABLE', 60, 'restart')],
+      signing: { signing_started_at: ago(30 * 60), created_at: ago(30 * 60) },
+      reason: 'BANK_SERVICE_UNAVAILABLE',
+    },
     { when: 'the bank took no other BankID on it an hour ago, in a signing made long before', bank: CANC, history: [ended('PAYMENT_SIGNING_NOT_REPEATABLE', 60, 'restart')], signing: { signing_started_at: ago(30 * 60), created_at: ago(30 * 60) }, reason: 'SIGNING_STOPPED' },
   ])('sends the order back to be signed when $when', async ({ reason, ...given }) => {
     const { o1, status, releases } = await read(given)
@@ -174,6 +195,7 @@ describe('followPayment, of a payment that a stopped signing kept', () => {
     { when: 'it came from another signing, whose BankID may have signed it', bank: RCVD, history: [sent(90), movedFrom('batch-0', 62), ...stopped(CANCELLED, 60)], signing: AN_HOUR_AGO },
     { when: 'a person asked to cancel it, and nobody knows how its BankID ended', bank: RCVD, history: [sent(700), ...neverHeardOf('unreadable'), askedToCancel(5)], signing: { signing_started_at: ago(700) } },
     { when: 'the call that stopped its signing has yet to ask the bank to cancel it', bank: RCVD, history: [ended(CANCELLED, 4.9)] },
+    { when: 'that call has yet to write in its history that it stopped, long after it was made', bank: RCVD, history: [], signing: { signing_started_at: null, created_at: ago(60), updated_at: ago(4.9) } },
     { when: 'that call has yet to do so, and only a person asked before it, in vain', bank: RCVD, history: [sent(60), ...askedInVain(2, 'too_late', 'RCVD'), ended(CANCELLED, 1)] },
     { when: 'that call has yet to write what the bank, which cancelled it, answered', bank: CANC, history: [ended(CANCELLED, 1)] },
     { when: 'the bank only repeats what it answered a cancel with that it wants signed', bank: ACTC, history: [ended(CANCELLED, 1), kept(CANCELLED, 1, 'needs_authorisation', 'ACTC')] },
@@ -185,16 +207,26 @@ describe('followPayment, of a payment that a stopped signing kept', () => {
     { when: 'it stopped more than a day ago: it may have been paid another way', bank: RCVD, history: stopped(CANCELLED, 24 * 60 + 1), signing: { signing_started_at: ago(24 * 60 + 2) } },
     { when: 'it pays tax, and another payment to the tax account was made since it stopped', bank: RCVD, history: stopped(CANCELLED, 60), signing: AN_HOUR_AGO, order: TAX, others: [{ made: 59, status: 'draft' }] },
     { when: 'it is a manual payment, and another was made to the same account since it stopped', bank: RCVD, history: stopped(CANCELLED, 60), signing: AN_HOUR_AGO, order: MANUAL, others: [{ made: 59, status: 'executed' }] },
+    { when: 'it is a manual payment made again before the bank was asked, and answered that its BankID had ended', bank: RCVD, history: toldLater(CANCELLED, 3), signing: { signing_started_at: ago(25) }, order: MANUAL, others: [{ made: 10, status: 'accepted' }] },
+    { when: 'it pays tax, and more tax was added to another day before the bank was asked', bank: RCVD, history: [...toldLater(CANCELLED, 3), edited('other-0', 'amount_added', 10)], signing: { signing_started_at: ago(25) }, order: TAX, others: [{ made: 600 }] },
     { when: 'it is a manual payment that was refused before its BankID, and made again since', bank: RCVD, history: [kept('PSU_RIGHTS_MISSING', 60)], signing: refusedAtStart(60), order: MANUAL, others: [{ made: 30 }] },
     { when: 'it pays tax, and more tax was added since to a payment for another day, made long before', bank: RCVD, history: [...stopped(CANCELLED, 60), edited('other-0', 'amount_added', 30)], signing: AN_HOUR_AGO, order: TAX, others: [{ made: 600 }] },
     { when: 'its signing has not stopped: Signera igen signs it', bank: RCVD, history: stopped(CANCELLED, 3), signing: { status: 'created' } },
     { when: 'its signing was signed', bank: RCVD, history: stopped(CANCELLED, 3), signing: { signed_at: ago(4) } },
-  ])('leaves it with its payment when $when', async (given) => {
+  ])('leaves it with its payment, and with what the bank last said of it, when $when', async (given) => {
     const { o1, status, releases } = await read(given)
 
     expect(status).toBe('submitted')
     expect(releases).toEqual([])
-    expect(o1).toMatchObject({ status: 'submitted', batch_id: 'batch-1', provider_payment_id: 'pay-1' })
+    expect(o1).toMatchObject({ status: 'submitted', batch_id: 'batch-1', provider_payment_id: 'pay-1', provider_status: given.bank.providerStatus, provider_status_at: ago(0) })
+  })
+
+  it('finds the one made in its place among more payments than one answer of the database holds', async () => {
+    const others = Array.from({ length: 1001 }, (_, i) => ({ made: 59, payee_bankgiro: i === 1000 ? '50501055' : '53016226' }))
+    const given = { bank: RCVD, history: stopped(CANCELLED, 60), signing: AN_HOUR_AGO, order: MANUAL }
+
+    expect((await read({ ...given, others })).status).toBe('submitted')
+    expect((await read({ ...given, others: others.slice(0, 1000) })).status).toBe('approved')
   })
 
   it.each<Case & { to: PaymentOrderRow['status']; code?: string }>([
@@ -208,7 +240,7 @@ describe('followPayment, of a payment that a stopped signing kept', () => {
       when: 'it is a manual payment whose signing the bank took no other BankID on, and it was made again since',
       bank: CANC,
       history: [ended('PAYMENT_SIGNING_NOT_REPEATABLE', 60, 'restart')],
-      signing: { signing_started_at: ago(90), created_at: ago(90), updated_at: ago(1) },
+      signing: { signing_started_at: ago(90), created_at: ago(90) },
       order: MANUAL,
       others: [{ made: 30 }],
       to: 'cancelled',
@@ -307,5 +339,19 @@ describe('followPayment, of a payment that a stopped signing kept', () => {
     expect(o1).toMatchObject({ status: 'submitted', provider_payment_id: 'pay-1' })
     db.setTable(table, held[table])
     expect(await followPayment(db.supabase as never, actor, { ...o1 }, RCVD)).toBe('approved')
+  })
+})
+
+describe('cancelAndRelease', () => {
+  it.each<[string, Partial<PaymentOrderRow>]>([
+    ['has been signed', { status: 'accepted' }],
+    ['is in another signing', { batch_id: 'batch-2' }],
+    ['nobody knows whether the bank has', { outcome_unknown_at: ago(0) }],
+  ])('asks the bank for nothing when the order, read again, %s', async (_, now) => {
+    const provider = fakeProvider()
+    holdSigning(db, batch(), [waitingOrder('o1', 1, now)])
+
+    expect(await cancelAndRelease(db.supabase as never, { ...actor, companyId: waitingOrder('o1', 1).company_id }, provider, {} as never, 'batch-1', waitingOrder('o1', 1), 'SIGNING_STOPPED')).toBe('moved')
+    expect(provider.cancelPayment).not.toHaveBeenCalled()
   })
 })

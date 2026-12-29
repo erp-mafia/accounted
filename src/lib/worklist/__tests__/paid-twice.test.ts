@@ -346,6 +346,14 @@ describe('a payment left at the bank unsigned, whose order was then signed again
     expect(await toldOf([anna], rows, twice)).toHaveLength(1)
   })
 
+  it('is told of though its order was let go of again and waits to be signed, or was refused before another was made', async () => {
+    const twice = [left(), left({ id: 'event-2', occurred_at: '2026-12-21T09:55:00Z', end_to_end_id: 'ACCsecond' })]
+    expect(await toldOf([{ ...anna, status: 'approved' }], rows, twice)).toEqual([['row-2', 'Anna Lindqvist']])
+
+    const next = { ...anna, id: 'next', end_to_end_id: 'ACCnext', created_at: '2026-12-21T10:30:00Z' }
+    expect(await toldOf([{ ...anna, status: 'rejected' }, next], rows)).toEqual([['row-2', 'Anna Lindqvist']])
+  })
+
   it.each([
     ['only one debit came', [anna], rows.slice(0, 1), [left()]],
     ['the order was not signed again', [{ ...anna, status: 'approved' as const }], rows, [left()]],

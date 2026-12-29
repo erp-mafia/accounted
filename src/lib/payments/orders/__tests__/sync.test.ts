@@ -398,6 +398,22 @@ describe('syncPaymentOrderStatuses', () => {
       })
     }
 
+    it('leaves a manual payment that was made again before the run asked about its BankID with the bank, which holds it unsigned', async () => {
+      registerPaymentInitiationProvider(
+        fakeProvider({ pollSigning: bankId('failed', 'SIGNING_SESSION_PSU_CANCELLED'), cancelPayment: vi.fn().mockResolvedValue({ outcome: 'too_late', providerStatus: 'RCVD', unsigned: true }) }),
+      )
+      const manual = { purpose: 'manual', supplier_invoice_id: null, payee_type: 'bankgiro', payee_bankgiro: '53016226' } as const
+      const first = order('o1', { ...manual, created_at: minutesAgo(30) })
+      const again = order('o2', { ...manual, created_at: minutesAgo(10), status: 'accepted', batch_id: 'batch-2' })
+      const signing = held([first, again], minutesAgo(UNANSWERED_SIGNING_MINUTES + 5))
+
+      // On the run that hears of it, and on every run after it.
+      for (const _ of [1, 2]) await run()
+
+      expect(signing.status).toBe('failed')
+      expect([first, again].map((o) => [o.status, o.provider_payment_id])).toEqual([['submitted', 'pay-o1'], ['accepted', 'pay-o2']])
+    })
+
     describe('whose orders could not follow it back to submitted when it stopped', () => {
       /** Two payments of one signing, and a bank that cancels neither: it holds them unsigned. */
       const waitingFor = (pollSigning: PaymentInitiationProvider['pollSigning']) => {
@@ -440,6 +456,21 @@ describe('syncPaymentOrderStatuses', () => {
 
         expect(orders.map((o) => o.status)).toEqual(['submitted', 'cancelled', 'awaiting_signature'])
         expect(provider.cancelPayment).not.toHaveBeenCalled()
+      })
+
+      it('leave the payments of a signing still open as they are: the bank accepted one that waited for its BankID', async () => {
+        const { signing } = waitingFor(bankId('pending'))
+        signing.status = 'failed'
+        const open = { ...signing, id: 'batch-2', status: 'awaiting_signature', signing_started_at: minutesAgo(1) } as PaymentOrderBatchRow
+        resetPaymentInitiationProviders()
+        registerPaymentInitiationProvider(provider(vi.fn().mockResolvedValue({ providerStatus: 'ACSP', status: 'accepted', messages: [] })))
+        db.setTable('payment_orders', rowsTable([order('o1'), order('o3', { batch_id: 'batch-2' })]))
+        db.setTable('payment_order_batches', rowsTable([signing, open]))
+
+        expect(await run()).toMatchObject({ moved: 2, errors: 0 })
+
+        const cameFrom = Object.fromEntries(events().filter((event) => event.to_status === 'accepted').map((event) => [event.payment_order_id, event.from_status]))
+        expect(cameFrom).toEqual({ o1: 'submitted', o3: 'awaiting_signature' })
       })
 
       it('waits for the next run when their signings cannot be read, and the bank is asked about them all the same', async () => {

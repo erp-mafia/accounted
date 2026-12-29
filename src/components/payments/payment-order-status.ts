@@ -286,6 +286,13 @@ const FOLLOW_UP_DELAYS_MS: readonly number[] = [2_000, 3_000, 5_000, 10_000, 15_
 const FOLLOW_UP_MAX_DELAY_MS = 30_000
 export const FOLLOW_UP_MAX_READS = 20
 
+/**
+ * The longest a screen waits on a signing that stopped, whether its reads are
+ * answered or not: a little longer than the server follows one
+ * (FOLLOW_STOP_MS), whose answer else ends the wait.
+ */
+export const STOP_WAIT_MAX_MS = 180_000
+
 /** The pause before read number `attempt` (from 0), or null when the reads have run out. */
 export function followUpDelayMs(attempt: number): number | null {
   if (attempt < 0 || attempt >= FOLLOW_UP_MAX_READS) return null

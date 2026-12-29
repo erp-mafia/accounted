@@ -2238,6 +2238,23 @@ describe('restartPaymentSigning', () => {
         expect(events()).toContainEqual(expect.objectContaining({ payment_order_id: 'o1', detail: expect.objectContaining({ code: 'BANK_CANCEL_NOT_CONFIRMED', reason: 'SIGNING_EXPIRED' }) }))
       })
 
+      it('makes none of them anew when it lets go of only one of two: the other may be signed there', async () => {
+        const provider = fakeProvider({
+          startSigning: vi.fn().mockRejectedValue(refused),
+          cancelPayment: vi.fn().mockImplementation(async (_party, id) => (id === 'pay-1' ? { outcome: 'cancelled', providerStatus: 'CANC' } : { outcome: 'too_late', providerStatus: 'RCVD', unsigned: true })),
+        })
+        registerPaymentInitiationProvider(provider)
+        const old = { ...signedOnce, signing_target: 'basket' as const, order_count: 2, provider_batch_id: 'basket-old', signing_started_at: new Date(Date.now() - 45 * 60_000).toISOString() }
+        const both = [waitingOrder('o1', 1), waitingOrder('o2', 2)]
+        holdSigning(db, old, both, happened())
+        db.setTable('rpc:rebatch_payment_orders_for_signing', () => ({ data: { ok: true, same: true, batch: { ...old }, orders: both.map((o) => ({ ...o })) } }))
+
+        expect(await restart()).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_NOT_REPEATABLE', details: { held_for_person: ['o2'], recreated: false } })
+        expect(both.map((o) => [o.status, o.provider_payment_id])).toEqual([['approved', null], ['submitted', 'pay-2']])
+        expect(db.findCalls('rpc:claim_payment_orders_for_signing', 'rpc')).toEqual([])
+        expect(provider.createPayment).not.toHaveBeenCalled()
+      })
+
       it('lets it go once the bank has closed the payment, and signs a new one under a new key', async () => {
         const { provider, o1, result } = await signAgain('CANC')
 

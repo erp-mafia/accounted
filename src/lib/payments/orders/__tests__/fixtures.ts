@@ -2,6 +2,7 @@ import { vi } from 'vitest'
 import { addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { nextBankDayIso } from '@/lib/payments/bank-days'
 import type { PaymentInitiationProvider } from '@/lib/payments/initiation/provider'
+import { PAGE_SIZE } from '@/lib/supabase/fetch-all'
 import { makeTransaction, type createTableMockSupabase, type TableMockResolver, type TableMockResult } from '@/tests/helpers'
 import type { Transaction } from '@/types'
 import type { PaymentOrderBatchRow, PaymentOrderRow } from '../types'
@@ -145,8 +146,9 @@ export function fakeProvider(overrides: Partial<PaymentInitiationProvider> = {})
 
 /**
  * A createTableMockSupabase answer backed by rows the test holds: every chain
- * reads (or, with update, writes) the rows its eq/is/in/gt/not-is filters match,
- * so a test asserts where the rows end rather than the order of the calls.
+ * reads (or, with update, writes) the rows its eq/is/in/gt/lt/not-is filters match,
+ * so a test asserts where the rows end rather than the order of the calls. One
+ * answer holds the rows of its range, and never more than PostgREST's 1000.
  * Updates compare and set: the filters run on the rows as they were, and an
  * undefined key is left out, as the client leaves it out of the request.
  */
@@ -163,6 +165,7 @@ export function rowsTable<T extends object>(rows: T[]): TableMockResolver {
         if (method === 'eq' || method === 'is') return field(row, key) === value
         if (method === 'in') return (value as unknown[]).includes(field(row, key))
         if (method === 'gt') return String(field(row, key)) > String(value)
+        if (method === 'lt') return String(field(row, key)) < String(value)
         if (method === 'not' && value === 'is') return field(row, key) !== more
         return true
       }),
@@ -173,7 +176,8 @@ export function rowsTable<T extends object>(rows: T[]): TableMockResolver {
     // Copies, as a database answers: what the code holds goes stale, the held rows do not. A plain list of columns answers with those alone.
     const list = String(chain.findLast((c) => c.method === 'select')?.args[0] ?? '*')
     const columns = /^[a-z_, ]+$/.test(list) ? list.split(',').map((column) => column.trim()) : null
-    const answer = matches.map((row) => (columns ? Object.fromEntries(columns.map((column) => [column, field(row, column)])) : { ...row }))
+    const [first, last] = (chain.find((c) => c.method === 'range')?.args ?? [0, PAGE_SIZE - 1]) as [number, number]
+    const answer = matches.slice(first, last + 1).map((row) => (columns ? Object.fromEntries(columns.map((column) => [column, field(row, column)])) : { ...row }))
     return { data: chain.some((c) => c.method === 'maybeSingle') ? (answer[0] ?? null) : answer }
   }
 }

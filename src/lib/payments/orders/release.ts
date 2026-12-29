@@ -35,7 +35,8 @@ import {
 } from '@/lib/payments/initiation/provider'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
 import { isUnsignedProviderStatus } from '@/lib/payments/initiation/connect'
-import { paymentOrderPayeeKey } from '@/lib/payments/payee-change'
+import { paymentOrderPayeeKey, type PaymentOrderPayeeSource } from '@/lib/payments/payee-change'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { applyProviderState } from './apply-state'
 import { isAboutSigning, isUnexplainedStop, PERMANENT_SIGNING_FAILURES, REASON_CODE, saysBankIdEnded } from './failed-payment-reason'
 import { bankRefusedPayment, cancelAskedBy, JOINS_SIGNING, isReasonReadLater, signingFailureCode } from './order-ending'
@@ -361,6 +362,14 @@ export interface Stop {
    */
   at: number
   /**
+   * When its last BankID was started, or the signing made when none was. The
+   * person may have paid another way from then on: that the BankID ended is
+   * told when the bank is asked, which may be long afterwards.
+   */
+  since: string
+  /** When its row was last written: the call that stopped it may be at work, though its history does not say so yet (STOPPING_MS). */
+  written: number
+  /**
    * Its last BankID. 'ended': the bank said how, so nobody signed with it, and
    * it starts no second one on the payment. 'none': none was started.
    * 'unknown': its payments may be signed, and a bank can answer RCVD for
@@ -380,6 +389,9 @@ function bankIdEnded(detail: Record<string, unknown>): boolean {
   return detail.stage === 'signing' && !isReasonReadLater(detail) && saysBankIdEnded(detail.code, { attended: true })
 }
 
+/** When the last BankID of a signing was started, or the signing made when none was (Stop since). */
+const startOf = (signing: Pick<PaymentOrderBatchRow, 'created_at' | 'signing_started_at'>): string => signing.signing_started_at ?? signing.created_at
+
 /**
  * How a signing stopped, from its row and its history. A BankID start whose
  * answer was lost counts as one (signing_started_at, beginSca), and so does
@@ -389,12 +401,12 @@ function bankIdEnded(detail: Record<string, unknown>): boolean {
 async function loadStop(writer: SupabaseClient, companyId: string, batchId: string): Promise<Stop | null> {
   const { data, error } = await writer
     .from('payment_order_batches')
-    .select('status, created_at, signed_at, signing_started_at')
+    .select('status, created_at, updated_at, signed_at, signing_started_at')
     .eq('id', batchId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) throw error
-  const signing = data as Pick<PaymentOrderBatchRow, 'status' | 'created_at' | 'signed_at' | 'signing_started_at'> | null
+  const signing = data as Pick<PaymentOrderBatchRow, 'status' | 'created_at' | 'updated_at' | 'signed_at' | 'signing_started_at'> | null
   if (!signing || signing.signed_at) return null
   const { data: rows, error: eventsError } = await writer
     .from('payment_order_events')
@@ -410,10 +422,13 @@ async function loadStop(writer: SupabaseClient, companyId: string, batchId: stri
   const failures = errors.filter((e) => signingFailureCode(e.detail) !== null)
   const startedAt = signing.signing_started_at === null ? 0 : Date.parse(signing.signing_started_at)
   const noOther = errors.find((e) => e.detail.stage === 'restart')
+  const stopped = errors.find((e) => e === noOther || (failures.includes(e) && !isReasonReadLater(e.detail)))
   return {
     status: signing.status,
     code: failures[0] ? signingFailureCode(failures[0].detail) : null,
-    at: (failures.find((e) => !isReasonReadLater(e.detail)) ?? noOther)?.at ?? Date.parse(signing.created_at),
+    at: stopped?.at ?? Date.parse(signing.created_at),
+    since: startOf(signing),
+    written: Date.parse(signing.updated_at),
     bankId: startedAt === 0 && !noOther ? 'none' : errors.some((e) => e.at >= startedAt && bankIdEnded(e.detail)) ? 'ended' : 'unknown',
   }
 }
@@ -447,27 +462,32 @@ const hasReasonOfItsOwn = ({ refusalCode: code }: ProviderPaymentState, stop: St
  * (create_skattekonto_payment_order).
  */
 async function addedToSince(writer: SupabaseClient, companyId: string, since: string): Promise<string[]> {
-  const { data, error } = await writer
-    .from('payment_order_events')
-    .select('payment_order_id')
-    .eq('company_id', companyId)
-    .eq('event_type', 'edited')
-    .eq('detail->>reason', 'amount_added')
-    .gt('occurred_at', since)
-  if (error) throw error
-  return ((data ?? []) as Array<{ payment_order_id: string }>).map((event) => event.payment_order_id)
+  const events = await fetchAllRows<{ payment_order_id: string }>(({ from, to }) =>
+    writer
+      .from('payment_order_events')
+      .select('payment_order_id')
+      .eq('company_id', companyId)
+      .eq('event_type', 'edited')
+      .eq('detail->>reason', 'amount_added')
+      .gt('occurred_at', since)
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+  return events.map((event) => event.payment_order_id)
 }
 
 /**
  * Another payment of the same kind to the same account has been made since the
- * signing stopped, or added to, and may pay the same. Asked only where a
- * payment kept at the bank stops nobody from making one: of an invoice, a
- * salary or an utlägg there is one order at a time, a payment to the tax
- * account or a manual one is made again at any time.
+ * signing's last BankID was started (Stop since), or added to, and may pay the
+ * same. One made before it, and signed afterwards, is one the company had
+ * ordered beside it (next month's tax, another rent), not in its place. Asked
+ * only where a payment kept at the bank stops nobody from making one: of an
+ * invoice, a salary or an utlägg there is one order at a time, a payment to
+ * the tax account or a manual one is made again at any time.
  */
-async function madeAgainSince(writer: SupabaseClient, order: PaymentOrderRow, stoppedAt: number): Promise<boolean> {
+async function madeAgainSince(writer: SupabaseClient, order: PaymentOrderRow, since: string): Promise<boolean> {
   if (order.purpose !== 'skattekonto' && order.purpose !== 'manual') return false
-  const since = new Date(stoppedAt).toISOString()
+  type Other = PaymentOrderPayeeSource & { status: string }
   const others = () =>
     writer
       .from('payment_orders')
@@ -475,11 +495,12 @@ async function madeAgainSince(writer: SupabaseClient, order: PaymentOrderRow, st
       .eq('company_id', order.company_id)
       .eq('purpose', order.purpose)
   const addedTo = order.purpose === 'skattekonto' ? await addedToSince(writer, order.company_id, since) : []
-  const [made, grown] = await Promise.all([others().gt('created_at', since), addedTo.length > 0 ? others().in('id', addedTo) : null])
-  const error = made.error ?? grown?.error
-  if (error) throw error
+  const [made, grown] = await Promise.all([
+    fetchAllRows<Other>(({ from, to }) => others().gt('created_at', since).order('id', { ascending: true }).range(from, to)),
+    addedTo.length > 0 ? fetchAllRows<Other>(({ from, to }) => others().in('id', addedTo).order('id', { ascending: true }).range(from, to)) : [],
+  ])
   const payee = paymentOrderPayeeKey(order)
-  return ([...(made.data ?? []), ...(grown?.data ?? [])] as PaymentOrderRow[]).some((other) => !ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(other.status) && paymentOrderPayeeKey(other) === payee)
+  return [...made, ...grown].some((other) => !ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(other.status) && paymentOrderPayeeKey(other) === payee)
 }
 
 /**
@@ -523,7 +544,7 @@ async function releaseKeptPayment(
   const unconfirmed = events.filter(({ detail }) => detail?.code === 'BANK_CANCEL_NOT_CONFIRMED')
   const kept = unconfirmed.find(({ batch_id }) => batch_id === order.batch_id)
   const age = Date.now() - Math.max(stop.at, kept ? Date.parse(kept.occurred_at) : 0)
-  if (!kept && age < STOPPING_MS) return 'submitted'
+  if (!kept && Math.min(age, Date.now() - stop.written) < STOPPING_MS) return 'submitted'
   if (ended) {
     if (cancelAsked(events) || hasReasonOfItsOwn(state, stop)) return null
   } else if (!isUnsignedProviderStatus(state.providerStatus)) {
@@ -534,7 +555,7 @@ async function releaseKeptPayment(
     if (!nobodySigned) return null
     if (personAsked(events)) return (await endCancelled(writer, actor, order, state)) === 'cancelled' ? 'cancelled' : null
   }
-  if (age > SIGN_AGAIN_WITHIN_MS || (await madeAgainSince(writer, order, stop.at))) return null
+  if (age > SIGN_AGAIN_WITHIN_MS || (await madeAgainSince(writer, order, stop.since))) return null
   if (!ended && age < REASON_WAIT_MS && isUnexplainedStop(stop.code)) return null
 
   await recordSigningReason(writer, actor, { companyId: order.company_id, batchId: order.batch_id }, state, stop)
@@ -551,7 +572,13 @@ async function releaseKeptPayment(
   return released === 'approved' || released === 'cancelled' ? released : null
 }
 
-/** What the bank's status of a payment does to its order: one kept in a stopped signing may be let go (releaseKeptPayment), any other follows the bank (applyProviderState). */
+/**
+ * What the bank's status of a payment does to its order: one kept in a stopped
+ * signing may be let go (releaseKeptPayment), any other follows the bank
+ * (applyProviderState). One left as it is has the bank's answer written on it
+ * all the same: the status sync reads the oldest answer first, and asks less
+ * often about a payment it has had none of for hours (isDueForStatusRead).
+ */
 export async function followPayment(
   writer: SupabaseClient,
   actor: ReleaseActor,
@@ -559,7 +586,9 @@ export async function followPayment(
   state: ProviderPaymentState,
   stop: Stop | null = null,
 ): Promise<PaymentOrderStatus> {
-  return (await releaseKeptPayment(writer, actor, order, state, stop)) ?? (await applyProviderState(writer, order, state, actor.userId, actor.log))
+  const kept = await releaseKeptPayment(writer, actor, order, state, stop)
+  if (kept === 'approved' || kept === 'cancelled') return kept
+  return applyProviderState(writer, order, kept === 'submitted' ? { ...state, status: kept } : state, actor.userId, actor.log)
 }
 
 /** Where stopping a signing left its orders (stopSigningOrders). */
@@ -762,12 +791,19 @@ export async function endFailedSigning(
     .eq('company_id', actor.companyId)
     .eq('status', 'awaiting_signature')
     .eq('provider_authorisation_id', signing.authorisationId)
-    .select('id')
+    .select('created_at, signing_started_at')
   if ((ended ?? []).length !== 1) return null
   await logPaymentOrderEvents(writer, [
     { company_id: actor.companyId, batch_id: signing.batchId, event_type: 'error', actor_user_id: actor.userId, detail: failure.detail },
   ], actor.log)
-  const stop: Stop = { status: 'failed', code: signingFailureCode(failure.detail), at: Date.now(), bankId: bankIdEnded(failure.detail) ? 'ended' : 'unknown' }
+  const stop: Stop = {
+    status: 'failed',
+    code: signingFailureCode(failure.detail),
+    at: Date.now(),
+    since: startOf(ended![0]! as Pick<PaymentOrderBatchRow, 'created_at' | 'signing_started_at'>),
+    written: Date.now(),
+    bankId: bankIdEnded(failure.detail) ? 'ended' : 'unknown',
+  }
   const stopped = await stopSigningOrders(writer, actor, provider, party, signing.batchId, orders, failure.reason, { stop })
   const why = stopped.code ?? failure.providerCode
   if (why && stopped.kept.length > 0) {

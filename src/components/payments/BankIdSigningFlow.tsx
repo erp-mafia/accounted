@@ -18,7 +18,7 @@ import { PsuAuthoriserField } from '@/components/bankid/PsuAuthoriserField'
 import { normalizePsuAuthoriserId, takesPsuAuthoriserId } from '@/lib/bank-feed/psu-authoriser'
 import type { PaymentSigningReturn } from '@/lib/payments/orders/return-url'
 import { isUnexplainedStop, PERMANENT_SIGNING_FAILURES } from '@/lib/payments/orders/failed-payment-reason'
-import { asksForPersonalNumber, followsStop, followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, refusalAsksForNumber, saysAccountHolderSigns, signsAnew } from './payment-order-status'
+import { asksForPersonalNumber, followsStop, followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, refusalAsksForNumber, saysAccountHolderSigns, signsAnew, STOP_WAIT_MAX_MS } from './payment-order-status'
 import { VerificationStateText } from './VerificationStateText'
 import { verificationStep } from '@/lib/payments/orders/readiness'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
@@ -745,7 +745,7 @@ export function BankIdSigningFlow({
   // payment the bank is still confirming (crm desk #1267), or those it keeps
   // after it stopped the signing (followsStop). The server stops a few minutes
   // after the signing, then the status sync takes over; the pauses run out on
-  // their own as well.
+  // their own as well, and so does the wait on a stop (STOP_WAIT_MAX_MS).
   const followingStop = stage === 'signing' && followsStop(signing)
   const followingUp = followingStop || (stage === 'done' && signing?.follow_up === true)
   useEffect(() => {
@@ -774,10 +774,12 @@ export function BankIdSigningFlow({
     }
     const first = followUpDelayMs(0)
     if (first !== null) timer = setTimeout(tick, first)
+    const longest = followingStop ? setTimeout(() => setStage('stopped'), STOP_WAIT_MAX_MS) : null
     return () => {
       stopped = true
       controller.abort()
       if (timer) clearTimeout(timer)
+      if (longest) clearTimeout(longest)
     }
   }, [followingUp, followingStop, batchId, typedNumber, typedAuthoriser, setStage, client])
 

@@ -45,7 +45,7 @@ import {
   type OrderDebit,
 } from '@/lib/payments/orders/debit-match'
 import { readRowBookings } from '@/lib/payments/orders/own-debits'
-import { BANK_HELD_PAYMENT_ORDER_STATUSES, isCancelledWithoutTheBank, type PaymentOrderStatus } from '@/lib/payments/orders/status'
+import { BANK_HELD_PAYMENT_ORDER_STATUSES, isCancelledWithoutTheBank, PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from '@/lib/payments/orders/status'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { paymentOrderPayeeKey } from '@/lib/payments/payee-change'
 import type { EffectiveNetInput } from '@/lib/salary/payment/effective-net'
@@ -351,6 +351,9 @@ const readLeftUnsigned = (supabase: SupabaseDataClient, companyId: string) =>
       .range(from, to),
   )
 
+/** The statuses of a payment the bank holds or has carried out. */
+const WITH_THE_BANK: ReadonlySet<PaymentOrderStatus> = new Set([...BANK_HELD_PAYMENT_ORDER_STATUSES, 'executed'])
+
 /** The orders with each payment left unsigned as one of its own, cancelled here, and its order as made when it was let go of. */
 function withLeftUnsigned(orders: readonly PaidTwiceOrder[], left: readonly LeftUnsigned[]): { orders: PaidTwiceOrder[]; gone: PaidTwiceOrder[] } {
   const now = new Map(orders.map((order) => [order.id, order]))
@@ -426,9 +429,11 @@ export async function listPaymentsPaidTwice(supabase: SupabaseDataClient, compan
   const [ended, left] = await Promise.all([readOrders(['cancelled']), readLeftUnsigned(supabase, companyId)])
   if (left.length === 0 && !ended.some(isCancelledWithoutTheBank)) return []
 
-  const read = withLeftUnsigned([...ended, ...(await readOrders([...BANK_HELD_PAYMENT_ORDER_STATUSES, 'executed']))], left)
+  // An order that left payments unsigned is read wherever it stands now: signed twice and stopped twice, it waits to be signed again.
+  const others = await readOrders(PAYMENT_ORDER_STATUSES.filter((status) => status !== 'cancelled'))
+  const read = withLeftUnsigned([...ended, ...others], left)
   const cancelled = [...read.orders.filter(isCancelledWithoutTheBank), ...read.gone]
-  const orders = [...cancelled, ...read.orders.filter((order) => order.status !== 'cancelled')].sort((a, b) => a.created_at.localeCompare(b.created_at))
+  const orders = [...cancelled, ...read.orders.filter((order) => WITH_THE_BANK.has(order.status))].sort((a, b) => a.created_at.localeCompare(b.created_at))
   const again = new Map(
     cancelled.flatMap((gone) => {
       const later = orders.filter((order) => isInPlaceOf(order, gone))
