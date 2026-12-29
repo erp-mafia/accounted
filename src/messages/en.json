@@ -21770,7 +21770,18 @@
     "account_missing": "No country",
     "account_suggested": "Suggested from the account name",
     "accounts_save": "Save",
-    "accounts_save_failed": "The accounts could not be saved."
+    "accounts_save_failed": "The accounts could not be saved.",
+    "attn_undecided": "Some orders may belong to another quarter. Check them below.",
+    "quarter_basis": "An order counts in the quarter it was paid, or booked if that was earlier. If it was paid before 2027 it counts when it is booked. The report shows the orders as they were booked on the last day to declare: if you book or delete something after you have filed, compare it with the return. The paid date is the one the store gives. From Shopify, and with some payment methods in other stores, it is the day the purchase was approved, not the day the money was drawn. If you draw the money when you ship, check the orders at the end of the quarter. Vouchers without an order count on their date, also when you book them after the last day: then you add the correction to the next return yourself. Check that the goods were delivered or paid in the quarter.",
+    "heading_undecided": "Orders without a delivery day",
+    "col_order": "Order",
+    "col_placed": "Placed",
+    "col_paid": "Paid",
+    "col_counted": "Counted here",
+    "counted_yes": "Yes",
+    "counted_no": "No",
+    "not_paid": "Not paid",
+    "heading_booked_later": "Booked in another quarter"
   },
   "vat_registration_report": {
     "registration_label": "VAT registration",

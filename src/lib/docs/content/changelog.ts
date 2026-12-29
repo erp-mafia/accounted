@@ -85,6 +85,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Docs: \`status\` can be \`reversed\` on both endpoints.** They always answered it, and \`GET /journal-entries\` now takes it as a filter too.
 - Additive; the API version date is unchanged.
 
+### OSS underlag: the quarter of a sale from 2027 (2026-12)
+
+- **Behaviour change: from Q1 2027 \`GET /webshop-orders/oss-underlag\` counts an order in the quarter it was paid when it is booked in a later one** (2026-12-29), as the law requires from 1 January 2027 (ML 22 kap. 32 a-32 d §§). A quarter answers as the books stood on its last day to declare: an order booked or reversed after that, also with an earlier date, is a correction of it, with \`order_count\` on \`data.corrections[]\`. The new warning \`booked_in_later_quarter\` names the orders booked or reversed in another quarter than the one they count in, or after its last day to declare. The new list \`data.undecided_orders\` holds orders placed, paid or booked in different quarters, or not paid, and the warning \`delivery_day_unknown\` names them: goods delivered before the payment belong to the quarter of the delivery, and no store sends that day. An order on a verifikat dated in 2026 and posted after Q4 2026 was due is named in the next quarter, not corrected. Quarters through Q4 2026 answer the same amounts as before, with \`undecided_orders\` empty. The API version date is unchanged.
+
 ### Invoices: VAT in a foreign currency is not issued without its SEK amount (2026-12)
 
 - **Changed: an invoice in a foreign currency with Swedish VAT is refused with \`INVOICE_SEND_RATE_MISSING\` when it holds no exchange rate and none can be read** (2026-12-30): \`:send\` and \`:mark-sent\` answer 503, \`POST /invoices/bulk-book\` names it on the invoice. It was issued without its VAT in SEK (ML 17 kap. 29 §) under kontantmetoden or with deferred booking, and refused at booking otherwise. The invoice stays a draft and takes no number: send it again when there is a rate. The API version date is unchanged.

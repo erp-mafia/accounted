@@ -44,6 +44,7 @@ const UNDERLAG = {
   refund_vouchers: [
     { journal_entry_id: 'e2', voucher_series: 'A', voucher_number: 2, entry_date: '2026-08-15', description: 'Kreditfaktura', net_sek: -400, vat_sek: -76 },
   ],
+  undecided_orders: [],
   accounts: [],
   warnings: [],
   nil_return: false,
@@ -144,5 +145,30 @@ describe('GET /api/webshop-orders/oss-underlag/xlsx', () => {
       ['DE', 'Tjänster', 19],
       ['DE', 'Ej angivet', 19],
     ])
+    expect(XLSX.read(bytes).SheetNames).not.toContain('Ordrar utan leveransdag')
+  })
+
+  it('lists the orders whose quarter a person must decide, and counts late sales apart from refunds', async () => {
+    getOssUnderlag.mockResolvedValue({
+      ok: true,
+      data: {
+        ...UNDERLAG,
+        corrections: [{ ...UNDERLAG.corrections[0], refund_count: 0, order_count: 2 }],
+        undecided_orders: [
+          { webshop_order_id: 'o1', order_number: '#1001', country: 'DE', supply: 'goods', vat_rate: 19, order_date: '2027-03-30', paid_date: null, counted: false, net_eur: 88.25, vat_eur: 16.77 },
+        ],
+      },
+    })
+    enqueue({ data: { company_name: 'Testbolaget AB' } })
+
+    const response = await GET_XLSX(createMockRequest('/api/webshop-orders/oss-underlag/xlsx?year=2027&quarter=1'), routeCtx)
+
+    const XLSX = await import('xlsx')
+    const book = XLSX.read(new Uint8Array(await response.arrayBuffer()))
+    const rowsOf = (name: string) => XLSX.utils.sheet_to_json<Record<string, unknown>>(book.Sheets[name])
+    expect(rowsOf('Rättelser')[0]).toMatchObject({ 'Återbetalningar': 0, 'Ordrar ändrade i efterhand': 2 })
+    const [undecided] = rowsOf('Ordrar utan leveransdag')
+    expect(undecided).toMatchObject({ Order: '#1001', Land: 'DE', 'Moms (EUR)': 16.77, 'Räknas i kvartalet': 'Nej' })
+    expect(undecided).not.toHaveProperty('Betald')
   })
 })

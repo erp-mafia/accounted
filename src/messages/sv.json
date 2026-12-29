@@ -21770,7 +21770,18 @@
     "account_missing": "Saknar land",
     "account_suggested": "Förslag från kontonamnet",
     "accounts_save": "Spara",
-    "accounts_save_failed": "Kontona kunde inte sparas."
+    "accounts_save_failed": "Kontona kunde inte sparas.",
+    "attn_undecided": "Några ordrar kan höra till ett annat kvartal. Kontrollera dem nedan.",
+    "quarter_basis": "En order räknas i kvartalet då den betalades, eller bokfördes om det var tidigare. Betalades den före 2027 räknas den när den är bokförd. Underlaget visar ordrarna som de var bokförda sista dagen att deklarera: bokför eller raderar du något efter att du har deklarerat jämför du det med deklarationen. Betaldagen är den som butiken anger. Från Shopify, och med vissa betalsätt i andra butiker, är det dagen då köpet godkändes och inte dagen då pengarna drogs. Drar du pengarna först när du skickar varan kontrollerar du ordrarna i slutet av kvartalet. Verifikat utan order räknas på sitt datum, även när du bokför dem efter sista dagen: då lägger du själv till rättelsen i nästa deklaration. Kontrollera att varan levererades eller betalades i kvartalet.",
+    "heading_undecided": "Ordrar utan leveransdag",
+    "col_order": "Order",
+    "col_placed": "Lagd",
+    "col_paid": "Betald",
+    "col_counted": "Räknas här",
+    "counted_yes": "Ja",
+    "counted_no": "Nej",
+    "not_paid": "Inte betald",
+    "heading_booked_later": "Bokförda i ett annat kvartal"
   },
   "vat_registration_report": {
     "registration_label": "Momsregistrering",
