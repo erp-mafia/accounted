@@ -3031,8 +3031,10 @@ function pendingReviewLink(): string {
  * #3408) cannot approve here at all, so it is told that outright, with the
  * link to give the user: the conditional fallback left agents calling a tool
  * they did not have or saying nothing, and their operations waited unseen
- * (239 still pending after two hours in 30 days). The fallback stays only
- * where the scopes are unknown.
+ * (239 still pending after two hours in 30 days). It is also told how to take
+ * the proposal back, which it can: an agent that did not know left the wrong
+ * one in the queue beside the corrected one. The fallback stays only where
+ * the scopes are unknown.
  */
 function buildApprovalGuidance(
   operationId: string,
@@ -3042,7 +3044,7 @@ function buildApprovalGuidance(
   params?: Record<string, unknown>,
 ): string {
   if (canApprove === false) {
-    return `This connection cannot approve: its key lacks the pending_operations:approve scope, so gnubok_approve_pending_operation is refused here and no bridge carries it. Tell the user the proposal is waiting for them at ${pendingReviewLink()} and that nothing is booked until they approve it there.`
+    return `This connection cannot approve: its key lacks the pending_operations:approve scope, so gnubok_approve_pending_operation is refused here and no bridge carries it. Tell the user the proposal is waiting for them at ${pendingReviewLink()} and that nothing is booked until they approve it there. If they say it is wrong, take it back yourself before staging another: gnubok_stage_tool({tool: "${WITHDRAW_TOOL_NAME}", arguments: {operation_id: "${operationId}", reason}}).`
   }
   const fallback = canApprove === undefined ? ` ${APPROVE_SCOPE_FALLBACK}` : ''
   const approveCall = `call gnubok_approve_pending_operation with operation_id="${operationId}" and confirmed=true.${fallback}`
