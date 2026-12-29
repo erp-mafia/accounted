@@ -669,7 +669,7 @@ describe('executeRecurringSchedule auto-send', () => {
     const result = await executeRecurringSchedule(client, makeSchedule(), today)
 
     expect(result.autoSent).toBe(false)
-    expect(result.warning).toContain('Auto-utskick misslyckades')
+    expect(result.warning).toBe('Auto-utskick misslyckades: fakturan finns som utkast och kan skickas manuellt. Kunden saknar e-postadress. Uppdatera kunduppgifterna först.')
     expect(mockReserveInvoiceDelivery).not.toHaveBeenCalled()
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
@@ -685,7 +685,7 @@ describe('executeRecurringSchedule auto-send', () => {
     const result = await executeRecurringSchedule(client, makeSchedule(), today)
 
     expect(result.autoSent).toBe(false)
-    expect(result.warning).toContain('Auto-utskick misslyckades')
+    expect(result.warning).toMatch(/^Auto-utskick misslyckades: .*saknar momsregistreringsnummer/)
     expect(mockReserveInvoiceDelivery).not.toHaveBeenCalled()
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
@@ -706,6 +706,21 @@ describe('executeRecurringSchedule auto-send', () => {
     expect(result.warning).toMatch(/^Auto-utskick misslyckades: .*växelkurs från Riksbanken/)
     expect(mockReserveInvoiceDelivery).not.toHaveBeenCalled()
     expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  it('names the currency and the setting when no bank account is chosen for the invoice', async () => {
+    enqueue({ data: customer, error: null })
+    enqueue({ data: { vat_registered: true }, error: null }) // company_settings VAT gate
+    enqueue({ data: makeInsertedInvoice(), error: null })
+    enqueue({ data: null, error: null })
+    enqueue({ data: { ...makeCompleteInvoice(), currency: 'NOK' }, error: null })
+    enqueue({ data: company, error: null }) // company_settings (auto-send)
+
+    const result = await executeRecurringSchedule(client, makeSchedule(), today)
+
+    expect(result.autoSent).toBe(false)
+    expect(result.warning).toMatch(/^Auto-utskick misslyckades: .*inget bankkonto är valt för NOK\./)
+    expect(mockReserveInvoiceDelivery).not.toHaveBeenCalled()
   })
 
   it('does not reserve an auto-send delivery when configured recipients exceed the limit', async () => {
@@ -729,7 +744,7 @@ describe('executeRecurringSchedule auto-send', () => {
     const result = await executeRecurringSchedule(client, makeSchedule(), today)
 
     expect(result.autoSent).toBe(false)
-    expect(result.warning).not.toBeNull()
+    expect(result.warning).toMatch(/^Auto-utskick misslyckades: .*högst 20 mottagare/)
     expect(mockReserveInvoiceDelivery).not.toHaveBeenCalled()
     expect(mockRenderToBuffer).not.toHaveBeenCalled()
     expect(mockSendEmail).not.toHaveBeenCalled()
