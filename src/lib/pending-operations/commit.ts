@@ -3181,11 +3181,16 @@ function creditNoteSendRefusal(invoice: Pick<Invoice, 'status' | 'credited_invoi
   return { error: `${entry?.message_sv ?? code}${agentStep}`, errorCode: code, status: 409 }
 }
 
-/** What the issue of an invoice reads before it asks anything of it: its VAT registration, the company's method. */
+/**
+ * What the issue of an invoice reads before it asks anything of it: its VAT
+ * registration, the company's method, and the rate its VAT is stated in kronor
+ * by, which is there once Riksbanken answers or the day is close enough.
+ */
 const UNREAD_BEFORE_ISSUE: ReadonlySet<string> = new Set([
   'INVOICE_VAT_REGISTRATION_UNREADABLE',
   ACCOUNTING_METHOD_UNREADABLE,
   ACCOUNTING_METHOD_MISSING,
+  'INVOICE_SEND_RATE_MISSING',
 ])
 
 /**
@@ -4082,6 +4087,7 @@ async function commitMarkInvoiceSent(
         return customerMissingResult()
       case 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING':
       case 'INVOICE_SEND_VAT_NUMBER_MISSING':
+      case 'INVOICE_SEND_RATE_MISSING':
         return issueRefusalResult({ code: issued.errorCode }, (invoice as Invoice).currency)
       case 'INVOICE_NUMBER_SERIES_BEHIND':
         return {

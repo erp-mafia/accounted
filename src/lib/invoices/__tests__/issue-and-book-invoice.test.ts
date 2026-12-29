@@ -282,6 +282,33 @@ describe('issuable: seller and buyer name and address', () => {
   })
 })
 
+describe('issuable: the VAT in kronor (ML 17 kap. 29 §)', () => {
+  const settings = makeCompanySettings({ bankgiro: '123-4567', vat_registered: true, vat_number: 'SE556677889901' })
+  const euro = (overrides: Record<string, unknown> = {}) =>
+    makeInvoice({
+      status: 'draft', currency: 'EUR', subtotal: 1000, vat_amount: 250, total: 1250,
+      exchange_rate: null, exchange_rate_date: null, subtotal_sek: null, vat_amount_sek: null, total_sek: null,
+      payment_details: { iban: 'DE89370400440532013000' }, customer, ...overrides,
+    } as never)
+
+  it('refuses Swedish VAT in another currency without a rate, whether its kronor are missing or the default 0', () => {
+    for (const vat_amount_sek of [null, 0]) {
+      expect(issuable(euro({ vat_amount_sek }), settings)).toEqual({ code: 'INVOICE_SEND_RATE_MISSING', details: { currency: 'EUR' } })
+    }
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['with its kronor', { exchange_rate: 11.5, subtotal_sek: 11500, vat_amount_sek: 2875, total_sek: 14375 }],
+    ['with a rate and no stored kronor, which no later read would fill in', { exchange_rate: 11.5 }],
+    ['without VAT', { vat_treatment: 'export', vat_amount: 0, total: 1000 }],
+    ['with the VAT of a registration in another country', { vat_treatment: 'foreign_registration', seller_vat_number: 'NL123456789B13' }],
+    ['that is a quote', { document_type: 'quote' }],
+    ['that is a proforma', { document_type: 'proforma' }],
+  ])('passes one %s', (_what, overrides) => {
+    expect(issuable(euro(overrides), settings)).toBeNull()
+  })
+})
+
 describe('emailRefusal', () => {
   it('refuses a följesedel, only that', () => {
     expect(emailRefusal({ document_type: 'delivery_note' })).toEqual({ code: 'INVOICE_SEND_DELIVERY_NOTE' })
@@ -425,6 +452,24 @@ describe('issueAndBookInvoice', () => {
     expect(result).toEqual({ ok: false, errorCode: 'INVOICE_SEND_SELLER_ADDRESS_MISSING' })
     expect(mockEnsureInvoiceNumber).not.toHaveBeenCalled()
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+  })
+
+  // Nothing is booked at issue here, so no booking refuses it later.
+  it.each([
+    ['kontantmetoden', { accounting_method: 'cash' }],
+    ['deferred booking', { defer_invoice_booking: true }],
+  ])('rejects VAT in euro without a rate under %s, before number allocation', async (_what, method) => {
+    const euro = {
+      invoice_number: null, currency: 'EUR', subtotal: 1000, vat_amount: 250, total: 1250,
+      exchange_rate: null, exchange_rate_date: null, subtotal_sek: null, vat_amount_sek: null, total_sek: null,
+    }
+    const theSettings = { ...settings, ...method, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466', bic: 'ESSESESS' } } } as unknown as CompanySettings
+
+    const result = await issue(makeDraft(euro), theSettings)
+
+    expect(result).toEqual({ ok: false, errorCode: 'INVOICE_SEND_RATE_MISSING', details: { currency: 'EUR' } })
+    expect(mockFetchExchangeRate).toHaveBeenCalled()
+    expect(mockEnsureInvoiceNumber).not.toHaveBeenCalled()
   })
 
   it('issues for an unregistered company without VAT number', async () => {

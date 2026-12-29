@@ -1135,7 +1135,10 @@ async function sendInvoiceFromSchedule(
   const refused = issuable(invoice, company)
   if (refused) {
     log.warn('recurring schedule cannot auto-send', { invoiceId: invoice.id, code: refused.code, ...refused.details })
-    return { sent: false }
+    // Nothing in the schedule or the settings shows this one, so the warning says it.
+    return refused.code === 'INVOICE_SEND_RATE_MISSING'
+      ? { sent: false, warning: `${MANUAL_SEND_WARNING} ${getErrorEntry(refused.code)?.message_sv ?? ''}`.trim() }
+      : { sent: false }
   }
   const recipients = resolveInvoiceEmailRecipients({
     to: invoice.customer.email,
