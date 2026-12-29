@@ -37,7 +37,7 @@ vi.mock('@/lib/reference-data/hooks', () => {
   const none: unknown[] = []
   const reference = {
     isLoading: false, error: null, refresh: nothing, refetch: nothing, updateSettings: nothing,
-    articles: none, accounts: none, periods: none, dimensions: none, registrations: none,
+    articles: none, accounts: none, periods: none, dimensions: none, designs: none, registrations: none,
   }
   return new Proxy({}, { has: () => true, get: (_, name) => (name === 'then' ? undefined : () => ({ ...reference, ...world })) })
 })

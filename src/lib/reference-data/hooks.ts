@@ -35,6 +35,7 @@ import type {
   Customer,
   FiscalPeriod,
   Supplier,
+  InvoiceDesign,
 } from '@/types'
 import type { DimensionDto } from '@/components/dimensions/types'
 import type { CashAccountWithBank } from '@/lib/cash-accounts/labels'
@@ -52,6 +53,7 @@ import {
   fetchDimensions,
   fetchEmployees,
   fetchFiscalPeriods,
+  fetchInvoiceDesigns,
   fetchSuppliers,
   fetchVatRegistrations,
   selectAccounts,
@@ -236,4 +238,11 @@ export function useVatRegistrations({ enabled = true }: { enabled?: boolean } = 
     fetchVatRegistrations(),
   )
   return { registrations: items, ...state }
+}
+
+/** The company's further invoice looks, archived ones included. Empty for a company with only the standard one. */
+export function useInvoiceDesigns(): ReferenceListState & { designs: InvoiceDesign[] } {
+  const companyId = useActiveCompanyId()
+  const { items, ...state } = useReferenceList(refKeys.invoiceDesigns(companyId), () => fetchInvoiceDesigns())
+  return { designs: items, ...state }
 }

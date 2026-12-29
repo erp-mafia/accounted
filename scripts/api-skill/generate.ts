@@ -107,7 +107,7 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
   {
     file: 'invoices.md',
     title: 'Invoices (AR)',
-    members: ['invoices', 'recurring-invoice-schedules', 'collections', 'setoffs'],
+    members: ['invoices', 'invoice-designs', 'recurring-invoice-schedules', 'collections', 'setoffs'],
     blurb:
       'Accounts receivable invoices: draft -> send -> paid/credited; the F-series number is ' +
       'assigned at send, not create. Supplier bills you receive are a different resource: see ' +

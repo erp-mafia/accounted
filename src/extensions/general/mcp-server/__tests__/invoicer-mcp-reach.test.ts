@@ -187,6 +187,7 @@ describe("the MCP tools of the role's scopes that run on the call", () => {
       'gnubok_get_sales_order',
       'gnubok_list_articles',
       'gnubok_list_customers',
+      'gnubok_list_invoice_designs',
       'gnubok_list_invoices',
       'gnubok_list_sales_orders',
       'gnubok_set_quote_status',

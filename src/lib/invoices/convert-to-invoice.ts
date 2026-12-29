@@ -307,6 +307,8 @@ export async function convertToInvoice(params: {
       // Buyer routing survives conversion (Peppol BT-10 may rely on it alone);
       // a source without one takes the card's Märkning (crm#1477).
       invoice_marking: invoiceMarkingForNewInvoice(source.invoice_marking, source.customer),
+      // The invoice comes from the same business as the quote.
+      invoice_design_id: source.invoice_design_id ?? null,
       notes,
       document_type: 'invoice',
       converted_from_id: sourceId,

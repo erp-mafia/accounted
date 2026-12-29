@@ -404,6 +404,7 @@ describe("the v1 endpoints the role's scopes reach", () => {
         'customers.get',
         'customers.list',
         'customers.update',
+        'invoice-designs.list',
         'invoices.bulk-create',
         'invoices.create',
         'invoices.credit',

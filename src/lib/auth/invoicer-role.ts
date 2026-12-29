@@ -183,6 +183,8 @@ export const INVOICER_ROUTES: Readonly<Record<string, InvoicerRouteAccess>> = {
   'POST /api/vat/validate': 'session',
   // The VAT numbers from other countries an invoice can be made under.
   'GET /api/vat/registrations': 'session',
+  // The looks an invoice can print in.
+  'GET /api/invoice-designs': 'session',
   'GET /api/currency/rate': 'session',
 }
 

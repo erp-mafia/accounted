@@ -11,7 +11,7 @@ import {
   generateInvoiceEmailText,
   generateInvoiceEmailSubject,
 } from '@/lib/email/invoice-templates'
-import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
+import { resolveInvoiceEmailLook } from '@/lib/email/invoice-email-look'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import {
   archiveIssuedInvoicePdf,
@@ -440,12 +440,11 @@ export const POST = withRouteContext(
     const emailData = {
       invoice: renderableInvoice,
       customer,
-      company: company as CompanySettings,
+      ...(await resolveInvoiceEmailLook(company as CompanySettings, { supabase, companyId, invoice })),
       replyTo,
       // This send's own subject and message, if the user edited them; not
       // stored on the invoice (the delivery history keeps the sent email).
       overrides: { subject: bodyResult.data.email_subject, body: bodyResult.data.email_body },
-      logo: await resolveInvoiceEmailLogo(company as CompanySettings),
     }
 
     const filename = invoicePdfFilename({
