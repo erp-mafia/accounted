@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
@@ -72,7 +72,7 @@ import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { formatCurrency, formatDate, formatAmount, formatRowAmount } from '@/lib/utils'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { ATTEST_COMMENT_MAX } from '@/lib/supplier-invoices/attest-policy'
 import { postDocumentForm, uploadViaSignedUrl } from '@/lib/documents/direct-upload'
 import {
@@ -234,6 +234,7 @@ type UploadState =
 export default function ExpenseClaimsPage() {
   const t = useTranslations('expense_claims')
   const tCommon = useTranslations('common')
+  const locale = useLocale() as ErrorLocale
   // The document inbox (AI reading) is refused for a company without the AI
   // capability; the receipt is then stored through the plain documents upload.
   const receiptRoute = underlagUploadRoute({ hasAiCapability: useCapability(CAPABILITY.ai) })
@@ -966,7 +967,7 @@ export default function ExpenseClaimsPage() {
               phase: 'error',
               message: plainRes.ok
                 ? t('upload_failed')
-                : getErrorMessage(plainJson ?? {}, { statusCode: plainRes.status }),
+                : getErrorMessage(plainJson ?? {}, { statusCode: plainRes.status, locale }),
             })
             return
           }
@@ -996,7 +997,7 @@ export default function ExpenseClaimsPage() {
           const err = await res.json().catch(() => null)
           setUpload({
             phase: 'error',
-            message: getErrorMessage(err ?? {}, { statusCode: res.status }),
+            message: getErrorMessage(err ?? {}, { statusCode: res.status, locale }),
           })
           return
         }
@@ -1080,7 +1081,7 @@ export default function ExpenseClaimsPage() {
         setUpload({ phase: 'error', message: t('upload_failed') })
       }
     },
-    [applyExtraction, receiptRoute, t],
+    [applyExtraction, receiptRoute, t, locale],
   )
 
   function onFileChosen(files: FileList | null) {
@@ -1139,7 +1140,7 @@ export default function ExpenseClaimsPage() {
         const result = await res.json()
         toast({
           title: t('create_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
+          description: getErrorMessage(result, { statusCode: res.status, locale }),
           variant: 'destructive',
         })
         // The claim was saved: it is in the list, to be taken out there, and never sent again from here.
@@ -1168,7 +1169,7 @@ export default function ExpenseClaimsPage() {
         const result = await res.json()
         toast({
           title: t('delete_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
+          description: getErrorMessage(result, { statusCode: res.status, locale }),
           variant: 'destructive',
         })
       }
@@ -1196,7 +1197,7 @@ export default function ExpenseClaimsPage() {
         const result = await res.json().catch(() => null)
         toast({
           title: t('attest_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
+          description: getErrorMessage(result, { statusCode: res.status, locale }),
           variant: 'destructive',
         })
       }
@@ -1221,7 +1222,7 @@ export default function ExpenseClaimsPage() {
         const result = await res.json().catch(() => null)
         toast({
           title: t('release_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
+          description: getErrorMessage(result, { statusCode: res.status, locale }),
           variant: 'destructive',
         })
       }
@@ -1254,7 +1255,7 @@ export default function ExpenseClaimsPage() {
         const result = await res.json()
         toast({
           title: t('payout_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
+          description: getErrorMessage(result, { statusCode: res.status, locale }),
           variant: 'destructive',
         })
       }

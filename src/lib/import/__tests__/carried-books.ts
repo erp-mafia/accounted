@@ -93,8 +93,9 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
     const lines = Object.entries(amounts)
     if (roundOre(lines.reduce((sum, [, amount]) => sum + amount, 0)) !== 0) throw new Error(`the test's verifikat of ${date} does not balance`)
     const voucher_number = tables.journal_entries.length + 1
-    const entry: Row = { id: `entry-${voucher_number}`, company_id: COMPANY, entry_date: date, status: 'posted', source_type: 'manual',
-      import_batch_id: null, voucher_series: 'A', voucher_number, ...more }
+    const period = tables.fiscal_periods.find(({ period_start, period_end }) => String(period_start) <= date && date <= String(period_end))
+    const entry: Row = { id: `entry-${voucher_number}`, company_id: COMPANY, fiscal_period_id: period?.id ?? null, entry_date: date, status: 'posted',
+      source_type: 'manual', import_batch_id: null, voucher_series: 'A', voucher_number, ...more }
     tables.journal_entries.push(entry)
     lines.forEach(([account_number, amount], index) => tables.journal_entry_lines.push({ id: `${entry.id}-${index}`, journal_entry_id: entry.id,
       account_number, debit_amount: Math.max(amount, 0), credit_amount: Math.max(-amount, 0) }))
@@ -128,8 +129,12 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
   let whenVouchersAreIn: (() => void) | null = null
 
   // ── The database's functions ────────────────────────────────────────────
-  const rpc = (name: string, does: (args: Row) => { data?: unknown; error?: { message: string } }) =>
-    setTable(`rpc:${name}`, (chain) => does((chain[0].args[0] ?? {}) as Row))
+  type Answer = (chain: { args: unknown[] }[]) => { data?: unknown; error?: { message: string } }
+  const functions = new Map<string, Answer>()
+  const rpc = (name: string, does: (args: Row) => { data?: unknown; error?: { message: string } }) => {
+    functions.set(`rpc:${name}`, (chain) => does((chain[0].args[0] ?? {}) as Row))
+    setTable(`rpc:${name}`, functions.get(`rpc:${name}`)!)
+  }
   const hasVerifikatThrough = (day: string) => tables.journal_entries.some((entry) => entry.status === 'posted' &&
     !['opening_balance', 'storno'].includes(String(entry.source_type)) && String(entry.entry_date) <= day)
   const jobOf = (args: Row) => tables.sie_imports.find((job) => job.id === args.p_import_id)!
@@ -148,7 +153,8 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
   rpc('claim_sie_import_job', (args) => {
     const job = jobOf(args)
     if (['completed', 'failed', 'undone'].includes(String(job.job_state)) || job.claimed) return { data: null }
-    return { data: Object.assign(job, { claimed: true, worker_id: args.p_worker_id }) }
+    // A copy, as the worker gets it: what the database changes in the row later is not in it.
+    return { data: { ...Object.assign(job, { claimed: true, worker_id: args.p_worker_id }) } }
   })
   rpc('save_sie_import_chunk', (args) => {
     chunk(args, { phase: args.p_phase, payload: args.p_payload, state: args.p_phase === 'prepare' ? 'completed' : 'pending' })
@@ -176,6 +182,7 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
     })
     if (inserted_entries.includes(null)) return { error: { message: 'Cannot write to a locked period' } }
     Object.assign(saved, { state: 'completed', result: { inserted_entries } })
+    job.consecutive_failures = 0
     if (args.p_phase === 'vouchers') {
       job.chunks_done = Number(job.chunks_done) + 1
       if (job.chunks_done === job.chunks_total) {
@@ -197,7 +204,13 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
   // Something is booked by then: paused for Ångra, with what the database adds to the reason.
   rpc('stop_sie_import_job', (args) => ({ data: void Object.assign(jobOf(args), { job_state: 'paused',
     error_message: `${args.p_reason} Det som bokfördes tas bort med Ångra import.` }) }))
-  rpc('record_sie_job_failure', (args) => ({ data: void Object.assign(jobOf(args), { job_state: 'reconciling', error_message: args.p_error }) }))
+  // The lease is given back, and the cron claims the job again. The third failure in a row pauses it for review.
+  rpc('record_sie_job_failure', (args) => {
+    const job = jobOf(args)
+    const before = Number(job.consecutive_failures)
+    return { data: void Object.assign(job, { consecutive_failures: before + 1, job_state: before >= 2 ? 'paused' : 'reconciling',
+      error_message: args.p_error, claimed: false, worker_id: null }) }
+  })
 
   /** Undoes an import: every verifikat it booked is reversed, and it is no longer in place. */
   function undo(importId: string): void {
@@ -232,6 +245,12 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
       manifest: { prior_activity: hasVerifikatThrough(String(period.period_end)), input }, mappings: file.mappings, [BOOKED]: null, mailed_file: false, filename: `${file.year}.se` }
     tables.sie_imports.push(job)
     const before = tables.journal_entries.length
+    return work(id, before)
+  }
+
+  /** One run of the worker on the job: the first one, or the next after a failure was recorded. */
+  async function work(id: string, before: number) {
+    const job = tables.sie_imports.find((row) => row.id === id)!
     await runSIEWorker({ supabase: client, importId: id })
     job.file_balances = (job.manifest as Row).effectiveOpeningBalances
     return {
@@ -241,6 +260,8 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
       error: (job.error_message ?? null) as string | null,
       result: (job.job_result ?? null) as ImportResult | null,
       booked: tables.journal_entries.slice(before),
+      /** The cron's next claim of a job that waits for another try. */
+      retried: () => work(id, before),
     }
   }
 
@@ -250,8 +271,14 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
     replace: (importId: string, file: SieFile, options: Partial<SIEJobOptions> = {}) =>
       submitSIEJob(client, COMPANY, 'user-1', file.text, file.mappings,
         jobOptions(file, { ...options, onExistingPeriod: 'replace', supersedesImportId: importId })),
-    /** From now on the database answers every read of the table (or 'rpc:<name>') with an error. */
-    failing: (table: string) => setTable(table, { error: { message: 'down' } }),
+    /**
+     * From now on the database answers every read of the table (or 'rpc:<name>') with an error; told how many `times`,
+     * a function of the database answers as before after that many.
+     */
+    failing: (table: string, times = Infinity) => {
+      let left = times
+      setTable(table, (chain) => (left-- > 0 ? { error: { message: 'down' } } : functions.get(table)!(chain)))
+    },
     /** What happens in the books while the next import runs, after the file's vouchers are posted. */
     whenVouchersAreIn: (happens: () => void) => { whenVouchersAreIn = happens },
     /** What the import shows before it starts (the comparison of the preview). */

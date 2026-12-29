@@ -35,9 +35,9 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
-### Expense claims: one whose verifikat is reversed is not paid out (2026-12)
+### Invoices: the PDF prints what the app's own PDF prints (2026-12)
 
-- **Changed: a payout of an expense claim whose own verifikat is reversed answers \`404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND\`** (2026-12-29), on a dry run too. The storno took the debt back, so nothing is owed on the claim, and the payout left the debt account in debit. It holds for a payout, for a bank row booked as one and for putting an employee's open claims on a payslip; paying a claim through the bank and marking it paid by a booked voucher already answered so. Remove the claim, and register it again if the cost should be in the books. The API version date is unchanged.
+- **Fix: \`GET /invoices/{id}/pdf\` prints everything the PDF in the app prints** (2026-12-29). It left out the VAT and the total in SEK of an invoice in a foreign currency (ML 17 kap. 29 §), the delivery address and the day an invoice was paid, and it asked for a payment of an invoice that Autogiro debits. \`POST /invoices/{id}/send\` left out the delivery address. Both printed the company's late payment terms on a räntefaktura. The \`invoice.sent\` event of an invoice sent with \`POST /invoices/{id}/send\` now carries \`delivery_address\` and \`is_late_interest_invoice\`, as one sent from the app does. Additive; the API version date is unchanged.
 
 ### Settings: the size of the logo on the invoice PDF (2026-12)
 
@@ -46,6 +46,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Invoices: a self-billed invoice lists the document on its own verifikat (2026-12)
 
 - **Changed: \`GET /invoices/{id}/underlag\` of a received self-billed invoice also lists what sits on the verifikat its registration posted** (2026-12-29), first and without a link. It answered only linked documents, so the customer's PDF was missing. The new field \`on_registration_voucher\` is \`true\` on such a row; its \`attached_at\` is when it was linked, or when it reached the archive if it never was. \`DELETE /invoices/{id}/underlag/{documentId}\` removes a link and leaves the document on its verifikat, so the row stays. Additive; the API version date is unchanged.
+
+### Currency revaluation: a closing rate that is not out yet (2026-12)
+
+- **Changed: \`POST /fiscal-periods/{id}/currency-revaluation\` fails its operation with \`FX_CLOSING_RATE_UNAVAILABLE\` while Riksbanken has not published the closing date's rate** (2026-12-29), and \`error.details.missingRates\` names each currency and date. It booked the latest earlier rate. Nothing is posted: run it again once the rate is out. A weekend or a holiday takes the rate of the last Swedish bank day before it, as before. The MCP tool \`gnubok_run_currency_revaluation\` is refused the same way when it is approved, which uses the proposal up: stage it again once the rate is out. The API version date is unchanged.
 
 ### Payroll: a recalled approval is calculated again (2026-12)
 
@@ -98,6 +102,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Transactions: a supplier match asks when the bank names another payment on the row (2026-12)
 
 - **Behaviour change: \`POST /transactions/{id}/match-supplier-invoice\` and a supplier batch on \`POST /transactions/{id}/match-batch\` answer \`409 BANK_ROW_NAMES_OTHER_PAYMENT\` for a transaction that carries the id of another payment made through Betala via banken** (2026-12-26), on a dry run too. Booked on the invoice in the request, that payment's own invoice stayed open and could be paid again. \`details\` names the payment (\`payment_order_id\`, \`purpose\`, \`supplier_invoice_id\`, \`supplier_invoice_number\`, \`amount\`, \`currency\`, \`requested_execution_date\`). Match the transaction to that invoice, or, when a person knows the bank is wrong, resend with the new optional field \`expected_payment_order_id\` set to \`details.payment_order_id\`; \`force\` does not answer for it. The MCP tool \`gnubok_match_batch_allocate\` takes the same field.
+
+### Expense claims: one whose verifikat is reversed is not paid out (2026-12)
+
+- **Changed: a payout of an expense claim whose own verifikat is reversed answers \`404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND\`** (2026-12-29), on a dry run too. The storno took the debt back, so nothing is owed on the claim, and the payout left the debt account in debit. It holds for a payout, for a bank row booked as one and for putting an employee's open claims on a payslip; paying a claim through the bank and marking it paid by a booked voucher already answered so. Remove the claim, and register it again if the cost should be in the books. The API version date is unchanged.
 
 ### Expense claims: a line on the claim's own account is named (2026-12)
 

@@ -18,7 +18,7 @@ import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { ownsFiscalPeriod } from '@/lib/api/v1/owns-fiscal-period'
 import { startOperation, completeOperation, failOperation } from '@/lib/api/v1/operations'
-import { executeCurrencyRevaluation } from '@/lib/bookkeeping/currency-revaluation'
+import { ClosingRateUnavailableError, executeCurrencyRevaluation } from '@/lib/bookkeeping/currency-revaluation'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { isoDateSchema } from '@/lib/invariants/zod'
 
@@ -49,6 +49,7 @@ registerEndpoint({
     'Idempotency-Key is mandatory.',
     'Engine returns null if no open foreign-currency items exist: the operation succeeds with result.revaluation_entry_id=null.',
     'as_of_date defaults to period_end if omitted.',
+    'The operation fails with FX_CLOSING_RATE_UNAVAILABLE and posts nothing while Riksbanken has not published the closing date\'s rate, or does not answer (error.details.missingRates names each currency and date): run it again, with a new Idempotency-Key, once it has. A weekend or a holiday takes the rate of the last Swedish bank day before it, and 31 December is never a bank day.',
   ],
   example: {
     request: { as_of_date: '2026-12-31' },
@@ -174,6 +175,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'unknown'
       ctx.log.error('currency-revaluation failed', err as Error, { fiscalPeriodId, operationId })
+      const noRate = err instanceof ClosingRateUnavailableError ? err : null
       await failOperation(
         ctx.supabase,
         {
@@ -182,8 +184,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
             code:
               (err as { code?: unknown })?.code === 'UNATTENDED_COMMIT_LIMIT_EXCEEDED'
                 ? 'UNATTENDED_COMMIT_LIMIT_EXCEEDED'
-                : msg.includes('already exists') ? 'CURRENCY_REVALUATION_ALREADY_EXISTS' : 'CURRENCY_REVALUATION_FAILED',
+                : (noRate?.code ??
+                  (msg.includes('already exists') ? 'CURRENCY_REVALUATION_ALREADY_EXISTS' : 'CURRENCY_REVALUATION_FAILED')),
             message: getErrorMessage(err, { locale: 'en' }),
+            ...(noRate ? { details: { missingRates: noRate.missingRates } } : {}),
           },
         },
         ctx.log,

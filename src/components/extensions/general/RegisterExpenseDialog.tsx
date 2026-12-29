@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import {
   Dialog,
   DialogContent,
@@ -26,7 +26,7 @@ import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowance
 import { useLearnedExpenseAccount } from '@/components/expenses/use-learned-expense-account'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { useAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre, parseAmountInput, formatAmountInput } from '@/lib/money'
@@ -117,6 +117,7 @@ function parseAmount(raw: string): number {
 export default function RegisterExpenseDialog({ open, onOpenChange, item, payer, onSuccess, employeeReport, onRefused }: Props) {
   const t = useTranslations('inbox_workspace')
   const tReport = useTranslations('employee_expenses')
+  const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { accounts } = useAccounts()
   const entityType = useCompanyOptional()?.company?.entity_type ?? null
@@ -327,7 +328,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
       }
       if (!res.ok) {
         setDialogFailure(
-          `${reportId ? tReport('approve_failed_title') : t('expense_failed_title')}: ${getErrorMessage(json, { context: 'journal_entry', statusCode: res.status })}`,
+          `${reportId ? tReport('approve_failed_title') : t('expense_failed_title')}: ${getErrorMessage(json, { context: 'journal_entry', statusCode: res.status, locale })}`,
         )
         onRefused?.()
         return
@@ -372,6 +373,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     toast,
     t,
     tReport,
+    locale,
     reportId,
     onSuccess,
     onRefused,

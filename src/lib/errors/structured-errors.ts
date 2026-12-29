@@ -4501,9 +4501,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     retryable: true,
   },
   // POST /api/invoices/{id}/refresh-exchange-rate: the repair path for a
-  // foreign-currency invoice whose SEK conversion is missing or was stamped
-  // from the wrong day's rate. It works on sent invoices (PATCH does not), but
-  // stops at the verifikat.
+  // foreign-currency invoice whose SEK conversion is missing. It works on sent
+  // invoices (PATCH does not), but stops at the verifikat.
   INVOICE_FX_REFRESH_BOOKED: {
     httpStatus: 409,
     message_sv:
@@ -6057,7 +6056,7 @@ const FX: Record<string, StructuredErrorEntry> = {
     retryable: true,
     remediation: {
       description:
-        'Retry once Riksbanken has published the closing-date rate, or run the revaluation for a closing date that has a published observation.',
+        'Retry once Riksbanken has published the closing-date rate. Do not run it for an earlier date instead: that posts the year\'s revaluation at another day\'s rate, and it must then be reversed before the close.',
     },
   },
   FX_MONTHLY_REVALUATION_DISABLED: {

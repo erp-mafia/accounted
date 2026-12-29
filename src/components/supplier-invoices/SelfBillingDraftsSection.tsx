@@ -1,14 +1,14 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { useDialogFailure } from '@/components/ui/dialog'
 import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatCurrency, formatDate } from '@/lib/utils'
 
 interface SelfBillingDraftRow {
@@ -29,6 +29,7 @@ interface SelfBillingDraftRow {
  */
 export function SelfBillingDraftsSection({ onIssued }: { onIssued: () => void }) {
   const t = useTranslations('supplier_invoices')
+  const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
   const [drafts, setDrafts] = useState<SelfBillingDraftRow[]>([])
@@ -61,14 +62,14 @@ export function SelfBillingDraftsSection({ onIssued }: { onIssued: () => void })
       const res = await fetch(`/api/supplier-invoices/self-billing-drafts/${draft.id}/issue`, { method: 'POST' })
       const body = await res.json().catch(() => null)
       if (!res.ok) {
-        failRow(draft.id, `${t('self_billing_draft_issue_failed_title')}: ${getErrorMessage(body, { context: 'supplier_invoice' })}`)
+        failRow(draft.id, `${t('self_billing_draft_issue_failed_title')}: ${getErrorMessage(body, { context: 'supplier_invoice', locale })}`)
         return
       }
       const number = (body as { data?: { supplier_invoice_number?: string | null } } | null)?.data?.supplier_invoice_number ?? ''
       toast({ title: t('self_billing_draft_issued_title', { number }), description: t('self_billing_draft_issued_description') })
       onIssued()
     } catch (error) {
-      failRow(draft.id, `${t('self_billing_draft_issue_failed_title')}: ${getErrorMessage(error, { context: 'supplier_invoice' })}`)
+      failRow(draft.id, `${t('self_billing_draft_issue_failed_title')}: ${getErrorMessage(error, { context: 'supplier_invoice', locale })}`)
     } finally {
       setBusyId(null)
       void load()
@@ -82,7 +83,7 @@ export function SelfBillingDraftsSection({ onIssued }: { onIssued: () => void })
       const res = await fetch(`/api/supplier-invoices/self-billing-drafts/${draft.id}`, { method: 'DELETE' })
       if (!res.ok) {
         const body = await res.json().catch(() => null)
-        return `${t('self_billing_draft_delete_failed_title')}: ${getErrorMessage(body, { context: 'supplier_invoice' })}`
+        return `${t('self_billing_draft_delete_failed_title')}: ${getErrorMessage(body, { context: 'supplier_invoice', locale })}`
       }
       toast({ title: t('self_billing_draft_deleted_title') })
       return null
