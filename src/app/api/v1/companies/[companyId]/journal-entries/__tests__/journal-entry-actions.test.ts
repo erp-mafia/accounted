@@ -1141,6 +1141,22 @@ describe('POST /journal-entries/:id/correct: a reverse-charge purchase counted t
     const body = await res.json()
     expect(body.data.preview.warnings).toBeUndefined()
   })
+
+  it.each([
+    ['more than half', 250, ['PERSONBIL_VAT_ABOVE_HALF']],
+    ['half', 125, undefined],
+  ])('dry run: a rättelse to the leasing of a personbil that deducts %s of its moms', async (_share, vat, codes) => {
+    mockServiceClient.mockReturnValue(tables())
+    const lines = [
+      { account_number: '5615', debit_amount: 1250 - vat, credit_amount: 0 },
+      { account_number: '2641', debit_amount: vat, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 1250 },
+    ]
+    const res = await post({ lines }, '?dry_run=true')
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.data.preview.warnings?.map((w: { code: string }) => w.code)).toEqual(codes)
+  })
 })
 
 // ---------------------------------------------------------------------------

@@ -3,8 +3,8 @@
  * the advice meant for a person at the voucher (personAdvice: false): an
  * integration posts the date and the moms its own system gives, with nobody
  * there to confirm a date after today or a personbil's full moms. The guard's
- * own tests cover what personAdvice turns off; here only that the door asks
- * for it.
+ * own tests cover what personAdvice turns off; here that the door asks for
+ * it, and says the personbil's moms in its answer.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -55,7 +55,7 @@ const LINES = [
 ]
 
 /** company_members proves the key's reach, journal_entries is the draft, every other read is empty. */
-function makeSupabase(sourceType: string) {
+function makeSupabase(sourceType: string, lines = LINES) {
   return createTableMockSupabase({
     company_members: { data: { company_id: COMPANY_ID, user_id: 'user-1', role: 'owner' } },
     journal_entries: {
@@ -67,14 +67,14 @@ function makeSupabase(sourceType: string) {
         entry_date: '2099-01-31',
         description: 'Billeasing',
         source_type: sourceType,
-        lines: LINES,
+        lines,
       },
     },
   }).supabase
 }
 
-function makeRequest(): Request {
-  return new Request(`http://localhost/api/v1/companies/${COMPANY_ID}/journal-entries/${ENTRY_ID}/commit`, {
+function makeRequest(query = ''): Request {
+  return new Request(`http://localhost/api/v1/companies/${COMPANY_ID}/journal-entries/${ENTRY_ID}/commit${query}`, {
     method: 'POST',
     headers: {
       Authorization: 'Bearer test-fixture-not-a-real-key',
@@ -115,5 +115,33 @@ describe('journal-entries.commit: no advice meant for a person', () => {
     expect(input).toMatchObject({ entry_date: '2099-01-31' })
     expect(options).toMatchObject({ personAdvice: false, excludeJournalEntryId: ENTRY_ID })
     expect(mockCommitEntry).toHaveBeenCalledTimes(1)
+  })
+
+  it('posts a personbil lease with all its moms and says so in meta.warnings, on the dry run too', async () => {
+    const warning = {
+      code: 'PERSONBIL_VAT_ABOVE_HALF',
+      message_sv: expect.stringContaining('hälften'),
+      message_en: expect.stringContaining('half'),
+      details: expect.objectContaining({ accounts: ['5615'], input_vat: 1000 }),
+    }
+    mockServiceClient.mockReturnValue(makeSupabase('manual'))
+    const dry = await (await POST(makeRequest('?dry_run=true'), routeParams)).json()
+    expect(dry.meta.warnings).toEqual([warning])
+    expect(mockCommitEntry).not.toHaveBeenCalled()
+
+    mockServiceClient.mockReturnValue(makeSupabase('manual'))
+    const res = await POST(makeRequest(), routeParams)
+    expect(res.status).toBe(200)
+    expect((await res.json()).meta.warnings).toEqual([warning])
+    expect(mockCommitEntry).toHaveBeenCalledTimes(1)
+  })
+
+  it('says nothing about a lease that deducts half of it', async () => {
+    mockServiceClient.mockReturnValue(makeSupabase('manual', [
+      { account_number: '5615', debit_amount: 4500, credit_amount: 0 },
+      { account_number: '2641', debit_amount: 500, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 5000 },
+    ]))
+    expect((await (await POST(makeRequest(), routeParams)).json()).meta.warnings).toBeUndefined()
   })
 })

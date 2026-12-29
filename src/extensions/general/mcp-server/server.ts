@@ -31139,7 +31139,9 @@ export const tools: McpTool[] = [
         log.warn('correct_entry: reverse-charge basis check failed (continuing)', err as Error)
         return null
       })
-      const warnings = [ownedBy?.hint_sv, vatWarning?.message_sv, basisTwice?.message_sv].filter(
+      // More than half the moms on leasing or hiring a personbil: advice too.
+      const personbilVat = personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+      const warnings = [ownedBy?.hint_sv, vatWarning?.message_sv, basisTwice?.message_sv, personbilVat?.message_sv].filter(
         (w): w is string => !!w,
       )
 
@@ -31218,7 +31220,9 @@ export const tools: McpTool[] = [
         dateForPeriodCheck: stornoTarget.date,
         // The approval card in Att göra shows compliance_warning: the
         // approver reads the double count there too.
-        ...(basisTwice ? { complianceNote: basisTwice.message_sv } : {}),
+        ...(basisTwice || personbilVat
+          ? { complianceNote: [basisTwice?.message_sv, personbilVat?.message_sv].filter(Boolean).join(' ') }
+          : {}),
       })
     },
   },
