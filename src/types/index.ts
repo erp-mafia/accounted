@@ -3140,6 +3140,9 @@ export interface CategorizationTemplate {
   // A person set the rule to ask for a review on every booking (migration
   // 20261030131517): the row's one click and the Inkorg's open the review.
   always_review?: boolean
+  // How far from its earlier amounts the rule may book on its own, in percent:
+  // 0, 10 or 25 (migration 20261229194000). Absent before it ran.
+  auto_amount_limit?: number
   // How many times what the rule books has changed, from 1 (migration
   // 20261128110000, raised by a trigger only). Absent before it ran.
   version?: number

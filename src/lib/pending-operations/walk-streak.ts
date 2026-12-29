@@ -154,7 +154,7 @@ export interface StreakRule {
   /** offered: the reader can let it book on its own now. auto: it does already. other: it is there. */
   state: 'offered' | 'auto' | 'other'
   /** What the dialog names; null when the rule itself could not be read. */
-  row: Pick<RuleRow, 'id' | 'counterparty_name' | 'debit_account' | 'credit_account' | 'mode' | 'always_review'> | null
+  row: Pick<RuleRow, 'id' | 'counterparty_name' | 'debit_account' | 'credit_account' | 'mode' | 'always_review' | 'auto_amount_limit'> | null
 }
 
 /**

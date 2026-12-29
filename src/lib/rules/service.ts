@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CategorizationTemplate } from '@/types'
 import { deleteAutoLearnedRowsOfRule } from '@/lib/bookkeeping/mapping-engine'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { amountLimitOf, type AutopilotAmountLimit } from './autopilot-gate'
 import { aliasPatterns, bookedByRule, postgrestFilterValue, type RuleMode, type RuleRow } from './model'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
@@ -61,7 +62,7 @@ export async function listRules(supabase: SupabaseClient, companyId: string): Pr
     return await fetchAllRows<RuleRow>(({ from, to }) =>
       supabase
         .from('categorization_templates')
-        .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, reverse_charge_kind, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at, version')
+        .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, reverse_charge_kind, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, auto_amount_limit, created_at, updated_at, version')
         .eq('company_id', companyId)
         .order('occurrence_count', { ascending: false })
         .order('updated_at', { ascending: false })
@@ -74,7 +75,11 @@ export async function listRules(supabase: SupabaseClient, companyId: string): Pr
   }
 }
 
-/** Before migration 20261216161000 the table has no reverse_charge_kind: no rule remembers a box yet. */
+/**
+ * Before migration 20261216161000 the table has no reverse_charge_kind, and
+ * before 20261229194000 no auto_amount_limit: no rule remembers a box or has
+ * a limit of its own yet.
+ */
 async function listRulesWithoutBox(supabase: SupabaseClient, companyId: string): Promise<RuleRow[]> {
   try {
     return await fetchAllRows<RuleRow>(({ from, to }) =>
@@ -121,7 +126,7 @@ async function listRulesWithoutBox(supabase: SupabaseClient, companyId: string):
 export async function getRule(supabase: SupabaseClient, companyId: string, id: string): Promise<RuleRow | null> {
   const { data, error } = await supabase
     .from('categorization_templates')
-    .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, reverse_charge_kind, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
+    .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, reverse_charge_kind, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, auto_amount_limit, created_at, updated_at')
     .eq('company_id', companyId)
     .eq('id', id)
     .maybeSingle()
@@ -224,12 +229,33 @@ export async function readPausedReason(supabase: SupabaseClient, companyId: stri
   return typeof reason === 'string' && reason.trim() !== '' ? reason : null
 }
 
-/** What a person may change on a rule: its ladder position, why it is paused, and whether it always asks. */
+/**
+ * How far from its earlier amounts the rule may book on its own
+ * (autopilot-gate.ts). Before migration 20261229194000 the column is not
+ * there, and every rule has the default.
+ */
+export async function readRuleAmountLimit(supabase: SupabaseClient, companyId: string, id: string): Promise<AutopilotAmountLimit> {
+  const { data, error } = await supabase
+    .from('categorization_templates')
+    .select('auto_amount_limit')
+    .eq('company_id', companyId)
+    .eq('id', id)
+    .maybeSingle()
+  if (error && !isMissingColumnError(error)) throw error
+  return amountLimitOf(data as { auto_amount_limit?: number | null } | null)
+}
+
+/**
+ * What a person may change on a rule: its ladder position, why it is paused,
+ * whether it always asks, and how far from its earlier amounts it may book on
+ * its own.
+ */
 export interface RuleChange {
   mode?: RuleMode
   /** Why the rule is paused; written with mode 'paused' only (the table clears it on any other mode). */
   paused_reason?: string
   always_review?: boolean
+  auto_amount_limit?: AutopilotAmountLimit
 }
 
 /**
@@ -255,7 +281,7 @@ export async function updateRule(
       .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
       .maybeSingle()
   // A key left undefined is not sent (the body is JSON), so only what changed is written.
-  const values = { mode: change.mode, always_review: change.always_review }
+  const values = { mode: change.mode, always_review: change.always_review, auto_amount_limit: change.auto_amount_limit }
   const first = await write({ ...values, paused_reason: change.paused_reason })
   const result =
     first.error && change.paused_reason !== undefined && isMissingColumnError(first.error) ? await write(values) : first

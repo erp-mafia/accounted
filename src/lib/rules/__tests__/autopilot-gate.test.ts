@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  amountLimitOf,
   AUTOPILOT_GATE_VERSION,
   AUTOPILOT_MIN_DECISIONS,
   AUTOPILOT_WINDOW,
@@ -105,8 +106,34 @@ describe('lineFitsRule', () => {
     expect(lineFitsRule([{ ...hit(-500), counterparty: 'google ireland' }, ...decisions], line(-500, 'google ireland'))).toEqual({ fits: true })
   })
 
+  it('waits at a tenth outside the window’s amounts where the rule’s limit is 10', () => {
+    // 450 × 0.9 = 405 and 520 × 1.1 = 572.
+    expect(lineFitsRule(decisions, line(-405), 10)).toEqual({ fits: true })
+    expect(lineFitsRule(decisions, line(-572), 10)).toEqual({ fits: true })
+    expect(lineFitsRule(decisions, line(-404.99), 10)).toEqual({ fits: false, reason: 'amount' })
+    expect(lineFitsRule(decisions, line(-572.01), 10)).toEqual({ fits: false, reason: 'amount' })
+  })
+
+  it('waits at any difference from the last time where the rule’s limit is 0', () => {
+    const bill = [hit(-499.5), hit(-579.5), ...hits(4, -499.5)]
+    expect(lineFitsRule(bill, line(-499.5), 0)).toEqual({ fits: true })
+    // 80 kr more, though it was once booked at that: the last time is what counts.
+    expect(lineFitsRule(bill, line(-579.5), 0)).toEqual({ fits: false, reason: 'amount' })
+    expect(lineFitsRule(bill, line(-499.49), 0)).toEqual({ fits: false, reason: 'amount' })
+    // A person booked the new price: it is the last time from then on.
+    expect(lineFitsRule([hit(-549), ...bill], line(-549), 0)).toEqual({ fits: true })
+    expect(lineFitsRule(bill, line(499.5), 0)).toEqual({ fits: false, reason: 'direction' })
+  })
+
   it('compares with the window only', () => {
     const older = [...hits(AUTOPILOT_WINDOW, -100), hit(-10_000)]
     expect(lineFitsRule(older, line(-10_000))).toEqual({ fits: false, reason: 'amount' })
+  })
+})
+
+describe('amountLimitOf', () => {
+  it('reads the rule’s own limit, and 25 where the row has none', () => {
+    expect([0, 10, 25].map((auto_amount_limit) => amountLimitOf({ auto_amount_limit }))).toEqual([0, 10, 25])
+    expect([undefined, null, {}, { auto_amount_limit: null }].map(amountLimitOf)).toEqual([25, 25, 25, 25])
   })
 })
