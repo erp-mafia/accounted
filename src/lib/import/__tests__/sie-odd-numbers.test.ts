@@ -35,7 +35,7 @@ describe('a jump in the numbers of a series', () => {
     ])
     expect(jumpWarnings).toEqual([expect.stringContaining(
       'Verifikationsnumren i serie A hoppar från 3 till 100004. Så många nummer kan inte hållas tomma: ' +
-      'A100004 får numret närmast efter A3, och serien numreras vidare därifrån.',
+      'A100004 får nästa lediga nummer i serien, som numreras vidare därifrån.',
     )])
   })
 
@@ -64,7 +64,7 @@ describe('a jump in the numbers of a series', () => {
   it('counts from the first number of the series when nothing before it is booked', () => {
     const { booked, jumpWarnings } = read(ver('A', 1, ZERO), ver('A', 100_002))
     expect(booked).toEqual([['A100002', 100_002, 0]])
-    expect(jumpWarnings).toEqual([expect.stringContaining('i serie A hoppar från 1 till 100002. Så många nummer kan inte hållas tomma: A100002 får seriens nästa nummer')])
+    expect(jumpWarnings).toEqual([expect.stringContaining('i serie A hoppar från 1 till 100002. Så många nummer kan inte hållas tomma: A100002 får nästa lediga nummer i serien')])
     const held = read(ver('A', 1, ZERO), ver('A', 100_000))
     expect([held.booked, held.jumpWarnings]).toEqual([[['A100000', 100_000, 99_999]], []])
   })

@@ -490,8 +490,9 @@ function registryName(issues: ParseIssue[], line: number, tag: string, what: str
 }
 
 /**
- * 2^40 kr, about 1 100 miljarder. A number holds every öre up to 2^46 kr, so
- * the sums of a voucher with 64 such rows a side still do.
+ * 2^40 kr, about 1 100 miljarder. A number holds every öre up to 2^46 kr; the
+ * room between is for sums, whose rounding errors add up row by row: with eight
+ * such rows a side they stay below half an öre.
  */
 const MAX_EXACT_AMOUNT = 2 ** 40
 
@@ -658,8 +659,7 @@ function isBookable(voucher: SIEVoucher): boolean {
 
 export interface SIENumberJump {
   series: string
-  /** The booked voucher before the jump, or null when nothing before it in the series is booked. */
-  after: number | null
+  /** The booked voucher before the jump, or the first of the series when none before it is booked. */
   from: number
   to: number
 }
@@ -686,11 +686,11 @@ export function jumpsTooWideToHold(vouchers: readonly SIEVoucher[]): SIENumberJu
     last.set(series, voucher.number)
     if (!first.has(series)) first.set(series, voucher.number)
     if (!isBookable(voucher)) continue
-    const after = booked.get(series) ?? null
+    const after = booked.get(series)
     const from = after ?? first.get(series)!
     // With nothing booked before it, the first number of the series is held as well.
-    const held = voucher.number - from - (after === null ? 0 : 1)
-    if (held > MAX_HELD_NUMBERS) jumps.push({ series, after, from, to: voucher.number })
+    const held = voucher.number - from - (after === undefined ? 0 : 1)
+    if (held > MAX_HELD_NUMBERS) jumps.push({ series, from, to: voucher.number })
     booked.set(series, voucher.number)
   }
   return jumps.filter((jump) => !disordered.has(jump.series))
@@ -1266,19 +1266,19 @@ export function parseSIEFile(content: string): ParsedSIEFile {
   }
 
   const jumps = jumpsTooWideToHold(vouchers)
-  for (const { series, after, from, to } of jumps.slice(0, REPEATED_REFS_NAMED)) {
+  for (const { series, from, to } of jumps.slice(0, REPEATED_REFS_NAMED)) {
     addIssue(
       issues,
       'warning',
       0,
       `Verifikationsnumren i serie ${series} hoppar från ${from} till ${to}. Så många nummer kan inte hållas tomma: ` +
-        `${series}${to} får ${after === null ? 'seriens nästa nummer' : `numret närmast efter ${series}${after}`}, och serien numreras vidare därifrån.`,
+        `${series}${to} får nästa lediga nummer i serien, som numreras vidare därifrån.`,
       'VER'
     )
   }
   if (jumps.length > REPEATED_REFS_NAMED) {
     addIssue(issues, 'warning', 0,
-      `Verifikationsnumren hoppar lika långt på ${jumps.length - REPEATED_REFS_NAMED} ställen till (${jumps.length} totalt). Även där numreras serien vidare utan tomma nummer.`, 'VER')
+      `Verifikationsnumren hoppar för långt på ${jumps.length - REPEATED_REFS_NAMED} ställen till (${jumps.length} totalt). Även där numreras serien vidare utan tomma nummer.`, 'VER')
   }
 
   for (const accountNumber of referencedAccounts) {
