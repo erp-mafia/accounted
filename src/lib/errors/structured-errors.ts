@@ -11577,8 +11577,8 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   SALARY_RUN_EXPENSE_CLAIM_NOT_OPEN: {
     httpStatus: 409,
-    message_sv: 'Ett utlägg på lönebeskedet är inte längre öppet (utbetalt eller borttaget). Ta bort raden och beräkna om innan du bokför.',
-    message_en: 'An expense claim on the payslip is no longer open (paid or removed). Remove the line and recalculate before booking.',
+    message_sv: 'Ett utlägg på lönebeskedet är inte längre öppet (utbetalt, borttaget eller med återförd verifikation). Ta bort raden och beräkna om innan du bokför.',
+    message_en: 'An expense claim on the payslip is no longer open (paid, removed or with its entry reversed). Remove the line and recalculate before booking.',
   },
   // Salary payment file (ISO 20022 pain.001 / Bankgirot LB) on the v1 API.
   // The dashboard routes keep their legacy messages; both surfaces share

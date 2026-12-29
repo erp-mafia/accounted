@@ -56,7 +56,7 @@ describe('listOpenExpenseClaimsForEmployee', () => {
     const open = await listOpenExpenseClaimsForEmployee(sb, COMPANY, EMPLOYEE)
 
     expect(open).toEqual([
-      { id: 'c-b', description: 'Tåg', expense_date: '2026-06-03', amount_sek: 1196, liability_account: '2820' },
+      { id: 'c-b', description: 'Tåg', expense_date: '2026-06-03', amount_sek: 1196, liability_account: '2820', verifikat_reversed: false },
     ])
     expect(findCall('salary_line_items', 'in')).toEqual(['source_expense_claim_id', ['c-a', 'c-b']])
   })
@@ -90,6 +90,25 @@ describe('addOpenExpenseClaimsToPayslip', () => {
     ])
     const result = await addOpenExpenseClaimsToPayslip(sb, { companyId: COMPANY, salaryRunId: RUN, employeeId: EMPLOYEE })
     expect(result).toMatchObject({ ok: false, code: 'SALARY_RUN_NO_OPEN_EXPENSE_CLAIMS' })
+  })
+
+  it('refuses when the verifikat of an open claim is reversed, and names the claim: nothing is owed on it', async () => {
+    const row = { expense_date: '2026-06-01', amount_sek: 100, liability_account: '2820' }
+    enqueueMany([
+      { data: { id: RUN, status: 'draft' } },
+      { data: { id: 'sre-1', employee_id: EMPLOYEE } },
+      {
+        data: [
+          { ...row, id: 'c-a', description: 'Kabel', entry: { status: 'posted' } },
+          { ...row, id: 'c-b', description: 'Tåg', entry: { status: 'reversed' } },
+        ],
+      },
+      { data: [] }, // on no payslip elsewhere
+      { data: [] }, // in no bank payment
+    ])
+    const result = await addOpenExpenseClaimsToPayslip(sb, { companyId: COMPANY, salaryRunId: RUN, employeeId: EMPLOYEE })
+    expect(result).toEqual({ ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND', details: { claim_id: 'c-b' } })
+    expect(findCalls('salary_line_items', 'insert')).toEqual([])
   })
 
   it('inserts one tax-free expense_reimbursement line per claim, linked, with the claim account and amount', async () => {
@@ -244,7 +263,7 @@ describe('assertLinkedExpenseClaimsOpen', () => {
   })
 
   it('passes when every linked claim is registered for the right employee at the line amount', async () => {
-    enqueue({ data: [{ id: 'c-a', status: 'registered', employee_id: EMPLOYEE, amount_sek: '250.50' }] })
+    enqueue({ data: [{ id: 'c-a', status: 'registered', employee_id: EMPLOYEE, amount_sek: '250.50', entry: { status: 'posted' } }] })
     const result = await assertLinkedExpenseClaimsOpen(
       sb,
       COMPANY,
@@ -254,10 +273,11 @@ describe('assertLinkedExpenseClaimsOpen', () => {
     expect(rosterHasLinkedExpenseClaims(roster([{ source_expense_claim_id: 'c-a' }]))).toBe(true)
   })
 
-  it('names every problem: paid, missing, wrong employee, drifted amount', async () => {
+  it('names every problem: paid, verifikat reversed, missing, wrong employee, drifted amount', async () => {
     enqueue({
       data: [
         { id: 'c-paid', status: 'paid', employee_id: EMPLOYEE, amount_sek: 100 },
+        { id: 'c-reversed', status: 'registered', employee_id: EMPLOYEE, amount_sek: 100, entry: { status: 'reversed' } },
         { id: 'c-other', status: 'registered', employee_id: 'emp-2', amount_sek: 100 },
         { id: 'c-drift', status: 'registered', employee_id: EMPLOYEE, amount_sek: 99 },
       ],
@@ -267,6 +287,7 @@ describe('assertLinkedExpenseClaimsOpen', () => {
       COMPANY,
       roster([
         { amount: 100, source_expense_claim_id: 'c-paid' },
+        { amount: 100, source_expense_claim_id: 'c-reversed' },
         { amount: 100, source_expense_claim_id: 'c-gone' },
         { amount: 100, source_expense_claim_id: 'c-other' },
         { amount: 100, source_expense_claim_id: 'c-drift' },
@@ -278,6 +299,7 @@ describe('assertLinkedExpenseClaimsOpen', () => {
       details: {
         claims: [
           { claim_id: 'c-paid', reason: 'not_open' },
+          { claim_id: 'c-reversed', reason: 'verifikat_reversed' },
           { claim_id: 'c-gone', reason: 'missing' },
           { claim_id: 'c-other', reason: 'employee_mismatch' },
           { claim_id: 'c-drift', reason: 'amount_mismatch' },
