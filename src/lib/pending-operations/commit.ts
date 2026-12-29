@@ -190,6 +190,8 @@ import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/struct
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
+import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
+import { BOOKED_MEANWHILE_NEXT, bookedInvoiceAtApproval } from './booked-invoice-note'
 import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { classifyError, isPeriodLockRefusal, isTransientFailure } from '@/lib/errors/get-structured-error'
 import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
@@ -5957,10 +5959,13 @@ async function commitCreateVoucher(
     sourceType === 'manual' && inboxReading
       ? await foreignSellerVoucherWarnings(supabase, companyId, lines, [inboxReading], log)
       : []
+  // The same invoice or receipt, booked already from another copy of it, perhaps since the staging.
+  const bookedInvoice = sourceType === 'manual' ? await bookedInvoiceWarnings(supabase, companyId, { inboxItemId, lines }, log) : []
+  const extra = [...foreignSeller, ...bookedInvoice]
   const voucherGuard =
     sourceType === 'manual'
       ? await runVoucherWarningsGuard(supabase, companyId, { entry_date: entryDate, description, lines }, log, {
-          ...(foreignSeller.length > 0 ? { extra: foreignSeller } : {}),
+          ...(extra.length > 0 ? { extra } : {}),
           // What the agent's user confirmed at staging, and what the approver
           // confirmed in the app after this approval was refused once.
           acknowledged: [
@@ -7884,6 +7889,22 @@ async function commitPendingOperationInner(
     }
   }
 
+  // ── The invoice on a bank row, booked from another copy of it since the
+  //    card was made (./booked-invoice-note.ts). Before the claim: nothing is
+  //    written, and the proposal waits for the person's word.
+  const bookedInvoice = await bookedInvoiceAtApproval({ supabase, companyId, log }, pendingOp, opts)
+  if (!bookedInvoice.ok) {
+    const { warnings } = bookedInvoice.details
+    return {
+      status: 'failed',
+      error: warnings.map((warning) => warning.message_sv).join(' '),
+      http_status: 409,
+      code: bookedInvoice.code,
+      data: { warnings, message_en: warnings.map((warning) => warning.message_en).join(' '), remediation: BOOKED_MEANWHILE_NEXT },
+      operation_status: 'pending',
+    }
+  }
+
   // ── Atomic claim: flip status pending → committing in a single conditional
   //    update. If 0 rows are affected, another caller (two parallel approvals,
   //    e.g. web and MCP) already claimed this op and we
@@ -8591,6 +8612,18 @@ async function commitPendingOperationInner(
       ...(failureDetails ? { data: failureDetails } : {}),
       operation_status: 'rejected',
     }
+  }
+
+  // What the approver went past, on the card or in the dialog, stays with the verifikat.
+  if (typeof result.data?.journal_entry_id === 'string') {
+    await recordVoucherWarningsAcknowledged({
+      companyId,
+      userId,
+      journalEntryId: result.data.journal_entry_id,
+      warnings: bookedInvoice.acknowledged,
+      door: 'pending_approval',
+      log,
+    })
   }
 
   // Under a grant, the operation records the rule that let it through.

@@ -906,7 +906,9 @@ export function FocusDecision({
         ? t('q_not_read_provider')
         : evidence?.kind === 'payment_candidates' && evidence.rows.length === 1
           ? t('q_which_payment_one')
-          : t(`q_${decision.question}`)
+          : decision.question === 'same_invoice_handled'
+            ? t('q_same_invoice_handled', { voucher: item.same_invoice?.handled_voucher ?? 'none' })
+            : t(`q_${decision.question}`)
   const rendered = buttons.map(renderAction).filter(Boolean)
   // The item is on its way to the supplier ledger: its accounts are changed in the invoice form (a row each,
   // so one invoice can be split on several), which one click skips. The verifikat editor under it books
@@ -963,7 +965,7 @@ export function FocusDecision({
       {item.same_invoice && (
         <p className="text-xs text-muted-foreground">
           {item.same_invoice.handled_item_id
-            ? t('same_invoice_handled')
+            ? t('same_invoice_handled', { voucher: item.same_invoice.handled_voucher ?? 'none' })
             : t('same_invoice_open', { count: item.same_invoice.item_ids.length })}
         </p>
       )}
@@ -1293,7 +1295,9 @@ function Evidence({ evidence, suggestion }: { evidence: DecisionEvidence | null;
       case 'on_entry':
         return `${t(`ev_on_entry_${evidence.basis}`, { voucher: evidence.voucher, date: shortDate(evidence.date, locale), text: evidence.text })} ${t(`ev_on_entry_${evidence.place}`)}`
       case 'same_purchase':
-        return t(evidence.booked ? `ev_same_purchase_booked_${evidence.basis}` : `ev_same_purchase_open_${evidence.basis}`)
+        return evidence.booked
+          ? t(`ev_same_purchase_booked_${evidence.basis}`, { voucher: evidence.voucher ?? 'none' })
+          : t(`ev_same_purchase_open_${evidence.basis}`)
       case 'nothing_to_book':
         return t(
           evidence.zeroTotal

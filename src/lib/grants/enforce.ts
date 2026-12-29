@@ -49,6 +49,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { stagedAccountsToAdd } from '@/lib/bookkeeping/accounts-on-approval'
 import type { Logger } from '@/lib/logger'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
+import { bookedInvoicesOnCard } from '@/lib/pending-operations/booked-invoice-note'
 import { commitPendingOperation, type CommitResult } from '@/lib/pending-operations/commit'
 import type { PendingOperation } from '@/types'
 import { grantsEnabled } from './flag'
@@ -182,6 +183,12 @@ export async function applyCompanyGrant(
   if (stagedParams?.representation_participants != null || stagedParams?.representation_vat_breakdown != null) {
     log.info('grant did not apply: the booking states a representation head count', { operationId })
     return { applied: false, reason: 'representation' }
+  }
+  // An invoice the card says is booked already waits for a person: a rule
+  // names accounts, never whether the document is a copy.
+  if (bookedInvoicesOnCard(staged?.preview_data).length > 0) {
+    log.info('grant did not apply: the invoice is booked already', { operationId })
+    return { applied: false, reason: 'invoice_already_booked' }
   }
 
   let claim: ClaimResult

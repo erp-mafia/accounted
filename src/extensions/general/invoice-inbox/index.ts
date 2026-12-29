@@ -116,6 +116,7 @@ import { sessionFailureResponse } from '@/lib/operations/session'
 import { matchInboxItemTransaction } from '@/lib/documents/inbox-match'
 import { documentFitGate } from '@/lib/documents/bank-match/fit'
 import { bookInboxItemDirectly } from '@/lib/operations/inbox-book-direct'
+import { vouchersOfCopies } from '@/lib/operations/booked-item-vouchers'
 import type { OperationContext } from '@/lib/operations/types'
 import {
   deleteInboxItem,
@@ -762,16 +763,32 @@ export const invoiceInboxExtension: Extension = {
         // underlag (lib/inkorg/booked-payment.ts): read for the open items
         // nothing else answers yet (no bank-match proposal, no pair, no copy).
         // A read that fails is none: the items ask as before.
-        const bookedPayments = await readInboxBookedPayments(
-          ctx.supabase,
-          ctx.companyId,
-          (items as unknown as Array<BookedPaymentItem & { card: string | null }>)
-            .filter((i) => !bankMatches.has(i.id) && !pairings.has(i.id) && !isCopy(i.id))
-            .map((i) => ({ ...i, card: companyCardOf(i as unknown as (typeof items)[number]) })),
-        ).catch((err) => {
-          extensionLog.warn('inbox list booked payments read failed', { err: err instanceof Error ? err.message : String(err) })
-          return new Map<string, BookedPayment>()
-        })
+        // Beside it, the number of the verifikat each copy's purchase is on.
+        const [bookedPayments, copyVouchers] = await Promise.all([
+          readInboxBookedPayments(
+            ctx.supabase,
+            ctx.companyId,
+            (items as unknown as Array<BookedPaymentItem & { card: string | null }>)
+              .filter((i) => !bankMatches.has(i.id) && !pairings.has(i.id) && !isCopy(i.id))
+              .map((i) => ({ ...i, card: companyCardOf(i as unknown as (typeof items)[number]) })),
+          ).catch((err) => {
+            extensionLog.warn('inbox list booked payments read failed', { err: err instanceof Error ? err.message : String(err) })
+            return new Map<string, BookedPayment>()
+          }),
+          vouchersOfCopies(ctx.supabase, ctx.companyId, items, { invoices: sameInvoice, purchases: samePurchase }, extensionLog),
+        ])
+        const sameInvoiceOf = (id: string) => {
+          const copy = sameInvoice.get(id)
+          if (!copy) return null
+          // An invoice booked through its receipt is on the receipt's verifikat.
+          const companion = pairings.get(copy.handled_item_id ?? '')
+          const throughReceipt = companion?.role === 'booked_companion' ? (companion.voucher ?? undefined) : undefined
+          return { ...copy, handled_voucher: copyVouchers.get(copy.handled_item_id ?? '') ?? throughReceipt }
+        }
+        const samePurchaseOf = (id: string) => {
+          const copy = samePurchase.get(id)
+          return copy ? { ...copy, voucher: copyVouchers.get(copy.item_id) } : null
+        }
 
         // A purchase paid with one of the company's own cards
         // (lib/inkorg/card-payment.ts): the company paid it, so the Inkorg asks
@@ -806,8 +823,8 @@ export const invoiceInboxExtension: Extension = {
           ...i,
           logo_url: logos.get(i.id) ?? null,
           pairing: pairings.get(i.id) ?? null,
-          same_invoice: sameInvoice.get(i.id) ?? null,
-          same_purchase: samePurchase.get(i.id) ?? null,
+          same_invoice: sameInvoiceOf(i.id),
+          same_purchase: samePurchaseOf(i.id),
           booked_payment: bookedPayments.get(i.id) ?? null,
           card_payment: cardPayments.get(i.id) ?? null,
           payment_card_known: readCardKnown(i.extracted_data, knownCards),

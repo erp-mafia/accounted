@@ -17,6 +17,12 @@ import { CASH_ACCOUNT_BUSY_RETRY } from '@/lib/bookkeeping/cash-account-busy'
 const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
 const mockLinkOther = vi.fn()
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+const bookedInvoiceWarningsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceWarningsMock(...args),
+}))
 // The other accounts' rows a booking links (its own reads) are covered in
 // lib/reconciliation, not by this file's queued client.
 vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
@@ -411,6 +417,36 @@ describe('POST /api/transactions/[id]/book', () => {
     expect(status).toBe(409)
     expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
     expect(body.error.details.warnings.map((w) => w.code)).toEqual(['REVERSE_CHARGE_ONE_SIDED'])
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('asks for confirmation before booking a row whose underlag is booked already, naming the verifikat', async () => {
+    enqueue({ data: makeTransaction({ id: 'tx-1', amount: -625, journal_entry_id: null }), error: null })
+    const BOOKED = {
+      code: 'INVOICE_ALREADY_BOOKED',
+      message_sv: 'Fakturanummer 1042 från Exempel AB är redan bokfört på verifikat A123. Är det en kopia ska den inte bokföras igen.',
+      message_en: 'Invoice number 1042 from Exempel AB is already booked on voucher A123. If this is a copy, do not book it again.',
+      details: { journal_entry_id: 'je-123', voucher: 'A123', matched_on: 'number' },
+    }
+    bookedInvoiceWarningsMock.mockResolvedValueOnce([BOOKED])
+    const lines = [
+      { account_number: '5410', debit_amount: 625, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 625 },
+    ]
+
+    const request = createMockRequest('/api/transactions/tx-1/book', { method: 'POST', body: { ...validBody, lines } })
+    const response = await POST(request, createMockRouteParams({ id: 'tx-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: { warnings: unknown[] } } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+    expect(body.error.details.warnings).toEqual([BOOKED])
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      { transactionIds: ['tx-1'], lines: [expect.objectContaining(lines[0]), expect.objectContaining(lines[1])], dismissedEntryId: null },
+      expect.anything(),
+    )
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 
@@ -1327,6 +1363,8 @@ describe('POST /api/transactions/[id]/book', () => {
         }),
       }),
     )
+    // The person went past that verifikat here: the row's invoice is not asked about on it again.
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.objectContaining({ dismissedEntryId: 'je-existing' }), expect.anything())
   })
 
   it('returns 409 when a ledger-only voucher (no sibling transaction) already books this movement', async () => {

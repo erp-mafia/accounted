@@ -8,6 +8,7 @@ const readRuleRecentDecisionsMock = vi.fn()
 const readRuleAmountLimitMock = vi.fn()
 const categorizeTransactionMock = vi.fn()
 const filedWarningMock = vi.fn()
+const bookedInvoiceMock = vi.fn()
 const actors: CommitActor[] = []
 
 vi.mock('@/lib/suggestion-log/record', () => ({
@@ -25,6 +26,9 @@ vi.mock('@/lib/transactions/categorize-core', () => ({
 }))
 vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
   filedPeriodCategorizeWarning: (...args: unknown[]) => filedWarningMock(...args),
+}))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceMock(...args),
 }))
 /** Who asks right now: null is the caller of the sync, such as an API key. */
 let acting: CommitActor | null = null
@@ -88,6 +92,7 @@ beforeEach(() => {
   readRuleRecentDecisionsMock.mockResolvedValue(clean(6))
   readRuleAmountLimitMock.mockResolvedValue(25)
   filedWarningMock.mockResolvedValue(null)
+  bookedInvoiceMock.mockResolvedValue([])
   categorizeTransactionMock.mockResolvedValue({ ok: true, dryRun: false, booked: { journal_entry_id: 'je-1', journal_entry_created: true } })
 })
 
@@ -196,6 +201,17 @@ describe('autoBookByRule', () => {
     filedWarningMock.mockResolvedValue({ code: 'VAT_PERIOD_FILED' })
     expect(await book()).toEqual({ booked: false, reason: 'filed_vat_period', templateId: RULE })
     expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves a line whose invoice is on a verifikat already, asked as the actor that books and with the lines it would post', async () => {
+    const preview = [{ account_number: '6540', debit_amount: 499, credit_amount: 0 }]
+    categorizeTransactionMock.mockResolvedValue({ ok: true, dryRun: true, preview: { would_create_journal_entry: true, lines: preview } })
+    bookedInvoiceMock.mockImplementationOnce(async (_supabase, companyId, asked) => {
+      expect([companyId, asked.transactionIds, await asked.lines(), acting?.type]).toEqual(['company-1', ['tx-1'], preview, 'system'])
+      return [{ code: 'INVOICE_ALREADY_BOOKED' }]
+    })
+    expect(await book()).toEqual({ booked: false, reason: 'invoice_already_booked', templateId: RULE })
+    expect(categorizeTransactionMock.mock.calls.every(([, , , , , options]) => options.dryRun)).toBe(true)
   })
 
   describe('a rule on the leasing or hire of a personbil', () => {

@@ -528,13 +528,25 @@ export function sortableKind(reading: SortableReading | null, kindHint?: string 
   return resolveInboxKind({ kind_hint: kindHint ?? null, extracted_data: reading })
 }
 
+/** What a reading's figures ask the supplier invoice register (lookupSupplierInvoiceDuplicates). */
+export function registerLookupInput(reading: SortableReading) {
+  const total = reading.totals?.total
+  return {
+    number: reading.invoice?.invoiceNumber ?? null,
+    reference: reading.invoice?.paymentReference ?? null,
+    invoiceDate: reading.invoice?.invoiceDate ?? null,
+    total: typeof total === 'number' && Number.isFinite(total) ? total : null,
+    currency: reading.invoice?.currency ?? null,
+  }
+}
+
 /**
  * The supplier invoice a reminder or a copy is of, exactly: on the supplier
  * card, the same document again by OCR, invoice date and amount (the twin of
  * duplicate-lookup.ts), or the invoice with the reading's number and its
  * invoice date. A number alone is no proof: suppliers reuse them.
  */
-function exactInvoice(
+export function exactInvoice(
   reading: SortableReading,
   lookup: SortFacts['registeredInvoice'],
 ): { on: 'invoice_number' | 'same_document'; invoice: RegisteredSupplierInvoice } | null {

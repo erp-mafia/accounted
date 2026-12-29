@@ -651,11 +651,12 @@ function firstThreeReasons(reasons: string[], locale: ErrorLocale): string {
 
 /**
  * The reader's sentence of each issue that carries one in both languages (the
- * Peppol rules an invoice breaks, peppolIssueDetails). Null when none does: any
- * other issue has a field and a message, and is read with its field.
+ * Peppol rules an invoice breaks, peppolIssueDetails), or of each warning a
+ * person confirms before a booking. Null when none does: any other issue has a
+ * field and a message, and is read with its field.
  */
-function bilingualIssueReasons(details: unknown, locale: ErrorLocale): string | null {
-  const issues = (details as { issues?: unknown } | null | undefined)?.issues
+function bilingualIssueReasons(details: unknown, locale: ErrorLocale, list: 'issues' | 'warnings' = 'issues'): string | null {
+  const issues = (details as Record<typeof list, unknown> | null | undefined)?.[list]
   if (!Array.isArray(issues)) return null
   const reasons = issues.flatMap((issue: unknown) => {
     const { message_sv: sv, message_en: en } = (issue ?? {}) as { message_sv?: unknown; message_en?: unknown }
@@ -908,6 +909,14 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       if (structured.code === 'AGI_INCOMPLETE_DATA') {
         const agi = agiIncompleteDataMessages(structured.details)
         if (agi) return locale === 'en' ? agi.message_en : agi.message_sv
+      }
+
+      // Where no dialog shows the warnings of a voucher to confirm (one row of
+      // a selection of bank rows), they are the reason: what they say, never
+      // only that there are some.
+      if (structured.code === 'VOUCHER_NEEDS_CONFIRMATION') {
+        const warnings = bilingualIssueReasons(structured.details, locale, 'warnings')
+        if (warnings) return warnings
       }
 
       // A match on a booked bank row: name the verifikat that books it, in

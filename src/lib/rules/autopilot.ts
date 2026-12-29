@@ -34,7 +34,8 @@
  * is a person's (filedPeriodCategorizeWarning). Nor is one that deducts more
  * than half the moms of a personbil's leasing or hire: whether the exceptions
  * hold is a person's to say too (personbilVatOfCategorize; a check that fails
- * or gives no lines leaves the line as well).
+ * or gives no lines leaves the line as well). Nor one whose invoice or receipt
+ * is on a verifikat already (bookedInvoiceWarnings).
  *
  * Undo is the bank line's own Ångra (a storno through the engine; the row
  * goes back to Att bokföra). A booking on the rule's accounts that is
@@ -51,8 +52,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { categorizeBodyFor, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { createLogger, type Logger } from '@/lib/logger'
+import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
 import { offeredSuggestions } from '@/lib/suggestion-log/classify'
 import { snapshotSuggestions } from '@/lib/suggestion-log/record'
+import { categorizeBookingLines } from '@/lib/transactions/categorize-booking-lines'
 import { categorizeTransaction, type CategorizeInput } from '@/lib/transactions/categorize-core'
 import { reviewReason } from '@/lib/transactions/direct-booking'
 import { filedPeriodCategorizeWarning } from '@/lib/transactions/filed-vat-categorize'
@@ -154,6 +157,9 @@ export async function autoBookByRule(
     if (filedVat) return { booked: false, reason: 'filed_vat_period', templateId }
     const personbilVat = await asAutopilot(() => personbilVatOfCategorize(supabase, userId, companyId, tx.id, input, { ...coreOptions, log }))
     if (personbilVat) return { booked: false, reason: personbilVat === 'no_lines' ? 'personbil_vat_unread' : 'personbil_vat', templateId }
+    const lines = () => categorizeBookingLines(supabase, userId, companyId, tx.id, input, { ...coreOptions, log })
+    const bookedInvoice = await asAutopilot(() => bookedInvoiceWarnings(supabase, companyId, { transactionIds: [tx.id], lines }, log))
+    if (bookedInvoice.length > 0) return { booked: false, reason: 'invoice_already_booked', templateId }
 
     const outcome = await asAutopilot(() =>
       categorizeTransaction(supabase, userId, companyId, tx.id, input, { ...coreOptions, suggestionSnapshot: snapshot, log }),

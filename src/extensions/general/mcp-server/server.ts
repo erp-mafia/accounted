@@ -590,6 +590,8 @@ import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { readInboxBankMatch, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { checkNeverCheckedInboxItems, neverCheckedToCheck, proposeAndReadBankMatch, proposeBankMatchForInboxItem, type ItemBankMatch, type NeverCheckedRow } from '@/lib/operations/inbox-bank-match'
 import { sortInboxItem } from '@/lib/operations/inbox-sort'
+import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
+import { vouchersOfCopies } from '@/lib/operations/booked-item-vouchers'
 import { SUPPLIER_PAYMENT_PROOF_RULES } from '@/lib/operations/supplier-invoice-payment-check'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
 import type { DocumentReading } from '@/lib/documents/reading/types'
@@ -6861,6 +6863,8 @@ async function approveOneOperation(params: {
 
   const refusalNext: unknown = result.code === 'DOC_ATTACH_OTHER_VERIFIKAT' ? result.data?.next : undefined
   const copyLinkNext = isNextActionHint(refusalNext) ? refusalNext : null
+  // A bank row's invoice booked meanwhile brings its own (lib/pending-operations/booked-invoice-note.ts).
+  const bookedMeanwhileNext = isNextActionHint(result.data?.remediation) ? result.data.remediation : null
 
   return {
     status: result.status,
@@ -6873,7 +6877,9 @@ async function approveOneOperation(params: {
     ...(result.operation_status ? { operation_status: result.operation_status } : {}),
     // The commit's Swedish refusal names no field: the warnings are
     // confirmed on a new staging, never on the approval (crm#1714).
-    ...(result.code === 'VOUCHER_NEEDS_CONFIRMATION' ? { next: voucherConfirmationNext(operation.operation_type) } : {}),
+    ...(result.code === 'VOUCHER_NEEDS_CONFIRMATION'
+      ? { next: bookedMeanwhileNext ?? voucherConfirmationNext(operation.operation_type) }
+      : {}),
     // The document went to another verifikat between staging and approval
     // (two attaches of one statement staged together): the refusal's own
     // next call, a link with copy: true on this row's verifikat (crm#1813).
@@ -20927,8 +20933,11 @@ export const tools: McpTool[] = [
       // The same receipt or invoice that came in twice (lib/inkorg/same-purchase.ts):
       // a copy of a purchase booked already, or of an older one still open, is
       // never booked or paid again; the agent removes it instead.
-      const samePurchase = samePurchaseItems((data || []).map((row) =>
-        withDocumentHold(row as unknown as DocumentHoldRow) as unknown as SamePurchaseItem))
+      const heldRows = (data || []).map((row) =>
+        withDocumentHold(row as unknown as DocumentHoldRow) as unknown as SamePurchaseItem)
+      const samePurchase = samePurchaseItems(heldRows)
+      // And the number of the verifikat that purchase is booked on.
+      const copyVouchers = await vouchersOfCopies(supabase, companyId, heldRows, { purchases: samePurchase }, log)
 
       const mapped = (data || []).map((item) => {
         const extracted = item.extracted_data as Record<string, unknown> | null
@@ -20973,7 +20982,9 @@ export const tools: McpTool[] = [
           email_subject: item.email_subject,
           error_message: item.error_message,
           ...(sameInvoice.has(item.id) ? { same_invoice_as: sameInvoice.get(item.id)!.item_ids } : {}),
-          ...(samePurchase.has(item.id) ? { copy_of: samePurchase.get(item.id) } : {}),
+          ...(samePurchase.has(item.id)
+            ? { copy_of: { ...samePurchase.get(item.id)!, voucher: copyVouchers.get(samePurchase.get(item.id)!.item_id) } }
+            : {}),
         }
       })
 
@@ -30931,11 +30942,14 @@ export const tools: McpTool[] = [
       const foreignSeller = isOpeningBalance || !inboxReading
         ? []
         : await foreignSellerVoucherWarnings(supabase, companyId, bookedLines, [inboxReading], log)
+      // The same invoice or receipt, booked already from another copy of it.
+      const bookedInvoice = isOpeningBalance ? [] : await bookedInvoiceWarnings(supabase, companyId, { inboxItemId, lines: bookedLines }, log)
+      const extra = [...foreignSeller, ...bookedInvoice]
       const voucherGuard = isOpeningBalance
         ? null
         : await runVoucherWarningsGuard(supabase, companyId, { entry_date: entryDate, description, lines: bookedLines }, log, {
             acknowledged: acknowledgedWarningCodes(args),
-            ...(foreignSeller.length > 0 ? { extra: foreignSeller } : {}),
+            ...(extra.length > 0 ? { extra } : {}),
           })
       if (voucherGuard && !voucherGuard.ok) {
         throw Object.assign(

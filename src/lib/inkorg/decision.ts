@@ -222,6 +222,8 @@ export type DecisionEvidence =
       kind: 'same_purchase'
       basis: SamePurchaseBasis
       booked: boolean
+      /** The verifikat it is booked on, when known (A12). */
+      voucher: string | null
     }
   | {
       /** Read, and nothing on it to book: no amount anywhere (none, or 0), no due date, no OCR and no account to pay to. */
@@ -890,10 +892,10 @@ function focusDecisionOf(
   // the purchase. Taking the copy out is the one answer; the editor stays
   // reachable for the rare second purchase at the same price on the same day.
   if (item.same_purchase) {
-    const { basis, booked } = item.same_purchase
+    const { basis, booked, voucher } = item.same_purchase
     return {
       question: booked ? 'same_purchase_booked' : 'same_purchase_open',
-      evidence: { kind: 'same_purchase', basis, booked },
+      evidence: { kind: 'same_purchase', basis, booked, voucher: voucher ?? null },
       actions: ['not_underlag'],
       quietActions: [],
       editorEscape: true,
