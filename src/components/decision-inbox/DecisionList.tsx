@@ -9,7 +9,7 @@ import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LIST_BLEED_CLASS } from '@/components/ui/dry-table-classes'
 import { PageHeader } from '@/components/ui/page-header'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
-import { RowSelectCheckbox } from '@/components/ui/dry-table'
+import { RowSelectCheckbox, SortButton } from '@/components/ui/dry-table'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { useDoorName, type MailProvider } from '@/components/inkorg/door-icon'
 import {
@@ -31,6 +31,7 @@ import { RowFailure } from '@/components/ui/row-failure'
 import { BulkApproveAllButton } from '@/components/pending-operations/bulk/BulkApproveButton'
 import type { BulkApproval } from '@/components/pending-operations/bulk/use-bulk-approval'
 import { toBookAmountLabel, toBookIsMoneyIn } from '@/lib/bookkeeping/to-book'
+import type { TxSort, TxSortColumn } from '@/lib/lists/list-sort'
 import { bookPerDayHref } from '@/lib/transactions/book-per-day'
 import { shortDate } from '@/lib/inkorg/dates'
 import { OVERDUE_CHIP } from '@/lib/status-display'
@@ -191,6 +192,8 @@ export function DecisionList({
   onOpen,
   search,
   onSearch,
+  sort,
+  onSort,
   proposalCount,
   proposalsRead,
   exactCount,
@@ -212,7 +215,7 @@ export function DecisionList({
 }: {
   /** The list the counts are of, whatever is searched for. */
   list: NextStepList
-  /** The shown place's rows, as the search leaves them (row-search.ts). */
+  /** The shown place's rows, as the search and the sort leave them (row-search.ts, row-sort.ts). */
   rows: readonly NextStepRow[]
   /** The place whose rows are listed (shownPlace). */
   shown: NextStepPlace
@@ -223,6 +226,10 @@ export function DecisionList({
   /** What the shown place is searched for; '' lists every row. */
   search: string
   onSearch: (text: string) => void
+  /** Which way the rows run, on their date or their amount; null when on neither (Koppla's own order). */
+  sort: TxSort | null
+  /** The Datum or the Belopp head was pressed. */
+  onSort: (column: TxSortColumn) => void
   /** How many proposals wait in all, beyond the ones read. */
   proposalCount: number
   /** How many proposals the list reads at most. */
@@ -463,6 +470,9 @@ export function DecisionList({
     )
   }
 
+  const sortHead = (column: TxSortColumn, label: string, align?: 'right') => (
+    <SortButton label={label} direction={sort?.column === column ? sort.direction : null} onSort={() => onSort(column)} align={align} saysDirection />
+  )
   const pressExact = shown === 'koppla' && exactCount > 0
   // Godkänn's approve-all, as Att godkänna's top bar has it: the spot check first when more wait than it shows.
   const approveAll = bulk !== null && bulk.eligible.length > 0
@@ -571,7 +581,14 @@ export function DecisionList({
         {stepLine}
         {/* A container: a row lays itself out by the list's width, which beside the menu on a tablet is a phone's. */}
         {faces.length > 0 ? (
-          <ul className="stagger-enter @container border-t-hairline">{faces.map((entry) => renderRow(entry))}</ul>
+          <>
+            {/* Bankrader's two sorting heads, in line with the rows' dates (past the selection box's column) and amounts (short of the chevron's). */}
+            <div className="flex items-center justify-between px-2 text-xs font-medium leading-4 text-muted-foreground sm:pr-9 md:pl-8">
+              {sortHead('date', tList('col_date'))}
+              {sortHead('amount', tList('col_amount'), 'right')}
+            </div>
+            <ul className="stagger-enter @container border-t-hairline">{faces.map((entry) => renderRow(entry))}</ul>
+          </>
         ) : (
           // No hits: one muted line where the first row would be, as in Att bokföra.
           <div className="flex flex-wrap items-center gap-x-3 px-2 py-3 text-[13px] text-muted-foreground">

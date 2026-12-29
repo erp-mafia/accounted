@@ -57,6 +57,7 @@
  * Pure: no client, no I/O, no React.
  */
 import type { ToBookBankRow, ToBookRow } from '@/lib/bookkeeping/to-book'
+import type { TxSort } from '@/lib/lists/list-sort'
 import { isOverduePayable } from '@/lib/bookkeeping/supplier-invoice-rest-status'
 import { isInboxItemUnbooked, itemStage } from '@/lib/documents/inbox-item-state'
 import { openTask } from '@/lib/intake/sorted-place'
@@ -295,6 +296,12 @@ function orderOf(group: NextStepPlace): (a: NextStepRow, b: NextStepRow) => numb
   // The exact matches lead, so the rows the press confirms are the first ones under it.
   if (group === 'koppla') return (a, b) => Number(b.exact) - Number(a.exact) || newestFirst(a, b)
   return newestFirst
+}
+
+/** That order as a sort on one column, or null where it is none: Koppla's exact matches lead whatever their date. */
+export function ownSort(group: NextStepPlace): TxSort | null {
+  if (group === 'koppla') return null
+  return { column: 'date', direction: group === 'betala' ? 'asc' : 'desc' }
 }
 
 const NO_FIGURE: NextStepFigure = { kind: 'document', amount: null, currency: null }

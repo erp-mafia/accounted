@@ -39,6 +39,22 @@ export function compareTxRows(a: TxSortKeys, b: TxSortKeys, sort: TxSort): numbe
   return a.date < b.date ? 1 : a.date > b.date ? -1 : 0
 }
 
+/**
+ * The same order for a list whose rows may lack a date or an amount (a
+ * document not read yet, a question about no sum): without the one sorted on
+ * a row comes last, whichever way the sort goes, in the order it came.
+ */
+export function compareIncompleteRows(
+  a: { date: string | null; amount: number | null },
+  b: { date: string | null; amount: number | null },
+  sort: TxSort,
+): number {
+  const lacksA = a[sort.column] === null
+  const lacksB = b[sort.column] === null
+  if (lacksA || lacksB) return Number(lacksA) - Number(lacksB)
+  return compareTxRows({ date: a.date ?? '', amount: a.amount ?? 0 }, { date: b.date ?? '', amount: b.amount ?? 0 }, sort)
+}
+
 /** The server order of the paged window: the sort, then id so offset paging never skips or repeats ties. */
 export function txSortOrder(sort: TxSort): Array<{ column: 'date' | 'amount' | 'id'; ascending: boolean }> {
   return [

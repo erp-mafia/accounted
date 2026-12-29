@@ -21,6 +21,7 @@
     "page_not_found": "This page does not exist",
     "back_home": "Back to To do",
     "sort_by": "Sort by {column}",
+    "sort_by_now": "Sort by {column}, now {direction, select, asc {ascending} other {descending}}",
     "undo": "Undo",
     "open_in_new_tab": "Open in new tab",
     "update_available": "A new version is available.",
