@@ -2,7 +2,7 @@
  * Where the company logo lands in the invoice header.
  *
  * The logo box is always drawn at the full logo slot of the identity band
- * (LOGO_SLOT_WIDTH_PT x LOGO_SLOT_HEIGHT_PT), and the image is scaled to fit
+ * (LOGO_SLOTS, by the company's logo size), and the image is scaled to fit
  * *inside* it by objectFit/objectPosition. With the default centering,
  * a near-square logo scaled down to fit 80pt of height ends up indented by
  * half the leftover width, which reads as "the logo is not aligned with the
@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest'
 import React from 'react'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { InvoicePDF } from '@/lib/invoices/pdf-template'
-import { LOGO_SLOT_WIDTH_PT } from '@/lib/invoices/pdf/geometry'
+import { LOGO_SLOTS } from '@/lib/invoices/pdf/geometry'
 import { makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
 import type { InvoiceItem } from '@/types'
 
@@ -119,8 +119,8 @@ describe('invoice PDF logo placement', () => {
 
     expect(placement.x).toBeCloseTo(PAGE_MARGIN_PT, 1)
     // Scaled into the slot, never cropped by it.
-    expect(placement.width).toBeLessThanOrEqual(LOGO_SLOT_WIDTH_PT + 0.5)
-    expect(placement.width).toBeGreaterThan(LOGO_SLOT_WIDTH_PT - 1)
+    expect(placement.width).toBeLessThanOrEqual(LOGO_SLOTS.standard.width + 0.5)
+    expect(placement.width).toBeGreaterThan(LOGO_SLOTS.standard.width - 1)
   }, 30_000)
 
   it('starts a near-square logo at the left margin too', async () => {

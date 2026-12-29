@@ -30,6 +30,7 @@ const ofSigning = (event_type: string, at: string, detail: Record<string, unknow
 
 const sent = (at: string, batch_id = 'b1') => own('submitted', at, { batch_id, to_status: 'submitted' })
 const signedAgain = (at: string, batch_id: string) => own('rebatched', at, { batch_id })
+const signedAgainHere = (at: string) => own('rebatched', at, { batch_id: 'b1', detail: { same_signing: true } })
 const personAsked = (at: string) => own('cancel_requested', at)
 const askedForClosedInvoice = (at: string) => own('cancel_requested', at, { batch_id: 'b1', detail: { source: 'invoice_closed', answer: 'too_late' } })
 /** The bank did not confirm a cancel: with a reason and the signing when Accounted asked for it by stopping one, with neither after a person's. */
@@ -173,6 +174,9 @@ describe('how the latest BankID of a payment that is not cancelled ended', () =>
     ['the bank gave no reason', [sent('13:47'), bankIdStarted('13:47'), bankIdFailed('13:50'), letGo('13:51', 'SCA_FAILED')], null, ['SCA_FAILED', '13:50'], 'approved'],
     ['a new BankID has started', [sent('13:47'), startRefused('13:48', 'DEBTOR_ACCOUNT_INVALID'), bankIdStarted('13:49')], null, null, 'awaiting_signature'],
     ['it was put in a new signing', [sent('13:40'), bankIdFailed('13:50'), signedAgain('14:00', 'b2')], null, null, 'submitted'],
+    // A restart the bank never answered started no BankID, so there is nothing newer to tell.
+    ['a restart of the same signing started a BankID', [sent('13:40'), bankIdFailed('13:50'), signedAgainHere('14:00'), bankIdStarted('14:00')], null, null, 'submitted'],
+    ['not when that restart started none', [sent('13:40'), bankIdFailed('13:50'), signedAgainHere('14:00')], null, ['SCA_FAILED', '13:50'], 'submitted'],
     ['a person asked for its cancel, and it still stands', [sent('14:00'), bankIdStarted('14:01'), personAsked('14:02'), notConfirmed('14:02'), bankIdFailed('14:05')], null, ['SCA_FAILED', '14:05'], 'submitted'],
     ['nobody finished it', [sent('14:00'), bankIdStarted('14:01'), givenUp('15:10')], null, ['SIGNING_ABANDONED', '15:10'], 'submitted'],
     // Not read is not known: somebody may have signed.
