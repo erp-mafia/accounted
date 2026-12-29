@@ -3,9 +3,11 @@
 import { useTranslations } from 'next-intl'
 import { incomeStatementKeyRows } from '@/lib/bokslut/arsredovisning/flow/key-figures'
 import type { StatementRow } from '@/lib/bokslut/arsredovisning/types'
+import { COMPARISON_YEAR_MISSING_CODE } from '@/lib/bokslut/arsredovisning/workflow-steps'
 import { formatCurrency } from '@/lib/utils'
 import { ComparisonFiguresEditor } from '../ComparisonFiguresEditor'
 import { useAnnualReportFlow } from '../flow-context'
+import { SIE_IMPORT_HREF } from '../links'
 import { FlowFigures, FlowFooter, FlowStepHead, FlowStepIssues, FlowStepQuestions, type FlowFigure } from '../parts'
 import { StatementAccountsTable } from '../StatementAccounts'
 
@@ -18,7 +20,7 @@ const PERCENT = new Intl.NumberFormat('sv-SE', {
 /** Steg 2: the resultaträkning as it prints, both years, read-only. */
 export function IncomeStatementStep() {
   const t = useTranslations('annualReportFlow')
-  const { report, issues } = useAnnualReportFlow()
+  const { report, issues, canWrite } = useAnnualReportFlow()
   const rows = report.resultatrakning
   const year = report.fiscal_period.name
   const previousYear = report.previous_period?.name ?? null
@@ -50,7 +52,14 @@ export function IncomeStatementStep() {
     <div className="space-y-6">
       <FlowStepHead step="income_statement" lead={t('income_statement.lead', { year })} />
       {figures.length > 0 ? <FlowFigures figures={figures} /> : null}
-      <FlowStepIssues issues={issues.income_statement.deviations} />
+      <FlowStepIssues
+        issues={issues.income_statement.deviations}
+        actionFor={({ code }) =>
+          code === COMPARISON_YEAR_MISSING_CODE && canWrite
+            ? { label: t('overview_years.import'), href: SIE_IMPORT_HREF }
+            : undefined
+        }
+      />
       <FlowStepQuestions step="income_statement" issues={issues.income_statement.questions} />
       <StatementAccountsTable list="income_statement" rows={rows} currentYear={year} previousYear={previousYear} />
       <ComparisonFiguresEditor statement="income_statement" />

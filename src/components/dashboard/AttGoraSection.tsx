@@ -15,7 +15,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { GuidedSteps, HemCalm, hemHref, type HemView, type LeadAction, type NeedRow } from './att-gora-views'
-import { HemOverview, type HemOverviewData } from './HemOverview'
+import { HemOverview, type HemConnects, type HemOverviewData } from './HemOverview'
 import { countRowSpecs } from './need-rows'
 import { isAwaitingAttestInList } from '@/lib/supplier-invoices/list-tabs'
 import type { SupplierInvoiceRow } from './StepItems'
@@ -1319,7 +1319,8 @@ export default function AttGoraSection({
         })
       : null
 
-  const connections =
+  // The overview's blocks connect the bank and Skatteverket themselves: their chips are for where no block does.
+  const connections = (inBlocks: HemConnects = { bank: false, tax_account: false }) =>
     showKopplingar || firstTaskClient ? (
       <KopplingarChips
         aiConnection={aiConnection}
@@ -1327,9 +1328,9 @@ export default function AttGoraSection({
         firstTask={step?.kind === 'prepare' ? null : firstTaskClient}
         agentAsked={step?.kind === 'connect_ai'}
         firstTaskOnly={!showKopplingar}
-        hasBank={hasActiveBankConnection}
+        hasBank={hasActiveBankConnection || inBlocks.bank}
         bankState={bankState}
-        hasSkatteverket={hasSkatteverketConnection}
+        hasSkatteverket={hasSkatteverketConnection || inBlocks.tax_account}
         skvOmbudEnabled={skvOmbudEnabled}
         skvOmbudWaiting={skvOmbudWaiting}
       />
@@ -1373,7 +1374,7 @@ export default function AttGoraSection({
           facts={facts}
           afterHeadline={afterHeadline}
           resume={resume}
-          connections={connections}
+          connections={connections()}
           incomplete={countsIncomplete}
         />
       )}
