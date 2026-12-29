@@ -316,6 +316,30 @@ describe('cash_accounts_card_admin_only', () => {
     })
   })
 
+  // Migration 20261229160500: a number decides which account a receipt names.
+  it('refuses a member who sets, changes, clears or adds card numbers directly, and lets the owner', async () => {
+    const synced = await row(accounts[1].uid)
+    const set = (numbers: string[] | null) => client.query('UPDATE cash_accounts SET card_last4=$2 WHERE id=$1', [synced.id, numbers])
+    const refuseMember = (run: () => Promise<unknown>) => memberRefused(async () => {
+      await as(memberId)
+      await run()
+    })
+    await refuseMember(() => set(['3667']))
+    await refuseMember(() => client.query(`INSERT INTO cash_accounts(company_id,ledger_account,currency,card_last4,source)
+      VALUES($1,'1939','SEK',ARRAY['3667'],'manual')`, [owner.companyId]))
+
+    await as(owner.userId)
+    await set(['3667'])
+    await client.query('RESET ROLE')
+    expect(await row(accounts[1].uid)).toMatchObject({ card_last4: ['3667'] })
+
+    await refuseMember(() => set(['1234']))
+    await refuseMember(() => set(null))
+    // A save that leaves the numbers where they are is every bookkeeper's.
+    await saveAs(memberId, at('1930', '1935'))
+    expect(await row(accounts[1].uid)).toMatchObject({ card_last4: ['3667'] })
+  })
+
   it('refuses a member who binds a card read from statement files to the bank connection directly', async () => {
     const card = await keptByHand('2899', 'card')
     await memberRefused(async () => {
