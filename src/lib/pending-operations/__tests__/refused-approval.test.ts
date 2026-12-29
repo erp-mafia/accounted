@@ -211,7 +211,7 @@ describe.each([
   it('leave an unlink that timed out open, to be approved again', async () => {
     executor.unmatchLink.mockRejectedValue(dbError({ message: raw, code: '57014' }, 'Kunde inte koppla från'))
     const waiting = await approve(UNMATCH)
-    expectWithheld(waiting)
+    expect(JSON.stringify(waiting)).not.toContain(raw.slice(0, 20))
     expect(waiting.answer).toMatchObject({ code: 'TRANSIENT_ERROR', operation_status: 'pending' })
     expect(waiting.row).toEqual({ status: 'pending' })
   })
