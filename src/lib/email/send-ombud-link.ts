@@ -166,6 +166,13 @@ export async function claimOmbudLinkMail(service: SupabaseClient, mail: OmbudLin
   }
 }
 
+async function counted(query: PromiseLike<{ count: number | null; error: unknown }>): Promise<number> {
+  const { count, error } = await query
+  if (error) throw error
+  if (typeof count !== 'number') throw new Error('idempotency_keys answered no count')
+  return count
+}
+
 /**
  * Whether the mail is past a cap. Its own claim is one of the rows, so mails
  * pressed at the same moment count each other. No count is not a small one,
@@ -175,22 +182,13 @@ export async function claimOmbudLinkMail(service: SupabaseClient, mail: OmbudLin
 async function pastDailyCap(service: SupabaseClient, mail: OmbudLinkMail): Promise<boolean> {
   const { companyId, userId, email } = mail
   const since = new Date(Date.now() - DAY_MS).toISOString()
-  const mails = async (column: 'key' | 'company_id' | 'user_id' | 'request_hash', value: string) => {
-    const { count, error } = await service
-      .from('idempotency_keys')
-      .select('id', { count: 'exact', head: true })
-      .eq('scope', SCOPE)
-      .eq(column, value)
-      .gte('created_at', since)
-    if (error) throw error
-    if (typeof count !== 'number') throw new Error('idempotency_keys answered no count')
-    return count
-  }
+  const mails = () =>
+    service.from('idempotency_keys').select('id', { count: 'exact', head: true }).eq('scope', SCOPE).gte('created_at', since)
   const [own, ofCompany, ofSender, toRecipient] = await Promise.all([
-    mails('key', mailKey(mail)),
-    mails('company_id', companyId),
-    mails('user_id', userId),
-    mails('request_hash', recipientHash(email)),
+    counted(mails().eq('key', mailKey(mail))),
+    counted(mails().eq('company_id', companyId)),
+    counted(mails().eq('user_id', userId)),
+    counted(mails().eq('request_hash', recipientHash(email))),
   ])
   if (own === 0) throw new Error('the ombud link mail holds no claim')
   return (
