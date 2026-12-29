@@ -191,7 +191,9 @@ describe('GET /items: the card number read off a receipt (crm#1534)', () => {
     expect(byId.misread.payment_card_known).toBe(false)
     expect(byId.none.payment_card_known).toBeNull()
     // The known cards' read; a purchase paid with a known card then reads the payment accounts (card-payment).
-    expect(findCalls('cash_accounts', 'eq').slice(0, 2)).toEqual([['company_id', 'company-1'], ['kind', 'card']])
+    expect(findCalls('cash_accounts', 'select')[0]).toEqual(['card_last4'])
+    expect(findCalls('cash_accounts', 'eq')[0]).toEqual(['company_id', 'company-1'])
+    expect(findCalls('cash_accounts', 'eq')).not.toContainEqual(['kind', 'card'])
   })
 
   it('a check that cannot be read shows every number as read, and the list still answers', async () => {

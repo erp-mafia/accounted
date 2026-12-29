@@ -6,7 +6,7 @@
  *     only (2893 refused) and is never a payee or the primary (since
  *     20261213190000 it may carry an IBAN and a bank connection); a bank row
  *     never books on a 2xxx account and has no card issuer, and since
- *     20261229061600 it may carry the numbers of the cards that pay from it;
+ *     20261229160500 it may carry the numbers of the cards that pay from it;
  *   - the NULL-row fallback counts banks only: a company with one 1940 bank
  *     account and a card books an unbound row on 1940, in
  *     bank_anchor_settlement_account, capture_bank_booking_context and
@@ -102,7 +102,7 @@ describe('cash_accounts card shape', () => {
     await expect(insertCard({ companyId, ledgerAccount: '2899', source: 'enable_banking' })).resolves.toBeTruthy()
   })
 
-  // Migration 20261229061600: a receipt that shows the card's number names
+  // Migration 20261229160500: a receipt that shows the card's number names
   // the account, also when the card is kept as an account of its own on 19xx.
   it('lets a bank row carry card numbers, in the same shape as a card\'s', async () => {
     const { companyId } = await seedCompany()

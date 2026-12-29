@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Settings: the size of the logo on the invoice PDF (2026-12)
+
+- **New: \`invoice_logo_size\` in the company settings** (2026-12-29). \`GET /settings\` returns it and \`PATCH /settings\` takes \`small\`, \`standard\` or \`large\`. It sets how large the company logo is on the PDF of invoices, credit notes, quotes, proformas, order confirmations and delivery notes. The logo is scaled to fit, never cropped. Default \`standard\`, the size it has always had. Additive; the API version date is unchanged.
+
 ### Cash accounts: a bank account can carry card numbers (2026-12)
 
 - **New: \`card_last4\` on \`PATCH /cash-accounts/{id}\`** (2026-12-29): the last four digits of the cards that pay from the account, on a bank account (1920-1999) or a company card. The list replaces the one before, \`null\` clears it, and it is owner/admin only. A receipt that shows one of them, and that no bank row pays, is offered to be booked against the account. \`card_last4\` in the responses can now be set on a bank account too. Additive; the API version date is unchanged.
@@ -284,6 +288,12 @@ The first stable release of the public REST API. Six phases of development cover
 ### Vouchers: an opening balance names every account the year opens on (2026-12)
 
 - **Behaviour change: \`gnubok_create_voucher\` with \`is_opening_balance\` refuses a voucher that is not the whole opening balance** (2026-12-19), with \`OB_LEAVES_ACCOUNTS_OUT\`, when it is staged and again when it is approved. A fiscal year opens on the lines of its opening balance voucher alone, so an event on the first day marked as one put every account it did not name at zero. The refusal names those accounts. Book an event on the first day without \`is_opening_balance\`: the balances of the year before carry over by themselves. A whole opening balance from another system is set with \`gnubok_set_opening_balances_manual\` or \`POST /fiscal-periods/{id}/opening-balances/manual\`, as before.
+
+### SIE imports: a verifikat that moves no balance no longer stops the file (2026-12)
+
+- **Changed: \`POST /imports/sie\` takes a file with a verifikat on an account without a target when every account in the verifikat nets to zero, such as Fortnox \`0099\` in both debit and credit** (2026-12-29). It answered \`400 VALIDATION_ERROR\` whenever an account the file uses had no target. Such a verifikat is now left out, as in the app. The dry run names it in \`validation.warnings\`, and with \`include=lines\` lists it with \`skip_reason\` \`unmapped\`. When a later verifikat of its series is booked, its number is kept as an explained gap. An append still refuses it, now with \`409 SIE_IMPORT_APPEND_INVALID_VOUCHERS\`.
+- **Changed: the answer when the account does carry an amount** (2026-12-29), as an opening balance or on a verifikat that moves a balance. The file is refused as before, with the code the app and the MCP tools give: \`400 SIE_IMPORT_UNMAPPED_ACCOUNTS\` instead of \`400 VALIDATION_ERROR\`. \`details.accounts_without_target\` has up to 200 accounts, each with its name, how many verifikat it is on, the first of them and its opening balance, in place of \`details.unmapped_accounts\`, which had at most five.
+- The API version date is unchanged.
 
 ### SIE imports: a whole year can be previewed verifikat by verifikat (2026-12)
 

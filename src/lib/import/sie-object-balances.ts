@@ -29,6 +29,9 @@ export { splitBalanceLines, type ObjectBalanceSplit } from '@/lib/bookkeeping/di
  */
 export { DEFAULT_ACCUMULATING_DIMENSIONS as SIE_DEFAULT_ACCUMULATING_DIMENSIONS } from '@/lib/bookkeeping/dimension-carry'
 
+/** The longest names the registry holds: the DB CHECKs on dimensions.name and dimension_values.name. */
+export const REGISTRY_NAME_MAX = { dimension: 80, value: 120 } as const
+
 /** dimension_values.code DB CHECK: 1-40 chars, none of `"{}`. */
 export function isValidRegistryCode(code: string): boolean {
   return code.length >= 1 && code.length <= 40 && !/["{}]/.test(code)

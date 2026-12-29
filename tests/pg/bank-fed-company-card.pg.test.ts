@@ -170,7 +170,7 @@ describe('save_bank_account_selection onto a card ledger', () => {
     expect(await row(accounts[1].uid)).toMatchObject({ id: card.id, ledger_account: '1935', kind: 'bank', card_issuer: null, card_last4: null })
   })
 
-  // Migration 20261229061600: a bank account may carry card numbers too.
+  // Migration 20261229160500: a bank account may carry card numbers too.
   it('keeps a bank account\'s card numbers when it moves to another 19xx account or becomes a card', async () => {
     const moving = await row(accounts[1].uid)
     await client.query("UPDATE cash_accounts SET card_last4=ARRAY['3667'] WHERE id=$1", [moving.id])

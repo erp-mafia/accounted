@@ -31,10 +31,12 @@ import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/
 import { cn } from '@/lib/utils'
 import {
   INVOICE_LAYOUTS,
+  INVOICE_LOGO_SIZES,
   INVOICE_QR_MODES,
   type CompanySettings,
   type InvoiceFontFamily,
   type InvoiceLayout,
+  type InvoiceLogoSize,
   type InvoiceQrMode,
 } from '@/types'
 
@@ -309,6 +311,13 @@ export function PdfPrintSettings({ settings, onUpdate }: PdfPrintSettingsProps) 
     clearRowFailure()
     if (await saveSettings({ invoice_layout: layout }, { failedTitle, onFailure: (line) => failRow('invoice_layout', line) })) {
       onUpdate({ invoice_layout: layout })
+    }
+  }, [onUpdate, saveSettings, failedTitle, clearRowFailure, failRow])
+
+  const saveLogoSize = useCallback(async (size: InvoiceLogoSize) => {
+    clearRowFailure()
+    if (await saveSettings({ invoice_logo_size: size }, { failedTitle, onFailure: (line) => failRow('invoice_logo_size', line) })) {
+      onUpdate({ invoice_logo_size: size })
     }
   }, [onUpdate, saveSettings, failedTitle, clearRowFailure, failRow])
 
@@ -587,6 +596,24 @@ export function PdfPrintSettings({ settings, onUpdate }: PdfPrintSettingsProps) 
           />
         ))}
       </div>
+
+      {/* Only while a logo prints: without one the size does nothing. */}
+      {settings.logo_url && (settings.invoice_show_logo ?? true) ? (
+        <SettingsRow label={t('logo_size_label')} htmlFor="invoice_logo_size" help={t('logo_size_help')}>
+          <SettingsSelect
+            id="invoice_logo_size"
+            value={settings.invoice_logo_size ?? 'standard'}
+            onChange={(event) => void saveLogoSize(event.target.value as InvoiceLogoSize)}
+          >
+            {INVOICE_LOGO_SIZES.map((size) => (
+              <option key={size} value={size}>
+                {t(`logo_size_${size}`)}
+              </option>
+            ))}
+          </SettingsSelect>
+          <RowFailure className="basis-full">{failureFor('invoice_logo_size')}</RowFailure>
+        </SettingsRow>
+      ) : null}
 
       <SettingsRow label={t('qr_mode_label')} help={t('qr_mode_help')} align="baseline">
         <QrModeRadioGroup

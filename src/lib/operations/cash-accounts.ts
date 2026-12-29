@@ -250,7 +250,7 @@ export const cashAccountsUpdate = defineOperation({
     name: 'gnubok_update_cash_account',
     title: 'Update Cash Account',
     description:
-      'Stage an edit of a bank account: voucher_series, the payee details invoices print (bankgiro, IBAN, ...), name, invoice_payee, enabled, or card_last4 (the cards that pay from it, so a receipt names the account). All but voucher_series are owner/admin only. Ledger account: gnubok_change_bank_ledgers.',
+      'Stage an edit of a bank account: voucher_series, the payee details invoices print (bankgiro, IBAN, ...), name, invoice_payee, enabled, or card_last4 (the cards that pay from it). All but voucher_series are owner/admin only. Ledger account: gnubok_change_bank_ledgers.',
     keywords: ['ändra bankkonto', 'bankgiro', 'betaluppgifter', 'verifikationsserie bankkonto', 'stäng av bankkonto', 'kortnummer på konto'],
     stage: { pendingType: 'update_cash_account', title: () => stagedTitle('update_cash_account')`Ändra bankkonto` },
   },

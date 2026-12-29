@@ -99,7 +99,7 @@ import { verificationRequiredFor } from './readiness'
 import { buildPartyContext, ownerSignsAccount, type SignerInput } from './party'
 import { paymentAccountContext } from './debtor'
 import { PERMANENT_SIGNING_FAILURES } from './failed-payment-reason'
-import { cancelForClosedInvoice, endFailedSigning, ordersAlreadyBooked, releaseKeptPayment, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
+import { cancelForClosedInvoice, endFailedSigning, endsWithItsPayment, ordersAlreadyBooked, releaseKeptPayment, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
 import { secondSignatureHere, secondSignatureOpen, secondSignatureViaApi } from './second-signature'
 import { logPaymentOrderEvents, sanitizedProviderMessage, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
 
@@ -1334,9 +1334,10 @@ async function rememberTypedSigner(ctx: OperationContext, signer: SignerInput): 
 /**
  * Start BankID again. Each payment still waiting is read at the bank first:
  * one the bank reports cancelled lets its order go (a status read showing
- * the cancel confirms it), one the bank moved on (signed, executed, refused)
- * moves its order on, and one whose invoice no longer needs paying is
- * cancelled at the bank; a status that cannot be read stops the restart.
+ * the cancel confirms it) or ends it (endsWithItsPayment), one the bank moved
+ * on (signed, executed, refused) moves its order on, and one whose invoice no
+ * longer needs paying is cancelled at the bank; a status that cannot be read
+ * stops the restart.
  * What still waits is signed through rebatch_payment_orders_for_signing,
  * which re-checks every invoice under lock: the same signing when nothing
  * dropped out, otherwise a new one over the same payments, never new ones.
@@ -1392,6 +1393,7 @@ export async function restartPaymentSigning(
   // it is cancelled at the bank and created again under a new quote, as after
   // an expired signing (a cancel the bank does not confirm holds it for a person).
   if (waiting.some((order) => abroadQuoteLapsed(order, Date.now()))) {
+    await recordSignedAgain(ctx, writer, batch.id, waiting)
     return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, batch, plan.method, ret, { ok: false, code: 'PAYMENT_ABROAD_QUOTE_EXPIRED' }, input), built)
   }
 
@@ -1404,7 +1406,7 @@ export async function restartPaymentSigning(
       // Not knowing where a payment stands holds the whole signing.
       return refusedAgain(ctx, batch.id, { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error), payment_order_id: order.id } })
     }
-    if (state.status === 'cancelled') {
+    if (state.status === 'cancelled' && !(await endsWithItsPayment(writer, order, state))) {
       await releasePaymentOrder(writer, ctx, {
         companyId: ctx.companyId,
         orderId: order.id,
@@ -1443,6 +1445,7 @@ export async function restartPaymentSigning(
     }
   }
   let next = moved.batch
+  if (moved.same) await recordSignedAgain(ctx, writer, next.id, moved.orders)
   // The payments keep the PSU-ID they were created with, and the signing the
   // IP address of the person restarting it, a new signing or the same one: a
   // signing started before the address was kept has none, and the status
@@ -1477,6 +1480,21 @@ export async function restartPaymentSigning(
   if (answered.status !== 'created') return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
   if (await startMayBeOpen(writer, { ...answered, created_at: batch.created_at })) return underWay
   return endUnrepeatableSigning(ctx, next, started)
+}
+
+/**
+ * In the history of each payment: a person signs it again in the signing it is
+ * in. Of one put in a new signing the database says so itself
+ * (rebatch_payment_orders_for_signing). Written before the bank is asked
+ * anything more: a cancel asked for earlier no longer stands, one asked for
+ * from here on does (JOINS_SIGNING).
+ */
+async function recordSignedAgain(ctx: OperationContext, writer: SupabaseClient, batchId: string, orders: readonly PaymentOrderRow[]): Promise<void> {
+  await logPaymentOrderEvents(
+    writer,
+    orders.map((order) => ({ company_id: ctx.companyId, payment_order_id: order.id, batch_id: batchId, event_type: 'rebatched' as const, actor_user_id: ctx.userId, detail: { same_signing: true } })),
+    ctx.log,
+  )
 }
 
 /**
@@ -1830,7 +1848,16 @@ async function pollSigningAsItStands(
     const signAnew = stopped && stopped.kept.length === 0 && !PERMANENT_SIGNING_FAILURES.has(code)
       ? stopped.released.map((r) => r.order.id).filter((id) => !refused.some((r) => r.id === id))
       : []
-    return { ok: true, data: { ...view(after?.batch ?? batch, after?.orders ?? orders, null, code), sign_anew: signAnew, refused_payments: refused } }
+    // One cancelled with the signing may have left it (release_payment_order). It
+    // is told of all the same, or it would read as one that waits to be signed
+    // again; and so are the ones that do, unless the answer names them already.
+    const told = new Map<string, PaymentOrderRow['status']>(stopped?.cancelled.map((id) => [id, 'cancelled']))
+    if (told.size > 0 && signAnew.length === 0 && refused.length === 0) for (const { order } of stopped?.released ?? []) told.set(order.id, 'approved')
+    const listed = [
+      ...(after?.orders ?? orders).filter((o) => !told.has(o.id)),
+      ...orders.flatMap((o) => (told.has(o.id) ? [{ ...o, status: told.get(o.id)! }] : [])),
+    ]
+    return { ok: true, data: { ...view(after?.batch ?? batch, listed, null, code), sign_anew: signAnew, refused_payments: refused } }
   }
 
   // Finalised. The signing, not the payment status, says it succeeded; now

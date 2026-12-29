@@ -1562,7 +1562,7 @@ describe('GET /api/bookkeeping/journal-entries', () => {
       )
     })
 
-    it('narrows to Regler och system and to Rättelser by their columns', async () => {
+    it('narrows to Bokfört automatiskt and to Rättelser by their columns', async () => {
       enqueue({ data: [], error: null, count: 0 })
       await GET(createMockRequest('/api/bookkeeping/journal-entries', { searchParams: { ...listShape, who: 'automatic' } }), noParams)
       expect(findCalls('journal_entries', 'or').map((c) => c[0])).toContainEqual(

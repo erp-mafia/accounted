@@ -146,6 +146,7 @@ import {
 import {
   CURRENCIES,
   INVOICE_LAYOUTS,
+  INVOICE_LOGO_SIZES,
   INVOICE_QR_MODES,
   SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS,
   type AuditAction,
@@ -4861,6 +4862,11 @@ export const UpdateSettingsSchema = z.object({
     .enum(INVOICE_LAYOUTS)
     .optional()
     .describe('Invoice PDF layout: standard (logo left, title right), letter (the customer top right as in a letter, ruled table) or centered (centred logo, striped table). Every layout prints the same fields.'),
+  // The logo's size on the PDF (lib/invoices/pdf/geometry.ts: LOGO_SLOTS).
+  invoice_logo_size: z
+    .enum(INVOICE_LOGO_SIZES)
+    .optional()
+    .describe('Size of the company logo on the invoice PDF (invoices, credit notes, quotes, proformas, order confirmations, delivery notes): small, standard or large. The logo is scaled to fit, never cropped or stretched.'),
   // Automation
   send_invoice_reminders: z.boolean().optional(),
   reminder_days_level_1: z.number().int().min(1).max(365).optional(),
