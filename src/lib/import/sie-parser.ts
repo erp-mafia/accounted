@@ -17,6 +17,7 @@ import { suggestVatTreatment } from '@/lib/vat/account-vat-treatment'
 import {
   describeObjectBalancePlan,
   planObjectBalances,
+  REGISTRY_NAME_MAX,
   SIE_DEFAULT_ACCUMULATING_DIMENSIONS,
 } from './sie-object-balances'
 import type {
@@ -464,6 +465,27 @@ function addSecondName(issues: ParseIssue[], line: number, tag: string, account:
         : 'Beloppen påverkas inte.'),
     tag
   )
+}
+
+/**
+ * A dimension's or an object's name as the registry can hold it. SIE sets no
+ * length, the registry does (REGISTRY_NAME_MAX), and one longer name stopped
+ * the whole import. The code is what the lines carry, so the name is cut and
+ * the preview says so. Counted in characters, as the database counts.
+ */
+function registryName(issues: ParseIssue[], line: number, tag: string, what: string, name: string, max: number): string {
+  const characters = [...name]
+  if (characters.length <= max) return name
+  const kept = characters.slice(0, max).join('')
+  addIssue(
+    issues,
+    'warning',
+    line,
+    `Namnet på ${what} är ${characters.length} tecken långt, och högst ${max} får plats. Det kortas till "${kept}". ` +
+      'Koden och beloppen påverkas inte.',
+    tag
+  )
+  return kept
 }
 
 /** Keep preview tolerant without turning damaged financial records into zero. */
@@ -1085,7 +1107,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           const dimNo = parseInt(parseStringField(fields[1]), 10)
           const name = parseStringField(fields[2])
           if (!isNaN(dimNo) && dimNo >= 1) {
-            dimensions.push({ sieDimNo: dimNo, name: name || '' })
+            dimensions.push({ sieDimNo: dimNo, name: registryName(issues, lineNum, tag, `dimension ${dimNo}`, name, REGISTRY_NAME_MAX.dimension) })
           } else {
             addIssue(issues, 'warning', lineNum, 'Ogiltig dimensionsdefinition: numret kunde inte tolkas', tag)
           }
@@ -1098,7 +1120,11 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           const name = parseStringField(fields[2])
           const parent = parseInt(parseStringField(fields[3]), 10)
           if (!isNaN(dimNo) && dimNo >= 1 && !isNaN(parent) && parent >= 1) {
-            dimensions.push({ sieDimNo: dimNo, name: name || '', parentSieDimNo: parent })
+            dimensions.push({
+              sieDimNo: dimNo,
+              name: registryName(issues, lineNum, tag, `dimension ${dimNo}`, name, REGISTRY_NAME_MAX.dimension),
+              parentSieDimNo: parent,
+            })
           } else {
             addIssue(issues, 'warning', lineNum, 'Ogiltig underdimension: nummer eller överdimension kunde inte tolkas', tag)
           }
@@ -1111,7 +1137,11 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           const code = parseStringField(fields[2]).trim()
           const name = parseStringField(fields[3])
           if (!isNaN(dimNo) && dimNo >= 1 && code) {
-            dimensionValues.push({ sieDimNo: dimNo, code, name: name || code })
+            dimensionValues.push({
+              sieDimNo: dimNo,
+              code,
+              name: registryName(issues, lineNum, tag, `objekt ${code} i dimension ${dimNo}`, name, REGISTRY_NAME_MAX.value) || code,
+            })
           } else {
             addIssue(issues, 'warning', lineNum, 'Ogiltigt objekt: dimension eller kod kunde inte tolkas', tag)
           }
