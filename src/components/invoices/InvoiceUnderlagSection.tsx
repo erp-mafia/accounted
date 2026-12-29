@@ -14,6 +14,7 @@ import { postDocumentForm } from '@/lib/documents/direct-upload'
 import { prepareDocumentUpload } from '@/lib/documents/shrink-image'
 import { DOCUMENT_MAX_UPLOAD_BYTES } from '@/lib/documents/upload-size'
 import { DOCUMENT_UPLOAD_ACCEPT, isAllowedDocumentFile } from '@/lib/documents/upload-types'
+import { withContentType } from '@/lib/documents/picked-file'
 import { formatAttachmentSize } from '@/lib/invoices/invoice-attachment-limits'
 import type { InvoiceUnderlag } from '@/lib/invoices/invoice-underlag'
 import { MAX_UNDERLAG_PER_CALL } from '@/lib/invoices/invoice-underlag-limits'
@@ -151,7 +152,7 @@ export function InvoiceUnderlagSection({
     async (files: File[]) => {
       setError(null)
       const accepted: Array<{ file: File; key: string }> = []
-      for (const file of files) {
+      for (const file of await Promise.all(files.map(withContentType))) {
         if (!isAllowedDocumentFile(file)) {
           setError(t('unsupported_type', { name: file.name }))
           continue

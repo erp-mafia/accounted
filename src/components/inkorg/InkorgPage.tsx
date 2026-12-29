@@ -45,6 +45,7 @@ import {
   splitMissing,
   type AttachedHere,
 } from '@/lib/inkorg/missing'
+import { withContentType } from '@/lib/documents/picked-file'
 import { pageDropUploads, splitPageDrop } from '@/lib/inkorg/page-drop'
 import { portalRows, purchasesAtPortal } from '@/lib/inkorg/portals'
 import { useDoorName } from './door-icon'
@@ -210,8 +211,8 @@ function InkorgPageInner({
       toast({ title: t('page_drop_busy') })
       return
     }
-    const { upload, refused } = splitPageDrop(dropped)
     void (async () => {
+      const { upload, refused } = splitPageDrop(await Promise.all(dropped.map(withContentType)))
       const { sent, failed } = await inboxUpload.upload(upload)
       // The page shows one toast at a time: what was left out comes after the upload's own
       // toast, and names what did go in; a failed upload's message is the one that stays.

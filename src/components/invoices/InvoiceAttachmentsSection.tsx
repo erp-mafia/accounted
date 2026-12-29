@@ -12,6 +12,7 @@ import { postDocumentForm } from '@/lib/documents/direct-upload'
 import { prepareDocumentUpload } from '@/lib/documents/shrink-image'
 import { isHostedDeployment } from '@/lib/documents/upload-size'
 import { DOCUMENT_UPLOAD_ACCEPT, isAllowedDocumentFile } from '@/lib/documents/upload-types'
+import { withContentType } from '@/lib/documents/picked-file'
 import {
   MAX_INVOICE_ATTACHMENTS,
   MAX_INVOICE_ATTACHMENTS_TOTAL_BYTES,
@@ -191,7 +192,7 @@ export function InvoiceAttachmentsSection({
       let count = attached.length + pending.length
       let bytes = usedBytes + pending.reduce((sum, p) => sum + p.file_size_bytes, 0)
       const accepted: Array<{ file: File; key: string }> = []
-      for (const file of files) {
+      for (const file of await Promise.all(files.map(withContentType))) {
         if (!isAllowedDocumentFile(file)) {
           setError(t('unsupported_type', { name: file.name }))
           continue
