@@ -973,7 +973,9 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // correct), and an invoice that cannot be linked to a verifikat (it
       // says what stands in the way), and an invoice a failed registration
       // left behind (it says what can be done with that one, where the
-      // registry's says to book it). A conflict says which one it is; the
+      // registry's says to book it), and a bank payment that may not be let
+      // go of yet, or is not signed further here (it names the day, or what
+      // its signing waits for). A conflict says which one it is; the
       // registry's English for it is the one word.
       if (
         locale === 'en' &&
@@ -992,6 +994,11 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'PAYMENT_DATE_TOO_FAR_AHEAD' ||
           structured.code === 'PAYMENT_PROVIDER_REFUSED' ||
           structured.code === 'PAYMENT_RELEASE_NEEDS_BANK_CHECK' ||
+          structured.code === 'PAYMENT_CANCEL_UNSIGNED_REFUSED' ||
+          structured.code === 'PAYMENT_CANCEL_PENDING_UNSIGNED' ||
+          structured.code === 'PAYMENT_ORDER_NOT_RESOLVABLE' ||
+          structured.code === 'PAYMENT_NOT_FOUND_AT_BANK' ||
+          structured.code === 'PAYMENT_SIGNING_NOT_REPEATABLE' ||
           structured.code === 'ATTEST_PROJECT_NO_PRE_ATTESTER' ||
           structured.code === 'BANK_CONFIGURATION_CHANGED' ||
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||

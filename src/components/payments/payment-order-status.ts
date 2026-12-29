@@ -1,7 +1,7 @@
 import { sumOre } from '@/lib/money'
 import { orderDebitAmount } from '@/lib/payments/orders/debit-match'
 import { PAYMENT_REFUSAL_CODES, type BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
-import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
+import { isFullySigned, type PaymentOrderStatus } from '@/lib/payments/orders/status'
 import { formatDate } from '@/lib/utils'
 import { providerCodeText, signingFailureText, type PaymentOrder } from './payments-client'
 
@@ -132,7 +132,9 @@ export function bankSilentSince(
  * Statuses the lifecycle lets a person cancel from the list: before the bank
  * has it, or while the payment waits there. A submitted order whose create is
  * still on its way is refused by the server (PAYMENT_ORDER_CREATE_IN_PROGRESS)
- * and one whose outcome is unknown is resolved instead (needsResolution).
+ * and one whose outcome is unknown is resolved instead (needsResolution). One
+ * the bank does not find can be cancelled as well: found and cancelled there
+ * after all, it is stopped, and nothing but the bank can say that.
  */
 export function canCancel(order: { status: PaymentOrderStatus; outcome_unknown_at: string | null }): boolean {
   if (order.status === 'draft' || order.status === 'approved') return true
@@ -162,9 +164,10 @@ export function shownRefusalCode(order: { status: PaymentOrderStatus; provider_e
  * run: the status alone calls a payment nobody can sign any more I betalning.
  */
 export function shownStatus(
-  order: Pick<PaymentOrder, 'status' | 'outcome_unknown_at' | 'bank_confirming' | 'signing_stopped' | 'sign_again' | 'sign_second'>,
+  order: Pick<PaymentOrder, 'status' | 'outcome_unknown_at' | 'not_found_at_bank' | 'bank_confirming' | 'signing_stopped' | 'sign_again' | 'sign_second'>,
 ): { labelKey: string; badge: StatusBadgeVariant | null } {
   if (needsResolution(order)) return { labelKey: 'status_outcome_unknown', badge: 'warning' }
+  if (order.not_found_at_bank) return { labelKey: 'status_not_found_at_bank', badge: 'warning' }
   if (order.bank_confirming) return { labelKey: 'status_bank_confirming', badge: 'outline' }
   if (order.signing_stopped) return { labelKey: 'status_signing_stopped', badge: 'warning' }
   const status = listedStatus(order)
@@ -174,24 +177,48 @@ export function shownStatus(
 /**
  * Why a payment stands where it does, a sentence each: the bank's reason for
  * one it refused, which also says who closed it and why it was never signed;
- * else who cancelled it and how its latest BankID ended unsigned; and since
- * when the bank has not answered about one it holds.
+ * else what one the bank does not find means, or one that may be signed; who
+ * cancelled it and how its latest BankID ended unsigned; and since when the
+ * bank has not answered about one it holds.
  */
 export function paymentOrderNotes(
   t: BankPaymentsTranslator,
-  order: Pick<PaymentOrder, 'status' | 'outcome_unknown_at' | 'provider_status_at' | 'provider_error_code' | 'cancelled_by' | 'last_signing_failure'>,
+  order: Pick<
+    PaymentOrder,
+    | 'status'
+    | 'outcome_unknown_at'
+    | 'provider_status_at'
+    | 'provider_error_code'
+    | 'cancelled_by'
+    | 'last_signing_failure'
+    | 'not_found_at_bank'
+    | 'seen_at_bank_at'
+    | 'maybe_signed'
+    | 'bank_confirming'
+  >,
 ): string[] {
   const refusal = shownRefusalCode(order)
   if (refusal) return [providerCodeText(t, refusal) ?? refusal]
   const notes: string[] = []
+  if (order.not_found_at_bank) {
+    notes.push(
+      order.seen_at_bank_at
+        ? t('not_found_at_bank_seen', { date: formatDate(order.seen_at_bank_at) })
+        : t('not_found_at_bank', { signed: isFullySigned(order) ? 'yes' : 'no' }),
+    )
+  }
+  if (order.maybe_signed) notes.push(t('maybe_signed'))
   if (order.status === 'cancelled' && order.cancelled_by) notes.push(t(`cancelled_by_${order.cancelled_by}`))
-  if (order.last_signing_failure) {
+  // That nobody finished the BankID is only what was heard here: never said of one that may be signed.
+  const mayBeSigned = order.not_found_at_bank || order.maybe_signed
+  if (order.last_signing_failure && !(mayBeSigned && order.last_signing_failure.code === 'SIGNING_ABANDONED')) {
     const { code, at } = order.last_signing_failure
     notes.push(
       t(order.status === 'awaiting_second_signer' ? 'last_countersigning_failed' : 'last_signing_failed', { date: formatDate(at), reason: signingFailureText(t, code) }),
     )
   }
-  const silentSince = bankSilentSince(order)
+  // A bank that answers "not found" is not silent.
+  const silentSince = order.not_found_at_bank ? null : bankSilentSince(order)
   if (silentSince) notes.push(t('bank_silent_since', { date: formatDate(silentSince) }))
   return notes
 }

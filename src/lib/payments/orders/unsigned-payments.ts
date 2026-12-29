@@ -22,23 +22,25 @@ import type { PaymentsToSignDue } from '@/lib/worklist/types'
 import { sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { salariesThatLeft, type SalaryPayment } from './salary-looks-paid'
+import { maybeSignedOrders } from './maybe-signed'
 import {
   embeddedStatusOf,
+  isNotFoundAtBank,
   isSignableAgain,
   paymentOrderWaitsFor,
   UNSIGNED_PAYMENT_ORDER_STATUSES,
   type EmbeddedStatus,
+  type NotFoundAtBankFields,
   type PaymentOrderWaitsFor,
 } from './status'
 
-export interface UnsignedOrderRow {
+export interface UnsignedOrderRow extends NotFoundAtBankFields {
   status: string
   amount: number | string
   currency: string
   requested_execution_date: string
   /** What tells a submitted order that waits for Signera igen from one the bank works on (isSignableAgain). */
   purpose?: string
-  provider_payment_id?: string | null
   outcome_unknown_at?: string | null
   batch_id?: string | null
   signing?: EmbeddedStatus
@@ -47,10 +49,12 @@ export interface UnsignedOrderRow {
 /**
  * What the row asks for. A skattekonto payment left at the bank unsigned is
  * not asked for here: it covers no charge any more, and "Betala in till
- * Skatteverket" asks for the money again (skattekonto-underway.ts).
+ * Skatteverket" asks for the money again (skattekonto-underway.ts). Nor is one
+ * the bank does not find: it cannot be signed, and asks for a look in the
+ * online bank instead (unheard-payments.ts).
  */
 function askedFor(row: UnsignedOrderRow): PaymentOrderWaitsFor | null {
-  if (row.purpose !== 'skattekonto' && isSignableAgain(row, embeddedStatusOf(row.signing))) return 'signature'
+  if (row.purpose !== 'skattekonto' && !isNotFoundAtBank(row) && isSignableAgain(row, embeddedStatusOf(row.signing))) return 'signature'
   return paymentOrderWaitsFor(row)
 }
 
@@ -83,7 +87,8 @@ export function summarizeUnsignedPayments(rows: readonly UnsignedOrderRow[]): Pa
  * signature (lib/worklist payments_to_sign): every purpose (a supplier
  * invoice, the skattekonto, a salary), the same orders the Betalningar page
  * lists under Att godkänna and Att signera or offers Signera igen for, less
- * the salaries that have left the bank another way. Every one is read: a page
+ * the salaries that have left the bank another way and the ones that may be
+ * signed already (maybe-signed.ts). Every one is read: a page
  * of salaries that have left must not hide the payment after them. Null when
  * there are none.
  *
@@ -94,13 +99,14 @@ export async function readUnsignedPayments(supabase: SupabaseClient, companyId: 
     supabase
       .from('payment_orders')
       .select(
-        'id, purpose, status, amount, currency, requested_execution_date, salary_run_id, employee_id, cash_account_id, created_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status)',
+        'id, purpose, status, amount, currency, requested_execution_date, salary_run_id, employee_id, cash_account_id, created_at, provider_payment_id, provider_status_at, provider_not_found_at, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status)',
       )
       .eq('company_id', companyId)
       .in('status', [...UNSIGNED_PAYMENT_ORDER_STATUSES, 'submitted'])
       .order('id', { ascending: true })
       .range(from, to),
   )
-  const left = await salariesThatLeft(supabase, companyId, rows.filter(askedFor))
-  return summarizeUnsignedPayments(rows.filter((row) => !left.has(row.id)))
+  const asked = rows.filter(askedFor)
+  const [left, maybeSigned] = await Promise.all([salariesThatLeft(supabase, companyId, asked), maybeSignedOrders(supabase, companyId, asked)])
+  return summarizeUnsignedPayments(asked.filter((row) => !left.has(row.id) && !maybeSigned.has(row.id)))
 }

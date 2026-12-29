@@ -467,6 +467,21 @@ describe('getErrorMessage: an invoice that cannot be linked to a verifikat', () 
   )
 })
 
+describe('getErrorMessage: a bank payment that is not let go of, or not signed, here', () => {
+  it.each([
+    'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
+    'PAYMENT_CANCEL_UNSIGNED_REFUSED',
+    'PAYMENT_ORDER_NOT_RESOLVABLE',
+    'PAYMENT_NOT_FOUND_AT_BANK',
+    'PAYMENT_SIGNING_NOT_REPEATABLE',
+  ] as const)('shows the sentence written with %s in either language, and the registry\'s when none was', (code) => {
+    const body = { error: { code, message: 'Betalningen ligger kvar här. Kolla i internetbanken den 2027-01-05.', message_en: 'The payment stays here. Look in the online bank on 2027-01-05.' } }
+    expect(getErrorMessage(body, { locale: 'sv', statusCode: 409 })).toBe(body.error.message)
+    expect(getErrorMessage(body, { locale: 'en', statusCode: 409 })).toBe(body.error.message_en)
+    expect(getErrorMessage({ error: { code, message: 'x' } }, { locale: 'en', statusCode: 409 })).toBe(getErrorEntry(code)?.message_en)
+  })
+})
+
 describe('getErrorMessage: existing patterns still work', () => {
   it('regex match for "Entry date ... outside fiscal period" on plain string', () => {
     const msg = getErrorMessage('Entry date 2024-06-15 is outside fiscal period "FY 2025"')

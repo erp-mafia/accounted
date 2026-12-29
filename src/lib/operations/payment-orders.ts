@@ -49,7 +49,8 @@ import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
 import { prepareSkattekontoPaymentOrder } from '@/lib/payments/orders/prepare-skattekonto'
 import { refineSkattekontoSource, SKATTEKONTO_SOURCE_FIELDS, toSkattekontoSource } from '@/lib/payments/orders/skattekonto-sources'
 import { BANK_ACCOUNTS_INCLUDED_PER_MONTH, BANK_PAYMENTS_INCLUDED_PER_MONTH, getBankPaymentsUsage } from '@/lib/payments/usage'
-import { isBankConfirming, PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
+import { markMaybeSigned } from '@/lib/payments/orders/maybe-signed'
+import { isBankConfirming, isNotFoundAtBank, PAYMENT_ORDER_STATUSES, seenAtBankAt } from '@/lib/payments/orders/status'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
 import { maskIban, maskPayeeAccount } from '@/lib/payments/account-mask'
@@ -72,10 +73,11 @@ const STATUS = z
   .enum(PAYMENT_ORDER_STATUSES)
   .describe(
     'draft: prepared, not attested. approved: attested, waiting for a BankID signing. submitted: at the bank unsigned; nothing ' +
-      'is paid unless it is signed, and the online bank does not show it. awaiting_signature: in a BankID signing (bank_confirming ' +
+      'is paid unless it is signed (maybe_signed says when it may be), and the online bank does not show it. awaiting_signature: in a BankID signing (bank_confirming ' +
       'says whether it finished). awaiting_second_signer, accepted: signed, at the bank. awaiting_second_signer: signed once, the bank waits for another ' +
       'signatory; where the bank takes that signature through the API (SEB) they sign in Accounted (Kontrasignera on ' +
-      'Betalningar, or a signing link over those orders), elsewhere in the online bank. executed: paid by the bank; the ' +
+      'Betalningar, or a signing link over those orders), elsewhere in the online bank; nobody signs when a person let go of ' +
+      'another payment of that signing, for the signature covers it too (the link is then refused). executed: paid by the bank; the ' +
       'order closes when its debit is matched to the invoice. rejected, cancelled, failed: closed without a payment.',
   )
 
@@ -133,9 +135,31 @@ export const OrderOut = z.object({
   bank_confirming: z
     .boolean()
     .describe(
-      'true: its BankID signing finished and the bank still answers that it only received it (RCVD); nothing is left to sign and ' +
-        'the status moves on by itself. false on awaiting_signature: Accounted has not seen the signing finish; one finished ' +
+      'true: its BankID signing finished and the bank still answers that it only received it (RCVD); nothing is left to sign, and ' +
+        'unless not_found_at_bank is true the status moves on by itself. false on awaiting_signature: Accounted has not seen the signing finish; one finished ' +
         'outside Accounted shows once the status sync hears it from the bank.',
+    ),
+  not_found_at_bank: z
+    .boolean()
+    .describe(
+      'true: the bank was given the payment and now answers that it does not find it. The money has probably left all the same, or leaves on ' +
+        'the payment day. Never prepare or suggest another payment of it, here or anywhere else, before a person has looked in the online bank ' +
+        'and answered in Accounted (Betalningar, Hantera). Until then another payment of the same amount to the same payee is refused ' +
+        '(SAME_PAYMENT_NOT_FOUND_AT_BANK).',
+    ),
+  seen_at_bank_at: z
+    .string()
+    .nullable()
+    .describe(
+      'When a person found such a payment in the online bank and said so in Accounted: it still counts as paying what it pays, and no longer ' +
+        'holds up another payment of the same amount to the same payee. null until then, and on every other order.',
+    ),
+  maybe_signed: z
+    .boolean()
+    .describe(
+      'true: submitted, but signed together with a payment that is or may be signed, and one BankID signs them all, so it may leave on the ' +
+        'payment day too. Never prepare or suggest another payment of it before a person has looked in the online bank. It counts as signed ' +
+        'when its invoice is marked paid or credited.',
     ),
   approved_at: z.string().nullable(),
   submitted_at: z.string().nullable(),
@@ -213,9 +237,13 @@ type OrderSelectRow = Pick<
   | 'reference_type'
   | 'reference'
   | 'end_to_end_id'
+  | 'provider_payment_id'
   | 'provider_status'
+  | 'provider_status_at'
   | 'provider_error_code'
   | 'outcome_unknown_at'
+  | 'provider_not_found_at'
+  | 'seen_at_bank_at'
   | 'approved_at'
   | 'submitted_at'
   | 'signed_at'
@@ -237,13 +265,15 @@ type OrderSelectRow = Pick<
    * returns the many-to-one embed as one object, the generated types an array.
    */
   signing?: { status: string } | { status: string }[] | null
+  /** Marked by the list and get reads (markMaybeSigned). */
+  maybe_signed?: boolean
 }
 
 /** The order's signing, embedded in the list and get reads: what bank_confirming is decided from. */
 const ORDER_SIGNING = 'signing:payment_order_batches!fk_payment_orders_batch(status)'
 
 /** The columns a read of orders in the door's shape (toOrderOut) selects, with the invoice and the signing. */
-const ORDER_COLUMNS = `id, supplier_invoice_id, batch_id, status, amount, currency, requested_execution_date, cash_account_id, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, payee_check, reference_type, reference, end_to_end_id, provider_status, provider_error_code, outcome_unknown_at, approved_at, submitted_at, signed_at, executed_at, cancelled_at, matched_at, created_at, updated_at, supplier_invoice:supplier_invoices(supplier_invoice_number, due_date, supplier:suppliers(name)), ${ORDER_SIGNING}`
+const ORDER_COLUMNS = `id, supplier_invoice_id, batch_id, status, amount, currency, requested_execution_date, cash_account_id, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, payee_check, reference_type, reference, end_to_end_id, provider_payment_id, provider_status, provider_status_at, provider_error_code, outcome_unknown_at, provider_not_found_at, seen_at_bank_at, approved_at, submitted_at, signed_at, executed_at, cancelled_at, matched_at, created_at, updated_at, supplier_invoice:supplier_invoices(supplier_invoice_number, due_date, supplier:suppliers(name)), ${ORDER_SIGNING}`
 
 function payeeLabel(row: OrderSelectRow): string {
   switch (row.payee_type) {
@@ -291,6 +321,9 @@ export function toOrderOut(row: OrderSelectRow, ending: PaymentOrderEnding = NO_
     outcome_unknown: row.outcome_unknown_at !== null && row.outcome_unknown_at !== undefined,
     // The Betalningar page's "Banken bekräftar", from the same rule (api/payments/orders).
     bank_confirming: isBankConfirming(row, signing?.status),
+    not_found_at_bank: isNotFoundAtBank(row),
+    seen_at_bank_at: seenAtBankAt(row),
+    maybe_signed: row.maybe_signed === true,
     approved_at: row.approved_at ?? null,
     submitted_at: row.submitted_at ?? null,
     signed_at: row.signed_at ?? null,
@@ -352,6 +385,9 @@ const EXAMPLE_ORDER = {
   provider_error_code: null,
   outcome_unknown: false,
   bank_confirming: false,
+  not_found_at_bank: false,
+  seen_at_bank_at: null,
+  maybe_signed: false,
   approved_at: null,
   submitted_at: null,
   signed_at: null,
@@ -400,7 +436,8 @@ export const paymentOrdersList = defineOperation({
       'next_cursor rides in data (not meta): pass it back as ?cursor= until it is null.',
       'An executed order stays open until its bank debit is matched to the invoice (matched_at); the invoice shows as unpaid until then.',
       'outcome_unknown true means the bank may hold the payment while its answer was lost: nobody should pay the invoice again; a person resolves it in Accounted.',
-      'awaiting_signature with bank_confirming true is signed: the bank answers RCVD for a while after the BankID, and nothing waits for a person. submitted is unsigned, and the online bank does not show it.',
+      'not_found_at_bank true means the bank answers that it does not find the payment, and it has probably left all the same. Say so to the user at once and ask them to look in the online bank; no API call answers for them. maybe_signed true means that the payment may leave too.',
+      'awaiting_signature with bank_confirming true is signed: the bank answers RCVD for a while after the BankID, and nothing waits for a person. submitted with maybe_signed false is unsigned, and the online bank does not show it.',
       'provider_status CANC does not say who cancelled: a cancel made in Accounted ends there too. Read cancelled_by, and last_signing_failure for why a BankID ended unsigned.',
       'cancelled_by at_bank does not say whether the bank or someone in the online bank cancelled it: ask before paying it again.',
     ],
@@ -467,7 +504,7 @@ export const paymentOrdersList = defineOperation({
     if (error) return { ok: false, code: 'INTERNAL_ERROR', error }
     const rows = (data ?? []) as unknown as Array<OrderSelectRow & { created_at: string; id: string }>
     const nextCursor = nextCursorFromPage(rows, input.limit)
-    const page = rows.slice(0, input.limit)
+    const page = await markMaybeSigned(ctx.supabase, ctx.companyId, rows.slice(0, input.limit))
     const endings = await orderEndingsOrNone(ctx, page)
     return {
       ok: true,
@@ -521,7 +558,7 @@ export const paymentOrdersGet = defineOperation({
       .maybeSingle()
     if (error) return { ok: false, code: 'INTERNAL_ERROR', error }
     if (!data) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' }
-    const row = data as unknown as OrderSelectRow
+    const [row] = await markMaybeSigned(ctx.supabase, ctx.companyId, [data as unknown as OrderSelectRow])
     const endings = await orderEndingsOrNone(ctx, [row])
     return { ok: true, data: toOrderOut(row, endings.get(row.id)) }
   },
@@ -659,6 +696,14 @@ const SkattekontoPrepared = z.object({
         .boolean()
         .optional()
         .describe('possible_duplicate: true when that payment is executed or signed, so the bank pays it; false while it waits for a person to approve or sign it.'),
+      not_found_at_bank: z
+        .boolean()
+        .optional()
+        .describe('possible_duplicate, set only then: the bank does not find that payment, which has probably left all the same. A person looks in the online bank before the tax is paid again.'),
+      maybe_signed: z
+        .boolean()
+        .optional()
+        .describe('possible_duplicate, set only then: that payment may be signed (maybe_signed on the order), so pays_declaration is true and a person looks in the online bank before the tax is paid again.'),
       source: z.enum(['vat_declaration', 'agi']).optional().describe('With several declarations in the payment: the one the warning is about.'),
       period: z.string().optional(),
       parts: z.array(DueDatePart).optional(),
@@ -767,6 +812,7 @@ export const paymentOrdersPrepare = defineOperation({
       'PAYMENT_ORDERS_INELIGIBLE: no invoice in the selection is payable; details.skipped names each reason.',
       'An invoice already in an open bank payment or an active betalfil is skipped (already_in_payment, in_payment_file), never paid twice.',
       'looks_paid on a dry run line names the open bank transactions of exactly the amount, dated on or after the invoice date and matched to no invoice (at most three): the invoice may have been paid outside Accounted already. Tell the person their dates and texts before they sign. When one is the payment, match it to the invoice (POST /transactions/{id}/match-supplier-invoice) instead of paying again. A warning: the payment can be made all the same.',
+      'SAME_PAYMENT_NOT_FOUND_AT_BANK: the bank does not find an earlier payment of the same amount to the same payee, and that money has probably left. Nothing is created. A person looks in the online bank and answers in Accounted (Betalningar, Hantera), then the same request goes through; no API call answers it, and a dry run does not check it.',
       'use_stated_payee_for pays the account the invoice states instead of the supplier card for the listed invoices; the database then marks the order\'s payee changed and a person confirms it at approval.',
       'SEK invoices; another currency only where availability says cross_border (paid abroad from the SEK account under the bank\'s exchange quote, one payment per BankID); at most 100 invoices per call; execution_date may not be in the past.',
       'Send supplier_invoice_ids or skattekonto, never both.',
@@ -838,6 +884,7 @@ export const paymentOrdersPrepare = defineOperation({
     'PAYMENT_ORDERS_AMOUNT_EXCEEDS_REMAINING',
     'PAYMENT_ORDERS_CURRENCY_MISMATCH',
     'PAYMENT_ORDERS_PAYEE_MISMATCH',
+    'SAME_PAYMENT_NOT_FOUND_AT_BANK',
     'SKATTEKONTO_PAYMENT_ALREADY_IN_PAYMENT',
     'SKATTEKONTO_PAYMENT_NOTHING_DUE',
     'SKATTEKONTO_PAYMENT_OCR_MISSING',
@@ -1686,10 +1733,10 @@ export const paymentOrdersCancel = defineOperation({
     pitfalls: [
       'PAYMENT_CANCEL_NEEDS_SIGNING: the bank wants the cancel signed; cancel it in the online bank.',
       'PAYMENT_CANCEL_TOO_LATE: executed, or past the bank\'s cut-off.',
-      'PAYMENT_CANCEL_UNSIGNED_REFUSED: the bank holds the payment unsigned and refused the cancel; nothing is paid unless someone signs it. Retry in 30 minutes; with details.releasable true a person releases it in Accounted (Betalningar).',
+      'PAYMENT_CANCEL_UNSIGNED_REFUSED: the bank holds the payment unsigned and refused the cancel; nothing is paid unless someone signs it. Retry in 30 minutes; with details.releasable true a person releases it in Accounted (Betalningar). With details.may_be_signed true another payment of its signing was signed or is not found by the bank, so this one may be paid after all: do not prepare a new payment, and retry from details.releasable_from (null while another payment of the signing waits for its second signature).',
       'PAYMENT_CANCEL_PENDING_UNSIGNED: the bank has not confirmed the cancel of a payment it reports unsigned; nothing is paid unless someone signs it. The status sync (every 15 minutes) applies the bank\'s cancel; read the order again after it, and cancel again if it is still open. Do not prepare a new payment of the invoice meanwhile.',
       'PAYMENT_CANCEL_NOT_CONFIRMED: the bank did not confirm; check the payment in the online bank. The order is unchanged.',
-      'PAYMENT_CANCEL_NOT_FOUND_AT_BANK: the bank does not find the payment, which does not show that it is stopped: a signed one may already be paid or be paid later. The order is unchanged. Do not prepare a new payment; a person checks upcoming and completed payments in the online bank, and the cancel is called again later with a new Idempotency-Key.',
+      'PAYMENT_CANCEL_NOT_FOUND_AT_BANK: the bank does not find the payment, which does not show that it is stopped: a signed one has probably left all the same. The order stays, with not_found_at_bank true. Do not prepare a new payment; a person looks in the online bank and answers in Accounted (Betalningar, Hantera).',
       'PAYMENT_CANCEL_CONFIRMATION_REQUIRED: the bank may hold the payment but its answer was lost; a person resolves the order in Accounted.',
       'PAYMENT_ORDER_CREATE_IN_PROGRESS: the payment is on its way to the bank right now; wait a few minutes.',
     ],

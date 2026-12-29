@@ -29,15 +29,16 @@
  * booked by its debit: the row is booked the way it always is (the
  * skattekonto account, the salary voucher). Its debit only links the order
  * (findLinkableOrderForDebit), and since that moves the order to executed,
- * a final status, the rule is stricter: the order is signed, the debit is
- * from the order's own account, and besides amount and day it names the
- * order (its end-to-end id, its payee, or its own OCR number or message).
+ * a final status, the rule is stricter: the order is signed, or the bank does
+ * not find it (isNotFoundAtBank), the debit is from the order's own account,
+ * and besides amount and day it names the order (its end-to-end id, its payee,
+ * or its own OCR number or message).
  */
 
 import { debitInExecutionWindow } from '@/lib/dates/debit-window'
 import { roundOre } from '@/lib/money'
 import type { Transaction } from '@/types'
-import type { PaymentOrderStatus } from './status'
+import { isNotFoundAtBank, type NotFoundAtBankFields, type PaymentOrderStatus } from './status'
 import type { PaymentOrderRow } from './types'
 
 /**
@@ -317,13 +318,18 @@ export interface DebitOrderLink<T extends DebitLinkCandidate> {
   basis: DebitLinkBasis
 }
 
-/** An order without an invoice its own debit may link: signed, at the bank, not yet linked. */
-export function isDebitLinkableOrder(order: DebitLinkCandidate): boolean {
+/**
+ * An order without an invoice its own debit may link: signed, at the bank, not
+ * yet linked. Or one the bank does not find (isNotFoundAtBank), signed or not
+ * as far as we know: it has probably left, and only its debit will ever say so.
+ * Nor may anything else say it of one marked maybe_signed (markMaybeSigned).
+ */
+export function isDebitLinkableOrder(order: DebitLinkCandidate & NotFoundAtBankFields & { maybe_signed?: boolean }): boolean {
+  const signed = DEBIT_LINKABLE_ORDER_STATUSES.includes(order.status) && (order.status !== 'awaiting_signature' || order.signed_at != null)
   return (
     order.purpose !== 'supplier_invoice' &&
     order.supplier_invoice_id == null &&
-    DEBIT_LINKABLE_ORDER_STATUSES.includes(order.status) &&
-    (order.status !== 'awaiting_signature' || order.signed_at != null) &&
+    (signed || order.maybe_signed || isNotFoundAtBank(order)) &&
     order.matched_transaction_id == null &&
     order.supplier_invoice_payment_id == null &&
     order.provider_payment_id != null
@@ -399,7 +405,7 @@ export function debitLinkEvidence(debit: OrderDebit, order: DebitLinkCandidate):
  * are told apart only by the payee or the end-to-end id, never guessed: a
  * salary run's message is the same on every employee's payment.
  */
-export function findLinkableOrderForDebit<T extends DebitLinkCandidate>(
+export function findLinkableOrderForDebit<T extends DebitLinkCandidate & NotFoundAtBankFields>(
   debit: OrderDebit,
   candidates: readonly T[],
 ): DebitOrderLink<T> | null {

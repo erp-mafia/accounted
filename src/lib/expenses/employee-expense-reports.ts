@@ -489,7 +489,7 @@ async function payoutOfClaims(
         if (day) paidDate.set(claim.id, day)
       } else if (claim.salary_run) {
         planned.set(claim.id, { with: 'salary', date: claim.salary_run.payment_date })
-      } else if (claim.bank_payment) {
+      } else if (claim.bank_payment && !claim.bank_payment.not_found_at_bank) {
         planned.set(claim.id, { with: 'bank', date: claim.bank_payment.requested_execution_date })
       }
     }

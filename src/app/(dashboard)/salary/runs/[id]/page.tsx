@@ -1308,13 +1308,14 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // after which the run is paid by itself, booked and declared; and the day
   // the period's tax must be on the skattekonto (getAgiPaymentDueDate). Not
   // while one waits for a signature, for the bank pays out nothing unsigned,
+  // nor while the bank does not find one, which nobody can promise a day for,
   // nor while one is to be made again, or an earlier salary waits for an answer
   // or for what is left of it (RunEarlierPay), for the run is not paid without
   // them.
   const bankPayoutDate =
     run.status === 'approved' &&
     inBankPayment &&
-    bankPayments.live.every((order) => order.status === 'accepted' || order.status === 'executed') &&
+    bankPayments.live.every((order) => (order.status === 'accepted' && !order.not_found_at_bank) || order.status === 'executed') &&
     !hasPaymentToMakeAgain(bankPayments) &&
     !earlierPay.unsettled
       ? (bankPayments.live

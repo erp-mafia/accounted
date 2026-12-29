@@ -1557,7 +1557,7 @@ describe('listSkattekontoPaymentDue', () => {
       ['approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed'],
     ])
     expect(findCall('payment_orders', 'select')).toEqual([
-      'amount, status, requested_execution_date, executed_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
+      'id, amount, status, requested_execution_date, executed_at, provider_payment_id, provider_status_at, provider_not_found_at, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
     ])
   })
 
@@ -1600,6 +1600,8 @@ describe('listSkattekontoPaymentDue', () => {
         },
       ],
     })
+    enqueue({ data: [] }) // it was in no other signing before
+    enqueue({ data: [] }) // nor with any other payment in this one
     enqueue({ data: company })
     enqueue({ data: null })
     const due = await listSkattekontoPaymentDue(supabase, COMPANY, TODAY)
@@ -1629,10 +1631,53 @@ describe('listSkattekontoPaymentDue', () => {
         },
       ],
     })
+    enqueue({ data: [] }) // it was in no other signing before
+    enqueue({ data: [] }) // nor with any other payment in this one
     enqueue({ data: company })
     enqueue({ data: null })
     const due = await listSkattekontoPaymentDue(supabase, COMPANY, TODAY)
     expect(due).toMatchObject({ due: '2026-09-12', charge: 27500, balance: 20000, amount: 7500 })
+  })
+
+  describe('a payment the bank calls unsigned that may be signed all the same', () => {
+    const seed = (withIt: { data?: unknown; error?: unknown }) => {
+      enqueue({ data: [{ transaktionsdatum: '2026-09-12', forfallodatum: '2026-09-12', belopp_skatteverket: -7500 }] })
+      enqueue(snapshot(0))
+      enqueue({
+        data: [
+          {
+            id: 'order-1',
+            amount: '7500.00',
+            status: 'submitted',
+            requested_execution_date: new Date().toISOString().slice(0, 10),
+            executed_at: null,
+            provider_payment_id: 'pay-1',
+            outcome_unknown_at: null,
+            batch_id: 'signing-1',
+            signing: { status: 'failed', signing_started_at: '2026-08-31T08:00:00Z' },
+          },
+        ],
+      })
+      enqueue({ data: [] }) // it was in no other signing before
+      enqueue(withIt)
+      enqueue({ data: company })
+      enqueue({ data: null })
+    }
+
+    it.each([
+      ['one that was signed', { signed_at: '2026-09-09T08:00:00Z', provider_not_found_at: null }],
+      ['one the bank does not find', { signed_at: null, provider_not_found_at: '2026-09-09T09:00:00Z' }],
+    ])('covers its charge beside %s: it may be on its way too', async (_name, beside) => {
+      seed({ data: [{ id: 'order-2', batch_id: 'signing-1', status: 'accepted', provider_payment_id: 'pay-2', provider_status_at: '2026-09-09T08:00:00Z', ...beside }] })
+      expect(await listSkattekontoPaymentDue(supabase, COMPANY, TODAY)).toBeNull()
+    })
+
+    it('is asked for again when that cannot be read, and a payment is never sized by such a read', async () => {
+      seed({ error: { message: 'boom' } })
+      expect(await listSkattekontoPaymentDue(supabase, COMPANY, TODAY)).toMatchObject({ charge: 7500, amount: 7500 })
+      seed({ error: { message: 'boom' } })
+      await expect(listSkattekontoPaymentDue(supabase, COMPANY, TODAY, { failClosed: true })).rejects.toThrow()
+    })
   })
 
   it('never asks again for a charge an executed bank payment covers while Skatteverket has not booked its deposit', async () => {

@@ -15,6 +15,10 @@ const NOW = Date.parse('2026-11-24T20:10:00Z')
 const minutesBefore = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
 /** A signing nobody finished, started `minutes` before NOW. */
 const openSigning = (minutes: number) => ({ status: 'awaiting_signature', signing_started_at: minutesBefore(minutes) })
+/** The bank has never lost it. */
+const FOUND = { provider_payment_id: null, provider_status_at: null, provider_not_found_at: null, requested_execution_date: '2026-11-25' }
+/** The bank holds the payment and does not find it: its last answer is older than the 404. */
+const LOST = { ...FOUND, provider_payment_id: 'pay-1', provider_status_at: minutesBefore(120), provider_not_found_at: minutesBefore(60) }
 /** A signing whose BankID finished `minutes` before NOW (the bank may still be confirming it). */
 const finishedSigning = (minutes: number) => ({ status: 'signed', signing_started_at: minutesBefore(minutes) })
 
@@ -93,28 +97,39 @@ describe('readSkattekontoPaymentsTowards', () => {
     expect(found.map((o) => o.status)).toEqual(['submitted'])
     expect(isSkattekontoPaymentSigned(found[0], NOW)).toBe(false)
   })
+
+  it('takes one the bank calls unsigned for signed when another payment of its signing was: the tax is not paid again', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [{ ...order('submitted', '2026-12-11'), provider_payment_id: 'pay-1' }] })
+    enqueue({ data: [] }) // it was in no other signing before
+    enqueue({ data: [{ id: 'signed-with-it', batch_id: 'batch-1', status: 'accepted', signed_at: '2026-12-08T09:05:00Z' }] })
+
+    const [found] = await readSkattekontoPaymentsTowards(supabase as unknown as SupabaseClient, 'company-1', '2026-12-14')
+
+    expect(isSkattekontoPaymentSigned(found!, NOW)).toBe(true)
+  })
 })
 
 describe('isSkattekontoPaymentSigned', () => {
   it('is true for an executed order and for one signed at the bank', () => {
     for (const status of ['awaiting_second_signer', 'accepted', 'executed']) {
-      expect(isSkattekontoPaymentSigned({ status, signing: null }, NOW)).toBe(true)
+      expect(isSkattekontoPaymentSigned({ ...FOUND, status, signing: null }, NOW)).toBe(true)
     }
   })
 
   it('counts a payment waiting for its BankID while that signing can still finish, or once it finished', () => {
-    expect(isSkattekontoPaymentSigned({ status: 'awaiting_signature', signing: openSigning(5) }, NOW)).toBe(true)
+    expect(isSkattekontoPaymentSigned({ ...FOUND, status: 'awaiting_signature', signing: openSigning(5) }, NOW)).toBe(true)
     // The BankID finalised and the bank is still confirming it, at any age.
-    expect(isSkattekontoPaymentSigned({ status: 'awaiting_signature', signing: finishedSigning(8 * 24 * 60) }, NOW)).toBe(true)
+    expect(isSkattekontoPaymentSigned({ ...FOUND, status: 'awaiting_signature', signing: finishedSigning(8 * 24 * 60) }, NOW)).toBe(true)
   })
 
   it('does not count a BankID nobody finished once it can no longer finish, nor one with no signing known', () => {
     // Abandoned, and the status sync could not read the bank to move it on.
     expect(
-      isSkattekontoPaymentSigned({ status: 'awaiting_signature', signing: openSigning(UNANSWERED_SIGNING_MINUTES) }, NOW),
+      isSkattekontoPaymentSigned({ ...FOUND, status: 'awaiting_signature', signing: openSigning(UNANSWERED_SIGNING_MINUTES) }, NOW),
     ).toBe(false)
-    expect(isSkattekontoPaymentSigned({ status: 'awaiting_signature', signing: [openSigning(2 * 24 * 60)] }, NOW)).toBe(false)
-    expect(isSkattekontoPaymentSigned({ status: 'awaiting_signature', signing: null }, NOW)).toBe(false)
+    expect(isSkattekontoPaymentSigned({ ...FOUND, status: 'awaiting_signature', signing: [openSigning(2 * 24 * 60)] }, NOW)).toBe(false)
+    expect(isSkattekontoPaymentSigned({ ...FOUND, status: 'awaiting_signature', signing: null }, NOW)).toBe(false)
   })
 
   it('is false for every other status, whatever its signing: unsigned at the bank (submitted) never executes', () => {
@@ -122,14 +137,30 @@ describe('isSkattekontoPaymentSigned', () => {
     const others = PAYMENT_ORDER_STATUSES.filter((status) => !signedOrExecuted.includes(status))
     expect(others).toEqual(['draft', 'approved', 'submitted', 'rejected', 'cancelled', 'failed'])
     for (const status of others) {
-      expect(isSkattekontoPaymentSigned({ status, signing: null }, NOW)).toBe(false)
-      expect(isSkattekontoPaymentSigned({ status, signing: openSigning(1) }, NOW)).toBe(false)
+      expect(isSkattekontoPaymentSigned({ ...FOUND, status, signing: null }, NOW)).toBe(false)
+      expect(isSkattekontoPaymentSigned({ ...FOUND, status, signing: openSigning(1) }, NOW)).toBe(false)
     }
   })
 })
 
+describe('isSkattekontoPaymentSigned: a payment the bank does not find', () => {
+  it('counts whatever was heard of its signing: it has probably left', () => {
+    for (const status of ['submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted']) {
+      expect(isSkattekontoPaymentSigned({ ...LOST, status, signing: openSigning(2 * 24 * 60) }, NOW)).toBe(true)
+      expect(isSkattekontoPaymentSigned({ ...LOST, status, signing: null }, NOW)).toBe(true)
+    }
+    expect(skattekontoPaymentPaysDeclaration({ ...LOST, status: 'submitted', amount: '24568.00', signing: null }, 24568, NOW)).toBe(true)
+  })
+
+  it('is read by its signing again once the bank has answered about it', () => {
+    const answered = { ...LOST, provider_status_at: minutesBefore(5) }
+    expect(isSkattekontoPaymentSigned({ ...answered, status: 'submitted', signing: null }, NOW)).toBe(false)
+    expect(isSkattekontoPaymentSigned({ ...answered, status: 'awaiting_signature', signing: openSigning(2 * 24 * 60) }, NOW)).toBe(false)
+  })
+})
+
 describe('skattekontoPaymentPaysDeclaration', () => {
-  const signed = (amount: number | string) => ({ status: 'accepted', amount, signing: null })
+  const signed = (amount: number | string) => ({ ...FOUND, status: 'accepted', amount, signing: null })
 
   it('is true for a signed payment of exactly the declared amount, to the öre', () => {
     expect(skattekontoPaymentPaysDeclaration(signed(24568), 12000 + 12568, NOW)).toBe(true)
@@ -138,19 +169,19 @@ describe('skattekontoPaymentPaysDeclaration', () => {
 
   it('is true for every signed or executed status', () => {
     for (const status of ['awaiting_second_signer', 'accepted', 'executed']) {
-      expect(skattekontoPaymentPaysDeclaration({ status, amount: '24568.00', signing: null }, 24568, NOW)).toBe(true)
+      expect(skattekontoPaymentPaysDeclaration({ ...FOUND, status, amount: '24568.00', signing: null }, 24568, NOW)).toBe(true)
     }
-    expect(skattekontoPaymentPaysDeclaration({ status: 'awaiting_signature', amount: '24568.00', signing: openSigning(5) }, 24568, NOW)).toBe(
+    expect(skattekontoPaymentPaysDeclaration({ ...FOUND, status: 'awaiting_signature', amount: '24568.00', signing: openSigning(5) }, 24568, NOW)).toBe(
       true,
     )
   })
 
   it('is false for the exact amount unsigned: at the bank, claimed for signing, or a BankID left unfinished', () => {
-    expect(skattekontoPaymentPaysDeclaration({ status: 'submitted', amount: '24568.00', signing: null }, 24568, NOW)).toBe(false)
-    expect(skattekontoPaymentPaysDeclaration({ status: 'approved', amount: '24568.00', signing: null }, 24568, NOW)).toBe(false)
+    expect(skattekontoPaymentPaysDeclaration({ ...FOUND, status: 'submitted', amount: '24568.00', signing: null }, 24568, NOW)).toBe(false)
+    expect(skattekontoPaymentPaysDeclaration({ ...FOUND, status: 'approved', amount: '24568.00', signing: null }, 24568, NOW)).toBe(false)
     expect(
       skattekontoPaymentPaysDeclaration(
-        { status: 'awaiting_signature', amount: '24568.00', signing: openSigning(UNANSWERED_SIGNING_MINUTES + 30) },
+        { ...FOUND, status: 'awaiting_signature', amount: '24568.00', signing: openSigning(UNANSWERED_SIGNING_MINUTES + 30) },
         24568,
         NOW,
       ),
@@ -215,6 +246,39 @@ describe('skattekontoOrdersDuplicates', () => {
     ])
     // From midnight in Stockholm on 1 October (summer time).
     expect(findCalls('payment_orders', 'gte')).toEqual([['created_at', '2026-09-30T22:00:00.000Z']])
+  })
+
+  it('names one the bank does not find as such, among those the bank pays', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({
+      data: [
+        row('unsigned', 'submitted', '2026-12-11'),
+        // Its BankID never finished as far as anyone heard, and the bank has lost it.
+        row('lost', 'awaiting_signature', '2026-12-10', { ...LOST, requested_execution_date: '2026-12-10' }),
+      ],
+    })
+
+    const named = (await skattekontoOrdersDuplicates(supabase as unknown as SupabaseClient, 'company-1', [leftover])).get('leftover')
+
+    expect(named).toEqual([
+      { code: 'possible_duplicate', payment_order_id: 'lost', status: 'awaiting_signature', requested_execution_date: '2026-12-10', executed_at: null, pays_declaration: true, not_found_at_bank: true },
+      { code: 'possible_duplicate', payment_order_id: 'unsigned', status: 'submitted', requested_execution_date: '2026-12-11', executed_at: null, pays_declaration: false },
+    ])
+  })
+
+  it('names one that may be signed as such, though the bank says that it is not', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    const unsigned = row('unsigned', 'submitted', '2026-12-11', { batch_id: 'batch-1', provider_payment_id: 'pay-1' })
+    enqueue({ data: [unsigned] })
+    // Signed together with one the bank has paid (maybe-signed.ts).
+    enqueue({ data: [] })
+    enqueue({ data: [unsigned, { id: 'paid', batch_id: 'batch-1', status: 'executed' }] })
+
+    const named = (await skattekontoOrdersDuplicates(supabase as unknown as SupabaseClient, 'company-1', [leftover])).get('leftover')
+
+    expect(named).toEqual([
+      { code: 'possible_duplicate', payment_order_id: 'unsigned', status: 'submitted', requested_execution_date: '2026-12-11', executed_at: null, pays_declaration: true, maybe_signed: true },
+    ])
   })
 
   it('counts the month by the Swedish calendar day the order was made, across a year, from midnight in Stockholm', async () => {

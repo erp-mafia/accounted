@@ -57,7 +57,7 @@ import type { Logger } from '@/lib/logger'
 import {
   getPaymentInitiationProvider,
   hasPaymentInitiationProviders,
-  PAYMENT_NOT_FOUND,
+  isPaymentNotFound,
   PaymentProviderError,
   type PaymentInitiationProvider,
   type PaymentPartyContext,
@@ -70,7 +70,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { BANKGIRO_SPLIT_METHOD } from '@/lib/transactions/part-suggestions'
 import type { Transaction } from '@/types'
 import { EXPENSE_PAYOUT_DEBIT } from '@/lib/composition/expense-payout-debit'
-import { applyProviderState } from './apply-state'
+import { applyProviderState, readPaymentAtBank } from './apply-state'
 import { DEBIT_READ_SLACK_DAYS, linkOrderToDebit, settleOrderWithDebit, unbookedDebits, withFinishedSignings } from './auto-settle'
 import { suggestDayDebits } from './day-debit'
 import { bookManualOrderDebit } from './manual-booking'
@@ -243,7 +243,7 @@ function isRefusedRead(err: unknown): boolean {
     err instanceof PaymentProviderError &&
     !err.retryable &&
     !err.outcomeUnknown &&
-    (err.httpStatus === 422 || err.code === PAYMENT_NOT_FOUND)
+    (err.httpStatus === 422 || isPaymentNotFound(err))
   )
 }
 
@@ -452,7 +452,7 @@ async function settleAbandonedSignings(
       }
       result.checked += 1
       try {
-        const state = await provider.getPaymentState(statusParty(order, orgNumber, await psuOf(batch.id)), order.provider_payment_id, order.provider_payment_product ?? 'domestic')
+        const state = await readPaymentAtBank(writer, provider, statusParty(order, orgNumber, await psuOf(batch.id)), order, log)
         limits.banks.answered(order)
         const next = await applyProviderState(writer, order, state, null, log)
         if (next !== order.status) result.moved += 1
@@ -750,7 +750,7 @@ export async function syncPaymentOrderStatuses(
     const party = statusParty(order, orgNumber, await psuOf(order.batch_id))
     let next: PaymentOrderStatus
     try {
-      const state = await provider.getPaymentState(party, order.provider_payment_id, order.provider_payment_product ?? 'domestic')
+      const state = await readPaymentAtBank(writer, provider, party, order, log)
       limits.banks.answered(order)
       next = (await releaseKeptPayment(writer, { userId: null, log }, order, state)) ?? (await applyProviderState(writer, order, state, null, log))
       if (next !== order.status) result.moved += 1
@@ -1007,9 +1007,9 @@ async function linkableDebitFor(
 }
 
 /**
- * Signed orders without an invoice (skattekonto, salary, manual) nobody has
- * linked, each linked to its own debit when exactly one debit in the feed is
- * it. Books nothing but a manual payment's debit, against the account the
+ * Orders without an invoice (skattekonto, salary, manual), signed or not found
+ * by the bank, that nobody has linked, each linked to its own debit when
+ * exactly one debit in the feed is it. Books nothing but a manual payment's debit, against the account the
  * person chose for it (bookManualOrderDebit), and an utlägg payment's, against
  * its claims (EXPENSE_PAYOUT_DEBIT). An order is read from the day before its execution date
  * (the earliest its debit may land) until EXECUTED_ORDER_SWEEP_DAYS after.
@@ -1023,7 +1023,8 @@ async function linkOrdersWithoutInvoiceByDebit(writer: SupabaseClient, log: Logg
     const { data, error } = await writer
       .from('payment_orders')
       .select('*')
-      .in('status', [...DEBIT_LINKABLE_ORDER_STATUSES])
+      .in('status', [...DEBIT_LINKABLE_ORDER_STATUSES, 'submitted'])
+      .or('status.neq.submitted,provider_not_found_at.not.is.null')
       .is('supplier_invoice_id', null)
       .is('matched_transaction_id', null)
       .not('provider_payment_id', 'is', null)

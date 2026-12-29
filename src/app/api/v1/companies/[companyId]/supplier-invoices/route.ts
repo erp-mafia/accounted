@@ -87,6 +87,10 @@ const OpenPayment = z.object({
       provider_status: z.string().nullable(),
       // The code of a failure that holds the order (an unknown outcome).
       provider_error_code: z.string().nullable(),
+      // Present only when the bank does not find the payment: it has probably left all the same.
+      not_found_at_bank: z.literal(true).optional(),
+      // Present only when the bank reports it unsigned and it may be signed, and leave, all the same.
+      maybe_signed: z.literal(true).optional(),
     })
     .nullable(),
   // Handed over to a connected payment provider, where a person pays it.
@@ -192,7 +196,7 @@ registerEndpoint({
     'Credit notes (is_credit_note=true) appear in the same list as the originals; filter by status=credited or check the flag to separate.',
     'remaining_amount is the unpaid portion; a partially_paid SI has remaining_amount > 0.',
     'status does not say whether an invoice is attested (an attested invoice past its due date is overdue): read approved_at, which kontantmetoden companies leave null (no attest step there), or filter ?status=approved, which returns every attested invoice nothing is paid on, the overdue ones included. ?status=overdue also returns a part-paid invoice past its due date. bank_entered_at is set while a payment entered at the bank by hand has not landed; it clears itself when a payment is recorded on the invoice.',
-    'An invoice a bank payment or a payment file already covers keeps its status (approved, overdue) and remaining_amount until the payment lands: read open_payment, null when nothing covers it. payment_order.provider_status RCVD means the payment waits at the bank unsigned. provider_handoff is there when the invoice is with a connected payment provider to be paid there: no payment file or bank payment takes it until a person has taken it back in Accounted.',
+    'An invoice a bank payment or a payment file already covers keeps its status (approved, overdue) and remaining_amount until the payment lands: read open_payment, null when nothing covers it. payment_order.provider_status RCVD means the payment waits at the bank unsigned, unless payment_order.maybe_signed is there: another payment of its signing is or may be signed, so it may leave on its day too. payment_order.not_found_at_bank is there when the bank does not find the payment: it has probably left, or leaves on its day, all the same, and a person looks in the online bank. provider_handoff is there when the invoice is with a connected payment provider to be paid there: no payment file or bank payment takes it until a person has taken it back in Accounted.',
     'arrival_number is internal book-keeping, not the seller\'s invoice number: use supplier_invoice_number for matching to received documents.',
     'Ordering is by created_at (registration time), not invoice_date. A late-registered invoice appears where it was registered: filter on ?date_from / ?date_to when you care about the seller\'s invoice date.',
     'Cursor pagination: pass ?cursor=<next_cursor> from the previous response. A stale or tampered cursor is ignored and the first page is returned again.',

@@ -33,7 +33,8 @@ import type { CorrectedSalariesDue, InvoicePaymentFailedDue, PaymentsInStoppedSi
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '../batch-eligibility'
 import { PAYMENT_REFUSAL_CODES } from './failed-payment-reason'
 import { payKey, salariesThatLeft, type SalaryPayment } from './salary-looks-paid'
-import { embeddedStatusOf, endedAtBank, isKeptInStoppedSigning, type EmbeddedStatus, type PaymentOrderStatus } from './status'
+import { maybeSignedOrders } from './maybe-signed'
+import { embeddedStatusOf, endedAtBank, isKeptInStoppedSigning, isNotFoundAtBank, type EmbeddedStatus, type PaymentOrderStatus } from './status'
 
 export const FAILED_PAYMENT_ORDER_STATUSES = ['rejected', 'failed'] as const satisfies readonly PaymentOrderStatus[]
 
@@ -375,6 +376,8 @@ interface UnsignedAtBankRow extends SalaryPayment {
   currency: string
   payee_name: string
   provider_payment_id: string | null
+  provider_status_at: string | null
+  provider_not_found_at: string | null
   provider_error_code: string | null
   outcome_unknown_at: string | null
   batch_id: string | null
@@ -392,14 +395,17 @@ interface UnsignedAtBankRow extends SalaryPayment {
  * Not the skattekonto, whose own row asks for the money again
  * (skattekonto-underway.ts), nor one of an invoice that needs no payment any
  * more, nor a salary the bank shows has left another way, from whichever
- * account (salariesThatLeft).
+ * account (salariesThatLeft), nor one the bank does not find: no cancel lets
+ * that go, and it asks for a look in the online bank (unheard-payments.ts).
+ * Nor one signed together with such a payment, or with one that was signed: it
+ * may be signed after all (maybe-signed.ts).
  */
 async function paymentsInStoppedSignings(supabase: SupabaseClient, companyId: string): Promise<UnsignedAtBankRow[]> {
   const rows = await fetchAllRows<UnsignedAtBankRow>(({ from, to }) =>
     supabase
       .from('payment_orders')
       .select(
-        'id, status, amount, currency, payee_name, salary_run_id, employee_id, cash_account_id, requested_execution_date, created_at, provider_payment_id, provider_error_code, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status), supplier_invoice:supplier_invoices(status)',
+        'id, status, amount, currency, payee_name, salary_run_id, employee_id, cash_account_id, requested_execution_date, created_at, provider_payment_id, provider_status_at, provider_not_found_at, provider_error_code, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status), supplier_invoice:supplier_invoices(status)',
       )
       .eq('company_id', companyId)
       .eq('status', 'submitted')
@@ -409,10 +415,16 @@ async function paymentsInStoppedSignings(supabase: SupabaseClient, companyId: st
   )
   const payable: ReadonlySet<string | null> = new Set(PAYABLE_SUPPLIER_INVOICE_STATUSES)
   const kept = rows.filter(
-    (row) => isKeptInStoppedSigning(row, embeddedStatusOf(row.signing)) && (!row.supplier_invoice || payable.has(embeddedStatusOf(row.supplier_invoice))),
+    (row) =>
+      isKeptInStoppedSigning(row, embeddedStatusOf(row.signing)) &&
+      !isNotFoundAtBank(row) &&
+      (!row.supplier_invoice || payable.has(embeddedStatusOf(row.supplier_invoice))),
   )
-  const left = await salariesThatLeft(supabase, companyId, kept.map((order) => ({ ...order, cash_account_id: null })))
-  return kept.filter((order) => !left.has(order.id))
+  const [left, maybeSigned] = await Promise.all([
+    salariesThatLeft(supabase, companyId, kept.map((order) => ({ ...order, cash_account_id: null }))),
+    maybeSignedOrders(supabase, companyId, kept),
+  ])
+  return kept.filter((order) => !left.has(order.id) && !maybeSigned.has(order.id))
 }
 
 /**

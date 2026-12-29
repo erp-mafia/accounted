@@ -64,6 +64,51 @@ describe('downloadPaymentBatchFile', () => {
     expect(db.findCalls('supplier_payment_batches', 'update')).toEqual([])
   })
 
+  it('serves no file when its stamp is refused or fails: the database refuses it by name while the bank does not find a payment like one of the file', async () => {
+    const stamped = (error: unknown) =>
+      createTableMockSupabase({
+        supplier_payment_batches: [
+          {
+            data: {
+              ...BATCH_ROW,
+              currency: 'SEK',
+              total_amount: 737.5,
+              item_count: 1,
+              msg_id: 'ACCOUNTED-5566778899-BB1111111',
+              created_at: '2026-12-01T10:00:00Z',
+              debtor_snapshot: { name: 'Testbolaget AB', org_number: '556677-8899', iban: 'SE4550000000058398257466', bic: 'ESSESESS' },
+            },
+          },
+          { data: null, error },
+        ],
+        supplier_payment_batch_items: {
+          data: [
+            {
+              id: 'item-1',
+              batch_id: BATCH,
+              company_id: COMPANY,
+              supplier_invoice_id: 'inv-1',
+              amount: 737.5,
+              payment_date: '2026-12-04',
+              payee_type: 'bankgiro',
+              payee_bankgiro: '50501055',
+              payee_plusgiro: null,
+              payee_clearing: null,
+              payee_account: null,
+              payee_name: 'Exempel Bygg AB',
+              reference_type: 'invoice_number',
+              reference: 'F-1001',
+              created_at: '2026-12-01T10:00:00Z',
+            },
+          ],
+        },
+      })
+    const refusal = { code: '23514', message: 'the bank does not find a payment of the same amount to the same payee', hint: 'same_payment_not_found_at_bank' }
+
+    expect(await downloadPaymentBatchFile(ctxWith(stamped(refusal)), BATCH)).toEqual({ ok: false, code: 'SAME_PAYMENT_NOT_FOUND_AT_BANK' })
+    expect(await downloadPaymentBatchFile(ctxWith(stamped(TIMEOUT)), BATCH)).toEqual({ ok: false, code: 'INTERNAL_ERROR', error: TIMEOUT })
+  })
+
   it('serves no file and stamps nothing when the items cannot be read', async () => {
     const db = createTableMockSupabase({
       supplier_payment_batches: { data: BATCH_ROW },

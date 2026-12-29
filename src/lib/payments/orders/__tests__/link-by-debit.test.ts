@@ -91,6 +91,23 @@ describe('findLinkableOrderForDebit', () => {
     expect(findLinkableOrderForDebit(debit, [signedTaxOrder({ status: 'submitted' })])).toBeNull()
   })
 
+  it.each(['submitted', 'awaiting_signature', 'accepted'] as const)('links one the bank does not find by the same evidence, %s as far as we know', (status) => {
+    const lost = rcvdTaxOrder({ status, provider_status_at: '2026-10-26T17:05:00Z', provider_not_found_at: '2026-10-26T17:20:00Z' })
+    expect(findLinkableOrderForDebit(debit, [lost])).toEqual({ order: lost, basis: 'payee' })
+    expect(findLinkableOrderForDebit({ ...debit, description: 'BETALNING' }, [lost])).toBeNull()
+  })
+
+  it('links an unsigned one that may be signed all the same, by the same evidence', () => {
+    const maybe = { ...rcvdTaxOrder({ status: 'submitted' }), maybe_signed: true }
+    expect(findLinkableOrderForDebit(debit, [maybe])).toEqual({ order: maybe, basis: 'payee' })
+    expect(findLinkableOrderForDebit({ ...debit, description: 'BETALNING' }, [maybe])).toBeNull()
+  })
+
+  it('no longer links an unsigned one once the bank finds it again', () => {
+    const found = rcvdTaxOrder({ status: 'submitted', provider_status_at: '2026-10-26T17:30:00Z', provider_not_found_at: '2026-10-26T17:20:00Z' })
+    expect(findLinkableOrderForDebit(debit, [found])).toBeNull()
+  })
+
   it('never links another amount, another account, a day outside the window, or an order linked already', () => {
     expect(findLinkableOrderForDebit({ ...debit, amount: -12344 }, [signedTaxOrder()])).toBeNull()
     expect(findLinkableOrderForDebit({ ...debit, cash_account_id: null }, [signedTaxOrder()])).toBeNull()
@@ -217,6 +234,18 @@ describe('linkOrderToDebit', () => {
     expect(writes().map((w) => `${w.table}.${w.method}`)).toEqual(['payment_orders.update', 'payment_order_events.insert'])
   })
 
+  it('moves one the bank does not find from submitted to executed on its debit', async () => {
+    db.setTable('payment_orders', [
+      { data: rcvdTaxOrder({ status: 'submitted', provider_status_at: '2026-10-26T17:05:00Z', provider_not_found_at: '2026-10-26T17:20:00Z' }) },
+      { data: [] },
+      { data: [{ id: RCVD_TAX.orderId }] },
+    ])
+
+    expect(await link()).toEqual({ ok: true, fromStatus: 'submitted' })
+    expect(db.findCall('payment_orders', 'update')?.[0]).toMatchObject({ status: 'executed', matched_transaction_id: RCVD_TAX.transactionId })
+    expect(db.findCalls('payment_orders', 'eq')).toContainEqual(['status', 'submitted'])
+  })
+
   it('keeps the time the bank reported for an order it already executed', async () => {
     db.setTable('payment_orders', [
       { data: rcvdTaxOrder({ status: 'executed', provider_status: 'ACSC', executed_at: '2026-10-27T03:00:00Z', signed_at: '2026-10-26T17:09:00Z' }) },
@@ -233,6 +262,20 @@ describe('linkOrderToDebit', () => {
 
     expect(await link()).toEqual({ ok: false, reason: 'order_not_linkable' })
     expect(writes()).toEqual([])
+  })
+
+  it('links the debit of an unsigned one that may be signed with another payment of its signing, and of no other unsigned one', async () => {
+    const unsigned = rcvdTaxOrder({ status: 'submitted' })
+    const signed = { ...rcvdTaxOrder({ id: 'signed-with-it' }), signed_at: rcvdTaxBatch().signed_at }
+    for (const [beside, outcome] of [[[], { ok: false, reason: 'order_not_linkable' }], [[signed], { ok: true }]] as const) {
+      db.setTable('payment_orders', [
+        { data: unsigned }, // read again before the link
+        { data: [unsigned, ...beside] }, // the payments of its signing
+        { data: [] }, // no other order is linked to the debit
+        { data: [{ id: RCVD_TAX.orderId }] }, // the compare-and-set
+      ])
+      expect(await link()).toMatchObject(outcome)
+    }
   })
 
   it('leaves a debit of another amount, and writes nothing', async () => {
@@ -272,7 +315,15 @@ describe('loadOpenPaymentOrders with orders without an invoice', () => {
       [ARCIM.orderId, arcimOrder().signed_at],
       [RCVD_TAX.orderId, rcvdTaxBatch().signed_at],
     ])
-    expect(db.findCalls('payment_orders', 'in')).toContainEqual(['status', ['awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed']])
+  })
+
+  it('loads an unsigned order only when the bank does not find its payment, or when it may be signed with such a one', async () => {
+    const lost = rcvdTaxOrder({ id: 'tax-lost', status: 'submitted', provider_status_at: null, provider_not_found_at: '2026-10-26T17:20:00Z' })
+    const beside = rcvdTaxOrder({ id: 'tax-beside', status: 'submitted' })
+    const alone = rcvdTaxOrder({ id: 'tax-alone', status: 'submitted', batch_id: 'batch-alone' })
+    db.setTable('payment_orders', { data: [alone, beside, lost] })
+    const orders = await loadOpenPaymentOrders(db.supabase as unknown as SupabaseClient, RCVD_TAX.companyId)
+    expect(orders.map((o) => [o.id, isDebitLinkableOrder(o)])).toEqual([['tax-beside', true], ['tax-lost', true]])
   })
 })
 

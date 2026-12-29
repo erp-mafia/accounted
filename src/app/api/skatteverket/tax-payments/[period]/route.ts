@@ -10,6 +10,7 @@ import {
   skattekontoPaymentPaysDeclaration,
 } from '@/lib/payments/orders/skattekonto-day'
 import { resolveSkattekontoDueDate } from '@/lib/payments/orders/skattekonto-sources'
+import { isNotFoundAtBank } from '@/lib/payments/orders/status'
 
 /**
  * Get tax payment status for an AGI period.
@@ -44,7 +45,11 @@ import { resolveSkattekontoDueDate } from '@/lib/payments/orders/skattekonto-sou
  * for the payment shown (isSkattekontoPaymentSigned): false, nothing pays it
  * as it stands, and the panel names it Inte signerad instead of by its
  * status (an order at the bank unsigned is I betalning on Betalningar),
- * beside the button it keeps. null when there is none, when the period is
+ * beside the button it keeps. `not_found_at_bank`: the bank does not find the
+ * payment shown, and it probably leaves all the same (isNotFoundAtBank); the
+ * panel says that before anything else. `maybe_signed`, only when it is: the
+ * bank says unsigned, and it may be signed all the same (maybe-signed.ts), so it
+ * is taken for signed and named Kan vara signerad. null when there is none, when the period is
  * marked paid or may not be paid, and when the payments cannot be read: it
  * only informs, so a failed read never takes the panel down.
  */
@@ -112,6 +117,8 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
     requested_execution_date: string
     signed: boolean
     pays_declaration: boolean
+    not_found_at_bank: boolean
+    maybe_signed?: true
   } | null = null
   if (!payment.tax_paid_at && !periodConflict && paymentDueDate) {
     try {
@@ -146,6 +153,8 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
           // that pays it is always signed.
           signed: isSkattekontoPaymentSigned(shown, nowMs),
           pays_declaration: paying !== undefined,
+          not_found_at_bank: isNotFoundAtBank(shown),
+          ...(shown.maybe_signed ? { maybe_signed: true } : {}),
         }
       }
     } catch (error) {

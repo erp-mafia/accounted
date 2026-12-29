@@ -166,6 +166,44 @@ describe('withExpenseClaimPayoutState', () => {
       ['c-open', true, null],
       ['c-bank', false, 'po-1'],
     ])
+    // Not at the bank yet: nothing to ask about.
+    expect(findCalls('payment_orders', 'select')).toEqual([])
+  })
+
+  it('says when the bank does not find the payment that holds the claim, and keeps the claim held', async () => {
+    enqueueMany([
+      { data: [] }, // on no payslip
+      {
+        data: [
+          livePayment('c-lost', 'po-lost', { status: 'accepted' }),
+          livePayment('c-kept', 'po-kept', { status: 'submitted' }),
+          livePayment('c-draft', 'po-draft', { status: 'draft' }),
+        ],
+      },
+      {
+        data: [
+          { id: 'po-lost', status: 'accepted', provider_payment_id: 'pay-1', provider_status_at: '2026-06-20T08:00:00Z', provider_not_found_at: '2026-06-20T09:00:00Z' },
+          { id: 'po-kept', status: 'submitted', provider_payment_id: 'pay-2', provider_status_at: '2026-06-20T08:00:00Z', provider_not_found_at: null },
+        ],
+      },
+    ])
+    const claims = await withExpenseClaimPayoutState(
+      sb,
+      COMPANY,
+      ['c-lost', 'c-kept', 'c-draft'].map((id) => ({ id, status: 'registered' })),
+    )
+    expect(claims.map((c) => [c.id, c.awaits_payout, c.bank_payment?.not_found_at_bank])).toEqual([
+      ['c-lost', false, true],
+      ['c-kept', false, undefined],
+      ['c-draft', false, undefined],
+    ])
+    expect(findCall('payment_orders', 'eq')).toEqual(['company_id', COMPANY])
+    expect(findCall('payment_orders', 'in')).toEqual(['id', ['po-lost', 'po-kept']])
+  })
+
+  it('throws when it cannot be read whether the bank finds the payment: a missing answer must never read as found', async () => {
+    enqueueMany([{ data: [] }, { data: [livePayment('c-a', 'po-1', { status: 'accepted' })] }, { error: { message: 'boom' } }])
+    await expect(withExpenseClaimPayoutState(sb, COMPANY, [{ id: 'c-a', status: 'registered' }])).rejects.toThrow('boom')
   })
 })
 

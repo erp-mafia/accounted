@@ -11,8 +11,9 @@
  * the payment, before or after the due date, is an outlined chip in the ochre
  * of what waits for a person, leading to the bank row's match, where the pair
  * is confirmed; a posted verifikat that already books the payment is the same
- * chip ("Betald enligt A123?"), leading to the invoice's link to it.
- * Paid is muted text.
+ * chip ("Betald enligt A123?"), leading to the invoice's link to it; a bank
+ * payment the bank does not find, or that may be signed, is the same chip,
+ * leading to Betalningar. Paid is muted text.
  *
  * Pure, with no server imports: the pages call it through useTranslations.
  */
@@ -118,6 +119,9 @@ export function supplierInvoicePaymentDisplay(
         toPayments: state.channel === 'bank_order',
         markers: state.channel === 'payment_file' ? channelMarker() : [],
       })
+    case 'not_found_at_bank':
+    case 'maybe_signed':
+      return shown(t(state.code === 'maybe_signed' ? 'state_maybe_signed' : 'state_not_found_at_bank'), 'outline', { attn: true, toPayments: true })
     case 'scheduled':
       if (state.channel === 'auto_debit' && state.date) return shown(t('chip_auto_debit', { date: day(state.date) }), 'outline')
       return shown(dated('state_scheduled', state.date), 'outline', { markers: state.channel === 'by_hand' ? channelMarker() : [] })

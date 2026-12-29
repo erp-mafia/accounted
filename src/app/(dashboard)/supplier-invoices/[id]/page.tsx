@@ -1629,7 +1629,7 @@ export default function SupplierInvoiceDetailPage() {
                     payDate: formatDate(lifecycle.payment_order.requested_execution_date),
                   })}
                   {/* One that still waits for a person says for what, in the header's words. */}
-                  {stateText && (paymentState?.code === 'awaiting_approval' || paymentState?.code === 'awaiting_signature')
+                  {stateText && (paymentState?.code === 'awaiting_approval' || paymentState?.code === 'awaiting_signature' || paymentState?.code === 'not_found_at_bank' || paymentState?.code === 'maybe_signed')
                     ? `, ${stateText.headline.toLocaleLowerCase(locale)}`
                     : null}
                 </Link>

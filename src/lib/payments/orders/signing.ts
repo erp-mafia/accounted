@@ -50,12 +50,16 @@
  *   - BankID for an invoice that no longer needs paying: the claim and the
  *     restart re-check the invoices under lock, and BankID starts only after
  *     one more look.
+ *   - BankID for a payment like one the bank does not find, which has probably
+ *     left: the claim refuses it, and every BankID asks once more
+ *     (likeNotFoundRefusal), until a person has looked in the online bank.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import {
   getPaymentInitiationProvider,
+  isPaymentNotFound,
   PaymentProviderError,
   providerWriteOutcome,
   type CreatedPayment,
@@ -68,6 +72,7 @@ import {
   type SigningRedirectReturn,
   type SigningStep,
 } from '@/lib/payments/initiation/provider'
+import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
 import { bankPaymentsAllowanceRefusal } from '@/lib/payments/allowance'
 import { ordersTooFarAhead } from '@/lib/payments/bank-days'
 import { resolveDomesticBankAccount } from '@/lib/payments/bank-account'
@@ -91,8 +96,8 @@ import type { PaymentOrderEvent } from './types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { sleep } from '@/lib/utils'
 import { createServiceClient } from '@/lib/supabase/server'
-import { applyProviderState } from './apply-state'
-import { isBankConfirming } from './status'
+import { applyProviderState, readPaymentAtBank } from './apply-state'
+import { BANK_HELD_PAYMENT_ORDER_STATUSES, isBankConfirming, isCancelledWithoutTheBank, isNotFoundAtBank } from './status'
 import { verificationFailure } from './availability'
 import { recordVerificationCheck } from './verification-record'
 import { verificationRequiredFor } from './readiness'
@@ -100,7 +105,7 @@ import { buildPartyContext, ownerSignsAccount, type SignerInput } from './party'
 import { paymentAccountContext } from './debtor'
 import { PERMANENT_SIGNING_FAILURES } from './failed-payment-reason'
 import { cancelForClosedInvoice, endFailedSigning, ordersAlreadyBooked, releaseKeptPayment, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
-import { secondSignatureHere, secondSignatureOpen, secondSignatureViaApi } from './second-signature'
+import { SECOND_SIGNATURE_SIGNS_ONE_LET_GO, SECOND_SIGNATURE_WITH_ONE_NOT_FOUND, secondSignatureHere, secondSignatureOpen, secondSignatureViaApi } from './second-signature'
 import { logPaymentOrderEvents, sanitizedProviderMessage, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
 
 /** BankID in our screen (same_device, qr) or on the bank's own page (redirect). */
@@ -171,8 +176,11 @@ export interface SigningView {
    * the signing. Never a personal number. Absent everywhere else.
    */
   account_holder_signs?: boolean
-  /** bank_confirming: signed, and the bank has not confirmed it yet (isBankConfirming). Nothing is left to sign. */
-  orders: Array<{ id: string; status: string; provider_status: string | null; outcome_unknown: boolean; bank_confirming: boolean }>
+  /**
+   * bank_confirming: signed, and the bank has not confirmed it yet (isBankConfirming). Nothing is left to sign.
+   * not_found_at_bank: the bank does not find it, and it probably leaves all the same (isNotFoundAtBank); said before bank_confirming.
+   */
+  orders: Array<{ id: string; status: string; provider_status: string | null; outcome_unknown: boolean; bank_confirming: boolean; not_found_at_bank: boolean }>
 }
 
 /**
@@ -339,6 +347,64 @@ function readFailure(error: unknown): string {
     : 'PAYMENT_PROVIDER_REFUSED'
 }
 
+/** The answer for a payment that could not be read before it is signed: one the bank does not find says so, never that the bank refused it. */
+function paymentReadFailure(error: unknown): string {
+  return isPaymentNotFound(error) ? 'PAYMENT_NOT_FOUND_AT_BANK' : readFailure(error)
+}
+
+/**
+ * The answer for a signing whose state could not be read. A bank that does not
+ * find the signing may not find its payments either, so unless one of them is
+ * known to be lost, one is read: lost, it is remembered and said now, and the
+ * status sync reads the others. Found, its answer is kept, and the next poll
+ * reads another: the one asked about the longest ago, for the bank may have
+ * lost any of them. `party` null: nobody to ask as.
+ */
+async function pollFailure(
+  ctx: OperationContext,
+  writer: SupabaseClient,
+  provider: PaymentInitiationProvider,
+  party: PaymentPartyContext | null,
+  orders: readonly PaymentOrderRow[],
+  error: unknown,
+): Promise<SigningRefusal> {
+  const refusal = (failure: unknown): SigningRefusal => ({ ok: false, code: paymentReadFailure(failure), details: { provider_code: errorCodeOf(error) } })
+  if (!isPaymentNotFound(error) || orders.some(isNotFoundAtBank)) return refusal(error)
+  const [next] = orders
+    .filter((o) => o.provider_payment_id && BANK_HELD_PAYMENT_ORDER_STATUSES.includes(o.status))
+    .sort((a, b) => (a.provider_status_at ?? '').localeCompare(b.provider_status_at ?? ''))
+  if (next && party) {
+    try {
+      await applyProviderState(writer, next, await readPaymentAtBank(writer, provider, party, next, ctx.log), ctx.userId, ctx.log)
+    } catch (failure) {
+      if (isPaymentNotFound(failure)) return refusal(failure)
+      ctx.log.warn('a payment of a signing the bank does not find could not be read', { orderId: next.id, code: errorCodeOf(failure) })
+    }
+  }
+  return { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error) } }
+}
+
+/**
+ * The refusal of a BankID over a payment like one the bank does not find and
+ * nobody has looked for (SAME_PAYMENT_NOT_FOUND_AT_BANK), or null. The
+ * database refuses such a payment when it is made and when it is first sent to
+ * be signed. One that waited unsigned at the bank before the other was lost is
+ * caught here, right before the BankID that would let its money leave. An
+ * unanswered question is thrown: no BankID starts without the answer.
+ */
+async function likeNotFoundRefusal(writer: SupabaseClient, companyId: string, orders: readonly PaymentOrderRow[]): Promise<SigningRefusal | null> {
+  const { data, error } = await writer.rpc('payment_orders_like_one_not_found_at_bank', { p_company_id: companyId, p_order_ids: orders.map((o) => o.id) })
+  if (error) throw error
+  return data === true ? { ok: false, code: 'SAME_PAYMENT_NOT_FOUND_AT_BANK' } : null
+}
+
+/** A claim the database stopped by a rule it names (hintedRefusalCode), refused as the claim itself refuses; anything else is thrown. */
+function claimRefusedByRule(error: unknown): SigningRefusal {
+  const code = hintedRefusalCode(error)
+  if (!code) throw error
+  return { ok: false, code }
+}
+
 /** The answer for a create that failed, by what the bank may hold. */
 function createFailure(outcome: ProviderWriteOutcome): string {
   if (outcome === 'unknown') return 'PAYMENT_ORDERS_OUTCOME_UNKNOWN'
@@ -429,6 +495,7 @@ function view(
       provider_status: o.provider_status,
       outcome_unknown: Boolean(o.outcome_unknown_at),
       bank_confirming: isBankConfirming(o, batch.status),
+      not_found_at_bank: isNotFoundAtBank(o),
     })),
   }
 }
@@ -731,6 +798,8 @@ async function beginSca(
   // claim leaves its payment waiting, unsigned, for the status sync to cancel.
   const unpayable = await unpayableOrders(writer, waiting)
   if (unpayable.size > 0) return { ok: false, code: 'PAYMENT_ORDERS_INELIGIBLE', details: { orders: [...unpayable] } }
+  const like = await likeNotFoundRefusal(writer, ctx.companyId, waiting)
+  if (like) return like
 
   let started
   try {
@@ -1249,7 +1318,7 @@ export async function startPaymentSigning(
     p_provider: provider.id,
     p_user_id: ctx.userId,
   })
-  if (claimError) throw claimError
+  if (claimError) return claimRefusedByRule(claimError)
   const claimed = claim as { ok: boolean; code?: string; details?: unknown; batch?: PaymentOrderBatchRow; orders?: PaymentOrderRow[] }
   if (!claimed.ok || !claimed.batch || !claimed.orders) {
     return {
@@ -1299,8 +1368,10 @@ async function withSigningAsItStands(ctx: OperationContext, batchId: string, ref
   if (!loaded || loaded.orders.length === 0) return refusal
   const providerCode = typeof refusal.details?.provider_code === 'string' ? refusal.details.provider_code : null
   const left = view(loaded.batch, loaded.orders, null, providerCode)
+  // "The bank pays nothing, pay again" is not said of a signing with a payment the bank does not find.
+  const code = refusal.code === SIGNING_NOT_REPEATABLE && loaded.orders.some(isNotFoundAtBank) ? 'PAYMENT_NOT_FOUND_AT_BANK' : refusal.code
   // The signing it left is signed again from the same screen: it keeps who signs (sayingWhoSigns).
-  return { ...refusal, details: { ...(refusal.details ?? {}), signing: holderSigns ? { ...left, account_holder_signs: true } : left } }
+  return { ...refusal, code, details: { ...(refusal.details ?? {}), signing: holderSigns ? { ...left, account_holder_signs: true } : left } }
 }
 
 /**
@@ -1376,6 +1447,9 @@ export async function restartPaymentSigning(
   // created in an earlier month count as this month's.
   const overCap = await bankPaymentsAllowanceRefusal(writer, ctx.companyId, waiting.map((o) => o.id))
   if (overCap) return overCap
+  // Before anything is moved or cancelled: beginSca would refuse them all the same.
+  const like = await likeNotFoundRefusal(writer, ctx.companyId, waiting)
+  if (like) return like
 
   // The payments exist at the bank: the PSU-ID they were created with leads.
   const built = await buildPartyContext(ctx, waiting[0]!, input.signer, { requireSigner: true, batchId: batch.id })
@@ -1399,10 +1473,10 @@ export async function restartPaymentSigning(
   for (const order of waiting) {
     let state
     try {
-      state = await provider.getPaymentState(party.ctx, order.provider_payment_id as string, order.provider_payment_product ?? 'domestic')
+      state = await readPaymentAtBank(writer, provider, party.ctx, order, ctx.log)
     } catch (error) {
       // Not knowing where a payment stands holds the whole signing.
-      return refusedAgain(ctx, batch.id, { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error), payment_order_id: order.id } })
+      return refusedAgain(ctx, batch.id, { ok: false, code: paymentReadFailure(error), details: { provider_code: errorCodeOf(error), payment_order_id: order.id } })
     }
     if (state.status === 'cancelled') {
       await releasePaymentOrder(writer, ctx, {
@@ -1607,7 +1681,7 @@ async function recreateAfterExpiredSigning(
     p_provider: provider.id,
     p_user_id: ctx.userId,
   })
-  if (claimError) throw claimError
+  if (claimError) return claimRefusedByRule(claimError)
   const claimed = claim as { ok: boolean; code?: string; details?: unknown; batch?: PaymentOrderBatchRow; orders?: PaymentOrderRow[] }
   if (!claimed.ok || !claimed.batch || !claimed.orders) {
     return {
@@ -1660,6 +1734,7 @@ export async function startSecondSignature(
   if (batch.status !== 'awaiting_second_signer') return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
   const waiting = loaded.orders.filter(awaitsSecondSigner)
   if (waiting.length === 0) return { ok: false, code: 'PAYMENT_SIGNING_NOTHING_TO_SIGN' }
+  if (loaded.orders.some(isCancelledWithoutTheBank)) return SECOND_SIGNATURE_SIGNS_ONE_LET_GO
   const waitingIds = waiting.map((o) => o.id)
   if (!secondSignatureHere(waitingIds, await secondSignatureViaApi(writer, ctx.companyId, waitingIds))) {
     return { ok: false, code: 'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK' }
@@ -1684,11 +1759,12 @@ export async function startSecondSignature(
   // Where each payment stands now.
   for (const order of waiting) {
     try {
-      const state = await provider.getPaymentState(owner.ctx, order.provider_payment_id as string, order.provider_payment_product ?? 'domestic')
+      const state = await readPaymentAtBank(writer, provider, owner.ctx, order, ctx.log)
       await applyProviderState(writer, order, state, ctx.userId, ctx.log)
     } catch (error) {
       // Not knowing where a payment stands holds the signature.
-      return { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error), payment_order_id: order.id } }
+      const details = { provider_code: errorCodeOf(error), payment_order_id: order.id }
+      return isPaymentNotFound(error) ? { ...SECOND_SIGNATURE_WITH_ONE_NOT_FOUND, details } : { ok: false, code: readFailure(error), details }
     }
   }
   const current = (await loadBatch(writer, ctx.companyId, batch.id)) ?? loaded
@@ -1701,8 +1777,12 @@ export async function startSecondSignature(
   // Signed, the bank pays an invoice that was paid or credited since the first
   // signature once more, and no payment can be left out of the signing here:
   // the person cancels it, or undoes what closed the invoice.
-  const unpayable = await unpayableOrders(writer, current.orders.filter(awaitsSecondSigner))
+  const toSign = current.orders.filter(awaitsSecondSigner)
+  const unpayable = await unpayableOrders(writer, toSign)
   if (unpayable.size > 0) return { ok: false, code: 'PAYMENT_SECOND_SIGNATURE_INVOICE_CLOSED', details: { orders: [...unpayable] } }
+  const like = await likeNotFoundRefusal(writer, ctx.companyId, toSign)
+  if (like) return like
+  if (current.orders.some(isCancelledWithoutTheBank)) return SECOND_SIGNATURE_SIGNS_ONE_LET_GO
   const target = signingTargetOf(current.batch, current.orders)
   if (!target) return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
 
@@ -1796,13 +1876,15 @@ async function pollSigningAsItStands(
   try {
     progress = await provider.pollSigning(party.ctx, target, batch.provider_authorisation_id, batch.signing_method ?? 'qr')
   } catch (error) {
-    return { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error) } }
+    return pollFailure(ctx, writer, provider, party.ctx, orders, error)
   }
   if (progress.state === 'pending') {
     // A press that picks the signing up gets the look a start takes right
     // before BankID (beginSca): an invoice may have been paid another way since.
     const unpayable = input.pickedUp ? await unpayableOrders(writer, orders) : new Set<string>()
     if (unpayable.size > 0) return { ok: false, code: 'PAYMENT_ORDERS_INELIGIBLE', details: { orders: [...unpayable] } }
+    const like = input.pickedUp ? await likeNotFoundRefusal(writer, ctx.companyId, orders) : null
+    if (like) return like
     // BankID is shown only while every payment of the signing waits for it: a
     // start stores it a moment before its orders follow, and ends the signing
     // when one of them has left (beginSca). One cancelled or let go since may
@@ -1839,7 +1921,7 @@ async function pollSigningAsItStands(
   for (const order of orders) {
     if (!order.provider_payment_id) continue
     try {
-      const state = await provider.getPaymentState(party.ctx, order.provider_payment_id, order.provider_payment_product ?? 'domestic')
+      const state = await readPaymentAtBank(writer, provider, party.ctx, order, ctx.log)
       statuses.push(await applyProviderState(writer, order, state, ctx.userId, ctx.log))
     } catch (error) {
       ctx.log.warn('payment status after signing could not be read', { orderId: order.id, code: errorCodeOf(error) })
@@ -1888,7 +1970,9 @@ async function pollSecondSignature(
   try {
     progress = await provider.pollSigning(signing.ctx, target, authorisationId, batch.signing_method ?? 'qr')
   } catch (error) {
-    return { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error) } }
+    // The payments are read with the PSU-ID they were created with, as below.
+    const owner = isPaymentNotFound(error) ? await buildPartyContext(ctx, orders[0]!, signer, { batchId: batch.id, otherSignatory: true }) : null
+    return pollFailure(ctx, writer, provider, owner?.ok ? owner.ctx : null, orders.filter(awaitsSecondSigner), error)
   }
   if (progress.state === 'pending') return { ok: true, data: secondSignatureView(batch, orders, polledChallenge(progress.challenge), progress.step) }
   if (progress.state === 'failed') {
@@ -1920,7 +2004,7 @@ async function pollSecondSignature(
       continue
     }
     try {
-      const state = await provider.getPaymentState(owner.ctx, order.provider_payment_id, order.provider_payment_product ?? 'domestic')
+      const state = await readPaymentAtBank(writer, provider, owner.ctx, order, ctx.log)
       statuses.push(await applyProviderState(writer, order, state, ctx.userId, ctx.log))
     } catch (error) {
       ctx.log.warn('payment status after the second signature could not be read', { orderId: order.id, code: errorCodeOf(error) })
@@ -1981,7 +2065,7 @@ async function followBankConfirmation(
   for (const order of confirming) {
     if (!order.provider_payment_id) continue
     try {
-      const state = await provider.getPaymentState(party.ctx, order.provider_payment_id, order.provider_payment_product ?? 'domestic')
+      const state = await readPaymentAtBank(writer, provider, party.ctx, order, ctx.log)
       await applyProviderState(writer, order, state, ctx.userId, ctx.log)
     } catch (error) {
       ctx.log.warn('payment status after signing could not be read again', { orderId: order.id, code: errorCodeOf(error) })

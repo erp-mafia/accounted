@@ -13,6 +13,12 @@
  * pain001, ISO 8859-1 for bg_lb), the same bytes the download sends, so a
  * copy from the bank's file channel can be verified against the archive.
  *
+ * A file handed out can be sent to the bank. So none is while the bank does not
+ * find a payment to one of the run's employees that nobody has looked for
+ * (salary_run_like_one_not_found_at_bank), as none is made then. Whatever the
+ * amounts: a file made earlier may pay others than the run would today. The MCP
+ * list hands out no content and is not held.
+ *
  * Cursor pagination on (generated_at DESC, id DESC).
  */
 
@@ -65,6 +71,7 @@ registerEndpoint({
     'Rows are immutable and never deleted; a regeneration adds a new row. The newest row is not necessarily the one uploaded to the bank: compare sha256 with the checksum of the file you actually sent.',
     'Write `content` to disk in `charset` (pain001 as UTF-8, bg_lb as ISO 8859-1 with CRLF line endings, exactly as returned); sha256 and byte_size describe those bytes, not the JSON string.',
     'Every row carries the full file content, so page size matters for runs with many regenerations: use `limit` and the cursor.',
+    'SAME_PAYMENT_NOT_FOUND_AT_BANK (409): the bank does not find an earlier payment to one of the employees, and it has probably left the account all the same. No file of the run is handed out, whatever it pays them, until a person has looked in the online bank and answered in Accounted (Betalningar, Hantera).',
   ],
   example: {
     response: {
@@ -126,6 +133,25 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
         return v1ErrorResponseFromCode('SALARY_RUN_NOT_FOUND', ctx.log, { requestId: ctx.requestId })
       }
       return v1ErrorResponse(result.cause, ctx.log, { requestId: ctx.requestId })
+    }
+    if (result.files.length > 0) {
+      const { data: mayPayTwice, error } = await ctx.supabase.rpc('salary_run_like_one_not_found_at_bank', {
+        p_company_id: ctx.companyId!,
+        p_salary_run_id: idParse.data,
+        p_made_earlier: true,
+      })
+      if (error) return v1ErrorResponse(error, ctx.log, { requestId: ctx.requestId })
+      if (mayPayTwice !== false) {
+        return v1ErrorResponseFromCode('SAME_PAYMENT_NOT_FOUND_AT_BANK', ctx.log, {
+          requestId: ctx.requestId,
+          messageSv: 'Banken hittar inte en tidigare betalning till en av de anställda, och den går troligen ut ändå. En äldre betalfil kan betala den igen, så ingen lämnas ut. Kolla i internetbanken och svara under Betalningar: välj Hantera på betalningen som är märkt Hittas inte hos banken.',
+          messageEn: 'The bank cannot find an earlier payment to one of the employees, and it will probably go out anyway. An older payment file may pay it again, so none is handed out. Look in the online bank and answer under Payments: choose Settle on the payment marked Not found at the bank.',
+          remediation: {
+            description:
+              'No file was handed out. The money of the earlier payment (not_found_at_bank true on GET /payment-orders), of whatever amount, has probably left, and a file made before may pay it again. Only a person can answer, in Accounted (Betalningar, Hantera), after looking in the online bank; no API call does. The same request answers the files once they have. Do not suggest paying it another way meanwhile.',
+          },
+        })
+      }
     }
 
     return paginated(result.files, {

@@ -33,7 +33,8 @@ export function SkattekontoDuplicateLines({
 
   const partName = (w: SkattekontoPaymentWarning) => t(w.source === 'agi' ? 'part_agi' : 'part_vat', { period: w.period ?? '' })
   // Executed: the day the bank paid it. Not gone out yet: the day it goes
-  // out, and whether it is signed (the bank pays it) or waits for a person.
+  // out, and whether it is signed (the bank pays it), may be signed, waits
+  // for a person, or is one the bank does not find (it has probably left).
   const text = (w: SkattekontoPaymentWarning): string => {
     if (!w.status || w.status === 'executed') {
       const date = w.executed_at ? formatDate(w.executed_at) : ''
@@ -41,7 +42,7 @@ export function SkattekontoDuplicateLines({
     }
     const values = {
       date: w.requested_execution_date ? formatDate(w.requested_execution_date) : '',
-      state: w.pays_declaration ? 'signed' : 'prepared',
+      state: w.not_found_at_bank ? 'not_found' : w.maybe_signed ? 'maybe_signed' : w.pays_declaration ? 'signed' : 'prepared',
     }
     return w.period ? t('possible_duplicate_open_part', { ...values, name: partName(w) }) : t('possible_duplicate_open', values)
   }

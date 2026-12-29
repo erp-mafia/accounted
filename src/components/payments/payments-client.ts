@@ -160,12 +160,23 @@ export interface PaymentOrder {
   matched_at: string | null
   created_at: string
   updated_at: string
+  /**
+   * The bank does not find the payment, and it probably leaves all the same (isNotFoundAtBank): Hantera takes what the
+   * online bank shows, and nothing signs it again. Absent from servers before it.
+   */
+  not_found_at_bank?: boolean
+  /** When a person last found such a payment in the online bank (seenAtBankAt); null while nobody has. Absent from servers before it. */
+  seen_at_bank_at?: string | null
+  /** Unsigned as far as the bank says, but signed together with one that is or may be signed: it may leave too, so it is not signed again (maybe-signed.ts). Absent from servers before it. */
+  maybe_signed?: boolean
   /** Signed, and the bank has not confirmed the payment yet: nothing is left to sign (isBankConfirming). Absent from servers before it. */
   bank_confirming?: boolean
   /** Unsigned at the bank in a signing nobody is in, its payments not cancelled: Signera igen restarts it (isSignableAgain). Absent from servers before it. */
   sign_again?: boolean
   /** Unsigned at the bank in a signing that stopped (the bank did not confirm its cancel, or takes no more BankID on it): not on its way, Avbryt lets it go (isKeptInStoppedSigning). Absent from servers before it. */
   signing_stopped?: boolean
+  /** Waits for a second signature that would also sign a payment let go of here (signingsWithOneLetGo): it is signed nowhere, not in the online bank either. Absent from servers before it. */
+  second_signature_let_go?: boolean
   /** Refused or closed at the bank with what it was to pay still to pay (endedAtBank). Absent from servers before it. */
   ended_at_bank?: boolean
   /** The bank waits for another signatory and takes that signature through the API: Kontrasignera signs it here (lib/payments/orders/second-signature). Absent from servers before it. */
@@ -298,8 +309,11 @@ export interface SigningView {
    * (saysAccountHolderSigns); a poll does not repeat it (keepsAccountHolderSigns). Absent everywhere else.
    */
   account_holder_signs?: boolean
-  /** bank_confirming: signed, the bank has not confirmed it yet; nothing is left to sign. Absent from servers before it. */
-  orders: Array<{ id: string; status: string; provider_status: string | null; outcome_unknown: boolean; bank_confirming?: boolean }>
+  /**
+   * bank_confirming: signed, the bank has not confirmed it yet; nothing is left to sign.
+   * not_found_at_bank: the bank does not find it, and it probably leaves all the same. Both absent from servers before them.
+   */
+  orders: Array<{ id: string; status: string; provider_status: string | null; outcome_unknown: boolean; bank_confirming?: boolean; not_found_at_bank?: boolean }>
 }
 
 /** BankID in our screen (qr, same_device) or on the bank's own page (redirect); a bank that signs only there gets redirect whatever is asked. */
@@ -875,27 +889,34 @@ export function unapprovePaymentOrders(orderIds: string[]): Promise<{ unapproved
   })
 }
 
+/** checkedOnlineBank: the person has looked in the online bank, which releasing a payment that may be signed takes (releasableUnsignedRefusal). */
 export function cancelPaymentOrder(
   orderId: string,
-  options: { releaseUnsigned?: boolean } = {},
+  options: { releaseUnsigned?: boolean; checkedOnlineBank?: boolean } = {},
 ): Promise<{ cancelled: boolean; status: string; released_unsigned?: boolean }> {
   return send<{ cancelled: boolean; status: string; released_unsigned?: boolean }>(`/api/payments/orders/${orderId}/cancel`, {
     method: 'POST',
-    body: JSON.stringify(options.releaseUnsigned ? { release_unsigned: true } : {}),
+    body: JSON.stringify(options.releaseUnsigned ? { release_unsigned: true, ...(options.checkedOnlineBank ? { checked_online_bank: true } : {}) } : {}),
   })
 }
 
 /**
  * The bank refused to cancel a payment it holds unsigned, and the order may be
- * released here instead (lib/payments/orders/lifecycle isReleasableUnsigned).
+ * released here instead (lib/payments/orders/lifecycle isReleasableUnsigned);
+ * null for every other refusal. mayBeSigned: another payment of its signing was
+ * signed or is not found, so the person looks in the online bank first.
  */
-export function isReleasableUnsignedRefusal(error: unknown): boolean {
-  if (!(error instanceof PaymentsClientError) || error.code !== 'PAYMENT_CANCEL_UNSIGNED_REFUSED') return false
-  const details = (error.body as { error?: { details?: { releasable?: unknown } } } | null)?.error?.details
-  return details?.releasable === true
+export function releasableUnsignedRefusal(error: unknown): { mayBeSigned: boolean } | null {
+  if (!(error instanceof PaymentsClientError) || error.code !== 'PAYMENT_CANCEL_UNSIGNED_REFUSED') return null
+  const details = (error.body as { error?: { details?: { releasable?: unknown; may_be_signed?: unknown } } } | null)?.error?.details
+  return details?.releasable === true ? { mayBeSigned: details.may_be_signed === true } : null
 }
 
-export type PaymentOrderResolution = { resolution: 'not_at_bank' } | { resolution: 'paid'; supplier_invoice_payment_id: string }
+/** checked_online_bank: the person has looked in the online bank, which a payment the bank was given takes. */
+export type PaymentOrderResolution =
+  | { resolution: 'not_at_bank'; checked_online_bank?: true }
+  | { resolution: 'at_bank' }
+  | { resolution: 'paid'; supplier_invoice_payment_id: string }
 
 export function resolvePaymentOrder(orderId: string, resolution: PaymentOrderResolution): Promise<{ status: string }> {
   return send<{ status: string }>(`/api/payments/orders/${orderId}/resolve`, {

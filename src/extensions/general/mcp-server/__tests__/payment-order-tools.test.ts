@@ -328,6 +328,30 @@ describe('bank payment tools', () => {
     expect(JSON.stringify(result)).not.toMatch(/qr|personnummer|personal_number/i)
   })
 
+  it('tells an agent at once that the bank does not find a payment, and that no tool answers for the person who has to look', async () => {
+    const { client } = recordingClient({
+      payment_orders: [
+        {
+          id: ORDER_ID, batch_id: 'batch-1', status: 'accepted', amount: 737.5, currency: 'SEK', payee_type: 'bankgiro', payee_bankgiro: '50501055', payee_name: 'Derome Bygg AB',
+          provider_payment_id: 'op-1', provider_status_at: '2026-10-18T13:45:00Z', provider_not_found_at: '2026-10-18T14:00:00Z', seen_at_bank_at: null,
+        },
+        // Signed with it, though the bank calls it unsigned.
+        { id: 'beside', batch_id: 'batch-1', status: 'submitted', amount: 200, currency: 'SEK', payee_type: 'bankgiro', payee_bankgiro: '50501055', payee_name: 'Derome Bygg AB', provider_payment_id: 'op-2', provider_not_found_at: null },
+      ],
+      payment_order_events: [],
+    })
+    const result = (await tool('gnubok_list_payment_orders').execute({ status: 'open' }, COMPANY_ID, USER_ID, client)) as {
+      payment_orders: Array<Record<string, unknown>>
+    }
+    expect(result.payment_orders[0]).toMatchObject({ status: 'accepted', not_found_at_bank: true, seen_at_bank_at: null, maybe_signed: false })
+    expect(result.payment_orders[1]).toMatchObject({ status: 'submitted', not_found_at_bank: false, maybe_signed: true })
+
+    // What the database says to another payment like it, whatever tool makes it.
+    const refusal = { code: '23514', message: 'the bank does not find a payment of the same amount to the same payee', hint: 'same_payment_not_found_at_bank' }
+    expect(toToolError(refusal).error).toMatchObject({ code: 'SAME_PAYMENT_NOT_FOUND_AT_BANK' })
+    expect(JSON.stringify(toToolError(refusal))).toContain('Only a person can answer')
+  })
+
   it('the signing link tells the agent where a person signs and what waits there', async () => {
     const { client } = recordingClient({
       company_settings: { org_number: '5566778899' },

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { earliestExecutionDateIso, nextBankDayIso } from '@/lib/payments/bank-days'
 import {
   PaymentProviderError,
   registerPaymentInitiationProvider,
@@ -39,13 +41,14 @@ async function cancelAnswered(
   order: PaymentOrderRow,
   answer: PaymentCancelResult,
   signing?: string | Partial<CancelSigning>,
-  options: { releaseUnsigned?: boolean; state?: ProviderPaymentState | Error } = {},
+  options: { releaseUnsigned?: boolean; checkedOnlineBank?: boolean; state?: ProviderPaymentState | Error; signedTogether?: PaymentOrderRow[] } = {},
 ) {
-  const { state, ...cancelOptions } = options
+  const { state, signedTogether = [], ...cancelOptions } = options
   const getPaymentState = state instanceof Error ? vi.fn().mockRejectedValue(state) : state ? vi.fn().mockResolvedValue(state) : undefined
   provider = fakeProvider({ cancelPayment: vi.fn().mockResolvedValue(answer), ...(getPaymentState ? { getPaymentState } : {}) })
   registerPaymentInitiationProvider(provider)
-  db.setTable('payment_orders', { data: [order] })
+  // A write answers the one row it changed, a read every payment of the signing.
+  db.setTable('payment_orders', (chain) => ({ data: chain.some((c) => c.method === 'update') ? [order] : [order, ...signedTogether] }))
   if (signing) db.setTable('payment_order_batches', { data: typeof signing === 'string' ? { status: signing } : signing })
   return cancelPaymentOrder(ctx, { orderId: order.id, ...cancelOptions })
 }
@@ -217,6 +220,136 @@ describe('an unsigned payment the bank will not cancel (crm#1282)', () => {
         detail: { provider_payment_id: 'pay-1', reason: 'UNSIGNED_AT_BANK_NOT_CANCELLABLE', released_unsigned: true },
       }),
     )
+  })
+
+  // One BankID signs every payment of a signing, so what became of the others tells what may have become of this one.
+  describe('signed together with one that was signed, or that the bank does not find', () => {
+    const today = todayIsoStockholm()
+    const tenDays = 60 * 24 * 10
+    const unsigned = (paymentDay: string) => waitingOrder('o1', 1, { status: 'submitted', requested_execution_date: paymentDay })
+    const lost: Partial<PaymentOrderRow> = { status: 'submitted', provider_status_at: null, provider_not_found_at: minutesAgo(tenDays) }
+
+    it.each([
+      ['is not found by the bank', lost],
+      ['was accepted by the bank', { status: 'accepted', signed_at: minutesAgo(tenDays) }],
+      ['was paid by the bank', { status: 'executed', signed_at: minutesAgo(tenDays) }],
+    ] as Array<[string, Partial<PaymentOrderRow>]>)('is kept until the bank day after its payment day when the other %s, and the refusal names that day', async (_name, other) => {
+      const paymentDay = nextBankDayIso(today)
+      const outcome = await cancelAnswered(unsigned(paymentDay), RCVD, abandoned(tenDays), { signedTogether: [waitingOrder('o2', 2, other)], releaseUnsigned: true })
+
+      const from = earliestExecutionDateIso(paymentDay)
+      expect(outcome).toMatchObject({
+        ok: false,
+        code: 'PAYMENT_CANCEL_UNSIGNED_REFUSED',
+        details: { releasable: false, may_be_signed: true, releasable_from: from },
+        messageSv: expect.stringContaining(from),
+        messageEn: expect.stringContaining(from),
+      })
+      expect(db.findCall('payment_orders', 'update')).toBeUndefined()
+    })
+
+    it('may be let go from that day by a person who has looked in the online bank, and it is on the order that they did', async () => {
+      const together = { signedTogether: [waitingOrder('o2', 2, lost)] }
+      const order = unsigned(addDaysIso(today, -10))
+      for (const release of [{}, { releaseUnsigned: true }]) {
+        expect(await cancelAnswered(order, RCVD, abandoned(tenDays * 2), { ...together, ...release })).toMatchObject({
+          code: 'PAYMENT_CANCEL_UNSIGNED_REFUSED',
+          details: { releasable: true, may_be_signed: true },
+          // Never that an unsigned payment is not paid, on any day.
+          messageSv: expect.stringContaining('då är den här det också'),
+          messageEn: expect.stringContaining('then so was this one'),
+        })
+      }
+      expect(db.findCall('payment_orders', 'update')).toBeUndefined()
+      expect(await cancelAnswered(order, RCVD, abandoned(tenDays * 2), { ...together, releaseUnsigned: true, checkedOnlineBank: true })).toMatchObject({ ok: true, data: { released_unsigned: true } })
+
+      const events = db.findCalls('payment_order_events', 'insert').flatMap((args) => args[0] as Array<Record<string, unknown>>)
+      expect(events).toContainEqual(
+        expect.objectContaining({ event_type: 'cancelled', actor_user_id: USER, detail: expect.objectContaining({ released_unsigned: true, may_be_signed: true, checked_online_bank: true }) }),
+      )
+    })
+
+    it('is kept and let go by the same days while the bank has yet to confirm its cancel, never only waited for', async () => {
+      const notConfirmed = (paymentDay: string, release: { releaseUnsigned?: boolean; checkedOnlineBank?: boolean } = {}) =>
+        cancelAnswered(unsigned(paymentDay), { outcome: 'not_cancelled', providerStatus: null }, abandoned(tenDays * 2), {
+          signedTogether: [waitingOrder('o2', 2, lost)],
+          state: { providerStatus: 'RCVD', status: 'submitted', messages: [] },
+          ...release,
+        })
+      const paymentDay = nextBankDayIso(today)
+      const from = earliestExecutionDateIso(paymentDay)
+      expect(await notConfirmed(paymentDay)).toMatchObject({
+        code: 'PAYMENT_CANCEL_UNSIGNED_REFUSED',
+        details: { releasable: false, may_be_signed: true, releasable_from: from },
+        messageSv: expect.stringContaining(`den ${from} eller senare`),
+        messageEn: expect.stringContaining(`on ${from} or later`),
+      })
+      const past = addDaysIso(today, -10)
+      expect(await notConfirmed(past, { releaseUnsigned: true })).toMatchObject({ ok: false, details: { releasable: true } })
+      expect(await notConfirmed(past, { releaseUnsigned: true, checkedOnlineBank: true })).toMatchObject({ ok: true, data: { released_unsigned: true } })
+    })
+
+    it('has no day to be let go while another waits for its second signature, which would sign this one too', async () => {
+      const waits = waitingOrder('o2', 2, { status: 'awaiting_second_signer', signed_at: minutesAgo(tenDays) })
+      const outcome = await cancelAnswered(unsigned(addDaysIso(today, -10)), RCVD, abandoned(tenDays), { signedTogether: [waits], releaseUnsigned: true, checkedOnlineBank: true })
+
+      expect(outcome).toMatchObject({
+        ok: false,
+        code: 'PAYMENT_CANCEL_UNSIGNED_REFUSED',
+        details: { releasable: false, may_be_signed: true, releasable_from: null },
+        messageSv: expect.stringContaining('Avbryt eller hantera den andra först, och avbryt sedan den här igen.'),
+        messageEn: expect.stringContaining('Cancel or settle the other one first, then cancel this one again.'),
+      })
+      expect(db.findCall('payment_orders', 'update')).toBeUndefined()
+    })
+
+    it('also when they were signed together in a signing it has left since', async () => {
+      db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1', detail: { from_batch_id: 'batch-0' } }] })
+      expect(await cancelAnswered(unsigned(nextBankDayIso(today)), RCVD, abandoned(tenDays), { signedTogether: [waitingOrder('o2', 2, { ...lost, batch_id: 'batch-0' })] })).toMatchObject({
+        details: { may_be_signed: true },
+      })
+      expect(db.findCalls('payment_orders', 'in')).toContainEqual(['batch_id', ['batch-1', 'batch-0']])
+    })
+
+    it.each([
+      ['was signed', { status: 'accepted', signed_at: minutesAgo(0) }],
+      ['stopped waiting for its second signature', { status: 'cancelled', provider_status: 'CANC', signed_at: minutesAgo(tenDays), second_signature_wait_ended_at: minutesAgo(0) }],
+    ] as Array<[string, Partial<PaymentOrderRow>]>)('waits from when the other %s, when that came after the payment day', async (_name, other) => {
+      const outcome = await cancelAnswered(unsigned(addDaysIso(today, -10)), RCVD, abandoned(tenDays * 2), { signedTogether: [waitingOrder('o2', 2, other)] })
+      expect(outcome).toMatchObject({ details: { releasable: false, releasable_from: earliestExecutionDateIso(earliestExecutionDateIso(today)) } })
+    })
+
+    it('is let go as before once a person has said that the other is not at the bank', async () => {
+      const gone = waitingOrder('o2', 2, { ...lost, status: 'cancelled' })
+      const outcome = await cancelAnswered(unsigned(nextBankDayIso(today)), RCVD, abandoned(tenDays), { signedTogether: [gone] })
+      expect(outcome).toMatchObject({ code: 'PAYMENT_CANCEL_UNSIGNED_REFUSED', details: { releasable: true } })
+      expect(outcome).not.toHaveProperty('details.releasable_from')
+    })
+  })
+
+  describe('that the bank does not find', () => {
+    const lost = (overrides: Partial<PaymentOrderRow> = {}) =>
+      waitingOrder('o1', 1, { status: 'submitted', requested_execution_date: addDaysIso(todayIsoStockholm(), -10), provider_status_at: minutesAgo(60 * 24 * 12), provider_not_found_at: minutesAgo(60 * 24 * 11), ...overrides })
+    const onTheirWord = { releaseUnsigned: true, checkedOnlineBank: true }
+
+    it.each([
+      ['refuses its cancel and calls it unsigned', RCVD, undefined],
+      ['does not confirm its cancel and has only received it', { outcome: 'not_cancelled', providerStatus: null }, { providerStatus: 'RCVD', status: 'submitted', messages: [] }],
+    ] as Array<[string, PaymentCancelResult, ProviderPaymentState | undefined]>)('is never let go by a cancel, on any day or word, when the bank %s: Hantera asks and records what the person saw', async (_name, answer, state) => {
+      const outcome = await cancelAnswered(lost(), answer, abandoned(60 * 24 * 12), { ...onTheirWord, state })
+      expect(outcome).toMatchObject({ ok: false, code: 'PAYMENT_CANCEL_NOT_FOUND_AT_BANK' })
+      expect(db.findCall('payment_orders', 'update')).toBeUndefined()
+    })
+
+    it('is cancelled when the bank confirms that: found there after all, and stopped', async () => {
+      expect(await cancelAnswered(lost(), { outcome: 'cancelled', providerStatus: 'CANC' }, abandoned(60 * 24 * 12))).toEqual({ ok: true, data: { cancelled: true, status: 'cancelled' } })
+    })
+
+    it('is not let go either when another door hears that while the bank answers the cancel: the release writes over no "not found"', async () => {
+      const order = lost({ provider_not_found_at: null })
+      expect(await cancelAnswered(order, RCVD, abandoned(60 * 24 * 12), onTheirWord)).toMatchObject({ ok: true })
+      expect(db.findCalls('payment_orders', 'is')).toContainEqual(['provider_not_found_at', null])
+    })
   })
 
   it('says the order changed when a new signing got there first', async () => {
@@ -422,14 +555,15 @@ describe('a cancel of a payment the bank says it does not find', () => {
       code: 'PAYMENT_CANCEL_NOT_FOUND_AT_BANK',
       details: { payment_order_id: 'o1', provider_status: null, provider_code: 'PAYMENT_NOT_FOUND' },
     })
-    expect(db.findCall('payment_orders', 'update')).toBeUndefined()
+    // Marked as one the bank does not find, and nothing else of it is touched: never its status.
+    expect(db.findCalls('payment_orders', 'update')).toEqual([[{ provider_not_found_at: expect.any(String) }]])
   })
 
   it('says the same when the read after it fails for another reason', async () => {
     const outcome = await ask(waitingOrder('o1', 1, { status: 'accepted', signed_at: minutesAgo(239) }), 'signed', new PaymentProviderError('down', 'SERVICE_UNAVAILABLE', true, 503))
 
     expect(outcome).toMatchObject({ ok: false, code: 'PAYMENT_CANCEL_NOT_FOUND_AT_BANK' })
-    expect(db.findCall('payment_orders', 'update')).toBeUndefined()
+    expect(db.findCalls('payment_orders', 'update')).toEqual([[{ provider_not_found_at: expect.any(String) }]])
   })
 
   it('answers as before when the read does find the payment, signed', async () => {

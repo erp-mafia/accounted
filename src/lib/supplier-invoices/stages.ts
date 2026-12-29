@@ -100,7 +100,10 @@ export interface OpenPaymentInstruction {
    * (provider_error_code), so a reader outside the app (the agent, the API)
    * sees what the app shows. requested_execution_date is the day the bank is
    * asked to pay: it was set when the order was made and does not follow a
-   * later change of the invoice's due date.
+   * later change of the invoice's due date. not_found_at_bank is there only
+   * when the bank does not find the payment (isNotFoundAtBank): it has probably
+   * left all the same, so the day is no promise. maybe_signed only when the
+   * bank reports it unsigned and it may be signed all the same (maybe-signed.ts).
    */
   payment_order: {
     id: string
@@ -109,6 +112,8 @@ export interface OpenPaymentInstruction {
     requested_execution_date: string
     provider_status: string | null
     provider_error_code: string | null
+    not_found_at_bank?: true
+    maybe_signed?: true
   } | null
   /**
    * The open hand-over to a connected payment provider, if any: the invoice

@@ -12,7 +12,14 @@ import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { executionDateFor } from '@/lib/payments/bank-days'
 import { dbError } from '@/lib/errors/db-error'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
-import { isKeptInStoppedSigning, isSignableAgain, SIGNING_FINISHED_BATCH_STATUSES, UNANSWERED_SIGNING_MINUTES } from './status'
+import {
+  isKeptInStoppedSigning,
+  isNotFoundAtBank,
+  isSignableAgain,
+  SIGNING_FINISHED_BATCH_STATUSES,
+  UNANSWERED_SIGNING_MINUTES,
+  type NotFoundAtBankFields,
+} from './status'
 
 /**
  * A skattekonto payment through the bank that a person approved and the bank
@@ -30,8 +37,8 @@ const UNDERWAY: ReadonlySet<string> = new Set(SKATTEKONTO_PAYMENT_UNDERWAY_STATU
  * The signing an order is in (payment_order_batches through batch_id), as the
  * cover reads it. Every read of the cover (Hem's row, the Skattekonto page,
  * the forecast) selects it with the order, beside the columns
- * isKeptInStoppedSigning and isSignableAgain read:
- * `requested_execution_date, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)`.
+ * isKeptInStoppedSigning, isSignableAgain and isNotFoundAtBank read:
+ * `requested_execution_date, provider_payment_id, provider_status_at, provider_not_found_at, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)`.
  */
 export interface SkattekontoPaymentSigning {
   status: string
@@ -40,22 +47,21 @@ export interface SkattekontoPaymentSigning {
   created_at?: string | null
 }
 
-export interface SkattekontoPaymentOrderCover {
+export interface SkattekontoPaymentOrderCover extends NotFoundAtBankFields {
   amount: number | string
   status: string
   /** YYYY-MM-DD the bank is asked to pay on: which charge the payment is in time for (goesOutInTimeFor). */
   requested_execution_date: string
   executed_at: string | null
   /**
-   * The payment at the bank, a create whose answer was lost, and the signing
-   * the order is in: with the signing's status, whether the payment waits at
-   * the bank unsigned in a signing that stopped (isKeptInStoppedSigning) or
+   * A create whose answer was lost, and the signing the order is in: with the
+   * payment at the bank and the signing's status, whether the payment waits
+   * at the bank unsigned in a signing that stopped (isKeptInStoppedSigning) or
    * that nobody is in (isSignableAgain). Every read of the cover selects
    * them. Optional as those take them: the signed rule (skattekonto-day.ts)
    * reads without them and asks only about signed statuses; any other read
    * without them would count a payment nobody signed.
    */
-  provider_payment_id?: string | null
   outcome_unknown_at?: string | null
   batch_id?: string | null
   /**
@@ -64,6 +70,8 @@ export interface SkattekontoPaymentOrderCover {
    * array, so both shapes are accepted and read the same.
    */
   signing: SkattekontoPaymentSigning | SkattekontoPaymentSigning[] | null
+  /** It may be signed whatever the bank last said of it: marked by what reads the cover (markMaybeSigned). */
+  maybe_signed?: boolean
 }
 
 /**
@@ -84,13 +92,22 @@ export interface SkattekontoPaymentOrderCover {
  * cancelled here: the order stays as it is, and Hem and the Skattekonto page
  * ask for the money again. A signing whose BankID finished (the bank is still
  * confirming it) counts at any age, as does every status a read moves the
- * order on to.
+ * order on to. So does a payment the bank does not find (isNotFoundAtBank),
+ * whatever its signing: it has probably left all the same, and so have the ones
+ * that may be signed (maybe_signed). But only until
+ * SKATTEKONTO_CREDIT_WINDOW_DAYS after its payment day, for the bank never says
+ * that it executed it: from then on the saldo tells whether it came.
  */
 export function isSkattekontoPaymentUnderway(
-  order: Pick<SkattekontoPaymentOrderCover, 'status' | 'signing' | 'provider_payment_id' | 'outcome_unknown_at' | 'batch_id'>,
+  order: Pick<SkattekontoPaymentOrderCover, 'signing' | 'outcome_unknown_at' | 'batch_id' | 'requested_execution_date' | 'maybe_signed' | keyof NotFoundAtBankFields>,
   nowMs: number,
 ): boolean {
   if (!UNDERWAY.has(order.status)) return false
+  const lost = isNotFoundAtBank(order)
+  if (lost || order.maybe_signed) {
+    if (addDaysIso(order.requested_execution_date, SKATTEKONTO_CREDIT_WINDOW_DAYS) > todayIsoStockholm(new Date(nowMs))) return true
+    if (lost) return false
+  }
   const signing = Array.isArray(order.signing) ? (order.signing[0] ?? null) : order.signing
   if (isKeptInStoppedSigning(order, signing?.status)) return false
   if (order.status !== 'awaiting_signature' && !isSignableAgain(order, signing?.status)) return true
@@ -295,6 +312,9 @@ export function skattekontoBankRowCovers(
       requested_execution_date: row.date,
       // From the start of its day: a saldo fetched that day may hold the deposit, and the booked rows say whether it does.
       executed_at: `${row.date}T00:00:00Z`,
+      provider_payment_id: null,
+      provider_status_at: null,
+      provider_not_found_at: null,
       signing: null,
     }))
 }

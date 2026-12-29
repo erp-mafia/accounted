@@ -32,6 +32,10 @@
  *   9. on a live call, no bank payment of the run is live: the archive
  *      refuses the file (IN_BANK_PAYMENT), since the file and the bank
  *      payments would each pay the month (lib/salary/payment/pay-via-bank.ts)
+ *  10. on a live call, no payment of the same amount to one of the employees
+ *      that the bank does not find and nobody has looked for: the archive
+ *      refuses the file (SAME_PAYMENT_NOT_FOUND_AT_BANK), since that money has
+ *      probably left (isNotFoundAtBank in lib/payments/orders/status.ts)
  *
  * Employees whose effective net payout is 0 (nollkörning, net fully consumed
  * by a nettolöneavdrag) are left out of the file, so their bank details are
@@ -68,6 +72,7 @@
 import { createHash, randomUUID } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
 import { createLogger } from '@/lib/logger'
 import { getBranding } from '@/lib/branding/service'
 import { formatCurrency } from '@/lib/utils'
@@ -176,6 +181,7 @@ export type SalaryPaymentFileErrorCode =
   | 'NEW_VERSION_UNCONFIRMED'
   | 'NEW_VERSION_UNSUPPORTED'
   | 'IN_BANK_PAYMENT'
+  | 'SAME_PAYMENT_NOT_FOUND_AT_BANK'
   | 'EARLIER_PAY_UNKNOWN'
   | 'NOTHING_TO_PAY'
 
@@ -408,6 +414,8 @@ export function salaryPaymentFileRefusal(result: SalaryPaymentFileError): Salary
       return { code: 'SALARY_RUN_PAYMENT_FILE_NEW_VERSION_UNSUPPORTED', details: { format: result.format } }
     case 'IN_BANK_PAYMENT':
       return { code: 'SALARY_RUN_IN_BANK_PAYMENT', details: { format: result.format } }
+    case 'SAME_PAYMENT_NOT_FOUND_AT_BANK':
+      return { code: result.code, details: { format: result.format } }
     case 'EARLIER_PAY_UNKNOWN':
       return { code: 'SALARY_RUN_EARLIER_PAY_UNKNOWN', details: { format: result.format, ...result.details } }
     case 'NOTHING_TO_PAY':
@@ -845,6 +853,12 @@ export async function buildSalaryPaymentFile(
     // and the bank payments would each pay the month.
     if (isSalaryInBankPaymentError(archiveErr)) {
       return fail('IN_BANK_PAYMENT', format)
+    }
+    // And while the bank does not find a payment of the same amount to one of
+    // the run's employees, and nobody has looked in the online bank
+    // (refuse_salary_payment_file_like_not_found_at_bank, 20261229072000).
+    if (hintedRefusalCode(archiveErr) === 'SAME_PAYMENT_NOT_FOUND_AT_BANK') {
+      return fail('SAME_PAYMENT_NOT_FOUND_AT_BANK', format)
     }
     return fail('ARCHIVE_FAILED', format, {}, { cause: archiveErr })
   }

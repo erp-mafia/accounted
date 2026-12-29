@@ -108,6 +108,21 @@ describe('a payment the bank takes no second BankID on', () => {
     expect(refusedStartText(t, refused('PAYMENT_SIGNING_REDIRECT_UNSUPPORTED'), 'en')).toContain('payment file')
   })
 
+  it.each([
+    { locale: 'sv', messages: sv },
+    { locale: 'en', messages: en },
+  ] as const)('says where to answer about one the bank does not find, by the names on screen, not that the bank refused it ($locale)', ({ locale, messages }) => {
+    for (const code of ['PAYMENT_NOT_FOUND_AT_BANK', 'SAME_PAYMENT_NOT_FOUND_AT_BANK']) {
+      const text = refusedStartText(t, refused(code), locale)
+      expect(text).toContain(messages.payments_page.title)
+      expect(text).toContain(messages.payments_page.resolve)
+      expect(text).toContain(messages.bank_payments.status_not_found_at_bank)
+    }
+    const link = refusedStartText(t, refused('PAYMENT_SIGNING_LINK_NOT_FOUND_AT_BANK'), locale)
+    expect(link).toContain(locale === 'sv' ? 'Be den som skickade länken' : 'Ask the sender of the link')
+    expect(link).not.toContain(messages.payments_page.resolve)
+  })
+
   it('leaves every other refusal its own words: the reason the bank gave, else the sentence of its code', () => {
     expect(refusedStartText(t, refused('PAYMENT_PROVIDER_REFUSED'), 'sv')).toBe('sentence of provider_FORMAT_ERROR')
     const none = Object.assign((key: string) => key, { has: () => false })

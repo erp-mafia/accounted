@@ -8,5 +8,7 @@
 export const SIGNED_BANK_PAYMENT_WARNING = 'SI_SIGNED_BANK_PAYMENT'
 /** An unsigned payment the bank holds: it never executes, and the status sync asks the bank to cancel it. */
 export const UNSIGNED_BANK_PAYMENT_WARNING = 'SI_UNSIGNED_BANK_PAYMENT'
+/** A payment the bank does not find (isNotFoundAtBank): it has probably left all the same, and a person looks in the online bank. */
+export const NOT_FOUND_BANK_PAYMENT_WARNING = 'SI_BANK_PAYMENT_NOT_FOUND'
 /** The orders could not be read: nobody can say whether the bank holds a payment. */
 export const BANK_PAYMENT_CHECK_FAILED_WARNING = 'SI_BANK_PAYMENT_CHECK_FAILED'

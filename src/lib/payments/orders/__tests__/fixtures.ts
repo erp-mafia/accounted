@@ -49,6 +49,9 @@ export function order(id: string, overrides: Partial<PaymentOrderRow> = {}): Pay
     provider_status_at: null,
     provider_error_code: null,
     provider_error_message: null,
+    provider_not_found_at: null,
+    seen_at_bank_at: null,
+    second_signature_wait_ended_at: null,
     create_started_at: null,
     outcome_unknown_at: null,
     approved_by: USER,
@@ -145,7 +148,7 @@ export function fakeProvider(overrides: Partial<PaymentInitiationProvider> = {})
 
 /**
  * A createTableMockSupabase answer backed by rows the test holds: every chain
- * reads (or, with update, writes) the rows its eq/is/in/not-is filters match,
+ * reads (or, with update, writes) the rows its eq/neq/is/in/not-is filters match,
  * so a test asserts where the rows end rather than the order of the calls.
  * Updates compare and set: the filters run on the rows as they were, and an
  * undefined key is left out, as the client leaves it out of the request.
@@ -156,6 +159,7 @@ export function rowsTable<T extends object>(rows: T[]): TableMockResolver {
     const matches = rows.filter((row) =>
       chain.every(({ method, args: [key, value, more] }) => {
         if (method === 'eq' || method === 'is') return field(row, key) === value
+        if (method === 'neq') return field(row, key) !== null && field(row, key) !== value
         if (method === 'in') return (value as unknown[]).includes(field(row, key))
         if (method === 'not' && value === 'is') return field(row, key) !== more
         return true

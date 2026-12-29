@@ -39,6 +39,12 @@ export interface ClaimBankPayment {
   matched_transaction_id: string | null
   /** Every claim the payment pays: they are booked paid together. */
   claim_ids: string[]
+  /**
+   * Set only when the bank does not find the payment (isNotFoundAtBank), by
+   * the readers that tell a person when the claim is paid
+   * (withExpenseClaimPayoutState): its day is no promise.
+   */
+  not_found_at_bank?: true
 }
 
 /**

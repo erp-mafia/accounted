@@ -240,6 +240,15 @@ export interface PaymentCancelResult {
 /** The code of the PaymentProviderError for a payment id the bank does not know. */
 export const PAYMENT_NOT_FOUND = 'PAYMENT_NOT_FOUND'
 
+/**
+ * The bank answered that it does not know the payment id. No word that it will
+ * not pay it: a bank has answered this about signed payments and carried them
+ * out (isNotFoundAtBank, orders/status.ts).
+ */
+export function isPaymentNotFound(error: unknown): boolean {
+  return error instanceof PaymentProviderError && error.code === PAYMENT_NOT_FOUND
+}
+
 export interface CompanyVerification {
   status: 'valid' | 'invalid' | 'unknown'
   validUntil: string | null

@@ -826,6 +826,20 @@ describe('listOwnEmployeeExpenseReports', () => {
     expect(mock.findCall('expense_payout_batches', 'in')).toEqual(['id', [BATCH_ID]])
   })
 
+  it('promises no day for a claim whose bank payment the bank does not find', async () => {
+    mock.enqueue({ data: [{ ...storedRow, id: 'r-bank', status: 'approved', expense_claim_id: CLAIM_ID }] })
+    mock.enqueue({ data: [{ id: CLAIM_ID, amount_sek: '200.00', expense_date: '2026-12-08', status: 'registered', payout_batch_id: null }] })
+    payoutStateMock.mockImplementationOnce(async (_client: unknown, _companyId: string, claims: Array<Record<string, unknown>>) =>
+      unscheduled(claims).map((claim) => ({
+        ...claim,
+        awaits_payout: false,
+        bank_payment: { payment_order_id: 'po-1', status: 'accepted', requested_execution_date: '2026-12-16', matched_transaction_id: null, claim_ids: [CLAIM_ID], not_found_at_bank: true },
+      })),
+    )
+    const result = await listOwnEmployeeExpenseReports(client, employment, USER_ID)
+    expect(result.ok && result.data[0].claim).toEqual({ amount_sek: 200, expense_date: '2026-12-08', paid: false, paid_date: null, planned: null })
+  })
+
   it('still lists the reports when how the claims are paid cannot be read: no day is shown', async () => {
     mock.enqueue({ data: [{ ...storedRow, id: 'r-owed', status: 'approved', expense_claim_id: CLAIM_ID }] })
     mock.enqueue({ data: [{ id: CLAIM_ID, amount_sek: '340.00', expense_date: '2026-12-06', status: 'registered', payout_batch_id: null }] })

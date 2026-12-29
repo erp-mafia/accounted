@@ -2,7 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { deriveStage, type InvoiceLifecycle, type OpenPaymentInstruction } from './stages'
 import { isSupplierInvoiceAttested } from './reported-status'
 import { loadAttestPolicyOn } from './attest-policy-read'
-import { isOpenPaymentOrder, OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES } from '@/lib/payments/orders/status'
+import { maybeSignedOrders } from '@/lib/payments/orders/maybe-signed'
+import { isNotFoundAtBank, isOpenPaymentOrder, OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES, type NotFoundAtBankFields } from '@/lib/payments/orders/status'
 import { loadOpenProviderHandoffs } from '@/lib/payments/provider-handoffs'
 
 /**
@@ -25,8 +26,9 @@ interface BatchItemRow {
   batch: { id: string; status: string; created_at: string } | null
 }
 
-interface OrderRow {
+interface OrderRow extends NotFoundAtBankFields {
   id: string
+  batch_id: string | null
   supplier_invoice_id: string
   status: string
   created_at: string
@@ -106,7 +108,7 @@ export async function loadOpenPaymentInstructions(
       const { data, error } = await supabase
         .from('payment_orders')
         .select(
-          'id, supplier_invoice_id, status, created_at, requested_execution_date, supplier_invoice_payment_id, provider_status, provider_error_code',
+          'id, supplier_invoice_id, batch_id, status, created_at, requested_execution_date, supplier_invoice_payment_id, provider_payment_id, provider_status, provider_status_at, provider_not_found_at, provider_error_code',
         )
         .eq('company_id', companyId)
         .in('supplier_invoice_id', chunk)
@@ -125,6 +127,7 @@ export async function loadOpenPaymentInstructions(
     }
   }
 
+  const maybeSigned = await maybeSignedOrders(supabase, companyId, orders)
   for (const order of orders) {
     if (!isOpenPaymentOrder(order)) continue
     entry(order.supplier_invoice_id).payment_order = {
@@ -134,6 +137,8 @@ export async function loadOpenPaymentInstructions(
       requested_execution_date: order.requested_execution_date,
       provider_status: order.provider_status ?? null,
       provider_error_code: order.provider_error_code ?? null,
+      ...(isNotFoundAtBank(order) ? { not_found_at_bank: true as const } : {}),
+      ...(maybeSigned.has(order.id) ? { maybe_signed: true as const } : {}),
     }
   }
 

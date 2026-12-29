@@ -72,6 +72,11 @@ const cases: Array<[string, unknown, string]> = [
     { code: '23514', message: 'payment_orders: utlägg payment po-1 pays a claim that is no longer owed', hint: 'expense_payout_claim_gone' },
     'EXPENSE_BANK_PAYMENT_CLAIM_GONE',
   ],
+  [
+    'a payment like one the bank does not find, which nobody has looked for',
+    { code: '23514', message: 'the bank does not find a payment of the same amount to the same payee', hint: 'same_payment_not_found_at_bank' },
+    'SAME_PAYMENT_NOT_FOUND_AT_BANK',
+  ],
   ['a check violation with a hint of no refusal of ours', { code: '23514', message: 'new row violates check', hint: 'something else' }, 'VALIDATION_ERROR'],
 ]
 

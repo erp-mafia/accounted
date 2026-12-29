@@ -644,6 +644,11 @@ function isPostgresError(err: unknown): err is { code: string; message: string }
  *     in a registration.
  *   - vat_registration_not_found: save_vat_registration names no registration
  *     of the company.
+ * Migration 20261229072000:
+ *   - same_payment_not_found_at_bank: a payment, a line of a payment file or a
+ *     payment file is made, or sent to be signed, like one the bank does not
+ *     find, and nobody has looked in the online bank
+ *     (is_like_payment_not_found_at_bank and the refuse_* triggers on it).
  */
 const HINTED_REFUSALS: Readonly<Record<string, string>> = {
   expense_claim_in_bank_payment: 'EXPENSE_CLAIM_IN_BANK_PAYMENT',
@@ -651,6 +656,7 @@ const HINTED_REFUSALS: Readonly<Record<string, string>> = {
   account_in_vat_registration: 'ACCOUNT_IN_VAT_REGISTRATION',
   account_has_vat_code: 'ACCOUNT_HAS_VAT_CODE',
   vat_registration_not_found: 'VAT_REGISTRATION_NOT_FOUND',
+  same_payment_not_found_at_bank: 'SAME_PAYMENT_NOT_FOUND_AT_BANK',
 }
 
 /** The registry code of a refusal one of our triggers named in its HINT, or null. */

@@ -53,9 +53,9 @@ import { plusgiroAccountRequired } from './payment-accounts'
 import { masksPayeeAccount } from './person-approval'
 import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
 import { OPEN_SKATTEKONTO_ORDER_STATUSES, skattekontoOrdersDuplicates } from './skattekonto-day'
-import { FINAL_PAYMENT_ORDER_STATUSES, isBankConfirming, type PaymentOrderStatus } from './status'
+import { FINAL_PAYMENT_ORDER_STATUSES, isBankConfirming, isCancelledWithoutTheBank, isNotFoundAtBank, type PaymentOrderStatus } from './status'
 import { openPaymentsDoor } from './switched-on'
-import { secondSignatureHere, secondSignatureOpen, secondSignatureViaApi } from './second-signature'
+import { SECOND_SIGNATURE_SIGNS_ONE_LET_GO, SECOND_SIGNATURE_WITH_ONE_NOT_FOUND, secondSignatureHere, secondSignatureOpen, secondSignatureViaApi } from './second-signature'
 import type { PaymentOrderBatchRow, PaymentOrderRow } from './types'
 
 export const PAYMENT_SIGNING_LINK_TTL_HOURS = 72
@@ -231,14 +231,21 @@ async function checkBasket(ctx: OperationContext, input: IssuePaymentSigningLink
   const secondSignatureBatchId = secondSignatureBatchOf(orders)
   if (secondSignatureBatchId) {
     const [inSigning, viaApi] = await Promise.all([
-      ctx.supabase.from('payment_orders').select('id, status').eq('company_id', ctx.companyId).eq('batch_id', secondSignatureBatchId),
+      ctx.supabase
+        .from('payment_orders')
+        .select('id, status, provider_payment_id, provider_status, provider_status_at, provider_not_found_at')
+        .eq('company_id', ctx.companyId)
+        .eq('batch_id', secondSignatureBatchId),
       secondSignatureViaApi(ctx.supabase, ctx.companyId, ids),
     ])
     if (inSigning.error) throw inSigning.error
-    const signing = (inSigning.data ?? []) as Array<{ id: string; status: PaymentOrderStatus }>
+    const signing = (inSigning.data ?? []) as Array<Pick<PaymentOrderRow, 'id' | 'status' | 'provider_payment_id' | 'provider_status' | 'provider_status_at' | 'provider_not_found_at'>>
+    // What the page would refuse the signer (startSecondSignature) is not asked of them.
+    if (signing.some(isCancelledWithoutTheBank)) return SECOND_SIGNATURE_SIGNS_ONE_LET_GO
     // A bank that takes the second signature in its online bank has nothing to sign on the page.
     const waiting = orders.filter((o) => o.status === 'awaiting_second_signer').map((o) => o.id)
     if (!secondSignatureHere(waiting, viaApi)) return { ok: false, code: 'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK' }
+    if (signing.some((o) => o.status === 'awaiting_second_signer' && isNotFoundAtBank(o))) return SECOND_SIGNATURE_WITH_ONE_NOT_FOUND
     // The second signature signs the whole basket: the page shows every payment in it that waits.
     // One the bank has not answered about yet may wait too, so the link is made once it has.
     const unanswered = signing.filter((o) => WAITING_AT_BANK.has(o.status)).map((o) => o.id)

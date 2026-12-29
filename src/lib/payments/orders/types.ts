@@ -59,6 +59,12 @@ export interface PaymentOrderRow {
   create_started_at: string | null
   /** Set while a create may have reached the bank but no payment id is held (see the migration's rule 1). */
   outcome_unknown_at: string | null
+  /** Since when the bank answers that it does not find the payment (migration 20261229072000); read through isNotFoundAtBank. */
+  provider_not_found_at: string | null
+  /** When a person last found such a payment in the online bank; read through seenAtBankAt. */
+  seen_at_bank_at: string | null
+  /** When it last stopped waiting for its second signature, which may have been given right before; the database writes it (date_end_of_second_signature_wait). */
+  second_signature_wait_ended_at: string | null
   /**
    * A payment abroad: the provider's currency exchange quote it was created
    * under (migration 20261130190100). fx_total_amount is what the bank debit
@@ -153,6 +159,10 @@ export type PaymentOrderEventType =
   | 'claims_released'
   /** What a person said that an employee has got of a salary this payment ended without paying (answer_earlier_salary_pay, migration 20261224063700). */
   | 'earlier_pay_answered'
+  /** The bank answered that it does not find the payment (rememberNotFoundAtBank, migration 20261229072000). */
+  | 'not_found_at_bank'
+  /** A person found that payment in the online bank (resolve_payment_order, at_bank, migration 20261229072000). */
+  | 'seen_at_bank'
 
 export interface PaymentOrderEvent {
   company_id: string

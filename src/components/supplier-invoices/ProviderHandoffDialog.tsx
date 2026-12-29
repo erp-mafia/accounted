@@ -39,6 +39,7 @@ const REASONS = [
   'in_bank_payment',
   'in_payment_file',
   'at_payment_provider',
+  'same_payment_not_found_at_bank',
   'connection_not_active',
   'bank_entered',
   'amount_changed',

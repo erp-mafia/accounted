@@ -555,9 +555,34 @@ describe('POST /api/betala/:token/signing/:id/restart', () => {
     )
     expect(status).toBe(409)
     expect(body.error.code).toBe('PAYMENT_SIGNING_LINK_NOT_REPEATABLE')
-    expect(body.error.message).toBe('Betalningen kan inte signeras igen, och utan signering betalar banken inget. Be den som skickade länken att avbryta betalningen och göra en ny.')
+    expect(body.error.message).toBe('Betalningen kan inte signeras igen, och utan signering betalar banken inget. Signera den inte i internetbanken heller. Be den som skickade länken att avbryta betalningen och göra en ny.')
     // The page stops on it, as the dialog does (signingOfRefusedStart).
     expect(body.error.details.signing).toEqual(view('failed'))
+  })
+
+  it.each(['PAYMENT_NOT_FOUND_AT_BANK', 'SAME_PAYMENT_NOT_FOUND_AT_BANK'])('tells the signer whom to ask at every step when the bank does not find a payment: %s', async (code) => {
+    // The refusal's own words send a person to Betalningar, where the signer has no login.
+    const refused = { ok: false, code, messageSv: 'Svara under Betalningar, Hantera.', messageEn: 'Answer under Payments, Settle.' }
+    for (const service of Object.values(signing)) service.mockResolvedValue(refused)
+    const press = (token: string) => start(post(`/api/betala/${token}/signing`, { method: 'qr', personal_number: PN }), tokenParams(token))
+    const waitsForSecond = (id: string) => orderRow(id, { status: 'awaiting_second_signer', batch_id: BATCH })
+    const steps = {
+      first: press,
+      second: (token: string) => {
+        db.setTable('payment_orders', { data: [waitsForSecond(O1), waitsForSecond(O2)] })
+        db.setTable('payment_order_batches', { data: { id: BATCH, status: 'awaiting_second_signer' } })
+        return press(token)
+      },
+      poll: (token: string) => poll(post(`/api/betala/${token}/signing/${BATCH}/poll`, { personal_number: PN }), idParams(token, BATCH)),
+      again: (token: string) => restart(post(`/api/betala/${token}/signing/${BATCH}/restart`, { method: 'qr', personal_number: PN }), idParams(token, BATCH)),
+    }
+    for (const [step, answer] of Object.entries(steps)) {
+      db.setTable('payment_signing_links', { data: link(step === 'first' ? {} : { batch_id: BATCH }) })
+      const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await answer(freshToken()))
+      expect([step, status, body.error.code]).toEqual([step, 409, 'PAYMENT_SIGNING_LINK_NOT_FOUND_AT_BANK'])
+      expect(body.error.message).toContain('Be den som skickade länken att kolla i internetbanken')
+    }
+    expect(signing.startSecondSignature).toHaveBeenCalledTimes(1)
   })
 
   it('requires the personnummer and the link\'s own signing', async () => {

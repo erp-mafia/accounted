@@ -74,10 +74,22 @@ interface TaxPaymentPanelProps {
    * period's due date: in payment or executed (GET
    * /api/skatteverket/tax-payments/{period}: bank_payment). Set, the panel
    * shows it, and leaves Betala via banken out when it pays the declaration
-   * (signed or executed, of the declaration's amount). One not signed
-   * (`signed` false: nothing pays it as it stands) reads Inte signerad.
+   * (signed or executed, of the declaration's amount). One the bank does not
+   * find (`not_found_at_bank`) reads as that, signed or not: it probably
+   * leaves all the same, and Betalningar asks for the answer. One not signed
+   * (`signed` false: nothing pays it as it stands) reads Inte signerad, and one
+   * that may be signed whatever the bank says (`maybe_signed`) Kan vara signerad.
    */
-  bankPayment?: { status: string; amount: number; requested_execution_date: string; signed: boolean; pays_declaration: boolean } | null
+  bankPayment?: {
+    status: string
+    amount: number
+    requested_execution_date: string
+    signed: boolean
+    pays_declaration: boolean
+    /** Absent from servers before it. */
+    not_found_at_bank?: boolean
+    maybe_signed?: boolean
+  } | null
   onChange?: () => void
 }
 
@@ -265,7 +277,13 @@ export function TaxPaymentPanel({
               // for signing, a BankID nobody finished) keeps the button
               // beside it: by its status word it would read I betalning, as
               // if the tax were being paid.
-              status: bankPayment.signed === false ? t('tax_bank_payment_not_signed') : tb(`status_${bankPayment.status}`),
+              status: bankPayment.not_found_at_bank
+                ? tb('status_not_found_at_bank')
+                : bankPayment.signed === false
+                  ? t('tax_bank_payment_not_signed')
+                  : bankPayment.maybe_signed
+                    ? t('tax_bank_payment_maybe_signed')
+                    : tb(`status_${bankPayment.status}`),
               amount: formatCurrency(bankPayment.amount),
               date: formatDate(bankPayment.requested_execution_date),
             })}{' '}

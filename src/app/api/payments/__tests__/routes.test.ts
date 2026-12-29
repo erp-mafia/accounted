@@ -73,6 +73,8 @@ const ORDER = '11111111-1111-4111-8111-111111111111'
 const INVOICE = '22222222-2222-4222-8222-222222222222'
 const ACCOUNT = '33333333-3333-4333-8333-333333333333'
 const BATCH = '44444444-4444-4444-8444-444444444444'
+const OTHER_SIGNING = '77777777-7777-4777-8777-777777777777'
+const SECOND = '88888888-8888-4888-8888-888888888888'
 
 const params = (id: string) => ({ params: Promise.resolve({ id }) })
 const post = (url: string, body: unknown) => createMockRequest(url, { method: 'POST', body })
@@ -200,6 +202,36 @@ describe('payment orders before the bank has them', () => {
     expect(findCall('payment_orders', 'in')).toEqual(['status', ['draft']])
   })
 
+  it('lists a payment the bank does not find however many were made after it: a person answers about it here', async () => {
+    const newest = Array.from({ length: 200 }, (_, i) => draftOrder({ id: `new-${i}`, status: 'executed' }))
+    const lost = (id: string, overrides: Record<string, unknown> = {}) =>
+      draftOrder({ id, status: 'accepted', provider_payment_id: `pay-${id}`, provider_status_at: '2026-10-01T08:00:00Z', provider_not_found_at: '2026-10-01T09:00:00Z', ...overrides })
+    enqueue({ data: [lost('new-lost'), ...newest.slice(1)] })
+    // Read with it: one the newest hold already, and one the bank has answered about since.
+    enqueue({ data: [lost('new-lost'), lost('old-lost'), lost('found', { provider_status_at: '2026-10-01T10:00:00Z' })] })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<{ id: string; not_found_at_bank: boolean }> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data).toHaveLength(201)
+    expect(body.data.filter((o) => o.not_found_at_bank).map((o) => o.id)).toEqual(['new-lost', 'old-lost'])
+    // Both reads are the company's own.
+    expect(findCalls('payment_orders', 'eq')).toEqual([['company_id', 'company-1'], ['company_id', 'company-1']])
+    expect(findCalls('payment_orders', 'in')).toEqual([['status', ['submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted']]])
+    expect(findCalls('payment_orders', 'not')).toEqual([['provider_not_found_at', 'is', null]])
+    // Only the newest are limited: of the others none is left out.
+    expect(findCalls('payment_orders', 'limit')).toEqual([[200]])
+    expect(findCalls('payment_orders', 'range')).toEqual([[0, 999]])
+  })
+
+  it('reads the list once while it holds every payment', async () => {
+    enqueue({ data: [draftOrder()] })
+    await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) })
+    expect(findCalls('payment_orders', 'select')).toHaveLength(1)
+  })
+
   it('marks an order still awaiting signature in a finished signing as the bank confirming it (crm desk #1267)', async () => {
     const OTHER_BATCH = '55555555-5555-4555-8555-555555555555'
     enqueue({
@@ -243,6 +275,7 @@ describe('payment orders before the bank has them', () => {
         draftOrder({ id: 'planned', status: 'accepted', batch_id: OTHER_BATCH, provider_payment_id: 'pay-3' }),
       ],
     })
+    enqueue({ data: [] }) // no payment of the signings was let go here
     // The bank's message with each move to awaiting_second_signer (second-signature.ts).
     enqueue({ data: [{ payment_order_id: 'seb', detail: { second_signature_via_api: true } }, { payment_order_id: 'online-bank', detail: {} }] })
 
@@ -326,6 +359,70 @@ describe('payment orders before the bank has them', () => {
     // Nobody can sign a stopped signing again: the person cancels these instead.
     expect(body.data.every((o) => o.sign_again === false)).toBe(true)
     expect(findCall('payment_order_batches', 'in')).toEqual(['id', [STOPPED_BATCH]])
+  })
+
+  it('marks a payment the bank does not find as that alone, never as one to sign again, to sign as the other signatory or to cancel', async () => {
+    const lost = { provider_payment_id: 'pay-1', provider_status_at: '2026-12-18T13:45:00Z', provider_not_found_at: '2026-12-18T14:00:00Z' }
+    enqueue({
+      data: [
+        draftOrder({ id: 'signed', status: 'accepted', batch_id: BATCH, ...lost }),
+        draftOrder({ id: 'seen', status: 'accepted', batch_id: BATCH, ...lost, seen_at_bank_at: '2026-12-19T08:00:00Z' }),
+        draftOrder({ id: 'waits', status: 'submitted', batch_id: OTHER_SIGNING, ...lost }),
+        draftOrder({ id: 'second', status: 'awaiting_second_signer', batch_id: SECOND, ...lost }),
+        // The bank has answered about it since.
+        draftOrder({ id: 'found', status: 'submitted', batch_id: OTHER_SIGNING, ...lost, provider_status_at: '2026-12-18T14:15:00Z' }),
+      ],
+    })
+    enqueue({ data: [{ id: OTHER_SIGNING, status: 'created' }] })
+    enqueue({ data: [] }) // no payment of the signing that waits for its second signature was let go here
+    enqueue({ data: [] }) // the one the bank answers about was in no other signing before
+    enqueue({ data: [{ id: 'waits', batch_id: OTHER_SIGNING, status: 'submitted', ...lost }] }) // and is in this one with a payment the bank does not find
+
+    const { body } = await parseJsonResponse<{ data: Array<Record<string, unknown>> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(body.data.map((o) => [o.id, o.not_found_at_bank, o.seen_at_bank_at, o.sign_again || o.sign_second || o.signing_stopped])).toEqual([
+      ['signed', true, null, false],
+      ['seen', true, '2026-12-19T08:00:00Z', false],
+      ['waits', true, null, false],
+      ['second', true, null, false],
+      ['found', false, null, false],
+    ])
+    // Its signing holds one the bank does not find: it may be signed too, and is not signed again.
+    expect(body.data.filter((o) => o.maybe_signed).map((o) => o.id)).toEqual(['found'])
+    expect(body.data.every((o) => !('provider_not_found_at' in o))).toBe(true)
+  })
+
+  it('does not offer the second signature for a signing with a payment let go of here, which it would sign too', async () => {
+    const waits = (id: string, batch: string) => draftOrder({ id, status: 'awaiting_second_signer', batch_id: batch, provider_payment_id: `pay-${id}` })
+    enqueue({ data: [waits('beside-let-go', SECOND), waits('beside-ended', BATCH)] })
+    enqueue({
+      data: [
+        { batch_id: SECOND, status: 'cancelled', provider_payment_id: 'pay-1', provider_status: 'RCVD' },
+        { batch_id: BATCH, status: 'cancelled', provider_payment_id: 'pay-2', provider_status: 'CANC' },
+      ],
+    })
+    enqueue({ data: ['beside-let-go', 'beside-ended'].map((payment_order_id) => ({ payment_order_id, detail: { second_signature_via_api: true } })) })
+
+    const { body } = await parseJsonResponse<{ data: Array<{ id: string; sign_second: boolean; signing_stopped: boolean; second_signature_let_go: boolean }> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    // The one left in it waits for nobody's signature: it is cancelled and made anew.
+    expect(body.data.map((o) => [o.id, o.sign_second, o.signing_stopped, o.second_signature_let_go])).toEqual([['beside-let-go', false, true, true], ['beside-ended', true, false, false]])
+  })
+
+  it('says so of one the bank does not find too, which is not cancelled here: it is removed in the online bank', async () => {
+    const lost = { provider_payment_id: 'pay-1', provider_status_at: '2026-12-18T13:45:00Z', provider_not_found_at: '2026-12-18T14:00:00Z' }
+    enqueue({ data: [draftOrder({ id: 'lost', status: 'awaiting_second_signer', batch_id: SECOND, ...lost })] })
+    enqueue({ data: [{ batch_id: SECOND, status: 'cancelled', provider_payment_id: 'pay-2', provider_status: 'RCVD' }] })
+
+    const { body } = await parseJsonResponse<{ data: Array<Record<string, unknown>> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(body.data.map((o) => [o.id, o.not_found_at_bank, o.second_signature_let_go, o.signing_stopped, o.sign_second])).toEqual([['lost', true, true, false, false]])
   })
 
   it('names, on a payment to the skattekonto the sign dialog opens on, the payments of its amount that may already pay what it pays', async () => {
@@ -543,8 +640,9 @@ describe('payment orders before the bank has them', () => {
       draftOrder({ id, status, batch_id, provider_payment_id: `pay-${id}`, amount: 575, currency: 'SEK', supplier_invoice_id: `inv-${id}` })
     enqueue({ data: [supplier('again', 'submitted', ABANDONED), supplier('second', 'awaiting_second_signer', SECOND), supplier('signing', 'awaiting_signature', SIGNING)] })
     enqueue({ data: [{ id: ABANDONED, status: 'created' }, { id: SIGNING, status: 'awaiting_signature' }] })
+    enqueue({ data: [] }) // nothing let go out of the signing that waits for the second signature
     enqueue({ data: [{ payment_order_id: 'second', detail: { second_signature_via_api: true } }] })
-    enqueue({ data: [] })
+    for (let i = 0; i < 3; i++) enqueue({ data: [] })
 
     expect((await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) })).status).toBe(200)
     expect(findCall('supplier_invoices', 'in')).toEqual(['id', ['inv-again', 'inv-second']])
@@ -780,8 +878,32 @@ describe('cancelling an order the bank may hold', () => {
     expect(findCall('payment_orders', 'update')?.[0]).toMatchObject({ status: 'cancelled', cancelled_by: 'user-1', provider_status: 'RCVD' })
   })
 
-  it('answers 400 for a release_unsigned that is not a boolean', async () => {
-    const response = await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, { release_unsigned: 'yes' }), params(ORDER))
+  it('releases one that may have been signed with another payment only on the person\'s word that they looked in the online bank', async () => {
+    const cancelPayment = vi.fn().mockResolvedValue({ outcome: 'too_late', providerStatus: 'RCVD', unsigned: true })
+    registerPaymentInitiationProvider({ id: 'open_payments', isAvailableFor: () => true, cancelPayment } as unknown as PaymentInitiationProvider)
+    const release = async (body: Record<string, unknown>) => {
+      enqueue({ data: [atBank({ status: 'submitted', batch_id: BATCH, submitted_at: '2026-10-19T07:15:48Z', requested_execution_date: '2026-10-20', created_at: '2026-10-19T07:15:00Z' })] })
+      enqueue({ data: { org_number: '5566778899' } })
+      enqueue({ data: null }) // the number the signing was made with
+      enqueue({ data: null }) // bankid_identities
+      enqueue({ data: null }) // company_payment_signers
+      enqueue({ data: null }) // cancel_requested
+      enqueue({ data: null }) // the refusal's error event
+      enqueue({ data: { status: 'failed', created_at: '2026-10-19T07:15:00Z', signing_started_at: '2026-10-19T07:16:00Z', signed_at: null } })
+      enqueue({ data: [] }) // it was in no other signing before
+      enqueue({ data: [{ id: 'signed-with-it', batch_id: BATCH, status: 'accepted', signed_at: '2026-10-19T07:17:00Z', executed_at: null }] })
+      enqueue({ data: [{ id: ORDER }] })
+      return parseJsonResponse<{ data?: { released_unsigned: boolean }; error?: { code: string } }>(await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, body), params(ORDER)))
+    }
+
+    expect(await release({ release_unsigned: true })).toMatchObject({ status: 409, body: { error: { code: 'PAYMENT_CANCEL_UNSIGNED_REFUSED' } } })
+    expect(findCall('payment_orders', 'update')).toBeUndefined()
+    reset()
+    expect(await release({ release_unsigned: true, checked_online_bank: true })).toMatchObject({ status: 200, body: { data: { released_unsigned: true } } })
+  })
+
+  it.each(['release_unsigned', 'checked_online_bank'])('answers 400 for a %s that is not a boolean', async (field) => {
+    const response = await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, { [field]: 'yes' }), params(ORDER))
 
     expect(response.status).toBe(400)
     expect(findCall('payment_orders', 'update')).toBeUndefined()
@@ -867,9 +989,10 @@ describe('cancelling an order the bank may hold', () => {
 
     expect(status).toBe(409)
     expect(body.error.code).toBe('PAYMENT_CANCEL_NOT_FOUND_AT_BANK')
-    expect(body.error.message).toContain('ingen ny betalning')
+    expect(body.error.message).toContain('går den troligen ut ändå. Gör ingen ny betalning på samma belopp innan du har kollat i internetbanken')
     expect(body.error.message_en).toContain('Do not make a new payment')
-    expect(findCall('payment_orders', 'update')).toBeUndefined()
+    // Remembered as one the bank does not find; its status is untouched.
+    expect(findCalls('payment_orders', 'update')).toEqual([[{ provider_not_found_at: expect.any(String) }]])
   })
 
   it('cancels it once the bank confirms', async () => {
@@ -901,6 +1024,7 @@ describe('a person resolving what the bank cannot', () => {
       provider_payment_product: 'swedish-giro',
       debtor_snapshot: { bic: 'ESSESESS' },
       requested_execution_date: '2026-10-01',
+      created_at: '2026-09-28T08:00:00Z',
     })
 
   it('answers 404 for an unknown order', async () => {
@@ -974,6 +1098,8 @@ describe('a person resolving what the bank cannot', () => {
     enqueue({ data: { org_number: '5566778899' } })
     enqueue({ data: null }) // bankid_identities
     enqueue({ data: null }) // company_payment_signers
+    enqueue({ data: [{ id: ORDER }] }) // marked as one the bank does not find
+    enqueue({ data: null }) // not_found_at_bank in its history
     enqueue({ data: { ok: true, status: 'cancelled' } })
     expect((await resolve({ resolution: 'not_at_bank', checked_online_bank: true })).status).toBe(200)
     expect(mockSupabase.rpc).toHaveBeenLastCalledWith('resolve_payment_order', expect.objectContaining({ p_bank_answer: 'not_found' }))
@@ -983,6 +1109,20 @@ describe('a person resolving what the bank cannot', () => {
     enqueue({ data: { ok: true, status: 'cancelled' } })
     expect((await resolve({ resolution: 'not_at_bank', checked_online_bank: true })).status).toBe(200)
     expect(mockSupabase.rpc).toHaveBeenLastCalledWith('resolve_payment_order', expect.objectContaining({ p_bank_answer: 'no_provider' }))
+  })
+
+  it('records that the person found it in the online bank, in their name, and asks the bank nothing', async () => {
+    const getPaymentState = vi.fn()
+    registerPaymentInitiationProvider({ id: 'open_payments', isAvailableFor: () => true, getPaymentState } as unknown as PaymentInitiationProvider)
+    enqueue({ data: [stranded()] })
+    enqueue({ data: { ok: true, status: 'accepted' } })
+
+    const { status, body } = await parseJsonResponse<{ data: { status: string } }>(await resolve({ resolution: 'at_bank' }))
+
+    expect(status).toBe(200)
+    expect(body.data).toEqual({ status: 'accepted' })
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('resolve_payment_order', expect.objectContaining({ p_order_id: ORDER, p_resolution: 'at_bank', p_user_id: 'user-1', p_bank_answer: null }))
+    expect(getPaymentState).not.toHaveBeenCalled()
   })
 
   it('settles an order the person confirms paid against the payment row they name', async () => {
@@ -1183,6 +1323,21 @@ describe('payments routes with a provider registered', () => {
     expect(body.data.total_amount).toBe(1250)
     expect(body.data.open_credits).toEqual([credit])
     expect(openCredits.openSupplierCreditsOrNone).toHaveBeenCalledWith(expect.anything(), 'company-1', [INVOICE], expect.anything())
+  })
+
+  it('makes no payment (409) while the bank does not find one of the same amount to the payee, and says who can answer', async () => {
+    vi.mocked(preparePaymentOrders).mockRejectedValueOnce({ code: '23514', message: 'the bank does not find a payment of the same amount to the same payee', details: null, hint: 'same_payment_not_found_at_bank' })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(
+      await prepareOrders(post('/api/payments/orders', { supplier_invoice_ids: [INVOICE], cash_account_id: ACCOUNT }), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(409)
+    expect(body.error).toMatchObject({
+      code: 'SAME_PAYMENT_NOT_FOUND_AT_BANK',
+      message: expect.stringContaining('internetbanken'),
+      message_en: expect.stringContaining('online bank'),
+    })
   })
 
   it('refuses to prepare bank payments in a sandbox company', async () => {

@@ -46,6 +46,7 @@ vi.mock('@/lib/payments/paying-account', async (importOriginal) => ({
 }))
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { classifyError } from '@/lib/errors/get-structured-error'
 import { eventBus } from '@/lib/events'
 import {
   createQueuedMockSupabase,
@@ -691,6 +692,25 @@ describe('createSupplierPaymentBatch', () => {
     })
     const [, ctx] = logError.mock.calls[0] as [string, Record<string, unknown>]
     expect(ctx.batchId).toBe((mock.supabase.rpc.mock.calls[0][1] as { p_batch_id: string }).p_batch_id)
+  })
+
+  it('throws on a refusal the database names, for the door to answer by its code: the bank does not find a payment like one of the file', async () => {
+    const mock = createQueuedMockSupabase()
+    const refusal = { code: '23514', message: 'the bank does not find a payment of the same amount to the same payee', details: null, hint: 'same_payment_not_found_at_bank' }
+    mock.enqueueMany([
+      { data: companyRow },
+      { data: settingsRow },
+      { data: [invoiceRow()] },
+      { data: [] },
+      { data: [] }, // open bank payment orders: none
+      { data: null }, // attest policy: none
+      { error: refusal },
+    ])
+
+    await expect(
+      createSupplierPaymentBatch(mock.supabase as unknown as SupabaseClient, COMPANY_ID, USER_ID, { items: [{ supplier_invoice_id: 'inv-1' }] }),
+    ).rejects.toEqual(refusal)
+    expect(classifyError(refusal)).toMatchObject({ code: 'SAME_PAYMENT_NOT_FOUND_AT_BANK' })
   })
 
   it('never logs details or hint: an IBAN and a payee name there cannot reach the log, code and message do', async () => {

@@ -174,6 +174,13 @@ describe('POST /salary-runs/:id/payment-orders', () => {
     })
   })
 
+  it('409 when the bank does not find a payment of the same amount to one of the employees', async () => {
+    prepare.mockRejectedValue({ code: '23514', message: 'the bank does not find a payment of the same amount to the same payee', details: null, hint: 'same_payment_not_found_at_bank' })
+    const res = await post(BODY)
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatchObject({ code: 'SAME_PAYMENT_NOT_FOUND_AT_BANK', recovery_hint: expect.stringContaining('no API call does') })
+  })
+
   it('?stage=true answers 202 with the proposal and prepares nothing', async () => {
     const staged: Array<Record<string, unknown>> = []
     client({

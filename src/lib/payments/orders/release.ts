@@ -23,6 +23,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import { unlinkedVerifikat } from '@/lib/invoices/unlinked-verifikat'
 import {
+  isPaymentNotFound,
   PaymentProviderError,
   providerWriteOutcome,
   type PaymentCancelResult,
@@ -31,7 +32,7 @@ import {
   type ProviderPaymentState,
 } from '@/lib/payments/initiation/provider'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
-import { applyProviderState } from './apply-state'
+import { applyProviderState, readPaymentAtBank, rememberNotFoundAtBank, type OrderAtBank } from './apply-state'
 import { PAYMENT_REFUSAL_CODES, PERMANENT_SIGNING_FAILURES, REASON_CODE } from './failed-payment-reason'
 import { isEndedByBank } from './status'
 import { logPaymentOrderEvents, type PaymentOrderRow } from './types'
@@ -156,6 +157,7 @@ export async function unpayableOrders(writer: SupabaseClient, orders: PaymentOrd
 }
 
 async function askBankToCancel(
+  writer: SupabaseClient,
   provider: PaymentInitiationProvider,
   party: PaymentPartyContext,
   order: PaymentOrderRow,
@@ -165,6 +167,7 @@ async function askBankToCancel(
     return { answer: await provider.cancelPayment(party, order.provider_payment_id as string, order.provider_payment_product ?? 'domestic'), error: null }
   } catch (error) {
     log.warn('bank payment could not be cancelled', { orderId: order.id, code: error instanceof PaymentProviderError ? error.code : 'UNEXPECTED_ERROR' })
+    if (isPaymentNotFound(error)) await rememberNotFoundAtBank(writer, order, log)
     return { answer: null, error }
   }
 }
@@ -255,7 +258,7 @@ export async function cancelAndRelease(
       .eq('status', 'awaiting_signature')
   }
 
-  const { answer } = await askBankToCancel(provider, party, order, actor.log)
+  const { answer } = await askBankToCancel(writer, provider, party, order, actor.log)
   if (!answer || !(await letsOrderGo(writer, actor.log, order, answer, reason))) {
     await logPaymentOrderEvents(writer, [
       {
@@ -415,22 +418,22 @@ async function refusedPayments(
   provider: PaymentInitiationProvider,
   party: PaymentPartyContext,
   batchId: string,
-  payments: ReadonlyArray<{ id: string; providerPaymentId: string; product: string; kept: boolean }>,
+  payments: ReadonlyArray<{ order: OrderAtBank; kept: boolean }>,
 ): Promise<RefusedPayment[]> {
   const refused: RefusedPayment[] = []
   const until = Date.now() + REFUSED_READS_MS
   let failed = 0
-  for (const payment of payments) {
+  for (const { order, kept } of payments) {
     if (Date.now() > until || failed >= REFUSED_READS_FAILED_MAX) break
     try {
-      const state = await provider.getPaymentState(party, payment.providerPaymentId, payment.product)
+      const state = await readPaymentAtBank(writer, provider, party, order, actor.log)
       const code = state.refusalCode
       // A payment that only repeats how the signing failed is not the one it failed for.
-      if (code && !REFUSED_FOR_A_PAYMENT.has(code) && REASON_CODE.test(code)) refused.push({ id: payment.id, code })
-      if (payment.kept) await applyToKept(writer, actor, batchId, payment, state)
+      if (code && !REFUSED_FOR_A_PAYMENT.has(code) && REASON_CODE.test(code)) refused.push({ id: order.id, code })
+      if (kept) await applyToKept(writer, actor, batchId, order, state)
     } catch (error) {
       failed += 1
-      actor.log.warn('payment of a refused signing could not be read', { orderId: payment.id, code: error instanceof PaymentProviderError ? error.code : 'UNEXPECTED_ERROR' })
+      actor.log.warn('payment of a refused signing could not be read', { orderId: order.id, code: error instanceof PaymentProviderError ? error.code : 'UNEXPECTED_ERROR' })
     }
   }
   return refused
@@ -441,20 +444,20 @@ async function applyToKept(
   writer: SupabaseClient,
   actor: ReleaseActor & { companyId: string },
   batchId: string,
-  payment: { id: string; providerPaymentId: string },
+  order: OrderAtBank,
   state: ProviderPaymentState,
 ): Promise<void> {
   const { data, error } = await writer
     .from('payment_orders')
     .select('id')
-    .eq('id', payment.id)
+    .eq('id', order.id)
     .eq('company_id', actor.companyId)
     .eq('batch_id', batchId)
-    .eq('provider_payment_id', payment.providerPaymentId)
+    .eq('provider_payment_id', order.provider_payment_id as string)
     .eq('status', 'submitted')
     .maybeSingle()
   if (error) throw error
-  if (data) await applyProviderState(writer, { id: payment.id, company_id: actor.companyId, status: 'submitted', provider_payment_id: payment.providerPaymentId }, state, actor.userId, actor.log)
+  if (data) await applyProviderState(writer, { ...order, status: 'submitted' }, state, actor.userId, actor.log)
 }
 
 /**
@@ -500,7 +503,7 @@ export async function endFailedSigning(
     { company_id: actor.companyId, batch_id: signing.batchId, event_type: 'error', actor_user_id: actor.userId, detail: failure.detail },
   ], actor.log)
   // What the bank holds, taken before the orders are let go: a released order no longer names its payment.
-  const payments = orders.flatMap((o) => (o.provider_payment_id ? [{ id: o.id, providerPaymentId: o.provider_payment_id, product: o.provider_payment_product ?? 'domestic' }] : []))
+  const payments = orders.filter((o) => o.provider_payment_id).map((o) => ({ ...o }))
   const stopped = await stopSigningOrders(writer, actor, provider, party, signing.batchId, orders, failure.reason)
   if (failure.providerCode && stopped.kept.length > 0) {
     // Only while the order is still held unsigned: a status the bank gave since then has its own reason.
@@ -523,7 +526,7 @@ export async function endFailedSigning(
     provider,
     party,
     signing.batchId,
-    payments.filter((p) => ours.has(p.id)).map((p) => ({ ...p, kept: stopped.kept.includes(p.id) })),
+    payments.filter((p) => ours.has(p.id)).map((order) => ({ order, kept: stopped.kept.includes(order.id) })),
   )
   if (refused.length > 0) {
     await logPaymentOrderEvents(writer, refused.map(({ id, code }) => (
@@ -562,7 +565,7 @@ export async function cancelForClosedInvoice(
   // Unread is not "moved": nothing was asked of the bank, so the next run asks again.
   if (currentError) return 'retry'
   if (!current) return 'moved'
-  const { answer, error } = await askBankToCancel(provider, party, order, actor.log)
+  const { answer, error } = await askBankToCancel(writer, provider, party, order, actor.log)
   if (!answer && providerWriteOutcome(error) === 'not_sent') return 'retry'
   if (answer?.outcome === 'cancelled') {
     const released = await releasePaymentOrder(writer, actor, {

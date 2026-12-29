@@ -473,7 +473,10 @@ describe('buildSalaryPaymentFile', () => {
     expect(calls.filter((c) => c.method === 'update')).toHaveLength(0)
   })
 
-  it('refuses the file while a bank payment of the run is live: the archive says so by its hint', async () => {
+  it.each([
+    ['a bank payment of the run is live', { code: '23514', message: 'salary run is paid through the bank', hint: 'salary_run_in_bank_payment' }, 'IN_BANK_PAYMENT', 'SALARY_RUN_IN_BANK_PAYMENT'],
+    ['the bank does not find a payment like one of the file', { code: '23514', message: 'the bank does not find a payment of the same amount to an employee of salary run', hint: 'same_payment_not_found_at_bank' }, 'SAME_PAYMENT_NOT_FOUND_AT_BANK', 'SAME_PAYMENT_NOT_FOUND_AT_BANK'],
+  ])('refuses the file while %s: the archive says so by its hint', async (_name, refusal, code, doorCode) => {
     const { supabase, enqueueMany, calls } = client()
     enqueueMany([
       { data: run },
@@ -481,13 +484,13 @@ describe('buildSalaryPaymentFile', () => {
       { data: settings },
       ...ONLY_1930,
       { data: [anna] },
-      { data: null, error: { code: '23514', message: 'salary run is paid through the bank', hint: 'salary_run_in_bank_payment' } },
+      { data: null, error: refusal },
     ])
     const result = await buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'pain001' })
-    expect(result).toMatchObject({ ok: false, code: 'IN_BANK_PAYMENT', format: 'pain001' })
+    expect(result).toMatchObject({ ok: false, code, format: 'pain001' })
     expect(calls.filter((c) => c.method === 'update')).toHaveLength(0)
     if (result.ok) return
-    expect(salaryPaymentFileRefusal(result)).toEqual({ code: 'SALARY_RUN_IN_BANK_PAYMENT', details: { format: 'pain001' } })
+    expect(salaryPaymentFileRefusal(result)).toEqual({ code: doorCode, details: { format: 'pain001' } })
   })
 
   it('returns DB_ERROR with the stage when a read fails', async () => {

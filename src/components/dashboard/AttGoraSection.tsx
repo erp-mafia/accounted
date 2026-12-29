@@ -698,20 +698,22 @@ export default function AttGoraSection({
     // The bank has gone quiet: the row opens its step, which has room to say what to check on a phone too.
     if (item.kind === 'unheard') {
       const { state } = item
-      const words = `row_payment_unheard_${state === 'second_signature_in_bank' ? 'second_signature' : state}` as const
+      const notFound = state === 'not_found' || state === 'not_found_unsigned'
+      const letGo = state === 'second_signature_let_go' || state === 'second_signature_let_go_not_found' || state === 'second_signature_let_go_seen'
+      const words = `row_payment_unheard_${notFound ? 'not_found' : letGo ? 'second_signature_let_go' : state === 'second_signature_in_bank' ? 'second_signature' : state}` as const
       const to = { count: item.payee_names.length, payee: item.payee_names[0] }
       const label = t(words, to)
       const key = `payments-unheard-${state}-${item.currency}`
       add({
         key,
         group: 'pay',
-        // Nobody has signed it, so no day of its own ever comes.
-        urgent: state === 'answer_lost',
+        // Nobody has signed it, so no day of its own ever comes; and one the bank does not find, or that must not be signed, may be paid twice any day.
+        urgent: state === 'answer_lost' || notFound || letGo,
         icon: ExclamationTriangleIcon,
         name: to.count === 1 ? to.payee : label,
         label,
-        hint: t(`${words}_hint`, { ...to, where: state === 'second_signature' ? 'here' : 'bank' }),
-        detail: t(`${words}_detail`, { ...to, date: formatDate(state === 'no_answer' ? item.answered_at : item.due_date) }),
+        hint: t(`${words}_hint`, { ...to, where: state === 'second_signature' ? 'here' : 'bank', lost: state === 'second_signature_let_go_not_found' ? 'yes' : state === 'second_signature_let_go_seen' ? 'seen' : 'no' }),
+        detail: t(`${words}_detail`, { ...to, signed: state === 'not_found' ? 'yes' : 'no', date: formatDate(state === 'no_answer' ? item.answered_at : item.due_date) }),
         href: hemHref('borja', key),
         stepGo: { label: t('row_payment_unheard_open'), href: PAYMENTS_PAGE_PATH },
         due: item.due_date,

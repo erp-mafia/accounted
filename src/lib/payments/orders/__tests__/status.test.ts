@@ -3,15 +3,18 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   BANK_ENDED_PROVIDER_STATUSES,
+  BANK_HELD_PAYMENT_ORDER_STATUSES,
   countsAsUsedBankPayment,
   canMovePaymentOrder,
   isCancelledWithoutTheBank,
   isBankConfirming,
   isKeptInStoppedSigning,
+  isNotFoundAtBank,
   isOpenPaymentOrder,
   OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES,
   PAYMENT_ORDER_STATUSES,
   PAYMENT_ORDER_TRANSITIONS,
+  seenAtBankAt,
   SIGNING_FINISHED_BATCH_STATUSES,
   type PaymentOrderStatus,
 } from '../status'
@@ -20,8 +23,8 @@ const MIGRATIONS = join(process.cwd(), 'supabase/migrations')
 const MIGRATION = readFileSync(join(MIGRATIONS, '20261010090000_payment_orders.sql'), 'utf8')
 
 /** The body the database runs: that of the newest migration that defines the function. */
-function lifecycleBody(): string {
-  const start = 'CREATE OR REPLACE FUNCTION public.enforce_payment_order_lifecycle()'
+function functionBody(signature: string): string {
+  const start = `CREATE OR REPLACE FUNCTION public.${signature}`
   const file = readdirSync(MIGRATIONS)
     .filter((f) => f.endsWith('.sql'))
     .sort()
@@ -30,6 +33,7 @@ function lifecycleBody(): string {
   const body = readFileSync(join(MIGRATIONS, file!), 'utf8').split(start)[1]!
   return body.slice(0, body.indexOf('\n$$;'))
 }
+const lifecycleBody = () => functionBody('enforce_payment_order_lifecycle()')
 
 /** The CASE arms of enforce_payment_order_lifecycle(): OLD.status -> allowed NEW.status list. */
 function transitionsFromSql(): Record<string, string[]> {
@@ -135,6 +139,44 @@ describe('isKeptInStoppedSigning', () => {
     expect(isKeptInStoppedSigning({ ...kept, provider_payment_id: null }, 'failed')).toBe(false)
     expect(isKeptInStoppedSigning({ ...kept, outcome_unknown_at: '2026-12-08T12:35:08Z' }, 'failed')).toBe(false)
     expect(isKeptInStoppedSigning({ ...kept, batch_id: null }, 'failed')).toBe(false)
+  })
+})
+
+describe('isNotFoundAtBank', () => {
+  const NOT_FOUND = '2026-12-18T14:00:00Z'
+  const lost = (overrides: Partial<Parameters<typeof seenAtBankAt>[0]> = {}) => ({
+    status: 'accepted', provider_payment_id: 'pay-1', provider_status_at: '2026-12-18T13:45:00Z', provider_not_found_at: NOT_FOUND, seen_at_bank_at: null, ...overrides,
+  })
+
+  it('is a payment the bank was given and has said since its last real answer that it does not find, signed or not', () => {
+    for (const status of PAYMENT_ORDER_STATUSES) {
+      expect(isNotFoundAtBank(lost({ status })), status).toBe(['submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted'].includes(status))
+    }
+    expect(isNotFoundAtBank(lost({ provider_status_at: null }))).toBe(true)
+  })
+
+  it('is not one the bank has answered about since, nor one it was never given or always found', () => {
+    for (const provider_status_at of [NOT_FOUND, '2026-12-18T14:00:00.001Z']) expect(isNotFoundAtBank(lost({ provider_status_at }))).toBe(false)
+    expect(isNotFoundAtBank(lost({ provider_payment_id: null }))).toBe(false)
+    expect(isNotFoundAtBank(lost({ provider_not_found_at: null }))).toBe(false)
+  })
+
+  it('is seen in the online bank once a person said so, until the bank loses it anew', () => {
+    const SEEN = '2026-12-19T08:00:00Z'
+    expect(seenAtBankAt(lost())).toBeNull()
+    expect(seenAtBankAt(lost({ seen_at_bank_at: SEEN }))).toBe(SEEN)
+    expect(seenAtBankAt(lost({ seen_at_bank_at: SEEN, provider_not_found_at: '2026-12-20T08:00:00Z' }))).toBeNull()
+    // Found by the bank since: there is nothing to have seen.
+    expect(seenAtBankAt(lost({ seen_at_bank_at: SEEN, provider_status_at: '2026-12-20T08:00:00Z' }))).toBeNull()
+  })
+
+  it('is the rule the database stops a second payment by: payments_not_found_at_bank()', () => {
+    const body = functionBody('payments_not_found_at_bank(p_company_id uuid)')
+    const held = body.match(/po\.status IN \(([^)]*)\)/)
+    expect([...(held?.[1] ?? '').matchAll(/'(\w+)'/g)].map((m) => m[1]).sort()).toEqual([...BANK_HELD_PAYMENT_ORDER_STATUSES].sort())
+    expect(body).toContain('po.provider_payment_id IS NOT NULL')
+    expect(body).toContain("po.provider_not_found_at > coalesce(po.provider_status_at, '-infinity')")
+    expect(body).toContain('coalesce(po.seen_at_bank_at >= po.provider_not_found_at, false)')
   })
 })
 

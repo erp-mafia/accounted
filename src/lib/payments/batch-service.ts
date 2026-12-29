@@ -31,6 +31,7 @@ import { ORE_TOLERANCE, roundOre, sumOre } from '@/lib/money'
 import { validateBankgiroNumber } from '@/lib/bankgiro/luhn'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { dbError } from '@/lib/errors/db-error'
+import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
 import { unlinkedVerifikat } from '@/lib/invoices/unlinked-verifikat'
 import { orgNumberKey } from '@/lib/invariants/org-number'
 import { SVEA_BANK_BICS } from '@/lib/payments/bank-account'
@@ -816,6 +817,9 @@ export async function createSupplierPaymentBatch(
   // debtor_snapshot and the item rows are not logged either; companyId,
   // batchId and the item count make the line greppable.
   if (error) {
+    // A refusal a trigger names in its HINT is the caller's to act on, by its
+    // code (the bank does not find a payment like one of these, 20261229072000).
+    if (hintedRefusalCode(error)) throw error
     log.error('create_supplier_payment_batch RPC failed', {
       companyId,
       batchId,

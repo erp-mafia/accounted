@@ -5,6 +5,7 @@ import {
   type SalaryPaymentFileError,
 } from '@/lib/salary/payment/build-payment-file'
 import { fileResponse } from '@/lib/api/file-response'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { SALARY_IN_BANK_PAYMENT_FILE_SV } from '@/lib/salary/payment/in-bank-payment'
 import { ANSWERED_SINCE_FILE_SV, CORRECTION_NOTHING_TO_PAY_SV, EARLIER_PAY_UNKNOWN_SV } from '@/lib/salary/payment/payable'
 import { validateBody } from '@/lib/api/validate'
@@ -45,6 +46,8 @@ function legacyError(result: SalaryPaymentFileError): NextResponse {
       return NextResponse.json({ error: result.details.message as string }, { status: 400 })
     case 'IN_BANK_PAYMENT':
       return NextResponse.json({ error: SALARY_IN_BANK_PAYMENT_FILE_SV }, { status: 409 })
+    case 'SAME_PAYMENT_NOT_FOUND_AT_BANK':
+      return NextResponse.json({ error: getErrorEntry(result.code)!.message_sv }, { status: 409 })
     case 'EARLIER_PAY_UNKNOWN':
       return NextResponse.json({ error: EARLIER_PAY_UNKNOWN_SV }, { status: 409 })
     case 'NOTHING_TO_PAY':

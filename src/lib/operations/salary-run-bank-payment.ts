@@ -91,6 +91,7 @@ export const salaryRunsPrepareBankPayment = defineOperation({
       'SALARY_RUN_BANK_PAYMENT_NOT_READY: the run is not approved, paid or booked yet (details.current_status).',
       'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED: the run is paid or booked, has a payment file or had a payment that did not go through. Send the request with ?stage=true: only the person approving the proposal in Accounted (Att göra) can confirm the net pay has not left another way, and an approval by API key is refused with the same code. The preview\'s confirmation_required says so beforehand.',
       'SALARY_RUN_EARLIER_PAY_UNKNOWN: a correction run whose earlier run was not paid in full by bank payments made here: one was refused, failed or cancelled, or there was none (details.employees). A person answers on the correction\'s page in Accounted how much of the salary each of them has received; an agent never does. preview.correction.open names earlier payments the bank has not carried out yet, which the correction counts as paid.',
+      'SAME_PAYMENT_NOT_FOUND_AT_BANK: the bank does not find an earlier payment of the same amount to one of the employees, of another run or of any other kind, and that money has probably left. Nothing is created. A person looks in the online bank and answers in Accounted (Betalningar, Hantera), then the same request goes through; no API call answers it, and a dry run does not check it.',
       'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_MISSING or _INVALID: an employee card lacks a usable clearing and account number (details.employees by name).',
       'SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY: nobody is left to pay. Every employee with a payout already has a bank payment (details.in_payment counts them), nobody has a payout, or a correction leaves no difference.',
       'PAYMENTS_UNAVAILABLE: bank payments are not switched on for the company. PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE: the account cannot pay (details.reason).',
@@ -136,6 +137,7 @@ export const salaryRunsPrepareBankPayment = defineOperation({
     'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_MISSING',
     'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
     'SALARY_RUN_BANK_PAYMENT_ALREADY_IN_PAYMENT',
+    'SAME_PAYMENT_NOT_FOUND_AT_BANK',
     'VALIDATION_ERROR',
   ],
   http: {

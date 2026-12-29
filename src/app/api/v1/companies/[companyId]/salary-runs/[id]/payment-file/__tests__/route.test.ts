@@ -595,6 +595,22 @@ describe('POST /salary-runs/:id/payment-file', () => {
     expect(stampCalls(calls)).toHaveLength(0)
   })
 
+  it('answers 409 and no file while the bank does not find a payment like one of the file', async () => {
+    const { supabase, calls } = makeRecordingSupabase(
+      happyTables({
+        salary_payment_files: { error: { code: '23514', message: 'the bank does not find a payment of the same amount to an employee of salary run', hint: 'same_payment_not_found_at_bank' } },
+      }),
+    )
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await paymentFile(makeRequest(URL), detailParams(COMPANY_ID, RUN_ID))
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error).toMatchObject({ code: 'SAME_PAYMENT_NOT_FOUND_AT_BANK', recovery_hint: expect.stringContaining('no API call does') })
+    expect(body.data).toBeUndefined()
+    expect(stampCalls(calls)).toHaveLength(0)
+  })
+
   it('honors a tax_withheld_override in the paid amount', async () => {
     mockServiceClient.mockReturnValue(
       makeRecordingSupabase(

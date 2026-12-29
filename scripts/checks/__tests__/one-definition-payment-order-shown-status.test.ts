@@ -15,6 +15,7 @@ describe('payment-order-shown-status', () => {
     'const label = t(`status_${bankPayment.status}`)',
     '{tb(`status_${listedStatus(order)}`)}',
     "order.signing_stopped ? tStatus('status_signing_stopped') : label",
+    "{order.not_found_at_bank && <Badge variant=\"warning\">{t('status_not_found_at_bank')}</Badge>}",
     "{held && <Badge variant=\"warning\">{tStatus('status_outcome_unknown')}</Badge>}",
   ])('catches %s', (line) => {
     expect(hits(line)).toBe(true)

@@ -114,6 +114,10 @@ export interface SkattekontoPaymentWarning {
    * finished.
    */
   pays_declaration?: boolean
+  /** For possible_duplicate, set only then: the bank does not find that payment (isNotFoundAtBank), which has probably left. */
+  not_found_at_bank?: boolean
+  /** For possible_duplicate, set only then: that payment may be signed, though the bank says that it is not (maybe-signed.ts). */
+  maybe_signed?: boolean
   /** For not_filed and possible_duplicate on a payment of several declarations: the declaration meant. */
   source?: 'vat_declaration' | 'agi'
   period?: string

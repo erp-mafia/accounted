@@ -216,7 +216,7 @@ export const EXECUTED_ORDER_SWEEP_DAYS = 14
  * settles one that was paid (ingest and the debit sweeps, which read no bank),
  * and the order keeps its status. Betalningar keeps saying since when the
  * bank has not answered (bankSilentSince), for a person to resolve, which the
- * same days allow (resolvePaymentOrder). Two weeks,
+ * same days allow when no bank can be asked (resolvePaymentOrder). Two weeks,
  * as long as an executed order is swept for its debit (EXECUTED_ORDER_SWEEP_DAYS).
  */
 export const UNANSWERED_READ_STOP_DAYS = EXECUTED_ORDER_SWEEP_DAYS
@@ -316,4 +316,61 @@ export function isBankConfirming(
     typeof batchStatus === 'string' &&
     SIGNING_FINISHED_BATCH_STATUSES.has(batchStatus)
   )
+}
+
+/**
+ * Whether a payment has every signature it needs, as far as is known here
+ * (bank_confirming: isBankConfirming). Of one the bank does not find it
+ * decides what is said: signed, it probably leaves all the same; else only if
+ * it was signed after all.
+ */
+export function isFullySigned(order: { status: PaymentOrderStatus | string; bank_confirming?: boolean }): boolean {
+  return order.status === 'accepted' || order.bank_confirming === true
+}
+
+/**
+ * What isNotFoundAtBank reads. Every key is required, so a read that leaves
+ * one out does not typecheck: it can never pass a payment the bank lost as one
+ * the bank holds.
+ */
+export interface NotFoundAtBankFields {
+  status: PaymentOrderStatus | string
+  provider_payment_id: string | null
+  provider_status_at: string | null
+  provider_not_found_at: string | null
+}
+
+/**
+ * The bank was given the payment and, since it last said where it stands,
+ * says that it does not find it (404). The money has probably left all the
+ * same, or leaves on the payment day: a bank has carried out signed payments
+ * it answered this about, every one of the cases known, and cannot say
+ * beforehand which way one goes. So the payment is not on its way, not
+ * stopped and not refused: a person looks in the online bank and says what it
+ * shows (resolvePaymentOrder). Until then
+ *   - every place that shows the payment says so, at once;
+ *   - what it pays stays covered by it, and no other payment of the same
+ *     amount to the same payee is made, by any door (the database refuses it:
+ *     migration 20261229072000).
+ *
+ * Whatever the bank: nothing about the answer is one bank's own. The bank's
+ * next answer about where the payment stands (provider_status_at) ends it by
+ * being newer. That it has received the payment is no such answer and is not
+ * written on one it did not find (readPaymentAtBank). The database has the same
+ * rule in payments_not_found_at_bank(), and a unit test holds the two together.
+ */
+export function isNotFoundAtBank(order: NotFoundAtBankFields): boolean {
+  if (!order.provider_payment_id || !order.provider_not_found_at) return false
+  if (!(BANK_HELD_PAYMENT_ORDER_STATUSES as readonly string[]).includes(order.status)) return false
+  return !order.provider_status_at || Date.parse(order.provider_not_found_at) > Date.parse(order.provider_status_at)
+}
+
+/**
+ * When a person found a payment the bank does not find in the online bank;
+ * null while nobody has looked, and once the bank has lost it anew since. Seen,
+ * it still covers what it pays, and holds up no other payment.
+ */
+export function seenAtBankAt(order: NotFoundAtBankFields & { seen_at_bank_at: string | null }): string | null {
+  if (!isNotFoundAtBank(order) || !order.seen_at_bank_at) return null
+  return Date.parse(order.seen_at_bank_at) >= Date.parse(order.provider_not_found_at as string) ? order.seen_at_bank_at : null
 }

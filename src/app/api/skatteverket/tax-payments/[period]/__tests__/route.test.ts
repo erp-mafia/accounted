@@ -156,6 +156,7 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
         amount: 24568,
         requested_execution_date: '2026-12-11',
         signed: true,
+        not_found_at_bank: false,
         pays_declaration: true,
       })
       expect(findCalls('payment_orders', 'eq')).toEqual([
@@ -201,6 +202,31 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
       expect(resolveDueDateMock).not.toHaveBeenCalled()
     })
 
+    it('says that the bank does not find the payment, which still pays the declaration', async () => {
+      const lost = { provider_payment_id: 'op-1', provider_status_at: '2026-11-24T19:00:00Z', provider_not_found_at: '2026-11-24T19:15:00Z' }
+      enqueue({ data: FILED })
+      enqueue({ data: SETTINGS })
+      enqueue({ data: [{ ...accepted('24568.00').data[0], ...lost }] })
+
+      const { body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await get('2026-11'))
+
+      expect(body.data.bank_payment).toMatchObject({ signed: true, pays_declaration: true, not_found_at_bank: true })
+      expect(body.data.bank_payment).not.toHaveProperty('maybe_signed')
+    })
+
+    it('says that one the bank reports unsigned may be signed, signed together with one the bank does not find', async () => {
+      const unsigned = { status: 'submitted', provider_payment_id: 'op-1', provider_status_at: '2026-11-24T19:00:00Z', provider_not_found_at: null }
+      enqueue({ data: FILED })
+      enqueue({ data: SETTINGS })
+      enqueue({ data: [{ ...accepted('24568.00').data[0], ...unsigned }] })
+      enqueue({ data: [] }) // payment_order_events: never signed again
+      enqueue({ data: [{ id: 'order-2', batch_id: 'batch-1', status: 'accepted', signed_at: null, provider_payment_id: 'op-2', provider_status_at: '2026-11-24T19:00:00Z', provider_not_found_at: '2026-11-24T19:15:00Z' }] })
+
+      const { body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await get('2026-11'))
+
+      expect(body.data.bank_payment).toMatchObject({ status: 'submitted', signed: true, pays_declaration: true, not_found_at_bank: false, maybe_signed: true })
+    })
+
     it('shows a larger payment of the same day without reading it as this declaration\'s', async () => {
       // The momsdeklaration due the same day, paid on its own: 60 000 kr.
       resolveDueDateMock.mockResolvedValue(DUE_DAY)
@@ -217,6 +243,7 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
         amount: 60000,
         requested_execution_date: '2026-12-11',
         signed: true,
+        not_found_at_bank: false,
         pays_declaration: false,
       })
       expect(resolveDueDateMock).toHaveBeenCalledWith(mockSupabase, 'company-1', '2026-12-14', '2026-11-24')
@@ -277,6 +304,7 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
         amount: 24568,
         requested_execution_date: '2026-12-14',
         signed: true,
+        not_found_at_bank: false,
         pays_declaration: true,
       })
       // The days read do not move with today.
@@ -302,6 +330,7 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
         amount: 24568,
         requested_execution_date: '2026-12-14',
         signed: true,
+        not_found_at_bank: false,
         pays_declaration: true,
       })
       expect(resolveDueDateMock).not.toHaveBeenCalled()
@@ -345,6 +374,7 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
         amount: 24568,
         requested_execution_date: '2026-12-11',
         signed: false,
+        not_found_at_bank: false,
         pays_declaration: false,
       })
     })
@@ -364,6 +394,7 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
         amount: 24568,
         requested_execution_date: '2026-12-11',
         signed: false,
+        not_found_at_bank: false,
         pays_declaration: false,
       })
     })
@@ -391,6 +422,7 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
           amount: 24568,
           requested_execution_date: '2026-12-11',
           signed: true,
+          not_found_at_bank: false,
           pays_declaration: true,
         })
       },
@@ -421,6 +453,7 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
         amount: 24568,
         requested_execution_date: '2026-12-11',
         signed: false,
+        not_found_at_bank: false,
         pays_declaration: false,
       })
     })
@@ -457,6 +490,7 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
         amount: 24568,
         requested_execution_date: '2026-12-14',
         signed: true,
+        not_found_at_bank: false,
         pays_declaration: true,
       })
     })
@@ -481,6 +515,7 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
         amount: 24568,
         requested_execution_date: '2026-12-14',
         signed: false,
+        not_found_at_bank: false,
         pays_declaration: false,
       })
     })

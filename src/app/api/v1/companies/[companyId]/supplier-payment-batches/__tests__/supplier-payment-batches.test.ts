@@ -621,6 +621,17 @@ describe('POST /supplier-payment-batches', () => {
     expect(res.status).toBe(409)
     expect((await res.json()).error.code).toBe('SI_BATCH_DUPLICATE_INVOICE')
   })
+
+  it('409 and no file when the bank does not find a payment like one of the file, with a person as the only way on', async () => {
+    mockServiceClient.mockReturnValue(
+      eligibleClient({
+        rpc: { error: { code: '23514', message: 'the bank does not find a payment of the same amount to the same payee', details: null, hint: 'same_payment_not_found_at_bank' } },
+      }),
+    )
+    const res = await post({ items: [{ supplier_invoice_id: INVOICE_A }] })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatchObject({ code: 'SAME_PAYMENT_NOT_FOUND_AT_BANK', recovery_hint: expect.stringContaining('no API call does') })
+  })
 })
 
 // ─────────────────────────────────────────────────────────────────

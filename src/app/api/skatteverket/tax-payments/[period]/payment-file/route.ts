@@ -39,6 +39,11 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
  * An unfiled declaration of a month in which another live run is also paid
  * out holds one run's totals: no file pays it (AGI_PAYMENT_PERIOD_CONFLICT,
  * crm#1768), and nothing is stamped.
+ *
+ * Nor is one given while the bank does not find a payment of the same amount to
+ * the skattekonto and nobody has looked for it (isNotFoundAtBank in
+ * lib/payments/orders/status.ts): the stamp is refused
+ * (SAME_PAYMENT_NOT_FOUND_AT_BANK), since that money has probably left.
  */
 export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
   'tax_payment.payment_file',
@@ -297,7 +302,10 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
     contentType = 'text/plain; charset=iso-8859-1'
   }
 
-  await supabase
+  // The database refuses the stamp of a file that may pay the tax twice, by the
+  // amounts the declaration then has: they are to be the file's, and no file is
+  // given without the stamp.
+  const { data: stamped, error: stampError } = await supabase
     .from('agi_declarations')
     .update({
       tax_payment_file_generated_at: new Date().toISOString(),
@@ -305,6 +313,17 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
     })
     .eq('id', agi.id)
     .eq('company_id', companyId)
+    .eq('total_tax', agi.total_tax)
+    .eq('total_avgifter', agi.total_avgifter)
+    .select('id')
+  if (stampError) throw stampError
+  if (stamped?.length !== 1) {
+    return errorResponseFromCode('AGI_GENERATION_CONFLICT', log, {
+      requestId,
+      messageSv: 'Arbetsgivardeklarationen för perioden ändrades medan betalfilen skapades. Ladda om och försök igen.',
+      messageEn: 'The employer declaration for the period changed while the payment file was made. Reload and try again.',
+    })
+  }
 
   // Buffer is not assignable to BodyInit under the strict build tsconfig
   // (Buffer<ArrayBufferLike>); the repo convention is a Uint8Array view.

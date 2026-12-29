@@ -242,6 +242,7 @@ describe('handOverSupplierInvoices', () => {
 
   it.each([
     [{ code: '23514', message: 'SI_HANDOFF_REFUSED', details: '{"reason":"in_bank_payment"}' }, 'in_bank_payment'],
+    [{ code: '23514', message: 'SI_HANDOFF_REFUSED', details: '{"reason":"same_payment_not_found_at_bank"}' }, 'same_payment_not_found_at_bank'],
     [{ code: '23505', message: 'duplicate key' }, 'at_payment_provider'],
     [{ code: '08006', message: 'connection lost' }, 'store_failed'],
   ])('sends nothing the database did not store: %o', async (error, reason) => {

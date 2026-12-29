@@ -307,6 +307,30 @@ describe('POST /api/supplier-invoices/payment-batches', () => {
     expect(body.error.code).toBe('SI_BATCH_DUPLICATE_INVOICE')
   })
 
+  it('makes no file (409) while the bank does not find a payment like one of it', async () => {
+    enqueueMany([
+      { data: companyRow },
+      { data: settingsRow },
+      ...payingAccountReads(),
+      { data: [invoiceRow()] },
+      { data: [] },
+      { data: [] }, // open bank payment orders: none
+      { data: null }, // attest policy: none
+      { error: { code: '23514', message: 'the bank does not find a payment of the same amount to the same payee', details: null, hint: 'same_payment_not_found_at_bank' } },
+    ])
+    const response = await createBatch(
+      createMockRequest('/api/supplier-invoices/payment-batches', {
+        method: 'POST',
+        body: { format: 'pain001', items: [{ supplier_invoice_id: UUID_A }] },
+      }),
+      { params: Promise.resolve({}) },
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error).toMatchObject({ code: 'SAME_PAYMENT_NOT_FOUND_AT_BANK', message: expect.stringContaining('internetbanken') })
+  })
+
   it('maps missing debtor details to SI_BATCH_DEBTOR_INCOMPLETE, naming the paying account (crm#1483)', async () => {
     // The primary has no IBAN and the company has another account, so the
     // settings IBAN (what invoices print) is not borrowed.
@@ -493,6 +517,23 @@ describe('GET /api/supplier-invoices/payment-batches/[id]/file', () => {
     const stamp = findCall('supplier_payment_batches', 'update')?.[0] as Record<string, unknown>
     expect(stamp.download_count).toBe(1)
     expect(stamp.file_generated_at).toBeTruthy()
+  })
+
+  it('serves no file while the bank does not find a payment like one of its own, whenever the file was made', async () => {
+    enqueueMany([
+      { data: batchRow() },
+      { data: [itemRow()] },
+      { data: null, error: { code: '23514', message: 'the bank does not find a payment of the same amount', hint: 'same_payment_not_found_at_bank' } },
+    ])
+    const response = await downloadFile(
+      createMockRequest(`/api/supplier-invoices/payment-batches/${BATCH_ID}/file`),
+      params(BATCH_ID),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(response)
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SAME_PAYMENT_NOT_FOUND_AT_BANK')
+    expect(body.error.message).toContain('Kolla i internetbanken')
+    expect(response.headers.get('Content-Disposition')).toBeNull()
   })
 
   it('serves a Svea Bank batch as the LB file in ISO 8859-1 bytes (crm#1424)', async () => {
