@@ -178,8 +178,8 @@ export interface PaymentOrder {
    */
   possible_duplicates?: SkattekontoPaymentWarning[]
   /**
-   * A payment that can still be signed: why the salary or the supplier invoice
-   * it pays looks paid already, said on its row and before it is signed
+   * A payment that can still be signed: why the salary, the supplier invoice or
+   * the tax it pays looks paid already, said on its row and before it is signed
    * (lib/payments/orders/looks-paid). Absent when nothing speaks for it, on
    * other payments and from servers before it.
    */
