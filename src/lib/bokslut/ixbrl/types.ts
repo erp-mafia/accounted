@@ -22,8 +22,9 @@ export type ConceptAmounts = Record<string, ConceptAmount>
 export interface FlerarsRow {
   /** Label for the column, e.g. "2025". */
   year: string
-  nettoomsattning: number
-  resultatEfterFinansiellaPoster: number
+  /** Null when the year's books could not be read: its cell is left empty. */
+  nettoomsattning: number | null
+  resultatEfterFinansiellaPoster: number | null
   /** Percent with one decimal, e.g. 35.5: null when not computable. */
   soliditetPct: number | null
   /** K3 only: balansomslutning (Tillgangar), whole SEK. Absent for K2. */

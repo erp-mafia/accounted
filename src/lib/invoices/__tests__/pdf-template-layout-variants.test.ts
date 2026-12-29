@@ -21,14 +21,13 @@ import { UpdateSettingsSchema } from '@/lib/api/schemas'
 import { GENERAL_SETTINGS_FIELDS, toSettingsResource } from '@/lib/operations/company-settings'
 import { InvoicePDF, brandingFromCompanySettings, type InvoicePdfInvoice } from '@/lib/invoices/pdf-template'
 import {
-  CENTRED_LOGO_SLOT_WIDTH_PT,
   CONTENT_WIDTH_PT,
   INVOICE_LAYOUT_SPECS,
   createStyles,
   resolveBranding,
   type InvoiceBranding,
 } from '@/lib/invoices/pdf/styles'
-import { PAGE_MARGIN_PT } from '@/lib/invoices/pdf/geometry'
+import { LOGO_SLOTS, PAGE_MARGIN_PT } from '@/lib/invoices/pdf/geometry'
 import { TABLE_ROW_CHROME_PT } from '@/lib/invoices/pdf/text-fit'
 import { makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
 import { pdfTextStrings } from '@/tests/pdf-text'
@@ -296,7 +295,7 @@ describe('the status stamp', () => {
           expect(struck.map((box) => box.text), where).toEqual([])
           if (layout === 'centered') {
             // In the logo row, right of the logo slot, with room for its tilt.
-            const slotRight = PAGE_MARGIN_PT + (CONTENT_WIDTH_PT + CENTRED_LOGO_SLOT_WIDTH_PT) / 2
+            const slotRight = PAGE_MARGIN_PT + (CONTENT_WIDTH_PT + LOGO_SLOTS.standard.centredWidth) / 2
             expect(stamp!.left, where).toBeGreaterThanOrEqual(slotRight + 2)
             expect(stamp!.bottom, where).toBeLessThanOrEqual(placed.find((box) => box.text === 'FAKTURA' || box.text === 'PROFORMAFAKTURA')!.top)
           }

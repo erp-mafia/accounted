@@ -261,8 +261,10 @@ export function renderFlerarsoversikt(
 ): string {
   if (rows.length === 0) return ''
   const tkr = opts.tkr === true
-  const amount = (concept: string, ctxId: string, value: number): string =>
-    tkr ? writer.moneyThousands(concept, ctxId, value) : writer.money(concept, ctxId, value)
+  const amount = (concept: string, ctxId: string, value: number | null): string => {
+    if (value === null) return ''
+    return tkr ? writer.moneyThousands(concept, ctxId, value) : writer.money(concept, ctxId, value)
+  }
   const header = el(
     'tr',
     {},

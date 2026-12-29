@@ -205,6 +205,29 @@ describe('previewSIEJob: an import', () => {
     expect(warnings).toContainEqual(expect.stringContaining('samma verifikationsnummer två gånger: A7'))
   })
 
+  describe('a voucher on an account without a target, which the import leaves out', () => {
+    const system = (number: string, date: string) =>
+      [`#VER A ${number} ${date} "System"`, '{', '#TRANS 0099 {} 50.00', '#TRANS 0099 {} -50.00', '}']
+    const say = async (content: string, options = OPTIONS, config: Books = {}) => (await books(config).preview(options, content)).validation.warnings
+
+    it('is named', async () => {
+      expect(await say([FILE, ...system('3', '20260306')].join('\n')))
+        .toContain('Verifikation A3 bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.')
+      expect(await say([FILE, ...system('3', '20260306'), ...system('4', '20260307')].join('\n')))
+        .toContain('2 verifikationer bokförs inte: A3, A4. De är på konton utan målkonto och ändrar inga saldon.')
+    })
+
+    it('is not mentioned when there is none, or when no vouchers are imported', async () => {
+      expect((await say(FILE)).join()).not.toContain('bokförs inte')
+      expect((await say([FILE, ...system('3', '20260306')].join('\n'), { ...OPTIONS, importTransactions: false })).join()).not.toContain('bokförs inte')
+    })
+
+    it('is not what a company lock date stops', async () => {
+      const content = [...HEAD, ...system('1', '20260105'), ...ver('2', '20260304', '100.00')].join('\n')
+      expect((await say(content, OPTIONS, { lockedThrough: '2026-01-31' })).join()).not.toContain('låst')
+    })
+  })
+
   it('warns when the file opens on other balances than last year closed on', async () => {
     expect((await books().preview()).validation.warnings).not.toContain('Ingående balans skiljer sig')
     vi.mocked(diagnoseOpeningBalanceContinuity).mockResolvedValueOnce({} as never)

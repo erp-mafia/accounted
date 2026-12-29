@@ -767,7 +767,7 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
   // Zone A's parts. Each layout arranges them (INVOICE_LAYOUT_SPECS); none
   // leaves one out, so every layout prints the same fields.
   const logoSlot = (
-    <View style={styles.logoSlot}>
+    <View style={logoUrl ? styles.logoSlot : styles.nameSlot}>
       {logoUrl ? (
         <Image src={logoUrl} style={styles.logo} />
       ) : (

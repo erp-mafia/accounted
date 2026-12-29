@@ -31,9 +31,9 @@ const LOGO_CACHE_TTL_MS = 5 * 60 * 1000
 const LOGO_CACHE_MAX = 50
 const logoDataUrlCache = new Map<string, { dataUrl: string; at: number }>()
 
-// The invoice draws the logo at up to 240pt by 80pt, so 600px keeps it crisp
-// while bounding the embedded base64 payload.
-const LOGO_MAX_PX = 600
+// The invoice draws a large logo at up to 290pt by 80pt, so 800px keeps it
+// crisp in print (about 200 dpi) while bounding the embedded base64 payload.
+const LOGO_MAX_PX = 800
 
 // Bound the logo fetch so a slow or oversized response can't hang or balloon an
 // invoice render. The upload route only ever writes Supabase `logos`-bucket
