@@ -44,6 +44,7 @@ import { MAX_FAILED_SAMPLES } from '../lib/document-import-run'
 import { ExecutionBudgetExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
 import { dbError } from '@/lib/errors/db-error'
 import { isOutage } from '@/lib/errors/outage'
+import { receiptImage } from '@/tests/fixtures/receipt-images'
 
 // The Bokio client is constructed but never called directly (the attachments
 // module is mocked), so a bare stub avoids touching real config/rate-limiter.
@@ -95,6 +96,9 @@ vi.mock('@/lib/core/documents/document-service', () => ({
   deleteDocument: vi.fn(),
   detectFileMagic: vi.fn(),
   isArchivedForOwnJournalEntry: vi.fn(),
+  // The content check is import-documents-file-types.test.ts's, against the real archive.
+  validateDocumentMagicBytes: () => null,
+  resolveStoredMimeType: (_bytes: ArrayBuffer, type: string | undefined) => type ?? null,
   ALLOWED_DOCUMENT_TYPES: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'],
 }))
 
@@ -2097,7 +2101,7 @@ describe('importProviderDocuments', () => {
     const supabase = wireBokio()
     // Bokio's uploads list says PNG but the actual bytes are a JPEG.
     mockFetchUploads.mockResolvedValue([{ ...UPLOAD, contentType: 'image/png' }] as never)
-    mockDetectMagic.mockReturnValue('image/jpeg')
+    mockDownload.mockResolvedValue({ bytes: receiptImage('jpeg'), contentType: 'application/octet-stream' })
 
     const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
 
