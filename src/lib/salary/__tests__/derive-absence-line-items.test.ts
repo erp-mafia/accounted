@@ -792,12 +792,18 @@ describe('deriveAbsenceLineItems: short_leave_rate = annual_hourly', () => {
 describe('deriveAbsenceLineItems: long_leave = calendar_after_five_workdays', () => {
   const calendar = policy({ long_leave: 'calendar_after_five_workdays' })
 
-  it('requires a five-day schedule and a complete deviation window', () => {
-    const periodDays = weekdayRows('2037-07-27', '2037-07-31', 'parental')
-    expect(() =>
-      deriveAbsenceLineItems(baseInput({ periodDays, periodStart: '2037-07-01', periodEnd: '2037-07-31', workdaysPerWeek: 4, calculationPolicy: calendar })),
-    ).toThrow('femdagarsvecka')
-    expect(() => deriveAbsenceLineItems(baseInput({ periodDays, calculationPolicy: calendar }))).toThrow('avvikelseperiod')
+  it('requires a five-day schedule for leave longer than five working days, and a complete deviation window', () => {
+    const shortWeek = { periodStart: '2037-07-01', periodEnd: '2037-07-31', workdaysPerWeek: 4, dailyDivisor: 17.33, calculationPolicy: calendar }
+    const long = weekdayRows('2037-07-20', '2037-07-31', 'parental')
+    expect(() => deriveAbsenceLineItems(baseInput({ ...shortWeek, periodDays: long }))).toThrow(AbsenceInputError)
+    expect(() => deriveAbsenceLineItems(baseInput({ ...shortWeek, periodDays: long }))).toThrow('femdagarsvecka')
+    // Nothing to deduct from: no convention prices anything.
+    expect(deriveAbsenceLineItems(baseInput({ ...shortWeek, periodDays: long, monthlySalary: 0 })).lineItems.map(li => Math.abs(li.amount))).toEqual([0])
+    const short = weekdayRows('2037-07-27', '2037-07-31', 'parental')
+    expect(deriveAbsenceLineItems(baseInput({ ...shortWeek, periodDays: short }))).toEqual(
+      deriveAbsenceLineItems(baseInput({ ...shortWeek, periodDays: short, calculationPolicy: undefined })),
+    )
+    expect(() => deriveAbsenceLineItems(baseInput({ periodDays: short, calculationPolicy: calendar }))).toThrow('avvikelseperiod')
   })
 
   it('judges the five-day threshold with the surrounding context, and leave_context caps it at the window end', () => {

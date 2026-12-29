@@ -618,6 +618,9 @@ function postedThenFailed(err: unknown): PartialCommitError | null {
 function caughtFailure(err: unknown, status: number): ExecutorResult {
   const partial = postedThenFailed(err)
   if (partial) throw partial
+  // Not answered here: the dispatcher hands the proposal back, so the accounts
+  // can be activated and the same approval given again.
+  if (err instanceof AccountsNotInChartError) throw err
   const refusal = thrownRefusal(err)
   const answer = refusal.errorCode ? refusal : { ...refusal, status }
   // The error's own text is for the log, the only place that still has it.

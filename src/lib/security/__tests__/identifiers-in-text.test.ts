@@ -20,6 +20,10 @@ describe('maskIdentifiersInText', () => {
     ['a plusgiro number in pairs', '47 89 23-4', '[plusgiro]'],
     ['a card number', '4111 1111 1111 1111', '[kortnummer]'],
     ['a card number with hyphens', '4111-1111-1111-1111', '[kortnummer]'],
+    ['an account number after its clearing number', '5012-3456789', '[nummer]'],
+    ['an account number of eight digits', '6000-12345678', '[nummer]'],
+    ['an account number after a five-digit clearing number', '83279-1234567', '[nummer]'],
+    ['a long account number, clearing number and all', '83279-1234567890', '[nummer]'],
     ['an OCR number', '4711000123456', '[nummer]'],
     ['an e-mail address', 'hyra@svensson.se', '[e-postadress]'],
     ['a Swedish mobile number', '070-123 45 67', '[telefonnummer]'],
@@ -40,8 +44,13 @@ describe('maskIdentifiersInText', () => {
     expect(maskIdentifiersInText(plain)).toBe(plain)
   })
 
+  it('takes no invoice number, period or amount for an account number', () => {
+    const plain = 'Faktura 2026-000123, 2026-0000123 och F-1042-1234567, avtal 4711-123456, avser 2026-11 12 500 kr, 2026-11-03'
+    expect(maskIdentifiersInText(plain)).toBe(plain)
+  })
+
   it('changes nothing when run twice', () => {
-    const once = maskIdentifiersInText('SE4550000000058398257466 556035-8672 hyra@svensson.se 070-123 45 67 4711000123456')
+    const once = maskIdentifiersInText('SE4550000000058398257466 556035-8672 hyra@svensson.se 070-123 45 67 4711000123456 5012-3456789')
     expect(maskIdentifiersInText(once)).toBe(once)
   })
 })

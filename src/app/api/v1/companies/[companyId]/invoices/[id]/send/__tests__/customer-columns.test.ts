@@ -1,8 +1,8 @@
 /**
- * POST /api/v1/companies/:companyId/invoices/:id/send names the customer
- * columns it reads, where every other door that renders an invoice reads the
- * whole row. A column that the PDF or the email reads and this route does not
- * name is printed as if the customer had none.
+ * POST /api/v1/companies/:companyId/invoices/:id/send names the invoice and
+ * customer columns it reads, where every other door that renders an invoice
+ * reads the whole row. A column that the PDF or the email reads and this route
+ * does not name is printed as if the invoice or the customer had none.
  *
  * The real templates, on the row as PostgREST answers it: the named columns
  * and no others.
@@ -41,7 +41,8 @@ vi.mock('@/lib/invoices/invoice-as-read', async (importOriginal) => ({
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { createTableMockSupabase, makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
 import { pdfTextStrings } from '@/tests/pdf-text'
-import type { Customer, CustomerType } from '@/types'
+import { rowAsSelected } from '@/tests/row-as-selected'
+import type { Customer, CustomerType, Invoice } from '@/types'
 import { POST as sendInvoice } from '../route'
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -60,10 +61,15 @@ const draft = {
   items: [{ id: 'iiiiiiii-iiii-4iii-8iii-iiiiiiiiiiii', sort_order: 0, description: 'Consulting', quantity: 1, unit: 'st', unit_price: 10000, line_total: 10000, vat_rate: 25, vat_amount: 2500 }],
 }
 // Kontantmetoden: nothing is booked at issue.
-const settings = makeCompanySettings({ company_name: 'Test AB', accounting_method: 'cash', bankgiro: '5050-1055' })
+const settings = makeCompanySettings({
+  company_name: 'Test AB',
+  accounting_method: 'cash',
+  bankgiro: '5050-1055',
+  invoice_late_fee_text: 'Late payments bear interest under the Swedish Interest Act.',
+})
 
 /** Send the draft: what left, and the customer columns that were read without being named. */
-async function send(overrides: Partial<Customer> = {}) {
+async function send(overrides: Partial<Customer> = {}, invoice: Partial<Invoice> = {}) {
   const unnamed = new Set<string>()
   const stored = { ...customer, ...overrides }
   const mock = createTableMockSupabase({
@@ -73,7 +79,7 @@ async function send(overrides: Partial<Customer> = {}) {
       const select = String(chain.find((call) => call.method === 'select')?.args[0] ?? '')
       const named = /customer:customers\(([^)]*)\)/.exec(select)?.[1].split(', ') ?? []
       const row = {
-        ...draft,
+        ...rowAsSelected(chain, { ...draft, ...invoice }),
         customer: new Proxy(stored, {
           get(columns, column) {
             if (!(column in columns) || named.includes(String(column))) return Reflect.get(columns, column)
@@ -116,4 +122,19 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send, the customer it p
       expect((await send({ customer_type })).unnamed).toEqual([])
     },
   )
+})
+
+describe('POST /api/v1/companies/:companyId/invoices/:id/send, the invoice it prints', () => {
+  it('states where the goods go', async () => {
+    const sent = await send({}, {
+      delivery_address: { name: 'Warehouse', address_line1: 'Hamngatan 2', postal_code: '111 47', city: 'Stockholm', country: 'SE' } as never,
+    })
+
+    expect(sent.pdf).toContain('Hamngatan 2')
+  })
+
+  it('states no dröjsmålsränta on a räntefaktura (räntelagen 4 §)', async () => {
+    expect((await send()).pdf).toContain('Late payments bear interest')
+    expect((await send({}, { is_late_interest_invoice: true })).pdf).not.toContain('Late payments bear interest')
+  })
 })

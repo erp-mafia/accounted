@@ -1135,10 +1135,16 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send', () => {
   })
 
   it('dry-run leaves out what is read for the PDF and the issue step only', async () => {
+    const forThePdfOnly = {
+      deduction_personnummer_encrypted: 'ciphertext',
+      autogiro_payer_number: '556677',
+      delivery_address: { address_line1: 'Hamngatan 2' },
+      is_late_interest_invoice: false,
+    }
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        invoices: { data: { ...DRAFT_INVOICE, deduction_personnummer_encrypted: 'ciphertext', autogiro_payer_number: '556677' }, error: null },
+        invoices: { data: { ...DRAFT_INVOICE, ...forThePdfOnly }, error: null },
         company_settings: { data: COMPANY_SETTINGS, error: null },
       }).supabase,
     )
@@ -1151,8 +1157,7 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send', () => {
     expect(res.status).toBe(200)
     const { preview } = (await res.json()).data
     expect(preview).toMatchObject({ id: INVOICE_ID, total: DRAFT_INVOICE.total })
-    expect(preview).not.toHaveProperty('deduction_personnummer_encrypted')
-    expect(preview).not.toHaveProperty('autogiro_payer_number')
+    for (const column of Object.keys(forThePdfOnly)) expect(preview).not.toHaveProperty(column)
   })
 
   it('rejects credit notes (credited_invoice_id set) with VALIDATION_ERROR', async () => {

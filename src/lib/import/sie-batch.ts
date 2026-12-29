@@ -314,6 +314,16 @@ export function sieBatchYearOpenedOff(result: Pick<ImportResult, 'details'>): bo
   return (result.details?.openingBalanceDifferences?.length ?? 0) > 0
 }
 
+/**
+ * Whether a finished year's opening balance could not be compared with its
+ * file's (openingBalanceNotComparedNotice): whether it opened off is not
+ * known, so the run stops there too. A result that was not moved would else
+ * be moved with the next year's as one.
+ */
+export function sieBatchYearNotCompared(result: Pick<ImportResult, 'notices'>): boolean {
+  return (result.notices ?? []).some((notice) => notice.code === 'sie_ib_not_compared')
+}
+
 /** Every file's parser warnings, each led by the file it is in. */
 export function sieBatchIssues(ordered: SIEBatchFile[]): ParseIssue[] {
   return ordered.flatMap((file) =>

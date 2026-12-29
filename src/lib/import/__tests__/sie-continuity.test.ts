@@ -424,7 +424,7 @@ describe('diagnoseCarriedForwardDifferences', () => {
       MAPPINGS,
     )
 
-    expect(differences!.map((row) => [row.account, row.difference])).toEqual([
+    expect(differences.map((row) => [row.account, row.difference])).toEqual([
       ['1730', -500],
       ['2990', 500],
     ])
@@ -448,12 +448,12 @@ describe('diagnoseCarriedForwardDifferences', () => {
     expect(supabase.rpc).not.toHaveBeenCalled()
   })
 
-  it('costs the notice, not the import, when the read fails', async () => {
+  it('throws when the read fails: no answer is not no difference', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([{ error: { message: 'boom' } }])
     await expect(
       diagnoseCarriedForwardDifferences(supabase as never, 'company-1', '2019-01-01', [{ account: '1930', amount: 1 }], MAPPINGS),
-    ).resolves.toBeNull()
+    ).rejects.toThrow('boom')
   })
 })
 

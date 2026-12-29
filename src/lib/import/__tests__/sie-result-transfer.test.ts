@@ -14,7 +14,7 @@ vi.mock('@/lib/core/bookkeeping/result-appropriation-service', async (importOrig
 vi.mock('@/lib/bookkeeping/entry-lines', () => ({ fetchEntryLines: vi.fn() }))
 
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
-import { bookFileResultTransfer, resultTransferNotice } from '../sie-result-transfer'
+import { bookFileResultTransfer, ResultTransferNotBookedError, resultTransferNotice } from '../sie-result-transfer'
 import { fileResultTransfer } from '../sie-result-transfer-shape'
 
 /**
@@ -207,10 +207,28 @@ describe('bookFileResultTransfer', () => {
     expect(actorWhilePosting).toBeUndefined()
   })
 
-  it('never throws: a refused posting leaves the differences to the warning', async () => {
-    service.post.mockRejectedValue(new Error('Accounts not in chart: 2091'))
+  it('says what is not moved when the posting is refused', async () => {
+    service.post.mockRejectedValue(new Error('down'))
 
-    expect(await bookFileResultTransfer(supabase, input(PROFIT_ON_2091))).toBeNull()
+    const failure = await bookFileResultTransfer(supabase, input(PROFIT_ON_2091)).catch((err) => err)
+
+    expect(failure).toBeInstanceOf(ResultTransferNotBookedError)
+    expect(failure).toMatchObject({ message: 'down', moved: { from: '2099', to: '2091', amount: 48211.37 } })
+  })
+
+  // The year may hold another omföring already: to call this one missing would have it booked twice.
+  it.each([
+    ['the company\'s form', () => mock.setTable('companies', { error: { message: 'down' } })],
+    ['the year\'s omföringar', () => vi.mocked(fetchEntryLines).mockRejectedValue(new Error('down'))],
+    ['the year-end\'s plan', () => service.plan.mockRejectedValue(new Error('down'))],
+  ])('does not say that it is missing when %s cannot be read', async (_what, fail) => {
+    fail()
+
+    const failure = await bookFileResultTransfer(supabase, input(PROFIT_ON_2091)).catch((err) => err)
+
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure).not.toBeInstanceOf(ResultTransferNotBookedError)
+    expect(service.post).not.toHaveBeenCalled()
   })
 })
 
