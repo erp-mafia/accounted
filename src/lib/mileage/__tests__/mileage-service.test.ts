@@ -573,6 +573,7 @@ describe('bookMileagePeriod', () => {
 
   it.each([
     ['may be posted: the claim stays', undefined, false],
+    ['lost its connection: the claim stays', 'PGRST001', false],
     ['was refused by the database: the claim is released', '57014', true],
   ])('a commit that %s', async (_what, pgCode, released) => {
     vi.mocked(fetchAllRows).mockResolvedValue([trip({ id: 't1' })])
