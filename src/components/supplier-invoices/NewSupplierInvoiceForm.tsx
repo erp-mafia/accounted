@@ -107,6 +107,7 @@ import { VatRateCell, RcRateSelect, RegistrationRateSelect, AmountCell } from '@
 import { PurchaseRegistrationField } from '@/components/supplier-invoices/PurchaseRegistrationField'
 import { useSupplierInvoiceData } from '@/components/supplier-invoices/use-supplier-invoice-data'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
+import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
 import { isInvoiceTypeEnabled } from '@/lib/invoices/invoice-type-toggles'
 import { accountAfterInvoiceWords, ownRowAccrual, useInboxPrefill, type InboxItemData } from '@/components/supplier-invoices/use-inbox-prefill'
 import { accrualFrameworkOf, accrualThresholdSek } from '@/components/bookkeeping/accrual-k2-hint'
@@ -1111,7 +1112,7 @@ export default function NewSupplierInvoiceForm({
     ;(async () => {
       try {
         const url = `/api/currency/rate?currency=${watchedCurrency}${
-          watchedInvoiceDate ? `&date=${watchedInvoiceDate}` : ''
+          watchedInvoiceDate ? `&date=${invoiceRateDay({ invoice_date: watchedInvoiceDate })}` : ''
         }`
         const res = await fetch(url)
         if (!res.ok) return
