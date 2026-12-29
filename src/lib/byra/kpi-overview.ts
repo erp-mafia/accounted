@@ -5,12 +5,13 @@
  * cross-membership READ that RLS already allows via user_company_ids().
  * Per client company the numbers come from the get_kpi_report_aggregates
  * RPC (SECURITY INVOKER, one SQL pass per fiscal period; the same fast
- * path the in-company KPI route uses), so nothing here scans journal
- * lines through PostgREST.
+ * path the in-company KPI route uses), so nothing here scans a year's
+ * journal lines through PostgREST.
  *
- * One RPC call per (company, fiscal period): with the byrå scale this is
- * designed for (~10 clients, 1-2 periods per range) that is a couple of
- * dozen parallel round trips. Past ~15 clients the right move is a new
+ * One RPC call per (company, fiscal period), and for a current year that
+ * points at no IB verifikat what it opens on (fetchKpiLedger): with the byrå
+ * scale this is designed for (~10 clients, 1-2 periods per range) that is a
+ * couple of dozen round trips. Past ~15 clients the right move is a new
  * RPC taking uuid[] (see DECISIONS.md).
  */
 
@@ -25,7 +26,7 @@ import {
 import type { ClientDeadline } from '@/lib/clients/aggregate'
 import {
   fetchKpiAggregates,
-  buildOpeningBalances,
+  fetchKpiLedger,
   buildTrialBalanceRows,
 } from '@/lib/reports/kpi-aggregates'
 import { calculateCashPosition, calculateVatLiability } from '@/lib/reports/kpi'
@@ -129,31 +130,20 @@ async function fetchCompanyNumbers(
     return { ...FAILED_NUMBERS, failed: false }
   }
 
-  const [aggEntries, priorResult] = await Promise.all([
+  // Only the current year's balances are shown; of the others the months
+  // alone are read, and an IB verifikat has no result accounts.
+  const [ledger, others] = await Promise.all([
+    current ? fetchKpiLedger(supabase, companyId, current) : null,
     Promise.all(
-      [...needed.values()].map(async (period) => ({
-        period,
-        agg: await fetchKpiAggregates(
-          supabase,
-          companyId,
-          period.id,
-          period.opening_balance_entry_id,
-        ),
-      })),
+      [...needed.values()]
+        .filter((period) => period.id !== current?.id)
+        .map(async (period) => ({
+          period,
+          agg: await fetchKpiAggregates(supabase, companyId, period.id, period.opening_balance_entry_id),
+        })),
     ),
-    // Opening balances without an OB entry fall back to the server-side
-    // prior-period aggregate, exactly like the in-company KPI route.
-    current && !current.opening_balance_entry_id
-      ? supabase.rpc('compute_prior_opening_balances', {
-          p_company_id: companyId,
-          p_period_start: current.period_start,
-        })
-      : Promise.resolve(null),
   ])
-
-  if (priorResult?.error) {
-    throw new Error(priorResult.error.message)
-  }
+  const aggEntries = current && ledger ? [{ period: current, agg: ledger.agg }, ...others] : others
 
   const inRangeIds = new Set(inRange.map((p) => p.id))
   const buckets: MonthBucket[] = []
@@ -168,13 +158,8 @@ async function fetchCompanyNumbers(
 
   let cash = 0
   let vatLiability = 0
-  if (current) {
-    const currentAgg = aggEntries.find((e) => e.period.id === current.id)!.agg
-    const openingBalances = buildOpeningBalances(
-      currentAgg,
-      current.opening_balance_entry_id ? null : (priorResult?.data ?? []),
-    )
-    const tbRows = buildTrialBalanceRows(openingBalances, currentAgg.tb, new Map())
+  if (ledger) {
+    const tbRows = buildTrialBalanceRows(ledger.openingBalances, ledger.agg.tb, new Map())
     cash = calculateCashPosition(tbRows)
     vatLiability = calculateVatLiability(tbRows)
   }

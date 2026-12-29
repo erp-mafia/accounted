@@ -178,14 +178,18 @@ const SEK_ONLY_ROWS = [
   }),
 ]
 
-/** Queue the six responses the hot path consumes after the fiscal period. */
-function enqueueHotPath(supplierRows: unknown[]) {
-  enqueue({ data: aggPayload() }) // rpc get_kpi_report_aggregates
-  enqueue({ data: [] }) // rpc compute_prior_opening_balances
+/** Queue what the hot path reads after a fiscal period without a linked IB, in the order it asks. */
+function enqueueHotPath(
+  supplierRows: unknown[],
+  { prior = [], prefs = null, paid = { invoice_count: 0, total_days: 0 } }: { prior?: unknown[]; prefs?: unknown; paid?: unknown } = {}
+) {
+  enqueue({ data: [] }) // journal_entries: no IB verifikat the period does not point at
   enqueue({ data: CHART }) // chart_of_accounts
-  enqueue({ data: null }) // extension_data prefs
-  enqueue({ data: { invoice_count: 0, total_days: 0 } }) // rpc get_paid_invoice_days
+  enqueue({ data: prefs }) // extension_data prefs
+  enqueue({ data: paid }) // rpc get_paid_invoice_days
   enqueue({ data: supplierRows }) // rpc get_kpi_supplier_invoices
+  enqueue({ data: prior }) // rpc compute_prior_opening_balances
+  enqueue({ data: aggPayload() }) // rpc get_kpi_report_aggregates
 }
 
 function kpiRequest(searchParams: Record<string, string> = { period_id: 'period-1' }) {
@@ -232,12 +236,7 @@ describe('GET /api/reports/kpi', () => {
 
   it('happy path: builds the full KPI report from one aggregate round trip', async () => {
     enqueue({ data: makePeriod() }) // fiscal_periods
-    enqueue({ data: aggPayload() }) // rpc get_kpi_report_aggregates
-    enqueue({ data: [{ account_number: '1930', debit: 5000, credit: 0 }] }) // rpc compute_prior_opening_balances
-    enqueue({ data: CHART }) // chart_of_accounts
-    enqueue({ data: null }) // extension_data prefs (no row)
-    enqueue({ data: PAID_INVOICE_DAYS }) // rpc get_paid_invoice_days
-    enqueue({ data: SUPPLIER_ROWS }) // rpc get_kpi_supplier_invoices
+    enqueueHotPath(SUPPLIER_ROWS, { prior: [{ account_number: '1930', debit: 5000, credit: 0 }], paid: PAID_INVOICE_DAYS })
 
     const res = await GET(kpiRequest(), noParams)
     const { status, body } = await parseJsonResponse<{ data: KPIReport }>(res)
@@ -333,12 +332,7 @@ describe('GET /api/reports/kpi', () => {
 
   it('reads the same account overrides, as-of receivables and period payments as the MCP tool', async () => {
     enqueue({ data: makePeriod() }) // fiscal_periods
-    enqueue({ data: aggPayload() }) // rpc get_kpi_report_aggregates
-    enqueue({ data: [] }) // rpc compute_prior_opening_balances
-    enqueue({ data: CHART }) // chart_of_accounts
-    enqueue({ data: { value: { accountOverrides: { cashPosition: ['1940'] } } } }) // prefs
-    enqueue({ data: PAID_INVOICE_DAYS }) // rpc get_paid_invoice_days
-    enqueue({ data: [] }) // rpc get_kpi_supplier_invoices
+    enqueueHotPath([], { prefs: { value: { accountOverrides: { cashPosition: ['1940'] } } }, paid: PAID_INVOICE_DAYS })
 
     const res = await GET(kpiRequest(), noParams)
     const { status, body } = await parseJsonResponse<{ data: KPIReport }>(res)
@@ -554,7 +548,7 @@ describe('GET /api/reports/kpi', () => {
   })
 
   it('returns 500 when the aggregates RPC fails', async () => {
-    enqueue({ data: makePeriod() }) // fiscal_periods
+    enqueue({ data: makePeriod({ opening_balance_entry_id: 'ob-1' }) }) // fiscal_periods
     enqueue({ data: null, error: { message: 'connection reset' } }) // rpc get_kpi_report_aggregates
 
     const res = await GET(kpiRequest(), noParams)
