@@ -33,7 +33,7 @@
  *     IBAN;
  *   - the first save of a connection, before any of its accounts has a row,
  *     makes the account chosen onto a card ledger a card
- *     (20261229061500_bank_card_chosen_at_connect): an owner's session and
+ *     (20261229160300_bank_card_chosen_at_connect): an owner's session and
  *     the service role can, a member's cannot.
  */
 import { randomUUID } from 'node:crypto'
