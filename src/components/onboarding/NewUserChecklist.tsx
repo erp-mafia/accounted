@@ -388,7 +388,10 @@ export default function NewUserChecklist({
         : t('step_books_move_file_any')
   const dismiss = () =>
     void persist({ dismissed: true }, 'dismiss').then((updated) => {
-      if (updated) captureSetup('onboarding_setup_dismissed', {})
+      if (!updated) return
+      captureSetup('onboarding_setup_dismissed', {})
+      // The blocks below that waited for the steps are read now: they are the way to connect from here on.
+      router.refresh()
     })
 
   const activeStep = !step1Done ? 1 : !step2Done ? 2 : !step3Done ? 3 : !step4Done ? 4 : 5

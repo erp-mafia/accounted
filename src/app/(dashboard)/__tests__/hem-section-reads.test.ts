@@ -24,7 +24,7 @@ vi.mock('react', async (importOriginal) => ({
 }))
 
 const SERVICE_CLIENT = vi.hoisted(() => ({ role: 'service' }))
-const request = vi.hoisted(() => ({ supabase: null as unknown, role: 'owner', settings: {} as Record<string, unknown> }))
+const request = vi.hoisted(() => ({ supabase: null as unknown, role: 'owner', settings: {} as Record<string, unknown> | null }))
 const reads = vi.hoisted(() => ({
   readAiConnection: vi.fn(),
   readFirstTaskClient: vi.fn(),
@@ -237,6 +237,60 @@ describe('what Hem reads reaches what shows it', () => {
     reads.overviewEnabled.mockReturnValue(true)
     db.setTable('user_preferences', { data: null, error: { message: 'timeout', code: '57014' } })
     expect((await panes()).props.overview).toMatchObject({ unread: true, pages: [], choice: { on: ['bank', 'result', 'deadlines', 'tax_account'] } })
+  })
+
+  describe('what the overview offers a company with nothing connected', () => {
+    const overview = async (setupOpen: boolean) => {
+      reads.overviewEnabled.mockReturnValue(true)
+      reads.loadAiClientsBoundTo.mockResolvedValue([])
+      // Nothing booked, imported or connected.
+      request.supabase = createRowsMockSupabase(withImportedEntries({ journal_entries: [], sie_imports: [], transactions: [], bank_connections: [], skatteverket_tokens: [], user_preferences: [] })).supabase
+      const { sections } = await freshRequest()
+      const { props } = (await sections.HemPanesSection({ companyId: 'company-1', userId: 'user-1', now: new Date('2026-12-11T08:00:00Z'), setupOpen })) as ReactElement<{ overview: Record<string, unknown> }>
+      const [[ids, { offers }]] = reads.hemBlockNodes.mock.calls as unknown as [[string[], { offers: unknown }]]
+      return { overview: props.overview, ids, offers }
+    }
+    const NOTHING = { bank: null, books: null, skatteverket: null }
+
+    it('has each empty block connect what fills it once Kom igång is closed', async () => {
+      request.settings = { initial_setup_path: 'bank', initial_setup_completed_at: '2026-11-01T08:00:00Z' }
+      const { overview: shown, ids, offers } = await overview(false)
+      expect(ids).toEqual(['bank', 'result', 'deadlines', 'tax_account'])
+      expect(offers).toEqual({ bank: { state: { kind: 'none' } }, books: { setupCompleted: true }, skatteverket: { ombudEnabled: false, ombudWaiting: false } })
+      expect(shown).toMatchObject({ waiting: [], connects: { bank: true, tax_account: true } })
+    })
+
+    it('does not ask a new business for old books', async () => {
+      request.settings = { initial_setup_path: 'fresh', initial_setup_dismissed_at: '2026-11-01T08:00:00Z' }
+      expect((await overview(false)).offers).toMatchObject({ books: null, bank: { state: { kind: 'none' } } })
+    })
+
+    it('does not ask for old books when the answer about them could not be read', async () => {
+      request.settings = null
+      expect((await overview(false)).offers).toMatchObject({ books: null })
+    })
+
+    it('holds the empty blocks back while Kom igång is open: its steps connect the same things', async () => {
+      const { overview: shown, ids, offers } = await overview(true)
+      expect(ids).toEqual(['deadlines'])
+      expect(offers).toEqual(NOTHING)
+      expect(shown).toMatchObject({ waiting: ['bank', 'result', 'tax_account'], connects: { bank: false, tax_account: false } })
+    })
+
+    it.each([true, false])('offers a read-only member nothing, and shows the blocks as they are (Kom igång open: %s)', async (setupOpen) => {
+      request.role = 'viewer'
+      const { overview: shown, ids, offers } = await overview(setupOpen)
+      expect(ids).toHaveLength(4)
+      expect(offers).toEqual(NOTHING)
+      expect(shown).toMatchObject({ waiting: [], connects: { bank: false, tax_account: false } })
+    })
+  })
+
+  it('offers no bank or Skatteverket when they are connected, or when the bank could not be read', async () => {
+    reads.overviewEnabled.mockReturnValue(true)
+    db.setTable('skatteverket_tokens', { count: 1 })
+    db.setTable('bank_connections', { data: null, error: { message: 'timeout', code: '57014' } })
+    expect((await panes()).props.overview).toMatchObject({ connects: { bank: false, tax_account: false } })
   })
 
   it('does not wait for the next deadline, which it has as a block', async () => {

@@ -265,6 +265,7 @@ export async function buildCanonicalAnnualReport(
     stage: options.stage ?? 'draft',
     todayIso: options.todayIso,
     shareRegister,
+    previousYearMissing: built.overviewYears?.previous_year_missing,
   })
 
   let ixbrl = null
