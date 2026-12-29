@@ -25,6 +25,18 @@ describe('import steps on the shared dropzone', () => {
     expect(src).not.toContain('type="file"')
   })
 
+  // The step's own check turned such a file away without a word.
+  it.each([
+    'components/import/BankFileUploadStep.tsx',
+    'components/import/SkattekontoFileUploadStep.tsx',
+    'components/import/OpeningBalanceUploadStep.tsx',
+    'components/import/RegisterUploadStep.tsx',
+  ])('%s leaves a file of another type to the dropzone, which says so', (rel) => {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8')
+    expect(src).toMatch(/<FileDropzone[^>]*extensions=/)
+    expect(src).not.toMatch(/\.name\.(split|toLowerCase|endsWith)/)
+  })
+
   it('the SIE step leaves the accept attribute off (Safari greys out .sie files)', () => {
     const src = fs.readFileSync(path.join(root, 'components/import/SIEUploadStep.tsx'), 'utf8')
     const zone = src.slice(src.indexOf('<FileDropzone'), src.indexOf('>', src.indexOf('<FileDropzone')))

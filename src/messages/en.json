@@ -92,6 +92,7 @@
     "document_open_failed_title": "Could not open the document",
     "document_open_popup_blocked": "Allow pop-up windows for {app} in the browser and try again.",
     "one_file_at_a_time": "Drop one file at a time.",
+    "file_type_not_taken": "Unsupported file type. Choose a file ending in {extensions}.",
     "ai_filled_title": "The value was filled in by AI from the document"
   },
   "nav": {
