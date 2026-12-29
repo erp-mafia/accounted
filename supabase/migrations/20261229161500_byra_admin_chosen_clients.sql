@@ -10,8 +10,9 @@
 --      member who becomes admin keeps the chosen companies.
 --   2. set_team_member_companies() takes an admin, whose rows carry the
 --      company role admin. Setting a limit also revokes the pending
---      invitations the person sent that give more than it, and takes back the
---      team role the signup list promises their address.
+--      invitations the person sent that give more than it, to the team or to
+--      one client they no longer reach, and takes back the team role the
+--      signup list promises their address.
 --   3. Running the byrå means owner, or admin who reaches every company.
 --      A limited admin is a member in everything that spans the byrå's
 --      clients: user_is_team_admin() (writes to team_members, team_invitations
@@ -124,7 +125,8 @@ BEGIN
   UPDATE public.team_members SET all_companies = false
   WHERE id = v_member.id AND all_companies;
 
-  -- Two ways around the limit go with it. An invitation the person sent that
+  -- Two ways around the limit go with it (a third below, after the rows have
+  -- moved). An invitation to the team that the person sent and that
   -- gives more than they now reach: accepted by an address of their own, it
   -- would open every client.
   UPDATE public.team_invitations i SET status = 'revoked'
@@ -162,6 +164,21 @@ BEGIN
     'team'
   FROM unnest(p_company_ids) AS chosen(id)
   ON CONFLICT (company_id, user_id) DO NOTHING;
+
+  -- The third way around the limit, once the rows say what the person still
+  -- reaches: an invitation they sent to one client they no longer do. It makes
+  -- whoever accepts it a direct member there, which no later limit removes.
+  UPDATE public.company_invitations i SET status = 'revoked'
+  FROM public.companies c
+  WHERE c.id = i.company_id
+    AND c.team_id = v_member.team_id
+    AND i.invited_by = v_member.user_id
+    AND i.status = 'pending'
+    AND NOT EXISTS (
+      SELECT 1 FROM public.company_members cm
+      WHERE cm.company_id = i.company_id
+        AND cm.user_id = v_member.user_id
+    );
 END;
 $$;
 

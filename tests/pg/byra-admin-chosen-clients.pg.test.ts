@@ -254,6 +254,50 @@ describe('only an owner lifts or sets the limit of an admin', () => {
     expect(revoked.rows.map((r) => r.status)).toEqual(['revoked', 'revoked', 'revoked'])
   })
 
+  it('nor do invitations they sent to one client: those to a client they no longer reach are revoked', async () => {
+    const b = await seedByra()
+    await setCompanies(b.limitedRow, null)
+    // A client of the byrå where the customer has added them directly: the limit leaves that membership.
+    const direct = await insertClient(b.teamId)
+    await getPool().query(`UPDATE public.company_members SET source = 'direct' WHERE company_id = $1 AND user_id = $2`, [
+      direct,
+      b.limitedId,
+    ])
+    // A company outside the byrå has nothing to do with the choice.
+    const customer = await insertAuthUser()
+    const outside = randomUUID()
+    await getPool().query(
+      `INSERT INTO public.companies (id, name, entity_type, created_by) VALUES ($1, 'Eget AB', 'aktiebolag', $2)`,
+      [outside, customer],
+    )
+    const invite = async (companyId: string, invitedBy: string) => {
+      const { rows } = await getPool().query<{ id: string }>(
+        `INSERT INTO public.company_invitations (company_id, email, role, token_hash, invited_by, expires_at)
+         VALUES ($1, $2, 'admin', $3, $4, now() + interval '1 day') RETURNING id`,
+        [companyId, `${randomUUID()}@example.com`, randomUUID(), invitedBy],
+      )
+      return rows[0]!.id
+    }
+    const beyond = await invite(b.hidden, b.limitedId)
+    const kept = [
+      await invite(b.open, b.limitedId),
+      await invite(direct, b.limitedId),
+      await invite(outside, b.limitedId),
+      await invite(b.hidden, b.adminId),
+    ]
+
+    await setCompanies(b.limitedRow, [b.open])
+
+    const { rows } = await getPool().query<{ id: string; status: string }>(
+      `SELECT id, status FROM public.company_invitations WHERE id = ANY ($1)`,
+      [[beyond, ...kept]],
+    )
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.status]))).toEqual({
+      [beyond]: 'revoked',
+      ...Object.fromEntries(kept.map((id) => [id, 'pending'])),
+    })
+  })
+
   it('a new login with their address does not join as an admin of every client', async () => {
     const b = await seedByra()
     await setCompanies(b.limitedRow, null)
