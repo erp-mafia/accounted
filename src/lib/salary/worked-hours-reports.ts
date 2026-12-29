@@ -360,26 +360,10 @@ export async function decideWorkedHoursReport(
   if (!claimed.ok) return claimed
   const report = claimed.data
 
-  const stored = await listWorkedDays(supabase, {
-    companyId: args.companyId,
-    employeeId: report.employee_id,
-    from: report.work_date,
-    to: report.work_date,
+  const written = await writeReportedDay(supabase, args.companyId, report, {
+    stillOnTime,
+    reportClaim: { reportId: report.id, claimedAt: report.decided_at ?? '' },
   })
-  const storedDay = stored.ok ? stored.data.find((row) => row.work_date === report.work_date) : undefined
-  // A day already on the date means the calendar keeps the period: no total competes.
-  const totalSet = stored.ok && !storedDay ? await periodTotalRefusal(supabase, args.companyId, report) : null
-  const written = !stored.ok
-    ? stored
-    : (totalSet ??
-      (await upsertWorkedDays(supabase, {
-        companyId: args.companyId,
-        employeeId: report.employee_id,
-        days: [dayFromReport(report)],
-        keepOmitted: true,
-        stillOnTime,
-        reportClaim: { reportId: report.id, claimedAt: report.decided_at ?? '' },
-      })))
   if (!written.ok) {
     const outcome = await failedWriteOutcome({
       tookOver: report.took_over === true,
@@ -400,6 +384,58 @@ export async function decideWorkedHoursReport(
   })
   if (!approved.ok) return approved
   return { ok: true, data: { id: report.id, status: 'approved', days_registered: 1 } }
+}
+
+/** What an approval writes of a report. */
+type ReportedDay = Pick<DecidedReport, 'employee_id' | 'work_date' | 'hours' | 'start_time' | 'end_time' | 'shifts' | 'note'>
+
+/** An approval's write of the reported day, on the member's session; with dryRun, only what that write would be refused for. */
+async function writeReportedDay(
+  supabase: SupabaseClient,
+  companyId: string,
+  report: ReportedDay,
+  how: Pick<Parameters<typeof upsertWorkedDays>[1], 'dryRun' | 'stillOnTime' | 'reportClaim'>,
+) {
+  const stored = await listWorkedDays(supabase, {
+    companyId,
+    employeeId: report.employee_id,
+    from: report.work_date,
+    to: report.work_date,
+  })
+  if (!stored.ok) return stored
+  // A day already on the date means the calendar keeps the period: no total competes.
+  const storedDay = stored.data.some((row) => row.work_date === report.work_date)
+  const totalSet = storedDay ? null : await periodTotalRefusal(supabase, companyId, report)
+  if (totalSet) return totalSet
+  return upsertWorkedDays(supabase, {
+    companyId,
+    employeeId: report.employee_id,
+    days: [dayFromReport(report)],
+    keepOmitted: true,
+    ...how,
+  })
+}
+
+/**
+ * What approving a waiting report meets in the payroll calendar, for the
+ * preview the person approves from: what its write would be refused for, or
+ * ok. kept: the calendar takes no write but holds the day as reported
+ * already, so the report is approved and the day stays as it is
+ * (failedWriteOutcome). A report whose approval has stalled is never refused
+ * for that: approving it again is what takes its claim over, and until then
+ * it cannot be rejected. A read that failed says nothing of the day, and is
+ * answered as it is. Writes nothing. Member's session.
+ */
+export async function checkReportedDay(
+  supabase: SupabaseClient,
+  companyId: string,
+  report: ReportedDay & Pick<DecidedReport, 'status'>,
+): Promise<WorkedHoursReportResult<{ kept: boolean }>> {
+  const asked = await writeReportedDay(supabase, companyId, report, { dryRun: true })
+  if (asked.ok) return { ok: true, data: { kept: false } }
+  if (asked.code === 'INTERNAL_ERROR') return asked
+  const kept = (await registeredReportDay(supabase, companyId, report)) === 'registered'
+  return kept || report.status === 'approving' ? { ok: true, data: { kept } } : asked
 }
 
 /**
@@ -435,7 +471,7 @@ export function dayFromReport(
 async function periodTotalRefusal(
   supabase: SupabaseClient,
   companyId: string,
-  report: DecidedReport,
+  report: Pick<ReportedDay, 'employee_id' | 'work_date'>,
 ): Promise<{ ok: false; code: string; details?: Record<string, unknown> } | null> {
   const failed = { ok: false as const, code: 'INTERNAL_ERROR' }
   const { data: runs, error: runError } = await supabase
@@ -511,7 +547,7 @@ function workedDaysRefusalCode(code: string): string {
 async function registeredReportDay(
   supabase: SupabaseClient,
   companyId: string,
-  report: DecidedReport,
+  report: ReportedDay,
 ): Promise<'registered' | 'other' | 'missing'> {
   const listed = await listWorkedDays(supabase, {
     companyId,

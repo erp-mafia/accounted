@@ -20,10 +20,22 @@ import { z } from 'zod'
 import { dbError } from '@/lib/errors/db-error'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 import { createServiceClient } from '@/lib/supabase/server'
-import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
+import { ABSENCE_TYPES, type AbsenceType } from '@/lib/salary/absence-types'
 import { assertEmployee, expandDateRange, listAbsenceDays, overwrittenAbsence } from '@/lib/salary/absence'
-import { decideAbsenceRequest, listPendingAbsenceRequests } from '@/lib/salary/absence-requests'
-import { dayFromReport, decideWorkedHoursReport, listPendingWorkedHoursReports, reportTimes } from '@/lib/salary/worked-hours-reports'
+import {
+  checkRequestedDays,
+  decideAbsenceRequest,
+  listPendingAbsenceRequests,
+  type AbsenceRequestStatus,
+} from '@/lib/salary/absence-requests'
+import {
+  checkReportedDay,
+  dayFromReport,
+  decideWorkedHoursReport,
+  listPendingWorkedHoursReports,
+  reportTimes,
+  type WorkedHoursReportStatus,
+} from '@/lib/salary/worked-hours-reports'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { listWorkedDays, withReplacedDay } from '@/lib/salary/worked-days'
 import { defaultDayHours } from '@/lib/salary/work-schedule'
@@ -61,6 +73,8 @@ const DecisionNoteSchema = z
 
 const REGISTER_PITFALL =
   'Approving writes the days through the payroll calendar: a date a calculated, approved, paid or booked salary run has read is refused (SALARY_REGISTER_DATES_LOCKED_BY_RUN, or SALARY_REGISTER_LATE_DAY_REFUSED for a late day), nothing is written and the report waits again. Draft runs never lock.'
+const STALLED_PITFALL =
+  'A report left in status approving by an approval that stalled has to be approved again before it can be rejected, so its dry run is not refused for what a salary run has read.'
 const OWN_PITFALL =
   'The person who made the report never decides it, also when they write in the company (own: true in the list). On MCP the person who approves the proposal is the one who decides.'
 
@@ -178,15 +192,15 @@ async function waitingAbsenceRequest(ctx: OperationContext, requestId: string) {
     employee_id: string
     date_from: string
     date_to: string
-    absence_type: string
+    absence_type: AbsenceType
     hours_per_day: number | string | null
     note: string | null
-    status: string
+    status: AbsenceRequestStatus
   }
   if (row.status !== 'pending' && row.status !== 'approving') {
     return { ok: false as const, failure: { ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_DECIDED', details: { status: row.status } } as OperationFailure }
   }
-  return { ok: true as const, row }
+  return { ok: true as const, row: { ...row, hours_per_day: row.hours_per_day == null ? null : Number(row.hours_per_day) } }
 }
 
 /** Whose days a proposal is about, for the person who approves it. */
@@ -221,7 +235,7 @@ export const salaryAbsenceRequestsDecide = defineOperation({
   docs: {
     summary: 'Approve or reject absence an employee reported.',
     description:
-      "Approve writes the request's weekdays into the payroll calendar as the reported type (vacation, sick, VAB...), with the reported hours or one scheduled day each, and marks the request approved; the salary run reads them like absence the employer registered. Reject writes nothing and marks it rejected. The employee sees the decision and the note on their page. The dry run (the staging preview) checks that the request still waits, counts the days an approval would write and lists the registered days it writes over (overwritten_days).",
+      "Approve writes the request's weekdays into the payroll calendar as the reported type (vacation, sick, VAB...), with the reported hours or one scheduled day each, and marks the request approved; the salary run reads them like absence the employer registered. Reject writes nothing and marks it rejected. The employee sees the decision and the note on their page. The dry run (the staging preview) checks that the request still waits, and is refused at once when a salary run has read any of the days (SALARY_REGISTER_DATES_LOCKED_BY_RUN), unless they all hold the reported hours already and stay as they are. It counts the days of an approval (days_to_register) and lists the registered days it writes over (overwritten_days).",
     useWhen:
       'The person decides on what an employee reported ("approve Anna\'s vacation"), or before a salary run so the reported absence is in it.',
     doNotUseFor:
@@ -230,6 +244,7 @@ export const salaryAbsenceRequestsDecide = defineOperation({
       REGISTER_PITFALL,
       OWN_PITFALL,
       'A request someone is approving right now answers EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS; one already decided or withdrawn answers EMPLOYEE_ABSENCE_REQUEST_DECIDED.',
+      STALLED_PITFALL,
       'Vacation is whole days: a vacation request with hours under the scheduled day is refused (ABSENCE_VACATION_WHOLE_DAYS).',
       'Approving does not recalculate a draft salary run: call gnubok_calculate_salary_run afterwards.',
     ],
@@ -252,6 +267,8 @@ export const salaryAbsenceRequestsDecide = defineOperation({
     'EMPLOYEE_ABSENCE_REQUEST_DAYS_KEPT',
     'EMPLOYEE_ABSENCE_REQUEST_APPROVAL_TIMED_OUT',
     'EMPLOYEE_ABSENCE_REQUEST_OWN',
+    'ABSENCE_VACATION_WHOLE_DAYS',
+    'ABSENCE_HOURS_CONFLICT',
     'SALARY_REGISTER_DATES_LOCKED_BY_RUN',
     'SALARY_REGISTER_LATE_DAY_REFUSED',
   ],
@@ -286,10 +303,12 @@ export const salaryAbsenceRequestsDecide = defineOperation({
       const waiting = await waitingAbsenceRequest(ctx, absence_request_id)
       if (!waiting.ok) return waiting.failure
       const { row } = waiting
+      const checked = decision === 'approve' ? await checkRequestedDays(ctx.supabase, ctx.companyId, row) : null
+      if (checked && !checked.ok) return refused(checked)
       const dates = decision === 'approve' ? (expandDateRange(row.date_from, row.date_to) ?? []) : []
       const employee = await assertEmployee(ctx.supabase, ctx.companyId, row.employee_id)
       if (!employee.ok) return refused(employee)
-      const hours = Number(row.hours_per_day ?? defaultDayHours(employee.data.hours_per_week, employee.data.workdays_per_week))
+      const hours = row.hours_per_day ?? defaultDayHours(employee.data.hours_per_week, employee.data.workdays_per_week)
       const registered = await listAbsenceDays(ctx.supabase, {
         companyId: ctx.companyId,
         employeeId: row.employee_id,
@@ -298,7 +317,7 @@ export const salaryAbsenceRequestsDecide = defineOperation({
         absenceType: row.absence_type,
       })
       if (!registered.ok) return refused(registered)
-      const overwritten = overwrittenAbsence(registered.data, { dates, hours, notes: row.note })
+      const overwritten = checked?.data.kept ? [] : overwrittenAbsence(registered.data, { dates, hours, notes: row.note })
       return {
         ok: true,
         dryRun: true,
@@ -446,13 +465,14 @@ export const salaryWorkedHoursReportsDecide = defineOperation({
   docs: {
     summary: 'Approve or reject hours an employee reported.',
     description:
-      "Approve writes the reported day into the payroll calendar (the worked-days register: hours and shift times, which hourly pay and the OB and overtime rules read) and marks the report approved. Reject writes nothing and marks it rejected. The employee sees the decision and the note. The dry run (the staging preview) checks that the report still waits and shows the day as an approval leaves it, with the registered day it writes over (replaces).",
+      "Approve writes the reported day into the payroll calendar (the worked-days register: hours and shift times, which hourly pay and the OB and overtime rules read) and marks the report approved. Reject writes nothing and marks it rejected. The employee sees the decision and the note. The dry run (the staging preview) checks that the report still waits, and is refused at once when an open salary run holds the period's hours as a total (EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL) or a run has read the day (SALARY_REGISTER_DATES_LOCKED_BY_RUN), unless the day holds the reported hours already and stays as it is. It shows the day as an approval leaves it, with the registered day it writes over (replaces).",
     useWhen: 'The person decides on hours an employee reported, or before a salary run so the reported hours are in it.',
     doNotUseFor: 'Hours nobody reported: gnubok_set_worked_days. Other hours than reported: reject, then register the right ones.',
     pitfalls: [
       REGISTER_PITFALL,
       OWN_PITFALL,
       'A report someone is approving right now answers EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS; one already decided or withdrawn answers EMPLOYEE_WORKED_HOURS_REPORT_DECIDED.',
+      STALLED_PITFALL,
       'Approving does not recalculate a draft salary run: call gnubok_calculate_salary_run afterwards.',
     ],
     example: {
@@ -472,6 +492,9 @@ export const salaryWorkedHoursReportsDecide = defineOperation({
     'EMPLOYEE_WORKED_HOURS_REPORT_DECIDED',
     'EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED',
     'EMPLOYEE_WORKED_HOURS_REPORT_DAY_KEPT',
+    'EMPLOYEE_WORKED_HOURS_REPORT_DAY_NOT_EMPLOYED',
+    'EMPLOYEE_WORKED_HOURS_REPORT_OVER_24',
+    'EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL',
     'EMPLOYEE_WORKED_HOURS_REPORT_APPROVAL_TIMED_OUT',
     'EMPLOYEE_WORKED_HOURS_REPORT_OWN',
     'SALARY_REGISTER_DATES_LOCKED_BY_RUN',
@@ -513,10 +536,12 @@ export const salaryWorkedHoursReportsDecide = defineOperation({
         .maybeSingle()
       if (error) return { ok: false, code: 'INTERNAL_ERROR', error: dbError(error) }
       if (!data) return { ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_NOT_FOUND' }
-      const row = data as { employee_id: string; work_date: string; hours: number; note: string | null; status: string } & Parameters<typeof reportTimes>[0]
+      const row = data as { employee_id: string; work_date: string; hours: number; note: string | null; status: WorkedHoursReportStatus } & Parameters<typeof reportTimes>[0]
       if (row.status !== 'pending' && row.status !== 'approving') {
         return { ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_DECIDED', details: { status: row.status } }
       }
+      const checked = decision === 'approve' ? await checkReportedDay(ctx.supabase, ctx.companyId, row) : null
+      if (checked && !checked.ok) return refused(checked)
       const registered = await listWorkedDays(ctx.supabase, {
         companyId: ctx.companyId,
         employeeId: row.employee_id,
@@ -524,9 +549,10 @@ export const salaryWorkedHoursReportsDecide = defineOperation({
         to: row.work_date,
       })
       if (!registered.ok) return refused(registered)
-      // The day as an approval leaves it: what the report says, over what is registered.
+      // The day as an approval leaves it: what the report says, over what is registered. A day the calendar keeps gets no new note either.
       const before = decision === 'approve' ? registered.data : []
-      const day = withReplacedDay({ ...before[0], ...dayFromReport(row) }, before)
+      const written = checked?.data.kept ? { ...row, note: null } : row
+      const day = withReplacedDay({ ...before[0], ...dayFromReport(written) }, before)
       return {
         ok: true,
         dryRun: true,

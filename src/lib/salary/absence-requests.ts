@@ -339,14 +339,7 @@ export async function decideAbsenceRequest(
   if (!claimed.ok) return claimed
   const request = claimed.data
 
-  const written = await upsertAbsenceRange(supabase, {
-    companyId: args.companyId,
-    employeeId: request.employee_id,
-    from: request.date_from,
-    to: request.date_to,
-    absenceType: request.absence_type,
-    hoursPerDay: request.hours_per_day ?? undefined,
-    notes: request.note,
+  const written = await writeRequestedDays(supabase, args.companyId, request, {
     stillOnTime,
     reportClaim: { reportId: request.id, claimedAt: request.decided_at ?? '' },
   })
@@ -373,6 +366,53 @@ export async function decideAbsenceRequest(
   return { ok: true, data: { id: request.id, status: 'approved', days_registered: daysRegistered } }
 }
 
+/** What an approval writes of a request. */
+type RequestedDays = Pick<DecidedRequest, 'employee_id' | 'date_from' | 'date_to' | 'absence_type' | 'hours_per_day' | 'note'>
+
+/** An approval's write of the requested days, on the member's session; with dryRun, only what that write would be refused for. */
+const writeRequestedDays = (
+  supabase: SupabaseClient,
+  companyId: string,
+  request: RequestedDays,
+  how: Pick<Parameters<typeof upsertAbsenceRange>[1], 'dryRun' | 'stillOnTime' | 'reportClaim'>,
+) =>
+  upsertAbsenceRange(supabase, {
+    companyId,
+    employeeId: request.employee_id,
+    from: request.date_from,
+    to: request.date_to,
+    absenceType: request.absence_type,
+    hoursPerDay: request.hours_per_day ?? undefined,
+    notes: request.note,
+    ...how,
+  })
+
+/**
+ * What approving a waiting request meets in the payroll calendar, for the
+ * preview the person approves from: what its write would be refused for, or
+ * ok. kept: the calendar takes no write but holds every day as reported
+ * already, so the request is approved and the days stay as they are
+ * (failedWriteOutcome). For a request without hours only when an approval of
+ * it has stalled: the database takes such days for its own only when its
+ * approval wrote them (absence_request_days_registered). A stalled one is
+ * never refused for that: approving it again is what takes its claim over,
+ * and until then it cannot be rejected. A read that failed says nothing of
+ * the days, and is answered as it is. Writes nothing. Member's session.
+ */
+export async function checkRequestedDays(
+  supabase: SupabaseClient,
+  companyId: string,
+  request: RequestedDays & Pick<DecidedRequest, 'status'>,
+): Promise<AbsenceRequestResult<{ kept: boolean }>> {
+  const asked = await writeRequestedDays(supabase, companyId, request, { dryRun: true })
+  if (asked.ok) return { ok: true, data: { kept: false } }
+  if (asked.code === 'INTERNAL_ERROR') return asked
+  const stalled = request.status === 'approving'
+  const mayBeKept = stalled || request.hours_per_day != null
+  const kept = mayBeKept && (await registeredRequestDays(supabase, companyId, request)) === 'registered'
+  return kept || stalled ? { ok: true, data: { kept } } : asked
+}
+
 /**
  * The registry code for a refusal of the days' write: a write stopped past
  * the claim's deadline and a write whose claim is no longer the request's,
@@ -387,7 +427,7 @@ function absenceWriteRefusalCode(code: string): string {
 }
 
 /** The dates an approval of the request registers: each weekday of its range, as upsertAbsenceRange writes them. */
-function requestDates(request: DecidedRequest): string[] {
+function requestDates(request: Pick<RequestedDays, 'date_from' | 'date_to'>): string[] {
   return expandDateRange(request.date_from, request.date_to) ?? []
 }
 
@@ -401,7 +441,7 @@ function requestDates(request: DecidedRequest): string[] {
 async function registeredRequestDays(
   supabase: SupabaseClient,
   companyId: string,
-  request: DecidedRequest,
+  request: RequestedDays,
 ): Promise<'registered' | 'other' | 'missing'> {
   const dates = requestDates(request)
   if (dates.length === 0) return 'missing'

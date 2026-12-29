@@ -2,7 +2,8 @@
 
 import { useTranslations } from 'next-intl'
 import { shiftsText, type DayTimes } from '@/lib/salary/worked-shifts'
-import { Fact, FactList, ValueChange, compactText } from './preview-parts'
+import { COMPACT_DAYS, compactText } from './compact'
+import { Fact, FactList, ValueChange } from './preview-parts'
 
 interface DayHours extends DayTimes {
   hours: number
@@ -16,9 +17,6 @@ interface StagedDay extends DayHours {
   /** The later salary run that pays the hours, when the day's own run is paid already. */
   carried_to_run_id?: string | null
 }
-
-/** A week. Outside the detail panel a longer list of days stops there. */
-export const COMPACT_DAYS = 7
 
 /**
  * The days a proposal registers hours on: the list of gnubok_set_worked_days,

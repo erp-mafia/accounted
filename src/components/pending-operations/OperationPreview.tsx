@@ -28,13 +28,14 @@ import { ReadySupplierPaymentsPreview } from './ReadySupplierPaymentsPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { VatRegistrationPreview } from './VatRegistrationPreview'
-import { COMPACT_DAYS, WorkedDaysPreview, stagedWorkedDays } from './WorkedDaysPreview'
+import { WorkedDaysPreview, stagedWorkedDays } from './WorkedDaysPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
 import { LooksPaidLines, stagedLooksPaid } from '@/components/payments/LooksPaidLines'
 import { SupplierPayeeList, stagedOrderPayees, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
 import { PersonApprovalPayeeList, stagedPersonApproval } from '@/components/payments/PersonApprovalPayeeList'
 import { ProposalDocument } from './ProposalDocument'
 import { proposalDocumentRef } from './proposal-document'
+import { COMPACT_DAYS, compactText } from './compact'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { formatPeriodMonth } from '@/components/bookkeeping/AccrualPeriodControl'
@@ -45,19 +46,7 @@ import { voucherLineViews, type PostingLineLike } from '@/lib/bookkeeping/vouche
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { complianceWarningOf, type ComplianceWarning } from './vocabulary'
 import { formatPreviewNumber } from './preview-facts'
-import {
-  Fact,
-  FactGroupLabel,
-  FactList,
-  FactRows,
-  PreviewBlock,
-  PreviewDensityContext,
-  ReviewTitleContext,
-  ValueChange,
-  compactText,
-  factValueText,
-  useIsTemplate,
-} from './preview-parts'
+import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, ValueChange, factValueText, useIsTemplate } from './preview-parts'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { proposalFacts, recurringScheduleValue, voucherFacts, withoutAccountsInChart } from './review-model'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'

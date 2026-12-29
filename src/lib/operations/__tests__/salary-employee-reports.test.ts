@@ -44,6 +44,11 @@ const USER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const REQUEST_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const REPORT_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
 const RUN_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+/** December, approved: it has read the days, so the payroll calendar takes no more of them. */
+const LOCKING_RUN = {
+  id: RUN_ID, status: 'approved', period_year: 2026, period_month: 12, payment_date: '2026-12-23',
+  deviation_period_start: '2026-12-01', deviation_period_end: '2026-12-31', agi_submitted_at: null, corrects_run_id: null,
+}
 
 /** A client whose reads answer one row per table, and a list where one is read: what a dry run reads. */
 function readingClient(rows: Record<string, Record<string, unknown> | null>, lists: Record<string, unknown[] | Error> = {}) {
@@ -63,6 +68,7 @@ function readingClient(rows: Record<string, Record<string, unknown> | null>, lis
           read[column] = value
           return chain
         },
+        in: () => chain,
         gte: () => chain,
         lte: () => chain,
         order: () => chain,
@@ -180,6 +186,33 @@ describe('salary.absence-requests.decide', () => {
     expect(rejected).not.toHaveProperty('overwritten_days')
   })
 
+  it('stages no approval of days a salary run has read, and says which run; the request can still be rejected', async () => {
+    const lists = { salary_runs: [LOCKING_RUN], salary_absence_days: [absence('2026-12-18', '4.00')] }
+    const { client, writes } = readingClient({ employee_absence_requests: REQUEST, employees: PERSON }, lists)
+    const decide = (decision: string) => run(salaryAbsenceRequestsDecide, { absence_request_id: REQUEST_ID, decision }, { dryRun: true, supabase: client })
+    const failure = expectFailure(await decide('approve'))
+    expect(failure.code).toBe('SALARY_REGISTER_DATES_LOCKED_BY_RUN')
+    expect(failure.details).toMatchObject({ salary_run_id: RUN_ID, locked_dates: ['2026-12-18', '2026-12-21', '2026-12-22'] })
+    expect(failure.messageSv).toContain('lönekörning 2026-12 (godkänd')
+    expect(expectPreview(await decide('reject'))).toMatchObject({ decision: 'reject', days_to_register: 0 })
+    expect(writes).toEqual([])
+  })
+
+  it('previews an approval of locked days only when they are registered as reported, notes and all left alone, or when it has stalled', async () => {
+    const approve = async (request: Record<string, unknown>, hours: string) => {
+      const days = ['2026-12-18', '2026-12-21', '2026-12-22'].map((date) => absence(date, hours, 'Tandläkare'))
+      const { client } = readingClient({ employee_absence_requests: request, employees: PERSON }, { salary_runs: [LOCKING_RUN], salary_absence_days: days })
+      return run(salaryAbsenceRequestsDecide, { absence_request_id: REQUEST_ID, decision: 'approve' }, { dryRun: true, supabase: client })
+    }
+    const preview = expectPreview(await approve(REQUEST, '4.00'))
+    expect(preview).toMatchObject({ days_to_register: 3 })
+    expect(preview).not.toHaveProperty('overwritten_days')
+    // Without hours, the database takes no registered day for the request's own.
+    expect(expectFailure(await approve({ ...REQUEST, hours_per_day: null }, '6.00')).code).toBe('SALARY_REGISTER_DATES_LOCKED_BY_RUN')
+    // A stalled one is approved again to take its claim over; until then it cannot be rejected.
+    expect(expectPreview(await approve({ ...REQUEST, status: 'approving' }, '6.00'))).toMatchObject({ days_to_register: 3 })
+  })
+
   it('stages nothing when the registered days cannot be read', async () => {
     const { client } = readingClient({ employee_absence_requests: REQUEST, employees: PERSON }, { salary_absence_days: new Error('timeout') })
     const input = { absence_request_id: REQUEST_ID, decision: 'approve' }
@@ -256,10 +289,11 @@ describe('salary.worked-hours-reports', () => {
   }
   const PERSON = { first_name: 'Omar', last_name: 'Haddad' }
   const REGISTERED = { work_date: '2026-12-12', hours: '6.00', start_time: '10:00:00', end_time: '16:00:00', shifts: null, notes: 'Butik' }
-  const decide = async (decision: string, report: Record<string, unknown>, registered: unknown[] | Error = []) => {
-    const { client, reads } = readingClient({ employee_worked_hours_reports: report, employees: PERSON }, { salary_worked_days: registered })
+  const decide = async (decision: string, report: Record<string, unknown>, registered: unknown[] | Error = [], runs: unknown[] = [], roster: unknown[] = []) => {
+    const lists = { salary_worked_days: registered, salary_runs: runs, salary_run_employees: roster }
+    const { client, reads, writes } = readingClient({ employee_worked_hours_reports: report, employees: PERSON }, lists)
     const input = { worked_hours_report_id: REPORT_ID, decision, note: 'Tack' }
-    return { reads, outcome: await run(salaryWorkedHoursReportsDecide, input, { dryRun: true, supabase: client }) }
+    return { reads, writes, outcome: await run(salaryWorkedHoursReportsDecide, input, { dryRun: true, supabase: client }) }
   }
 
   it('previews the day that is reported, with its times and what the two say', async () => {
@@ -315,6 +349,37 @@ describe('salary.worked-hours-reports', () => {
     const same = { ...REGISTERED, hours: '7.50', start_time: '16:00:17', end_time: '23:30:00' }
     const { outcome } = await decide('approve', { ...REPORT, note: null, start_time: null, end_time: null, shifts: null }, [same])
     expect(expectPreview(outcome)).not.toHaveProperty('replaces')
+  })
+
+  it('stages no approval of a day a salary run has read, and says which run; the report can still be rejected', async () => {
+    for (const registered of [[], [REGISTERED]]) {
+      const { outcome, writes } = await decide('approve', REPORT, registered, [LOCKING_RUN])
+      const failure = expectFailure(outcome)
+      expect(failure.code).toBe('SALARY_REGISTER_DATES_LOCKED_BY_RUN')
+      expect(failure.details).toMatchObject({ salary_run_id: RUN_ID, locked_dates: ['2026-12-12'] })
+      expect(failure.messageSv).toContain('lönekörning 2026-12 (godkänd')
+      expect(writes).toEqual([])
+      expect(expectPreview((await decide('reject', REPORT, registered, [LOCKING_RUN])).outcome)).toMatchObject({ days_to_register: 0 })
+    }
+  })
+
+  it('previews an approval of a locked day only when it is registered as reported, note and all left alone, or when it has stalled', async () => {
+    const same = { ...REGISTERED, hours: '7.50', start_time: '16:00:00', end_time: '00:00:00', shifts: REPORT.shifts }
+    const preview = expectPreview((await decide('approve', REPORT, [same], [LOCKING_RUN])).outcome)
+    expect(preview).toMatchObject({ hours: 7.5, shifts: [shift('16:00', '19:00'), shift('19:30', '00:00')], notes: 'Butik', employee_note: 'Stängde själv', days_to_register: 1 })
+    expect(preview).not.toHaveProperty('replaces')
+    // A stalled one is approved again to take its claim over; until then it cannot be rejected.
+    const stalled = { ...REPORT, status: 'approving' }
+    expect(expectPreview((await decide('approve', stalled, [REGISTERED], [LOCKING_RUN])).outcome)).toMatchObject({ days_to_register: 1 })
+  })
+
+  it('stages no approval of a day whose period has a total of hours on an open run', async () => {
+    const draft = { ...LOCKING_RUN, status: 'draft' }
+    const total = { salary_run_id: RUN_ID, hours_worked: '160.00', employee: { salary_type: 'hourly' } }
+    const failure = expectFailure((await decide('approve', REPORT, [], [draft], [total])).outcome)
+    expect(failure.code).toBe('EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL')
+    expect(failure.details).toEqual({ salary_run_id: RUN_ID, hours_worked: 160 })
+    expect(expectPreview((await decide('reject', REPORT, [], [draft], [total])).outcome)).toMatchObject({ days_to_register: 0 })
   })
 
   it('stages nothing when the registered day cannot be read', async () => {
