@@ -55,6 +55,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Changed: \`POST /fiscal-periods/{id}/currency-revaluation\` fails its operation with \`FX_CLOSING_RATE_UNAVAILABLE\` while Riksbanken has not published the closing date's rate** (2026-12-29), and \`error.details.missingRates\` names each currency and date. It booked the latest earlier rate. Nothing is posted: run it again once the rate is out. A weekend or a holiday takes the rate of the last Swedish bank day before it, as before. The MCP tool \`gnubok_run_currency_revaluation\` is refused the same way when it is approved, which uses the proposal up: stage it again once the rate is out. The API version date is unchanged.
 
+### Invoices received: a date a few days ahead takes the latest known rate (2026-12)
+
+- **Changed: \`POST /supplier-invoices\` without \`exchange_rate\`, and \`POST /invoices\` with \`is_self_billed\`, take Riksbanken's latest known rate for an \`invoice_date\` up to a week ahead** (2026-12-29), as an invoice of your own does; so does \`POST /inbox-items/{id}/convert\`. When that rate was more than seven days older than the invoice date, as over a long holiday, they answered \`400\` (\`SI_FX_RATE_MISSING\`, \`VALIDATION_ERROR\`). An \`invoice_date\` further ahead still does while it has no rate. The API version date is unchanged.
+
 ### Payroll: a recalled approval is calculated again (2026-12)
 
 - **Changed: \`POST /salary-runs/{id}/unapprove\` also clears the calculation** (2026-12-29). What the run reads, such as the employee's card, can have changed while it was approved, and it could be approved again with the figures from before. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` until the run is calculated again: \`:revert\`, \`:calculate\`, then \`:approve\`. Until then its payslips show the amounts of the previous calculation, with \`calculation_breakdown\` null. The MCP tool \`gnubok_unapprove_salary_run\` does the same. The API version date is unchanged.

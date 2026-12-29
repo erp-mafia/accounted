@@ -21603,6 +21603,7 @@ export const tools: McpTool[] = [
           currency,
           invoiceDate,
           suppliedRate: typeof rateOverride === 'number' ? rateOverride : null,
+          staged: true,
         })
         if (fx.ok && fx.rate.exchangeRate !== null) {
           exchangeRate = fx.rate.exchangeRate
