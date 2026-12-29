@@ -66,6 +66,17 @@ describe('/pending approve', () => {
     expect(failure).toContain("t('approve_failed', { title: proposalTitle(op) })")
   })
 
+  it('opens the BankID of the bank payments an approval made, unless they were approved without signing', () => {
+    const okAt = sendApproval.indexOf('const signingUrl = signingUrlOf(json.data)')
+    const success = sendApproval.slice(okAt, sendApproval.indexOf('} catch (err) {'))
+    expect(success).toContain('const payments = paymentsToSignOf(op.operation_type, json.data)')
+    expect(success).toContain('approveOnly: approvedOnly.current.has(op.id)')
+    expect(page).toContain('{paymentSigningDialog}')
+    // The row, the drawer and the walk name the same outcome.
+    expect(page.match(/opensPaymentSigning\(op\.operation_type\) \? 'approve_and_sign' : 'approve'/g)).toHaveLength(2)
+    expect(page).toContain("label: t('approve_without_signing')")
+  })
+
   it('hides the row on the click and sends approvals one at a time', () => {
     const hideAt = queueApproval.indexOf('setApprovingIds((prev) => new Set(prev).add(op.id))')
     const chainAt = queueApproval.indexOf('approvalChain.current')

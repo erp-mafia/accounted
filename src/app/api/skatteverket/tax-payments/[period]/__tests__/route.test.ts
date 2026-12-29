@@ -94,7 +94,7 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
 
     expect(status).toBe(200)
     // 12 September 2026 is a Saturday: the money is due on the Monday.
-    expect(body.data).toEqual({ ...AGI, payment_due_date: '2026-09-14', period_conflict: null, bank_payment: null })
+    expect(body.data).toEqual({ ...AGI, payment_due_date: '2026-09-14', period_conflict: null, bank_payment: null, waiting_payment: null })
     expect(findCalls('agi_declarations', 'eq')).toEqual([
       ['company_id', 'company-1'],
       ['period_year', 2026],
@@ -323,14 +323,81 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
       expect(findCalls('payment_orders', 'lte')).toEqual([['requested_execution_date', '2026-11-12']])
     })
 
-    it('leaves out a draft nobody signed: a new payment joins it', async () => {
+    const unsigned = (status: string, amount: string, id = 'order-1') => ({
+      id,
+      status,
+      amount,
+      batch_id: null,
+      requested_execution_date: '2026-12-11',
+    })
+
+    it.each(['draft', 'approved'])('answers the declaration\'s own %s payment as waiting to be signed, not as made', async (status) => {
       enqueue({ data: FILED })
       enqueue({ data: SETTINGS })
-      enqueue({ data: [{ id: 'order-1', status: 'draft', amount: '24568.00', batch_id: null, requested_execution_date: '2026-12-11' }] })
+      enqueue({ data: [unsigned(status, '24568.00')] })
 
       const { body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await get('2026-11'))
 
       expect(body.data.bank_payment).toBeNull()
+      expect(body.data.waiting_payment).toEqual({
+        payment_order_id: 'order-1',
+        status,
+        amount: 24568,
+        requested_execution_date: '2026-12-11',
+      })
+      expect(resolveDueDateMock).not.toHaveBeenCalled()
+    })
+
+    it('answers an unsigned payment of everything due that day as waiting, the AGI part of it', async () => {
+      resolveDueDateMock.mockResolvedValue(DUE_DAY)
+      enqueue({ data: FILED })
+      enqueue({ data: SETTINGS })
+      enqueue({ data: [unsigned('draft', '84568.00')] })
+
+      const { body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await get('2026-11'))
+
+      expect(body.data.waiting_payment).toMatchObject({ payment_order_id: 'order-1', amount: 84568 })
+    })
+
+    it.each([
+      ['larger, the moms alone', '60000.00'],
+      ['smaller', '1000.00'],
+    ])('leaves out an unsigned payment of another amount (%s): the AGI is added to it', async (_what, amount) => {
+      resolveDueDateMock.mockResolvedValue(DUE_DAY)
+      enqueue({ data: FILED })
+      enqueue({ data: SETTINGS })
+      enqueue({ data: [unsigned('draft', amount)] })
+
+      const { body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await get('2026-11'))
+
+      expect(body.data.waiting_payment).toBeNull()
+      expect(body.data.bank_payment).toBeNull()
+    })
+
+    it('asks for no signature once a signed payment pays the declaration', async () => {
+      enqueue({ data: FILED })
+      enqueue({ data: SETTINGS })
+      enqueue({
+        data: [
+          unsigned('draft', '24568.00', 'order-again'),
+          { id: 'order-1', status: 'accepted', amount: '24568.00', batch_id: 'batch-1', requested_execution_date: '2026-12-14' },
+        ],
+      })
+
+      const { body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await get('2026-11'))
+
+      expect(body.data.bank_payment).toMatchObject({ pays_declaration: true })
+      expect(body.data.waiting_payment).toBeNull()
+    })
+
+    it('asks for no signature for a declaration that asks for nothing', async () => {
+      enqueue({ data: { ...FILED, total_tax: 0, total_avgifter: 0 } })
+      enqueue({ data: SETTINGS })
+      enqueue({ data: [unsigned('draft', '0.00')] })
+
+      const { body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await get('2026-11'))
+
+      expect(body.data.waiting_payment).toBeNull()
     })
 
     it('shows an approved payment once it is claimed for signing as not signed, and keeps the button: it is not signed yet', async () => {

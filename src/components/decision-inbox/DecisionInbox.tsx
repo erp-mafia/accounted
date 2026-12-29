@@ -18,6 +18,7 @@ import { UnsavedArrivalsLine } from '@/components/inkorg/UnsavedArrivalsLine'
 import { useFocusActions } from '@/components/inkorg/use-focus-actions'
 import { KallorFirstRun } from '@/components/kallor/KallorFirstRun'
 import { SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
+import { usePaymentSigning } from '@/components/payments/use-payment-signing'
 import {
   NO_APPROVAL_RESULTS,
   clearFailure,
@@ -260,6 +261,8 @@ function DecisionInboxInner({
   const [heldKey, setHeldKey] = useState<string | null>(null)
   // A filing approved here that is filed only once it is signed: the dialog outlives its row.
   const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
+  // Bank payments approved here, signed right after: outlives its row the same way.
+  const { signPayments, dialog: paymentSigningDialog } = usePaymentSigning()
   // Godkänn's spot check before approving all (SpotCheckSample), in place of its list while open.
   const [spotCheck, setSpotCheck] = useState(false)
   // Approvals that did not go through, of a bulk run or from the proposal's own stage, per proposal: said under its row.
@@ -684,6 +687,7 @@ function DecisionInboxInner({
     close: back,
     skip: () => (neighbour(keys, row.key, 1) ? step(1) : back()),
     promptSigning: setSigningPrompt,
+    signPayments,
     approvalResults,
     setApprovalFailure,
     approving,
@@ -798,6 +802,7 @@ function DecisionInboxInner({
       {rowActions.confirmDialog}
       {focusActions.dialogs}
       <SigningPromptDialog prompt={signingPrompt} onClose={() => setSigningPrompt(null)} />
+      {paymentSigningDialog}
     </div>
   )
 }

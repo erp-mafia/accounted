@@ -165,8 +165,11 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     payment_due_date?: string | null
     period_conflict?: { code: string; message: string; message_en?: string } | null
     bank_payment?: { status: string; amount: number; requested_execution_date: string; signed: boolean; pays_declaration: boolean } | null
+    waiting_payment?: { payment_order_id: string; amount: number; requested_execution_date: string } | null
   } | null>(null)
   const [taxPaymentLoading, setTaxPaymentLoading] = useState(false)
+  // The AGI period whose declaration the tax panel shows.
+  const taxPeriodShown = useRef<string | null>(null)
   // The run's bank payments and whether the company can make them: they pick
   // the header's button (Betala via banken before any payment) and, while one
   // is live, keep the payment file away (it would pay the month twice).
@@ -258,15 +261,21 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       }
       if (data?.period_year && data?.period_month) {
         const period = formatAgiPeriodDashed(agiReportingPeriod(data))
-        setTaxPaymentLoading(true)
+        // Read again (the tab is back in view), the panel stays: its payment
+        // may be open in it, signed in the BankID app the person came from.
+        if (taxPeriodShown.current !== period) setTaxPaymentLoading(true)
         void fetch(`/api/skatteverket/tax-payments/${period}`)
           .then(async (txRes) => (txRes.ok ? txRes.json() : null))
           .then((tx) => {
             // Clear on failure too: a stale record from a prior period must
             // not keep feeding the panel outdated declared totals.
             setTaxPayment(tx?.data ?? null)
+            taxPeriodShown.current = tx?.data ? period : null
           })
-          .catch(() => setTaxPayment(null))
+          .catch(() => {
+            setTaxPayment(null)
+            taxPeriodShown.current = null
+          })
           .finally(() => setTaxPaymentLoading(false))
       }
     } else if (res.status !== 404) {
@@ -1507,6 +1516,9 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
             agiPeriod={taxPayment ? formatAgiPeriodDashed(agiReportingPeriod(run)) : null}
             periodConflict={taxPayment?.period_conflict ?? null}
             bankPayment={taxPayment?.bank_payment ?? null}
+            waitingPayment={taxPayment?.waiting_payment ?? null}
+            // The step bar's own step comes first while there is one.
+            leads={!primaryAction}
             defaultFormat={preferredPaymentFormat}
             senderBankgiro={senderBankgiro}
             fileAccount={taxFileAccount}

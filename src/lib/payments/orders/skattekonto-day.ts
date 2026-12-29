@@ -108,15 +108,18 @@ export function isSkattekontoPaymentSigned(order: Pick<SkattekontoPaymentTowards
  * date's payment goes out on its own banking day before, a month later. A
  * payment made after the due date, or on a day picked earlier, is not read:
  * the orders do not record which declaration they pay, and such a day may be
- * another period's. A draft, or an approved order nobody claimed for signing,
- * is left out: a new payment joins it. Of the rest, only a signed or executed
- * one pays (isSkattekontoPaymentSigned). Earliest day first.
+ * another period's. Of these payments, only a signed or executed one pays
+ * (isSkattekontoPaymentSigned).
+ *
+ * `waiting` holds the days' orders nobody has signed: a draft, or an approved
+ * order nobody claimed for signing. Each waits for a person, and a new payment
+ * on its day joins it. Both earliest day first.
  */
 export async function readSkattekontoPaymentsTowards(
   client: SupabaseClient,
   companyId: string,
   dueDate: string,
-): Promise<SkattekontoPaymentTowards[]> {
+): Promise<{ payments: SkattekontoPaymentTowards[]; waiting: SkattekontoPaymentTowards[] }> {
   const { data, error } = await client
     .from('payment_orders')
     .select(
@@ -128,9 +131,11 @@ export async function readSkattekontoPaymentsTowards(
     .lte('requested_execution_date', dueDate)
     .in('status', [...OPEN_SKATTEKONTO_ORDER_STATUSES, 'executed'])
   if (error) throw error
-  return ((data ?? []) as SkattekontoPaymentTowards[])
-    .filter((order) => order.status === 'executed' || isSkattekontoDayInPayment(order))
-    .sort((a, b) => a.requested_execution_date.localeCompare(b.requested_execution_date))
+  const orders = ((data ?? []) as SkattekontoPaymentTowards[]).sort((a, b) =>
+    a.requested_execution_date.localeCompare(b.requested_execution_date),
+  )
+  const made = (order: SkattekontoPaymentTowards) => order.status === 'executed' || isSkattekontoDayInPayment(order)
+  return { payments: orders.filter(made), waiting: orders.filter((order) => !made(order)) }
 }
 
 /**

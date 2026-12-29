@@ -9,17 +9,20 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { AttnLine } from '@/components/ui/attn-line'
 import { SettingsSelect } from '@/components/settings/SettingsRows'
-import { ArrowDownTrayIcon, ArrowTopRightOnSquareIcon, CheckCircleIcon } from '@/components/icons'
+import { ArrowDownTrayIcon, ArrowTopRightOnSquareIcon, CheckCircleIcon, ChevronRightIcon } from '@/components/icons'
 import { useToast } from '@/components/ui/use-toast'
 import { downloadFile } from '@/lib/browser/download-file'
 import { postAction } from '@/lib/browser/post-action'
 import { failureDescription } from '@/lib/browser/action-failure'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency, formatDate, formatDateTime } from '@/lib/utils'
-import { roundOre } from '@/lib/money'
+import { equalOre, roundOre } from '@/lib/money'
 import { PayDeclarationViaBankButton } from '@/components/payments/PayDeclarationViaBankButton'
+import { useBankPaymentsAvailable } from '@/components/payments/use-bank-payments-available'
+import { usePaymentSigning } from '@/components/payments/use-payment-signing'
 import type { PaymentFileAccountView } from '@/lib/salary/payment/payment-account'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
+import { taxPaymentWay } from './tax-payment-way'
 
 type PaymentFormat = 'bg_lb' | 'pain001'
 
@@ -78,13 +81,24 @@ interface TaxPaymentPanelProps {
    * (`signed` false: nothing pays it as it stands) reads Inte signerad.
    */
   bankPayment?: { status: string; amount: number; requested_execution_date: string; signed: boolean; pays_declaration: boolean } | null
+  /**
+   * The declaration's own bank payment, prepared and not signed yet (GET
+   * /api/skatteverket/tax-payments/{period}: waiting_payment). Set, the panel
+   * signs it instead of offering to make another.
+   */
+  waitingPayment?: { payment_order_id: string; amount: number; requested_execution_date: string } | null
+  /** The page has no other step to take now, so paying the tax is its filled button. */
+  leads?: boolean
   onChange?: () => void
 }
 
 /**
- * Generates the payment file (Bankgirot LB or ISO 20022 pain.001) for paying
- * skatt + arbetsgivaravgifter for an AGI period to Skatteverket Bankgiro
- * 5050-1055 with the company's Skattekontot OCR.
+ * What an AGI period's skatt and arbetsgivaravgifter come to, and one way to
+ * pay them (taxPaymentWay): sign the bank payment that waits, pay through the
+ * bank, or, without bank payments, the payment file (Bankgirot LB or ISO
+ * 20022 pain.001) to Skatteverket Bankgiro 5050-1055 with the company's
+ * Skattekontot OCR. Where the bank is the way, the file and Markera som
+ * betald are under Fler sätt.
  */
 export function TaxPaymentPanel({
   period,
@@ -101,6 +115,8 @@ export function TaxPaymentPanel({
   agiPeriod,
   periodConflict,
   bankPayment,
+  waitingPayment,
+  leads = false,
   onChange,
 }: TaxPaymentPanelProps) {
   const t = useTranslations('salary_payments')
@@ -110,6 +126,10 @@ export function TaxPaymentPanel({
   const [format, setFormat] = useState<PaymentFormat>(defaultFormat)
   const [downloading, setDownloading] = useState(false)
   const [marking, setMarking] = useState(false)
+  const [othersOpen, setOthersOpen] = useState(false)
+  const { signPayments, dialog: signingDialog } = usePaymentSigning({ onSettled: onChange })
+  // A read-only member pays nothing here, and a period marked paid has nothing to pay.
+  const bankAvailable = useBankPaymentsAvailable(!readOnly && !taxPaidAt)
 
   // The page passes the AGI declaration's stored totals when the AGI exists
   // (whole kronor for declarations generated since the whole-krona change:
@@ -204,6 +224,64 @@ export function TaxPaymentPanel({
   // the bank unsigned never executes, and another amount may be another
   // declaration's due the same day, so the button stays.
   const paidByBank = bankPayment?.pays_declaration === true
+  const open = !taxPaidAt && payable
+  const way = taxPaymentWay({
+    open,
+    paidByBank,
+    // Before the AGI is read there is nothing the bank payment could name.
+    bankAvailable: bankAvailable && !agiPeriod ? false : bankAvailable,
+    waiting: Boolean(waitingPayment),
+  })
+  // Where the bank is the way to pay, the file and Markera som betald fold away.
+  const folded = open && way !== 'file'
+  // Which of them it is is known once the availability is read: nothing changes place under the pointer.
+  const known = !open || bankAvailable !== null
+  const mainVariant = leads ? 'default' : 'outline'
+  // The declaration's own unsigned payment says more than another payment of the same days.
+  const shownBankPayment = waitingPayment ? { ...waitingPayment, status: null, signed: false } : bankPayment
+
+  const formatRow = (
+    <DefRow label={t('format_label')}>
+      <SettingsSelect
+        aria-label={t('format_label')}
+        value={format}
+        onChange={(e) => setFormat(e.target.value as PaymentFormat)}
+        wrapperClassName="-my-1 max-w-xs"
+      >
+        <option value="pain001">{FORMAT_LABEL.pain001}</option>
+        <option value="bg_lb">{FORMAT_LABEL.bg_lb}</option>
+      </SettingsSelect>
+    </DefRow>
+  )
+  const senderLine = senderMissing && (
+    <div className="mt-3">
+      <AttnLine
+        action={{
+          label: accountMissing ? t('missing_account_link') : t('missing_sender_link'),
+          href: '/settings/invoicing',
+        }}
+      >
+        {accountMissing && fileAccount
+          ? t(accountMissing === 'iban' ? 'missing_account_iban_warning' : 'missing_account_bic_warning', {
+              account: payingAccountName(fileAccount.account),
+            })
+          : t('missing_bankgiro_warning')}
+      </AttnLine>
+    </div>
+  )
+  const markPaidButton = !taxPaidAt && (
+    <Button variant="outline" onClick={handleMarkPaid} disabled={downloading} loading={marking}>
+      {!marking && <CheckCircleIcon className="h-4 w-4" />}
+      {t('tax_mark_paid_button')}
+    </Button>
+  )
+  const fileButton = (variant: 'default' | 'outline') =>
+    payable && (
+      <Button variant={variant} onClick={handleDownload} disabled={marking} loading={downloading}>
+        {!downloading && <ArrowDownTrayIcon className="h-4 w-4" />}
+        {t('tax_download_button')}
+      </Button>
+    )
 
   return (
     <DetailSection
@@ -258,16 +336,16 @@ export function TaxPaymentPanel({
             <span className="tabular-nums">{formatDateTime(paymentFileGeneratedAt)}</span>
           </DefRow>
         )}
-        {!taxPaidAt && bankPayment && (
+        {!taxPaidAt && shownBankPayment && (
           <DefRow label={t('tax_bank_payment')}>
             {t('tax_bank_payment_value', {
-              // One nothing pays as it stands (at the bank unsigned, claimed
-              // for signing, a BankID nobody finished) keeps the button
-              // beside it: by its status word it would read I betalning, as
-              // if the tax were being paid.
-              status: bankPayment.signed === false ? t('tax_bank_payment_not_signed') : tb(`status_${bankPayment.status}`),
-              amount: formatCurrency(bankPayment.amount),
-              date: formatDate(bankPayment.requested_execution_date),
+              // One nothing pays as it stands (nobody has signed it, or its
+              // BankID was never finished) keeps a way to pay under it: by
+              // its status word it would read I betalning, as if the tax
+              // were being paid.
+              status: shownBankPayment.signed === false ? t('tax_bank_payment_not_signed') : tb(`status_${shownBankPayment.status}`),
+              amount: formatCurrency(shownBankPayment.amount),
+              date: formatDate(shownBankPayment.requested_execution_date),
             })}{' '}
             <Link href="/payments" className={QUIET_LINK_CLASS}>
               {tb('open_payments_page')}
@@ -279,67 +357,69 @@ export function TaxPaymentPanel({
             <span className="tabular-nums">{formatDateTime(taxPaidAt)}</span>
           </DefRow>
         )}
-        {!readOnly && payable && (
-          <DefRow label={t('format_label')}>
-            <SettingsSelect
-              aria-label={t('format_label')}
-              value={format}
-              onChange={(e) => setFormat(e.target.value as PaymentFormat)}
-              wrapperClassName="-my-1 max-w-xs"
-            >
-              <option value="pain001">{FORMAT_LABEL.pain001}</option>
-              <option value="bg_lb">{FORMAT_LABEL.bg_lb}</option>
-            </SettingsSelect>
-          </DefRow>
-        )}
+        {!readOnly && payable && known && !folded && formatRow}
       </div>
 
-      {!readOnly && payable && senderMissing && (
-        <div className="mt-3">
-          <AttnLine
-            action={{
-              label: accountMissing ? t('missing_account_link') : t('missing_sender_link'),
-              href: '/settings/invoicing',
-            }}
-          >
-            {accountMissing && fileAccount
-              ? t(accountMissing === 'iban' ? 'missing_account_iban_warning' : 'missing_account_bic_warning', {
-                  account: payingAccountName(fileAccount.account),
-                })
-              : t('missing_bankgiro_warning')}
-          </AttnLine>
-        </div>
-      )}
+      {!readOnly && payable && known && !folded && senderLine}
 
-      {!readOnly && (
-        <div className="mt-3 flex flex-wrap justify-end gap-2">
-          {!taxPaidAt && agiPeriod && payable && !paidByBank && (
-            <PayDeclarationViaBankButton
-              source={{ source: 'agi', year: Number(agiPeriod.slice(0, 4)), month: Number(agiPeriod.slice(5, 7)) }}
-              sourceLabel={agiPeriod}
-              variant="outline"
-              onDone={onChange}
-            />
-          )}
-          {payable && (
-            <Button variant="outline" onClick={handleDownload} disabled={marking} loading={downloading}>
-              {!downloading && <ArrowDownTrayIcon className="h-4 w-4" />}
-              {t('tax_download_button')}
-            </Button>
-          )}
-          {!taxPaidAt && (
-            <Button
-              variant="outline"
-              onClick={handleMarkPaid}
-              disabled={downloading}
-              loading={marking}
+      {!readOnly && known && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {folded && (
+            <button
+              type="button"
+              onClick={() => setOthersOpen((shown) => !shown)}
+              aria-expanded={othersOpen}
+              className="mr-auto inline-flex min-h-10 items-center gap-2 text-[13px] text-muted-foreground transition-colors duration-150 hover:text-foreground"
             >
-              {!marking && <CheckCircleIcon className="h-4 w-4" />}
-              {t('tax_mark_paid_button')}
-            </Button>
+              <ChevronRightIcon className={cn('h-3.5 w-3.5 transition-transform duration-150', othersOpen && 'rotate-90')} />
+              {t('tax_other_ways')}
+            </button>
           )}
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
+            {way === 'sign' && waitingPayment && (
+              <Button
+                variant={mainVariant}
+                onClick={() =>
+                  signPayments({
+                    title: t('tax_title'),
+                    orderIds: [waitingPayment.payment_order_id],
+                    // It holds another declaration's amount as well: listed before the BankID starts.
+                    reviewFirst: !equalOre(waitingPayment.amount, totalAmount),
+                  })
+                }
+              >
+                {t('tax_sign_button', { amount: formatCurrency(waitingPayment.amount) })}
+              </Button>
+            )}
+            {way === 'bank' && agiPeriod && (
+              <PayDeclarationViaBankButton
+                available
+                source={{ source: 'agi', year: Number(agiPeriod.slice(0, 4)), month: Number(agiPeriod.slice(5, 7)) }}
+                sourceLabel={agiPeriod}
+                variant={mainVariant}
+                onDone={onChange}
+              />
+            )}
+            {!folded && (
+              <>
+                {markPaidButton}
+                {fileButton(way === 'file' ? mainVariant : 'outline')}
+              </>
+            )}
+          </div>
         </div>
       )}
+      {!readOnly && known && folded && othersOpen && (
+        <div className="mt-1">
+          {formatRow}
+          {senderLine}
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            {fileButton('outline')}
+            {markPaidButton}
+          </div>
+        </div>
+      )}
+      {signingDialog}
     </DetailSection>
   )
 }

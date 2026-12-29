@@ -28,16 +28,24 @@ interface SignPaymentOrdersDialogProps {
   pendingBatchId?: string | null
   /** Kontrasignera: the signing the bank holds for another signatory, who signs it here. */
   secondSignatureBatchId?: string | null
+  /** The person has just approved these payments as they are: BankID starts at once where it can (BankIdSigningFlow). */
+  autoStart?: boolean
+  /** What is signed, in the words the person approved it by: said under the title, as the QR code may be the first thing shown. */
+  what?: string
+  /** Opened away from Betalningar: the lines about a payment that may be paid already lead there. */
+  paymentsLink?: boolean
   onOpenChange: (open: boolean) => void
   /** Called on close when payments were sent to the bank, or a signing link went out from the dialog. */
-  onDone: () => void
+  onDone?: () => void
 }
 
 /**
  * Signera from the Betalningar page (and Hem's Signera row, which leads
- * there): one BankID for the selected approved payments, each listed with its
- * account, day, reference and amount before the BankID starts: who signs may
- * not be who approved, or prepared, them. A payment to the
+ * there), and where a proposal's payments have just been approved
+ * (usePaymentSigning): one BankID for the approved payments, each listed with
+ * its account, day, reference and amount before the BankID starts: who signs
+ * may not be who approved, or prepared, them. Only for the person who has
+ * just approved them does it start at once (autoStart). A payment to the
  * skattekonto names, before it is signed, the other payments of the same
  * amount that may already pay what it pays (possible_duplicates, as the
  * payment dialog names them), also one signed in the same BankID. A salary or
@@ -53,6 +61,9 @@ export function SignPaymentOrdersDialog({
   resume = null,
   pendingBatchId = null,
   secondSignatureBatchId = null,
+  autoStart = false,
+  what,
+  paymentsLink = false,
   onOpenChange,
   onDone,
 }: SignPaymentOrdersDialogProps) {
@@ -65,7 +76,7 @@ export function SignPaymentOrdersDialog({
   const duplicates = named.filter((w, i) => named.findIndex((other) => other.payment_order_id === w.payment_order_id) === i)
 
   function close(nextOpen: boolean) {
-    if (!nextOpen && sent.current) onDone()
+    if (!nextOpen && sent.current) onDone?.()
     onOpenChange(nextOpen)
   }
 
@@ -74,12 +85,13 @@ export function SignPaymentOrdersDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{stage === 'done' ? t('title_done') : t('title_sign')}</DialogTitle>
-          <DialogDescription className="sr-only">{t('title_sign')}</DialogDescription>
+          <DialogDescription className={what ? undefined : 'sr-only'} data-ph-mask="">
+            {what ?? t('title_sign')}
+          </DialogDescription>
         </DialogHeader>
-        {/* Already on Betalningar: the line needs no way there. */}
         {stage !== 'done' && (duplicates.length > 0 || orders.some((o) => o.looks_paid)) && (
           <div className="space-y-2">
-            <SkattekontoDuplicateLines warnings={duplicates} paymentsLink={false} />
+            <SkattekontoDuplicateLines warnings={duplicates} paymentsLink={paymentsLink} />
             <LooksPaidLines payments={orders} />
           </div>
         )}
@@ -96,6 +108,7 @@ export function SignPaymentOrdersDialog({
           resume={resume}
           pendingBatchId={pendingBatchId}
           secondSignatureBatchId={secondSignatureBatchId}
+          autoStart={autoStart}
           closeButton={
             <Button variant="outline" onClick={() => close(false)}>
               {t('close')}
