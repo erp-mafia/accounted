@@ -193,7 +193,7 @@ describe('POST /api/bolaget/meetings/{id}/hold', () => {
 })
 
 describe('POST /api/bolaget/meetings/{id}/sign', () => {
-  const form = (fields: Record<string, string>) => {
+  const form = (fields: Record<string, string | File>) => {
     const data = new FormData()
     for (const [k, v] of Object.entries(fields)) data.set(k, v)
     return new Request(`http://localhost/api/bolaget/meetings/${MEETING}/sign`, { method: 'POST', body: data }) as never
@@ -214,6 +214,13 @@ describe('POST /api/bolaget/meetings/{id}/sign', () => {
     const res = await sign(form({ signed_on: '2027-05-12', signature_names: 'Anna Ek' }), idParams)
     expect(res.status).toBe(200)
     expect(vi.mocked(signMeetingManually).mock.calls[0]![2]).toEqual({ signedOn: '2027-05-12', signatureNames: 'Anna Ek', file: null })
+  })
+
+  it('hands on the signed copy as what it is, whatever the browser calls it', async () => {
+    vi.mocked(signMeetingManually).mockResolvedValueOnce({ ok: true, data: { corporate_meeting_id: MEETING, status: 'signed', signed_document_id: 'doc-1', roles_added: [], roles_ended: [] } })
+    const scan = new File(['%PDF-1.4 protokoll'], 'protokoll', { type: 'image/pdf' })
+    expect((await sign(form({ signed_on: '2027-05-12', signature_names: 'Anna Ek', file: scan }), idParams)).status).toBe(200)
+    expect(vi.mocked(signMeetingManually).mock.calls[0]![2].file).toMatchObject({ name: 'protokoll', type: 'application/pdf' })
   })
 
   it('answers 403 when a member signs minutes that change the board', async () => {

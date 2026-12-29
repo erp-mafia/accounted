@@ -1374,6 +1374,29 @@ describe('model-free signed document uploads', () => {
     expect(move).not.toHaveBeenCalled()
   })
 
+  it("holds a finished document against the caller's own check, and leaves it archived", async () => {
+    const buffer = new TextEncoder().encode('<!DOCTYPE html><html><body>Hej</body></html>').buffer as ArrayBuffer
+    const storagePath = buildReservedDocumentStoragePath(company, user, uploadId, 'x.pdf')
+    results = [{
+      data: makeDocumentAttachment({
+        id: uploadId, user_id: user, company_id: company, file_name: 'x.pdf', mime_type: 'text/html',
+        storage_path: storagePath, sha256_hash: await computeSHA256(buffer),
+      }),
+      error: null,
+    }]
+    const remove = vi.fn().mockResolvedValue({ data: [], error: null })
+    serviceClientOverride = makeClient({ download: vi.fn().mockResolvedValue({ data: new Blob([buffer]), error: null }), remove })
+    const refusal = new Error('no underlag')
+    const checkBytes = vi.fn().mockRejectedValue(refusal)
+
+    await expect(
+      completePendingDocumentUpload(makeClient() as never, company, user, uploadId, 'x.pdf', 'text/html', undefined, { checkBytes }),
+    ).rejects.toBe(refusal)
+
+    expect(checkBytes).toHaveBeenCalledWith(buffer, 'text/html')
+    expect(remove.mock.calls.flat(2)).not.toContain(storagePath)
+  })
+
   it('removes corrupt pending bytes before rejecting completion', async () => {
     results = [{ data: null, error: null }]
     const pendingPath = buildPendingDocumentStoragePath(company, user, uploadId, 'invoice.pdf')
