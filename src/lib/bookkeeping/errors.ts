@@ -1563,8 +1563,8 @@ export class BookkeepingDatabaseError extends Error {
  * BOOKKEEPING_DATABASE_ERROR for a timeout), never "already reversed",
  * which the person reads as undone and several callers count as done. A
  * compare-and-set that matched no row met an original already reversed. A
- * storno or replacement left posted stands, and a retry would be refused by
- * it or post a second one; a failure with no SQLSTATE (the request never
+ * storno left posted stands, and a retry would be refused by it (correctEntry
+ * names what it leaves posted itself); a failure with no SQLSTATE (the request never
  * answered, or a gateway's page) may have landed: those answers, like every
  * other failure here, are the ones they always were.
  */

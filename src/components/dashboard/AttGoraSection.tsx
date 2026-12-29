@@ -40,7 +40,6 @@ import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-exten
 import { AiTaskAction } from './AiTaskAction'
 import { KopplingarChips } from './KopplingarChips'
 import { SuggestionCards } from './SuggestionCards'
-import { GrantPostings } from './GrantPostings'
 import type { GrantReview } from '@/lib/grants/types'
 import type { OpenSuggestion } from '@/lib/suggestions/types'
 import { BATCH_REVIEW_HREF, batchRowKey } from '@/lib/collections/batch-dialog'
@@ -87,6 +86,8 @@ const HandoverBatchDialog = dynamic(() => import('@/components/collections/Hando
 const ReminderBatchDialog = dynamic(() => import('@/components/reminders/ReminderBatchDialog').then((m) => m.ReminderBatchDialog))
 const PayeeChangeDialog = dynamic(() => import('@/components/payments/PayeeChangeDialog').then((m) => m.PayeeChangeDialog))
 const StepItems = dynamic(() => import('./StepItems').then((m) => m.StepItems))
+// Only a company whose rules booked something since the last look has it.
+const GrantPostings = dynamic(() => import('./GrantPostings').then((m) => m.GrantPostings))
 const DocumentViewerPane = dynamic(() => import('@/components/bookkeeping/DocumentViewerPane'))
 
 /**

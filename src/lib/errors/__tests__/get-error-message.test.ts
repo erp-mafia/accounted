@@ -5,6 +5,7 @@ import {
   isSwedishUserMessage,
   looksLikeUserFacingSwedish,
 } from '../get-error-message'
+import { getErrorMessageAfter } from '../get-error-message-after'
 import { getErrorEntry, listErrorCodes, SI_CREATE_INVALID_INPUT_REASONS } from '../structured-errors'
 import { errorResponse, errorResponseFromCode, getStructuredError } from '../get-structured-error'
 import {
@@ -276,6 +277,21 @@ describe('getErrorMessage: a verifikat posted before something after it failed',
     const body = await bookkeepingErrorResponse(error)!.json()
 
     expect(body.error).toMatchObject({ message: entry.message_sv, message_en: entry.message_en })
+  })
+
+  it('names both when a rättelse left its storno and the corrected one', async () => {
+    const body = await bookkeepingErrorResponse(new BookkeepingDatabaseError('post_corrected_entry', 'x', undefined, 'je-1', 'A13, A14'))!.json()
+
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(`${entry.message_sv} Verifikationerna är A13, A14.`)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(`${entry.message_en} The vouchers are A13, A14.`)
+  })
+
+  it("comes without the page's lead, which says that nothing was saved", async () => {
+    const posted = await bookkeepingErrorResponse(new BookkeepingDatabaseError('post_corrected_entry', 'x', undefined, 'je-1', 'A7'))!.json()
+    const refused = await bookkeepingErrorResponse(new BookkeepingDatabaseError('post_corrected_entry', 'x'))!.json()
+
+    expect(getErrorMessageAfter('Kunde inte spara', posted)).toBe(`${entry.message_sv} Verifikationen är A7.`)
+    expect(getErrorMessageAfter('Kunde inte spara', refused)).toBe(`Kunde inte spara: ${getErrorMessage(refused)}`)
   })
 
   it('says it without a number when none is known', async () => {
