@@ -1205,12 +1205,12 @@ describe('an invoice with öresavrundning, credited whole', () => {
    * Its issue verifikat put `issued` on 1510. Its payments: the 3740 row of the
    * one that cleared it, the rows of each (debit above zero), or none.
    */
-  const ledger = (issued: number, paidWith: number | null | Array<{ amount: number; lines: Lines; shared?: number }>) => {
+  const ledger = (issued: number, paidWith: number | null | Array<{ amount: number; lines: Lines; shared?: number | number[] }>) => {
     const payments =
       paidWith === null ? [] : typeof paidWith === 'number' ? [{ amount: 687.5, lines: cleared(issued, paidWith) }] : paidWith
     const rows = payments.map((payment, i) => ({ id: `p${i}`, invoice_id: ORIGINAL_ID, amount: payment.amount, currency: 'SEK', journal_entry_id: `je-payment-${i}`, invoice: { invoice_number: 'F-1042' } }))
     const others = payments.flatMap(({ shared }, i) =>
-      shared ? [{ id: `o${i}`, invoice_id: 'another-invoice', amount: shared, currency: 'SEK', journal_entry_id: `je-payment-${i}` }] : [],
+      [shared ?? []].flat().map((amount, j) => ({ id: `o${i}-${j}`, invoice_id: `another-invoice-${j}`, amount, currency: 'SEK', journal_entry_id: `je-payment-${i}` })),
     )
     return {
     'rpc:invoice_issue_receivable_sek': {
@@ -1279,6 +1279,22 @@ describe('an invoice with öresavrundning, credited whole', () => {
     ]],
     ['689 paid, and the 1,50 over kept on 3740', [
       { amount: 687.5, lines: [['1930', 689], ['3740', 0.5], ['1510', -688], ['3740', -1.5]] as Lines },
+    ]],
+    ['689,20 paid, and the 1,70 over kept on 3740', [
+      { amount: 687.5, lines: [['1930', 689.2], ['3740', 0.5], ['1510', -688], ['3740', -1.7]] as Lines },
+    ]],
+    ['988 for this one, 100,25 and 200,25: all in whole kronor, or all to the öre', [
+      {
+        amount: 687.5,
+        lines: [['1930', 988], ['1510', -688], ['3740', 0.5], ['1510', -100], ['3740', -0.25], ['1510', -200], ['3740', -0.25]] as Lines,
+        shared: [100.25, 200.25],
+      },
+    ]],
+    ['a deposit of 688 and the exact 312,60: one in whole kronor, the other to the öre', [
+      { amount: 687.5, lines: [['1930', 1000.6], ['1510', -688], ['3740', 0.5], ['1510', -313], ['3740', -0.1]] as Lines, shared: 312.6 },
+    ]],
+    ['a fee on a balance account took the 0,50', [
+      { amount: 687.5, lines: [['1930', 673], ['2990', 14.5], ['3740', 0.5], ['1510', -688]] as Lines },
     ]],
     ['paid before Accounted: no payment to read', null],
     ['payments that are not the whole of it', [{ amount: 600, lines: [['1930', 600], ['1510', -600]] as Lines }]],
