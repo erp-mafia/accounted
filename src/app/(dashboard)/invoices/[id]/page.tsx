@@ -148,6 +148,7 @@ import { listContextKey } from '@/lib/navigation/list-context'
 import { useListReturnHref } from '@/lib/hooks/use-detail-pager'
 import { clickKeepsLastRead, keepsLastRead } from '@/lib/lists/last-read'
 import { INVOICE_LIST_PATHS, INVOICE_RECORD_BASE, invoiceListLastRead } from '@/lib/invoices/invoice-list-last-read'
+import { invoicePageDoors } from '@/lib/invoices/invoice-page-doors'
 import {
   Dialog,
   DialogConsequence,
@@ -309,6 +310,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // for it (collections, kundförlust, the reminder ladder, Peppol and
   // mailbox status, underlag, bilagor) are left out instead of failing.
   const isInvoicer = useIsInvoicer()
+  // An action whose route refuses the role is not offered.
+  const doors = invoicePageDoors(companyRole)
   const canEmail = useEmailSending()
   const { id } = use(params)
   const router = useRouter()
@@ -2155,7 +2158,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const resendDelivery = copyEmail?.source === 'archived' ? copyEmail.delivery : null
   const resendFresh = copyEmail?.source === 'rendered'
   const resendFirst = copyEmail?.source === 'rendered' && copyEmail.firstEmail
-  const canResend = copyEmail !== null
+  const canResend = copyEmail !== null && doors.resend
   // Paid header but no payment row (#2213): the row must state where the
   // payment lives instead of implying none happened. When vouchers settled
   // the invoice here without a row, they stand in for the rows.
@@ -2193,7 +2196,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const issuesByBooking = booksOnIssue && isRealInvoice
   // #967: sent under deferred booking; ekonomi books the revenue verifikat
   // from here afterwards.
-  const canBookAfterwards = accountingMethod === 'accrual' && invoiceAwaitsBooking(invoice)
+  const awaitsBooking = accountingMethod === 'accrual' && invoiceAwaitsBooking(invoice)
+  const canBookAfterwards = awaitsBooking && canWrite && doors.book
   const preferredSendMode = getCreditNoteSendMode({
     customerHasEmail,
     isSandbox,
@@ -2386,10 +2390,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // Ångra kreditering: the original of a credit note this app issued, or of
   // one already kept as undone by a run that stopped before the original was
   // restored. The server decides (lib/invoices/uncredit-invoice.ts).
-  const canUncredit = invoice.status === 'credited' && !!(creditNote ?? undoneCreditNote) && canWrite
+  const canUncredit = invoice.status === 'credited' && !!(creditNote ?? undoneCreditNote) && canWrite && doors.uncredit
   // Download/prepare need the F-number (the XML carries it); sending a draft
   // assigns the number server-side, so the menu shows once a provider is on.
-  const showPeppolActions = !isSelfBilled && isRealInvoice && !isCreditNote
+  const showPeppolActions = doors.peppol && !isSelfBilled && isRealInvoice && !isCreditNote
     && (!!invoice.invoice_number || peppolTransportAvailable)
   const peppolSendGranted = !!peppolAccess?.send_enabled
   const peppolSendsLeft = peppolAccess?.remaining_sends === null || peppolAccess?.remaining_sends === undefined
@@ -2543,7 +2547,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     invoice.status !== 'cancelled' &&
     invoice.status !== 'credited' &&
     (!invoice.credited_invoice_id || invoice.status === 'draft') &&
-    (isProforma || isQuote || invoice.status === 'draft')
+    (isProforma || isQuote ? doors.cancel : invoice.status === 'draft')
   // Skapa order is the alternative to the header's next step (Skapa
   // faktura / Konvertera), so it lives in the menu with the other
   // alternatives instead of adding a fourth header button.
@@ -2580,7 +2584,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const showRecoveryItem = customerLoss.view?.recovery?.available === true
   // Correcting the invoice's voucher (storno + rättelse) is a rare repair,
   // so it lives in the header menu rather than as a line in Detaljer.
-  const showCorrectionItem = canWrite && !!invoice.journal_entry_id
+  const showCorrectionItem = canWrite && doors.correctVoucher && !!invoice.journal_entry_id
   // A new due date on a sent invoice still owed (lib/invoices/due-date-change.ts,
   // which also refuses an open collection case and a sent Autogiro debit).
   const dueDateEditable = canWrite && !isInvoicer && isInvoiceOwed(invoice) && !collectionCaseOnTop
@@ -2599,7 +2603,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     canResend ||
     (canCreateCreditNote && canWrite) ||
     canUncredit ||
-    (canBookAfterwards && canWrite) ||
+    canBookAfterwards ||
     showPeppolActions ||
     mailboxActions.length > 0 ||
     showDestructive
@@ -2809,7 +2813,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           )}
           {/* partially_paid included (#1717): completes a stuck partial, e.g.
               a sub-krona öresavrundning remaining, via the same dialog. */}
-          {isOwedInvoiceStatus(invoice.status) && isRealInvoice && !isCreditNote && (
+          {doors.markPaid && isOwedInvoiceStatus(invoice.status) && isRealInvoice && !isCreditNote && (
             <Button size="toolbar"
               onClick={() => setShowPaymentDialog(true)}
               disabled={isUpdating || !canWrite}
@@ -2819,7 +2823,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               {t('mark_as_paid')}
             </Button>
           )}
-          {refundPlan?.ok && (
+          {doors.markPaid && refundPlan?.ok && (
             <Button size="toolbar"
               onClick={() => setShowRefundDialog(true)}
               disabled={isUpdating || !canWrite}
@@ -2855,7 +2859,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                     <PageHeaderOverflowItems />
                     {/* PH 244: the page's actions live in this menu, so booking a
                         sent invoice is here too, not only on the Bokföring row. */}
-                    {canBookAfterwards && canWrite && (
+                    {canBookAfterwards && (
                       <>
                         <DropdownMenuItem onSelect={openBookConfirm} disabled={isUpdating}>
                           <DocumentCheckIcon className="h-4 w-4" />
@@ -3748,13 +3752,13 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                 </>
               )}
 
-              {canBookAfterwards && (
+              {awaitsBooking && (
                 <DefRow label={t('bookkeeping_label')}>
                   <span className="flex flex-wrap items-center gap-3">
                     <span className="text-muted-foreground">
                       {t(deferInvoiceBooking ? 'not_booked_yet_deferred' : 'not_booked_yet')}
                     </span>
-                    {canWrite && (
+                    {canBookAfterwards && (
                       <Button variant="outline" className="-my-1" onClick={openBookConfirm} loading={isUpdating}>
                         {t('book_action')}
                       </Button>
@@ -3957,24 +3961,26 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                       {isDownloadingConfirmation && <SpinnerIcon className="h-3 w-3 animate-spin" />}
                       {t('payment_confirmation_download_short')}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmationSendDialog(true)}
-                      disabled={!canWrite || !customerHasEmail || !canEmail}
-                      title={
-                        !canWrite
-                          ? t('viewer_disabled_tooltip')
-                          : !customerHasEmail
-                            ? t('payment_confirmation_no_email')
-                            : !canEmail
-                              ? tShell('email_block_free_emails_sent')
-                              : t('payment_confirmation_hint')
-                      }
-                      className={ROW_ACTION_CLASS}
-                    >
-                      {t('payment_confirmation_send_short')}
-                    </button>
-                    {canWrite && customerHasEmail && !canEmail && (
+                    {doors.sendPaymentConfirmation && (
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmationSendDialog(true)}
+                        disabled={!canWrite || !customerHasEmail || !canEmail}
+                        title={
+                          !canWrite
+                            ? t('viewer_disabled_tooltip')
+                            : !customerHasEmail
+                              ? t('payment_confirmation_no_email')
+                              : !canEmail
+                                ? tShell('email_block_free_emails_sent')
+                                : t('payment_confirmation_hint')
+                        }
+                        className={ROW_ACTION_CLASS}
+                      >
+                        {t('payment_confirmation_send_short')}
+                      </button>
+                    )}
+                    {doors.sendPaymentConfirmation && canWrite && customerHasEmail && !canEmail && (
                       <span className="text-xs text-muted-foreground">
                         {tShell('email_block_free_emails_sent')}{' '}
                         <Link href="/settings/billing" className={ROW_ACTION_CLASS}>
