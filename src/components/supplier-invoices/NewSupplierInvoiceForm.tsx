@@ -1926,7 +1926,7 @@ export default function NewSupplierInvoiceForm({
     const result = await res.json()
 
     if (!res.ok) {
-      setNewSupplierFailure(`${t('create_supplier_failed_title')}: ${getErrorMessage(result, { context: 'supplier' })}`)
+      setNewSupplierFailure(`${t('create_supplier_failed_title')}: ${getErrorMessage(result, { context: 'supplier', locale })}`)
     } else {
       const created = result.data as Supplier
       // The shared supplier list feeds every picker: refresh it (awaited, so
