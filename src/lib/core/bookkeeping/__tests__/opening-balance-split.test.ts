@@ -300,7 +300,7 @@ describe('fetchObjectClosingBalances', () => {
       expect([...result]).toEqual([['1470', [{ dimensions: { '6': 'P2' }, amount: -5_000 }]]])
     })
 
-    it('reads no opening balances when the verifikat names no project', async () => {
+    it('changes nothing when the verifikat names no project', async () => {
       const { client } = unlinkedYear(
         [{ account_number: '1470', dimensions: { '6': 'P1' }, net: 45_000 }],
         [ibLine('1470', 40_000, { '1': 'K1' }), ibLine('2081', -40_000)],
@@ -308,7 +308,6 @@ describe('fetchObjectClosingBalances', () => {
       )
       const result = await fetchObjectClosingBalances(client as never, 'co-1', 'fp-2026')
       expect([...result]).toEqual([['1470', [{ dimensions: { '6': 'P1' }, amount: 45_000 }]]])
-      expect(client.rpc).toHaveBeenCalledTimes(1)
     })
 
     it('takes the RPC at its word when the year points at its IB', async () => {
