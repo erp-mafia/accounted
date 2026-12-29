@@ -506,6 +506,14 @@ function parseAmountField(
     addIssue(issues, 'warning', line, message, tag, { code: 'invalid_amount', account, yearIndex })
     return null
   }
+  // SIE sets no upper limit (5.9), so the reader has its own: above this a
+  // number no longer holds every öre, and debit and credit that agree here
+  // differ in the database, which refuses the voucher at its own chunk.
+  if (Math.abs(amount) * 100 > Number.MAX_SAFE_INTEGER) {
+    addIssue(issues, 'warning', line, `Beloppet i #${tag} är för stort för att bokföras på öret: raden hoppas över`, tag,
+      { code: 'invalid_amount', account, yearIndex })
+    return null
+  }
   return amount
 }
 
@@ -630,6 +638,38 @@ export function moveRepeatedVoucherNumbersLast(vouchers: SIEVoucher[]): string[]
   for (const voucher of kept) vouchers.push(voucher)
   for (const voucher of repeated) vouchers.push(voucher)
   return repeated.map((voucher) => `${voucher.series.trim()}${voucher.number}`)
+}
+
+/** The most numbers the writer holds empty before one voucher (write_sie_job_entries: numberGap.count, five digits). */
+export const MAX_HELD_NUMBERS = 99_999
+
+/** Whether the voucher moves at least one öre, so that the import can book it. */
+const hasAmount = (voucher: SIEVoucher) => voucher.lines.some((line) => roundOre(line.amount) !== 0)
+
+/**
+ * The jumps between two vouchers of a series that are too wide to hold empty:
+ * A12, then A900000. The writer refuses such a hold, which stopped the import
+ * at that voucher's chunk with the chunks before it booked. The import leaves
+ * that one hold out (prepareSIEVouchers) and the preview says so. A voucher
+ * without amounts between them is held too, so it does not shorten a jump. A
+ * series out of order holds no missing number and has none.
+ */
+export function jumpsTooWideToHold(vouchers: readonly SIEVoucher[]): Array<{ series: string; from: number; to: number }> {
+  const last = new Map<string, number>()
+  const booked = new Map<string, number>()
+  const disordered = new Set<string>()
+  const jumps: Array<{ series: string; from: number; to: number }> = []
+  for (const voucher of vouchers) {
+    const series = voucher.series?.trim() ?? ''
+    if (!series || voucher.numberOmitted || voucher.numberRepeated || !Number.isFinite(voucher.number)) continue
+    if (voucher.number <= (last.get(series) ?? -Infinity)) disordered.add(series)
+    last.set(series, voucher.number)
+    if (!hasAmount(voucher)) continue
+    const from = booked.get(series)
+    if (from !== undefined && voucher.number - from - 1 > MAX_HELD_NUMBERS) jumps.push({ series, from, to: voucher.number })
+    booked.set(series, voucher.number)
+  }
+  return jumps.filter((jump) => !disordered.has(jump.series))
 }
 
 /**
@@ -1197,6 +1237,18 @@ export function parseSIEFile(content: string): ParsedSIEFile {
       0,
       `Filen använder samma verifikationsnummer två gånger: ${named}${more}. Båda verifikationerna bokförs: ` +
         'den senare får nästa lediga nummer sist i sin serie, och ingen annan verifikations nummer flyttas.',
+      'VER'
+    )
+  }
+
+  const jumps = jumpsTooWideToHold(vouchers)
+  for (const { series, from, to } of jumps.slice(0, REPEATED_REFS_NAMED)) {
+    addIssue(
+      issues,
+      'warning',
+      0,
+      `Verifikationsnumren i serie ${series} hoppar från ${from} till ${to}. Så många nummer kan inte hållas tomma: ` +
+        `${series}${to} får numret närmast efter ${series}${from}, och serien numreras vidare därifrån.`,
       'VER'
     )
   }
