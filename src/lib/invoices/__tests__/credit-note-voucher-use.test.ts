@@ -82,6 +82,18 @@ describe('creditNoteVoucherUses', () => {
     ).toMatchObject({ ownInvoice: 300 })
   })
 
+  it('ROT: whole totals throughout, so an earlier credit note takes the share off once', async () => {
+    // 25 000 (7 500 Skatteverket's), 10 000 paid, 10 000 (3 000) credited before:
+    // the customer had 17 500 - 10 000 - 7 000 = 500 open.
+    const rot = original(10000, {
+      total: 25000,
+      credit_notes: [credit('note-1', -15000, '2026-03-02'), credit('note-0', -10000, '2026-03-01')],
+    })
+    const read = await own({ total: -15000, deduction_total: 4500 }, { data: [rot] }, { data: [] })
+    expect(read).toMatchObject({ ownInvoice: 5000, creditTotal: 15000, hasDeduction: true })
+    expect(creditNoteUseFor(read!, 'SEK', 10500)).toMatchObject({ amount: 500, creditTotal: 10500 })
+  })
+
   it('throws when the credited invoice cannot be read', async () => {
     await expect(own({}, { data: null, error: { message: 'timeout' } })).rejects.toThrow()
   })
@@ -115,6 +127,13 @@ describe('creditNoteUseFor', () => {
     const eur = { currency: 'EUR', creditTotal: 1000, exchangeRate: 11 }
     expect(creditNoteUseFor(use(0, 400, eur), 'SEK', 11000)).toMatchObject({ amount: 4400, currency: 'SEK', creditTotal: 11000 })
     expect(creditNoteUseFor(use(0, 400, eur), 'EUR', 1000)).toMatchObject({ amount: 400, currency: 'EUR', creditTotal: 1000 })
+  })
+
+  it('counts cents: only kronor have öresavrundning', () => {
+    // 100 EUR paid with 99,50, credited in full at 11.
+    const eur = { currency: 'EUR', creditTotal: 100, exchangeRate: 11 }
+    expect(creditNoteUseFor(use(0, 0.5, eur), 'SEK', 1100)).toMatchObject({ amount: 5.5, creditTotal: 1100 })
+    expect(creditNoteUseFor(use(0, 0.5, eur), 'EUR', 100)).toMatchObject({ amount: 0.5 })
   })
 
   it('leaves an invoice in another currency none of a kronor credit that is partly used', () => {

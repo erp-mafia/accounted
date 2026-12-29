@@ -312,7 +312,7 @@ export async function findMatchingVouchersForInvoice(
 async function fetchVoucherPaymentUses(
   supabase: SupabaseClient,
   companyId: string,
-  vouchers: ReadonlyMap<string, { amount: number }>,
+  vouchers: ReadonlyMap<string, { amount: number; sekBooked?: { sekTotal: number } }>,
   invoiceCurrency: string,
 ): Promise<Map<string, VoucherPaymentUse[]>> {
   const journalEntryIds = Array.from(vouchers.keys())
@@ -332,7 +332,8 @@ async function fetchVoucherPaymentUses(
     }
   }
   for (const [entryId, own] of await creditNoteVoucherUses(supabase, companyId, journalEntryIds)) {
-    const use = creditNoteUseFor(own, invoiceCurrency, vouchers.get(entryId)?.amount ?? 0)
+    const voucher = vouchers.get(entryId)
+    const use = creditNoteUseFor(own, invoiceCurrency, voucher?.sekBooked?.sekTotal ?? voucher?.amount ?? 0)
     if (use) byEntry.set(entryId, [...(byEntry.get(entryId) ?? []), use])
   }
   return byEntry
@@ -523,6 +524,7 @@ export async function validateVoucherForInvoiceLink(
       },
     }
   }
+  let sekSideTotal: number | undefined
   if (unconvertibleLineCurrency !== undefined) {
     // SEK-booked settlement fallback, the RPC gate itself (sekBookedSettlement,
     // shared with the supplier side and the candidate search): zero readable
@@ -557,6 +559,7 @@ export async function validateVoucherForInvoiceLink(
     // is null here (no readable line), so the label guard below passes and the
     // exceeds-remaining guard sees an equal amount.
     arCreditTotal = roundOre(remainingAmount)
+    sekSideTotal = fallback.sekTotal
   }
   const sekFallback = unconvertibleLineCurrency !== undefined
 
@@ -629,7 +632,7 @@ export async function validateVoucherForInvoiceLink(
   let ownUse: CreditNoteVoucherUse | undefined
   try {
     const own = (await creditNoteVoucherUses(supabase, companyId, [journalEntryId])).get(journalEntryId)
-    ownUse = own && creditNoteUseFor(own, invoiceCurrency, sideTotal)
+    ownUse = own && creditNoteUseFor(own, invoiceCurrency, sekSideTotal ?? sideTotal)
   } catch (error) {
     return { ok: false, code: 'LINK_VOUCHER_DB_ERROR', details: { reason: error instanceof Error ? error.message : String(error) } }
   }

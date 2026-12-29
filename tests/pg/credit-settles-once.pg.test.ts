@@ -289,6 +289,60 @@ describe('link_invoice_to_voucher: a credit that lowered its own invoice (202612
     expect(await link(company, other.id, note.entryId)).toMatchObject({ ok: true, payment_amount: 660, voucher_remaining: 0 })
   })
 
+  it('counts the cents an invoice in euro had open: only kronor have öresavrundning', async () => {
+    const company = await seedAccrualCompany()
+    const customerId = await seedCustomer(company)
+    const original = await seedInvoice(company, customerId, 100, {
+      status: 'credited', paid: 99.5, eurRate: 11, lines: [['1510', 1100, 0], ['3001', 0, 1100]],
+    })
+    const note = await seedInvoice(company, customerId, -100, {
+      creditedInvoiceId: original.id, eurRate: 11, lines: [['1510', 0, 1100], ['3001', 1100, 0]],
+    })
+    const other = await seedInvoice(company, customerId, 1100)
+
+    expect(await link(company, other.id, note.entryId)).toMatchObject({ ok: true, payment_amount: 1094.5 })
+  })
+
+  it('ROT: an earlier credit note takes Skatteverket\'s share off once', async () => {
+    const company = await seedAccrualCompany()
+    const customerId = await seedCustomer(company)
+    // 1 000 (300 Skatteverket's), 400 paid, 400 (120) credited before: the
+    // customer had 700 - 400 - 280 = 20 open, of the 420 this one credits.
+    const original = await seedInvoice(company, customerId, 1000, {
+      status: 'credited', paid: 400, deduction: 300, lines: [['1510', 700, 0], ['3001', 0, 700]],
+    })
+    await seedInvoice(company, customerId, -400, {
+      creditedInvoiceId: original.id, deduction: 120, lines: [['1510', 0, 280], ['3001', 280, 0]],
+    })
+    const note = await seedInvoice(company, customerId, -600, {
+      creditedInvoiceId: original.id, deduction: 180, lines: [['1510', 0, 420], ['3001', 420, 0]],
+    })
+    const other = await seedInvoice(company, customerId, 420)
+
+    expect(await link(company, other.id, note.entryId)).toMatchObject({ ok: true, payment_amount: 400 })
+  })
+
+  it('ROT: a kronor credit that is partly used does not settle an invoice in euro', async () => {
+    const company = await seedAccrualCompany()
+    const customerId = await seedCustomer(company)
+    const credited = async (paid: number) => {
+      const original = await seedInvoice(company, customerId, 1000, {
+        status: 'credited', paid, deduction: 300, lines: [['1510', 700, 0], ['3001', 0, 700]],
+      })
+      return seedInvoice(company, customerId, -1000, {
+        creditedInvoiceId: original.id, deduction: 300, lines: [['1510', 0, 700], ['3001', 700, 0]],
+      })
+    }
+    const [partly, whole] = [await credited(400), await credited(700)]
+    // 70 EUR at 10 is the 700 kr on the credit's 1510.
+    const other = await seedInvoice(company, customerId, 70, {
+      eurRate: 10, lines: [['1510', 700, 0], ['3001', 0, 700]],
+    })
+
+    expect(await link(company, other.id, partly.entryId)).toMatchObject({ ok: false, code: 'LINK_VOUCHER_FULLY_ALLOCATED' })
+    expect(await link(company, other.id, whole.entryId)).toMatchObject({ ok: true, payment_amount: 70 })
+  })
+
   it('leaves a few öre the original was settled without alone', async () => {
     const company = await seedAccrualCompany()
     const { note, other } = await seedOwn(company, { paid: 999.6 })

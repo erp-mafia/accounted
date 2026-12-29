@@ -12,6 +12,7 @@ import {
 import { AMOUNT_TOLERANCE, type VoucherPaymentUse } from '@/lib/invoices/voucher-matching-shared'
 import { roundOre } from '@/lib/money'
 import { creditNoteCreditUsed, type CreditNoteLink } from '@/lib/reports/credit-note-settlement'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 
 /** What a kreditfaktura itself has used of the credit on its own verifikat; `amount` is both parts. */
@@ -46,7 +47,7 @@ type OriginalRow = Omit<RefundPlanOriginal, 'credit_notes'> & {
   credit_notes?: readonly EarlierNote[] | null
 }
 
-/** Under a krona is öresavrundning the invoice was settled without, not a debt the credit paid. */
+/** Under a krona, in kronor, is öresavrundning the invoice was settled without, not a debt the credit paid. */
 const ORE_LEFT_OPEN = 1
 
 /**
@@ -101,8 +102,9 @@ export async function creditNoteVoucherUses(
  * The same use, read for an invoice in `invoiceCurrency` against what the
  * verifikat has on its settlement side (`sideTotal`), as the RPC reads it:
  *  - ROT/RUT: what the verifikat did not credit on 151x (Skatteverket's share,
- *    when no claim on 1513 was booked) is neither there to use nor used;
- *  - under a krona is öre the credited invoice was settled without;
+ *    when no claim on 1513 was booked) is neither there to use nor used
+ *    (`sideTotal` in kronor, also through the SEK-booked fallback);
+ *  - under a krona on a kronor invoice is öre it was settled without;
  *  - in kronor, from a credit note in another currency, at its own rate; an
  *    invoice in another currency than a kronor credit note takes the whole
  *    verifikat or none of it, so a part already used leaves none.
@@ -117,7 +119,7 @@ export function creditNoteUseFor(
   let creditTotal = roundOre(use.creditTotal - notOnSide)
   let ownInvoice = roundOre(use.ownInvoice - notOnSide)
   let currency = documentCurrency(use.currency)
-  if (ownInvoice < ORE_LEFT_OPEN) {
+  if (ownInvoice <= AMOUNT_TOLERANCE || (isLedgerCurrency(currency) && ownInvoice < ORE_LEFT_OPEN)) {
     ownInvoice = 0
   } else if (currency !== invoiceCurrency) {
     const rate = isLedgerCurrency(invoiceCurrency) ? use.exchangeRate : null
@@ -153,14 +155,19 @@ async function readOriginals(
   }
   const links: CreditNoteLink[] = []
   for (const part of chunk([...new Set([...earlier.values()].map((note) => note.journal_entry_id!))], 100)) {
-    const { data: rows, error: rowsError } = await supabase
-      .from('invoice_payments')
-      .select('invoice_id, journal_entry_id, amount, currency, payment_exchange_rate, payment_date')
-      .eq('company_id', companyId)
-      .in('journal_entry_id', part)
-    if (rowsError) throw dbError(rowsError, 'what earlier credit notes paid')
-    links.push(...((rows ?? []) as Omit<CreditNoteLink, 'invoice'>[]).map((row) => ({ ...row, invoice: null })))
+    const rows = await fetchAllRows<Omit<CreditNoteLink, 'invoice'>>(({ from, to }) =>
+      supabase
+        .from('invoice_payments')
+        .select('invoice_id, journal_entry_id, amount, currency, payment_exchange_rate, payment_date')
+        .eq('company_id', companyId)
+        .in('journal_entry_id', part)
+        .order('id')
+        .range(from, to),
+    )
+    links.push(...rows.map((row) => ({ ...row, invoice: null })))
   }
+  // Totals here are whole, ROT/RUT share included, on the original and on every
+  // credit note alike; creditNoteUseFor takes the share off once.
   // The kundreskontra's reading of a set-off, in the credit note's own currency.
   const creditUsed = creditNoteCreditUsed(
     [...earlier.values()].map((note) => ({

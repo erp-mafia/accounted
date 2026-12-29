@@ -97,6 +97,7 @@ DECLARE
   v_refunded numeric := 0;
   -- What the credit took off the invoice it credits (20261230003000).
   v_own_invoice numeric := 0;
+  v_not_on_side numeric := 0;          -- the ROT/RUT share its verifikat did not credit on 151x
   v_credit_total numeric := 0;         -- the credit note's total, positive, as this invoice reads it
   v_written_off numeric := 0;          -- the gap the voucher's own non-settlement debit books
   v_clears_written_off boolean := false;  -- the link settles the invoice in full on that write-off
@@ -505,13 +506,17 @@ BEGIN
     v_own_invoice := GREATEST(0, COALESCE(v_own_invoice, 0));
     v_credit_total := ABS(v_credit.total);
     -- ROT/RUT: what the verifikat did not credit on 151x (Skatteverket's
-    -- share, when no claim on 1513 was booked) is neither there nor used.
-    IF COALESCE(v_credit.deduction_total, 0) > 0 AND v_credit_total > v_side_total THEN
-      v_own_invoice := v_own_invoice - (v_credit_total - v_side_total);
-      v_credit_total := v_side_total;
+    -- share, when no claim on 1513 was booked) is neither there nor used. The
+    -- fallback's side total is in the invoice's currency: read its kronor.
+    IF COALESCE(v_credit.deduction_total, 0) > 0 THEN
+      v_not_on_side := GREATEST(0, v_credit_total
+        - CASE WHEN v_fx_fallback THEN v_sek_side_total ELSE v_side_total END);
+      v_own_invoice := v_own_invoice - v_not_on_side;
+      v_credit_total := v_credit_total - v_not_on_side;
     END IF;
-    IF v_own_invoice < 1 THEN
-      -- Under a krona is öresavrundning the invoice was settled without.
+    IF v_own_invoice <= 0.005
+       OR (v_own_invoice < 1 AND COALESCE(v_credit.currency, 'SEK') = 'SEK') THEN
+      -- Under a krona, in kronor, is öresavrundning the invoice was settled without.
       v_own_invoice := 0;
     ELSIF COALESCE(v_credit.currency, 'SEK') <> v_invoice_currency THEN
       IF v_invoice_currency = 'SEK' AND v_credit.exchange_rate > 0 THEN
