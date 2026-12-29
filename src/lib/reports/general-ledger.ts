@@ -3,7 +3,6 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { equalOre, roundOre } from '@/lib/money'
 import { dbError } from '@/lib/errors/db-error'
-import { findUnlinkedOpeningBalance } from '@/lib/import/opening-balance/unlinked'
 import { getOpeningBalances } from './opening-balances'
 import { dimensionFilterBags, type DimensionSelection } from './dimension-filter'
 import { arrangeLedgerRows, type LedgerRowSort } from './general-ledger-rows'
@@ -341,12 +340,8 @@ async function ledgerOpeningBalances(
   const bags = dimensionFilterBags(dimensions)
   if (bags.length <= 1) return getOpeningBalances(supabase, companyId, period, { dimensions: bags[0] })
 
-  // The year's unlinked IB verifikat is the same under every code: looked up once.
-  const unlinked = period.opening_balance_entry_id
-    ? null
-    : await findUnlinkedOpeningBalance(supabase, companyId, period.period_start)
   const reads = await mapWithConcurrency(bags, CODES_IN_FLIGHT, (bag) =>
-    getOpeningBalances(supabase, companyId, period, { dimensions: bag, unlinked }))
+    getOpeningBalances(supabase, companyId, period, { dimensions: bag }))
   const balances: AccountSums = new Map()
   for (const read of reads) {
     for (const [account, sums] of read.balances) addActivity(balances, account, sums.debit, sums.credit)
