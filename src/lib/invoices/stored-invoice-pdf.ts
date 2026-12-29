@@ -18,23 +18,9 @@ import {
   hasRequiredInvoicePaymentAccount,
   invoiceRequiresPaymentAccount,
 } from '@/lib/cash-accounts/invoice-payment-accounts'
-import { INVOICE_PDF_COLUMNS } from '@/lib/api/v1/invoice-columns'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import type { Logger } from '@/lib/logger'
 import type { CompanySettings, Customer, Invoice, InvoiceItem } from '@/types'
-
-// The ciphertext is fetched here, for the render only: the template derives
-// the masked personnummer (YYYYMMDD-XXXX) in the deduction box from it. It is
-// deliberately not part of INVOICE_PDF_COLUMNS, which pins what the API
-// projects; nothing that calls this echoes the row. default_dimensions
-// carries the project the PDF prints when the company turned that on.
-const PDF_FETCH_SELECT = `
-  ${INVOICE_PDF_COLUMNS},
-  deduction_personnummer_encrypted,
-  default_dimensions,
-  customer:customers(*),
-  items:invoice_items(*)
-`
 
 export type StoredInvoicePdfRefusal =
   | 'NOT_FOUND'
@@ -44,7 +30,7 @@ export type StoredInvoicePdfRefusal =
   | 'INVOICE_PDF_RENDER_FAILED'
 
 export type StoredInvoicePdfResult =
-  | { ok: true; buffer: Buffer; filename: string; invoice: Invoice }
+  | { ok: true; buffer: Buffer; filename: string }
   | { ok: false; code: StoredInvoicePdfRefusal; details?: Record<string, unknown> }
   /** The invoice or company settings read failed: the caller maps the database error. */
   | { ok: false; code: 'DB_ERROR'; error: unknown }
@@ -55,9 +41,13 @@ export async function renderStoredInvoicePdf(
   invoiceId: string,
   log: Logger,
 ): Promise<StoredInvoicePdfResult> {
+  // The whole row, as the dashboard download reads it. A list of columns here
+  // leaves out what the template prints next, and says nothing: the VAT in
+  // kronor of an invoice in a foreign currency (ML 17 kap. 29 §) was missing
+  // from this PDF alone. The row stays here: the caller gets the file.
   const { data: invoice, error: fetchErr } = await supabase
     .from('invoices')
-    .select(PDF_FETCH_SELECT)
+    .select('*, customer:customers(*), items:invoice_items(*)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -148,5 +138,5 @@ export async function renderStoredInvoicePdf(
     isCreditNote: !!typed.credited_invoice_id,
   })
 
-  return { ok: true, buffer, filename, invoice: typed as Invoice }
+  return { ok: true, buffer, filename }
 }

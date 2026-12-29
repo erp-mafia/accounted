@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Invoices: the PDF prints what the app's own PDF prints (2026-12)
+
+- **Fix: \`GET /invoices/{id}/pdf\` prints everything the PDF in the app prints** (2026-12-29). It left out the VAT and the total in SEK of an invoice in a foreign currency (ML 17 kap. 29 §), the delivery address and the day an invoice was paid, and it asked for a payment of an invoice that Autogiro debits. \`POST /invoices/{id}/send\` left out the delivery address. Both printed the company's late payment terms on a räntefaktura. The \`invoice.sent\` event of an invoice sent with \`POST /invoices/{id}/send\` now carries \`delivery_address\` and \`is_late_interest_invoice\`, as one sent from the app does. Additive; the API version date is unchanged.
+
 ### Settings: the size of the logo on the invoice PDF (2026-12)
 
 - **New: \`invoice_logo_size\` in the company settings** (2026-12-29). \`GET /settings\` returns it and \`PATCH /settings\` takes \`small\`, \`standard\` or \`large\`. It sets how large the company logo is on the PDF of invoices, credit notes, quotes, proformas, order confirmations and delivery notes. The logo is scaled to fit, never cropped. Default \`standard\`, the size it has always had. Additive; the API version date is unchanged.
