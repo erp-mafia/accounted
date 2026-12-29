@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { SIE_IMPORT_IN_PLACE_JOB_FILTER } from '@/lib/bookkeeping/sie-import-in-place'
 
 /**
  * Exercise the production orchestration against real SQL in the staging test
@@ -11,6 +12,16 @@ export function stagingSIEClient(client:PoolClient,source:string):SupabaseClient
     if (!/^[a-z_][a-z_0-9]*$/.test(value)) throw new Error(`Unsafe test identifier ${value}`)
     return `"${value}"`
   }
+  // A column or a path into its jsonb, as PostgREST writes it: job_result->details->openingBalanceBooked.
+  const column = (value:string) => {
+    const [name,...keys] = value.split('->')
+    if (keys.some(key=>!/^[A-Za-z_][A-Za-z_0-9]*$/.test(key))) throw new Error(`Unsafe test path ${value}`)
+    return [identifier(name),...keys.map(key=>`'${key}'`)].join('->')
+  }
+  const selected = (value:string) => {
+    const alias = value.indexOf(':')
+    return alias < 0 ? column(value) : `${column(value.slice(alias+1))} AS ${identifier(value.slice(0,alias))}`
+  }
   function from(table:string) {
     let columns = '*'
     const values:unknown[] = [], where:string[] = [], order:string[] = []
@@ -21,8 +32,9 @@ export function stagingSIEClient(client:PoolClient,source:string):SupabaseClient
     const builder = {
       select(value:string,options?:{count?:'exact';head?:boolean}) {
         countOnly = options?.count === 'exact' && options.head === true
-        columns = value === '*' ? '*' : value.split(',').map(s=>identifier(s.trim())).join(',');return builder},
+        columns = value === '*' ? '*' : value.split(',').map(s=>selected(s.trim())).join(',');return builder},
       eq(column:string,value:unknown) {return filter(column,'=',value)},
+      gt(column:string,value:unknown) {return filter(column,'>',value)},
       gte(column:string,value:unknown) {return filter(column,'>=',value)},
       lte(column:string,value:unknown) {return filter(column,'<=',value)},
       lt(column:string,value:unknown) {return filter(column,'<',value)},
@@ -31,6 +43,12 @@ export function stagingSIEClient(client:PoolClient,source:string):SupabaseClient
       is(column:string,value:null) {
         if (value !== null) throw new Error('The test client supports is(column,null) only')
         where.push(`${identifier(column)} IS NULL`);return builder},
+      not(path:string,op:'is',value:null) {
+        if (op !== 'is' || value !== null) throw new Error('The test client supports not(path,is,null) only')
+        where.push(`${column(path)} IS NOT NULL`);return builder},
+      or(filters:string) {
+        if (filters !== SIE_IMPORT_IN_PLACE_JOB_FILTER) throw new Error('The test client supports or() with SIE_IMPORT_IN_PLACE_JOB_FILTER only')
+        where.push("(job_state IS NULL OR (job_state = 'completed' AND job_kind = 'import'))");return builder},
       order(column:string,options?:{ascending?:boolean}) {order.push(`${identifier(column)} ${options?.ascending === false ? 'DESC':'ASC'}`);return builder},
       range(start:number,end:number) {offset=start;limit=end-start+1;return builder},
       limit(value:number) {limit=value;return builder},

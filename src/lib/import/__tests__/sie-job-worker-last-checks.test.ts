@@ -163,7 +163,7 @@ describe('the omföring of last year\'s result that the preview promised', () =>
     expect(last.result!.notices![0].params).toEqual({ amount: expect.stringMatching(/^200,00\skr$/), from: '2099', to: '2091' })
   })
 
-  it('leaves the two accounts listed when the company\'s form can never be read: whose result it is is not known', async () => {
+  it('is said not to be checked when the company\'s form can never be read, with the two accounts still listed', async () => {
     const books = booksWith2023()
     books.whenVouchersAreIn(() => books.failing('companies'))
     const runs = await untilSettled(await books.import(sieFile(2024, MOVED)))
@@ -171,7 +171,9 @@ describe('the omföring of last year\'s result that the preview promised', () =>
     expect(runs.map((run) => run.state)).toEqual(['reconciling', 'reconciling', 'completed'])
     const last = runs.at(-1)!
     expect(omforingar(books)).toEqual([])
-    expect(codes(last)).toEqual(['sie_ib_differs_from_file'])
+    expect(runs[0].error).toBe('Omföringen av föregående års resultat kunde inte kontrolleras. Ett nytt försök görs automatiskt.')
+    expect(codes(last)).toEqual(['sie_result_not_checked', 'sie_ib_differs_from_file'])
+    expectTold(last, 'sie_result_not_checked', /kan omföringen saknas i bokföringen: importen kunde inte kontrollera det\. Titta efter en omföring/)
     expect(last.result!.details!.openingBalanceDifferences).toHaveLength(2)
   })
 })

@@ -25,7 +25,7 @@ import { booksMatchFilePreviousYear, continuityNotices, diagnoseCarriedForwardDi
   findOutdatedOpeningDifferences, openingBalanceNotComparedNotice, openingDifferenceOvertaken, storedOpeningBalances } from './sie-continuity'
 import { differencesAfterBooking, openingDifferenceAmount, openingDifferenceNotice, openingDifferenceOvertakenReason,
   openingDifferencesNotCheckedNotice, outdatedOpeningDifferenceNotice } from './sie-opening-difference'
-import { bookFileResultTransfer, resultNotTransferredNotice, ResultTransferNotBookedError, resultTransferNotice } from './sie-result-transfer'
+import { bookFileResultTransfer, resultNotTransferredNotice, ResultTransferNotBookedError, resultTransferNotCheckedNotice, resultTransferNotice } from './sie-result-transfer'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { alignYearlyVatDeadlinesWithBooks } from '@/lib/tax/deadline-generator'
 import type { CommitActor } from '@/lib/bookkeeping/actor-context'
@@ -247,9 +247,11 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
   const resultTransfer = carried.length ? await bookFileResultTransfer(supabase,{companyId:job.company_id,
     fiscalPeriodId:job.fiscal_period_id,userId:job.user_id,actor:submitter ? {...submitter,userId:job.user_id} : null,
     differences:carried}).catch(err => {
-    retryLastStep(job,'Omföringen av föregående års resultat kunde inte bokföras.',err)
-    // Without the company's form it is not known to be last year's result: the two accounts are listed as what differs.
-    if (err instanceof ResultTransferNotBookedError) say(resultNotTransferredNotice(err))
+    const due = err instanceof ResultTransferNotBookedError
+    retryLastStep(job,due ? 'Omföringen av föregående års resultat kunde inte bokföras.'
+      : 'Omföringen av föregående års resultat kunde inte kontrolleras.',err)
+    // Either way the two accounts are listed as what differs.
+    say(due ? resultNotTransferredNotice(err) : resultTransferNotCheckedNotice())
     return null
   }) : null
   const ibDifferences = resultTransfer ? [] : carried

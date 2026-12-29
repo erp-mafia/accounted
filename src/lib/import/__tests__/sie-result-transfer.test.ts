@@ -207,12 +207,8 @@ describe('bookFileResultTransfer', () => {
     expect(actorWhilePosting).toBeUndefined()
   })
 
-  it.each([
-    ['the posting is refused', () => service.post.mockRejectedValue(new Error('down'))],
-    ['the year\'s omföringar cannot be read', () => vi.mocked(fetchEntryLines).mockRejectedValue(new Error('down'))],
-    ['the year-end\'s plan cannot be read', () => service.plan.mockRejectedValue(new Error('down'))],
-  ])('says what is not moved when %s', async (_what, fail) => {
-    fail()
+  it('says what is not moved when the posting is refused', async () => {
+    service.post.mockRejectedValue(new Error('down'))
 
     const failure = await bookFileResultTransfer(supabase, input(PROFIT_ON_2091)).catch((err) => err)
 
@@ -220,13 +216,19 @@ describe('bookFileResultTransfer', () => {
     expect(failure).toMatchObject({ message: 'down', moved: { from: '2099', to: '2091', amount: 48211.37 } })
   })
 
-  it('does not call it last year\'s result when the company\'s form cannot be read', async () => {
-    mock.setTable('companies', { error: { message: 'down' } })
+  // The year may hold another omföring already: to call this one missing would have it booked twice.
+  it.each([
+    ['the company\'s form', () => mock.setTable('companies', { error: { message: 'down' } })],
+    ['the year\'s omföringar', () => vi.mocked(fetchEntryLines).mockRejectedValue(new Error('down'))],
+    ['the year-end\'s plan', () => service.plan.mockRejectedValue(new Error('down'))],
+  ])('does not say that it is missing when %s cannot be read', async (_what, fail) => {
+    fail()
 
     const failure = await bookFileResultTransfer(supabase, input(PROFIT_ON_2091)).catch((err) => err)
 
     expect(failure).toBeInstanceOf(Error)
     expect(failure).not.toBeInstanceOf(ResultTransferNotBookedError)
+    expect(service.post).not.toHaveBeenCalled()
   })
 })
 
