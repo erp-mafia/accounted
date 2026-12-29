@@ -48,7 +48,14 @@ function context(tables: Record<string, LedgerRow[]>): OperationContext {
   return { supabase: db.supabase, companyId: COMPANY, userId: 'user-1' } as unknown as OperationContext
 }
 
-const text = (html: string) => html.replace(/<\/(span|dd|dt|p|div|del|ins)>/g, ' ').replace(/<[^>]*>/g, '').replace(/&#x27;/g, "'").replace(/\s+/g, ' ')
+/** What the markup reads as: a tag that closes an element parts the words around it. */
+const text = (html: string) =>
+  html
+    .split(/(<[^>]*>)/)
+    .map((piece, index) => (index % 2 === 0 ? piece : /^<\/(span|dd|dt|p|div|del|ins)>$/.test(piece) ? ' ' : ''))
+    .join('')
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, ' ')
 const plain = (value: string) => value.replace(/\s+/g, ' ')
 const card = (operation_type: string, preview_data: Record<string, unknown>, template = false) =>
   text(renderToStaticMarkup(createElement(OperationPreview, { op: { operation_type, preview_data }, detail: template, template })))
