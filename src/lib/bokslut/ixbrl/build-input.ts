@@ -155,16 +155,18 @@ export async function buildIxbrlInput(
     .eq('company_id', companyId)
     .order('period_start', { ascending: false })
   if (allPeriodsError) throw new Error(`Failed to read fiscal periods: ${allPeriodsError.message}`)
-  const periodByName = new Map(
-    ((allPeriods ?? []) as Array<{ name: string; period_start: string; period_end: string }>).map(
-      (p) => [p.name, p],
-    ),
+  // Rows and periods run in the same order, so each row's year is looked for
+  // from the one after it and back: a name alone does not tell which year it
+  // is (two räkenskapsår within one calendar year get the same one).
+  let earlierPeriods = ((allPeriods ?? []) as Array<{ name: string; period_start: string; period_end: string }>).filter(
+    (p) => p.period_start <= period.period_start,
   )
   const flerarsoversikt: FlerarsRow[] = []
   const flerarsPerioder: Array<{ start: string; end: string }> = []
   for (const row of [...pdfData.forvaltningsberattelse.flerarsoversikt].reverse()) {
-    const match = row.stated ?? periodByName.get(row.year)
+    const match = row.stated ?? earlierPeriods.find((p) => p.name === row.year)
     if (!match) continue // can't tag a year without a known period range
+    earlierPeriods = earlierPeriods.filter((p) => p.period_start < match.period_start)
     flerarsoversikt.push({
       year: row.year,
       nettoomsattning: Math.round(row.net_revenue),
@@ -176,7 +178,7 @@ export async function buildIxbrlInput(
   }
   // Column 0 must be the current period and column 1 the previous one:
   // the document reuses period0/period1 contexts for them. Anything else
-  // (e.g. a missed periodByName lookup shifting the rows) means the period
+  // (e.g. a year no period matches, shifting the rows) means the period
   // chain is inconsistent; drop the table rather than tag amounts against
   // the wrong period.
   const flerarsMisaligned =
