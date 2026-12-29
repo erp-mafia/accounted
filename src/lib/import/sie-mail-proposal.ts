@@ -57,6 +57,7 @@ import {
 import { class9OffZeroNoticeOf } from './sie-class9'
 import { closedPeriodRefusal, loadMappings, prepareSIEVouchers, seriesNumberedInOrder } from './sie-import'
 import type { SIEPreparedEntry } from './sie-job-contract'
+import { withoutTargetWarnings } from './sie-job-preview'
 import {
   acceptsSIEJobs,
   checkSIEJob,
@@ -68,7 +69,6 @@ import {
   type CheckedSIEJob,
   type SIEJobOptions,
 } from './sie-jobs'
-import { withoutTargetWarnings } from './sie-job-preview'
 import { decodeBuffer, detectEncoding, parseSIEFile } from './sie-parser'
 import { remappedSIEAccounts, remappedSIEAccountsText, suggestSIEMappings } from './sie-preview-mappings'
 import { isVoucherOnlySIE } from './sie-voucher-only'
