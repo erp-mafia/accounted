@@ -28,6 +28,7 @@ import {
 } from '@/lib/mileage/mileage-service'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { loadPayrollConfig } from '@/lib/salary/payroll-config'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
@@ -568,6 +569,20 @@ describe('bookMileagePeriod', () => {
     // Claim + revert both went through the update chain.
     expect(supabase.chain.update).toHaveBeenCalledWith({ status: 'booked' })
     expect(supabase.chain.update).toHaveBeenCalledWith({ status: 'draft' })
+  })
+
+  it.each([
+    ['may be posted: the claim stays', undefined, false],
+    ['was refused by the database: the claim is released', '57014', true],
+  ])('a commit that %s', async (_what, pgCode, released) => {
+    vi.mocked(fetchAllRows).mockResolvedValue([trip({ id: 't1' })])
+    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({ status: 'open', period_id: 'period-1' } as never)
+    vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
+    vi.mocked(createJournalEntry).mockRejectedValue(new BookkeepingDatabaseError('commit_entry', 'fetch failed', pgCode))
+
+    const supabase = stampSupabase([['t1']])
+    await expect(bookMileagePeriod(supabase as never, 'company-1', 'user-1', params)).rejects.toThrow()
+    expect(vi.mocked(supabase.chain.update as (values: { status?: string }) => unknown).mock.calls.some(([values]) => values.status === 'draft')).toBe(released)
   })
 })
 

@@ -13,6 +13,7 @@ import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { roundOre } from '@/lib/money'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { storedDistanceKm } from './stored-distance'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
@@ -580,7 +581,12 @@ export async function bookMileagePeriod(
       },
     })
   } catch (err) {
-    await revertClaim()
+    // The verifikat may be posted: the answer to the commit was lost, and with
+    // it the read that settles it. Released, the trips could be booked twice;
+    // kept, releaseOrphanedClaims frees them later unless a verifikat holds them.
+    const mayBePosted =
+      err instanceof BookkeepingDatabaseError && (err.postedEntryId || (err.operation === 'commit_entry' && !err.pgCode))
+    if (!mayBePosted) await revertClaim()
     throw err
   }
 
