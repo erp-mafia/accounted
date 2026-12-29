@@ -1040,7 +1040,9 @@ export async function previewYearEndClosing(
       companyId,
       periodData.period_end
     )
-    if (revalPreview.items.length > 0) {
+    // A currency whose closing rate is not out yet has no item, but is still
+    // to be revalued: the year is not one with nothing to close.
+    if (revalPreview.items.length > 0 || revalPreview.missingClosingRates.length > 0) {
       currencyRevaluation = revalPreview
     }
   }
