@@ -1063,7 +1063,7 @@ describe('correctEntry', () => {
       const supabase = makeClient()
       await expect(
         correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines),
-      ).rejects.toBeInstanceOf(EntryAlreadyReversedError)
+      ).rejects.toMatchObject({ code: 'VOUCHER_POSTED_THEN_FAILED', postedEntryId: 'corrected-1' })
     })
   })
 
