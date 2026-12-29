@@ -218,7 +218,8 @@ function incompleteCurrencyChange(
  * error that triggered the rollback is the one the caller sees.
  *
  * @returns true when the entry is now cancelled, false when the cleanup was
- * refused or failed (the entry is left as it was).
+ * refused or failed (the entry is left as it was). A cleanup whose answer was
+ * lost may have landed, so a failed one is settled by the entry's own status.
  */
 async function cancelEntry(
   supabase: SupabaseClient,
@@ -228,10 +229,46 @@ async function cancelEntry(
 ): Promise<boolean> {
   const { error } = await cancelOrphanedEntry(supabase, companyId, userId, entryId)
   if (error) {
+    if ((await entryAsItStands(supabase, companyId, entryId))?.status === 'cancelled') return true
     console.error(`[storno] cancelEntry: failed to cancel ${entryId}:`, error.message)
     return false
   }
   return true
+}
+
+/** An entry of this correction as the database has it now, null when it cannot be read. */
+async function entryAsItStands(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryId: string,
+): Promise<{ id: string; status: string; voucher_series: string; voucher_number: number } | null> {
+  // read-error-ignored: asked after another call already failed, whose error is the answer when this one cannot tell more
+  const { data } = await supabase
+    .from('journal_entries')
+    .select('id, status, voucher_series, voucher_number')
+    .eq('id', entryId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  return data
+}
+
+/**
+ * Cancel a draft whose commit answered an error. The commit may have landed
+ * all the same (the answer was lost), so when the cancel does not go through
+ * either, a verifikat that stands is named; a draft leaves the commit's error
+ * to the caller.
+ */
+async function cancelUncommitted(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  entryId: string,
+  operation: 'post_reversal_entry' | 'post_corrected_entry',
+  commitError: { message: string },
+): Promise<void> {
+  if (await cancelEntry(supabase, companyId, userId, entryId)) return
+  const entry = await entryAsItStands(supabase, companyId, entryId)
+  if (entry?.status === 'posted') throw leftPosted(entry, operation, commitError.message)
 }
 
 /**
@@ -750,7 +787,7 @@ export async function correctEntry(
   )
 
   if (postReversalError) {
-    await cancelEntry(supabase, companyId, userId, reversalEntry.id)
+    await cancelUncommitted(supabase, companyId, userId, reversalEntry.id, 'post_reversal_entry', postReversalError)
     if (postReversalError instanceof UnattendedCommitLimitExceededError) throw postReversalError
     throw new BookkeepingDatabaseError('post_reversal_entry', postReversalError.message)
   }
@@ -863,12 +900,15 @@ export async function correctEntry(
     )
 
     if (postCorrectedError) {
-      await cancelEntry(supabase, companyId, userId, correctedEntry.id)
+      await cancelUncommitted(supabase, companyId, userId, correctedEntry.id, 'post_corrected_entry', postCorrectedError)
       if (postCorrectedError instanceof UnattendedCommitLimitExceededError) throw postCorrectedError
       throw new BookkeepingDatabaseError('post_corrected_entry', postCorrectedError.message)
     }
     correctedNumber = voucherNumber
   } catch (err) {
+    // The corrected verifikat is posted after all and could not be cancelled.
+    // Its storno stays with it, so the amounts are right.
+    if (err instanceof BookkeepingDatabaseError && err.postedEntryId) throw err
     // Cancel the reversal entry (posted → cancelled). Original was never
     // modified so no rollback needed: it's still 'posted'.
     if (await cancelEntry(supabase, companyId, userId, reversalEntry.id)) throw err

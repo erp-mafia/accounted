@@ -36,7 +36,7 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessageAfter } from '@/lib/errors/get-error-message'
 import { SpinnerIcon } from '@/components/icons'
 import { formatAmount, formatDate } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -333,7 +333,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
       onCorrected()
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
-      setDialogFailure(`${t('correction_failed')}: ${getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status })}`)
+      setDialogFailure(getErrorMessageAfter(t('correction_failed'), anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }))
     } finally {
       setIsSubmitting(false)
     }

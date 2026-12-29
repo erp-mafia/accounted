@@ -374,6 +374,7 @@ export const journalEntriesRedate = defineOperation({
     'K3_TRANSITION_CORRECTION_OWN_FLOW',
     'ACCOUNTS_NOT_IN_CHART',
     'ENTRY_ALREADY_REVERSED',
+    'VOUCHER_POSTED_THEN_FAILED',
     'BOOKKEEPING_DATABASE_ERROR',
   ],
   http: {

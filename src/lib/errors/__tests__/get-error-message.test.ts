@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   getErrorMessage,
+  getErrorMessageAfter,
   getProviderResourceForbiddenMessage,
   isSwedishUserMessage,
   looksLikeUserFacingSwedish,
@@ -276,6 +277,14 @@ describe('getErrorMessage: a verifikat posted before something after it failed',
     const body = await bookkeepingErrorResponse(error)!.json()
 
     expect(body.error).toMatchObject({ message: entry.message_sv, message_en: entry.message_en })
+  })
+
+  it("comes without the page's lead, which says that nothing was saved", async () => {
+    const posted = await bookkeepingErrorResponse(new BookkeepingDatabaseError('post_corrected_entry', 'x', undefined, 'je-1', 'A7'))!.json()
+    const refused = await bookkeepingErrorResponse(new BookkeepingDatabaseError('post_corrected_entry', 'x'))!.json()
+
+    expect(getErrorMessageAfter('Kunde inte spara', posted)).toBe(`${entry.message_sv} Verifikationen är A7.`)
+    expect(getErrorMessageAfter('Kunde inte spara', refused)).toBe(`Kunde inte spara: ${getErrorMessage(refused)}`)
   })
 
   it('says it without a number when none is known', async () => {
