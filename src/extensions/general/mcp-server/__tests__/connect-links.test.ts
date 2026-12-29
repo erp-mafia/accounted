@@ -503,6 +503,26 @@ describe('gnubok_connect_migration', () => {
       expect(result.instructions).toContain('underlag.on_invoice_only')
     })
 
+    // A slice archives its copies before the run counts them: ten files on
+    // their verifikat read as none once the next slice had archived twenty.
+    it('takes no copies away from a run that is still going', async () => {
+      vi.mocked(countImportedCopiesOnInvoiceOnly).mockClear()
+      const value = {
+        provider: 'visma', complete: false, total: 50, scanned: 10, nextCursor: 'file-10',
+        linked: 10, skipped: 0, unmatched: 0, failed: 0, locked: 0, unreachableSources: [],
+      }
+      const { supabase } = createTableMockSupabase({
+        extension_data: { data: { value, updated_at: new Date().toISOString() } },
+      })
+      const result = (await migrationTool.execute(
+        { provider: 'visma' }, COMPANY_ID, 'user-1', supabase as never
+      )) as { underlag: Record<string, unknown> }
+
+      expect(result.underlag).toMatchObject({ status: 'incomplete', on_verifikat: 10 })
+      expect(result.underlag).not.toHaveProperty('on_invoice_only')
+      expect(countImportedCopiesOnInvoiceOnly).not.toHaveBeenCalled()
+    })
+
     // The page named the failed files ("Visa vilka"); an agent saw only the count.
     it('names the failed files the run saved, with what the provider refused', async () => {
       const result = (await migrationTool.execute(

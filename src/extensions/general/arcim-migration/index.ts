@@ -504,11 +504,7 @@ export const arcimMigrationExtension: Extension = {
           // reload (crm#1410). Display only: a failed read shows nothing.
           const { settings } = ctx
           const latestDocumentRun = settings
-            ? await readDocumentImportRun(settings).then(async run => run && {
-              ...(await withRefusedCopies(settings, run)),
-              // The line says how many are on their verifikat, once the run is done.
-              ...(run.complete ? { invoiceOnly: await countImportedCopiesOnInvoiceOnly(companyId, run.provider) } : {}),
-            }).catch((error: unknown) => {
+            ? await readDocumentImportRun(settings).then(run => run && withRefusedCopies(settings, run)).catch((error: unknown) => {
               moduleLog.warn('document import run unavailable', {
                 companyId,
                 error: error instanceof Error ? error.message : String(error),
@@ -516,10 +512,22 @@ export const arcimMigrationExtension: Extension = {
               return null
             })
             : null
+          // The line says how many are on their verifikat, once the run is
+          // done. A failed count (null) leaves the line out, never the run:
+          // its files were fetched, and nothing below may say they were not.
+          const invoiceOnlyCopies = latestDocumentRun?.complete
+            ? await countImportedCopiesOnInvoiceOnly(companyId, latestDocumentRun.provider).catch((error: unknown) => {
+              moduleLog.warn('invoice copies on no verifikat not counted', {
+                companyId,
+                error: error instanceof Error ? error.message : String(error),
+              })
+              return null
+            })
+            : undefined
           // Whether the server picks a silent run up again reads the same
           // facts its worker does: the run's connection and the latest ledger
           // import (document-import-continuation.ts).
-          const latestDocumentImport = latestDocumentRun
+          const documentImportStatus = latestDocumentRun
             ? {
               ...documentImportRunStatus(
                 latestDocumentRun,
@@ -533,8 +541,10 @@ export const arcimMigrationExtension: Extension = {
               ...(FORTNOX_DOCUMENT_SCOPES_APPROVED && underlagRunLacksVoucherFiles(latestDocumentRun)
                 ? { voucherFilesNeedReconnect: true as const }
                 : {}),
-              invoiceOnly: latestDocumentRun.invoiceOnly,
             }
+            : null
+          const latestDocumentImport = documentImportStatus && invoiceOnlyCopies !== null
+            ? { ...documentImportStatus, invoiceOnly: invoiceOnlyCopies }
             : null
           // Verifikat whose underlag an earlier run left on the copy a re-run
           // migration then reversed (#51): the page offers "Hämta underlag"
@@ -551,7 +561,7 @@ export const arcimMigrationExtension: Extension = {
           // kept stopped before it had a file to fetch.
           const underlagConsent = latestCompletedSieImport
             ? consents.find(c => supportsUnderlagImport(c.provider as string)
-              && (latestDocumentImport?.provider !== c.provider || documentImportRunCameToNothing(latestDocumentImport)))
+              && (documentImportStatus?.provider !== c.provider || documentImportRunCameToNothing(documentImportStatus)))
             : undefined
           const vouchersWithoutUnderlag = underlagConsent
             ? await countImportedVouchersWithoutUnderlag(supabase, companyId)

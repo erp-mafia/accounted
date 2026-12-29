@@ -41,7 +41,11 @@ export type MigrationUnderlagStatus =
       license_missing?: true
       updated_at: string | null
       on_verifikat: number
-      /** Customer invoice PDFs on their invoice only, on no verifikat, so not in on_verifikat. Absent when there are none. */
+      /**
+       * Customer invoice PDFs on their invoice only, on no verifikat, so not in
+       * on_verifikat. Absent when there are none, and until the run is
+       * complete: on_verifikat then still holds them.
+       */
       on_invoice_only?: number
       total: number
       unmatched: number
@@ -179,7 +183,11 @@ export async function migrationUnderlagStatus(
         : run.complete === true ? 'complete'
           : fetch?.state === 'stopped' ? 'stopped' : 'incomplete'
     const inPlace = count(run.linked) + count(run.skipped)
-    const invoiceOnly = inPlace > 0 ? Math.min(await countImportedCopiesOnInvoiceOnly(companyId, provider), inPlace) : 0
+    // Only of a finished run: a slice archives its copies before the run counts
+    // them, so an unfinished one would have copies taken away it never counted.
+    const invoiceOnly = run.complete === true && inPlace > 0
+      ? Math.min(await countImportedCopiesOnInvoiceOnly(companyId, provider), inPlace)
+      : 0
     return {
       status,
       ...(status === 'stopped' && run.licenseMissing === true ? { license_missing: true as const } : {}),

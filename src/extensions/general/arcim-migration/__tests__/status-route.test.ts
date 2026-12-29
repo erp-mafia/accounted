@@ -753,6 +753,17 @@ describe('GET /status: underlag no run fetched', () => {
     expect(countImportedVouchersWithoutUnderlag).not.toHaveBeenCalled()
   })
 
+  // The copies of a finished run can all be on their invoices, so no imported
+  // verifikat has a file: only the run says that they were fetched.
+  it('does not call the files of a finished run unfetched when its copies could not be counted', async () => {
+    ;(listConsents as Mock).mockResolvedValue([consent('fortnox')])
+    ;(countImportedCopiesOnInvoiceOnly as Mock).mockRejectedValueOnce(new Error('statement timeout'))
+
+    const finished = keptRun({ complete: true, total: 50, scanned: 50, linked: 50 })
+    expect((await underlagNotFetched(completed, finished)).value).toBeNull()
+    expect(countImportedVouchersWithoutUnderlag).not.toHaveBeenCalled()
+  })
+
   // Its line said "0 av 0", which reads as nothing to fetch, in place of the
   // count and of the way in for the files without the previous program.
   it('names them when the run that was kept stopped before it had a file to fetch', async () => {
