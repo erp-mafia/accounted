@@ -13752,6 +13752,34 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
     message_en:
       'The authorisations already exist at Skatteverket, so there is nothing new to sign there. At least one of them was signed before the company was connected here. The tax account counts once someone who may represent the company has connected with BankID under Settings → Sources → Skatteverket, and the VAT part once you have filed a VAT return, or saved it as a draft, with BankID here.',
   },
+  // The ombud link is mailed once per sender, company and address in 24 hours
+  // (lib/email/send-ombud-link.ts). Also the answer while the first mail is on
+  // its way, and when nobody knows whether it arrived.
+  OMBUD_LINK_ALREADY_MAILED: {
+    httpStatus: 409,
+    message_sv:
+      'Du har redan mejlat den adressen det senaste dygnet, så inget nytt mejl gick iväg. Har det inte kommit fram kan du skapa en länk och skicka den själv.',
+    message_en:
+      'You have already mailed that address in the last 24 hours, so no new mail went out. If it has not arrived, you can create a link and send it yourself.',
+  },
+  // A trial makes the link but does not mail it: anyone can start one, for a
+  // company that is not theirs. The dialog offers a trial no mail.
+  OMBUD_LINK_MAIL_TRIAL: {
+    httpStatus: 403,
+    message_sv:
+      'Under provperioden går länken inte att mejla härifrån. Skapa en länk och skicka den själv.',
+    message_en:
+      'The link cannot be mailed from here during the trial. Create a link and send it yourself.',
+  },
+  // The mail names its sender by their confirmed login address, so an account
+  // without one mails no link.
+  OMBUD_LINK_MAIL_NO_ADDRESS: {
+    httpStatus: 409,
+    message_sv:
+      'Din egen mejladress är inte bekräftad, och mejlet visar vem som frågar. Klicka på länken i mejlet du fick när kontot skapades, eller skapa en länk och skicka den själv.',
+    message_en:
+      'Your own email address is not confirmed, and the mail shows who is asking. Click the link in the mail you got when the account was created, or create a link and send it yourself.',
+  },
   // Skatteverket's Ombudshantering could not be reached when the appoint
   // button asked it for the deep link: a 502/503/504, no answer within the
   // timeout, or no connection. Its own text (status, operation, body) is for
