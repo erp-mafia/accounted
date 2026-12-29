@@ -10,9 +10,10 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { parseLast4 } from '@/components/accounts/parse-last4'
 import { cashAccountLabel } from '@/components/accounts/use-bank-account-actions'
+import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
 import type { CashAccount } from '@/types'
 
-type CardNumbersAccount = Pick<CashAccount, 'id' | 'name' | 'ledger_account' | 'card_last4'>
+type CardNumbersAccount = Pick<CashAccount, 'id' | 'name' | 'ledger_account' | 'card_last4' | 'is_primary' | 'bank_connection_id' | 'bank_connection'>
 
 interface CardNumbersDialogProps {
   /** Null keeps the dialog closed. */
@@ -25,8 +26,10 @@ interface CardNumbersDialogProps {
 /**
  * Kortnummer: the cards that pay from an account, by their last four digits
  * (PATCH /api/cash-accounts/[id] with card_last4, owner or admin). A receipt
- * in the Inkorg that shows one of them names the account as the paying one
- * (lib/inkorg/payment-accounts.ts). An empty field takes them away.
+ * in the Inkorg that shows one of them was paid with the company's card
+ * (lib/documents/bank-match/known-cards.ts), and an account no bank row comes
+ * in for is named as the paying one (lib/inkorg/payment-accounts.ts), never
+ * the primary or one a connection holds. An empty field takes them away.
  */
 export function CardNumbersDialog(props: CardNumbersDialogProps) {
   const { account } = props
@@ -79,7 +82,10 @@ function CardNumbersBody({ account, onClose, onSaved }: CardNumbersDialogProps &
       <DialogContent size="confirm">
         <DialogHeader>
           <DialogTitle>{t('card_numbers_title')}</DialogTitle>
-          <DialogDescription data-ph-mask="">{t('card_numbers_lead', { account: cashAccountLabel(account) })}</DialogDescription>
+          <DialogDescription data-ph-mask="">
+            {t('card_numbers_lead', { account: cashAccountLabel(account) })}
+            {!account.is_primary && !isHeldByBank(account) && <> {t('card_numbers_lead_account')}</>}
+          </DialogDescription>
         </DialogHeader>
         <form
           className="space-y-2"

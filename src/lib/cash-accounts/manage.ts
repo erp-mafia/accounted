@@ -432,7 +432,8 @@ export async function updateCashAccount(
     if (!existing) return NOT_FOUND
     const row = existing as Pick<CashAccount, 'ledger_account'>
     // A till or a payment provider's clearing account has no card of its own.
-    if (!isBankCashAccount(row) && !isCardLedgerAccount(row.ledger_account)) {
+    // Numbers left on one that was a bank account before can be taken away.
+    if (input.card_last4 !== null && !isBankCashAccount(row) && !isCardLedgerAccount(row.ledger_account)) {
       return {
         ok: false,
         code: 'VALIDATION_ERROR',

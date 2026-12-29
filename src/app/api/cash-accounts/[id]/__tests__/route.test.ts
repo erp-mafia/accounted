@@ -117,7 +117,7 @@ describe('PATCH /api/cash-accounts/[id] (verifikationsserie per bankkonto)', () 
     expect(findCalls('cash_accounts', 'update')).toHaveLength(0)
   })
 
-  it.each([['1939', ['3667', '3667', '1234'], ['3667', '1234']], ['2890', ['3667'], ['3667']], ['1930', null, null]])(
+  it.each([['1939', ['3667', '3667', '1234'], ['3667', '1234']], ['2890', ['3667'], ['3667']], ['1930', null, null], ['1686', null, null]])(
     'card_last4: an owner sets or clears the numbers on %s', async (ledger_account, sent, stored) => {
       enqueue({ data: { id: CA_1, ledger_account } })
       enqueue({ data: { id: CA_1, ledger_account, card_last4: stored } })
