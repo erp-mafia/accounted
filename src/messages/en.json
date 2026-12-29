@@ -24329,6 +24329,7 @@
     "abort_keep": "Keep connecting",
     "title_bankid": "Signing with BankID at {bank}",
     "help_accounts": "The history is fetched and new transactions arrive automatically. An account already in the books keeps its ledger account. Private accounts start unticked and are fetched only if you choose them.",
+    "help_accounts_card": "If one of the accounts is a credit card, choose a liability account under Company card. Purchases with the card are then a debt until the card invoice is paid.",
     "help_payments_mechanics": "Verify now opens the payment provider's form in a new tab; the link is valid for 24 hours and the status updates here once it is done. Send to the person who signs puts a link in an email and Copy link puts it on the clipboard, for the person who signs. If the link has expired, create a new one.",
     "guide_link": "Guide: how to prepare {bank}",
     "bank_not_connectable": "This bank cannot be connected here yet.",

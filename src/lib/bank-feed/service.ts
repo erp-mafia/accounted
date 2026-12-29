@@ -73,9 +73,10 @@ import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import { aggregatorOf, AGGREGATOR_SESSION_NAMESPACE, LIVE_CONNECTION_STATUSES, OPEN_PAYMENTS_AGGREGATOR, OPEN_PAYMENTS_PROVIDER_SLUG } from '@/lib/bank-sync/aggregator'
 import { disconnectBankConnection, readBankConfiguration, saveBankAccountSelection, type BankAccountSelection, type BankConfigurationSnapshot } from '@/lib/cash-accounts/configuration'
-import { putBackCashAccountName } from '@/lib/cash-accounts/invoice-payee'
+import { ensureChartAccount, putBackCashAccountName } from '@/lib/cash-accounts/invoice-payee'
 import { resolvePsd2LedgerAccount } from '@/lib/cash-accounts/service'
 import { normalizeIban, physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
+import { refuseNewCardAtConnect, requireCardDecision } from '@/lib/cash-accounts/card-decision'
 import { cardRowOfAccount, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { endOfDayIsoStockholm } from '@/lib/dates/iso'
@@ -1194,7 +1195,13 @@ async function accountChoices(ctx: OperationContext, accounts: readonly BankFeed
 
 export async function pollBankFeedConsent(
   ctx: OperationContext,
-  input: { connectionId: string; signer?: BankFeedSignerInput; keepAlive?: (work: Promise<unknown>) => void },
+  input: {
+    connectionId: string
+    signer?: BankFeedSignerInput
+    keepAlive?: (work: Promise<unknown>) => void
+    /** As for the select: the poll saves the choice made before Svea's second consent. */
+    mayMakeCards?: boolean
+  },
 ): Promise<OperationOutcome<PollView>> {
   const connect = getBankFeedConnect()
   if (!connect) return { ok: false, code: 'OPEN_BANKING_NOT_AVAILABLE', details: { reason: 'no_connector' } }
@@ -1301,7 +1308,7 @@ export async function pollBankFeedConsent(
       if (!selection) {
         return base('valid', { accounts: await accountChoices(ctx, fresh.accounts_data ?? []), consent_expires: expires, needs_second_consent: false, status: 'pending_selection' })
       }
-      const saved = await saveSelection(ctx, fresh, selection, { skipInitialSync: true })
+      const saved = await saveSelection(ctx, fresh, selection, { skipInitialSync: true, mayMakeCards: input.mayMakeCards })
       if (!saved.ok) return saved
     }
     const listingConsentId = row.consent_attempt?.listing_consent_id
@@ -1480,6 +1487,10 @@ interface AccountStepCashRow {
   bank_connection_id?: string | null
   external_uid?: string | null
   is_primary?: boolean | null
+  invoice_payee?: boolean | null
+  payee_iban?: string | null
+  clearing_number?: string | null
+  account_number?: string | null
   name?: string | null
   enabled?: boolean | null
   balance_updated_at?: string | null
@@ -1490,17 +1501,19 @@ interface AccountStepCashRow {
 async function readAccountStepCashRows(ctx: OperationContext): Promise<{ ok: true; rows: AccountStepCashRow[] } | Failure> {
   const { data, error } = await ctx.supabase
     .from('cash_accounts')
-    .select('id, iban, currency, ledger_account, bank_connection_id, external_uid, is_primary, name, enabled, balance_updated_at, created_at')
+    .select('id, iban, currency, ledger_account, bank_connection_id, external_uid, is_primary, invoice_payee, payee_iban, clearing_number, account_number, name, enabled, balance_updated_at, created_at')
     .eq('company_id', ctx.companyId)
   if (error) return databaseFailure(error)
   return { ok: true, rows: (data ?? []) as AccountStepCashRow[] }
 }
 
 /**
- * The account step's rule for a company card: a card's liability account
- * only for the account that already books there, as a renewal keeps it, and
- * a card keeps it. The account step never makes an account a card or a bank
- * account again; the ledger change does (lib/cash-accounts/ledger-change.ts).
+ * The account step's rule for a company card. A card keeps its liability
+ * account here, as a renewal carries it: only the ledger change makes it a
+ * bank account again (lib/cash-accounts/ledger-change.ts). Any other account
+ * put on a card's liability account becomes a card, which an owner or admin
+ * decides by the rule every door shares (lib/cash-accounts/card-decision.ts),
+ * where the door asks a person who can (mayMakeCards).
  * What an account books on now is the row this connection binds it to. An
  * account it binds no row to yet (a renewal or a reconnect is a new
  * connection) goes by its stored ledger, else by the card that carries its
@@ -1508,27 +1521,25 @@ async function readAccountStepCashRows(ctx: OperationContext): Promise<{ ok: tru
  * names too). A row left with the same IBAN never speaks for a bound account.
  *
  * Asked by the save, and for Svea before the second consent is signed too,
- * so a mapping the save would refuse is refused before anyone signs.
+ * so a mapping the save would refuse is refused before anyone signs. Answers
+ * the accounts that become cards.
  */
-function cardMappingRefusal(
-  connectionId: string,
-  existing: readonly BankFeedAccount[],
-  selection: readonly SelectionInput[],
-  rows: readonly AccountStepCashRow[],
-): Failure | null {
+async function cardMapping(
+  ctx: OperationContext,
+  input: {
+    connectionId: string
+    existing: readonly BankFeedAccount[]
+    selection: readonly SelectionInput[]
+    rows: readonly AccountStepCashRow[]
+    mayMakeCards?: boolean
+  },
+): Promise<{ ok: true; newCards: Array<{ account: BankFeedAccount; ledger: string }> } | Failure> {
+  const { connectionId, existing, selection, rows } = input
   const boundRow = (uid: string) => rows.find((r) => r.bank_connection_id === connectionId && r.external_uid === uid)
   const sameAccountRows = (uid: string) => {
     const physical = physicalAccountKey(existing.find((e) => e.uid === uid) ?? {})
     return physical === null ? [] : rows.filter((r) => physicalAccountKey(r) === physical)
   }
-  const newCard = selection.find((a) => {
-    if (!a.ledgerAccount || !isCardLedgerAccount(a.ledgerAccount)) return false
-    const bound = boundRow(a.uid)
-    if (bound) return bound.ledger_account !== a.ledgerAccount
-    if (existing.find((e) => e.uid === a.uid)?.ledger_account === a.ledgerAccount) return false
-    return !sameAccountRows(a.uid).some((r) => r.ledger_account === a.ledgerAccount)
-  })
-  if (newCard) return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'not_a_bank_account' } }
   const cardLedgerOf = (uid: string) => {
     const bound = boundRow(uid)
     if (bound) return isCardLedgerAccount(bound.ledger_account) ? bound.ledger_account : null
@@ -1541,7 +1552,27 @@ function cardMappingRefusal(
     return card !== null && card !== a.ledgerAccount
   })
   if (leavesCard) return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'card_keeps_ledger' } }
-  return null
+
+  const newCards = selection.flatMap((a) => {
+    if (!isCardLedgerAccount(a.ledgerAccount)) return []
+    const account: BankFeedAccount = existing.find((e) => e.uid === a.uid) ?? { uid: a.uid, currency: 'SEK' }
+    const bound = boundRow(a.uid)
+    const booksThere = bound
+      ? bound.ledger_account === a.ledgerAccount
+      : account.ledger_account === a.ledgerAccount || sameAccountRows(a.uid).some((r) => r.ledger_account === a.ledgerAccount)
+    return booksThere ? [] : [{ account, ledger: a.ledgerAccount, enabled: a.enabled }]
+  })
+  if (newCards.length === 0) return { ok: true, newCards }
+  if (!input.mayMakeCards || newCards.some((card) => !card.enabled)) {
+    return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'not_a_bank_account' } }
+  }
+  const denied = await requireCardDecision(ctx)
+  if (denied) return denied
+  for (const { account, ledger } of newCards) {
+    const refused = refuseNewCardAtConnect({ connectionId, account, ledger, rows })
+    if (refused) return refused
+  }
+  return { ok: true, newCards }
 }
 
 async function saveSelection(
@@ -1557,6 +1588,8 @@ async function saveSelection(
     snapshot?: BankConfigurationSnapshot
     /** Save the accounts and nothing else: no other connection is taken over or ended (one account switched on or off). */
     leaveOtherConnections?: boolean
+    /** An account may be put on a card's liability account it does not book on yet (selectBankFeedAccounts). */
+    mayMakeCards?: boolean
   } = {},
 ): Promise<OperationOutcome<SelectView>> {
   let snapshot
@@ -1587,8 +1620,8 @@ async function saveSelection(
   const cash = await readAccountStepCashRows(ctx)
   if (!cash.ok) return cash
   const rows = cash.rows
-  const refused = cardMappingRefusal(connection.id, existing, selection, rows)
-  if (refused) return refused
+  const cards = await cardMapping(ctx, { connectionId: connection.id, existing, selection, rows, mayMakeCards: options.mayMakeCards })
+  if (!cards.ok) return cards
 
   // Selected accounts claim their BAS numbers first. An unselected account
   // keeps the number it already had only while no selected account wants it
@@ -1625,6 +1658,11 @@ async function saveSelection(
 
   let saved
   try {
+    // A card ledger the chart lacks is added first, as when a card is added by
+    // hand: the save adds 19xx bank accounts only. Kept if the save refuses.
+    for (const { account, ledger } of cards.newCards) {
+      await ensureChartAccount(ctx.supabase, ctx.companyId, ctx.userId, ledger, account.name?.trim() || 'Företagskort')
+    }
     saved = await saveBankAccountSelection(ctx.supabase, ctx.companyId, ctx.userId, connection.id, snapshot.token, selections)
   } catch (error) {
     return databaseFailure(error)
@@ -1762,6 +1800,13 @@ export async function selectBankFeedAccounts(
     returnToken?: string | null
     keepAlive?: (work: Promise<unknown>) => void
     now?: number
+    /**
+     * The door may make an account a company card (cardMapping): the session
+     * routes, where the context is the person choosing. A signatory's link
+     * acts as the person who sent it, whoever opens it, so asking for owner
+     * or admin there would ask about the sender: it never says so.
+     */
+    mayMakeCards?: boolean
   },
 ): Promise<OperationOutcome<SelectView>> {
   const connect = getBankFeedConnect()
@@ -1790,8 +1835,8 @@ export async function selectBankFeedAccounts(
     // The save asks again, as the second consent lists the accounts anew.
     const cash = await readAccountStepCashRows(ctx)
     if (!cash.ok) return cash
-    const refused = cardMappingRefusal(row.id, existing, input.accounts, cash.rows)
-    if (refused) return refused
+    const cards = await cardMapping(ctx, { connectionId: row.id, existing, selection: input.accounts, rows: cash.rows, mayMakeCards: input.mayMakeCards })
+    if (!cards.ok) return cards
     // The second signing is started the way the first was: on the bank's
     // page when that is the only way it signs and the browser said where
     // to come back to, else with the person's method. The bank's details
@@ -1876,7 +1921,7 @@ export async function selectBankFeedAccounts(
     }
   }
 
-  return saveSelection(ctx, row, input.accounts, { signer: input.signer, keepAlive: input.keepAlive, now: input.now })
+  return saveSelection(ctx, row, input.accounts, { signer: input.signer, keepAlive: input.keepAlive, now: input.now, mayMakeCards: input.mayMakeCards })
 }
 
 const SWITCH_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan slå på och av bankkonton.'

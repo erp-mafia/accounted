@@ -30,7 +30,11 @@
  *     another card's row, nor a released card's account onto a bank row; a
  *     member's save on a connection that reads the account anew still
  *     carries its card over, or binds a card a disconnect released, by the
- *     IBAN.
+ *     IBAN;
+ *   - the first save of a connection, before any of its accounts has a row,
+ *     makes the account chosen onto a card ledger a card
+ *     (20261229160300_bank_card_chosen_at_connect): an owner's session and
+ *     the service role can, a member's cannot.
  */
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
@@ -448,5 +452,55 @@ describe('cash_accounts_card_admin_only', () => {
       await memberRefused(() => renewAs(memberId, card))
       await memberRefused(() => renewAs(memberId, null))
     })
+  })
+})
+
+describe('the first save of a connection, before any account has a row', () => {
+  async function firstSaveAs(userId: string, selections: unknown, newBankLedgers: string[]) {
+    const token = (await client.query('SELECT read_bank_configuration($1,$2) AS s', [owner.companyId, connectionId])).rows[0].s.token
+    await as(userId)
+    return (await client.query('SELECT save_bank_account_selection($1,$2,$3,$4,$5,$6) AS result',
+      [owner.companyId, userId, connectionId, token, JSON.stringify(selections), JSON.stringify(bankChart(...newBankLedgers))])).rows[0].result
+  }
+
+  it('makes the account the owner puts on 2890 a card, and the one on 1930 a bank account', async () => {
+    await liability('2890')
+
+    expect((await firstSaveAs(owner.userId, at('1930', '2890'), ['1930'])).status).toBe('active')
+
+    expect(await row(accounts[0].uid)).toMatchObject({ ledger_account: '1930', kind: 'bank', iban: IBAN_BANK })
+    const card = await row(accounts[1].uid)
+    expect(card).toMatchObject({
+      ledger_account: '2890', kind: 'card', iban: IBAN_CARD, bank_connection_id: connectionId,
+      card_issuer: null, card_last4: null, is_primary: false,
+    })
+    expect(await storedLedger(accounts[1].uid)).toBe('2890')
+    expect((await client.query('SELECT public.bank_anchor_settlement_account($1,$2,$3) AS ledger',
+      [owner.companyId, card.id, 'SEK'])).rows[0].ledger).toBe('2890')
+  })
+
+  it('makes cards of two accounts, on any card ledger, for the service role too', async () => {
+    await liability('2485')
+    await liability('2899')
+
+    await save(at('2485', '2899'))
+
+    expect(await row(accounts[0].uid)).toMatchObject({ ledger_account: '2485', kind: 'card' })
+    expect(await row(accounts[1].uid)).toMatchObject({ ledger_account: '2899', kind: 'card' })
+  })
+
+  it('refuses a member who puts an account on a card ledger, whole, and lets a member connect bank accounts', async () => {
+    await liability('2890')
+    const memberId = await insertAuthUser()
+    await insertCompanyMember({ companyId: owner.companyId, userId: memberId, role: 'member' })
+    const before = await state()
+    await client.query('SAVEPOINT member')
+    await expect(firstSaveAs(memberId, at('1930', '2890'), ['1930']))
+      .rejects.toMatchObject({ code: '42501', message: expect.stringContaining('CASH_ACCOUNT_CARD_ADMIN_ONLY') })
+    await client.query('ROLLBACK TO SAVEPOINT member')
+    expect(await state()).toEqual(before)
+
+    expect((await firstSaveAs(memberId, at('1930', '1935'), ['1930', '1935'])).status).toBe('active')
+    expect(await row(accounts[1].uid)).toMatchObject({ ledger_account: '1935', kind: 'bank' })
   })
 })
