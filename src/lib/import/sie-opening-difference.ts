@@ -290,3 +290,12 @@ export function outdatedOpeningDifferenceNotice(booked: { voucher: string; date:
     notice: makeNotice('sie_opening_difference_outdated', 'action', { voucher: booked.voucher, date: booked.date }),
   }
 }
+
+/** The same two when the later years could not be read: whether one has such a verifikat is not known either. */
+export function openingDifferencesNotCheckedNotice(): { text: string; notice: ImportNotice } {
+  return {
+    text: 'Senare räkenskapsår kunde inte kontrolleras. Har importen av ett senare år bokfört en skillnad mot filens ingående balans, ' +
+      'jämför det årets saldon med filen: bokföringen före det året har ändrats.',
+    notice: makeNotice('sie_opening_difference_not_checked', 'action'),
+  }
+}
