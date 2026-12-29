@@ -136,10 +136,11 @@
 - **Remediation**: Add missing #KONTO declarations or map to existing accounts in target
 - **Severity**: ERROR for 4E files; WARNING for 4I files
 
-### Duplicate account declarations
-- **Rule**: Each account number may only appear once in #KONTO
-- **Detection**: Track seen accounts, flag duplicates
-- **Severity**: ERROR
+### An account declared twice
+- **Rule**: None in the specification: #KONTO says nothing about a number that comes again (4C, #KONTO). The number is the account and the name its label, so the rows are one account
+- **Common cause**: The program writes out the whole chart, and the chart has two names for the number (2087: Bunden överkursfond in an aktiebolag, Insatsemission in an ekonomisk förening)
+- **Handling**: Count the account's amounts once. Keep one name and say which was not used. Never refuse the file or make it two accounts
+- **Severity**: WARNING when the names differ, otherwise nothing to report
 
 ### Invalid account numbers
 - **Check**: Account numbers are numeric (no letters)
@@ -261,7 +262,7 @@
 1. Structural checks (required records, truncation, type)
 2. Encoding detection and normalization
 3. Record parsing (field formats, dates, amounts)
-4. Chart of accounts validation (duplicates, undeclared)
+4. Chart of accounts validation (undeclared, declared twice under different names)
 5. Balance integrity (IB/UB continuity, result account reset)
 6. Verification integrity (balance check, numbering)
 7. Fiscal year boundary checks
