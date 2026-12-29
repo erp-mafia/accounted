@@ -1,6 +1,6 @@
 /**
  * gnubok_send_invoice warns, never refuses, when the domain of an address
- * the email goes to (the customer's, and the fixed copies) receives no mail
+ * the email goes to (the customer's, and the fixed CC copies) receives no mail
  * by DNS: an invoice sent to a mistyped domain otherwise goes unnoticed until
  * it is overdue.
  */
@@ -113,7 +113,7 @@ describe('gnubok_send_invoice: a customer address whose domain takes no mail', (
   it("checks the fixed copies too, each domain once, and names only the ones that take no mail", async () => {
     noMailFor('byran.se', 'arkivet.se')
     const { supabase } = setup(
-      { ...INVOICE, customer: { ...INVOICE.customer, invoice_email_bcc_addresses: ['arkiv@arkivet.se', 'kopia@exmaple.se'] } } as typeof INVOICE,
+      { ...INVOICE, customer: { ...INVOICE.customer, invoice_email_cc_addresses: ['arkiv@arkivet.se', 'kopia@exmaple.se'] } } as typeof INVOICE,
       { invoice_email_cc_addresses: ['bokforing@byran.se', 'ekonomi@EXMAPLE.se'] },
     )
 
@@ -123,6 +123,26 @@ describe('gnubok_send_invoice: a customer address whose domain takes no mail', (
     expect(vi.mocked(checkRecipientDomain).mock.calls.map(([domain]) => domain).sort()).toEqual(['arkivet.se', 'byran.se', 'exmaple.se'])
     expect(result.preview.compliance_warning).toMatch(/the domains byran\.se, arkivet\.se of addresses this invoice is emailed to receive no email/)
     expect(result.preview.compliance_warning).not.toMatch(/exmaple/)
+  })
+
+  it('never names a blind copy, the company\'s or the customer\'s: every member reads the proposal', async () => {
+    noMailFor('exmaple.se', 'arkivet.se', 'revisorn.se')
+    const blind = { ...INVOICE.customer, invoice_email_bcc_addresses: ['arkiv@arkivet.se'] }
+    const copies = { invoice_email_bcc_addresses: ['kopia@revisorn.se'] }
+
+    const both = setup({ ...INVOICE, customer: blind } as typeof INVOICE, copies)
+    const result = await stage(both.supabase)
+    expect(result.preview.compliance_warning).toMatch(/the domain exmaple\.se of an address this invoice is emailed to/)
+    const stored = JSON.stringify(both.findCall('pending_operations', 'insert')![0])
+    for (const said of [stored, JSON.stringify(result)]) expect(said).not.toMatch(/arkivet|revisorn/)
+
+    // Only the blind copies are bad: nothing is said, and nothing is asked about them.
+    noMailFor('arkivet.se', 'revisorn.se')
+    vi.mocked(checkRecipientDomain).mockClear()
+    const onlyBlind = await stage(setup({ ...INVOICE, customer: blind } as typeof INVOICE, copies).supabase)
+    expect(onlyBlind.staged).toBe(true)
+    expect(onlyBlind.preview.compliance_warning).toBeUndefined()
+    expect(vi.mocked(checkRecipientDomain).mock.calls).toEqual([['exmaple.se']])
   })
 })
 
