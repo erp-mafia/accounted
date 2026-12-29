@@ -28,6 +28,8 @@ export interface AccountChoice {
    * to: until then the number is free for the other accounts.
    */
   card?: string
+  /** With `card`: the 19xx account it had when it became a card. It can take that one back. */
+  before?: string | null
 }
 
 export type SelectionMap = Record<string, AccountChoice>
@@ -80,7 +82,7 @@ export function setLedger(accounts: readonly PolledAccount[], selection: Selecti
   const current = selection[uid]
   if (!current) return selection
   if (isCardLedgerAccount(ledger)) return setCard(accounts, selection, uid, ledger)
-  const next: SelectionMap = { ...selection, [uid]: { ...current, ledger, picked: true, card: undefined } }
+  const next: SelectionMap = { ...selection, [uid]: { ...current, ledger, picked: true, card: undefined, before: undefined } }
   const picker = accounts.find((a) => a.uid === uid)
   const holder = accounts.find((a) => a.uid !== uid && selection[a.uid]?.ledger === ledger && movable(a, selection[a.uid]))
   if (holder && picker && sameCurrency(holder, picker)) next[holder.uid] = { ...selection[holder.uid], ledger: current.ledger }
@@ -93,15 +95,32 @@ export function setLedger(accounts: readonly PolledAccount[], selection: Selecti
  * selection: the account is back on its own suggestion while that is free,
  * and the number it does not need is dealt again (followSelection). An
  * unticked account put on the same liability account earlier gives it up.
+ * The number it had is kept, so a wrong click can be undone (wayBack).
  */
 function setCard(accounts: readonly PolledAccount[], selection: SelectionMap, uid: string, card: string): SelectionMap {
   const next: SelectionMap = {}
-  for (const [other, choice] of Object.entries(selection)) next[other] = choice.card === card ? { ...choice, card: undefined } : choice
+  for (const [other, choice] of Object.entries(selection)) next[other] = choice.card === card ? { ...choice, card: undefined, before: undefined } : choice
   const account = accounts.find((a) => a.uid === uid)
   const own = account ? initialLedger(account) : null
   const free = own !== null && !Object.entries(selection).some(([other, choice]) => other !== uid && choice.ledger === own)
-  next[uid] = { ...selection[uid], ledger: free ? own : selection[uid].ledger, picked: false, card }
+  const before = selection[uid].card ? selection[uid].before : selection[uid].ledger
+  next[uid] = { ...selection[uid], ledger: free ? own : selection[uid].ledger, picked: false, card, before }
   return followSelection(accounts, next)
+}
+
+/**
+ * The 19xx account an account may always choose, also when the chart lacks
+ * it: the one it books on. For a card it is the one it had before, which
+ * setLedger takes back from the account it was dealt to (1930 with the
+ * company's own rows on it must not stay on another account after a wrong
+ * click), and else the number it was left with, unless someone picked it.
+ */
+function wayBack(uid: string, selection: SelectionMap): string | null {
+  const choice = selection[uid]
+  if (!choice?.card) return choice?.ledger ?? null
+  const holders = (ledger: string) => Object.entries(selection).filter(([other, c]) => other !== uid && needsBankLedger(c) && c.ledger === ledger)
+  if (choice.before && holders(choice.before).every(([, c]) => !c.picked)) return choice.before
+  return choice.ledger && holders(choice.ledger).length === 0 ? choice.ledger : null
 }
 
 /**
@@ -207,7 +226,7 @@ export interface ChartBankAccount {
  * (a suggestion the server made for an account the company has not created
  * yet; the server creates it on activation). Accounts another enabled bank
  * account in this selection already took are left out; what a card would go
- * back to is not taken.
+ * back to is not taken, and the card itself can always go back (wayBack).
  */
 export function ledgerOptionsFor(
   uid: string,
@@ -220,7 +239,7 @@ export function ledgerOptionsFor(
       .filter(([other, choice]) => other !== uid && needsBankLedger(choice) && choice.ledger)
       .map(([, choice]) => choice.ledger as string),
   )
-  const current = selection[uid]?.ledger ?? null
+  const current = wayBack(uid, selection)
   const bankAccounts = chart
     .filter((a) => /^19\d{2}$/.test(a.account_number))
     .filter((a) => a.account_number === current || !takenByOthers.has(a.account_number))

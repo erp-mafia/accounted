@@ -19,7 +19,7 @@
 import { requireCompanyAdmin } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { CardRowCandidate } from './card-ledger'
-import { physicalAccountKey } from './ledger-slots'
+import { normalizeIban, paymentDetailsPointAt, physicalAccountKey, type PaymentDetails } from './ledger-slots'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -76,9 +76,10 @@ export function refuseNewCard(
 }
 
 /** What the rule below reads of a cash_accounts row. */
-export interface CardDecisionRow extends CardRowCandidate {
+export interface CardDecisionRow extends CardRowCandidate, PaymentDetails {
   is_primary?: boolean | null
   invoice_payee?: boolean | null
+  payee_iban?: string | null
 }
 
 /**
@@ -90,10 +91,14 @@ export interface CardDecisionRow extends CardRowCandidate {
  * already has for the same IBAN is refused: the account would then have two,
  * its history on the old one. It is connected on the account it has, and
  * moved after that.
+ *
+ * Customers can already be paying into it without the company having its IBAN
+ * on a row: the seeded 1930 carries the payment details typed at onboarding.
+ * Details that invoices print and that name this account count as its own.
  */
 export function refuseNewCardAtConnect(input: {
   connectionId: string
-  account: { uid: string; iban?: string | null; currency?: string | null }
+  account: { uid: string; iban?: string | null; bban?: string | null; currency?: string | null }
   ledger: string
   rows: readonly CardDecisionRow[]
 }): Failure | null {
@@ -107,5 +112,8 @@ export function refuseNewCardAtConnect(input: {
       `Företaget bokför redan kontot på ${known.ledger_account}. Anslut det dit först och byt sedan till skuldkontot. Inget sparades.`,
       `The company already books the account on ${known.ledger_account}. Connect it there first and change it to the liability account after that. Nothing was saved.`)
   }
-  return refuseNewCard({ hasIban: physical !== null, is_primary: own?.is_primary, invoice_payee: own?.invoice_payee }, ledger)
+  const iban = normalizeIban(account.iban)
+  const listed = { iban, bban: account.bban, currency: account.currency ?? 'SEK' }
+  const printed = rows.some((row) => row.invoice_payee && (normalizeIban(row.payee_iban) === iban || paymentDetailsPointAt(row, listed)))
+  return refuseNewCard({ hasIban: physical !== null, is_primary: own?.is_primary, invoice_payee: own?.invoice_payee || (iban !== null && printed) }, ledger)
 }

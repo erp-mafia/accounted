@@ -205,13 +205,33 @@ describe('an account put on a company card\'s liability account', () => {
     expect(selectionBlocker(accounts, selection)).toBeNull()
   })
 
-  it('takes 1930 back when it becomes a bank account again, with no number on two accounts', () => {
+  it('takes 1930 back when it becomes a bank account again: a wrong click leaves nothing behind', () => {
+    const accounts = listed()
+    const start = initialSelection(accounts)
+    let selection = setLedger(accounts, setLedger(accounts, start, 'card', '2890'), 'card', '2899')
+    const options = ledgerOptionsFor('card', [], selection, name).map((o) => o.account_number)
+    expect(options).toEqual(['1930'])
+    selection = setLedger(accounts, selection, 'card', '1930')
+    expect(sent(accounts, selection)).toEqual(sent(accounts, start))
+  })
+
+  it('does not take back a number the person picked for another account, and offers none twice', () => {
     const accounts = listed()
     let selection = setLedger(accounts, initialSelection(accounts), 'card', '2890')
-    const options = ledgerOptionsFor('card', [], selection, name).map((o) => o.account_number)
-    expect(options).toEqual(['1931'])
-    selection = setLedger(accounts, selection, 'card', '1931')
-    expect(sent(accounts, selection)).toEqual({ card: '1931', main: '1930', second: '1935' })
+    selection = setLedger(accounts, selection, 'second', '1930')
+    const options = ledgerOptionsFor('card', CHART, selection, name).map((o) => o.account_number)
+    expect(options).not.toContain('1930')
+    for (const ledger of options) {
+      const ledgers = Object.values(sent(accounts, setLedger(accounts, selection, 'card', ledger)))
+      expect(new Set(ledgers).size).toBe(ledgers.length)
+    }
+  })
+
+  it('offers a card in another currency no number an account here was given meanwhile', () => {
+    const accounts = listed({ card: { currency: 'EUR', suggested_ledger_account: '1932' } })
+    let selection = setLedger(accounts, initialSelection(accounts), 'card', '2890')
+    selection = setLedger(accounts, selection, 'main', '1932')
+    expect(ledgerOptionsFor('card', CHART, selection, name).map((o) => o.account_number)).not.toContain('1932')
   })
 
   it('leaves a 19xx account the person picked, and one the company books on already, where they are', () => {

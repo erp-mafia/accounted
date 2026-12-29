@@ -62,4 +62,15 @@ describe('refuseNewCardAtConnect', () => {
     expect(ask([row({ invoice_payee: true })])).toBe('card_invoice_payee')
     expect(ask([], { uid: 'a', iban: null, currency: 'SEK' })).toBe('card_without_iban')
   })
+
+  it('refuses an account the invoices print on a row that has no IBAN of its own (the seeded 1930)', () => {
+    const seeded = row({ id: 'cash-0', iban: null, ledger_account: '1930', bank_connection_id: null, external_uid: null, is_primary: true, invoice_payee: true })
+    expect(ask([seeded])).toBeNull()
+    expect(ask([{ ...seeded, payee_iban: IBAN }])).toBe('card_invoice_payee')
+    const account = { uid: 'a', iban: 'SE0050000000012345678901', currency: 'SEK' }
+    expect(ask([{ ...seeded, clearing_number: '1234', account_number: '5678901' }], account)).toBe('card_invoice_payee')
+    // Details nobody prints, and those of another account, say nothing about this one.
+    expect(ask([{ ...seeded, payee_iban: IBAN, invoice_payee: false }])).toBeNull()
+    expect(ask([{ ...seeded, clearing_number: '1234', account_number: '9999999' }], account)).toBeNull()
+  })
 })

@@ -458,6 +458,12 @@ export function AccountPickerDialog({
   }, [accounts, selected, ledgerByUid])
 
   function toggle(uid: string) {
+    // A card's liability account another ticked account was put on while this
+    // one was off is no longer its choice: two accounts cannot book there.
+    const ledger = ledgerByUid[uid]
+    if (!selected.has(uid) && isCardLedgerAccount(ledger) && [...selected].some(other => ledgerByUid[other] === ledger)) {
+      setLedgerByUid(prev => ({ ...prev, [uid]: '' }))
+    }
     setSelected(prev => {
       const next = new Set(prev)
       if (next.has(uid)) next.delete(uid)

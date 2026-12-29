@@ -1488,6 +1488,9 @@ interface AccountStepCashRow {
   external_uid?: string | null
   is_primary?: boolean | null
   invoice_payee?: boolean | null
+  payee_iban?: string | null
+  clearing_number?: string | null
+  account_number?: string | null
   name?: string | null
   enabled?: boolean | null
   balance_updated_at?: string | null
@@ -1498,7 +1501,7 @@ interface AccountStepCashRow {
 async function readAccountStepCashRows(ctx: OperationContext): Promise<{ ok: true; rows: AccountStepCashRow[] } | Failure> {
   const { data, error } = await ctx.supabase
     .from('cash_accounts')
-    .select('id, iban, currency, ledger_account, bank_connection_id, external_uid, is_primary, invoice_payee, name, enabled, balance_updated_at, created_at')
+    .select('id, iban, currency, ledger_account, bank_connection_id, external_uid, is_primary, invoice_payee, payee_iban, clearing_number, account_number, name, enabled, balance_updated_at, created_at')
     .eq('company_id', ctx.companyId)
   if (error) return databaseFailure(error)
   return { ok: true, rows: (data ?? []) as AccountStepCashRow[] }

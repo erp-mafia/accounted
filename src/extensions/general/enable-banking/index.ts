@@ -1425,7 +1425,7 @@ export const enableBankingExtension: Extension = {
         // a conflict names the bank account that holds the ledger.
         const { data: companyCashRows, error: cashReadError } = await supabase
           .from('cash_accounts')
-          .select('id, external_uid, bank_connection_id, ledger_account, iban, currency, enabled, is_primary, invoice_payee, name, created_at, bank_connection:bank_connections(bank_name)')
+          .select('id, external_uid, bank_connection_id, ledger_account, iban, currency, enabled, is_primary, invoice_payee, payee_iban, clearing_number, account_number, name, created_at, bank_connection:bank_connections(bank_name)')
           .eq('company_id', companyId)
         if (cashReadError) return errorResponse(cashReadError, log)
         // The client types the many-to-one embed as an array; PostgREST returns
@@ -1440,6 +1440,9 @@ export const enableBankingExtension: Extension = {
           enabled: boolean | null
           is_primary?: boolean | null
           invoice_payee?: boolean | null
+          payee_iban?: string | null
+          clearing_number?: string | null
+          account_number?: string | null
           name?: string | null
           created_at?: string | null
           bank_connection?: { bank_name: string | null } | null
