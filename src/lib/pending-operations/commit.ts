@@ -326,6 +326,7 @@ import { transactionsAttachDocument } from '@/lib/operations/documents'
 import { followPairedReceipt } from '@/lib/operations/inbox-companion'
 import { convertInboxItemToSupplierInvoice, stagedConversion } from '@/lib/operations/inbox-convert'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
+import { refuseOnPayingAccount } from '@/lib/operations/inbox-paying-account'
 import { startPackageForPendingType } from '@/lib/modules/package-doors'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
 import { COLLECTIONS_BATCH_TYPE } from '@/lib/collections/batch'
@@ -5856,6 +5857,16 @@ async function commitCreateVoucher(
         errorCode: 'INBOX_BOOK_DIRECT_FX_FACE_AMOUNT',
         status: 400,
         data: { currency: bookDirectDocumentCurrency(booking.extracted_data as Parameters<typeof bookDirectDocumentCurrency>[0]) },
+      }
+    }
+    // What was bought on the account that paid it, as at staging.
+    const onPayingAccount = refuseOnPayingAccount(lines)
+    if (onPayingAccount) {
+      return {
+        error: getErrorEntry(onPayingAccount.code)?.message_sv ?? 'Samma konto står i både debet och kredit.',
+        errorCode: onPayingAccount.code,
+        status: 400,
+        data: onPayingAccount.details,
       }
     }
     // The other half of this purchase is booked already: approving would book it twice.

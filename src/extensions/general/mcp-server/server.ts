@@ -1022,6 +1022,7 @@ import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-q
 import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES, AMOUNT_ONLY_LINE_MESSAGES_SV } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
+import { refuseOnPayingAccount } from '@/lib/operations/inbox-paying-account'
 import { stagedTitle, mapTitleText, joinTitleValues, type StagedTitle } from '@/lib/pending-operations/staged-title'
 import { PROPOSALS_PLACE } from '@/lib/pending-operations/proposals-place'
 import { titleI18nColumn, writeWithTitleMessage } from '@/lib/pending-operations/staged-title-column'
@@ -30772,6 +30773,15 @@ export const tools: McpTool[] = [
           throw codedRefusal(
             'INBOX_BOOK_DIRECT_FX_FACE_AMOUNT',
             `The amounts are the document's amounts in ${currency}, not SEK: a line carries the document total as kronor. Restage with the lines in SEK (the SEK amount of the bank transaction that paid it), or correct the currency on the inbox item if it is wrong.`,
+          )
+        }
+        // What was bought on the account that paid it books nothing: refused
+        // by the book-direct route too, and checked again at approval.
+        const onPayingAccount = refuseOnPayingAccount(lines)
+        if (onPayingAccount) {
+          throw codedRefusal(
+            onPayingAccount.code,
+            `Account ${onPayingAccount.details.account} is both debited and credited and nothing but VAT is left, so the purchase itself is not booked. Put the purchase on the account for what was bought and stage again.`,
           )
         }
         inboxDocumentId = (inbox.document_id as string | null) ?? null

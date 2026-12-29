@@ -966,6 +966,42 @@ describe('gnubok_create_voucher: staging gates', () => {
     })
   })
 
+  it('refuses an underlag booked on the account that paid it, before anything is staged', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'fp-1', is_closed: false, period_start: '2026-01-01', period_end: '2026-12-31', name: '2026' }, error: null })
+    enqueue({
+      data: [
+        { account_number: '2018', account_name: 'Egna insättningar', is_active: true },
+        { account_number: '2641', account_name: 'Debiterad ingående moms', is_active: true },
+      ],
+      error: null,
+    })
+    enqueue({
+      data: { id: 'inbox-own', document_id: 'doc-own', created_journal_entry_id: null, created_supplier_invoice_id: null, extracted_data: null },
+      error: null,
+    }) // invoice_inbox_items lookup
+
+    await expect(
+      createVoucher.execute(
+        {
+          entry_date: '2026-05-12',
+          description: 'Kvitto betalt privat',
+          fiscal_period_id: 'fp-1',
+          inbox_item_id: 'inbox-own',
+          lines: [
+            { account_number: '2018', debit_amount: 800, credit_amount: 0 },
+            { account_number: '2641', debit_amount: 200, credit_amount: 0 },
+            { account_number: '2018', debit_amount: 0, credit_amount: 1000 },
+          ],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toMatchObject({ code: 'INBOX_BOOK_ON_PAYING_ACCOUNT' })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
   it('inbox item without a stored document: no attach claim, inbox-variant warning', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({
