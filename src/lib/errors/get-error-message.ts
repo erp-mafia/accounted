@@ -914,12 +914,23 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       const booked = typeof structured.code === 'string' ? bankRowAlreadyBookedMessages(structured.code, structured.details) : null
       if (booked) return locale === 'en' ? booked.message_en : booked.message_sv
 
-      // A verifikat that stands unlinked, or the payment already on the
-      // invoice: the sentence is about that verifikat, so it names which,
-      // unless the route already did.
-      if (structured.code === 'VOUCHER_POSTED_NOT_LINKED' || structured.code === 'PAYMENT_ALREADY_RECORDED') {
+      // A verifikat that stands unlinked, one that was posted before something
+      // after it failed, or the payment already on the invoice: the sentence
+      // is about that verifikat, so it names which, unless the route already
+      // did.
+      if (
+        structured.code === 'VOUCHER_POSTED_NOT_LINKED' ||
+        structured.code === 'VOUCHER_POSTED_THEN_FAILED' ||
+        structured.code === 'PAYMENT_ALREADY_RECORDED'
+      ) {
         const voucher = (structured.details as { voucher?: unknown } | undefined)?.voucher
-        const sentence = locale === 'en' ? structured.message_en : structured.message
+        // The engine's error comes with its own English as the message: the
+        // registry's sentence is the one to name it in.
+        const { message, message_en } =
+          structured.code === 'VOUCHER_POSTED_THEN_FAILED'
+            ? { message: getErrorEntry(structured.code)?.message_sv, message_en: getErrorEntry(structured.code)?.message_en }
+            : structured
+        const sentence = locale === 'en' ? message_en : message
         if (typeof voucher === 'string' && typeof sentence === 'string' && !sentence.includes(voucher)) {
           return locale === 'en' ? `${sentence} The voucher is ${voucher}.` : `${sentence} Verifikationen är ${voucher}.`
         }

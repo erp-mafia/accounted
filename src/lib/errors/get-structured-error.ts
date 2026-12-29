@@ -941,6 +941,7 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
         operation: err.operation,
         ...(err.pgCode ? { pgCode: err.pgCode } : {}),
         ...(err.postedEntryId ? { journal_entry_id: err.postedEntryId } : {}),
+        ...(err.postedVoucher ? { voucher: err.postedVoucher } : {}),
       },
     }
   }

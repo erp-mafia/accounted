@@ -1501,6 +1501,9 @@ export type BookkeepingOperation =
   // link to the draft could not be written, so nothing was posted.
   | 'record_business_event'
   | 'link_business_event'
+  // The adjustment of a vacation year close, stored on its closure once it is
+  // posted (lib/salary/semesterberedning.ts).
+  | 'link_vacation_year_closure'
   // Reads before a write whose failure is not "not found" (engine.ts): the
   // open period for a date, the period an entry names, the draft an edit
   // loads and the verifikat a storno reverses.
@@ -1522,6 +1525,8 @@ export class BookkeepingDatabaseError extends Error {
     public readonly pgCode?: string,
     /** The verifikat that is posted all the same: what failed came after it. */
     public readonly postedEntryId?: string,
+    /** Its voucher ("A7"), when it is known: the answer's sentence names it. */
+    public readonly postedVoucher?: string,
   ) {
     super(cause ? `Database operation "${operation}" failed: ${cause}` : `Database operation "${operation}" failed`)
     this.name = 'BookkeepingDatabaseError'
@@ -2290,7 +2295,11 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
         error: {
           code: err.code,
           message: err.message,
-          details: { operation: err.operation, ...(err.postedEntryId ? { journal_entry_id: err.postedEntryId } : {}) },
+          details: {
+            operation: err.operation,
+            ...(err.postedEntryId ? { journal_entry_id: err.postedEntryId } : {}),
+            ...(err.postedVoucher ? { voucher: err.postedVoucher } : {}),
+          },
         },
       },
       { status: err.code === BOOKKEEPING_DATABASE_ERROR ? 500 : (getErrorEntry(err.code)?.httpStatus ?? 409) }
