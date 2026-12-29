@@ -17,7 +17,7 @@ import { BankMark } from '@/components/banks/BankMark'
 import { PsuAuthoriserField } from '@/components/bankid/PsuAuthoriserField'
 import { normalizePsuAuthoriserId, takesPsuAuthoriserId } from '@/lib/bank-feed/psu-authoriser'
 import type { PaymentSigningReturn } from '@/lib/payments/orders/return-url'
-import { isUnexplainedStop, PERMANENT_SIGNING_FAILURES } from '@/lib/payments/orders/failed-payment-reason'
+import { BANKID_ENDED_BY_PERSON, isUnexplainedStop, PERMANENT_SIGNING_FAILURES } from '@/lib/payments/orders/failed-payment-reason'
 import { asksForPersonalNumber, followsStop, followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, refusalAsksForNumber, saysAccountHolderSigns, signsAnew, STOP_WAIT_MAX_MS } from './payment-order-status'
 import { VerificationStateText } from './VerificationStateText'
 import { verificationStep } from '@/lib/payments/orders/readiness'
@@ -230,6 +230,18 @@ export function stoppedText(
 ): string {
   const why = code && PERMANENT_SIGNING_FAILURES.has(code) ? providerCodeText(t, code) : null
   return why ?? (kept > 0 ? t('signing_still_kept', { count: kept }) : t('signing_poll_ended'))
+}
+
+/**
+ * Why nothing was signed, on the signing step: the bank's reason in its own
+ * words. How the person's BankID ended is said without them while the bank
+ * still holds the payments (`waits`): they say to try again, which nobody can
+ * until it lets go of them.
+ */
+export function unsignedText(t: { has: (key: string) => boolean; (key: string, values?: Record<string, string>): string }, code: string | null, waits: boolean): string {
+  if (code && PERMANENT_SIGNING_FAILURES.has(code)) return providerCodeText(t, code) ?? t('signing_failed_permanent', { code })
+  if (waits && code && BANKID_ENDED_BY_PERSON.has(code)) return t('signing_ended')
+  return providerCodeText(t, code) ?? t(waits ? 'signing_ended' : 'signing_failed')
 }
 
 /** Refusals that say what to do instead of signing: for a session, on the payment signing link, and at a bank that signs on its own page only. */
@@ -1023,9 +1035,7 @@ export function BankIdSigningFlow({
             ) : refusedLines ? (
               refusedLines
             ) : asksWhy ? null : (
-              <AttnLine>
-                {permanent && failure ? (providerCodeText(t, failure) ?? t('signing_failed_permanent', { code: failure })) : (providerCodeText(t, failure) ?? t(followingStop ? 'signing_ended' : 'signing_failed'))}
-              </AttnLine>
+              <AttnLine>{unsignedText(t, failure, followingStop)}</AttnLine>
             )}
             {followingStop && (
               <p className="text-[13px] text-muted-foreground">

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { createTranslator } from 'next-intl'
 import en from '@/messages/en.json'
 import sv from '@/messages/sv.json'
-import { signingFinished, stageAfter, stoppedText } from '../BankIdSigningFlow'
+import { BANKID_ENDED_BY_PERSON } from '@/lib/payments/orders/failed-payment-reason'
+import { signingFinished, stageAfter, stoppedText, unsignedText } from '../BankIdSigningFlow'
 import type { SigningView } from '../payments-client'
 
 const view = (status: SigningView['status'], failure_code: string | null, sign_anew: string[] = []): SigningView => ({
@@ -67,6 +68,17 @@ describe('where the signing flow goes after a poll (crm#1470)', () => {
       // While the bank keeps payments of it, when they can be signed.
       expect(stoppedText(t, code, 2)).toContain(locale === 'sv' ? 'inte släppt 2 betalningar' : 'not let go of 2 payments')
     }
+  })
+
+  it.each(['sv', 'en'] as const)('never tells the person to try again while the bank holds the payments: there is no button for it yet (%s)', (locale) => {
+    const messages = (locale === 'sv' ? sv : en).bank_payments
+    const t = createTranslator({ locale, messages: { bank_payments: messages }, namespace: 'bank_payments' }) as unknown as Parameters<typeof unsignedText>[0]
+    for (const code of [...BANKID_ENDED_BY_PERSON, null]) expect(unsignedText(t, code, true)).toBe(messages.signing_ended)
+    // The reason for anything else, and once they can be signed again, how to do better.
+    expect(unsignedText(t, 'DAILY_PAYMENT_LIMIT_EXCEEDED', true)).toBe(messages.provider_DAILY_PAYMENT_LIMIT_EXCEEDED)
+    expect(unsignedText(t, 'BANK_SERVICE_UNAVAILABLE', true)).toBe(messages.provider_BANK_SERVICE_UNAVAILABLE)
+    expect(unsignedText(t, 'SIGNING_SESSION_EXPIRED', false)).toBe(messages.provider_SIGNING_SESSION_EXPIRED)
+    expect(unsignedText(t, null, false)).toBe(messages.signing_failed)
   })
 
   it('shows the result when nothing is offered to sign anew', () => {
