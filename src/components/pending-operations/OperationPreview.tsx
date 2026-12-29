@@ -35,7 +35,7 @@ import { SupplierPayeeList, stagedOrderPayees, stagedSupplierPayees } from '@/co
 import { PersonApprovalPayeeList, stagedPersonApproval } from '@/components/payments/PersonApprovalPayeeList'
 import { ProposalDocument } from './ProposalDocument'
 import { proposalDocumentRef } from './proposal-document'
-import { COMPACT_DAYS, compactText } from './compact'
+import { compactDays, compactText } from './compact'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { formatPeriodMonth } from '@/components/bookkeeping/AccrualPeriodControl'
@@ -1072,16 +1072,16 @@ const ABSENCE_FACT_ORDER = [
 ]
 
 // Each registered day the absence writes over (overwrittenAbsence) reads as
-// one text: its date, its hours and its note. Outside the review panel the
+// one text: its date, its hours and its note, or its date alone when the key
+// that proposed the absence may not read them. Outside the review panel the
 // list stops after a week, as the one of worked days does.
 function AbsencePreview({ data, detail }: { data: Record<string, unknown>; detail: boolean }) {
   const t = useTranslations('pending')
-  const { overwritten_days: overwritten, ...facts } = data
+  const { overwritten_days: overwritten, overwritten_dates: dates, ...facts } = data
   const days = (Array.isArray(overwritten) ? overwritten : []).filter(isPlainObject)
-  const shown = detail ? days : days.slice(0, COMPACT_DAYS)
   const note = ({ notes }: Record<string, unknown>) => (typeof notes === 'string' && !detail ? compactText(notes) : notes)
-  const lines = shown.map((day) => [day.absence_date, t('preview_hours', { hours: Number(day.hours) }), note(day)].filter(Boolean).join(' · '))
-  if (days.length > shown.length) lines.push(t('preview_entries_more', { count: days.length - shown.length }))
+  const written = days.map((day) => [day.absence_date, t('preview_hours', { hours: Number(day.hours) }), note(day)].filter(Boolean).join(' · '))
+  const lines = compactDays([...written, ...(Array.isArray(dates) ? dates : [])], detail, (count) => t('preview_entries_more', { count }))
   return <GenericPreview data={inOrder(ABSENCE_FACT_ORDER, { ...facts, ...(lines.length > 0 && { overwritten_days: lines }) })} detail={detail} />
 }
 

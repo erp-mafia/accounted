@@ -2,7 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 import { shiftsText, type DayTimes } from '@/lib/salary/worked-shifts'
-import { COMPACT_DAYS, compactText } from './compact'
+import { COMPACT_DAYS, compactDays, compactText } from './compact'
 import { Fact, FactList, ValueChange } from './preview-parts'
 
 interface DayHours extends DayTimes {
@@ -35,7 +35,8 @@ export function stagedWorkedDays(data: Record<string, unknown>): StagedDay[] | n
 
 /**
  * Whose hours they are, and each day with its hours, the times of its shifts
- * as the payroll calendar writes them, its note, and what it writes over; or
+ * as the payroll calendar writes them, its note, and what it writes over (only
+ * on which dates, when the key that proposed it may not read the calendar); or
  * how many days are removed. For hours an employee reported, the decision and
  * what the two say to each other as well.
  */
@@ -44,6 +45,7 @@ export function WorkedDaysPreview({ data, days, detail }: { data: Record<string,
   const shown = detail ? days : days.slice(0, COMPACT_DAYS)
   const more = days.length - shown.length
   const replacedMore = days.slice(shown.length).filter((day) => day.replaces).length
+  const overwritten = compactDays(Array.isArray(data.overwritten_dates) ? data.overwritten_dates : [], detail, (count) => t('preview_entries_more', { count }))
   const text = (value: unknown): value is string => typeof value === 'string' && value !== ''
   const line = (...parts: string[]) => parts.filter((part) => part !== '').join(' · ')
   const note = (value: string) => (detail ? value : compactText(value))
@@ -67,6 +69,11 @@ export function WorkedDaysPreview({ data, days, detail }: { data: Record<string,
             {day.replaces ? <ValueChange before={worked(day.replaces)} after={registered(day)} /> : registered(day)}
           </Fact>
         ))}
+        {overwritten.length > 0 && (
+          <Fact label={t('preview_field.overwritten_days')} numeric>
+            {overwritten.join(', ')}
+          </Fact>
+        )}
         {typeof data.would_delete_count === 'number' && (
           <Fact label={t('preview_days_removed')} numeric>
             {data.would_delete_count}

@@ -29,6 +29,7 @@ import {
   UpdateEmployeeBenefitSchema,
   UpdateEmployeeRecurringLineSchema,
 } from '@/lib/api/schemas'
+import { overwrittenDates, readsPayrollCalendar } from '@/lib/salary/overwritten-days'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import {
   EmployeeBenefitResourceSchema,
@@ -344,6 +345,8 @@ export const employeesWorkedDaysUpsert = defineOperation({
         dates,
       })
       if (!registered.ok) return workedDaysFailed(registered)
+      const written = preview.map((day) => withReplacedDay(day, registered.data))
+      const replacing = written.filter((day) => day.replaces).map((day) => day.work_date)
       return {
         ok: true,
         dryRun: true,
@@ -353,7 +356,7 @@ export const employeesWorkedDaysUpsert = defineOperation({
           count: result.data.count,
           from: dates[0] ?? null,
           to: dates[dates.length - 1] ?? null,
-          days: preview.map((day) => withReplacedDay(day, registered.data)),
+          ...(readsPayrollCalendar(ctx.keyScopes) ? { days: written } : { days: preview, ...overwrittenDates(replacing) }),
           note: 'A date already registered is overwritten; times or notes left out clear the stored ones.',
         },
       }

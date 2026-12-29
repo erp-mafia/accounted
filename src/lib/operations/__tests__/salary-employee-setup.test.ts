@@ -80,8 +80,8 @@ const supabase = { tag: 'supabase', from: () => employeeRow } as never
 const ctx: OperationContext = { supabase, companyId: COMPANY_ID, userId: USER_ID, log: {} as never }
 
 /** Parse the raw input as every door does, then run the operation. */
-async function run(op: AnyOperation, raw: Record<string, unknown>, dryRun = false): Promise<OperationOutcome<unknown>> {
-  return op.run(ctx, op.input.parse(raw), { dryRun })
+async function run(op: AnyOperation, raw: Record<string, unknown>, dryRun = false, keyScopes?: OperationContext['keyScopes']): Promise<OperationOutcome<unknown>> {
+  return op.run({ ...ctx, keyScopes }, op.input.parse(raw), { dryRun })
 }
 
 function expectData(outcome: OperationOutcome<unknown>): Record<string, unknown> {
@@ -374,6 +374,21 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
 
     svc.listWorkedDays.mockResolvedValue({ ok: false, code: 'INTERNAL_ERROR', details: { message: 'timeout' } })
     expect(expectFailure(await run(op, valid, true)).code).toBe('INTERNAL_ERROR')
+  })
+
+  it('dry run: tells a key without payroll:read which dates it writes over, and nothing they hold', async () => {
+    const days = ['2026-03-02', '2026-03-03'].map((work_date) => ({ work_date, hours: 4, start_time: null, end_time: null, shifts: [], notes: null }))
+    svc.upsertWorkedDays.mockResolvedValue({ ok: true, data: { count: 2, days } })
+    svc.listWorkedDays.mockResolvedValue({ ok: true, data: [{ ...WORKED_ROW, notes: 'Butik' }] })
+    const held = expectPreview(await run(op, valid, true, ['payroll:write']))
+    expect(held).toMatchObject({ days, overwritten_dates: ['2026-03-02'] })
+    expect(JSON.stringify(held)).not.toMatch(/replaces|Butik|8\.5/)
+    const told = expectPreview(await run(op, valid, true, ['payroll:write', 'payroll:read']))
+    expect(told).toMatchObject({ days: [{ replaces: { hours: 8.5, notes: 'Butik' } }, {}] })
+    expect(told).not.toHaveProperty('overwritten_dates')
+
+    svc.listWorkedDays.mockResolvedValue({ ok: true, data: [] })
+    expect(expectPreview(await run(op, valid, true, ['payroll:write']))).not.toHaveProperty('overwritten_dates')
   })
 
   it('commit: maps the stored rows into the output', async () => {

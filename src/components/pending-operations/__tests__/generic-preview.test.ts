@@ -164,6 +164,30 @@ describe('the approval card of an absence', () => {
   })
 })
 
+describe('the approval card of days that a key without payroll:read proposed', () => {
+  const dates = Array.from({ length: 9 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`)
+  const LABEL = 'Redan registrerade dagar som skrivs över'
+
+  it('says on which dates registered absence is written over', () => {
+    const html = render('register_absence', { absence_type: 'sick', overwritten_dates: ['2026-12-21', '2026-12-22'], day_count: 2 })
+    expect(texts(html)).toEqual(['Typ av frånvaro', 'Sjukfrånvaro', 'Antal dagar', '2', LABEL, '2026-12-21, 2026-12-22'])
+  })
+
+  it('says on which dates registered hours are written over, after the days', () => {
+    const days = [{ work_date: '2026-12-01', hours: 8 }, { work_date: '2026-12-10', hours: 8 }]
+    const html = render('set_worked_days', { days, overwritten_dates: ['2026-12-01'] })
+    expect(texts(html)).toEqual(['2026-12-01', '8 h', '2026-12-10', '8 h', LABEL, '2026-12-01'])
+  })
+
+  it('stops after a week outside the review panel, and says how many more', () => {
+    for (const card of [['register_absence', { absence_type: 'sick' }], ['set_worked_days', { days: [{ work_date: '2026-12-01', hours: 8 }] }]] as const) {
+      const preview = { ...card[1], overwritten_dates: dates }
+      expect(texts(render(card[0], preview)).at(-1)).toBe('2026-12-01, 2026-12-02, 2026-12-03, 2026-12-04, 2026-12-05, 2026-12-06, 2026-12-07, och 2 till')
+      expect(texts(render(card[0], preview, true)).at(-1)).toBe(dates.join(', '))
+    }
+  })
+})
+
 describe('the approval card of a supplier\'s new bank details', () => {
   it('says the decision in words', () => {
     const html = render('confirm_supplier_payee', { supplier_name: 'Leverantören AB', decision: 'confirmed', invoice_account: 'BG 9020-0001' })

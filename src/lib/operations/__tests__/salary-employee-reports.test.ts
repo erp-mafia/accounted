@@ -89,12 +89,18 @@ function readingClient(rows: Record<string, Record<string, unknown> | null>, lis
   return { client: client as never, writes, reads }
 }
 
-function ctxWith(supabase: unknown): OperationContext {
-  return { supabase: supabase as never, companyId: COMPANY_ID, userId: USER_ID, log: {} as never }
+type KeyScopes = OperationContext['keyScopes']
+
+function ctxWith(supabase: unknown, keyScopes: KeyScopes): OperationContext {
+  return { supabase: supabase as never, companyId: COMPANY_ID, userId: USER_ID, log: {} as never, keyScopes }
 }
 
-async function run(op: AnyOperation, raw: Record<string, unknown>, opts: { dryRun?: boolean; supabase?: unknown } = {}): Promise<OperationOutcome<unknown>> {
-  return op.run(ctxWith(opts.supabase ?? { tag: 'session' }), op.input.parse(raw), { dryRun: opts.dryRun ?? false })
+async function run(
+  op: AnyOperation,
+  raw: Record<string, unknown>,
+  opts: { dryRun?: boolean; supabase?: unknown; keyScopes?: KeyScopes } = {},
+): Promise<OperationOutcome<unknown>> {
+  return op.run(ctxWith(opts.supabase ?? { tag: 'session' }, opts.keyScopes), op.input.parse(raw), { dryRun: opts.dryRun ?? false })
 }
 
 function expectData(outcome: OperationOutcome<unknown>): Record<string, unknown> {
@@ -184,6 +190,24 @@ describe('salary.absence-requests.decide', () => {
     const rejected = await decide('reject')
     expect(rejected).toMatchObject({ days_to_register: 0 })
     expect(rejected).not.toHaveProperty('overwritten_days')
+  })
+
+  it('tells a key without payroll:read which dates an approval writes over, and neither what they hold nor what the employee wrote', async () => {
+    const preview = async (keyScopes: KeyScopes, registered = [absence('2026-12-18', '4.00', REQUEST.note), absence('2026-12-21', '2.00', 'Tandläkare')]) => {
+      const { client } = readingClient({ employee_absence_requests: REQUEST, employees: PERSON }, { salary_absence_days: registered })
+      const input = { absence_request_id: REQUEST_ID, decision: 'approve', note: 'God jul' }
+      return expectPreview(await run(salaryAbsenceRequestsDecide, input, { dryRun: true, supabase: client, keyScopes }))
+    }
+    const facts = {
+      absence_request_id: REQUEST_ID, decision: 'approve', employee_id: EMPLOYEE_ID, employee_name: 'Anna Andersson', absence_type: 'vab',
+      date_from: '2026-12-18', date_to: '2026-12-22', hours_per_day: 4, days_to_register: 3, decision_note: 'God jul',
+    }
+    expect(await preview(['payroll:write'])).toEqual({ ...facts, overwritten_dates: ['2026-12-21'] })
+    expect(await preview(['payroll:write'], [])).toEqual(facts)
+    // A key that reads the calendar is told, and so is the member in the app's own chat, who brings no key.
+    const told = { ...facts, overwritten_days: [{ absence_date: '2026-12-21', hours: 2, notes: 'Tandläkare' }], employee_note: REQUEST.note }
+    expect(await preview(['payroll:write', 'payroll:read'])).toEqual(told)
+    expect(await preview(undefined)).toEqual(told)
   })
 
   it('stages no approval of days a salary run has read, and says which run; the request can still be rejected', async () => {
@@ -289,11 +313,18 @@ describe('salary.worked-hours-reports', () => {
   }
   const PERSON = { first_name: 'Omar', last_name: 'Haddad' }
   const REGISTERED = { work_date: '2026-12-12', hours: '6.00', start_time: '10:00:00', end_time: '16:00:00', shifts: null, notes: 'Butik' }
-  const decide = async (decision: string, report: Record<string, unknown>, registered: unknown[] | Error = [], runs: unknown[] = [], roster: unknown[] = []) => {
+  const decide = async (
+    decision: string,
+    report: Record<string, unknown>,
+    registered: unknown[] | Error = [],
+    runs: unknown[] = [],
+    roster: unknown[] = [],
+    keyScopes?: KeyScopes,
+  ) => {
     const lists = { salary_worked_days: registered, salary_runs: runs, salary_run_employees: roster }
     const { client, reads, writes } = readingClient({ employee_worked_hours_reports: report, employees: PERSON }, lists)
     const input = { worked_hours_report_id: REPORT_ID, decision, note: 'Tack' }
-    return { reads, writes, outcome: await run(salaryWorkedHoursReportsDecide, input, { dryRun: true, supabase: client }) }
+    return { reads, writes, outcome: await run(salaryWorkedHoursReportsDecide, input, { dryRun: true, supabase: client, keyScopes }) }
   }
 
   it('previews the day that is reported, with its times and what the two say', async () => {
@@ -343,6 +374,25 @@ describe('salary.worked-hours-reports', () => {
     // A rejection keeps nothing: the day is shown as it was reported.
     const rejected = expectPreview((await decide('reject', hoursAlone, [{ ...REGISTERED, carried_to_run_id: RUN_ID }])).outcome)
     expect(rejected).toMatchObject({ hours: 7.5, start_time: null, end_time: null, shifts: [], notes: null, carried_to_run_id: null })
+  })
+
+  it('tells a key without payroll:read the day as it was reported and which date it writes over, and nothing the calendar holds or the employee wrote', async () => {
+    const preview = async (keyScopes: KeyScopes, report: Record<string, unknown>, registered: unknown[], decision = 'approve') =>
+      expectPreview((await decide(decision, report, registered, [], [], keyScopes)).outcome)
+    const later = { ...REGISTERED, carried_to_run_id: RUN_ID }
+    const facts = {
+      worked_hours_report_id: REPORT_ID, decision: 'approve', employee_id: EMPLOYEE_ID, employee_name: 'Omar Haddad', work_date: '2026-12-12',
+      hours: 7.5, start_time: '16:00', end_time: '00:00', shifts: [shift('16:00', '19:00'), shift('19:30', '00:00')], days_to_register: 1, decision_note: 'Tack',
+    }
+    expect(await preview(['payroll:write'], REPORT, [later])).toEqual({ ...facts, overwritten_dates: ['2026-12-12'] })
+    expect(await preview(['payroll:write'], REPORT, [])).toEqual(facts)
+    expect(await preview(['payroll:write'], REPORT, [later], 'reject')).toEqual({ ...facts, decision: 'reject', days_to_register: 0 })
+    // The registered times that a report without them keeps are the calendar's to tell.
+    const hoursAlone = { ...REPORT, start_time: null, end_time: null, shifts: null }
+    expect(await preview(['payroll:write'], hoursAlone, [later])).toMatchObject({ start_time: null, end_time: null, shifts: [] })
+    const told = await preview(['payroll:write', 'payroll:read'], hoursAlone, [later])
+    expect(told).toMatchObject({ start_time: '10:00', carried_to_run_id: RUN_ID, replaces: { notes: 'Butik' }, employee_note: 'Stängde själv' })
+    expect(await preview(undefined, hoursAlone, [later])).toEqual(told)
   })
 
   it('says of a day already registered as reported that nothing is written over', async () => {
