@@ -538,7 +538,7 @@ async function buildDraftPreview(params: {
                 vat_rate: zeroVat ? 0 : (item.vat_rate ?? vatRules.rate),
               },
         ),
-        { currency },
+        { currency, ownAmount: input.deduction_amount },
       )
     : []
 

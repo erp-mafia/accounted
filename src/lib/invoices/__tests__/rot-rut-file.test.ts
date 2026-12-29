@@ -15,6 +15,7 @@ import {
   type HusFileItem,
 } from '@/lib/invoices/rot-rut-file'
 import { luhnCheckDigit } from '@/lib/bankgiro/luhn'
+import { roundOre } from '@/lib/money'
 
 // Personnummer from Skatteverket's official example files (synthetic test
 // identities published by the agency: never real people).
@@ -89,6 +90,22 @@ describe('buildRotRutFile: rot', () => {
     expect(xml).toContain('<ns2:Bygg>')
     expect(xml).toContain('<ns2:AntalTimmar>25</ns2:AntalTimmar>')
     expect(xml).toContain('<ns2:Materialkostnad>0</ns2:Materialkostnad>')
+  })
+
+  it('asks for the lower amount the invoice was written with, and says the buyer paid the rest', () => {
+    const lines = [10000, 3333, 777.77].map((unit_price) => ({ quantity: 1, unit_price, vat_rate: 25, deduction_type: 'rot' as const, work_type: 'BYGG' }))
+    const amounts = computeLineDeductions(lines, { currency: 'SEK', ownAmount: 1001 })
+    const items = lines.map(({ unit_price }, i) =>
+      makeItem({ id: `item-${i}`, unit_price, line_total: unit_price, vat_amount: roundOre(unit_price * 0.25), deduction_amount: amounts[i], labor_hours: 8 }),
+    )
+    const result = buildRotRutFile({ type: 'rot', name: 'ROT', invoices: [makeRotInvoice({ deduction_total: 1001 }, items)], today: TODAY })
+
+    expect(result.blockers).toEqual([])
+    expect(result.requested_total).toBe(1001)
+    // 14 110,77 + 25 % = 17 638,46 for the work, of which 1 001 is asked for.
+    expect(result.xml).toContain('<ns2:PrisForArbete>17638</ns2:PrisForArbete>')
+    expect(result.xml).toContain('<ns2:BetaltBelopp>16637</ns2:BetaltBelopp>')
+    expect(result.xml).toContain('<ns2:BegartBelopp>1001</ns2:BegartBelopp>')
   })
 
   it('is byte-identical for a plain SEK invoice (conversion is a no-op)', () => {

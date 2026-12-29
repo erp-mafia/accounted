@@ -690,12 +690,15 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
   const currency = (data.currency as string) || 'SEK'
   const changes = (data.changes && typeof data.changes === 'object' ? (data.changes as Record<string, unknown>) : {})
   const headerEntries = Object.entries(changes).filter(
-    ([key, value]) => key !== 'items' && key !== 'default_dimensions' && value !== undefined,
+    // The deduction shows below as the amount the invoice gets.
+    ([key, value]) => key !== 'items' && key !== 'default_dimensions' && key !== 'deduction_amount' && value !== undefined,
   )
   const hasDimensionChange = 'default_dimensions' in changes
   const dimensionBag = changes.default_dimensions as Record<string, string> | undefined
   const newItems = isPreviewInvoiceLines(data.items) ? data.items : null
   const currentItems = isPreviewInvoiceLines(data.current_items) ? data.current_items : null
+  const showsTotals = newItems !== null && typeof data.total === 'number'
+  const showsDeduction = typeof data.deduction_total === 'number'
 
   return (
     <div className="space-y-3 text-sm">
@@ -735,11 +738,18 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
         </div>
       )}
       <DeductionBuyerFacts data={data} />
-      {newItems && typeof data.total === 'number' && (
+      {(showsTotals || showsDeduction) && (
         <FactList className={cn(!template && 'border-t-hairline pt-2')}>
-          <Fact label={t('preview_field.subtotal')} numeric alignEnd>{money(data.subtotal, currency)}</Fact>
-          <Fact label={t('preview_field.vat_amount')} numeric alignEnd>{money(data.vat_amount, currency)}</Fact>
-          <Fact label={t('preview_field.total')} numeric alignEnd strong>{money(data.total, currency)}</Fact>
+          {showsTotals && (
+            <>
+              <Fact label={t('preview_field.subtotal')} numeric alignEnd>{money(data.subtotal, currency)}</Fact>
+              <Fact label={t('preview_field.vat_amount')} numeric alignEnd>{money(data.vat_amount, currency)}</Fact>
+              <Fact label={t('preview_field.total')} numeric alignEnd strong>{money(data.total, currency)}</Fact>
+            </>
+          )}
+          {showsDeduction && (
+            <Fact label={t('preview_field.deduction_total')} numeric alignEnd>{money(data.deduction_total, currency)}</Fact>
+          )}
         </FactList>
       )}
     </div>

@@ -931,6 +931,16 @@ export const DeductionBuyersSchema = z
   .min(1)
   .max(DEDUCTION_BUYERS_MAX)
 
+/**
+ * The ROT or RUT an invoice deducts when it is less than its lines give, in
+ * whole kronor. The most it can be, and on which invoices, is ownDeductionIssue's
+ * rule (lib/bookkeeping/rot-rut-rules.ts).
+ */
+export const OwnDeductionAmountSchema = z
+  .number()
+  .int('Ange avdragsbeloppet i hela kronor')
+  .min(1, 'Avdragsbeloppet måste vara minst 1 kr')
+
 const CreateInvoiceBaseSchema = z.object({
   customer_id: uuid,
   invoice_date: isoDate,
@@ -998,6 +1008,11 @@ const CreateInvoiceBaseSchema = z.object({
   // sealed like the one above; which buyers and shares hold together is
   // resolveDeductionBuyers' rule (lib/invoices/deduction-buyers-stored.ts).
   deduction_buyers: DeductionBuyersSchema.optional(),
+  // null = the full deduction; omitted = the full one on create, unchanged on
+  // a draft edit.
+  deduction_amount: OwnDeductionAmountSchema.nullable()
+    .optional()
+    .describe('The ROT or RUT to deduct, in whole kronor, when it is less than the lines give.'),
   deduction_housing_designation: z.string().max(128).optional(),
   // Bostadsrätt: lägenhetsnummer + föreningens orgnr replace the
   // fastighetsbeteckning (Begaran.xsd: LagenhetsNr + BrfOrgNr). Stamped onto
@@ -1208,6 +1223,8 @@ export const InvoicePreviewSchema = z.object({
     )
     .max(DEDUCTION_BUYERS_MAX)
     .nullish(),
+  // As typed so far: an amount the save refuses previews as the full deduction.
+  deduction_amount: z.number().nullish(),
   deduction_housing_designation: z.string().max(128).nullish(),
   deduction_apartment_number: z.string().max(25).nullish(),
   deduction_brf_org_number: z.string().max(32).nullish(),
