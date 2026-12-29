@@ -3159,7 +3159,7 @@ describe('postKontantmetodCutoff: correcting payments booked before the cut-off'
     expect(stopped).toBeInstanceOf(KontantmetodCutoffPartialError)
     expect(stopped).toMatchObject({
       message: expect.stringMatching(/INV-1 .*A14 .*innan du kör om/),
-      postedIds: { 'carry_inv-1': 'je-1', 'correction_inv-0': 'k-0', 'correction_inv-1': 'k-1' },
+      postedIds: { 'carry_inv-1': 'je-1', 'correction_je-cash-0': 'k-0', 'correction_je-cash': 'k-1' },
     })
   })
 
