@@ -182,6 +182,21 @@ describe('useSupplierInvoiceSubmit: a registration while the rate of a new invoi
     expect(sent().exchange_rate).toBe('11.2')
   })
 
+  it('registers nothing once the form is left while it waits', async () => {
+    let answer = (_rate: string) => {}
+    const hook = () => render({
+      isEF: true,
+      acknowledgesInReview: async () => false,
+      rateFor: () => new Promise<string>((resolve) => { answer = resolve }),
+    })
+    const saved = hook().onSubmit(invoice('unpaid'))
+
+    leave()
+    answer('11.2')
+    await saved
+    expect(requests()).toEqual([])
+  })
+
   it('shows it in the review, and registers at it', async () => {
     const hook = () => render({ rateFor: async () => '11.2' })
     await hook().onSubmit(invoice('unpaid'))

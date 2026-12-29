@@ -377,7 +377,10 @@ export function useSupplierInvoiceSubmit({
       return
     }
 
-    await goOnWith(await withItsRate(data))
+    const rated = await withItsRate(data)
+    // The form was left meanwhile, and what was uploaded in it is gone with it.
+    if (!mounted.current) return
+    await goOnWith(rated)
   }
 
   /** What was submitted passed the checks above: the bank row, the review or the registration is next. */

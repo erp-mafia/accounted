@@ -1,5 +1,8 @@
 import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
 
+/** A registration waits for the answer: never longer than this. */
+const LOOKUP_TIMEOUT_MS = 10_000
+
 /**
  * Fill in the rate the server would read for a new foreign supplier invoice.
  *
@@ -25,12 +28,15 @@ export async function prefillInvoiceRate(input: {
 async function lookUp(currency: string, invoiceDate: string): Promise<number | null> {
   try {
     const date = invoiceDate ? `&date=${invoiceRateDay({ invoice_date: invoiceDate })}` : ''
-    const res = await fetch(`/api/currency/rate?currency=${currency}${date}`)
+    const res = await fetch(`/api/currency/rate?currency=${currency}${date}`, {
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+    })
     if (!res.ok) return null
     const { data } = await res.json()
     return data?.rate || null
   } catch {
-    // Non-critical: the server reads the rate, or the user types it.
+    // Non-critical, a lookup that took too long too: the server reads the
+    // rate, or the user types it.
     return null
   }
 }

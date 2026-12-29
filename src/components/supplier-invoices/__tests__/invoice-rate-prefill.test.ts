@@ -86,6 +86,12 @@ it('leaves it empty when the lookup fails', async () => {
   expect(field).toBe('')
 })
 
+it('gives up a lookup that does not answer, since a registration waits for it', async () => {
+  await prefill('2026-12-18')
+
+  expect(vi.mocked(fetch).mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal)
+})
+
 it('keeps what the user typed while it was asking', async () => {
   vi.mocked(fetch).mockImplementation(async () => {
     field = '11.5'
