@@ -1,4 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import { documentCurrency } from '@/lib/bookkeeping/ledger-line-amount'
 import { dbError } from '@/lib/errors/db-error'
 import {
   creditNoteRefundedAmount,
@@ -114,11 +116,11 @@ export function creditNoteUseFor(
   const notOnSide = use.hasDeduction ? Math.max(0, roundOre(use.creditTotal - sideTotal)) : 0
   let creditTotal = roundOre(use.creditTotal - notOnSide)
   let ownInvoice = roundOre(use.ownInvoice - notOnSide)
-  let currency = use.currency ?? 'SEK'
+  let currency = documentCurrency(use.currency)
   if (ownInvoice < ORE_LEFT_OPEN) {
     ownInvoice = 0
   } else if (currency !== invoiceCurrency) {
-    const rate = invoiceCurrency === 'SEK' ? use.exchangeRate : null
+    const rate = isLedgerCurrency(invoiceCurrency) ? use.exchangeRate : null
     ownInvoice = roundOre(rate ? ownInvoice * rate : creditTotal)
     if (rate) creditTotal = roundOre(creditTotal * rate)
     if (rate) currency = invoiceCurrency
