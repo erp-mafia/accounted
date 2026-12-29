@@ -97,3 +97,29 @@ describe('a skattekonto kept outside the books', () => {
     expect(leadWithSkattekonto([learnedTravel, catalogLead], skvPayment(), { inBooks: false, ownOcr: null })).toEqual([learnedTravel])
   })
 })
+
+describe('one click on a payment to the own skattekonto', () => {
+  // A made-up OCR with a valid check digit; no company's.
+  const OWN = '1655560000010'
+  const lead = (tx: Parameters<typeof leadWithSkattekonto>[1], provingOcr: string | null) =>
+    leadWithSkattekonto([], tx, { ownOcr: null, provingOcr })[0]
+  const toSkattekonto = (description: string, counterparty_account = '5050-1055') =>
+    makeTransaction({ amount: -35, description, counterparty_account })
+
+  it('books a row with the own OCR without a review', () => {
+    const proposal = lead(toSkattekonto(OWN), OWN)
+    expect(proposal).toMatchObject({ template_id: 'financial_tax_account', own_skattekonto_ocr: true })
+    expect(booksWithoutReview(proposal)).toBe(true)
+  })
+
+  it('reviews a payment the bankgiro or the name alone points out: it may be someone else\'s skattekonto', () => {
+    expect(booksWithoutReview(lead(toSkattekonto('1655560000026'), OWN))).toBe(false)
+    expect(booksWithoutReview(lead(skvPayment(), OWN))).toBe(false)
+    expect(booksWithoutReview(lead(toSkattekonto(OWN), null))).toBe(false)
+  })
+
+  it('reviews a row whose own OCR went to another bankgiro', () => {
+    const tx = makeTransaction({ amount: -35, description: `SKATTEVERKET ${OWN}`, counterparty_account: '123-4566' })
+    expect(booksWithoutReview(lead(tx, OWN))).toBe(false)
+  })
+})

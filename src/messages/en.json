@@ -7829,6 +7829,7 @@
     "rec_change": "Change",
     "rec_why_rule": "By your rule",
     "rec_why_catalog": "Known pattern in the bank text",
+    "rec_why_skattekonto_ocr": "The line carries the company's own OCR number for the tax account",
     "rec_why_counterparty": "{count, plural, =1 {Booked like this once before} other {Booked like this # times before}}",
     "rec_why_counterparty_refund": "{count, plural, =1 {Counterparty booked once before} other {Counterparty booked # times before}}, but the money moves the other way: likely a refund, booked in reverse",
     "rec_why_counterparty_invoiced": "The counterparty's invoices are booked on {account}, so the row goes there without VAT. If the invoice is not in the books, register it first",

@@ -84,6 +84,24 @@ export function mayCarrySkattekontoOcr(tx: PaymentRow): boolean {
   )
 }
 
+/** Whether a row's text holds a number that could be an OCR to a skattekonto, on money out. */
+export function carriesSkattekontoOcrNumber(tx: PaymentRow): boolean {
+  return Number(tx.amount) < 0 && textsOf(tx).some((s) => numbersIn(s).some(likeSkattekontoOcr))
+}
+
+/**
+ * Whether a bank line is proven to pay the company's OWN skattekonto: money
+ * out with the company's own OCR in its text, and no other receiver's bankgiro
+ * on the row. Narrower than isSkatteverketPayment on purpose: the name or the
+ * bankgiro 5050-1055 alone may as well pay someone else's skattekonto (the
+ * owner's own tax, another company's), which the person has to say.
+ */
+export function paysOwnSkattekonto(tx: PaymentRow, ownOcr: string | null): boolean {
+  if (!(Number(tx.amount) < 0) || ownOcr === null) return false
+  if (tx.counterparty_account && !isSkattekontoBankgiro(tx.counterparty_account)) return false
+  return textsOf(tx).some((s) => numbersIn(s).includes(ownOcr))
+}
+
 /**
  * Whether a bank line pays Skatteverket: money out, named Skatteverket ("SKATTEVERKET",
  * "SKV:"), sent to the skattekonto's bankgiro 5050-1055 (the number every

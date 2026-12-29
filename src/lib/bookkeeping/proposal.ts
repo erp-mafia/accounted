@@ -286,6 +286,12 @@ export interface BookingProposal {
    * Set by proposeForTransactions.
    */
   replaces_learned_rule?: boolean
+  /**
+   * Set on the skattekonto proposal of a row that carries the company's own
+   * skattekonto OCR (paysOwnSkattekonto): the money can only go to that
+   * account, so the row books it without a review. Set by proposeForTransactions.
+   */
+  own_skattekonto_ocr?: boolean
 }
 
 /**
@@ -820,7 +826,7 @@ export function whyKeyFor(p: BookingProposal): { key: string; values?: Record<st
       }
       return { key: p.direction_mismatch ? 'rec_why_counterparty_refund' : 'rec_why_counterparty', values: { count: p.seen_count ?? 1 } }
     case 'catalog':
-      return { key: 'rec_why_catalog' }
+      return { key: p.own_skattekonto_ocr ? 'rec_why_skattekonto_ocr' : 'rec_why_catalog' }
     case 'recent':
       return { key: 'rec_why_recent' }
     case 'precedent':
