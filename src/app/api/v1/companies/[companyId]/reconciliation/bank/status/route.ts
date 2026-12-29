@@ -32,8 +32,8 @@ const StatusResponse = z.object({
   gl_1930_balance: z.number().nullable(),
   /** Ledger movement excluding opening balance: what `difference` compares against. */
   gl_1930_period_movement: z.number(),
-  /** Opening balance in the window, in the account's currency. On a foreign-currency
-   *  account it is booked in SEK and read from the ledger before it; null when that
+  /** What the account stood at when the comparison starts, in the account's currency:
+   *  the balance less the movement. On a foreign-currency account it is booked in SEK and read from the ledger before it; null when that
    *  ledger does not say (an imported first year, history booked in SEK only). */
   gl_1930_opening_balance: z.number().nullable(),
   /** Net storno/correction activity in the window. Informational; included in the movement. */
