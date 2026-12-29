@@ -42,6 +42,27 @@ export function storedHemBlocks(uiState: Pick<UserUiState, 'hem_blocks'> | null 
   return { order: [...order, ...HEM_BLOCK_IDS.filter((id) => !order.includes(id))], on: known(stored.on) }
 }
 
+/** What fills the blocks that a connection or imported books fill. */
+export interface HemSources {
+  /** The bank is connected, or its rows or a bank account of the books are here. */
+  bank: boolean
+  /** Something is booked, here or by an import. */
+  books: boolean
+  skatteverket: boolean
+}
+
+/**
+ * The blocks with nothing to show while Kom igång is open: its steps are the
+ * way to connect what fills them, so they wait instead of asking twice.
+ */
+export function waitingHemBlocks({ bank, books, skatteverket }: HemSources): HemBlockId[] {
+  return [
+    ...(bank || books ? [] : (['bank'] as const)),
+    ...(books ? [] : (['result'] as const)),
+    ...(skatteverket ? [] : (['tax_account'] as const)),
+  ]
+}
+
 /** The blocks on the page, in order. */
 export function shownHemBlocks({ order, on }: HemBlockChoice): HemBlockId[] {
   return order.filter((id) => on.includes(id))

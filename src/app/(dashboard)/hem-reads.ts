@@ -63,7 +63,7 @@ const DEADLINES_SHOWN = 4
 /** The open deadlines from `today` on, soonest first: the block's rows, the same as readNextDeadline's one. */
 export const readNextDeadlines = cache(async (companyId: string, today: string) => {
   const { supabase } = await getDashboardAuthContext()
-  return filterOpenDeadlines(supabase.from('deadlines').select('id, title, due_date').eq('company_id', companyId))
+  return filterOpenDeadlines(supabase.from('deadlines').select('id, title, due_date, tax_deadline_type, tax_period').eq('company_id', companyId))
     .gte('due_date', today)
     .order('due_date', { ascending: true })
     .limit(DEADLINES_SHOWN)
