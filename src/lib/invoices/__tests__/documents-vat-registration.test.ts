@@ -167,7 +167,7 @@ describe('the PDF', () => {
 
 describe('the e-mail', () => {
   const data = (language: 'sv' | 'en', over: Partial<InvoicePdfInvoice> = {}) => ({
-    invoice: french(over) as PrintedInvoice,
+    invoice: { ...(french(over) as PrintedInvoice), payment_ore: 0 },
     customer: buyer(language),
     company,
   })

@@ -23,11 +23,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import type { Logger } from '@/lib/logger'
-import { dbError } from '@/lib/errors/db-error'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { filedVatPeriodsOfDates } from '@/lib/vat/filed-period-for-date'
 import { filedPeriodVoucherWarning, type FiledPeriodWarningSubject } from '@/lib/vat/voucher-filed-period-warning'
-import { categorizeTransaction, type CategorizeInput, type CategorizeOptions } from './categorize-core'
+import { categorizeBookingLines, type CategorizeBookingLinesOptions } from './categorize-booking-lines'
+import type { CategorizeInput } from './categorize-core'
 
 /**
  * The warning the person has to confirm before the row is booked, or null:
@@ -45,9 +45,9 @@ export async function filedPeriodCategorizeWarning(
   companyId: string,
   transactionId: string,
   booking: CategorizeInput,
-  options: Omit<CategorizeOptions, 'dryRun' | 'log'> & { log: Logger; subject?: FiledPeriodWarningSubject },
+  options: CategorizeBookingLinesOptions & { subject?: FiledPeriodWarningSubject },
 ): Promise<VoucherWarning | null> {
-  const { log, subject = 'bank_row', ...bookingOptions } = options
+  const { subject = 'bank_row', ...bookingOptions } = options
   try {
     const { data: row, error } = await supabase
       .from('transactions')
@@ -62,30 +62,11 @@ export async function filedPeriodCategorizeWarning(
     const filed = await filedVatPeriodsOfDates(supabase, companyId, [date])
     if (!filed.has(date)) return null
 
-    const dry = await categorizeTransaction(supabase, userId, companyId, transactionId, booking, {
-      ...bookingOptions,
-      dryRun: true,
-      log,
-    })
-    // A read that failed for a moment is a check that could not be made: logged below.
-    if (!dry.ok && dry.code === 'TRANSIENT_ERROR') throw dbError(dry.cause, 'Dry run read failed')
-    if (!dry.ok || !dry.dryRun || !dry.preview.would_create_journal_entry) return null
-
-    return await filedPeriodVoucherWarning(
-      supabase,
-      companyId,
-      {
-        entry_date: date,
-        lines: dry.preview.lines.map((line) => ({
-          account_number: line.account_number,
-          debit_amount: Number(line.debit_amount) || 0,
-          credit_amount: Number(line.credit_amount) || 0,
-        })),
-      },
-      subject,
-    )
+    const lines = await categorizeBookingLines(supabase, userId, companyId, transactionId, booking, bookingOptions)
+    if (!lines) return null
+    return await filedPeriodVoucherWarning(supabase, companyId, { entry_date: date, lines }, subject)
   } catch (err) {
-    log.warn('filed VAT period check failed before a category booking (continuing)', {
+    options.log.warn('filed VAT period check failed before a category booking (continuing)', {
       transactionId,
       error: err instanceof Error ? err.message : String(err),
     })

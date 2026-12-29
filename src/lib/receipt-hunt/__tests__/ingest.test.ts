@@ -38,7 +38,8 @@ vi.mock('@/lib/intake/arrivals', () => ({
   linkArrivalOutputs: (...args: unknown[]) => mockLinkArrivalOutputs(...args),
 }))
 
-import { HUNT_NOT_SAVED_TEXT, ingestMailCandidate, sniffMimeType } from '../ingest'
+import { UNREADABLE_FILE_ERROR } from '@/lib/documents/inbox-error-text'
+import { ingestMailCandidate } from '../ingest'
 
 function candidate(overrides: Partial<MailCandidate> = {}): MailCandidate {
   return {
@@ -262,7 +263,7 @@ describe('ingestMailCandidate', () => {
     mockUploadDocument.mockRejectedValueOnce(Object.assign(new Error('File content does not match'), { code: 'DOC_UPLOAD_INVALID_CONTENT' }))
     const unreadable = mockSupabase(null, { data: { id: 'row-1' } })
     await expect(ingestMailCandidate(unreadable.client, 'co-1', 'user-1', candidate())).resolves.toBeNull()
-    expect(unreadable.inserted).toEqual([expect.objectContaining({ status: 'error', error_message: HUNT_NOT_SAVED_TEXT.unreadable })])
+    expect(unreadable.inserted).toEqual([expect.objectContaining({ status: 'error', error_message: UNREADABLE_FILE_ERROR })])
 
     mockUploadDocument.mockRejectedValueOnce(new Error('storage unavailable'))
     const transient = mockSupabase(null)
@@ -384,25 +385,32 @@ describe('ingestMailCandidate, like every other door', () => {
  * application/octet-stream, and uploadDocument validates content against the
  * declared type, so the receipt was rejected at the door.
  */
-describe('sniffMimeType', () => {
-  it('believes the bytes over a mail that says octet-stream', () => {
-    const pdf = Buffer.from('%PDF-1.4 ...')
-    expect(sniffMimeType(pdf, 'application/octet-stream', 'kvitto.pdf')).toBe('application/pdf')
+describe('ingestMailCandidate, the type a file is stored as', () => {
+  const storedAs = async (fetched: { mimeType: string; bytes: Buffer }, name: string) => {
+    mockFetchAttachment.mockResolvedValue({ filename: name, ...fetched })
+    await ingestMailCandidate(mockSupabase(null).client, 'co-1', 'user-1', candidate({ attachmentNames: [name] }))
+    return (mockUploadDocument.mock.calls.at(-1)![3] as { type: string }).type
+  }
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])
+
+  it('believes the bytes over a mail that says octet-stream, or names the wrong type', async () => {
+    expect(await storedAs({ mimeType: 'application/octet-stream', bytes: Buffer.from('%PDF-1.4 ...') }, 'kvitto')).toBe('application/pdf')
+    expect(await storedAs({ mimeType: 'application/octet-stream', bytes: jpeg }, 'IMG_5626')).toBe('image/jpeg')
+    expect(await storedAs({ mimeType: 'application/pdf', bytes: jpeg }, 'kvitto.pdf')).toBe('image/jpeg')
   })
 
-  it('recognises a photographed receipt', () => {
-    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])
-    expect(sniffMimeType(jpeg, 'application/octet-stream', 'IMG_5626')).toBe('image/jpeg')
+  it('falls back to the file name, then to what the mail said, when the bytes say nothing', async () => {
+    const unknown = Buffer.from('<!doctype html><html>Logga in</html>')
+    expect(await storedAs({ mimeType: 'application/octet-stream', bytes: unknown }, 'faktura.pdf')).toBe('application/pdf')
+    // The archive then refuses the page: filed as text/html it would stand in for the receipt it is not.
+    expect(await storedAs({ mimeType: 'text/html', bytes: unknown }, 'faktura.pdf')).toBe('application/pdf')
+    expect(await storedAs({ mimeType: 'text/plain', bytes: unknown }, 'anteckning')).toBe('text/plain')
   })
 
-  it('falls back to the filename when the bytes say nothing', () => {
-    const unknown = Buffer.from('not a known header at all')
-    expect(sniffMimeType(unknown, 'application/octet-stream', 'faktura.pdf')).toBe('application/pdf')
-  })
-
-  it('keeps the declared type when nothing else identifies it', () => {
-    const unknown = Buffer.from('mystery bytes')
-    expect(sniffMimeType(unknown, 'text/plain', 'anteckning')).toBe('text/plain')
+  it('leaves an office file what the mail said, whatever its name ends in', async () => {
+    const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    expect(await storedAs({ mimeType: xlsx, bytes: Buffer.from('PK\x03\x04 xl/') }, 'rapport.xls')).toBe(xlsx)
+    expect(await storedAs({ mimeType: 'text/html', bytes: Buffer.from('<html>a, b</html>') }, 'rapport.csv')).toBe('text/html')
   })
 })
 

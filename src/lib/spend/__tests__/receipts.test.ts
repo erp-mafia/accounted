@@ -165,14 +165,40 @@ describe('storeSpendReceipts', () => {
     expect(mocks.uploadDocument).toHaveBeenCalledTimes(2)
   })
 
-  it('rejects content that is not what its type says before storing it: that file never becomes storable', async () => {
-    const lying = file({ name: 'kvitto.pdf' }, JPEG)
-    serve({ [lying.downloadUrl]: JPEG })
+  it('stores a photo its provider calls a PDF as the photo it is', async () => {
+    const photo = file({ name: 'kvitto.pdf' }, JPEG)
+    serve({ [photo.downloadUrl]: JPEG })
+
+    expect(await storeSpendReceipts(admin, { ...ARGS, files: [photo] })).toEqual({ ok: true, documentIds: ['doc-1'] })
+    expect(mocks.uploadDocument.mock.calls[0][3]).toMatchObject({ name: 'kvitto.pdf', type: 'image/jpeg' })
+  })
+
+  it('fetches a file whose type does not say which file it is, and stores it as what it is', async () => {
+    const called = file({ contentType: 'image/pdf' })
+    const spelled = file({ fileRef: 'file-4', contentType: 'Application/PDF; charset=binary', downloadUrl: 'https://files.connect.example.se/f/file-4' })
+    const stored = file({ fileRef: 'file-5', contentType: 'binary/octet-stream', downloadUrl: 'https://files.connect.example.se/f/file-5' })
+    const nameless = file({ fileRef: 'file-2', name: null, contentType: 'application/octet-stream', downloadUrl: 'https://files.connect.example.se/f/file-2' }, JPEG)
+    const junk = file({ fileRef: 'file-3', name: 'backup', contentType: 'application/octet-stream', downloadUrl: 'https://files.connect.example.se/f/file-3' }, Buffer.from('backup'))
+    serve({ [called.downloadUrl]: PDF, [nameless.downloadUrl]: JPEG, [spelled.downloadUrl]: PDF, [stored.downloadUrl]: PDF, [junk.downloadUrl]: Buffer.from('backup') })
+
+    expect(await storeSpendReceipts(admin, { ...ARGS, files: [called, nameless, spelled, stored, junk] })).toMatchObject({ ok: false, permanent: true, reason: 'type_not_accepted', fileName: 'backup' })
+    expect(mocks.uploadDocument.mock.calls.map(([, , , sent]) => [sent.name, sent.type])).toEqual([
+      ['kvitto.pdf', 'application/pdf'],
+      ['kvitto-2.jpg', 'image/jpeg'],
+      ['kvitto.pdf', 'application/pdf'],
+      ['kvitto.pdf', 'application/pdf'],
+    ])
+  })
+
+  it('rejects content that is no PDF, no picture and not what its type says before storing it: that file never becomes storable', async () => {
+    const page = Buffer.from('<html>Logga in</html>')
+    const lying = file({ name: 'kvitto.pdf' }, page)
+    serve({ [lying.downloadUrl]: page })
 
     expect(await storeSpendReceipts(admin, { ...ARGS, files: [lying] })).toEqual({
       ok: false,
       permanent: true,
-      reason: 'type_not_accepted',
+      reason: 'unreadable',
       fileName: 'kvitto.pdf',
       documentIds: [],
     })
@@ -187,6 +213,9 @@ describe('receiptRejectionSv', () => {
     )
     expect(receiptRejectionSv({ ok: false, permanent: true, reason: 'type_not_accepted', fileName: 'sida.html', documentIds: [] })).toBe(
       'Kvittot sida.html kan inte sparas i Accounted (filtypen tas inte emot). Ladda upp en PDF eller en bild under 10 MB och exportera igen.',
+    )
+    expect(receiptRejectionSv({ ok: false, permanent: true, reason: 'unreadable', fileName: 'kvitto.pdf', documentIds: [] })).toBe(
+      'Kvittot kvitto.pdf kan inte sparas i Accounted (filen gick inte att läsa). Ladda upp en PDF eller en bild under 10 MB och exportera igen.',
     )
     expect(receiptRejectionSv({ ok: false, permanent: true, reason: 'store_failed', fileName: 'kvitto.pdf', documentIds: [] })).toBe(
       'Kvittot kvitto.pdf kan inte sparas i Accounted (filen gick inte att läsa). Ladda upp en PDF eller en bild under 10 MB och exportera igen.',

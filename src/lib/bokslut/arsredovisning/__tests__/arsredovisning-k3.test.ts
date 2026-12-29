@@ -879,7 +879,7 @@ describe('buildArsredovisningData: K3', () => {
       // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
       const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
       expect(data.previous_period).toBeNull()
-      expect(data.warnings.some((w) => w.startsWith('Jämförelsesiffror kunde inte hämtas'))).toBe(true)
+      expect(data.errors).toEqual([expect.stringContaining('Bokföringen för räkenskapsåret 2024 kunde inte hämtas')])
       // No column without its year: the PDF, the flow and the iXBRL file read the same statement.
       expect(data.kassaflodesanalys?.statement.previous).toBeNull()
       expect(data.kassaflodesanalys?.statement.previous_status).toBe('unavailable')
@@ -3799,7 +3799,7 @@ describe('buildArsredovisningData: an overview year whose trial balance fails to
     { id: 'fpB', name: '2022', period_start: '2022-01-01', period_end: '2022-12-31' },
   ]
 
-  it('leaves that year\'s balansomslutning out and keeps a year\'s real 0', async () => {
+  it('leaves that year\'s figures out and keeps a year\'s real 0', async () => {
     mockFetchAllRows.mockResolvedValue(FOUR_PERIODS)
     const standard = mockedTrialBalance.getMockImplementation()!
     mockedTrialBalance.mockImplementation(async (client, companyId, periodId, opts) => {
@@ -3811,9 +3811,9 @@ describe('buildArsredovisningData: an overview year whose trial balance fails to
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
 
     const year = (name: string) => data.forvaltningsberattelse.flerarsoversikt.find((row) => row.year === name)
-    // 2022 failed to load: no balansomslutning, so the PDF prints "-" and
-    // the iXBRL document tags none. 2023 loaded with no assets: a real 0.
-    expect(year('2022')).toEqual({ year: '2022', net_revenue: 0, result_after_financial: 0, soliditet_pct: null })
+    // 2022 failed to load: no figures, so the PDF prints "-" and the iXBRL
+    // document tags none. 2023 loaded with no assets: a real 0.
+    expect(year('2022')).toEqual({ year: '2022', net_revenue: null, result_after_financial: null, soliditet_pct: null })
     expect(year('2023')).toMatchObject({ balance_sheet_total: 0 })
   })
 })

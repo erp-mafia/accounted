@@ -91,7 +91,7 @@ describe('the who filter', () => {
     entry({ source_type: 'storno', committed_actor_type: 'user' }),
   ]
 
-  it('splits every verifikat between Personer and Regler och system', () => {
+  it('splits every verifikat between Bokfört av personer and Bokfört automatiskt', () => {
     for (const row of rows) {
       expect(matchesVoucherWhoFilter(row, 'person')).toBe(!matchesVoucherWhoFilter(row, 'automatic'))
     }

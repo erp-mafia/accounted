@@ -741,7 +741,8 @@ export const paymentOrdersPrepare = defineOperation({
       'changed accounts need that person\'s confirmation at approval. Invoices that cannot be paid are skipped with a reason; the ' +
       'request fails only when nothing is payable. Dry-runnable: ?dry_run=true answers the lines without creating anything; each ' +
       'line carries document: what the invoice document states (document_id, the account and the OCR read off it, its total and due ' +
-      'date) and checks (same, differs or missing) for the account and the reference against what would be paid. ' +
+      'date) and checks (same, differs or missing) for the account and the reference against what would be paid; and looks_paid: the ' +
+      'open bank transactions the invoice looks paid by already (transaction_id, date, text), empty when there are none. ' +
       'With skattekonto instead of supplier_invoice_ids it creates one draft payment in to the skattekonto: Skatteverket\'s bankgiro ' +
       '5050-1055 with the company\'s OCR number (set by Accounted, never typed). skattekonto.source names what it pays: next_charge ' +
       '(default: a skattekonto that has stood below zero for three banking days, else what it lacks for its next charge, less payments ' +
@@ -765,6 +766,7 @@ export const paymentOrdersPrepare = defineOperation({
       'PAYMENT_DATE_TOO_FAR_AHEAD: execution_date, or the day before the skattekonto due date, is more than twelve months ahead, which the bank refuses; details.latest_execution_date is the last day it takes. Nothing is created and the day is never moved: prepare that payment when its day is nearer. An invoice whose own due date is that far ahead is skipped (payment_date_too_far_ahead).',
       'PAYMENT_ORDERS_INELIGIBLE: no invoice in the selection is payable; details.skipped names each reason.',
       'An invoice already in an open bank payment or an active betalfil is skipped (already_in_payment, in_payment_file), never paid twice.',
+      'looks_paid on a dry run line names the open bank transactions of exactly the amount, dated on or after the invoice date and matched to no invoice (at most three): the invoice may have been paid outside Accounted already. Tell the person their dates and texts before they sign. When one is the payment, match it to the invoice (POST /transactions/{id}/match-supplier-invoice) instead of paying again. A warning: the payment can be made all the same.',
       'use_stated_payee_for pays the account the invoice states instead of the supplier card for the listed invoices; the database then marks the order\'s payee changed and a person confirms it at approval.',
       'SEK invoices; another currency only where availability says cross_border (paid abroad from the SEK account under the bank\'s exchange quote, one payment per BankID); at most 100 invoices per call; execution_date may not be in the past.',
       'Send supplier_invoice_ids or skattekonto, never both.',
@@ -850,8 +852,8 @@ export const paymentOrdersPrepare = defineOperation({
     title: 'Prepare Bank Payments',
     description:
       'Stage draft bank payments for supplier invoices, or one payment in to the skattekonto (moms or AGI after filing, or any ' +
-      'sum). Nothing reaches the bank: drafts are approved (gnubok_approve_payment_orders, or a person on Betalningar) ' +
-      'and a person signs with BankID.',
+      'sum). Nothing reaches the bank until approved (gnubok_approve_payment_orders, or Betalningar) and signed with BankID. ' +
+      'looks_paid: a bank row may have paid it.',
     keywords: [
       'betala via banken',
       'bankbetalning',

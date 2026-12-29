@@ -520,6 +520,65 @@ describe('processInboundMessage (media intake)', () => {
     expect(lastUpdate(findCalls).processing_status).toBe('skipped')
   })
 
+  describe('the type is what the bytes show, not what the phone calls the file', () => {
+    const PDF = new TextEncoder().encode('%PDF-1.4 kvitto').buffer as ArrayBuffer
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]).buffer
+
+    /** A document from a sender with one company, as far as its download. */
+    function sentDocument(row: Record<string, unknown>, bytes: ArrayBuffer) {
+      const mock = createQueuedMockSupabase()
+      mock.enqueue({ data: makeRow({ message_type: 'document', ...row }) }) // load row
+      mock.enqueue({ data: { id: 'msg-1' } }) // claim
+      mock.enqueue({ data: makeLink() }) // load link
+      mock.enqueue({ data: makeConversation() }) // load conversation
+      mock.enqueue({ data: [{ company_id: 'company-1' }] }) // sole membership
+      mock.enqueue({ data: [] }) // drain: nothing expired
+      mock.enqueue({ data: [] }) // drain: nothing parked
+      downloadMediaMock.mockResolvedValue({ buffer: bytes, mime: 'application/octet-stream', fileSize: bytes.byteLength })
+      return { ...mock, run: () => processInboundMessage(mock.supabase as unknown as SupabaseClient, 'msg-1') }
+    }
+
+    it.each([
+      ['a PDF with no type and no extension', { media_mime: 'application/octet-stream', media_filename: 'Kvitto 7' }, PDF, 'application/pdf'],
+      ['a PDF called image/pdf', { media_mime: 'image/pdf', media_filename: 'kvitto.pdf' }, PDF, 'application/pdf'],
+      ['a picture called application/pdf', { media_mime: 'application/pdf', media_filename: 'kvitto.pdf' }, PNG, 'image/png'],
+      ['a picture with no type and no name', { media_mime: null, media_filename: null }, PNG, 'image/png'],
+    ])('files %s as what it is', async (_what, row, bytes, type) => {
+      const { run } = sentDocument(row, bytes)
+
+      expect(await run()).toMatchObject({ kind: 'media_processed' })
+      expect(uploadAndExtractMock.mock.calls.map(([, , , file]) => file.type)).toEqual([type])
+      expect(sendTextMock).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['bytes that are neither a PDF nor a picture', { media_mime: 'application/octet-stream', media_filename: 'backup' }, 1, 'Unsupported media type: application/octet-stream'],
+      ['a picture type the chat cannot read, before any download,', { media_mime: 'image/svg+xml', media_filename: 'logo.svg' }, 0, 'Unsupported media type: image/svg+xml'],
+    ])('answers %s with M15 and files nothing', async (_what, row, downloads, reason) => {
+      const { run, findCalls } = sentDocument(row, new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>').buffer as ArrayBuffer)
+
+      await run()
+
+      expect(downloadMediaMock).toHaveBeenCalledTimes(downloads)
+      expect(uploadAndExtractMock).not.toHaveBeenCalled()
+      expect(sendTextMock.mock.calls.map(([, message]) => message.template)).toEqual([TEMPLATE.m15Unsupported])
+      expect(lastUpdate(findCalls)).toMatchObject({ processing_status: 'skipped', error_message: reason })
+    })
+
+    it('answers M15, not "try again", when the archive cannot read what the file holds', async () => {
+      uploadAndExtractMock.mockRejectedValueOnce(Object.assign(new Error('content'), { code: 'DOC_UPLOAD_INVALID_CONTENT' }))
+      const { run, findCalls } = sentDocument({ media_mime: 'application/pdf', media_filename: 'kvitto.pdf' }, new TextEncoder().encode('<html>').buffer as ArrayBuffer)
+
+      await run()
+
+      expect(sendTextMock.mock.calls.map(([, message]) => message.template)).toEqual([TEMPLATE.m15Unsupported])
+      expect(lastUpdate(findCalls)).toMatchObject({
+        processing_status: 'skipped',
+        error_message: 'Unsupported media type: application/pdf, content unreadable',
+      })
+    })
+  })
+
   it('multi-company sender without pin/default: parks the row and asks the company question', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: makeRow() })

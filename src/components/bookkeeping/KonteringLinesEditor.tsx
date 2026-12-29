@@ -138,8 +138,9 @@ interface KonteringLinesEditorProps {
   /** One read-only column after the amounts, e.g. the account's saldo. */
   extraColumn?: { label: string; render: (index: number) => ReactNode }
   /**
-   * Row controls placed before the remove button: at most two icon-sm
-   * buttons, the width the column keeps on every row (kontering-grid.ts).
+   * Row controls placed before the remove button: at most two, an icon button
+   * and the word "Moms", the width the column keeps on every row
+   * (kontering-grid.ts).
    */
   renderRowActions?: (index: number) => ReactNode
   /** Rows a line generates, listed under it in the same columns. */

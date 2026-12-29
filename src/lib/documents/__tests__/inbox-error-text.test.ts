@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
-import { NO_ATTACHMENTS_ERROR, inboxErrorText, rejectedTypeError } from '../inbox-error-text'
+import { NO_ATTACHMENTS_ERROR, UNREADABLE_FILE_ERROR, inboxErrorText, rejectedTypeError } from '../inbox-error-text'
 import { extensionForType } from '../upload-types'
 
 // What the Inkorg item view shows for a stored error_message: the key and
@@ -81,8 +81,26 @@ describe('the Inkorg says a stored error plainly', () => {
     }
   })
 
+  it('says what to do with a file whose content could not be read, never to send it again as it is', () => {
+    for (const stored of [
+      UNREADABLE_FILE_ERROR,
+      // Stored before the sentence was the row's own: raw types, and only "send it again".
+      'Bilagan kunde inte tas emot: Filinnehållet matchar inte den angivna filtypen (förväntade application/pdf, hittade image/jpeg). Skicka den igen.',
+      'Bilagan kunde inte tas emot: Filinnehållet kunde inte verifieras som application/pdf. Filen verkar vara skadad. Skicka den igen.',
+      'Bilagan kunde inte läsas, så den sparades inte',
+    ]) {
+      expect(inboxErrorText(stored)).toEqual({ key: 'error_file_unreadable' })
+      expect(shown(stored, 'sv')).toContain('spara den som PDF, JPG eller PNG och ladda upp den')
+      expect(shown(stored, 'sv')).toContain('be avsändaren om en ny')
+      expect(shown(stored, 'sv')).not.toMatch(/application\/|igen/)
+      expect(shown(stored, 'en')).toContain('save it as a PDF, JPG or PNG and upload it')
+    }
+  })
+
   it('shows every other stored sentence as written', () => {
     for (const stored of [
+      // A failure of ours: the same file may well go through the next time.
+      'Bilagan kunde inte tas emot: Failed to upload document: socket closed. Skicka den igen.',
       'Bilagan är för stor',
       'Mejlet innehöll bara signaturbilder och ingen mejltext att spara som underlag',
       'Det vidarebefordrade meddelandet innehöll inga bilagor',
@@ -103,7 +121,7 @@ describe('the Inkorg says a stored error plainly', () => {
   })
 
   it('has every sentence in both languages, the typed one with its {type}', () => {
-    for (const key of ['error_heading', 'error_no_attachments', 'error_file_type', 'error_file_type_unnamed'] as const) {
+    for (const key of ['error_heading', 'error_no_attachments', 'error_file_type', 'error_file_type_unnamed', 'error_file_unreadable'] as const) {
       expect(sv.inbox_workspace[key]).toBeTruthy()
       expect(en.inbox_workspace[key]).toBeTruthy()
     }

@@ -911,6 +911,33 @@ describe("an employee's friskvård on an expense claim", () => {
   })
 })
 
+describe('the approval card of utlägg linked to a verifikat already booked', () => {
+  it('states who was repaid, how much and by which verifikat', async () => {
+    const { expenseClaimsLinkPayout } = await import('@/lib/operations/expense-claims')
+    const preview = expenseClaimsLinkPayout.mcp!.stage!.preview!(
+      {},
+      {
+        journal_entry_id: '4d2a4c86-0000-4000-8000-000000000002',
+        voucher_series: 'A',
+        voucher_number: 118,
+        entry_date: '2026-09-05',
+        description: 'Återbetalning lån och utlägg',
+        claimant_name: 'Anna Svensson',
+        total_sek: 1350.5,
+        claim_count: 3,
+      },
+    )
+    // What the key's amount limit reads.
+    expect(preview.total_sek).toBe(1350.5)
+
+    const html = render('link_expense_payout', preview)
+    for (const text of ['Anna Svensson', formatCurrency(1350.5), 'A118', '2026-09-05', 'Återbetalning lån och utlägg']) {
+      expect(html).toContain(text)
+    }
+    expect(html).not.toContain('4d2a4c86')
+  })
+})
+
 describe('the warnings of a proposed webshop order booking', () => {
   it('says in words that the payment method is not booked here, and keeps a code without words', () => {
     const html = render('book_webshop_order', { order_number: '104', warnings: ['not_booked_here_refund', 'country_unknown'] })

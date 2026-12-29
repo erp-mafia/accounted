@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { createMockRequest, parseJsonResponse, createMockRouteParams, makeInvoice } from '@/tests/helpers'
 
 /**
@@ -113,8 +113,8 @@ const sentEurInvoice = makeInvoice({
   journal_entry_id: null,
 })
 
-function post(id = INVOICE_ID) {
-  const request = createMockRequest(`/api/invoices/${id}/refresh-exchange-rate`, { method: 'POST' })
+function post(id = INVOICE_ID, query = '') {
+  const request = createMockRequest(`/api/invoices/${id}/refresh-exchange-rate${query}`, { method: 'POST' })
   return POST(request, createMockRouteParams({ id }))
 }
 
@@ -125,6 +125,9 @@ describe('POST /api/invoices/[id]/refresh-exchange-rate', () => {
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } })
     mockResolvePeriodStatus.mockResolvedValue({ period_id: 'fp-1', status: 'open', lock_date: null })
     mockFetchExchangeRate.mockResolvedValue({ currency: 'EUR', rate: 11.5, date: '2026-06-15' })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('returns 401 when not authenticated', async () => {
@@ -212,9 +215,93 @@ describe('POST /api/invoices/[id]/refresh-exchange-rate', () => {
     expect((date as Date).toISOString().slice(0, 10)).toBe('2026-05-20')
   })
 
+  it("asks for today's rate when the invoice is dated a few days ahead", async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-28T08:00:00Z') })
+    enqueue({ data: { is_sandbox: false } })
+    enqueue({ data: { ...sentEurInvoice, invoice_date: '2026-12-31' } })
+    enqueue({ data: [] })
+    enqueue({ data: [sentEurInvoice] })
+
+    await post()
+
+    const [, date] = mockFetchExchangeRate.mock.calls[0]
+    expect((date as Date).toISOString().slice(0, 10)).toBe('2026-12-28')
+  })
+
+  describe('a draft', () => {
+    const draft = {
+      ...sentEurInvoice,
+      status: 'draft',
+      invoice_number: null,
+      invoice_date: '2026-12-31',
+      exchange_rate: 11.2335,
+      exchange_rate_date: '2026-12-28',
+      subtotal_sek: 11233.5,
+      total_sek: 11233.5,
+    }
+
+    const rated = { exchange_rate: 11.25, exchange_rate_date: '2026-12-29', subtotal_sek: 11250, vat_amount_sek: 0, total_sek: 11250 }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T16:00:00Z') })
+      mockFetchExchangeRate.mockResolvedValue({ currency: 'EUR', rate: 11.25, date: '2026-12-29' })
+      enqueue({ data: { is_sandbox: false } })
+    })
+
+    it('gets the rate its issue takes, whatever period its date is in', async () => {
+      mockResolvePeriodStatus.mockResolvedValue({ period_id: 'fp-1', status: 'locked', lock_date: '2026-12-31' })
+      enqueue({ data: { ...draft } })
+      enqueue({ data: [] }) // no verifikat stands for it
+      enqueue({ data: [{ id: INVOICE_ID }] })
+
+      const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await post())
+
+      expect(status).toBe(200)
+      expect(body.data).toMatchObject(rated)
+      expect(recorded.filter((q) => q.op === 'update').map((q) => q.payload)).toEqual([rated])
+    })
+
+    it('is never written to once somebody saved or issued it while the rate was read', async () => {
+      enqueue({ data: { ...draft, exchange_rate: null, exchange_rate_date: null, subtotal_sek: null, total_sek: null } })
+      enqueue({ data: [] }) // no verifikat stands for it
+      enqueue({ data: [] }) // the write for the draft as read matches no row
+
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await post())
+
+      expect(status).toBe(502)
+      expect(body.error.code).toBe('INVOICE_FX_REFRESH_RATE_UNAVAILABLE')
+      const updates = recorded.filter((q) => q.op === 'update')
+      expect(updates).toHaveLength(1)
+      expect(updates[0]!.filters).toMatchObject({ status: 'draft', journal_entry_id: null })
+    })
+
+    it('that was issued since the send dialog read it keeps what the customer was sent', async () => {
+      const issued = { ...draft, status: 'sent', invoice_number: 'F-2026002' }
+      enqueue({ data: issued })
+
+      const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await post(INVOICE_ID, '?draft=true'))
+
+      expect(status).toBe(200)
+      expect(body.data).toEqual(issued)
+      expect(mockFetchExchangeRate).not.toHaveBeenCalled()
+      expect(recorded.some((q) => q.op === 'update')).toBe(false)
+    })
+
+    it('keeps the one it holds when this server knows only an older one', async () => {
+      enqueue({ data: { ...draft } })
+      mockFetchExchangeRate.mockResolvedValue({ currency: 'EUR', rate: 11.2235, date: '2026-12-23' })
+
+      const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await post())
+
+      expect(status).toBe(200)
+      expect(body.data).toMatchObject({ exchange_rate: 11.2335, exchange_rate_date: '2026-12-28' })
+      expect(recorded.some((q) => q.op === 'update')).toBe(false)
+    })
+  })
+
   it('refuses a booked invoice and points at the rättelse tracks', async () => {
     enqueue({ data: { is_sandbox: false } })
-    enqueue({ data: { ...sentEurInvoice, journal_entry_id: 'je-1' } })
+    enqueue({ data: { ...sentEurInvoice, exchange_rate: 11.5, journal_entry_id: 'je-1' } })
 
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await post())
 
@@ -227,7 +314,7 @@ describe('POST /api/invoices/[id]/refresh-exchange-rate', () => {
 
   it('refuses when a verifikat references the invoice even though journal_entry_id is null (legacy rows)', async () => {
     enqueue({ data: { is_sandbox: false } })
-    enqueue({ data: sentEurInvoice })
+    enqueue({ data: { ...sentEurInvoice, exchange_rate: 11.5 } })
     enqueue({ data: [{ id: 'je-9', voucher_series: 'A', voucher_number: 17 }] })
 
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await post())
@@ -301,17 +388,29 @@ describe('POST /api/invoices/[id]/refresh-exchange-rate', () => {
     expect(recorded.some((q) => q.op === 'update')).toBe(false)
   })
 
-  it('writes nothing when the stored rate is already the taxable-event rate', async () => {
+  it('leaves the rate an issued invoice holds, whatever its day says: the customer has its kronor (ML 17 kap. 29 §)', async () => {
+    const issued = {
+      ...sentEurInvoice,
+      vat_amount: 250,
+      total: 1250,
+      exchange_rate: 11.2,
+      exchange_rate_date: '2026-06-10',
+      subtotal_sek: 11200,
+      vat_amount_sek: 2800,
+      total_sek: 14000,
+    }
+    // A locked period too: opening it would not give the invoice another rate.
+    mockResolvePeriodStatus.mockResolvedValue({ period_id: 'fp-1', status: 'locked', lock_date: '2026-06-30' })
     enqueue({ data: { is_sandbox: false } })
-    enqueue({
-      data: { ...sentEurInvoice, exchange_rate: 11.5, exchange_rate_date: '2026-06-15' },
-    })
-    enqueue({ data: [] })
+    enqueue({ data: issued })
+    enqueue({ data: [] }) // journal_entries: nothing references the invoice
 
-    const { status } = await parseJsonResponse(await post())
+    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await post())
 
+    expect(recorded.filter((q) => q.op === 'update').map((q) => q.payload)).toEqual([])
+    expect(mockFetchExchangeRate).not.toHaveBeenCalled()
     expect(status).toBe(200)
-    expect(recorded.some((q) => q.op === 'update')).toBe(false)
+    expect(body.data).toEqual(issued)
   })
 
   it('reports the concurrent-booking race instead of silently succeeding', async () => {
@@ -327,23 +426,15 @@ describe('POST /api/invoices/[id]/refresh-exchange-rate', () => {
   })
 
   it('reverts the update with the prior values when a verifikat appears between the guard and the write', async () => {
-    // TOCTOU: a booking flow that read the invoice at the OLD rate commits
+    // TOCTOU: a booking flow that read the invoice without its rate commits
     // its journal entry AFTER the source_id guard but BEFORE journal_entry_id
     // is stamped on the invoice. The route must detect the entry on the
     // post-update recheck, put the previous rate/SEK values back via a CAS on
     // what it just wrote, and answer with the booked conflict.
-    const previouslyRated = {
-      ...sentEurInvoice,
-      exchange_rate: 11.2,
-      exchange_rate_date: '2026-06-10',
-      subtotal_sek: 11200,
-      vat_amount_sek: 0,
-      total_sek: 11200,
-    }
     enqueue({ data: { is_sandbox: false } })
-    enqueue({ data: previouslyRated })
+    enqueue({ data: sentEurInvoice })
     enqueue({ data: [] }) // pre-write guard: no entry references the invoice yet
-    enqueue({ data: [{ ...previouslyRated, exchange_rate: 11.5 }] }) // guarded update succeeds
+    enqueue({ data: [{ ...sentEurInvoice, exchange_rate: 11.5 }] }) // guarded update succeeds
     enqueue({ data: [{ id: 'je-race' }] }) // post-update recheck: an entry appeared
     enqueue({ data: [] }) // revert update
 
@@ -361,11 +452,11 @@ describe('POST /api/invoices/[id]/refresh-exchange-rate', () => {
     // The revert restores exactly the values read before the update.
     expect(updates[1].table).toBe('invoices')
     expect(updates[1].payload).toEqual({
-      exchange_rate: 11.2,
-      exchange_rate_date: '2026-06-10',
-      subtotal_sek: 11200,
-      vat_amount_sek: 0,
-      total_sek: 11200,
+      exchange_rate: null,
+      exchange_rate_date: null,
+      subtotal_sek: null,
+      vat_amount_sek: null,
+      total_sek: null,
       updated_at: expect.any(String),
     })
     // CAS: the revert only touches the row if it still holds the values this

@@ -418,9 +418,11 @@ export const WORKLIST_CATEGORIES = [
    *           listSalariesAfterFailedPayment.
    * Done:     a new payment, for as long as it is not cancelled; a payment
    *           file of the run made since; the bank shows the salary paid
-   *           another way (salary-looks-paid.ts, settled); or a week has
-   *           passed since payday, the payment's own day and the day it ended.
-   *           The run being marked paid is not enough: booking it marks it.
+   *           another way (salary-looks-paid.ts, settled); somebody has said
+   *           on a correction that the employee has got all of it; or a week
+   *           has passed since payday, the payment's own day and the day it
+   *           ended. The run being marked paid is not enough: booking it marks
+   *           it.
    *
    * Salaries of a corrected run ("Har {anställd} fått lönen?", "Lön kvar att
    * betala till {anställd}"), one item of each, opening the run's last

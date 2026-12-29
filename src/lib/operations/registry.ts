@@ -159,6 +159,7 @@ import {
   expenseClaimsList,
   expenseClaimsRecordPayout,
   transactionsMatchExpensePayout,
+  expenseClaimsLinkPayout,
 } from './expense-claims'
 import { mileageTripsBook, mileageTripsCreate, mileageTripsList } from './mileage-trips'
 import {
@@ -526,6 +527,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   expenseClaimsDelete,
   expenseClaimsRecordPayout,
   transactionsMatchExpensePayout,
+  expenseClaimsLinkPayout,
   // mileage-trips (körjournal; v1 only, the MCP tools are still hand-written)
   mileageTripsList,
   mileageTripsCreate,

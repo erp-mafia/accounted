@@ -25,22 +25,26 @@ export interface UnlinkedOpeningBalance {
  * Null unless the reading is unambiguous: exactly one such verifikat, with
  * balance-sheet lines only (class 1-2). With several, or with a result line
  * that leaving the verifikat out of the period would drop from the
- * resultaträkning, the year reads as before.
+ * resultaträkning, the year reads as before. One that the import
+ * `replacesImportId` booked does not count: it is reversed with that import.
  */
 export async function findUnlinkedOpeningBalance(
   supabase: SupabaseClient,
   companyId: string,
   periodStart: string,
+  replacesImportId: string | null = null,
 ): Promise<UnlinkedOpeningBalance | null> {
   const lines = await fetchEntryLines<UnlinkedOpeningBalance['lines'][number] & { journal_entry_id: string }>({
     supabase,
     lineColumns: 'id, journal_entry_id, account_number, debit_amount, credit_amount, dimensions',
-    filterEntries: (q: EntryLinesQuery) =>
-      q
+    filterEntries: (q: EntryLinesQuery) => {
+      const posted = q
         .eq('company_id', companyId)
         .eq('source_type', 'opening_balance')
         .eq('status', 'posted')
-        .eq('entry_date', periodStart),
+        .eq('entry_date', periodStart)
+      return replacesImportId ? posted.or(`import_batch_id.is.null,import_batch_id.neq.${replacesImportId}`) : posted
+    },
     attachEntriesAs: null,
   })
   if (lines.length === 0) return null

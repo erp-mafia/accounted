@@ -242,7 +242,7 @@ describe('a mail that holds a character the database refuses', () => {
   it('leaves the row of a file it refuses, also when its type and the text beside it hold it', async () => {
     const [part] = mail().attachments
     const { stored } = await fileFromMailbox(
-      mail({ text: 'Se bilagan\u0000', attachments: [{ ...part, download: async () => ({ ...(await part.download()), filename: 'kvitton.zip', contentType: 'application/\u0000zip' }) }] }),
+      mail({ text: 'Se bilagan\u0000', attachments: [{ ...part, download: async () => ({ buffer: new TextEncoder().encode('PK\x03\x04 kvitton').buffer as ArrayBuffer, filename: 'kvitton.zip', contentType: 'application/\u0000zip' }) }] }),
     )
 
     expect(stored).toMatchObject([

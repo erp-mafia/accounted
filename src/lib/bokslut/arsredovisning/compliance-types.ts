@@ -1,5 +1,6 @@
 import type { ComparisonFiguresState } from './comparison-figures'
 import type { PreviousYearGap } from './eligibility'
+import type { OverviewYearsState } from './flerarsoversikt-years'
 import type { ArsredovisningData } from './types'
 import type { IxbrlArsredovisningInput } from '@/lib/bokslut/ixbrl/types'
 import type { AccountingFramework } from '@/types'
@@ -166,6 +167,13 @@ export interface CanonicalAnnualReport {
    * the content hash: the report carries only what is stated.
    */
   comparison_figures?: ComparisonFiguresState | null
+  /**
+   * The years the flerårsöversikt has room for whose figures are not in the
+   * books, with what the person stated for each (flerarsoversikt-years.ts),
+   * for the editor and for an agent that states them. Outside the content
+   * hash: the report carries only what is stated.
+   */
+  overview_years?: OverviewYearsState | null
 }
 
 export interface AnnualReportVersionSummary {

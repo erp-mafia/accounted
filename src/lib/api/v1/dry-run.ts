@@ -63,6 +63,8 @@ interface DryRunResponseOptions {
   warnings?: ResponseWarning[]
   /** The preview's fingerprint, answered as data.preview_token. */
   previewToken?: string
+  /** A preview answered in pages: the cursor of the next one. */
+  nextCursor?: string
 }
 
 /**
@@ -79,5 +81,5 @@ export function dryRunPreview<T>(preview: T, opts: DryRunResponseOptions): NextR
     ...(opts.previewToken ? { preview_token: opts.previewToken } : {}),
   }
   opts.log.info('dry-run preview returned', { stage: 'validation-only' })
-  return ok(body, { requestId: opts.requestId, dryRun: true, warnings: opts.warnings })
+  return ok(body, { requestId: opts.requestId, dryRun: true, warnings: opts.warnings, nextCursor: opts.nextCursor })
 }

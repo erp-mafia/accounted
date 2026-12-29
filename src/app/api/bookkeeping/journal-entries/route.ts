@@ -8,6 +8,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody, validateQuery } from '@/lib/api/validate'
 import { CreateDashboardJournalEntrySchema, JournalEntryListQuerySchema } from '@/lib/api/schemas'
 import { applyVoucherWhoFilter } from '@/lib/bookkeeping/voucher-actor'
+import { CORRECTION_FOLD_JOINS, applyCorrectionFold } from '@/lib/bookkeeping/correction-fold'
 import { readReversingVouchers } from '@/lib/bookkeeping/reversed-by'
 import {
   applyVerifikatSearch,
@@ -372,9 +373,12 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // little and stays one request.
   const readsIdsFirst = offset >= MAX_ROWS_PER_REQUEST || sortKeys[0]?.column === 'description'
   const rowColumns = readsIdsFirst ? 'id' : '*, lines:journal_entry_lines(*)'
+  // Folded only when not hidden: hide_reversed leaves out every such pair.
+  const foldsCorrections = collapseCorrections && !hideReversed
+  const joins = `${needle ? verifikatSearchJoins(needle) : ''}${foldsCorrections ? CORRECTION_FOLD_JOINS : ''}`
   let query = supabase
     .from('journal_entries')
-    .select(`${rowColumns}${needle ? verifikatSearchJoins(needle) : ''}`, { count: 'exact' })
+    .select(`${rowColumns}${joins}`, { count: 'exact' })
     .eq('company_id', companyId)
 
   if (sortKeys.length > 0) {
@@ -458,39 +462,15 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
     query = applyVoucherWhoFilter(query, who)
   }
 
-  // Collapse correction groups (voucher-sort / search path): fold the reversed
-  // originals a posted correction replaced, and their stornos, leaving the live
-  // correction. A storno with no correction stays visible: it is the only row
-  // that carries its voucher number, so hiding it showed a hole in the series
-  // (#3149). Same rule as the RPC's p_collapse_corrections. Pagination/count
-  // stay correct because these are query filters.
   if (hideReversed) {
-    // Both halves of every makulerad pair, by their own columns: no prefetch,
-    // and count/pagination stay exact. The correction (posted) stays.
+    // Both halves of every makulerad pair, by their own columns, so count and
+    // pagination stay exact. The correction (posted) stays.
     query = query.neq('status', 'reversed').neq('source_type', 'storno')
-  } else if (collapseCorrections) {
-    const { data: corrections, error: correctionsError } = await supabase
-      .from('journal_entries')
-      .select('correction_of_id')
-      .eq('company_id', companyId)
-      .eq('source_type', 'correction')
-      .eq('status', 'posted')
-      .not('correction_of_id', 'is', null)
-    // Unread, the list would show every corrected original as live.
-    if (correctionsError) {
-      return errorResponse(dbError(correctionsError, 'Journal entry corrections'), listLog, { requestId: ctx.requestId })
-    }
-    const correctedOriginalIds = Array.from(
-      new Set((corrections ?? []).map((r) => r.correction_of_id).filter(Boolean) as string[])
-    )
-    if (correctedOriginalIds.length > 0) {
-      const idList = `(${correctedOriginalIds.join(',')})`
-      query = query.not('id', 'in', idList)
-      // PostgREST or=(...): a row survives unless it is a storno of a corrected
-      // original. `is.null` keeps an unlinked storno visible, since
-      // NULL NOT IN (...) is NULL and would otherwise drop it.
-      query = query.or(`source_type.neq.storno,reverses_id.is.null,reverses_id.not.in.${idList}`)
-    }
+  } else if (foldsCorrections) {
+    // Collapse correction groups (voucher-sort / search path) to the live
+    // correction, with the RPCs' p_collapse_corrections rule, as filters of
+    // this one request (lib/bookkeeping/correction-fold.ts).
+    query = applyCorrectionFold(query, companyId)
   }
 
   const { data, error, count } = await query

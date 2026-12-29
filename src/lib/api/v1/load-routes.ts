@@ -518,6 +518,7 @@ import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/book/route'
 import '@/app/api/v1/companies/[companyId]/expense-claims/route'
 import '@/app/api/v1/companies/[companyId]/expense-claims/[id]/route'
 import '@/app/api/v1/companies/[companyId]/expense-claims/payouts/route'
+import '@/app/api/v1/companies/[companyId]/expense-claims/payouts/link/route'
 
 // Deadlines: the list, the tick that completes one or puts it back, and the
 // fyllnadsinbetalning estimate (lib/operations/deadlines.ts).

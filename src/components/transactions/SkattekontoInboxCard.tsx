@@ -207,8 +207,14 @@ export default function SkattekontoInboxCard({
                 <span className={BUTTON_LABEL_CLASS.long.short}>{t('link')}</span>
                 <span className={BUTTON_LABEL_CLASS.long.whole}>{t('link_to_voucher')}</span>
               </>
-            ) : (
+            ) : bookingSuggestion ? (
               t('book')
+            ) : (
+              // No rule matches the row: it opens a verifikat to fill in.
+              <>
+                <span className={BUTTON_LABEL_CLASS.normal.short}>{t('review')}</span>
+                <span className={BUTTON_LABEL_CLASS.normal.whole}>{t('review_and_book')}</span>
+              </>
             )}
           </Button>
           <DropdownMenu>

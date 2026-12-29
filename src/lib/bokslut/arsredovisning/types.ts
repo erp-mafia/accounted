@@ -47,8 +47,9 @@ export interface K3PreviousYear {
 export interface FlerarsoversiktRow {
   /** Fiscal-year name (e.g. "2025"). */
   year: string
-  net_revenue: number
-  result_after_financial: number
+  /** Null, as every figure of the row, when the year's books could not be read: not known is never 0. */
+  net_revenue: number | null
+  result_after_financial: number | null
   /** Soliditet = eget kapital / totala tillgångar, in percent. */
   soliditet_pct: number | null
   /**
@@ -58,6 +59,13 @@ export interface FlerarsoversiktRow {
    * for K2, whose flerårsöversikt does not have it.
    */
   balance_sheet_total?: number
+  /**
+   * The person stated this year's figures: they are not in the books
+   * (flerarsoversikt-years.ts). Its dates, since no räkenskapsår in Accounted
+   * need hold them. Absent for a year read from the books, so the content
+   * hash of a report without a stated year is unchanged.
+   */
+  stated?: { period_start: string; period_end: string }
 }
 
 export interface EgenKapitalRow {

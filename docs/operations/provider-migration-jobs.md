@@ -93,7 +93,9 @@ follows in the same way when the provider reports more paid (migration
 A draft the company already holds stops being a draft the same way when the
 provider now says it went out: it takes the status and the same payment columns
 the import writes for a new row (sent, paid, part paid, or credited for a credit
-note), and its receipt says `issuedAtProvider` (migration 20261217070914). It has
+note), and its receipt says `issuedAtProvider` (migration 20261217070914). Like a
+new row it asks for its exact total, without öresavrundning: `ore_rounding` is
+false, whatever the company's setting is (migration 20261229041723). It has
 to be the provider's invoice still (the same number, dates, customer, total, VAT
 and currency) with no deduction and no payment recorded here. The customer is the
 provider's when its source customer is mapped to the card on the invoice and the

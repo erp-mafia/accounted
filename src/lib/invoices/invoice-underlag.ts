@@ -2,6 +2,7 @@ import { isMissingTableError } from '@/lib/bookkeeping/business-event-link'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { MAX_UNDERLAG_PER_CALL, MAX_UNDERLAG_PER_INVOICE } from '@/lib/invoices/invoice-underlag-limits'
+import { selfBilledRegistrationVoucherId, type SelfBilledDocumentInvoice } from '@/lib/invoices/self-billed-document'
 
 /**
  * Underlag behind a customer invoice (accounted#42, phase 1): the archived
@@ -21,6 +22,13 @@ import { MAX_UNDERLAG_PER_CALL, MAX_UNDERLAG_PER_INVOICE } from '@/lib/invoices/
  *     invoice are its Bilagor (lib/invoices/invoice-attachments.ts), frozen
  *     once it is issued. Sending chosen underlag is phase 2 of accounted#42.
  *
+ * A received självfaktura has underlag no link names: the file on the
+ * verifikat its registration posted, which is the invoice itself
+ * (lib/invoices/self-billed-document.ts). It is listed first, whichever way
+ * it reached the verifikat (from the Inkorg, by an agent, on the verifikat
+ * page), and stays listed while it sits there: removing a link does not take
+ * it off its verifikat.
+ *
  * The table arrives with migration 20261108073541. Vercel can serve this code
  * before the migration has run: reads then answer an empty list and writes a
  * retryable INVOICE_UNDERLAG_UNAVAILABLE.
@@ -39,24 +47,32 @@ export interface InvoiceUnderlag {
   voucher: string | null
   /** When the document reached the archive. */
   document_created_at: string | null
-  /** When it was linked to this invoice. */
+  /** When it was linked to this invoice; when only its verifikat ties it here, when it reached the archive. */
   attached_at: string
+  /** On the verifikat a självfaktura's registration posted: listed with or without a link. */
+  on_registration_voucher: boolean
 }
+
+interface UnderlagDocument {
+  original_id: string | null
+  file_name: string
+  mime_type: string | null
+  file_size_bytes: number | null
+  journal_entry_id: string | null
+  created_at: string | null
+  journal_entry: { voucher_series: string | null; voucher_number: number | null } | null
+}
+
+/** A document on the verifikat a självfaktura's registration posted. */
+type RegistrationDocument = UnderlagDocument & { id: string; created_at: string }
 
 interface UnderlagRow {
   document_id: string
   created_at: string
-  document: {
-    file_name: string
-    mime_type: string | null
-    file_size_bytes: number | null
-    journal_entry_id: string | null
-    created_at: string | null
-    journal_entry: { voucher_series: string | null; voucher_number: number | null } | null
-  } | null
+  document: UnderlagDocument | null
 }
 
-interface InvoiceHead {
+interface InvoiceHead extends SelfBilledDocumentInvoice {
   id: string
   invoice_number: string | null
 }
@@ -72,26 +88,34 @@ const fail = (code: string, details?: Record<string, unknown>): Failure => ({
 
 const UNAVAILABLE = fail('INVOICE_UNDERLAG_UNAVAILABLE')
 
-const UNDERLAG_SELECT =
-  'document_id, created_at, document:document_attachments(file_name, mime_type, file_size_bytes, journal_entry_id, created_at, journal_entry:journal_entries!document_attachments_journal_entry_id_fkey(voucher_series, voucher_number))'
+const DOCUMENT_COLUMNS =
+  'original_id, file_name, mime_type, file_size_bytes, journal_entry_id, created_at, journal_entry:journal_entries!document_attachments_journal_entry_id_fkey(voucher_series, voucher_number)'
+const UNDERLAG_SELECT = `document_id, created_at, document:document_attachments(${DOCUMENT_COLUMNS})`
 
-function toUnderlag(row: UnderlagRow): InvoiceUnderlag {
-  const doc = row.document
+function toUnderlag(
+  documentId: string,
+  doc: UnderlagDocument | null,
+  tie: { attachedAt: string; onRegistrationVoucher: boolean },
+): InvoiceUnderlag {
   const voucher = doc?.journal_entry ? formatVoucher(doc.journal_entry) : null
   return {
-    document_id: row.document_id,
+    document_id: documentId,
     file_name: doc?.file_name ?? '',
     mime_type: doc?.mime_type ?? null,
     file_size_bytes: doc?.file_size_bytes ?? null,
     journal_entry_id: doc?.journal_entry_id ?? null,
     voucher: voucher && voucher !== '-' ? voucher : null,
     document_created_at: doc?.created_at ?? null,
-    attached_at: row.created_at,
+    attached_at: tie.attachedAt,
+    on_registration_voucher: tie.onRegistrationVoucher,
   }
 }
 
-/** The invoice's underlag, oldest link first; null when the table is not deployed yet. */
-async function readUnderlag(ctx: Ctx, invoiceId: string): Promise<InvoiceUnderlag[] | null> {
+/** The first version of a document: every later version names it, so two versions of one file share it. */
+const rootOf = (documentId: string, doc: UnderlagDocument | null): string => doc?.original_id ?? documentId
+
+/** The invoice's links, oldest first; null when the table is not deployed yet. */
+async function readLinks(ctx: Ctx, invoiceId: string): Promise<UnderlagRow[] | null> {
   const { data, error } = await ctx.supabase
     .from('invoice_underlag')
     .select(UNDERLAG_SELECT)
@@ -103,7 +127,48 @@ async function readUnderlag(ctx: Ctx, invoiceId: string): Promise<InvoiceUnderla
     if (isMissingTableError(error)) return null
     throw error
   }
-  return ((data ?? []) as unknown as UnderlagRow[]).map(toUnderlag)
+  return (data ?? []) as unknown as UnderlagRow[]
+}
+
+/**
+ * What sits on the verifikat a självfaktura's registration posted: the
+ * versions that count, links not struck (lib/documents/strike-link.ts),
+ * oldest first. Every other invoice reads nothing here.
+ */
+async function readRegistrationDocuments(ctx: Ctx, invoice: InvoiceHead): Promise<RegistrationDocument[]> {
+  const voucherId = selfBilledRegistrationVoucherId(invoice)
+  if (!voucherId) return []
+  const { data, error } = await ctx.supabase
+    .from('document_attachments')
+    .select(`id, ${DOCUMENT_COLUMNS}`)
+    .eq('company_id', ctx.companyId)
+    .eq('journal_entry_id', voucherId)
+    .eq('is_current_version', true)
+    .is('link_struck_at', null)
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true })
+  if (error) throw error
+  return (data ?? []) as unknown as RegistrationDocument[]
+}
+
+/**
+ * Everything the invoice rests on: what sits on a självfaktura's own
+ * verifikat, then the links, oldest first. A document that is both is one
+ * row, and so is one replaced on the verifikat after it was linked: the
+ * version that counts.
+ */
+async function withRegistrationDocuments(ctx: Ctx, invoice: InvoiceHead, links: UnderlagRow[]): Promise<InvoiceUnderlag[]> {
+  const onVoucher = await readRegistrationDocuments(ctx, invoice)
+  const linkedAt = new Map(links.map((row) => [rootOf(row.document_id, row.document), row.created_at]))
+  const shown = new Set(onVoucher.map((doc) => rootOf(doc.id, doc)))
+  return [
+    ...onVoucher.map((doc) =>
+      toUnderlag(doc.id, doc, { attachedAt: linkedAt.get(rootOf(doc.id, doc)) ?? doc.created_at, onRegistrationVoucher: true }),
+    ),
+    ...links
+      .filter((row) => !shown.has(rootOf(row.document_id, row.document)))
+      .map((row) => toUnderlag(row.document_id, row.document, { attachedAt: row.created_at, onRegistrationVoucher: false })),
+  ]
 }
 
 /**
@@ -115,7 +180,7 @@ async function readUnderlag(ctx: Ctx, invoiceId: string): Promise<InvoiceUnderla
 async function findInvoice(ctx: Ctx, invoiceId: string): Promise<InvoiceHead | null> {
   const { data, error } = await ctx.supabase
     .from('invoices')
-    .select('id, invoice_number')
+    .select('id, invoice_number, is_self_billed, document_type, journal_entry_id')
     .eq('id', invoiceId)
     .eq('company_id', ctx.companyId)
     .eq('document_type', 'invoice')
@@ -137,8 +202,8 @@ export async function listInvoiceUnderlag(
   const invoice = await findInvoice(ctx, invoiceId)
   if (!invoice) return fail('INVOICE_NOT_FOUND')
   // Not deployed yet: nothing can have been linked.
-  const underlag = (await readUnderlag(ctx, invoiceId)) ?? []
-  return { ok: true, data: { invoice_id: invoiceId, underlag } }
+  const links = (await readLinks(ctx, invoiceId)) ?? []
+  return { ok: true, data: { invoice_id: invoiceId, underlag: await withRegistrationDocuments(ctx, invoice, links) } }
 }
 
 export interface AttachInvoiceUnderlagResult {
@@ -163,7 +228,7 @@ export async function attachInvoiceUnderlag(
   const invoice = await findInvoice(ctx, input.invoice_id)
   if (!invoice) return fail('INVOICE_NOT_FOUND')
 
-  const existing = await readUnderlag(ctx, input.invoice_id)
+  const existing = await readLinks(ctx, input.invoice_id)
   if (existing === null) return UNAVAILABLE
   const linked = new Set(existing.map((u) => u.document_id))
   const added = wanted.filter((id) => !linked.has(id))
@@ -171,13 +236,13 @@ export async function attachInvoiceUnderlag(
   const { data: docs, error: docsError } = added.length
     ? await ctx.supabase
         .from('document_attachments')
-        .select('id, file_name, is_current_version')
+        .select(`id, is_current_version, ${DOCUMENT_COLUMNS}`)
         .eq('company_id', ctx.companyId)
         .in('id', added)
     : { data: [], error: null }
   if (docsError) throw docsError
   const found = new Map(
-    ((docs ?? []) as Array<{ id: string; file_name: string; is_current_version: boolean | null }>)
+    ((docs ?? []) as unknown as Array<UnderlagDocument & { id: string; is_current_version: boolean | null }>)
       // A superseded version is history: link the version that stands.
       .filter((d) => d.is_current_version !== false)
       .map((d) => [d.id, d]),
@@ -190,6 +255,11 @@ export async function attachInvoiceUnderlag(
   }
 
   if (options.dryRun) {
+    // Counted as the list will answer it: a file that is on the verifikat too is one row.
+    const after = await withRegistrationDocuments(ctx, invoice, [
+      ...existing,
+      ...added.map((id) => ({ document_id: id, created_at: '', document: found.get(id)! })),
+    ])
     return {
       ok: true,
       dryRun: true,
@@ -198,7 +268,7 @@ export async function attachInvoiceUnderlag(
         invoice_number: invoice.invoice_number,
         attach: added.map((id) => ({ document_id: id, file_name: found.get(id)!.file_name })),
         already_attached_document_ids: wanted.filter((id) => linked.has(id)),
-        underlag_count_after: existing.length + added.length,
+        underlag_count_after: after.length,
       },
     }
   }
@@ -220,9 +290,20 @@ export async function attachInvoiceUnderlag(
     data: {
       invoice_id: invoice.id,
       attached_document_ids: added,
-      underlag: (await readUnderlag(ctx, invoice.id)) ?? [],
+      underlag: await withRegistrationDocuments(ctx, invoice, (await readLinks(ctx, invoice.id)) ?? []),
     },
   }
+}
+
+/**
+ * The links a listed document stands for: its own. A file on a självfaktura's
+ * own verifikat is one row in the version that counts, so it stands for every
+ * link made with a version of it.
+ */
+async function linksBehind(ctx: Ctx, invoice: InvoiceHead, links: UnderlagRow[], documentId: string): Promise<UnderlagRow[]> {
+  const onVoucher = (await readRegistrationDocuments(ctx, invoice)).find((doc) => doc.id === documentId)
+  if (!onVoucher) return links.filter((row) => row.document_id === documentId)
+  return links.filter((row) => rootOf(row.document_id, row.document) === rootOf(onVoucher.id, onVoucher))
 }
 
 export interface DetachInvoiceUnderlagResult {
@@ -231,7 +312,11 @@ export interface DetachInvoiceUnderlagResult {
   detached: true
 }
 
-/** Remove one document from the invoice's underlag. Only the link goes; the document stays in the archive. */
+/**
+ * Remove one document from the invoice's underlag. Only the link goes; the
+ * document stays in the archive, and on a självfaktura's own verifikat, where
+ * the list still shows it.
+ */
 export async function detachInvoiceUnderlag(
   ctx: Ctx,
   input: { invoice_id: string; document_id: string },
@@ -240,10 +325,10 @@ export async function detachInvoiceUnderlag(
   const invoice = await findInvoice(ctx, input.invoice_id)
   if (!invoice) return fail('INVOICE_NOT_FOUND')
 
-  const existing = await readUnderlag(ctx, input.invoice_id)
+  const existing = await readLinks(ctx, input.invoice_id)
   if (existing === null) return UNAVAILABLE
-  const link = existing.find((u) => u.document_id === input.document_id)
-  if (!link) return fail('INVOICE_UNDERLAG_NOT_FOUND', { document_id: input.document_id })
+  const removed = await linksBehind(ctx, invoice, existing, input.document_id)
+  if (removed.length === 0) return fail('INVOICE_UNDERLAG_NOT_FOUND', { document_id: input.document_id })
 
   if (options.dryRun) {
     return {
@@ -252,8 +337,8 @@ export async function detachInvoiceUnderlag(
       preview: {
         invoice_id: invoice.id,
         invoice_number: invoice.invoice_number,
-        document_id: link.document_id,
-        file_name: link.file_name,
+        document_id: input.document_id,
+        file_name: removed[0].document?.file_name ?? '',
       },
     }
   }
@@ -263,7 +348,7 @@ export async function detachInvoiceUnderlag(
     .delete()
     .eq('company_id', ctx.companyId)
     .eq('invoice_id', invoice.id)
-    .eq('document_id', input.document_id)
+    .in('document_id', removed.map((row) => row.document_id))
     .select('id')
   if (error) {
     if (isMissingTableError(error)) return UNAVAILABLE

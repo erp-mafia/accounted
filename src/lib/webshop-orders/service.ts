@@ -10,6 +10,7 @@
  * description) and a dry run that refuses exactly what the commit would,
  * without writing, so a staged booking previews the verifikat it posts.
  */
+import { createHash } from 'node:crypto'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { assertLinesWellFormed, findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
@@ -41,6 +42,7 @@ import {
   type OrderBookingPlacement,
 } from './book-order'
 import { whereWebshopOrderBooked } from './booking-status'
+import { derivationFingerprint } from './derivation-fingerprint'
 import { readCompanyReleasedWebshopBookings, readReleasedWebshopBookings } from './released-booking'
 import {
   WEBSHOP_PREFILL_ACCOUNTS,
@@ -340,6 +342,8 @@ export interface BookWebshopOrderOperationInput {
   notes?: string
   /** The bank row that paid the order, linked to the verifikat once it is posted (crm#1993). */
   transaction_id?: string
+  /** The order the approver saw (stagedFingerprint), pinned when the booking was staged. */
+  order_fingerprint?: string
 }
 
 export interface BookWebshopOrderTransactionLink {
@@ -358,6 +362,11 @@ export interface BookWebshopOrderResult {
   underlag_archived: boolean
   /** Present when transaction_id was given. */
   transaction_link?: BookWebshopOrderTransactionLink
+}
+
+/** The derivationFingerprint a staged booking carries, hashed: a dry run answers it, and what it is made of is ours. */
+function stagedFingerprint(order: WebshopOrder): string {
+  return createHash('sha256').update(derivationFingerprint(order)).digest('hex')
 }
 
 /**
@@ -394,6 +403,12 @@ async function prepareBooking(
   const resolution = await resolveOrderFx(supabase, companyId, order, ctx.log, { persist: false })
   if (!resolution.ok) return { ok: false, code: resolution.code, details: { currency: order.currency } }
   const resolved = resolution.order
+
+  // Staged lines wait for a person, and a store sync can change the order
+  // meanwhile: the approval books the order the approver saw, or refuses.
+  if (input.order_fingerprint !== undefined && input.order_fingerprint !== stagedFingerprint(resolved)) {
+    return { ok: false, code: 'WEBSHOP_ORDER_CHANGED', details: { order_number: order.order_number } }
+  }
 
   try {
     assertLinesWellFormed(input.lines)
@@ -541,6 +556,7 @@ export async function bookWebshopOrderWithLines(
         currency: order.currency,
         total: order.total,
         total_sek: order.total_sek,
+        order_fingerprint: stagedFingerprint(order),
         ...(bankRow
           ? {
               transaction_id: bankRow.transactionId,
@@ -583,7 +599,7 @@ export async function bookWebshopOrderWithLines(
       notes: input.notes,
     },
     ctx.log,
-    { transactionId: input.transaction_id, readAs },
+    { transactionId: input.transaction_id, readAs: derivationFingerprint(readAs) },
   )
   if (!outcome.ok) return bookFailure(outcome, ctx)
 

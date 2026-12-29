@@ -36,7 +36,8 @@ import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponseFromCode, v1ZodIssues } from '@/lib/api/v1/errors'
 import { MAX_DOCUMENT_SIZE } from '@/lib/core/documents/document-service'
-import { INBOX_UPLOAD_TYPES } from '@/lib/documents/upload-types'
+import { receivedFileType } from '@/lib/core/documents/file-type'
+import { INBOX_UPLOAD_TYPES, declaredDocumentType } from '@/lib/documents/upload-types'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import { apiKeyArrivalActor, recordDocumentArrival } from '@/lib/intake/arrivals'
 import {
@@ -126,7 +127,7 @@ registerEndpoint({
     'The same external_ref with a different file answers 409 INBOX_DELIVERY_REF_CONFLICT: give each document its own external_ref.',
     'external_ref is unique per company across every partner delivering to it: prefix it with something of your own (billo-123, not 123).',
     'Do not send the same delivery twice concurrently: wait for the answer (or a timeout) before resending, or both requests may file.',
-    `Only PDF, JPEG, PNG, HEIC and WebP up to ${MAX_MB} MB: INBOX_UPLOAD_UNSUPPORTED_TYPE, INBOX_UPLOAD_TOO_LARGE, or DOC_UPLOAD_INVALID_CONTENT for bytes that do not match the declared type. On the hosted service the platform refuses a request body over 4.5 MB before it reaches Accounted (a plain-text 413, no error envelope), so keep files there under 4 MB.`,
+    `Only PDF, JPEG, PNG, HEIC and WebP up to ${MAX_MB} MB: INBOX_UPLOAD_UNSUPPORTED_TYPE, INBOX_UPLOAD_TOO_LARGE, or DOC_UPLOAD_INVALID_CONTENT for a file sent as one of these whose content is none of them. The content decides the type: a JPEG sent as application/pdf is filed as the JPEG it is. On the hosted service the platform refuses a request body over 4.5 MB before it reaches Accounted (a plain-text 413, no error envelope), so keep files there under 4 MB.`,
     'The Inkorg takes at most 30 deliveries a minute and 500 a day per company, a person\'s uploads included: 429 RATE_LIMITED with Retry-After. Resend after it with the same Idempotency-Key.',
     'Extraction runs after the answer: GET /inbox-items/{id} shows status "processing" until the reading is in.',
     'Not dry-runnable: test keys are refused with TEST_KEY_WRITE_BLOCKED.',
@@ -216,7 +217,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         details: { file_size_bytes: file.size, max_size_bytes: MAX_DOCUMENT_SIZE },
       })
     }
-    if (!INBOX_UPLOAD_TYPES.includes(file.type)) {
+    const buffer = await file.arrayBuffer()
+    const type = receivedFileType(buffer, declaredDocumentType(file))
+    if (!INBOX_UPLOAD_TYPES.includes(type)) {
       return v1ErrorResponseFromCode('INBOX_UPLOAD_UNSUPPORTED_TYPE', ctx.log, {
         requestId: ctx.requestId,
         details: { mime_type: file.type || null, allowed_types: INBOX_UPLOAD_TYPES },
@@ -255,8 +258,6 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         details: { extension: INVOICE_INBOX_EXTENSION_ID },
       })
     }
-
-    const buffer = await file.arrayBuffer()
 
     // Business key: the first delivery under this external_ref answers. The
     // same reference with other bytes is refused rather than replayed (the
@@ -301,7 +302,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       result = await services.fileInboxDelivery(ctx.supabase, {
         userId: ctx.userId,
         companyId,
-        file: { name: file.name, buffer, type: file.type },
+        file: { name: file.name, buffer, type },
         kindHint: fields.kind_hint ?? null,
         senderName: fields.sender_name ?? null,
         subject: fields.subject ?? null,

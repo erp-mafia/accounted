@@ -8,6 +8,7 @@
  * Swedish sentence.
  */
 import { describe, expect, it, vi } from 'vitest'
+import { dbError } from '../db-error'
 import { foreignKeyRefusal } from '../foreign-key-refusal'
 import { errorResponse, getStructuredError } from '../get-structured-error'
 import { getErrorMessage } from '../get-error-message'
@@ -28,6 +29,8 @@ const ACCRUAL_ORIGIN = refusedDelete(
   'accrual_schedules',
 )
 const PAYMENT_FILE = refusedDelete('salary_runs', 'salary_payment_files_salary_run_id_fkey', 'salary_payment_files')
+const BANK_PAYMENT = refusedDelete('salary_runs', 'fk_payment_orders_salary_run', 'payment_orders')
+const AGI = refusedDelete('salary_runs', 'agi_declarations_salary_run_id_fkey', 'agi_declarations')
 const UNMAPPED = refusedDelete('customers', 'recurring_invoice_schedules_customer_id_fkey', 'recurring_invoice_schedules')
 const MISSING_PARENT = {
   code: '23503',
@@ -81,8 +84,22 @@ describe('foreignKeyRefusal', () => {
     expect(foreignKeyRefusal({ error: PAYMENT_FILE })?.code).toBe('SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE')
   })
 
+  it("reads a refusal that dbError put its own words before, as an operation hands it to an approval", () => {
+    for (const wrapped of [dbError(PAYMENT_FILE), dbError(PAYMENT_FILE, 'Salary run'), dbError(PAYMENT_FILE, null)]) {
+      expect(foreignKeyRefusal(wrapped)).toMatchObject({
+        code: 'SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE',
+        referencedBy: 'salary_payment_files',
+      })
+    }
+    expect(foreignKeyRefusal(dbError(UNMAPPED))).toMatchObject({
+      code: 'RECORD_STILL_REFERENCED',
+      referencedBy: 'recurring_invoice_schedules',
+    })
+  })
+
   it('leaves an insert that points at a missing row alone: that is not a refused delete', () => {
     expect(foreignKeyRefusal(MISSING_PARENT)).toBeNull()
+    expect(foreignKeyRefusal(dbError(MISSING_PARENT))).toBeNull()
   })
 
   it('leaves every other database error alone', () => {
@@ -118,6 +135,18 @@ describe('MCP tool errors (getStructuredError)', () => {
   it('a payment file points at editing the draft run', () => {
     const structured = getStructuredError(PAYMENT_FILE)
     expect(structured.code).toBe('SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE')
+    expect(structured.remediation?.tool).toBe('gnubok_update_salary_run')
+    expect(structured.retryable).toBe(false)
+  })
+
+  it.each([
+    { held: 'a cancelled bank payment', error: BANK_PAYMENT, code: 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT', en: /bank payment was created/ },
+    { held: 'an AGI', error: AGI, code: 'SALARY_RUN_DELETE_BLOCKED_BY_AGI', en: /employer declaration \(AGI\)/ },
+  ])('$held on a draft run points at editing the run', ({ error, code, en }) => {
+    const structured = getStructuredError(error)
+    expect(structured.code).toBe(code)
+    expect(structured.message_en).toMatch(en)
+    expect(structured.message_en).not.toMatch(/violates foreign key/)
     expect(structured.remediation?.tool).toBe('gnubok_update_salary_run')
     expect(structured.retryable).toBe(false)
   })

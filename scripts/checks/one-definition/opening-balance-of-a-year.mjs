@@ -8,8 +8,5 @@ export default {
     /\.rpc\(\s*'compute_prior_opening_balances'/,
   ],
   sanctioned: ['lib/reports/opening-balances.ts'],
-  allowed: {
-    'lib/reports/kpi-report.ts': 'Reads it beside the other KPI aggregates in one round trip. An IB verifikat the year does not point at counts as a movement there.',
-    'lib/byra/kpi-overview.ts': 'The same read as kpi-report.ts, for each client of a byrå.',
-  },
+  allowed: {},
 }

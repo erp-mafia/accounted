@@ -29,6 +29,17 @@ function underlagRow(documentId: string, fileName: string, voucher?: { series: s
   }
 }
 
+/** A självfaktura and what sits on the verifikat its registration posted. */
+const VOUCHER = 'je-registration'
+const SELF_BILLED = { id: INVOICE, invoice_number: null, is_self_billed: true, document_type: 'invoice', journal_entry_id: VOUCHER }
+const onVoucher = (id: string, fileName: string, over: Record<string, unknown> = {}) => ({
+  id,
+  original_id: null,
+  ...underlagRow(id, fileName, { series: 'B', number: 19 }).document,
+  journal_entry_id: VOUCHER,
+  ...over,
+})
+
 describe('invoice underlag', () => {
   let mock: ReturnType<typeof createQueuedMockSupabase>
   let ctx: { supabase: SupabaseClient; companyId: string }
@@ -66,6 +77,7 @@ describe('invoice underlag', () => {
               voucher: 'B14',
               document_created_at: '2026-10-02T08:00:00.000Z',
               attached_at: '2026-11-06T10:00:00.000Z',
+              on_registration_voucher: false,
             },
             expect.objectContaining({ document_id: DOC_B, journal_entry_id: null, voucher: null }),
           ],
@@ -78,6 +90,77 @@ describe('invoice underlag', () => {
       const invoiceFilters = mock.calls.filter((c) => c.table === 'invoices' && c.method === 'eq').map((c) => c.args)
       expect(invoiceFilters).toContainEqual(['company_id', COMPANY])
       expect(invoiceFilters).toContainEqual(['document_type', 'invoice'])
+    })
+
+    describe('a självfaktura whose file sits on the verifikat its registration posted', () => {
+      it('lists it, though no link was ever made', async () => {
+        mock.enqueue({ data: SELF_BILLED })
+        mock.enqueue({ data: [] }) // no link
+        mock.enqueue({ data: [onVoucher(DOC_A, 'sjalvfaktura.pdf')] })
+
+        expect(await listInvoiceUnderlag(ctx, INVOICE)).toEqual({
+          ok: true,
+          data: {
+            invoice_id: INVOICE,
+            underlag: [
+              {
+                document_id: DOC_A,
+                file_name: 'sjalvfaktura.pdf',
+                mime_type: 'application/pdf',
+                file_size_bytes: 2048,
+                journal_entry_id: VOUCHER,
+                voucher: 'B19',
+                document_created_at: '2026-10-02T08:00:00.000Z',
+                attached_at: '2026-10-02T08:00:00.000Z', // no link: when it reached the archive
+                on_registration_voucher: true,
+              },
+            ],
+          },
+        })
+        // The company's own, the version that counts, its link not struck.
+        const filters = mock.calls.filter((c) => c.table === 'document_attachments').map((c) => [c.method, ...c.args])
+        expect(filters).toContainEqual(['eq', 'company_id', COMPANY])
+        expect(filters).toContainEqual(['eq', 'journal_entry_id', VOUCHER])
+        expect(filters).toContainEqual(['eq', 'is_current_version', true])
+        expect(filters).toContainEqual(['is', 'link_struck_at', null])
+      })
+
+      it('lists it once when it is linked too, and first', async () => {
+        mock.enqueue({ data: SELF_BILLED })
+        mock.enqueue({ data: [underlagRow(DOC_B, 'grossist.pdf'), underlagRow(DOC_A, 'sjalvfaktura.pdf', { series: 'B', number: 19 })] })
+        mock.enqueue({ data: [onVoucher(DOC_A, 'sjalvfaktura.pdf')] })
+
+        const outcome = await listInvoiceUnderlag(ctx, INVOICE)
+
+        expect(outcome).toMatchObject({
+          ok: true,
+          data: {
+            underlag: [
+              { document_id: DOC_A, attached_at: '2026-11-06T10:00:00.000Z', on_registration_voucher: true },
+              { document_id: DOC_B, on_registration_voucher: false },
+            ],
+          },
+        })
+        expect((outcome as { data: { underlag: unknown[] } }).data.underlag).toHaveLength(2)
+      })
+
+      it('a file replaced on the verifikat is listed as the version that counts, once', async () => {
+        mock.enqueue({ data: SELF_BILLED })
+        mock.enqueue({ data: [underlagRow(DOC_A, 'v1.pdf', { series: 'B', number: 19 })] })
+        mock.enqueue({ data: [onVoucher(DOC_B, 'v2.pdf', { original_id: DOC_A })] })
+
+        const outcome = await listInvoiceUnderlag(ctx, INVOICE)
+
+        expect((outcome as { data: { underlag: Array<{ document_id: string }> } }).data.underlag.map((u) => u.document_id)).toEqual([DOC_B])
+      })
+
+      it('an ordinary invoice reads no verifikat: its file there is the invoice itself', async () => {
+        mock.enqueue({ data: { ...SELF_BILLED, invoice_number: '1042', is_self_billed: false } })
+        mock.enqueue({ data: [] })
+
+        expect(await listInvoiceUnderlag(ctx, INVOICE)).toEqual({ ok: true, data: { invoice_id: INVOICE, underlag: [] } })
+        expect(mock.calls.some((c) => c.table === 'document_attachments')).toBe(false)
+      })
     })
 
     it('answers an empty list while the table is not deployed yet', async () => {
@@ -160,6 +243,21 @@ describe('invoice underlag', () => {
       expect(mock.findCall('invoice_underlag', 'insert')).toBeUndefined()
     })
 
+    it.each([
+      ['another file', DOC_B, null, 2],
+      ['the file that already sits there', DOC_A, null, 1],
+      ['a later version of the file there', DOC_B, DOC_A, 1],
+    ])('a dry run counts what sits on a självfaktura\'s own verifikat, as the list does: %s', async (_case, id, originalId, count) => {
+      mock.enqueue({ data: SELF_BILLED })
+      mock.enqueue({ data: [] }) // no link
+      mock.enqueue({ data: [{ id, original_id: originalId, file_name: 'ny.pdf', is_current_version: true }] })
+      mock.enqueue({ data: [onVoucher(DOC_A, 'sjalvfaktura.pdf')] })
+
+      const outcome = await attachInvoiceUnderlag(ctx, { invoice_id: INVOICE, document_ids: [id] }, { dryRun: true })
+
+      expect(outcome).toMatchObject({ ok: true, preview: { attach: [{ document_id: id }], underlag_count_after: count } })
+    })
+
     it('links new documents in the order given and leaves linked ones alone', async () => {
       mock.enqueue({ data: { id: INVOICE, invoice_number: '1042' } })
       mock.enqueue({ data: [underlagRow(DOC_A, 'a.pdf')] })
@@ -233,7 +331,44 @@ describe('invoice underlag', () => {
 
       expect(outcome).toEqual({ ok: true, data: { invoice_id: INVOICE, document_id: DOC_A, detached: true } })
       expect(mock.findCall('invoice_underlag', 'delete')).toBeDefined()
+      const filters = mock.calls.filter((c) => c.table === 'invoice_underlag').map((c) => [c.method, ...c.args])
+      expect(filters).toContainEqual(['eq', 'company_id', COMPANY])
+      expect(filters).toContainEqual(['in', 'document_id', [DOC_A]])
       expect(mock.findCall('document_attachments', 'delete')).toBeUndefined()
+    })
+
+    describe('a självfaktura whose linked file was replaced on its own verifikat', () => {
+      const DOC_V2 = '55555555-5555-4555-8555-555555555555'
+      const OTHER = '44444444-4444-4444-8444-444444444444'
+      const v1 = underlagRow(DOC_A, 'v1.pdf', { series: 'B', number: 19 })
+      const v2 = underlagRow(DOC_V2, 'v2.pdf', { series: 'B', number: 19 })
+      const links = [v1, { ...v2, document: { ...v2.document, original_id: DOC_A } }, underlagRow(OTHER, 'grossist.pdf')]
+      const listed = [onVoucher(DOC_B, 'v3.pdf', { original_id: DOC_A })]
+
+      it('the listed version removes every link made with a version of it, and no other', async () => {
+        mock.enqueue({ data: SELF_BILLED })
+        mock.enqueue({ data: links })
+        mock.enqueue({ data: listed })
+        mock.enqueue({ data: [{ id: 'link-1' }, { id: 'link-2' }] })
+
+        const outcome = await detachInvoiceUnderlag(ctx, { invoice_id: INVOICE, document_id: DOC_B }, { dryRun: false })
+
+        expect(outcome).toEqual({ ok: true, data: { invoice_id: INVOICE, document_id: DOC_B, detached: true } })
+        expect(mock.findCall('invoice_underlag', 'in')).toEqual(['document_id', [DOC_A, DOC_V2]])
+        expect(mock.findCall('document_attachments', 'delete')).toBeUndefined()
+        expect(mock.findCall('document_attachments', 'update')).toBeUndefined()
+      })
+
+      it('a file no link names is 404: it is only on the verifikat', async () => {
+        mock.enqueue({ data: SELF_BILLED })
+        mock.enqueue({ data: [underlagRow(OTHER, 'grossist.pdf')] })
+        mock.enqueue({ data: listed })
+
+        const outcome = await detachInvoiceUnderlag(ctx, { invoice_id: INVOICE, document_id: DOC_B }, { dryRun: false })
+
+        expect(outcome).toEqual({ ok: false, code: 'INVOICE_UNDERLAG_NOT_FOUND', details: { document_id: DOC_B } })
+        expect(mock.findCall('invoice_underlag', 'delete')).toBeUndefined()
+      })
     })
 
     it('answers 404 when a concurrent call removed it first', async () => {

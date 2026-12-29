@@ -83,6 +83,8 @@ interface AnnualReportStudioProps {
    */
   k3Release: ArsredovisningData['k3_release']
   hasUnsavedNarrative: boolean
+  /** What to save first when it is not a text (an open form with a Spara of its own). */
+  unsavedNote?: string
   narrativeRevision: string | null
   /**
    * Bumped by the page after a change the server reacts to: adding or
@@ -173,6 +175,7 @@ export function AnnualReportStudio({
   framework,
   k3Release,
   hasUnsavedNarrative,
+  unsavedNote,
   narrativeRevision,
   refreshKey = 0,
   contentSection,
@@ -203,6 +206,7 @@ export function AnnualReportStudio({
   const [creatingVersion, setCreatingVersion] = useState<'snapshot' | 'finalize' | null>(null)
   // A failed save, confirm, draft or lock says so under the button that was pressed (RowFailure).
   const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
+  const saveFirst = unsavedNote ?? t('save_content_first')
 
   const complianceUrl = `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/compliance`
   const versionsUrl = `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/versions`
@@ -327,7 +331,7 @@ export function AnnualReportStudio({
   const confirmNarrative = async () => {
     clearRowFailure()
     if (hasUnsavedNarrative) {
-      failRow(CONTENT_ROW, t('save_content_first'))
+      failRow(CONTENT_ROW, saveFirst)
       return
     }
     setSaving(true)
@@ -375,7 +379,7 @@ export function AnnualReportStudio({
   const createVersion = async (action: 'snapshot' | 'finalize') => {
     clearRowFailure()
     if (hasUnsavedNarrative) {
-      failRow(action === 'finalize' ? LOCK_ROW : SNAPSHOT_ROW, t('save_content_first'))
+      failRow(action === 'finalize' ? LOCK_ROW : SNAPSHOT_ROW, saveFirst)
       return
     }
     setCreatingVersion(action)
@@ -711,7 +715,7 @@ export function AnnualReportStudio({
               </Button>
               {/* Why the button is grey while text is unsaved, as the lock button says it. */}
               {canWrite && hasUnsavedNarrative && !profile.narrative_confirmed_at && (
-                <p className="text-xs leading-5 text-muted-foreground">{t('save_content_first')}</p>
+                <p className="text-xs leading-5 text-muted-foreground">{saveFirst}</p>
               )}
               <RowFailure>{failureFor(CONTENT_ROW)}</RowFailure>
             </div>

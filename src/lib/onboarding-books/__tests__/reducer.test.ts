@@ -26,6 +26,15 @@ describe('initialState from the server', () => {
     expect(initialState(entry({ resumeImportId: 'job-1', station: 'skv' })).step).toBe('skv')
   })
 
+  it('a landing knows the books are in: Tillbaka from it opens them, never the question where they were', () => {
+    const back = (over: Partial<BooksEntry>, flags = ALL) => booksReducer({ ...initialState(entry(over)), bankPhase: 'pick' }, { type: 'GO_BACK', flags }).step
+    expect(back({ hasBooks: true, station: 'bank' })).toBe('insight')
+    expect(back({ hasBooks: true, selectAccounts: 'conn-1' })).toBe('insight')
+    expect(back({ hasBooks: true, station: 'skv' }, { ...ALL, hasBanking: false })).toBe('insight')
+    // No books yet: the question is the step behind.
+    expect(back({ station: 'bank' })).toBe('source')
+  })
+
   it('a provider round trip still lands on the provider step, books or not', () => {
     expect(initialState(entry({ hasBooks: true, landedFromProvider: true })).step).toBe('provider')
   })

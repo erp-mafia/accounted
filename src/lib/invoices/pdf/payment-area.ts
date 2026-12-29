@@ -22,6 +22,7 @@
  */
 import type { Invoice, PrintedDocumentType, PrintedInvoice } from '@/types'
 import { partlyPaidRemainder } from '@/lib/invoices/amount-due'
+import { paidByCustomer, type PaidInvoiceShape } from '@/lib/invoices/paid-by-customer'
 import {
   buildInvoicePaymentRows,
   INVOICE_AUTOGIRO_TEXT,
@@ -37,9 +38,8 @@ import { bareLabel, formatPdfCurrency, formatPdfDate, type PdfLang } from './for
  * and the paid wording in the payment area. Null for every other document or
  * status, so unpaid invoices, credit notes and proformas carry none.
  *
- * `paid_amount` is what the customer actually paid; the deduction-aware amount
- * to pay is only the fallback for legacy rows marked paid before paid_amount
- * existed. `remaining_amount` is the row's own figure: 0 once fully paid.
+ * What was paid is the customer's figure (lib/invoices/paid-by-customer.ts), öre
+ * rounded off included. `remaining_amount` is the row's own: 0 once fully paid.
  */
 export interface PdfPaidState {
   kind: 'paid' | 'partially_paid'
@@ -50,14 +50,14 @@ export interface PdfPaidState {
 }
 
 export function resolvePdfPaidState(
-  invoice: PrintedInvoice,
+  invoice: PrintedInvoice & Pick<PaidInvoiceShape, 'payment_ore'>,
   docType: PrintedDocumentType,
   isCreditNote: boolean,
   amountToPay: number,
 ): PdfPaidState | null {
   if (isCreditNote || docType !== 'invoice') return null
   if (invoice.status !== 'paid' && invoice.status !== 'partially_paid') return null
-  const paidAmount = invoice.paid_amount ?? (invoice.status === 'paid' ? amountToPay : 0)
+  const paidAmount = paidByCustomer(invoice, amountToPay)
   // The same remainder every payment QR encodes (lib/invoices/amount-due).
   const remainingAmount = invoice.status === 'paid' ? 0 : partlyPaidRemainder(invoice, amountToPay)
   return {

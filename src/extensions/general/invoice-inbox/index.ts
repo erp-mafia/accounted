@@ -56,7 +56,8 @@ import { fileReceivedMail } from './lib/file-received-mail'
 import { answerSavedMailFromStorage, answerSavedMailUpload, receivedMailFromEml, savedMailTooLargeResponse } from './lib/saved-mail'
 import { MAX_RAW_EMAIL_BYTES } from './lib/inbound-arrival'
 import { uploadRateLimitedResponse } from './lib/upload-rate-limited'
-import { isSavedMailFile, SAVED_MAIL_TYPE } from '@/lib/documents/upload-types'
+import { receivedFileType } from '@/lib/core/documents/file-type'
+import { declaredDocumentType, isSavedMailFile, SAVED_MAIL_TYPE } from '@/lib/documents/upload-types'
 import { RESEND_INBOUND_DOOR, receivedMailFromResend } from './lib/resend-received-mail'
 import { recordDocumentArrival } from '@/lib/intake/arrivals'
 import { withUploadPlace } from '@/lib/inkorg/underlag-place-read'
@@ -184,16 +185,18 @@ function operationContext(ctx: ExtensionContext): OperationContext {
 // on completion, so this only refuses the obviously oversized before a URL
 // is handed out. file_name must be sent identically to both steps: it is
 // part of the reserved storage key.
+// mime_type is empty for a file the browser gave none (a HEIC on most
+// computers): its name then says (declaredDocumentType).
 const CreateSignedUploadSchema = z.object({
   file_name: z.string().trim().min(1).max(255),
-  mime_type: z.string().trim().min(1).max(120),
+  mime_type: z.string().trim().max(120),
   size_bytes: z.number().int().min(1),
 })
 
 const CompleteSignedUploadSchema = z.object({
   upload_id: z.string().uuid(),
   file_name: z.string().trim().min(1).max(255),
-  mime_type: z.string().trim().min(1).max(120),
+  mime_type: z.string().trim().max(120),
 })
 
 /**
@@ -237,8 +240,7 @@ async function findInboxItemForDocument(
  * viewer-role member's 42501 on the document insert (the storage policy
  * admits the bytes on membership alone), an expired or never-written
  * reservation, and the document service's content verdicts (empty object,
- * over the cap, bytes that are not the declared type; from a signed upload
- * that last one carries its authored Swedish sentence as `messageSv`).
+ * over the cap, content that is no PDF and no picture).
  * Everything else lands on INBOX_UPLOAD_FAILED with the registry copy: the
  * raw message goes to the log only. Only a fault of ours (a 5xx) is logged
  * as an error; a refusal of the person's own file or role is a 4xx, which
@@ -250,22 +252,13 @@ function uploadFailureResponse(
   step: 'upload' | 'upload/create' | 'upload/complete',
 ): NextResponse {
   const reason = error instanceof Error ? error.message : String(error)
-  const coded = (typeof error === 'object' && error !== null ? error : {}) as {
-    code?: unknown
-    messageSv?: unknown
-  }
+  const coded = (typeof error === 'object' && error !== null ? error : {}) as { code?: unknown }
   const code = typeof coded.code === 'string' ? coded.code : null
   const response =
     code === '42501'
       ? errorResponseFromCode('INBOX_UPLOAD_NOT_PERMITTED', ctx.log, { requestId: ctx.requestId, reason })
       : code && hasErrorEntry(code)
-        ? errorResponseFromCode(code, ctx.log, {
-            requestId: ctx.requestId,
-            reason,
-            ...(typeof coded.messageSv === 'string' && coded.messageSv.trim()
-              ? { messageSv: coded.messageSv }
-              : {}),
-          })
+        ? errorResponseFromCode(code, ctx.log, { requestId: ctx.requestId, reason })
         : errorResponseFromCode('INBOX_UPLOAD_FAILED', ctx.log, { requestId: ctx.requestId, reason })
   if (response.status >= 500) ctx.log.error(`[invoice-inbox/${step}] Failed`, error)
   return response
@@ -356,15 +349,16 @@ export const invoiceInboxExtension: Extension = {
             messageEn: `File exceeds the ${MAX_FILE_SIZE / 1024 / 1024} MB size limit.`,
           })
         }
-        if (!UPLOAD_ALLOWED_MIME_TYPES.has(file.type)) {
-          return errorResponseFromCode('INBOX_UPLOAD_UNSUPPORTED_TYPE', ctx.log, {
-            messageSv: `Filtypen stöds inte: ${file.type || 'okänd'}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
-            messageEn: `Unsupported file type: ${file.type || 'unknown'}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
-          })
-        }
 
         try {
           const buffer = await file.arrayBuffer()
+          const type = receivedFileType(buffer, declaredDocumentType(file))
+          if (!UPLOAD_ALLOWED_MIME_TYPES.has(type)) {
+            return errorResponseFromCode('INBOX_UPLOAD_UNSUPPORTED_TYPE', ctx.log, {
+              messageSv: `Filtypen stöds inte: ${type || 'okänd'}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
+              messageEn: `Unsupported file type: ${type || 'unknown'}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
+            })
+          }
           // Staged upload: the row lands as 'processing' and the response
           // returns before Bedrock runs; the deferred worker (or the sweep
           // cron) flips it to 'received'. Only this web route defers: email
@@ -374,7 +368,7 @@ export const invoiceInboxExtension: Extension = {
             ctx.supabase,
             ctx.userId,
             ctx.companyId,
-            { name: file.name, buffer, type: file.type },
+            { name: file.name, buffer, type },
             'upload',
             undefined,
             null,
@@ -392,8 +386,8 @@ export const invoiceInboxExtension: Extension = {
           // file, wherever the earlier item is for one the company already had.
           return NextResponse.json({ data: await withUploadPlace(ctx.supabase, ctx.companyId, result) })
         } catch (error) {
-          // A file whose bytes are not the type it claims is the person's,
-          // a 400 (DOC_UPLOAD_INVALID_CONTENT), not a failure of ours.
+          // A file whose content is no PDF and no picture is the person's, a
+          // 400 (DOC_UPLOAD_INVALID_CONTENT), not a failure of ours.
           return uploadFailureResponse(error, ctx, 'upload')
         }
       },
@@ -418,7 +412,8 @@ export const invoiceInboxExtension: Extension = {
 
         const parsed = await validateBody(request, CreateSignedUploadSchema)
         if (!parsed.success) return parsed.response
-        const { file_name: fileName, mime_type: mimeType, size_bytes: sizeBytes } = parsed.data
+        const { file_name: fileName, size_bytes: sizeBytes } = parsed.data
+        const mimeType = declaredDocumentType({ name: fileName, type: parsed.data.mime_type })
 
         // A saved mail over the platform's body limit goes this way too, under
         // its own limit (the intake address's for a whole mail), and is filed
@@ -428,8 +423,8 @@ export const invoiceInboxExtension: Extension = {
         } else if (!UPLOAD_ALLOWED_MIME_TYPES.has(mimeType)) {
           return errorResponseFromCode('INBOX_UPLOAD_UNSUPPORTED_TYPE', ctx.log, {
             requestId: ctx.requestId,
-            messageSv: `Filtypen stöds inte: ${mimeType}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
-            messageEn: `Unsupported file type: ${mimeType}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
+            messageSv: `Filtypen stöds inte: ${mimeType || 'okänd'}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
+            messageEn: `Unsupported file type: ${mimeType || 'unknown'}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
           })
         } else if (sizeBytes > MAX_FILE_SIZE) {
           return errorResponseFromCode('INBOX_UPLOAD_TOO_LARGE', ctx.log, {
@@ -472,7 +467,8 @@ export const invoiceInboxExtension: Extension = {
       handler: async (request: Request, ctx: ExtensionContext) => {
         const parsed = await validateBody(request, CompleteSignedUploadSchema)
         if (!parsed.success) return parsed.response
-        const { upload_id: uploadId, file_name: fileName, mime_type: mimeType } = parsed.data
+        const { upload_id: uploadId, file_name: fileName } = parsed.data
+        const mimeType = declaredDocumentType({ name: fileName, type: parsed.data.mime_type })
 
         // A saved mail is read back and filed as the mail it is, never archived as one document.
         if (mimeType === SAVED_MAIL_TYPE) {
@@ -483,13 +479,13 @@ export const invoiceInboxExtension: Extension = {
           }
         }
 
-        // The declared type drives the magic-byte check on completion, so
-        // it is gated exactly like the multipart route's file.type.
+        // Gated as /upload/create gates it. The bytes, read back from Storage
+        // on completion, settle which type the file is (receivedFileType).
         if (!UPLOAD_ALLOWED_MIME_TYPES.has(mimeType)) {
           return errorResponseFromCode('INBOX_UPLOAD_UNSUPPORTED_TYPE', ctx.log, {
             requestId: ctx.requestId,
-            messageSv: `Filtypen stöds inte: ${mimeType}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
-            messageEn: `Unsupported file type: ${mimeType}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
+            messageSv: `Filtypen stöds inte: ${mimeType || 'okänd'}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
+            messageEn: `Unsupported file type: ${mimeType || 'unknown'}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
           })
         }
 

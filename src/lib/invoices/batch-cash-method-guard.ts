@@ -192,6 +192,7 @@ type CashInvoiceRow = Pick<
   Invoice,
   | 'id'
   | 'invoice_number'
+  | 'external_invoice_number'
   | 'currency'
   | 'exchange_rate'
   | 'vat_treatment'
@@ -302,7 +303,7 @@ export async function planBatchCashLines(
     const { data, error } = await supabase
       .from('invoices')
       .select(
-        'id, invoice_number, currency, exchange_rate, vat_treatment, delivery_country, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, default_dimensions, deduction_total, paid_amount, remaining_amount, items:invoice_items(*)',
+        'id, invoice_number, external_invoice_number, currency, exchange_rate, vat_treatment, delivery_country, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, default_dimensions, deduction_total, paid_amount, remaining_amount, items:invoice_items(*)',
       )
       .in('id', part)
       .eq('company_id', companyId)

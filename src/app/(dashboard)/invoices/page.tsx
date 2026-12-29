@@ -628,7 +628,7 @@ export default function InvoicesPage() {
         const query = supabase
           .from('invoices')
           .select(
-            'id, customer_id, invoice_number, external_invoice_number, is_self_billed, document_type, status, quote_status, invoice_date, due_date, valid_until, subtotal, total, total_sek, currency, ore_rounding, credited_invoice_id, credit_undone_at, remaining_amount, paid_at, deduction_total, journal_entry_id, invoice_marking, customer:customers(name)',
+            'id, customer_id, invoice_number, external_invoice_number, is_self_billed, document_type, status, quote_status, invoice_date, due_date, valid_until, subtotal, total, total_sek, currency, ore_rounding, credited_ore_rounding, credited_invoice_id, credit_undone_at, remaining_amount, paid_at, deduction_total, journal_entry_id, invoice_marking, customer:customers(name)',
           )
           .eq('company_id', company.id)
         // /quotes asks the database for quotes only instead of paging
@@ -897,7 +897,7 @@ export default function InvoicesPage() {
       const list = byCurrency.get(currency) ?? []
       list.push(
         getDisplayTotal(
-          { total: Number(row.total), currency: row.currency, ore_rounding: row.ore_rounding },
+          { ...row, total: Number(row.total) },
           { ore_rounding: oreRounding },
         ).displayed,
       )
@@ -1547,7 +1547,7 @@ export default function InvoicesPage() {
                       invoiceDate: inv.invoice_date,
                       // The amount the row shows (öresavrundning applied).
                       shownAmount: getDisplayTotal(
-                        { total: Number(inv.total), currency: inv.currency, ore_rounding: inv.ore_rounding },
+                        { ...inv, total: Number(inv.total) },
                         { ore_rounding: oreRounding },
                       ).displayed,
                       currency: inv.currency,
@@ -1865,7 +1865,7 @@ export default function InvoicesPage() {
                 const isCreditNote = isCreditNoteDocument(invoice)
                 const docType = invoice.document_type || 'invoice'
                 const displayedTotal = getDisplayTotal(
-                  { total: Number(invoice.total), currency: invoice.currency, ore_rounding: invoice.ore_rounding },
+                  { ...invoice, total: Number(invoice.total) },
                   { ore_rounding: oreRounding },
                 ).displayed
                 const number = invoice.is_self_billed

@@ -10,6 +10,10 @@ import { isCancelledWithoutRefund } from './booking-status'
  * claimed, and lets go on a difference instead of posting figures the row no
  * longer holds: one order at a time (book-order.ts, the bulk sweep included)
  * and a day (book-day.ts).
+ *
+ * Lines made before the booking began name the row they were made from with
+ * it (order_fingerprint): the Orders page's dialog and a staged booking. A
+ * change to the list below therefore refuses the bookings staged before it.
  */
 export type DerivationRow = Pick<
   WebshopOrder,

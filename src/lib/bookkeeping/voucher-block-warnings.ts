@@ -21,7 +21,7 @@ export interface VoucherBlockWarningInput {
    * The verifikat a rättelse replaces: its storno posts these lines reversed
    * on this date. Absent for a new verifikat.
    */
-  replaces?: { entry_date: string; lines: readonly PlausibilityLine[] } | null
+  replaces?: { id?: string; entry_date: string; lines: readonly PlausibilityLine[] } | null
   /**
    * The verifikat is an ingående balans, or the rättelse of one: a block
    * that reads opening balances by a rule of their own is told.

@@ -3,7 +3,7 @@
 import { useTranslations } from 'next-intl'
 import type { SalaryBankPaymentPreview } from '@/components/payments/payments-client'
 import { PayeeList } from '@/components/payments/PayeeList'
-import { SalaryPaidLines } from '@/components/payments/SalaryPaidLines'
+import { LooksPaidLines } from '@/components/payments/LooksPaidLines'
 
 type SalaryPayee = SalaryBankPaymentPreview['payees'][number]
 
@@ -31,8 +31,8 @@ export function SalaryPayeeList({ payees, total }: { payees: SalaryPayee[]; tota
         total={{ amount: total }}
         totalLabel={t('total')}
       />
-      <SalaryPaidLines
-        salaries={payees.map((payee) => ({
+      <LooksPaidLines
+        payments={payees.map((payee) => ({
           id: payee.employee_id,
           payee_name: payee.name,
           amount: payee.amount,

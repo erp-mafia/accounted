@@ -164,6 +164,24 @@ describe('commitPendingOperation: create_invoice', () => {
     expect(inserts['invoices']).toBeUndefined()
   })
 
+  it('removes the draft when its lines cannot be written, and answers none of the database\'s words', async () => {
+    const queue: Array<{ data?: unknown; error?: unknown }> = queueFor({ vat_registered: true })
+    queue[4] = { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+    const { supabase } = createCapturingSupabase(queue)
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', makePendingOp({
+      params: {
+        customer_id: 'cust-1',
+        items: [{ description: 'Konsulttimmar', quantity: 1, unit: 'tim', unit_price: 1000, vat_rate: 25 }],
+      },
+    }))
+
+    expect(result).toMatchObject({ status: 'failed', http_status: 500, operation_status: 'rejected' })
+    expect(result.error).toMatch(/^Ett oväntat fel uppstod/)
+    expect(JSON.stringify(result)).not.toContain('statement timeout')
+    expect(supabase.from.mock.calls.map(([table]) => table).filter((table) => table === 'invoices')).toHaveLength(2)
+  })
+
   it('keeps the staged rate for a VAT-registered company', async () => {
     const { supabase, inserts } = createCapturingSupabase(queueFor({ vat_registered: true }))
 

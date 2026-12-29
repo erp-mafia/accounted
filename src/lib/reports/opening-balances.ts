@@ -8,7 +8,7 @@ import { findUnlinkedOpeningBalance, type UnlinkedOpeningBalance } from '@/lib/i
  * The year's IB verifikat, the entry a read of the year's movements leaves
  * out: the one the period points at, or its posted but unlinked one. The same
  * id getOpeningBalances reports, without reading the balances. Its SQL twin is
- * opening_entry_id of prior_opening_balance_years (20261229045100), which the
+ * opening_entry_id of prior_opening_balance_years (20261229172800), which the
  * derived opening balance of the years after is read by.
  */
 export async function openingBalanceEntryId(

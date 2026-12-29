@@ -22,7 +22,7 @@ const WarningSchema = z
   .object({ code: z.string(), blocking: z.boolean() })
   .passthrough()
   .describe(
-    'What to look at before approval. Blocking (approval refuses the run): not_calculated, negative_net {net}. The rest: bank_details (no payable account), f_skatt_not_verified, email_missing, tax_table_missing, hourly_no_hours, reports_waiting {count} (the employee reported absence or hours that wait for a decision), employment_ends {date}, sports_compensation_limit {paid, limit} (the year\'s idrottsersättning has reached half a prisbasbelopp, so it is no longer free from tax and avgifter), sports_compensation_earlier {exempt, limit} (the limit is reached and {exempt} was paid without avgifter earlier in the year: if it was idrottsersättning, avgifter are due on it, so correct those runs).',
+    'What to look at before approval. Blocking (approval refuses the run): not_calculated, negative_net {net}. The rest: bank_details (no payable account), f_skatt_not_verified, email_missing, tax_table_missing, hourly_no_hours, reports_waiting {count} (the employee reported absence or hours that wait for a decision), employment_ends {date}, sports_compensation_limit {paid, limit} (the year\'s idrottsersättning has reached half a prisbasbelopp, so it is no longer free from tax and avgifter), sports_compensation_earlier {exempt, limit} (the limit is reached and {exempt} was paid without avgifter earlier in the year: if it was idrottsersättning, avgifter are due on it, so correct those runs), a1_certificate_expired {to} (the A1 certificate on the employee ran out before the days the pay is for, so the pay carries avgifter: if it has been renewed, change foreign_social_insurance_to and calculate again), a1_certificate_partly {from, to} (it does not cover all the time the pay is for, late hours, additions and semesterersättning included, so the whole pay carries avgifter).',
   )
 
 export const salaryRunsReviewGet = defineOperation({
@@ -39,7 +39,7 @@ export const salaryRunsReviewGet = defineOperation({
       "After gnubok_calculate_salary_run and before approval: summarise for the person what changed and what to look at (\"3 changes worth a look, all explained; Anna has no bank account\").",
     doNotUseFor: "A payslip's lines: gnubok_get_salary_run. The month's steps: gnubok_get_payroll_cycle.",
     pitfalls: [
-      'Read it after calculating: an uncalculated payslip carries the blocking warning not_calculated and gross 0.',
+      'Read it after calculating: an uncalculated payslip carries the blocking warning not_calculated, and its amounts are 0 or those of the previous calculation.',
       'A reason explains, it does not price: the amounts are on the payslip lines.',
       'The checked mark is a person\'s; there is no tool to set it.',
     ],

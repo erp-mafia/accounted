@@ -8,6 +8,7 @@ import {
   generateOcrReference,
   generateLengthDigitOcrReference,
   validateOcrReference,
+  isAnotherOcr,
 } from '../luhn'
 
 // -- Luhn core --
@@ -219,6 +220,20 @@ describe('validateOcrReference', () => {
 })
 
 // Bankgirot, "Bankgiro Inbetalningar Användarmanual" (oktober 2023), 5.2.1-5.2.3.
+describe('isAnotherOcr', () => {
+  it.each([
+    ['another whole OCR number of its length', '9876543217', '1234567897', true],
+    ['the same one, grouped another way', '12345 67897', '1234567897', false],
+    ['a number of another length', '123456789012347', '1234567897', false],
+    ['a number with a wrong check digit', '1234567887', '1234567897', false],
+    ['a message', 'Hyra maj', '1234567897', false],
+    ['no reference', null, '1234567897', false],
+    ['an OCR number, the invoice having none', '9876543217', null, false],
+  ])('%s', (_label, onRow, onInvoice, answer) => {
+    expect(isAnotherOcr(onRow, onInvoice)).toBe(answer)
+  })
+})
+
 describe('generateLengthDigitOcrReference', () => {
   it('puts the whole length before the check digit: invoice 316 is paid as 31658', () => {
     expect(generateLengthDigitOcrReference('316')).toBe('31658')

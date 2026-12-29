@@ -25,15 +25,15 @@ interface EditCustomerDialogProps {
   customerId: string
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** After a save: the dialog has closed, the cached register is refreshed next. */
-  onSaved?: () => void
+  /** After a save, with the card as saved: the dialog has closed, the cached register is refreshed next. */
+  onSaved?: (saved: Customer) => void
 }
 
 /**
  * The customer card's edit dialog, for every place a card is edited from (the
- * customer page, the invoice editor). Each opening reads the full row by id,
- * never a list row a host happens to hold: the form saves every field, so a
- * column missing from its starting values would be cleared
+ * customer page, the invoice editor, the credit note). Each opening reads the
+ * full row by id, never a list row a host happens to hold: the form saves
+ * every field, so a column missing from its starting values would be cleared
  * (lib/customers/customer-form-initial-data.ts).
  *
  * The X always closes it. Esc and a click beside it close it only until
@@ -77,7 +77,7 @@ function EditCustomerBody({
 }: {
   customerId: string
   onClose: () => void
-  onSaved?: () => void
+  onSaved?: (saved: Customer) => void
 }) {
   const t = useTranslations('customer_detail')
   const tCommon = useTranslations('common')
@@ -123,13 +123,14 @@ function EditCustomerBody({
         fail(`${t('update_failed_title')}: ${await getResponseErrorMessage(response, 'customer', errorLocale)}`)
         return
       }
+      const { data: saved } = (await response.json()) as { data: Customer }
 
       toast({
         title: t('updated_title'),
         description: data.name,
       })
       onClose()
-      onSaved?.()
+      onSaved?.(saved)
       // Every customer picker reads the cached register: refresh it now.
       void invalidateReferenceData('ref:customers')
     } catch (error) {

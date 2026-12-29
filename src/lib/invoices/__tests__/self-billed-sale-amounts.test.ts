@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { resolveSelfBilledSaleDraft } from '../self-billed-sale'
+import { createSelfBilledSaleInvoice, resolveSelfBilledSaleDraft } from '../self-billed-sale'
 
 describe('resolveSelfBilledSaleDraft amounts', () => {
   it('stores öre-exact line and header amounts for a three-decimal unit price', async () => {
@@ -85,5 +85,20 @@ describe('resolveSelfBilledSaleDraft amounts', () => {
       ok: false,
       failure: { code: 'vat_breakdown_mismatch', details: { rate: 0.25, reason: 'outside_tolerance' } },
     })
+  })
+
+  it('asks for the total the customer\'s document states, not for whole kronor', async () => {
+    const db = createTableMockSupabase({
+      customers,
+      company_settings: { data: { accounting_method: 'cash', entity_type: 'aktiebolag', ore_rounding: true } },
+      companies: { data: { entity_type: 'aktiebolag' } },
+      invoices: { data: { id: 'inv-1', status: 'sent' } },
+    })
+    const result = await createSelfBilledSaleInvoice(db.supabase as never, 'company-1', 'user-1', {
+      ...base,
+      items: [{ description: 'Konsulttjänst', quantity: 1, unit: 'st', unit_price: 550, vat_rate: 25 }],
+    })
+    expect(result.ok).toBe(true)
+    expect(db.payloads('invoices', 'insert')[0]).toMatchObject({ total: 687.5, ore_rounding: false })
   })
 })

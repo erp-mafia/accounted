@@ -24,8 +24,8 @@ import { formatSigningLinkExpiry } from '@/lib/payments/orders/signing-link-expi
 import { parsePaymentSigningReturn, stripPaymentSigningReturn, type PaymentSigningReturn } from '@/lib/payments/orders/return-url'
 import { formatCurrency } from '@/lib/utils'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
+import { LooksPaidLines } from './LooksPaidLines'
 import { PaymentBasketList } from './PaymentBasketList'
-import { SalaryPaidLines } from './SalaryPaidLines'
 import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
 import {
   createSigningLinkClient,
@@ -146,10 +146,10 @@ export function PaymentSigningLinkPage({ token, initial }: PaymentSigningLinkPag
           <SkattekontoDuplicateLines warnings={data.possible_duplicates ?? []} paymentsLink={false} />
         </div>
       )}
-      {/* So does a salary that looks paid already. */}
+      {/* So does a salary or a supplier invoice that looks paid already. */}
       {signable && stage !== 'done' && orders.some((o) => o.looks_paid) && (
         <div className="mt-3 space-y-2">
-          <SalaryPaidLines salaries={orders} />
+          <LooksPaidLines payments={orders} />
         </div>
       )}
     </>

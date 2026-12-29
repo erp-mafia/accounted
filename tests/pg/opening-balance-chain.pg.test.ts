@@ -18,7 +18,7 @@ import { nestedPlans, type PlanNode } from './nested-plans'
 import { getPool, withUserContext } from './setup'
 
 /**
- * Migration 20261229045100: a fiscal year without an IB verifikat of its own
+ * Migration 20261229172800: a fiscal year without an IB verifikat of its own
  * opens on the closing balance of the year before it, as that year's own
  * reports show it (ÅRL 2 kap. 4 §: the opening balance of a year shall equal
  * the closing balance of the year just before it).

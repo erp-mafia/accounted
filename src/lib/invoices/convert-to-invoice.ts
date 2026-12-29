@@ -255,7 +255,7 @@ export async function convertToInvoice(params: {
       return {
         ok: false,
         code: 'INVOICE_CONVERT_FAILED',
-        cause: { message: `Exchange rate for ${source.currency} unavailable; try again later` },
+        cause: new Error(`Exchange rate for ${source.currency} unavailable; try again later`),
       }
     }
     exchangeRate = rate.rate

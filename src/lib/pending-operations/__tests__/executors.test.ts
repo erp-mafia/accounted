@@ -184,6 +184,7 @@ import { jobDatabaseError, requestSIEJobAction, submitSIEJob } from '@/lib/impor
 import { commitAnnualPostings } from '@/lib/bokslut/assets/depreciation-engine'
 import { postValueAdjustment } from '@/lib/bokslut/assets/value-adjustment-service'
 import { replaceAssetComponent } from '@/lib/bokslut/assets/component-service'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { fiscalPeriodNotFound } from '@/lib/bookkeeping/fiscal-period-row'
 import { createSupplierCreditNoteEntry } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { categorizeMatchedTransaction } from '@/lib/transactions/categorize-core'
@@ -734,6 +735,10 @@ describe('commitPendingOperation: invoice send payment account guard', () => {
       }),
       error: null,
     })
+    if (currency === 'EUR') {
+      enqueue({ data: [], error: null }) // no verifikat stands for it
+      enqueue({ data: [{ id: 'invoice-1' }], error: null }) // the rate, on the draft
+    }
     enqueue({
       data: {
         company_name: 'Test AB',
@@ -960,7 +965,9 @@ describe('commitPendingOperation: post_annual_depreciation', () => {
   })
 
   it('surfaces engine errors (e.g. locked period) as a failed commit', async () => {
-    vi.mocked(commitAnnualPostings).mockRejectedValueOnce(new Error('Period is locked or closed'))
+    vi.mocked(commitAnnualPostings).mockRejectedValueOnce(
+      new BookkeepingDatabaseError('commit_asset_depreciation', 'Cannot write to locked/closed fiscal period "2026" (is_closed=f, locked_at=<NULL>)', 'P0001'),
+    )
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
     enqueue({ data: null, error: null }) // reject update
@@ -972,7 +979,9 @@ describe('commitPendingOperation: post_annual_depreciation', () => {
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
     expect(result.status).toBe('failed')
-    expect(result.error).toMatch(/locked or closed/)
+    expect(result.code).toBe('PERIOD_LOCKED')
+    expect(result.error).toMatch(/^Perioden är låst/)
+    expect(JSON.stringify(result)).not.toContain('is_closed')
   })
 })
 
@@ -1222,7 +1231,8 @@ describe('commitPendingOperation: import_sie', () => {
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
     expect(result.status).toBe('failed')
-    expect(result.error).toMatch(/duplicate import/)
+    expect(result.error).toMatch(/^Ett oväntat fel uppstod/)
+    expect(result.data?.message_en).toBe('duplicate import')
   })
 
   // crm#1272: the approval answered the database's English ("Existing SIE

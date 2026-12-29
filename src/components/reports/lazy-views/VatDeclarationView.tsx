@@ -100,10 +100,16 @@ const JournalEntryForm = dynamic(() => import('@/components/bookkeeping/JournalE
   loading: () => <Skeleton className="h-64 w-full" />,
 })
 
-// Carries the selected fiscal period into the ruta drill-down rows so their
-// source-verifikat query matches the report's period. Only set for yearly
-// (räkenskapsår); undefined for monthly/quarterly (calendar periods).
-const VatDrillContext = React.createContext<{ fiscalPeriodId?: string }>({})
+// The period a declaration was read for. A ruta row reads its vouchers for
+// this one, not for the pickers': the earlier declaration stays on screen while
+// the next loads, and a row's vouchers must add up to the amount beside them.
+interface VatSource {
+  periodType: VatPeriodType
+  year: number
+  period: number
+  /** The räkenskapsår of a yearly declaration; '' for a month or a quarter. */
+  fiscalPeriodId: string
+}
 
 // Skatteverket's e-service entry point for manually filing the momsdeklaration.
 // Manual filing needs no connection, so this link is the default path for
@@ -771,6 +777,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   const [result, setResult] = useState<{
     key: string
     declaration?: VatDeclaration
+    source?: VatSource
     error?: string
   } | null>(null)
   const [retryKey, setRetryKey] = useState(0)
@@ -867,7 +874,10 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
 
   // Att göra leads here with the period whose declaration waits for its
   // signature: the page opens on it, on the step with the signing link.
-  const toSign = vatReturnToSignFrom(useSearchParams().get('sign'))
+  const query = useSearchParams()
+  const toSign = vatReturnToSignFrom(query.get('sign'))
+  // A deadline on Hem leads here with the period it names.
+  const asked = toSign ?? vatReturnToSignFrom(query.get('tax_period'))
   const signing = toSign?.periodType === periodType && toSign.year === year && toSign.period === period
 
   // Seeded once settings AND the filing records for the company have
@@ -878,7 +888,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
     setAppliedCompany(companyKey)
     // The address speaks for the company the page opened with, not for one switched to.
     const initial =
-      (appliedCompany === null ? toSign : null) ??
+      (appliedCompany === null ? asked : null) ??
       resolveInitialVatPeriodSelection({
         momsPeriod: settings?.moms_period ?? null,
         over40m: settings?.vat_taxable_base_over_40m === true,
@@ -1082,7 +1092,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
               getErrorMessage(json, { locale: errorLocale, fallback: tVat('load_failed') }),
           })
         } else {
-          setResult({ key: fetchKey, declaration: json.data })
+          setResult({ key: fetchKey, declaration: json.data, source: { periodType, year, period, fiscalPeriodId } })
         }
       })
       .catch(() => {
@@ -1157,6 +1167,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   // while the next period loads.
   const upToDate = result !== null && result.key === fetchKey
   const data = result?.declaration ?? null
+  const source = result?.source ?? null
   const error = upToDate ? (result.error ?? null) : null
   const loading = fetchKey !== null && !upToDate
 
@@ -1201,6 +1212,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
           vmbOutputVatByRate: data.vmbOutputVatByRate,
           negativeVinstmarginal: data.negativeVinstmarginal,
           assetSalesBookedTwice: data.assetSalesBookedTwice,
+          advancesPaidEarlier: data.advancesPaidEarlier,
           vmbForenklad: data.vmbForenklad?.answer,
         }),
         rcBasisScan,
@@ -1466,7 +1478,6 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   )
 
   return (
-    <VatDrillContext.Provider value={{ fiscalPeriodId: isYearly ? fiscalPeriodId : undefined }}>
     <div className="space-y-8">
       {/* Standalone page: the top bar carries Exportera and the period
           pickers (convention 8: the context picker far right), so no row is
@@ -1580,7 +1591,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
             </section>
           )}
 
-          {activeStep === 2 && (
+          {activeStep === 2 && source && (
             <section className="space-y-3">
               <div>
             {/* The title and the period picker already name the declaration
@@ -1605,9 +1616,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                           label="Momspliktig försäljning"
                           amount={data.rutor.ruta05}
                           baseAmount={0}
-                          periodType={periodType}
-                          year={year}
-                          period={period}
+                          source={source}
                         />
                       )}
                       {/* The other three bases in section A of SKV 4700. Shown
@@ -1623,9 +1632,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                           label="Momspliktiga uttag"
                           amount={data.rutor.ruta06}
                           baseAmount={0}
-                          periodType={periodType}
-                          year={year}
-                          period={period}
+                          source={source}
                         />
                       )}
                       {data.rutor.ruta07 !== 0 && (
@@ -1634,9 +1641,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                           label="Vinstmarginalbeskattning"
                           amount={data.rutor.ruta07}
                           baseAmount={0}
-                          periodType={periodType}
-                          year={year}
-                          period={period}
+                          source={source}
                         />
                       )}
                       {data.rutor.ruta08 !== 0 && (
@@ -1645,9 +1650,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                           label="Hyresinkomster (frivillig skattskyldighet)"
                           amount={data.rutor.ruta08}
                           baseAmount={0}
-                          periodType={periodType}
-                          year={year}
-                          period={period}
+                          source={source}
                         />
                       )}
                       <VatRutaRow
@@ -1655,27 +1658,21 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                         label="Utgående moms 25 %"
                         amount={data.rutor.ruta10}
                         baseAmount={data.breakdown.invoices.base25}
-                        periodType={periodType}
-                        year={year}
-                        period={period}
+                        source={source}
                       />
                       <VatRutaRow
                         ruta="11"
                         label="Utgående moms 12 %"
                         amount={data.rutor.ruta11}
                         baseAmount={data.breakdown.invoices.base12}
-                        periodType={periodType}
-                        year={year}
-                        period={period}
+                        source={source}
                       />
                       <VatRutaRow
                         ruta="12"
                         label="Utgående moms 6 %"
                         amount={data.rutor.ruta12}
                         baseAmount={data.breakdown.invoices.base6}
-                        periodType={periodType}
-                        year={year}
-                        period={period}
+                        source={source}
                       />
                     </TableBody>
                     <tfoot>
@@ -1713,14 +1710,14 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       </h3>
                       <Table>
                         <TableBody>
-                          <VatRutaRow ruta="20" label="Inköp av varor från annat EU-land" amount={0} baseAmount={data.rutor.ruta20} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="21" label="Inköp av tjänster från annat EU-land" amount={0} baseAmount={data.rutor.ruta21} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="22" label="Inköp av tjänster utanför EU" amount={0} baseAmount={data.rutor.ruta22} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="23" label="Inköp av varor i Sverige" amount={0} baseAmount={data.rutor.ruta23} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="24" label="Övriga inköp av tjänster i Sverige" amount={0} baseAmount={data.rutor.ruta24} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="30" label="Utgående moms 25 % (omvänd)" amount={data.rutor.ruta30} baseAmount={0} periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="31" label="Utgående moms 12 % (omvänd)" amount={data.rutor.ruta31} baseAmount={0} periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="32" label="Utgående moms 6 % (omvänd)" amount={data.rutor.ruta32} baseAmount={0} periodType={periodType} year={year} period={period} />
+                          <VatRutaRow ruta="20" label="Inköp av varor från annat EU-land" amount={0} baseAmount={data.rutor.ruta20} noVat source={source} />
+                          <VatRutaRow ruta="21" label="Inköp av tjänster från annat EU-land" amount={0} baseAmount={data.rutor.ruta21} noVat source={source} />
+                          <VatRutaRow ruta="22" label="Inköp av tjänster utanför EU" amount={0} baseAmount={data.rutor.ruta22} noVat source={source} />
+                          <VatRutaRow ruta="23" label="Inköp av varor i Sverige" amount={0} baseAmount={data.rutor.ruta23} noVat source={source} />
+                          <VatRutaRow ruta="24" label="Övriga inköp av tjänster i Sverige" amount={0} baseAmount={data.rutor.ruta24} noVat source={source} />
+                          <VatRutaRow ruta="30" label="Utgående moms 25 % (omvänd)" amount={data.rutor.ruta30} baseAmount={0} source={source} />
+                          <VatRutaRow ruta="31" label="Utgående moms 12 % (omvänd)" amount={data.rutor.ruta31} baseAmount={0} source={source} />
+                          <VatRutaRow ruta="32" label="Utgående moms 6 % (omvänd)" amount={data.rutor.ruta32} baseAmount={0} source={source} />
                         </TableBody>
                       </Table>
                     </>
@@ -1743,16 +1740,16 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       </h3>
                       <Table>
                         <TableBody>
-                          <VatRutaRow ruta="35" label="Varuförsäljning till annat EU-land" amount={0} baseAmount={data.rutor.ruta35} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="36" label="Varuförsäljning utanför EU (export)" amount={0} baseAmount={data.rutor.ruta36} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="37" label="Mellanmans inköp vid trepartshandel" amount={0} baseAmount={data.rutor.ruta37} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="38" label="Mellanmans försäljning vid trepartshandel" amount={0} baseAmount={data.rutor.ruta38} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="39" label="Tjänster EU (omvänd skattskyldighet)" amount={0} baseAmount={data.rutor.ruta39} noVat periodType={periodType} year={year} period={period} />
+                          <VatRutaRow ruta="35" label="Varuförsäljning till annat EU-land" amount={0} baseAmount={data.rutor.ruta35} noVat source={source} />
+                          <VatRutaRow ruta="36" label="Varuförsäljning utanför EU (export)" amount={0} baseAmount={data.rutor.ruta36} noVat source={source} />
+                          <VatRutaRow ruta="37" label="Mellanmans inköp vid trepartshandel" amount={0} baseAmount={data.rutor.ruta37} noVat source={source} />
+                          <VatRutaRow ruta="38" label="Mellanmans försäljning vid trepartshandel" amount={0} baseAmount={data.rutor.ruta38} noVat source={source} />
+                          <VatRutaRow ruta="39" label="Tjänster EU (omvänd skattskyldighet)" amount={0} baseAmount={data.rutor.ruta39} noVat source={source} />
                           {/* Not "Export utanför EU": that is ruta 36 one row
                               up, and this box is services, not goods. */}
-                          <VatRutaRow ruta="40" label="Övrig försäljning av tjänster utomlands" amount={0} baseAmount={data.rutor.ruta40} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="41" label="Försäljning med omvänd skattskyldighet i Sverige" amount={0} baseAmount={data.rutor.ruta41} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="42" label="Övrig momsfri försäljning m.m." amount={0} baseAmount={data.rutor.ruta42} noVat periodType={periodType} year={year} period={period} />
+                          <VatRutaRow ruta="40" label="Övrig försäljning av tjänster utomlands" amount={0} baseAmount={data.rutor.ruta40} noVat source={source} />
+                          <VatRutaRow ruta="41" label="Försäljning med omvänd skattskyldighet i Sverige" amount={0} baseAmount={data.rutor.ruta41} noVat source={source} />
+                          <VatRutaRow ruta="42" label="Övrig momsfri försäljning m.m." amount={0} baseAmount={data.rutor.ruta42} noVat source={source} />
                         </TableBody>
                       </Table>
                     </>
@@ -1766,10 +1763,10 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       </h3>
                       <Table>
                         <TableBody>
-                          <VatRutaRow ruta="50" label="Beskattningsunderlag vid import" amount={0} baseAmount={data.rutor.ruta50} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="60" label="Utgående moms 25 % import" amount={data.rutor.ruta60} baseAmount={0} periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="61" label="Utgående moms 12 % import" amount={data.rutor.ruta61} baseAmount={0} periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="62" label="Utgående moms 6 % import" amount={data.rutor.ruta62} baseAmount={0} periodType={periodType} year={year} period={period} />
+                          <VatRutaRow ruta="50" label="Beskattningsunderlag vid import" amount={0} baseAmount={data.rutor.ruta50} noVat source={source} />
+                          <VatRutaRow ruta="60" label="Utgående moms 25 % import" amount={data.rutor.ruta60} baseAmount={0} source={source} />
+                          <VatRutaRow ruta="61" label="Utgående moms 12 % import" amount={data.rutor.ruta61} baseAmount={0} source={source} />
+                          <VatRutaRow ruta="62" label="Utgående moms 6 % import" amount={data.rutor.ruta62} baseAmount={0} source={source} />
                         </TableBody>
                       </Table>
                     </>
@@ -1789,9 +1786,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                         label="Ingående moms att dra av"
                         amount={data.rutor.ruta48}
                         baseAmount={0}
-                        periodType={periodType}
-                        year={year}
-                        period={period}
+                        source={source}
                       />
                       {data.breakdown.transactions.ruta48 > 0 && (
                         <tr className="text-muted-foreground">
@@ -1976,16 +1971,12 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
         />
       )}
     </div>
-    </VatDrillContext.Provider>
   )
 }
 
 function makeVatFetcher(
   ruta: string,
-  periodType: VatPeriodType,
-  year: number,
-  period: number,
-  fiscalPeriodId: string | undefined,
+  { periodType, year, period, fiscalPeriodId }: VatSource,
   /** What the drill-down says when the sources cannot be read, in the reader's language. */
   failedText: string,
 ): ReportSourceFetcher {
@@ -2015,33 +2006,19 @@ function VatRutaRow({
   amount,
   baseAmount,
   noVat,
-  periodType,
-  year,
-  period,
+  source,
 }: {
   ruta: string
   label: string
   amount: number
   baseAmount: number
   noVat?: boolean
-  periodType?: VatPeriodType
-  year?: number
-  period?: number
+  source: VatSource
 }) {
-  const { fiscalPeriodId } = React.useContext(VatDrillContext)
   const tVat = useTranslations('vat_view')
   const sourcesFailed = tVat('sources_failed')
-  const canDrill = periodType !== undefined && year !== undefined && period !== undefined
-  const fetcher = React.useMemo(
-    () => (canDrill ? makeVatFetcher(ruta, periodType!, year!, period!, fiscalPeriodId, sourcesFailed) : null),
-    [canDrill, ruta, periodType, year, period, fiscalPeriodId, sourcesFailed]
-  )
-  // Hooks must be called unconditionally: provide a noop fetcher when drill
-  // is disabled. The early-return for zero rows lives below the hooks.
-  const expansion = useReportRowExpansion(
-    fetcher ?? (async () => ({ lines: [], next_cursor: null })),
-    `vat-${ruta}`
-  )
+  const fetcher = React.useMemo(() => makeVatFetcher(ruta, source, sourcesFailed), [ruta, source, sourcesFailed])
+  const expansion = useReportRowExpansion(fetcher, `vat-${ruta}`)
 
   // Don't show rows with zero values
   if (baseAmount === 0 && amount === 0) return null
@@ -2050,11 +2027,9 @@ function VatRutaRow({
     <>
       <tr className="border-b-hairline">
         <td className="py-2">
-          {canDrill && (
-            <span className="inline-block align-middle mr-1">
-              {expansion.toggle}
-            </span>
-          )}
+          <span className="inline-block align-middle mr-1">
+            {expansion.toggle}
+          </span>
           <span className="font-mono text-xs bg-muted px-1 rounded-sm mr-2">{ruta}</span>
           {label}
         </td>
@@ -2066,7 +2041,7 @@ function VatRutaRow({
           <td className="py-1 text-right text-xs tabular-nums">{formatCurrency(baseAmount)}</td>
         </tr>
       )}
-      {canDrill && expansion.panel(2)}
+      {expansion.panel(2)}
     </>
   )
 }

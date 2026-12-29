@@ -66,6 +66,8 @@ type MockConfig = {
   bookedIbEntry?: Record<string, unknown> | null
   /** sie_import_admission_refusal's answer: the import's own admission rule (crm#1272). */
   admission?: Record<string, unknown> | null
+  /** The lines of the verifikat duplicatePeriod booked for the difference from its file's #IB. */
+  bookedDifference?: Array<{ id: string; journal_entry_id: string; account_number: string; debit_amount: number; credit_amount: number }>
 }
 
 const rpcCalls: Array<[string, unknown]> = []
@@ -75,6 +77,7 @@ function mockSupabase(config: MockConfig = {}) {
     const called: string[] = []
     // PostgREST's max-rows: a read answers at most 1,000 rows, `.range()` picks the window.
     let window: [number, number] = [0, 999]
+    let leftOut: unknown = null
     const chain: Record<string | symbol, unknown> = new Proxy(
       {},
       {
@@ -85,6 +88,7 @@ function mockSupabase(config: MockConfig = {}) {
                 resolve({
                   data: {
                     org_number: 'companyOrg' in config ? config.companyOrg : '5560000001',
+                    entity_type: 'aktiebolag',
                   },
                   error: null,
                 })
@@ -95,10 +99,12 @@ function mockSupabase(config: MockConfig = {}) {
                   resolve({ data: config.duplicateFile ?? null, error: null })
                 } else {
                   resolve({
-                    data: config.duplicatePeriod ? [config.duplicatePeriod] : [],
+                    data: config.duplicatePeriod && config.duplicatePeriod.id !== leftOut ? [config.duplicatePeriod] : [],
                     error: null,
                   })
                 }
+              } else if (table === 'journal_entry_lines') {
+                resolve({ data: config.bookedDifference ?? [], error: null })
               } else if (table === 'sie_account_mappings') {
                 resolve({ data: (config.storedMappings ?? []).slice(window[0], Math.min(window[1], window[0] + 999) + 1), error: null })
               } else if (table === 'journal_entries' && called.includes('maybeSingle')) {
@@ -124,6 +130,7 @@ function mockSupabase(config: MockConfig = {}) {
           return (...args: unknown[]) => {
             called.push(String(prop))
             if (prop === 'range') window = [Number(args[0]), Number(args[1])]
+            if (prop === 'neq' && args[0] === 'id') leftOut = args[1]
             return chain
           }
         },
@@ -373,6 +380,31 @@ describe('gnubok_sie_preflight', () => {
     ])
     const notices = (result.validation as { notices: Array<{ code: string; severity: string; text: string }> }).notices
     expect(notices).toContainEqual(expect.objectContaining({ code: 'sie_ib_continuity', severity: 'action', text: expect.stringContaining('1930') }))
+  })
+
+  it('says nothing of a difference the year\'s import has booked: an append finds it in the books', async () => {
+    const imported: MockConfig = {
+      priorActivity: true,
+      carried: [
+        { account_number: '1930', debit: 4000, credit: 0 },
+        { account_number: '2099', debit: 0, credit: 4000 },
+      ],
+      duplicatePeriod: { id: 'imp-2', fiscal_year_start: `${YEAR}-01-01`, fiscal_year_end: `${YEAR}-12-31`, entry_id: 'entry-1' },
+    }
+    const said = async (config: MockConfig) => {
+      const result = await run({ file_content: WITH_IB }, config)
+      return {
+        append: Boolean(result.append),
+        differences: (result.opening_balance_continuity as { differences: unknown[] }).differences.length,
+        told: (result.validation as { notices: Array<{ code: string }> }).notices.some(({ code }) => code === 'sie_ib_continuity'),
+      }
+    }
+    expect(await said(imported)).toEqual({ append: true, differences: 2, told: true })
+    const bookedDifference = [
+      { id: 'line-1', journal_entry_id: 'entry-1', account_number: '1930', debit_amount: 1000, credit_amount: 0 },
+      { id: 'line-2', journal_entry_id: 'entry-1', account_number: '2099', debit_amount: 0, credit_amount: 1000 },
+    ]
+    expect(await said({ ...imported, bookedDifference })).toEqual({ append: true, differences: 0, told: false })
   })
 
   it('stays ok when the file agrees with the books', async () => {

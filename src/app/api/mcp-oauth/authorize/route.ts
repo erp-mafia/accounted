@@ -25,6 +25,7 @@ import {
 import { refuseForeignPartnerClientId } from '@/lib/auth/oauth-client-auth'
 import { unreadRfc6749Response } from '@/lib/auth/credential-unread'
 import { resolveDiscoveryBaseUrl } from '@/lib/api/v1/base-url'
+import { PROPOSALS_PLACE_SV } from '@/lib/pending-operations/proposals-place'
 import { requestCspNonce } from '@/lib/security/csp'
 import {
   ALL_SCOPES,
@@ -556,7 +557,7 @@ export async function GET(request: Request) {
   const levelLinesHtml = [
     `<li><strong>Läs:</strong> ${agentName} kan läsa och svara på frågor om bokföringen men ändrar inget.</li>`,
     ceilingHasStaging
-      ? `<li><strong>Skriv:</strong> ${agentName} förbereder bokföring som förslag som du godkänner under Att göra &rsaquo; Att godkänna. Enklare saker, som att ladda upp underlag, görs direkt.</li>`
+      ? `<li><strong>Skriv:</strong> ${agentName} förbereder bokföring som förslag som du godkänner under ${PROPOSALS_PLACE_SV}. Enklare saker, som att ladda upp underlag, görs direkt.</li>`
       : '',
     approveOffered
       ? `<li class="warn-choice"><input type="checkbox" id="${scopeInputId('pending_operations:approve')}" name="scopes" value="pending_operations:approve" data-kind="write"><label for="${scopeInputId('pending_operations:approve')}"><strong>Godkänn:</strong> ${agentName} får godkänna sina egna förslag och då bokförs det utan din granskning.</label></li>`

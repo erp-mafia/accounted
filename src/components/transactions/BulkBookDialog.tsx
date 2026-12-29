@@ -151,9 +151,9 @@ export default function BulkBookDialog({
   // row differently belongs on the transaction list, outside the batch.
   const [duplicateCandidate, setDuplicateCandidate] = useState<BookedDuplicateCandidate | null>(null)
   // The server's question before a samlingsverifikat that changes the
-  // underlag for a filed momsdeklaration, or is dated after today, with the
-  // answers the next send carries: those the refused send already had and
-  // this one.
+  // underlag for a filed momsdeklaration, is dated after today or deducts too
+  // much moms on a personbil, with the answers the next send carries: those
+  // the refused send already had and this one.
   const [warningsAsk, setWarningsAsk] = useState<{ warnings: VoucherWarning[]; answers: BulkBookAnswers } | null>(null)
   // The answers of the last send, so the duplicate guard's "Bokför ändå"
   // does not drop a warning already confirmed.
@@ -476,7 +476,8 @@ export default function BulkBookDialog({
         }
         const voucherWarnings = voucherWarningsOfRefusal(body)
         if (voucherWarnings) {
-          // The rows' date is after today: the same, with the codes shown.
+          // A date after today, or too much moms on a personbil: the same,
+          // with the codes shown.
           setWarningsAsk({ warnings: voucherWarnings, answers: { ...answers, acknowledgedWarnings: voucherWarnings.map((w) => w.code) } })
           return
         }

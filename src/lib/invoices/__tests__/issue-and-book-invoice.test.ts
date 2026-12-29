@@ -84,6 +84,12 @@ vi.mock('@/lib/invoices/settle-invoice-payment', () => ({
   settleInvoicePayment: (...args: unknown[]) => mockSettleInvoicePayment(...args),
 }))
 
+// No rate to be had unless a test gives one: a foreign draft keeps the one it holds.
+const mockFetchExchangeRate = vi.fn()
+vi.mock('@/lib/currency/riksbanken', () => ({
+  fetchExchangeRate: (...args: unknown[]) => mockFetchExchangeRate(...args),
+}))
+
 import {
   archiveIssuedInvoicePdf,
   emailRefusal,
@@ -461,6 +467,50 @@ describe('issueAndBookInvoice', () => {
     expect(mockEnsureInvoiceNumber).not.toHaveBeenCalled()
     expect(findCalls('invoices', 'update')).toEqual([])
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+  })
+
+  describe('a foreign draft', () => {
+    const paidInEuro = { ...settings, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466', bic: 'ESSESESS' } } } as CompanySettings
+    const euroDraft = (overrides: Record<string, unknown> = {}) =>
+      makeDraft({ currency: 'EUR', invoice_date: '2026-12-21', subtotal: 1000, vat_amount: 250, total: 1250, ...overrides })
+
+    it('saved without a rate is issued and booked at the one read now', async () => {
+      const atItsRate = { exchange_rate: 11.2465, exchange_rate_date: '2026-12-21', subtotal_sek: 11246.5, vat_amount_sek: 2811.63, total_sek: 14058.13 }
+      mockFetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 11.2465, date: '2026-12-21' })
+      mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // the rate, on the draft
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+      enqueue({ data: null, error: null }) // journal_entry_id link
+
+      expect(await issue(euroDraft(), paidInEuro)).toEqual({ ok: true, journalEntryId: 'je-1', partialFailures: [] })
+
+      expect(findCalls('invoices', 'update')).toEqual([[atItsRate], [{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
+      expect(mockCreateInvoiceJournalEntry.mock.calls[0]![3]).toMatchObject(atItsRate)
+      // The issue step compares the row with the rate just stored on it.
+      expect(findCalls('invoices', 'match').at(-1)).toEqual([expect.objectContaining({ exchange_rate: 11.2465 })])
+    })
+
+    it('with edited lines keeps the rate those lines were worked out at', async () => {
+      mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+      enqueue({ data: null, error: null }) // journal_entry_id link
+
+      await issueAndBookInvoice({
+        supabase: mockSupabase as never,
+        companyId: 'company-1',
+        userId: 'user-1',
+        invoice: euroDraft({ exchange_rate: 11.2235, exchange_rate_date: '2026-12-18', total_sek: 14029.38 }) as never,
+        settings: paidInEuro,
+        log,
+        customLines: [
+          { account_number: '1510', debit_amount: 14029.38, credit_amount: 0 },
+          { account_number: '3001', debit_amount: 0, credit_amount: 14029.38 },
+        ] as never,
+      })
+
+      expect(mockFetchExchangeRate).not.toHaveBeenCalled()
+      expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
+    })
   })
 
   it('refuses a draft that no longer fits its VAT registration abroad, before anything is written', async () => {
@@ -977,6 +1027,87 @@ describe('issueAndBookInvoice: kontantfaktura, paid at issue (crm#1281)', () => 
     expect(findCalls('invoices', 'update')).toEqual([])
   })
 
+  // An agent's proposal shows the verifikat before it is approved: rounded to
+  // whole kronor, or with its öre.
+  describe('the öresavrundning an approver was shown', () => {
+    async function issueShown(own: boolean | null, oreRoundingShown?: boolean) {
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip to sent
+      mockSettleInvoicePayment.mockResolvedValue({
+        ok: true,
+        newStatus: 'paid',
+        newPaidAmount: 687.5,
+        newRemaining: 0,
+        journalEntryId: 'je-cash',
+        paidAt: '2026-10-17T12:00:00.000Z',
+      })
+      const result = await issueAndBookInvoice({
+        supabase: mockSupabase as never,
+        companyId: 'company-1',
+        userId: 'user-1',
+        invoice: { ...paidDraft(), total: 687.5, remaining_amount: 687.5, ore_rounding: own } as never,
+        settings,
+        log,
+        paidAtIssue: { settlementAccountNumber: '1940', oreRoundingShown },
+      })
+      expect(result).toMatchObject({ ok: true, journalEntryId: 'je-cash' })
+      const [, , , paid] = mockSettleInvoicePayment.mock.calls[0]
+      const [printed] = vi.mocked(InvoicePDF).mock.calls[0] as unknown as [{ invoice: { ore_rounding: boolean | null } }]
+      return {
+        written: findCalls('invoices', 'update')[0],
+        booked: paid.oreRoundingShown,
+        // The verifikat and the archived PDF read the same row.
+        choices: [paid.invoice.ore_rounding, printed.invoice.ore_rounding],
+      }
+    }
+
+    it.each([true, false])('%s: a draft without a choice of its own is issued, booked and printed with it', async (shown) => {
+      expect(await issueShown(null, shown)).toEqual({
+        written: [{ status: 'sent', ore_rounding: shown }],
+        booked: shown,
+        choices: [shown, shown],
+      })
+      // Compared with the draft as it was read, not with what is written.
+      expect(findCalls('invoices', 'is')).toContainEqual(['ore_rounding', null])
+    })
+
+    it('a draft that makes the same choice is booked so, also with 3740 switched off since: the engine then refuses', async () => {
+      expect(await issueShown(true, true)).toMatchObject({ booked: true, choices: [true, true] })
+    })
+
+    it.each([
+      [true, false],
+      [false, true],
+    ])('a draft that says %s itself keeps that, and is booked as shown (%s) as far as it allows', async (own, shown) => {
+      expect(await issueShown(own, shown)).toEqual({ written: [{ status: 'sent' }], booked: shown, choices: [own, own] })
+    })
+
+    it.each([
+      [null, { status: 'draft', ore_rounding: null }],
+      [true, { status: 'draft' }],
+    ])('a refused booking leaves the draft with the choice it had: %s', async (own, putBack) => {
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip to sent
+      mockSettleInvoicePayment.mockResolvedValue({ ok: false, code: 'INVOICE_PAID_NO_FISCAL_PERIOD' })
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // restore to draft
+
+      const result = await issueAndBookInvoice({
+        supabase: mockSupabase as never,
+        companyId: 'company-1',
+        userId: 'user-1',
+        invoice: { ...paidDraft(), total: 687.5, remaining_amount: 687.5, ore_rounding: own } as never,
+        settings,
+        log,
+        paidAtIssue: { settlementAccountNumber: '1940', oreRoundingShown: true },
+      })
+
+      expect(result).toMatchObject({ ok: false, errorCode: 'INVOICE_PAID_NO_FISCAL_PERIOD' })
+      expect(findCalls('invoices', 'update').at(-1)).toEqual([putBack])
+    })
+
+    it("nobody was shown anything (the editor, the API): the company's setting is taken when it is issued", async () => {
+      expect(await issueShown(null)).toEqual({ written: [{ status: 'sent' }], booked: undefined, choices: [null, null] })
+    })
+  })
+
   // crm#2324: card and Klarna money is a claim on the provider until the
   // payout (1686, or the account the store books the method to), not 19xx.
   it('pays it to 1686 without reading the stores', async () => {
@@ -1413,5 +1544,17 @@ describe('archiveIssuedInvoicePdf', () => {
     await archive(makeDraft())
 
     expect(InvoicePDF).toHaveBeenCalledWith(expect.objectContaining({ paymentQr: null }))
+  })
+
+  it("keeps the kontantfaktura's PDF also when the öre paid beside paid_amount cannot be read", async () => {
+    enqueue({ error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    expect(await archive(makeDraft({ status: 'paid', total: 687.5, paid_amount: 687.5 }))).toBeNull()
+
+    expect(InvoicePDF).toHaveBeenCalledWith(
+      expect.objectContaining({ invoice: expect.objectContaining({ status: 'paid', paid_amount: 687.5, payment_ore: 0 }) }),
+    )
+    expect(mockUploadDocument).toHaveBeenCalledTimes(1)
+    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('paid_amount'), expect.objectContaining({ code: '57014' }))
   })
 })

@@ -55,6 +55,8 @@ describe('isSignatureImage', () => {
     expect(isSignatureImage({ ...base, size: undefined })).toBe(false)
     // Not an image.
     expect(isSignatureImage({ ...base, content_type: 'application/pdf', size: 900 })).toBe(false)
+    // A PDF by the name some mail clients give it: set aside as a picture, it was gone without a row.
+    expect(isSignatureImage({ ...base, content_type: 'image/pdf', size: 900 })).toBe(false)
     // No disposition and no content id: not an inline part.
     expect(isSignatureImage({ ...base, content_disposition: null, content_id: null })).toBe(false)
   })

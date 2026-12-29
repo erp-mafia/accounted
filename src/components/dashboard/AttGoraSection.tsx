@@ -15,6 +15,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { GuidedSteps, HemCalm, hemHref, type HemView, type LeadAction, type NeedRow } from './att-gora-views'
+import { HemOverview, type HemConnects, type HemOverviewData } from './HemOverview'
 import { countRowSpecs } from './need-rows'
 import { isAwaitingAttestInList } from '@/lib/supplier-invoices/list-tabs'
 import type { SupplierInvoiceRow } from './StepItems'
@@ -290,6 +291,8 @@ interface AttGoraSectionProps {
   facts?: ReactNode
   /** The Fortsätt pane (drafts in progress). */
   resume?: ReactNode
+  /** Hem as an overview (lib/env/hem-overview-switch.ts): it is shown in the to-do list's place. */
+  overview?: HemOverviewData | null
 }
 
 /**
@@ -411,6 +414,7 @@ export default function AttGoraSection({
   afterHeadline,
   facts,
   resume,
+  overview = null,
 }: AttGoraSectionProps) {
   const tHem = useTranslations('hem')
   const tInvoice = useTranslations('supplier_invoice_detail')
@@ -1315,7 +1319,8 @@ export default function AttGoraSection({
         })
       : null
 
-  const connections =
+  // The overview's blocks connect the bank and Skatteverket themselves: their chips are for where no block does.
+  const connections = (inBlocks: HemConnects = { bank: false, tax_account: false }) =>
     showKopplingar || firstTaskClient ? (
       <KopplingarChips
         aiConnection={aiConnection}
@@ -1323,9 +1328,9 @@ export default function AttGoraSection({
         firstTask={step?.kind === 'prepare' ? null : firstTaskClient}
         agentAsked={step?.kind === 'connect_ai'}
         firstTaskOnly={!showKopplingar}
-        hasBank={hasActiveBankConnection}
+        hasBank={hasActiveBankConnection || inBlocks.bank}
         bankState={bankState}
-        hasSkatteverket={hasSkatteverketConnection}
+        hasSkatteverket={hasSkatteverketConnection || inBlocks.tax_account}
         skvOmbudEnabled={skvOmbudEnabled}
         skvOmbudWaiting={skvOmbudWaiting}
       />
@@ -1338,6 +1343,21 @@ export default function AttGoraSection({
     <section aria-label={t('att_gora_title')}>
       {view === 'borja' ? (
         <GuidedSteps rows={rows} todayIso={todayIso} stepKey={currentStep} onStep={goToStep} notStarted={notStarted} />
+      ) : overview ? (
+        <HemOverview
+          data={overview}
+          rows={rows}
+          step={step}
+          approveHref={nextStep?.approveHref}
+          todayIso={todayIso}
+          clearBody={emptyState === 'new_ledger' && afterHeadline ? null : clearBody}
+          notStarted={notStarted}
+          lead={lead}
+          afterHeadline={afterHeadline}
+          resume={resume}
+          connections={connections}
+          incomplete={countsIncomplete}
+        />
       ) : (
         <HemCalm
           rows={rows}
@@ -1354,7 +1374,7 @@ export default function AttGoraSection({
           facts={facts}
           afterHeadline={afterHeadline}
           resume={resume}
-          connections={connections}
+          connections={connections()}
           incomplete={countsIncomplete}
         />
       )}

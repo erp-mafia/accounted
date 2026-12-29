@@ -3,16 +3,17 @@
  * (app/api/v1/companies/[companyId]/salary-runs/[id]) and the dashboard
  * DELETE (app/api/salary/runs/[id]).
  *
- * Only a draft can be deleted. A draft has produced no journal entries and no
- * AGI; past draft the run carries compliance weight and storno is the only
+ * Only a draft can be deleted. A draft has produced no journal entries; past
+ * draft the run carries compliance weight and storno is the only
  * correction path (BFL 5 kap). The status check before the write is advisory:
  * the write itself is locked to status='draft' with every journal-entry
  * foreign key null, so a run that advanced (or got a verifikat attached)
  * between the read and the delete is refused instead of hard-deleted.
  *
  * salary_run_employees and salary_line_items go via ON DELETE CASCADE. A
- * payment file or AGI row still pointing at the run blocks the delete through
- * its FK; that error is returned raw so each surface keeps its own mapping.
+ * payment file, a bank payment, an AGI or late days still pointing at the run
+ * block the delete through their FK. That error is returned raw: every door
+ * reads its sentence from lib/errors/foreign-key-refusal.ts.
  *
  * Result-object convention mirrors lib/salary/update-run.ts.
  */

@@ -29,9 +29,9 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { parsePaymentSigningReturn, stripPaymentSigningReturn, type PaymentSigningReturn } from '@/lib/payments/orders/return-url'
 import { ApprovePaymentOrdersDialog } from './ApprovePaymentOrdersDialog'
+import { LooksPaidLines } from './LooksPaidLines'
 import { PaymentOrderStatusMark } from './PaymentOrderStatusMark'
 import { ResolvePaymentOrderDialog } from './ResolvePaymentOrderDialog'
-import { SalaryPaidLines } from './SalaryPaidLines'
 import { SignPaymentOrdersDialog } from './SignPaymentOrdersDialog'
 import { RequestSigningLinkButton, RequestSigningLinkDialog, SigningLinkRowNote } from './RequestSigningLinkDialog'
 import { listOpenSigningLinks, openLinksByOrder, type OpenSigningLink } from './signing-links-client'
@@ -544,8 +544,8 @@ export function PaymentOrdersPage() {
               {section === 'in_progress' && rows.some((o) => o.signing_stopped) && (
                 <AttnLine>{t('signing_stopped_hint', { count: rows.filter((o) => o.signing_stopped).length })}</AttnLine>
               )}
-              {/* Hem asks nobody to sign a salary that has left another way (unsigned-payments.ts): why it still stands here is said here. */}
-              <SalaryPaidLines salaries={rows} />
+              {/* What looks paid already. Hem asks nobody to sign a salary that has left another way (unsigned-payments.ts): why it still stands here is said here. */}
+              <LooksPaidLines payments={rows} />
               <div className="-mx-2 overflow-x-auto">
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
@@ -585,7 +585,7 @@ export function PaymentOrdersPage() {
                         )
                       const looksPaid = order.looks_paid && (
                         <Badge variant="warning" className="ml-2 font-normal">
-                          {tStatus('salary_looks_paid_badge')}
+                          {tStatus('looks_paid_badge')}
                         </Badge>
                       )
                       const statusContent = showStatus && (

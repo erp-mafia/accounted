@@ -1,7 +1,7 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
-import { useState, useCallback, useMemo } from 'react'
+import { useState, useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { ChevronDownIcon, ChevronRightIcon, ExclamationCircleIcon } from '@/components/icons'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -11,12 +11,10 @@ import {
   createSourceLoader,
   type ReportSourceLine,
   type ReportSourceFetcher,
+  type SourceLoaderState,
 } from '@/lib/reports/source-lines'
 
-interface UseSourceLinesResult {
-  lines: ReportSourceLine[] | null
-  loading: boolean
-  error: string | null
+interface UseSourceLinesResult extends SourceLoaderState {
   load: () => Promise<void>
 }
 
@@ -25,29 +23,18 @@ interface UseSourceLinesResult {
  * of `createSourceLoader` from `lib/reports/source-lines` so the loading
  * semantics can be unit-tested in node without DOM.
  *
- * The cache lives per-instance: reopening the same row never refetches.
+ * The cache lives per-instance: reopening the same row never refetches. It
+ * belongs to the fetcher: a new one (another period) starts empty, and a late
+ * answer to the earlier one is never shown.
  */
 export function useSourceLines(fetcher: ReportSourceFetcher): UseSourceLinesResult {
-  const [lines, setLines] = useState<ReportSourceLine[] | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
   // The loader is stable for the lifetime of the fetcher reference; callers
   // are expected to memoise their fetcher with `useMemo` (every callsite in
   // `reports/page.tsx` does).
-  const loader = useMemo(
-    () =>
-      createSourceLoader(fetcher, (s) => {
-        setLines(s.lines)
-        setLoading(s.loading)
-        setError(s.error)
-      }),
-    [fetcher]
-  )
+  const loader = useMemo(() => createSourceLoader(fetcher), [fetcher])
+  const state = useSyncExternalStore(loader.subscribe, loader.getState, loader.getState)
 
-  const load = useCallback(() => loader.load(), [loader])
-
-  return { lines, loading, error, load }
+  return { ...state, load: loader.load }
 }
 
 /**
@@ -63,13 +50,15 @@ export function useSourceLines(fetcher: ReportSourceFetcher): UseSourceLinesResu
  */
 export function useReportRowExpansion(fetcher: ReportSourceFetcher, rowId: string) {
   const [expanded, setExpanded] = useState(false)
-  const { lines, loading, error, load } = useSourceLines(fetcher)
+  const { lines, error, load } = useSourceLines(fetcher)
 
-  const onToggle = useCallback(() => {
-    const next = !expanded
-    setExpanded(next)
-    if (next) load()
+  // An open row lists what its fetcher reads: it loads when it opens, and
+  // again when it gets a new fetcher while open.
+  useEffect(() => {
+    if (expanded) void load()
   }, [expanded, load])
+
+  const onToggle = useCallback(() => setExpanded((open) => !open), [])
 
   const toggle = <RowExpansionToggle expanded={expanded} onToggle={onToggle} rowId={rowId} />
 
@@ -77,7 +66,6 @@ export function useReportRowExpansion(fetcher: ReportSourceFetcher, rowId: strin
     expanded ? (
       <ExpansionPanelRow
         colSpan={colSpan}
-        loading={loading}
         error={error}
         lines={lines}
         rowId={rowId}
@@ -121,13 +109,11 @@ function RowExpansionToggle({
  */
 function ExpansionPanelRow({
   colSpan,
-  loading,
   error,
   lines,
   rowId,
 }: {
   colSpan: number
-  loading: boolean
   error: string | null
   lines: ReportSourceLine[] | null
   rowId: string
@@ -135,32 +121,20 @@ function ExpansionPanelRow({
   return (
     <tr className="bg-muted/20">
       <td colSpan={colSpan} id={`expansion-${rowId}`} className="p-0">
-        <ExpansionContent loading={loading} error={error} lines={lines} />
+        <ExpansionContent error={error} lines={lines} />
       </td>
     </tr>
   )
 }
 
 function ExpansionContent({
-  loading,
   error,
   lines,
 }: {
-  loading: boolean
   error: string | null
   lines: ReportSourceLine[] | null
 }) {
   const t = useTranslations('reports')
-  if (loading) {
-    return (
-      <div className="px-4 py-3 space-y-2">
-        <Skeleton className="h-4 w-full" />
-        <Skeleton className="h-4 w-5/6" />
-        <Skeleton className="h-4 w-2/3" />
-      </div>
-    )
-  }
-
   if (error) {
     return (
       <div className="px-4 py-3 flex items-center gap-2 text-sm text-destructive">
@@ -170,7 +144,18 @@ function ExpansionContent({
     )
   }
 
-  if (!lines || lines.length === 0) {
+  // An open row with neither lines nor an error is still loading them.
+  if (!lines) {
+    return (
+      <div className="px-4 py-3 space-y-2">
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-4 w-5/6" />
+        <Skeleton className="h-4 w-2/3" />
+      </div>
+    )
+  }
+
+  if (lines.length === 0) {
     return (
       <div className="px-4 py-3 text-sm text-muted-foreground">
         {t('row_no_vouchers')}

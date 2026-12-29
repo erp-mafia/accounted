@@ -248,9 +248,19 @@ describe('withGrantOutcome', () => {
       applied: true,
       committed: false,
       grant: GRANT,
-      result: { status: 'rejected', code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', error: 'Möjlig dubblett', operation_status: 'rejected' },
+      result: {
+        status: 'rejected',
+        code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE',
+        error: 'Möjlig dubblett',
+        data: { message_en: 'Possible duplicate' },
+        operation_status: 'rejected',
+      },
     })
     expect(rejected).not.toHaveProperty('approve')
-    expect(rejected).toMatchObject({ operation_status: 'rejected', grant: { status: 'refused', error: 'Möjlig dubblett' } })
+    expect(rejected).toMatchObject({
+      operation_status: 'rejected',
+      grant: { status: 'refused', error: 'Möjlig dubblett', message_en: 'Possible duplicate' },
+      message: expect.stringContaining('(TRANSACTION_BOOK_POSSIBLE_DUPLICATE: Possible duplicate)'),
+    })
   })
 })

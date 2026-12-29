@@ -219,7 +219,10 @@ export async function resolveOrderFx(
     if (rate?.rate) {
       const totalSek = sekOfForeign(order.total, rate.rate)
       if (options.persist === false) {
-        return { ok: true, order: { ...order, total_sek: totalSek, exchange_rate: rate.rate } }
+        // Six decimals, as the column would keep it: a staged booking is
+        // compared with the order as an approval reads it later.
+        const exchangeRate = Math.round(rate.rate * 1e6) / 1e6
+        return { ok: true, order: { ...order, total_sek: totalSek, exchange_rate: exchangeRate } }
       }
       // Only on the row the rate was worked out from: a sync may have moved
       // its day or its total since it was read, and stored that day's rate.
@@ -664,8 +667,8 @@ export async function bookWebshopOrder(
   log: Logger,
   options: {
     transactionId?: string
-    /** The row the caller made `input` from (its date, its text), when it read one itself. */
-    readAs?: WebshopOrder
+    /** The row the caller made `input` from (its lines, its date, its text), as its derivationFingerprint. */
+    readAs?: string
   } = {},
 ): Promise<BookWebshopOrderOutcome> {
   const order = await loadWebshopOrder(supabase, companyId, orderId)
@@ -680,7 +683,7 @@ export async function bookWebshopOrder(
   if (guardFailure) return { ok: false, kind: 'not_bookable', failure: guardFailure }
 
   // After the guards, so an order booked in between still answers so.
-  if (options.readAs && derivationFingerprint(options.readAs) !== derivationFingerprint(order)) return changed
+  if (options.readAs !== undefined && options.readAs !== derivationFingerprint(order)) return changed
 
   // Also keeps the in-memory row in sync (total_sek/exchange_rate): the
   // claimed row is compared with it.

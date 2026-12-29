@@ -1,6 +1,8 @@
+import { createElement } from 'react'
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+import { LineVatCodeMenu } from '@/components/bookkeeping/LineVatCodeMenu'
 import {
   KONTERING_EXTRA_CONTAINER_CLASS,
   KONTERING_GRID_COLUMNS,
@@ -9,6 +11,8 @@ import {
   konteringGridColumns,
   type KonteringGridVariant,
 } from '@/components/bookkeeping/kontering-grid'
+import { TooltipProvider } from '@/components/ui/info-tooltip'
+import { renderInLocale, visibleText } from '@/tests/i18n-render'
 
 /** The tracks of a template's `sm:` (or `@3xl:`) `grid-cols-[...]` class, as CSS would read them. */
 function tracks(template: string, prefix: 'sm' | '@3xl' = 'sm'): string[] {
@@ -25,7 +29,9 @@ function layouts(variant: KonteringGridVariant): string[][] {
 }
 
 const ONE_ICON = 'var(--kontering-icon)'
-const ACTIONS_AND_REMOVE = `calc(var(--kontering-icon)*${KONTERING_MAX_ROW_ACTIONS + 1})`
+// Two icon buttons and the word "Moms", 40px wide (LineVatCodeMenu).
+const WORD = 40
+const ACTIONS_AND_REMOVE = `calc(var(--kontering-icon)*${KONTERING_MAX_ROW_ACTIONS}+${WORD}px)`
 
 const variants = Object.keys(KONTERING_GRID_COLUMNS) as KonteringGridVariant[]
 
@@ -34,7 +40,7 @@ describe('KONTERING_GRID_COLUMNS', () => {
   // its content resolves differently per line and the heads drift.
   it.each(variants)('%s: every track is definite, none sized by a row\'s content', (variant) => {
     for (const track of layouts(variant).flat()) {
-      expect(track).toMatch(/^(minmax\(0,1fr\)|\d+px|var\(--kontering-icon\)|calc\(var\(--kontering-icon\)\*\d+\))$/)
+      expect(track).toMatch(/^(minmax\(0,1fr\)|\d+px|var\(--kontering-icon\)|calc\(var\(--kontering-icon\)\*\d+\+\d+px\))$/)
       expect(track).not.toMatch(/auto|content/)
     }
   })
@@ -60,7 +66,7 @@ describe('KONTERING_GRID_COLUMNS', () => {
       const narrow = tracks(KONTERING_GRID_COLUMNS[variant])
       const fixed = narrow
         .filter((t) => t !== 'minmax(0,1fr)')
-        .reduce((sum, t) => sum + (t.startsWith('calc') ? 28 * (KONTERING_MAX_ROW_ACTIONS + 1) : t.startsWith('var') ? 28 : parseInt(t, 10)), 0)
+        .reduce((sum, t) => sum + (t.startsWith('calc') ? 28 * KONTERING_MAX_ROW_ACTIONS + WORD : t.startsWith('var') ? 28 : parseInt(t, 10)), 0)
       const gaps = (narrow.length - 1) * 8
       const flexible = narrow.filter((t) => t === 'minmax(0,1fr)').length
       expect((576 - fixed - gaps) / flexible).toBeGreaterThanOrEqual(120)
@@ -71,7 +77,7 @@ describe('KONTERING_GRID_COLUMNS', () => {
     // JournalEntryForm: description, saldo column and row actions (dimension
     // tag, momskod menu). Before crm#1309 its last track was `auto`.
     expect(konteringGridColumns(true, true, true)).toBe(
-      'sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_104px_104px_calc(var(--kontering-icon)*3)] @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px_120px_112px_calc(var(--kontering-icon)*3)]',
+      'sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_104px_104px_calc(var(--kontering-icon)*2+40px)] @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px_120px_112px_calc(var(--kontering-icon)*2+40px)]',
     )
   })
 })
@@ -118,5 +124,12 @@ describe('KONTERING_ICON_WIDTH_CLASS', () => {
     // The width the shared button gives icon (w-7, min-w-10 on touch).
     const button = fs.readFileSync(path.resolve(__dirname, '../../ui/button.tsx'), 'utf8')
     expect(button).toContain('icon: "h-7 w-7 pointer-coarse:min-w-10"')
+  })
+
+  it.each(['sv', 'en'] as const)('keeps the word its 40px, on every row it stands on (%s)', (locale) => {
+    const menu = createElement(LineVatCodeMenu, { rule: { mode: 'free' }, code: null, onChange: () => {} })
+    const html = renderInLocale(createElement(TooltipProvider, null, menu), locale)
+    expect(visibleText(html)[0]).toBe({ sv: 'Moms', en: 'VAT' }[locale])
+    expect(html).toMatch(/<button[^>]* class="[^"]*\bw-10\b/)
   })
 })

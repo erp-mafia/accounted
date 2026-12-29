@@ -24,7 +24,8 @@ import type { OperationContext } from '@/lib/operations/types'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { filedVatPeriodsOfDates } from '@/lib/vat/filed-period-for-date'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
-import { bulkBookTransactions, type BulkBookInput } from './bulk-book'
+import type { BulkBookInput } from './bulk-book'
+import { bulkBookLines } from './bulk-book-lines'
 
 /**
  * The warning the person has to confirm before the samlingsverifikat is
@@ -65,35 +66,9 @@ export async function filedPeriodBulkBookWarning(
     // Filed and locked: the lock refuses the booking, and says so.
     if ((await checkPeriodLock(supabase, companyId, date)).locked) return null
 
-    const dry = await bulkBookTransactions(ctx, body, { dryRun: true })
-    if (!dry.ok) {
-      // A refusal the booking repeats in its own words. A read that failed
-      // only here would let the booking through unasked: that one is logged.
-      if (dry.code === 'UNKNOWN_ERROR') {
-        log.warn('filed VAT period check: the dry run of a samlingsverifikat failed (continuing)', {
-          txCount: body.tx_ids.length,
-          error: dry.error instanceof Error ? dry.error.message : String(dry.error ?? ''),
-        })
-      }
-      return null
-    }
-    if (!dry.dryRun) return null
-    const lines = Array.isArray(dry.preview.lines) ? (dry.preview.lines as Array<Record<string, unknown>>) : []
-    if (dry.preview.mode !== 'create_new' || lines.length === 0) return null
-
-    return await filedPeriodVoucherWarning(
-      supabase,
-      companyId,
-      {
-        entry_date: date,
-        lines: lines.map((line) => ({
-          account_number: String(line.account_number),
-          debit_amount: Number(line.debit_amount) || 0,
-          credit_amount: Number(line.credit_amount) || 0,
-        })),
-      },
-      'booking',
-    )
+    const lines = await bulkBookLines(ctx, body)
+    if (!lines?.length) return null
+    return await filedPeriodVoucherWarning(supabase, companyId, { entry_date: date, lines }, 'booking')
   } catch (err) {
     log.warn('filed VAT period check failed before a samlingsverifikat (continuing)', {
       txCount: body.tx_ids.length,

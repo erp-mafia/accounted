@@ -281,6 +281,7 @@ import {
 import { hasRequiredSellerVatNumber } from '@/lib/invoices/seller-vat-number'
 import { invoicePartiesVerdict } from '@/lib/invoices/invoice-parties'
 import { InvoicePartiesNotice } from '@/components/invoices/InvoicePartiesNotice'
+import { NoMailDomainsNotice } from '@/components/invoices/NoMailDomainsNotice'
 import {
   cardEditReplans,
   customerCardReference,
@@ -329,7 +330,7 @@ import { DetailsChips } from '@/components/invoices/editor/DetailsChips'
 import { PaymentSummary } from '@/components/invoices/editor/PaymentSummary'
 import { PaymentPanel, type PaymentPanelScope } from '@/components/invoices/editor/PaymentPanel'
 import { isMaskedPersonalNumber } from '@/lib/customers/mask-personal-number'
-import { EMAIL_PATTERN, parseInvoiceRecipientText } from '@/lib/invoices/email-recipients'
+import { EMAIL_PATTERN, parseInvoiceRecipientText, resolveInvoiceEmailRecipients } from '@/lib/invoices/email-recipients'
 import {
   CURRENCIES,
   INVOICE_QR_MODES,
@@ -4702,6 +4703,10 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   }, [arrivesToIssuePaid, readyToIssuePaid, router, pathname])
 
   // ===== Confirm dialog ====================================================
+  const closeConfirm = () => {
+    setConfirmIntent(null)
+    setSwedishVatAcknowledged(false)
+  }
   // One document: the confirm draws the form as it is, and sends what it draws.
   const confirmData = formValues
   const confirmDocType = confirmData.document_type
@@ -4830,7 +4835,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     (companySettings?.entity_type as EntityType | null | undefined) ?? company?.entity_type ?? 'enskild_firma'
   // The voucher is stated in kronor only for a SEK invoice (the rate is the send's).
   const confirmInForeignCurrency = confirmCurrency !== 'SEK'
-  // The form as the confirm's voucher previews read it.
+  const oreAccountOff = oreRoundingAccountOff(
+    allAccounts.find((account) => account.account_number === ORE_ROUNDING_ACCOUNT),
+  )
+  // The form as the confirm's voucher previews read it. With 3740 switched
+  // off, both the issue and the payment at issue book the exact total.
   const confirmDraft: DraftVoucherInput | null = confirmIntent
     ? {
         invoiceNumber: confirmNumber ?? null,
@@ -4847,7 +4856,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
           : confirmData.items,
         defaultDimensions: defaultDims,
         entityType,
-        oreRounding,
+        oreRounding: oreAccountOff ? undefined : oreRounding,
       }
     : null
   let confirmVoucher: ConfirmVoucher | null = null
@@ -4885,10 +4894,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     } else if (confirmInForeignCurrency) {
       confirmVoucher = { kind: 'note', text: tShell('confirm_voucher_foreign') }
     } else {
-      const oreAccountOff = oreRoundingAccountOff(
-        allAccounts.find((account) => account.account_number === ORE_ROUNDING_ACCOUNT),
-      )
-      const lines = proposeDraftSendLines(oreAccountOff ? { ...confirmDraft, oreRounding: undefined } : confirmDraft)
+      const lines = proposeDraftSendLines(confirmDraft)
       if (lines.length > 0) {
         // The periodisering entries the send books besides this verifikat.
         const accrualDates = draftAccrualEntryDates(confirmDraft)
@@ -7026,9 +7032,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       <SendConfirmDialog
         open={confirmIntent !== null}
         onOpenChange={(open) => {
-          if (open) return
-          setConfirmIntent(null)
-          setSwedishVatAcknowledged(false)
+          if (!open) closeConfirm()
         }}
         title={confirmTitle}
         rows={confirmRows}
@@ -7039,6 +7043,27 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
           <>
             {confirmPeppolTextRowsLeftOut > 0 && (
               <AttnLine>{tShell('confirm_peppol_text_rows_left_out', { count: confirmPeppolTextRowsLeftOut })}</AttnLine>
+            )}
+            {selectedCustomer && (confirmChannel === 'email' || (confirmChannel === 'manual' && !isPaidConfirm)) && (
+              <NoMailDomainsNotice
+                recipients={resolveInvoiceEmailRecipients({
+                  to: selectedCustomer.email ?? '',
+                  configuredCc: companySettings?.invoice_email_cc_addresses,
+                  configuredBcc: companySettings?.invoice_email_bcc_addresses,
+                  customerCc: selectedCustomer.invoice_email_cc_addresses,
+                  customerBcc: selectedCustomer.invoice_email_bcc_addresses,
+                  additionalCc: isCompanyAdmin ? extraCc : [],
+                })}
+                byHand={confirmChannel === 'manual'}
+                onOpenCustomer={
+                  isSubmitting || isContinuingSeries
+                    ? undefined
+                    : () => {
+                        closeConfirm()
+                        setIsEditCustomerOpen(true)
+                      }
+                }
+              />
             )}
             {isPaidConfirm && (
               <div className="space-y-3">

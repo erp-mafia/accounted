@@ -109,6 +109,22 @@ const preview: ImportPreview = {
   issues: [],
 }
 
+/** A year that opens on last year's closing balance where the file has split a loan. */
+const differingPreview: ImportPreview = {
+  ...preview,
+  openingBalanceContinuity: {
+    carriedForward: true,
+    booking: 'offered',
+    differences: [
+      { account: '2350', file: -600, books: -1000, difference: -400 },
+      { account: '2390', file: -400, books: 0, difference: 400 },
+    ],
+    sourceEdits: [],
+    missingYears: [],
+    noVouchers: false,
+  },
+}
+
 const issues: ParseIssue[] = [
   { severity: 'error', line: 12, message: 'Parser message' },
   { severity: 'warning', line: 40, message: 'Parser message' },
@@ -188,6 +204,7 @@ const successResult: ImportResult = {
     skippedVouchers: { unbalanced: 1, unmapped: 2, singleLine: 1, empty: 3, total: 7 },
     untransferredResults: [{ fiscal_period_id: 'p0', period_name: '2024', pl_net: 1000 }],
     resultTransfer: { entryId: 'e1', voucher: 'A2', date: '2025-01-01', from: '2099', to: '2091', amount: 11850 },
+    openingBalanceBooked: { entryId: 'e2', voucher: 'M1', date: '2025-01-01', accounts: 3, amount: 400 },
   },
   nextPeriodIBResync: { nextPeriodId: 'p3', nextPeriodName: '2026', stornoEntryId: 's', newOpeningBalanceEntryId: 'n' },
   nextPeriodIBResyncSkipped: { reason: 'locked', nextPeriodName: '2027' },
@@ -228,6 +245,18 @@ const STEPS: Array<[string, ReactElement]> = [
     }),
   ],
   [
+    'preview, opening balance that differs',
+    createElement(SIEPreviewStep, {
+      preview: differingPreview,
+      issues: [],
+      missingAccounts: [],
+      onCreateAccounts: async () => {},
+      isCreatingAccounts: false,
+      onContinue: noop,
+      onBack: noop,
+    }),
+  ],
+  [
     'mapping, all rows',
     createElement(AccountMappingStep, {
       mappings: settledMappings,
@@ -262,6 +291,10 @@ const STEPS: Array<[string, ReactElement]> = [
     }),
   ],
   [
+    'review, opening balance that differs',
+    createElement(ImportReviewStep, { preview: differingPreview, mappings, onExecute: async () => {}, onBack: noop, isLoading: false }),
+  ],
+  [
     'review, importing',
     createElement(ImportReviewStep, { preview, mappings, onExecute: async () => {}, onBack: noop, isLoading: true }),
   ],
@@ -293,6 +326,13 @@ describe('SIE import wizard under the English locale (crm#1356)', () => {
     expect(english).toContainEqual(expect.stringMatching(/^11\s850,00\skr transferred to 2091, voucher A2$/))
     expect(english).toContainEqual(expect.stringContaining('has it on 2091'))
     expect(visibleText(render(done, 'sv'))).toContainEqual(expect.stringMatching(/^11\s850,00\skr omfört till 2091, verifikat A2$/))
+  })
+
+  it('explains the two answers beside a difference that is asked about, not a correction by hand', () => {
+    const explained = visibleText(render(STEPS.find(([name]) => name === 'preview, opening balance that differs')![1], 'sv')).join(' ')
+    expect(explained).toContain('Bokför du skillnaden syns verifikatet i bokföringen')
+    expect(explained).toContain('innan året är avslutat och senast 50 dagar efter årets slut')
+    expect(explained).not.toContain('bokför en rättelse i innevarande år')
   })
 
   it('says the asset register and running accruals stay behind, with the pages that take them, in both languages', () => {

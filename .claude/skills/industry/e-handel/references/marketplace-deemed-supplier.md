@@ -8,7 +8,7 @@ areas: [moms]
 
 **5 kap. 5 § ML**: distansförsäljning av **importerade varor ≤ 150 EUR** via elektroniskt gränssnitt. Plattformen anses ha köpt och sålt varan. Tillämpas oavsett säljarens etableringsland.
 
-**5 kap. 6 § ML**: leverans **inom EU** från en **icke-EU-etablerad säljare** till en EU-konsument via elektroniskt gränssnitt. Tillämpas både vid gränsöverskridande och inom samma EU-land.
+**5 kap. 6 § ML**: leverans **inom EU** från en **icke-EU-etablerad säljare** till en EU-konsument via elektroniskt gränssnitt. Tillämpas både vid gränsöverskridande och inom samma EU-land. Köparen kan också vara ett företag eller en juridisk person vars unionsinterna förvärv inte beskattas (3 kap. 4-7 §§ ML): det står i lagtexten från 2027-01-01 (SFS 2026:1918), och Skatteverket tillämpade regeln så redan tidigare (dnr 8-277206-2025, 2025-08-22).
 
 **Fakta-test**:
 1. Är försäljningen via elektroniskt gränssnitt (online marketplace, plattform, portal)?

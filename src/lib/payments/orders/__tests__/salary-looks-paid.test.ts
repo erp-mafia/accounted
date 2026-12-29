@@ -175,8 +175,12 @@ describe('salariesLookingPaid: what speaks for a salary having left already', ()
     expect(await late.looksPaid([salary('a', 28291)])).toEqual({ a: { signs: [{ code: 'bank_row', date: '2026-10-28' }], settled: false } })
   })
 
-  it('a row no payment of another amount, or from another account, can have taken', async () => {
-    const orders = [salary('a', 28291), salary('b', 28000), salary('c', 28000, { status: 'executed' }), salary('d', 28291, { status: 'executed', cash_account_id: 'acct-2' })]
+  it('a row no payment of another amount, in another currency, or from another account, can have taken', async () => {
+    const orders = [
+      salary('a', 28291), salary('b', 28000), salary('c', 28000, { status: 'executed' }), salary('d', 28291, { status: 'executed', cash_account_id: 'acct-2' }),
+      // A supplier paid in euro, the same figure on the same day.
+      salary('e', 28291, { status: 'executed', currency: 'EUR', salary_run_id: null, employee_id: null }),
+    ]
     const { looksPaid } = world({ runs: [run('run-1')], debits: [debit('tx', 28291, '2026-10-23')], orders })
     expect(await looksPaid(orders.slice(0, 2))).toEqual({ a: { signs: [{ code: 'bank_row', date: '2026-10-23' }], settled: false } })
   })

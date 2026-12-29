@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { invoiceInboxExtension } from '@/extensions/general/invoice-inbox'
 import { createQueuedMockSupabase, createMockRequest, parseJsonResponse, testRoutes } from '@/tests/helpers'
 import type { ExtensionContext } from '@/lib/extensions/types'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 // The two Storage primitives are the seam: the routes must hand the RAW
 // signed URL out, and hand the reservation back with the inbox's own
@@ -126,6 +127,21 @@ describe('POST /upload/create (signed direct-to-storage upload)', () => {
     expect(status).toBe(400)
     expect(body.error.code).toBe('INBOX_UPLOAD_UNSUPPORTED_TYPE')
     expect(createPendingDocumentUpload).not.toHaveBeenCalled()
+  })
+
+  it('reads a file the browser gave no type by its name (a HEIC), as /upload does', async () => {
+    const mock = createQueuedMockSupabase()
+    const send = async (file_name: string) =>
+      createRoute.handler(
+        createMockRequest('/upload/create', { method: 'POST', body: createBody({ file_name, mime_type: '' }) }),
+        buildCtx(mock.supabase),
+      )
+    expect((await send('IMG_7484.HEIC')).status).toBe(200)
+    expect((await send('avtal.docx')).status).toBe(400)
+    const { status, body } = await parseJsonResponse<Envelope>(await send('avtal.pages'))
+    expect(status).toBe(400)
+    expect(body.error.message).toContain('Filtypen stöds inte: okänd.')
+    expect(createPendingDocumentUpload).toHaveBeenCalledTimes(1)
   })
 
   it('refuses a file over the inbox ceiling before minting a URL', async () => {
@@ -288,6 +304,20 @@ describe('POST /upload/complete (signed direct-to-storage upload)', () => {
     )
   })
 
+  it('hands on a file the browser gave no type as the type its name says', async () => {
+    vi.mocked(completePendingDocumentUpload).mockResolvedValueOnce({ document: archived as never, buffer: new ArrayBuffer(8) })
+    vi.mocked(processArchivedDocument).mockResolvedValueOnce(pipelineResult as never)
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: null }) // no inbox item yet for this document
+
+    const res = await completeRoute.handler(
+      createMockRequest('/upload/complete', { method: 'POST', body: completeBody({ file_name: 'IMG_7484.HEIC', mime_type: '' }) }),
+      buildCtx(mock.supabase),
+    )
+    expect(res.status).toBe(200)
+    expect(vi.mocked(completePendingDocumentUpload).mock.calls[0].slice(4, 6)).toEqual(['IMG_7484.HEIC', 'image/heic'])
+  })
+
   it('is idempotent: a second complete returns the inbox item that already exists', async () => {
     const mock = createQueuedMockSupabase()
     mock.enqueue({
@@ -371,11 +401,15 @@ describe('POST /upload/complete (signed direct-to-storage upload)', () => {
     expect(body.error.message).toContain('Ladda upp filen igen')
   })
 
-  it("answers 400 with the document service's authored Swedish sentence on a magic-byte mismatch", async () => {
-    const verdict =
-      'Filinnehållet matchar inte den angivna filtypen (förväntade application/pdf, hittade image/png).'
+  it("answers 400 in the registry's words on content that is no document, never in the service's own", async () => {
     vi.mocked(completePendingDocumentUpload).mockRejectedValueOnce(
-      Object.assign(new Error(verdict), { code: 'DOC_UPLOAD_INVALID_CONTENT', messageSv: verdict }),
+      Object.assign(
+        new Error(
+          'Filinnehållet kunde inte verifieras som application/pdf. Filen verkar vara skadad eller inte en riktig binärfil: ' +
+            'vid uppladdning via API, kontrollera att file_content_base64 är base64-kodade råbytes, inte en textrepresentation.',
+        ),
+        { code: 'DOC_UPLOAD_INVALID_CONTENT' },
+      ),
     )
     const mock = createQueuedMockSupabase()
     mock.enqueue({ data: null })
@@ -388,8 +422,10 @@ describe('POST /upload/complete (signed direct-to-storage upload)', () => {
 
     expect(status).toBe(400)
     expect(body.error.code).toBe('DOC_UPLOAD_INVALID_CONTENT')
-    expect(body.error.message).toBe(verdict)
+    expect(body.error.message).toBe(getErrorEntry('DOC_UPLOAD_INVALID_CONTENT')!.message_sv)
+    expect(body.error.message).toContain('spara den som PDF, JPG eller PNG')
     expect(body.error.message_en).toContain('could not be read')
+    expect(JSON.stringify(body)).not.toContain('file_content_base64')
     expect(processArchivedDocument).not.toHaveBeenCalled()
   })
 

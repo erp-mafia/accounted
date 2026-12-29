@@ -17,6 +17,8 @@ const BookSchema = z.object({ reviewToken: z.uuid() }).strict()
  * `previous_year_booked` says the year before holds bokföring again (it was
  * imported anew after the undo that raised the review): the year's IB follows
  * it, so the dialog offers no booking and POST refuses one (PH 193).
+ * `booked_difference` names the verifikat that already holds a part of the
+ * file's IB; the lines are the rest of it.
  */
 export const GET = withRouteContext<Params>('period.opening_balance.sie_file', async (_request, ctx, { params }) => {
   const { id } = await params
@@ -45,6 +47,7 @@ export const GET = withRouteContext<Params>('period.opening_balance.sie_file', a
       total_debit: file?.totalDebit ?? 0,
       total_credit: file?.totalCredit ?? 0,
       previous_year_booked: previousYearBooked,
+      booked_difference: file?.bookedDifference ?? null,
     },
   })
 })
@@ -87,9 +90,15 @@ export const POST = withRouteContext<Params>(
     if (!file) return errorResponseFromCode('OB_SIE_FILE_MISSING', ctx.log, { requestId: ctx.requestId })
 
     const log = ctx.log.child({ fiscalPeriodId: id, sieImportId: file.importId })
+    const description = `Ingående balanser från SIE-filen ${file.filename}`.trim()
     const outcome = await setOpeningBalances(
       { supabase: ctx.supabase, companyId: ctx.companyId!, userId: ctx.user.id, log },
-      { fiscal_period_id: id, lines: file.lines, description: `Ingående balanser från SIE-filen ${file.filename}`.trim() },
+      {
+        fiscal_period_id: id,
+        lines: file.lines,
+        description: file.bookedDifference
+          ? `${description}, utom det som är bokfört med verifikation ${file.bookedDifference.voucher}` : description,
+      },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, ctx.requestId)
     if (outcome.dryRun) throw new Error('unreachable: no dry run on the dashboard')

@@ -31,6 +31,7 @@ import {
 } from './structured-errors'
 import { matchSiAfterStornoMessages } from './match-si-after-storno'
 import { bankRowAlreadyBookedMessages } from './match-si-tx-already-booked'
+import { PROPOSALS_PLACE } from '@/lib/pending-operations/proposals-place'
 import { agiIncompleteDataMessages } from '@/lib/salary/agi/missing-company-data'
 import { peppolRefusalMessages } from '@/lib/invoices/peppol-refusal-code'
 import {
@@ -505,7 +506,7 @@ export function getStructuredError(
     remediation = {
       ...remediation,
       description: options.attemptedScope === 'pending_operations:approve'
-        ? 'This connection cannot approve or reject agent proposals: it was made without the "pending_operations:approve" scope (Godkänn). The user approves or rejects them in Accounted under Att göra > Att godkänna (/pending). To let the agent approve in chat, the user disconnects under Agenter > Koppla en agent (/settings/api) and connects again with Godkänn ticked.'
+        ? `This connection cannot approve or reject agent proposals: it was made without the "pending_operations:approve" scope (Godkänn). The user approves or rejects them in Accounted under ${PROPOSALS_PLACE}, or at /pending. To let the agent approve in chat, the user disconnects under Agenter > Koppla en agent (/settings/api) and connects again with Godkänn ticked.`
         : `The current API key does not have the "${options.attemptedScope}" scope. Mint a new key with that scope or add it to the existing key in API settings.`,
     }
   }
@@ -934,7 +935,14 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
     return { code: err.code, details: deferralPeriodPastDetails(err) }
   }
   if (err instanceof BookkeepingDatabaseError) {
-    return { code: err.code, details: { operation: err.operation, ...(err.pgCode ? { pgCode: err.pgCode } : {}) } }
+    return {
+      code: err.code,
+      details: {
+        operation: err.operation,
+        ...(err.pgCode ? { pgCode: err.pgCode } : {}),
+        ...(err.postedEntryId ? { journal_entry_id: err.postedEntryId } : {}),
+      },
+    }
   }
   // A typed bookkeeping error answers as itself. The arms above add what a
   // class carries beside its code; one that carries nothing

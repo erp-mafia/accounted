@@ -69,6 +69,7 @@ import {
 } from '@/lib/vat/supplier-invoice-line-checks'
 import { allocateDocumentVat, type DocumentRateVat } from '@/lib/vat/document-vat'
 import {
+  groupExpenseBuckets,
   rateForStoredRowVat,
   reverseChargeDeductionRowConflict,
   reverseChargeDeductionShareOf,
@@ -81,8 +82,10 @@ import {
   copyReleasedUnderlag,
   documentForRegistration,
 } from '@/lib/supplier-invoices/released-underlag'
+import { keptInvoiceAnswer, type KeptInvoice } from '@/lib/supplier-invoices/kept-invoice'
 import { parseEntityType } from '@/lib/company/entity-type'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { extractBookkeepingDetails } from '@/lib/errors/get-structured-error'
 import type { SiCreateInvalidInputReason } from '@/lib/errors/structured-errors'
 import { INBOX_ITEM_DOCUMENT_HOLD, itemStage, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import {
@@ -902,6 +905,15 @@ export async function createSupplierInvoice(
       if (employeeError) return { ok: false, code: 'SI_CREATE_FAILED', error: employeeError, details: { step: 'employee' } }
       if (!employee) return { ok: false, code: 'EMPLOYEE_NOT_FOUND' }
     }
+    // For the same reason: the utlägg credits this account itself, so the
+    // claims writer refuses another row on it (planExpenseClaim). Netted as
+    // the verifikat's rows are, where an empty row, or two that cancel out,
+    // book nothing.
+    const account = resolveExpenseLiabilityAccount(entityType, body.employee_id ? 'employee' : 'owner')
+    const rows = groupExpenseBuckets(items, (item) => item.account_number, (item) => item.line_total, defaultDimensions)
+    if (rows.some((row) => row.account === account && roundOre(row.amount) !== 0)) {
+      return privatelyPaidClaimFailure({ ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account }, body.invoice_date)
+    }
   }
 
   // Resolve the exchange rate BEFORE the arrival-number sequence is touched:
@@ -1138,6 +1150,21 @@ export async function createSupplierInvoice(
   }
 
   const invoiceId = invoice.id as string
+  // The invoice as the answer names it, should it have to stay.
+  const leftBehind: KeptInvoice = { id: invoiceId, number: invoice.supplier_invoice_number as string | null, selfBilled, paidPrivately }
+  // Nothing is booked: the invoice goes and the failure is the answer, or it
+  // could not be deleted and is named.
+  const takenOut = async (reason: string, failure: CreateSupplierInvoiceFailure, kept = leftBehind): Promise<CreateSupplierInvoiceFailure> => {
+    if (await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, reason)) return failure
+    // An utlägg's own refusal (its accounts, its fiscal year, a claim that is kept) keeps its code and sentence, and
+    // names the invoice in details only. SI_CREATE_FAILED says that there is no invoice: the kept answer replaces it.
+    if (paidPrivately) {
+      const { code, details } = failure.error ? extractBookkeepingDetails(failure.error) : failure
+      const answer = code === 'SI_CREATE_FAILED' ? keptInvoiceAnswer(kept) : { ...failure, error: undefined, code }
+      return { ...answer, details: { ...(details as Record<string, unknown> | undefined), supplier_invoice_id: invoiceId } }
+    }
+    return (await keptInvoiceFailure(ctx, 'standing', kept, copyUnderlag ? documentId : null)) ?? failure
+  }
   // A row that deducts all of its moms leaves reverse_charge_deduction_share
   // out (the column's NULL): an insert names the column only when a share
   // is stored, so a release whose migration is still on its way registers
@@ -1153,12 +1180,11 @@ export async function createSupplierInvoice(
     .select('id, sort_order')
   if (itemsError) {
     // Nothing is booked yet: remove the parent instead of leaving an orphan.
-    await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, 'items_insert')
-    return {
+    return takenOut('items_insert', {
       ok: false,
       code: 'SI_CREATE_FAILED',
       details: { reason: getUserErrorMessage(itemsError), step: 'items_insert' },
-    }
+    }, { ...leftBehind, withoutRows: true })
   }
 
   let registrationJournalEntryId: string | null = null
@@ -1202,14 +1228,13 @@ export async function createSupplierInvoice(
     } catch (err) {
       // The claims service removes its own claim row before rethrowing; the
       // invoice row is ours to remove.
-      await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, 'expense_claim')
-      if (isBookkeepingError(err)) return { ok: false, code: 'SI_CREATE_FAILED', error: err }
+      if (isBookkeepingError(err)) return takenOut('expense_claim', { ok: false, code: 'SI_CREATE_FAILED', error: err })
       log.error('failed to book privately paid supplier invoice as utlägg', err as Error, { invoiceId })
-      return {
+      return takenOut('expense_claim', {
         ok: false,
         code: 'SI_CREATE_FAILED',
         details: { reason: err instanceof Error ? getUserErrorMessage(err) : 'unknown', step: 'expense_claim' },
-      }
+      })
     }
 
     if (!('claim' in claimResult)) {
@@ -1221,16 +1246,15 @@ export async function createSupplierInvoice(
         })
         return {
           ok: false,
-          code: 'SI_CREATE_FAILED',
-          details: { reason: claimResult.detail ?? claimResult.code, step: 'expense_claim_link' },
+          code: 'EXPENSE_CLAIM_LINK_FAILED',
+          details: { reason: claimResult.detail ?? claimResult.code, step: 'expense_claim_link', supplier_invoice_id: invoiceId },
         }
       }
-      await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, 'expense_claim')
       const failure = privatelyPaidClaimFailure(claimResult, body.invoice_date)
       if (failure.code === 'SI_CREATE_FAILED') {
         log.error('expense claim registration failed', new Error(claimResult.detail ?? claimResult.code), { invoiceId })
       }
-      return failure
+      return takenOut('expense_claim', failure)
     }
 
     const claim = claimResult.claim
@@ -1309,18 +1333,15 @@ export async function createSupplierInvoice(
         // Returned null ONLY when no fiscal period covers invoice_date, before
         // anything was posted. A row without its registration verifikat
         // would understate 2440 and 2641, so remove it.
-        await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, 'no_fiscal_period')
-        return { ok: false, code: 'SI_CREATE_NO_FISCAL_PERIOD', details: { invoice_date: body.invoice_date } }
+        return await takenOut('no_fiscal_period', { ok: false, code: 'SI_CREATE_NO_FISCAL_PERIOD', details: { invoice_date: body.invoice_date } })
       }
       entryId = journalEntry.id
     } catch (err) {
       const undone = await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry')
-      if (documentId && copyUnderlag && (undone === 'unread' || undone === 'standing')) {
-        await copyUnderlagForKeptInvoice(ctx, documentId, invoiceId)
-      }
-      if (undone === 'unread') {
+      const kept = await keptInvoiceFailure(ctx, undone, leftBehind, copyUnderlag ? documentId : null)
+      if (kept) {
         log.error('registration failed and could not be undone; the invoice is kept', err as Error, { invoiceId })
-        return { ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: invoiceId } }
+        return kept
       }
       if (isBookkeepingError(err)) return { ok: false, code: 'SI_CREATE_FAILED', error: err }
       log.error('failed to create registration journal entry', err as Error, { invoiceId })
@@ -1351,8 +1372,9 @@ export async function createSupplierInvoice(
         invoiceId,
         journalEntryId: entryId,
       })
-      await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry_link', { knownEntryId: entryId })
-      return { ok: false, code: 'SI_CREATE_FAILED', details: { step: 'registration_journal_entry_link' } }
+      const undone = await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry_link', { knownEntryId: entryId })
+      return await keptInvoiceFailure(ctx, undone, leftBehind, copyUnderlag ? documentId : null)
+        ?? { ok: false, code: 'SI_CREATE_FAILED', details: { step: 'registration_journal_entry_link' } }
     }
     registrationJournalEntryId = entryId
 
@@ -1592,6 +1614,9 @@ function privatelyPaidClaimFailure(
   }
   // An earlier utlägg of the item stands unlinked: named, so it is linked or reversed rather than booked again.
   if (failure.code === 'VOUCHER_POSTED_NOT_LINKED') return { ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: failure.details }
+  if (failure.code === 'LINE_ON_LIABILITY_ACCOUNT') {
+    return { ok: false, code: 'EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT', details: { account: failure.account } }
+  }
   // The claim is kept, and says itself how it is finished. Its verifikat names the claim, never this invoice.
   if (failure.code === 'KEPT_UNREAD') return { ok: false, code: 'EXPENSE_CLAIM_KEPT_UNREAD', details: { expense_claim_id: failure.claimId } }
   if (failure.code === 'INVALID_LINES') {
@@ -1759,46 +1784,63 @@ async function duplicateOrInsertFailure(
 }
 
 /**
- * The own copy of a released underlag for an invoice that undoFailedRegistration
- * kept. The original stays on the credited verifikat, so without the copy
- * neither Bokför nor the nightly sweep has a document to put on the new one.
- * Best effort: the registration has failed already, and the answer is about that.
+ * The answer for an invoice that undoFailedRegistration left in the register,
+ * booked or not (keptInvoiceAnswer); null when it is gone or reversed.
+ *
+ * A released underlag stays on the credited verifikat, so the kept invoice
+ * gets a copy of its own: without it neither Bokför nor the nightly sweep has
+ * a document to put on the new verifikat. One without rows is never booked,
+ * and gets none. Best effort, the answer is about the registration.
  */
-export async function copyUnderlagForKeptInvoice(
+export async function keptInvoiceFailure(
   ctx: CreateSupplierInvoiceContext,
-  sourceDocumentId: string,
-  supplierInvoiceId: string,
-): Promise<void> {
-  try {
-    await copyReleasedUnderlag(ctx.supabase, ctx.companyId, ctx.userId, { sourceDocumentId, supplierInvoiceId, journalEntryId: null })
-  } catch (err) {
-    ctx.log.warn('kept supplier invoice got no copy of its released underlag', {
-      documentId: sourceDocumentId,
-      invoiceId: supplierInvoiceId,
-      error: err instanceof Error ? err.message : String(err),
-    })
+  undone: Awaited<ReturnType<typeof undoFailedRegistration>>,
+  kept: KeptInvoice,
+  releasedDocumentId: string | null | undefined,
+) {
+  if (undone !== 'unread' && undone !== 'standing') return null
+  if (releasedDocumentId && !kept.withoutRows) {
+    try {
+      await copyReleasedUnderlag(ctx.supabase, ctx.companyId, ctx.userId, {
+        sourceDocumentId: releasedDocumentId, supplierInvoiceId: kept.id, journalEntryId: null,
+      })
+    } catch (err) {
+      ctx.log.warn('kept supplier invoice got no copy of its released underlag', {
+        documentId: releasedDocumentId,
+        invoiceId: kept.id,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
   }
+  return keptInvoiceAnswer(kept)
 }
 
-/** Remove an invoice that never reached the books (no verifikat exists). */
-async function hardDeleteSupplierInvoice(
+/**
+ * Remove an invoice that never reached the books (no verifikat exists). False
+ * when it is still there: the delete was refused, or it took no row, which row
+ * security answers without an error once the person has made another company
+ * active in another tab.
+ */
+export async function hardDeleteSupplierInvoice(
   supabase: SupabaseClient,
   companyId: string,
   invoiceId: string,
   log: Logger,
   reason: string,
-): Promise<void> {
+): Promise<boolean> {
   // Its rows go with it (ON DELETE CASCADE): a refused delete keeps them.
-  const { error } = await supabase
+  const { data: deleted, error } = await supabase
     .from('supplier_invoices')
     .delete()
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-  if (error) {
-    log.error('supplier invoice rollback failed, orphan row', error, { invoiceId, rollbackReason: reason })
-  } else {
-    log.warn('supplier invoice rolled back (nothing was booked)', { invoiceId, rollbackReason: reason })
+    .select('id')
+  if (error || deleted?.length === 0) {
+    log.error('supplier invoice rollback failed, orphan row', error ?? undefined, { invoiceId, rollbackReason: reason })
+    return false
   }
+  log.warn('supplier invoice rolled back (nothing was booked)', { invoiceId, rollbackReason: reason })
+  return true
 }
 
 /**
@@ -1812,7 +1854,8 @@ async function hardDeleteSupplierInvoice(
  * `reversed` invoice). The answer says what became of the invoice: 'unread'
  * when the books could not be asked, so it is kept as it was written and the
  * caller says so, and 'standing' when the storno failed, or the invoice could
- * not be marked after it, so it is kept for whoever reconciles the two.
+ * not be marked after it, so it is kept for whoever reconciles the two, or
+ * when an unbooked invoice could not be deleted.
  */
 export async function undoFailedRegistration(
   ctx: CreateSupplierInvoiceContext,
@@ -1822,8 +1865,8 @@ export async function undoFailedRegistration(
   reason: string,
   options: {
     knownEntryId?: string
-    /** How the caller takes the unbooked invoice out again, when more than its row is undone. */
-    remove?: () => Promise<void>
+    /** How the caller takes the unbooked invoice out again, when more than its row is undone. False when it is still there. */
+    remove?: () => Promise<boolean>
   } = {},
 ): Promise<'removed' | 'reversed' | 'standing' | 'unread'> {
   const { supabase, companyId, userId, log } = ctx
@@ -1853,9 +1896,8 @@ export async function undoFailedRegistration(
   }
 
   if (!entryId) {
-    if (options.remove) await options.remove()
-    else await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, reason)
-    return 'removed'
+    const removed = await (options.remove?.() ?? hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, reason))
+    return removed ? 'removed' : 'standing'
   }
 
   try {
@@ -1890,13 +1932,15 @@ export async function undoFailedRegistration(
     }
     log.warn('storno of the registration entry landed although it threw', { invoiceId, journalEntryId: entryId })
   }
-  const { error } = await supabase
+  // No row marked is an invoice that stands (hardDeleteSupplierInvoice says when).
+  const { data: marked, error } = await supabase
     .from('supplier_invoices')
     .update({ status: 'reversed', reversed_at: new Date().toISOString() })
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-  if (error) {
-    log.error('supplier invoice soft-rollback failed, manual reconciliation required', error, {
+    .select('id')
+  if (error || marked?.length === 0) {
+    log.error('supplier invoice soft-rollback failed, manual reconciliation required', error ?? undefined, {
       invoiceId,
       rollbackReason: reason,
     })

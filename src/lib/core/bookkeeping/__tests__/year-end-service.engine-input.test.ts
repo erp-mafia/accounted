@@ -47,7 +47,7 @@ vi.mock('@/lib/bookkeeping/engine', async (importOriginal) => ({
 vi.mock('@/lib/reports/trial-balance', () => ({ generateTrialBalance: vi.fn() }))
 vi.mock('@/lib/reports/continuity-check', () => ({ validateBalanceContinuity: vi.fn() }))
 vi.mock('@/lib/bookkeeping/currency-revaluation', () => ({
-  previewCurrencyRevaluation: vi.fn(async () => ({ items: [], lines: [], closingRates: {}, totalGain: 0, totalLoss: 0, netEffect: 0 })),
+  previewCurrencyRevaluation: vi.fn(async () => ({ items: [], lines: [], closingRates: {}, totalGain: 0, totalLoss: 0, netEffect: 0, missingClosingRates: [] })),
   executeCurrencyRevaluation: vi.fn(async () => null),
   syncCurrencyRevaluationReversals: vi.fn(async () => ({ posted: [], stornoed: [] })),
 }))

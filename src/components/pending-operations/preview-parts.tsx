@@ -145,7 +145,7 @@ export function factLabelText(label: FactLabel, t: T): string {
   return typeof label === 'string' ? label : t(label.key)
 }
 
-function factValueNode(value: FactValue, t: T): ReactNode {
+export function factValueText(value: FactValue, t: T): string {
   switch (value.kind) {
     case 'money':
       return value.amount === null ? '-' : formatCurrency(value.amount, value.currency)
@@ -176,7 +176,7 @@ export function FactRows({ groups, totalsFrom = 1 }: { groups: FactRow[][]; tota
                 strong={fact.strong}
                 alignEnd={index >= totalsFrom && fact.value.kind === 'money'}
               >
-                {factValueNode(fact.value, t)}
+                {factValueText(fact.value, t)}
               </Fact>
             ))}
           </FactList>

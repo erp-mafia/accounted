@@ -13,9 +13,11 @@
 import { exceedsFiscalYearCap, monthsBetween } from '@/lib/bookkeeping/validate-period-duration'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
+import { suggestVatTreatment } from '@/lib/vat/account-vat-treatment'
 import {
   describeObjectBalancePlan,
   planObjectBalances,
+  REGISTRY_NAME_MAX,
   SIE_DEFAULT_ACCUMULATING_DIMENSIONS,
 } from './sie-object-balances'
 import type {
@@ -301,6 +303,10 @@ function leapYearFebruaryEnd(end: string): string | null {
 /**
  * Parse a quoted string field from SIE
  * Handles: "value" or value
+ *
+ * Every field may be quoted, numbers and dates included (SIE 4C, 5.7), so every
+ * field is read through this: compared or parsed raw, "1930" is another account
+ * than 1930, and a year index in quotes is no year.
  */
 function parseStringField(field: string): string {
   if (!field) return ''
@@ -437,6 +443,53 @@ function addIssue(
   details?: Pick<ParseIssue, 'code' | 'account' | 'yearIndex'>
 ): void {
   issues.push({ severity, line, message, tag, ...details })
+}
+
+/**
+ * A #KONTO row that gives an account a second name. The number is the account
+ * and the name its label, so the first name stands, as when several years'
+ * files are merged: a program that writes out the whole BAS chart names 2087
+ * twice, as BAS does (Bunden överkursfond, Insatsemission). Names that do not
+ * give the same momskod are a real conflict, because the momskod proposed for
+ * an account is read from its name. The account is marked, so that the mapping
+ * step asks and the order of the rows does not decide which ruta it reaches.
+ */
+function addSecondName(issues: ParseIssue[], line: number, tag: string, account: SIEAccount, name: string): void {
+  const first = suggestVatTreatment(account.number, account.name)
+  const second = suggestVatTreatment(account.number, name)
+  const differ = first?.treatment !== second?.treatment || first?.rate !== second?.rate
+  if (differ) account.momskodInDoubt = true
+  addIssue(
+    issues,
+    'warning',
+    line,
+    `Konto ${account.number} heter redan "${account.name}" i filen. Namnet "${name}" på den här raden används inte. ` +
+      (differ
+        ? 'Beloppen påverkas inte, men momsen kan bero på vilket namn som stämmer. Kontrollera kontots momskod.'
+        : 'Beloppen påverkas inte.'),
+    tag
+  )
+}
+
+/**
+ * A dimension's or an object's name as the registry can hold it. SIE sets no
+ * length, the registry does (REGISTRY_NAME_MAX), and one longer name stopped
+ * the whole import. The code is what the lines carry, so the name is cut and
+ * the preview says so. Counted in characters, as the database counts.
+ */
+function registryName(issues: ParseIssue[], line: number, tag: string, what: string, name: string, max: number): string {
+  const characters = [...name]
+  if (characters.length <= max) return name
+  const kept = characters.slice(0, max).join('')
+  addIssue(
+    issues,
+    'warning',
+    line,
+    `Namnet på ${what} är ${characters.length} tecken långt, och högst ${max} får plats. Det kortas till "${kept}". ` +
+      'Koden och beloppen påverkas inte.',
+    tag
+  )
+  return kept
 }
 
 /** Keep preview tolerant without turning damaged financial records into zero. */
@@ -608,6 +661,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
   }
 
   const accounts: SIEAccount[] = []
+  const accountsByNumber = new Map<string, SIEAccount>()
   const openingBalances: SIEBalance[] = []
   const closingBalances: SIEBalance[] = []
   const resultBalances: SIEBalance[] = []
@@ -688,7 +742,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
     try {
       switch (tag) {
         case 'FLAGGA':
-          header.flagga = parseInt(fields[1], 10) || 0
+          header.flagga = parseInt(parseStringField(fields[1]), 10) || 0
           break
 
         case 'FORMAT':
@@ -696,9 +750,9 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           break
 
         case 'SIETYP':
-          header.sieType = parseInt(fields[1], 10) as SIEType
+          header.sieType = parseInt(parseStringField(fields[1]), 10) as SIEType
           if (![1, 2, 3, 4].includes(header.sieType)) {
-            addIssue(issues, 'warning', lineNum, `Okänd SIE-typ: ${fields[1]}. Filen tolkas som SIE4.`, tag)
+            addIssue(issues, 'warning', lineNum, `Okänd SIE-typ: ${parseStringField(fields[1])}. Filen tolkas som SIE4.`, tag)
             header.sieType = 4
           }
           break
@@ -710,7 +764,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'GEN':
           if (fields[1]) {
-            header.generatedDate = parseSIEDateString(fields[1])
+            header.generatedDate = parseSIEDateString(parseStringField(fields[1]))
           }
           break
 
@@ -750,9 +804,9 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           // the current year (#RAR 0) with a precise Swedish error that needs
           // the real dates, and dropping the record here would degrade that
           // message to "no fiscal year defined".
-          const yearIndex = parseInt(fields[1], 10)
-          const start = parseSIEDateString(fields[2])
-          const statedEnd = parseSIEDateString(fields[3])
+          const yearIndex = parseInt(parseStringField(fields[1]), 10)
+          const start = parseSIEDateString(parseStringField(fields[2]))
+          const statedEnd = parseSIEDateString(parseStringField(fields[3]))
 
           if (!Number.isInteger(yearIndex)) {
             addIssue(issues, 'warning', lineNum, `Ogiltigt årsindex i #RAR: "${fields[1] ?? ''}"`, tag)
@@ -803,11 +857,21 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'KONTO': {
           // #KONTO number "name"
-          const number = fields[1]
+          const number = parseStringField(fields[1])
           const name = parseStringField(fields[2])
 
           if (number && name) {
-            accounts.push({ number, name })
+            // A number named again is the same account, not another one.
+            const named = accountsByNumber.get(number)
+            if (!named) {
+              const account: SIEAccount = { number, name }
+              accounts.push(account)
+              accountsByNumber.set(number, account)
+            } else if (!named.name.trim()) {
+              named.name = name
+            } else if (name.trim() && name.trim() !== named.name.trim()) {
+              addSecondName(issues, lineNum, tag, named, name)
+            }
           } else {
             addIssue(issues, 'warning', lineNum, 'Invalid account definition', tag)
           }
@@ -816,14 +880,12 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'SRU': {
           // #SRU accountNumber sruCode
-          const accountNum = fields[1]
-          const sruCode = fields[2]
-          const account = accounts.find((a) => a.number === accountNum)
-          if (account) {
+          const accountNum = parseStringField(fields[1])
+          const sruCode = parseStringField(fields[2])
+          const account = accountsByNumber.get(accountNum)
+          if (account && sruCode) {
             account.sruCode = sruCode
-            // Some programs quote the code ("7241").
-            const code = parseStringField(sruCode)
-            if (code) (account.sruCodes ??= []).push(code)
+            ;(account.sruCodes ??= []).push(sruCode)
           }
           break
         }
@@ -832,9 +894,9 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           // #KTYP accountNumber type
           // Bollbok 2025 writes the type unquoted (T), Bollbok 2026 writes it
           // quoted ("T"). parseStringField strips the quotes in both cases.
-          const accountNum = fields[1]
+          const accountNum = parseStringField(fields[1])
           const accountType = parseStringField(fields[2])
-          const account = accounts.find((a) => a.number === accountNum)
+          const account = accountsByNumber.get(accountNum)
           if (account) {
             account.accountType = accountType
           }
@@ -843,8 +905,8 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'IB': {
           // #IB yearIndex accountNumber amount [quantity]
-          const yearIndex = parseInt(fields[1], 10)
-          const account = fields[2]
+          const yearIndex = parseInt(parseStringField(fields[1]), 10)
+          const account = parseStringField(fields[2])
           const amount = parseAmountField(fields[3], tag, issues, lineNum, account, yearIndex)
           if (amount === null) break
           const quantity = fields[4] ? parseNumberField(fields[4]) : undefined
@@ -857,8 +919,8 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'UB': {
           // #UB yearIndex accountNumber amount [quantity]
-          const yearIndex = parseInt(fields[1], 10)
-          const account = fields[2]
+          const yearIndex = parseInt(parseStringField(fields[1]), 10)
+          const account = parseStringField(fields[2])
           const amount = parseAmountField(fields[3], tag, issues, lineNum, account, yearIndex)
           if (amount === null) break
           const quantity = fields[4] ? parseNumberField(fields[4]) : undefined
@@ -871,8 +933,8 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'RES': {
           // #RES yearIndex accountNumber amount [quantity]
-          const yearIndex = parseInt(fields[1], 10)
-          const account = fields[2]
+          const yearIndex = parseInt(parseStringField(fields[1]), 10)
+          const account = parseStringField(fields[2])
           const amount = parseAmountField(fields[3], tag, issues, lineNum, account, yearIndex)
           if (amount === null) break
           const quantity = fields[4] ? parseNumberField(fields[4]) : undefined
@@ -1047,7 +1109,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           const dimNo = parseInt(parseStringField(fields[1]), 10)
           const name = parseStringField(fields[2])
           if (!isNaN(dimNo) && dimNo >= 1) {
-            dimensions.push({ sieDimNo: dimNo, name: name || '' })
+            dimensions.push({ sieDimNo: dimNo, name: registryName(issues, lineNum, tag, `dimension ${dimNo}`, name, REGISTRY_NAME_MAX.dimension) })
           } else {
             addIssue(issues, 'warning', lineNum, 'Ogiltig dimensionsdefinition: numret kunde inte tolkas', tag)
           }
@@ -1060,7 +1122,11 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           const name = parseStringField(fields[2])
           const parent = parseInt(parseStringField(fields[3]), 10)
           if (!isNaN(dimNo) && dimNo >= 1 && !isNaN(parent) && parent >= 1) {
-            dimensions.push({ sieDimNo: dimNo, name: name || '', parentSieDimNo: parent })
+            dimensions.push({
+              sieDimNo: dimNo,
+              name: registryName(issues, lineNum, tag, `dimension ${dimNo}`, name, REGISTRY_NAME_MAX.dimension),
+              parentSieDimNo: parent,
+            })
           } else {
             addIssue(issues, 'warning', lineNum, 'Ogiltig underdimension: nummer eller överdimension kunde inte tolkas', tag)
           }
@@ -1073,7 +1139,11 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           const code = parseStringField(fields[2]).trim()
           const name = parseStringField(fields[3])
           if (!isNaN(dimNo) && dimNo >= 1 && code) {
-            dimensionValues.push({ sieDimNo: dimNo, code, name: name || code })
+            dimensionValues.push({
+              sieDimNo: dimNo,
+              code,
+              name: registryName(issues, lineNum, tag, `objekt ${code} i dimension ${dimNo}`, name, REGISTRY_NAME_MAX.value) || code,
+            })
           } else {
             addIssue(issues, 'warning', lineNum, 'Ogiltigt objekt: dimension eller kod kunde inte tolkas', tag)
           }

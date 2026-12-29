@@ -792,12 +792,18 @@ describe('deriveAbsenceLineItems: short_leave_rate = annual_hourly', () => {
 describe('deriveAbsenceLineItems: long_leave = calendar_after_five_workdays', () => {
   const calendar = policy({ long_leave: 'calendar_after_five_workdays' })
 
-  it('requires a five-day schedule and a complete deviation window', () => {
-    const periodDays = weekdayRows('2037-07-27', '2037-07-31', 'parental')
-    expect(() =>
-      deriveAbsenceLineItems(baseInput({ periodDays, periodStart: '2037-07-01', periodEnd: '2037-07-31', workdaysPerWeek: 4, calculationPolicy: calendar })),
-    ).toThrow('femdagarsvecka')
-    expect(() => deriveAbsenceLineItems(baseInput({ periodDays, calculationPolicy: calendar }))).toThrow('avvikelseperiod')
+  it('requires a five-day schedule for leave longer than five working days, and a complete deviation window', () => {
+    const shortWeek = { periodStart: '2037-07-01', periodEnd: '2037-07-31', workdaysPerWeek: 4, dailyDivisor: 17.33, calculationPolicy: calendar }
+    const long = weekdayRows('2037-07-20', '2037-07-31', 'parental')
+    expect(() => deriveAbsenceLineItems(baseInput({ ...shortWeek, periodDays: long }))).toThrow(AbsenceInputError)
+    expect(() => deriveAbsenceLineItems(baseInput({ ...shortWeek, periodDays: long }))).toThrow('femdagarsvecka')
+    // Nothing to deduct from: no convention prices anything.
+    expect(deriveAbsenceLineItems(baseInput({ ...shortWeek, periodDays: long, monthlySalary: 0 })).lineItems.map(li => Math.abs(li.amount))).toEqual([0])
+    const short = weekdayRows('2037-07-27', '2037-07-31', 'parental')
+    expect(deriveAbsenceLineItems(baseInput({ ...shortWeek, periodDays: short }))).toEqual(
+      deriveAbsenceLineItems(baseInput({ ...shortWeek, periodDays: short, calculationPolicy: undefined })),
+    )
+    expect(() => deriveAbsenceLineItems(baseInput({ periodDays: short, calculationPolicy: calendar }))).toThrow('avvikelseperiod')
   })
 
   it('judges the five-day threshold with the surrounding context, and leave_context caps it at the window end', () => {
@@ -1043,6 +1049,28 @@ describe('calculateParentalLeaveDeduction', () => {
 // ============================================================
 
 describe('deriveAbsenceLineItems: hourly pay', () => {
+  it('counts the first day of a sjuklöneperiod that pays more than its karensavdrag', () => {
+    const periodDays = ['2026-04-27', '2026-04-28'].map((date): AbsenceDay => ({ absence_date: date, absence_type: 'sick', hours: 8 }))
+    const result = deriveAbsenceLineItems(baseInput({ salaryType: 'hourly', hourlyRate: 200, hoursPerWeek: 40, periodDays }))
+    expect(result.sickPayDates).toEqual(['2026-04-27', '2026-04-28'])
+  })
+
+  it('names the sick days the employer pays for: day 1-14 of each sjuklöneperiod', () => {
+    const sick = (date: string): AbsenceDay => ({ absence_date: date, absence_type: 'sick', hours: 8 })
+    const result = deriveAbsenceLineItems(
+      baseInput({
+        salaryType: 'hourly',
+        hourlyRate: 200,
+        hoursPerWeek: 40,
+        periodDays: [sick('2026-04-14'), sick('2026-04-15'), sick('2026-04-27'), { absence_date: '2026-04-28', absence_type: 'vab', hours: 8 }],
+        lookbackSickDates: Array.from({ length: 13 }, (_, i) => `2026-04-${String(i + 1).padStart(2, '0')}`),
+      }),
+    )
+    // 14 April is day 14, 15 April day 15; 27 April begins a new sjuklöneperiod.
+    // Its karensavdrag takes all of that one day.
+    expect(result.sickPayDates).toEqual(['2026-04-14'])
+  })
+
   /** An hourly employee at 200 kr/h on a 40 h, five-day week. */
   const hourlyInput = (over: Partial<DeriveInput> = {}): DeriveInput =>
     baseInput({

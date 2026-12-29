@@ -98,7 +98,8 @@ export interface DeclaredAvgifterRow {
   rate: number
   /**
    * DB avgifter_category ('standard' | 'reduced_65plus' | 'youth' |
-   * 'vaxa_stod' | 'exempt' | 'sports_compensation'), or null for legacy rows calculated before the
+   * 'vaxa_stod' | 'exempt' | 'sports_compensation' |
+   * 'foreign_social_insurance'), or null for legacy rows calculated before the
    * column existed (resolved by the same rate heuristic the AGI uses).
    */
   category: string | null
@@ -170,8 +171,9 @@ export function reportingCategory(row: Pick<DeclaredAvgifterRow, 'rate' | 'categ
     // avgift; the explicit case only keeps the bucket label independent of
     // the rate heuristic.
     case 'exempt':
-    // Idrottsersättning (sports-compensation.ts): basis and rate 0.
+    // No underlag for avgifter (no-underlag-category.ts): basis and rate 0.
     case 'sports_compensation':
+    case 'foreign_social_insurance':
       return 'standard'
     default:
       return row.rate <= 0.1022 ? 'reduced65plus' : row.rate <= 0.2082 ? 'youth' : 'standard'

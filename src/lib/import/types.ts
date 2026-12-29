@@ -8,6 +8,7 @@
 import type { ChartPlan } from './chart-plan'
 import type { ImportNotice } from './notices'
 import type { Class9Year } from './sie-class9'
+import type { OpeningDifferenceBooking } from './sie-opening-difference'
 
 // SIE file types
 export type SIEType = 1 | 2 | 3 | 4
@@ -66,6 +67,8 @@ export interface SIEAccount {
   /** Every #SRU code the file gives the account, in file order: the format allows more than one. */
   sruCodes?: string[]
   accountType?: string             // #KTYP
+  /** The file names the account twice and the names do not give the same momskod: neither settles it. */
+  momskodInDoubt?: true
 }
 
 /**
@@ -204,7 +207,7 @@ export interface ParsedSIEFile {
   // Header info
   header: SIEHeader
 
-  // Chart of accounts
+  // Chart of accounts, one per number: a repeated #KONTO is the same account
   accounts: SIEAccount[]
 
   // Balances
@@ -328,6 +331,13 @@ export interface AccountMapping {
    * from the file and absent when there is none.
    */
   soldWithOutputVat?: true
+  /**
+   * The file names this account twice and the names do not give the same
+   * momskod, so the one read from sourceName is a question. A fact about the
+   * source account, set by prepareSIEPreviewMappings from the file and absent
+   * when there is none.
+   */
+  momskodInDoubt?: true
   /**
    * Whether the company's chart already holds an answer of its own about this
    * account's momskod (vatDecidedInChart): it carries one, or the account was
@@ -463,6 +473,13 @@ export interface ImportResultDetails {
    * accounts are then not in openingBalanceDifferences.
    */
   resultTransfer?: SIEResultTransfer
+
+  /**
+   * With openingBalanceSkipped: the verifikat that booked the difference
+   * from the file's #IB, as chosen at the import (sie-opening-difference.ts).
+   * What it booked is then not in openingBalanceDifferences.
+   */
+  openingBalanceBooked?: SIEBookedOpeningDifference
 
   /**
    * Non-latest fiscal years whose P&L doesn't net to zero - their result
@@ -726,6 +743,22 @@ export interface SIEResultTransfer {
   amount: number
 }
 
+/**
+ * The verifikat that booked the difference between what the year opens on in
+ * the books and the file's #IB (sie-opening-difference.ts).
+ */
+export interface SIEBookedOpeningDifference {
+  entryId: string
+  /** "M1" style. */
+  voucher: string
+  /** The verifikat's date: the fiscal year's first day. */
+  date: string
+  /** How many accounts it moves. */
+  accounts: number
+  /** The amount moved between them, positive. */
+  amount: number
+}
+
 /** An account where the file's own #IB 0 differs from its #UB -1: the source changed the opening balance without a voucher. */
 export interface SourceOpeningBalanceEdit {
   account: string
@@ -759,6 +792,16 @@ export interface OpeningBalanceContinuity {
   bookedOpeningBalance?: BookedOpeningBalance
   /** Only when carriedForward: the accounts where the books will differ from the file. */
   differences: OpeningBalanceDifference[]
+  /** Whether the import can book the differences when asked to, or why not. Absent when nothing differs. */
+  booking?: OpeningDifferenceBooking
+  /** With `already_moved`: the verifikat that already moved them ("A1" style), and its date. */
+  movedBy?: { voucher: string; date: string }
+  /**
+   * The import a replacement would take away has booked a difference
+   * (sie-opening-difference.ts): what differs is what the replacement would
+   * find. Verifikat added to the year as it stands find it booked.
+   */
+  bookedByReplacedImport?: true
   /**
    * The books open on the file's own #UB -1 on every account, so the file's
    * #IB is the side that is off (booksMatchFilePreviousYear). Absent: no.
@@ -823,6 +866,9 @@ export interface MigrationDocumentation {
   // The omföring of last year's result the file's #IB explained (a
   // continuation import, sie-result-transfer.ts). Absent when there was none.
   resultTransfer?: SIEResultTransfer
+  // The difference from the file's #IB, booked because the importer chose it
+  // (sie-opening-difference.ts). Absent when it was not.
+  openingBalanceBooked?: SIEBookedOpeningDifference
 
   // Voucher number mapping.
   // Per-voucher series is preserved from the source SIE file (e.g., Fortnox uses

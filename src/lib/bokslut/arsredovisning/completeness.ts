@@ -29,6 +29,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { signatureDate } from './signature-pages'
 import { agmDateIssues, parseIsoDate } from './agm-date-checks'
 import { isAuditorRole } from './workflow-schemas'
+import { COMPARISON_YEAR_MISSING_CODE } from './workflow-steps'
 import { holdsMissingMedelantal, MEDELANTAL_UNKNOWN_REASON } from '@/lib/salary/medelantal'
 
 function push(
@@ -293,6 +294,26 @@ function openYearIssues(
   return issues
 }
 
+/**
+ * The years of the flerårsöversikt the person stated (flerarsoversikt-years.ts).
+ * Said every time, as for the comparison figures below: the amounts are to be
+ * those of each year's own adopted report, and Accounted cannot check that.
+ */
+export function statedOverviewYearIssues(report: ArsredovisningData): AnnualReportComplianceIssue[] {
+  const years = report.forvaltningsberattelse.flerarsoversikt.filter((row) => row.stated).map((row) => row.year)
+  if (years.length === 0) return []
+  const issues: AnnualReportComplianceIssue[] = []
+  push(
+    issues,
+    'AR-OVERVIEW-STATED',
+    'warning',
+    'management_report',
+    `Beloppen för ${years.join(' och ')} i flerårsöversikten är inskrivna för hand. Stäm av dem mot den fastställda årsredovisningen för ${years.length === 1 ? 'det året' : 'varje år'}.`,
+    'Ändra eller ta bort ett inskrivet år under Flerårsöversikt.',
+  )
+  return issues
+}
+
 /** Where the stated comparison figures are changed, in the nine steps and on the one page. */
 const STATED_COMPARISON_REMEDIATION =
   'Ändra de angivna beloppen under Jämförelsetal, eller ta bort dem så att bokföringens belopp visas.'
@@ -386,6 +407,8 @@ export interface ValidateAnnualReportInput {
   todayIso?: string
   /** The aktiebok against the settings the aktiekapital note prints; absent when the form keeps no aktiebok. */
   shareRegister?: ShareCapitalReconciliation | null
+  /** The year before is not in Accounted though there was one (OverviewYearsState.previous_year_missing). */
+  previousYearMissing?: boolean
 }
 
 export function validateAnnualReportCompleteness(
@@ -502,6 +525,7 @@ export function validateAnnualReportCompleteness(
 
   issues.push(...openYearIssues(report, stage))
   issues.push(...statedComparisonIssues(report))
+  issues.push(...statedOverviewYearIssues(report))
   issues.push(...validateStatementIntegrity(report))
   if (
     report.previous_period &&
@@ -514,6 +538,20 @@ export function validateAnnualReportCompleteness(
       'error',
       'statements',
       'Jämförelsetal saknas trots att ett föregående räkenskapsår finns.',
+    )
+  }
+  // A company that moved here in the middle of its life: the statements print
+  // one year alone, as a first year's do, so the check says what is missing.
+  // A warning like the other gaps in the comparison column (build-data.ts):
+  // that there was a year before is read from the opening balances.
+  if (input.previousYearMissing) {
+    push(
+      issues,
+      COMPARISON_YEAR_MISSING_CODE,
+      'warning',
+      'statements',
+      `Räkenskapsåret före ${report.fiscal_period.name} finns inte i Accounted, så resultaträkningen och balansräkningen visas utan jämförelsetal. ÅRL 3 kap. 5 § kräver föregående års belopp för varje post.`,
+      'Importera det året från en SIE-fil, så hämtas jämförelsetalen därifrån.',
     )
   }
   if (report.noter.length === 0) {

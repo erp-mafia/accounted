@@ -38,6 +38,12 @@ vi.mock('@/lib/customers/protect-personal-number', async () => {
   return { ...actual, logCustomerPersonalNumberReveal: vi.fn() }
 })
 
+const mockFetchExchangeRate = vi.fn()
+vi.mock('@/lib/currency/riksbanken', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/riksbanken')>()),
+  fetchExchangeRate: (...args: unknown[]) => mockFetchExchangeRate(...args),
+}))
+
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { encryptPersonnummer } from '@/lib/salary/personnummer'
@@ -582,6 +588,74 @@ describe('PATCH /api/v1/companies/:companyId/invoices/:id', () => {
     expect(body.meta.warnings).toBeUndefined()
     // No items were touched.
     expect(captures.filter((c) => c.table === 'invoice_items')).toEqual([])
+  })
+
+  describe('a foreign draft saved without its items', () => {
+    // Dated Christmas Eve, which has no rate, so at the 23rd's. The 21st has its own.
+    const EURO_DRAFT = {
+      ...DRAFT_INVOICE,
+      currency: 'EUR',
+      invoice_date: '2026-12-24',
+      exchange_rate: 11.2235,
+      exchange_rate_date: '2026-12-23',
+      subtotal_sek: 112235,
+      vat_amount_sek: 28058.75,
+      total_sek: 140293.75,
+    }
+    const ofThe21st = { exchange_rate: 11.2465, exchange_rate_date: '2026-12-21', subtotal_sek: 112465, vat_amount_sek: 28116.25, total_sek: 140581.25 }
+
+    async function save(body: Record<string, unknown>, found: Record<string, unknown> | null, opts: { dryRun?: boolean } = {}) {
+      mockFetchExchangeRate.mockResolvedValueOnce(found)
+      const captures: Capture[] = []
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase(
+          {
+            company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+            invoices: [
+              { data: EURO_DRAFT, error: null }, // pre-flight
+              { data: { ...EURO_DRAFT, ...body }, error: null }, // update
+              { data: [{ id: INVOICE_ID }], error: null }, // the rate
+            ],
+          },
+          captures,
+        ),
+      )
+      const res = await patchInvoice(makePatchRequest(body, opts), detailParams(COMPANY_ID, INVOICE_ID))
+      expect(res.status).toBe(200)
+      return { body: await res.json(), written: captures.filter((c) => c.table === 'invoices').map((c) => c.payload) }
+    }
+
+    const moved = { invoice_date: '2026-12-21' }
+    const itsRate = { currency: 'EUR', rate: 11.2465, date: '2026-12-21' }
+
+    it('takes the rate of the day it was moved to', async () => {
+      const { body, written } = await save(moved, itsRate)
+
+      expect((mockFetchExchangeRate.mock.calls[0]![1] as Date).toISOString().slice(0, 10)).toBe('2026-12-21')
+      expect(written).toEqual([expect.objectContaining({ invoice_date: '2026-12-21' }), ofThe21st])
+      expect(body.data).toMatchObject(ofThe21st)
+    })
+
+    it('loses the rate of its old day when none can be read for the new one', async () => {
+      const none = { exchange_rate: null, exchange_rate_date: null, subtotal_sek: null, vat_amount_sek: null, total_sek: null }
+
+      expect((await save(moved, null)).written[1]).toEqual(none)
+      expect((await save(moved, null, { dryRun: true })).body.data.preview).toMatchObject(none)
+    })
+
+    it('keeps its rate when only a note changed and none can be read', async () => {
+      const { body, written } = await save({ notes: 'Tack' }, null)
+
+      expect(written).toHaveLength(1)
+      expect(body.data).toMatchObject({ exchange_rate: 11.2235, exchange_rate_date: '2026-12-23' })
+    })
+
+    it('previews it in a dry run, which stores nothing', async () => {
+      const { body, written } = await save(moved, itsRate, { dryRun: true })
+
+      expect(body.data.preview).toMatchObject({ invoice_date: '2026-12-21', ...ofThe21st })
+      expect(written).toEqual([])
+    })
   })
 
   it('sets and clears the invoice QR mode as a header field', async () => {

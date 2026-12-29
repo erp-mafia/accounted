@@ -61,7 +61,7 @@ export interface RegisteredFormNotice {
  * which the register resolves exactly, and not for a personnummer, whose ten
  * digits matched other entities before (lib/company/tic-refresh.ts).
  */
-function snapshotIsOfCompany(snapshotOrgNumber: string | null | undefined, companyOrgNumber: string | null | undefined): boolean {
+export function snapshotIsOfCompany(snapshotOrgNumber: string | null | undefined, companyOrgNumber: string | null | undefined): boolean {
   if (snapshotOrgNumber == null) return isLegalPersonOrgNumber(companyOrgNumber)
   const key = registrationNumberKey(snapshotOrgNumber)
   return key !== null && key === registrationNumberKey(companyOrgNumber)

@@ -83,7 +83,8 @@ describe('createSourceLoader', () => {
       .mockResolvedValueOnce({ lines: [makeLine()], next_cursor: null })
 
     const states: SourceLoaderState[] = []
-    const loader = createSourceLoader(fetcher, (s) => states.push({ ...s }))
+    const loader = createSourceLoader(fetcher)
+    loader.subscribe(() => states.push(loader.getState()))
 
     expect(loader.getState()).toEqual({ lines: null, loading: false, error: null })
 
@@ -101,7 +102,7 @@ describe('createSourceLoader', () => {
     const fetcher: ReportSourceFetcher = vi
       .fn()
       .mockRejectedValueOnce(new Error('boom'))
-    const loader = createSourceLoader(fetcher, () => {})
+    const loader = createSourceLoader(fetcher)
     await loader.load()
     const state = loader.getState()
     expect(state.loading).toBe(false)
@@ -111,7 +112,7 @@ describe('createSourceLoader', () => {
 
   it('falls back to a Swedish error when the rejection is not an Error', async () => {
     const fetcher: ReportSourceFetcher = vi.fn().mockRejectedValueOnce('nope')
-    const loader = createSourceLoader(fetcher, () => {})
+    const loader = createSourceLoader(fetcher)
     await loader.load()
     expect(loader.getState().error).toBe('Kunde inte hämta verifikat')
   })
@@ -120,7 +121,7 @@ describe('createSourceLoader', () => {
     const fetcher: ReportSourceFetcher = vi
       .fn()
       .mockResolvedValue({ lines: [makeLine()], next_cursor: null })
-    const loader = createSourceLoader(fetcher, () => {})
+    const loader = createSourceLoader(fetcher)
     await loader.load()
     await loader.load()
     await loader.load()
@@ -133,7 +134,7 @@ describe('createSourceLoader', () => {
       (r) => { resolveFetch = r }
     )
     const fetcher: ReportSourceFetcher = vi.fn().mockReturnValueOnce(pending)
-    const loader = createSourceLoader(fetcher, () => {})
+    const loader = createSourceLoader(fetcher)
 
     const first = loader.load()
     // Second invocation before resolution should be a no-op.

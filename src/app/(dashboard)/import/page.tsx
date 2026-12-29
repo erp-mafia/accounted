@@ -3,11 +3,12 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import SIEJobProgress from '@/components/import/SIEJobProgress'
 import SIEBatchFiles, { type SIEBatchProgress } from '@/components/import/SIEBatchFiles'
-import { mergeSIEBatchMappings, planSIEBatch, sieBatchIssues, sieBatchNextFileRefusal, sieBatchPreview, sieBatchYearOpenedOff, type SIEBatchFile, type SIEBatchRefusal } from '@/lib/import/sie-batch'
+import { mergeSIEBatchMappings, planSIEBatch, sieBatchIssues, sieBatchNextFileRefusal, sieBatchPreview, sieBatchYearNotCompared, sieBatchYearOpenedOff, type SIEBatchFile, type SIEBatchRefusal } from '@/lib/import/sie-batch'
 import { resultTransferAccounts } from '@/lib/import/sie-result-transfer-shape'
 import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
 import { ImportWizardRail } from '@/components/import/ImportWizardRail'
 import { useInitialFile } from '@/components/import/use-initial-file'
+import { useComparisonReread } from '@/components/import/use-comparison-reread'
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
 import { uploadSIEFile } from '@/lib/import/sie-job-client'
 import { describeImportResponseFailure, formatImportFailure } from '@/lib/import/import-failure'
@@ -45,6 +46,7 @@ import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui
 import { getSettingsPanel } from '@/lib/extensions/settings-panel-registry'
 
 import type { OpeningBalanceParseResult, OpeningBalanceExecuteResult, DetectedColumns } from '@/lib/import/opening-balance/types'
+import type { EditableRow } from '@/components/import/OpeningBalanceRowEditor'
 
 
 import type { ImportExecuteOptions } from '@/components/import/ImportReviewStep'
@@ -775,7 +777,7 @@ function batchRefusalText(batchT: ReturnType<typeof useTranslations<'import.sie_
 function SIEImportWizard({
   onBack,
   onOpenManualOpeningBalances,
-  initialFile,
+  initialFiles,
   onInitialFileTaken,
 }: {
   /** Back to the import choices: the rail's first crumb. */
@@ -785,9 +787,9 @@ function SIEImportWizard({
    * handing over the file being previewed so the import can resume after.
    */
   onOpenManualOpeningBalances?: (file: File | null) => void
-  /** A file to read straight away: the one previewed before the manual IB detour. */
-  initialFile?: File | null
-  /** Called once initialFile is being read, so a remount does not read it again. */
+  /** Files to read straight away: the ones dropped on the page, or the one previewed before the manual IB detour. */
+  initialFiles: File[]
+  /** Called once initialFiles are being read, so a remount does not read them again. */
   onInitialFileTaken?: () => void
 }) {
   const { toast } = useToast()
@@ -825,6 +827,8 @@ function SIEImportWizard({
   const [includePossibleDuplicates,setIncludePossibleDuplicates] = useState(false)
   const [seriesMap,setSeriesMap] = useState<Record<string,string>>({})
   const [appendPlan,setAppendPlan] = useState<SIEAppendPlan | null>(null)
+  // The mapping the preview's comparison with the books was measured through (use-comparison-reread.ts).
+  const [measuredThrough,setMeasuredThrough] = useState<AccountMapping[]>([])
   const [storagePath,setStoragePath] = useState<string|null>(null)
   // Several files picked at once (sie-batch.ts): the files oldest first, and
   // how far their import has come. The first file is the lead: the state
@@ -852,6 +856,7 @@ function SIEImportWizard({
   const resultAccounts = useMemo(() => activeCompany ? resultTransferAccounts(activeCompany.entity_type) : null, [activeCompany])
   const batchT = useTranslations('import.sie_batch')
   const flowT = useTranslations('import.sie_flow')
+  const comparisonT = useTranslations('import')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const stepLabel = (s: ImportWizardStep) => flowT(`step_${s}`)
   const [isCreatingAccounts, setIsCreatingAccounts] = useState(false)
@@ -895,6 +900,20 @@ function SIEImportWizard({
   // the way back to them must not go with the last one.
   const [mappingOpened, setMappingOpened] = useState(false)
   const showMappingStep = mappingOpened || hasUnmapped || needsVatReview || effectiveMappings.some(isLowConfidenceMapping)
+
+  // An imported year is compared as if this file replaced its import. An
+  // append's plan compares the opening balance itself.
+  const comparisonHolds = !(duplicateImportId && existingYearMode === 'append')
+  const comparison = useComparisonReread({
+    active: step === 'review' && comparisonHolds && preview?.openingBalanceContinuity?.carriedForward === true,
+    storagePath, filename: file?.name ?? null, measuredThrough, mappings: effectiveMappings,
+    onRead: (continuity, through) => {
+      setMeasuredThrough(through)
+      // A batch's preview has left out the missing years its own files bring (sieBatchPreview).
+      setPreview((prev) => prev && { ...prev, openingBalanceContinuity: { ...continuity,
+        missingYears: prev.openingBalanceContinuity?.missingYears ?? continuity.missingYears } })
+    },
+  })
   const sieSteps: ImportWizardStep[] = showMappingStep
     ? ['upload', 'preview', 'mapping', 'review', 'result']
     : ['upload', 'preview', 'review', 'result']
@@ -990,6 +1009,7 @@ function SIEImportWizard({
       }
       setBasAccounts(accounts)
       setMappings(enrichAccountMappingsWithVat(data.mappings, accounts))
+      setMeasuredThrough(data.mappings)
       // These are another file's mappings, so the chart the last one carried
       // no longer describes them and the line above the table would announce
       // momskoder that are not in there. The bump invalidates a read still in
@@ -1062,6 +1082,7 @@ function SIEImportWizard({
       setIssues(sieBatchIssues(plan.ordered))
       setBasAccounts(accounts)
       setMappings(merged)
+      setMeasuredThrough(lead.mappings)
       sourceChartPick.current++
       setSourceChart(null)
 
@@ -1078,11 +1099,11 @@ function SIEImportWizard({
   // land on top of the IB just booked.
   const initialFileRead = useRef(false)
   useEffect(() => {
-    if (!initialFile || jobId || initialFileRead.current) return
+    if (initialFiles.length === 0 || jobId || initialFileRead.current) return
     initialFileRead.current = true
     onInitialFileTaken?.()
-    void handleFileSelect(initialFile)
-  }, [initialFile, jobId, onInitialFileTaken, handleFileSelect])
+    void handleFilesSelect(initialFiles)
+  }, [initialFiles, jobId, onInitialFileTaken, handleFilesSelect])
 
   const handleUndo = useCallback(async (importId:string) => {
     const response = await fetch('/api/import/sie/'+importId+'/action',{
@@ -1308,7 +1329,7 @@ function SIEImportWizard({
     }
   }, [missingAccounts, toast, flowT, locale])
 
-  const handleExecuteImport = useCallback(async (options: ImportExecuteOptions) => {
+  const handleExecuteImport = useCallback(async ({ bookOpeningBalanceDifference, ...options }: ImportExecuteOptions) => {
     if (!file) { setError(flowT('no_file')); return }
     // A later year of a batch with no fiscal year in Accounted would be
     // refused only after the years before it are booked.
@@ -1330,14 +1351,15 @@ function SIEImportWizard({
       formData.append('mappings', submittedMappings)
       const mode: ExistingYearMode = duplicateImportId ? existingYearMode : 'block'
       if (batch) setBatchSending(true)
-      const submittedOptions = JSON.stringify({...options,onExistingPeriod:mode,
+      const reviewed = {...options,onExistingPeriod:mode,
         supersedesImportId:mode === 'replace' ? duplicateImportId : undefined,
         // An append books what its plan showed: series-less vouchers under B,
         // moved by the plan's series map, so the review step's series stays out (crm#1751).
         ...(mode === 'append' ? { voucherSeries: undefined, includePossibleDuplicates,
           ...(Object.keys(seriesMap).length ? { seriesMap } : {}) } : {}),
-        ...(leavesOutUnused ? { onlyUsedAccounts: true } : {})})
-      formData.append('options', submittedOptions)
+        ...(leavesOutUnused ? { onlyUsedAccounts: true } : {})}
+      // Approved for the amounts on screen, this file's: never sent with the later files of a batch.
+      formData.append('options', JSON.stringify({...reviewed,bookOpeningBalanceDifference}))
 
       const res = await fetch('/api/import/sie/execute', { method: 'POST', body: formData })
       const data = await res.json()
@@ -1356,7 +1378,7 @@ function SIEImportWizard({
       // Its jobs stay out of the URL: the page remounts this wizard on a new
       // ?job=, which would drop the files still to come.
       if (batch) {
-        batchSubmission.current = { mappings: submittedMappings, options: submittedOptions }
+        batchSubmission.current = { mappings: submittedMappings, options: JSON.stringify(reviewed) }
         setBatchProgress({ imported: [], stopped: false, reason: null })
         setBatchResults([])
         setJobId(data.data.importId)
@@ -1441,9 +1463,10 @@ function SIEImportWizard({
       const imported = [...batchProgress.imported, result.journalEntriesCreated ?? 0]
       setBatchResults((prev) => [...prev, result])
       const next = batch[imported.length]
-      if (next && sieBatchYearOpenedOff(result)) {
-        setBatchProgress({ imported, stopped: true,
-          reason: batchT('stopped_opening_balance', { filename: batch[imported.length - 1].filename }) })
+      const opened = sieBatchYearOpenedOff(result) ? 'stopped_opening_balance'
+        : sieBatchYearNotCompared(result) ? 'stopped_not_compared' : null
+      if (next && opened) {
+        setBatchProgress({ imported, stopped: true, reason: batchT(opened, { filename: batch[imported.length - 1].filename }) })
       } else if (next) {
         setBatchProgress({ imported, stopped: false, reason: null })
         setBatchSending(true)
@@ -1494,7 +1517,7 @@ function SIEImportWizard({
         <SIEPreviewStep preview={effectivePreview} issues={issues} missingAccounts={missingAccounts}
           onlyUsedAccounts={unusedSourceAccounts.size > 0 ? { on: onlyUsedAccounts, onChange: setOnlyUsedAccounts,
             unused: unusedSourceAccounts.size, own: preview?.unusedOwnAccounts?.length ?? 0, total: mappings.length } : undefined}
-          onCreateAccounts={handleCreateAccounts} isCreatingAccounts={isCreatingAccounts}
+          onCreateAccounts={handleCreateAccounts} isCreatingAccounts={isCreatingAccounts} comparisonHolds={comparisonHolds}
           onContinue={() => goToStep(showMappingStep ? 'mapping' : 'review')} onBack={goBack}
           onOpenManualOpeningBalances={onOpenManualOpeningBalances && !batch ? () => onOpenManualOpeningBalances(file) : undefined} />
       )}
@@ -1513,11 +1536,15 @@ function SIEImportWizard({
           includePossibleDuplicates={includePossibleDuplicates} onIncludePossibleDuplicatesChange={setIncludePossibleDuplicates}
           seriesMap={seriesMap} onSeriesMapChange={setSeriesMap} onPlan={setAppendPlan} />
       )}
+      {step === 'review' && comparison.stale && (comparison.failure === null
+        ? <p className="text-[13px] text-muted-foreground">{comparisonT('ib_difference_rereading')}</p>
+        : <RowFailure>{`${comparisonT('ib_difference_reread_failed')} ${comparison.failure}`.trim()}</RowFailure>)}
       {step === 'review' && effectivePreview && (
         <ImportReviewStep preview={effectivePreview} mappings={effectiveMappings} onlyUsedAccounts={leavesOutUnused}
           onExecute={handleExecuteImport} onBack={goBack} isLoading={isLoading}
           theaterModel={theaterModel} error={error}
-          blocked={Boolean(duplicateImportId) && existingYearMode === 'append' && (!appendPlan || appendPlan.refusal !== null)}
+          blocked={comparison.stale || (!comparisonHolds && (!appendPlan || appendPlan.refusal !== null))}
+          comparisonHolds={comparisonHolds && !comparison.stale}
           replacingImportId={duplicateImportId && existingYearMode === 'replace' ? duplicateImportId : null} />
       )}
       {step === 'result' && importResult && batch && batchResults.length > 1 && (
@@ -1571,10 +1598,9 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
   const [obBankFormatHint, setObBankFormatHint] = useState<string | null>(null)
   const [obFile, setObFile] = useState<File | null>(null)
   const [parseResult, setParseResult] = useState<OpeningBalanceParseResult | null>(null)
-  const [editedRows, setEditedRows] = useState<{
-    id: string; account_number: string; account_name: string
-    debit_amount: number; credit_amount: number
-  }[]>([])
+  // The rows as the person left the edit step: back from the period step they
+  // are what it opens on again. Emptied by every new start.
+  const [editedRows, setEditedRows] = useState<EditableRow[]>([])
   const [executeResult, setExecuteResult] = useState<OpeningBalanceExecuteResult | null>(null)
 
   // The columns are asked about when detection is unsure (below 0.8). Kept
@@ -1611,6 +1637,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
 
       const result: OpeningBalanceParseResult = data.data
       setParseResult(result)
+      setEditedRows([])
 
       if (result.rows.length === 0) {
         if (result.detected_bank_format) {
@@ -1635,6 +1662,18 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
 
   useInitialFile(initialFile, handleFileSelect, { onTaken: onInitialFileTaken })
 
+  // No file: the edit step opens on a blank row, and what was read from a file
+  // dropped before this is let go.
+  const handleStartWithoutFile = useCallback(() => {
+    setObError(null)
+    setObBankFormatHint(null)
+    setObFile(null)
+    setParseResult(null)
+    setEditedRows([])
+    setNeedsMapping(false)
+    setObStep('edit')
+  }, [])
+
   const handleColumnMappingConfirm = useCallback(async (columns: DetectedColumns) => {
     if (!obFile) return
 
@@ -1658,7 +1697,16 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
         return
       }
 
-      setParseResult(data.data)
+      // No rows with these columns: ask again. The edit step would open on the
+      // blank row of entry by hand, for a file.
+      const result: OpeningBalanceParseResult = data.data
+      if (result.rows.length === 0) {
+        setObError(t('ob_no_accounts'))
+        return
+      }
+
+      setParseResult(result)
+      setEditedRows([])
       setObStep('edit')
     } catch (err) {
       setObError(err instanceof Error ? getErrorMessage(err) : t('ob_read_failed'))
@@ -1667,7 +1715,9 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
     }
   }, [obFile, t])
 
-  const handleEditContinue = useCallback((rows: typeof editedRows) => {
+  const handleEditContinue = useCallback((rows: EditableRow[]) => {
+    // A refused booking was about the rows as they were.
+    setObError(null)
     setEditedRows(rows)
     setObStep('period')
   }, [])
@@ -1701,6 +1751,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
             debit_amount: r.debit_amount,
             credit_amount: r.credit_amount,
           })),
+          ...(obFile ? {} : { without_file: true }),
         }),
       })
 
@@ -1718,7 +1769,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
     } finally {
       setObIsLoading(false)
     }
-  }, [editedRows, confirm, t])
+  }, [editedRows, obFile, confirm, t])
 
   const handleNewImport = () => {
     setObStep('upload')
@@ -1739,6 +1790,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
       {obStep === 'upload' && (
         <OpeningBalanceUploadStep
           onFileSelect={handleFileSelect}
+          onStartWithoutFile={handleStartWithoutFile}
           isLoading={obIsLoading}
           error={obError}
           errorAction={
@@ -1761,12 +1813,13 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
         />
       )}
 
-      {obStep === 'edit' && parseResult && (
+      {obStep === 'edit' && (
         <OpeningBalanceEditStep
-          rows={parseResult.rows}
-          notices={parseResult.notices ?? legacyNotices(parseResult.warnings)}
+          rows={editedRows.length > 0 ? editedRows : parseResult?.rows ?? []}
+          withoutFile={!obFile}
+          notices={parseResult ? parseResult.notices ?? legacyNotices(parseResult.warnings) : []}
           onContinue={handleEditContinue}
-          onBack={() => setObStep(needsMapping ? 'column_mapping' : 'upload')}
+          onBack={() => { setObError(null); setObStep(needsMapping ? 'column_mapping' : 'upload') }}
         />
       )}
 
@@ -1975,16 +2028,14 @@ export default function ImportPage() {
   }, [companyId])
   const [initialProvider, setInitialProvider] = useState<string | null>(null)
   const [initialCsvEntity, setInitialCsvEntity] = useState<CsvDataEntity | null>(null)
-  // The file the drop zone took, on its way to the import that reads it.
-  const [droppedFile, setDroppedFile] = useState<File | null>(null)
+  // The files on their way to the import that reads them: what the drop zone
+  // took (several only for SIE), or the SIE file below once the user is back.
+  const [handedFiles, setHandedFiles] = useState<File[]>([])
+  const handedFile = handedFiles[0] ?? null
   // The SIE file previewed when the user left for the manual opening balances
-  // (#2082), and the same file once they come back to finish its import.
+  // (#2082): its import is finished when they come back.
   const [manualIbSieFile, setManualIbSieFile] = useState<File | null>(null)
-  const [resumeSieFile, setResumeSieFile] = useState<File | null>(null)
-  const clearHandedFile = useCallback(() => {
-    setResumeSieFile(null)
-    setDroppedFile(null)
-  }, [])
+  const clearHandedFile = useCallback(() => setHandedFiles([]), [])
   const searchParams = useSearchParams()
   const [historyKind, setHistoryKind] = useState<ImportHistoryKind>('sie')
   const [userId, setUserId] = useState('')
@@ -2061,8 +2112,7 @@ export default function ImportPage() {
     setInitialProvider(null)
     setInitialCsvEntity(null)
     setManualIbSieFile(null)
-    setResumeSieFile(null)
-    setDroppedFile(null)
+    setHandedFiles([])
     // A deep link also left the mode in the URL. Drop it, or the next
     // URL change re-runs the sync effect above and reopens the mode.
     const params = new URLSearchParams(searchParams.toString())
@@ -2073,9 +2123,9 @@ export default function ImportPage() {
     }
   }
 
-  // The drop zone chose the import: it opens with the file in hand.
-  const openFromDrop = useCallback((target: ImportDropTarget, file: File | null) => {
-    setDroppedFile(file)
+  // The drop zone chose the import: it opens with the files in hand.
+  const openFromDrop = useCallback((target: ImportDropTarget, files: File[]) => {
+    setHandedFiles(files)
     setInitialCsvEntity(target.mode === 'csv_data' ? target.entity : null)
     setMode(target.mode)
   }, [])
@@ -2329,24 +2379,24 @@ export default function ImportPage() {
           />
         )
       )}
-      {mode === 'kustom' && <KustomSettlementImport initialFile={droppedFile} onInitialFileTaken={clearHandedFile} />}
+      {mode === 'kustom' && <KustomSettlementImport initialFile={handedFile} onInitialFileTaken={clearHandedFile} />}
       {mode === 'api' && <ApiOrderStoresPanel />}
       {mode === 'bank' && (
-        <BankFileImportWizard onBack={backToChoices} initialFile={droppedFile} onInitialFileTaken={clearHandedFile} />
+        <BankFileImportWizard onBack={backToChoices} initialFile={handedFile} onInitialFileTaken={clearHandedFile} />
       )}
       {mode === 'skattekonto' && (
-        <SkattekontoImportWizard onBack={backToChoices} initialFile={droppedFile} onInitialFileTaken={clearHandedFile} />
+        <SkattekontoImportWizard onBack={backToChoices} initialFile={handedFile} onInitialFileTaken={clearHandedFile} />
       )}
       {/* The CSV/Excel wizard opens on "Ingående balanser" by default, which is
           exactly the manual path the SIE preview offers on an IB imbalance. */}
       {mode === 'sie' && <SIEImportWizard key={searchParams.get('job') ?? 'new'} onBack={backToChoices}
         onOpenManualOpeningBalances={(file) => { setManualIbSieFile(file); setMode('csv_data') }}
-        initialFile={resumeSieFile ?? droppedFile} onInitialFileTaken={clearHandedFile} />}
+        initialFiles={handedFiles} onInitialFileTaken={clearHandedFile} />}
       {mode === 'underlag' && <UnderlagImportWizard onBack={backToChoices} />}
       {mode === 'csv_data' && <CSVDataImportWizard initialEntity={initialCsvEntity} onBack={backToChoices}
-        initialFile={droppedFile} onInitialFileTaken={clearHandedFile}
+        initialFile={handedFile} onInitialFileTaken={clearHandedFile}
         onResumeSieImport={manualIbSieFile
-          ? () => { setResumeSieFile(manualIbSieFile); setManualIbSieFile(null); setMode('sie') }
+          ? () => { setHandedFiles([manualIbSieFile]); setManualIbSieFile(null); setMode('sie') }
           : undefined} />}
       {mode === 'migration' && (
         <MigrationWizard userId={userId} initialProvider={initialProvider ?? undefined} moreYears={asksForMoreYears(searchParams)} />

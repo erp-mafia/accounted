@@ -162,6 +162,12 @@ vi.mock('@/lib/sandbox/guard', () => ({
   sandboxBlockedResponse: vi.fn(),
 }))
 
+// No rate to be had unless a test gives one: a foreign draft keeps the one it holds.
+const mockFetchExchangeRate = vi.fn()
+vi.mock('@/lib/currency/riksbanken', () => ({
+  fetchExchangeRate: (...args: unknown[]) => mockFetchExchangeRate(...args),
+}))
+
 // Every plan emails; the month's free emails are their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
 vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
@@ -444,6 +450,54 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(mockSendEmail).not.toHaveBeenCalled()
     },
   )
+
+  it('sends and books a foreign draft saved without a rate at the one read now', async () => {
+    const atItsRate = { exchange_rate: 11.2465, exchange_rate_date: '2026-12-21', subtotal_sek: 112465, vat_amount_sek: 28116.25, total_sek: 140581.25 }
+    mockFetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 11.2465, date: '2026-12-21' })
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+    mockSendEmail.mockResolvedValue({ success: true, messageId: 'msg-1' })
+    enqueue({ data: makeInvoice({ ...invoice, currency: 'EUR', invoice_date: '2026-12-21' }), error: null })
+    enqueue({ data: { ...company, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466', bic: 'ESSESESS' } } }, error: null })
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // the rate, on the draft
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip
+    enqueue({ data: null, error: null }) // journal_entry_id link
+
+    const response = await POST(createMockRequest('/api/invoices/inv-1/send', { method: 'POST' }), createMockRouteParams({ id: 'inv-1' }))
+
+    expect(response.status).toBe(200)
+    expect(findCalls('invoices', 'update')).toEqual([[atItsRate], [{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
+    // The PDF the customer gets and the verifikat state the same kronor.
+    expect(vi.mocked(InvoicePDF).mock.calls.at(-1)![0].invoice).toMatchObject(atItsRate)
+    expect(mockCreateInvoiceJournalEntry.mock.calls[0]![3]).toMatchObject(atItsRate)
+  })
+
+  it('sends edited lines at the rate they were worked out at', async () => {
+    const draft = makeInvoice({
+      ...invoice,
+      currency: 'EUR',
+      invoice_date: '2026-12-21',
+      exchange_rate: 11.2235,
+      exchange_rate_date: '2026-12-18',
+      total_sek: 140293.75,
+    })
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+    mockSendEmail.mockResolvedValue({ success: true, messageId: 'msg-1' })
+    enqueue({ data: draft, error: null })
+    enqueue({ data: { ...company, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466', bic: 'ESSESESS' } } }, error: null })
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip
+    enqueue({ data: null, error: null }) // journal_entry_id link
+
+    const lines = [
+      { account_number: '1510', debit_amount: 140293.75, credit_amount: 0 },
+      { account_number: '3041', debit_amount: 0, credit_amount: 140293.75 },
+    ]
+    const request = createMockRequest('/api/invoices/inv-1/send', { method: 'POST', body: { lines, made_from: bookingRowsMadeFrom(draft) } })
+    const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))
+
+    expect(response.status).toBe(200)
+    expect(mockFetchExchangeRate).not.toHaveBeenCalled()
+    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
+  })
 
   it('does not allocate a number or send when the registered company has no VAT number', async () => {
     enqueue({ data: makeInvoice({ ...invoice, invoice_number: null }), error: null })

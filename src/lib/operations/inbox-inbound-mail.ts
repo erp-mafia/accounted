@@ -28,7 +28,7 @@ const InboundMailAttachmentOut = z.object({
   outcome: z
     .string()
     .describe(
-      'filed: a new inbox item; proposed: an SIE file whose vouchers wait for a person to approve them (pending_operation_id); duplicate: the same file was already in the inbox, or already waits as a proposal, nothing new was filed (inbox_item_id or pending_operation_id is the earlier one); rejected: type or size refused; failed: our side, the mail may be sent again; ignored: a signature image or a mail part.',
+      'filed: a new inbox item; proposed: an SIE file whose vouchers wait for a person to approve them (pending_operation_id); duplicate: the same file was already in the inbox, or already waits as a proposal, nothing new was filed (inbox_item_id or pending_operation_id is the earlier one); rejected: type, content or size refused; failed: our side, the mail may be sent again; ignored: a signature image or a mail part.',
     ),
   inbox_item_id: z
     .string()
@@ -38,7 +38,7 @@ const InboundMailAttachmentOut = z.object({
     .string()
     .nullable()
     .describe('The staged SIE import the attachment became (proposed) or joined (duplicate).'),
-  reason: z.string().nullable().describe('Why, for a rejected, ignored or duplicate attachment: e.g. unsupported_type, too_large, sie_refused, signature_image, duplicate_content. A filed attachment carries already_on_verifikat when a verifikat already held the file: its item was booked at once.'),
+  reason: z.string().nullable().describe('Why, for a rejected, ignored or duplicate attachment: e.g. unsupported_type, unreadable_content, too_large, sie_refused, signature_image, duplicate_content. A filed attachment carries already_on_verifikat when a verifikat already held the file: its item was booked at once.'),
   mime: z.string().nullable(),
 })
 

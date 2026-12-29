@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
-  mergeSIEBatchMappings, planSIEBatch, sieBatchIssues, sieBatchNextFileRefusal, sieBatchPreview, sieBatchYearOpenedOff, type SIEBatchFile,
+  mergeSIEBatchMappings, planSIEBatch, sieBatchIssues, sieBatchNextFileRefusal, sieBatchPreview, sieBatchYearNotCompared, sieBatchYearOpenedOff, type SIEBatchFile,
 } from '../sie-batch'
+import { openingBalanceNotComparedNotice } from '../sie-continuity'
 import type { AccountMapping, ImportPreview } from '../types'
 
 function mapping(sourceAccount: string, targetAccount: string, partial: Partial<AccountMapping> = {}): AccountMapping {
@@ -324,6 +325,14 @@ describe('sieBatchYearOpenedOff', () => {
   it('goes on after a year that opened on its file\'s #IB, or whose result move the import booked', () => {
     expect(sieBatchYearOpenedOff({ details: undefined })).toBe(false)
     expect(sieBatchYearOpenedOff({ details: { retriedBatches: 0, failedBatches: 0, openingBalanceDifferences: [] } })).toBe(false)
+  })
+})
+
+describe('sieBatchYearNotCompared', () => {
+  it('stops the run after a year whose opening balance could not be compared with its file\'s', () => {
+    expect(sieBatchYearNotCompared({ notices: [openingBalanceNotComparedNotice().notice] })).toBe(true)
+    expect(sieBatchYearNotCompared({ notices: [] })).toBe(false)
+    expect(sieBatchYearNotCompared({ notices: undefined })).toBe(false)
   })
 })
 
