@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode
 import { useLocale, useTranslations } from 'next-intl'
 import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
 import { notifySessionExpired } from '@/lib/auth/session-timeout-shared'
 import { voucherWarningsOfRefusal } from '@/lib/bookkeeping/voucher-warnings-refusal'
@@ -174,7 +175,7 @@ export function useFocusActions({
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
         })
-        const json = (await res.json().catch(() => null)) as { data?: InkorgBooked; error?: { code?: string; details?: { ask?: string } } } | null
+        const json = (await res.json().catch(() => null)) as { data?: InkorgBooked; warnings?: AnswerWarning[]; error?: { code?: string; details?: { ask?: string } } } | null
         if (!res.ok || !json?.data) {
           notifySessionExpired(res)
           // Back in the queue, in focus; a date the books refuse opens its editor.
@@ -225,11 +226,12 @@ export function useFocusActions({
         closeVoucherConfirm(id)
         const booked = json.data
         if (booked.settled === false) {
-          toast({ title: t('booking_registered_not_settled'), description: getErrorMessage({ error: booked.settlement_error }, { locale: errorLocale }), variant: 'destructive' })
+          const description = getErrorMessage({ error: booked.settlement_error }, { locale: errorLocale })
+          toast(outcomeToast({ title: t('booking_registered_not_settled'), description, variant: 'destructive' }, json.warnings, errorLocale))
         } else {
           // What was written: a registration the company books in its own Bokför step has no verifikat.
           const words = oneClickDoneWords(booked)
-          toast({ title: t(words.title, { voucher: words.voucher }), ...(words.description ? { description: t(words.description) } : {}) })
+          toast(outcomeToast({ title: t(words.title, { voucher: words.voucher }), ...(words.description ? { description: t(words.description) } : {}) }, json.warnings, errorLocale))
         }
         await refresh()
         release(id)
