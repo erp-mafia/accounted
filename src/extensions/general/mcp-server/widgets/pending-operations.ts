@@ -1,3 +1,4 @@
+import { PROPOSALS_PLACE_SV } from '@/lib/pending-operations/proposals-place'
 import type { UiWidget } from './types'
 
 /**
@@ -249,7 +250,7 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
       return;
     }
 
-    let html = (canApprove ? '' : '<p class="readonly-note">Den h\\u00e4r anslutningen kan inte godk\\u00e4nna eller avvisa. G\\u00f6r det i Accounted under Att g\\u00f6ra \\u203a Att godk\\u00e4nna.</p>') +
+    let html = (canApprove ? '' : '<p class="readonly-note">Den h\\u00e4r anslutningen kan inte godk\\u00e4nna eller avvisa. G\\u00f6r det i Accounted under ${PROPOSALS_PLACE_SV}.</p>') +
       '<table><thead><tr>' +
       '<th>Skapad</th><th>\\u00c5tg\\u00e4rd</th><th></th><th></th>' +
       '</tr></thead><tbody>';

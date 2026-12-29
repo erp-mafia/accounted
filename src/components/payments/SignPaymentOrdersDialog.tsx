@@ -6,8 +6,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from '@/components/ui/button'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
 import { basketPaymentFromOrder, PaymentBasketList } from './PaymentBasketList'
+import { LooksPaidLines } from './LooksPaidLines'
 import type { PaymentOrder } from './payments-client'
-import { SalaryPaidLines } from './SalaryPaidLines'
 import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
 import type { PaymentSigningReturn } from '@/lib/payments/orders/return-url'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -40,8 +40,9 @@ interface SignPaymentOrdersDialogProps {
  * not be who approved, or prepared, them. A payment to the
  * skattekonto names, before it is signed, the other payments of the same
  * amount that may already pay what it pays (possible_duplicates, as the
- * payment dialog names them), also one signed in the same BankID. A salary
- * that looks paid already is named with its amount and why (looks_paid).
+ * payment dialog names them), also one signed in the same BankID. A salary or
+ * a supplier invoice that looks paid already is named with its amount and why
+ * (looks_paid).
  */
 export function SignPaymentOrdersDialog({
   orders,
@@ -79,7 +80,7 @@ export function SignPaymentOrdersDialog({
         {stage !== 'done' && (duplicates.length > 0 || orders.some((o) => o.looks_paid)) && (
           <div className="space-y-2">
             <SkattekontoDuplicateLines warnings={duplicates} paymentsLink={false} />
-            <SalaryPaidLines salaries={orders} />
+            <LooksPaidLines payments={orders} />
           </div>
         )}
         {/* What is about to be signed. Gone once BankID runs: the QR code takes its place. */}

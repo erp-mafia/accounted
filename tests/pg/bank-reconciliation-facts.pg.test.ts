@@ -332,7 +332,7 @@ async function expectCandidateRpcsUnchanged(b: Books, from: string | null, to: s
 /**
  * get_bank_reconciliation_facts now and before 20261025083000, scoped to the
  * cash account and unscoped, over each window, with the ledger summaries built
- * and not: the same answer, but for gl.balance_sheet, which 20261229083000
+ * and not: the same answer, but for gl.balance_sheet, which 20261229172900
  * adds beside it.
  */
 async function expectFactsUnchanged(b: Books, windows: Array<[string | null, string | null]>) {
@@ -1209,7 +1209,7 @@ describe('a line booked in kronor on a currency account, read through the bank r
             ])
           const now = await read('public.get_bank_reconciliation_facts')
           const before = await read('pg_temp.previous_get_bank_reconciliation_facts')
-          // gl.balance_sheet is what 20261229083000 adds, in kronor: none on the USD account.
+          // gl.balance_sheet is what 20261229172900 adds, in kronor: none on the USD account.
           const { balance_sheet, ...gl } = now.rows[0].f.gl
           const label = `${indexed ? 'indexed' : 'journal'} ${account} ${cash ? 'scoped' : 'unscoped'}`
           expect(balance_sheet === null, `${label}: no balance sheet figure`).toBe(currency !== 'SEK')

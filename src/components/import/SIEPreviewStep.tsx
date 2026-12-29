@@ -14,6 +14,8 @@ import { ArrowRightIcon } from '@/components/icons'
 import type { ImportPreview, ParseIssue } from '@/lib/import/types'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { OpeningBalanceDifferencesTable } from '@/components/import/OpeningBalanceDifferencesTable'
+import { OpeningDifferenceReason } from '@/components/import/OpeningDifferenceReason'
+import { BOOKING_DEADLINE_DAYS_AFTER_MONTH } from '@/lib/core/bookkeeping/booking-deadline'
 
 interface SIEPreviewStepProps {
   preview: ImportPreview
@@ -36,6 +38,8 @@ interface SIEPreviewStepProps {
    * chart, `own` the unused ones outside BAS that it keeps.
    */
   onlyUsedAccounts?: { on: boolean; onChange: (on: boolean) => void; unused: number; own: number; total: number }
+  /** The comparison of the opening balance with the books is this import's: an append leaves the opening balance alone. */
+  comparisonHolds?: boolean
 }
 
 export default function SIEPreviewStep({
@@ -48,6 +52,7 @@ export default function SIEPreviewStep({
   onBack,
   onOpenManualOpeningBalances,
   onlyUsedAccounts,
+  comparisonHolds = true,
 }: SIEPreviewStepProps) {
   const t = useTranslations('import')
   const tStep = useTranslations('import.preview_step')
@@ -79,11 +84,15 @@ export default function SIEPreviewStep({
   // amounts and acknowledges them before continuing.
   const continuity = preview.openingBalanceContinuity
   const ibCarriedForward = continuity?.carriedForward === true
-  const ibDiffers = ibCarriedForward && continuity.differences.length > 0
+  // What the replaced import booked, a file that is added to the year finds in the books.
+  const ibDiffers = ibCarriedForward && continuity.differences.length > 0 && (comparisonHolds || !continuity.bookedByReplacedImport)
   const sourceEdits = !ibCarriedForward ? (continuity?.sourceEdits ?? []) : []
   const showContinuity =
     !!continuity && (ibDiffers || sourceEdits.length > 0 || continuity.missingYears.length > 0 || continuity.noVouchers)
   const [ackContinuity, setAckContinuity] = useState(false)
+  // A difference the import can book is asked about in the review, once the
+  // mapping it was measured through is settled: the answer is the acknowledgement.
+  const askedInReview = comparisonHolds && ibDiffers && continuity.booking === 'offered'
   const significantImbalance = !preview.trialBalance.isBalanced && Math.abs(ibDiff) > 1 && !ibCarriedForward
 
   // Only block on actual parsing errors, not unmapped accounts
@@ -92,7 +101,7 @@ export default function SIEPreviewStep({
   // soft blocks: the user must acknowledge them.
   const hasBlockingErrors = errors.length > 0
   const blockContinue =
-    hasBlockingErrors || (significantImbalance && !ackImbalance) || (ibDiffers && !ackContinuity)
+    hasBlockingErrors || (significantImbalance && !ackImbalance) || (ibDiffers && !askedInReview && !ackContinuity)
 
   const unknown = t('sie_preview_unknown')
   const mapping = preview.mappingStatus
@@ -325,11 +334,14 @@ export default function SIEPreviewStep({
         <div className="space-y-3 text-[13px] leading-5">
           <AttnLine
             trailing={
-              ibDiffers ? (
+              // The omföring of last year's result is the import's own: nothing to correct.
+              ibDiffers && continuity.booking !== 'result_transfer' ? (
                 <HelpPopover className="ml-2 inline-flex align-middle">
-                  {t(continuity.fileOpeningOff
-                    ? 'ib_file_off_advice'
-                    : continuity.bookedOpeningBalance ? 'ib_continuity_booked_advice' : 'ib_continuity_advice')}
+                  {askedInReview
+                    ? t('ib_difference_help', { days: BOOKING_DEADLINE_DAYS_AFTER_MONTH })
+                    : t(continuity.fileOpeningOff
+                      ? 'ib_file_off_advice'
+                      : continuity.bookedOpeningBalance ? 'ib_continuity_booked_advice' : 'ib_continuity_advice')}
                 </HelpPopover>
               ) : undefined
             }
@@ -364,14 +376,17 @@ export default function SIEPreviewStep({
                 leftLabel={t('ib_continuity_col_file')}
                 rightLabel={t('ib_continuity_col_books')}
               />
-              <label className="flex items-start gap-2 cursor-pointer">
-                <Checkbox
-                  checked={ackContinuity}
-                  onCheckedChange={(v) => setAckContinuity(v === true)}
-                  className="mt-0.5"
-                />
-                <span className="text-muted-foreground">{t('ib_continuity_ack')}</span>
-              </label>
+              <OpeningDifferenceReason continuity={continuity} yearStart={preview.fiscalYearStart} />
+              {askedInReview ? <p>{t('ib_difference_asked_in_review')}</p> : (
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <Checkbox
+                    checked={ackContinuity}
+                    onCheckedChange={(v) => setAckContinuity(v === true)}
+                    className="mt-0.5"
+                  />
+                  <span className="text-muted-foreground">{t('ib_continuity_ack')}</span>
+                </label>
+              )}
             </>
           )}
           {sourceEdits.length > 0 && (

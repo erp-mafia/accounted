@@ -5,7 +5,7 @@
 -- opening balance verifikat that names it (account_ib_floor), plus what is
 -- booked after it. The balance sheet opens a year on the verifikat the year
 -- points at, whatever its status, or on what the year before closed with
--- (ÅRL 2 kap. 4 §, 20261229045100). The two part where
+-- (ÅRL 2 kap. 4 §, 20261229172800). The two part where
 --
 --   * the year's opening balance was reversed and booked again as a
 --     correction: the floor fell back to the year before, whose closing

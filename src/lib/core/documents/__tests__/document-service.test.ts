@@ -186,15 +186,44 @@ describe('receipt image upload metadata', () => {
     }))
   })
 
+  // A receipt whose mail names the wrong type was refused, and its sender asked to send the same file again.
   it.each([
-    { buffer: receiptImage('jpeg'), type: 'application/pdf' },
-    { buffer: pdfBuffer(), type: 'image/png' },
-    { buffer: receiptImage('png'), type: 'image/svg+xml' },
-    { buffer: receiptImage('webp'), type: 'application/octet-stream' },
+    { buffer: receiptImage('jpeg'), type: 'application/pdf', shown: 'image/jpeg' },
+    { buffer: receiptImage('heic'), type: 'image/jpeg', shown: 'image/heic' },
+    { buffer: pdfBuffer(), type: 'image/pdf', shown: 'application/pdf' },
+    { buffer: pdfBuffer(), type: 'image/png', shown: 'application/pdf' },
+    { buffer: receiptImage('webp'), type: 'application/octet-stream', shown: 'image/webp' },
+  ])('archives a $shown declared $type as what it is, and a new version of it', async ({ buffer, type, shown }) => {
+    const upload = vi.fn().mockResolvedValue({ data: {}, error: null })
+    results = [{ data: makeDocumentAttachment(), error: null }]
+    const client = makeClient({ upload })
+    await uploadDocument(client as never, 'user-1', 'company-1', { name: 'receipt', buffer, type })
+    expect(upload).toHaveBeenLastCalledWith(expect.any(String), buffer, { contentType: shown, upsert: false })
+    expect(client.from.mock.results[0].value.insert).toHaveBeenCalledWith(expect.objectContaining({
+      mime_type: shown, sha256_hash: await computeSHA256(buffer),
+    }))
+
+    resultIdx = 0
+    results = [
+      { data: { company_id: 'company-1' }, error: null },
+      { data: 'doc-2', error: null },
+      { data: makeDocumentAttachment({ id: 'doc-2', version: 2 }), error: null },
+    ]
+    await createNewVersion(client as never, 'user-1', 'doc-1', { name: 'receipt', buffer, type })
+    expect(upload).toHaveBeenLastCalledWith(expect.any(String), buffer, { contentType: shown, upsert: false })
+    expect(client.rpc).toHaveBeenCalledWith('create_document_version', expect.objectContaining({ p_mime_type: shown }))
+    // The strict check an integrity check asks stays strict.
+    expect(validateDocumentMagicBytes(buffer, type)).not.toBeNull()
+  })
+
+  it.each([
     { buffer: new TextEncoder().encode('not an image').buffer, type: 'image/png' },
+    { buffer: new TextEncoder().encode('<!DOCTYPE html><html></html>').buffer, type: 'application/pdf' },
+    { buffer: new TextEncoder().encode('<!DOCTYPE html><html>%PDF-1.4</html>').buffer, type: 'image/pdf' },
+    { buffer: new Uint8Array([0x50, 0x4b, 0x03, 0x04]).buffer, type: 'application/pdf' },
     { buffer: new Uint8Array([0xff, 0xd8]).buffer, type: 'image/jpeg' },
     { buffer: new TextEncoder().encode('GIF89a').buffer, type: 'image/webp' },
-  ])('rejects incompatible or unrecognized content declared $type', async ({ buffer, type }) => {
+  ])('rejects unrecognized content declared $type', async ({ buffer, type }) => {
     const upload = vi.fn()
     const attempt = uploadDocument(makeClient({ upload }) as never, 'user-1', 'company-1', {
       name: 'receipt', buffer, type,
@@ -387,19 +416,46 @@ describe('receipt image upload metadata', () => {
     expect(completed).toEqual({ document, buffer })
   })
 
-  it('does not delete a permanent object when a mismatching completion loses a race', async () => {
+  it('does not delete a permanent object when a completion that shows no document loses a race', async () => {
     results = [{ data: null, error: null }]
     const remove = vi.fn()
     serviceClientOverride = makeClient({
       download: vi.fn()
         .mockResolvedValueOnce({ data: null, error: { message: 'already finalized' } })
-        .mockResolvedValueOnce({ data: new Blob([receiptImage('jpeg')], { type: 'image/jpeg' }), error: null }),
+        .mockResolvedValueOnce({ data: new Blob(['<html></html>'], { type: 'text/html' }), error: null }),
       remove,
     })
     await expect(completePendingDocumentUpload(
       makeClient() as never, 'company-1', 'user-1', UPLOAD, 'receipt.png', 'application/pdf',
     )).rejects.toMatchObject({ code: 'DOC_UPLOAD_INVALID_CONTENT' })
     expect(remove).not.toHaveBeenCalled()
+  })
+
+  it('completes a signed upload of a photo called a PDF, retried or run twice, as the photo', async () => {
+    const buffer = receiptImage('jpeg')
+    const document = makeDocumentAttachment({
+      id: UPLOAD, file_name: 'kvitto.pdf', mime_type: 'image/jpeg',
+      storage_path: buildReservedDocumentStoragePath('company-1', 'user-1', UPLOAD, 'kvitto.pdf'),
+      sha256_hash: await computeSHA256(buffer),
+    })
+    const upload = vi.fn().mockResolvedValue({ data: {}, error: null })
+    serviceClientOverride = makeClient({ upload, download: vi.fn().mockResolvedValue({ data: new Blob([buffer]), error: null }) })
+    const checkBytes = vi.fn()
+    const complete = () => completePendingDocumentUpload(
+      makeClient() as never, 'company-1', 'user-1', UPLOAD, 'kvitto.pdf', 'application/pdf', undefined, { checkBytes },
+    )
+
+    results = [{ data: null, error: null }, { data: document, error: null }]
+    expect((await complete()).document).toEqual(document)
+    expect(upload).toHaveBeenCalledWith(document.storage_path, buffer, { contentType: 'image/jpeg', upsert: false })
+    // The door's own look at the bytes gets the type they are archived as: no PDF reader is asked to open a photo.
+    expect(checkBytes).toHaveBeenCalledWith(buffer, 'image/jpeg')
+
+    // The row is there on the retry, and when another completion made it first.
+    results.push({ data: document, error: null })
+    expect((await complete()).document).toEqual(document)
+    results.push({ data: null, error: null }, { data: null, error: { code: '23505', message: 'already exists' } }, { data: document, error: null })
+    expect((await complete()).document).toEqual(document)
   })
 })
 
@@ -1339,7 +1395,6 @@ describe('model-free signed document uploads', () => {
     ).rejects.toMatchObject({
       code: 'DOC_UPLOAD_INVALID_CONTENT',
       message: expect.stringMatching(/kunde inte verifieras/),
-      messageSv: expect.stringMatching(/kunde inte verifieras/),
     })
     expect(remove).toHaveBeenCalledWith([pendingPath])
   })

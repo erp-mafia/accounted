@@ -4,7 +4,7 @@ import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { resolveSekAmount } from '@/lib/bookkeeping/currency-utils'
 import { fetchArLedgerInvoices, type ArLedgerInvoice } from '@/lib/reports/ar-ledger-invoices'
 import { creditNoteCreditUsed, outstandingWithCreditUsed } from '@/lib/reports/credit-note-settlement'
-import { fetchReskontraIssueOre, reskontraShownTotal, withIssueOre } from '@/lib/reports/reskontra-issue-ore'
+import { creditOffWithoutOre, fetchReskontraIssueOre, reskontraShownTotal, withIssueOre } from '@/lib/reports/reskontra-issue-ore'
 import type { IssueBookedFacts } from '@/lib/bookkeeping/ledger-carried-sek'
 import { fetchCreditedInvoiceIds, netCreditedPairs } from '@/lib/reports/credited-pairs'
 import {
@@ -78,25 +78,32 @@ export const GET = withRouteContext<{ params: Promise<{ customerId: string }> }>
   const creditUsed = creditNoteCreditUsed(population, undefined, issueOre)
   // Skatteverket's payouts on ROT/RUT deductions, as in generateARLedger.
   const settled = skatteverketSettledByInvoice(population)
+  const creditNoteIds = population.filter(isCreditNoteDocument).map((inv) => inv.id)
+  const creditedInvoiceOf = creditNoteIds.length > 0
+    ? await fetchCreditedInvoiceIds(supabase, companyId, creditNoteIds)
+    : new Map<string, string>()
+  const unpaid = new Map(population.map((inv) => [inv.id, roundOre((Number(inv.total) || 0) - (Number(inv.paid_amount) || 0))]))
+  const creditOff = creditOffWithoutOre(unpaid, creditedInvoiceOf, issueOre)
   const ownOutstanding = new Map(
     population.map((inv) => {
-      const outstanding = roundOre((Number(inv.total) || 0) - (Number(inv.paid_amount) || 0))
+      const outstanding = unpaid.get(inv.id) ?? 0
       return [
         inv.id,
         outstandingWithCreditUsed(
-          withIssueOre(liveReceivableOutstanding(inv, outstanding, settled.get(inv.id)), outstanding, inv, issueOre.get(inv.id)?.ore),
+          withIssueOre(
+            liveReceivableOutstanding(inv, outstanding, settled.get(inv.id)),
+            outstanding,
+            inv,
+            issueOre.get(inv.id)?.ore,
+            creditOff.get(inv.id)
+          ),
           creditUsed.get(inv.id)
         ),
       ]
     })
   )
   // Each credit note set against the invoice it credits, as in generateARLedger.
-  const creditNoteIds = population.filter(isCreditNoteDocument).map((inv) => inv.id)
-  const paired = netCreditedPairs(
-    population,
-    ownOutstanding,
-    creditNoteIds.length > 0 ? await fetchCreditedInvoiceIds(supabase, companyId, creditNoteIds) : new Map<string, string>()
-  )
+  const paired = netCreditedPairs(population, ownOutstanding, creditedInvoiceOf)
   const outstandingOf = paired.outstanding
   // A paid invoice is only read for a deduction Skatteverket has yet to pay
   // out: once it has, the invoice is not a receivable; a credited invoice

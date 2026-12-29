@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLogger } from '@/lib/logger'
 import { ADDITION_ITEM_TYPES } from '../calculation-engine'
+import { monthWindow } from '../deviation-period'
 import { clearTaxTableCache } from '../tax-tables'
 import { runSalaryCalculation } from '../run-calculation'
 import {
@@ -18,6 +19,7 @@ import {
   breakdownIsSammaloneregeln,
   isVariablePayLine,
   payslipVariableVacationPay,
+  variableVacationPayEarnedOn,
   summarizePayslip,
   paidWithSalaryIssue,
   settledWithSalary,
@@ -32,9 +34,14 @@ import { draftRun, employee, line, PAYROLL_CONFIG_2026, rosterRow, skatteverketF
 const SAMMALONE_BREAKDOWN = { steps: [{ label: 'Semesteravsättning (sammalöneregeln, tillägg 0,43 %)', output: 268.75 }] }
 const PROCENT_BREAKDOWN = { steps: [{ label: 'Semesteravsättning (procentregeln 12 %)', output: 3600 }] }
 
+/** The month a run paid on the date reads. */
+const monthOf = (date: string) => monthWindow(Number(date.slice(0, 4)), Number(date.slice(5, 7)))
+
 function run(over: Partial<VariablePayRun> & { paymentDate: string }): VariablePayRun {
   return {
     salaryRunId: `run-${over.paymentDate}`,
+    days: monthOf(over.paymentDate),
+    withoutAvgifter: false,
     status: 'booked',
     sammaloneregeln: true,
     variablePay: 0,
@@ -71,6 +78,8 @@ describe('what counts as variable pay', () => {
     const base = {
       salaryRunId: 'r',
       paymentDate: '2026-01-25',
+      days: monthOf('2026-01-25'),
+      withoutAvgifter: false,
       status: 'booked',
       calculationBreakdown: SAMMALONE_BREAKDOWN,
       lines: [stored('monthly_salary', 30000), stored('hourly_salary', 2000), stored('ob_night', 500)],
@@ -93,7 +102,7 @@ describe('what counts as variable pay', () => {
       is_net_deduction: false,
       calculation_source: 'vacation_compensation',
     }
-    const base = { salaryRunId: 'r', paymentDate: '2026-01-25', status: 'booked', lines: [payoutLine] }
+    const base = { salaryRunId: 'r', paymentDate: '2026-01-25', days: monthOf('2026-01-25'), withoutAvgifter: false, status: 'booked', lines: [payoutLine] }
     expect(summarizePayslip({ ...base, calculationBreakdown: SAMMALONE_BREAKDOWN }).payout).toBe(900)
     // vacation_rule 'semesterersattning': the same provenance is that rule's own payout.
     expect(
@@ -106,6 +115,34 @@ describe('what counts as variable pay', () => {
     expect(breakdownIsSammaloneregeln(PROCENT_BREAKDOWN)).toBe(false)
     expect(breakdownIsSammaloneregeln(null)).toBe(false)
     expect(breakdownIsSammaloneregeln({ steps: 'nope' })).toBe(false)
+  })
+})
+
+describe('variableVacationPayEarnedOn', () => {
+  const earnedOn = (runs: VariablePayRun[], finalSettlement: boolean) =>
+    variableVacationPayEarnedOn({
+      paymentDate: finalSettlement ? '2026-12-23' : '2026-01-25',
+      basis: 'calendar',
+      rate: 0.12,
+      runs,
+      finalSettlement,
+      thisRunVariablePay: 0,
+    })
+  const LAST_YEAR = run({ paymentDate: '2025-05-25', variablePay: 10000 })
+
+  it('is every payslip of the year with variable pay', () => {
+    const september = run({ paymentDate: '2025-09-25', variablePay: 5000 })
+    const none = run({ paymentDate: '2025-10-25' })
+    expect(earnedOn([september, none, LAST_YEAR], false)).toEqual([september, LAST_YEAR])
+  })
+
+  it('skips a year already paid out, a payslip that paid its own, and one without variable pay', () => {
+    const paidOut = run({ paymentDate: '2026-01-25', payout: 1200 })
+    const withSalary = run({ paymentDate: '2026-03-25', variablePay: 1000, paidWithSalary: 120 })
+    const owed = run({ paymentDate: '2026-10-25', variablePay: 1000 })
+    expect(earnedOn([LAST_YEAR, paidOut, withSalary, owed], true)).toEqual([owed])
+    expect(earnedOn([LAST_YEAR, paidOut], true)).toEqual([])
+    expect(earnedOn([LAST_YEAR, owed], true)).toEqual([LAST_YEAR, owed])
   })
 })
 
@@ -266,7 +303,7 @@ describe('semesterlön for rörliga lönedelar paid with the salary under a koll
         { itemType: 'bonus', amount: 5000, settlesVariableVacationPay: true },
       ]),
     ).toBe(600)
-    const base = { salaryRunId: 'r', paymentDate: '2026-03-25', status: 'booked', calculationBreakdown: SAMMALONE_BREAKDOWN }
+    const base = { salaryRunId: 'r', paymentDate: '2026-03-25', days: monthOf('2026-03-25'), withoutAvgifter: false, status: 'booked', calculationBreakdown: SAMMALONE_BREAKDOWN }
     expect(summarizePayslip({ ...base, lines: [paidRow()] })).toMatchObject({ paidWithSalary: 600, payout: 0, variablePay: 0 })
     // A hand-entered semesterersättning row without the mark settles nothing.
     expect(summarizePayslip({ ...base, lines: [paidRow({ settles_variable_vacation_pay: false })] }).paidWithSalary).toBe(0)

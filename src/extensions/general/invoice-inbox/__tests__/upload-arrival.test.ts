@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { invoiceInboxExtension } from '@/extensions/general/invoice-inbox'
 import { createMockRequest, createTableMockSupabase, parseJsonResponse, testRoutes, type TableMockResolver } from '@/tests/helpers'
+import { receiptImage } from '@/tests/fixtures/receipt-images'
 import type { ExtensionContext } from '@/lib/extensions/types'
 
 vi.mock('@/lib/core/documents/document-service', () => ({
@@ -70,9 +71,9 @@ beforeEach(() => {
   } as never)
 })
 
-function multipart() {
+function multipart(file = new File([new TextEncoder().encode('%PDF-1.4')], 'kvitto.pdf', { type: 'application/pdf' })) {
   const form = new FormData()
-  form.append('file', new File([new TextEncoder().encode('%PDF-1.4')], 'kvitto.pdf', { type: 'application/pdf' }))
+  form.append('file', file)
   return new Request('http://localhost/upload', { method: 'POST', body: form })
 }
 
@@ -122,6 +123,26 @@ describe('upload doors record an arrival', () => {
   })
 })
 
+describe('POST /upload: the type is what the bytes show', () => {
+  it.each([
+    ['a photo called application/pdf', new File([receiptImage('jpeg')], 'kvitto.pdf', { type: 'application/pdf' }), 'image/jpeg'],
+    ['a PDF called image/pdf', new File(['%PDF-1.4'], 'kvitto.pdf', { type: 'image/pdf' }), 'application/pdf'],
+  ])('hands %s on as what it is', async (_what, file, type) => {
+    const res = await route('/upload').handler(multipart(file), ctx(db().supabase))
+    expect(res.status).toBe(200)
+    expect(vi.mocked(uploadAndExtract).mock.calls.map(([, , , handed]) => handed.type)).toEqual([type])
+  })
+
+  it('refuses a web page, also one called a picture that mentions the PDF marker', async () => {
+    for (const type of ['text/html', 'image/pdf']) {
+      const res = await route('/upload').handler(multipart(new File(['<html>%PDF-1.4</html>'], 'kvitto.pdf', { type })), ctx(db().supabase))
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+      expect([status, body.error.code]).toEqual([400, 'INBOX_UPLOAD_UNSUPPORTED_TYPE'])
+    }
+    expect(uploadAndExtract).not.toHaveBeenCalled()
+  })
+})
+
 // The multipart door answered every failure 500 INBOX_UPLOAD_FAILED with the
 // thrown message: a file whose bytes are not the type it claims (the
 // document service's DOC_UPLOAD_INVALID_CONTENT) read as a fault of ours,
@@ -143,7 +164,7 @@ describe('POST /upload: a refused file is a 400, a fault of ours a 500', () => {
     const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
     expect(status).toBe(400)
     expect(body.error.code).toBe('DOC_UPLOAD_INVALID_CONTENT')
-    expect(body.error.message).toBe('Filen kunde inte läsas som en giltig PDF eller bild. Kontrollera att filen inte är skadad.')
+    expect(body.error.message).toBe('Filens innehåll kunde inte läsas. Öppna filen, spara den som PDF, JPG eller PNG och ladda upp den igen. Går den inte att öppna är den skadad.')
     expect(context.log.error).not.toHaveBeenCalled()
   })
 

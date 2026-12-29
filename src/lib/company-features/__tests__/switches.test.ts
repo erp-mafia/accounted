@@ -24,6 +24,7 @@ import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
 import { commitmentsEnabledFor, commitmentsRollout } from '@/lib/env/commitments-switch'
 import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import { isHemNextStepEnabled } from '@/lib/env/hem-next-step-switch'
+import { isHemOverviewEnabled } from '@/lib/env/hem-overview-switch'
 import { isInboxSupplierInvoiceProposalsEnabled } from '@/lib/env/inbox-supplier-invoice-proposals-switch'
 import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { lossCarryforwardEnabledFor } from '@/lib/env/loss-carryforward-switch'
@@ -58,7 +59,7 @@ beforeEach(() => {
   for (const name of [
     'BOLAGET_COMPANY_IDS', 'BOLAGET_REGISTERS_COMPANY_IDS', 'COMPANY_QUESTIONS_COMPANY_IDS', 'ARKIV_COMPANY_IDS',
     'ARKIV_BRAIN_COMPANY_IDS', 'AGENTS_PAGE_COMPANY_IDS', 'AGENT_PICTURE_COMPANY_IDS', 'ASSISTANT_CHAT_COMPANY_IDS',
-    'SUPPORT_ASSISTANT_COMPANY_IDS', 'INKORG_V2_COMPANY_IDS', 'BOOKING_SCREEN_COMPANY_IDS', 'ATT_GORA_LIST_COMPANY_IDS', 'HEM_NEXT_STEP_COMPANY_IDS', 'BOOKING_PRECEDENT_COMPANY_IDS',
+    'SUPPORT_ASSISTANT_COMPANY_IDS', 'INKORG_V2_COMPANY_IDS', 'BOOKING_SCREEN_COMPANY_IDS', 'ATT_GORA_LIST_COMPANY_IDS', 'HEM_NEXT_STEP_COMPANY_IDS', 'HEM_OVERVIEW_COMPANY_IDS', 'BOOKING_PRECEDENT_COMPANY_IDS',
     'SALARY_EXTRA_RUNS_COMPANY_IDS', 'AUTOGIRO_COMPANY_IDS', 'DIGITAL_MAILBOX_COMPANY_IDS', 'GOOGLE_MAIL_CONNECT_COMPANY_IDS',
     'SIGNING_ENABLED', 'SIGNING_ARSREDOVISNING_ENABLED', 'OPENPAYMENTS_COMPANY_IDS', 'OPENPAYMENTS_CROSS_BORDER_COMPANY_IDS',
     'OPENPAYMENTS_READING_COMPANY_IDS', 'OPENPAYMENTS_UNCOVERED_PILOT_COMPANY_IDS', 'COLLECTIONS_PILOT_COMPANIES',
@@ -116,6 +117,17 @@ describe('a company switched on in company_features', () => {
     switchOn(key)
     expect(isOn(ON)).toBe(true)
     expect(isOn(OFF)).toBe(false)
+  })
+
+  it('needs the decision inbox as well for Hem as an overview', () => {
+    const inbox = [{ company_id: ON, feature_key: 'att_gora_list' as const }, { company_id: ON, feature_key: 'booking_screen' as const }]
+    setCompanyFeatureRows([{ company_id: ON, feature_key: 'hem_overview' }])
+    expect(isHemOverviewEnabled(ON)).toBe(false)
+    setCompanyFeatureRows(inbox)
+    expect(isHemOverviewEnabled(ON)).toBe(false)
+    setCompanyFeatureRows([...inbox, { company_id: ON, feature_key: 'hem_overview' }])
+    expect(isHemOverviewEnabled(ON)).toBe(true)
+    expect(isHemOverviewEnabled(OFF)).toBe(false)
   })
 
   it('joins the lists the crons walk', () => {

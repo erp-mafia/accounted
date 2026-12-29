@@ -159,6 +159,8 @@ describe('an absence from the invite to the payslip, over a real PostgREST', () 
     expect(await unapproveSalaryRun({ supabase: client, companyId, userId: ownerId, log }, runId)).toMatchObject({ ok: true })
     expect(await october()).toEqual([])
 
+    // The recall cleared the calculation: calculated again, to the same figures.
+    await getPool().query(`UPDATE public.salary_run_employees SET calculation_breakdown = '{"steps": []}'::jsonb WHERE salary_run_id = $1`, [runId])
     // Not sent again: the employee reads the figures as approved now, as their mailed link does.
     expect(await approve()).toMatchObject({ ok: true })
     expect(await october()).toEqual(listed)

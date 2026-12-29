@@ -227,6 +227,39 @@ describe('gnubok_match_transaction_to_invoice: overpayment guard at stage time',
     expect(err!.message).not.toContain('overpayment_account')
   })
 
+  it('names no exact amount for an invoice in kronor with öre: marked as paid, it can be booked at whole kronor', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    // 65 EUR at 11.50 is 747.50 SEK, 60 more than the invoice.
+    enqueue({ data: txRow(65, 'EUR'), error: null })
+    enqueue({ data: invoiceRow({ total: 687.5, remaining_amount: 687.5 }), error: null })
+
+    const err = await run(supabase).then(() => null, (e: Error & { code?: string }) => e)
+    expect(err!.code).toBe('MATCH_AMOUNT_EXCEEDS_REMAINING')
+    expect(err!.message).toContain('its preview shows what it books, 687.50 SEK or that rounded to whole kronor')
+    expect(err!.message).toContain('book what is left of the 747.50 SEK with gnubok_create_voucher')
+    expect(err!.message).toContain('allocations the amount each of them has on the bank account')
+    expect(err!.message).not.toContain('it books exactly')
+    // The row holds the 688 as well.
+    expect(err!.message).not.toContain('reject it')
+  })
+
+  it('says what to do when a payment of those whole kronor would book more than the row holds', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    // 0.94 EUR at 11.50 is 10.81 SEK: more than the 10.50 left, less than the 11 a payment would
+    // book. On a larger invoice a gap this small is an exchange difference (FX_FULL_SETTLEMENT_BAND).
+    enqueue({ data: txRow(0.94, 'EUR'), error: null })
+    enqueue({ data: invoiceRow({ total: 10.5, remaining_amount: 10.5 }), error: null })
+
+    const err = await run(supabase).then(() => null, (e: Error & { code?: string }) => e)
+    expect(err!.code).toBe('MATCH_AMOUNT_EXCEEDS_REMAINING')
+    // Without öresavrundning the payment books 10.50 and leaves 0.31, in either accounting method.
+    expect(err!.message).toContain('its preview shows what it books, 10.50 SEK or that rounded to whole kronor')
+    expect(err!.message).toContain(
+      'when its preview debits the bank account more than 10.81 SEK, reject it: the user then marks the invoice as paid in the app, ' +
+        'where the lines can be changed to the 10.81 SEK that came in',
+    )
+  })
+
   it('on a partially paid foreign invoice points at the one-verifikat route instead of mark-paid', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: txRow(405, 'EUR'), error: null })

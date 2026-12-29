@@ -50,7 +50,7 @@ areas: [moms]
   - Lagervärdesminskning bokas normalt (4xxx + 14xx beroende på K2/K3 och lagermetod).
 
 ### MPV
-- **Moms först vid inlösen** (5 kap. 41 § ML).
+- **Moms först vid inlösen** (5 kap. 43 § ML).
 - Vid utställande av MPV-presentkort: ingen utgående moms. Mottaget belopp bokas som skuld (2421 Ej inlösta presentkort).
 - Vid inlösen: skulden omklassificeras till intäkt + utgående moms.
 - Bokföring (försäljning av MPV-presentkort 1 000 SEK):
@@ -62,7 +62,7 @@ areas: [moms]
   - Kr 2611 200
 
 ### Distributörsprovision
-- Om voucher säljs via återförsäljare/distributör som tar provision: distributörens tjänst (förmedling) är separat **momspliktig** oavsett om voucher är SPV eller MPV (5 kap. 42 § ML).
+- Om voucher säljs via återförsäljare/distributör som tar provision: distributörens tjänst (förmedling) är separat **momspliktig** oavsett om voucher är SPV eller MPV (för MPV 5 kap. 44 § ML).
 - Bokföring hos voucher-utfärdaren: 6050 + RC om utländsk distributör.
 
 ## Preskription och utgångsdatum

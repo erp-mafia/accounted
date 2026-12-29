@@ -33,6 +33,10 @@ import { REDACTED_PERSONNUMMER } from '@/lib/salary/personnummer-format'
 import { getCompanyEntityType } from '@/lib/company/context'
 import { paysSportsCompensation } from '@/lib/company/entity-type'
 import { isEmploymentTypeAllowedForEntity, EF_OWNER_EMPLOYMENT_ERROR } from '@/lib/salary/employment-rules'
+import {
+  foreignSocialInsuranceIssueFromDbError,
+  validateForeignSocialInsurance,
+} from '@/lib/salary/foreign-social-insurance'
 import { SPORTS_COMPENSATION_FORM_ERROR } from '@/lib/salary/sports-compensation'
 import { validateEmployeeBankAccount } from '@/lib/payments/bank-account'
 import { jamkningIssueFromDbError, validateJamkning, type JamkningFields } from '@/lib/salary/jamkning-rules'
@@ -344,6 +348,8 @@ export async function createEmployee(
   if (jamkningIssues.length > 0) return issuesRefusal(jamkningIssues)
   const extraTaxIssues = validateExtraTax(fields)
   if (extraTaxIssues.length > 0) return issuesRefusal(extraTaxIssues)
+  const certificateIssues = validateForeignSocialInsurance(fields)
+  if (certificateIssues.length > 0) return issuesRefusal(certificateIssues)
   const numberRefusal = await employeeNumberRefusal(supabase, args.companyId, fields.employee_number, null)
   if (numberRefusal) return numberRefusal
 
@@ -514,6 +520,8 @@ export async function updateEmployee(
     // form after the merged-state check above read the row.
     const extraTaxIssue = extraTaxIssueFromDbError(error)
     if (extraTaxIssue) return issuesRefusal([extraTaxIssue])
+    const certificateIssue = foreignSocialInsuranceIssueFromDbError(error)
+    if (certificateIssue) return issuesRefusal([certificateIssue])
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message }, cause: error }
   }
 

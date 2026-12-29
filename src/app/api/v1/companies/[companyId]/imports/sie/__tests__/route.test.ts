@@ -205,6 +205,20 @@ describe('POST /imports/sie', () => {
     expect(submitSIEJobMock).not.toHaveBeenCalled()
   })
 
+  it('passes the approved opening balance differences through, none by default, and refuses a bare yes', async () => {
+    const approved = [{ account: '2350', difference: -400 }, { account: '2390', difference: 400 }]
+    await callRoute({ bookOpeningBalanceDifference: approved })
+    expect(submitSIEJobMock.mock.calls[0][5]).toMatchObject({ bookOpeningBalanceDifference: approved })
+
+    submitSIEJobMock.mockClear()
+    await callRoute()
+    expect((submitSIEJobMock.mock.calls[0][5] as Record<string, unknown>).bookOpeningBalanceDifference).toBeUndefined()
+
+    submitSIEJobMock.mockClear()
+    expect((await callRoute({ bookOpeningBalanceDifference: true })).status).toBe(400)
+    expect(submitSIEJobMock).not.toHaveBeenCalled()
+  })
+
   it('answers another organisation\'s file with 409 and both numbers', async () => {
     submitSIEJobMock.mockRejectedValueOnce(new SIEJobValidationError('mismatch', 'SIE_IMPORT_ORG_NUMBER_MISMATCH', {
       file_org_number: '5566778899', company_org_number: '5599887766', file_company_name: 'Import AB',

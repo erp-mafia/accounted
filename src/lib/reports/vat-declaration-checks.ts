@@ -67,6 +67,7 @@ export interface VatDeclarationCheck {
     | 'SALES_OUTPUT_VAT_SHORTFALL'
     | 'VMB_BASE_VAT_MISMATCH'
     | 'VMB_NEGATIVE_MARGIN'
+    | 'ADVANCE_PAID_EARLIER'
     | 'REVENUE_ACCOUNT_WITHOUT_RUTA'
     | 'VAT_ACCOUNT_WITHOUT_RUTA'
     | 'KONTANTMETOD_CUTOFF_INCOMPLETE'
@@ -107,6 +108,7 @@ export const VAT_DECLARATION_CHECK_CODES = [
   'SALES_OUTPUT_VAT_SHORTFALL',
   'VMB_BASE_VAT_MISMATCH',
   'VMB_NEGATIVE_MARGIN',
+  'ADVANCE_PAID_EARLIER',
   'REVENUE_ACCOUNT_WITHOUT_RUTA',
   'VAT_ACCOUNT_WITHOUT_RUTA',
 ] as const satisfies ReadonlyArray<VatDeclarationCheck['code']>
@@ -193,12 +195,19 @@ export interface VatDeclarationCheckContext {
    */
   vmbForenklad?: boolean | null
   /**
-   * Verifikat that book the price of an asset sale of the period once more, as
+   * Verifikat that book the price of an asset sale of the period, or of an
+   * advance from a customer, once more, as
    * `fetchAssetSalesBookedTwice()` (lib/reports/vat-declaration.ts) finds them,
    * or as `VatDeclaration.assetSalesBookedTwice` carries them over HTTP. Feeds
    * SALES_OUTPUT_VAT_SHORTFALL below its tolerance; absent when there are none.
    */
   assetSalesBookedTwice?: ReadonlyArray<{ voucher: string; amount: number; reversedElsewhere?: true }>
+  /**
+   * The price of advances used in the period and paid in one whose return may
+   * lack it, as `VatDeclaration.advancesPaidEarlier` carries it. Feeds
+   * ADVANCE_PAID_EARLIER; absent keeps it silent.
+   */
+  advancesPaidEarlier?: ReadonlyArray<{ amount: number }>
 }
 
 /** How many accounts REVENUE_ACCOUNT_WITHOUT_RUTA and VAT_ACCOUNT_WITHOUT_RUTA name before summarising the rest. */
@@ -680,6 +689,31 @@ function vmbNegativeMarginFinding(
   }
 }
 
+/**
+ * ADVANCE_PAID_EARLIER: an advance from a customer delivered or paid back in the
+ * period was paid in one whose return can have been filed with its moms and
+ * without its price, since ruta 05 was then read at the delivery. This return
+ * is read as if the price were in that one, so it has to be.
+ */
+function advancePaidEarlierFinding(advances: VatDeclarationCheckContext['advancesPaidEarlier']): VatDeclarationCheck | null {
+  const amount = roundOre((advances ?? []).reduce((sum, advance) => sum + advance.amount, 0))
+  if (!filesAmount(amount)) return null
+  return {
+    code: 'ADVANCE_PAID_EARLIER',
+    status: 'WARNING',
+    message:
+      `Förskott från kunder på ${Math.trunc(amount).toLocaleString('sv-SE')} kr exklusive moms, betalda i ` +
+      'en tidigare period, är levererade eller återbetalda i den här. Priset hör till ruta 05 i den ' +
+      'period då förskottet betalades. Kontrollera att det är med i den momsdeklarationen. ' +
+      'Saknas det behöver den rättas.',
+    detail:
+      'Momsen på ett förskott redovisas när det betalas (ML 7 kap. 7 § och 14 § 3), och "Beloppen i fält ' +
+      '05-08 ska gälla samma redovisningsperiod som momsen i fält 10-12" (Skatteverket, Fylla i ' +
+      'momsdeklarationen). Fram till december 2026 räknade Accounted priset i ruta 05 först vid leveransen.',
+    rutor: ['ruta05'],
+  }
+}
+
 /** The underlag the utgående moms in rutorna 10 to 12 answers to: moms over sats, per momssats. */
 export function impliedSalesBase(rutor: Pick<VatDeclarationRutor, 'ruta10' | 'ruta11' | 'ruta12'>): number {
   return rutor.ruta10 / 0.25 + rutor.ruta11 / 0.12 + rutor.ruta12 / 0.06
@@ -693,7 +727,7 @@ export function impliedSalesBase(rutor: Pick<VatDeclarationRutor, 'ruta10' | 'ru
  * accounts, without it against the ruta 48 aggregate (see there).
  *
  * `context` is optional and only feeds `REVENUE_ACCOUNT_WITHOUT_RUTA`,
- * `VAT_ACCOUNT_WITHOUT_RUTA`, `VMB_BASE_VAT_MISMATCH`, `VMB_NEGATIVE_MARGIN`, the kontantmetoden
+ * `VAT_ACCOUNT_WITHOUT_RUTA`, `VMB_BASE_VAT_MISMATCH`, `VMB_NEGATIVE_MARGIN`, `ADVANCE_PAID_EARLIER`, the kontantmetoden
  * cut-off findings and an asset sale booked twice (`SALES_OUTPUT_VAT_SHORTFALL`), which need facts the rutor cannot carry.
  * Every other check reads the rutor alone.
  *
@@ -925,7 +959,9 @@ export function runVatDeclarationChecks(
         ? 'Negativ försäljning utan utgående moms uppstår när en tidigare försäljning krediteras eller ' +
           'flyttas från försäljningskontot utan att momsen på 2611/2621/2631 följer med, till exempel ' +
           'en kreditfaktura bokförd utan moms. Rätta försäljning och moms i samma verifikation, i den ' +
-          'period där försäljningen redovisades.'
+          'period där försäljningen redovisades. Det uppstår också när ett förskott från en kund, bokfört ' +
+          'med moms, förs bort från 242x utan moms och utan försäljning: låt det stå kvar på 242x tills du levererar, ' +
+          'och ta tillbaka momsen i samma verifikation om du betalar tillbaka det.'
         : 'Kontrollera att utgående moms är bokförd på 2611/2621/2631, eller flytta intäkterna till rätt ' +
           'momsfri ruta (35/36/39/40/42) om de inte är momspliktiga.',
       salesRutor,
@@ -982,7 +1018,10 @@ export function runVatDeclarationChecks(
   // dissolving (3001 credited with moms declared earlier). A sold
   // anläggningstillgång whose price was also booked on 3001 by hand is a real
   // error it finds, not a missing momsrad, so the message names it
-  // (fetchAssetSales in vat-declaration.ts). A periodisering an
+  // (fetchAssetSales in vat-declaration.ts), and so is an advance on 242x
+  // booked on 3001 too (followCustomerAdvances). A delivery booked against an
+  // advance whose moms these books do not show, paid in an earlier system, is a
+  // legitimate one. A periodisering an
   // invoice line books with moms, a förutbetald intäkt on 29xx or an upplupen
   // intäkt on 17xx, no longer is one: the declaration reads it as the sale in
   // the invoice's period and its months net to nothing (crm#1919). So this is
@@ -1010,8 +1049,10 @@ export function runVatDeclarationChecks(
         'bokförda för varje intäktsrad, eller flytta momsfri försäljning till ' +
         'rätt ruta (35/36/39/40). Har priset för en såld anläggningstillgång ' +
         'även bokförts för hand på ett försäljningskonto räknas det två ' +
-        'gånger: vänd den bokningen. Kommer skillnaden från en upplupen intäkt ' +
-        '(17xx) eller en periodisering som lagts upp för hand är den korrekt ' +
+        'gånger: vänd den bokningen. Detsamma gäller ett förskott från en kund ' +
+        'som är bokfört här med moms på 242x: det räknas redan i ruta 05. Kommer skillnaden från ' +
+        'en upplupen intäkt (17xx) eller en periodisering som lagts upp för ' +
+        'hand är den korrekt ' +
         '(momsen redovisas i fakturamånaden, intäkten löpande) och varningen ' +
         'kan lämnas utan åtgärd.',
       rutor: ['ruta05', 'ruta06', 'ruta07', 'ruta08', 'ruta10', 'ruta11', 'ruta12'],
@@ -1026,8 +1067,9 @@ export function runVatDeclarationChecks(
       code: 'SALES_OUTPUT_VAT_SHORTFALL',
       status: 'WARNING',
       message:
-        'Priset för en såld anläggningstillgång kan vara med två gånger i ' +
-        `ruta 05. Avyttringen räknas med från anläggningsregistret, och ${booked} ` +
+        'Priset för en såld anläggningstillgång eller ett förskott från en ' +
+        'kund kan vara med två gånger i ruta 05. Avyttringen räknas med från ' +
+        `anläggningsregistret och förskottet från 242x, och ${booked} ` +
         'bokför samma belopp på ett försäljningskonto utan moms.' +
         (reversedElsewhere.length < context.assetSalesBookedTwice.length ? ' Gäller det samma försäljning: vänd den bokningen.' : '') +
         ' Gäller det en annan försäljning: kontrollera om den ska ha moms.' +
@@ -1041,6 +1083,9 @@ export function runVatDeclarationChecks(
 
   const vmbNegative = vmbNegativeMarginFinding(context.negativeVinstmarginal, context.vmbForenklad)
   if (vmbNegative) findings.push(vmbNegative)
+
+  const advancePaidEarlier = advancePaidEarlierFinding(context.advancesPaidEarlier)
+  if (advancePaidEarlier) findings.push(advancePaidEarlier)
 
   // Revenue that reaches no ruta at all is invisible to every sales check above:
   // it is missing from rutor 05-08 while its output VAT sits in rutor 10-12, so

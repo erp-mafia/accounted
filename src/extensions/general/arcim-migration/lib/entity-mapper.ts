@@ -1045,6 +1045,11 @@ export function mapSalesInvoice(
     vat_amount_sek: toSek(vatAmount, fx.sekFactor),
     total,
     total_sek: toSek(total, fx.sekFactor),
+    // The customer holds the source system's document and pays what it asks for:
+    // its own total, not that total in whole kronor by the company's setting,
+    // which a row without a choice gets (invoices_freeze_ore_rounding). A draft
+    // has asked nobody yet: issued here, it follows the setting.
+    ore_rounding: status === 'draft' ? null : false,
     vat_treatment: vat.treatment,
     // null, not 25, when the payload established no rate. The column is
     // nullable and defaults to 25; writing the default explicitly is what made

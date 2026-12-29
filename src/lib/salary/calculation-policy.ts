@@ -72,8 +72,10 @@ import { z } from 'zod'
  *     CALENDAR day, weekends included, at månadslön × 12 / 365. An episode
  *     covering the whole calendar month deducts exactly the monthly salary.
  *     Sick day 15+ is always priced at the calendar rate. Five-day schedules
- *     only (workdays_per_week = 5); the calculation refuses others. SemL and
- *     SjLL are silent on the measure; this is kollektivavtal.
+ *     only (workdays_per_week = 5): on any other schedule the calculation
+ *     refuses leave that may have to be priced per calendar day, and prices
+ *     the rest as under workdays (deriveAbsenceLineItems). SemL and SjLL are
+ *     silent on the measure; this is kollektivavtal.
  *
  * leave_context: which registered absence decides whether an episode is
  *   longer than five working days under long_leave =

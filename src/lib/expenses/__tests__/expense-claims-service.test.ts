@@ -783,6 +783,64 @@ describe('registerExpenseClaim', () => {
     expect(result).toMatchObject({ ok: false, code: 'INVALID_LINES' })
   })
 
+  /**
+   * The claim credits its liability account itself, with the whole amount, and
+   * the payout debits the same amount. Another row on that account moves what
+   * the books owe the person away from what they are paid: a cost row for the
+   * whole amount leaves nothing booked at all.
+   */
+  describe('a row on the account the claim itself is credited on', () => {
+    const claim = { description: 'Gymkort', expense_date: '2026-09-01', amount: 1000, vat_amount: 0, currency: 'SEK' as const, expense_account: '7699' }
+    const debit = (account_number: string, amount: number) => ({ account_number, debit_amount: amount, credit_amount: 0 })
+    const credit = (account_number: string, amount: number) => ({ account_number, debit_amount: 0, credit_amount: amount })
+    const employee = { claimant: { employee_id: 'emp-1' }, entityType: 'aktiebolag', account: '2820' }
+    const owner = (entityType: string, account: string) => ({ claimant: { claimant_name: 'Anna' }, entityType, account })
+
+    async function register(who: { claimant: object; entityType: string }, changes: object) {
+      enqueue({ data: { entity_type: who.entityType } }) // companies entity_type
+      if ('employee_id' in who.claimant) enqueue({ data: { id: 'emp-1', first_name: 'Sofie', last_name: 'Persson' } })
+      enqueue({ data: { id: 'claim-1' } }) // insert, when it gets that far
+      enqueue({ data: null }) // journal_entry_id update
+      return registerExpenseClaim(sb, COMPANY, USER, { ...claim, ...who.claimant, ...changes })
+    }
+
+    function expectRefused(result: unknown, account: string) {
+      expect(result).toEqual({ ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account })
+      expect(findCall('expense_claims', 'insert')).toBeUndefined()
+      expect(createJournalEntryMock).not.toHaveBeenCalled()
+    }
+
+    it.each([
+      ['an employee', employee],
+      ['the owner of an aktiebolag', owner('aktiebolag', '2893')],
+      ['the owner of an enskild firma', owner('enskild_firma', '2018')],
+      ['a member of an ideell förening', owner('ideell_forening', '2890')],
+    ])('is refused as the only cost row for %s, writing nothing', async (_who, who) => {
+      expectRefused(await register(who, { lines: [debit(who.account, 1000), credit(who.account, 1000)] }), who.account)
+    })
+
+    it('is refused as the cost account of the generated rows', async () => {
+      expectRefused(await register(employee, { expense_account: '2820' }), '2820')
+    })
+
+    it('is refused beside a cost row: the payout would pay the private part too', async () => {
+      expectRefused(await register(employee, { lines: [debit('7699', 800), debit('2820', 200), credit('2820', 1000)] }), '2820')
+    })
+
+    it('is refused as a second credit: the payout would leave a part of the debt standing', async () => {
+      expectRefused(await register(employee, { lines: [debit('7699', 1200), credit('2820', 200), credit('2820', 1000)] }), '2820')
+    })
+
+    it('leaves the one credit of the whole amount alone', async () => {
+      const result = await register(employee, { lines: [debit('7699', 1000), credit('2820', 1000)] })
+      expect(result.ok).toBe(true)
+      expect(createJournalEntryMock.mock.calls[0][3].lines).toEqual([
+        expect.objectContaining(debit('7699', 1000)),
+        expect.objectContaining(credit('2820', 1000)),
+      ])
+    })
+  })
+
   it('posts a receipt split per VAT rate as the expenses page sends it, the öresavrundning included', async () => {
     // A receipt read with goods at 25 % (80,00) and 6 % (18,70): moms 21,12,
     // 119,82 paid as 120,00. The page asks for the rows per sats, puts the

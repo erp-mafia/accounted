@@ -180,6 +180,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   delete_expense_claim: 'warning_delete_expense_claim',
   record_expense_payout: 'warning_record_expense_payout',
   match_expense_payout: 'warning_match_expense_payout',
+  link_expense_payout: 'warning_link_expense_payout',
   link_transaction_journal_entry: 'warning_link_transaction_journal_entry',
   match_batch_allocate: 'warning_match_batch_allocate',
   match_ready_supplier_payments: 'warning_match_ready_supplier_payments',

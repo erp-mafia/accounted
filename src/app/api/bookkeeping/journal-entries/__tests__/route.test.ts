@@ -54,6 +54,7 @@ vi.mock('@/lib/bookkeeping/engine', () => ({
 }))
 
 import { GET, POST } from '../route'
+import { CORRECTION_FOLD_JOINS } from '@/lib/bookkeeping/correction-fold'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 
 describe('GET /api/bookkeeping/journal-entries', () => {
@@ -205,10 +206,7 @@ describe('GET /api/bookkeeping/journal-entries', () => {
   })
 
   it('keeps a pure storno visible under collapse_corrections and folds only corrected groups (#3149)', async () => {
-    // The list builder is created before the corrections prefetch, and the
-    // queued mock binds a result at from() time: list result first.
     enqueue({ data: [], error: null, count: 0 })
-    enqueue({ data: [{ correction_of_id: 'orig-1' }], error: null })
 
     const request = createMockRequest('/api/bookkeeping/journal-entries', {
       searchParams: { period_id: 'period-1', include_related: 'false', collapse_corrections: 'true' },
@@ -221,27 +219,32 @@ describe('GET /api/bookkeeping/journal-entries', () => {
     // only row carrying its voucher number and must stay in the series.
     expect(findCalls('journal_entries', 'neq').map((c) => c[0])).not.toContain('source_type')
     // The corrected original folds, and so does its storno: a storno drops
-    // only when reverses_id points at a corrected original.
-    expect(findCalls('journal_entries', 'not')).toContainEqual(['id', 'in', '(orig-1)'])
-    expect(findCalls('journal_entries', 'or').map((c) => c[0])).toContain(
-      'source_type.neq.storno,reverses_id.is.null,reverses_id.not.in.(orig-1)',
-    )
+    // only when what it reverses was corrected. The corrections are joined in
+    // the list's own request, not read first (lib/bookkeeping/correction-fold.ts).
+    expect(findCalls('journal_entries', 'select')).toEqual([
+      [`*, lines:journal_entry_lines(*)${CORRECTION_FOLD_JOINS}`, { count: 'exact' }],
+    ])
+    expect(findCalls('journal_entries', 'eq')).toContainEqual(['corrected_by.company_id', 'company-1'])
+    expect(findCalls('journal_entries', 'is')).toEqual([['corrected_by', null]])
+    expect(findCalls('journal_entries', 'or').map((c) => c[0])).toEqual([
+      'source_type.neq.storno,reverses_id.is.null,reversed_original.is.null',
+    ])
   })
 
-  it('applies no collapse filter when the company has no posted correction', async () => {
+  it('folds nothing in the view that shows every row', async () => {
     enqueue({ data: [], error: null, count: 0 })
-    enqueue({ data: [], error: null })
 
     const request = createMockRequest('/api/bookkeeping/journal-entries', {
-      searchParams: { period_id: 'period-1', include_related: 'false', collapse_corrections: 'true' },
+      searchParams: { period_id: 'period-1', include_related: 'false' },
     })
     const response = await GET(request, {} as never)
     const { status } = await parseJsonResponse(response)
 
     expect(status).toBe(200)
     expect(findCalls('journal_entries', 'neq').map((c) => c[0])).not.toContain('source_type')
+    expect(findCalls('journal_entries', 'select')).toEqual([['*, lines:journal_entry_lines(*)', { count: 'exact' }]])
     expect(findCalls('journal_entries', 'or')).toEqual([])
-    expect(findCalls('journal_entries', 'not').filter((c) => c[0] === 'id')).toEqual([])
+    expect(findCalls('journal_entries', 'is')).toEqual([])
   })
 
   it('hides every storno and reversed original under hide_reversed, pure pairs included (PH 231)', async () => {
@@ -262,15 +265,14 @@ describe('GET /api/bookkeeping/journal-entries', () => {
     expect(neq).toContainEqual(['source_type', 'storno'])
     expect(neq).toContainEqual(['status', 'cancelled'])
     expect(neq).toContainEqual(['status', 'draft'])
-    // Column filters only: no corrections prefetch, no collapse or-filter.
-    expect(findCalls('journal_entries', 'select').map((c) => c[0])).not.toContain('correction_of_id')
+    // Column filters only: no joined corrections, no collapse or-filter.
+    expect(findCalls('journal_entries', 'select')).toEqual([['*, lines:journal_entry_lines(*)', { count: 'exact' }]])
     expect(findCalls('journal_entries', 'or')).toEqual([])
     expect(findCalls('journal_entries', 'eq')).toContainEqual(['fiscal_period_id', 'period-1'])
   })
 
   it('does not hide a pure storno pair without hide_reversed, so the default series stays gapless (#3149)', async () => {
     enqueue({ data: [], error: null, count: 0 })
-    enqueue({ data: [], error: null })
 
     const request = createMockRequest('/api/bookkeeping/journal-entries', {
       searchParams: { period_id: 'period-1', include_related: 'false', collapse_corrections: 'true' },
@@ -1562,7 +1564,7 @@ describe('GET /api/bookkeeping/journal-entries', () => {
       )
     })
 
-    it('narrows to Regler och system and to Rättelser by their columns', async () => {
+    it('narrows to Bokfört automatiskt and to Rättelser by their columns', async () => {
       enqueue({ data: [], error: null, count: 0 })
       await GET(createMockRequest('/api/bookkeeping/journal-entries', { searchParams: { ...listShape, who: 'automatic' } }), noParams)
       expect(findCalls('journal_entries', 'or').map((c) => c[0])).toContainEqual(

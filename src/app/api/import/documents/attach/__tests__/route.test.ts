@@ -47,6 +47,8 @@ let vouchers: Record<string, unknown>[] = []
 /** Current underlag rows holding the uploaded bytes, as the content check reads them. */
 let heldCopies: Record<string, unknown>[] = []
 let heldCopiesError: { message: string } | null = null
+/** Rows with those bytes on the target whose link a person has struck. */
+let struckOnTarget: { id: string; link_struck_at: string }[] = []
 /** The verifikat those rows sit on. */
 let holderEntries: Record<string, unknown>[] = []
 /** Every `.eq()` the route sent, per table, so a test can read what a lookup keyed on. */
@@ -57,12 +59,15 @@ const supabase = {
     const inColumns = new Set<string>()
     let single = false
     let seriesWithDigit = false
+    let onTarget = false
 
     const result = () => {
       if (seriesWithDigit) return { data: [], error: null }
       if (table === 'fiscal_periods') return { data: PERIODS, error: null, count: PERIODS.length }
       if (table === 'document_attachments') {
-        return heldCopiesError ? { data: null, error: heldCopiesError } : { data: heldCopies, error: null }
+        if (heldCopiesError) return { data: null, error: heldCopiesError }
+        if (!onTarget) return { data: heldCopies, error: null }
+        return { data: [...struckOnTarget, ...heldCopies.filter((copy) => copy.journal_entry_id === TARGET_ID)], error: null }
       }
       if (single) return { data: targetEntry, error: null }
       if (inColumns.has('id')) return { data: holderEntries, error: null }
@@ -70,10 +75,11 @@ const supabase = {
     }
 
     const chain: Record<string, unknown> = {}
-    for (const method of ['select', 'not', 'order', 'limit']) {
+    for (const method of ['select', 'not', 'is', 'order', 'limit']) {
       chain[method] = () => chain
     }
     chain.eq = (column: string, value: unknown) => {
+      if (table === 'document_attachments' && column === 'journal_entry_id') onTarget = true
       eqFilters.push({ table, column, value })
       return chain
     }
@@ -194,6 +200,7 @@ describe('POST /api/import/documents/attach', () => {
     vouchers = [VOUCHER]
     heldCopies = []
     heldCopiesError = null
+    struckOnTarget = []
     holderEntries = []
     eqFilters = []
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase })
@@ -414,7 +421,7 @@ describe('POST /api/import/documents/attach', () => {
   })
 
   it('refuses an override for a filename that resolves to a DIFFERENT target', async () => {
-    // The server honors override only for filenames it cannot place. A31.pdf
+    // The server honors override only for filenames it leaves to a person. A31.pdf
     // resolves cleanly to another verifikat, so a lying client cannot use
     // override to scatter it.
     vouchers = [{ ...VOUCHER, id: OTHER_ID }]
@@ -425,6 +432,20 @@ describe('POST /api/import/documents/attach', () => {
     expect(status).toBe(409)
     expect(body.error.code).toBe('UNDERLAG_REF_MISMATCH')
     expect(uploadDocumentMock).not.toHaveBeenCalled()
+  })
+
+  it('allows a manual assignment of a bare-number filename whose number finds another verifikat', async () => {
+    // The number may be the supplier invoice's own, not a verifikat's.
+    vouchers = [{ ...VOUCHER, id: OTHER_ID }]
+    const fileName = `${VOUCHER.source_voucher_number}_12345678_faktura.pdf`
+
+    const byName = await POST(makeRequest({ fileName }), emptyParams)
+    expect(byName.status).toBe(409)
+    expect(uploadDocumentMock).not.toHaveBeenCalled()
+
+    const byHand = await POST(makeRequest({ fileName, override: true }), emptyParams)
+    expect(byHand.status).toBe(200)
+    expect(uploadDocumentMock.mock.calls[0][4]).toMatchObject({ journal_entry_id: TARGET_ID, linkBasis: { link_basis: 'user_confirmed' } })
   })
 
   it('allows an explicit manual assignment to skip the filename check', async () => {
@@ -582,19 +603,21 @@ describe('POST /api/import/documents/attach', () => {
       expect(uploadDocumentMock).toHaveBeenCalledOnce()
     })
 
-    it('goes through as before when the bytes are already on this very verifikat', async () => {
-      // A re-run of the same import: the deterministic id converges on the
-      // row already there.
+    it('answers with the row already there when the bytes are on this very verifikat, by name or by hand', async () => {
+      // A re-run of the same import, or a file that came there another way (a
+      // struck link's copy): a second row would be the same underlag twice.
       heldCopies = [
         { id: 'doc-here', journal_entry_id: TARGET_ID, link_evidence: { rule_id: 'underlag_filename_reference' }, created_at: '2026-11-29T07:00:00Z' },
         { id: 'doc-held', journal_entry_id: OTHER_ID, link_evidence: { source_system: 'fortnox' }, created_at: '2026-11-29T08:00:00Z' },
       ]
       holderEntries = [OTHER_YEAR_A31]
 
-      const res = await POST(makeRequest({}), emptyParams)
-
-      expect(res.status).toBe(200)
-      expect(uploadDocumentMock).toHaveBeenCalledOnce()
+      for (const request of [{}, { fileName: 'kvitto ica.pdf', override: true }]) {
+        const { status, body } = await parseJsonResponse<{ data: { id: string } }>(await POST(makeRequest(request), emptyParams))
+        expect(status).toBe(200)
+        expect(body.data.id).toBe('doc-here')
+      }
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
     })
 
     it('refuses a file placed by hand whose bytes the import already put on another verifikat', async () => {
@@ -617,6 +640,22 @@ describe('POST /api/import/documents/attach', () => {
       expect(status).toBe(409)
       expect(body.error.code).toBe('UNDERLAG_ALREADY_ELSEWHERE')
       expect(uploadDocumentMock).not.toHaveBeenCalled()
+    })
+
+    it('puts a file back where its link was struck only when a person places it there by hand', async () => {
+      // On the plain key the upload answers with the struck row, and the file
+      // reads as attached while the verifikat has no underlag.
+      struckOnTarget = [{ id: 'doc-struck', link_struck_at: '2026-12-01T08:00:00Z' }]
+
+      const byName = await parseJsonResponse<{ error: { code: string; message: string } }>(await POST(makeRequest({}), emptyParams))
+      expect(byName.status).toBe(409)
+      expect(byName.body.error.code).toBe('DOC_STRIKE_ALREADY_STRUCK')
+      expect(byName.body.error.message).toContain('kopplades inte')
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
+
+      const byHand = await POST(makeRequest({ fileName: 'kvitto ica.pdf', override: true }), emptyParams)
+      expect(byHand.status).toBe(200)
+      expect(uploadDocumentMock.mock.calls[0][4]).toMatchObject({ idempotency_key: `${TARGET_ID}:after:doc-struck` })
     })
 
     it('attaches nothing when the content lookup fails', async () => {

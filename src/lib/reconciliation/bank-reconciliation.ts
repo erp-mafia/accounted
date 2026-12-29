@@ -1326,7 +1326,7 @@ interface BankReconciliationFacts {
     opening_balance: number | string | null
     correction_adjustment: number | string
     unconvertible_line_count: number | string
-    /** What the balance sheet shows on the account at the window's end. Null on a foreign or a result account; absent until migration 20261229083000 has run. */
+    /** What the balance sheet shows on the account at the window's end. Null on a foreign or a result account; absent until migration 20261229172900 has run. */
     balance_sheet?: number | string | null
   }
   bank: {

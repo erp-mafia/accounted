@@ -55,7 +55,7 @@ import { eventBus } from '@/lib/events'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import { avgifterToPayForRun } from '../avgifter-to-pay'
 import { adjustedToNoAvgiftUnderlag, isFSkattPayslip } from '../declared-avgifter'
-import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from '../sports-compensation'
+import { isNoUnderlagCategory, noUnderlagAvgiftError } from '../no-underlag-category'
 import { monthCalculationParams } from '../rd-deduction'
 import { agiFiledForRun } from '../agi-submission-state'
 import type { Logger } from '@/lib/logger'
@@ -215,13 +215,14 @@ function sumLineItemAmounts(
  * field it could be declared in: the save refuses it, and a row stored
  * before that is refused here (hasPartialAvgiftUnderlag, #91).
  *
- * The same for a payslip calculated as idrottsersättning
- * (lib/salary/sports-compensation.ts): the category is frozen on the row, so
- * the month is declared as it was calculated, whatever the tick says today.
+ * The same for a payslip calculated as idrottsersättning or for somebody with
+ * another country's social insurance (lib/salary/no-underlag-category.ts): the
+ * category is frozen on the row, so the month is declared as it was
+ * calculated, whatever the employee card says today.
  */
 function declaresNoAvgiftUnderlag(sre: SalaryRunEmployeeRow): boolean {
   if (isFSkattPayslip(sre)) return false
-  return adjustedToNoAvgiftUnderlag(sre) || sre.avgifter_category === SPORTS_COMPENSATION_CATEGORY
+  return adjustedToNoAvgiftUnderlag(sre) || isNoUnderlagCategory(sre.avgifter_category)
 }
 
 /**
@@ -1009,14 +1010,15 @@ async function buildRunDeclarationRows(
       declaresNoAvgiftUnderlag(sre) &&
       (sre.avgifter_amount_override ?? sre.avgifter_amount) !== 0
     ) {
+      const calculatedWithout = noUnderlagAvgiftError(sre.avgifter_category)
       return {
         ok: false,
         code: 'AGI_INCOMPLETE_DATA',
         details: {
           missing_fields: ['avgifter_amount_override'],
           message:
-            sre.avgifter_category === SPORTS_COMPENSATION_CATEGORY
-              ? `${who}: ${SPORTS_COMPENSATION_AVGIFT_ERROR}`
+            calculatedWithout
+              ? `${who}: ${calculatedWithout}`
               : `${who}: avgiftsunderlaget är justerat till 0 kr men arbetsgivaravgiften inte. ` +
                 'Ett underlag på 0 kr redovisas som ersättning som inte är underlag för socialavgifter (ruta 131-134), ' +
                 'så sätt även arbetsgivaravgiften till 0 kr i avancerat läge, eller rensa justeringen.',

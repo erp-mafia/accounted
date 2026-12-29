@@ -34,6 +34,13 @@ import { printedLongTermDebtPosts } from './note-references'
 import { holdsOnlyOpeningBalances, loadBalanceFileYears } from './balance-file-year'
 import { loadResultBeforeDisposition, type ComparisonPair, type ResultBeforeDisposition } from './result-before-disposition'
 import { normalizePreviousYearEquityMovements } from './balance-file-equity'
+import {
+  missingOverviewYears,
+  unplacedOverviewYears,
+  withStatedOverviewYears,
+  type OverviewYearsState,
+} from './flerarsoversikt-years'
+import { normalizeStatedOverviewYears } from './stated-overview-year'
 import { getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
 import { getAnnualReportProfile } from './profile-service'
 import { SIGNING_STATUSES } from './signature-pages'
@@ -304,6 +311,13 @@ export interface ArsredovisningBuild {
    * data: the data carries only what is stated.
    */
   comparisonFigures?: ComparisonFiguresState | null
+  /**
+   * The years the flerårsöversikt has room for whose figures are not in the
+   * books, and what the person stated for them (flerarsoversikt-years.ts),
+   * for the editor. Not part of the data: the data's rows carry only what is
+   * stated.
+   */
+  overviewYears?: OverviewYearsState | null
 }
 
 /**
@@ -432,9 +446,8 @@ export async function buildArsredovisningReport(
     (settings as { registered_office?: string | null } | null)?.registered_office?.trim() || null
 
   // Previous fiscal year → jämförelsesiffror (ÅRL 3:5 §). Resolved from the
-  // already-fetched period list; a TB failure downgrades to "no comparison
-  // year" with a warning instead of blocking the whole document (partial SIE
-  // imports can leave prior years without IB continuity).
+  // already-fetched period list; a year whose trial balance cannot be read
+  // leaves the draft without a comparison year and holds the report.
   const statementWarnings: string[] = []
   // Faults in the statements that make the document wrong as filed: completeness blocks on them.
   const statementErrors: string[] = []
@@ -469,8 +482,8 @@ export async function buildArsredovisningReport(
   // same statutory view as the current year: keep booked depreciation,
   // appropriations, and tax, excluding only the result-closing entry (also
   // when the previous system booked it and it arrived by SIE import). A
-  // failed pair downgrades to null so a broken prior year (e.g. a
-  // partial SIE import without IB continuity) never blocks the document.
+  // failed pair downgrades to null: the year then has no figures, and the
+  // report is held.
   const tbTargets = new Map<string, PeriodRow>()
   if (prevPeriodRow) tbTargets.set(prevPeriodRow.id, prevPeriodRow)
   for (const p of overviewSlice) {
@@ -515,9 +528,11 @@ export async function buildArsredovisningReport(
     return holdsOnlyOpeningBalances(pair.full as TrialBalanceRow[]) && !reportedYears.has(year.id) ? 'opening_balances' : null
   }
   for (const [periodId, year] of balanceFileYears) {
-    const name = tbTargets.get(periodId)?.name ?? ''
+    if (year.kind === 'read') tbPairs.set(periodId, year.pair)
+    // An older year's file is spoken of with the flerårsöversikt, the one place that year shows.
+    if (periodId !== prevPeriodRow?.id) continue
+    const { name } = prevPeriodRow
     if (year.kind === 'read') {
-      tbPairs.set(periodId, year.pair)
       statementWarnings.push(
         `Räkenskapsåret ${name} har bara ingående balanser i Accounted, så dess belopp är hämtade ur den importerade SIE-filens utgående balanser och resultat (${year.filename}). Stäm av jämförelsesiffrorna mot föregående års fastställda årsredovisning.`,
       )
@@ -552,23 +567,19 @@ export async function buildArsredovisningReport(
     }
   }
 
-  // Previous fiscal year comparison (jämförelsesiffror): a TB failure
-  // downgrades to "no comparison year" with a warning instead of blocking.
   const previousTb = prevPeriodRow ? tbPairs.get(prevPeriodRow.id) ?? null : null
   const previousYearGap = prevPeriodRow ? gapOf(prevPeriodRow) : null
   if (prevPeriodRow && !previousTb) {
-    // Stated figures need that year's books for the posts left unstated:
-    // without them the column the person stated would not print, so the
-    // report is blocked instead of locked without it.
-    if (statesComparison) {
-      statementErrors.push(
-        `Bokföringen för räkenskapsåret ${prevPeriodRow.name} kunde inte hämtas, så jämförelsetalen som angetts för det kan inte skrivas ut. Försök igen, och kontakta supporten om felet kvarstår.`,
-      )
-    } else {
-      statementWarnings.push(
-        'Jämförelsesiffror kunde inte hämtas för föregående räkenskapsår, balans- och resultaträkningen visas utan jämförelseår. Kontrollera det föregående årets bokföring.',
-      )
-    }
+    // The year is in Accounted, so its column is not known rather than
+    // absent: the report is held, as an older year of the flerårsöversikt
+    // that cannot be read holds it, and never locked without the column.
+    // Stated figures need that year's books too, for the posts left unstated.
+    const missing = statesComparison
+      ? 'jämförelsetalen som angetts för det kan inte skrivas ut.'
+      : 'jämförelsetalen saknas. ÅRL 3 kap. 5 § kräver föregående års belopp för varje post.'
+    statementErrors.push(
+      `Bokföringen för räkenskapsåret ${prevPeriodRow.name} kunde inte hämtas, så ${missing} Försök igen, och kontakta supporten om felet kvarstår.`,
+    )
   }
   // A previous year that exists but holds no bookkeeping in Accounted (the
   // year was done in another system and klarmarkerad here) yields an all-zero
@@ -615,6 +626,17 @@ export async function buildArsredovisningReport(
           stated: mapping.previousStated ? statedFigures : {},
         })
       : null
+  // A comparison year with only its ingående balans in the books: nothing
+  // happened in it, or its bookkeeping is somewhere else, and the books read
+  // the same. Said, as for an older year of the flerårsöversikt. A year with
+  // an SIE file in place is spoken of above, and a stated column is not the books.
+  if (prevPeriodRow && previousYearGap === 'opening_balances' && !statesComparison && !balanceFileYears.has(prevPeriodRow.id)) {
+    const stated = comparisonFigures && !comparisonFigures.refused ? ', eller ange dess jämförelsetal,' : ''
+    const reopened = prevPeriodRow.is_closed ? '; ett klarmarkerat år öppnas igen under Inställningar > Bokföring och skatt > Räkenskapsår' : ''
+    statementWarnings.push(
+      `Räkenskapsåret ${prevPeriodRow.name} har bara ingående balanser i Accounted, så dess belopp visar årets ingående balanser och ett resultat på 0 kr. ÅRL 3 kap. 5 § kräver föregående års belopp för varje post. Om företaget hade verksamhet det året: bokför året eller importera det med verifikationer${stated} innan årsredovisningen lämnas in${reopened}.`,
+    )
+  }
   // Figures were stated while the comparison year was closed and it has been
   // opened since: they still print in place of the books, which may now be
   // corrected. Said, never dropped on a guess.
@@ -668,6 +690,7 @@ export async function buildArsredovisningReport(
 
   // The size class is judged on the two years before this one (eligibility.ts).
   const previousRows = (previousTb?.full ?? []) as TrialBalanceRow[]
+  let previousIsFirst = false
   const size: AnnualReportSizeMetrics = {
     previous: prevPeriodRow && sizeYear(prevPeriodRow, {
       gap: mapping.previousStated ? null : previousYearGap,
@@ -696,7 +719,8 @@ export async function buildArsredovisningReport(
     })
   } else if (prevPeriodRow && prevPeriodRow === sortedPeriods[0]) {
     const { previous_year_framework: reportBefore } = await getAnnualReportProfile(supabase, companyId, prevPeriodRow.id)
-    if (isFirstYear(prevPeriodRow, reportBefore, previousRows)) size.earlier = BEFORE_THE_FIRST_YEAR
+    previousIsFirst = isFirstYear(prevPeriodRow, reportBefore, previousRows)
+    if (previousIsFirst) size.earlier = BEFORE_THE_FIRST_YEAR
   }
 
   // Merge precedence: caller overrides → persisted narrative → boilerplate
@@ -805,6 +829,67 @@ export async function buildArsredovisningReport(
         ...(mapping.previousStated ? { soliditet_pct: calculateSoliditet(mapping, 'previous') } : {}),
       }
     }
+  }
+
+  // The years before the comparison year that are not in the books, as the
+  // person states them (flerarsoversikt-years.ts). A year whose figures could
+  // not be read just now has them: it is never typed over.
+  const statedOverviewYears = normalizeStatedOverviewYears(narrative?.flerarsoversikt_years)
+  const recordedYears = [...tbTargets.values()]
+    .sort((a, b) => b.period_start.localeCompare(a.period_start))
+    .map((year) => {
+      const gap = gapOf(year)
+      return {
+        id: year.id,
+        name: year.name,
+        period_start: year.period_start,
+        period_end: year.period_end,
+        has_figures: gap === null || gap === 'unreadable',
+        first: year.id === prevPeriodRow?.id
+          ? previousIsFirst
+          : isFirstYear(year, null, (tbPairs.get(year.id)?.full ?? []) as TrialBalanceRow[]),
+      }
+    })
+  const missingYears = missingOverviewYears(period, recordedYears, statedOverviewYears)
+  const overviewYears: OverviewYearsState = {
+    missing: missingYears,
+    previous_year_missing: !prevPeriodRow && (currentIdx > 0 || opensOnEarlierYear(tbFull.rows)),
+    unplaced: unplacedOverviewYears(missingYears, recordedYears, statedOverviewYears),
+    recorded: recordedYears,
+  }
+  const overviewRows = withStatedOverviewYears(flerarsoversikt, overviewSlice, missingYears, accountingFramework === 'k3')
+  // An older year the books give no figures for would print 0 kr in silence.
+  // Only a row that prints as the books give it is spoken of: a stated year
+  // stands in the place of one, and can push the oldest out of the table. The
+  // comparison year is the statements' own column, with its gaps said above.
+  for (const [index, year] of overviewSlice.entries()) {
+    if (year.id === fiscalPeriodId || year.id === prevPeriodRow?.id || !overviewRows.includes(flerarsoversikt[index])) continue
+    const gap = gapOf(year)
+    const file = balanceFileYears.get(year.id)
+    if (gap === 'unreadable') {
+      statementErrors.push(
+        `Beloppen för räkenskapsåret ${year.name} kunde inte hämtas${file ? ` ur den importerade SIE-filen (${file.filename})` : ''}, så flerårsöversikten kan inte visa dem. Försök igen, och kontakta supporten om felet kvarstår.`,
+      )
+    } else if (file?.kind === 'read') {
+      statementWarnings.push(
+        `Räkenskapsåret ${year.name} har bara ingående balanser i Accounted, så dess belopp i flerårsöversikten är hämtade ur den importerade SIE-filens utgående balanser och resultat (${file.filename}). Stäm av dem mot den fastställda årsredovisningen för det året.`,
+      )
+    } else if (gap || file?.kind === 'not_used') {
+      const unusedFile = file?.kind === 'not_used' ? ` Den importerade SIE-filen (${file.filename}) kan inte användas i stället: ${file.reason}.` : ''
+      statementWarnings.push(
+        `Räkenskapsåret ${year.name} har inga bokförda händelser i Accounted, så flerårsöversikten visar 0 kr i nettoomsättning och resultat för det.${unusedFile} Om företaget hade verksamhet det året: skriv in årets belopp under Flerårsöversikt, eller importera året om det inte går att skriva in där.`,
+      )
+    }
+  }
+  for (const { stated, name } of missingYears) {
+    // Stated while the year was reported under K2, which does not show it.
+    if (accountingFramework !== 'k3' || !stated || stated.balance_sheet_total !== undefined) continue
+    statementWarnings.push(`Balansomslutningen saknas för ${name}, som är inskrivet för hand i flerårsöversikten. Fyll i den under Flerårsöversikt.`)
+  }
+  for (const year of overviewYears.unplaced) {
+    statementWarnings.push(
+      `Flerårsöversikten visar inte det inskrivna året ${year.period_start} till ${year.period_end}: det passar inte ihop med de andra åren. Kontrollera åren under Flerårsöversikt, och ta bort det inskrivna året om det inte ska vara med.`,
+    )
   }
 
   // K3 vs K2 split: K3 has a richer note set + a kassaflöde + a separate
@@ -1093,7 +1178,7 @@ export async function buildArsredovisningReport(
         persistedEvents ??
         'Inga väsentliga händelser utöver löpande verksamhet har inträffat under räkenskapsåret.',
       kontrollbalans_required: overrides.kontrollbalans_required ?? false,
-      flerarsoversikt,
+      flerarsoversikt: overviewRows,
       // The year's choice to state the flerårsöversikt in tkr. Only present
       // when on: an absent key keeps the content hash of every other report.
       ...(narrative?.flerarsoversikt_tkr === true ? { flerarsoversikt_tkr: true } : {}),
@@ -1197,6 +1282,7 @@ export async function buildArsredovisningReport(
     k3,
     frameworkSource: yearFramework.source,
     comparisonFigures,
+    overviewYears,
   }
 }
 
@@ -1342,8 +1428,13 @@ function isFirstYear(
 ): boolean {
   return (
     (isDeclaredFirstFiscalYearName(year.name) || reportBefore === 'none' || !year.period_start.endsWith('-01'))
-    && !rows.some((row) => /^2(?!08|093|097)/.test(row.account_number) && !isZeroOre(row.opening_debit - row.opening_credit))
+    && !opensOnEarlierYear(rows)
   )
+}
+
+/** Whether a year opens on an earlier result or a debt, which only a year before it can have left. */
+function opensOnEarlierYear(rows: readonly TrialBalanceRow[]): boolean {
+  return rows.some((row) => /^2(?!08|093|097)/.test(row.account_number) && !isZeroOre(row.opening_debit - row.opening_credit))
 }
 
 /**
@@ -1422,13 +1513,12 @@ function buildFlerarsoversikt(
         ...(k3 ? { balance_sheet_total: mapping.totals.tillgangar.current } : {}),
       })
     } catch {
-      // Prior periods may lack continuity if SIE import was partial. Skip
-      // rather than blocking the whole årsredovisning.
-      // No balansomslutning either: the year's total is unknown, not 0.
+      // The year's books could not be read: its row keeps its place without
+      // figures, which are not known and never 0, and the caller holds the report.
       rows.push({
         year: p.name,
-        net_revenue: 0,
-        result_after_financial: 0,
+        net_revenue: null,
+        result_after_financial: null,
         soliditet_pct: null,
       })
     }

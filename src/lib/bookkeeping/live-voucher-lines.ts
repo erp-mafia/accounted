@@ -5,6 +5,8 @@ export interface LiveVoucherLine {
   account_number: string
   debit_amount: number | string | null
   credit_amount: number | string | null
+  line_description?: string | null
+  sort_order?: number | null
 }
 
 /**
@@ -31,7 +33,7 @@ export async function readLiveVoucherLines(
 
   const { data: entry, error: entryError } = await supabase
     .from('journal_entries')
-    .select('id, status, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
+    .select('id, status, lines:journal_entry_lines(account_number, debit_amount, credit_amount, line_description, sort_order)')
     .eq('company_id', companyId)
     .eq('id', entryId)
     .maybeSingle()

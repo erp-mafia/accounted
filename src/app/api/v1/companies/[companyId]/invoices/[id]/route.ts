@@ -52,6 +52,8 @@ import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
 import { effectiveQuoteStatus } from '@/lib/invoices/quote-status'
 import { effectiveInvoiceStatus, type OverdueInvoiceInput } from '@/lib/invoices/overdue'
 import { deleteDraftInvoice } from '@/lib/invoices/delete-draft-invoice'
+import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
+import { refreshDraftRate, type DraftRateFields } from '@/lib/invoices/refresh-draft-rate'
 import { replaceInvoiceItems } from '@/lib/invoices/replace-invoice-items'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
 import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
@@ -132,6 +134,10 @@ const InvoiceDetail = z.object({
   // The invoice's rounding choice. Frozen when it is issued; null only on a
   // draft (it follows the company setting until issued).
   ore_rounding: z.boolean().nullable().optional(),
+  // On the partial credit note that credits the last of its invoice: the
+  // öresavrundning of the invoice it takes back. Null when it takes none
+  // back, and on any other document.
+  credited_ore_rounding: z.number().nullable().optional(),
   remaining_amount: z.number(),
   // The reference the invoice asks the payer to quote, as its PDF prints it
   // (crm#1886): ocr = the digits of invoice_number plus a Luhn check digit,
@@ -366,7 +372,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/invoices/:id',
   summary: 'Update a draft invoice (metadata fields, optionally replacing line items).',
   description:
-    'Partial update for invoices in draft status. Allowed fields: invoice_date, due_date, delivery_date, your_reference, our_reference, notes, default_dimensions (project/cost-centre tags, e.g. {"6":"P001"}; replaces the whole bag), vat_treatment + delivery_country (the per-invoice VAT treatment) and vat_registration_id (a VAT registration in another country), same rules as POST /invoices, and an optional items array. When items is present, it fully REPLACES the draft\'s line items and subtotal / VAT / total are recomputed against the invoice\'s existing customer (same validation as POST /invoices); when omitted, items and totals are unchanged. customer_id, currency, and document_type are immutable: replace those by deleting the draft and recreating it. Returns 409 INVOICE_UPDATE_NOT_DRAFT if the invoice is no longer in draft status. Idempotent and dry-runnable.',
+    'Partial update for invoices in draft status. Allowed fields: invoice_date, due_date, delivery_date, your_reference, our_reference, notes, default_dimensions (project/cost-centre tags, e.g. {"6":"P001"}; replaces the whole bag), vat_treatment + delivery_country (the per-invoice VAT treatment) and vat_registration_id (a VAT registration in another country), same rules as POST /invoices, and an optional items array. When items is present, it fully REPLACES the draft\'s line items and subtotal / VAT / total are recomputed against the invoice\'s existing customer (same validation as POST /invoices); when omitted, items and totals are unchanged, but a draft in a foreign currency gets its exchange rate and *_sek amounts read again for its date. customer_id, currency, and document_type are immutable: replace those by deleting the draft and recreating it. Returns 409 INVOICE_UPDATE_NOT_DRAFT if the invoice is no longer in draft status. Idempotent and dry-runnable.',
   useWhen:
     'You need to correct a typo, push the due date, update a customer reference, or rewrite the line items on a draft you have not sent yet. The invoice number stays null until the first :send action.',
   doNotUseFor:
@@ -782,8 +788,13 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       return ok(withItems, { requestId: ctx.requestId, warnings: build.warnings })
     }
 
+    // The builder above reads the rate; this path reads it here. The dates may
+    // have moved, and a draft can lack a rate.
+    const preview = { ...current, ...updateData } as unknown as DraftRateFields
+    const dayMoved = invoiceRateDay(preview) !== invoiceRateDay(current as unknown as DraftRateFields)
     if (ctx.dryRun) {
-      return dryRunPreview({ ...current, ...updateData }, { requestId: ctx.requestId, log: ctx.log })
+      await refreshDraftRate(ctx.supabase, ctx.companyId!, preview, { persist: false, dayMoved })
+      return dryRunPreview(preview, { requestId: ctx.requestId, log: ctx.log })
     }
 
     const { data, error } = await ctx.supabase
@@ -807,7 +818,9 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       })
     }
 
-    // Metadata-only update: no line changed, so no rate to explain.
+    await refreshDraftRate(ctx.supabase, ctx.companyId!, data as unknown as DraftRateFields, { dayMoved })
+
+    // Metadata-only update: no line changed, so no VAT rate to explain.
     const [updated] = await withAmountToPay(ctx.supabase, ctx.companyId!, [data as unknown as AmountToPayRow])
     return ok(updated, { requestId: ctx.requestId })
   },

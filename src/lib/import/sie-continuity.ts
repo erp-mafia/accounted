@@ -2,14 +2,23 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { formatCurrency } from '@/lib/utils'
-import { ORE_TOLERANCE, roundOre } from '@/lib/money'
-import { todayIsoStockholm } from '@/lib/dates/iso'
+import { ORE_TOLERANCE, equalOre, isZeroOre, roundOre, sumOre } from '@/lib/money'
+import { fetchEntriesWithAccountLines, fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
+import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { resolveCompanyEntityType } from '@/lib/company/entity-type'
+import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
+import { isYearStillWorkedOn } from '@/lib/core/bookkeeping/year-still-worked-on'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { getOpeningBalances } from '@/lib/reports/opening-balances'
 import { findFiscalYearGaps, type PeriodLike } from '@/lib/bookkeeping/fiscal-year-gaps'
 import { isBASEquityGroupAccount } from '@/lib/bookkeeping/bas-data/class-2-equity-liabilities'
 import { mappingsToMap } from './account-mapper'
+import { findUnlinkedOpeningBalance } from './opening-balance/unlinked'
+import { findSIEAmountsWithoutTarget } from './sie-amounts-without-target'
 import { getEffectiveOpeningBalances, isBalanceSheetAccount } from './sie-parser'
 import { makeNotice, type ImportNotice } from './notices'
+import { openingDifferenceBooking, type OpeningDifferenceOvertaken, type OpeningDifferenceVerdict } from './sie-opening-difference'
+import { resultTransferAccounts } from './sie-result-transfer-shape'
 import type {
   AccountMapping,
   BookedOpeningBalance,
@@ -31,7 +40,8 @@ const log = createLogger('sie-continuity')
  * disagree, and the user must see by how much before importing, not find out
  * from a balance that differs from the old system. The SIE skill's rule for
  * an IB/UB mismatch: a warning with exact amounts, never a silent proceed and
- * never an automatic adjustment in the opening period.
+ * never an automatic adjustment in the opening period. The user can choose to
+ * have the difference booked as a verifikat (sie-opening-difference.ts).
  */
 
 const sek = (amount: number) => formatCurrency(amount, 'SEK', { minimumFractionDigits: 2 })
@@ -51,13 +61,24 @@ async function willCarryForward(
   periodEnd: string,
   replacesImportId: string | null,
 ): Promise<boolean> {
+  return hasBookkeeping(supabase, companyId, { to: periodEnd }, replacesImportId)
+}
+
+/** Whether any posted entry that is not an IB or a storno is dated in the period. */
+async function hasBookkeeping(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { from?: string; to: string },
+  replacesImportId: string | null = null,
+): Promise<boolean> {
   let query = supabase
     .from('journal_entries')
     .select('id')
     .eq('company_id', companyId)
     .eq('status', 'posted')
     .not('source_type', 'in', '(opening_balance,storno)')
-    .lte('entry_date', periodEnd)
+    .lte('entry_date', period.to)
+  if (period.from) query = query.gte('entry_date', period.from)
   if (replacesImportId) query = query.or(`import_batch_id.is.null,import_batch_id.neq.${replacesImportId}`)
   const { data, error } = await query.limit(1)
   if (error) throw new Error(error.message)
@@ -198,7 +219,7 @@ function opensOnPreviousClosing(
 export const FILE_OPENING_OFF_CAUSES =
   'Om föregående år ändrades efter att det gamla programmet skapade årets ingående balans är det bokföringens ' +
   'ingående balans som stämmer. Om den ingående balansen ändrades för hand i det gamla programmet finns den ' +
-  'ändringen inte i bokföringen; ska den med behöver den bokföras som en verifikation.'
+  'ändringen inte i bokföringen; ska den med behöver den bokföras som en verifikation i innevarande år.'
 
 /** Balance-sheet accounts where the carried-forward balance and the file's #IB differ, sorted by account. */
 export function compareOpeningBalances(
@@ -248,6 +269,58 @@ export function findSourceOpeningBalanceEdits(
   return edits.sort((a, b) => a.account.localeCompare(b.account))
 }
 
+/** The verifikat that booked the difference between a year's opening balance and its file's #IB, while it stands. */
+export interface StandingOpeningDifference {
+  /** "M1" style. */
+  voucher: string
+  date: string
+  lines: Array<{ account_number: string; debit_amount: number | string; credit_amount: number | string }>
+}
+
+/**
+ * The verifikat an earlier import of the year booked for the difference from
+ * its file's #IB (sie-opening-difference.ts), or null when none stands. It is
+ * part of what the year opens on wherever a file's #IB is compared with the
+ * books or booked in them: without it a later file of the same year (an
+ * append) would differ on exactly what was already booked, and a #IB booked
+ * afterwards would count it twice. The import being replaced does not count.
+ */
+export async function standingOpeningDifference(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalYearStart: string,
+  replacesImportId: string | null = null,
+): Promise<StandingOpeningDifference | null> {
+  let query = whereSieImportInPlace(supabase
+    .from('sie_imports')
+    .select('id, entry_id:job_result->details->openingBalanceBooked->>entryId')
+    .eq('company_id', companyId)
+    .eq('fiscal_year_start', fiscalYearStart))
+    .not('job_result->details->openingBalanceBooked', 'is', null)
+  if (replacesImportId) query = query.neq('id', replacesImportId)
+  const { data, error } = await query
+  if (error) throw new Error(error.message)
+  const entryIds = ((data ?? []) as Array<{ entry_id?: string | null }>).flatMap((row) => row.entry_id ?? [])
+  if (entryIds.length === 0) return null
+  const lines = await fetchEntryLines<StandingOpeningDifference['lines'][number] & {
+    journal_entries: { entry_date: string; voucher_series: string | null; voucher_number: number | null }
+  }>({
+    supabase,
+    entryColumns: 'id, entry_date, voucher_series, voucher_number',
+    lineColumns: 'id, account_number, debit_amount, credit_amount',
+    filterEntries: (q: EntryLinesQuery) => q.eq('company_id', companyId).eq('status', 'posted').in('id', entryIds),
+  })
+  if (lines.length === 0) return null
+  const entry = lines[0].journal_entries
+  return { voucher: formatVoucher(entry), date: entry.entry_date, lines }
+}
+
+/** A comparison with the books, and the balance per account they carry into the year (empty: nothing before it). */
+interface BooksComparison {
+  differences: OpeningBalanceDifference[]
+  carried: ReadonlyMap<string, number>
+}
+
 /**
  * What the year opens on in the books against the file's #IB: the year's own
  * IB verifikat when it has one, otherwise the balance carried forward to its
@@ -260,14 +333,126 @@ async function compareWithBooks(
   fileBalances: readonly { account: string; amount: number; yearIndex?: number }[],
   mappings: AccountMapping[],
   openingBalanceEntryId: string | null = null,
-): Promise<OpeningBalanceDifference[]> {
+  replacesImportId: string | null = null,
+): Promise<BooksComparison> {
   // A file that states no opening balance has nothing to compare.
-  if (fileBalances.length === 0) return []
+  if (fileBalances.length === 0) return { differences: [], carried: new Map() }
+  // An IB verifikat of the import being replaced goes with it, so the year does not open on that either.
+  const replaced = replacesImportId && !openingBalanceEntryId
+    ? { unlinked: await findUnlinkedOpeningBalance(supabase, companyId, fiscalYearStart, replacesImportId) } : {}
   const { balances } = await getOpeningBalances(supabase, companyId, {
     period_start: fiscalYearStart,
     opening_balance_entry_id: openingBalanceEntryId,
+  }, replaced)
+  // Read also when the balance carried in is the file's #IB: that is what a
+  // difference booked twice looks like.
+  const booked = await standingOpeningDifference(supabase, companyId, fiscalYearStart, replacesImportId)
+  const opensOn = new Map(balances)
+  for (const line of booked?.lines ?? []) {
+    const held = opensOn.get(line.account_number) ?? { debit: 0, credit: 0 }
+    opensOn.set(line.account_number, {
+      debit: roundOre(held.debit + Number(line.debit_amount)),
+      credit: roundOre(held.credit + Number(line.credit_amount)),
+    })
+  }
+  return {
+    differences: compareOpeningBalances(fileOpeningBalanceByAccount(fileBalances, mappings), opensOn),
+    carried: new Map([...balances].map(([account, { debit, credit }]) => [account, roundOre(debit - credit)])),
+  }
+}
+
+/** A line of a verifikat booked outside the imports, with the verifikat it is on. */
+interface BookedLine {
+  journal_entry_id: string
+  account_number: string
+  debit_amount: number | string
+  credit_amount: number | string
+  journal_entries: { entry_date: string; voucher_series: string | null; voucher_number: number | null }
+}
+
+/**
+ * The verifikat that has already moved what differs: typed by hand, or the
+ * omföring an undone import left standing. It is a movement in the books and
+ * not part of the opening balance, so the comparison does not see it, and
+ * booking the difference on top could move the same balance twice. On the
+ * year's first day that is any verifikat on balance accounts only that moves a
+ * differing account. Later in the year payments move them too, so there it is
+ * one that moves a balance from one differing account to another. After the
+ * year such moves are made again (each year's instalments), so there it is one
+ * that moves exactly what differs: a correction typed when it was found. The
+ * vouchers of an import never count: its file's #IB precedes them.
+ */
+async function alreadyMovedBy(
+  supabase: SupabaseClient,
+  companyId: string,
+  year: { start: string; end: string },
+  differences: readonly OpeningBalanceDifference[],
+): Promise<OpeningDifferenceVerdict['movedBy']> {
+  const differing = differences.map((row) => row.account)
+  const firstDay = new Map<string, BookedLine[]>()
+  for (const line of await fetchEntryLines<BookedLine>({
+    supabase,
+    entryColumns: 'id, entry_date, voucher_series, voucher_number',
+    lineColumns: 'id, journal_entry_id, account_number, debit_amount, credit_amount',
+    filterEntries: (q: EntryLinesQuery) => q.eq('company_id', companyId).eq('entry_date', year.start)
+      .eq('status', 'posted').is('import_batch_id', null).neq('source_type', 'storno'),
+  })) firstDay.set(line.journal_entry_id, [...(firstDay.get(line.journal_entry_id) ?? []), line])
+  const onFirstDay = [...firstDay.values()].find((lines) =>
+    lines.every((line) => isBalanceSheetAccount(line.account_number)) && lines.some((line) => differing.includes(line.account_number)))
+  if (onFirstDay) return { voucher: formatVoucher(onFirstDay[0].journal_entries), date: year.start }
+
+  const today = todayIsoStockholm()
+  const since = await fetchEntriesWithAccountLines(supabase, companyId, {
+    start: year.start, end: today > year.end ? today : year.end, accounts: differing, statuses: ['posted'], allLines: false,
   })
-  return compareOpeningBalances(fileOpeningBalanceByAccount(fileBalances, mappings), balances)
+  if (!since) throw new Error('opening balance difference: get_entries_with_account_lines is not in this database')
+  const later = since.find((entry) => {
+    if (['import', 'opening_balance', 'storno'].includes(entry.source_type ?? '')) return false
+    const net = sumByAccount(entry.lines.map((line) => ({ account: line.account_number, amount: Number(line.debit_amount) - Number(line.credit_amount) })))
+    if (entry.entry_date > year.end) return differences.every((row) => equalOre(net.get(row.account) ?? 0, -row.difference))
+    return [...net.values()].some((amount) => !isZeroOre(amount)) && isZeroOre(sumOre([...net.values()]))
+  })
+  return later && { voucher: formatVoucher(later), date: later.entry_date }
+}
+
+/**
+ * Whether an import can book what a comparison found: the rule on the
+ * company's own accounts (openingDifferenceBooking), and then what only the
+ * books can tell. Throws on a failed read.
+ */
+async function bookingOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  compared: BooksComparison,
+  year: {
+    start: string
+    end: string
+    ownOpeningBalance: boolean
+    before: PeriodLike | undefined
+    /** filePreviousClosingByAccount: the file's #UB -1. */
+    previousClosing: ReadonlyMap<string, number> | null
+  },
+): Promise<OpeningDifferenceVerdict> {
+  // The omföring differs on exactly two accounts: the legal form decides nothing for any other set.
+  const resultAccounts = compared.differences.length === 2
+    ? resultTransferAccounts(await resolveCompanyEntityType(supabase, companyId)) : null
+  const booking = openingDifferenceBooking(compared.differences, {
+    ownOpeningBalance: year.ownOpeningBalance,
+    earlierBooks: compared.carried.size > 0,
+    // A year whose import was undone is still there, with nothing in it.
+    yearBeforeMissing: !year.before
+      || !(await hasBookkeeping(supabase, companyId, { from: year.before.period_start, to: year.before.period_end })),
+    finished: !(await isYearStillWorkedOn(supabase, companyId, year)),
+    closedOn: { books: compared.carried, file: year.previousClosing },
+    resultAccounts,
+  })
+  if (booking !== 'offered') return { booking }
+  const movedBy = await alreadyMovedBy(supabase, companyId, year, compared.differences)
+  if (movedBy) return { booking: 'already_moved', movedBy }
+  // Asked before anything is posted: the file's own vouchers may all be dated after the lock.
+  const { status } = await resolvePeriodLockForDate(supabase, companyId, year.start)
+  if (status.lookup_failed) throw new Error('the lock date could not be read')
+  return { booking: status.status === 'open' ? 'offered' : 'locked' }
 }
 
 /**
@@ -311,24 +496,30 @@ async function findBookedOpeningBalance(
   return { entryId: row.id, voucher: formatVoucher(row) }
 }
 
-const FILE_PERIOD_ID = 'sie-file'
-
-/** The holes next to the file's year, once it sits among the company's years. */
-async function findMissingYears(
+/**
+ * The holes next to the file's year, whether the company already has that year
+ * or not, and the fiscal year that ends the day before it, when there is one.
+ */
+async function findYearsNextTo(
   supabase: SupabaseClient,
   companyId: string,
   start: string,
   end: string,
-): Promise<Array<{ from: string; to: string }>> {
+): Promise<{ missing: Array<{ from: string; to: string }>; before: PeriodLike | undefined }> {
   const { data, error } = await supabase
     .from('fiscal_periods')
     .select('id, name, period_start, period_end')
     .eq('company_id', companyId)
   if (error) throw new Error(error.message)
-  const file: PeriodLike = { id: FILE_PERIOD_ID, name: '', period_start: start, period_end: end }
-  return findFiscalYearGaps([...((data ?? []) as PeriodLike[]), file])
-    .filter((gap) => gap.before.id === FILE_PERIOD_ID || gap.after.id === FILE_PERIOD_ID)
-    .map((gap) => ({ from: gap.missing_from, to: gap.missing_to }))
+  const file: PeriodLike = { id: 'sie-file', name: '', period_start: start, period_end: end }
+  const periods = (data ?? []) as PeriodLike[]
+  const dayBefore = addDaysIso(start, -1)
+  return {
+    missing: findFiscalYearGaps([...periods, file])
+      .filter((gap) => gap.missing_to === dayBefore || gap.missing_from === addDaysIso(end, 1))
+      .map((gap) => ({ from: gap.missing_from, to: gap.missing_to })),
+    before: periods.find((period) => period.period_end === dayBefore),
+  }
 }
 
 /**
@@ -350,17 +541,28 @@ export async function diagnoseOpeningBalanceContinuity(
     const booked = await findBookedOpeningBalance(supabase, companyId, { start, end }, replacesImportId)
     const carriedForward = booked !== null || (await willCarryForward(supabase, companyId, end, replacesImportId))
     const opening = getEffectiveOpeningBalances(parsed).balances
-    const differences = carriedForward
-      ? await compareWithBooks(supabase, companyId, start, opening, mappings, booked?.entryId ?? null)
-      : []
+    const compared = carriedForward
+      ? await compareWithBooks(supabase, companyId, start, opening, mappings, booked?.entryId ?? null, replacesImportId)
+      : { differences: [], carried: new Map() }
+    const { differences } = compared
+    const { missing: missingYears, before } = await findYearsNextTo(supabase, companyId, start, end)
     const fileOpeningOff = booksMatchFilePreviousYear(differences, { opening, closing: parsed.closingBalances }, mappings)
+    // An #IB amount without a target is in no row yet, so what the rows add up to says nothing: judged once each has one.
+    const withoutTarget = findSIEAmountsWithoutTarget(parsed, new Set(mappingsToMap(mappings).keys()),
+      { importTransactions: false, importOpeningBalances: true })
+    const bookedByReplacedImport = differences.length > 0 && replacesImportId !== null
+      && (await standingOpeningDifference(supabase, companyId, start)) !== null
     return {
       carriedForward,
       ...(booked ? { bookedOpeningBalance: booked } : {}),
       differences,
+      ...(bookedByReplacedImport ? { bookedByReplacedImport } : {}),
+      ...(differences.length && withoutTarget.length === 0
+        ? await bookingOf(supabase, companyId, compared, { start, end, ownOpeningBalance: booked !== null, before,
+            previousClosing: filePreviousClosingByAccount(parsed.closingBalances, mappings) }) : {}),
       ...(fileOpeningOff ? { fileOpeningOff } : {}),
       sourceEdits: findSourceOpeningBalanceEdits(parsed),
-      missingYears: await findMissingYears(supabase, companyId, start, end),
+      missingYears,
       noVouchers: parsed.stats.totalVouchers === 0 && end < todayIsoStockholm(),
     }
   } catch (err) {
@@ -376,8 +578,8 @@ export async function diagnoseOpeningBalanceContinuity(
  * After a continuation import (the job's sealed prior_activity): the
  * accounts where the books now open on another amount than the file stated,
  * read from the file's IB in the job manifest. With `fiscalPeriodId`, a year
- * that has its own IB verifikat is compared with it (crm#1272). Never throws:
- * a failed read costs the notice, not the import.
+ * that has its own IB verifikat is compared with it (crm#1272). Throws on a
+ * failed read: the import moves last year's result by the answer.
  */
 export async function diagnoseCarriedForwardDifferences(
   supabase: SupabaseClient,
@@ -387,26 +589,32 @@ export async function diagnoseCarriedForwardDifferences(
   mappings: AccountMapping[],
   fiscalPeriodId?: string,
 ): Promise<OpeningBalanceDifference[]> {
-  try {
-    const booked = fiscalPeriodId
-      ? await findBookedOpeningBalance(supabase, companyId, { periodId: fiscalPeriodId }, null)
-      : null
-    return await compareWithBooks(supabase, companyId, fiscalYearStart, storedOpeningBalances(fileBalances), mappings,
-      booked?.entryId ?? null)
-  } catch (err) {
-    log.warn('opening-balance continuity check failed; the import is unaffected', {
-      companyId,
-      message: err instanceof Error ? err.message : String(err),
-    })
-    return []
+  const booked = fiscalPeriodId
+    ? await findBookedOpeningBalance(supabase, companyId, { periodId: fiscalPeriodId }, null)
+    : null
+  return (await compareWithBooks(supabase, companyId, fiscalYearStart, storedOpeningBalances(fileBalances), mappings,
+    booked?.entryId ?? null)).differences
+}
+
+/**
+ * The import result's sentence and its structured twin when that comparison
+ * could not be read: nothing is known of what differs, nor whether the file
+ * has moved last year's result (sie-result-transfer.ts).
+ */
+export function openingBalanceNotComparedNotice(): { text: string; notice: ImportNotice } {
+  return {
+    text: 'Årets ingående balans kunde inte jämföras med filens, så det syns inte här om något skiljer sig. ' +
+      'Har filen flyttat föregående års resultat till ett annat konto kan den omföringen saknas i bokföringen. ' +
+      'Jämför saldona med det gamla programmet.',
+    notice: makeNotice('sie_ib_not_compared', 'action'),
   }
 }
 
 /**
  * An append to an imported year (sie-append.ts): the accounts where the
  * file's IB differs from what the year opens on in the books (its own IB
- * verifikat, else the balance carried forward). Unlike the diagnoses above it
- * throws on a failed read: the answer refuses or admits the append.
+ * verifikat, else the balance carried forward). Throws on a failed read: the
+ * answer refuses or admits the append.
  */
 export async function appendOpeningBalanceDifferences(
   supabase: SupabaseClient,
@@ -416,8 +624,96 @@ export async function appendOpeningBalanceDifferences(
   mappings: AccountMapping[],
 ): Promise<OpeningBalanceDifference[]> {
   const booked = await findBookedOpeningBalance(supabase, companyId, { periodId: year.periodId }, null)
-  return compareWithBooks(supabase, companyId, year.start, getEffectiveOpeningBalances(parsed).balances, mappings,
-    booked?.entryId ?? null)
+  return (await compareWithBooks(supabase, companyId, year.start, getEffectiveOpeningBalances(parsed).balances, mappings,
+    booked?.entryId ?? null)).differences
+}
+
+/**
+ * What a job told to book the difference (bookOpeningBalanceDifference) would
+ * book now, read from the books as they are when it prepares its verifikat,
+ * and whether it can. Throws on a failed read: the answer decides what is
+ * posted. `file` holds the effective #IB as the manifest stores it, and the
+ * file's #UB rows.
+ */
+export async function openingDifferenceToBook(
+  supabase: SupabaseClient,
+  companyId: string,
+  year: { periodId: string; start: string; end: string },
+  file: { opening: unknown; closing: ParsedSIEFile['closingBalances'] },
+  mappings: AccountMapping[],
+): Promise<{ differences: OpeningBalanceDifference[] } & Partial<OpeningDifferenceVerdict>> {
+  const own = await findBookedOpeningBalance(supabase, companyId, { periodId: year.periodId }, null)
+  const compared = await compareWithBooks(supabase, companyId, year.start, storedOpeningBalances(file.opening), mappings,
+    own?.entryId ?? null)
+  if (compared.differences.length === 0) return { differences: [] }
+  const { before } = await findYearsNextTo(supabase, companyId, year.start, year.end)
+  return {
+    differences: compared.differences,
+    ...(await bookingOf(supabase, companyId, compared, { start: year.start, end: year.end, ownOpeningBalance: own !== null, before,
+      previousClosing: filePreviousClosingByAccount(file.closing, mappings) })),
+  }
+}
+
+/**
+ * Read when the file's vouchers are in, right before the approved difference
+ * is booked: what has come in between, or null when nothing has. The year may
+ * have become a finished one while the job stood still, a verifikat may have
+ * moved one of the accounts, or last year may have changed. Other accounts may
+ * have come to differ too: they were not approved, are not booked, and the
+ * import's result tells of them. Throws on a failed read.
+ */
+export async function openingDifferenceOvertaken(
+  supabase: SupabaseClient,
+  companyId: string,
+  year: { periodId: string; start: string; end: string },
+  approved: readonly OpeningBalanceDifference[],
+  fileBalances: unknown,
+  mappings: AccountMapping[],
+): Promise<OpeningDifferenceOvertaken | null> {
+  if (!(await isYearStillWorkedOn(supabase, companyId, year))) return { finished: true }
+  const own = await findBookedOpeningBalance(supabase, companyId, { periodId: year.periodId }, null)
+  const { differences } = await compareWithBooks(supabase, companyId, year.start, storedOpeningBalances(fileBalances), mappings,
+    own?.entryId ?? null)
+  const now = new Map(differences.map((row) => [row.account, row.difference]))
+  if (!approved.every((row) => equalOre(now.get(row.account) ?? 0, row.difference))) return {}
+  const movedBy = await alreadyMovedBy(supabase, companyId, year, approved)
+  return movedBy ? { movedBy } : null
+}
+
+/**
+ * The later years' booked differences (sie-opening-difference.ts) that a
+ * change of an earlier year has left behind: an account the verifikat moved no
+ * longer opens on its file's #IB, because the balance carried in is another
+ * one now. A new export of last year that already holds the new split does
+ * that, and the split is then in the books twice. Read after an import and
+ * said in its result; which verifikat to reverse is the customer's call.
+ * Throws on a failed read: nothing else tells of it later.
+ */
+export async function findOutdatedOpeningDifferences(
+  supabase: SupabaseClient,
+  companyId: string,
+  changedYearStart: string,
+): Promise<Array<{ voucher: string; date: string }>> {
+  const { data, error } = await whereSieImportInPlace(supabase
+    .from('sie_imports')
+    .select('fiscal_period_id, fiscal_year_start, file_balances:manifest->effectiveOpeningBalances, mappings:manifest->input->mappings')
+    .eq('company_id', companyId)
+    .gt('fiscal_year_start', changedYearStart))
+    .not('job_result->details->openingBalanceBooked', 'is', null)
+    .order('fiscal_year_start', { ascending: true })
+  if (error) throw new Error(error.message)
+  const outdated: Array<{ voucher: string; date: string }> = []
+  for (const year of (data ?? []) as Array<{
+    fiscal_period_id: string; fiscal_year_start: string; file_balances: unknown; mappings: AccountMapping[] | null
+  }>) {
+    const standing = await standingOpeningDifference(supabase, companyId, year.fiscal_year_start)
+    if (!standing) continue
+    const moved = new Set(standing.lines.map((line) => line.account_number))
+    const differences = await diagnoseCarriedForwardDifferences(supabase, companyId, year.fiscal_year_start,
+      year.file_balances, year.mappings ?? [], year.fiscal_period_id)
+    if (differences.some((row) => moved.has(row.account))) outdated.push({ voucher: standing.voucher, date: standing.date })
+  }
+  return outdated
 }
 
 /** Sum of the absolute differences: one figure for a notice line. */

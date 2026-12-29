@@ -87,6 +87,7 @@ import {
 import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ensure-invoice-number'
+import { refreshDraftRate } from '@/lib/invoices/refresh-draft-rate'
 import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
@@ -291,14 +292,16 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const { data: invoice, error: fetchErr } = await ctx.supabase
       .from('invoices')
       .select(
-        // Two more than the API projection (INVOICE_FULL_COLUMNS), for the
+        // Four more than the API projection (INVOICE_FULL_COLUMNS), for the
         // PDF, the email and the issue step only; the dry run leaves them out.
         // deduction_personnummer_encrypted: the PDF derives the masked
         // personnummer (YYYYMMDD-XXXX) from it. autogiro_payer_number: the
         // invoice says that the customer is debited and asks for no payment.
+        // delivery_address: where the goods go. is_late_interest_invoice: a
+        // räntefaktura states no dröjsmålsränta of its own.
         // The customer: every column the PDF and the email read
         // (__tests__/customer-columns.test.ts).
-        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, autogiro_payer_number, customer:customers(id, name, contact_person, customer_number, email, customer_type, language, country, address_line1, address_line2, postal_code, city, address_state, org_number, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
+        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, autogiro_payer_number, delivery_address, is_late_interest_invoice, customer:customers(id, name, contact_person, customer_number, email, customer_type, language, country, address_line1, address_line2, postal_code, city, address_state, org_number, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
       )
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)
@@ -403,6 +406,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       })
     }
     const paymentAccountRequired = invoiceRequiresPaymentAccount(typed)
+    // The rate the invoice is issued at (no-op in kronor).
+    await refreshDraftRate(ctx.supabase, ctx.companyId!, typed, { persist: !ctx.dryRun })
     // Freeze the chosen bank account's payee at issue (no-op without a choice).
     const payeeSnapshot = await snapshotInvoicePayee(ctx.supabase, ctx.companyId!, typed, { persist: !ctx.dryRun })
     if (!payeeSnapshot.ok) {
@@ -535,7 +540,13 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       }
       // Dry-run stops here. Validated everything that doesn't have side
       // effects; preview the would-be sent state.
-      const { deduction_personnummer_encrypted: _personnummer, autogiro_payer_number: _payerNumber, ...previewFields } = typed
+      const {
+        deduction_personnummer_encrypted: _personnummer,
+        autogiro_payer_number: _payerNumber,
+        delivery_address: _deliveryAddress,
+        is_late_interest_invoice: _lateInterestInvoice,
+        ...previewFields
+      } = typed
       const response = dryRunPreview(
         {
           ...previewFields,

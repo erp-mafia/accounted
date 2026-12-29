@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { filesIncomeReturn, resolveCompanyEntityType } from '@/lib/company/entity-type'
+import { firstYearStartWarnings } from '@/lib/company/first-year-start'
 import type { EntityType } from '@/types'
 import { validateYearEndReadiness } from '@/lib/core/bookkeeping/year-end-service'
 import { getReconciliationStatus } from '@/lib/reconciliation/bank-reconciliation'
@@ -235,6 +236,7 @@ async function startPeriodChecks(
       : null
 
   const gapWarningsRead = fiscalYearGapWarnings(supabase, companyId)
+  const firstYearStartRead = firstYearStartWarnings(supabase, companyId, fiscalPeriodId)
 
   // The anläggningsregister against its asset accounts. Planenlig avskrivning
   // is proposed from the register, so a register that does not match the
@@ -367,7 +369,7 @@ async function startPeriodChecks(
     }
   })()
 
-  return { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead }
+  return { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, firstYearStartRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead }
 }
 
 /**
@@ -459,7 +461,7 @@ export async function buildBokslutReadinessReport(
   // failure: a coded refusal the route turns into a 404. Only a read that
   // failed for another reason is an error.
   if (!fiscalPeriodOrNull(periodResult) || !checks) throw fiscalPeriodNotFound()
-  const { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead } =
+  const { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, firstYearStartRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead } =
     checks
 
   const reconciliation = await reconciliationRead
@@ -552,12 +554,13 @@ export async function buildBokslutReadinessReport(
   }
 
   const gapWarnings = await gapWarningsRead
+  const firstYearStart = await firstYearStartRead
 
   return {
     ready: validation.ready,
     blockers: validation.errors,
     blockerItems: validation.blockers,
-    warnings: [...validation.warnings, ...gapWarnings],
+    warnings: [...validation.warnings, ...gapWarnings, ...firstYearStart],
     reminders,
     draftCount: validation.draftCount,
     unexplainedGapCount: validation.unexplainedGaps.length,

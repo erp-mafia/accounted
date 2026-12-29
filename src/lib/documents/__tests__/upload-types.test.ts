@@ -35,6 +35,17 @@ describe('declaredDocumentType', () => {
     expect(isAllowedInboxFile({ type: declaredDocumentType({ name: 'IMG_4711.JPG', type: 'image/jpg' }) })).toBe(true)
   })
 
+  it('reads a type whatever its case and parameters', () => {
+    expect(declaredDocumentType({ name: 'kvitto', type: 'Application/PDF; name="kvitto.pdf"' })).toBe('application/pdf')
+    expect(declaredDocumentType({ name: 'export.csv', type: 'text/plain; charset=utf-8' })).toBe('text/csv')
+    expect(declaredDocumentType({ name: 'IMG_7484.HEIC', type: 'Application/Octet-Stream' })).toBe('image/heic')
+    expect(isAllowedInboxFile({ name: 'kvitto.pdf', type: 'Application/PDF' })).toBe(true)
+  })
+
+  it('leaves a type no file has as it is: only the bytes can say which file image/pdf is', () => {
+    expect(declaredDocumentType({ name: 'faktura.pdf', type: 'image/pdf' })).toBe('image/pdf')
+  })
+
   it('takes office types from the extension when the browser declared none', () => {
     expect(declaredDocumentType({ name: 'avtal.docx', type: '' })).toBe(
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -88,7 +99,9 @@ describe('INBOX_UPLOAD_ACCEPT', () => {
     }
   })
 
-  it('reads a file the way the inbox route does: by its declared type', () => {
+  it('reads a file the way the inbox route does: by its declared type, or by its name when the browser gave none', () => {
+    expect(isAllowedInboxFile({ name: 'IMG_7484.HEIC', type: '' })).toBe(true)
+    expect(isAllowedInboxFile({ name: 'avtal.docx', type: '' })).toBe(false)
     expect(isAllowedInboxFile({ type: 'image/heic' })).toBe(true)
     expect(isAllowedInboxFile({ type: 'application/pdf' })).toBe(true)
     expect(isAllowedInboxFile({ type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })).toBe(false)

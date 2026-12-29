@@ -33,13 +33,14 @@ All account numbers are **BAS 2026**.
 
 A payment provider is an **intermediary**, not the customer. The customer owes the full price; the provider owes you the full price minus its fee.
 
-Two consequences, both mandatory:
+The consequences, all mandatory:
 
 | Consequence | Legal hook |
 |---|---|
 | Revenue and output VAT are booked on the **gross** customer price, never the payout amount | **ML 8 kap 2-3 §§ (2023:200)**: beskattningsunderlaget is *ersättningen*: "allt det som leverantören … har fått eller ska få för varan eller tjänsten från förvärvaren **eller en tredje part**" |
 | The provider's fee is a **cost**, booked separately; it may not be netted against revenue | **ÅRL 2 kap 4 § första stycket 6**: "Inte heller får intäkter och kostnader kvittas mot varandra" |
 | Output VAT is recognised when the supply happens, not when the payout lands | **ML 7 kap 4 §**: beskattningsgrundande händelse inträffar när leveransen eller tillhandahållandet sker |
+| An order paid **before** the supply is the exception: its output VAT is recognised when the payment is received, and only the revenue waits for the supply, on **2420** Förskott från kunder excl. VAT. The act does not say which day that is while a provider holds the money: count the day the customer is charged, or the day the provider pays or credits you if that comes first | **ML 7 kap 7 §**: beskattningsgrundande händelse inträffar när ersättningen "inflyter kontant eller på annat sätt kommer" the seller "till godo"; **ML 7 kap 14 § 3**: it is reported for that period |
 
 A bank line reading `STRIPE PAYMENTS 18 432,10` is **not** revenue of 18 432,10. It is the settlement of a receivable. Booking it as revenue understates både omsättning and utgående moms, and is one of the most common material errors in small-company bookkeeping.
 
@@ -296,7 +297,7 @@ A reserve expensed to 6570 is a direct overstatement of costs and understatement
 
 ## 11. Marketplace sales (Amazon, Etsy, Shopify + provider)
 
-Keep this shallow and hand off. **ML 5 kap 4-6 §§** define an *elektroniskt gränssnitt* (marknadsplats, plattform, portal) and the **deemed-supplier** rules: the platform is treated as having itself acquired and supplied the goods for (a) distance sales of goods imported from outside the EU in consignments of at most **150 euro** (5 kap 5 §), and (b) supplies within the EU by a non-EU-established seller to a non-taxable person (5 kap 6 §).
+Keep this shallow and hand off. **ML 5 kap 4-6 §§** define an *elektroniskt gränssnitt* (marknadsplats, plattform, portal) and the **deemed-supplier** rules: the platform is treated as having itself acquired and supplied the goods for (a) distance sales of goods imported from outside the EU in consignments of at most **150 euro** (5 kap 5 §), and (b) supplies within the EU by a non-EU-established seller to a non-taxable person (5 kap 6 §; from 1 January 2027, SFS 2026:1918, the text also names buyers whose intra-EU acquisitions are not taxed, 3 kap 4-7 §§, which is how it was already applied).
 
 For a **Swedish established seller selling from Sweden**, the deemed-supplier rules in 5 kap 5-6 §§ do **not** normally bite. The practical booking is then the ordinary §4 pattern:
 

@@ -4,6 +4,7 @@ import { renderToString } from 'react-dom/server'
 import { NextIntlClientProvider, createTranslator } from 'next-intl'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
+import { visibleText } from '@/tests/i18n-render'
 import type { ImportPreview } from '@/lib/import/types'
 import SIEPreviewStep from '../SIEPreviewStep'
 
@@ -78,5 +79,122 @@ describe('SIEPreviewStep: only the accounts the file uses', () => {
   it('shows no switch when the file uses every account it defines', () => {
     const html = render({})
     expect(html).not.toContain('sie-only-used-accounts')
+  })
+})
+
+// A later year whose file has other balances on some accounts than last year closed on.
+describe('SIEPreviewStep: an opening balance that differs from the file', () => {
+  const differing = (
+    booking: NonNullable<ImportPreview['openingBalanceContinuity']>['booking'],
+    movedBy?: { voucher: string; date: string },
+  ): ImportPreview => ({
+    ...preview,
+    openingBalanceContinuity: {
+      carriedForward: true,
+      booking,
+      movedBy,
+      differences: [
+        { account: '2350', file: -600, books: -1000, difference: -400 },
+        { account: '2390', file: -400, books: 0, difference: 400 },
+      ],
+      sourceEdits: [],
+      missingYears: [],
+      noVouchers: false,
+    },
+  })
+  /** The last button of the step is the one that goes on. */
+  const cannotContinue = (html: string) => {
+    const button = html.slice(html.lastIndexOf('<button'))
+    expect(button).toMatch(/Fortsätt|Continue/)
+    return button.slice(0, button.indexOf('>')).includes(' disabled=""')
+  }
+
+  it.each([['sv', sv], ['en', en]] as const)('names the step that asks about one the import can book, and goes on to it (%s)', (locale, messages) => {
+    const t = createTranslator({ locale, messages, namespace: 'import' })
+    const html = render({ preview: differing('offered') }, locale)
+    const said = visibleText(html)
+    expect(said).toContain('2390')
+    expect(said).toContain(t('ib_difference_asked_in_review'))
+    // The step by the name the rail gives it.
+    expect(t('ib_difference_asked_in_review')).toContain(t('sie_flow.step_review'))
+    expect(said).not.toContain(t('ib_continuity_ack'))
+    expect(cannotContinue(html)).toBe(false)
+  })
+
+  it('asks nothing later about a year the file is added to: its difference is acknowledged here', () => {
+    const t = createTranslator({ locale: 'sv', messages: sv, namespace: 'import' })
+    const html = render({ preview: differing('offered'), comparisonHolds: false })
+    const said = visibleText(html)
+    expect(said).toContain('2390')
+    expect(said).not.toContain(t('ib_difference_asked_in_review'))
+    expect(said).toContain(t('ib_continuity_ack'))
+    expect(cannotContinue(html)).toBe(true)
+  })
+
+  it('is not told of a year the file is added to when that year\'s import booked it, but is when it is replaced', () => {
+    const t = createTranslator({ locale: 'sv', messages: sv, namespace: 'import' })
+    const booked = differing('offered')
+    booked.openingBalanceContinuity!.bookedByReplacedImport = true
+    const added = render({ preview: booked, comparisonHolds: false })
+    expect(visibleText(added)).not.toContain(t('ib_continuity_title'))
+    expect(cannotContinue(added)).toBe(false)
+    const replaced = visibleText(render({ preview: booked }))
+    expect(replaced).toContain('2390')
+    expect(replaced).toContain(t('ib_difference_asked_in_review'))
+  })
+
+  describe.each([['sv', sv], ['en', en]] as const)('one the import cannot book (%s)', (locale, messages) => {
+    const t = createTranslator({ locale, messages, namespace: 'import' })
+    const reasons = {
+      result_transfer: 'ib_difference_result_transfer',
+      missing_year: 'ib_difference_missing_year',
+      finished_year: 'ib_difference_finished_year',
+      last_year_differs: 'ib_difference_last_year_differs',
+      unbalanced: 'ib_difference_unbalanced',
+      not_a_split: 'ib_difference_not_a_split',
+      declared_accounts: 'ib_difference_declared_accounts',
+      already_moved: 'ib_difference_already_moved',
+      locked: 'ib_difference_locked',
+    } as const
+
+    it.each(Object.entries(reasons) as [keyof typeof reasons, (typeof reasons)[keyof typeof reasons]][])(
+      'says why and what to do, and is acknowledged here: %s', (booking, reason) => {
+        // The verifikat that moved it has a day of its own; a lock is told of the day it would be booked.
+        const movedBy = booking === 'already_moved' ? { voucher: 'A7', date: '2026-01-31' } : undefined
+        const html = render({ preview: differing(booking, movedBy) }, locale)
+        const said = visibleText(html)
+        expect(said).toContain(t(reason, { voucher: 'A7', date: movedBy?.date ?? '2026-01-01', days: 50 }))
+        expect(said).not.toContain(t('ib_difference_asked_in_review'))
+        expect(said).toContain(t('ib_continuity_ack'))
+        expect(cannotContinue(html)).toBe(true)
+      })
+
+    it('says that a difference the replaced import had booked goes with it, and only then', () => {
+      const preview = differing('finished_year')
+      expect(visibleText(render({ preview }, locale))).not.toContain(t('ib_difference_goes_with_replaced'))
+      preview.openingBalanceContinuity!.bookedByReplacedImport = true
+      expect(visibleText(render({ preview }, locale))).toContain(t('ib_difference_goes_with_replaced'))
+    })
+
+    it('names the verifikat and the day', () => {
+      expect(t('ib_difference_already_moved', { voucher: 'A7', date: '2026-01-01' })).toMatch(/A7.*2026-01-01/)
+      expect(t('ib_difference_locked', { date: '2026-01-01' })).toContain('2026-01-01')
+      expect(t('ib_difference_finished_year', { days: 50 })).toContain(' 50 ')
+    })
+
+    it('advises no correction of last year\'s result, which the import moves itself', () => {
+      const helps = (booking: 'result_transfer' | 'locked') =>
+        render({ preview: differing(booking) }, locale).split('data-help-trigger').length - 1
+      expect(helps('result_transfer')).toBe(helps('locked') - 1)
+    })
+
+    // The step's other texts say it: a year with its own IB opens on it.
+    it.each(['own_opening_balance', 'no_earlier_books'] as const)('gives no reason of its own: %s', (booking) => {
+      const said = visibleText(render({ preview: differing(booking) }, locale))
+      for (const reason of Object.values(reasons)) {
+        expect(said).not.toContain(t(reason, { voucher: '', date: '2026-01-01', days: 50 }))
+      }
+      expect(said).toContain(t('ib_continuity_ack'))
+    })
   })
 })

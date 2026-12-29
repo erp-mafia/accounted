@@ -78,6 +78,7 @@ import {
 import {
   asksForSameCredit,
   createPartialCreditNoteDraft,
+  currentOreRounding,
   partialCreditLedgerRefusal,
   partialCreditNoteFields,
   partialCreditNoteItems,
@@ -85,8 +86,10 @@ import {
   partialCreditNoteNumber,
   partialCreditOriginalRefusal,
   planPartialCredit,
+  readCreditedOreRounding,
   readEarlierCreditNotes,
   unfinishedPartialCredit,
+  withCurrentOreRounding,
   type EarlierCreditNote,
   type PartialCreditLine,
 } from './partial-credit'
@@ -438,14 +441,15 @@ export type IssueCreditNoteDraftResult =
 export async function issueCreditNoteDraft(
   input: IssueCreditNoteDraftInput,
 ): Promise<IssueCreditNoteDraftResult> {
-  const { supabase, companyId, userId, creditNote, settings, log } = input
+  const { supabase, companyId, userId, settings, log } = input
+  let { creditNote } = input
 
   const accountingMethod = (settings.accounting_method || 'accrual') as AccountingMethod
   const entityType = await resolveCompanyEntityType(supabase, companyId, settings.entity_type)
 
   const { data: original, error: originalError } = await supabase
     .from('invoices')
-    .select('id, invoice_number, external_invoice_number, status, journal_entry_id, paid_at, paid_amount, total')
+    .select('id, invoice_number, external_invoice_number, status, journal_entry_id, paid_at, paid_amount, total, currency, deduction_total, ore_rounding, is_self_billed')
     .eq('id', creditNote.credited_invoice_id)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -481,6 +485,14 @@ export async function issueCreditNoteDraft(
   const foreignRate = foreignInvoiceVatRate(creditNote.items, creditNote.vat_treatment)
   if (foreignRate !== null) {
     return { ok: false, code: 'INVOICE_BOOKING_FOREIGN_VAT_RATE', details: { vat_rate: foreignRate } }
+  }
+
+  // The original can have been paid, or a payment reversed, while the draft lay unsent.
+  try {
+    creditNote = await withCurrentOreRounding(supabase, companyId, creditNote, original, settings)
+  } catch (err) {
+    log.error('credit note issue: its öresavrundning could not be read', err as Error, { creditNoteId: creditNote.id })
+    return { ok: false, code: 'UNKNOWN_ERROR' }
   }
 
   // Compare-and-set prevents two concurrent requests from posting two journal
@@ -651,7 +663,7 @@ export async function creditInvoice(
   options: { dryRun?: boolean } = {},
 ): Promise<CreditInvoiceResult> {
   return creditInvoiceThen(ctx, invoiceId, input, options, (creditNote, credit) =>
-    issueCreated(ctx, credit.originalId, creditNote, credit.companySettings, credit.today, credit.journalEntryRequired),
+    issueCreated(ctx, credit.original.id, creditNote, credit.companySettings, credit.today, credit.journalEntryRequired),
   )
 }
 
@@ -681,7 +693,7 @@ export async function draftPartialCredit(
 
 /** Where a credit stands once its credit note exists: what issuing it needs. */
 interface CreditFinishContext {
-  originalId: string
+  original: Invoice
   companySettings: CompanySettings
   today: string
   journalEntryRequired: boolean
@@ -741,7 +753,7 @@ async function creditInvoiceThen<T>(
   const booksOriginalFirst = creditBooksOriginalFirst(companySettings, originalRow)
 
   const today = todayIsoStockholm()
-  const credit: CreditFinishContext = { originalId: originalRow.id, companySettings, today, journalEntryRequired }
+  const credit: CreditFinishContext = { original: originalRow, companySettings, today, journalEntryRequired }
   let earlier: EarlierCreditNote[] = []
   if (partialLines) {
     try {
@@ -774,7 +786,7 @@ async function creditInvoiceThen<T>(
     const partialRefusal = partialCreditOriginalRefusal(originalRow, { journalEntryRequired })
     if (partialRefusal) return { ok: false, ...partialRefusal }
     try {
-      const ledgerRefusal = await partialCreditLedgerRefusal(supabase, companyId, originalRow, { booksOriginalFirst })
+      const ledgerRefusal = await partialCreditLedgerRefusal(supabase, companyId, originalRow)
       if (ledgerRefusal) return { ok: false, ...ledgerRefusal }
     } catch (error) {
       return { ok: false, code: 'UNKNOWN_ERROR', error }
@@ -808,6 +820,7 @@ async function creditInvoiceThen<T>(
   const originalRef = creditNoteOriginalReference(originalRow) as string
   if (partialLines) {
     const partial = await creditPartOfInvoice(ctx, originalRow, partialLines, earlier, input.reason, {
+      settings: companySettings,
       dryRun: !!options.dryRun,
       today,
       journalEntryRequired,
@@ -871,6 +884,7 @@ async function creditPartOfInvoice(
   earlier: readonly EarlierCreditNote[],
   reason: string | null | undefined,
   context: {
+    settings: CompanySettings
     dryRun: boolean
     today: string
     journalEntryRequired: boolean
@@ -889,11 +903,22 @@ async function creditPartOfInvoice(
 
   const originalRef = creditNoteOriginalReference(originalRow) as string
   if (context.dryRun) {
+    let oreRounding: number | null
+    try {
+      oreRounding = await readCreditedOreRounding(supabase, companyId, originalRow, plan.total, earlier, context.settings)
+    } catch (error) {
+      return { ok: false, code: 'UNKNOWN_ERROR', error }
+    }
     const {
       deduction_personnummer_encrypted: _encrypted,
       deduction_buyers: _buyers,
       ...fields
-    } = partialCreditNoteFields(originalRow, plan, { originalReference: originalRef, reason, today: context.today })
+    } = partialCreditNoteFields(originalRow, plan, {
+      originalReference: originalRef,
+      reason,
+      today: context.today,
+      oreRounding,
+    })
     const creditNotesAfter = [...earlier, { status: 'sent', creation_complete: true, total: fields.total }]
     return {
       ok: true,
@@ -926,7 +951,16 @@ async function creditPartOfInvoice(
     }
   }
 
-  const draft = await createPartialCreditNoteDraft(supabase, companyId, userId, originalRow, plan, earlier.length, { reason }, log)
+  const draft = await createPartialCreditNoteDraft(
+    supabase,
+    companyId,
+    userId,
+    originalRow,
+    plan,
+    earlier.length,
+    { reason, settings: context.settings },
+    log,
+  )
   if (!draft.ok) {
     return {
       ok: false,
@@ -971,6 +1005,12 @@ async function finishPartialCredit<T>(
   }
   const row = creditNote as CreditRow
   if (dryRun) {
+    let oreRounding: number | null
+    try {
+      oreRounding = await currentOreRounding(ctx.supabase, ctx.companyId, row, credit.original, credit.companySettings)
+    } catch (error) {
+      return { ok: false, code: 'UNKNOWN_ERROR', error }
+    }
     return {
       ok: true,
       dryRun: true,
@@ -979,6 +1019,7 @@ async function finishPartialCredit<T>(
         invoice_number: row.invoice_number,
         status: row.status,
         total: row.total,
+        credited_ore_rounding: oreRounding,
         would_create_journal_entry: journalEntryRequired && !row.journal_entry_id,
       },
     }

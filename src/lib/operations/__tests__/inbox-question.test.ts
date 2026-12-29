@@ -4,7 +4,9 @@
  * of the larger model; only a sure answer acts, and the code holds the
  * guarantees: open items only, mailbox-only moves, private only from a
  * personal mailbox, a copy only of the same total and never the other half of
- * a purchase, the arriving item the one that leaves, restorably.
+ * a purchase, the arriving item the one that leaves, restorably. What the
+ * company has said and decided is shown to the model, and "dealt with
+ * already" acts only on a registered invoice that proves it.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -105,7 +107,7 @@ function twin(overrides: Row = {}, reading: Row = {}): Row {
   }
 }
 
-const NO_EVIDENCE: InboxAnswer['evidence'] = { numberedCompany: null, theCompanys: false, toTheOwner: false }
+const NO_EVIDENCE: InboxAnswer['evidence'] = { numberedCompany: null, theCompanys: false, toTheOwner: false, settled: null }
 
 function answer(overrides: Partial<InboxAnswer> = {}): InboxAnswer {
   return { belongs: 'receiving', otherCompany: null, sameAs: null, sure: true, why: 'Kvitto till bolaget.', askedTwice: false, evidence: NO_EVIDENCE, ...overrides }
@@ -232,6 +234,115 @@ describe('actionFor: the answer held to the guarantees', () => {
       because: { id: 'private_purchase', result: 'pass', detail: null },
     })
     expect(actionFor(item(), answer({ belongs: 'private' }))).toBeNull()
+  })
+})
+
+describe('actionFor: dealt with already', () => {
+  const settled = { invoiceId: 'si-1', status: 'credited' }
+
+  it('takes a mail about a settled invoice out, though the invoice is the company\'s own', () => {
+    expect(actionFor(item(), answer({ belongs: 'handled', evidence: { ...NO_EVIDENCE, theCompanys: true, settled } }))).toEqual({
+      kind: 'take_out',
+      because: { id: 'invoice_settled', result: 'pass', detail: 'credited' },
+    })
+  })
+
+  it('stays without the registered invoice that proves it, when unsure, and through any other door', () => {
+    expect(actionFor(item(), answer({ belongs: 'handled' }))).toBeNull()
+    expect(actionFor(item(), answer({ belongs: 'handled', sure: false, evidence: { ...NO_EVIDENCE, settled } }))).toBeNull()
+    expect(actionFor(item({ source: 'upload', channel_context: null }), answer({ belongs: 'handled', evidence: { ...NO_EVIDENCE, settled } }))).toBeNull()
+    // The proof alone moves nothing either: the model may see that the mail asks for something else.
+    expect(actionFor(item(), answer({ belongs: 'receiving', evidence: { ...NO_EVIDENCE, settled } }))).toBeNull()
+  })
+})
+
+describe('askInboxQuestion: what the company has said and decided', () => {
+  const REMINDER = { documentKind: 'supplier_invoice', invoice: { invoiceNumber: '4711', invoiceDate: '2026-03-31', dueDate: '2026-04-14', currency: 'SEK' }, totals: { total: 140 } }
+  const registered = (overrides: Row = {}): Row => ({
+    id: 'si-1',
+    supplier_id: 'sup-1',
+    supplier_invoice_number: '4711',
+    invoice_date: '2026-03-31',
+    total: 140,
+    currency: 'SEK',
+    status: 'credited',
+    paid_at: null,
+    document_id: 'doc-registered',
+    supplier: { name: 'Example SaaS Inc. (Sweden)' },
+    ...overrides,
+  })
+  const shown = () => JSON.parse(generateStructured.mock.calls[0][0].prompt)
+  const belongsEnum = () => generateStructured.mock.calls[0][0].schema.jsonSchema.properties.belongs.enum
+  const says = (belongs: string, sure = true) => ({ belongs, same_as: 'none', sure, why: null })
+
+  it('shows the saved facts, how long past due the document is, and today', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-28T12:00:00Z'), toFake: ['Date'] })
+    try {
+      const { supabase, mock } = client(null)
+      mock.setTable('agent_memory', { data: [{ id: 'f2', content: 'Kortet hos Exempelbanken är ägarens privata.' }, { id: 'f1', content: 'Bolaget hyr kontor.' }], error: null })
+      modelSays(says('receiving'))
+      await askInboxQuestion(supabase, COMPANY, item({}, REMINDER), log)
+      expect(shown()).toMatchObject({ today: '2026-12-28', saved_facts: ['Kortet hos Exempelbanken är ägarens privata.', 'Bolaget hyr kontor.'], document: { days_past_due: 258 } })
+      // Nothing registered under the number: "dealt with already" is not offered.
+      expect(shown().registered_invoices).toEqual([])
+      expect(belongsEnum()).not.toContain('handled')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows only people\'s decisions, and no removal from a supplier the company books', async () => {
+    const { supabase, mock } = client(null)
+    mock.setTable('invoice_inbox_items', (calls) =>
+      calls.some((c) => c.args[1] === 'person_returned')
+        ? { data: [{ created_at: '2026-12-20T08:00:00Z', supplier: 'Kept Shop', email_from: null, email_subject: null }], error: null }
+        : { data: [], error: null },
+    )
+    mock.setTable('suggestion_log', {
+      data: [
+        { created_at: '2026-12-21T08:00:00Z', supplier: 'Private Gym', email_from: 'gym@example.com', email_subject: 'Faktura' },
+        // The company books this one: the removal was a copy, and says nothing about the supplier.
+        { created_at: '2026-12-10T08:00:00Z', supplier: 'EXAMPLE SAAS, INC', email_from: null, email_subject: null },
+      ],
+      error: null,
+    })
+    modelSays(says('receiving'))
+    await askInboxQuestion(supabase, COMPANY, item(), log)
+    expect(mock.findCalls('suggestion_log', 'eq')).toContainEqual(['actor_type', 'user'])
+    expect(shown().people_decided).toEqual([
+      { decided: 'kept', on: '2026-12-20', supplier: 'Kept Shop', from: null, subject: null },
+      { decided: 'removed', on: '2026-12-21', supplier: 'Private Gym', from: 'gym@example.com', subject: 'Faktura' },
+    ])
+  })
+
+  it('finds the credited invoice a reminder is about, and asks the larger model though the small one keeps it', async () => {
+    const { supabase, mock } = client(null)
+    mock.setTable('supplier_invoices', [{ data: [registered()], error: null }, { data: [{ credited_invoice_id: 'si-1', created_at: '2026-12-22T10:00:00Z' }], error: null }])
+    modelSays(says('receiving'), says('handled'))
+    const reminder = item({ matched_supplier_id: 'sup-1' }, REMINDER)
+    const got = await askInboxQuestion(supabase, COMPANY, reminder, log)
+    expect(belongsEnum()).toContain('handled')
+    expect(shown().registered_invoices).toEqual([expect.objectContaining({ number: '4711', status: 'credited', settled: '2026-12-22', settles_this: true })])
+    expect(got).toMatchObject({ belongs: 'handled', askedTwice: true, evidence: { theCompanys: true, settled: { invoiceId: 'si-1', status: 'credited' } } })
+    expect(actionFor(reminder, got as InboxAnswer)).toMatchObject({ kind: 'take_out', because: { id: 'invoice_settled' } })
+  })
+
+  it('is not offered "dealt with already" for an invoice registered but still to pay', async () => {
+    const { supabase, mock } = client(null)
+    mock.setTable('supplier_invoices', { data: [registered({ status: 'registered' })], error: null })
+    modelSays(says('receiving'))
+    expect(await askInboxQuestion(supabase, COMPANY, item({ matched_supplier_id: 'sup-1' }, REMINDER), log)).toMatchObject({ askedTwice: false, evidence: { settled: null } })
+    expect(shown().registered_invoices).toEqual([expect.objectContaining({ status: 'registered', settles_this: false })])
+    expect(belongsEnum()).not.toContain('handled')
+  })
+
+  it('is asked without what could not be read', async () => {
+    const { supabase, mock } = client(null)
+    for (const table of ['agent_memory', 'suggestion_log', 'supplier_invoices']) mock.setTable(table, { data: null, error: { message: 'down' } })
+    modelSays(says('receiving'))
+    expect(await askInboxQuestion(supabase, COMPANY, item(), log)).toMatchObject({ belongs: 'receiving', evidence: { settled: null } })
+    expect(shown()).toMatchObject({ saved_facts: [], people_decided: [], registered_invoices: [] })
+    expect(log.warn).toHaveBeenCalledWith('inbox question: asked without context', expect.objectContaining({ what: 'saved facts', reason: expect.stringContaining('down') }))
   })
 })
 

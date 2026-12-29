@@ -415,6 +415,25 @@ describe('GET /api/reports/ar-ledger/customer/[customerId]/invoices: the öresav
     expect(lines.new).toMatchObject({ outstanding: 500, paid_amount: 500 })
   })
 
+  it('credited in part, the rest is what 1510 carries, like the aggregate', async () => {
+    // 299,93 of the new one: 1 000 - 299,93 = 700,07, not 699,82.
+    const tables = books(0)
+    const lines = await linesFor({
+      ...tables,
+      invoices: [
+        ...tables.invoices!,
+        { ...row, id: 'kr', invoice_number: 'KR-F-1-1', invoice_date: '2026-11-05', due_date: '2026-11-05', total: -299.93, paid_amount: 0, credited_invoice_id: 'new', journal_entry_id: 'je-kr' },
+      ],
+      journal_entries: [...tables.journal_entries!, { id: 'je-kr', status: 'posted' }],
+      journal_entry_lines: [
+        ...tables.journal_entry_lines!,
+        { id: 'je-kr-1510', journal_entry_id: 'je-kr', account_number: '1510', debit_amount: 0, credit_amount: 299.93 },
+      ],
+    })
+    expect(Object.keys(lines).sort()).toEqual(['new', 'old'])
+    expect(lines.new).toMatchObject({ outstanding: 700.07 })
+  })
+
   it('answers with an error when the öre cannot be read', async () => {
     authWith(buildSupabase({ id: 'cust-1', name: 'Kunden AB' }, books(0), { invoice_issue_receivable_sek: { message: 'timeout' } }))
     const res = await GET(createMockRequest('/api/reports/ar-ledger/customer/cust-1/invoices'), createMockRouteParams({ customerId: 'cust-1' }))

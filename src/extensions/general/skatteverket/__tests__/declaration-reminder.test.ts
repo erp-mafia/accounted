@@ -14,6 +14,7 @@ vi.mock('@/lib/email/brand-sender', () => ({
 const hasCapability = vi.fn(async (..._args: unknown[]) => true)
 vi.mock('@/lib/entitlements/has-capability', () => ({ hasCapability: (...args: unknown[]) => hasCapability(...args) }))
 
+import { openCompanyDestination } from '@/lib/company/open-link'
 import { REMIND_DAYS_BEFORE, deadlineReference, sendSkvDeclarationReminders } from '../lib/declaration-reminder'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
@@ -118,6 +119,23 @@ function database(options: {
   return { db, claims }
 }
 
+/**
+ * Where a mail's BankID link goes, read the way the app reads it: the company
+ * is opened (/oppna, openCompanyDestination), then the login starts, and it
+ * comes back to `returnTo`.
+ */
+function connectLink(text: string | undefined): { company: string; path: string; returnTo: string | null } {
+  const address = /^Anslut till Skatteverket med BankID: (\S+)$/m.exec(text ?? '')?.[1]
+  const link = new URL(address ?? 'https://no-link.invalid/')
+  const destination = openCompanyDestination(link.searchParams.get('next')) ?? ''
+  const login = new URL(destination, link.origin)
+  return {
+    company: link.pathname.replace('/oppna/', ''),
+    path: login.pathname,
+    returnTo: login.searchParams.get('return_to'),
+  }
+}
+
 async function run(db: ReturnType<typeof createTableMockSupabase>, now = NOW) {
   return sendSkvDeclarationReminders(db.supabase as unknown as SupabaseClient, log, { now })
 }
@@ -157,7 +175,7 @@ describe('sendSkvDeclarationReminders', () => {
     expect(mail.subject).toBe('Momsdeklarationen för Bygg & Co AB ska vara inne 12 januari')
     expect(mail.text).toContain('ska vara inne hos Skatteverket senast 12 januari 2027.')
     expect(mail.text).toContain(
-      `Momsdeklarationen: https://app.accounted.se/oppna/${COMPANY}?next=%2Freports%2Fvat-declaration`,
+      `Momsdeklarationen skickas från momssidan: https://app.accounted.se/oppna/${COMPANY}?next=%2Freports%2Fvat-declaration`,
     )
     expect(mail.text).not.toContain('lönekörning')
     expect(claims.rows).toEqual([
@@ -173,6 +191,35 @@ describe('sendSkvDeclarationReminders', () => {
     ])
   })
 
+  it.each([
+    ['a month', '2026-11', '/reports/vat-declaration?sign=2026-11'],
+    ['a quarter', '2026-Q3', '/reports/vat-declaration?sign=2026-Q3'],
+    ['a broken räkenskapsår', '2025/2026', '/reports/vat-declaration?sign=2025%2F2026'],
+    ['no period', null, '/reports/vat-declaration'],
+  ])('links straight to the BankID login, which comes back to the moms of %s where it is sent', async (_label, taxPeriod, returnTo) => {
+    const { db } = database({ deadlines: [deadline('moms_monthly', { tax_period: taxPeriod })] })
+    await run(db)
+
+    expect(connectLink(sendEmail.mock.calls[0]![0].text)).toEqual({
+      company: COMPANY,
+      path: '/api/extensions/ext/skatteverket/authorize',
+      returnTo,
+    })
+  })
+
+  it('comes back from the login to the Skatteverket connection when only the AGI is due: the salary pages show no failed login', async () => {
+    const { db } = database({ deadlines: [deadline('arbetsgivardeklaration')] })
+    await run(db)
+
+    const { text } = sendEmail.mock.calls[0]![0]
+    expect(connectLink(text)).toEqual({
+      company: COMPANY,
+      path: '/api/extensions/ext/skatteverket/authorize',
+      returnTo: '/settings/skatteverket',
+    })
+    expect(text).toContain(`https://app.accounted.se/oppna/${COMPANY}?next=%2Fsalary`)
+  })
+
   it('tells of moms and AGI due the same day in one mail', async () => {
     const { db, claims } = database({ deadlines: [deadline('moms_monthly'), deadline('arbetsgivardeklaration')] })
     await run(db)
@@ -181,6 +228,8 @@ describe('sendSkvDeclarationReminders', () => {
     const mail = sendEmail.mock.calls[0]![0]
     expect(mail.subject).toBe('Momsdeklarationen och arbetsgivardeklarationen för Bygg & Co AB ska vara inne 12 januari')
     expect(mail.text).toContain(`https://app.accounted.se/oppna/${COMPANY}?next=%2Fsalary`)
+    // One login for both, back to the moms.
+    expect(connectLink(mail.text).returnTo).toBe('/reports/vat-declaration?sign=2026-11')
     expect(claims.rows).toHaveLength(2)
   })
 

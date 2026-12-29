@@ -533,6 +533,11 @@ export const webshopOrdersBook = defineOperation({
       .describe(
         'The bank row that paid the order (Swish on the bank account, a Stripe charge on 1686), linked to the verifikat once it is posted. Its amount must be the order total in its currency, booked by your lines on its account.',
       ),
+    order_fingerprint: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional()
+      .describe('Pinned at staging. Leave it out.'),
   }),
   output: z.object({
     webshop_order_id: z.string().uuid(),
@@ -598,12 +603,14 @@ export const webshopOrdersBook = defineOperation({
       pendingType: 'book_webshop_order',
       title: (_input, preview) =>
         typeof preview?.order_number === 'string' ? stagedTitle('book_webshop_order_number')`Bokför order ${preview.order_number}` : stagedTitle('book_webshop_order')`Bokför webbutiksorder`,
-      // The approver saw this date, period and text: the commit books them.
+      // The approver saw this date, period and text, and these figures of the
+      // order: the commit books them, or refuses an order a sync has changed.
       pinParams: (input, preview) => {
         const entry = preview.journal_entry as { entry_date?: string; fiscal_period_id?: string; description?: string } | undefined
         if (!entry) return input
         return {
           ...input,
+          ...(typeof preview.order_fingerprint === 'string' ? { order_fingerprint: preview.order_fingerprint } : {}),
           ...(entry.entry_date ? { entry_date: entry.entry_date } : {}),
           ...(entry.fiscal_period_id ? { fiscal_period_id: entry.fiscal_period_id } : {}),
           ...(entry.description ? { description: entry.description } : {}),
@@ -613,6 +620,8 @@ export const webshopOrdersBook = defineOperation({
         const entry = preview.journal_entry as { entry_date?: string } | undefined
         return entry?.entry_date ? { periodDate: entry.entry_date } : {}
       },
+      // The fingerprint is the commit's, not something to read.
+      preview: (_input, { order_fingerprint: _pinned, ...shown }) => shown,
     },
   },
   run: async (ctx, input, { dryRun }) => (await service()).bookWebshopOrderWithLines(ctx, input, { dryRun }),

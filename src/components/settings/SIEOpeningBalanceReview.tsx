@@ -22,6 +22,8 @@ interface FileOpeningBalance {
   total_credit: number
   /** The year before holds bokföring again: the IB follows it (PH 193). */
   previous_year_booked?: boolean
+  /** The verifikat that already books a part of the file's IB: `lines` is the rest. */
+  booked_difference?: { voucher: string; date: string } | null
 }
 
 /**
@@ -126,6 +128,9 @@ export function SIEOpeningBalanceReview({ period, canManage }: { period: FiscalP
         </div>}
         {derived && file && <div className="space-y-3">
           <p className="text-sm text-muted-foreground">{t('ib_review_file_intro', { filename: file.filename ?? '' })}</p>
+          {file.booked_difference && <p className="text-sm">
+            {t('ib_review_file_difference', { voucher: file.booked_difference.voucher, date: formatDate(file.booked_difference.date) })}
+          </p>}
           <div className="max-h-64 overflow-y-auto">
             <Table>
               <TableHeader>

@@ -80,9 +80,12 @@ BEGIN
     jsonb_build_object('id',ch_sent,'journal_entry_id',e_sent,'report',linked||jsonb_build_object('journalEntryId',e_sent)),
     jsonb_build_object('id',ch_plain,'report',jsonb_build_object('outcome','noRef','reason','the provider named no voucher'))));
 
-  -- The draft the source booked is linked and issued in one write.
+  -- The draft the source booked is linked and issued in one write. It was sent
+  -- from there, so it asks for the exact total its document states.
   ASSERT (SELECT status='sent' AND journal_entry_id=e_draft FROM invoices WHERE id=inv_draft),
     'the linked draft was not marked sent';
+  ASSERT (SELECT ore_rounding IS FALSE FROM invoices WHERE id=inv_draft),
+    'the linked draft asks for whole kronor';
   ASSERT (SELECT state='done' FROM migration_job_chunks WHERE id=ch_draft),'the draft chunk did not finish';
   -- An issued invoice links as before and keeps its status.
   ASSERT (SELECT status='sent' AND journal_entry_id=e_sent FROM invoices WHERE id=inv_sent),'the sent invoice did not link';

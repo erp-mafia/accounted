@@ -217,7 +217,7 @@ describe('match_transaction_invoice: a failure after the payment verifikat poste
     expect(result.data).toEqual({ posted_ids: { payment_journal_entry_id: 'je-pay' } })
     expect(pendingOpUpdates(updates)[1]?.payload).toMatchObject({
       status: 'failed_partial',
-      result_data: { http_status: 409, posted_ids: { payment_journal_entry_id: 'je-pay' } },
+      result_data: { http_status: 409, error_code: 'MATCH_INVOICE_ALREADY_PAID', posted_ids: { payment_journal_entry_id: 'je-pay' } },
     })
     expect(failed).toEqual([expect.objectContaining({ operationId: 'op-1', status: 'failed_partial' })])
   })
@@ -242,14 +242,14 @@ describe('match_transaction_invoice: a failure after the payment verifikat poste
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
     expect(result.status).toBe('failed')
-    expect(result.code).toBeUndefined()
+    expect(result.code).toBe('BOOKKEEPING_DATABASE_ERROR')
 
     const opUpdates = pendingOpUpdates(updates)
     expect(opUpdates[1]?.payload).toMatchObject({
       status: 'rejected',
       // A person approved and the executor failed: no verdict on the proposal.
       rejection_category: 'failed',
-      result_data: { threw: true },
+      result_data: { threw: true, error_code: 'BOOKKEEPING_DATABASE_ERROR' },
     })
   })
 

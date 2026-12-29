@@ -60,7 +60,7 @@ const rent = (overrides: Partial<Invoice> = {}) =>
 
 /** Everything the buyer gets, by name, as the text a person or a phone reads. */
 function sentToBuyer(company: CompanySettings, customer: Customer, invoice: Invoice): Record<string, string> {
-  const mail = { invoice, customer, company }
+  const mail = { invoice: { ...invoice, payment_ore: 0 }, customer, company }
   const reminder = renderReminderEmail({
     level: 1,
     invoice,

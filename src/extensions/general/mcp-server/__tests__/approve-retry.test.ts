@@ -130,6 +130,87 @@ describe('gnubok_approve_pending_operation: a resent approval', () => {
     })
   })
 
+  it('names the verifikat an operation posted before it failed, in the words of its first approval', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    const stopped = {
+      error: 'En verifikation bokfördes, men sedan gick något fel.',
+      threw: true,
+      error_code: 'VOUCHER_POSTED_THEN_FAILED',
+      details: { message_en: 'A voucher was booked, but then something went wrong.' },
+      posted_ids: { journal_entry_id: 'je-1' },
+    }
+    enqueue({ data: operation({ status: 'failed_partial', result_data: stopped }), error: null })
+
+    const result = await run(supabase)
+
+    expect(commitSpy).not.toHaveBeenCalled()
+    expect(result).toMatchObject({
+      status: 'failed',
+      error: stopped.error,
+      error_code: 'partial_commit',
+      data: { posted_ids: stopped.posted_ids, message_en: stopped.details.message_en },
+      operation_status: 'failed_partial',
+    })
+  })
+
+  it('says why, with the code and the way forward, when the operation failed at its first approval', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    const details = { salaryRunId: 'run-1', message_en: 'Correct the payroll run instead.', remediation: { description: 'Stage gnubok_correct_salary_run.' } }
+    const failed = { error: 'Rätta lönekörningen i stället.', threw: true, http_status: 409, error_code: 'SALARY_RUN_STORNO_BOOKED', details }
+    enqueue({ data: operation({ operation_type: 'reverse_journal_entry', status: 'rejected', result_data: failed }), error: null })
+
+    const result = await run(supabase)
+
+    expect(commitSpy).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ status: 'rejected', error: failed.error, error_code: failed.error_code, data: details, operation_status: 'rejected' })
+  })
+
+  const native = 'unexpected data beyond EOF in block 4 of relation base/16384/16402'
+  it.each([
+    [
+      'listed ones, with the code',
+      { error: 'violates check constraint "x"', error_code: 'LINK_TX_DB_ERROR', details: { reason: 'violates check constraint "x"', transaction_id: 'tx-1' } },
+    ],
+    ['others, with the code', { error: 'Kunde inte koppla.', error_code: 'LINK_TX_DB_ERROR', details: { reason: native, transaction_id: 'tx-1' } }],
+    ['others, with the status alone', { error: `Kunde inte koppla: ${native}`, http_status: 500, details: { reason: native, transaction_id: 'tx-1' } }],
+    ['others, as short as they come', { error: 'Kunde inte koppla.', error_code: 'LINK_TX_DB_ERROR', details: { reason: 'invalid relation: 0', transaction_id: 'tx-1' } }],
+    ['others, all code', { error: 'Kunde inte koppla.', error_code: 'LINK_TX_DB_ERROR', details: { reason: 'relation_open failed: XX000', transaction_id: 'tx-1' } }],
+  ])('says none of the database\'s words that an older row was stored with: %s', async (_case, failed) => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: operation({ status: 'rejected', result_data: failed }), error: null })
+
+    const result = await run(supabase)
+
+    expect(result).toMatchObject({ status: 'rejected', data: { transaction_id: 'tx-1' } })
+    expect(result.error).toBeTruthy()
+    expect(JSON.stringify(result)).not.toMatch(/relation|constraint/)
+  })
+
+  it('says none of them of an older one that threw, whose text alone was stored', async () => {
+    for (const [error, said] of [
+      [`Kunde inte läsa året: ${native}`, 'Kunde inte läsa året.'],
+      [`Failed to read the year: ${native}`, 'Failed to read the year.'],
+      ['The year is not locked.', 'The year is not locked.'],
+    ]) {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: operation({ status: 'rejected', result_data: { error, threw: true } }), error: null })
+      expect(await run(supabase)).toMatchObject({ status: 'rejected', error: said })
+    }
+  })
+
+  it('says how far one that ended half done came, not what its cause is called', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    const stopped = {
+      error: 'The salary run correction stopped after reversing 1 of 3 verifikat: an unexpected error. The run is still booked.',
+      threw: true,
+      error_code: 'BOOKKEEPING_DATABASE_ERROR',
+      posted_ids: { reversed_journal_entry_id_1: 'je-1' },
+    }
+    enqueue({ data: operation({ status: 'failed_partial', result_data: stopped }), error: null })
+
+    expect(await run(supabase)).toMatchObject({ error: stopped.error, error_code: 'partial_commit', data: { posted_ids: stopped.posted_ids } })
+  })
+
   it('names the field and the tool when the commit refuses a voucher with new warnings (crm#1714)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: operation(), error: null })

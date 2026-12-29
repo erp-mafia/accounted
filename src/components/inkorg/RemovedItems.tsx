@@ -22,6 +22,7 @@ const REMOVED_BECAUSE_TEXT = {
   not_a_document: 'removed_when_not_document',
   filed_in_other_company: 'removed_when_other_company',
   not_the_companys: 'removed_when_not_companys',
+  invoice_settled: 'removed_when_settled',
 } as const satisfies Record<NonNullable<RemovedInboxItem['removed_because']>, string>
 
 /**

@@ -1072,6 +1072,21 @@ describe('gnubok_create_employee', () => {
     expect(inserted.params.regional_support).toBe(regional_support)
   })
 
+  it('stages an A1 certificate, and shows its dates to the approver', async () => {
+    const certificate = { foreign_social_insurance_from: '2026-12-01', foreign_social_insurance_to: '2027-11-30' }
+    const db = makeCapturingSupabase({
+      company_settings: { data: { entity_type: 'aktiebolag' } },
+      fiscal_periods: { data: null },
+      pending_operations: { data: { id: 'op-a1' }, error: null },
+    })
+    const staged = (await createEmployee.execute(
+      { ...validArgs, ...certificate }, 'company-1', 'user-1', db as never, { type: 'mcp_oauth' },
+    )) as { preview: Record<string, unknown> }
+    expect(staged.preview).toMatchObject(certificate)
+    const inserted = db.inserts.pending_operations?.[0] as { params: Record<string, unknown> }
+    expect(inserted.params).toMatchObject(certificate)
+  })
+
   it('stages idrottsersättning for an ideell förening without a tax table, and shows it to the approver', async () => {
     const stageFor = (entity_type: string) => {
       const supabaseMock = makeCapturingSupabase({

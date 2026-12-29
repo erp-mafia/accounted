@@ -4,6 +4,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { companyWithInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { customerGreetingName } from '@/lib/invoices/customer-greeting-name'
+import { paidByCustomer } from '@/lib/invoices/paid-by-customer'
 import { sellerOrgNumber } from '@/lib/invoices/seller-org-number'
 import { sellerRegisteredOffice } from '@/lib/invoices/seller-registered-office'
 import { sellerVatNumber } from '@/lib/invoices/seller-vat-number'
@@ -789,10 +790,11 @@ export function generateInvoiceEmailSubject(data: InvoiceEmailData): string {
 // are listed (nothing is due), and nothing here touches delivery history.
 // ---------------------------------------------------------------------------
 
-function paidAmountForCustomer(invoice: PrintedInvoice, company: CompanySettings): number {
-  // What the customer actually paid; the deduction-aware amount to pay is only
-  // the fallback for legacy rows marked paid before paid_amount was recorded.
-  return invoice.paid_amount ?? getAmountToPay(invoice, company).toPay
+/** The confirmation's data: the invoice with its payments' öre read (withPaymentOre), as the attached PDF has it. */
+export type PaymentConfirmationEmailData = InvoiceEmailData & { invoice: { payment_ore: number } }
+
+function paidAmountForCustomer(invoice: PaymentConfirmationEmailData['invoice'], company: CompanySettings): number {
+  return paidByCustomer(invoice, getAmountToPay(invoice, company).toPay)
 }
 
 function paidDateForCustomer(invoice: PrintedInvoice): string | null {
@@ -807,7 +809,7 @@ export function generatePaymentConfirmationEmailSubject(data: InvoiceEmailData):
   )
 }
 
-export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): string {
+export function generatePaymentConfirmationEmailHtml(data: PaymentConfirmationEmailData): string {
   const { invoice, customer, company } = data
   const orgNumber = sellerOrgNumber(company, customer, invoice)
   const vatNumber = identityVatNumber(data)
@@ -891,7 +893,7 @@ export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): st
 `
 }
 
-export function generatePaymentConfirmationEmailText(data: InvoiceEmailData): string {
+export function generatePaymentConfirmationEmailText(data: PaymentConfirmationEmailData): string {
   const { invoice, customer, company } = data
   const orgNumber = sellerOrgNumber(company, customer, invoice)
   const vatNumber = identityVatNumber(data)

@@ -119,6 +119,7 @@ registerEndpoint({
     'For foreign-currency invoices, supply `exchange_rate_difference` (SEK delta vs the invoice\'s booked rate) to book the FX adjustment correctly: the bank takes that figure plus the delta, 1510 clears what it carries and the gap lands on 3960/7960. Omitting it on a non-SEK invoice books the bank at what 1510 carries, with no FX gain/loss.',
     'Custom `lines` are journal lines and therefore SEK, while `total` / `paid_amount` / `remaining_amount` are stored in the invoice currency. A line total equal to what 1510 carries pays the whole remainder, any other its share of that (at `invoice.exchange_rate` when the ledger cannot say); a non-SEK invoice with no exchange_rate on file returns 400 MATCH_INVOICE_BOOKING_RATE_MISSING rather than silently treating the SEK amount as invoice currency. When a SEK invoice\'s own verifikat booked its öresavrundning, lines that settle it in full credit 1510 what it carries for it: lines that would leave öre on 1510 return 400 INVOICE_PAID_ORE_LEFT with details.carried, the figure to credit.',
     'Cash basis (kontantmetoden) recognizes revenue HERE, not at :mark-sent. The dashboard tracks this via company_settings.accounting_method.',
+    'Without custom `lines` the bank account takes the "Att betala" the invoice prints: a SEK total with öre is rounded to whole kronor and 3740 takes the öre (687.50 is booked as 688), unless öresavrundning is off (`ore_rounding` on the invoice, else the company setting), account 3740 is inactive or rounding would leave nothing to pay (0.40). An invoice whose own verifikat booked the rounding is paid at what 1510 carries for it. Any other is rounded only when Accounted has it on record as sent (from there, or marked as sent there, since 2026-07-24): one brought over from another system or registered from the books is booked at its exact total, as is a self-billed invoice. What is left of an invoice that is part-paid or credited in part is not rounded anew: 1510 is credited with what it still carries for the invoice, and of one credited in part the bank account takes `remaining_amount`, the öre between them on 3740. When another amount arrived, send it as `lines`, or match the bank transaction.',
     'Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): an invoice sent without its verifikat is booked first by the :book step (Debit 1510 / Credit revenue + output VAT, dated on the invoice date), then the payment clears that 1510. sale_journal_entry_id in the response names it, and the dry run returns it as sale_entry. When the book step refuses (invoice date in a locked period PERIOD_LOCKED, no fiscal year INVOICE_BOOK_NO_FISCAL_PERIOD, a partially paid invoice INVOICE_BOOK_INVALID_STATUS), or the payment date is locked (PERIOD_LOCKED with details.payment_date), the payment is refused with that code, details.sale_first is true, and nothing is booked.',
     'Credit notes: the refund is recorded for an issued SEK credit note with its verifikat and no ROT/RUT, up to what the customer has tillgodo (409 CREDIT_NOTE_REFUND_UNSUPPORTED or CREDIT_NOTE_REFUND_NOTHING_OWED otherwise). Custom `lines` must debit 1510 only. When the credit note\'s verifikat booked its öresavrundning, the refund that settles it pays back what 1510 carries for it, so refunded_amount can differ from the total by the öre; custom `lines` that would leave öre on 1510 return 400 CREDIT_NOTE_REFUND_ORE_LEFT with details.owed, the figure to send. 409 CREDIT_NOTE_REFUND_LIKELY_BOOKED when a manual verifikat already debits 1510 with the amount; `force: true` (fresh Idempotency-Key) books it anyway.',
     '409 VOUCHER_POSTED_NOT_LINKED: the books already hold a payment or refund verifikat for the document that it does not name (details.journal_entry_id, details.voucher). Nothing more is booked, under dry-run and with `force: true` too: link or reverse that verifikat first.',
@@ -218,8 +219,11 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     }
 
     // Pre-flight: fetch invoice with relations needed for journal entry.
-    // journal_entry_id (booking-state routing) and deduction_total (ROT/RUT
-    // settlement derivation) are fetched ad hoc: they stay out of
+    // journal_entry_id (booking-state routing), deduction_total and
+    // deduction_reclaimed_total (what of the invoice is the customer's to pay),
+    // ore_rounding (what the invoice says that it rounds, before the company's
+    // setting) and credited_ore_rounding (the öre a credit note's refund pays
+    // back) are fetched ad hoc: they stay out of
     // INVOICE_MARK_PAID_RESPONSE_COLUMNS so the response contract is
     // unchanged. The items carry every column the booking builders read
     // (INVOICE_ITEM_FULL_COLUMNS, pinned by its test): without
@@ -229,7 +233,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const { data: invoice, error: fetchErr } = await ctx.supabase
       .from('invoices')
       .select(
-        `${INVOICE_MARK_PAID_RESPONSE_COLUMNS}, journal_entry_id, deduction_total, is_self_billed, external_invoice_number, customer:customers(id, name, customer_type), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
+        `${INVOICE_MARK_PAID_RESPONSE_COLUMNS}, journal_entry_id, deduction_total, deduction_reclaimed_total, ore_rounding, credited_ore_rounding, is_self_billed, external_invoice_number, customer:customers(id, name, customer_type), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
       )
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)
@@ -246,9 +250,17 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     }
 
     const typed = invoice as unknown as Invoice & { customer?: { name?: string } }
-    // The customer's number on a self-billed invoice is read for the verifikat's
-    // text: the answers built from this row leave it out, as the stored row does.
-    const { external_invoice_number: _customersNumber, ...shown } = typed
+    // The customer's number on a self-billed invoice, its own öresavrundning,
+    // the part of its deduction Skatteverket refused and the öre a credit note
+    // takes back are read for the verifikat: the answers built from this row
+    // leave them out, as the stored row does.
+    const {
+      external_invoice_number: _customersNumber,
+      ore_rounding: _oreRounding,
+      credited_ore_rounding: _creditedOre,
+      deduction_reclaimed_total: _reclaimed,
+      ...shown
+    } = typed as typeof typed & { deduction_reclaimed_total?: number | null }
 
     // The account the entry debits (a refund credits): the one the caller
     // names, else the invoice's payee, else the primary bank account. Asked

@@ -272,6 +272,29 @@ describe('proposeDraftCashLines (kontantfaktura, crm#1281)', () => {
     expect(byAccount['1930'].debit_amount + byAccount['1513'].debit_amount).toBe(1250)
   })
 
+  it('under kontantmetoden shows the first step of a ROT row: what the customer paid, with its öre, and no 1513', () => {
+    // 550 + 137,50 moms, 30 % ROT in whole kronor (206): the customer pays 688 - 206.
+    const row = { line_type: 'product' as const, quantity: 1, unit_price: 550, vat_rate: 25, deduction_type: 'rot' as const, work_type: 'bygg' }
+    const lines = cash(proposeDraftCashLines(input({ items: [row], oreRounding: true }), '1930', { deferDeductionShare: true }))
+    expect(lines).toEqual([
+      ['1930', 482, 0],
+      ['3001', 0, 385.2],
+      ['2611', 0, 96.3],
+      ['3740', 0, 0.5],
+    ])
+  })
+
+  it("shows the form's öresavrundning on 3740, as the payment at issue books it", () => {
+    // 2000 + 450 net, 612,50 moms: 3 062,50 is paid with 3 063.
+    expect(cash(proposeDraftCashLines(input({ oreRounding: true }), '1930'))).toEqual([
+      ['1930', 3063, 0],
+      ['3001', 0, 2450],
+      ['2611', 0, 612.5],
+      ['3740', 0, 0.5],
+    ])
+    expect(cash(proposeDraftCashLines(input({ oreRounding: false }), '1930'))[0]).toEqual(['1930', 3062.5, 0])
+  })
+
   it('shows nothing for a foreign currency or without a priced row', () => {
     expect(proposeDraftCashLines(input({ currency: 'EUR' }), '1930')).toEqual([])
     expect(proposeDraftCashLines(input({ items: [{ line_type: 'text' }] }), '1930')).toEqual([])
@@ -349,27 +372,37 @@ describe('proposeCreditNoteSendLines', () => {
     expect(lines.some((l) => l.account_number === '3740')).toBe(false)
   })
 
-  // A partial credit books its chosen rows at their exact amounts and never
-  // mirrors an öre (an original whose issue booked one is not partly credited).
-  it('a partial credit: only the chosen quantity at its exact amounts, no 3740 row', () => {
+  // A partial credit books its chosen rows at their exact amounts; the credit
+  // page passes the öre its original booked only for the one that takes the
+  // last of it (creditedOreRounding).
+  const partOf = (quantity: number, issueOre?: number) => {
     const o = rounded()
     const hours = { ...o.items[0], quantity: 53, unit_price: 1050, line_total: 55650, vat_amount: 13912.5 }
     const paid = { ...o, status: 'paid' as const, subtotal: 55650, vat_amount: 13912.5, total: 69562.5, items: [hours] }
-    const plan = planPartialCredit(paid, [{ line_id: 'item-1', quantity: 4.5 }], [])
+    const plan = planPartialCredit(paid, [{ line_id: 'item-1', quantity }], [])
     if (!plan.ok) throw new Error(plan.code)
-
-    const lines = proposeCreditNoteSendLines(paid, {
+    return proposeCreditNoteSendLines(paid, {
       entityType: 'aktiebolag',
       today: '2026-10-05',
-      issueOre: 0.5,
+      issueOre,
       partial: { plan, invoiceNumber: 'KR-1043-1' },
     })
+  }
 
-    expect(amounts(lines)).toEqual([
+  it('a partial credit: only the chosen quantity at its exact amounts, no 3740 row', () => {
+    expect(amounts(partOf(4.5))).toEqual([
       ['3001', '4725', ''],
       ['2611', '1181.25', ''],
       ['1510', '', '5906.25'],
     ])
+  })
+
+  it('the partial credit that takes all of a rounded original: Cr 1510 what it put there, Dr 3740 the öre', () => {
+    // 69 562,50 issued as 69 563.
+    const byAccount = Object.fromEntries(partOf(53, 0.5).map((l) => [l.account_number, l]))
+    expect(byAccount['1510'].credit_amount).toBe('69563')
+    expect(byAccount['3740'].debit_amount).toBe('0.5')
+    expect(byAccount['2611'].debit_amount).toBe('13912.5')
   })
 })
 

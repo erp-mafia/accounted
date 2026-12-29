@@ -16,7 +16,9 @@
  *
  * An unsigned payment whose invoice no longer needs paying (paid another way,
  * credited) is cancelled at the bank, once: a confirmed cancel cancels the
- * order, any other answer holds it for a person (release.ts).
+ * order, any other answer holds it for a person (release.ts). One kept in a
+ * signing the bank refused for good goes back to approved once the bank
+ * reports that it ended it (releaseKeptPayment).
  *
  * Last, the sweeps: an executed order still unsettled whose debit is already
  * in the feed and still unbooked (the debit arrived before the bank reported
@@ -85,7 +87,7 @@ import {
   type DebitMatchBasis,
 } from './debit-match'
 import { paymentAccountContext } from './debtor'
-import { cancelForClosedInvoice, endFailedSigning, unpayableOrders } from './release'
+import { cancelForClosedInvoice, endFailedSigning, releaseKeptPayment, unpayableOrders } from './release'
 import {
   BANK_HELD_PAYMENT_ORDER_STATUSES,
   EXECUTED_ORDER_SWEEP_DAYS,
@@ -750,7 +752,7 @@ export async function syncPaymentOrderStatuses(
     try {
       const state = await provider.getPaymentState(party, order.provider_payment_id, order.provider_payment_product ?? 'domestic')
       limits.banks.answered(order)
-      next = await applyProviderState(writer, order, state, null, log)
+      next = (await releaseKeptPayment(writer, { userId: null, log }, order, state)) ?? (await applyProviderState(writer, order, state, null, log))
       if (next !== order.status) result.moved += 1
     } catch (err) {
       result.errors += 1

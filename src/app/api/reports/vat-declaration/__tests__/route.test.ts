@@ -51,6 +51,16 @@ function rpcPayload() {
   }
 }
 
+/** The totals RPC answers `payload`; no verifikat has a line on 242x. */
+function answerTotals(payload: unknown) {
+  mockSupabase.rpc.mockImplementation(async (name: string) => ({
+    data: name === 'get_vat_declaration_totals' ? payload : [],
+    error: null,
+  }))
+}
+
+const rpcNames = () => mockSupabase.rpc.mock.calls.map(([name]) => name)
+
 function makeRequest(query: string) {
   return new Request(`http://localhost/api/reports/vat-declaration${query}`)
 }
@@ -78,7 +88,7 @@ describe('GET /api/reports/vat-declaration', () => {
       supabase: mockSupabase as never,
       error: null,
     })
-    mockSupabase.rpc.mockResolvedValue({ data: rpcPayload(), error: null })
+    answerTotals(rpcPayload())
     mockSupabase.from.mockImplementation(() => chartBuilder())
     vi.mocked(fetchKontantmetodCutoffVatFacts).mockResolvedValue(undefined)
   })
@@ -138,7 +148,7 @@ describe('GET /api/reports/vat-declaration', () => {
     expect(mockSupabase.rpc).not.toHaveBeenCalled()
   })
 
-  it('happy path quarterly: öre-exact rutor from a single RPC round trip', async () => {
+  it('happy path quarterly: öre-exact rutor from one totals RPC', async () => {
     const res = await GET(
       makeRequest('?periodType=quarterly&year=2026&period=3'),
       { params: Promise.resolve({}) },
@@ -160,9 +170,10 @@ describe('GET /api/reports/vat-declaration', () => {
     // table reads left are chart_of_accounts, for the company's own ruta 05
     // accounts (#1261), invoice_write_offs, for the kundförlust decisions
     // that move ruta 05 to 08 in the period, and assets, for the sold
-    // anläggningstillgångar whose price is in ruta 05.
+    // anläggningstillgångar whose price is in ruta 05. The second RPC reads
+    // the verifikat on 242x, for the advances whose price is in ruta 05.
     expect(mockSupabase.from.mock.calls.map(([t]) => t)).toEqual(['chart_of_accounts', 'invoice_write_offs', 'assets'])
-    expect(mockSupabase.rpc).toHaveBeenCalledTimes(1)
+    expect(rpcNames()).toEqual(['get_vat_declaration_totals', 'get_entries_with_account_lines'])
     expect(mockSupabase.rpc).toHaveBeenCalledWith(
       'get_vat_declaration_totals',
       expect.objectContaining({
@@ -206,7 +217,7 @@ describe('GET /api/reports/vat-declaration', () => {
     })
   })
 
-  it('happy path monthly: no period lookup, one RPC', async () => {
+  it('happy path monthly: no period lookup, one totals RPC', async () => {
     const res = await GET(
       makeRequest('?periodType=monthly&year=2026&period=7'),
       { params: Promise.resolve({}) },
@@ -217,7 +228,7 @@ describe('GET /api/reports/vat-declaration', () => {
     expect(body.data.periodLabel).toBe('Juli 2026')
 
     expect(mockSupabase.from).not.toHaveBeenCalledWith('fiscal_periods')
-    expect(mockSupabase.rpc).toHaveBeenCalledTimes(1)
+    expect(rpcNames()).toEqual(['get_vat_declaration_totals', 'get_entries_with_account_lines'])
     expect(mockSupabase.rpc).toHaveBeenCalledWith(
       'get_vat_declaration_totals',
       expect.objectContaining({ p_start: '2026-07-01', p_end: '2026-07-31' }),
@@ -264,7 +275,7 @@ describe('GET /api/reports/vat-declaration', () => {
     })
 
     it('lets the client run the sharp RC input check off the response alone', async () => {
-      mockSupabase.rpc.mockResolvedValue({ data: maskedRcPayload(), error: null })
+      answerTotals(maskedRcPayload())
       const data = await fetchDeclaration()
 
       expect(data.rutor.ruta30).toBe(50000)

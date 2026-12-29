@@ -39,6 +39,14 @@ export const ROUNDED_INVOICE_TOTAL_RULE =
   'En kundfaktura vars totalbelopp redan är avrundat till hel krona, till exempel en importerad faktura, bokförs med det beloppet oavsett inställningen, och skillnaden mot fakturans rader bokförs på 3740 utan moms. Det gäller bara när totalbeloppet är radernas summa avrundad till hel krona och fakturans moms är radernas moms. Annars avvisas fakturans bokföring, och en hel kreditfaktura bokförs med radernas belopp. Regeln infördes för betalningar enligt kontantmetoden i PR #3985 och för övriga verifikat i PR #5032; programversion och driftsättning framgår av behandlingshistoriken.'
 
 /**
+ * An invoice issued outside Accounted is stored with ore_rounding false: the
+ * provider migration, an invoice registered from the books and a self-billed
+ * invoice. The company's setting is about the invoices the company issues here.
+ */
+export const EXTERNAL_INVOICE_TOTAL_RULE =
+  'En kundfaktura som har ställts ut utanför systemet, det vill säga en som har förts över från ett annat program, registrerats från bokföringen eller är en självfaktura, avrundas inte av företagsinställningen utan behåller sitt eget totalbelopp. Regeln infördes i PR #6184; programversion och driftsättning framgår av behandlingshistoriken. Fakturor som redan var lagrade som utställda ändras inte av regeln.'
+
+/**
  * Kontantmetoden: a part payment of a customer invoice that never reached the
  * ledger as a fordran (lib/bookkeeping/invoice-lines.ts
  * buildInvoiceCashPartialLines, checked against the earlier installments by

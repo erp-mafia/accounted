@@ -198,6 +198,14 @@ describe('listSalariesAfterFailedPayment', () => {
     expect(corrected.mock.calls.map(([, ...asked]) => asked)).toEqual([[COMPANY, ['run-1']]])
   })
 
+  it('asks for nothing on a correction once somebody has said there that the employee has got all of it, also where no payment had ended before it', async () => {
+    const orders = ['Anna', 'Bertil'].map((name) => refused(`o-${name}`, name, { salary_run_id: 'run-c', requested_execution_date: '2026-11-25', amount: 1000 }))
+    const runs = [run('run-c', { corrects_run_id: 'run-1', payment_date: '2026-11-25' })]
+    const corrected = vi.fn(corrections(['run-1'], [], ['Anna']))
+    expect(await names(orders, { runs, corrected, today: '2026-11-25' })).toEqual(['Bertil'])
+    expect(corrected.mock.calls.map(([, ...asked]) => asked)).toEqual([[COMPANY, ['run-1']]])
+  })
+
   it('gathers the salaries of a run that ended for the same reason in one row, the earliest payday first', async () => {
     const rows = await listed(
       [

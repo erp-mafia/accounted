@@ -552,6 +552,29 @@ describe('POST /api/v1/companies/:companyId/expense-claims', () => {
     expect(wrote(client)).toBe(false)
   })
 
+  it('400 EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT for a cost row on the claim\'s own account, saying what to do', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      companies: { data: { entity_type: 'aktiebolag' }, error: null },
+      fiscal_periods: OPEN_YEAR,
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await post({
+      ...validClaim,
+      lines: [
+        { account_number: '2893', debit_amount: 500, credit_amount: 0 },
+        { account_number: '2893', debit_amount: 0, credit_amount: 500 },
+      ],
+    })
+    expect(res.status).toBe(400)
+    const { error } = await res.json()
+    expect(error).toMatchObject({ code: 'EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT', details: { account: '2893' } })
+    expect(error.message).toContain('Välj kontot för det som köptes')
+    expect(error.message_en).toContain('the account for what was bought')
+    expect(wrote(client)).toBe(false)
+    expect(createJournalEntryMock).not.toHaveBeenCalled()
+  })
+
   it('a dry run previews the balancing verifikat and writes nothing', async () => {
     const client = makeClient({
       company_members: MEMBER,

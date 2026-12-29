@@ -7,13 +7,14 @@ import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-servic
 import { guardSandbox } from '@/lib/sandbox/guard'
 import type { Currency, Invoice } from '@/types'
 import { UUID_RE } from '@/lib/invariants/uuid'
+import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
+import { refreshDraftRate, type DraftRateFields } from '@/lib/invoices/refresh-draft-rate'
 
 /**
  * POST /api/invoices/[id]/refresh-exchange-rate
  *
- * Repair path for a foreign-currency invoice whose SEK conversion is missing
- * or was stamped from the wrong day's rate. The invoice twin of
- * /api/transactions/[id]/refresh-exchange-rate.
+ * Repair path for a foreign-currency invoice whose SEK conversion is missing.
+ * The invoice twin of /api/transactions/[id]/refresh-exchange-rate.
  *
  * Why it exists: buildInvoiceWriteData fetches the Riksbanken rate at create
  * time. One transient 429 there used to leave exchange_rate NULL forever, and
@@ -29,12 +30,18 @@ import { UUID_RE } from '@/lib/invariants/uuid'
  * remaining_amount) are never touched: the customer's debt is denominated in
  * the invoice currency and re-rating it would silently reprice a sent invoice.
  *
+ * A rate an issued invoice holds stays, whatever its day says. The invoice
+ * states its VAT in those kronor (ML 17 kap. 29 §), the VAT return follows them
+ * (7 kap. 28 §), and what it has to state is kept unchanged from its issue
+ * (17 kap. 30 §). Here other kronor take a credit note and a new invoice.
+ *
  * Which rate: the one at the TAXABLE EVENT, per ML 8 kap 21-23 § ("Rate to
  * use: at time of taxable event (delivery/supply date or advance payment date,
  * not invoice date unless same)"). delivery_date when set, otherwise
  * invoice_date, which is the same day by definition when delivery_date is null
- * (ML 17 kap 24 § p.7 requires the delivery date on the invoice precisely when
- * the two differ).
+ * (ML 17 kap 24 § p.8 requires the delivery date on the invoice precisely when
+ * the two differ). A day up to a week ahead takes the latest known rate
+ * (invoiceRateDay).
  *
  * Booked invoices are REFUSED, never re-rated. Once the invoice has a
  * verifikat, the SEK amounts are bokförda poster: changing them is a rättelse
@@ -46,7 +53,7 @@ import { UUID_RE } from '@/lib/invariants/uuid'
  */
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'invoice.refreshExchangeRate',
-  async (_request, { supabase, companyId, log, requestId }, { params }) => {
+  async (request, { supabase, companyId, log, requestId }, { params }) => {
     const { id } = await params
 
     // Defense in depth: a malformed id would otherwise reach Postgres as an
@@ -67,29 +74,11 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const { data: invoice, error: fetchError } = await supabase
       .from('invoices')
       .select(
-        'id, status, currency, invoice_date, delivery_date, subtotal, vat_amount, total, exchange_rate, exchange_rate_date, subtotal_sek, vat_amount_sek, total_sek, journal_entry_id',
+        'id, status, document_type, credited_invoice_id, currency, invoice_date, delivery_date, subtotal, vat_amount, total, exchange_rate, exchange_rate_date, subtotal_sek, vat_amount_sek, total_sek, journal_entry_id',
       )
       .eq('id', id)
       .eq('company_id', companyId)
-      .single<
-        Pick<
-          Invoice,
-          | 'id'
-          | 'status'
-          | 'currency'
-          | 'invoice_date'
-          | 'delivery_date'
-          | 'subtotal'
-          | 'vat_amount'
-          | 'total'
-          | 'exchange_rate'
-          | 'exchange_rate_date'
-          | 'subtotal_sek'
-          | 'vat_amount_sek'
-          | 'total_sek'
-          | 'journal_entry_id'
-        >
-      >()
+      .single<DraftRateFields & Pick<Invoice, 'journal_entry_id'>>()
 
     if (fetchError || !invoice) {
       return errorResponseFromCode('INVOICE_NOT_FOUND', log, { requestId })
@@ -97,6 +86,25 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     // A SEK invoice has no conversion to repair.
     if (invoice.currency === 'SEK') {
+      return NextResponse.json({ data: invoice })
+    }
+
+    const rateDate = invoiceRateDay(invoice)
+    const rateUnavailable = () =>
+      errorResponseFromCode('INVOICE_FX_REFRESH_RATE_UNAVAILABLE', log, {
+        requestId,
+        details: { invoice_id: id, currency: invoice.currency, date: rateDate },
+      })
+
+    // A draft follows the rule its issue reads the rate by, with that rule's own
+    // guards, never the repair below: the send dialog asks here (?draft=true)
+    // when it opens, and shows the kronor the send books.
+    if (invoice.status === 'draft' && (invoice.document_type ?? 'invoice') === 'invoice') {
+      await refreshDraftRate(supabase, companyId, invoice)
+      return invoice.exchange_rate ? NextResponse.json({ data: invoice }) : rateUnavailable()
+    }
+    // Issued since the dialog's page was read: its kronor are the customer's.
+    if (new URL(request.url).searchParams.get('draft') === 'true') {
       return NextResponse.json({ data: invoice })
     }
 
@@ -130,6 +138,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       })
     }
 
+    // Settled at issue: only a missing rate is filled in.
+    if (invoice.exchange_rate) return NextResponse.json({ data: invoice })
+
     // Guard 2: period locks. The invoice's verifikat is dated invoice_date
     // (invoice-entries.ts), so that is the period this repair feeds. Behind a
     // lock/close the whole räkenskapsinformation for the period is frozen and
@@ -149,24 +160,12 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       })
     }
 
-    const rateDate = invoice.delivery_date || invoice.invoice_date
     const rate = await fetchExchangeRate(
       invoice.currency as Currency,
       new Date(rateDate),
       supabase,
     )
-    if (!rate) {
-      return errorResponseFromCode('INVOICE_FX_REFRESH_RATE_UNAVAILABLE', log, {
-        requestId,
-        details: { invoice_id: id, currency: invoice.currency, date: rateDate },
-      })
-    }
-
-    // Idempotent: nothing to write when the stored rate already is the
-    // taxable-event rate.
-    if (invoice.exchange_rate === rate.rate && invoice.exchange_rate_date === rate.date) {
-      return NextResponse.json({ data: invoice })
-    }
+    if (!rate) return rateUnavailable()
 
     const toSek = (amount: number) => sekOfForeign(amount, rate.rate)
 

@@ -2,8 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createTranslator } from 'next-intl'
 import { describe, expect, it } from 'vitest'
-import type { BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
-import { PERMANENT_SIGNING_FAILURES } from '../payment-order-status'
+import { PERMANENT_SIGNING_FAILURES, type BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
 import { providerCodeText, signingFailureText, skipReasonText } from '../payments-client'
 
 /**

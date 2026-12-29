@@ -86,9 +86,14 @@ interface ReviewRow extends UnderlagPlanRow {
   targetId: string | null
   /** The user picked this target by hand, so the server skips the name check. */
   manual: boolean
-  /** Free-text reference the user typed for a row the filename could not resolve. */
+  /** What the filename itself found: candidates and status are overwritten when a person places the row. */
+  found: Pick<UnderlagPlanRow, 'candidates' | 'status'>
+  /** The person is naming another verifikat than the one the row shows. */
+  placing: boolean
+  /** Free-text reference the user typed for a row they place by hand. */
   manualRef: string
-  resolving: boolean
+  /** The lookup of that reference the row waits for. Null: none, or the person has moved on from it. */
+  lookup: number | null
   /** Why the typed reference found nothing, said under its field (RowFailure). */
   refFailure: string | null
 }
@@ -196,6 +201,62 @@ export function setIncludeAll<T extends SelectableRow>(rows: readonly T[], selec
   return rows.map((row) => (row.targetId && row.selected !== selected ? { ...row, selected } : row))
 }
 
+/** The verifikat to propose out of a row's candidates: the only one, when its year is open. */
+function onlyOpenTarget(candidates: readonly UnderlagPlanCandidate[]): string | null {
+  const only = candidates.length === 1 ? candidates[0] : null
+  return only && !only.period_locked ? only.journal_entry_id : null
+}
+
+/**
+ * Open the field for another verifikat on a row whose filename found the wrong
+ * ones. The found target goes at once: the person has just said it is not that
+ * one, so neither "Ta med" on every row nor the run may attach it while they type.
+ */
+export function startPlacing(): Pick<
+  ReviewRow,
+  'placing' | 'manualRef' | 'lookup' | 'refFailure' | 'targetId' | 'selected'
+> {
+  return { placing: true, manualRef: '', lookup: null, refFailure: null, targetId: null, selected: false }
+}
+
+/** Typing lets go of the lookup under way: its answer is about a reference that no longer stands in the field. */
+export function typeManualRef(manualRef: string): Pick<ReviewRow, 'manualRef' | 'lookup' | 'refFailure'> {
+  return { manualRef, lookup: null, refFailure: null }
+}
+
+/**
+ * Take a lookup's answer only while the row still waits for that very lookup.
+ * A late one would tick a verifikat the person has let go of, and a link to a
+ * posted verifikat cannot be moved.
+ */
+export function settleLookup<T extends Pick<ReviewRow, 'lookup'>>(row: T, lookup: number, answer: Partial<T>): T {
+  return row.lookup === lookup ? { ...row, ...answer, lookup: null } : row
+}
+
+/**
+ * Cancel that field: the row is back to what its filename found, unticked.
+ * Never to a verifikat placed by hand before: the person just let go of that one.
+ * The typed reference goes too: a row that found nothing keeps its field, and
+ * leaving it would look up what was cancelled.
+ */
+export function stopPlacing(
+  row: Pick<ReviewRow, 'found'>,
+): Pick<
+  ReviewRow,
+  'candidates' | 'status' | 'manual' | 'placing' | 'manualRef' | 'lookup' | 'refFailure' | 'targetId' | 'selected'
+> {
+  return {
+    ...row.found,
+    manual: false,
+    placing: false,
+    manualRef: '',
+    lookup: null,
+    refFailure: null,
+    targetId: onlyOpenTarget(row.found.candidates),
+    selected: false,
+  }
+}
+
 /**
  * The source label, when it differs from our own. An SIE import written
  * before crm#1599 skipped empty or voided vouchers without holding their
@@ -223,12 +284,34 @@ function badgeVariant(status: UnderlagPlanStatus): 'secondary' | 'warning' | 'de
   return 'secondary'
 }
 
+/**
+ * Resolve filenames server-side. Only names travel: the bytes stay here.
+ * The year is an explicit argument, so a caller cannot accidentally resolve
+ * against a year the user has since changed. A refusal is the caller's to
+ * show: the page's for a whole batch, the row's own for one typed reference,
+ * where the answer may come after the person has moved on from it.
+ */
+export async function fetchPlan(
+  fileNames: string[],
+  periodId: string,
+): Promise<{ plan: UnderlagPlan } | { failure: string }> {
+  const res = await fetch('/api/import/documents/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file_names: fileNames, fiscal_period_id: periodId }),
+  })
+  const data = await res.json()
+  if (!res.ok) return { failure: getErrorMessage(data, { statusCode: res.status }) }
+  return { plan: data.data as UnderlagPlan }
+}
+
 export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }) {
   const t = useTranslations('import')
   const { toast } = useToast()
   const { dialogProps, confirm } = useDestructiveConfirm()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
+  const lastLookup = useRef(0)
 
   const [step, setStep] = useState<Step>('select')
   const [isLoading, setIsLoading] = useState(false)
@@ -260,35 +343,13 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
     () => rows.some((row) => row.candidates.some((c) => differingSourceLabel(c) !== null)),
     [rows],
   )
-  const anyManualInput = useMemo(() => rows.some((row) => row.candidates.length === 0), [rows])
+  const anyPlacedByHand = useMemo(() => rows.some((row) => row.can_place_by_hand), [rows])
 
   const selectedRows = useMemo(
     () => rows.filter((row) => row.selected && row.targetId),
     [rows],
   )
   const summary = useMemo(() => attachSummary(outcomes), [outcomes])
-
-  /**
-   * Resolve filenames server-side. Only names travel: the bytes stay here.
-   * The year is an explicit argument rather than read from state, so a caller
-   * cannot accidentally resolve against a year the user has since changed.
-   */
-  const fetchPlan = useCallback(
-    async (fileNames: string[], periodId: string): Promise<UnderlagPlan | null> => {
-      const res = await fetch('/api/import/documents/preview', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ file_names: fileNames, fiscal_period_id: periodId }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        setError(getErrorMessage(data, { statusCode: res.status }))
-        return null
-      }
-      return data.data as UnderlagPlan
-    },
-    [],
-  )
 
   const handleFilesSelected = useCallback(
     async (fileList: FileList | File[] | null) => {
@@ -304,11 +365,15 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
       setError(null)
       setIsLoading(true)
       try {
-        const nextPlan = await fetchPlan(
+        const answer = await fetchPlan(
           files.map((f) => f.name),
           batchPeriodId,
         )
-        if (!nextPlan) return
+        if ('failure' in answer) {
+          setError(answer.failure)
+          return
+        }
+        const nextPlan = answer.plan
 
         setPlan(nextPlan)
         setPlanPeriod(batchPeriod)
@@ -322,8 +387,10 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
             // would refuse it, so offering the checkbox would only mislead.
             targetId: row.status === 'period_locked' ? null : row.journal_entry_id,
             manual: false,
+            found: { candidates: row.candidates, status: row.status },
+            placing: false,
             manualRef: '',
-            resolving: false,
+            lookup: null,
             refFailure: null,
           })),
         )
@@ -334,7 +401,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
         setIsLoading(false)
       }
     },
-    [fetchPlan, fiscalPeriod, fiscalPeriodId],
+    [fiscalPeriod, fiscalPeriodId],
   )
 
   // Folder pick (#2189): a migration's underlag arrives as one folder, and
@@ -366,41 +433,52 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
   const anySelectable = useMemo(() => rows.some((row) => row.targetId), [rows])
 
   /**
-   * Resolve a reference the user typed for a row whose filename said nothing.
-   * Goes through the same resolver as the automatic path: the user supplies the
-   * verifikat reference, never a free-choice target.
+   * Resolve a reference the user typed for a row whose filename said nothing,
+   * or found the wrong verifikat (can_place_by_hand). Goes through the same
+   * resolver as the automatic path: the user supplies the verifikat reference,
+   * never a free-choice target.
    */
   const resolveManualRef = useCallback(
     async (row: ReviewRow) => {
       const ref = row.manualRef.trim()
-      if (!ref || !plan) return
+      // An empty field stays open and the row without a target: it loses focus
+      // when the person looks the number up, or ticks every row. Only Cancel
+      // brings the found verifikat back (stopPlacing).
+      // Enter and then leaving the field ask for the same reference twice.
+      if (!ref || !plan || row.lookup !== null) return
 
-      updateRow(row.id, { resolving: true, refFailure: null })
+      const lookup = ++lastLookup.current
+      const settle = (answer: Partial<ReviewRow>) =>
+        setRows((prev) => prev.map((r) => (r.id === row.id ? settleLookup(r, lookup, answer) : r)))
+      updateRow(row.id, { lookup, refFailure: null })
       try {
         // Resolve inside the year THIS PLAN was built against, straight from
         // the server's own echo. Reading live state here would let a row join
         // the batch from a different year than every other row in it.
-        const refPlan = await fetchPlan([ref], plan.fiscal_period_id)
-        const resolved = refPlan?.rows[0]
-        const candidates = resolved?.candidates ?? []
+        const answer = await fetchPlan([ref], plan.fiscal_period_id)
+        if ('failure' in answer) {
+          settle({ refFailure: answer.failure })
+          return
+        }
+        const candidates = answer.plan.rows[0]?.candidates ?? []
 
         if (candidates.length === 0) {
-          updateRow(row.id, {
-            resolving: false,
+          settle({
             refFailure: `${t('underlag_manual_not_found_title')}: ${t('underlag_manual_not_found_body', { ref })}`,
           })
           return
         }
 
         const single = candidates.length === 1 ? candidates[0] : null
-        updateRow(row.id, {
+        const targetId = onlyOpenTarget(candidates)
+        settle({
           candidates,
-          resolving: false,
-          // Hand-resolved: the filename itself still says nothing, so the
-          // server cannot re-derive this target and the row carries an override.
+          placing: false,
+          // Hand-resolved: the filename does not point there, so the server
+          // cannot re-derive this target and the row carries an override.
           manual: true,
-          targetId: single && !single.period_locked ? single.journal_entry_id : null,
-          selected: Boolean(single && !single.period_locked),
+          targetId,
+          selected: targetId !== null,
           // Without this the row keeps rendering "Kan inte tolkas" while
           // sitting checked and queued for an irreversible write.
           status: single
@@ -410,10 +488,10 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
             : 'ambiguous',
         })
       } catch (err) {
-        updateRow(row.id, { resolving: false, refFailure: `${t('underlag_manual_not_found_title')}: ${getErrorMessage(err)}` })
+        settle({ refFailure: `${t('underlag_manual_not_found_title')}: ${getErrorMessage(err)}` })
       }
     },
-    [fetchPlan, plan, t, updateRow],
+    [plan, t, updateRow],
   )
 
   const runAttach = useCallback(async () => {
@@ -617,7 +695,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
               {t('underlag_renumbered_hint')}
             </p>
           )}
-          {anyManualInput && (
+          {anyPlacedByHand && (
             <p className="text-xs leading-5 text-muted-foreground">
               {t('underlag_manual_hint')}
             </p>
@@ -647,7 +725,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                     <td className={TD_CLASS}>
                       <Checkbox
                         checked={row.selected}
-                        disabled={!row.targetId}
+                        disabled={!row.targetId || isLoading}
                         aria-label={t('underlag_col_include')}
                         onCheckedChange={(value) =>
                           updateRow(row.id, { selected: value === true })
@@ -665,6 +743,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                     <td className={TD_CLASS}>
                       <TargetCell
                         row={row}
+                        running={isLoading}
                         onPick={(candidate) =>
                           updateRow(row.id, {
                             targetId: candidate.journal_entry_id,
@@ -675,9 +754,9 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                             // on exactly the rows it exists to protect.
                           })
                         }
-                        onManualRefChange={(value) =>
-                          updateRow(row.id, { manualRef: value, refFailure: null })
-                        }
+                        onPlace={() => updateRow(row.id, startPlacing())}
+                        onPlaceCancel={() => updateRow(row.id, stopPlacing(row))}
+                        onManualRefChange={(value) => updateRow(row.id, typeManualRef(value))}
                         onManualRefSubmit={() => resolveManualRef(row)}
                         t={t}
                       />
@@ -689,7 +768,12 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
           </div>
 
           <div className="flex items-center gap-3">
-            <Button onClick={runAttach} disabled={selectedRows.length === 0} loading={isLoading}>
+            {/* A lookup under way would leave its file out of the run without a word. */}
+            <Button
+              onClick={runAttach}
+              disabled={selectedRows.length === 0 || rows.some((row) => row.lookup !== null)}
+              loading={isLoading}
+            >
               {isLoading
                 ? t('underlag_running', { done: attached, total: selectedRows.length })
                 : t('underlag_run', { count: selectedRows.length })}
@@ -759,23 +843,39 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
   )
 }
 
-function TargetCell({
+export function TargetCell({
   row,
+  running,
   onPick,
+  onPlace,
+  onPlaceCancel,
   onManualRefChange,
   onManualRefSubmit,
   t,
 }: {
   row: ReviewRow
+  /** The files are being attached: the run took its verifikat when it started. */
+  running: boolean
   onPick: (candidate: UnderlagPlanCandidate) => void
+  onPlace: () => void
+  onPlaceCancel: () => void
   onManualRefChange: (value: string) => void
   onManualRefSubmit: () => void
   t: Translate
 }) {
+  const tCommon = useTranslations('common')
+  // A name that is only a guess can have found nothing but wrong verifikat, so
+  // the person can name another one.
+  const placeAction = row.can_place_by_hand && (
+    <Button variant="link" onClick={onPlace} disabled={running}>
+      {t('underlag_place_by_hand')}
+    </Button>
+  )
+
   // A single candidate is shown even when it is not selectable (locked period):
   // the user needs to see WHICH verifikat the file wanted before deciding
   // whether to unlock the year.
-  if (row.candidates.length === 1) {
+  if (row.candidates.length === 1 && !row.placing) {
     const only = row.candidates[0]
     return (
       <div className="flex items-center gap-2">
@@ -786,16 +886,18 @@ function TargetCell({
             {t(STATUS_KEY[row.status])}
           </Badge>
         )}
+        {placeAction}
       </div>
     )
   }
 
-  if (row.candidates.length > 1) {
+  if (row.candidates.length > 1 && !row.placing) {
     return (
       <div className="flex items-center gap-2">
         <select
           className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'w-auto')}
           value={row.targetId ?? ''}
+          disabled={running}
           aria-label={t('underlag_col_target')}
           onChange={(e) => {
             const candidate = row.candidates.find((c) => c.journal_entry_id === e.target.value)
@@ -817,21 +919,33 @@ function TargetCell({
         <Badge variant="warning" className="font-normal">
           {t('underlag_status_ambiguous')}
         </Badge>
+        {placeAction}
       </div>
     )
   }
 
   return (
     <div className="space-y-1">
-    <div className="flex items-center gap-2">
+    {/* Leaving the field looks the reference up. Going to Cancel is not leaving
+        it: the answer would tick the verifikat the person is about to drop.
+        Nor is switching window, to read the number in the old system: the field
+        keeps the page's focus then, and a half-typed number is another verifikat's. */}
+    <div
+      className="flex items-center gap-2"
+      onBlur={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget) || document.activeElement === e.target) return
+        onManualRefSubmit()
+      }}
+    >
       <Input
+        autoFocus={row.placing}
         value={row.manualRef}
+        disabled={running}
         placeholder={t('underlag_manual_placeholder')}
         aria-label={t('underlag_manual_label')}
         title={t('underlag_manual_label')}
         className="h-8 w-32 text-[13px]"
         onChange={(e) => onManualRefChange(e.target.value)}
-        onBlur={onManualRefSubmit}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault()
@@ -839,12 +953,19 @@ function TargetCell({
           }
         }}
       />
-      {row.resolving ? (
+      {row.lookup !== null ? (
         <SpinnerIcon className="h-4 w-4 animate-spin text-muted-foreground" />
-      ) : (
+      ) : !row.placing && (
         <Badge variant={badgeVariant(row.status)} className="font-normal">
           {t(STATUS_KEY[row.status])}
         </Badge>
+      )}
+      {row.placing && (
+        // A press keeps the focus in the field: Safari gives a pressed button none,
+        // so the press would read as leaving, and the spinner would move the button away.
+        <Button variant="link" onMouseDown={(e) => e.preventDefault()} onClick={onPlaceCancel} disabled={running}>
+          {tCommon('cancel')}
+        </Button>
       )}
     </div>
     <RowFailure>{row.refFailure}</RowFailure>

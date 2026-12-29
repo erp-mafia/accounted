@@ -63,7 +63,7 @@ import {
 import { sendText, sendReaction, getDisplayPhoneNumber, MAX_REPLY_BUTTONS, type SendMessageBase } from './lib/graph-api'
 import { botCopy, TEMPLATE } from './lib/messages'
 import { kickInboundProcessing } from './lib/process-inbound'
-import { CHAT_ALLOWED_MIME_TYPES, normalizeChatMime } from './lib/chat-mime'
+import { CHAT_ALLOWED_MIME_TYPES, chatFileType } from './lib/chat-mime'
 import {
   DEBOUNCE_WINDOW_MS,
   badCodeThrottled,
@@ -945,7 +945,7 @@ async function handleLinkedSender(
       // call (~10s timeout worst case) stays inside Meta's webhook budget,
       // and a redelivered wamid returns on the 23505 above, so no re-react.
       if (disposition.kind === 'media' && msg.wamid) {
-        if (CHAT_ALLOWED_MIME_TYPES.has(normalizeChatMime(msg.media?.mime))) {
+        if (CHAT_ALLOWED_MIME_TYPES.has(chatFileType({ mime: msg.media?.mime, filename: msg.media?.filename }))) {
           await sendReaction(msg.from, msg.wamid)
         }
       }

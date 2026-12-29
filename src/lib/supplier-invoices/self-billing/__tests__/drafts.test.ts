@@ -247,12 +247,18 @@ describe('issueSelfBillingDraft', () => {
     expect(mock.findCalls('self_billing_drafts', 'delete')).toHaveLength(1)
   })
 
-  it('does not call a draft issued when its invoice was kept without a verifikat and a document', async () => {
+  it.each([
+    ['with its rows', [{ id: 'line-1' }], /^Självfakturan SF-007 .*väljer du Bokför/],
+    ['without rows', [], /^Självfakturan SF-007 .*varken att bokföra eller ta bort/],
+  ])('does not call a draft issued when its invoice was kept %s, without a verifikat and a document', async (_which, items, says) => {
     const { ctx, mock } = ctxWith({
       self_billing_drafts: { data: draftRow() },
-      supplier_invoices: { data: { id: 'si-7', supplier_invoice_number: 'SF-007', self_billing_number: 7, status: 'registered', document_id: null, registration_journal_entry_id: null } },
+      supplier_invoices: { data: { id: 'si-7', supplier_invoice_number: 'SF-007', self_billing_number: 7, status: 'registered', document_id: null, registration_journal_entry_id: null, items } },
     })
-    expect(await issueSelfBillingDraft(ctx, DRAFT_ID)).toEqual({ ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: 'si-7' } })
+    expect(await issueSelfBillingDraft(ctx, DRAFT_ID)).toMatchObject({
+      ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: 'si-7' }, messageSv: expect.stringMatching(says),
+    })
+    expect(mock.findCalls('supplier_invoices', 'select')[0]?.[0]).toContain('items:supplier_invoice_items(id)')
     expect(mockCreate).not.toHaveBeenCalled()
     expect(mock.findCalls('self_billing_drafts', 'delete')).toHaveLength(0)
   })

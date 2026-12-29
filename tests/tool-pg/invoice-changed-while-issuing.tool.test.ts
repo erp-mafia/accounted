@@ -59,6 +59,7 @@ import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import { bookingRowsMadeFrom } from '@/lib/invoices/invoice-as-read'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { issueAndBookInvoice, markInvoiceSentAndBook, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
+import { refreshDraftRate } from '@/lib/invoices/refresh-draft-rate'
 import { replaceInvoiceItems } from '@/lib/invoices/replace-invoice-items'
 import { PATCH as saveInEditor } from '@/app/api/invoices/[id]/route'
 import { PATCH as editOverApi } from '@/app/api/v1/companies/[companyId]/invoices/[id]/route'
@@ -145,6 +146,13 @@ async function draft({ numbered = true } = {}) {
 }
 
 const NOTHING_BOOKED = { verifikat: 0, receivable: 0 }
+
+/** Riksbanken's rate of the draft's day, in the shared cache, so nothing calls out. No other test uses NOK. */
+const cacheTheDaysRate = () =>
+  getPool().query(
+    `INSERT INTO public.exchange_rates (currency, rate_date, rate, observation_date)
+     VALUES ('NOK', '2026-03-10', 1.0325, '2026-03-10') ON CONFLICT (currency, rate_date) DO NOTHING`,
+  )
 
 /** Payment links are turned on for the company, and its provider answers with this. */
 async function withPaymentLinks(companyId: string, createInvoicePaymentLink: () => Promise<{ url: string; externalId: string } | null>, run: () => Promise<void>) {
@@ -389,6 +397,23 @@ describe('a draft whose payment account was removed while it was being issued', 
   })
 })
 
+describe('a foreign draft saved again while its rate was being read', () => {
+  it('keeps the kronor of that save, and is not issued as it was read', async () => {
+    await cacheTheDaysRate()
+    const sale = await draft()
+    await sale.save("currency = 'NOK'")
+    const asRead = await sale.read()
+    await sale.save('subtotal = 2000, vat_amount = 500, total = 2500, remaining_amount = 2500, exchange_rate = 1.0211, total_sek = 2552.75')
+
+    await refreshDraftRate(sale.supabase, sale.companyId, asRead)
+
+    expect(await sale.read()).toMatchObject({ total: 2500, exchange_rate: 1.0211, total_sek: 2552.75 })
+    expect(asRead).toMatchObject({ total: 1250, exchange_rate: null })
+    expect(await sale.issue(asRead)).toMatchObject({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
+    expect(await sale.books()).toEqual(NOTHING_BOOKED)
+  })
+})
+
 describe('a payment link pasted while the first one was being made', () => {
   it('stays on the draft, which is not issued with the made one', async () => {
     const sale = await draft()
@@ -456,6 +481,26 @@ describe('an invoice nobody else changed', () => {
     expect(await snapshotInvoicePayee(sale.supabase, sale.companyId, invoice)).toMatchObject({ ok: true, payee: { bankgiro: '5050-1055' } })
     expect(await sale.issue(invoice)).toMatchObject({ ok: true })
     expect(await sale.read()).toMatchObject({ status: 'sent', payment_cash_account_id: account, payment_details: { bankgiro: '5050-1055' } })
+  })
+
+  it('saved without a rate gets the one of its day, and is issued with it on the same read', async () => {
+    await cacheTheDaysRate()
+    const sale = await draft()
+    await sale.save("currency = 'NOK'")
+    const invoice = await sale.read()
+
+    await refreshDraftRate(sale.supabase, sale.companyId, invoice)
+
+    expect(await sale.issue(invoice)).toMatchObject({ ok: true })
+    expect(await sale.read()).toMatchObject({
+      status: 'sent',
+      exchange_rate: 1.0325,
+      exchange_rate_date: '2026-03-10',
+      subtotal_sek: 1032.5,
+      vat_amount_sek: 258.13,
+      total_sek: 1290.63,
+    })
+    expect(await sale.books()).toEqual({ verifikat: 1, receivable: 1290.63 })
   })
 
   it('gets its first payment link, and is issued with it on the same read', async () => {

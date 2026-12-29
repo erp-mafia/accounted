@@ -77,6 +77,8 @@ interface RelatedInvoice {
   currency: string
   /** The invoice's own öresavrundning choice; null follows the company setting. */
   ore_rounding: boolean | null
+  /** The öresavrundning the last partial credit note of an invoice takes back; null on every other row. */
+  credited_ore_rounding: number | null
   remaining_amount: number | null
   paid_at: string | null
   document_type: string | null
@@ -545,7 +547,7 @@ export default function CustomerDetailPage({
               const statusLabel = statusDisplay.labelKey ? tInvoices(statusDisplay.labelKey, statusValues) : invoice.status
               // The amount the invoice list prints (lib/bookkeeping/invoice-rounding.ts): öresavrundning applied.
               const displayedTotal = getDisplayTotal(
-                { total: Number(invoice.total), currency: invoice.currency, ore_rounding: invoice.ore_rounding },
+                { ...invoice, total: Number(invoice.total) },
                 companySettings,
               ).displayed
               return (

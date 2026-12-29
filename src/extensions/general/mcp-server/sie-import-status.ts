@@ -1,6 +1,7 @@
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getSIEJob } from '@/lib/import/sie-jobs'
+import { standingOpeningDifference } from '@/lib/import/sie-continuity'
 import { assessLegacySIEImport } from '@/lib/import/sie-legacy-recovery'
 import { dbError } from '@/lib/errors/db-error'
 
@@ -153,13 +154,17 @@ async function openingBalanceReviewNow(supabase: SupabaseClient, companyId: stri
   if (!raised || typeof raised.nextPeriodId !== 'string') return undefined
   const { data, error } = await supabase
     .from('fiscal_periods')
-    .select('id, name, opening_balance_entry_id, opening_balance_review_token')
+    .select('id, name, period_start, opening_balance_entry_id, opening_balance_review_token')
     .eq('id', raised.nextPeriodId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) throw dbError(error, 'Failed to read the fiscal year')
-  const year = data as { name: string; opening_balance_entry_id: string | null; opening_balance_review_token: string | null } | null
+  const year = data as {
+    name: string; period_start: string; opening_balance_entry_id: string | null; opening_balance_review_token: string | null
+  } | null
   const token = year?.opening_balance_review_token ?? null
+  // The year may hold a verifikat for the difference from its own file's #IB: part of what it opens on.
+  const difference = year && token ? await standingOpeningDifference(supabase, companyId, year.period_start) : null
   const periodName = year?.name ?? (typeof raised.nextPeriodName === 'string' ? raised.nextPeriodName : null)
   return {
     fiscal_period_id: raised.nextPeriodId,
@@ -169,7 +174,11 @@ async function openingBalanceReviewNow(supabase: SupabaseClient, companyId: stri
     opening_balance_entry_id: token ? (year?.opening_balance_entry_id ?? null) : null,
     acknowledge_tool: ACKNOWLEDGE_REVIEW_TOOL,
     next: token
-      ? `Preview ${ACKNOWLEDGE_REVIEW_TOOL} with this fiscal_period_id and review_token (dry_run): it compares the year's IB with the previous year's UB per account. Show the differences to the user, then stage it; a person approves it.`
+      ? `Preview ${ACKNOWLEDGE_REVIEW_TOOL} with this fiscal_period_id and review_token (dry_run): it compares the year's IB with the previous year's UB per account. Show the differences to the user, then stage it; a person approves it.` +
+        (difference
+          ? ` Voucher ${difference.voucher} (${difference.date}) already booked the difference between the previous year's UB and this year's own SIE file. ` +
+            'Tell the user: if the previous year now closes on the file\'s balances it is counted twice and should be reversed, and an IB booked for this year must leave out what it moved.'
+          : '')
       : 'Confirmed: nothing to do.',
   }
 }

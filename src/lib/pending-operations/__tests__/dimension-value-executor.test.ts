@@ -173,7 +173,7 @@ describe('commitPendingOperation: create_dimension_value', () => {
       end_date: '2026-12-31',
     })
   })
-  it('fails with the database message, never an empty error, when the create cannot read the dimension', async () => {
+  it('says what every unexpected error does, never an empty error, when the create cannot read the dimension', async () => {
     const { supabase, enqueue, findCall } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
     enqueue({ data: null, error: null }) // ensure rpc (dim 6)
@@ -186,8 +186,7 @@ describe('commitPendingOperation: create_dimension_value', () => {
 
     expect(result.status).toBe('failed')
     expect(result.http_status).toBe(500)
-    expect(result.code).toBe('UNKNOWN_ERROR')
-    expect(result.error).toBe('canceling statement due to statement timeout')
+    expect(result.error).toMatch(/^Ett oväntat fel uppstod/)
     expect(findCall('dimension_values', 'insert')).toBeUndefined()
   })
 })

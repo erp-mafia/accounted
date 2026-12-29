@@ -54,7 +54,13 @@ import { getCreditNoteSendMode } from '@/lib/invoices/credit-note-send-mode'
 import { canCopyInvoice } from '@/lib/invoices/copy-invoice'
 import { canCopyInvoiceToCustomers } from '@/lib/invoices/copy-to-customers-rules'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
-import { creditNoteRefundedAmount, planCreditNoteRefund } from '@/lib/invoices/credit-note-refund-plan'
+import { readCreditNoteCreditUsed } from '@/lib/invoices/credit-note-credit-used'
+import {
+  creditNoteRefundedAmount,
+  earlierCreditNotes,
+  planCreditNoteRefund,
+  type RefundPlanOriginal,
+} from '@/lib/invoices/credit-note-refund-plan'
 import { isRegisteredFromBooks } from '@/lib/bookkeeping/registered-from-books'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import {
@@ -77,6 +83,7 @@ import {
   type InvoicePdfRerenderReason,
   type InvoicePdfSource,
 } from '@/lib/invoices/invoice-pdf-source'
+import { fetchPaymentOre, paidByCustomer, statesPaid } from '@/lib/invoices/paid-by-customer'
 import { isPaymentConfirmationEligible } from '@/lib/invoices/payment-confirmation'
 import { invoiceCopyEmail } from '@/lib/invoices/resend-eligibility'
 import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
@@ -194,7 +201,7 @@ import {
   type InvoiceMailboxView,
   type MailboxSendBlock,
 } from '@/lib/invoices/digital-mailbox-view'
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
 
 /** Minimized Peppol delivery projection from GET /api/invoices/[id]/peppol/deliveries. */
 interface PeppolDeliveryView {
@@ -397,6 +404,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       setoff?: boolean
     }>
   >([])
+  // The öre each payment holds beside its amount, by payment id
+  // (lib/invoices/paid-by-customer.ts): null when they could not be read.
+  const [paymentOre, setPaymentOre] = useState<ReadonlyMap<string, number> | null>(null)
   // Posted payment vouchers keyed on this invoice, for the case where the
   // header reads paid but no payment row exists (#2213): null when either
   // lookup failed, so the row never asserts a provenance it cannot know.
@@ -444,7 +454,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const [undoneCreditNote, setUndoneCreditNote] = useState<Invoice | null>(null)
   const [showUncreditDialog, setShowUncreditDialog] = useState(false)
   const [showCopyToCustomers, setShowCopyToCustomers] = useState(false)
-  const [originalInvoice, setOriginalInvoice] = useState<(Invoice & OriginalAfterCredits) | null>(null)
+  const [originalInvoice, setOriginalInvoice] = useState<(Invoice & OriginalAfterCredits & RefundPlanOriginal) | null>(null)
+  // The credit this credit note and the invoice's earlier ones paid other
+  // invoices with; null until it is read, and no refund is offered before.
+  const [creditUsed, setCreditUsed] = useState<Map<string, number> | null>(null)
   const [convertedFromInvoice, setConvertedFromInvoice] = useState<Invoice | null>(null)
   // Offert: the invoice created from this quote (converted_from_id points
   // back here), and the accept/decline round trip.
@@ -776,6 +789,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       setDeductionBuyers(null)
       // Nor the previous one's original documents.
       setRegistrationVoucher(null)
+      setCreditUsed(null)
     } else {
       // The invoice on screen read again: something changed, here or
       // elsewhere, so the list's remembered rows are older than it and go
@@ -784,9 +798,22 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     }
 
     const deliveriesPromise = loadDeliveries()
+    // One promise: a query builder asks again for each .then().
+    const invoiceRead = Promise.resolve(
+      supabase
+        .from('invoices')
+        .select(`
+          *,
+          customer:customers(*),
+          items:invoice_items(*)
+        `)
+        .eq('id', id)
+        .single(),
+    )
 
     // Invoice, reminders, payments, and deliveries all key on the route id: one
-    // parallel batch. Only the follow-ups below need the invoice row.
+    // parallel batch. Only the öre of a paid invoice and the follow-ups below
+    // need the invoice row.
     const [
       { data, error },
       { data: reminderData },
@@ -794,17 +821,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       deliveryData,
       { data: payoutData },
       paymentVoucherData,
+      paymentOreData,
     ] =
       await Promise.all([
-        supabase
-          .from('invoices')
-          .select(`
-            *,
-            customer:customers(*),
-            items:invoice_items(*)
-          `)
-          .eq('id', id)
-          .single(),
+        invoiceRead,
         supabase
           .from('invoice_reminders')
           .select(REMINDER_HISTORY_COLUMNS)
@@ -834,6 +854,17 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         // Payment vouchers keyed on the invoice: what the Betalningar row
         // falls back to when the header reads paid but no row exists.
         fetchInvoicePaymentVouchers(supabase, id),
+        // The öre the customer paid beside each payment's amount: not read for
+        // Fakturering, which reads no payments.
+        invoiceRead
+          .then(({ data }) => {
+            if (isInvoicer) return null
+            return data && statesPaid(data) ? fetchPaymentOre(supabase, data.company_id, id) : new Map<string, number>()
+          })
+          .catch(() => {
+            // Said on the page: the payments could not be read (paymentGap).
+            return null
+          }),
       ])
 
     // A newer fetch owns the page now (pager step or later refresh): commit
@@ -891,6 +922,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     // A failed rows query leaves `payments` at its previous value, so the
     // count alone cannot say "no rows"; null here makes the gap unreadable.
     setPaymentVouchers(paymentError ? null : paymentVoucherData)
+    setPaymentOre(paymentError ? null : paymentOreData)
 
     type PayoutRow = {
       id: string
@@ -942,7 +974,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           ? supabase
               .from('invoices')
               .select(
-                'id, invoice_number, status, journal_entry_id, paid_at, paid_amount, total, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total, paid_amount)',
+                'id, invoice_number, status, journal_entry_id, paid_at, paid_amount, total, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total, paid_amount, journal_entry_id, created_at)',
               )
               .eq('id', data.credited_invoice_id)
               .single()
@@ -989,8 +1021,18 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         )
         setUndoneCreditNote(creditNotes.find((c) => !!c.credit_undone_at) ?? null)
         if (originalRes?.data) {
-          // Its credit notes ride along (credit_notes) for settledByCredits.
-          setOriginalInvoice(originalRes.data as unknown as Invoice & OriginalAfterCredits)
+          // Its credit notes ride along (credit_notes) for settledByCredits and the refund.
+          const original = originalRes.data as unknown as Invoice & OriginalAfterCredits & RefundPlanOriginal
+          setOriginalInvoice(original)
+          readCreditNoteCreditUsed(supabase, data.company_id, [data, ...earlierCreditNotes(data, original.credit_notes)]).then(
+            (used) => {
+              if (seq === fetchSeqRef.current) setCreditUsed(used)
+            },
+            // Not read: no refund is offered, as when the original is not.
+            () => {
+              if (seq === fetchSeqRef.current) setCreditUsed(null)
+            },
+          )
         }
         if (convertedRes?.data) {
           setConvertedFromInvoice(convertedRes.data as Invoice)
@@ -2120,7 +2162,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const paymentGap = classifyPaymentHistoryGap({
     status: invoice.status,
     paid_at: invoice.paid_at,
-    paymentRows: payments.length,
+    paymentRows: paymentOre ? payments.length : null,
     paymentVouchers,
   })
   const paymentHistory =
@@ -2134,11 +2176,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           voucher_series: v.voucher_series,
           voucher_number: v.voucher_number,
         }))
-      : payments
+      : payments.map((p) => ({ ...p, amount: p.amount == null ? null : roundOre(p.amount + (paymentOre?.get(p.id) ?? 0)) }))
   const isCreditNote = isCreditNoteDocument(invoice)
   // What the customer has tillgodo on this credit note (follow-up of
   // crm#1435): the same rule the mark-paid door records the refund by.
-  const refundPlan = isCreditNote && originalInvoice ? planCreditNoteRefund(invoice, originalInvoice) : null
+  const refundPlan =
+    isCreditNote && originalInvoice && creditUsed ? planCreditNoteRefund(invoice, originalInvoice, creditUsed) : null
   const refundedAmount = creditNoteRefundedAmount(invoice)
   const booksOnIssue = isCreditNote
     ? !!originalInvoice && creditNoteNeedsJournalEntry(accountingMethod, originalInvoice)
@@ -2221,6 +2264,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // the rest is claimed from Skatteverket. Same helper as the PDF and the
   // invoice email so all three surfaces state the same "Att betala".
   const amountToPay = getAmountToPay(invoice, { ore_rounding: oreRounding })
+  // What the customer paid, the same figure as the PDF and the betalningsbekräftelse. Null when it could not be read.
+  const paidAmount = paymentOre && paidByCustomer({ ...invoice, payment_ore: sumOre([...paymentOre.values()]) }, amountToPay.toPay)
   const deductionItems = invoice.items.filter((i) => Boolean(i.deduction_type))
   const hasRot = deductionItems.some((i) => i.deduction_type === 'rot')
   const hasRut = deductionItems.some((i) => i.deduction_type === 'rut')
@@ -3828,9 +3873,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                 ) : undefined
               }
             >
-              <DefRow label={t('payment_status_paid_label')}>
-                <span className="tabular-nums">{formatCurrency(invoice.paid_amount ?? 0, invoice.currency)}</span>
-              </DefRow>
+              {/* Left out when it was not read: the payments row below says so, or is left out too. */}
+              {paidAmount != null && (
+                <DefRow label={t('payment_status_paid_label')}>
+                  <span className="tabular-nums">{formatCurrency(paidAmount, invoice.currency)}</span>
+                </DefRow>
+              )}
               <DefRow label={t('payment_status_remaining_label')}>
                 <span className={cn('tabular-nums', invoice.status === 'partially_paid' && 'text-attn')}>
                   {formatCurrency(
@@ -3840,55 +3888,58 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                   )}
                 </span>
               </DefRow>
-              <DefRow label={t('payment_status_payments_heading')} className="items-baseline">
-                {paymentGap.kind === 'settled_before_accounted' ? (
-                  // Migrated in as paid: the payment is in the previous system's
-                  // books, so there is nothing to register here. One dated line;
-                  // "inga registrerade ännu" read as still unpaid under a paid
-                  // header (#2213).
-                  <span className="text-muted-foreground">
-                    {!paymentGap.full
-                      ? t('payment_status_partial_before_migration')
-                      : paymentGap.paid_at
-                        ? t('payment_status_before_migration', { date: formatDate(paymentGap.paid_at) })
-                        : t('payment_status_before_migration_undated')}
-                  </span>
-                ) : paymentGap.kind === 'unreadable' ? (
-                  <span className="text-muted-foreground">{t('payment_status_unavailable')}</span>
-                ) : (
-                  <ul className="divide-y-hairline">
-                    {paymentHistory.map((p) => {
-                      const voucherLabel =
-                        p.voucher_series && p.voucher_number != null
-                          ? formatVoucher(p)
-                          : null
-                      return (
-                        <li key={p.id} className="flex items-center gap-4 py-1.5 first:pt-0 last:pb-0">
-                          <span className="tabular-nums text-muted-foreground">{formatDate(p.payment_date)}</span>
-                          {p.amount != null && (
-                            <span className="tabular-nums">{formatCurrency(p.amount, p.currency)}</span>
-                          )}
-                          {'setoff' in p && p.setoff ? (
-                            <span className="text-xs text-muted-foreground">{t('payment_status_setoff')}</span>
-                          ) : null}
-                          {p.journal_entry_id && voucherLabel ? (
-                            <Link
-                              href={`/bookkeeping/${p.journal_entry_id}`}
-                              className="ml-auto text-xs text-muted-foreground hover:text-foreground hover:underline tabular-nums"
-                            >
-                              {t('payment_status_view_voucher', { label: voucherLabel })}
-                            </Link>
-                          ) : (
-                            <span className="ml-auto text-xs text-muted-foreground">
-                              {t('payment_status_view_voucher_unlinked')}
-                            </span>
-                          )}
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
-              </DefRow>
+              {/* The role Fakturering reads no payments: an empty answer would say there are none. */}
+              {!isInvoicer && (
+                <DefRow label={t('payment_status_payments_heading')} className="items-baseline">
+                  {paymentGap.kind === 'settled_before_accounted' ? (
+                    // Migrated in as paid: the payment is in the previous system's
+                    // books, so there is nothing to register here. One dated line;
+                    // "inga registrerade ännu" read as still unpaid under a paid
+                    // header (#2213).
+                    <span className="text-muted-foreground">
+                      {!paymentGap.full
+                        ? t('payment_status_partial_before_migration')
+                        : paymentGap.paid_at
+                          ? t('payment_status_before_migration', { date: formatDate(paymentGap.paid_at) })
+                          : t('payment_status_before_migration_undated')}
+                    </span>
+                  ) : paymentGap.kind === 'unreadable' ? (
+                    <span className="text-muted-foreground">{t('payment_status_unavailable')}</span>
+                  ) : (
+                    <ul className="divide-y-hairline">
+                      {paymentHistory.map((p) => {
+                        const voucherLabel =
+                          p.voucher_series && p.voucher_number != null
+                            ? formatVoucher(p)
+                            : null
+                        return (
+                          <li key={p.id} className="flex items-center gap-4 py-1.5 first:pt-0 last:pb-0">
+                            <span className="tabular-nums text-muted-foreground">{formatDate(p.payment_date)}</span>
+                            {p.amount != null && (
+                              <span className="tabular-nums">{formatCurrency(p.amount, p.currency)}</span>
+                            )}
+                            {'setoff' in p && p.setoff ? (
+                              <span className="text-xs text-muted-foreground">{t('payment_status_setoff')}</span>
+                            ) : null}
+                            {p.journal_entry_id && voucherLabel ? (
+                              <Link
+                                href={`/bookkeeping/${p.journal_entry_id}`}
+                                className="ml-auto text-xs text-muted-foreground hover:text-foreground hover:underline tabular-nums"
+                              >
+                                {t('payment_status_view_voucher', { label: voucherLabel })}
+                              </Link>
+                            ) : (
+                              <span className="ml-auto text-xs text-muted-foreground">
+                                {t('payment_status_view_voucher_unlinked')}
+                              </span>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </DefRow>
+              )}
               {/* Betalningsbekräftelse (#1693): a fresh BETALD render the customer
                   can be handed. It belongs to the payment, not the invoice, and
                   is a different document from the archived original. */}
@@ -4475,7 +4526,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           // a send that fails after the create leaves it numbered, and the
           // page reads it again so it shows as created.
           createsInvoice={sendCreatesInvoice}
-          onInvoiceChanged={() => void fetchInvoice()}
+          onInvoiceChanged={fetchInvoice}
           onSuccess={(result) => {
             if (downloadAfterSend) {
               setDownloadAfterSend(false)

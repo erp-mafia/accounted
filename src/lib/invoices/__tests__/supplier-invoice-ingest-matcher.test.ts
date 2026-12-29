@@ -210,6 +210,44 @@ describe('supplierInvoiceIngestMatcher', () => {
   })
 })
 
+describe('supplierInvoiceIngestMatcher, a row paid to another OCR number', () => {
+  const OCR = '1234567897'
+  const OTHER_OCR = '9876543217'
+  const paidTo = (reference: string | null, overrides: Parameters<typeof makeTransaction>[0] = {}) => row('Bg-betalning', { reference, ...overrides })
+
+  it('hints nothing, and keeps the row from the rules that book on their own', async () => {
+    const pool = [invoice('si-a', { payment_reference: OCR })]
+    const { batch, updates, result, logMatch } = setup(pool)
+
+    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, paidTo(OTHER_OCR))).toBe('explained')
+
+    expect(updates).toEqual([])
+    expect(logMatch).not.toHaveBeenCalled()
+    expect(result.auto_matched_invoices).toBe(0)
+    // Still open for the row that does pay it.
+    expect(batch.pools.supplierInvoices).toBe(pool)
+    expect(batch.claims.has('supplier_invoice', 'si-a')).toBe(false)
+  })
+
+  it('keeps it from them beside a weak hint for another invoice too', async () => {
+    const weak = invoice('si-b', { total: 642, remaining_amount: 642, supplier: windows })
+    const { batch, updates } = setup([invoice('si-a', { payment_reference: OCR }), weak])
+    const tx = paidTo(OTHER_OCR, { description: 'Fönsterputsarna', original_description: 'Fönsterputsarna' })
+
+    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, tx)).toBe('explained')
+    expect(updates).toEqual([{ potential_supplier_invoice_id: 'si-b' }])
+  })
+
+  it('leaves the row to the passes after it when more than the OCR number differs', async () => {
+    const otherAmount = setup([invoice('si-a', { payment_reference: OCR, total: 700, remaining_amount: 700 })])
+    expect(await supplierInvoiceIngestMatcher.match(otherAmount.batch, undefined, paidTo(OTHER_OCR))).toBe('none')
+
+    const claimed = setup([invoice('si-a', { payment_reference: OCR })])
+    claimed.batch.claims.add('supplier_invoice', 'si-a')
+    expect(await supplierInvoiceIngestMatcher.match(claimed.batch, undefined, paidTo(OTHER_OCR))).toBe('none')
+  })
+})
+
 describe('supplierInvoiceIngestMatcher, exact OCR payments (SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS)', () => {
   const OCR = '400123456789'
   const ocrInvoice = (id: string, overrides: Partial<SupplierInvoice> = {}) =>

@@ -1,7 +1,6 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
-import { PercentBadgeIcon } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/info-tooltip'
@@ -73,12 +72,6 @@ interface LineVatCodeMenuProps {
     kind: DomesticVatKind
     accountRate?: VoucherLineVatRate | null
   }
-  /**
-   * The row also shows another action (the dimension button): the button is
-   * the % symbol alone, since the row actions column holds three icons.
-   * Otherwise it says "Moms" in the room of two.
-   */
-  compact?: boolean
 }
 
 /**
@@ -89,12 +82,13 @@ interface LineVatCodeMenuProps {
  * account's, so the code is only on or off. The lines a code generates render
  * under the row; this menu only sets the code.
  *
- * The button says what it is: the word "Moms" where the row has
- * room, and the app's own tooltip on every hover, which the browser's title
- * did not show reliably. A % symbol alone beside the bin read as a remove
- * button.
+ * The button says what it is: the word "Moms", and the app's own tooltip on
+ * every hover, which the browser's title did not show reliably. A % symbol
+ * alone beside the bin read as a remove button. It is 40px wide, the room
+ * the row actions column keeps for it (kontering-grid.ts), so it also fits a
+ * row with a dimension button, on a phone too.
  */
-export function LineVatCodeMenu({ rule, code, onChange, domestic, compact = false }: LineVatCodeMenuProps) {
+export function LineVatCodeMenu({ rule, code, onChange, domestic }: LineVatCodeMenuProps) {
   const t = useTranslations('journal_form')
   const text = useVatCodeText()
   const sale = domestic?.kind === 'sale'
@@ -114,15 +108,9 @@ export function LineVatCodeMenu({ rule, code, onChange, domestic, compact = fals
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            {compact ? (
-              <Button variant="ghost" size="icon" aria-label={label} className={tone}>
-                <PercentBadgeIcon className="h-4 w-4" />
-              </Button>
-            ) : (
-              <Button variant="ghost" aria-label={label} className={cn('px-1.5 text-xs', tone)}>
-                {t('vat_code_button')}
-              </Button>
-            )}
+            <Button variant="ghost" aria-label={label} className={cn('w-10 shrink-0 px-0 text-xs', tone)}>
+              {t('vat_code_button')}
+            </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
         <TooltipContent side="top" className="max-w-[280px]">

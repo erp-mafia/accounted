@@ -16,7 +16,7 @@ import {
 } from '@/lib/bookkeeping/skatteverket-share'
 import { creditNoteCreditUsed, outstandingWithCreditUsed } from './credit-note-settlement'
 import { fetchArLedgerInvoices, type ArLedgerInvoice } from './ar-ledger-invoices'
-import { fetchReskontraIssueOre, reskontraShownTotal, withIssueOre } from './reskontra-issue-ore'
+import { creditOffWithoutOre, fetchReskontraIssueOre, reskontraShownTotal, withIssueOre } from './reskontra-issue-ore'
 import type { IssueBookedFacts } from '@/lib/bookkeeping/ledger-carried-sek'
 import { fetchCreditedInvoiceIds, netCreditedPairs } from './credited-pairs'
 import { daysPastDue, todayIsoStockholm } from '@/lib/dates/iso'
@@ -164,28 +164,32 @@ export async function generateARLedger(
   // What Skatteverket has paid out of each ROT/RUT deduction, which no
   // longer sits on 1513 (skatteverket-share.ts).
   const settled = skatteverketSettledByInvoice(invoices, isHistorical ? asOfDate : undefined)
+  const creditNoteIds = invoices.filter(isCreditNoteDocument).map((inv) => inv.id)
+  const creditedInvoiceOf = creditNoteIds.length > 0
+    ? await fetchCreditedInvoiceIds(supabase, companyId, creditNoteIds, options)
+    : new Map<string, string>()
 
   // Each row's open amount in its own currency, then each credit note set
   // against the invoice it credits (credited-pairs.ts): a fully credited
   // invoice and its credit note net to zero and neither is open or overdue;
   // a partial credit leaves the rest on the original. Totals do not move.
-  const ownOutstanding = new Map<string, number>()
-  for (const inv of invoices) {
+  const unpaid = new Map(invoices.map((inv) => {
     const total = Number(inv.total) || 0
     const liveOutstanding = roundOre(total - (Number(inv.paid_amount) || 0))
-    const outstanding = payments ? outstandingAsOf(inv, total, liveOutstanding, payments, asOfDate!) : liveOutstanding
+    return [inv.id, payments ? outstandingAsOf(inv, total, liveOutstanding, payments, asOfDate!) : liveOutstanding]
+  }))
+  const creditOff = creditOffWithoutOre(unpaid, creditedInvoiceOf, issueOre)
+  const ownOutstanding = new Map<string, number>()
+  for (const inv of invoices) {
+    const outstanding = unpaid.get(inv.id) ?? 0
     const receivable = payments
       ? outstandingLessPayouts(outstanding, settled.get(inv.id))
-      : liveReceivableOutstanding(inv, liveOutstanding, settled.get(inv.id))
+      : liveReceivableOutstanding(inv, outstanding, settled.get(inv.id))
     ownOutstanding.set(inv.id, outstandingWithCreditUsed(
-      withIssueOre(receivable, outstanding, inv, issueOre.get(inv.id)?.ore),
+      withIssueOre(receivable, outstanding, inv, issueOre.get(inv.id)?.ore, creditOff.get(inv.id)),
       creditUsed.get(inv.id)
     ))
   }
-  const creditNoteIds = invoices.filter(isCreditNoteDocument).map((inv) => inv.id)
-  const creditedInvoiceOf = creditNoteIds.length > 0
-    ? await fetchCreditedInvoiceIds(supabase, companyId, creditNoteIds)
-    : new Map<string, string>()
   const paired = netCreditedPairs(invoices, ownOutstanding, creditedInvoiceOf)
 
   // Group by customer and calculate aging. An invoice without a customer

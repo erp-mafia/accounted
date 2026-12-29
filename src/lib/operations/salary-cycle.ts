@@ -15,7 +15,7 @@ const StepSchema = z.object({
   key: z.enum(CYCLE_STEP_KEYS),
   state: z
     .enum(['done', 'current', 'attention', 'upcoming'])
-    .describe('current: the step to take now. attention: it waits on the employer (reports to decide) or its day has passed.'),
+    .describe('current: the step to take now. attention: it waits on the employer (reports to decide, a salary whose payment was stopped) or its day has passed.'),
   actor: z.enum(['you', 'employees', 'accounted']).describe('Who takes the step: the employer, the employees through their own login, or Accounted.'),
   due_date: z.string().nullable().describe('The last day for the step (YYYY-MM-DD), when there is one.'),
 })
@@ -29,7 +29,7 @@ export const salaryCycleGet = defineOperation({
   docs: {
     summary: "The month's payroll as a checklist: what is done, what is next, who acts and by when.",
     description:
-      "Returns the payroll month in progress: the oldest salary run of the last months whose payroll is not finished (booked with its AGI filed), else the next month with no run yet. Seven steps in order: inputs (absence, vacation and hours employees reported through their own login wait for a decision), calculate, approve (by the banking day before payday, so the pay reaches the employees on the day), payslips (sent before the pay, so an employee can point out a missed day while the run can still be unapproved), pay, agi (the arbetsgivardeklaration of the payout month, with the day its tax and avgifter are due; done with Skatteverket's kvittens, or when the month was marked as filed outside Accounted after the pay went out) and book. next_step is the first step not done. waiting counts what waits on the employer from the employees, and how many employees report through a login of their own.",
+      "Returns the payroll month in progress: the oldest salary run of the last months whose payroll is not finished (booked with its AGI filed), else the next month with no run yet. Seven steps in order: inputs (absence, vacation and hours employees reported through their own login wait for a decision), calculate, approve (by the banking day before payday, so the pay reaches the employees on the day), payslips (sent before the pay, so an employee can point out a missed day while the run can still be unapproved), pay (attention while the bank payment of a salary is stopped, also on a run marked as paid or booked; run.salaries_not_paid_out says how many), agi (the arbetsgivardeklaration of the payout month, with the day its tax and avgifter are due; done with Skatteverket's kvittens, or when the month was marked as filed outside Accounted after the pay went out) and book. next_step is the first step not done; on a run marked as paid or booked the agi comes before a stopped pay, because it has its day. waiting counts what waits on the employer from the employees, and how many employees report through a login of their own.",
     useWhen: 'Running the month: start here to know what to do next, and come back after each step.',
     doNotUseFor: "A run's figures: gnubok_get_salary_run. The list of runs: gnubok_list_salary_runs.",
     pitfalls: [
@@ -42,7 +42,7 @@ export const salaryCycleGet = defineOperation({
         data: {
           period: { period_year: 2026, period_month: 12 },
           payment_date: '2026-12-23',
-          run: { salary_run_id: '7e2a…', status: 'draft', calculation: 'stale' },
+          run: { salary_run_id: '7e2a…', status: 'draft', calculation: 'stale', salaries_not_paid_out: 0 },
           steps: [
             { key: 'inputs', state: 'attention', actor: 'you', due_date: '2026-12-22' },
             { key: 'calculate', state: 'upcoming', actor: 'you', due_date: '2026-12-22' },
@@ -69,6 +69,10 @@ export const salaryCycleGet = defineOperation({
         salary_run_id: z.string().uuid(),
         status: z.string(),
         calculation: z.enum(['not_calculated', 'stale', 'current']),
+        salaries_not_paid_out: z
+          .number()
+          .int()
+          .describe('Salaries the run still owes whose bank payment was stopped: refused or cancelled at the bank, or left unsigned in a signing that stopped. One is counted until it is in a new payment or payment file (one left unsigned has to be cancelled first), a bank transaction shows that it has left, somebody has answered on a correction that the employee has got all of it, or, refused or cancelled, a week has passed. Not counted: a payment that was stopped on a run that has since been corrected, and a refused or cancelled payment of the correction to the same employee. Att göra in Accounted asks for what is left of those by itself. Above 0, pay is attention, also on a run marked as paid or booked.'),
       })
       .nullable(),
     steps: z.array(StepSchema),

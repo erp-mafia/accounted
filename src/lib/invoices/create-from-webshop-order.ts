@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 import { eventBus } from '@/lib/events'
 import type { CreateInvoiceFromWebshopOrderSchema } from '@/lib/api/schemas'
+import { hasOreToRound } from '@/lib/bookkeeping/invoice-rounding'
 import { buildInvoiceWriteData, type InvoiceWriteInput } from '@/lib/invoices/build-invoice-write'
 import { customerInvoiceReference } from '@/lib/customers/invoice-reference'
 import { customerInvoiceMarking } from '@/lib/customers/invoice-marking'
@@ -380,6 +381,11 @@ export async function createInvoiceFromWebshopOrder(
     invoice_marking: customerInvoiceMarking(customer) ?? undefined,
     notes: `Webshoporder ${order.order_number} (${order.store_label || order.store_scope})`,
     ...(deliveryCountry ? { delivery_country: deliveryCountry } : {}),
+    // The customer paid the store these öre: an invoice that rounds them away
+    // states an amount that nobody paid. An order paid in whole kronor keeps
+    // the company's setting, since its rows without VAT can add up to an öre
+    // beside it (131 kr at 6 % is 123,58 and 7,41).
+    ...(order.is_paid && hasOreToRound({ currency: order.currency.toUpperCase(), total: order.total }) ? { ore_rounding: false } : {}),
     items,
   }
 

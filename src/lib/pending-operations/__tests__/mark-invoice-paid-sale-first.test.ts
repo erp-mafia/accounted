@@ -22,6 +22,7 @@ vi.mock('@/lib/invoices/active-credit-note', () => ({ invoiceCreditedInFull: moc
 import { eventBus } from '@/lib/events/bus'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { FiscalPeriodNotFoundError } from '@/lib/bookkeeping/errors'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import type { PendingOperation } from '@/types'
 
 const mockFindDupPayments = vi.fn()
@@ -161,14 +162,16 @@ describe('commitPendingOperation: mark_invoice_paid with the sale booked first',
 
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', makePendingOp({}))
 
+    const said = getErrorEntry(typed.code)!.message_sv
     expect(result).toMatchObject({
       status: 'failed',
-      error: typed.message,
-      http_status: 400,
+      code: typed.code,
+      error: said,
+      http_status: 404,
       operation_status: 'rejected',
     })
     const opUpdate = findCalls('pending_operations', 'update').at(-1)?.[0] as Record<string, unknown>
-    expect(opUpdate).toMatchObject({ status: 'rejected', result_data: { error: typed.message, threw: true } })
+    expect(opUpdate).toMatchObject({ status: 'rejected', result_data: { error: said, error_code: typed.code, threw: true } })
   })
 
   it('names the sale verifikat the settlement booked first in the committed data', async () => {

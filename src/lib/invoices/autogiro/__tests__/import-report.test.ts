@@ -259,6 +259,8 @@ describe('depositsFromOwnDebits', () => {
     const result = await depositsFromOwnDebits(mock.supabase as unknown as SupabaseClient, 'company-1', '2026-12-01')
     if ('ok' in result) throw new Error('expected deposits')
     expect(result.debitIds).toEqual([['deb-1', 'deb-2'], ['deb-3']])
+    // What we asked for: no file says it was paid (lib/import/bgmax/attach.ts reads that).
+    expect(result.deposits.every((d) => d.expected)).toBe(true)
     expect(result.deposits.map((d) => [d.date, d.amount, d.bankgiro, d.payments.map((p) => p.reference)])).toEqual([
       ['2026-11-30', 1500.5, PAYEE_BG, ['10017', '10025']],
       ['2026-12-01', 300, PAYEE_BG, ['10033']],

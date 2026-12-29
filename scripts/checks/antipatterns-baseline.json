@@ -600,7 +600,7 @@
     }
   },
   "kernelImports": {
-    "count": 28,
+    "count": 29,
     "files": {
       "lib/bookkeeping/engine.ts": [
         "lib/composition/reversal-hooks",
@@ -628,7 +628,8 @@
         "lib/reports/reskontra-payments"
       ],
       "lib/core/bookkeeping/opening-balance-split.ts": [
-        "lib/import/sie-object-balances"
+        "lib/import/sie-object-balances",
+        "lib/reports/restated-opening-lines"
       ],
       "lib/core/bookkeeping/period-service.ts": [
         "lib/transactions/unbooked"

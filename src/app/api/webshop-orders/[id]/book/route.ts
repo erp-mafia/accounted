@@ -12,7 +12,9 @@ import { bookWebshopOrder } from '@/lib/webshop-orders/book-order'
  * (user-reviewed) lines built by lib/webshop-orders/booking-lines; the server
  * re-guards state and routes everything through the engine
  * (source_type 'webshop_order'). Period/company locks and balance are
- * enforced by the engine + DB triggers as usual.
+ * enforced by the engine + DB triggers as usual. order_fingerprint says
+ * which order the lines were made from: one a store sync has changed since
+ * the page was loaded is refused, on every press.
  *
  * The flow itself (guards, FX retry, draft -> claim -> commit, orderunderlag
  * archiving) is bookWebshopOrder() in lib/webshop-orders/book-order.ts,
@@ -27,7 +29,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     const validation = await validateBody(request, BookWebshopOrderSchema)
     if (!validation.success) return validation.response
-    const { fiscal_period_id, entry_date, description, lines, voucher_series, notes } =
+    const { fiscal_period_id, entry_date, description, lines, voucher_series, notes, order_fingerprint } =
       validation.data
 
     const outcome = await bookWebshopOrder(
@@ -37,6 +39,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       id,
       { fiscal_period_id, entry_date, description, lines, voucher_series, notes },
       log,
+      { readAs: order_fingerprint },
     )
 
     if (!outcome.ok) {

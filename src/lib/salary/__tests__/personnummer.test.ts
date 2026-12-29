@@ -447,8 +447,15 @@ describe('decryptPersonnummer tolerance for unencrypted rows', () => {
 })
 
 describe('expandPersonnummerTo12', () => {
-  // Fixed clock (2026-08-17) so century inference is deterministic.
-  const now = new Date(2026, 7, 17)
+  // Fixed clock so century inference is deterministic: 17 August 2026 in Sweden,
+  // whose day the century goes by. An instant, not new Date(2026, 7, 17): that is
+  // midnight on the computer's own clock, still 16 August in Sweden when the
+  // computer stands east of it.
+  const now = new Date('2026-08-17T10:00:00Z')
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
 
   it('passes a 12-digit value through with the separator stripped', () => {
     expect(expandPersonnummerTo12('19900101-9802', now)).toBe('199001019802')
@@ -470,6 +477,19 @@ describe('expandPersonnummerTo12', () => {
 
   it('rolls a not-yet-reached date this century back to the 1900s', () => {
     expect(expandPersonnummerTo12('261231-0000', now)).toBe('192612310000')
+  })
+
+  it.each(['Pacific/Kiritimati', 'UTC', 'Pacific/Pago_Pago'])('goes by the Swedish day on a server in %s', (zone) => {
+    vi.stubEnv('TZ', zone)
+    // The first and the last half hour of 17 August in Sweden: at one of the
+    // two the server's own calendar shows another day.
+    const swedishDay = [new Date('2026-08-16T22:30:00Z'), new Date('2026-08-17T21:30:00Z')]
+    expect(swedishDay.map((at) => at.getDate())).not.toEqual([17, 17])
+
+    for (const at of swedishDay) {
+      expect(expandPersonnummerTo12('260817-0000', at)).toBe('202608170000')
+      expect(expandPersonnummerTo12('260818-0000', at)).toBe('192608180000')
+    }
   })
 
   it('subtracts a further century for the over-100 plus separator', () => {

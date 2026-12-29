@@ -367,6 +367,7 @@ describe('POST /api/invoices/[id]/mark-paid', () => {
       '1931', // settlementAccountNumber: no chosen payee account, so the primary
       undefined, // bankTransaction: no bank row
       expect.any(Function), // the posting port's context, read only while POSTING_EVENTS is on
+      { paysStatedAmount: expect.any(Function) }, // so it is paid with the "Att betala" it went out with
     )
   })
 
@@ -599,7 +600,8 @@ describe('POST /api/invoices/[id]/mark-paid', () => {
       undefined, // bankTransaction: no bank row
       undefined, // overpaymentAccount
       expect.any(Function), // the posting port's context, read only while POSTING_EVENTS is on
-      { deferDeductionShare: true }, // kontantmetoden: a ROT/RUT invoice's two steps
+      // kontantmetoden: a ROT/RUT invoice's two steps. No bank row: paid with the "Att betala" it went out with.
+      { deferDeductionShare: true, paysStatedAmount: expect.any(Function) },
     )
   })
 

@@ -298,6 +298,13 @@ export interface UserUiState {
   // for, never proof that it runs: Claude holds the schedule, and a run is seen
   // when it reaches Accounted (lib/agent-skills/unattended-run.ts).
   weekly_run_choice?: Record<string, { day: string; time: string }>
+  // Hem's blocks as this user ordered them and the ones shown, keyed per
+  // company (companyId -> choice, lib/hem/blocks.ts). Null in a patch goes
+  // back to the default.
+  hem_blocks?: Record<string, { order: string[]; on: string[] } | null>
+  // The pages this user's own AI built, linked on Hem, keyed per company
+  // (companyId -> name and link, lib/hem/pages.ts). Never what a page shows.
+  hem_pages?: Record<string, Array<{ title: string; url: string }>>
   // The newest mailed file this user has seen not saved, keyed per company
   // (companyId -> ISO timestamp of its arrival, lib/inkorg/unsaved-arrivals):
   // the line at the top of Inkommande shows only what came in after it.
@@ -551,6 +558,14 @@ export type InvoiceQrMode = (typeof INVOICE_QR_MODES)[number]
  */
 export const INVOICE_LAYOUTS = ['standard', 'letter', 'centered'] as const
 export type InvoiceLayout = (typeof INVOICE_LAYOUTS)[number]
+
+/**
+ * The size of the company logo on the invoice PDF
+ * (company_settings.invoice_logo_size): which slot the logo is scaled to fit
+ * (lib/invoices/pdf/geometry.ts: LOGO_SLOTS). Must match the CHECK constraint.
+ */
+export const INVOICE_LOGO_SIZES = ['small', 'standard', 'large'] as const
+export type InvoiceLogoSize = (typeof INVOICE_LOGO_SIZES)[number]
 
 export interface InvoicePaymentAccount {
   bank_name: string | null
@@ -897,6 +912,9 @@ export interface CompanySettings {
   // The PDF layout (INVOICE_LAYOUTS). Optional in TS: a row read before the
   // column's migration has it absent, and renders as standard.
   invoice_layout?: InvoiceLayout
+  // The logo's size on the PDF (INVOICE_LOGO_SIZES). Optional in TS for the
+  // same reason; absent renders as standard.
+  invoice_logo_size?: InvoiceLogoSize
 
   // Editable invoice email texts. null = all defaults.
   invoice_email_texts: InvoiceEmailTexts | null
@@ -2078,6 +2096,15 @@ export interface Invoice {
 
   /** Per-invoice öresavrundning override: the printed Att betala and the issue verifikat's 1510 and 3740. null = inherit company_settings.ore_rounding. */
   ore_rounding: boolean | null
+  /**
+   * The öresavrundning a partial credit note takes back from its original
+   * (creditedOreRounding, migration 20261229060000), signed as its total:
+   * -0,25 on the one that credits the last of 999,75 invoiced as 1 000. Null
+   * when it takes none back, and on every other document; at most one credit
+   * note per invoice has it. getDisplayTotal prints it. Optional in TS for
+   * pre-migration fixtures.
+   */
+  credited_ore_rounding?: number | null
 
   // VAT
   vat_treatment: VatTreatment
@@ -2641,6 +2668,13 @@ export interface ExchangeRate {
   currency: string
   rate: number
   date: string
+  /**
+   * An earlier day's rate standing in for the day asked for: that day's own is
+   * not published yet, or could not be read. Absent on the day's rate, also
+   * when that is the last bank day's before a weekend or a holiday
+   * (lib/currency/riksbanken.ts). A closing rate is never one of these.
+   */
+  provisional?: true
 }
 
 // ============================================================
@@ -4346,14 +4380,23 @@ export interface VatDeclaration {
    */
   negativeVinstmarginal?: number
   /**
-   * Verifikat of the period that book the price of one of its asset sales on a
-   * försäljningskonto as well, without moms: ruta 05 has the price from the
-   * asset register already. `reversedElsewhere`: its storno is dated in another
-   * period. Changes no figure, feeds SALES_OUTPUT_VAT_SHORTFALL.
+   * Verifikat of the period that book the price of one of its asset sales, or
+   * of an advance from a customer, on a försäljningskonto as well, without
+   * moms: ruta 05 has the price from the asset register or from 242x already.
+   * `reversedElsewhere`: its storno is dated in another period. Changes no
+   * figure, feeds SALES_OUTPUT_VAT_SHORTFALL.
    * Produced by `fetchAssetSalesBookedTwice()` (lib/reports/vat-declaration.ts),
    * never by hand; absent when there are none.
    */
   assetSalesBookedTwice?: Array<{ voucher: string; amount: number; reversedElsewhere?: true }>
+  /**
+   * The price of advances from customers delivered or paid back in the period
+   * and paid in an earlier one that had ended by December 2026: its return may
+   * have been filed without the price in ruta 05. Per payment, with the oldest
+   * counted as used first. Changes no figure, feeds ADVANCE_PAID_EARLIER. Produced by `fetchCustomerAdvancesOfPeriod()`
+   * (lib/reports/vat-declaration.ts), never by hand; absent when there is none.
+   */
+  advancesPaidEarlier?: Array<{ voucher: string; paid: string; amount: number }>
   /**
    * Förenklad vinstmarginalbeskattning (ML 2023:200 20 kap. 14 and 15 §§), for
    * a company with accounts in ruta 07: its answer whether it applies it
@@ -5996,6 +6039,14 @@ export interface Employee {
    * 20261220180537). Absent before the migration.
    */
   sports_compensation?: boolean
+  /**
+   * An A1 certificate from another country, first and last day, both or
+   * neither: no arbetsgivaravgifter on pay for days it covers
+   * (lib/salary/foreign-social-insurance.ts, migration 20261229034000).
+   * Absent before the migration.
+   */
+  foreign_social_insurance_from?: string | null
+  foreign_social_insurance_to?: string | null
   employment_type: EmploymentType
   // Which BAS wage series the employee books on (employment_type 'employee'
   // only): arbetare 70xx, tjänstemän 72xx. lib/salary/account-mapping.ts.

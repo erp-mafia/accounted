@@ -20,7 +20,7 @@ Varje dropship-scenario klassificeras längs fem dimensioner:
 - **5 kap. 5-6 §§ ML**: deemed supplier (plattform anses ha köpt och sålt).
 - **6 kap. 3 § ML**: leveransort vid transport från tredjeland.
 - **6 kap. 11 § ML**: leveransort vid IOSS-tillämpning.
-- **10 kap. 65 § ML**: undantag för IOSS-import.
+- **10 kap. 58 § ML**: undantag för IOSS-import.
 - **10 kap.** + **art. 136a direktivet**: undantag för säljarens leverans till deemed supplier-plattform.
 - **dnr 8-1293055** (2021-10-29, uppd. 2023-06-26): SKV:s ställningstagande om transportallokering.
 
@@ -32,8 +32,8 @@ Exempel: Svensk Shopify-butik, leverantör i Polen, kund i Tyskland.
 - Två leveranser i kedjan: PL-leverantör → svensk säljare → DE-konsument.
 - Transport hänförs som huvudregel till leveransen *till* mellanhanden (svensk säljare) enligt 6 kap. 15 § ML.
 - **Undantag**: om svensk säljare meddelar PL-leverantören sitt **polska VAT-nr**, hänförs transporten till leveransen *från* svensk säljare. I praktiken har svensk säljare normalt inte polskt VAT-nr → huvudregeln gäller.
-- Resultat: PL-leverantör säljer momsfritt EU-B2B till svensk säljare (kräver VIES-giltigt svenskt VAT-nr). Svensk säljare gör förvärv i SE (4515 + 2614/2645). Försäljningen till DE-konsument är **distansförsäljning av varor** från SE till DE: OSS gäller om över tröskeln 99 680 SEK eller frivilligt registrerad (3106 + 2670-DE).
-- Praktiskt problem: varan transporteras direkt PL → DE, men momsmässigt anses den ha rört sig PL → SE → DE. Krav på korrekt fakturering och bevisning.
+- Resultat: PL-leverantör säljer momsfritt EU-B2B till svensk säljare (kräver VIES-giltigt svenskt VAT-nr). Genom sitt svenska VAT-nr gör säljaren förvärv även i SE (4515 + 2614), tills säljaren visar att förvärvet beskattats i Tyskland, där transporten slutar (6 kap. 30 § ML, art. 40 i direktiv 2006/112/EG). Den redovisade skatten får då dras av (7 kap. 47 § ML). Försäljningen till DE-konsumenten har ingen egen transport och är gjord där varan finns, i Tyskland (6 kap. 4 och 15 §§ ML, art. 31): tysk moms från första kronan, med momsregistrering där (art. 214.1). OSS täcker den inte, eftersom den inte är en distansförsäljning (2 kap. 7 § ML, art. 369b). Tröskeln 99 680 SEK gäller inte heller: den omfattar bara varor som skickas från Sverige (6 kap. 62 § ML, uttryckligt i lagtexten från 2027-01-01). OSS går att använda först när transporten hänförs till säljarens egen leverans (scenario F).
+- Praktiskt problem: varan transporteras direkt PL → DE och passerar aldrig Sverige. Krav på korrekt fakturering och bevisning.
 
 ### Scenario B: Svensk säljare, leverantör i EU, B2B-kund i annat EU-land (trepartshandel)
 Exempel: Svensk säljare, leverantör i Polen, kund (företag) i Tyskland med tyskt VAT-nr.
@@ -47,7 +47,7 @@ Exempel: Svensk Shopify-butik, AliExpress-leverantör i Kina, svensk konsument.
 
 **C1: Varuvärde ≤ 150 EUR, säljaren använder IOSS**:
 - Säljaren tar ut svensk moms (25 %) vid kassan, redovisar månatligt via IOSS (2670 + 3001 om vald registreringsstrategi; alternativt 3106 om annan modell).
-- Importen är momsbefriad (10 kap. 65 § ML).
+- Importen är momsbefriad (10 kap. 58 § ML).
 - Bokföringsmässigt: ingen importmoms (2615/2645).
 
 **C2: Varuvärde ≤ 150 EUR, ingen IOSS**:
@@ -84,11 +84,11 @@ Exempel: Säljaren listar på Amazon, varan skickas från Kina till tysk konsume
 ### Scenario F: Direktleverans där säljaren har VAT-nr i avgångslandet
 Exempel: Svensk säljare har även registrerat sig i Polen (lokal momsreg). Leverantör i Polen, kund i Tyskland.
 
-- Genom att meddela PL-leverantören sitt **polska** VAT-nr triggar säljaren undantaget i 6 kap. 16 § ML (Quick Fixes).
+- Genom att meddela PL-leverantören sitt **polska** VAT-nr triggar säljaren undantaget i 6 kap. 15 § ML (Quick Fixes), när det är säljaren som sänder varan eller låter sända den (16 §).
 - Transporten hänförs till leveransen *från* säljaren (mellanhanden).
 - PL-leverantör fakturerar med polsk inhemsk moms (säljaren har polskt VAT-nr, ses som inhemsk B2B-omsättning).
 - Säljaren gör momsfri unionsintern leverans från PL till DE (eller distansförsäljning DE-konsument via OSS): kräver alltid bevisad transport och VIES-koll om B2B.
-- Säljarens polska momsregistrering ger avdragsrätt för polsk ingående moms via polsk momsdeklaration eller 13:e direktivet.
+- Polsk ingående moms dras av i den polska momsdeklarationen om säljaren måste vara registrerad där för annat än OSS-försäljningen (art. 369j i direktiv 2006/112/EG). Annars ansöker säljaren om återbetalning från Polen i Skatteverkets elektroniska portal (22 kap. 71-72 §§ ML, direktiv 2008/9/EG), inte enligt 13:e direktivet.
 
 ## Bevisning och dokumentation
 - **Transport-bevis** vid momsfri EU-B2B-leverans: CMR, fraktsedel, leveransbevis från kund (Quick Fixes-kravet enligt art. 45a genomförandeförordning 282/2011: två oberoende handlingar).

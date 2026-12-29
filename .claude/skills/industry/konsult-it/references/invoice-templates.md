@@ -123,7 +123,7 @@ Mottagaren bokar fakturan på **2972 Förutbetalda intäkter** (kreditsida) vid 
 
 3. **Microsoft Ireland vs Microsoft US.** Olika kundavtal får olika faktureringsentiteter. Kontrollera fakturafoten varje månad: kan bytas vid avtalsändring.
 
-4. **OSS-tröskeln gäller summan av varor + TBE-tjänster B2C inom EU.** Lätt att missa när man säljer både SaaS B2C och fysiska varor.
+4. **OSS-tröskeln gäller summan av varor som skickas från Sverige + TBE-tjänster B2C inom EU.** Lätt att missa när man säljer både SaaS B2C och fysiska varor.
 
 5. **Reverse charge-text på engelska räcker.** Säljarens hemspråk är inte tvingande (ML 17 kap), men dubbeltext minskar tolkningsproblem.
 

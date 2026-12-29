@@ -101,6 +101,7 @@ import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { createJournalEntry, findFiscalPeriod, reverseEntry } from '@/lib/bookkeeping/engine'
 import { correctEntry } from '@/lib/core/bookkeeping/storno-service'
 import { BookkeepingDatabaseError, K3TransitionCorrectionOwnFlowError, TargetPeriodClosedError } from '@/lib/bookkeeping/errors'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 
 function makePendingOp(overrides: Partial<PendingOperation>): PendingOperation {
@@ -1147,6 +1148,35 @@ const UNBOOKED_ITEM = { created_journal_entry_id: null, created_supplier_invoice
     expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
   })
 
+  it('inbox-direct: refuses an underlag booked on the account that paid it, before posting', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null })
+    enqueue({ data: UNBOOKED_ITEM, error: null }) // inbox item read before posting
+    enqueue({ data: null, error: null }) // dispatcher's reject update
+
+    const op = makePendingOp({
+      params: {
+        entry_date: '2026-05-12',
+        description: 'Kvitto betalt privat',
+        fiscal_period_id: 'fp-1',
+        inbox_item_id: 'inbox-1',
+        document_id: 'doc-1',
+        lines: [
+          { account_number: '2018', debit_amount: 800, credit_amount: 0 },
+          { account_number: '2641', debit_amount: 200, credit_amount: 0 },
+          { account_number: '2018', debit_amount: 0, credit_amount: 1000 },
+        ],
+      },
+    })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).toBe('failed')
+    expect(result.http_status).toBe(400)
+    expect(result.code).toBe('INBOX_BOOK_ON_PAYING_ACCOUNT')
+    expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
+  })
+
   it('inbox-direct: refuses with 409 before posting when the item is already booked (accounted#14)', async () => {
     // Staging checked the item, but another booking landed before approval:
     // approving this op used to post a second verifikat for the same underlag.
@@ -2078,14 +2108,16 @@ describe('commitPendingOperation: correct_entry', () => {
 
     expect(result.status).toBe('failed')
     expect(result.operation_status).toBe('rejected')
-    expect(result.error).toMatch(/closed/)
+    expect(result.code).toBe('TARGET_PERIOD_CLOSED')
+    expect(result.error).toBe(getErrorEntry('TARGET_PERIOD_CLOSED')!.message_sv)
+    expect(result.data?.message_en).toMatch(/closed/)
   })
 
   // The K3 transition's verifikat in its open year, staged before the
   // refusal or its year reopened since: correctEntry refuses it before
   // anything is written (own-correction-flow.ts), and the approval answers
-  // it as the typed refusal it is (a 400 with its sentence, as every typed
-  // bookkeeping refusal here), not a 500 executor failure.
+  // it as the typed refusal it is (its code, status and sentences), not a 500
+  // executor failure.
   it("rejects the operation as a typed refusal when correctEntry refuses the K3 transition's verifikat", async () => {
     vi.mocked(correctEntry).mockRejectedValueOnce(new K3TransitionCorrectionOwnFlowError('je-original'))
     const { supabase, enqueue } = createQueuedMockSupabase()
@@ -2108,8 +2140,10 @@ describe('commitPendingOperation: correct_entry', () => {
 
     expect(result.status).toBe('failed')
     expect(result.operation_status).toBe('rejected')
-    expect(result.http_status).toBe(400)
-    expect(result.error).toMatch(/transition to K3: reverse it/)
+    const refusal = new K3TransitionCorrectionOwnFlowError('je-original')
+    expect(result.code).toBe(refusal.code)
+    expect(result.http_status).toBe(getErrorEntry(refusal.code)!.httpStatus)
+    expect(result.data?.message_en).toMatch(/transition to K3: reverse it/)
     expect(mockCorrectedBankLink).not.toHaveBeenCalled()
   })
 

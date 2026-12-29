@@ -388,6 +388,7 @@ async function writeSourceRateLink(
       .update({
         journal_entry_id: entryId,
         status: 'sent',
+        ore_rounding: false,
         exchange_rate: values.exchangeRate,
         exchange_rate_date: values.exchangeRateDate,
         total_sek: values.totalSek,
@@ -904,7 +905,7 @@ export async function linkMigratedRegistrationVouchers(
       : issuesDraft
       ? await supabase
           .from('invoices')
-          .update({ journal_entry_id: entryId, status: 'sent' })
+          .update({ journal_entry_id: entryId, status: 'sent', ore_rounding: false })
           .eq('id', input.invoiceId)
           .eq('company_id', companyId)
           .is('journal_entry_id', null)

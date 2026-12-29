@@ -21,6 +21,8 @@ import { EditorEmailPreview, type EmailTextOverride } from './EditorEmailPreview
 import { EditorStatusLine } from './EditorStatusLine'
 import { EditorSection } from './EditorSection'
 import { SendConfirmDialog, type ConfirmVoucher } from './SendConfirmDialog'
+import { NoMailDomainsNotice } from '@/components/invoices/NoMailDomainsNotice'
+import { EditCustomerDialog } from '@/components/customers/EditCustomerDialog'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import type { InvoiceAttachmentFile } from '@/components/invoices/InvoiceAttachmentsSection'
 import { offersInvoiceAttachments } from '@/lib/invoices/invoice-attachment-limits'
@@ -40,13 +42,15 @@ import { resolveSendLabel } from '@/lib/invoices/editor/primary-action'
 import { DIGITAL_MAILBOX_PROVIDER_NAMES } from '@/lib/digital-mailboxes/sending-status'
 import { resolveEditorStatusLine } from '@/lib/invoices/editor/status-line'
 import { proposeCreditNoteSendLines } from '@/lib/invoices/editor/voucher-preview'
-import { creditPreviewIssueOre } from '@/lib/bookkeeping/ledger-carried-sek'
+import { creditPreviewIssueOre, invoiceHeldOre } from '@/lib/bookkeeping/ledger-carried-sek'
+import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
 import { persistAndSend } from '@/lib/invoices/editor/send-sequence'
 import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
 import { creditedAmount, creditNoteNumber, creditNoteOriginalReference } from '@/lib/invoices/build-credit-note'
 import { buildCreditNoteItem } from '@/lib/invoices/build-credit-note-item'
 import {
   creditedByRow,
+  creditedOreRounding,
   hasUnlinkedCreditNote,
   partialCreditLedgerRefusal,
   partialCreditNoteLines,
@@ -56,6 +60,7 @@ import {
   quantityLeftToCredit,
   readEarlierCreditNotes,
   sameQuantity,
+  takesLastOfInvoice,
   unfinishedPartialCredit,
   type EarlierCreditNote,
   type PartialCreditLine,
@@ -66,7 +71,7 @@ import { RowNumberInput } from '@/components/invoices/RowNumberInput'
 import { rowNumberText } from '@/lib/invoices/editor/row-number'
 import { creditBooksOriginalFirst, creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
 import { isEntityType } from '@/lib/company/entity-type'
-import { EMAIL_PATTERN, parseInvoiceRecipientText } from '@/lib/invoices/email-recipients'
+import { EMAIL_PATTERN, parseInvoiceRecipientText, resolveInvoiceEmailRecipients } from '@/lib/invoices/email-recipients'
 import { hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
@@ -95,7 +100,6 @@ const PARTIAL_BLOCK_KEYS = {
   rot_rut: 'partial_blocked_rot_rut',
   accrual: 'partial_blocked_accrual',
   cash_method_unpaid: 'partial_blocked_cash_method_unpaid',
-  ore_rounding_booked: 'partial_blocked_ore_rounding_booked',
   lines_not_header: 'partial_blocked_lines_not_header',
   negative_rows: 'partial_blocked_negative_rows',
   unlinked_credit_note: 'partial_blocked_unlinked_credit_note',
@@ -156,6 +160,9 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   // A create or send that failed with nothing saved says so in the confirm's footer (DialogFailure).
   const [confirmFailure, setConfirmFailure] = useDialogFailure(confirmIntent !== null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isEditCustomerOpen, setIsEditCustomerOpen] = useState(false)
+  // The preview prints the customer's card: bumped when it is saved from here.
+  const [previewRefreshKey, setPreviewRefreshKey] = useState(0)
   // Bilagor picked in the confirm (#79): linked once the send has created the credit note.
   const [stagedAttachments, setStagedAttachments] = useState<InvoiceAttachmentFile[]>([])
   // A begäran om utbetalning that carries the invoice (rot, rut, grön teknik):
@@ -253,7 +260,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
     if (!invoice || !company?.id || !companySettings || pureRefusal) return
     let cancelled = false
     const invoiceId = invoice.id
-    void partialCreditLedgerRefusal(supabase, company.id, invoice, { booksOriginalFirst }).then(
+    void partialCreditLedgerRefusal(supabase, company.id, invoice).then(
       (refusal) => {
         if (!cancelled) setLedgerRefusal({ invoiceId, reason: refusal?.details.reason ?? null })
       },
@@ -266,7 +273,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
     return () => {
       cancelled = true
     }
-  }, [supabase, invoice, company?.id, companySettings, pureRefusal, booksOriginalFirst])
+  }, [supabase, invoice, company?.id, companySettings, pureRefusal])
   const activeCreditNotes = earlierCreditNotes.filter(isActiveCreditNote)
   // Company settings that never come (a failed read) leave the whole
   // invoice to credit, as before: kontantmetoden cannot be ruled out.
@@ -302,15 +309,40 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   const chosenLines: PartialCreditLine[] = productItems
     .filter((item) => quantityOf(item) > 0)
     .map((item) => ({ line_id: item.id, quantity: quantityOf(item) }))
-  const plan =
-    invoice && partial && quantitiesValid
-      ? planPartialCredit(
-          invoice,
-          chosenLines,
-          earlierCreditNotes.filter((note) => note.id !== unfinished?.id),
-        )
-      : null
+  const otherCreditNotes = earlierCreditNotes.filter((note) => note.id !== unfinished?.id)
+  const plan = invoice && partial && quantitiesValid ? planPartialCredit(invoice, chosenLines, otherCreditNotes) : null
   const okPlan = plan?.ok ? plan : null
+  // The öresavrundning this part takes back from the invoice: what the books
+  // still hold of it (invoiceHeldOre), when it credits the last of the
+  // invoice. undefined while they are read, null when it takes none. One
+  // already sent keeps what it was printed with. Preview only: the credit
+  // reads the books again when it is written and when it is issued.
+  const alreadySent = !!unfinished && unfinished.status !== 'draft'
+  const takesLast = !!invoice && !!okPlan && !alreadySent && takesLastOfInvoice(invoice, okPlan.total, otherCreditNotes)
+  const [heldOre, setHeldOre] = useState<{ invoiceId: string; ore: number } | null>(null)
+  useEffect(() => {
+    if (!takesLast || !invoice || !company?.id) return
+    let cancelled = false
+    const invoiceId = invoice.id
+    void invoiceHeldOre(supabase, company.id, invoice, { booksFirst: booksOriginalFirst, company: companySettings }).then(
+      (ore) => {
+        if (!cancelled) setHeldOre({ invoiceId, ore })
+      },
+      () => {
+        if (!cancelled) setHeldOre({ invoiceId, ore: 0 })
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [supabase, takesLast, invoice, company?.id, booksOriginalFirst, companySettings])
+  const takenOre = alreadySent
+    ? (unfinished.credited_ore_rounding ?? null)
+    : !takesLast
+      ? null
+      : heldOre?.invoiceId === invoice.id
+        ? creditedOreRounding(okPlan.total, heldOre.ore)
+        : undefined
   // What stops this credit, said under the rows; null when it can go.
   function describePartialProblem(): string | null {
     if (!partial) return null
@@ -332,8 +364,9 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
     }
   }
   const partialProblem = describePartialProblem()
-  // Until it is known whether a part can be credited, nothing is previewed or sent.
-  const creditReady = partialBlock !== undefined && partialProblem === null && !nothingMore
+  // Until it is known whether a part can be credited, and with which
+  // öresavrundning, nothing is previewed or sent.
+  const creditReady = partialBlock !== undefined && takenOre !== undefined && partialProblem === null && !nothingMore
   const creditNumber = originalNumber
     ? partial
       ? (unfinished?.invoice_number ?? partialCreditNoteNumber(originalNumber, earlierCreditNotes.length + 1))
@@ -359,12 +392,12 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
           email_body: emailOverride?.body ?? null,
         })
       : null
-  const pdf = useInvoicePdfPreview(previewBody)
-  // The full credit mirrors the öresavrundning the original's issue booked,
-  // or will book when the credit books it first (creditPreviewIssueOre).
-  // Preview only: the credit decides again when it books. null while the
-  // ledger is read, so the confirm never shows the exact-total reversal as
-  // the one that books before the answer is in.
+  const pdf = useInvoicePdfPreview(previewBody, previewRefreshKey)
+  // The credit of the whole invoice mirrors the öresavrundning the original's
+  // issue booked, or will book when the credit books it first
+  // (creditPreviewIssueOre). Preview only: the credit decides again when it
+  // books. null while the ledger is read, so the confirm never shows the
+  // exact-total reversal as the one that books before the answer is in.
   const [issueOre, setIssueOre] = useState<{ invoiceId: string; ore: number } | null>(null)
   useEffect(() => {
     if (!invoice || !company?.id || !books) return
@@ -600,6 +633,12 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   const originalItems = new Map(items.map((item) => [item.id, item]))
   const creditSubtotal = partial ? creditedAmount(okPlan?.subtotal ?? 0) : creditedAmount(invoice.subtotal)
   const creditTotal = partial ? creditedAmount(okPlan?.total ?? 0) : creditedAmount(invoice.total)
+  // As the credit note prints it: a credit of the whole invoice rounds as the
+  // invoice did, a part takes back the öresavrundning only as the last one.
+  const shownTotal = getDisplayTotal(
+    { total: creditTotal, currency, ore_rounding: partial ? false : invoice.ore_rounding, credited_ore_rounding: takenOre },
+    companySettings,
+  )
   const productCount = items.filter((item) => item.line_type !== 'text').length
   const today = todayIsoStockholm()
   const vatByRate = new Map<number, { base: number; vat: number }>()
@@ -681,7 +720,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
     confirmRows.push({ label: tShell('confirm_row_channel'), value: tShell('confirm_channel_manual') })
   }
   confirmRows.push({ label: tShell('confirm_row_number'), value: creditNumber ?? '' })
-  confirmRows.push({ label: t('to_credit'), value: formatCurrency(creditTotal, currency) })
+  confirmRows.push({ label: t('to_credit'), value: formatCurrency(shownTotal.displayed, currency) })
   if (confirmChannel && booksOriginalFirst) {
     confirmRows.push({
       label: t('confirm_row_original'),
@@ -698,22 +737,21 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
       // No legal form, no proposal: the accounts depend on it, and a guess
       // would show a reversal that is not the one booked.
       const entityType = companySettings?.entity_type ?? company?.entity_type
-      // A credit of part of the invoice reverses its exact amounts: no
-      // öresavrundning to wait for.
-      const oreKnown = partial || resolvedIssueOre !== null
-      const lines = isEntityType(entityType) && oreKnown
+      // A part books the öresavrundning it prints (takenOre).
+      const mirroredOre = partial ? -(takenOre ?? 0) : resolvedIssueOre
+      const lines = isEntityType(entityType) && mirroredOre !== null
         ? proposeCreditNoteSendLines(
             { ...invoice, customer: invoice.customer ?? undefined },
             {
               entityType,
               today,
-              issueOre: resolvedIssueOre ?? 0,
+              issueOre: mirroredOre,
               ...(partial && okPlan && creditNumber ? { partial: { plan: okPlan, invoiceNumber: creditNumber } } : {}),
             },
           )
         : []
       confirmVoucher =
-        isEntityType(entityType) && !oreKnown
+        isEntityType(entityType) && mirroredOre === null
           ? { kind: 'note', text: tShell('preview_loading') }
           : lines.length > 0
             ? {
@@ -911,6 +949,12 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
                       <dd className="text-right">{formatCurrency(line.amount, currency)}</dd>
                     </div>
                   ))}
+                {shownTotal.applies && (
+                  <>
+                    <dt className="text-muted-foreground">{t('ore_rounding')}</dt>
+                    <dd className="text-right">{formatCurrency(shownTotal.roundingDelta, currency)}</dd>
+                  </>
+                )}
                 {currency !== 'SEK' && invoice.total_sek ? (
                   <>
                     <dt className="text-muted-foreground">{t('in_sek', { rate: invoice.exchange_rate ?? 1 })}</dt>
@@ -920,7 +964,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
                 {/* One row spanning both columns: an unbroken rule above the total. */}
                 <div className="col-span-2 mt-2 flex items-baseline justify-between gap-6 border-t-hairline pt-2 font-display text-xl">
                   <dt>{t('to_credit')}</dt>
-                  <dd className="text-right">{formatCurrency(creditTotal, currency)}</dd>
+                  <dd className="text-right">{formatCurrency(shownTotal.displayed, currency)}</dd>
                 </div>
               </dl>
 
@@ -970,6 +1014,29 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
             ? { kind: 'staged', files: stagedAttachments, onChange: setStagedAttachments }
             : null
         }
+        extra={
+          confirmChannel && customer ? (
+            <NoMailDomainsNotice
+              recipients={resolveInvoiceEmailRecipients({
+                to: customer.email ?? '',
+                configuredCc: companySettings?.invoice_email_cc_addresses,
+                configuredBcc: companySettings?.invoice_email_bcc_addresses,
+                customerCc: customer.invoice_email_cc_addresses,
+                customerBcc: customer.invoice_email_bcc_addresses,
+                additionalCc: isCompanyAdmin ? extraCc : [],
+              })}
+              byHand={confirmChannel !== 'email'}
+              onOpenCustomer={
+                isSubmitting
+                  ? undefined
+                  : () => {
+                      setConfirmIntent(null)
+                      setIsEditCustomerOpen(true)
+                    }
+              }
+            />
+          ) : null
+        }
         confirmLabel={confirmLabel}
         confirmDisabled={!canWrite || !creditReady || (confirmChannel === 'email' && isCompanyAdmin && extraCcError !== null)}
         busy={isSubmitting}
@@ -979,6 +1046,19 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
           else if (confirmIntent?.kind === 'send') void send(confirmIntent.channel)
         }}
       />
+
+      {/* The customer's card over the credit note: the quantities and the reason stay. */}
+      {customer && (
+        <EditCustomerDialog
+          customerId={customer.id}
+          open={isEditCustomerOpen}
+          onOpenChange={setIsEditCustomerOpen}
+          onSaved={(saved) => {
+            setInvoice((current) => current && { ...current, customer: saved })
+            setPreviewRefreshKey((key) => key + 1)
+          }}
+        />
+      )}
     </>
   )
 }

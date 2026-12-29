@@ -297,6 +297,7 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/arsredovisning/narrative', (
     enqueue({ data: null }) // no registrerad submission
     const missing = Object.assign(new Error("Could not find the 'flerarsoversikt_tkr' column"), { code: 'PGRST204' })
     enqueue({ error: missing })
+    enqueue({ error: missing }) // without flerarsoversikt_years
     enqueue({ error: missing }) // without comparison_figures
     enqueue({ error: missing }) // without previous_year_equity_movements
     enqueue({ data: { ...narrativeRow, description: 'Ny text.' } }) // upsert without the column
@@ -307,9 +308,126 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/arsredovisning/narrative', (
     expect(status).toBe(200)
     expect(body.data.description).toBe('Ny text.')
     const writes = findCalls('arsredovisning_narratives', 'upsert').map((args) => args[0])
-    expect(writes).toHaveLength(4)
-    expect(writes[3]).toMatchObject({ description: 'Ny text.' })
-    expect(writes[3]).not.toHaveProperty('flerarsoversikt_tkr')
+    expect(writes).toHaveLength(5)
+    expect(writes[4]).toMatchObject({ description: 'Ny text.' })
+    expect(writes[4]).not.toHaveProperty('flerarsoversikt_tkr')
+  })
+
+  describe('the years of the flerårsöversikt typed in by hand', () => {
+    const year = (period_start: string, figures: Record<string, unknown> = {}) => ({
+      period_start,
+      net_revenue: 1_234_567,
+      result_after_financial: -48_210,
+      soliditet_pct: 41.5,
+      ...figures,
+    })
+    const Y2023 = year('2023-01-01')
+    const Y2022 = year('2022-01-01')
+    /** The report of 2025 with 2024 in the books and nothing before it. */
+    const reportOf2025 = (accounting_framework: 'k2' | 'k3' = 'k2') =>
+      vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({
+        report: {
+          accounting_framework,
+          fiscal_period: { id: PERIOD_1, name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+        },
+        overview_years: {
+          missing: [],
+          previous_year_missing: false,
+          unplaced: [],
+          recorded: [
+            { id: 'fp-2024', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31', has_figures: true, first: false },
+          ],
+        },
+      } as never)
+
+    it('returns 400 for a year that is not whole, or holds a figure the table cannot print, and reads no report', async () => {
+      const { soliditet_pct: _missing, ...half } = Y2023
+      for (const years of [
+        { '2023-12-31': half },
+        { '2023-12-31': { ...Y2023, soliditet_pct: null } },
+        { '2023-12-31': { ...Y2023, net_revenue: 1_234_567.5 } },
+        { '2023-12-31': { ...Y2023, soliditet_pct: 41.55 } },
+        { '2023-12-31': { ...Y2023, soliditet_pct: 100.1 } },
+        { '2023-12-31': { ...Y2023, balance_sheet_total: -1 } },
+        { '2023-12-31': { ...Y2023, comment: 'x' } },
+        { '2023-12-31': year('2023-02-30') },
+        { '2023-01-01': year('2023-12-31') },
+        { '2023': Y2023 },
+        { '2023-02-30': year('2022-01-01') },
+        [Y2023],
+      ]) {
+        const { calls } = setupSupabase()
+        expect((await POST(postReq({ flerarsoversikt_years: years }), idParams)).status).toBe(400)
+        expect(calls.filter((call) => call.table === 'arsredovisning_narratives')).toEqual([])
+      }
+      expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
+    })
+
+    it('returns 400 with the rule for a year the flerårsöversikt is not missing, and writes nothing', async () => {
+      for (const [years, details, framework] of [
+        [{ '2024-12-31': year('2024-01-01') }, { rule: 'not_the_missing_year', expected: { period_end: '2023-12-31' } }],
+        [{ '2022-12-31': Y2022 }, { rule: 'not_the_missing_year', expected: { period_end: '2023-12-31' } }],
+        [{ '2023-12-31': Y2023, '2022-12-31': year('2021-06-01') }, { rule: 'exceeds_18_months' }],
+        [{ '2023-12-31': Y2023 }, { rule: 'balance_sheet_total_missing' }, 'k3'],
+      ] as const) {
+        const { enqueue, findCall } = setupSupabase()
+        reportOf2025(framework)
+        enqueue({ data: { id: PERIOD_1 } }) // fiscal_periods ownership check
+        enqueue({ data: null }) // no registrerad submission
+        enqueue({ data: narrativeRow }) // the years stated before
+        const { status, body } = await parseJsonResponse<{ error: { code: string; details: unknown } }>(
+          await POST(postReq({ flerarsoversikt_years: years }), idParams),
+        )
+        expect(status).toBe(400)
+        expect(body.error.code).toBe('VALIDATION_ERROR')
+        expect(body.error.details).toMatchObject({ field: 'flerarsoversikt_years', ...details })
+        expect(findCall('arsredovisning_narratives', 'update')).toBeUndefined()
+      }
+    })
+
+    it('saves the year sent and leaves the one stated before, which a page opened earlier may not show', async () => {
+      const { enqueue, findCall } = setupSupabase()
+      reportOf2025()
+      const stored = { ...narrativeRow, flerarsoversikt_years: { '2023-12-31': Y2023 } }
+      enqueue({ data: { id: PERIOD_1 } }) // fiscal_periods ownership check
+      enqueue({ data: null }) // no registrerad submission
+      enqueue({ data: stored }) // the years stated before, for the check
+      enqueue({ data: stored }) // the row the save merges into
+      enqueue({ data: { ...stored, flerarsoversikt_years: { '2023-12-31': Y2023, '2022-12-31': Y2022 } } }) // update
+      enqueue({ data: null }) // clear narrative confirmation
+      const res = await POST(postReq({ flerarsoversikt_years: { '2022-12-31': Y2022 } }), idParams)
+      expect(res.status).toBe(200)
+      expect(findCall('arsredovisning_narratives', 'update')?.[0]).toMatchObject({
+        flerarsoversikt_years: { '2023-12-31': Y2023, '2022-12-31': Y2022 },
+      })
+      // What is typed is approved with the texts: the save takes the confirmation back.
+      expect(findCall('annual_report_profiles', 'update')?.[0]).toEqual({ narrative_confirmed_at: null })
+    })
+
+    it('takes away one year or all of them without a check: that states nothing', async () => {
+      const stored = { ...narrativeRow, flerarsoversikt_years: { '2023-12-31': Y2023, '2022-12-31': Y2022 } }
+      for (const [sent, left] of [
+        [{ '2022-12-31': null }, { '2023-12-31': Y2023 }],
+        [null, {}],
+      ] as const) {
+        const { enqueue, findCall } = setupSupabase()
+        enqueue({ data: { id: PERIOD_1 } }) // fiscal_periods ownership check
+        enqueue({ data: null }) // no registrerad submission
+        enqueue({ data: stored }) // the row the save merges into
+        enqueue({ data: { ...stored, flerarsoversikt_years: left } }) // update
+        enqueue({ data: null }) // clear narrative confirmation
+        expect((await POST(postReq({ flerarsoversikt_years: sent }), idParams)).status).toBe(200)
+        expect((findCall('arsredovisning_narratives', 'update')?.[0] as { flerarsoversikt_years: unknown }).flerarsoversikt_years).toEqual(left)
+      }
+      expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
+    })
+
+    it('refuses them once the årsredovisning is registered at Bolagsverket', async () => {
+      const { enqueue } = setupSupabase()
+      enqueue({ data: { id: PERIOD_1 } }) // fiscal_periods ownership check
+      enqueue({ data: { id: 'submission-1' } }) // registrerad submission exists
+      expect((await POST(postReq({ flerarsoversikt_years: { '2023-12-31': Y2023 } }), idParams)).status).toBe(409)
+    })
   })
 
   it('returns 400 when the payload contains an unknown field', async () => {

@@ -22,6 +22,7 @@ import { SettingsSelect } from '@/components/settings/SettingsRows'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
+import { BUTTON_LABEL_CLASS } from '@/components/transactions/list-widths'
 import { parseAmountInput, parseDecimalInput } from '@/lib/money'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { CAPITAL_CHANGE_KINDS, DIVIDEND_LIABILITY_ACCOUNT, FONDEMISSION_SOURCE_ACCOUNTS, MINSKNING_PURPOSES } from '@/lib/bolaget/capital/types'
@@ -739,7 +740,7 @@ export function CapitalEvents() {
             description={ku31 && ku31.ledger_payouts.length > 0 ? t('dividends_empty_ledger_body', { count: ku31.ledger_payouts.length, year: ku31.income_year }) : t('dividends_empty_body')}
           />
         ) : (
-          <div className={cn(LIST_BLEED_CLASS, 'overflow-x-auto')}>
+          <div className={cn(LIST_BLEED_CLASS, '@container overflow-x-auto')}>
 <table className="stagger-enter w-full border-collapse text-[13px]">
             <thead>
               <tr>
@@ -778,7 +779,9 @@ export function CapitalEvents() {
                         {/* One recorded from the ledger and saved by half is booked already: it is cancelled and recorded again. */}
                         {d.origin === 'ledger' ? null : (
                           <Button variant="row" onClick={() => { setPreview(null); setAction({ kind: 'book', dividend: d, form: { prudence_confirmed: d.prudence_confirmed ? 'true' : '' } }) }}>
-                            {t('book_action')}
+                            {/* It opens the booking to look through, so never a bare Bokför. */}
+                            <span className={BUTTON_LABEL_CLASS.normal.short}>{t('review_action')}</span>
+                            <span className={BUTTON_LABEL_CLASS.normal.whole}>{t('review_and_book_action')}</span>
                           </Button>
                         )}
                         {/* One whose booking is unfinished may have been booked since the page was read: previewed like a booked one. */}

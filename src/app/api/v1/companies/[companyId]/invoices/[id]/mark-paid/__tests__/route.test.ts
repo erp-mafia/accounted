@@ -279,10 +279,18 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
     // ...and external_invoice_number: the only number a self-billed invoice
     // has, and what its payment verifikat names.
     expect(String(invoiceSelects[0].args[0])).toContain('external_invoice_number')
+    // ...and ore_rounding: without the invoice's own choice the payment is
+    // rounded by the company's setting, whatever the invoice prints.
+    expect(String(invoiceSelects[0].args[0])).toContain('ore_rounding')
+    // ...and deduction_reclaimed_total: with the deduction alone, a part-paid
+    // invoice whose deduction was refused looks as if nothing had been paid.
+    expect(String(invoiceSelects[0].args[0])).toContain('deduction_reclaimed_total')
     // Response select (the update's .select) keeps the public contract unchanged.
     expect(String(invoiceSelects[1].args[0])).not.toContain('journal_entry_id')
     expect(String(invoiceSelects[1].args[0])).not.toContain('deduction_total')
     expect(String(invoiceSelects[1].args[0])).not.toContain('external_invoice_number')
+    expect(String(invoiceSelects[1].args[0])).not.toContain('ore_rounding')
+    expect(String(invoiceSelects[1].args[0])).not.toContain('deduction_reclaimed_total')
   })
 
   it('clears AR (payment entry) when a cash-method company pays an invoice booked at send', async () => {
@@ -1770,9 +1778,10 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid: the shared s
   it.each([
     ['a dry run', true],
     ['a commit whose re-read failed', false],
-  ])("keeps the customer's number of a self-billed invoice out of the answer to %s", async (_answer, dryRun) => {
+  ])("keeps the customer's number of a self-billed invoice, the öresavrundning and a refused deduction out of the answer to %s", async (_answer, dryRun) => {
     const selfBilled = {
       ...SENT_INVOICE, invoice_number: null, external_invoice_number: 'S2263', is_self_billed: true, journal_entry_id: 'je-sale',
+      ore_rounding: true, deduction_reclaimed_total: 0,
     }
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
@@ -1802,6 +1811,8 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid: the shared s
     const answer = dryRun ? data.preview : data
     expect(answer).toMatchObject({ id: INVOICE_ID, status: 'paid' })
     expect(answer).not.toHaveProperty('external_invoice_number')
+    expect(answer).not.toHaveProperty('ore_rounding')
+    expect(answer).not.toHaveProperty('deduction_reclaimed_total')
   })
 
   it('answers with the invoice as stored after the payment', async () => {

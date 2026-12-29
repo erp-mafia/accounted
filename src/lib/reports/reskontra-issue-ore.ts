@@ -12,13 +12,16 @@
  * the customer's part is open: a part payment clears its own amount and the
  * settlement of the rest clears what 151x carries, öre and all
  * (bookedOreRounding in every payment door), after which nothing is added.
+ * A credit of part of the invoice takes its own amount off too, so the rest a
+ * payment settles is what those credits left (creditOffWithoutOre).
  *
  * Invoices issued before, imported ones booked at the exact total, and every
  * ROT/RUT invoice (issueBookedOre) have no öre counted here and read as they
  * always did. Which ones booked it is a fact of their own verifikat
  * (fetchIssueBookedFacts); only a SEK document with öre in its total can have
- * one, so only those are read, and the invoices a credit note's verifikat paid
- * (creditNoteCreditUsed reads theirs).
+ * one, or a credit note that took its original's back, so only those are read,
+ * and the invoices a credit note's verifikat paid (creditNoteCreditUsed reads
+ * theirs).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
@@ -54,6 +57,8 @@ export async function fetchReskontraIssueOre(
   const ids = rows.filter((row) => row.journal_entry_id && hasOreToRound(row)).map((row) => row.id)
   for (const row of rows) {
     if (!isCreditNoteDocument(row) || !isKronorCurrency(row.currency)) continue
+    // Whole kronor or not: the last credit of an invoice books that invoice's öre.
+    if (row.journal_entry_id) ids.push(row.id)
     for (const link of row.credit_links ?? []) {
       if (isKronorCurrency(link.currency)) ids.push(link.invoice_id)
     }
@@ -62,18 +67,42 @@ export async function fetchReskontraIssueOre(
 }
 
 /**
+ * What the credit notes that booked no öre still take off the invoice each of
+ * them credits, positive, keyed by the invoice's id. `outstanding` is each
+ * row's open amount (its total less what was paid, live or as of a date),
+ * `creditedInvoiceOf` fetchCreditedInvoiceIds, `issueOre`
+ * fetchReskontraIssueOre. The one that took the öre back is left out: it
+ * carries them on its own row.
+ */
+export function creditOffWithoutOre(
+  outstanding: ReadonlyMap<string, number>,
+  creditedInvoiceOf: ReadonlyMap<string, string>,
+  issueOre: ReadonlyMap<string, unknown>,
+): Map<string, number> {
+  const off = new Map<string, number>()
+  for (const [noteId, invoiceId] of creditedInvoiceOf) {
+    const credit = -(outstanding.get(noteId) ?? 0)
+    if (issueOre.has(noteId) || !(credit > 0)) continue
+    off.set(invoiceId, roundOre((off.get(invoiceId) ?? 0) + credit))
+  }
+  return off
+}
+
+/**
  * A row's reskontra figure with the öre its issue booked, while the
  * customer's part is open. `receivable` is the figure the reskontra rules
  * give (Skatteverket's payouts taken off), `outstanding` the row's open
  * amount before them (its total less what was paid, live or as of a date),
- * `ore` its fetchReskontraIssueOre entry. A kreditfaktura's figures are
- * negative, and so is the öre it mirrored.
+ * `ore` its fetchReskontraIssueOre entry, `creditOff` its
+ * creditOffWithoutOre entry. A kreditfaktura's figures are negative, and so is
+ * the öre it mirrored.
  */
 export function withIssueOre(
   receivable: number,
   outstanding: number,
   row: Pick<IssueOreRow, 'total' | 'deduction_total' | 'deduction_reclaimed_total'>,
   ore: number | undefined,
+  creditOff = 0,
 ): number {
   if (!ore) return receivable
   const facts = {
@@ -82,7 +111,10 @@ export function withIssueOre(
     deduction_reclaimed_total: Number(row.deduction_reclaimed_total) || 0,
   }
   const share = invoiceCustomerShare(facts)
-  const customerOpen = invoiceCustomerOutstanding(facts, roundOre(facts.total - outstanding))
+  const paid = roundOre(facts.total - outstanding)
+  // What credits took off was not left to pay; without a payment nothing has
+  // settled the rest, and 151x carries the öre still.
+  const customerOpen = roundOre(invoiceCustomerOutstanding(facts, paid) - (paid === 0 ? 0 : creditOff))
   // Settled (or paid past it): the settlement cleared what 151x carried.
   if (customerOpen === 0 || Math.sign(customerOpen) !== Math.sign(share)) return receivable
   return roundOre(receivable + ore)

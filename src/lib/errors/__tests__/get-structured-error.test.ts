@@ -7,6 +7,7 @@ import { badArgument, codedRefusal } from '../refusal'
 import { userFacing } from '../user-facing'
 import { gatewayErrorMessage } from '@/lib/supabase/gateway-error-page'
 import { getErrorEntry } from '../structured-errors'
+import { PROPOSALS_PLACE } from '@/lib/pending-operations/proposals-place'
 import { getErrorMessage } from '../get-error-message'
 
 describe('getStructuredError', () => {
@@ -137,7 +138,7 @@ describe('getStructuredError', () => {
     )
     expect(result.code).toBe('INSUFFICIENT_SCOPE')
     expect(result.remediation?.description).toContain('"pending_operations:approve"')
-    expect(result.remediation?.description).toContain('Att göra > Att godkänna')
+    expect(result.remediation?.description).toContain(PROPOSALS_PLACE)
     expect(result.remediation?.description).toContain('connects again with Godkänn ticked')
     // Scopes cannot be added to an existing key, so the generic hint is wrong here.
     expect(result.remediation?.description).not.toContain('add it to the existing key')

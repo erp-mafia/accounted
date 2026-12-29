@@ -115,6 +115,7 @@ function queuePreview(over: {
   mock.enqueue({ data: over.policy ?? null, error: over.policyError ?? null }) // company_settings.salary_calculation_policy (day value)
   if (over.policyError) return
   mock.enqueue({ data: [] }) // employees paid idrottsersättning
+  mock.enqueue({ data: [] }) // employees with an A1 certificate
   mock.enqueue({ data: [] }) // payslips with an avgiftsunderlag of 0 kr
 }
 
@@ -571,9 +572,18 @@ describe('previewVacationYearClose: rörliga lönedelar under sammalöneregeln (
     over: { status?: string; breakdown?: unknown } = {},
   ) => ({
     employee_id: EMPLOYEE_ID,
+    avgifter_basis: 30000,
+    avgifter_category: 'standard',
+    avgifter_basis_override: null,
     calculation_breakdown: over.breakdown ?? SAMMALONE_BREAKDOWN,
     line_items: lines,
-    salary_run: { id: runId, payment_date: paymentDate, status: over.status ?? 'booked' },
+    salary_run: {
+      id: runId,
+      payment_date: paymentDate,
+      status: over.status ?? 'booked',
+      period_year: Number(paymentDate.slice(0, 4)),
+      period_month: Number(paymentDate.slice(5, 7)),
+    },
   })
 
   async function liabilityWith(payslips: Array<Record<string, unknown>>) {

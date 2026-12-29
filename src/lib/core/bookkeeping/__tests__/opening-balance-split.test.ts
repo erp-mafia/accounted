@@ -237,6 +237,100 @@ describe('fetchObjectClosingBalances', () => {
     })
     await expect(fetchObjectClosingBalances(rpcDown.client as never, 'co-1', 'fp')).rejects.toThrow(/timeout/)
   })
+
+  /**
+   * An IB verifikat the period does not point at is no movement of the year
+   * (findUnlinkedOpeningBalance), and the RPC counts it as one: it knows an IB
+   * only by the pointer. Its lines are taken out again where the reports say
+   * they restate a balance carried in. tests/tool-pg/object-closing-unlinked-
+   * opening-balance.tool.test.ts runs the same over a real database.
+   */
+  describe('a year whose IB verifikat its period does not point at', () => {
+    type Bag = Record<string, unknown>
+    const ibLine = (account: string, net: number, dimensions: Bag = {}) => ({
+      id: `line-${account}-${net}`,
+      journal_entry_id: 'ib-2026',
+      account_number: account,
+      debit_amount: Math.max(net, 0),
+      credit_amount: Math.max(-net, 0),
+      dimensions,
+    })
+    const unlinkedYear = (closing: unknown[], lines: unknown[], history: string[]) => {
+      const prior = { data: history.map((account) => ({ account_number: account, debit: 1, credit: 0 })) }
+      return makeClient({
+        dimensions: [{ data: [{ sie_dim_no: 6 }] }],
+        'rpc:compute_object_closing_balances': [{ data: closing }],
+        fiscal_periods: [{ data: { period_start: '2026-01-01', opening_balance_entry_id: null } }],
+        // The verifikat is found, read as booked in the year, and found again by the reports.
+        journal_entries: Array.from({ length: 3 }, () => ({ data: [{ id: 'ib-2026' }] })),
+        journal_entry_lines: Array.from({ length: 3 }, () => ({ data: lines })),
+        'rpc:compute_prior_opening_balances': [prior, prior],
+      })
+    }
+
+    it('counts the balance it restates once', async () => {
+      // 40 000 carried in, 40 000 restated, 5 000 booked in the year.
+      const { client } = unlinkedYear(
+        [{ account_number: '1470', dimensions: { '6': 'P1' }, net: 85_000 }],
+        [ibLine('1470', 40_000, { '1': 'K1', '6': 'P1' }), ibLine('2081', -40_000)],
+        ['1470', '2081'],
+      )
+      const result = await fetchObjectClosingBalances(client as never, 'co-1', 'fp-2026')
+      expect([...result]).toEqual([['1470', [{ dimensions: { '6': 'P1' }, amount: 45_000 }]]])
+    })
+
+    it('keeps the project on an account no earlier year has, which the verifikat opens', async () => {
+      const { client } = unlinkedYear(
+        [{ account_number: '1220', dimensions: { '6': 'P1' }, net: 3_000 }],
+        [ibLine('1220', 3_000, { '6': 'P1' }), ibLine('2081', -3_000)],
+        ['2081'],
+      )
+      const result = await fetchObjectClosingBalances(client as never, 'co-1', 'fp-2026')
+      expect([...result]).toEqual([['1220', [{ dimensions: { '6': 'P1' }, amount: 3_000 }]]])
+    })
+
+    it('drops a project the year settled, and brings back one the double count hid', async () => {
+      // P1: 8 000 carried in, restated and settled. P2: 5 000 carried in and
+      // restated, 10 000 taken out: the RPC sums it to zero and leaves it out.
+      const { client } = unlinkedYear(
+        [{ account_number: '1470', dimensions: { '6': 'P1' }, net: 8_000 }],
+        [ibLine('1470', 8_000, { '6': 'P1' }), ibLine('1470', 5_000, { '6': 'P2' }), ibLine('2081', -13_000)],
+        ['1470', '2081'],
+      )
+      const result = await fetchObjectClosingBalances(client as never, 'co-1', 'fp-2026')
+      expect([...result]).toEqual([['1470', [{ dimensions: { '6': 'P2' }, amount: -5_000 }]]])
+    })
+
+    it('changes nothing when the verifikat names no project', async () => {
+      const { client } = unlinkedYear(
+        [{ account_number: '1470', dimensions: { '6': 'P1' }, net: 45_000 }],
+        [ibLine('1470', 40_000, { '1': 'K1' }), ibLine('2081', -40_000)],
+        ['1470', '2081'],
+      )
+      const result = await fetchObjectClosingBalances(client as never, 'co-1', 'fp-2026')
+      expect([...result]).toEqual([['1470', [{ dimensions: { '6': 'P1' }, amount: 45_000 }]]])
+    })
+
+    it('takes the RPC at its word when the year points at its IB', async () => {
+      const { client } = makeClient({
+        dimensions: [{ data: [{ sie_dim_no: 6 }] }],
+        'rpc:compute_object_closing_balances': [{ data: [{ account_number: '1470', dimensions: { '6': 'P1' }, net: 45_000 }] }],
+        fiscal_periods: [{ data: { period_start: '2026-01-01', opening_balance_entry_id: 'ib-2026' } }],
+      })
+      const result = await fetchObjectClosingBalances(client as never, 'co-1', 'fp-2026')
+      expect([...result]).toEqual([['1470', [{ dimensions: { '6': 'P1' }, amount: 45_000 }]]])
+      expect(client.from).not.toHaveBeenCalledWith('journal_entries')
+    })
+
+    it('throws when the year cannot be read, rather than split on a balance that may be counted twice', async () => {
+      const { client } = makeClient({
+        dimensions: [{ data: [{ sie_dim_no: 6 }] }],
+        'rpc:compute_object_closing_balances': [{ data: [] }],
+        fiscal_periods: [{ error: { code: '57014', message: 'canceling statement due to statement timeout' } }],
+      })
+      await expect(fetchObjectClosingBalances(client as never, 'co-1', 'fp-2026')).rejects.toThrow()
+    })
+  })
 })
 
 describe('generateOpeningBalances: next year\'s IB split per project', () => {

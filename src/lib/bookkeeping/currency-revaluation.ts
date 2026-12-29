@@ -98,7 +98,10 @@ export interface CurrencyRevaluationPreviewWithExclusions extends CurrencyRevalu
    */
   unconvertedFx: UnconvertedFxItem[]
   unconvertedFxCount: number
-  /** Currencies with no Riksbanken observation for the closing date. */
+  /**
+   * Currencies with no Riksbanken rate of the closing date: none at all, or
+   * only an earlier day's while the closing date's own is still to come.
+   */
   missingClosingRates: MissingClosingRate[]
   /**
    * Foreign-currency cash accounts holding a balance that the valuation
@@ -449,7 +452,8 @@ export async function previewCurrencyRevaluation(
   const missingClosingRates: MissingClosingRate[] = []
   for (let i = 0; i < currencyList.length; i++) {
     const observed = fetched[i]
-    if (observed && Number.isFinite(observed.rate) && observed.rate > 0) {
+    // A provisional rate is another day's, never the closing date's.
+    if (observed && !observed.provisional && Number.isFinite(observed.rate) && observed.rate > 0) {
       rateMap.set(currencyList[i], observed.rate)
     } else {
       missingClosingRates.push({ currency: currencyList[i], date: closingDate })

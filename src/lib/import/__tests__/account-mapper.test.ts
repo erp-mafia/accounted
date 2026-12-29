@@ -7,6 +7,7 @@ import {
   suggestMappings,
   getMappingStats,
   applyMappingOverride,
+  mappingTargetsDiffer,
   mappingsToMap,
   isSystemAccount,
   resolveAccountMatch,
@@ -426,6 +427,27 @@ describe('applyMappingOverride', () => {
     const unchanged = updated.find((m) => m.sourceAccount === '9998')
     expect(unchanged?.targetAccount).toBe('')
     expect(unchanged?.confidence).toBe(0)
+  })
+})
+
+describe('mappingTargetsDiffer', () => {
+  const measured = suggestMappings(
+    [makeSIEAccount('1510', 'Kundfordringar'), makeSIEAccount('9999', 'Okänt konto')],
+    basAccounts
+  )
+
+  it('sees an account given another target, its first one, or none', () => {
+    expect(mappingTargetsDiffer(measured, measured)).toBe(false)
+    expect(mappingTargetsDiffer(measured, applyMappingOverride(measured, '1510', '', ''))).toBe(true)
+    expect(mappingTargetsDiffer(measured, applyMappingOverride(measured, '1510', '1930', 'Företagskonto'))).toBe(true)
+    expect(mappingTargetsDiffer(measured, applyMappingOverride(measured, '9999', '1930', 'Företagskonto'))).toBe(true)
+  })
+
+  it('ignores accounts only one of them names, and everything but the target', () => {
+    // Left out of the import, or added by another file of a batch.
+    expect(mappingTargetsDiffer(measured, measured.slice(0, 1))).toBe(false)
+    expect(mappingTargetsDiffer(measured.slice(0, 1), measured)).toBe(false)
+    expect(mappingTargetsDiffer(measured, applyMappingOverride(measured, '1510', '1510', 'Annat namn'))).toBe(false)
   })
 })
 

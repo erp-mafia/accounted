@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
-import { memoryLineWordsFrom, memoryRowLine, memoryRowText, memoryRowWho, type MemoryLineRow } from '../agent-memory-row'
+import { memoryLineWordsFrom, memoryRowLine, memoryRowPaymentBooked, memoryRowText, memoryRowWho, type MemoryLineRow } from '../agent-memory-row'
 
 const QUESTION = 'Leverantören drog 4 990 kr den 3 november. Vad har ändrats?'
 
@@ -70,6 +70,8 @@ const SAVED = '2026-08-07T12:00:00Z'
 const ANNA = { name: 'Anna Andersson', deleted: false }
 
 const lineRow = (overrides: Partial<MemoryLineRow> = {}): MemoryLineRow => ({
+  content: 'Hyresavtal löper till 2027.',
+  is_pinned: false,
   kind: 'fact',
   source: 'user_taught',
   client: null,
@@ -174,5 +176,28 @@ describe('memoryRowWho', () => {
     // A row written through MCP carries the client label, whatever its source.
     expect(memoryRowWho(lineRow({ client: 'cursor' }), svWords)).toBe('Cursor åt Anna Andersson')
     expect(memoryRowWho(lineRow({ created_by: null }), svWords)).toBeNull()
+  })
+})
+
+describe('an answer about a payment that is booked since', () => {
+  const answered = {
+    content: 'Vad var kortköpet? Svar: Hotell',
+    answered_question: { question: 'Vad var kortköpet?', answer: 'Hotell' },
+    payment_booked: true,
+  }
+
+  it('says that it is no longer used, and why', () => {
+    expect(memoryRowPaymentBooked(lineRow(answered))).toBe(true)
+    // Its question could not be read: the server's word stands.
+    expect(memoryRowPaymentBooked(lineRow({ ...answered, answered_question: null }))).toBe(true)
+    expect(memoryRowLine(lineRow(answered), svWords, 'sv')).toMatch(/ · används inte längre, betalningen är bokförd$/)
+    expect(memoryRowLine(lineRow(answered), enWords, 'en')).toMatch(/ · no longer used, the payment is booked$/)
+  })
+
+  it('is a lasting fact again once it is pinned or worded anew, and one a person hid is only hidden', () => {
+    expect(memoryRowPaymentBooked(lineRow({ ...answered, is_pinned: true }))).toBe(false)
+    expect(memoryRowPaymentBooked(lineRow({ ...answered, content: 'Hotell bokas som resekostnad.' }))).toBe(false)
+    expect(memoryRowPaymentBooked(lineRow({ ...answered, payment_booked: false }))).toBe(false)
+    expect(memoryRowLine(lineRow({ ...answered, is_active: false }), svWords, 'sv')).toMatch(/ · dold$/)
   })
 })
