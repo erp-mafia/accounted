@@ -5641,7 +5641,7 @@ async function commitImportSie(
   const door = mailed ? 'email' : 'mcp'
   let job: Awaited<ReturnType<typeof submitSIEJob>>
   try {
-    if (mailed) append = await mailedSIETopsUp(supabase, companyId, fileContent)
+    if (mailed) append = await mailedSIETopsUp(supabase, companyId, fileContent, mappings)
     job = await submitSIEJob(supabase,companyId,userId,fileContent,mappings,{
       filename,createFiscalPeriod,importOpeningBalances,importTransactions,voucherSeries,openingBalanceSeries,updateAccountNames,
       confirmOrgNumberMismatch,...(onlyUsedAccounts ? { onlyUsedAccounts } : {}),

@@ -133,6 +133,22 @@ describe('gnubok_import_sie: stage-time validation', () => {
     expect(await warning({ import_transactions: false })).toBeUndefined()
   })
 
+  it('names a verifikat the import leaves out on the approval card, unless the vouchers stay out', async () => {
+    const file = `${VALID_SIE}\n#VER A 99 ${VALID_SIE.match(/#RAR 0 (\d+)/)![1]} "System"\n{\n#TRANS 0099 {} 50.00\n#TRANS 0099 {} -50.00\n}`
+    const warning = async (flags: Record<string, unknown>) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: { org_number: '5566778899' }, error: null })
+      enqueue({ data: { id: 'op-sie' }, error: null })
+      const result = (await importSie.execute(
+        { file_content: file, filename: 'bok.se', mappings: COVER_VALID_SIE, ...flags },
+        'company-1', 'user-1', supabase as never, { type: 'api_key' },
+      )) as { preview: Record<string, unknown> }
+      return result.preview.compliance_warning
+    }
+    expect(await warning({})).toBe('Verifikation A99 bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.')
+    expect(await warning({ import_transactions: false })).toBeUndefined()
+  })
+
   it('adds no remap note when every account keeps its own number', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { org_number: '5566778899' }, error: null })

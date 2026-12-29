@@ -29,6 +29,7 @@ import { isResultatkonto } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { isBasInternalAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { isResultClosingDay } from '@/lib/bookkeeping/result-closing-day'
 import { getMappingStats } from './account-mapper'
+import { movesABalance } from './sie-amounts-without-target'
 import { class9MovementsOf, type Class9Movements } from './sie-class9'
 import {
   calculateFileHash,
@@ -923,6 +924,8 @@ export function prepareSIEVouchers(
     description: string
     reason: 'unmapped' | 'empty' | 'unbalanced' | 'zero_lines' | 'single_line'
     unmappedAccounts?: string[]
+    /** On an 'unmapped' one that moves no balance: where it was in the file, by which an append asks the books for it. */
+    leftOut?: Pick<SIEPreparedEntry, 'sourceOrdinal' | 'series' | 'sourceSeries' | 'sourceNumber'>
     balanceDiff?: number
     totalDebit?: number
     totalCredit?: number
@@ -1122,6 +1125,7 @@ export function prepareSIEVouchers(
         description: voucher.description,
         reason: 'unmapped',
         unmappedAccounts: [...unmappedAccountSet],
+        ...(movesABalance(voucher.lines) ? {} : { leftOut: { sourceOrdinal, series: resolvedSeries, ...sourceVoucherKey(voucher) } }),
         mappedLineCount: lines.length,
         originalLineCount: voucher.lines.length,
         sourceLines: voucher.lines.map(l => ({ account: l.account, amount: l.amount })),

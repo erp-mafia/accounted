@@ -257,6 +257,41 @@ describe('planSIEAppend', () => {
     expect(plan.refusal?.message).toContain('konton utan koppling: A2')
   })
 
+  describe('a new voucher on an unmapped account that moves no balance', () => {
+    const system = (number: string, ...rows: Array<[string, string]>) => ver('A', number, '20260309', 'System', rows)
+    const plan = (...vouchers: string[][]) => planSIEAppend(books(), 'company-1', parseSIEFile(sie(...vouchers)), mappings)
+
+    it('is left out and named, and the others are added', async () => {
+      const one = await plan(A2, system('3', ['0099', '50.00'], ['0099', '-50.00']))
+      expect(one.refusal).toBeNull()
+      expect(one.counts.toAdd).toBe(1)
+      expect(one.vouchers.map((v) => v.sourceId)).toEqual(['A2'])
+      expect(one.warnings).toEqual(['Verifikation A3 bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.'])
+      const two = await plan(A2, system('3', ['0099', '50.00'], ['0099', '-50.00']), system('4', ['0099', '0.00']))
+      expect(two.warnings).toEqual(['2 verifikationer bokförs inte: A3, A4. De är på konton utan målkonto och ändrar inga saldon.'])
+    })
+
+    it('is nothing new on its own', async () => {
+      expect((await plan(system('3', ['0099', '50.00'], ['0099', '-50.00']))).refusal?.code).toBe('SIE_IMPORT_APPEND_NOTHING_NEW')
+    })
+
+    it('refuses when the books hold its number: booked with amounts, and changed since', async () => {
+      const file = parseSIEFile(sie(A2, system('3', ['0099', '50.00'], ['0099', '-50.00'])))
+      const { refusal, counts } = await planSIEAppend(books({ verdicts: { A3: 'conflict' } }), 'company-1', file, mappings)
+      expect(refusal?.code).toBe('SIE_IMPORT_APPEND_CONFLICT')
+      expect(refusal?.message).toContain('A3')
+      expect(counts.conflicts).toBe(1)
+      const asked = planRequests.flatMap((r) => r.p_entries as SIEPreparedEntry[]).find((e) => e.sourceId === 'A3')
+      expect(asked).toMatchObject({ sourceSeries: 'A', sourceNumber: 3, lines: [] })
+    })
+
+    it('still refuses when a mapped account on it moves', async () => {
+      const { refusal } = await plan(A2, system('3', ['0099', '50.00'], ['0099', '-50.00'], ['1930', '10.00'], ['3001', '-10.00']))
+      expect(refusal?.code).toBe('SIE_IMPORT_APPEND_INVALID_VOUCHERS')
+      expect(refusal?.message).toContain('konton utan koppling: A3')
+    })
+  })
+
   it('refuses a closed or locked year with the import\'s own sentence', async () => {
     const plan = await planSIEAppend(books({ period: { ...OPEN_YEAR, locked_at: '2026-06-30T00:00:00Z' } }), 'company-1',
       parseSIEFile(sie(A2)), mappings)
@@ -419,6 +454,8 @@ describe('helpers', () => {
       { voucherId: 'A1', date: '2026-01-01', description: '', reason: 'unmapped' },
       { voucherId: 'A2', date: '2026-01-01', description: '', reason: 'single_line' },
       { voucherId: 'A3', date: '2026-01-01', description: '', reason: 'zero_lines' },
+      { voucherId: 'A4', date: '2026-01-01', description: '', reason: 'unmapped',
+        leftOut: { sourceOrdinal: 3, series: 'A', sourceSeries: 'A', sourceNumber: 4 } },
     ])).toEqual([{ sourceId: 'A1', reason: 'unmapped' }, { sourceId: 'A2', reason: 'unbalanced' }])
   })
 

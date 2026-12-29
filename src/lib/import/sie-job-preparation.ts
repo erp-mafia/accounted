@@ -27,7 +27,7 @@ import type { OpeningBalanceDifference, ParsedSIEFile, SIEVoucher } from './type
 import { scanSieForCp1252Artifacts, formatSieArtifactWarning } from './sie-artifact-scan'
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { resolveCompanyEntityType, resultClosingAccounts } from '@/lib/company/entity-type'
-import { appendConflictRefusal, appendInvalidRefusal, appendNothingNewRefusal, class9LeftNotice, invalidSkippedVouchers,
+import { appendConflictRefusal, appendInvalidRefusal, appendNothingNewRefusal, changedLeftOutVouchers, class9LeftNotice, invalidSkippedVouchers,
   readSIEAppendVerdicts, selectSIEAppendEntries, withClass9OfYear } from './sie-append'
 
 // Disjoint namespaces keep immutable receipts stable when work resumes.
@@ -465,6 +465,7 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
       const groupStart = sourceOrdinal
       const verdicts = await readSIEAppendVerdicts(supabase,job.company_id,job.fiscal_period_id,sourceProgram,entries)
       const selected = selectSIEAppendEntries(entries,verdicts,ordinal => vouchers[ordinal-groupStart],accountMap,input.options)
+      selected.conflicts.push(...await changedLeftOutVouchers(supabase,job.company_id,job.fiscal_period_id,sourceProgram,prepared.skippedDetails))
       if (selected.conflicts.length) throw new SIEJobValidationError(appendConflictRefusal(selected.conflicts).message)
       const invalid = [...invalidSkippedVouchers(prepared.skippedDetails),...selected.invalid]
       if (invalid.length) throw new SIEJobValidationError(appendInvalidRefusal(invalid).message)
@@ -520,7 +521,9 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
       ...adjustment.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,1),adjustment[adjustment.length-1]] : adjustment
     await checkpointProgress(store,job,{...job.manifest,preparedGroups:group+1,preparedChunks:chunkNo,preparationTotals:totals},sourceOrdinal)
   }
-  const adjustmentCount = totals.skippedCounts.unbalanced+totals.skippedCounts.unmapped+totals.skippedCounts.singleLine
+  // An append's file states the whole year, and its batch is a part of it: never adjusted to the file's closing
+  // balances. What it leaves out moves no balance (invalidSkippedVouchers refuses the rest).
+  const adjustmentCount = append ? 0 : totals.skippedCounts.unbalanced+totals.skippedCounts.unmapped+totals.skippedCounts.singleLine
   if (adjustmentCount) {
     let validationSource = snapshot.parsed
     if (snapshot.openingBalanceVoucherCandidate === undefined) {

@@ -190,6 +190,13 @@ describe('sie_append_plan: one verdict per file voucher', () => {
     ])).toEqual([[0, 'new', null]])
   })
 
+  // An append leaves out a voucher that moves no balance on an account without a target, and asks for it without lines
+  // (changedLeftOutVouchers): booked, it has changed since.
+  it('answers a voucher asked for without lines: a conflict when its number is booked, else new', async () => {
+    const bare = (ordinal: number, sourceNumber: number | null) => ({ ...entry({ ordinal, batch: preview, sourceSeries: 'A', sourceNumber }), lines: [] })
+    expect(await plan('Fortnox', [bare(0, 1), bare(1, 3), bare(2, null)])).toEqual([[0, 'conflict', 'A1'], [1, 'new', null], [2, 'new', null]])
+  })
+
   it('refuses a caller that is not a member of the company', async () => {
     await client.query('RESET ROLE')
     const stranger = randomUUID()

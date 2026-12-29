@@ -58,7 +58,7 @@ export interface SIEAmountSelection {
  * per object list: 100 moved from one project to another on the same account
  * changes no account balance and still changes each project's.
  */
-function movesABalance(lines: ReadonlyArray<{ account: string; amount: number; dimensions?: Record<string, string> }>): boolean {
+export function movesABalance(lines: ReadonlyArray<{ account: string; amount: number; dimensions?: Record<string, string> }>): boolean {
   const net = new Map<string, number>()
   for (const line of lines) {
     const objects = Object.entries(line.dimensions ?? {}).sort(([a], [b]) => a.localeCompare(b))

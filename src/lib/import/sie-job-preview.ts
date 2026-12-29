@@ -3,7 +3,8 @@ import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
 import { dbError } from '@/lib/errors/db-error'
 import { checkSIEImportAdmission } from './sie-admission'
 import { mappingsToMap } from './account-mapper'
-import { namedRefs, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendVoucher } from './sie-append'
+import { movesABalance } from './sie-amounts-without-target'
+import { leftOutWithoutTargetWarnings, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendVoucher } from './sie-append'
 import { formatSieArtifactWarning, scanSieForCp1252Artifacts } from './sie-artifact-scan'
 import { class9OffZeroNoticeOf } from './sie-class9'
 import { continuityWarnings, diagnoseOpeningBalanceContinuity } from './sie-continuity'
@@ -17,7 +18,7 @@ import {
 import { calculateFileHash, formatVoucherRef, getEffectiveOpeningBalances, validateSIEFile } from './sie-parser'
 import { remappedSIEAccounts, remappedSIEAccountsText } from './sie-preview-mappings'
 import { previewLine, previewSIEVouchers, VOUCHER_PAGE_MAX, type SIEPreviewLine, type SIEVoucherPage } from './sie-voucher-preview'
-import type { AccountMapping, OpeningBalanceContinuity, OpeningBalanceDifference, SIEVoucher } from './types'
+import type { AccountMapping, OpeningBalanceContinuity, OpeningBalanceDifference, ParsedSIEFile, SIEVoucher } from './types'
 
 /**
  * What submitting an SIE file would import, snake_case as the v1 API answers
@@ -163,18 +164,19 @@ async function priorActivity(supabase: SupabaseClient, companyId: string, period
  * checkSIEJob let the file through, so none of them moves a balance
  * (sie-amounts-without-target.ts).
  */
-function vouchersWithoutTarget({ parsed, mappings }: Pick<CheckedSIEJob, 'parsed' | 'mappings'>): SIEVoucher[] {
+function vouchersWithoutTarget(parsed: ParsedSIEFile, mappings: AccountMapping[]): SIEVoucher[] {
   const targets = mappingsToMap(mappings)
   return parsed.vouchers.filter((voucher) => voucher.lines.some((line) => !targets.get(line.account)))
 }
 
-function withoutTargetWarnings(checked: CheckedSIEJob): string[] {
-  const leftOut = new Set(checked.options.importTransactions ? vouchersWithoutTarget(checked) : [])
-  if (!leftOut.size) return []
-  const refs = checked.parsed.vouchers.flatMap((voucher, index) => leftOut.has(voucher) ? [formatVoucherRef(voucher, index + 1)] : [])
-  return [refs.length === 1
-    ? `Verifikation ${refs[0]} bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.`
-    : `${refs.length} verifikationer bokförs inte: ${namedRefs(refs)}. De är på konton utan målkonto och ändrar inga saldon.`]
+/**
+ * Names them, for a plain import; an append's plan names its own. One that
+ * does move a balance refuses the file, which the MCP preflight has not asked.
+ */
+export function withoutTargetWarnings(parsed: ParsedSIEFile, mappings: AccountMapping[]): string[] {
+  const leftOut = new Set(vouchersWithoutTarget(parsed, mappings).filter((voucher) => !movesABalance(voucher.lines)))
+  return leftOutWithoutTargetWarnings(
+    parsed.vouchers.flatMap((voucher, index) => leftOut.has(voucher) ? [formatVoucherRef(voucher, index + 1)] : []))
 }
 
 /**
@@ -187,7 +189,7 @@ async function lockDateWarnings(
 ): Promise<string[]> {
   const { parsed, options } = checked
   // One without an amount, or on an account without a target, is left out of the import, whatever its date.
-  const leftOut = new Set(vouchersWithoutTarget(checked))
+  const leftOut = new Set(vouchersWithoutTarget(parsed, checked.mappings))
   const dates = options.importTransactions
     ? parsed.vouchers.filter((voucher) => voucher.lines.some((line) => line.amount !== 0) && !leftOut.has(voucher)).map(voucherDate) : []
   const first = (openingBalanceOn ? [openingBalanceOn, ...dates] : dates).sort()[0]
@@ -248,8 +250,8 @@ async function previewWarnings(
     ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
     ...(class9 ? [class9] : []),
     ...dimensionCodeWarnings(checked),
-    // An append refuses such a voucher (appendInvalidRefusal), so none is left out there.
-    ...(appendPlan ? [] : withoutTargetWarnings(checked)),
+    // An append's plan names its own.
+    ...(appendPlan || !options.importTransactions ? [] : withoutTargetWarnings(parsed, mappings)),
     ...(appendPlan ? appendPlan.warnings : await lockDateWarnings(supabase, companyId, checked, openingBalanceOn)),
   ]
 }
