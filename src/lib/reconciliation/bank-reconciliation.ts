@@ -16,7 +16,14 @@ import {
   type BankLinkRefusalCode,
 } from '@/lib/transactions/bank-link'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
-import { bankLegRoom, booksDirection, holdersOnAccount, readBankLegHolders, type BankLegHolder } from '@/lib/transactions/voucher-bank-leg'
+import {
+  BANK_LEG_ROOM_TOLERANCE,
+  bankLegRoom,
+  booksDirection,
+  holdersOnAccount,
+  readBankLegHolders,
+  type BankLegHolder,
+} from '@/lib/transactions/voucher-bank-leg'
 import {
   ledgerLineAmountIn,
   type LedgerLineAmount,
@@ -1752,7 +1759,7 @@ export interface LinkTransactionToVouchersResult {
  *     bank row than it books on the account), nor than what other bank rows on
  *     the same account leave of it: counted per direction, as every other
  *     linking door counts (lib/transactions/voucher-bank-leg.ts). A voucher
- *     whose whole net other rows hold takes no slice at all;
+ *     whose whole net other rows hold, to the öre, takes no slice at all;
  *   - the slices sum to the transaction amount within the öre tolerance: the
  *     same rule match-batch enforces, and the one the reconciliation
  *     difference depends on (a split that does not close would hide a real
@@ -1969,8 +1976,9 @@ export async function linkTransactionToVouchers(
     // Other rows hold the whole net: the verifikat is settled, by one net
     // payout or by its rows both ways. With room left both ways a deposit
     // would leave as much money out unexplained, so the other side goes first.
-    if (someHeld && Math.abs(netLeft) < VOUCHER_LINK_AMOUNT_TOLERANCE) {
-      if (Math.abs(room.bookedIn - room.heldIn) < VOUCHER_LINK_AMOUNT_TOLERANCE) return fullyHeld()
+    // Within an öre: a lone row may be linked with that much rounding.
+    if (someHeld && Math.abs(netLeft) < BANK_LEG_ROOM_TOLERANCE) {
+      if (Math.abs(room.bookedIn - room.heldIn) < BANK_LEG_ROOM_TOLERANCE) return fullyHeld()
       return refused(
         'OVER_ALLOCATED',
         `Verifikat ${label} är redan kopplat till andra transaktioner för hela sitt netto på ${accountNumber} (${net}). Hör fler transaktioner dit, koppla först dem som går åt andra hållet.`,
@@ -1998,7 +2006,13 @@ export async function linkTransactionToVouchers(
         `Beloppet för verifikat ${label} (${slice}) är större än verifikatets rad på ${accountNumber} (${Math.sign(slice) * booked}).`,
       )
     }
-    if (left < VOUCHER_LINK_AMOUNT_TOLERANCE) return fullyHeld()
+    if (left < VOUCHER_LINK_AMOUNT_TOLERANCE) {
+      // Only this direction is known to be full: the other may have room.
+      return refused(
+        'OVER_ALLOCATED',
+        `Det som verifikat ${label} bokför i ${slice > 0 ? 'debet' : 'kredit'} på ${accountNumber} är redan helt kopplat till andra transaktioner.`,
+      )
+    }
     if (Math.abs(slice) > left + VOUCHER_LINK_AMOUNT_TOLERANCE) {
       return refused(
         'OVER_ALLOCATED',

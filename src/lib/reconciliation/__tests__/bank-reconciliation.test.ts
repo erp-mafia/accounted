@@ -3740,12 +3740,16 @@ describe('linkTransactionToVouchers', () => {
       }
     })
 
-    it('nothing more once another row holds its whole net: one net payout settles it', async () => {
+    it.each([
+      ['to the öre', 9500],
+      ['less an öre of rounding', 9499.99],
+      ['plus an öre of rounding', 9500.01],
+    ])('nothing more once one net payout holds its whole net, %s', async (_name, payout) => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueueReads(enqueue, {
         tx: freeTx({ amount: 800 }),
         lines: dayReports,
-        pointers: [pointerRow('net-payout', E2, 9500)],
+        pointers: [pointerRow('net-payout', E2, payout)],
       })
 
       expect(await split(supabase, 300, 500)).toEqual({
@@ -3753,6 +3757,20 @@ describe('linkTransactionToVouchers', () => {
         code: 'OVER_ALLOCATED',
         error:
           'Verifikat A12 är redan kopplat till andra transaktioner för hela sitt netto på 1930 (9500). Hör fler transaktioner dit, koppla först dem som går åt andra hållet.',
+      })
+    })
+
+    it.each([
+      ['kredit', 150, -100, pointerRow('refunds', E2, -500)],
+      ['debet', 350, 100, pointerRow('deposits', E2, 10000)],
+    ])('a full side is refused by its own name, the other still has room: %s', async (side, amount, slice, holder) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueReads(enqueue, { tx: freeTx({ amount }), lines: dayReports, pointers: [holder] })
+
+      expect(await split(supabase, 250, slice)).toEqual({
+        success: false,
+        code: 'OVER_ALLOCATED',
+        error: `Det som verifikat A12 bokför i ${side} på 1930 är redan helt kopplat till andra transaktioner.`,
       })
     })
 
