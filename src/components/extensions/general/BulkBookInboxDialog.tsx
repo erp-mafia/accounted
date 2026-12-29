@@ -251,15 +251,23 @@ export default function BulkBookInboxDialog({ open, onOpenChange, items, onSucce
     const noBoxCount = skippedFor('reverse_charge_box_unknown')
     const sellerVatCount = skippedFor('reverse_charge_seller_vat')
     const filedVatCount = skippedFor(FILED_VAT_REASON)
+    // The same invoice or receipt is booked already: named by its verifikat,
+    // so it can be compared before it is booked for itself.
+    // One registered as a supplier invoice is on none yet, and counted apart.
+    const bookedAlready = skipped.filter((s) => s.reason === 'invoice_already_booked')
+    const bookedOn = bookedAlready.flatMap((s) => s.warning?.details?.voucher ?? [])
+    const registered = bookedAlready.length - bookedOn.length
     // Held back on the person's own word, not skipped: told apart below.
     const standing = skipped.filter((s) => s.standing_journal_entry_id)
-    const skippedCount = skipped.length - filedVatCount - standing.length
+    const skippedCount = skipped.length - filedVatCount - bookedAlready.length - standing.length
     const parts: string[] = []
     if (bookedCount > 0) parts.push(t('result_booked', { count: bookedCount }))
     if (skippedCount > 0) parts.push(t('result_skipped', { count: skippedCount }))
     if (noBoxCount > 0) parts.push(t('reverse_charge_skipped', { count: noBoxCount }))
     if (sellerVatCount > 0) parts.push(t('reverse_charge_seller_vat_skipped', { count: sellerVatCount }))
     if (filedVatCount > 0) parts.push(t('filed_vat_held_back', { count: filedVatCount }))
+    if (bookedOn.length > 0) parts.push(t('invoice_booked_held_back', { count: bookedOn.length, vouchers: [...new Set(bookedOn)].join(', ') }))
+    if (registered > 0) parts.push(t('invoice_booked_held_back', { count: registered, vouchers: 'none' }))
     // Booked, not skipped: the person must know before booking it again.
     for (const item of standing) if (item.detail) parts.push(item.detail)
     toast({

@@ -65,6 +65,7 @@ import { finalFromLines, linesOf, recordDecisions, snapshotSuggestions } from '@
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { bankRowRefusalCode, decideBankRowRebooking } from '@/lib/transactions/is-booked'
 import type { InboxChannelContext, JournalEntry, Transaction } from '@/types'
+import { bookedInvoiceWarnings } from './booked-invoice-warning'
 import { followPairedReceipt } from './inbox-companion'
 import { refuseWhenPairBooked } from './inbox-pair-guard'
 import { refuseOnPayingAccount } from './inbox-paying-account'
@@ -223,7 +224,14 @@ export async function bookInboxItemDirectly(
     : []
   // The company's own invoice, already in Försäljning: its sale is booked there (lib/inkorg/own-sale-twin.ts).
   const ownInvoiceTwin = reading ? await ownInvoiceTwinWarnings(ctx.supabase, ctx.companyId, reading, ctx.log) : []
-  const extra = [...foreignSeller, ...ownInvoiceTwin]
+  // The same invoice or receipt, booked already from another copy of it (./booked-invoice-warning.ts).
+  const bookedInvoice = await bookedInvoiceWarnings(
+    ctx.supabase,
+    ctx.companyId,
+    { inboxItemId: item.id, transactionIds: transaction ? [transaction.id] : [], lines: body.lines },
+    ctx.log,
+  )
+  const extra = [...foreignSeller, ...ownInvoiceTwin, ...bookedInvoice]
   const voucherGuard = await runVoucherWarningsGuard(ctx.supabase, ctx.companyId, body, ctx.log, {
     acknowledged: body.acknowledged_warnings,
     ...(extra.length > 0 ? { extra } : {}),

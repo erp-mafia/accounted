@@ -108,8 +108,11 @@ export async function runVoucherWarningsGuard(
       log.warn(`voucher block warning ${block.id} failed (continuing)`, err as Error)
     }
   }
-  warnings.push(...(options.extra ?? []))
-  return confirmVoucherWarnings(warnings, options.acknowledged)
+  // One verifikat is named once: that the invoice is on it already says more than the same date, text and amounts.
+  const extra = options.extra ?? []
+  const named = new Set<unknown>(extra.flatMap((w) => (w.code === 'INVOICE_ALREADY_BOOKED' ? (w.details.journal_entry_id ?? []) : [])))
+  const own = warnings.filter((w) => w.code !== 'POSSIBLE_DUPLICATE_VOUCHER' || !named.has(w.details.journal_entry_id))
+  return confirmVoucherWarnings([...own, ...extra], options.acknowledged)
 }
 
 /**

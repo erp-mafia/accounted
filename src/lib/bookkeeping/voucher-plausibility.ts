@@ -71,6 +71,11 @@ export const VOUCHER_WARNING_CODES = [
   'PERSONBIL_VAT_ABOVE_HALF',
   // The verifikat is dated after today in Sweden (./voucher-dated-ahead.ts).
   'VOUCHER_DATED_AHEAD',
+  // The underlag's invoice or receipt is booked already, from another copy of
+  // it (lib/operations/booked-invoice-warning.ts). A code of its own: a
+  // confirmed POSSIBLE_DUPLICATE_VOUCHER (same date, text and amounts) is not
+  // an answer to it.
+  'INVOICE_ALREADY_BOOKED',
 ] as const
 
 export type VoucherWarningCode = (typeof VOUCHER_WARNING_CODES)[number]
