@@ -253,6 +253,22 @@ describe('getErrorMessage: a verifikat that is posted and not linked', () => {
   })
 })
 
+describe('getErrorMessage: a voucher to confirm, where no dialog shows its warnings', () => {
+  const refusal = (warnings: unknown) => ({ error: { code: 'VOUCHER_NEEDS_CONFIRMATION', message: 'generell', message_en: 'generic', details: { warnings } } })
+  const booked = { code: 'INVOICE_ALREADY_BOOKED', message_sv: 'Fakturanummer 1042 är redan bokfört på verifikat A123.', message_en: 'Invoice number 1042 is already booked on voucher A123.', details: {} }
+
+  it('says what the warnings say, in the reader\'s language', () => {
+    expect(getErrorMessage(refusal([booked]))).toBe(booked.message_sv)
+    expect(getErrorMessage(refusal([booked]), { locale: 'en' })).toBe(booked.message_en)
+  })
+
+  it('keeps the general sentence when the refusal names none', () => {
+    const general = getErrorEntry('VOUCHER_NEEDS_CONFIRMATION')!
+    expect(getErrorMessage(refusal([]))).toBe(general.message_sv)
+    expect(getErrorMessage(refusal(undefined), { locale: 'en' })).toBe(general.message_en)
+  })
+})
+
 describe('getErrorMessage: a verifikat posted before something after it failed', () => {
   const entry = getErrorEntry('VOUCHER_POSTED_THEN_FAILED')!
 
