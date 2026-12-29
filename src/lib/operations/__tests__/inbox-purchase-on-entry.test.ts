@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
 import type { ReleasedEntries } from '@/lib/inkorg/same-file'
+import { referencePattern } from '@/lib/invariants/reference-number'
 
 import { readPurchaseOnEntry } from '../inbox-purchase-on-entry'
 
@@ -69,9 +70,11 @@ describe('readPurchaseOnEntry', () => {
       attach: 'ok',
     })
 
-    expect(db.findCalls('journal_entries', 'ilike')).toEqual([
-      ['description', '%QWE12RTY-0815%'],
-      ['line_match.line_description', '%QWE12RTY-0815%'],
+    // The comparison's own pattern, so a number typed in groups is found as well.
+    const pattern = referencePattern('QWE12RTY-0815')
+    expect(db.findCalls('journal_entries', 'filter')).toEqual([
+      ['description', 'imatch', pattern],
+      ['line_match.line_description', 'imatch', pattern],
     ])
     const eq = db.findCalls('journal_entries', 'eq')
     expect(eq).toContainEqual(['line_match.credit_amount', 486.25])
@@ -115,5 +118,9 @@ describe('readPurchaseOnEntry', () => {
 
   it('throws on a failed read, so no answer is never taken for not booked', async () => {
     await expect(read(books({ journal_entries: { data: null, error: { message: 'timeout' } } }))).rejects.toThrow()
+    // Nor an unread period for an open one, which would offer to add the document there.
+    const periodFails = (calls: Array<{ method: string; args: unknown[] }>) =>
+      calls.some((c) => c.method === 'select' && String(c.args[0]).includes('fiscal_period')) ? { data: null, error: { message: 'timeout' } } : { data: [row] }
+    await expect(read(books({ journal_entries: periodFails }))).rejects.toThrow('timeout')
   })
 })

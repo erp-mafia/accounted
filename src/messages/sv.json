@@ -27117,7 +27117,7 @@
     "ev_on_entry_seller_amount": "Verifikat {voucher}, {date}, har samma belopp och ser ut att gälla samma säljare: ”{text}”.",
     "ev_on_entry_add": "Är det samma köp lägger du till underlaget där, så bokförs det inte två gånger.",
     "ev_on_entry_locked": "Är det samma köp ska det inte bokföras igen. Perioden är låst, så underlaget kan inte läggas till där.",
-    "ev_on_entry_held": "Är det samma köp ska det inte bokföras igen. Underlaget sitter kvar på ett verifikat som är återfört, så det kan inte läggas till här.",
+    "ev_on_entry_held": "Är det samma köp ska det inte bokföras igen. Underlaget sitter kvar på ett annat verifikat, så det kan inte läggas till här.",
     "ev_on_entry_copy": "Det har redan ett underlag. Jämför dem först: är det samma köp ska det inte bokföras igen.",
     "ev_same_purchase_booked_number": "Samma leverantör, nummer och belopp är redan bokfört. Det här är en kopia.",
     "ev_same_purchase_booked_subject": "Samma mejl med samma belopp är redan bokfört. Det här är en kopia.",

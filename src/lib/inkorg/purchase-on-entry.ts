@@ -39,7 +39,7 @@ import { calculateMerchantSimilarity, NAME_AGREEMENT, normalizeForMatch } from '
 import { isOwnIssuedInvoice } from '@/lib/documents/inbox-kind'
 import { normaliseInvoiceNumber } from '@/lib/documents/same-invoice-reading'
 import { purchaseFingerprint, type PurchaseSource } from '@/lib/documents/same-purchase-reading'
-import { descriptionMentionsReference } from '@/lib/invariants/reference-number'
+import { descriptionMentionsReference, referencePattern } from '@/lib/invariants/reference-number'
 import { equalOre, roundOre } from '@/lib/money'
 import type { InvoiceExtractionResult } from '@/types'
 
@@ -56,6 +56,8 @@ const READS_AS_DATE = /^(?:19|20)\d{2}(?:([-/.]?)(?:0[1-9]|1[0-2])(?:\1(?:0[1-9]
 
 /** A line written by hand can list a month of purchases. */
 const TEXT_SHOWN = 90
+/** Of that, what is kept before the number or the seller when they stand further in. */
+const TEXT_BEFORE = 20
 
 /** What tied the document to the verifikat. */
 export type PurchaseOnEntryBasis = 'number' | 'seller_amount'
@@ -67,13 +69,13 @@ export interface PurchaseOnEntry {
   voucher: string
   date: string
   basis: PurchaseOnEntryBasis
-  /** The text on the verifikat that named the number or the seller, cut to TEXT_SHOWN: what the person judges by. */
+  /** The text on the verifikat that named the number or the seller, cut to TEXT_SHOWN around it: what the person judges by. */
   text: string
   /** A line carries the document's amount. False when only the number and the seller tie them: looking comes first. */
   amount_agrees: boolean
   /** The verifikat books this purchase alone and holds an underlag: the document here may be a copy of it. */
   has_underlag: boolean
-  /** Whether the document can be added to it: not in a locked period, nor when a reversed verifikat keeps the document (a link never moves). */
+  /** Whether the document can be added to it: not in a locked period, nor when a reversed or cancelled verifikat keeps the document (a link never moves). */
   attach: 'ok' | 'locked' | 'held'
 }
 
@@ -129,9 +131,28 @@ function names(text: string): string[] {
   return [...new Set([text, ...text.split(/[()]/)])].filter((name) => normalizeForMatch(name).length >= MIN_NAME_LENGTH)
 }
 
-function shown(text: string): string {
+/** The text, or TEXT_SHOWN of it that holds what named the document. `place` says where in the text that stands, -1 when it cannot. */
+function shown(text: string, place: (folded: string) => number): string {
   const folded = text.replace(/\s+/g, ' ').trim()
-  return folded.length > TEXT_SHOWN ? `${folded.slice(0, TEXT_SHOWN).trimEnd()}…` : folded
+  if (folded.length <= TEXT_SHOWN) return folded
+  const at = place(folded)
+  // From a whole word, so an amount before it is never cut to another one.
+  const start = at > TEXT_SHOWN / 2 ? Math.min(folded.indexOf(' ', at - TEXT_BEFORE) + 1 || at, at) : 0
+  const end = start + TEXT_SHOWN
+  return `${start > 0 ? '…' : ''}${folded.slice(start, end).trimEnd()}${end < folded.length ? '…' : ''}`
+}
+
+const placeOfNumber = (number: string) => (folded: string) => {
+  const pattern = referencePattern(number)
+  return pattern ? folded.search(new RegExp(pattern, 'i')) : -1
+}
+
+/** Where the first word of one of the seller's names stands, compared as namesOneSeller compares it. */
+const placeOfSeller = (seller: string | null) => (folded: string) => {
+  const firstWords = names(seller ?? '').map((name) => normalizeForMatch(name).split(' ')[0])
+  const words = folded.split(' ')
+  const found = words.findIndex((word) => firstWords.some((first) => normalizeForMatch(word).includes(first)))
+  return found < 0 ? -1 : words.slice(0, found).join(' ').length
 }
 
 function textsOf(entry: EntryToCompare): string[] {
@@ -191,12 +212,12 @@ export function findPurchaseOnEntry(purchase: PurchaseToFind, entries: readonly 
 
     const numberText = number ? textsOf(entry).find((text) => descriptionMentionsReference(text, number)) : undefined
     const seller = sellerText(entry, purchase.seller)
-    if (numberText) {
+    if (number && numberText) {
       const amount_agrees =
         purchase.kronor &&
         entry.lines.some((line) => carries(line.debit_amount, purchase.total) || carries(line.credit_amount, purchase.total) || carries(line.debit_amount, purchase.net))
       const canHoldIt = !purchase.kronor || roundOre(row.amount - purchase.total) >= 0
-      if (amount_agrees || (seller && canHoldIt)) byNumber.push({ entry, basis: 'number', text: shown(numberText), amount_agrees, has_underlag })
+      if (amount_agrees || (seller && canHoldIt)) byNumber.push({ entry, basis: 'number', text: shown(numberText, placeOfNumber(number)), amount_agrees, has_underlag })
     }
     if (
       seller &&
@@ -204,7 +225,7 @@ export function findPurchaseOnEntry(purchase: PurchaseToFind, entries: readonly 
       Math.abs(daysBetweenIso(purchase.date, entry.entry_date)) <= SELLER_AMOUNT_DAYS &&
       entry.lines.some((line) => carries(line.credit_amount, purchase.total))
     ) {
-      bySeller.push({ entry, basis: 'seller_amount', text: shown(seller), amount_agrees: true, has_underlag })
+      bySeller.push({ entry, basis: 'seller_amount', text: shown(seller, placeOfSeller(purchase.seller)), amount_agrees: true, has_underlag })
     }
   }
   const found = byNumber.length > 0 ? byNumber : bySeller

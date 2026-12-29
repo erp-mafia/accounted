@@ -5,10 +5,11 @@
  *
  * The verifikat are searched from journal_entries, inside a span of days
  * around the document, by the document's number in the verifikat's text or on
- * a line, and by a credit line of its total. The lines are joined under an
- * alias and filtered, never read through a journal_entries!inner embed, so the
- * database probes the lines of the company's own verifikat in those days and
- * no others (lib/bookkeeping/entry-lines.ts says why).
+ * a line (typed in groups too, as the comparison reads it), and by a credit
+ * line of its total. The lines are joined under an alias and filtered, never
+ * read through a journal_entries!inner embed, so the database probes the lines
+ * of the company's own verifikat in those days and no others
+ * (lib/bookkeeping/entry-lines.ts says why).
  *
  * A supplier invoice's own verifikat that released its underlag with a credit
  * no longer books the purchase, as for the same file (lib/inkorg/same-file.ts).
@@ -32,9 +33,9 @@ import {
   type PurchaseToFind,
 } from '@/lib/inkorg/purchase-on-entry'
 import type { ReleasedEntries } from '@/lib/inkorg/same-file'
+import { referencePattern } from '@/lib/invariants/reference-number'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { escapeLikePattern } from '@/lib/supabase/like-pattern'
-import { lockedJournalEntryIds } from '@/lib/transactions/inbox-underlag'
+import { readLockedJournalEntryIds } from '@/lib/transactions/inbox-underlag'
 import { chunk } from '@/lib/utils'
 
 /** Ids per `in` filter, so the list stays well inside a request URL. */
@@ -67,11 +68,11 @@ async function readCandidates(supabase: SupabaseClient, companyId: string, purch
 
   const reads: Array<Promise<EntryRow[]>> = []
   const number = searchableNumber(purchase)
-  if (number) {
-    const pattern = `%${escapeLikePattern(number)}%`
+  const pattern = number && referencePattern(number)
+  if (pattern) {
     reads.push(
-      fetchAllRows<EntryRow>(({ from, to }) => posted(NUMBER_DAYS).ilike('description', pattern).range(from, to).returns<EntryRow[]>()),
-      fetchAllRows<EntryRow>(({ from, to }) => postedWithLine(NUMBER_DAYS).ilike('line_match.line_description', pattern).range(from, to).returns<EntryRow[]>()),
+      fetchAllRows<EntryRow>(({ from, to }) => posted(NUMBER_DAYS).filter('description', 'imatch', pattern).range(from, to).returns<EntryRow[]>()),
+      fetchAllRows<EntryRow>(({ from, to }) => postedWithLine(NUMBER_DAYS).filter('line_match.line_description', 'imatch', pattern).range(from, to).returns<EntryRow[]>()),
     )
   }
   if (purchase.kronor && purchase.seller) {
@@ -134,7 +135,7 @@ async function readUnderlag(supabase: SupabaseClient, companyId: string, entryId
   return out
 }
 
-/** Another verifikat, a reversed one, keeps the item's document: a link never moves, so it cannot be added to a second. */
+/** Another verifikat, a reversed or cancelled one, keeps the item's document: a link never moves, so it cannot be added to a second. */
 async function documentIsHeld(supabase: SupabaseClient, companyId: string, documentId: string): Promise<boolean> {
   const { data, error } = await supabase
     .from('document_attachments')
@@ -176,7 +177,7 @@ export async function readPurchaseOnEntry(
   if (!found) return null
   const { entry, ...rest } = found
   const [locked, held] = await Promise.all([
-    lockedJournalEntryIds(supabase, companyId, [entry.id]),
+    readLockedJournalEntryIds(supabase, companyId, [entry.id]),
     documentIsHeld(supabase, companyId, item.document_id),
   ])
   return {

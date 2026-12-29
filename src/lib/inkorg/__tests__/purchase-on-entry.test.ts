@@ -128,6 +128,18 @@ describe('findPurchaseOnEntry: by the number', () => {
     expect(findPurchaseOnEntry(find(), [long])?.text).toMatch(/^Nordljus QWE12RTY-0815 .{1,80}…$/)
   })
 
+  it('shows the number, or the seller, when it stands far into a long text', () => {
+    const month = 'Molntjänst 1 120,30 (3/11), Databas 720,20 (4/11), Kontorsvaror 312,00 (7/11), Hotell 1 840,00 (12/11), '
+    const numbered = entry({ description: `${month}Nordljus QWE12RTY-0815, Parkering 45,00 (26/11), ${'mer text '.repeat(12)}` })
+    const text = findPurchaseOnEntry(find(), [numbered])?.text ?? ''
+    expect(text).toMatch(/^….*Nordljus QWE12RTY-0815, .*…$/)
+    expect(text.length).toBeLessThanOrEqual(92)
+    const grouped = entry({ description: `${month}Nordljus 2041 5555` })
+    expect(findPurchaseOnEntry(find({ number: '20415555' }), [grouped])?.text).toMatch(/^….*Nordljus 2041 5555$/)
+    const named = entry({ description: `${month}NORDLJUS`, lines: [debit('6540', 486.25), credit('1931', 486.25)] })
+    expect(findPurchaseOnEntry(find({ supplier: 'Nordljus' }), [named])).toMatchObject({ basis: 'seller_amount', text: expect.stringMatching(/^….*NORDLJUS$/) })
+  })
+
   it('leaves a document two verifikat name to the person, and does not fall back on the amount', () => {
     expect(findPurchaseOnEntry(find(), [cardMonth(), cardMonth({ id: 'je-twice', voucher_number: 213 }), entry()])).toBeNull()
   })

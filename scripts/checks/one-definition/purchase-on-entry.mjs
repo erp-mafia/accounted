@@ -5,7 +5,7 @@ export default {
   why: "A receipt booked by hand or by a card service was asked about as a new purchase, and answering booked it twice; a second reading with a wider window would call last month's subscription receipt this month's booking.",
   match: [
     // A verifikat's lines searched by text from the inbox: the number looked up by hand.
-    /\.ilike\(\s*['"`][\w.]*line_description['"`]/,
+    /\.(?:ilike|filter|regexIMatch)\(\s*['"`][\w.]*line_description['"`]/,
   ],
   sanctioned: ['lib/operations/inbox-purchase-on-entry.ts'],
   scan: ['lib/inkorg/', 'lib/documents/', 'lib/operations/', 'extensions/general/invoice-inbox/', 'components/inkorg/'],

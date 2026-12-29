@@ -262,7 +262,7 @@ export type DecisionEvidence =
       /**
        * This posted verifikat looks like it books the purchase already (./purchase-on-entry.ts), what tied them, and
        * the verifikat's own text to judge by. place: the document can be added to it (add), its period is locked
-       * (locked), a reversed verifikat keeps the document (held), or it has an underlag already (copy).
+       * (locked), a reversed or cancelled verifikat keeps the document (held), or it has an underlag already (copy).
        */
       kind: 'on_entry'
       voucher: string
