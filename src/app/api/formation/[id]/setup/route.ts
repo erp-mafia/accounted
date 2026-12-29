@@ -11,25 +11,13 @@ import { runFormationSetup } from '@/lib/formation/setup'
  * the company from the organisation number and sets it up from the
  * formation (lib/formation/setup.ts). Safe to repeat: a retry continues
  * where an earlier run stopped, and a formation already set up answers its
- * company.
+ * company. What the register says about the number is asked for by the setup.
  */
-const LookupSchema = z
-  .object({
-    companyName: z.string().max(300),
-    isCeased: z.boolean().optional(),
-    address: z.object({ street: z.string().max(300), postalCode: z.string().max(20), city: z.string().max(120) }).nullable().optional(),
-    registration: z.object({ fTax: z.boolean().nullable().optional(), vat: z.boolean().nullable().optional() }).passthrough().optional(),
-    legalEntityType: z.string().max(80).nullable().optional(),
-    registrationDate: z.number().nullable().optional(),
-  })
-  .passthrough()
-
 const SetupSchema = z.object({
   org_number: z.string().min(10).max(13),
   company_name: z.string().trim().min(1).max(200),
   registration_date: saneIsoDateSchema,
   beneficial_owners_confirmed: z.boolean(),
-  lookup: LookupSchema.nullable().optional(),
 })
 
 export const POST = formationRoute<{ params: Promise<{ id: string }> }>('formation.setup', async (request, { user, supabase, service, log }, { params }) => {
@@ -49,7 +37,6 @@ export const POST = formationRoute<{ params: Promise<{ id: string }> }>('formati
       companyName: body.company_name,
       registrationDate: body.registration_date,
       beneficialOwnersConfirmed: body.beneficial_owners_confirmed,
-      lookup: (body.lookup as never) ?? null,
     },
   })
   return NextResponse.json({ data: { company_id: result.companyId } })
