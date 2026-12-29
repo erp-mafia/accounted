@@ -21,6 +21,39 @@ describe('holdsSignatoryPosition', () => {
     expect(holdsSignatoryPosition([role([code])], ORG)).toBe(false)
   })
 
+  // Bolagsverket's own wording, ">" before each entry, clauses run together.
+  it.each([
+    ['one deputy', 'Firman tecknas av styrelsen Firman tecknas var för sig av >ledamoten >suppleanten'],
+    ['several deputies', 'Firman tecknas av styrelsen. Firman tecknas var för sig av >ledamöterna >suppleanterna.'],
+    ['a clause after it', 'Firman tecknas var för sig av > ledamoten > suppleanten Firman tecknas av styrelsen'],
+    ['the VD sentence after it', 'Firman tecknas var för sig av >ledamoten >suppleanten Dessutom har verkställande direktören rätt att teckna firman'],
+  ])('counts a deputy the firmateckning lets sign alone: %s', (_, signatureDescription) => {
+    expect(holdsSignatoryPosition([role(['SU'], { signatureDescription })], ORG)).toBe(true)
+  })
+
+  it.each([
+    ['the board only', 'Firman tecknas av styrelsen'],
+    ['the board members alone', 'Firman tecknas av styrelsen Firman tecknas var för sig av >ledamöterna'],
+    ['jointly', 'Firman tecknas av styrelsen Firman tecknas i förening av >ledamoten >suppleanten'],
+    ['two together', 'Firman tecknas två i förening av >ledamöterna >suppleanterna'],
+    ['alone for the member, jointly for the deputy', 'Firman tecknas var för sig av >ledamoten Firman tecknas i förening av >ledamoten >suppleanten'],
+    ['a deputy bound to another signer', 'Firman tecknas var för sig av >ledamoten >suppleanten i förening med ledamoten'],
+    ['one deputy by name', 'Firman tecknas var för sig av >ledamoten >suppleanten Ek, Anna'],
+    ['the auditor deputy', 'Firman tecknas var för sig av >ledamoten >revisorssuppleanten'],
+    ['no text', undefined],
+    ['not a text', { text: 'Firman tecknas var för sig av >suppleanten' }],
+  ])('does not count a deputy otherwise: %s', (_, signatureDescription) => {
+    expect(holdsSignatoryPosition([role(['SU'], { signatureDescription })], ORG)).toBe(false)
+  })
+
+  it('counts the text for the deputy alone, and only in a role still held in that company', () => {
+    const signatureDescription = 'Firman tecknas var för sig av >ledamoten >suppleanten'
+    expect(holdsSignatoryPosition([role(['REV'], { signatureDescription })], ORG)).toBe(false)
+    expect(holdsSignatoryPosition([role(['SU'], { signatureDescription, positionEnd: '2025-06-30' })], ORG)).toBe(false)
+    expect(holdsSignatoryPosition([role(['SU'], { signatureDescription, companyStatus: 'CompanyStruckOff' })], ORG)).toBe(false)
+    expect(holdsSignatoryPosition([role(['SU'], { signatureDescription, companyRegistrationNumber: ELSEWHERE }), role(['SU'])], ORG)).toBe(false)
+  })
+
   it('reads the org number in any written form on either side', () => {
     expect(holdsSignatoryPosition([role(['LE'], { companyRegistrationNumber: '165560125790' })], '556012-5790')).toBe(true)
   })
