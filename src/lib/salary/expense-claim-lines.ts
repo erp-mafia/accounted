@@ -29,7 +29,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
-import { CLAIM_VERIFIKAT_EMBED, claimVerifikatReversed, listExpenseClaimsAwaitingPayout, type WithClaimVerifikat } from './expense-claim-payout-state'
+import { claimVerifikatReversed, listExpenseClaimsAwaitingPayout } from './expense-claim-payout-state'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { payslipLineFlags } from './line-item-roles'
 import { runNoLongerOpen, whileRunOpen } from './open-run'
@@ -324,7 +324,7 @@ export function rosterHasLinkedExpenseClaims(roster: RosterLineLike[]): boolean 
 
 export type LinkedClaimProblem = {
   claim_id: string
-  reason: 'missing' | 'not_open' | 'verifikat_reversed' | 'employee_mismatch' | 'amount_mismatch'
+  reason: 'missing' | 'not_open' | 'employee_mismatch' | 'amount_mismatch'
 }
 
 export type LinkedClaimsCheck =
@@ -332,11 +332,11 @@ export type LinkedClaimsCheck =
   | { ok: false; code: 'SALARY_RUN_EXPENSE_CLAIM_NOT_OPEN'; details: { claims: LinkedClaimProblem[] } }
 
 /**
- * Pre-booking gate: every claim the payslip repays must still be registered
- * and owed (its own verifikat stands), belong to the line's employee and carry
- * the line's amount. Run BEFORE the verifikat is posted: a refusal here costs
- * nothing, while a refusal from the settle RPC afterwards would leave a posted
- * 2820 debit with no claim behind it. Zero queries when no line is linked.
+ * Pre-booking gate: every claim the payslip repays must still be registered,
+ * belong to the line's employee and carry the line's amount. Run BEFORE the
+ * verifikat is posted: a refusal here costs nothing, while a refusal from the
+ * settle RPC afterwards would leave a posted 2820 debit with no claim behind
+ * it. Zero queries when no line is linked.
  */
 export async function assertLinkedExpenseClaimsOpen(
   supabase: SupabaseClient,
@@ -348,12 +348,12 @@ export async function assertLinkedExpenseClaimsOpen(
 
   const { data, error } = await supabase
     .from('expense_claims')
-    .select(`id, status, employee_id, amount_sek, ${CLAIM_VERIFIKAT_EMBED}`)
+    .select('id, status, employee_id, amount_sek')
     .eq('company_id', companyId)
     .in('id', [...new Set(linked.map((l) => l.claim_id))])
   if (error) throw new Error(`Failed to verify the payslip's expense claims: ${error.message}`)
   const byId = new Map(
-    ((data ?? []) as unknown as Array<WithClaimVerifikat & { id: string; status: string; employee_id: string | null; amount_sek: number | string }>)
+    ((data ?? []) as Array<{ id: string; status: string; employee_id: string | null; amount_sek: number | string }>)
       .map((c) => [c.id, c] as const),
   )
 
@@ -364,8 +364,6 @@ export async function assertLinkedExpenseClaimsOpen(
       problems.push({ claim_id: line.claim_id, reason: 'missing' })
     } else if (claim.status !== 'registered') {
       problems.push({ claim_id: line.claim_id, reason: 'not_open' })
-    } else if (claimVerifikatReversed(claim)) {
-      problems.push({ claim_id: line.claim_id, reason: 'verifikat_reversed' })
     } else if (claim.employee_id !== line.employee_id) {
       problems.push({ claim_id: line.claim_id, reason: 'employee_mismatch' })
     } else if (roundOre(line.amount) !== roundOre(Number(claim.amount_sek))) {

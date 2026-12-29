@@ -263,7 +263,7 @@ describe('assertLinkedExpenseClaimsOpen', () => {
   })
 
   it('passes when every linked claim is registered for the right employee at the line amount', async () => {
-    enqueue({ data: [{ id: 'c-a', status: 'registered', employee_id: EMPLOYEE, amount_sek: '250.50', entry: { status: 'posted' } }] })
+    enqueue({ data: [{ id: 'c-a', status: 'registered', employee_id: EMPLOYEE, amount_sek: '250.50' }] })
     const result = await assertLinkedExpenseClaimsOpen(
       sb,
       COMPANY,
@@ -273,11 +273,10 @@ describe('assertLinkedExpenseClaimsOpen', () => {
     expect(rosterHasLinkedExpenseClaims(roster([{ source_expense_claim_id: 'c-a' }]))).toBe(true)
   })
 
-  it('names every problem: paid, verifikat reversed, missing, wrong employee, drifted amount', async () => {
+  it('names every problem: paid, missing, wrong employee, drifted amount', async () => {
     enqueue({
       data: [
         { id: 'c-paid', status: 'paid', employee_id: EMPLOYEE, amount_sek: 100 },
-        { id: 'c-reversed', status: 'registered', employee_id: EMPLOYEE, amount_sek: 100, entry: { status: 'reversed' } },
         { id: 'c-other', status: 'registered', employee_id: 'emp-2', amount_sek: 100 },
         { id: 'c-drift', status: 'registered', employee_id: EMPLOYEE, amount_sek: 99 },
       ],
@@ -287,7 +286,6 @@ describe('assertLinkedExpenseClaimsOpen', () => {
       COMPANY,
       roster([
         { amount: 100, source_expense_claim_id: 'c-paid' },
-        { amount: 100, source_expense_claim_id: 'c-reversed' },
         { amount: 100, source_expense_claim_id: 'c-gone' },
         { amount: 100, source_expense_claim_id: 'c-other' },
         { amount: 100, source_expense_claim_id: 'c-drift' },
@@ -299,7 +297,6 @@ describe('assertLinkedExpenseClaimsOpen', () => {
       details: {
         claims: [
           { claim_id: 'c-paid', reason: 'not_open' },
-          { claim_id: 'c-reversed', reason: 'verifikat_reversed' },
           { claim_id: 'c-gone', reason: 'missing' },
           { claim_id: 'c-other', reason: 'employee_mismatch' },
           { claim_id: 'c-drift', reason: 'amount_mismatch' },

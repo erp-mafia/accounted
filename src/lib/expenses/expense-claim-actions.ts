@@ -45,7 +45,6 @@ import { bankRowRefusalCode, decideBankRowRebooking, type GatedBankRow } from '@
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import {
   bankPaymentLetsBankRowPay,
-  CLAIM_VERIFIKAT_EMBED,
   claimVerifikatReversed,
   readLiveBankPaymentsForClaims,
   readPayslipLinesForClaims,
@@ -617,7 +616,7 @@ async function previewPayout(
 
   const { data: claimRows, error } = await supabase
     .from('expense_claims')
-    .select(`id, status, employee_id, claimant_name, liability_account, amount_sek, ${CLAIM_VERIFIKAT_EMBED}`)
+    .select('id, status, employee_id, claimant_name, liability_account, amount_sek, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
     .eq('company_id', companyId)
     .in('id', claimIds)
   if (error) return failed(error)

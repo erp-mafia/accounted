@@ -82,8 +82,7 @@ function one<T>(value: Embedded<T>): T | null {
   return Array.isArray(value) ? (value[0] ?? null) : (value ?? null)
 }
 
-/** The claim's own verifikat in a select of expense_claims, for claimVerifikatReversed. */
-export const CLAIM_VERIFIKAT_EMBED = 'entry:journal_entries!expense_claims_journal_entry_id_fkey(status)'
+/** A claim read with its own verifikat, for claimVerifikatReversed. */
 export interface WithClaimVerifikat {
   entry?: Embedded<{ status: string }>
 }
@@ -234,7 +233,7 @@ export async function listExpenseClaimsAwaitingPayout(
   const registered = await fetchAllRows<ExpenseClaimAwaitingPayout>(({ from, to }) => {
     let query = supabase
       .from('expense_claims')
-      .select(`id, employee_id, claimant_name, description, expense_date, amount_sek, liability_account, ${CLAIM_VERIFIKAT_EMBED}`)
+      .select('id, employee_id, claimant_name, description, expense_date, amount_sek, liability_account, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
       .eq('company_id', companyId)
       .eq('status', 'registered')
     if (options.employeeId) query = query.eq('employee_id', options.employeeId)
