@@ -119,5 +119,7 @@ it('is what the form waits for before it registers, unless the rate is the user\
 
   expect(form).toContain('rateLookupRef.current = prefillInvoiceRate({')
   expect(form).toContain('stopped: () => cancelled || userTouchedRateRef.current')
+  // Typed while it waits, a rate would show and another one be registered.
+  expect(form).toMatch(/readOnly=\{isSubmitting\}\s+\{\.\.\.register\('exchange_rate'/)
   expect(form).toContain('rateFor: async (data) => (userTouchedRateRef.current ? data.exchange_rate : rateLookupRef.current)')
 })

@@ -3384,6 +3384,8 @@ export default function NewSupplierInvoiceForm({
                       inputMode="decimal"
                       placeholder={t('exchange_rate_placeholder')}
                       className="h-8 w-36 text-right tabular-nums"
+                      // What is registered is settled while its rate is waited for.
+                      readOnly={isSubmitting}
                       {...register('exchange_rate', {
                         onChange: () => { userTouchedRateRef.current = true },
                       })}
