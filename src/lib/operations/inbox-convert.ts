@@ -121,6 +121,7 @@ import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
 import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
+import { payableRowAccountRefusal } from '@/lib/supplier-invoices/payable-row-account'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { invoiceDefaultDimensions } from '@/lib/suppliers/default-dimensions'
@@ -584,6 +585,9 @@ export async function convertInboxItemToSupplierInvoice(
     supplier.supplier_type as string | null, reverseCharge, body.vat_registration_id ? null : body.reverse_charge_kind,
   )
   if (!reverseChargeKind.ok) return reverseChargeKind
+
+  const payableAccount = payableRowAccountRefusal(body.items)
+  if (payableAccount) return payableAccount
 
   // Särskild löneskatt (SLP): the 7533/2514 pair is only lawful on 741x
   // pension premiums and cannot be combined with periodisering on the row.

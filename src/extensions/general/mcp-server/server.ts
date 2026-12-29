@@ -147,6 +147,7 @@ import {
 } from '@/lib/bookkeeping/voucher-line-vat-code'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 import { hasSIEFileExtension, SIE_FILE_EXTENSIONS_EN } from '@/lib/import/sie-file-extensions'
+import { PAYABLE_ROW_ACCOUNT_CODE, payableRowAccountRefusal } from '@/lib/supplier-invoices/payable-row-account'
 import { generateSlpLines, isSlpPensionAccount, SLP_CREDIT_ACCOUNT, SLP_DEBIT_ACCOUNT, SLP_RATE } from '@/lib/bookkeeping/slp-lines'
 import { invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
 import { accrualPosted, accrualRemaining } from '@/lib/bookkeeping/accruals/remaining'
@@ -21877,6 +21878,14 @@ export const tools: McpTool[] = [
         foreignVatInCost.push(foreignVat)
         lineVatGiven.push(rawVatAmount != null || foreignRate > 0)
         const accountNumber = lineAccounts[idx] as string
+        // A row on the payable account: refused here as the executor would.
+        if (payableRowAccountRefusal([{ account_number: accountNumber }])) {
+          const payableEntry = getErrorEntry(PAYABLE_ROW_ACCOUNT_CODE)!
+          throw Object.assign(
+            new Error(`line_overrides[line_number=${lineNumber}]: account ${accountNumber}. ${payableEntry.message_sv} / ${payableEntry.message_en}`),
+            { code: PAYABLE_ROW_ACCOUNT_CODE },
+          )
+        }
         // Särskild löneskatt: same guard the create routes and the executor
         // enforce (SI_CREATE_SLP_INVALID_ACCOUNT). Reject at staging time on
         // the RESOLVED account so the agent learns immediately, instead of a
