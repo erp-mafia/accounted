@@ -24318,6 +24318,7 @@
     "abort_keep": "Fortsätt koppla",
     "title_bankid": "Signering med BankID hos {bank}",
     "help_accounts": "Historiken hämtas och nya transaktioner kommer automatiskt. Ett konto som redan bokförs behåller sitt bokföringskonto. Privata konton är avmarkerade och hämtas bara om du väljer dem.",
+    "help_accounts_card": "Är ett av kontona ett kreditkort väljer du ett skuldkonto under Företagskort. Då blir köpen med kortet en skuld tills kortfakturan är betald.",
     "help_payments_mechanics": "Verifiera nu öppnar betalningsleverantörens formulär i en ny flik. Länken gäller i 24 timmar och statusen uppdateras här när verifieringen är klar. Ska någon annan signera kan du mejla länken med Skicka till den som ska signera, eller kopiera den med Kopiera länk. Har länken gått ut skapar du en ny.",
     "guide_link": "Guide: så förbereder du {bank}",
     "bank_not_connectable": "Banken kan inte kopplas här ännu.",

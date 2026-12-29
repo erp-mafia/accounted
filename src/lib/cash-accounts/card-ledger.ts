@@ -153,8 +153,8 @@ export function cardRowOfAccount<T extends CardRowCandidate>(rows: readonly T[])
  * for a bound account.
  *
  * The Enable Banking accounts save holds an account to it (a card keeps its
- * liability account there, and nothing becomes a card), and its picker starts
- * the account on it, so the picker never offers a save the server refuses.
+ * liability account there), and its picker starts the account on it, so the
+ * picker never offers a save the server refuses.
  */
 export function cardLedgerOfListedAccount(
   account: { uid: string; iban?: string | null; currency?: string | null },

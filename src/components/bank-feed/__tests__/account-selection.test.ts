@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   accountDisplayName,
+  cardOptionsFor,
   initialSelection,
   isPrivateAccount,
   ledgerLabel,
@@ -182,6 +183,84 @@ describe('the currency default follows the ticked accounts (crm#1701)', () => {
       account({ uid: 'other', ledger_kept: false, suggested_ledger_account: '1931' }),
     ]
     expect(initialSelection(accounts)).toEqual({ named: { enabled: true, ledger: '1930' }, other: { enabled: true, ledger: '1931' } })
+  })
+})
+
+describe('an account put on a company card\'s liability account', () => {
+  // The bank lists the credit card first, so the server deals it 1930.
+  const listed = (overrides: Record<string, Partial<PolledAccount>> = {}): PolledAccount[] =>
+    [
+      { uid: 'card', name: 'Mastercard', suggested_ledger_account: '1930' },
+      { uid: 'main', name: 'Företagskonto', suggested_ledger_account: '1931' },
+      { uid: 'second', name: 'Sparkonto', suggested_ledger_account: '1935' },
+    ].map((a) => account({ ledger_kept: false, ...a, ...overrides[a.uid] }))
+  const sent = (accounts: PolledAccount[], selection: ReturnType<typeof initialSelection>) =>
+    Object.fromEntries(selectionPayload(accounts, selection).map((a) => [a.uid, a.ledger_account]))
+  const name = (ledger: string) => `Företagskort ${ledger}`
+
+  it('sends the liability account and leaves 1930 to the first bank account ticked', () => {
+    const accounts = listed()
+    const selection = setLedger(accounts, initialSelection(accounts), 'card', '2890')
+    expect(sent(accounts, selection)).toEqual({ card: '2890', main: '1930', second: '1935' })
+    expect(selectionBlocker(accounts, selection)).toBeNull()
+  })
+
+  it('takes 1930 back when it becomes a bank account again, with no number on two accounts', () => {
+    const accounts = listed()
+    let selection = setLedger(accounts, initialSelection(accounts), 'card', '2890')
+    const options = ledgerOptionsFor('card', [], selection, name).map((o) => o.account_number)
+    expect(options).toEqual(['1931'])
+    selection = setLedger(accounts, selection, 'card', '1931')
+    expect(sent(accounts, selection)).toEqual({ card: '1931', main: '1930', second: '1935' })
+  })
+
+  it('leaves a 19xx account the person picked, and one the company books on already, where they are', () => {
+    const accounts = listed()
+    const picked = setLedger(accounts, setLedger(accounts, initialSelection(accounts), 'main', '1940'), 'card', '2890')
+    expect(sent(accounts, picked)).toMatchObject({ card: '2890', main: '1940' })
+    const known = listed({ main: { matches_existing: '1931' } })
+    expect(sent(known, setLedger(known, initialSelection(known), 'card', '2890'))).toEqual({ card: '2890', main: '1931', second: '1930' })
+  })
+
+  it('moves between liability accounts, and gives two cards one each', () => {
+    const accounts = listed()
+    let selection = setLedger(accounts, initialSelection(accounts), 'card', '2890')
+    selection = setLedger(accounts, selection, 'second', '2899')
+    expect(sent(accounts, selection)).toEqual({ card: '2890', main: '1930', second: '2899' })
+    selection = setLedger(accounts, selection, 'card', '2480')
+    expect(sent(accounts, selection)).toEqual({ card: '2480', main: '1930', second: '2899' })
+  })
+
+  it('sends no account for a card that is unticked, and an unticked card gives up the account another takes', () => {
+    const accounts = listed()
+    let selection = toggleAccount(accounts, setLedger(accounts, initialSelection(accounts), 'card', '2890'), 'card')
+    expect(sent(accounts, selection)).toEqual({ card: null, main: '1930', second: '1935' })
+    selection = toggleAccount(accounts, setLedger(accounts, selection, 'second', '2890'), 'card')
+    const ledgers = Object.values(sent(accounts, selection))
+    expect(ledgers).toContain('2890')
+    expect(new Set(ledgers).size).toBe(3)
+    expect(sent(accounts, selection).main).toBe('1930')
+  })
+
+  it('needs no 19xx account for a card', () => {
+    const accounts = [account({ uid: 'card', suggested_ledger_account: null })]
+    const selection = setLedger(accounts, initialSelection(accounts), 'card', '2890')
+    expect(selectionBlocker(accounts, selection)).toBeNull()
+    expect(sent(accounts, selection)).toEqual({ card: '2890' })
+  })
+
+  it('offers the liability accounts nobody books on: not a held one, not one another ticked account took', () => {
+    const accounts = listed()
+    const start = initialSelection(accounts)
+    const numbers = (uid: string, selection: typeof start, held: string[] = []) =>
+      cardOptionsFor(uid, CHART, selection, new Set(held), name).map((o) => o.account_number)
+    expect(numbers('card', start)).toContain('2890')
+    expect(numbers('card', start).every((n) => n.startsWith('2'))).toBe(true)
+    expect(numbers('card', start, ['2890'])).not.toContain('2890')
+    const taken = setLedger(accounts, start, 'second', '2890')
+    expect(numbers('card', taken)).not.toContain('2890')
+    expect(numbers('second', taken)).toContain('2890')
+    expect(ledgerOptionsFor('main', CHART, taken, name).every((o) => o.account_number.startsWith('19'))).toBe(true)
   })
 })
 
