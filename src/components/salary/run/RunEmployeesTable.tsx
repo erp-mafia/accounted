@@ -20,14 +20,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { DocumentArrowDownIcon, ReceiptRefundIcon, TrashIcon } from '@/components/icons'
+import { DocumentArrowDownIcon, MapIcon, ReceiptRefundIcon, TrashIcon } from '@/components/icons'
 import { Checkbox } from '@/components/ui/checkbox'
 import { StatusGlyph } from '@/components/ui/status-glyph'
 import type { ReviewReason, ReviewWarning } from '@/lib/salary/run-review'
 import { useRunReview } from './use-run-review'
-import { cn } from '@/lib/utils'
+import { cn, formatDate } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import { degreeAdjustedMonthlySalary } from '@/lib/salary/work-schedule'
+import type { OpenRunMileage } from '@/lib/mileage/mileage-service'
 import type { EmployeeMasked, SalaryRunEmployee } from '@/types'
 import { formatRunAmount, periodLabelOf, type RunDetail } from './types'
 
@@ -94,6 +95,12 @@ interface RunEmployeesTableProps {
    */
   openExpenseClaims?: Record<string, { count: number; total_sek: number }>
   onAddExpenseClaims?: (employeeId: string, name: string) => void
+  /**
+   * Trips in the körjournal per employee that no payslip and no verifikat has
+   * yet: drives the per-row "Lägg till milersättning" control in a draft.
+   */
+  openMileage?: Record<string, OpenRunMileage>
+  onAddMileage?: (offer: OpenRunMileage) => void
 }
 
 export function RunEmployeesTable({
@@ -110,6 +117,8 @@ export function RunEmployeesTable({
   onSalaryEdit,
   openExpenseClaims,
   onAddExpenseClaims,
+  openMileage,
+  onAddMileage,
 }: RunEmployeesTableProps) {
   const t = useTranslations('salary_run')
   const router = useRouter()
@@ -372,6 +381,8 @@ export function RunEmployeesTable({
                 const addingClaims = actionLoading === `expense-claims-${sre.employee_id}`
                 const showAddClaims =
                   isDraft && canWrite && onAddExpenseClaims != null && openClaims != null && openClaims.count > 0
+                const mileage = isDraft && canWrite && onAddMileage ? openMileage?.[sre.employee_id] : undefined
+                const addingMileage = actionLoading === `mileage-${sre.employee_id}`
 
                 return (
                   <tr
@@ -492,6 +503,28 @@ export function RunEmployeesTable({
                                 count: openClaims.count,
                                 amount: formatRunAmount(openClaims.total_sek),
                               })}
+                            </span>
+                          </Button>
+                        )}
+                        {/* The körjournal's trips paid with this salary, tax-free. */}
+                        {mileage && onAddMileage && (
+                          <Button
+                            variant="ghost"
+                            className="text-muted-foreground hover:text-foreground"
+                            onClick={e => {
+                              e.stopPropagation()
+                              onAddMileage(mileage)
+                            }}
+                            loading={addingMileage}
+                            title={t(mileage.include_unassigned ? 'add_mileage_title_unassigned' : 'add_mileage_title', {
+                              from: formatDate(mileage.from),
+                              to: formatDate(mileage.to),
+                            })}
+                            aria-label={t('add_mileage_aria', { name })}
+                          >
+                            {!addingMileage && <MapIcon className="h-4 w-4" />}
+                            <span className="tabular-nums">
+                              {t('add_mileage', { count: mileage.trip_count, amount: formatRunAmount(mileage.total_amount) })}
                             </span>
                           </Button>
                         )}

@@ -22,6 +22,7 @@ vi.mock('@/lib/company/entity-type', async (importOriginal) => {
 import {
   bookMileagePeriod,
   createTrip,
+  listOpenMileageForRun,
   pushMileageToSalaryRun,
   ratePerMil,
   summarizeTrips,
@@ -735,5 +736,73 @@ describe('bookMileagePeriod after a booking whose verifikat posted but whose tri
 
     expect(result).toMatchObject({ ok: true, tripCount: 1 })
     expect(db.tables.mileage_trips[0]).toMatchObject({ status: 'booked', journal_entry_id: 'je-2' })
+  })
+})
+
+describe('listOpenMileageForRun', () => {
+  const run = { id: 'run-1', status: 'draft', period_year: 2026, period_month: 5, deviation_period_start: null, deviation_period_end: null }
+
+  function runSupabase(row: Record<string, unknown> | null) {
+    const chain: Record<string, unknown> = {}
+    for (const method of ['select', 'eq']) chain[method] = vi.fn(() => chain)
+    chain.maybeSingle = vi.fn(() => Promise.resolve({ data: row, error: null }))
+    return { from: vi.fn(() => chain) } as never
+  }
+
+  /** The two paged reads, in order: the company's draft trips, then who is on the run. */
+  function reads(trips: MileageTrip[], employees: string[]) {
+    vi.mocked(fetchAllRows).mockReset()
+    vi.mocked(fetchAllRows)
+      .mockResolvedValueOnce(trips)
+      .mockResolvedValueOnce(employees.map((employee_id) => ({ employee_id })))
+    vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
+  }
+
+  it('is null for a run the company does not have, and empty past review', async () => {
+    expect(await listOpenMileageForRun(runSupabase(null), 'company-1', 'run-1')).toBeNull()
+    expect(await listOpenMileageForRun(runSupabase({ ...run, status: 'approved' }), 'company-1', 'run-1')).toEqual([])
+  })
+
+  it('offers each employee their own trips, and nobody the ones that name no one', async () => {
+    reads([
+      trip({ id: 't1', employee_id: 'emp-1', trip_date: '2026-05-28', distance_km: 100 }),
+      trip({ id: 't2', employee_id: 'emp-1', trip_date: '2026-05-02', distance_km: 40 }),
+      trip({ id: 't3', employee_id: 'emp-2', trip_date: '2026-05-10', distance_km: 50, vehicle_type: 'company_car_electric' }),
+      trip({ id: 't4', employee_id: null, trip_date: '2026-05-11', distance_km: 10 }),
+      trip({ id: 't5', employee_id: 'emp-9', trip_date: '2026-05-12', distance_km: 10 }),
+    ], ['emp-1', 'emp-2'])
+    expect(await listOpenMileageForRun(runSupabase(run), 'company-1', 'run-1')).toEqual([
+      {
+        employee_id: 'emp-1', trip_count: 2, total_amount: 350, from: '2026-05-02', to: '2026-05-28',
+        periods: [{ from: '2026-05-02', to: '2026-05-28' }], include_unassigned: false,
+      },
+      {
+        employee_id: 'emp-2', trip_count: 1, total_amount: 47.5, from: '2026-05-10', to: '2026-05-10',
+        periods: [{ from: '2026-05-10', to: '2026-05-10' }], include_unassigned: false,
+      },
+    ])
+  })
+
+  it('offers the trips that name no one to the only employee, unless a trip names somebody else', async () => {
+    const unassigned = trip({ id: 't1', employee_id: null, trip_date: '2026-05-02', distance_km: 100 })
+    reads([unassigned], ['emp-1'])
+    expect(await listOpenMileageForRun(runSupabase(run), 'company-1', 'run-1'))
+      .toEqual([expect.objectContaining({ employee_id: 'emp-1', trip_count: 1, total_amount: 250, include_unassigned: true })])
+    reads([unassigned, trip({ id: 't2', employee_id: 'emp-2', trip_date: '2026-05-03' })], ['emp-1'])
+    expect(await listOpenMileageForRun(runSupabase(run), 'company-1', 'run-1')).toEqual([])
+  })
+
+  it('splits trips by calendar year, each at its own year’s rate', async () => {
+    reads([
+      trip({ id: 't1', employee_id: 'emp-1', trip_date: '2026-01-08', distance_km: 100 }),
+      trip({ id: 't2', employee_id: 'emp-1', trip_date: '2025-12-20', distance_km: 100 }),
+    ], ['emp-1'])
+    vi.mocked(loadPayrollConfig).mockImplementation(async (_supabase, year) => ({ ...CONFIG, milersattningEgenBil: year === 2025 ? 20 : 25 }))
+    expect(await listOpenMileageForRun(runSupabase({ ...run, period_month: 1 }), 'company-1', 'run-1')).toEqual([
+      expect.objectContaining({
+        trip_count: 2, total_amount: 450, from: '2025-12-20', to: '2026-01-08',
+        periods: [{ from: '2025-12-20', to: '2025-12-20' }, { from: '2026-01-08', to: '2026-01-08' }],
+      }),
+    ])
   })
 })
