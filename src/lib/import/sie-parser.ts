@@ -752,7 +752,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
         case 'SIETYP':
           header.sieType = parseInt(parseStringField(fields[1]), 10) as SIEType
           if (![1, 2, 3, 4].includes(header.sieType)) {
-            addIssue(issues, 'warning', lineNum, `Okänd SIE-typ: ${fields[1]}. Filen tolkas som SIE4.`, tag)
+            addIssue(issues, 'warning', lineNum, `Okänd SIE-typ: ${parseStringField(fields[1])}. Filen tolkas som SIE4.`, tag)
             header.sieType = 4
           }
           break

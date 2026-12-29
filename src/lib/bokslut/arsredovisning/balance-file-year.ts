@@ -259,7 +259,10 @@ export async function loadBalanceFileYears(
       // A file without #RAR has the year the import gave it, as the import read it.
       applySIEFiscalYear(parsed, input.fiscalYear)
       const differenceAccount = row.manifest?.openingBalanceDifferenceAccount
-      const accountMap = mappingsToMap(mappings.data as AccountMapping[])
+      // An import from when a quoted account number kept its quotes sealed "3010"
+      // with them on; the file read again has 3010.
+      const sealed = mappingsToMap(mappings.data as AccountMapping[])
+      const accountMap = new Map([...[...sealed].map(([account, target]) => [account.replace(/^"(.*)"$/, '$1'), target] as const), ...sealed])
       const result = balanceFileYearTrialBalance(
         parsed,
         accountMap,
