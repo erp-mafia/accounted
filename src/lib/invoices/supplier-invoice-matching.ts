@@ -8,6 +8,10 @@
  * 3. Exact amount + payment date within [invoice_date − 5, due_date + 5] → 0.85
  * 4. Fuzzy amount (±5) + supplier name in description → 0.70
  *
+ * A row paid to another OCR number than the invoice's (isAnotherOcr) meets
+ * none of passes 2-4: the amount and the giro of a monthly invoice are those
+ * of the next one too, and the OCR number says which of them was paid.
+ *
  * What a match does is the callers' (supplier-invoice-ingest-matcher.ts,
  * supplier-invoice-handler.ts): every match is written as a suggestion,
  * potential_supplier_invoice_id, which a person confirms through the match
@@ -24,8 +28,9 @@
  * weeks before the due date: still auto-matches.
  *
  * Every open invoice is scored, each at the strongest pass it meets, and the
- * strongest one is the answer. When the runner-up scores the same and the row
- * was not paid to a giro that only one of them names, there is no answer:
+ * strongest one is the answer. When the runner-up scores the same, and neither
+ * a giro the row was paid to nor an OCR number in the bank text belongs to only
+ * one of them, there is no answer:
  * which invoice the payment paid is the person's call, as for a customer
  * payment (offeredInvoiceMatch in invoice-matching.ts). The first invoice by id
  * was offered instead, whichever of them the payment paid, sometimes another
@@ -42,6 +47,7 @@
  */
 
 import type { Transaction, SupplierInvoice } from '@/types'
+import { isAnotherOcr } from '@/lib/bankgiro/luhn'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { inCreditPeriod } from '@/lib/dates/debit-window'
 import { roundOre } from '@/lib/money'
@@ -60,6 +66,8 @@ interface ScoredInvoice {
   match: SupplierInvoiceMatch
   /** The row was paid to a giro the invoice or its supplier card names. */
   paidToGiro: boolean
+  /** The invoice's OCR number stands in the bank text: many banks print it there and leave the reference empty. */
+  ocrInText: boolean
 }
 
 /**
@@ -167,6 +175,15 @@ export function paysByReference(
   return txRef !== '' && invRef !== '' && txRef === invRef
 }
 
+/** Digits an OCR number needs to be looked for in a text: four are also a year or a card's last digits. */
+const OCR_IN_TEXT_MIN_DIGITS = 5
+
+/** The invoice's payment reference stands whole in the bank text. */
+function ocrInBankText(transaction: Transaction, invoice: SupplierInvoice): boolean {
+  const ocr = normalizeOcrReference(invoice.payment_reference)
+  return ocr.length >= OCR_IN_TEXT_MIN_DIGITS && [transaction.description, transaction.original_description].some((text) => descriptionMentionsReference(text, ocr))
+}
+
 /** The strongest pass one invoice meets for the row, or null when it meets none. */
 function scoreInvoice(transaction: Transaction, invoice: SupplierInvoice, txGiros: readonly string[] | null): ScoredInvoice | null {
   // Only match against invoices that can take a payment, with a remainder
@@ -177,10 +194,14 @@ function scoreInvoice(transaction: Transaction, invoice: SupplierInvoice, txGiro
   const scored = (confidence: number, matchMethod: SupplierInvoiceMatch['matchMethod']): ScoredInvoice => ({
     match: { supplierInvoice: invoice, confidence, matchMethod },
     paidToGiro: paidToInvoiceGiro(transaction, invoice, txGiros),
+    ocrInText: ocrInBankText(transaction, invoice),
   })
 
   // Pass 1: Payment reference/OCR exact match → 0.98
   if (paysByReference(transaction.reference, invoice)) return scored(0.98, 'payment_reference')
+
+  // Paid to another OCR number: another invoice's payment, whatever else agrees.
+  if (isAnotherOcr(transaction.reference, invoice.payment_reference)) return null
 
   // Passes 2-4 all compare amounts, so they need a common unit. No common
   // unit → this invoice is not a candidate at all: a foreign invoice with no
@@ -211,11 +232,13 @@ function scoreInvoice(transaction: Transaction, invoice: SupplierInvoice, txGiro
 /**
  * The order of two invoices for one row: the higher confidence first;
  * between equal scores, the one whose giro the row was paid to (two suppliers
- * can print the same OCR number; the payee giro says which of them was paid).
+ * can print the same OCR number; the payee giro says which of them was paid),
+ * then the one whose OCR number stands in the bank text (two months of one
+ * amount to one giro).
  * 0 when nothing tells them apart.
  */
 function compareScored(a: ScoredInvoice, b: ScoredInvoice): number {
-  return b.match.confidence - a.match.confidence || Number(b.paidToGiro) - Number(a.paidToGiro)
+  return b.match.confidence - a.match.confidence || Number(b.paidToGiro) - Number(a.paidToGiro) || Number(b.ocrInText) - Number(a.ocrInText)
 }
 
 /**
