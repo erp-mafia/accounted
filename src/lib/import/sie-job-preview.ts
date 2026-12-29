@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { checkSIEImportAdmission } from './sie-admission'
-import { movesABalance } from './sie-amounts-without-target'
+import { mappingsToMap } from './account-mapper'
+import { isLeftOutWithoutTarget } from './sie-amounts-without-target'
 import { leftOutWithoutTargetWarnings, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendVoucher } from './sie-append'
 import { formatSieArtifactWarning, scanSieForCp1252Artifacts } from './sie-artifact-scan'
 import { class9OffZeroNoticeOf } from './sie-class9'
@@ -12,9 +13,10 @@ import {
   checkSIEJob, offerMigrationRestart, sieAdmissionRefusalError, sieAppendRefusalError, sieFileAlreadyImportedError, sieJobInput, SIEJobValidationError,
   type CheckedSIEJob, type SIEJobOptions,
 } from './sie-jobs'
-import { priorActivity, sieLockDateRefusal, vouchersWithoutTarget } from './sie-lock-date'
+import { priorActivity, sieLockDateRefusal } from './sie-lock-date'
 import { calculateFileHash, formatVoucherRef, getEffectiveOpeningBalances, validateSIEFile } from './sie-parser'
 import { remappedSIEAccounts, remappedSIEAccountsText } from './sie-preview-mappings'
+import { voucherMonthsTold } from './sie-voucher-months'
 import { previewLine, previewSIEVouchers, VOUCHER_PAGE_MAX, type SIEPreviewLine, type SIEVoucherPage } from './sie-voucher-preview'
 import type { AccountMapping, OpeningBalanceContinuity, OpeningBalanceDifference, ParsedSIEFile } from './types'
 
@@ -143,9 +145,9 @@ function appendPreview(plan: SIEAppendPlan, options: SIEJobOptions, linesBudget:
  * refuses the file, which the MCP preflight has not asked.
  */
 export function withoutTargetWarnings(parsed: ParsedSIEFile, mappings: AccountMapping[]): string[] {
-  const leftOut = new Set(vouchersWithoutTarget({ parsed, mappings }).filter((voucher) => !movesABalance(voucher.lines)))
+  const targets = mappingsToMap(mappings)
   return leftOutWithoutTargetWarnings(
-    parsed.vouchers.flatMap((voucher, index) => leftOut.has(voucher) ? [formatVoucherRef(voucher, index + 1)] : []))
+    parsed.vouchers.flatMap((voucher, index) => isLeftOutWithoutTarget(voucher, targets) ? [formatVoucherRef(voucher, index + 1)] : []))
 }
 
 /**
@@ -182,7 +184,7 @@ function openingDifferencePreview(
 function previewWarnings(
   checked: CheckedSIEJob, continuity: OpeningBalanceContinuity | null, fiscalYear: { start: string; end: string },
 ): string[] {
-  const { parsed, mappings, options, appendPlan } = checked
+  const { parsed, mappings, options, appendPlan, voucherMonths } = checked
   const artifacts = scanSieForCp1252Artifacts(parsed)
   const remapped = remappedSIEAccounts(parsed, mappings)
   const booksDifference = !!options.bookOpeningBalanceDifference && continuity?.booking === 'offered'
@@ -194,6 +196,7 @@ function previewWarnings(
     ...(booksDifference ? [`Skillnaden bokförs med en egen verifikation den ${fiscalYear.start}.`] : []),
     ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
     ...(class9 ? [class9] : []),
+    ...(voucherMonths ? voucherMonthsTold(voucherMonths, appendPlan !== null).map(({ text }) => text) : []),
     ...dimensionCodeWarnings(checked),
     // An append's plan names its own.
     ...(appendPlan || !options.importTransactions ? [] : withoutTargetWarnings(parsed, mappings)),
