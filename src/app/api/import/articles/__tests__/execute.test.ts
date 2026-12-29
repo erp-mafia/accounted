@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   createMockRequest,
   parseJsonResponse,
@@ -40,6 +40,7 @@ vi.mock('@/lib/articles/validate-revenue-account', () => ({
   checkRevenueAccount: (...a: unknown[]) => mockCheckRevenueAccount(...a),
 }))
 
+import { getActiveCompanyId } from '@/lib/company/context'
 import { POST } from '../execute/route'
 import type { ArticleImportExecuteResult } from '@/lib/import/articles/types'
 
@@ -377,6 +378,91 @@ describe('POST /api/import/articles/execute large batches (crm#1383)', () => {
     await POST(...req({ rows: [row({ name: 'Ny', article_number: 'A-9' })], update_duplicates: true }))
     // The existing-article read only: no snapshot when nothing is updated.
     expect(mockFetchAllRows).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('POST /api/import/articles/execute when the active company switched in another tab', () => {
+  // What articles_insert answers once the session's active company is
+  // another: the policy asks for current_active_company_id().
+  const refusedByPolicy = { code: '42501', message: 'new row violates row-level security policy for table "articles"' }
+  const mockActiveCompany = vi.mocked(getActiveCompanyId)
+  type Refused = { error: { code: string } }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } })
+    mockFetchAllRows.mockResolvedValue([])
+    mockCheckRevenueAccount.mockResolvedValue('ok')
+    mockEnsureArticleNumber.mockResolvedValue('AUTO-1')
+  })
+
+  afterEach(() => {
+    mockActiveCompany.mockReset()
+    mockActiveCompany.mockResolvedValue('company-1')
+  })
+
+  it('stops at the first refused row, keeps what went in before it and answers ACTIVE_COMPANY_CHANGED', async () => {
+    const many = Array.from({ length: 501 }, (_, i) => row({ row_index: i + 2, name: `Artikel ${i}`, article_number: `N-${i}` }))
+    enqueue({ data: Array.from({ length: 500 }, (_, i) => ({ id: `id-${i}`, name: `Artikel ${i}`, article_number: `N-${i}` })) })
+    enqueue({ error: refusedByPolicy })
+    enqueue({ error: refusedByPolicy })
+
+    const res = await POST(...req({
+      rows: [...many, row({ row_index: 503, name: 'Sista', article_number: 'N-502' })],
+      update_duplicates: false,
+    }))
+    const { status, body } = await parseJsonResponse<Refused>(res)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('ACTIVE_COMPANY_CHANGED')
+    // Two statements and the first row of the refused one: the last row is
+    // never tried, it would be refused the same way.
+    expect(findCalls('articles', 'insert')).toHaveLength(3)
+    // What went in before the switch keeps its undo and its events.
+    expect((findCall('register_import_runs', 'insert')![0] as { created_ids: string[] }).created_ids).toHaveLength(500)
+    expect(mockEmit).toHaveBeenCalledTimes(500)
+  })
+
+  it('writes no update once an insert was refused', async () => {
+    const existing = [{ id: 'x', name: 'Skruv', article_number: 'A-1' }]
+    mockFetchAllRows.mockResolvedValueOnce(existing).mockResolvedValueOnce(existing)
+    enqueue({ error: refusedByPolicy })
+    enqueue({ error: refusedByPolicy })
+
+    const res = await POST(...req({
+      rows: [row({ name: 'Ny', article_number: 'A-9' }), row({ row_index: 3, name: 'Skruv', article_number: 'A-1', price_excl_vat: 10 })],
+      update_duplicates: true,
+    }))
+    const { status, body } = await parseJsonResponse<Refused>(res)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('ACTIVE_COMPANY_CHANGED')
+    expect(findCalls('articles', 'upsert')).toHaveLength(0)
+    expect(findCalls('articles', 'update')).toHaveLength(0)
+  })
+
+  it('stops at an update the switch hid from the session, once the session names another company', async () => {
+    const existing = Array.from({ length: 20 }, (_, i) => ({ id: `x${i}`, name: `Skruv ${i}`, article_number: `A-${i}` }))
+    const stored = existing.map((a) => ({ ...a, company_id: 'company-1', user_id: 'owner-1', price_excl_vat: 5 }))
+    mockFetchAllRows.mockResolvedValueOnce(existing).mockResolvedValueOnce(stored)
+    // The company the request started in, then the one another tab switched to.
+    let asked = 0
+    mockActiveCompany.mockImplementation(async () => (asked++ === 0 ? 'company-1' : 'company-2'))
+    enqueue({ error: refusedByPolicy })
+    // articles_update hides the rows from the session: no row comes back.
+    for (let i = 0; i < 20; i++) enqueue({ error: { code: 'PGRST116', message: 'Cannot coerce the result to a single JSON object' } })
+
+    const res = await POST(...req({
+      rows: existing.map((a, i) => row({ row_index: i + 2, name: a.name, article_number: a.article_number, price_excl_vat: 10 })),
+      update_duplicates: true,
+    }))
+    const { status, body } = await parseJsonResponse<Refused>(res)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('ACTIVE_COMPANY_CHANGED')
+    // Only the updates already in flight were tried, not all twenty.
+    expect(findCalls('articles', 'update').length).toBeLessThanOrEqual(8)
   })
 })
 

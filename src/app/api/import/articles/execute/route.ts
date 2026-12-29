@@ -6,6 +6,7 @@ import { ArticleImportExecuteSchema } from '@/lib/api/schemas'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { recordRegisterImportRun, snapshotRowsForUndo } from '@/lib/import/register-runs'
+import { registerRowFailures } from '@/lib/import/shared/register-row-failures'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { ensureArticleNumber } from '@/lib/articles/ensure-article-number'
 import { checkRevenueAccount, type RevenueAccountStatus } from '@/lib/articles/validate-revenue-account'
@@ -41,10 +42,10 @@ const ARTICLE_WRITE_SLICE = 500
 /** Updates in flight at once: enough to overlap round trips, few enough to spare the pool. */
 const UPDATE_CONCURRENCY = 8
 
-async function runWithConcurrency<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>) {
+async function runWithConcurrency<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>, stopped: () => boolean) {
   let next = 0
   const worker = async () => {
-    while (next < items.length) {
+    while (next < items.length && !stopped()) {
       const item = items[next++]
       await work(item)
     }
@@ -161,7 +162,9 @@ export const POST = withRouteContext(
       const updates = new Map<string, PlannedArticleUpdate>()
       let skipped = 0
       let updatedCount = 0
-      const errors: { row_index: number; name: string; reason: string }[] = []
+      const rowFailures = registerRowFailures(supabase, user.id, companyId)
+      const errors = rowFailures.errors
+      const stopped = () => rowFailures.stoppedAtRow !== null
 
       for (const row of rows) {
         const nk = nameKey(row.name)
@@ -268,12 +271,12 @@ export const POST = withRouteContext(
             skipped++
             return
           }
-          errors.push({ row_index: planned.row_index, name: planned.name, reason: getUserErrorMessage(error) })
+          await rowFailures.stopsAt(planned, error)
           return
         }
         if (data) created.push(data as Article)
       }
-      for (let i = 0; i < inserts.length; i += ARTICLE_WRITE_SLICE) {
+      for (let i = 0; i < inserts.length && !stopped(); i += ARTICLE_WRITE_SLICE) {
         const slice = inserts.slice(i, i + ARTICLE_WRITE_SLICE)
         const { data, error } = await supabase
           .from('articles')
@@ -285,7 +288,10 @@ export const POST = withRouteContext(
         }
         // One statement is all or nothing: a row that fails (a number taken
         // since the read, a bad value) is found by writing the slice row by row.
-        for (const planned of slice) await insertOne(planned)
+        for (const planned of slice) {
+          await insertOne(planned)
+          if (stopped()) break
+        }
       }
 
       // Auto-number articles the file gave no number. Non-fatal: an unnumbered
@@ -309,8 +315,10 @@ export const POST = withRouteContext(
           .select()
           .single()
         if (error) {
+          const [first, ...others] = planned.rows
+          if (await rowFailures.stopsAt(first, error)) return
           const reason = getUserErrorMessage(error)
-          for (const r of planned.rows) errors.push({ row_index: r.row_index, name: r.name, reason })
+          for (const r of others) errors.push({ row_index: r.row_index, name: r.name, reason })
           return
         }
         if (data) {
@@ -332,6 +340,7 @@ export const POST = withRouteContext(
         ARTICLE_WRITE_SLICE,
       )
       for (const slice of upsertSlices) {
+        if (stopped()) break
         const { data, error } = await supabase
           .from('articles')
           .upsert(slice.map((s) => s.payload), { onConflict: 'id' })
@@ -351,7 +360,7 @@ export const POST = withRouteContext(
           else rowByRow.push(s.planned)
         }
       }
-      await runWithConcurrency(rowByRow, UPDATE_CONCURRENCY, updateOne)
+      await runWithConcurrency(rowByRow, UPDATE_CONCURRENCY, updateOne, stopped)
       errors.sort((a, b) => a.row_index - b.row_index)
 
       // Emit events for downstream listeners (non-blocking).
@@ -363,6 +372,18 @@ export const POST = withRouteContext(
       }
 
       await recordRegisterImportRun(supabase, { companyId, userId: user.id, kind: 'articles', created, updated, before: beforeImport }, opLog)
+
+      // What went in before the stop is recorded above; the page gets the
+      // answer the route gives a write from a tab that shows another
+      // company, as on the customer import.
+      if (stopped()) {
+        opLog.warn('article import stopped: the session may no longer write in this company', {
+          stoppedAtRow: rowFailures.stoppedAtRow,
+          created: created.length,
+          updated: updatedCount,
+        })
+        return errorResponseFromCode('ACTIVE_COMPANY_CHANGED', opLog, { requestId })
+      }
 
       const response: ArticleImportExecuteResult = {
         success: errors.length === 0,

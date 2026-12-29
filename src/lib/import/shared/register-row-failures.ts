@@ -10,7 +10,7 @@ export interface RegisterRowError {
 }
 
 /**
- * The failed rows of one register import batch (customers, suppliers). A row
+ * The failed rows of one register import batch (customers, suppliers, articles). A row
  * whose write the database refused for its own reason is counted with that
  * reason, and the batch goes on. A row refused because the session no longer
  * writes in the company (failedForCompanyContext) stops the batch instead: it

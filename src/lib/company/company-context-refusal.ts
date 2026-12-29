@@ -10,8 +10,8 @@ import { getActiveCompanyId } from '@/lib/company/context'
  * has left this way: each was counted failed and passed, though nothing was
  * wrong with any of them. Such an import stops before the refused row, which
  * stays next in line, and answers ACTIVE_COMPANY_CHANGED: the underlag import
- * (arcim-migration/lib/import-documents.ts) and the customer and supplier
- * register imports.
+ * (arcim-migration/lib/import-documents.ts) and the register imports of
+ * customers, suppliers, employees and articles.
  */
 export function refusedByCompanyContext(error: unknown): boolean {
   return (error as { code?: unknown } | null)?.code === '42501'
