@@ -6367,6 +6367,12 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // Names an unmatched underlag by its file name only for a key with
   // documents:read.
   'gnubok_connect_migration',
+  // Answer what the registered days they write over hold, and what the
+  // employee wrote, only to a key with payroll:read (readsPayrollCalendar).
+  'gnubok_set_worked_days',
+  'gnubok_register_absence',
+  'gnubok_decide_absence_request',
+  'gnubok_decide_worked_hours_report',
 ])
 
 /** May this call name documents by their file name? As mayNameBankRows for the in-app chat. */
@@ -25597,6 +25603,7 @@ export const tools: McpTool[] = [
       // Preflight in dry-run: verifies the employee and expands the range so
       // the approver sees exactly which days would be written.
       const { listAbsenceDays, overwrittenAbsence, upsertAbsenceRange } = await import('@/lib/salary/absence')
+      const { overwrittenAbsenceFor } = await import('@/lib/salary/overwritten-days')
       const preflight = await upsertAbsenceRange(supabase, {
         companyId,
         employeeId: employee_id,
@@ -25687,7 +25694,7 @@ export const tools: McpTool[] = [
           // Saturdays and Sundays of the range that are not registered.
           ...(skippedWeekend.length > 0 ? { skipped_weekend_dates: skippedWeekend } : {}),
           // The registered days of the same type that get other hours or lose their note.
-          ...(overwritten.length > 0 ? { overwritten_days: overwritten } : {}),
+          ...overwrittenAbsenceFor(args.__keyScopes as ApiKeyScope[] | undefined, overwritten),
         },
         actor,
         next: {
