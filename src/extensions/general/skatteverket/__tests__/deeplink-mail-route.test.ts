@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/entitlements/has-capability')>()),
   requireCapability: mocks.requireCapability,
-  hasCapability: mocks.hasCapability,
+  hasCapabilityOrThrow: mocks.hasCapability,
 }))
 vi.mock('../lib/ombud-client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/ombud-client')>()),

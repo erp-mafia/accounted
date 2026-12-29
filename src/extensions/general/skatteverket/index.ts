@@ -8,7 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Extension, ExtensionContext } from '@/lib/extensions/types'
 import { NextResponse, after } from 'next/server'
 import { isTimeoutError, SKATTEVERKET_EXCHANGE_TIMEOUT_MS, TimeoutError } from '@/lib/http/fetch-with-timeout'
-import { capabilityBlockedResponse, hasCapability, requireCapability } from '@/lib/entitlements/has-capability'
+import { capabilityBlockedResponse, hasCapabilityOrThrow, requireCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isMembershipActive } from '@/lib/entitlements/multi-user'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
@@ -1196,7 +1196,7 @@ async function readOmbudLinkMail(
   if ('answer' in company) return company
   // Anyone can start a trial, for a company that is not theirs, and this mail
   // reaches strangers in our name: a trial copies its link.
-  if (!(await hasCapability(ctx.supabase, ctx.companyId, CAPABILITY.skatteverket, { excludeTrial: true }))) {
+  if (!(await hasCapabilityOrThrow(ctx.supabase, ctx.companyId, CAPABILITY.skatteverket, { excludeTrial: true }))) {
     return { answer: errorResponseFromCode('OMBUD_LINK_MAIL_TRIAL', log) }
   }
   const body = OmbudLinkMailSchema.safeParse(await request.json().catch(() => null))

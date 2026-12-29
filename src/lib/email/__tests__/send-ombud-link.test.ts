@@ -120,7 +120,7 @@ describe('what the sender can put in the mail', () => {
     expect(mocks.sendEmail.mock.calls[0]![0].subject).not.toMatch(/[\r\n]/)
   })
 
-  it.each(['08-123 456 78', '+46 70 123 45 67', '(0701) 234567', '0701234567', `0701${String.fromCodePoint(0x2013)}234567`, '0701·234567', '0701,234567', '０７０１２３４５６７', '0 7 0 1 * 2 3 4 5'])('holds no phone number (%s)', async (phone) => {
+  it.each(['08-123 456 78', '+46 70 123 45 67', '(0701) 234567', '0701234567', `0701${String.fromCodePoint(0x2013)}234567`, '0701·234567', '0701,234567', '０７０１２３４５６７', '0 7 0 1 * 2 3 4 5', '0701skatteverket234567'])('holds no phone number (%s)', async (phone) => {
     useWorld({ companyName: `Ring ${phone} nu` })
     expect((await draft())?.data.companyName).toBe('Ring … nu')
   })

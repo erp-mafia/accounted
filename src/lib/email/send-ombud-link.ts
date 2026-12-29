@@ -75,7 +75,7 @@ export interface OmbudLinkMailDraft {
 
 /** A name as the mail may carry it: one short line, not the authority's, with no phone number and nothing that a mail client makes a link of. */
 function mailName(name: string): string {
-  const line = name.normalize('NFKC').replace(/[\p{C}\s]+/gu, ' ').replace(PHONE_LENGTH_NUMBER, '…').replace(THE_AUTHORITY, '…').trim()
+  const line = name.normalize('NFKC').replace(/[\p{C}\s]+/gu, ' ').replace(THE_AUTHORITY, '…').replace(PHONE_LENGTH_NUMBER, '…').trim()
   return unlinkable(line.length > MAX_NAME_LENGTH ? `${line.slice(0, MAX_NAME_LENGTH - 1).trimEnd()}…` : line)
 }
 
