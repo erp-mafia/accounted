@@ -3,6 +3,7 @@ import { runBudget } from '@/lib/api/run-budget'
 import { withCronContext } from '@/lib/api/with-cron-context'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { notifyFailedPayments, type FailedPaymentMailResult } from '@/lib/payments/orders/outcome-notify'
+import { reportStoppedSignings, type StoppedSigningsReport } from '@/lib/payments/orders/stopped-signings'
 import { syncPaymentOrderStatuses } from '@/lib/payments/orders/sync'
 import { sweepPaymentVerifications } from '@/lib/payments/orders/verification-sweep'
 
@@ -37,13 +38,16 @@ const VERIFICATION_SWEEP_BUDGET_MS = 240_000
  * found during a signing since the last run. A failure there never fails the
  * run: the statuses stand and the Att göra row says it.
  *
+ * Then support is mailed about the companies whose signings keep stopping,
+ * once per streak (stopped-signings.ts). Nor does a failure there fail the run.
+ *
  * The same run refreshes the company verifications (know your customer)
  * nobody asked about for a day, so the renewal nudge in Att göra has a fresh
  * valid_until to count down from (verification-sweep.ts).
  *
  * Safe to run twice: every status is written compare-and-set on the status
  * read, a cancel for a closed invoice is asked once per payment, a mail is
- * claimed in notification_log before it is sent.
+ * claimed in the database before it is sent.
  */
 export const GET = withCronContext('cron.payment_order_status', async (_request, ctx) => {
   const writer = createServiceClientNoCookies()
@@ -57,9 +61,16 @@ export const GET = withCronContext('cron.payment_order_status', async (_request,
     failedPaymentMails = { error: true }
     ctx.log.error('payment failed mails could not run', err as Error)
   }
+  let stoppedSignings: StoppedSigningsReport | { error: true }
+  try {
+    stoppedSignings = await reportStoppedSignings(writer, ctx.log)
+  } catch (err) {
+    stoppedSignings = { error: true }
+    ctx.log.error('stopped signings could not be reported', err as Error)
+  }
   const verifications = await sweepPaymentVerifications(writer, ctx.log, new Date(), runBudget(ctx.startedAt, VERIFICATION_SWEEP_BUDGET_MS))
   ctx.log.info('payments verification sweep done', { ...verifications })
-  return NextResponse.json({ data: { ...result, failedPaymentMails, verifications } })
+  return NextResponse.json({ data: { ...result, failedPaymentMails, stoppedSignings, verifications } })
 })
 
 export const POST = GET
