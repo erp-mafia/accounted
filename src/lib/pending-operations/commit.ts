@@ -4941,8 +4941,8 @@ async function commitPostAnnualDepreciation(
   if (!fiscalPeriodId) return { error: 'fiscal_period_id is required', status: 400 }
   const assetIds = Array.isArray(params.asset_ids) ? (params.asset_ids as string[]) : undefined
 
+  const { commitAnnualPostings, DepreciationPartlyPostedError } = await import('@/lib/bokslut/assets/depreciation-engine')
   try {
-    const { commitAnnualPostings } = await import('@/lib/bokslut/assets/depreciation-engine')
     const { posted, skipped } = await commitAnnualPostings(supabase, companyId, userId, fiscalPeriodId, {
       assetIds,
     })
@@ -4960,6 +4960,9 @@ async function commitPostAnnualDepreciation(
       },
     }
   } catch (err) {
+    if (err instanceof DepreciationPartlyPostedError) {
+      throw new PartialCommitError(err.message, err.postedIds, err.cause, err.messageEn)
+    }
     return failUnlessBookkeepingError(err, 400)
   }
 }
