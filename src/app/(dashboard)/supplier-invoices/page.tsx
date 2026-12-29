@@ -56,7 +56,7 @@ import {
 import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useToast } from '@/components/ui/use-toast'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency, formatDate, formatRowAmount, intlDateLocale } from '@/lib/utils'
 import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
 import {
@@ -256,7 +256,7 @@ export default function SupplierInvoicesPage() {
   const tHandoff = useTranslations('provider_handoff')
   const tCommon = useTranslations('common')
   const tFiscalYear = useTranslations('fiscal_year')
-  const locale = useLocale()
+  const locale = useLocale() as ErrorLocale
   const { canWrite } = useCanWrite()
   const { toast } = useToast()
   const router = useRouter()
@@ -752,7 +752,7 @@ export default function SupplierInvoicesPage() {
       const res = await fetch(`/api/supplier-invoices/${id}/approve`, { method: 'POST' })
       const result = await res.json()
       if (!res.ok) {
-        failRow(id, `${t('approve_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice' })}`)
+        failRow(id, `${t('approve_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice', locale })}`)
         // Re-sync from the server: an operator about to pay must see the
         // invoice's true approval state, not an optimistic guess.
         fetchInvoices()
@@ -776,7 +776,7 @@ export default function SupplierInvoicesPage() {
         )
       }
     } catch {
-      failRow(id, `${t('approve_failed_title')}: ${getErrorMessage(null, { context: 'supplier_invoice' })}`)
+      failRow(id, `${t('approve_failed_title')}: ${getErrorMessage(null, { context: 'supplier_invoice', locale })}`)
       fetchInvoices()
     } finally {
       setApprovingId(null)
@@ -797,7 +797,7 @@ export default function SupplierInvoicesPage() {
       })
       const result = await res.json()
       if (!res.ok) {
-        failRow(id, `${t('bank_entered_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice' })}`)
+        failRow(id, `${t('bank_entered_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice', locale })}`)
         // The refusal usually means the row moved (paid meanwhile): re-read
         // rather than leave a bock the server does not agree with.
         fetchInvoices()
@@ -810,7 +810,7 @@ export default function SupplierInvoicesPage() {
         ),
       )
     } catch {
-      failRow(id, `${t('bank_entered_failed_title')}: ${getErrorMessage(null, { context: 'supplier_invoice' })}`)
+      failRow(id, `${t('bank_entered_failed_title')}: ${getErrorMessage(null, { context: 'supplier_invoice', locale })}`)
       fetchInvoices()
     } finally {
       setBankEnteringId(null)

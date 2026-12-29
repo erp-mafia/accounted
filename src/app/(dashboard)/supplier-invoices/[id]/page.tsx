@@ -18,7 +18,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useToast } from '@/components/ui/use-toast'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import {
   ArrowPathIcon,
   ArrowUturnLeftIcon,
@@ -317,7 +317,7 @@ export default function SupplierInvoiceDetailPage() {
   }
   const { toast } = useToast()
   const t = useTranslations('supplier_invoice_detail')
-  const locale = useLocale()
+  const locale = useLocale() as ErrorLocale
   const tBankHeld = useTranslations('bank_held_payment')
   const tEditor = useTranslations('supplier_invoice_editor')
   const tHandoff = useTranslations('provider_handoff')
@@ -442,7 +442,7 @@ export default function SupplierInvoiceDetailPage() {
             ? { kind: 'not_found' }
             : {
                 kind: 'failed',
-                description: getErrorMessage(body, { statusCode: res.status, context: 'supplier_invoice' }),
+                description: getErrorMessage(body, { statusCode: res.status, context: 'supplier_invoice', locale }),
               },
         )
       } else {
@@ -453,7 +453,7 @@ export default function SupplierInvoiceDetailPage() {
       return null
     } catch (err) {
       if (seq !== fetchSeqRef.current) return null
-      setLoadError({ kind: 'failed', description: getErrorMessage(err, { context: 'supplier_invoice' }) })
+      setLoadError({ kind: 'failed', description: getErrorMessage(err, { context: 'supplier_invoice', locale }) })
       return null
     } finally {
       // A stale request must not stop the newest one's skeleton early: only
@@ -475,7 +475,7 @@ export default function SupplierInvoiceDetailPage() {
       const res = await fetch(`/api/supplier-invoices/${params.id}/approve`, { method: 'POST' })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('approve_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('approve_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       } else {
         // Under the attest policy in mode 'all' an approval can be one of
         // several: the invoice is attested only when the last one lands.
@@ -490,7 +490,7 @@ export default function SupplierInvoiceDetailPage() {
         await Promise.all([fetchInvoice(), mutateAttest()])
       }
     } catch (err) {
-      toast({ title: t('approve_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('approve_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
@@ -509,7 +509,7 @@ export default function SupplierInvoiceDetailPage() {
       })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
         // A refusal usually means the row moved (paid meanwhile): re-read.
         await fetchInvoice()
       } else {
@@ -519,7 +519,7 @@ export default function SupplierInvoiceDetailPage() {
         )
       }
     } catch (err) {
-      toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
@@ -547,13 +547,13 @@ export default function SupplierInvoiceDetailPage() {
       })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: tHandoff('take_back_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: tHandoff('take_back_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       } else {
         const takenBack = (result?.data as { taken_back?: boolean } | undefined)?.taken_back === true
         toast({ title: takenBack ? tHandoff('taken_back_toast') : tHandoff('take_back_waiting_toast', { provider }) })
       }
     } catch (err) {
-      toast({ title: tHandoff('take_back_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: tHandoff('take_back_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       void mutateLifecycle()
       setProcessingAction(null)
@@ -573,13 +573,13 @@ export default function SupplierInvoiceDetailPage() {
       })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       }
       // A refusal can mean a payment the page had not read yet: read both
       // again, so the checkbox follows what the server found.
       await Promise.all([fetchInvoice(), mutateLifecycle()])
     } catch (err) {
-      toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
@@ -600,11 +600,11 @@ export default function SupplierInvoiceDetailPage() {
       })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('attach_underlag_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('attach_underlag_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       }
       await fetchInvoice()
     } catch (err) {
-      toast({ title: t('attach_underlag_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('attach_underlag_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
@@ -635,7 +635,7 @@ export default function SupplierInvoiceDetailPage() {
       const res = await fetch(`/api/supplier-invoices/${params.id}/book`, { method: 'POST' })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('book_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('book_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       } else if (Array.isArray(result.warnings) && result.warnings.length > 0) {
         // Booked, but a follow-up is needed (e.g. periodiseringar failed).
         toast({ title: t('booked_title'), description: t('booked_with_warnings_description'), variant: 'destructive' })
@@ -645,7 +645,7 @@ export default function SupplierInvoiceDetailPage() {
         await fetchInvoice()
       }
     } catch (err) {
-      toast({ title: t('book_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('book_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
@@ -690,13 +690,13 @@ export default function SupplierInvoiceDetailPage() {
       const res = await fetch(`/api/supplier-invoices/${params.id}/credit`, { method: 'POST' })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('credit_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('credit_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       } else {
         toast({ title: t('credit_success_title') })
         await fetchInvoice()
       }
     } catch (err) {
-      toast({ title: t('credit_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('credit_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
@@ -718,7 +718,7 @@ export default function SupplierInvoiceDetailPage() {
         const res = await fetch(`/api/supplier-invoices/${params.id}`, { method: 'DELETE' })
         const result = await res.json()
         if (!res.ok) {
-          toast({ title: t('delete_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+          toast({ title: t('delete_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
         } else {
           toast({ title: t('deleted_title') })
           router.push(listHref)
@@ -727,7 +727,7 @@ export default function SupplierInvoiceDetailPage() {
       } catch (err) {
         toast({
           title: t('delete_failed_title'),
-          description: getErrorMessage(err, { context: 'supplier_invoice' }),
+          description: getErrorMessage(err, { context: 'supplier_invoice', locale }),
           variant: 'destructive',
         })
       }
@@ -760,7 +760,7 @@ export default function SupplierInvoiceDetailPage() {
       if (!res.ok) {
         toast({
           title: t('unlink_voucher_failed_title'),
-          description: getErrorMessage(result, { context: 'supplier_invoice' }),
+          description: getErrorMessage(result, { context: 'supplier_invoice', locale }),
           variant: 'destructive',
         })
         // A refusal usually means the row moved since the page was read.
@@ -778,7 +778,7 @@ export default function SupplierInvoiceDetailPage() {
     } catch (err) {
       toast({
         title: t('unlink_voucher_failed_title'),
-        description: getErrorMessage(err, { context: 'supplier_invoice' }),
+        description: getErrorMessage(err, { context: 'supplier_invoice', locale }),
         variant: 'destructive',
       })
     } finally {
@@ -801,7 +801,7 @@ export default function SupplierInvoiceDetailPage() {
       if (!res.ok) {
         toast({
           title: t('uncredit_failed_title'),
-          description: getErrorMessage(result, { context: 'supplier_invoice' }),
+          description: getErrorMessage(result, { context: 'supplier_invoice', locale }),
           variant: 'destructive',
         })
       } else {
@@ -816,7 +816,7 @@ export default function SupplierInvoiceDetailPage() {
     } catch (err) {
       toast({
         title: t('uncredit_failed_title'),
-        description: getErrorMessage(err, { context: 'supplier_invoice' }),
+        description: getErrorMessage(err, { context: 'supplier_invoice', locale }),
         variant: 'destructive',
       })
     } finally {
@@ -918,13 +918,13 @@ export default function SupplierInvoiceDetailPage() {
       })
       const body = await res.json().catch(() => null)
       if (!res.ok || body?.error) {
-        toast({ title: t('line_account_change_failed'), description: getErrorMessage(body, { statusCode: res.status, context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('line_account_change_failed'), description: getErrorMessage(body, { statusCode: res.status, context: 'supplier_invoice', locale }), variant: 'destructive' })
         return
       }
       toast({ title: t(body?.data?.corrected ? 'line_account_changed_corrected' : 'line_account_changed') })
       void fetchInvoice()
     } catch (err) {
-      toast({ title: t('line_account_change_failed'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('line_account_change_failed'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     }
   }
   const items = (invoice.items || []) as SupplierInvoiceItem[]

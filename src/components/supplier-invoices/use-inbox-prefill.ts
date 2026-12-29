@@ -1,9 +1,9 @@
 'use client'
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import type { UseFormGetValues, UseFormReset, UseFormSetValue } from 'react-hook-form'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { accountNameForRow } from '@/lib/bookkeeping/account-descriptions'
 import {
   invoiceAmountOfRows,
@@ -390,6 +390,7 @@ export function useInboxPrefill({
   accounts = NO_ACCOUNTS,
   accrualThresholdFor,
 }: UseInboxPrefillParams) {
+  const locale = useLocale() as ErrorLocale
   const [extractedData, setExtractedData] = useState<InvoiceExtractionResult | null>(null)
   const [accountByWords, setAccountByWords] = useState<WordsAccounts | null>(null)
   const [originalExtracted, setOriginalExtracted] = useState<InvoiceExtractionResult | null>(null)
@@ -614,7 +615,7 @@ export function useInboxPrefill({
         const json = await res.json()
         if (cancelled) return
         if (!res.ok) {
-          setInboxLoadFailure(`${t('inbox_load_failed_title')}: ${getErrorMessage(json, { fallback: t('inbox_load_failed_description') })}`)
+          setInboxLoadFailure(`${t('inbox_load_failed_title')}: ${getErrorMessage(json, { fallback: t('inbox_load_failed_description'), locale })}`)
           setIsLoadingInbox(false)
           return
         }
@@ -629,7 +630,7 @@ export function useInboxPrefill({
         applyInboxItem(item)
       } catch (err) {
         if (cancelled) return
-        setInboxLoadFailure(`${t('inbox_load_failed_title')}: ${err instanceof Error ? getErrorMessage(err) : t('unknown_error')}`)
+        setInboxLoadFailure(`${t('inbox_load_failed_title')}: ${err instanceof Error ? getErrorMessage(err, { locale }) : t('unknown_error')}`)
       } finally {
         if (!cancelled) setIsLoadingInbox(false)
       }

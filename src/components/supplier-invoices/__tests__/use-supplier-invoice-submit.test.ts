@@ -15,6 +15,9 @@ const store = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, written: fa
 /** Said when the place for a red line is gone (lost-failure.ts). */
 const lostToast = vi.hoisted(() => vi.fn())
 vi.mock('@/components/ui/use-toast', () => ({ toast: lostToast }))
+/** The language the person uses the app in. */
+const reads = vi.hoisted(() => ({ locale: 'sv' }))
+vi.mock('next-intl', () => ({ useLocale: () => reads.locale }))
 
 vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react')>()
@@ -117,6 +120,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   // The watch a red line starts (lost-failure.ts) must not outlive its test.
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  reads.locale = 'sv'
   store.slots.length = 0
   fetchMock.mockImplementation(async (url: string) => {
     const body = /register-and-settle$/.test(url)
@@ -288,6 +292,20 @@ describe('useSupplierInvoiceSubmit: a registration without an answer ends, and s
     await hook().handleConfirm()
 
     expect(hook().reviewFailure).toMatch(/^register_invoice_failed_title: /)
+  })
+
+  it.each([
+    ['sv', 'Leverantörsfakturan kunde inte skapas.'],
+    ['en', 'Failed to create supplier invoice.'],
+  ])('a refusal is read in the language of the person: %s', async (locale, sentence) => {
+    reads.locale = locale
+    const error = { code: 'SI_CREATE_FAILED', message: 'Leverantörsfakturan kunde inte skapas.', message_en: 'Failed to create supplier invoice.' }
+    lostOn(/\/api\/supplier-invoices$/, async () => ({ ok: false, status: 500, json: async () => ({ error }) }))
+    const hook = () => render()
+    await hook().onSubmit(form('unpaid'))
+    await hook().handleConfirm()
+
+    expect(hook().reviewFailure).toBe(`register_invoice_failed_title: ${sentence}`)
   })
 
   it('in the form, when it was to settle against a bank row', async () => {

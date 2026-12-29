@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { useLocale } from 'next-intl'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 
 /** A dialog that edits one header field of a supplier invoice not yet paid. */
 export interface HeaderFieldDialogProps {
@@ -18,6 +19,7 @@ export interface HeaderFieldDialogProps {
  * footer (DialogFailure); a save closes the dialog.
  */
 export function useHeaderFieldSave({ invoiceId, onOpenChange, onSaved }: HeaderFieldDialogProps, failedTitle: string) {
+  const locale = useLocale() as ErrorLocale
   const [saving, setSaving] = useState(false)
   // The dialogs mount per opening, so a reason never outlives its dialog.
   const [failure, setFailure] = useState<string | null>(null)
@@ -33,13 +35,13 @@ export function useHeaderFieldSave({ invoiceId, onOpenChange, onSaved }: HeaderF
       })
       const body = await res.json().catch(() => null)
       if (!res.ok) {
-        setFailure(`${failedTitle}: ${getErrorMessage(body, { context: 'supplier_invoice' })}`)
+        setFailure(`${failedTitle}: ${getErrorMessage(body, { context: 'supplier_invoice', locale })}`)
         return
       }
       onSaved()
       onOpenChange(false)
     } catch (err) {
-      setFailure(`${failedTitle}: ${getErrorMessage(err, { context: 'supplier_invoice' })}`)
+      setFailure(`${failedTitle}: ${getErrorMessage(err, { context: 'supplier_invoice', locale })}`)
     } finally {
       setSaving(false)
     }

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import {
   Dialog,
   DialogConsequence,
@@ -74,7 +74,7 @@ import {
   useSubmitWithAccountActivation,
   throwOnStructuredError,
 } from '@/lib/hooks/use-submit-with-account-activation'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { resolveSekAmount, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
@@ -199,6 +199,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
   const tJournal = useTranslations('journal_form')
   const tInbox = useTranslations('inbox_workspace')
   const tTemplates = useTranslations('settings_booking_templates')
+  const locale = useLocale() as ErrorLocale
   const templateEntityLabels = Object.fromEntries(TEMPLATE_ENTITY_FORMS.map((form) => [form, tTemplates(`entity_${form}`)]))
   // Full BAS catalogue (static reference data, fetched once per session). Lets
   // the account picker surface standard accounts the company hasn't activated
@@ -705,6 +706,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
         const message = getErrorMessage(anyErr.body ?? err, {
           context: 'journal_entry',
           statusCode: anyErr.status,
+          locale,
         })
         // The footer says it (footerProblem), in the consequence's place.
         setSubmitError(message)
@@ -712,7 +714,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
     } finally {
       setIsSubmitting(false)
     }
-  }, [canSubmit, runSubmit, toast, onSuccess, onOpenChange, tInbox])
+  }, [canSubmit, runSubmit, toast, onSuccess, onOpenChange, tInbox, locale])
 
   // Resend past the warnings the person just read; the server checks again.
   const handleConfirmWarnings = useCallback(async () => {
