@@ -486,8 +486,12 @@ export async function stagedIssueVerdict(
   const payee = await snapshotInvoicePayee(supabase, companyId, invoice, { persist: false })
   if (!payee.ok) return { refusal: { code: payee.code, details: payee.details }, parties: 'ok' }
   const draft = { ...invoice, payment_details: payee.payee, items: (rows ?? []) as InvoiceItem[] }
+  // The approval reads the rate a draft lacks, so none now is no refusal then.
+  const refused = issuable(draft, settings)
   return {
-    refusal: issuable(draft, settings) ?? (await registrationIssueRefusal(supabase, companyId, invoice)),
+    refusal:
+      (refused?.code === 'INVOICE_SEND_RATE_MISSING' ? null : refused)
+      ?? (await registrationIssueRefusal(supabase, companyId, invoice)),
     parties: invoicePartiesVerdict(draft, draft.customer, settings),
   }
 }

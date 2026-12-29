@@ -69,6 +69,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Docs: \`status\` can be \`reversed\` on both endpoints.** They always answered it, and \`GET /journal-entries\` now takes it as a filter too.
 - Additive; the API version date is unchanged.
 
+### Invoices: VAT in a foreign currency is not issued without its SEK amount (2026-12)
+
+- **Changed: an invoice in a foreign currency with Swedish VAT is refused with \`INVOICE_SEND_RATE_MISSING\` when it holds no exchange rate and none can be read** (2026-12-30): \`:send\` and \`:mark-sent\` answer 503, \`POST /invoices/bulk-book\` names it on the invoice. It was issued without its VAT in SEK (ML 17 kap. 29 §) under kontantmetoden or with deferred booking, and refused at booking otherwise. The invoice stays a draft and takes no number: send it again when there is a rate. The API version date is unchanged.
+
 ### Payroll: an employee insured in another country, A1 certificate (2026-12)
 
 - **New: \`foreign_social_insurance_from\` and \`foreign_social_insurance_to\` on \`POST /employees\` and \`PATCH /employees/{id}\`** (2026-12-29). The first and last day of the A1 certificate of somebody who works in Sweden and is insured in another EU or EEA country or Switzerland. An employee has both dates or neither: a request that would leave one without the other answers \`400\`, so a \`PATCH\` with only the end date renews a stored certificate, and \`null\` on both removes it. Pay for days it covers has no arbetsgivaravgifter and ordinary skatteavdrag, and the AGI declares it in ruta 131. The payslip's \`avgifter_category\` is then \`foreign_social_insurance\`, a new value. A payslip that also pays for time the certificate does not cover (a month covered in part, late hours or semesterersättning from before it) carries avgifter in full, and \`:calculate\` warns. Employee responses do not return the dates.

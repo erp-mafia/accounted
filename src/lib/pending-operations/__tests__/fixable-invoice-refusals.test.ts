@@ -137,6 +137,14 @@ describe('commitPendingOperation: mark_invoice_sent refused for something the pe
     }
   })
 
+  it('INVOICE_SEND_RATE_MISSING keeps the proposal for every door: the rate comes, and nothing was written', async () => {
+    for (const opts of [APP, { commitMethod: 'bulk_accept' }, { commitMethod: 'api_key' }] as const) {
+      const { result, statuses: written } = await markSent({ errorCode: 'INVOICE_SEND_RATE_MISSING' }, opts)
+      expect(result, opts.commitMethod).toMatchObject({ http_status: 503, code: 'INVOICE_SEND_RATE_MISSING', operation_status: 'pending' })
+      expect(written, opts.commitMethod).toEqual(['committing', 'pending'])
+    }
+  })
+
   it('a refusal not on the list still closes the proposal under the app approval', async () => {
     const { result, statuses: written } = await markSent({ errorCode: 'INVOICE_MARK_SENT_RACE' }, APP)
     expect(result).toMatchObject({ status: 'rejected', http_status: 409, operation_status: 'rejected' })

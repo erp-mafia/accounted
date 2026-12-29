@@ -3984,6 +3984,17 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_update_customer',
     },
   },
+  // A faktura in another currency with Swedish VAT and no rate (lib/invoices/issuable.ts).
+  // 503, so a retry with the same Idempotency-Key is tried and not replayed.
+  INVOICE_SEND_RATE_MISSING: {
+    httpStatus: 503,
+    message_sv: 'Fakturan är i utländsk valuta och har moms, och momsen måste också stå i kronor på fakturan (ML 17 kap. 29 §). Någon växelkurs från Riksbanken gick inte att få, så fakturan är kvar som utkast. Försök igen om en stund. Ligger leveransdagen eller fakturadatumet mer än sju dagar fram finns kursen först när det är högst sju dagar kvar.',
+    message_en: 'The invoice is in a foreign currency and has VAT, and the VAT must also be stated in SEK on the invoice (ML 17 kap. 29 §). No exchange rate from Riksbanken was available, so the invoice is still a draft. Try again shortly. When the delivery date or the invoice date is more than seven days ahead, the rate is available once at most seven days remain.',
+    retryable: true,
+    remediation: {
+      description: 'Issue the invoice again in a few minutes: the rate is read each time. A date more than seven days ahead has no rate yet: wait, or change the date on the draft.',
+    },
+  },
   INVOICE_SEND_NUMBER_ASSIGN_FAILED: {
     httpStatus: 500,
     message_sv: 'Kunde inte tilldela fakturanummer.',

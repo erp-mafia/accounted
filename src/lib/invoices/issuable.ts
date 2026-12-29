@@ -1,4 +1,5 @@
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { foreignInvoiceVatRate, isRegistrationInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { hasRequiredInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { hasRequiredSellerVatNumber } from '@/lib/invoices/seller-vat-number'
@@ -39,6 +40,28 @@ export function sellerAndPartiesRefusal(
 }
 
 /**
+ * A faktura in another currency states its Swedish VAT in kronor too (ML
+ * (2023:200) 17 kap. 29 §). The draft has none when it holds no rate and none
+ * could be read: Riksbanken did not answer, or its day is too far ahead
+ * (invoiceRateDay). The rate is asked for and not the kronor alone: a draft
+ * that holds one is not read again on its own day, so it would never pass.
+ * VAT under a registration abroad is not paid to the Swedish state.
+ */
+function lacksVatInKronor(
+  invoice: Pick<Invoice, 'currency' | 'document_type' | 'exchange_rate' | 'vat_amount' | 'vat_amount_sek' | 'vat_treatment'>,
+): boolean {
+  return (
+    (invoice.document_type ?? 'invoice') === 'invoice' &&
+    !isKronorCurrency(invoice.currency) &&
+    !isRegistrationInvoiceTreatment(invoice.vat_treatment) &&
+    !!invoice.vat_amount &&
+    // 0 is the column's default, on a row written without its kronor.
+    !invoice.vat_amount_sek &&
+    !invoice.exchange_rate
+  )
+}
+
+/**
  * Whether this draft can be issued, the one answer of mark-sent, the email
  * send, bulk Bokför and the digital mailboxes. Each door asks before a number
  * is taken, and after the payee snapshot: the payment account reads the
@@ -50,10 +73,13 @@ export function sellerAndPartiesRefusal(
  * read off the joined customer and the lines' deductions
  * (invoicePartiesVerdict): every door selects the customer with its address
  * columns and the items with deduction_type.
+ *
+ * Asked once the draft's rate has been read (refreshDraftRate): an invoice in
+ * another currency that has VAT and no rate to state it in kronor by is refused.
  */
 export function issuable(
-  invoice: Pick<Invoice, 'credited_invoice_id' | 'currency' | 'document_type' | 'total' | 'vat_treatment'>
-    & Partial<Pick<Invoice, 'payment_details' | 'total_sek' | 'exchange_rate'>>
+  invoice: Pick<Invoice, 'credited_invoice_id' | 'currency' | 'document_type' | 'exchange_rate' | 'total' | 'vat_amount' | 'vat_amount_sek' | 'vat_treatment'>
+    & Partial<Pick<Invoice, 'payment_details' | 'total_sek'>>
     & { items?: ReadonlyArray<InvoicePartiesLine & Pick<InvoiceItem, 'vat_account'>> | null }
     & { customer?: InvoicePartiesCustomer | null },
   settings: CompanySettings,
@@ -73,5 +99,7 @@ export function issuable(
     return { code: 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING', details: { currency: invoice.currency } }
   }
   if (!hasRequiredSellerVatNumber(settings, invoice)) return sellerAndPartiesRefusal(false, 'ok')
-  return sellerAndPartiesRefusal(true, invoicePartiesVerdict(invoice, invoice.customer, settings))
+  const parties = sellerAndPartiesRefusal(true, invoicePartiesVerdict(invoice, invoice.customer, settings))
+  if (parties) return parties
+  return lacksVatInKronor(invoice) ? { code: 'INVOICE_SEND_RATE_MISSING', details: { currency: invoice.currency } } : null
 }
