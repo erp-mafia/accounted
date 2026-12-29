@@ -1363,13 +1363,13 @@ describe('PATCH /accounts (enable-banking)', () => {
         makeContext(buildSupabase(stub))
       )
 
-      it('becomes a company card for an owner, on its own row', async () => {
+      it('becomes a company card for an owner: the save moves its own row, so no reused row is named', async () => {
         mockedSync.mockResolvedValue({ requestedFromDate: '2026-01-01', historyNarrowed: false, imported: 0, duplicates: 0, errors: 0 })
         const stub = stubWith()
         const res = await pick(stub)
         expect(res.status).toBe(200)
         expect(mockEnsureChart).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', '2899', 'Företagskort')
-        expect(stub.selectionCalls?.[0]?.p_selections).toContainEqual(expect.objectContaining({ uid: 'acc-1', enabled: true, ledger_account: '2899', reuse_cash_account_id: 'cash-1' }))
+        expect(stub.selectionCalls?.[0]?.p_selections).toContainEqual(expect.objectContaining({ uid: 'acc-1', enabled: true, ledger_account: '2899', reuse_cash_account_id: null }))
       })
 
       it.each([

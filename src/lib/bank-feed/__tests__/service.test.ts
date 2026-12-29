@@ -2217,10 +2217,10 @@ describe('selectBankFeedAccounts', () => {
       expect(mocks.ensureChart.mock.invocationCallOrder[0]).toBeLessThan(mocks.saveSelection.mock.invocationCallOrder[0])
     })
 
-    it('moves the row this connection already binds, in place', async () => {
+    it('leaves the row this connection already binds for the save to move in place (no reused row named)', async () => {
       const { supabase } = setup({ cash: [{ id: 'cash-1', iban, currency: 'SEK', ledger_account: '1935', bank_connection_id: CONNECTION, external_uid: 'ACC003' }] })
       expect(await choose(supabase)).toMatchObject({ ok: true })
-      expect(mocks.saveSelection.mock.calls[0][5]).toContainEqual({ uid: 'ACC003', enabled: true, currency: 'SEK', ledger_account: '2890', reuse_cash_account_id: 'cash-1' })
+      expect(mocks.saveSelection.mock.calls[0][5]).toContainEqual({ uid: 'ACC003', enabled: true, currency: 'SEK', ledger_account: '2890', reuse_cash_account_id: null })
     })
 
     it('adds nothing to the chart for a card that keeps its account', async () => {
