@@ -97,6 +97,7 @@ DECLARE
   v_refunded numeric := 0;
   -- What the credit took off the invoice it credits (20261230003000).
   v_own_invoice numeric := 0;
+  v_credit_total numeric := 0;         -- the credit note's total, positive, as this invoice reads it
   v_written_off numeric := 0;          -- the gap the voucher's own non-settlement debit books
   v_clears_written_off boolean := false;  -- the link settles the invoice in full on that write-off
 BEGIN
@@ -456,7 +457,9 @@ BEGIN
   -- it is read off the credit note's paid_amount (negative, creditNotePaidBack).
   -- The row lock orders this link with a refund of the same credit
   -- (credit_note_refund_within_credit, 20261227193710).
-  SELECT c.id, c.total, c.paid_amount, c.currency, c.credited_invoice_id, c.created_at INTO v_credit
+  SELECT c.id, c.total, c.paid_amount, c.currency, c.exchange_rate, c.deduction_total,
+         c.credited_invoice_id, c.created_at
+    INTO v_credit
   FROM public.invoices c
   WHERE c.company_id = p_company_id
     AND c.journal_entry_id = p_journal_entry_id
@@ -475,8 +478,15 @@ BEGIN
         SELECT SUM(
           -e.total
           - LEAST(GREATEST(0, -COALESCE(e.paid_amount, 0)), GREATEST(0, -e.total))
+          -- Used on other invoices, in its own currency (creditUsedBy).
           - COALESCE((
-              SELECT SUM(p.amount) FROM public.invoice_payments p
+              SELECT SUM(CASE
+                WHEN p.payment_exchange_rate IS NOT NULL THEN ABS(e.total)
+                WHEN COALESCE(p.currency, 'SEK') = COALESCE(e.currency, 'SEK') THEN LEAST(ABS(e.total), p.amount)
+                WHEN COALESCE(p.currency, 'SEK') = 'SEK' AND e.exchange_rate > 0
+                  THEN LEAST(ABS(e.total), ROUND(p.amount / e.exchange_rate, 2))
+                ELSE 0 END)
+              FROM public.invoice_payments p
               WHERE p.company_id = p_company_id
                 AND p.journal_entry_id = e.journal_entry_id
                 AND p.invoice_id <> e.id), 0))
@@ -489,21 +499,34 @@ BEGIN
       INTO v_own_invoice
     FROM public.invoices o
     WHERE o.company_id = p_company_id
-      AND o.id = v_credit.credited_invoice_id;
-    v_own_invoice := COALESCE(v_own_invoice, 0);
-    -- Under a krona is öresavrundning the invoice was settled without. In
-    -- another currency than this invoice the part cannot be compared: then
-    -- only a credit its own invoice took whole is refused.
-    IF v_own_invoice < 1
-       OR (COALESCE(v_credit.currency, 'SEK') <> v_invoice_currency
-           AND ABS(v_credit.total) - v_refunded - v_own_invoice > 0.005) THEN
+      AND o.id = v_credit.credited_invoice_id
+      -- Marked paid before paid_amount was recorded: nothing was open.
+      AND NOT (o.status = 'paid' AND o.paid_amount IS NULL);
+    v_own_invoice := GREATEST(0, COALESCE(v_own_invoice, 0));
+    v_credit_total := ABS(v_credit.total);
+    -- ROT/RUT: what the verifikat did not credit on 151x (Skatteverket's
+    -- share, when no claim on 1513 was booked) is neither there nor used.
+    IF COALESCE(v_credit.deduction_total, 0) > 0 AND v_credit_total > v_side_total THEN
+      v_own_invoice := v_own_invoice - (v_credit_total - v_side_total);
+      v_credit_total := v_side_total;
+    END IF;
+    IF v_own_invoice < 1 THEN
+      -- Under a krona is öresavrundning the invoice was settled without.
       v_own_invoice := 0;
+    ELSIF COALESCE(v_credit.currency, 'SEK') <> v_invoice_currency THEN
+      IF v_invoice_currency = 'SEK' AND v_credit.exchange_rate > 0 THEN
+        v_own_invoice := ROUND(v_own_invoice * v_credit.exchange_rate, 2);
+        v_credit_total := ROUND(v_credit_total * v_credit.exchange_rate, 2);
+      ELSE
+        -- Another currency reads the whole verifikat or none of it.
+        v_own_invoice := v_credit_total;
+      END IF;
     END IF;
   END IF;
   IF v_refunded + v_own_invoice > 0 THEN
     -- A credit used up to its total is spent, whatever öre its verifikat
     -- rounded; the kronor fallback reads the whole verifikat or none of it.
-    IF v_fx_fallback OR ABS(v_credit.total) - v_refunded - v_own_invoice - v_used <= 0.005 THEN
+    IF v_fx_fallback OR v_credit_total - v_refunded - v_own_invoice - v_used <= 0.005 THEN
       RETURN jsonb_build_object('ok', false, 'code', 'LINK_VOUCHER_FULLY_ALLOCATED',
         'details', jsonb_build_object(v_side_key, v_side_total, 'already_linked', v_used, 'refunded', v_refunded,
           'own_invoice', v_own_invoice));

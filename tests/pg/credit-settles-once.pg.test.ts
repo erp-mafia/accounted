@@ -79,26 +79,38 @@ async function seedInvoice(
   company: Seeded,
   customerId: string,
   total: number,
-  options: { status?: string; paid?: number; creditedInvoiceId?: string; booked?: number } = {},
+  options: {
+    status?: string
+    paid?: number
+    creditedInvoiceId?: string
+    booked?: number
+    /** Its verifikat, when it is not the plain one. */
+    lines?: Array<[string, number, number]>
+    deduction?: number
+    /** Its amounts are in euro at this rate; `lines` are in kronor. */
+    eurRate?: number
+  } = {},
 ): Promise<{ id: string; entryId: string }> {
   const booked = options.booked ?? Math.abs(total)
   const ore = Math.round((booked - Math.abs(total)) * 100) / 100
   const entryId = await post(
     company,
-    total < 0
+    options.lines ?? (total < 0
       ? [['1510', 0, booked], ['3001', Math.abs(total), 0], ...(ore ? ([['3740', ore, 0]] as Array<[string, number, number]>) : [])]
-      : [['1510', total, 0], ['3001', 0, total]],
+      : [['1510', total, 0], ['3001', 0, total]]),
   )
   const id = randomUUID()
   await getPool().query(
     `INSERT INTO public.invoices
        (id, user_id, company_id, customer_id, invoice_number, invoice_date, due_date, currency,
-        subtotal, vat_amount, total, vat_treatment, vat_rate, status, paid_amount, credited_invoice_id, journal_entry_id)
-     VALUES ($1, $2, $3, $4, $5, '2026-02-01', '2026-03-01', 'SEK',
-             $6, 0, $6, 'exempt', 0, $7, $8, $9, $10)`,
+        subtotal, vat_amount, total, vat_treatment, vat_rate, status, paid_amount, credited_invoice_id, journal_entry_id,
+        deduction_total, exchange_rate)
+     VALUES ($1, $2, $3, $4, $5, '2026-02-01', '2026-03-01', $11,
+             $6, 0, $6, 'exempt', 0, $7, $8, $9, $10, $12, $13)`,
     [
       id, company.userId, company.companyId, customerId, `F-${id.slice(0, 8)}`, total,
       options.status ?? 'sent', options.paid ?? 0, options.creditedInvoiceId ?? null, entryId,
+      options.eurRate ? 'EUR' : 'SEK', options.deduction ?? 0, options.eurRate ?? null,
     ],
   )
   return { id, entryId }
@@ -242,6 +254,39 @@ describe('link_invoice_to_voucher: a credit that lowered its own invoice (202612
     const other = await seedInvoice(company, customerId, 500)
 
     expect(await link(company, other.id, note.entryId)).toMatchObject({ ok: false, code: 'LINK_VOUCHER_FULLY_ALLOCATED' })
+  })
+
+  it('ROT: Skatteverket\'s share is not on 1510, so the customer\'s part of a paid invoice is all left', async () => {
+    const company = await seedAccrualCompany()
+    const customerId = await seedCustomer(company)
+    // 1 000 with 300 of it Skatteverket's: the customer's 700 on 1510, no claim on 1513.
+    const rot = (paid: number) => seedInvoice(company, customerId, 1000, {
+      status: 'credited', paid, deduction: 300, lines: [['1510', 700, 0], ['3001', 0, 700]],
+    })
+    const credit = (originalId: string) => seedInvoice(company, customerId, -1000, {
+      creditedInvoiceId: originalId, deduction: 300, lines: [['1510', 0, 700], ['3001', 700, 0]],
+    })
+    const [paid, unpaid] = [await credit((await rot(700)).id), await credit((await rot(0)).id)]
+    const other = await seedInvoice(company, customerId, 700)
+
+    expect(await link(company, other.id, unpaid.entryId)).toMatchObject({
+      ok: false, code: 'LINK_VOUCHER_FULLY_ALLOCATED', details: { own_invoice: 700 },
+    })
+    expect(await link(company, other.id, paid.entryId)).toMatchObject({ ok: true, payment_amount: 700 })
+  })
+
+  it('a credit note in euro: what its own invoice took is counted in kronor at its rate', async () => {
+    const company = await seedAccrualCompany()
+    const customerId = await seedCustomer(company)
+    const original = await seedInvoice(company, customerId, 100, {
+      status: 'credited', paid: 60, eurRate: 11, lines: [['1510', 1100, 0], ['3001', 0, 1100]],
+    })
+    const note = await seedInvoice(company, customerId, -100, {
+      creditedInvoiceId: original.id, eurRate: 11, lines: [['1510', 0, 1100], ['3001', 1100, 0]],
+    })
+    const other = await seedInvoice(company, customerId, 1100)
+
+    expect(await link(company, other.id, note.entryId)).toMatchObject({ ok: true, payment_amount: 660, voucher_remaining: 0 })
   })
 
   it('leaves a few öre the original was settled without alone', async () => {

@@ -244,7 +244,7 @@ export async function findMatchingVouchersForInvoice(
   // A failed read offers none: unread, a voucher another invoice used up looks free.
   let rows: Map<string, VoucherPaymentUse[]>
   try {
-    rows = await fetchVoucherPaymentUses(supabase, companyId, Array.from(byEntry.keys()), invoiceCurrency)
+    rows = await fetchVoucherPaymentUses(supabase, companyId, byEntry, invoiceCurrency)
   } catch (error) {
     log.warn('payment rows read failed; no voucher candidates', {
       ...logContext,
@@ -312,9 +312,10 @@ export async function findMatchingVouchersForInvoice(
 async function fetchVoucherPaymentUses(
   supabase: SupabaseClient,
   companyId: string,
-  journalEntryIds: string[],
+  vouchers: ReadonlyMap<string, { amount: number }>,
   invoiceCurrency: string,
 ): Promise<Map<string, VoucherPaymentUse[]>> {
+  const journalEntryIds = Array.from(vouchers.keys())
   const byEntry = new Map<string, VoucherPaymentUse[]>()
   for (let i = 0; i < journalEntryIds.length; i += PAYMENT_ROW_CHUNK) {
     const { data, error } = await supabase
@@ -331,7 +332,7 @@ async function fetchVoucherPaymentUses(
     }
   }
   for (const [entryId, own] of await creditNoteVoucherUses(supabase, companyId, journalEntryIds)) {
-    const use = creditNoteUseFor(own, invoiceCurrency)
+    const use = creditNoteUseFor(own, invoiceCurrency, vouchers.get(entryId)?.amount ?? 0)
     if (use) byEntry.set(entryId, [...(byEntry.get(entryId) ?? []), use])
   }
   return byEntry
@@ -628,7 +629,7 @@ export async function validateVoucherForInvoiceLink(
   let ownUse: CreditNoteVoucherUse | undefined
   try {
     const own = (await creditNoteVoucherUses(supabase, companyId, [journalEntryId])).get(journalEntryId)
-    ownUse = own && creditNoteUseFor(own, invoiceCurrency)
+    ownUse = own && creditNoteUseFor(own, invoiceCurrency, sideTotal)
   } catch (error) {
     return { ok: false, code: 'LINK_VOUCHER_DB_ERROR', details: { reason: error instanceof Error ? error.message : String(error) } }
   }

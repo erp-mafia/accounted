@@ -239,7 +239,7 @@ describe('validateVoucherForInvoiceLink: a verifikat that settles several invoic
   it("a kreditfaktura's own verifikat is used by its refund and by the invoice it credits", async () => {
     const used = (refunded: number, ownInvoice: number, currency = 'SEK') =>
       vi.mocked(creditNoteVoucherUses).mockResolvedValueOnce(
-        new Map([['je-1', { invoiceId: 'note-1', amount: refunded + ownInvoice, currency, creditTotal: 1500, refunded, ownInvoice }]]),
+        new Map([['je-1', { invoiceId: 'note-1', amount: refunded + ownInvoice, currency, creditTotal: 1500, refunded, ownInvoice, exchangeRate: null, hasDeduction: false }]]),
       )
     const queue = [{ data: AR_CREDIT_ROW }, { data: voucher() }, { data: lossLines(1500) }, { data: [] }]
 

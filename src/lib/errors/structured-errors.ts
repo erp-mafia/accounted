@@ -12533,9 +12533,9 @@ const LINK_INVOICE_VOUCHER: Record<string, StructuredErrorEntry> = {
   LINK_VOUCHER_AMOUNT_EXCEEDS_VOUCHER: {
     httpStatus: 400,
     message_sv:
-      'Beloppet är större än vad verifikationen har kvar. Andra fakturor är redan kopplade till den. Ange ett lägre belopp eller välj en annan verifikation.',
+      'Beloppet är större än vad verifikationen har kvar. Resten är redan använt. Ange ett lägre belopp eller välj en annan verifikation.',
     message_en:
-      'amount is more than the voucher has left (details.available): details.already_linked of its settlement side (details.ar_credit, or details.bank_debit on kontantmetoden) is used by payment rows for other invoices. Lower amount to at most details.available, or pick a different voucher.',
+      'amount is more than the voucher has left (details.available): details.already_linked of its settlement side (details.ar_credit, or details.bank_debit on kontantmetoden) is already used, by payment rows for other invoices or, when it is a credit note\'s own verifikat, by its refund and by the invoice it credits. Lower amount to at most details.available, or pick a different voucher.',
   },
   LINK_VOUCHER_AMOUNT_INVALID: {
     httpStatus: 400,

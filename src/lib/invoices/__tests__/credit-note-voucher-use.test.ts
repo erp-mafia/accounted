@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { creditNoteUseFor, creditNoteVoucherUses } from '../credit-note-voucher-use'
+import { creditNoteUseFor, creditNoteVoucherUses, type CreditNoteVoucherUse } from '../credit-note-voucher-use'
 import { creditIsSpent, voucherCapacity, type VoucherPaymentUse } from '../voucher-matching-shared'
 
 const note = (over: Record<string, unknown> = {}) => ({
@@ -42,7 +42,7 @@ async function read(result: Result, ids = ['je-1'], then: Result[] = [{ data: [o
 describe('creditNoteVoucherUses', () => {
   it('answers with what was paid back, positive, and the whole credit', async () => {
     expect(await read({ data: [note()] })).toEqual(
-      new Map([['je-1', { invoiceId: 'note-1', amount: 400, currency: 'SEK', creditTotal: 1000, refunded: 400, ownInvoice: 0 }]]),
+      new Map([['je-1', { invoiceId: 'note-1', amount: 400, currency: 'SEK', creditTotal: 1000, refunded: 400, ownInvoice: 0, exchangeRate: null, hasDeduction: false }]]),
     )
   })
 
@@ -55,8 +55,10 @@ describe('creditNoteVoucherUses', () => {
     expect(await own({ paid_amount: -100 }, { data: [original(400)] })).toMatchObject({ amount: 700, refunded: 100, ownInvoice: 600 })
   })
 
-  it('takes nothing for a few öre the invoice was settled without', async () => {
-    expect(await own({}, { data: [original(999.6)] })).toBeUndefined()
+  it('has nothing for an invoice paid in full, or marked paid before the amount was recorded', async () => {
+    expect(await own({}, { data: [original(1000)] })).toBeUndefined()
+    expect(await own({}, { data: [original(0, { status: 'paid', paid_amount: null })] })).toBeUndefined()
+    expect(await own({}, { data: [original(0, { status: 'credited', paid_amount: null })] })).toMatchObject({ ownInvoice: 1000 })
   })
 
   it('counts earlier credit notes on the invoice, less what those paid on another invoice', async () => {
@@ -67,11 +69,17 @@ describe('creditNoteVoucherUses', () => {
     expect(
       await own({ total: -200 }, { data: [credited] }, {
         data: [
-          { journal_entry_id: 'je-note-0', invoice_id: 'inv-other', amount: 150 },
+          { journal_entry_id: 'je-note-0', invoice_id: 'inv-other', amount: 150, currency: 'SEK' },
           { journal_entry_id: 'je-note-0', invoice_id: 'note-0', amount: -300 },
         ],
       }),
     ).toMatchObject({ ownInvoice: 150 })
+    // Paid an invoice in euro with its whole kronor side: all of it is used.
+    expect(
+      await own({ total: -200 }, { data: [credited] }, {
+        data: [{ journal_entry_id: 'je-note-0', invoice_id: 'inv-eur', amount: 27.5, currency: 'EUR', payment_exchange_rate: 10.91 }],
+      }),
+    ).toMatchObject({ ownInvoice: 300 })
   })
 
   it('throws when the credited invoice cannot be read', async () => {
@@ -93,15 +101,32 @@ describe('creditNoteVoucherUses', () => {
 })
 
 describe('creditNoteUseFor', () => {
-  const use = (refunded: number, ownInvoice: number) => ({
-    invoiceId: 'note-1', amount: refunded + ownInvoice, currency: 'EUR', creditTotal: 100, refunded, ownInvoice,
+  const use = (refunded: number, ownInvoice: number, over: Partial<CreditNoteVoucherUse> = {}): CreditNoteVoucherUse => ({
+    invoiceId: 'note-1', amount: refunded + ownInvoice, currency: 'SEK', creditTotal: 1000, refunded, ownInvoice, exchangeRate: null, hasDeduction: false, ...over,
   })
 
-  it('compares the invoice\'s part in the credit note\'s own currency only, unless it took the whole credit', () => {
-    expect(creditNoteUseFor(use(0, 40), 'EUR')).toMatchObject({ amount: 40 })
-    expect(creditNoteUseFor(use(0, 40), 'SEK')).toBeUndefined()
-    expect(creditNoteUseFor(use(10, 40), 'SEK')).toMatchObject({ amount: 10, ownInvoice: 0 })
-    expect(creditNoteUseFor(use(0, 100), 'SEK')).toMatchObject({ amount: 100, ownInvoice: 100 })
+  it('takes nothing for a few öre the invoice was settled without', () => {
+    expect(creditNoteUseFor(use(0, 0.4), 'SEK', 1000)).toBeUndefined()
+    expect(creditNoteUseFor(use(400, 0.4), 'SEK', 1000)).toMatchObject({ amount: 400, ownInvoice: 0 })
+    expect(creditNoteUseFor(use(0, 1000), 'SEK', 1000)).toMatchObject({ amount: 1000, ownInvoice: 1000 })
+  })
+
+  it('a credit note in euro uses kronor at its own rate', () => {
+    const eur = { currency: 'EUR', creditTotal: 1000, exchangeRate: 11 }
+    expect(creditNoteUseFor(use(0, 400, eur), 'SEK', 11000)).toMatchObject({ amount: 4400, currency: 'SEK', creditTotal: 11000 })
+    expect(creditNoteUseFor(use(0, 400, eur), 'EUR', 1000)).toMatchObject({ amount: 400, currency: 'EUR', creditTotal: 1000 })
+  })
+
+  it('leaves an invoice in another currency none of a kronor credit that is partly used', () => {
+    expect(creditNoteUseFor(use(0, 900), 'EUR', 90)).toMatchObject({ ownInvoice: 1000, creditTotal: 1000 })
+  })
+
+  it('ROT/RUT: only what the verifikat has on 151x counts, on both sides', () => {
+    // 25 000 with 7 500 of it Skatteverket's, the customer's 17 500 paid.
+    const rot = { creditTotal: 25000, hasDeduction: true }
+    expect(creditNoteUseFor(use(0, 7500, rot), 'SEK', 17500)).toBeUndefined()
+    expect(creditNoteUseFor(use(0, 7500, rot), 'SEK', 25000)).toMatchObject({ amount: 7500, creditTotal: 25000 })
+    expect(creditNoteUseFor(use(0, 25000, rot), 'SEK', 17500)).toMatchObject({ amount: 17500, creditTotal: 17500 })
   })
 })
 
