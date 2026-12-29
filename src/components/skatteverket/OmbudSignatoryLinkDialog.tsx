@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useToast } from '@/components/ui/use-toast'
 import { fetchCompanyMemberOptions } from '@/components/signing/signing-client'
+import { useCompany } from '@/contexts/CompanyContext'
 import { useBranding } from '@/lib/branding/brand-context'
 import type { ErrorLocale } from '@/lib/errors/get-error-message'
 import { EMAIL_PATTERN } from '@/lib/invoices/email-recipients'
@@ -40,7 +41,8 @@ type Issued = { alreadyAppointed: true } | { alreadyAppointed: false; url: strin
  * opens it, signs with BankID at Skatteverket and needs no login here.
  *
  * With an address the mail is shown before it is sent, and the server makes
- * the link as it sends. Without one the link is only made. Either way the
+ * the link as it sends. Without one, and during the trial, which mails
+ * nothing (OMBUD_LINK_MAIL_TRIAL), the link is only made. Either way the
  * link is shown to copy, also when the mail did not go out.
  *
  * Minting the link records the company's opt-in (the deep link route), so the
@@ -54,10 +56,11 @@ export function OmbudSignatoryLinkDialog({ open, onClose }: { open: boolean; onC
   return <OmbudSignatoryLinkDialogInner onClose={onClose} />
 }
 
-/** The addresses of the company's members, to pick from; none when they cannot be read. */
-function useMemberAddresses(): string[] {
+/** The addresses of the company's members, to pick from; none when they are not wanted or cannot be read. */
+function useMemberAddresses(wanted: boolean): string[] {
   const [addresses, setAddresses] = useState<string[]>([])
   useEffect(() => {
+    if (!wanted) return
     let gone = false
     fetchCompanyMemberOptions()
       .then((members) => {
@@ -69,7 +72,7 @@ function useMemberAddresses(): string[] {
     return () => {
       gone = true
     }
-  }, [])
+  }, [wanted])
   return addresses
 }
 
@@ -78,9 +81,10 @@ function OmbudSignatoryLinkDialogInner({ onClose }: { onClose: (changed: boolean
   const locale = useLocale()
   const errorLocale = locale as ErrorLocale
   const { appName } = useBranding()
+  const canMail = useCompany().entitlementState !== 'trial'
   const { toast } = useToast()
   const fieldId = useId()
-  const members = useMemberAddresses()
+  const members = useMemberAddresses(canMail)
   const [email, setEmail] = useState('')
   const [preview, setPreview] = useState<OmbudLinkMailPreview | null>(null)
   const [busy, setBusy] = useState(false)
@@ -233,31 +237,33 @@ function OmbudSignatoryLinkDialogInner({ onClose }: { onClose: (changed: boolean
           </div>
         ) : (
           <form className="space-y-4" onSubmit={submitAddress}>
-            <label className="block space-y-2 text-[13px]">
-              <span className="text-muted-foreground">{t('email_label')}</span>
-              <Input
-                type="email"
-                autoComplete="off"
-                list={`${fieldId}-members`}
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value)
-                  setError(null)
-                }}
-                readOnly={busy}
-                aria-invalid={!addressValid || undefined}
-                aria-describedby={`${fieldId}-hint`}
-                data-ph-mask=""
-              />
-              <datalist id={`${fieldId}-members`} className="ph-no-capture">
-                {members.map((member) => (
-                  <option key={member} value={member} />
-                ))}
-              </datalist>
-              <span id={`${fieldId}-hint`} className="block text-xs text-muted-foreground">
-                {t('email_hint')}
-              </span>
-            </label>
+            {canMail && (
+              <label className="block space-y-2 text-[13px]">
+                <span className="text-muted-foreground">{t('email_label')}</span>
+                <Input
+                  type="email"
+                  autoComplete="off"
+                  list={`${fieldId}-members`}
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value)
+                    setError(null)
+                  }}
+                  readOnly={busy}
+                  aria-invalid={!addressValid || undefined}
+                  aria-describedby={`${fieldId}-hint`}
+                  data-ph-mask=""
+                />
+                <datalist id={`${fieldId}-members`} className="ph-no-capture">
+                  {members.map((member) => (
+                    <option key={member} value={member} />
+                  ))}
+                </datalist>
+                <span id={`${fieldId}-hint`} className="block text-xs text-muted-foreground">
+                  {t('email_hint')}
+                </span>
+              </label>
+            )}
             <p className="text-xs leading-relaxed text-muted-foreground">{t('valid_weeks')}</p>
             <DialogFooter>
               {error ? (

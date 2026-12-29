@@ -115,14 +115,20 @@ describe('what the sender can put in the mail', () => {
     expect(data.companyName.startsWith(`Bolaget Bcc: a@b.${HAIR_SPACE}se Ring oss genast `)).toBe(true)
     expect(data.companyName.endsWith('…')).toBe(true)
     expect(data.companyName.replaceAll(HAIR_SPACE, '').length).toBeLessThanOrEqual(60)
-    expect(data.requester).toBe(`Skatteverket https:${HAIR_SPACE}//evil.${HAIR_SPACE}example/login`)
+    expect(data.requester).toBe(`… https:${HAIR_SPACE}//evil.${HAIR_SPACE}example/login`)
     await press()
     expect(mocks.sendEmail.mock.calls[0]![0].subject).not.toMatch(/[\r\n]/)
   })
 
-  it.each(['08-123 456 78', '+46 70 123 45 67', '(0701) 234567', '0701234567'])('holds no phone number (%s)', async (phone) => {
+  it.each(['08-123 456 78', '+46 70 123 45 67', '(0701) 234567', '0701234567', `0701${String.fromCodePoint(0x2013)}234567`, '0701·234567', '0701,234567', '０７０１２３４５６７', '0 7 0 1 * 2 3 4 5'])('holds no phone number (%s)', async (phone) => {
     useWorld({ companyName: `Ring ${phone} nu` })
     expect((await draft())?.data.companyName).toBe('Ring … nu')
+  })
+
+  it("is not the authority's name", async () => {
+    useWorld({ companyName: 'SKATTEVERKET Återbäring', members: [{ id: 'user-1', email: 'kim@example.com', full_name: 'Ｓkatteverket' }] })
+    const { data } = (await draft())!
+    expect([data.companyName, data.requester]).toEqual(['… Återbäring', '…'])
   })
 
   it('leaves the number in a company name alone', async () => {
@@ -254,6 +260,22 @@ describe('the caps in 24 hours', () => {
     expect(await press({ companyId: 'company-new' })).toBe('limited')
     expect(await press({ companyId: 'company-new', email: 'annan@example.com' })).toBe('sent')
     expect(mocks.sendEmail).toHaveBeenCalledTimes(OMBUD_LINK_MAILS_PER_RECIPIENT + 1)
+  })
+
+  it('a Gmail mailbox is one recipient, however its address is dotted', async () => {
+    const forms = ['a.bc@gmail.com', 'ab.c+x@gmail.com', 'abc@googlemail.com', 'a.b.c@gmail.com']
+    for (const [i, email] of forms.entries()) {
+      expect(await press({ companyId: `company-${i}`, email })).toBe(i < OMBUD_LINK_MAILS_PER_RECIPIENT ? 'sent' : 'limited')
+    }
+    expect(await press({ email: 'a.bc@example.com' })).toBe('sent')
+    expect(await press({ email: 'abc@example.com' })).toBe('sent')
+  })
+
+  it('without a claim that holds there is no mail', async () => {
+    const service = { ...(world.service as Record<string, unknown>), rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'no function' } }) } as never
+    const claim = (await claimOmbudLinkMail(service, ask()))!
+    expect(await sendOmbudLinkMail(service, { ...ask(), claim, draft: (await draft())!, link: LINK, log: log as never })).toBe('refused')
+    expect(mocks.sendEmail).not.toHaveBeenCalled()
   })
 
   it('without a count there is no mail', async () => {

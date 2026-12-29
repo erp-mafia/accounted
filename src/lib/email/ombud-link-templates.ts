@@ -1,4 +1,5 @@
 import type { Locale } from '@/i18n/config'
+import { LEGAL_PROVIDER } from '@/lib/legal/documents'
 import { formatDateLong } from '@/lib/utils'
 import { attestMailHtml, attestMailParagraph, escapeHtml } from './attest-mail-layout'
 
@@ -30,11 +31,13 @@ function words({ locale, requesterEmail, companyName, orgNumber, appName, lastDa
   const company = orgNumber ? `${companyName} (${orgNumber})` : companyName
   const until = formatDateLong(lastDay, locale)
   const [skattekonto, moms] = BEHORIGHETER
+  // As Skatteverket knows the ombud, whatever brand the app goes by here.
+  const ombud = `${LEGAL_PROVIDER.name} (${LEGAL_PROVIDER.orgNumber})`
   if (locale === 'en') {
     return {
       subject: `Appoint ${appName} as ombud at Skatteverket`,
       from: 'This mail is sent for',
-      asks: `(${requesterEmail}), who asks you to appoint ${appName} as ombud (agent) for ${company} at Skatteverket, the Swedish Tax Agency.`,
+      asks: `(${requesterEmail}), who asks you to appoint ${appName} as ombud (agent) for ${company} at Skatteverket, the Swedish Tax Agency. The ombud is ${ombud}, which runs the service.`,
       access: `${appName} then fetches information about the company's tax account and VAT from Skatteverket. The person asking, and others with access to the company in ${appName}, can then see it.`,
       signs: `The link opens Skatteverket's e-service with everything filled in. You sign there with BankID as the company's authorised signatory (the owner of a sole trader business, an enskild firma). You do not need an account in ${appName}.`,
       permissions: `The permissions are called "${skattekonto}" and "${moms}". You can withdraw them at any time in the e-service Ombud och behörigheter.`,
@@ -45,7 +48,7 @@ function words({ locale, requesterEmail, companyName, orgNumber, appName, lastDa
   return {
     subject: `Utse ${appName} som ombud hos Skatteverket`,
     from: 'Det här mejlet skickas åt',
-    asks: `(${requesterEmail}), som ber dig utse ${appName} som ombud för ${company} hos Skatteverket.`,
+    asks: `(${requesterEmail}), som ber dig utse ${appName} som ombud för ${company} hos Skatteverket. Ombudet är ${ombud}, som driver tjänsten.`,
     access: `${appName} hämtar då uppgifter om företagets skattekonto och moms från Skatteverket. Den som frågar, och andra med tillgång till företaget i ${appName}, kan då se uppgifterna.`,
     signs: `Länken öppnar Skatteverkets e-tjänst med allt ifyllt. Du signerar där med BankID, som firmatecknare (i enskild firma som ägare). Du behöver inget konto i ${appName}.`,
     permissions: `Behörigheterna heter ”${skattekonto}” och ”${moms}”. Du kan återkalla dem när du vill i e-tjänsten Ombud och behörigheter.`,

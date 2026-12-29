@@ -19,6 +19,7 @@ vi.mock('@/lib/supabase/server', async (importOriginal) => ({
 }))
 const mocks = vi.hoisted(() => ({
   requireCapability: vi.fn(),
+  hasCapability: vi.fn(),
   createDeepLink: vi.fn(),
   probe: vi.fn(),
   recordProbeResult: vi.fn(),
@@ -28,6 +29,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/entitlements/has-capability')>()),
   requireCapability: mocks.requireCapability,
+  hasCapability: mocks.hasCapability,
 }))
 vi.mock('../lib/ombud-client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/ombud-client')>()),
@@ -105,6 +107,7 @@ beforeEach(() => {
   world = ombudLinkMailWorld()
   mocks.serviceClient.mockReturnValue(world.service)
   mocks.requireCapability.mockResolvedValue(null)
+  mocks.hasCapability.mockResolvedValue(true)
   mocks.recordProbeResult.mockResolvedValue({ id: 'conn-1', status: 'pending' })
   // The register lists nothing for the company yet: a link is made.
   mocks.probe.mockResolvedValue({
@@ -270,6 +273,18 @@ describe('who may mail it', () => {
     mocks.requireCapability.mockResolvedValue(NextResponse.json({ error: 'capability_blocked' }, { status: 403 }))
     expect((await call(path, { email: ADDRESS })).status).toBe(403)
     expectNothingDone()
+  })
+
+  it.each(PATHS)('%s: 403 during the trial, which anyone can start, while the link itself is still made', async (path) => {
+    mocks.hasCapability.mockImplementation(async (_db, _company, _key, options) => !options?.excludeTrial)
+    const res = await call(path, { email: ADDRESS })
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body.error.code).toBe('OMBUD_LINK_MAIL_TRIAL')
+    expect(getErrorMessage(body, { locale: 'sv' })).toMatch(/provperioden.*Skapa en länk och skicka den själv/)
+    expect(mocks.hasCapability).toHaveBeenCalledWith(expect.anything(), 'company-1', 'skatteverket', { excludeTrial: true })
+    expectNothingDone()
+    expect((await call(DEEP_LINK)).status).toBe(200)
   })
 
   it.each(PATHS)('%s: 503 while system auth is off', async (path) => {

@@ -13734,6 +13734,15 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
     message_en:
       'You have already mailed that address in the last 24 hours, so no new mail went out. If it has not arrived, you can create a link and send it yourself.',
   },
+  // A trial makes the link but does not mail it: anyone can start one, for a
+  // company that is not theirs. The dialog offers a trial no mail.
+  OMBUD_LINK_MAIL_TRIAL: {
+    httpStatus: 403,
+    message_sv:
+      'Under provperioden går länken inte att mejla härifrån. Skapa en länk och skicka den själv.',
+    message_en:
+      'The link cannot be mailed from here during the trial. Create a link and send it yourself.',
+  },
   // The mail names its sender by their confirmed login address, so an account
   // without one mails no link.
   OMBUD_LINK_MAIL_NO_ADDRESS: {

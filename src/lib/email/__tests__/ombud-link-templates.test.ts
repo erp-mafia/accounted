@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { LEGAL_PROVIDER } from '@/lib/legal/documents'
 import { ombudLinkEmail, type OmbudLinkEmailData } from '../ombud-link-templates'
 
 const LINK = 'https://sso.skatteverket.se/ombud?x=1&y=2'
@@ -34,6 +35,7 @@ describe('the mail with the ombud link', () => {
     expect(html).toContain('<html lang="sv">')
     for (const body of [visible(html), text]) {
       expect(body).toContain('Det här mejlet skickas åt Kim Holm (kim@example.com), som ber dig utse Accounted som ombud för Testbolaget AB (556000-0000) hos Skatteverket.')
+      expect(body).toContain(`Ombudet är ${LEGAL_PROVIDER.name} (${LEGAL_PROVIDER.orgNumber}), som driver tjänsten.`)
       expect(body).toContain('Den som frågar, och andra med tillgång till företaget i Accounted, kan då se uppgifterna.')
       expect(body).toContain('signerar där med BankID, som firmatecknare (i enskild firma som ägare)')
       expect(body).toContain('Du behöver inget konto i Accounted.')
@@ -49,6 +51,7 @@ describe('the mail with the ombud link', () => {
     expect(html).toContain('<html lang="en">')
     for (const body of [visible(html), text]) {
       expect(body).toContain('This mail is sent for Kim Holm (kim@example.com), who asks you to appoint Accounted as ombud (agent) for Testbolaget AB (556000-0000) at Skatteverket, the Swedish Tax Agency.')
+      expect(body).toContain(`The ombud is ${LEGAL_PROVIDER.name} (${LEGAL_PROVIDER.orgNumber}), which runs the service.`)
       expect(body).toContain('The person asking, and others with access to the company in Accounted, can then see it.')
       expect(body).toContain("sign there with BankID as the company's authorised signatory (the owner of a sole trader business, an enskild firma)")
       expect(body).toContain('You do not need an account in Accounted.')
