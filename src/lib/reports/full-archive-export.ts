@@ -13,6 +13,7 @@ import { generateJournalRegister } from './journal-register'
 import { calculateVatDeclaration } from './vat-declaration'
 import { getAuditLog, type AuditLogCursor } from '@/lib/core/audit/audit-service'
 import { downloadDocumentObject } from '@/lib/core/documents/document-service'
+import { downloadFileName } from '@/lib/documents/upload-types'
 import { downloadCompanyFolderObject } from '@/lib/core/documents/storage-key'
 import { listAttachmentRowsInRange } from '@/lib/reconciliation/attachments-store'
 import { generateBokslutsbilagor } from './bokslutsbilagor'
@@ -835,13 +836,12 @@ async function writeReconciliationAttachments(
         continue
       }
       if (!period) continue
-      let zipPath = `bilagor/${periodLabel(period)}/${row.account_key.replace(':', '_')}/${row.through_date}_${row.file_name}`
-      if (usedPaths.has(zipPath)) {
-        const dot = zipPath.lastIndexOf('.')
-        const suffix = `_${row.id.slice(0, 8)}`
-        zipPath = dot > zipPath.lastIndexOf('/') ? `${zipPath.slice(0, dot)}${suffix}${zipPath.slice(dot)}` : `${zipPath}${suffix}`
-      }
-      usedPaths.add(zipPath)
+      const zipPath = takeZipPath(
+        `bilagor/${periodLabel(period)}/${row.account_key.replace(':', '_')}/${row.through_date}_`,
+        archivedFileName(row),
+        row.id,
+        usedPaths,
+      )
       // Entered as downloaded and replaced if the read fails (writeDocuments).
       const index = manifest.push({ ...base, zip_path: zipPath, status: 'downloaded' }) - 1
       files.push({
@@ -882,16 +882,14 @@ function extractJoinedEntry(
  *   - Linked to a posted entry without a date (defensive): `dokument/_okant-ar/<voucher>_<file>`
  *   - Orphan (no entry) or draft (no voucher_number): `dokument/_okopplade/<file>`
  *
- * Collisions are resolved by appending `_<short-id>` before the file extension.
+ * Collisions are resolved by takeZipPath.
  */
 function buildDocumentZipPath(
-  doc: { id: string; file_name: string },
+  doc: { id: string; file_name: string; mime_type: string | null },
   voucherLabel: string | null,
   entryDate: string | null,
   usedPaths: Set<string>
 ): string {
-  const safeName = sanitizeFileName(doc.file_name || `${doc.id}.bin`)
-
   let folder: string
   let prefix: string
   if (voucherLabel) {
@@ -903,20 +901,37 @@ function buildDocumentZipPath(
     prefix = ''
   }
 
-  const candidate = `${folder}/${prefix}${safeName}`
-  if (!usedPaths.has(candidate)) {
-    usedPaths.add(candidate)
-    return candidate
-  }
+  return takeZipPath(`${folder}/${prefix}`, archivedFileName(doc), doc.id, usedPaths)
+}
 
-  // Collision: disambiguate with a short id suffix before the extension.
-  const dotIdx = safeName.lastIndexOf('.')
-  const stem = dotIdx > 0 ? safeName.slice(0, dotIdx) : safeName
-  const ext = dotIdx > 0 ? safeName.slice(dotIdx) : ''
-  const suffix = doc.id.slice(0, 8)
-  const disambiguated = `${folder}/${prefix}${stem}_${suffix}${ext}`
-  usedPaths.add(disambiguated)
-  return disambiguated
+/**
+ * A stored file's name in the ZIP: one plain path segment, with the extension
+ * of the type it is stored as. That one goes on last, so a long name cut short
+ * still has it.
+ */
+function archivedFileName(file: { id: string; file_name: string; mime_type: string | null }): string {
+  const safeName = sanitizeFileName(file.file_name || `${file.id}.bin`)
+  // A name of dots only names a folder, not a file.
+  return downloadFileName(/^\.+$/.test(safeName) ? file.id : safeName, file.mime_type)
+}
+
+/**
+ * The path a file gets in the ZIP. One that is taken gets `_<short-id>` before
+ * the extension, then the whole id, then a number: the archive keeps one file
+ * per path. Paths that differ in case only are one file on a Windows or Mac
+ * disk, so they count as the same.
+ */
+function takeZipPath(prefix: string, name: string, id: string, usedPaths: Set<string>): string {
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const ext = dot > 0 ? name.slice(dot) : ''
+  const candidates = [name, `${stem}_${id.slice(0, 8)}${ext}`, `${stem}_${id}${ext}`]
+  let path = prefix + candidates[0]
+  for (let n = 1; usedPaths.has(path.toLowerCase()); n++) {
+    path = prefix + (candidates[n] ?? `${stem}_${id}_${n - 1}${ext}`)
+  }
+  usedPaths.add(path.toLowerCase())
+  return path
 }
 
 interface SieImportRow {

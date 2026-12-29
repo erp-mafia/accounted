@@ -5,6 +5,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { OPAQUE_DOCUMENT_CSP, inlineSafeMimeType } from '@/lib/core/documents/storage-proxy'
 import { downloadDocumentObject, isDocumentKeyOfCompany } from '@/lib/core/documents/storage-key'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { downloadFileName } from '@/lib/documents/upload-types'
 import { HEIC_MIME_TYPES, decodeHeicToJpeg } from '@/lib/documents/read/image'
 import { PREVIEW_VERSION, ensurePreview, needsPreview } from '@/lib/documents/preview'
 import { createLogger } from '@/lib/logger'
@@ -95,7 +96,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
           status: 200,
           headers: {
             'Content-Type': 'image/jpeg',
-            'Content-Disposition': contentDisposition('inline', `${doc.file_name.replace(/\.[^.]+$/, '')}.jpg`),
+            'Content-Disposition': contentDisposition('inline', downloadFileName(doc.file_name, 'image/jpeg')),
             // The document never changes (WORM) and neither does its preview: the browser may keep it a while.
             'Cache-Control': 'private, max-age=3600',
             'X-Content-Type-Options': 'nosniff',
@@ -116,7 +117,6 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     let contentType = resolvedType
     let body: Blob | ArrayBuffer = blob
-    let fileName = doc.file_name
     // An iPhone photo is HEIC, which no browser draws: the viewer showed a
     // broken image. The reader already decodes HEIC to JPEG for the model;
     // the same decode serves the picture. A file the decoder rejects is
@@ -126,7 +126,6 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
         const jpeg = await decodeHeicToJpeg(Buffer.from(await blob.arrayBuffer()))
         body = jpeg.buffer.slice(jpeg.byteOffset, jpeg.byteOffset + jpeg.byteLength) as ArrayBuffer
         contentType = 'image/jpeg'
-        fileName = `${fileName.replace(/\.hei[cf]$/i, '')}.jpg`
       } catch (err) {
         log.warn('heic not decoded for inline view', { documentId: doc.id, reason: err instanceof Error ? err.message : String(err) })
       }
@@ -139,7 +138,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
         // RFC 5987 dual form: NFD filenames from macOS/iOS uploads contain
         // combining marks (> 0xFF), which undici Headers reject as non-
         // ByteString values; splicing the raw name here 500ed the route.
-        'Content-Disposition': contentDisposition('inline', fileName),
+        'Content-Disposition': contentDisposition('inline', downloadFileName(doc.file_name, contentType)),
         'Cache-Control': 'private, no-store',
         // Block MIME sniffing: Content-Type is derived from DB metadata
         // (with extension fallback for legacy rows), never from response

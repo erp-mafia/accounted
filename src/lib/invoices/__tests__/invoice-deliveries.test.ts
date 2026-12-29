@@ -135,7 +135,26 @@ describe('invoice delivery tracking', () => {
     const attachments = sendEmail.mock.calls[0]![0].attachments as Array<{ filename: string; content: Buffer }>
     expect(attachments.map((a) => a.filename)).toEqual(['faktura-f-1001.pdf', 'tidrapport.pdf', 'kvitto tåg.jpg'])
     expect(attachments[0]!.content).toEqual(Buffer.from('exact-pdf'))
-    expect(attachments[2]).toBe(receipt)
+    expect(attachments[2]).toEqual(receipt)
+  })
+
+  it('sends each of the invoice\'s own files with the extension of what it is', async () => {
+    const { supabase } = makeSupabase()
+    const sendEmail = vi.fn().mockResolvedValue({ success: true, provider: 'resend', messageId: 'm-1' })
+    const photo = { filename: 'kvitto.pdf', content: Buffer.from('jpeg'), contentType: 'image/jpeg' }
+    const report = { filename: 'Tidrapport v.12', content: Buffer.from('report'), contentType: 'application/pdf' }
+    const unknown = { filename: 'underlag.dat', content: Buffer.from('?'), contentType: 'application/octet-stream' }
+
+    await sendTrackedInvoiceEmail({
+      ...makeInput(supabase, makeEmailService(sendEmail)),
+      extraAttachments: [photo, report, unknown],
+    })
+
+    expect(sendEmail.mock.calls[0]![0].attachments.slice(1)).toEqual([
+      { ...photo, filename: 'kvitto.jpg' },
+      { ...report, filename: 'Tidrapport v.12.pdf' },
+      unknown,
+    ])
   })
 
   it('sends only the PDF when the invoice carries no files', async () => {
