@@ -31,6 +31,7 @@ import {
   componentInsertRow,
   disposalAccounts,
   getAsset,
+  getAssetAfterPosting,
 } from './asset-service'
 import {
   componentsOf,
@@ -502,7 +503,7 @@ export async function replaceAssetComponent(
     ],
   })
   return {
-    asset: (await getAsset(supabase, companyId, assetId)) ?? asset,
+    asset: await getAssetAfterPosting(supabase, companyId, assetId, asset),
     entry,
     newComponentId,
     plan,

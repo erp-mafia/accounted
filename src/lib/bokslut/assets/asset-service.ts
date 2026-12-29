@@ -619,6 +619,24 @@ export async function getAsset(
   return (data as Asset | null) ?? null
 }
 
+/**
+ * The asset read again after a verifikat was posted for it, else `known`. A
+ * read that fails here takes nothing back: thrown, it would answer that the
+ * posting failed, and name no verifikat.
+ */
+export async function getAssetAfterPosting<T>(
+  supabase: SupabaseClient,
+  companyId: string,
+  assetId: string,
+  known: T,
+): Promise<Asset | T> {
+  try {
+    return (await getAsset(supabase, companyId, assetId)) ?? known
+  } catch (error) {
+    log.warn('asset not read again after its verifikat was posted', { companyId, assetId, error })
+    return known
+  }
+}
 
 /**
  * Thrown when the caller tries to correct an asset's acquisition basis
@@ -1958,7 +1976,7 @@ export async function disposeAsset(
     throw error
   }
 
-  const updated = (await getAsset(supabase, companyId, assetId)) ?? {
+  const updated = await getAssetAfterPosting(supabase, companyId, assetId, {
     ...asset,
     disposed_at: input.disposed_at,
     disposed_proceeds: plan.proceedsGross,
@@ -1968,7 +1986,7 @@ export async function disposeAsset(
     disposal_journal_entry_id: disposalEntry?.id ?? null,
     jamkning_amount: plan.jamkning.amount,
     jamkning_direction: plan.jamkning.direction,
-  }
+  })
 
   return {
     asset: updated as Asset,
