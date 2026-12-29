@@ -638,7 +638,6 @@ export default async function DashboardLayout({
     quotesEnabled,
     hasWebshop: navFlags.hasWebshop,
     hasMileage,
-    hasExpenseClaims: navFlags.hasExpenseClaims,
     hasPosSales: navFlags.hasPosSales,
     hasSpend: navFlags.hasSpend,
     ...navRollouts(companyId, { bolagetRegisters: (companyRow as { bolaget_registers_enabled?: boolean }).bolaget_registers_enabled === true }),

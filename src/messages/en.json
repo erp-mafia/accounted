@@ -27409,7 +27409,7 @@
       },
       "expenses": {
         "name": "Expenses",
-        "description": "Expense claims and mileage, paid out directly or with the salary. You register one from the receipt in the Inbox: answer Privately, as an expense to Who paid? The Expenses row in the menu appears once the first one exists."
+        "description": "Expense claims and mileage, paid out directly or with the salary. You register one from the receipt in the Inbox: answer Privately, as an expense to Who paid? You find them all on the Expenses page under Purchases."
       },
       "payroll": {
         "name": "Payroll",
