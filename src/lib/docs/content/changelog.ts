@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Settings: the size of the logo on the invoice PDF (2026-12)
+
+- **New: \`invoice_logo_size\` in the company settings** (2026-12-29). \`GET /settings\` returns it and \`PATCH /settings\` takes \`small\`, \`standard\` or \`large\`. It sets how large the company logo is on the PDF of invoices, credit notes, quotes, proformas, order confirmations and delivery notes. The logo is scaled to fit, never cropped. Default \`standard\`, the size it has always had. Additive; the API version date is unchanged.
+
 ### Invoices: a self-billed invoice lists the document on its own verifikat (2026-12)
 
 - **Changed: \`GET /invoices/{id}/underlag\` of a received self-billed invoice also lists what sits on the verifikat its registration posted** (2026-12-29), first and without a link. It answered only linked documents, so the customer's PDF was missing. The new field \`on_registration_voucher\` is \`true\` on such a row; its \`attached_at\` is when it was linked, or when it reached the archive if it never was. \`DELETE /invoices/{id}/underlag/{documentId}\` removes a link and leaves the document on its verifikat, so the row stays. Additive; the API version date is unchanged.
