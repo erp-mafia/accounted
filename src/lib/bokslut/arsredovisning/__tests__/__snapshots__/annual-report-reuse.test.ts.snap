@@ -1542,16 +1542,6 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
         "number": 3,
         "title": "Aktiekapital",
       },
-      {
-        "body": "Inga.",
-        "number": 4,
-        "title": "Ställda säkerheter",
-      },
-      {
-        "body": "Inga.",
-        "number": 5,
-        "title": "Eventualförpliktelser",
-      },
     ],
     "period": {
       "end": "2025-12-31",
@@ -2233,6 +2223,7 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
     "noter": [
       {
         "body": "Årsredovisningen är upprättad i enlighet med Årsredovisningslagen och Bokföringsnämndens allmänna råd BFNAR 2016:10 Årsredovisning i mindre företag (K2).",
+        "key": "redovisningsprinciper_k2",
         "number": 1,
         "title": "Redovisnings- och värderingsprinciper",
       },
@@ -2245,16 +2236,6 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
         "body": "Aktiekapital: 25 000 kr. Antal aktier: 250. Kvotvärde per aktie: 100 kr.",
         "number": 3,
         "title": "Aktiekapital",
-      },
-      {
-        "body": "Inga.",
-        "number": 4,
-        "title": "Ställda säkerheter",
-      },
-      {
-        "body": "Inga.",
-        "number": 5,
-        "title": "Eventualförpliktelser",
       },
     ],
     "previous_period": {
@@ -2904,16 +2885,6 @@ exports[`annual report over a ledger: aktiebolag > builds the iXBRL input on its
       "body": "Aktiekapital: 25 000 kr. Antal aktier: 250. Kvotvärde per aktie: 100 kr.",
       "number": 3,
       "title": "Aktiekapital",
-    },
-    {
-      "body": "Inga.",
-      "number": 4,
-      "title": "Ställda säkerheter",
-    },
-    {
-      "body": "Inga.",
-      "number": 5,
-      "title": "Eventualförpliktelser",
     },
   ],
   "period": {
@@ -4636,16 +4607,6 @@ exports[`annual report over a ledger: enskild_firma > builds the canonical model
         "number": 1,
         "title": "Redovisnings- och värderingsprinciper",
       },
-      {
-        "body": "Inga.",
-        "number": 2,
-        "title": "Ställda säkerheter",
-      },
-      {
-        "body": "Inga.",
-        "number": 3,
-        "title": "Eventualförpliktelser",
-      },
     ],
     "period": {
       "end": "2025-12-31",
@@ -5269,16 +5230,6 @@ exports[`annual report over a ledger: enskild_firma > builds the canonical model
         "body": "Årsredovisningen är upprättad i enlighet med Årsredovisningslagen och Bokföringsnämndens allmänna råd.",
         "number": 1,
         "title": "Redovisnings- och värderingsprinciper",
-      },
-      {
-        "body": "Inga.",
-        "number": 2,
-        "title": "Ställda säkerheter",
-      },
-      {
-        "body": "Inga.",
-        "number": 3,
-        "title": "Eventualförpliktelser",
       },
     ],
     "previous_period": {
@@ -5943,16 +5894,6 @@ exports[`annual report over a ledger: enskild_firma > builds the iXBRL input on 
       "body": "Årsredovisningen är upprättad i enlighet med Årsredovisningslagen och Bokföringsnämndens allmänna råd.",
       "number": 1,
       "title": "Redovisnings- och värderingsprinciper",
-    },
-    {
-      "body": "Inga.",
-      "number": 2,
-      "title": "Ställda säkerheter",
-    },
-    {
-      "body": "Inga.",
-      "number": 3,
-      "title": "Eventualförpliktelser",
     },
   ],
   "period": {

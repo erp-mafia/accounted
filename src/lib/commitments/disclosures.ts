@@ -53,7 +53,7 @@ export type NoteTextSource = 'manual' | 'register' | null
 export interface PrintedNoteTexts {
   securities_pledged: string | null
   contingent_liabilities: string | null
-  /** manual: the text written in the årsredovisning, which goes first; register: the registers' text; null: the note says "Inga.". */
+  /** manual: the text written in the årsredovisning, which goes first; register: the registers' text; null: nothing to state, so K2 prints no note and K3 "Inga.". */
   source: { securities_pledged: NoteTextSource; contingent_liabilities: NoteTextSource }
 }
 

@@ -182,7 +182,7 @@ export function K3Question({
     open && e.producer === 'confirmed' && e.confirmation ? (
       <K3ConfirmationBox evaluation={e} k3={k3} editable={editable} lockTitle={lockTitle} />
     ) : null
-  // A Nej to a question whose note says so prints that text, as a K2 Nej prints "Inga."; a
+  // A Nej to a question whose note says so prints that text; a
   // question in its note has that text above it.
   const printsNone =
     !inNote && asks && answer.applies === false && e.status === 'met' && e.content ? (

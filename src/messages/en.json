@@ -20177,7 +20177,8 @@
     },
     "notes": {
       "lead": "The notes are made from the books and look like this in the annual report. Answer the questions; the rest is done.",
-      "questions_left": "{count, plural, one {One question to answer.} other {# questions to answer.}} A no prints as “Inga.” in the note.",
+      "questions_left": "{count, plural, one {One question to answer.} other {# questions to answer.}}",
+      "questions_left_k3": "{count, plural, one {One question to answer.} other {# questions to answer.}} A no prints as “Inga.” in the note.",
       "note_number": "Note {n}",
       "source": {
         "answer": "Your answer",
@@ -20188,7 +20189,6 @@
         "framework": "From the framework",
         "own_text": "Your own text"
       },
-      "prints_none": "Prints as “Inga.” (none)",
       "write_text": "Write what the note should say.",
       "register_hint": "Leave the field empty and the text from Agreements and commitments is printed. What you write here comes first.",
       "register_no": "Agreements and commitments lists something here, and it is printed in the note. If it is wrong, change it there.",
@@ -20478,7 +20478,7 @@
     "k3_template": "The document follows the K3 template: a cash flow statement, changes in equity as a separate statement and notes under K3.",
     "k3_template_cashflow_failed": "The document follows the K3 template: changes in equity as a separate statement and notes under K3. The cash flow statement could not be calculated for the period: see the warnings further down.",
     "k3_notes_scope": "The books decide which notes are included: the deferred tax note (Uppskjutna skatter) only once account 2240 or 8940 has a balance, and the fixed asset notes when the asset register holds assets.",
-    "disclosures_intro": "Notes required by ÅRL that cannot be derived automatically. Empty fields appear as \"Inga.\" in the PDF.",
+    "disclosures_intro": "Notes required by ÅRL that cannot be derived automatically. Pledged assets and contingent liabilities become a note only when you write something (in K3 the note says “Inga.” otherwise).",
     "ref_medelantal": "Average number of employees: ÅRL 5:20 §.",
     "ref_long_term_debt": "Long-term liabilities due after more than five years: ÅRL 5:13 §.",
     "ref_securities": "Pledged assets: ÅRL 5:14 §.",

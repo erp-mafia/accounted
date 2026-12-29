@@ -20177,7 +20177,8 @@
     },
     "notes": {
       "lead": "Noterna skapas från bokföringen och ser ut så här i årsredovisningen. Svara på frågorna; resten är klart.",
-      "questions_left": "{count, plural, one {En fråga att svara på.} other {# frågor att svara på.}} Ett nej skrivs ut som ”Inga.” i noten.",
+      "questions_left": "{count, plural, one {En fråga att svara på.} other {# frågor att svara på.}}",
+      "questions_left_k3": "{count, plural, one {En fråga att svara på.} other {# frågor att svara på.}} Ett nej skrivs ut som ”Inga.” i noten.",
       "note_number": "Not {n}",
       "source": {
         "answer": "Ditt svar",
@@ -20188,7 +20189,6 @@
         "framework": "Från regelverket",
         "own_text": "Egen text"
       },
-      "prints_none": "Skrivs ut som ”Inga.”",
       "write_text": "Skriv vad som ska stå i noten.",
       "register_hint": "Lämnar du fältet tomt skrivs texten från Avtal och åtaganden ut. Det du skriver här går före.",
       "register_no": "Avtal och åtaganden anger något här, och det skrivs ut i noten. Stämmer det inte, ändra det där.",
@@ -20478,7 +20478,7 @@
     "k3_template": "Dokumentet följer K3-mallen: kassaflödesanalys, förändring av eget kapital som egen räkning och noter enligt K3.",
     "k3_template_cashflow_failed": "Dokumentet följer K3-mallen: förändring av eget kapital som egen räkning och noter enligt K3. Kassaflödesanalysen kunde inte beräknas för perioden: se varningarna längre ner.",
     "k3_notes_scope": "Vilka noter som kommer med styrs av bokföringen: noten Uppskjutna skatter tas med först när konto 2240 eller 8940 har ett saldo, och anläggningsnoterna när det finns tillgångar i anläggningsregistret.",
-    "disclosures_intro": "Noter som krävs enligt ÅRL men som inte kan fyllas i automatiskt. Tomma fält visas som ”Inga.” i PDF:en.",
+    "disclosures_intro": "Noter som krävs enligt ÅRL men som inte kan fyllas i automatiskt. Ställda säkerheter och eventualförpliktelser blir en not bara när du skriver något (i K3 står det annars ”Inga.”).",
     "ref_medelantal": "Medelantal anställda: ÅRL 5:20 §.",
     "ref_long_term_debt": "Långfristiga skulder som förfaller efter mer än fem år: ÅRL 5:13 §.",
     "ref_securities": "Ställda säkerheter: ÅRL 5:14 §.",
