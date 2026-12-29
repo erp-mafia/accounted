@@ -87,7 +87,7 @@ async function figures(books: Books) {
     fetchByraKpiOverview(client, books.userId, { today: new Date('2026-06-30T10:00:00Z') }),
     generateTrialBalance(client, books.companyId, books.year2026, { closingEntry: 'include' }),
   ])
-  if (!report.ok) throw new Error(report.code)
+  if (!report.ok || report.dryRun) throw new Error('the company has no key figures')
   const row = overview?.rows.find((candidate) => candidate.companyId === books.companyId)
   if (!row || row.failed) throw new Error('the client has no figures in the overview')
   return {

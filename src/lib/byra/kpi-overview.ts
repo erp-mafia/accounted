@@ -25,7 +25,7 @@ import {
 import type { ClientDeadline } from '@/lib/clients/aggregate'
 import {
   fetchKpiAggregates,
-  buildOpeningBalances,
+  fetchKpiLedger,
   buildTrialBalanceRows,
 } from '@/lib/reports/kpi-aggregates'
 import { calculateCashPosition, calculateVatLiability } from '@/lib/reports/kpi'
@@ -129,31 +129,20 @@ async function fetchCompanyNumbers(
     return { ...FAILED_NUMBERS, failed: false }
   }
 
-  const [aggEntries, priorResult] = await Promise.all([
+  // Only the current year's balances are shown; of the others the months
+  // alone are read, and an IB verifikat has no result accounts.
+  const [ledger, others] = await Promise.all([
+    current ? fetchKpiLedger(supabase, companyId, current) : null,
     Promise.all(
-      [...needed.values()].map(async (period) => ({
-        period,
-        agg: await fetchKpiAggregates(
-          supabase,
-          companyId,
-          period.id,
-          period.opening_balance_entry_id,
-        ),
-      })),
+      [...needed.values()]
+        .filter((period) => period.id !== current?.id)
+        .map(async (period) => ({
+          period,
+          agg: await fetchKpiAggregates(supabase, companyId, period.id, period.opening_balance_entry_id),
+        })),
     ),
-    // Opening balances without an OB entry fall back to the server-side
-    // prior-period aggregate, exactly like the in-company KPI route.
-    current && !current.opening_balance_entry_id
-      ? supabase.rpc('compute_prior_opening_balances', {
-          p_company_id: companyId,
-          p_period_start: current.period_start,
-        })
-      : Promise.resolve(null),
   ])
-
-  if (priorResult?.error) {
-    throw new Error(priorResult.error.message)
-  }
+  const aggEntries = current && ledger ? [{ period: current, agg: ledger.agg }, ...others] : others
 
   const inRangeIds = new Set(inRange.map((p) => p.id))
   const buckets: MonthBucket[] = []
@@ -168,13 +157,8 @@ async function fetchCompanyNumbers(
 
   let cash = 0
   let vatLiability = 0
-  if (current) {
-    const currentAgg = aggEntries.find((e) => e.period.id === current.id)!.agg
-    const openingBalances = buildOpeningBalances(
-      currentAgg,
-      current.opening_balance_entry_id ? null : (priorResult?.data ?? []),
-    )
-    const tbRows = buildTrialBalanceRows(openingBalances, currentAgg.tb, new Map())
+  if (ledger) {
+    const tbRows = buildTrialBalanceRows(ledger.openingBalances, ledger.agg.tb, new Map())
     cash = calculateCashPosition(tbRows)
     vatLiability = calculateVatLiability(tbRows)
   }

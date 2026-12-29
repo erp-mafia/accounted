@@ -22,11 +22,7 @@ import {
   assembleMonthlyBreakdown,
   type MonthlyBreakdown,
 } from '@/lib/reports/monthly-breakdown'
-import {
-  fetchKpiAggregates,
-  buildOpeningBalances,
-  buildTrialBalanceRows,
-} from '@/lib/reports/kpi-aggregates'
+import { fetchKpiLedger, buildTrialBalanceRows } from '@/lib/reports/kpi-aggregates'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import {
   calculateCashPosition,
@@ -168,21 +164,12 @@ async function buildReport(
     topSuppliersResult = sup
     filteredTrialBalance = filteredTb
   } else {
-    // Hot path (no dimension filter): one Promise.all round trip. The
+    // Hot path (no dimension filter): everything in one Promise.all. The
     // get_kpi_report_aggregates RPC replaces three full journal-line scans
     // (unfiltered TB, income-statement TB, monthly breakdown) with a single
     // SQL pass; the pure builders below reproduce the legacy merge/rounding.
-    const obEntryId: string | null = period.opening_balance_entry_id ?? null
-    const [agg, priorResult, accounts, prefsRes, ar, ap, paid, sup] = await Promise.all([
-      fetchKpiAggregates(supabase, companyId, periodId, obEntryId),
-      // Opening balances without an OB entry fall back to the server-side
-      // prior-period aggregate, exactly like getOpeningBalances.
-      obEntryId
-        ? Promise.resolve(null)
-        : supabase.rpc('compute_prior_opening_balances', {
-            p_company_id: companyId,
-            p_period_start: period.period_start,
-          }),
+    const [{ agg, openingBalances }, accounts, prefsRes, ar, ap, paid, sup] = await Promise.all([
+      fetchKpiLedger(supabase, companyId, period),
       fetchAllRows<{
         account_number: string
         account_name: string
@@ -202,11 +189,6 @@ async function buildReport(
       topSuppliersQuery(),
     ])
 
-    if (priorResult?.error) {
-      // Mirrors the fallback branch of lib/reports/opening-balances.ts.
-      throw new Error(priorResult.error.message)
-    }
-
     const accountMap = new Map<string, { name: string; class: number }>()
     for (const acc of accounts) {
       accountMap.set(acc.account_number, {
@@ -215,10 +197,6 @@ async function buildReport(
       })
     }
 
-    const openingBalances = buildOpeningBalances(
-      agg,
-      obEntryId ? null : (priorResult?.data ?? [])
-    )
     trialBalanceResult = { rows: buildTrialBalanceRows(openingBalances, agg.tb, accountMap) }
     const rowsExYearEnd = buildTrialBalanceRows(openingBalances, agg.tb_ex_year_end, accountMap)
     incomeStatement = buildIncomeStatementFromRows(rowsExYearEnd)

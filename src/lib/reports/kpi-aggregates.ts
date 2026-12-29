@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { TrialBalanceRow } from '@/types'
+import { findUnlinkedOpeningBalance } from '@/lib/import/opening-balance/unlinked'
+import { getOpeningBalances } from './opening-balances'
 import { addActivity, buildTrialBalanceRows as buildRows, type AccountSums as AccountBalances } from './trial-balance'
 
 /**
@@ -91,23 +93,45 @@ export async function fetchKpiAggregates(
 }
 
 /**
- * Build the opening-balance map for the fiscal period.
- *
- * Pass `priorRows: null` when the period has an opening-balance entry: the
- * balances then come from the RPC's `ob` section (the OB-entry branch of
- * getOpeningBalances in lib/reports/opening-balances.ts). Otherwise pass the
- * rows returned by the compute_prior_opening_balances RPC (its fallback
- * branch). Either way the fold is the trial balance's (addActivity).
+ * The opening balances of a year that points at its IB verifikat, from the
+ * RPC's `ob` section: the linked branch of getOpeningBalances
+ * (lib/reports/opening-balances.ts), folded as the trial balance folds
+ * (addActivity).
  */
-export function buildOpeningBalances(
-  agg: KpiAggregates,
-  priorRows:
-    | Array<{ account_number: string; debit: number | string; credit: number | string }>
-    | null
-): AccountBalances {
+export function buildOpeningBalances(agg: KpiAggregates): AccountBalances {
   const balances: AccountBalances = new Map()
-  for (const row of priorRows ?? agg.ob) addActivity(balances, row.account_number, row.debit, row.credit)
+  for (const row of agg.ob) addActivity(balances, row.account_number, row.debit, row.credit)
   return balances
+}
+
+/**
+ * One fiscal year as the key figures read it: its movements and what it opens
+ * on, both as the trial balance has them. The year's IB verifikat is no
+ * movement, whether the period points at it or not
+ * (findUnlinkedOpeningBalance). A year that points at none opens on what
+ * getOpeningBalances answers, at the cost of a second round trip.
+ */
+export async function fetchKpiLedger(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { id: string; period_start: string; opening_balance_entry_id?: string | null }
+): Promise<{ agg: KpiAggregates; openingBalances: AccountBalances }> {
+  if (period.opening_balance_entry_id) {
+    const agg = await fetchKpiAggregates(supabase, companyId, period.id, period.opening_balance_entry_id)
+    return { agg, openingBalances: buildOpeningBalances(agg) }
+  }
+
+  const unlinked = await findUnlinkedOpeningBalance(supabase, companyId, period.period_start)
+  const [agg, opening] = await Promise.all([
+    fetchKpiAggregates(supabase, companyId, period.id, unlinked?.entryId ?? null),
+    getOpeningBalances(
+      supabase,
+      companyId,
+      { period_start: period.period_start, opening_balance_entry_id: null },
+      { unlinked }
+    ),
+  ])
+  return { agg, openingBalances: opening.balances }
 }
 
 /**
