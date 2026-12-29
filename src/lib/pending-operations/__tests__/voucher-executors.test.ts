@@ -1148,6 +1148,35 @@ const UNBOOKED_ITEM = { created_journal_entry_id: null, created_supplier_invoice
     expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
   })
 
+  it('inbox-direct: refuses an underlag booked on the account that paid it, before posting', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null })
+    enqueue({ data: UNBOOKED_ITEM, error: null }) // inbox item read before posting
+    enqueue({ data: null, error: null }) // dispatcher's reject update
+
+    const op = makePendingOp({
+      params: {
+        entry_date: '2026-05-12',
+        description: 'Kvitto betalt privat',
+        fiscal_period_id: 'fp-1',
+        inbox_item_id: 'inbox-1',
+        document_id: 'doc-1',
+        lines: [
+          { account_number: '2018', debit_amount: 800, credit_amount: 0 },
+          { account_number: '2641', debit_amount: 200, credit_amount: 0 },
+          { account_number: '2018', debit_amount: 0, credit_amount: 1000 },
+        ],
+      },
+    })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).toBe('failed')
+    expect(result.http_status).toBe(400)
+    expect(result.code).toBe('INBOX_BOOK_ON_PAYING_ACCOUNT')
+    expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
+  })
+
   it('inbox-direct: refuses with 409 before posting when the item is already booked (accounted#14)', async () => {
     // Staging checked the item, but another booking landed before approval:
     // approving this op used to post a second verifikat for the same underlag.

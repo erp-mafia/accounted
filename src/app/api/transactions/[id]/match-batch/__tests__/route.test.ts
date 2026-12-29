@@ -83,7 +83,8 @@ const { mockFindCashUnbooked } = vi.hoisted(() => ({
 const { mockPlanCashLines } = vi.hoisted(() => ({
   mockPlanCashLines: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ ok: true, cashLines: {} })),
 }))
-vi.mock('@/lib/invoices/batch-cash-method-guard', () => ({
+vi.mock('@/lib/invoices/batch-cash-method-guard', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/batch-cash-method-guard')>()),
   findCashMethodUnbookedAllocations: mockFindCashUnbooked,
   planBatchCashLines: mockPlanCashLines,
 }))
@@ -546,6 +547,57 @@ describe('POST /api/transactions/[id]/match-batch', () => {
       'match_batch_allocate',
       expect.objectContaining({ p_tx_id: TX_UUID, p_allocations: allocations, p_cash_lines: cashLines }),
     )
+  })
+
+  it('sends a part payment with the paid_amount its lines were worked out from, and only that allocation', async () => {
+    const INV_B = '22222222-2222-4222-8222-222222222223'
+    const allocations = [
+      { kind: 'customer_invoice', invoice_id: INV_UUID, amount: 1000 },
+      { kind: 'customer_invoice', invoice_id: INV_B, amount: 600 },
+    ]
+    const cashLines = {
+      [INV_UUID]: [{ account_number: '3001', debit_amount: 0, credit_amount: 800 }, { account_number: '2611', debit_amount: 0, credit_amount: 200 }],
+      [INV_B]: [{ account_number: '3001', debit_amount: 0, credit_amount: 480 }, { account_number: '2611', debit_amount: 0, credit_amount: 120 }],
+    }
+    enqueue({ data: [{ id: INV_UUID, document_type: 'invoice' }, { id: INV_B, document_type: 'invoice' }], error: null })
+    mockFindCashUnbooked.mockResolvedValueOnce({
+      ok: true,
+      unbooked: [{ kind: 'customer_invoice', id: INV_UUID, invoice_number: '231' }, { kind: 'customer_invoice', id: INV_B, invoice_number: '232' }],
+    })
+    mockPlanCashLines.mockResolvedValueOnce({
+      ok: true,
+      cashLines,
+      installments: { [INV_B]: { paidBefore: 400, recognisedBefore: { '3001': 320, '2611': 80 } } },
+    })
+    enqueue({ data: { ok: false, code: 'BATCH_CASH_INSTALLMENT_CHANGED', details: { cash_paid_before: 400, paid_amount: 500 } }, error: null })
+
+    const request = createMockRequest(`/api/transactions/${TX_UUID}/match-batch`, { method: 'POST', body: { allocations } })
+    const response = await POST(request, createMockRouteParams({ id: TX_UUID }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+    expect(mockSupabase.rpc).toHaveBeenCalledWith(
+      'match_batch_allocate',
+      expect.objectContaining({ p_allocations: [allocations[0], { ...allocations[1], cash_paid_before: 400 }], p_cash_lines: cashLines }),
+    )
+    // What was paid moved meanwhile: said as a conflict, to be tried again.
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('BATCH_CASH_INSTALLMENT_CHANGED')
+  })
+
+  it('refuses a part payment no rule splits, naming the invoice and the reason, before the RPC', async () => {
+    enqueue({ data: [{ id: INV_UUID, document_type: 'invoice' }], error: null })
+    mockFindCashUnbooked.mockResolvedValueOnce({ ok: true, unbooked: [{ kind: 'customer_invoice', id: INV_UUID, invoice_number: '231' }] })
+    mockPlanCashLines.mockResolvedValueOnce({ ok: false, unsupported: 'accrual', invoiceId: INV_UUID })
+    const request = createMockRequest(`/api/transactions/${TX_UUID}/match-batch`, {
+      method: 'POST',
+      body: { allocations: [{ kind: 'customer_invoice', invoice_id: INV_UUID, amount: 400 }] },
+    })
+    const response = await POST(request, createMockRouteParams({ id: TX_UUID }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(response)
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('BATCH_CASH_INSTALLMENT_UNSUPPORTED')
+    expect(body.error.message).toContain('Ingenting har bokförts.')
+    expect(body.error.message).toContain('Faktura 231 har periodiserade rader.')
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
   })
 
   it('refuses a kontantmetoden line on an account the engine cannot resolve, before the RPC', async () => {

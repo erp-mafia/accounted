@@ -560,6 +560,69 @@ describe('findSupplierInvoiceMatch', () => {
   })
 })
 
+/**
+ * Monthly invoices of one amount to one giro: only the OCR number tells them
+ * apart. 1234567897 and 9876543217 are valid OCR numbers (Luhn) of one length.
+ */
+describe('the OCR number the row was paid with', () => {
+  const OCR = '1234567897'
+  const OTHER_OCR = '9876543217'
+  const landlord = makeSupplier({ name: 'Exempelhyra AB', bankgiro: '999-0003', plusgiro: null })
+  const rent = (overrides: Partial<SupplierInvoice> = {}) =>
+    makeSupplierInvoice({
+      id: 'inv-may', status: 'registered', total: 10000, remaining_amount: 10000, payment_reference: OCR,
+      invoice_date: '2026-05-05', due_date: '2026-06-04', supplier: landlord, ...overrides,
+    })
+  const debit = { amount: -10000, date: '2026-06-01', description: 'Betalning' }
+  const toGiro = { counterparty_account: '999-0003' }
+
+  it.each([
+    ['the giro', toGiro],
+    ['the credit period', {}],
+    ['the name', { date: '2026-09-01', description: 'EXEMPELHYRA' }],
+  ])('a row paid to another OCR number is no suggestion, though the amount and %s agree', (_label, fields) => {
+    expect(findSupplierInvoiceMatch(makeTransaction({ ...debit, ...fields, reference: OTHER_OCR }), [rent()])).toBeNull()
+    expect(supplierInvoiceMatchLevel(makeTransaction({ ...debit, ...fields, reference: OTHER_OCR }), rent())).toBeNull()
+  })
+
+  it.each([
+    ['no reference', null, OCR],
+    ['a message', 'Hyra maj', OCR],
+    ['the bank\'s own number, of another length', '123456789012347', OCR],
+    ['a number with a wrong check digit, one digit mistyped or misread', '1234567887', OCR],
+    ['an invoice number with a hyphen', '2026-0042', OCR],
+    ['an OCR number, the invoice having none', OTHER_OCR, null],
+    ['an OCR number, the invoice having an invoice number', OTHER_OCR, 'F-1042'],
+    ['an OCR number, the invoice\'s being misread', OCR, '1234567887'],
+  ])('keeps the suggestion for a row with %s', (_label, reference, payment_reference) => {
+    const match = (fields: object) => findSupplierInvoiceMatch(makeTransaction({ ...debit, ...fields, reference }), [rent({ payment_reference })])
+    expect(match(toGiro)).toMatchObject({ confidence: 0.92, matchMethod: 'amount_bankgiro' })
+    expect(match({})).toMatchObject({ confidence: 0.85, matchMethod: 'amount_date' })
+  })
+
+  it('the same OCR number, however it is grouped, is the strongest suggestion', () => {
+    for (const reference of [OCR, '12345 67897', '123 456 789 7']) {
+      expect(findSupplierInvoiceMatch(makeTransaction({ ...debit, ...toGiro, reference }), [rent()])).toMatchObject({ confidence: 0.98 })
+    }
+  })
+
+  it('leaves the invoice it may have paid, when another open one asks for another OCR number', () => {
+    const tx = makeTransaction({ ...debit, ...toGiro, reference: OTHER_OCR })
+    const withoutOcr = rent({ id: 'inv-june', payment_reference: null })
+    expect(findSupplierInvoiceMatch(tx, [rent(), withoutOcr])?.supplierInvoice.id).toBe('inv-june')
+  })
+
+  it('in the bank text, it decides between two open invoices the row fits as well', () => {
+    const june = rent({ id: 'inv-june', payment_reference: OTHER_OCR })
+    const match = (description: string) => findSupplierInvoiceMatch(makeTransaction({ ...debit, ...toGiro, description, original_description: description }), [rent(), june])
+    expect(match(`Bg-bet 999-0003 ${OTHER_OCR}`)).toMatchObject({ supplierInvoice: { id: 'inv-june' }, confidence: 0.92 })
+    expect(match('Bg-bet 999-0003 12345 67897')?.supplierInvoice.id).toBe('inv-may')
+    // Neither, or both: the person's call still.
+    expect(match('Bg-bet 999-0003 55512345678975')).toBeNull()
+    expect(match(`Bg-bet ${OCR} ${OTHER_OCR}`)).toBeNull()
+  })
+})
+
 describe('supplierInvoiceMatchReading (why one invoice reads as the payment)', () => {
   // 999-0003 is a valid bankgiro (the shared giro reading checks it).
   const supplier = makeSupplier({ name: 'Exempelrör AB', bankgiro: '999-0003', plusgiro: null })

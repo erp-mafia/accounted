@@ -559,6 +559,14 @@ export type InvoiceQrMode = (typeof INVOICE_QR_MODES)[number]
 export const INVOICE_LAYOUTS = ['standard', 'letter', 'centered'] as const
 export type InvoiceLayout = (typeof INVOICE_LAYOUTS)[number]
 
+/**
+ * The size of the company logo on the invoice PDF
+ * (company_settings.invoice_logo_size): which slot the logo is scaled to fit
+ * (lib/invoices/pdf/geometry.ts: LOGO_SLOTS). Must match the CHECK constraint.
+ */
+export const INVOICE_LOGO_SIZES = ['small', 'standard', 'large'] as const
+export type InvoiceLogoSize = (typeof INVOICE_LOGO_SIZES)[number]
+
 export interface InvoicePaymentAccount {
   bank_name: string | null
   clearing_number: string | null
@@ -904,6 +912,9 @@ export interface CompanySettings {
   // The PDF layout (INVOICE_LAYOUTS). Optional in TS: a row read before the
   // column's migration has it absent, and renders as standard.
   invoice_layout?: InvoiceLayout
+  // The logo's size on the PDF (INVOICE_LOGO_SIZES). Optional in TS for the
+  // same reason; absent renders as standard.
+  invoice_logo_size?: InvoiceLogoSize
 
   // Editable invoice email texts. null = all defaults.
   invoice_email_texts: InvoiceEmailTexts | null
@@ -2657,6 +2668,13 @@ export interface ExchangeRate {
   currency: string
   rate: number
   date: string
+  /**
+   * An earlier day's rate standing in for the day asked for: that day's own is
+   * not published yet, or could not be read. Absent on the day's rate, also
+   * when that is the last bank day's before a weekend or a holiday
+   * (lib/currency/riksbanken.ts). A closing rate is never one of these.
+   */
+  provisional?: true
 }
 
 // ============================================================

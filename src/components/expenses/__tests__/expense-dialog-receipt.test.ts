@@ -9,7 +9,7 @@ import { renderHook } from '@/tests/render-hook'
 
 vi.mock('next-intl', () => {
   const t = Object.assign((key: string) => key, { rich: (key: string) => key })
-  return { useTranslations: () => t }
+  return { useTranslations: () => t, useLocale: () => 'sv' }
 })
 vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock('@/contexts/CompanyContext', () => ({ useCompanyOptional: () => null }))

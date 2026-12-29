@@ -56,7 +56,7 @@ export interface VoucherWarningsGuardOptions {
    * v1 commit passes false: an integration posts on the date and the VAT its
    * own system gives the entry (a salary on its payday, a car hire firm's
    * full deduction), with no person there to confirm it, so either warning
-   * would stop it outright.
+   * would stop it outright. It says the latter in its answer instead.
    */
   personAdvice?: boolean
   /**

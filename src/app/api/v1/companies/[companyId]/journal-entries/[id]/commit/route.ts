@@ -13,7 +13,7 @@
  */
 
 import { z } from 'zod'
-import { ok } from '@/lib/api/v1/response'
+import { ok, voucherResponseWarning } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
@@ -24,6 +24,8 @@ import { postingPort } from '@/lib/posting/port'
 import { entryDebitTotal } from '@/lib/bookkeeping/unattended-ceiling'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { AcknowledgedWarningsSchema, DASHBOARD_VOUCHER_SOURCE_TYPES } from '@/lib/api/schemas'
+import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
+import { personbilVatAboveHalf } from '@/lib/bookkeeping/voucher-plausibility'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { releaseSkattekontoRowsTheDraftNoLongerBooks } from '@/lib/skatteverket/skattekonto-draft-release'
@@ -63,6 +65,7 @@ registerEndpoint({
     'Idempotency-Key is mandatory.',
     'Posted entries cannot be edited. Plan the lines carefully or call /correct after commit if you need to change them.',
     'Voucher numbers are sequential within (fiscal_period_id, voucher_series). A commit failure (e.g. period locked between draft creation and commit) does not advance the sequence.',
+    'Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still posted, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF. Show the user its text, which says when all the VAT may be deducted. Reverse charge is not judged.',
     'If the key has an unattended commit limit, an entry above it returns 403 UNATTENDED_COMMIT_LIMIT_EXCEEDED and stays a draft for a human to commit. Do not split it into smaller entries: one affärshändelse is one verifikat (BFL 5 kap. 6 §).',
     'A manual draft that needs a person\'s confirmation (VAT above 25 % of what it applies to, VAT on the wrong kind of account, one-sided reverse charge, a revenue account debited in a purchase, a duplicate of a posted verifikat or of booked bank money, or lines that change a momsdeklaration already filed) returns 409 VOUCHER_NEEDS_CONFIRMATION with error.details.warnings and stays a draft. Show the warnings to a person; commit again with acknowledged_warnings only if they confirm.',
     'A draft a partner connection wrote is also compared with what others already booked: a posted verifikat with the same amount on the same bank or card account (19xx, 248x, 2890, 2894, 2896, 2899) within 3 days gives POSSIBLE_DUPLICATE_VOUCHER, whatever its text. details.journal_entry_id names it. Leave the draft for the person, who meets the same warning in the app.',
@@ -167,10 +170,12 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           ctx.log,
           // A date after today and a personbil's full VAT are not asked here:
           // an integration posts what its own system gives, with nobody there
-          // to confirm (personAdvice).
+          // to confirm (personAdvice). The latter is said in the answer.
           { acknowledged, excludeJournalEntryId: entryId, personAdvice: false },
         )
       : null
+    const personbilVat = personbilVatAboveHalf(typed.lines ?? [], isPersonbilLeaseOrHireAccount)
+    const warnings = personbilVat ? [voucherResponseWarning(personbilVat)] : undefined
     if (voucherGuard && !voucherGuard.ok) {
       return v1ErrorResponseFromCode(voucherGuard.code, ctx.log, { requestId: ctx.requestId, details: voucherGuard.details })
     }
@@ -232,7 +237,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           entry_date: typed.entry_date,
           would_advance_sequence_by: 1,
         },
-        { requestId: ctx.requestId, log: ctx.log },
+        { requestId: ctx.requestId, log: ctx.log, warnings },
       )
     }
 
@@ -281,6 +286,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       const posted = data ?? committed
       return ok(skattekontoRowsReleased ? { ...posted, skattekonto_rows_released: skattekontoRowsReleased } : posted, {
         requestId: ctx.requestId,
+        ...(warnings ? { warnings } : {}),
       })
     } catch (err) {
       if (isBookkeepingError(err)) {

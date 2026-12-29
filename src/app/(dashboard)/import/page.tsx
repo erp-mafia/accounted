@@ -3,7 +3,7 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import SIEJobProgress from '@/components/import/SIEJobProgress'
 import SIEBatchFiles, { type SIEBatchProgress } from '@/components/import/SIEBatchFiles'
-import { mergeSIEBatchMappings, planSIEBatch, sieBatchIssues, sieBatchNextFileRefusal, sieBatchPreview, sieBatchYearOpenedOff, type SIEBatchFile, type SIEBatchRefusal } from '@/lib/import/sie-batch'
+import { mergeSIEBatchMappings, planSIEBatch, sieBatchIssues, sieBatchNextFileRefusal, sieBatchPreview, sieBatchYearNotCompared, sieBatchYearOpenedOff, type SIEBatchFile, type SIEBatchRefusal } from '@/lib/import/sie-batch'
 import { resultTransferAccounts } from '@/lib/import/sie-result-transfer-shape'
 import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
 import { ImportWizardRail } from '@/components/import/ImportWizardRail'
@@ -1463,9 +1463,10 @@ function SIEImportWizard({
       const imported = [...batchProgress.imported, result.journalEntriesCreated ?? 0]
       setBatchResults((prev) => [...prev, result])
       const next = batch[imported.length]
-      if (next && sieBatchYearOpenedOff(result)) {
-        setBatchProgress({ imported, stopped: true,
-          reason: batchT('stopped_opening_balance', { filename: batch[imported.length - 1].filename }) })
+      const opened = sieBatchYearOpenedOff(result) ? 'stopped_opening_balance'
+        : sieBatchYearNotCompared(result) ? 'stopped_not_compared' : null
+      if (next && opened) {
+        setBatchProgress({ imported, stopped: true, reason: batchT(opened, { filename: batch[imported.length - 1].filename }) })
       } else if (next) {
         setBatchProgress({ imported, stopped: false, reason: null })
         setBatchSending(true)

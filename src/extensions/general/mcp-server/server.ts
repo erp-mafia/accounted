@@ -460,7 +460,7 @@ import { emailSendRefusal, issueStandingRefusal, type IssueRefusal } from '@/lib
 import { creditNoteEmailRefusal, readCreditNoteEmailOriginal } from '@/lib/invoices/credit-note-email'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { checkInvoiceMailboxSend } from '@/lib/invoices/digital-mailbox-send'
-import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
+import { invoiceAmountToPayFields, withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
 import { withPaymentReference, type PaymentReferenceRow } from '@/lib/invoices/payment-reference-fields'
 import { withInvoiceReminders } from '@/lib/invoices/reminder-fields'
 import { withInvoiceReadFields } from '@/lib/invoices/read-fields'
@@ -1022,6 +1022,7 @@ import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-q
 import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES, AMOUNT_ONLY_LINE_MESSAGES_SV } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
+import { refuseOnPayingAccount } from '@/lib/operations/inbox-paying-account'
 import { stagedTitle, mapTitleText, joinTitleValues, type StagedTitle } from '@/lib/pending-operations/staged-title'
 import { PROPOSALS_PLACE } from '@/lib/pending-operations/proposals-place'
 import { titleI18nColumn, writeWithTitleMessage } from '@/lib/pending-operations/staged-title-column'
@@ -18159,6 +18160,9 @@ export const tools: McpTool[] = [
           transaction_date: transaction.date,
           invoice_number: invoiceNumberOf(invoice),
           invoice_total: invoice.total,
+          // What the invoice as issued asks the customer for: under
+          // öresavrundning that, not the total, is what a payment in full reads.
+          amount_to_pay: invoiceAmountToPayFields(invoice as AmountToPayRow, null).amount_to_pay,
           invoice_currency: invoice.currency,
           invoice_date: invoice.invoice_date,
           customer_name: (invoice.customer as Record<string, unknown>)?.name as string,
@@ -30774,6 +30778,18 @@ export const tools: McpTool[] = [
             `The amounts are the document's amounts in ${currency}, not SEK: a line carries the document total as kronor. Restage with the lines in SEK (the SEK amount of the bank transaction that paid it), or correct the currency on the inbox item if it is wrong.`,
           )
         }
+        // What was bought on the account that paid it books nothing: refused
+        // by the book-direct route too, and checked again at approval.
+        const onPayingAccount = refuseOnPayingAccount(lines)
+        if (onPayingAccount) {
+          throw Object.assign(
+            codedRefusal(
+              onPayingAccount.code,
+              `Account ${onPayingAccount.details.account} is both debited and credited and nothing but VAT is left, so the purchase itself is not booked. Put the purchase on the account for what was bought and stage again.`,
+            ),
+            { details: onPayingAccount.details },
+          )
+        }
         inboxDocumentId = (inbox.document_id as string | null) ?? null
         inboxReading = (inbox as { extracted_data?: unknown }).extracted_data ?? null
       }
@@ -31126,7 +31142,9 @@ export const tools: McpTool[] = [
         log.warn('correct_entry: reverse-charge basis check failed (continuing)', err as Error)
         return null
       })
-      const warnings = [ownedBy?.hint_sv, vatWarning?.message_sv, basisTwice?.message_sv].filter(
+      // More than half the moms on leasing or hiring a personbil: advice too.
+      const personbilVat = personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+      const warnings = [ownedBy?.hint_sv, vatWarning?.message_sv, basisTwice?.message_sv, personbilVat?.message_sv].filter(
         (w): w is string => !!w,
       )
 
@@ -31205,7 +31223,9 @@ export const tools: McpTool[] = [
         dateForPeriodCheck: stornoTarget.date,
         // The approval card in Att göra shows compliance_warning: the
         // approver reads the double count there too.
-        ...(basisTwice ? { complianceNote: basisTwice.message_sv } : {}),
+        ...(basisTwice || personbilVat
+          ? { complianceNote: [basisTwice?.message_sv, personbilVat?.message_sv].filter(Boolean).join(' ') }
+          : {}),
       })
     },
   },

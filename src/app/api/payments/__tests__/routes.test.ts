@@ -537,6 +537,27 @@ describe('payment orders before the bank has them', () => {
     expect(columns).toEqual(expect.arrayContaining(['supplier_invoice_id', 'amount', 'currency']))
   })
 
+  it('says, on a tax payment that can still be signed, that the same amount with the same OCR has left the bank already', async () => {
+    const OCR = '1655446688087'
+    const tax = (id: string, status: string) =>
+      draftOrder({ id, status, amount: 12345, purpose: 'skattekonto', reference_type: 'ocr', reference: OCR, cash_account_id: ACCOUNT, requested_execution_date: '2026-12-29', created_at: '2026-11-11T08:00:00Z' })
+    enqueue({ data: [tax('draft', 'draft'), tax('signed', 'accepted')] })
+    // Its day was moved on when it was approved the first time.
+    enqueue({ data: [{ payment_order_id: 'draft', detail: { date_moved_from: '2026-11-12', date_moved_to: '2026-12-29' } }] })
+    enqueue({ data: [{ id: 'tx-1', date: '2026-11-12', value_date: '2026-11-12', amount: -12345, currency: 'SEK', cash_account_id: ACCOUNT, description: 'Bg-bet.', reference: OCR, is_ignored: false }] })
+    enqueue({ data: [] })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown> & { id: string }> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.find((o) => o.id === 'draft')?.looks_paid).toEqual([{ code: 'same_ocr_bank_row', date: '2026-11-12' }])
+    expect(body.data.find((o) => o.id === 'signed')).not.toHaveProperty('looks_paid')
+    const columns = String(findCall('payment_orders', 'select')?.[0]).split(', ')
+    expect(columns).toEqual(expect.arrayContaining(['purpose', 'reference_type', 'reference', 'requested_execution_date', 'created_at']))
+  })
+
   it('asks it of a payment to sign again and of one that waits for the second signature, not of one being signed', async () => {
     const [ABANDONED, SECOND, SIGNING] = ['55555555-5555-4555-8555-555555555555', '66666666-6666-4666-8666-666666666666', '77777777-7777-4777-8777-777777777777']
     const supplier = (id: string, status: string, batch_id: string) =>

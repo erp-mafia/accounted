@@ -160,7 +160,8 @@ export interface SettleInvoicePaymentParams {
   /**
    * The payment of the same amount and date a person has seen on the invoice:
    * these customLines are another one (same-payment.ts). Only customLines are
-   * asked about: every other caller pays what is left.
+   * asked about: every other caller pays what is left, or names each payment
+   * by its externalRef (debt collection).
    */
   beside?: SeenPayment
   /**
@@ -605,7 +606,9 @@ export async function settleInvoicePayment(
           paymentDate,
           exchangeRateDifference,
           invoice.customer?.name ?? undefined,
-          undefined,
+          // A part payment names its amount, so 1510 and the payment account
+          // move by what was paid; without one all that is outstanding is cleared.
+          newStatus === 'paid' ? undefined : paymentAmountInInvoiceCurrency,
           settlementAccountNumber,
           undefined,
           posting,

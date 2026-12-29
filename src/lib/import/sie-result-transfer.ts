@@ -5,14 +5,11 @@ import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-l
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { planResultAppropriation, postResultAppropriation } from '@/lib/core/bookkeeping/result-appropriation-service'
-import { createLogger } from '@/lib/logger'
 import { equalOre, roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 import { makeNotice, type ImportNotice } from './notices'
 import { fileResultTransfer, resultTransferAccounts, type FileResultTransfer } from './sie-result-transfer-shape'
 import type { OpeningBalanceDifference, SIEResultTransfer } from './types'
-
-const log = createLogger('sie-result-transfer')
 
 /**
  * Last year's result, moved the way the file's #IB moves it.
@@ -78,6 +75,17 @@ async function bookedOmforingar(supabase: SupabaseClient, companyId: string, per
   return [...byEntry.values()]
 }
 
+/**
+ * The file has moved last year's result, `moved`, the year has no omföring
+ * and the year-end's plan is the same one, but the import could not book it.
+ */
+export class ResultTransferNotBookedError extends Error {
+  constructor(readonly moved: Pick<SIEResultTransfer, 'from' | 'to' | 'amount'>, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause })
+    this.name = 'ResultTransferNotBookedError'
+  }
+}
+
 /** Whether a booked omföring moves exactly what the file's #IB moved, and nothing else. */
 function movesAsFile(booked: BookedOmforing, resultAccount: string, file: FileResultTransfer): boolean {
   return booked.net.size === 2 && equalOre(booked.net.get(resultAccount) ?? 0, -file.net) &&
@@ -93,9 +101,10 @@ function movesAsFile(booked: BookedOmforing, resultAccount: string, file: FileRe
  * amount, or for a form that carries no result forward (enskild firma).
  *
  * The verifikat is booked for `actor`, the one that submitted the import, as
- * the import's own verifikat are. Never throws: the import is complete
- * without it, so a failure costs the omföring (an alert) and the
- * differences stay the warning.
+ * the import's own verifikat are. Throws ResultTransferNotBookedError when
+ * it could not be booked, and any other error when a read failed: whether the
+ * year needs it is then not known (the year may hold another omföring). A
+ * later try finds what an earlier one booked, so the caller can ask again.
  */
 export async function bookFileResultTransfer(
   supabase: SupabaseClient,
@@ -110,35 +119,47 @@ export async function bookFileResultTransfer(
   const { companyId, fiscalPeriodId } = input
   // The omföring differs on exactly two accounts: read nothing for any other set.
   if (input.differences.length !== 2) return null
-  try {
-    const accounts = resultTransferAccounts(await resolveCompanyEntityType(supabase, companyId))
-    if (!accounts) return null
-    const file = fileResultTransfer(input.differences, accounts)
-    if (!file) return null
-    const closing = accounts.result
-    const amount = roundOre(Math.abs(file.net))
+  const accounts = resultTransferAccounts(await resolveCompanyEntityType(supabase, companyId))
+  if (!accounts) return null
+  const file = fileResultTransfer(input.differences, accounts)
+  if (!file) return null
+  const closing = accounts.result
+  const moved = { from: closing, to: file.account, amount: roundOre(Math.abs(file.net)) }
+  const booked = await bookedOmforingar(supabase, companyId, fiscalPeriodId)
+  if (booked.length > 0) {
+    const same = booked.find((entry) => movesAsFile(entry, closing, file))
+    return same ? { entryId: same.id, voucher: same.voucher, date: same.date, ...moved } : null
+  }
 
-    const booked = await bookedOmforingar(supabase, companyId, fiscalPeriodId)
-    if (booked.length > 0) {
-      const same = booked.find((entry) => movesAsFile(entry, closing, file))
-      return same
-        ? { entryId: same.id, voucher: same.voucher, date: same.date, from: closing, to: file.account, amount }
-        : null
-    }
-
-    // The year-end's plan decides the amount, from the books: what the file
-    // moved must be exactly that, between the same two accounts.
-    const plan = await planResultAppropriation(supabase, companyId, fiscalPeriodId, { to: file.to })
-    if (!plan || !equalOre(plan.net, file.net) || plan.resultAccount !== closing || plan.priorResultAccount !== file.account) {
-      return null
-    }
-    const post = () => postResultAppropriation(supabase, companyId, input.userId, plan)
-    const entry = await (input.actor ? runWithActor(input.actor, post) : post())
-    return { entryId: entry.id, voucher: formatVoucher(entry), date: plan.periodStart, from: closing, to: file.account, amount }
-  } catch (err) {
-    log.error('SIE import: the omföring of last year\'s result was not booked; the opening balance stays a warning',
-      err instanceof Error ? err : new Error(String(err)), { alert: true, companyId, fiscalPeriodId })
+  // The year-end's plan decides the amount, from the books: what the file
+  // moved must be exactly that, between the same two accounts.
+  const plan = await planResultAppropriation(supabase, companyId, fiscalPeriodId, { to: file.to })
+  if (!plan || !equalOre(plan.net, file.net) || plan.resultAccount !== closing || plan.priorResultAccount !== file.account) {
     return null
+  }
+  const post = () => postResultAppropriation(supabase, companyId, input.userId, plan)
+  const entry = await (input.actor ? runWithActor(input.actor, post) : post()).catch((err: unknown) => {
+    throw new ResultTransferNotBookedError(moved, err)
+  })
+  return { entryId: entry.id, voucher: formatVoucher(entry), date: plan.periodStart, ...moved }
+}
+
+/** The import result's sentence and its structured twin for an omföring the import could not book. */
+export function resultNotTransferredNotice({ moved }: ResultTransferNotBookedError): { text: string; notice: ImportNotice } {
+  const amount = sek(moved.amount)
+  return {
+    text: `Filen har flyttat föregående års resultat, ${amount}, från konto ${moved.from} till ${moved.to}, men importen kunde inte ` +
+      'bokföra den omföringen. Bokför den själv på årets första dag om den saknas, innan du importerar nästa år.',
+    notice: makeNotice('sie_result_not_transferred', 'action', { amount, from: moved.from, to: moved.to }),
+  }
+}
+
+/** The same two when it could not be read whether the difference is last year's result, or whether the year has an omföring. */
+export function resultTransferNotCheckedNotice(): { text: string; notice: ImportNotice } {
+  return {
+    text: 'Har filen flyttat föregående års resultat till ett annat konto kan omföringen saknas i bokföringen: importen kunde inte ' +
+      'kontrollera det. Titta efter en omföring av resultatet bland årets verifikat innan du bokför något för skillnaden.',
+    notice: makeNotice('sie_result_not_checked', 'action'),
   }
 }
 

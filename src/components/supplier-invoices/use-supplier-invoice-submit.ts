@@ -1,11 +1,11 @@
 'use client'
 
 import { useEffect, useReducer, useRef, useState, type RefObject } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useFailure } from '@/components/ui/lost-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { answerOf, type Answer } from '@/lib/browser/answer'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
 import { findIllegalVatRateRow } from '@/lib/vat/supplier-invoice-line-checks'
 import {
@@ -143,6 +143,7 @@ export function useSupplierInvoiceSubmit({
   registrationRefused = false,
   acknowledgesInReview,
 }: UseSupplierInvoiceSubmitParams) {
+  const locale = useLocale() as ErrorLocale
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [showReview, setShowReview] = useState(false)
   // A check that stops the registration says so in the form's action bar (RowFailure);
@@ -485,7 +486,7 @@ export function useSupplierInvoiceSubmit({
       toast({
         title: t('invoice_registered_match_failed_title'),
         description: [
-          getErrorMessage({ error: answer.settlement_error }, { context: 'supplier_invoice' }),
+          getErrorMessage({ error: answer.settlement_error }, { context: 'supplier_invoice', locale }),
           attested ? null : t('auto_approve_failed_description'),
         ].filter(Boolean).join(' '),
         variant: 'destructive',
@@ -541,7 +542,7 @@ export function useSupplierInvoiceSubmit({
         } else {
           toast({
             title: t('invoice_registered_match_failed_title'),
-            description: getErrorMessage(matched.result, { context: 'supplier_invoice', statusCode: matched.status }),
+            description: getErrorMessage(matched.result, { context: 'supplier_invoice', statusCode: matched.status, locale }),
             variant: 'destructive',
           })
         }
@@ -591,7 +592,7 @@ export function useSupplierInvoiceSubmit({
   function handleCreateError({ status, result, lost }: Answer<CreateResult>, where: 'bar' | 'review' = 'bar') {
     const text = lost
       ? t('register_no_answer')
-      : `${t('register_invoice_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice', statusCode: status })}`
+      : `${t('register_invoice_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice', statusCode: status, locale })}`
     if (where === 'review') setReviewFailure(text)
     else setSubmitFailure(text)
   }
@@ -605,7 +606,7 @@ export function useSupplierInvoiceSubmit({
     setConflictFailure(null)
     const uncredited = await answerOf(fetch(`/api/supplier-invoices/${existingId}/uncredit`, { method: 'POST' }))
     if (!uncredited.ok) {
-      setConflictFailure(`${t('uncredit_failed_title')}: ${getErrorMessage(uncredited.result, { context: 'supplier_invoice', statusCode: uncredited.status })}`)
+      setConflictFailure(`${t('uncredit_failed_title')}: ${getErrorMessage(uncredited.result, { context: 'supplier_invoice', statusCode: uncredited.status, locale })}`)
       setIsResolvingConflict(false)
       return
     }
@@ -634,7 +635,7 @@ export function useSupplierInvoiceSubmit({
       title: t('uncredit_but_register_failed_title'),
       description: t('uncredit_but_register_failed_description', {
         number: existingNumber,
-        reason: lost ? t('register_no_answer') : getErrorMessage(result, { context: 'supplier_invoice', statusCode: status }),
+        reason: lost ? t('register_no_answer') : getErrorMessage(result, { context: 'supplier_invoice', statusCode: status, locale }),
       }),
       variant: 'destructive',
     })
@@ -699,7 +700,7 @@ export function useSupplierInvoiceSubmit({
     } else {
       toast({
         title: t('invoice_registered_match_failed_title'),
-        description: getErrorMessage(matched.result, { context: 'supplier_invoice', statusCode: matched.status }),
+        description: getErrorMessage(matched.result, { context: 'supplier_invoice', statusCode: matched.status, locale }),
         variant: 'destructive',
       })
     }

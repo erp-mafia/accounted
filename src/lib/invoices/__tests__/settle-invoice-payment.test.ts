@@ -341,6 +341,22 @@ describe('settleInvoicePayment', () => {
     )
   })
 
+  it.each([
+    ['a part payment names its amount to the verifikat', 500, 500],
+    ['the payment of all that is left names none', 850, undefined],
+  ])('%s', async (_label, paid, named) => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+    enqueue({ data: [{ id: 'inv-1' }] }) // CAS update matched
+    const result = await settleInvoicePayment(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      ...BASE_PARAMS,
+      invoice: payableInvoice({ status: 'partially_paid', paid_amount: 400, remaining_amount: 850, journal_entry_id: 'je-orig' } as Partial<Invoice>),
+      paymentAmountInInvoiceCurrency: paid,
+    })
+    expect(result).toMatchObject({ ok: true, newRemaining: 850 - paid })
+    expect(vi.mocked(createInvoicePaymentJournalEntry).mock.calls[0]![7]).toBe(named)
+  })
+
   // Kontantmetoden partial payments: a never-booked invoice is booked one
   // pro-rata installment at a time (buildInvoiceCashPartialLines), never with
   // the whole-invoice cash entry against a smaller receipt.

@@ -19,8 +19,13 @@ const READ_FAILED: ReadonlySet<string> = new Set(['UNKNOWN_ERROR', 'BANK_ROW_REA
 export async function bulkBookLines(ctx: OperationContext, body: BulkBookInput): Promise<PlausibilityLine[] | null> {
   const dry = await bulkBookTransactions(ctx, body, { dryRun: true })
   if (!dry.ok && READ_FAILED.has(dry.code)) throw dry.error instanceof Error ? dry.error : new Error(String(dry.error ?? dry.code))
-  if (!dry.ok || !dry.dryRun || dry.preview.mode !== 'create_new' || !Array.isArray(dry.preview.lines)) return null
-  return (dry.preview.lines as Array<Record<string, unknown>>).map((line) => ({
+  return dry.ok && dry.dryRun ? bulkBookPreviewLines(dry.preview) : null
+}
+
+/** The lines a dry run's own preview says would be posted; null for a link, which posts nothing. Pure. */
+export function bulkBookPreviewLines(preview: Record<string, unknown>): PlausibilityLine[] | null {
+  if (preview.mode !== 'create_new' || !Array.isArray(preview.lines)) return null
+  return (preview.lines as Array<Record<string, unknown>>).map((line) => ({
     account_number: String(line.account_number),
     debit_amount: Number(line.debit_amount) || 0,
     credit_amount: Number(line.credit_amount) || 0,

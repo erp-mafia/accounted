@@ -4,7 +4,7 @@
  * (lib/invoices/pdf/geometry.ts).
  */
 import { StyleSheet } from '@react-pdf/renderer'
-import { INVOICE_LAYOUTS, type CompanySettings, type InvoiceLayout } from '@/types'
+import { INVOICE_LAYOUTS, INVOICE_LOGO_SIZES, type CompanySettings, type InvoiceLayout, type InvoiceLogoSize } from '@/types'
 import {
   BUNDLED_INVOICE_FONT_FAMILIES,
   DEFAULT_INVOICE_ACCENT_COLOR,
@@ -15,8 +15,7 @@ import { CUSTOM_INVOICE_FONT_RENDER_PREFIX } from '@/lib/invoices/pdf-fonts'
 import {
   A4_WIDTH_PT,
   FOOTER_BOTTOM_PT,
-  LOGO_SLOT_HEIGHT_PT,
-  LOGO_SLOT_WIDTH_PT,
+  LOGO_SLOTS,
   PAGE_MARGIN_PT,
   PAGE_PADDING_BOTTOM_PT,
   PAGE_PADDING_TOP_PT,
@@ -94,6 +93,8 @@ export interface InvoiceBranding {
   footerText?: string | null
   /** The layout (INVOICE_LAYOUT_SPECS). Default 'standard'. */
   layout?: InvoiceLayout | null
+  /** The logo's size (LOGO_SLOTS). Default 'standard'. */
+  logoSize?: InvoiceLogoSize | null
 }
 
 export interface ResolvedBranding {
@@ -101,6 +102,7 @@ export interface ResolvedBranding {
   accentColor: string
   fontFamily: string
   layout: InvoiceLayout
+  logoSize: InvoiceLogoSize
 }
 
 /**
@@ -155,6 +157,7 @@ export function brandingFromCompanySettings(
     headerText: (company as CompanySettings).invoice_header_text ?? null,
     footerText: (company as CompanySettings).invoice_footer_text ?? null,
     layout: (company as CompanySettings).invoice_layout ?? undefined,
+    logoSize: (company as CompanySettings).invoice_logo_size ?? undefined,
   }
 }
 
@@ -163,11 +166,17 @@ const DEFAULT_BRANDING: ResolvedBranding = {
   accentColor: DEFAULT_INVOICE_ACCENT_COLOR,
   fontFamily: 'Helvetica',
   layout: 'standard',
+  logoSize: 'standard',
 }
 
 /** A stored layout the renderer knows, else the standard one. */
 function resolveLayout(layout: unknown): InvoiceLayout {
   return (INVOICE_LAYOUTS as readonly unknown[]).includes(layout) ? (layout as InvoiceLayout) : 'standard'
+}
+
+/** A stored logo size the renderer knows, else the standard one. */
+function resolveLogoSize(size: unknown): InvoiceLogoSize {
+  return (INVOICE_LOGO_SIZES as readonly unknown[]).includes(size) ? (size as InvoiceLogoSize) : 'standard'
 }
 
 export function resolveBranding(branding: InvoiceBranding | undefined): ResolvedBranding {
@@ -183,6 +192,7 @@ export function resolveBranding(branding: InvoiceBranding | undefined): Resolved
     accentColor: branding.accentColor || DEFAULT_BRANDING.accentColor,
     fontFamily,
     layout: resolveLayout(branding.layout),
+    logoSize: resolveLogoSize(branding.logoSize),
   }
 }
 
@@ -206,20 +216,25 @@ const PAPER = '#ffffff'
  * centred title whatever the length of its number.
  */
 const TITLE_ROW_GAP_PT = { customer_top_right: 14, centred_logo: 10 } as const
-/**
- * The centred band's logo slot leaves this strip free on each side, wider
- * than the widest stamp with its tilt (about 150pt), so the stamp in the
- * right-hand strip never meets the logo.
- */
-const CENTRED_STAMP_STRIP_PT = 160
-export const CENTRED_LOGO_SLOT_WIDTH_PT = Math.floor(CONTENT_WIDTH_PT - 2 * CENTRED_STAMP_STRIP_PT)
 /** Band-relative top of the stamp in the centred band: the middle of the logo row. */
 const CENTRED_STAMP_TOP_PT = 18
+/**
+ * The stamp's type: the widest stamp is about 150pt with its tilt, and about
+ * 120pt compact. Compact is for the centred band with a large logo, whose
+ * strip beside the logo is narrower (geometry.ts: LOGO_SLOTS).
+ */
+const STAMP_TYPE = { fontSize: 11.5, letterSpacing: 1, paddingHorizontal: 8 } as const
+const STAMP_TYPE_COMPACT = { fontSize: 9, letterSpacing: 0.6, paddingHorizontal: 6 } as const
+/** The least air between a large logo and what stands beside it. */
+const LARGE_LOGO_GAP_PT = 20
 
 export function createStyles(branding?: InvoiceBranding) {
   const b = resolveBranding(branding)
   const spec = INVOICE_LAYOUT_SPECS[b.layout]
   const centred = spec.band === 'centred_logo'
+  const slot = LOGO_SLOTS[b.logoSize]
+  const large = b.logoSize === 'large'
+  const stampType = centred && large ? STAMP_TYPE_COMPACT : STAMP_TYPE
   return StyleSheet.create({
     page: {
       paddingTop: PAGE_PADDING_TOP_PT,
@@ -242,8 +257,21 @@ export function createStyles(branding?: InvoiceBranding) {
       alignItems: 'flex-start',
     },
     logoSlot: {
-      height: LOGO_SLOT_HEIGHT_PT,
-      width: centred ? CENTRED_LOGO_SLOT_WIDTH_PT : LOGO_SLOT_WIDTH_PT,
+      // The standard band never gets lower than the standard slot: the stamp
+      // sits under the title, above the columns (STAMP_TOP_PT).
+      height: spec.band === 'logo_and_title' ? Math.max(slot.height, LOGO_SLOTS.standard.height) : slot.height,
+      width: centred ? slot.centredWidth : slot.width,
+      ...(centred ? { alignSelf: 'center' as const } : {}),
+      // A large slot and the longest titles (ORDERBEKRÄFTELSE,
+      // PROFORMAFAKTURA) are wider than the page together: there the logo
+      // gives way, never the title.
+      ...(large && spec.band === 'logo_and_title' ? { flexShrink: 1, marginRight: LARGE_LOGO_GAP_PT } : {}),
+    },
+    // The company name in the slot's place when no logo prints: the logo's
+    // size does not move it.
+    nameSlot: {
+      height: LOGO_SLOTS.standard.height,
+      width: centred ? LOGO_SLOTS.standard.centredWidth : LOGO_SLOTS.standard.width,
       ...(centred ? { alignSelf: 'center' as const } : {}),
     },
     logo: {
@@ -252,8 +280,8 @@ export function createStyles(branding?: InvoiceBranding) {
       // near-square logo would be indented by half the leftover width, while
       // a wide banner logo fills the slot; anchoring makes every aspect ratio
       // start at the margin.
-      width: centred ? CENTRED_LOGO_SLOT_WIDTH_PT : LOGO_SLOT_WIDTH_PT,
-      height: LOGO_SLOT_HEIGHT_PT,
+      width: '100%',
+      height: slot.height,
       objectFit: 'contain',
       // Centred in the centred band, so a narrow logo sits on the axis.
       objectPosition: centred ? 'center top' : 'left top',
@@ -267,7 +295,7 @@ export function createStyles(branding?: InvoiceBranding) {
     },
     titleBlock:
       spec.band === 'logo_and_title'
-        ? { alignItems: 'flex-end', maxWidth: 270 }
+        ? { alignItems: 'flex-end', maxWidth: 270, ...(large ? { flexShrink: 0 } : {}) }
         : centred
           // Title and number on one centred line.
           ? { flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-end' }
@@ -297,9 +325,12 @@ export function createStyles(branding?: InvoiceBranding) {
     },
     // The customer block at the top right of the letter band: the same
     // lines as the customer column, as wide as a column can be beside the
-    // logo slot.
+    // standard logo slot; a large logo takes from it, a small one does not.
     bandCustomer: {
-      width: CONTENT_WIDTH_PT - LOGO_SLOT_WIDTH_PT - 40,
+      width: Math.min(
+        CONTENT_WIDTH_PT - LOGO_SLOTS.standard.width - 40,
+        CONTENT_WIDTH_PT - slot.width - LARGE_LOGO_GAP_PT,
+      ),
     },
     meta: {
       flexDirection: 'row',
@@ -754,7 +785,7 @@ export function createStyles(branding?: InvoiceBranding) {
       borderColor: STAMP_PAID_COLOR,
       borderRadius: 4,
       paddingVertical: 3,
-      paddingHorizontal: 8,
+      paddingHorizontal: stampType.paddingHorizontal,
       opacity: 0.9,
     },
     stampVoid: {
@@ -763,19 +794,19 @@ export function createStyles(branding?: InvoiceBranding) {
       borderColor: STAMP_VOID_COLOR,
       borderRadius: 4,
       paddingVertical: 3,
-      paddingHorizontal: 8,
+      paddingHorizontal: stampType.paddingHorizontal,
       opacity: 0.9,
     },
     stampPaidText: {
-      fontSize: 11.5,
+      fontSize: stampType.fontSize,
       fontWeight: 'bold',
-      letterSpacing: 1,
+      letterSpacing: stampType.letterSpacing,
       color: STAMP_PAID_COLOR,
     },
     stampVoidText: {
-      fontSize: 11.5,
+      fontSize: stampType.fontSize,
       fontWeight: 'bold',
-      letterSpacing: 1,
+      letterSpacing: stampType.letterSpacing,
       color: STAMP_VOID_COLOR,
     },
     // Draft watermark (#2437): one word, diagonal and faint, across the whole
