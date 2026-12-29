@@ -1,8 +1,9 @@
 /**
  * A kreditfaktura's verifikat as another invoice's payment, asked of the
  * matcher, the validator and link_invoice_to_voucher over a real PostgREST:
- * what the credit note has paid back to the customer is used for all three
- * (20261227193710). The TypeScript half counts it in creditNoteRefundUses,
+ * what the credit note has paid back to the customer (20261227193710), and what
+ * it took off its own invoice (20261230003000), is used for all three. The
+ * TypeScript half counts it in creditNoteVoucherUses,
  * whose read is parsed here by PostgREST, not answered by a mock.
  */
 import { randomUUID } from 'node:crypto'

@@ -12526,9 +12526,9 @@ const LINK_INVOICE_VOUCHER: Record<string, StructuredErrorEntry> = {
   LINK_VOUCHER_FULLY_ALLOCATED: {
     httpStatus: 409,
     message_sv:
-      'Verifikationens belopp är redan använt: det är kopplat till andra fakturor eller återbetalat till kunden. Välj en annan verifikation.',
+      'Verifikationens belopp är redan använt: det är kopplat till andra fakturor, återbetalat till kunden eller, för en kreditfaktura, använt på fakturan som den krediterar. Välj en annan verifikation.',
     message_en:
-      'The voucher\'s settlement amount (the 151x credit, or the 19xx debit on kontantmetoden) is already used by payment rows for other invoices (details.already_linked), or paid back to the customer when it is a credit note\'s own verifikat (details.refunded); nothing is left to settle this one. Pick a different voucher.',
+      'The voucher\'s settlement amount (the 151x credit, or the 19xx debit on kontantmetoden) is already used by payment rows for other invoices (details.already_linked) or, when it is a credit note\'s own verifikat, paid back to the customer (details.refunded) or spent on the invoice it credits because that one was not paid (details.own_invoice); nothing is left to settle this one. Pick a different voucher.',
   },
   LINK_VOUCHER_AMOUNT_EXCEEDS_VOUCHER: {
     httpStatus: 400,
