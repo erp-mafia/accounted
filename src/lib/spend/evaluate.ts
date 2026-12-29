@@ -9,7 +9,10 @@ import {
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { grossVat } from '@/lib/bookkeeping/gross-split'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
+import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
 import { isNotVatRegistered, sellerVatIsCost, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
+import { PERSONBIL_VAT_RULE } from '@/lib/bookkeeping/personbil-vat-rule'
+import { personbilVatAboveHalf, type PlausibilityLine, type VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { formatCurrency } from '@/lib/utils'
 import { REPRESENTATION_BASE_PER_PERSON, representationVatDeduction, type RepresentationVatRule } from '@/lib/vat/representation-cap'
 import type { CreateJournalEntryLineInput } from '@/types'
@@ -30,7 +33,8 @@ import { findSpendVatCode, REPRESENTATION_ACCOUNTS, SIMPLIFIED_RECEIPT_VAT_LIMIT
  *             period). The person fixes it at the provider and exports again.
  *   review    received, but a person looks before it is booked: something
  *             Swedish law or the company decides that the coding alone does
- *             not (a receipt missing for the VAT, representation, payroll).
+ *             not (a receipt missing for the VAT, representation, the VAT on
+ *             leasing or hiring a personbil, payroll).
  *   ready     received and bookable as it is, alone or in a batch.
  *
  * Kinds that move money between the company's own accounts (a wallet top-up
@@ -67,6 +71,7 @@ export type SpendReviewCode =
   | 'reverse_charge_not_registered'
   | 'foreign_merchant_domestic_vat'
   | 'vat_amount_mismatch'
+  | 'personbil_vat'
   | 'payroll_related'
   | 'counter_account_needed'
   | 'wallet_account_differs'
@@ -289,6 +294,13 @@ export function evaluateSpendExpense(expense: SpendExpenseModel, ctx: SpendEvalu
   if (expense.lines.some((line) => line.account && REPRESENTATION_ACCOUNTS.has(line.account))) {
     reasons.push({ code: 'representation', params: { attendees: expense.attendees.length } })
   }
+  const personbilVat = spendPersonbilVatWarning(expense, ctx.vatRegistered)
+  if (personbilVat) {
+    reasons.push({
+      code: 'personbil_vat',
+      params: { accounts: (personbilVat.details.accounts as string[]).join(', '), input_vat_sek: Number(personbilVat.details.input_vat) },
+    })
+  }
   if (domesticVat && expense.merchant?.country && expense.merchant.country !== 'SE') {
     reasons.push({ code: 'foreign_merchant_domestic_vat', params: { country: expense.merchant.country } })
   }
@@ -505,6 +517,45 @@ function reverseChargeMixesSigns(expense: SpendExpenseModel, vatRegistered: Spen
 function receiptVat(line: SpendExpenseModel['lines'][number], rate: number): number {
   const stated = line.vat?.amount
   return stated != null && Math.abs(stated) <= Math.abs(line.amount) ? roundOre(stated) : grossVat(line.amount, rate)
+}
+
+/**
+ * The question about leasing or hire of a personbil (personbilVatAboveHalf,
+ * the one rule): the Swedish VAT on a receipt is booked in full below, and of
+ * such a line at most half may be deducted unless an exception holds, which a
+ * person knows. Only those lines are judged, each with its own VAT, so other
+ * costs on the receipt never hide it. A line on the same account without
+ * Swedish VAT does count in the hire: that is how half the VAT is coded on two
+ * lines. The price is a miss: beside such a line that is something else, more
+ * than half can pass without the question. Null when it does not arise: no such
+ * line, no VAT deducted (no receipt, a company that is not VAT registered), a
+ * refund. Reverse charge is not asked: the rule leaves it out.
+ */
+export function spendPersonbilVatWarning(expense: SpendExpenseModel, vatRegistered: VatRegistration): VoucherWarning | null {
+  if (!needsCodedLines(expense.kind) || expense.files.length === 0 || sellerVatIsCost(vatRegistered, false)) return null
+  const debit = (account_number: string, amount: number): PlausibilityLine => ({ account_number, debit_amount: amount, credit_amount: 0 })
+  const lines = expense.lines.flatMap((line) => {
+    if (!line.account || !isPersonbilLeaseOrHireAccount(line.account)) return []
+    const handling = findSpendVatCode(line.vat?.code, vatRegistered)?.handling
+    if (handling?.kind !== 'domestic') return [debit(line.account, line.amount)]
+    const vat = receiptVat(line, handling.rate)
+    return [debit(line.account, roundOre(line.amount - vat)), debit(handling.account, vat)]
+  })
+  return personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+}
+
+/** The same warning said once for several expenses, with how many they are and their VAT together. */
+export function spendPersonbilVatWarningOfSeveral(warnings: readonly VoucherWarning[]): VoucherWarning | null {
+  if (warnings.length < 2) return warnings[0] ?? null
+  const accounts = [...new Set(warnings.flatMap((warning) => warning.details.accounts as string[]))].sort()
+  const inputVat = sumOre(warnings.map((warning) => Number(warning.details.input_vat)))
+  const [count, on, vat] = [warnings.length, accounts.join(', '), formatCurrency(inputVat)]
+  return {
+    code: 'PERSONBIL_VAT_ABOVE_HALF',
+    message_sv: `${count} av utgifterna drar av mer än hälften av momsen på leasing eller hyra av personbil på ${on} (ingående moms ${vat}). ${PERSONBIL_VAT_RULE.sv}`,
+    message_en: `${count} of the expenses deduct more than half the VAT on leasing or hiring a passenger car on ${on} (input VAT ${vat}). ${PERSONBIL_VAT_RULE.en}`,
+    details: { accounts, input_vat: inputVat, expenses: count },
+  }
 }
 
 /**

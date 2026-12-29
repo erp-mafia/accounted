@@ -25802,6 +25802,7 @@
     "reason_reverse_charge_not_registered": "The expense has reverse-charge VAT and the company is not VAT registered, so it deducts no input VAT. That is not booked from here: book the expense as a voucher.",
     "reason_foreign_merchant_domestic_vat": "The merchant is in {country} but the line has Swedish VAT. Foreign VAT is never deducted in Sweden: check the VAT code.",
     "reason_vat_amount_mismatch": "The stated VAT {stated} does not match the VAT rate, which gives {expected}. The proposal uses the stated VAT: check it against the receipt.",
+    "reason_personbil_vat": "More than half the VAT is deducted on leasing or hire of a passenger car on {accounts} (input VAT {vat}). {rule} If only half should be deducted: book the expense as a voucher and link it here.",
     "reason_payroll_related": "Mileage and per diem belong to payroll: check the amount against the tax-free levels before booking, or pay it through payroll.",
     "reason_counter_account_needed": "A private purchase or a cash withdrawal is not booked as a cost. Choose the account to debit below.",
     "reason_wallet_account_differs": "The platform names the card account {provider}, but the setting says {settings}. The proposal uses {settings}.",
