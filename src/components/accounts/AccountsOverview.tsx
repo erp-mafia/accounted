@@ -18,12 +18,14 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { RemoveCashAccountDialog } from '@/components/settings/RemoveCashAccountDialog'
 import ChangeAccountLedgerDialog, { type LedgerChangeAccountRow } from '@/components/accounts/ChangeAccountLedgerDialog'
 import { RenameCashAccountDialog } from '@/components/accounts/RenameCashAccountDialog'
+import { CardNumbersDialog } from '@/components/accounts/CardNumbersDialog'
 import { Badge } from '@/components/ui/badge'
 import { SwitchedOffBankAccounts } from '@/components/accounts/SwitchedOffBankAccounts'
 import { cashAccountLabel, useBankAccountActions } from '@/components/accounts/use-bank-account-actions'
 import { AccountLogo } from '@/components/reconciliation/ReconciliationRail'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
+import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
 import { primaryIneligibleReason } from '@/lib/cash-accounts/primary'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
@@ -84,7 +86,7 @@ const DETAIL_COLUMN_CLASS = 'hidden @min-[720px]:table-cell'
  * account instead. One no bank connection holds also carries "Byt
  * bokföringskonto"; a synced one has it on its connection under
  * Inställningar > Källor. For an owner or admin a bank row also carries
- * Byt namn, Gör primärt and Stäng av konto (never for the primary, nor for
+ * Byt namn, Kortnummer (a company card's row too), Gör primärt and Stäng av konto (never for the primary, nor for
  * an account a connection holds), and the switched-off accounts are listed
  * under the table with the way to turn them back on.
  */
@@ -103,6 +105,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null)
   const [changing, setChanging] = useState<LedgerChangeAccountRow | null>(null)
   const [renaming, setRenaming] = useState<CashAccount | null>(null)
+  const [cardNumbersOf, setCardNumbersOf] = useState<CashAccount | null>(null)
   const [primaryTarget, setPrimaryTarget] = useState<CashAccount | null>(null)
   // The account rows themselves (primary, on/off, held by a connection), for
   // the row menu: the reconciliation list above does not carry them.
@@ -161,6 +164,8 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
     // only where it could be one today, and never switching off the primary
     // or an account a bank connection holds.
     const canRename = canManageAccounts && !!cashAccount && isBankCashAccount(cashAccount)
+    const canSetCardNumbers =
+      canManageAccounts && !!cashAccount && (isBankCashAccount(cashAccount) || isCardLedgerAccount(cashAccount.ledger_account))
     const canMakePrimary =
       canManageAccounts && !!cashAccount && !cashAccount.is_primary && primaryIneligibleReason(cashAccount) === null
     const canSwitchOff = canManageAccounts && !!cashAccount && !cashAccount.is_primary && !isHeldByBank(cashAccount)
@@ -227,6 +232,9 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
               <DropdownMenuContent align="end">
                 {canRename && cashAccount && (
                   <DropdownMenuItem onSelect={() => setRenaming(cashAccount)}>{t('row_rename')}</DropdownMenuItem>
+                )}
+                {canSetCardNumbers && cashAccount && (
+                  <DropdownMenuItem onSelect={() => setCardNumbersOf(cashAccount)}>{t('row_card_numbers')}</DropdownMenuItem>
                 )}
                 {canMakePrimary && cashAccount && (
                   <DropdownMenuItem disabled={savingId === cashAccount.id} onSelect={() => setPrimaryTarget(cashAccount)}>
@@ -376,6 +384,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
       <RemoveCashAccountDialog account={removing} onClose={() => setRemoving(null)} onRemoved={refreshAll} />
       <ChangeAccountLedgerDialog account={changing} onClose={() => setChanging(null)} onChanged={refreshAll} />
       <RenameCashAccountDialog account={renaming} onClose={() => setRenaming(null)} onRenamed={refreshAll} />
+      <CardNumbersDialog account={cardNumbersOf} onClose={() => setCardNumbersOf(null)} onSaved={refreshAll} />
       <ConfirmDialog
         open={primaryTarget !== null}
         onOpenChange={(open) => {

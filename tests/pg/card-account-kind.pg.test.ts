@@ -5,7 +5,8 @@
  *   - the shape CHECKs: a card books on 2480-2489 / 2890 / 2894 / 2896 / 2899
  *     only (2893 refused) and is never a payee or the primary (since
  *     20261213190000 it may carry an IBAN and a bank connection); a bank row
- *     never books on a 2xxx account;
+ *     never books on a 2xxx account and has no card issuer, and since
+ *     20261229160500 it may carry the numbers of the cards that pay from it;
  *   - the NULL-row fallback counts banks only: a company with one 1940 bank
  *     account and a card books an unbound row on 1940, in
  *     bank_anchor_settlement_account, capture_bank_booking_context and
@@ -101,7 +102,33 @@ describe('cash_accounts card shape', () => {
     await expect(insertCard({ companyId, ledgerAccount: '2899', source: 'enable_banking' })).resolves.toBeTruthy()
   })
 
-  it('refuses card fields and 2xxx ledgers on a bank row', async () => {
+  // Migration 20261229160500: a receipt that shows the card's number names
+  // the account, also when the card is kept as an account of its own on 19xx.
+  it('lets a bank row carry card numbers, in the same shape as a card\'s', async () => {
+    const { companyId } = await seedCompany()
+    const bankId = await insertCashAccount({ companyId, ledgerAccount: '1939' })
+    const set = (numbers: string[] | null) => getPool().query('UPDATE cash_accounts SET card_last4 = $2 WHERE id = $1', [bankId, numbers])
+    await set(['3667', '1234'])
+    const { rows } = await getPool().query('SELECT kind, card_last4 FROM cash_accounts WHERE id = $1', [bankId])
+    expect(rows[0]).toEqual({ kind: 'bank', card_last4: ['3667', '1234'] })
+    for (const numbers of [['366'], ['3667', 'abcd'], []]) {
+      await expect(set(numbers)).rejects.toMatchObject({ constraint: 'cash_accounts_card_last4_shape' })
+    }
+    await expect(set(null)).resolves.toBeTruthy()
+  })
+
+  it('a bank row with card numbers still never books on a card\'s ledger, and a card still never on 19xx', async () => {
+    const { companyId } = await seedCompany()
+    const bankId = await insertCashAccount({ companyId, ledgerAccount: '1939' })
+    await getPool().query("UPDATE cash_accounts SET card_last4 = ARRAY['3667'] WHERE id = $1", [bankId])
+    for (const change of ["ledger_account = '2890'", "kind = 'card'", "card_issuer = 'amex'"]) {
+      await expect(getPool().query(`UPDATE cash_accounts SET ${change} WHERE id = $1`, [bankId])).rejects.toMatchObject({
+        constraint: 'cash_accounts_card_shape',
+      })
+    }
+  })
+
+  it('refuses a card issuer and 2xxx ledgers on a bank row', async () => {
     const { companyId } = await seedCompany()
     await expect(insertCashAccount({ companyId, ledgerAccount: '2890' })).rejects.toMatchObject({
       constraint: 'cash_accounts_card_shape',

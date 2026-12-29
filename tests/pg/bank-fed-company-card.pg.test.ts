@@ -174,6 +174,19 @@ describe('save_bank_account_selection onto a card ledger', () => {
     expect(await row(accounts[1].uid)).toMatchObject({ id: card.id, ledger_account: '1935', kind: 'bank', card_issuer: null, card_last4: null })
   })
 
+  // Migration 20261229160500: a bank account may carry card numbers too.
+  it('keeps a bank account\'s card numbers when it moves to another 19xx account or becomes a card', async () => {
+    const moving = await row(accounts[1].uid)
+    await client.query("UPDATE cash_accounts SET card_last4=ARRAY['3667'] WHERE id=$1", [moving.id])
+
+    await save(at('1930', '1936'), bankChart('1936'))
+    expect(await row(accounts[1].uid)).toMatchObject({ id: moving.id, ledger_account: '1936', kind: 'bank', card_last4: ['3667'] })
+
+    await liability('2899')
+    await save(at('1930', '2899'))
+    expect(await row(accounts[1].uid)).toMatchObject({ id: moving.id, ledger_account: '2899', kind: 'card', card_last4: ['3667'] })
+  })
+
   it('refuses a card ledger the chart lacks, the primary, and a ledger outside the card range, whole', async () => {
     expect(await refused(at('1930', '2899'))).toMatchObject({ message: 'BANK_SELECTION_CHART_ACCOUNT_MISSING' })
     await liability('2899')
@@ -305,6 +318,30 @@ describe('cash_accounts_card_admin_only', () => {
       await client.query(`INSERT INTO cash_accounts(company_id,ledger_account,currency,kind,bank_connection_id,external_uid,source)
         VALUES($1,'2899','SEK','card',$2,'card-feed-extra','open_payments')`, [owner.companyId, connectionId])
     })
+  })
+
+  // Migration 20261229160500: a number decides which account a receipt names.
+  it('refuses a member who sets, changes, clears or adds card numbers directly, and lets the owner', async () => {
+    const synced = await row(accounts[1].uid)
+    const set = (numbers: string[] | null) => client.query('UPDATE cash_accounts SET card_last4=$2 WHERE id=$1', [synced.id, numbers])
+    const refuseMember = (run: () => Promise<unknown>) => memberRefused(async () => {
+      await as(memberId)
+      await run()
+    })
+    await refuseMember(() => set(['3667']))
+    await refuseMember(() => client.query(`INSERT INTO cash_accounts(company_id,ledger_account,currency,card_last4,source)
+      VALUES($1,'1939','SEK',ARRAY['3667'],'manual')`, [owner.companyId]))
+
+    await as(owner.userId)
+    await set(['3667'])
+    await client.query('RESET ROLE')
+    expect(await row(accounts[1].uid)).toMatchObject({ card_last4: ['3667'] })
+
+    await refuseMember(() => set(['1234']))
+    await refuseMember(() => set(null))
+    // A save that leaves the numbers where they are is every bookkeeper's.
+    await saveAs(memberId, at('1930', '1935'))
+    expect(await row(accounts[1].uid)).toMatchObject({ card_last4: ['3667'] })
   })
 
   it('refuses a member who binds a card read from statement files to the bank connection directly', async () => {
