@@ -96,8 +96,8 @@ describe('arsredovisningNextStep', () => {
     ])('K2, %s: no own notes, and where their content goes instead', (_name, workflow, action) => {
       const next = arsredovisningNextStep(input(workflow, { framework: 'k2' }))
       expect(next).toMatchObject({ step: 'content', action })
-      expect(next?.instruction).toContain('K2: a note of your own cannot be added and the text of a note cannot be rewritten')
-      expect(next?.instruction).toContain('note_overrides is read only under K3')
+      expect(next?.instruction).toContain('K2: a note of your own cannot be added, and the only note text that can be rewritten is note 1')
+      expect(next?.instruction).toContain('note_overrides.redovisningsprinciper_k2')
       // The free text a K2 year does have, by the names the narrative tool takes.
       expect(next?.instruction).toContain('förvaltningsberättelse texts: description (allmänt om verksamheten) or important_events (väsentliga händelser under räkenskapsåret)')
     })

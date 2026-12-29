@@ -17,7 +17,7 @@ import { REGISTERED_OFFICE_ORIGIN } from '@/lib/company/registered-office-warnin
 import type { SigningRequestState } from '@/lib/signing/types'
 import { ACTIVE_SUBMISSION_STATUSES } from './bolagsverket-submissions'
 import type { AnnualReportVersionSummary } from './compliance-types'
-import { K2_NOTES_ARE_FIXED } from './note-overrides'
+import { K2_NOTE_RULES } from './note-overrides'
 import type { SignatureRequest } from './signature-service'
 import type { ArsredovisningSigningTrack } from './signing-track'
 import { isAuditorRole } from './workflow-schemas'
@@ -349,7 +349,7 @@ function fileStep(input: NextStepInput): ArsredovisningNextStep {
  * from a refused or ignored note has already proposed one to the user.
  */
 function k2NotesRule(input: NextStepInput): string {
-  return input.framework === 'k2' ? ` ${K2_NOTES_ARE_FIXED}` : ''
+  return input.framework === 'k2' ? ` ${K2_NOTE_RULES}` : ''
 }
 
 /**

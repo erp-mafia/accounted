@@ -943,10 +943,9 @@ export async function buildArsredovisningReport(
         (error: unknown) => ({ ok: false as const, error }),
       ),
     ])
-    // User-edited note texts (K3 only: the K2 notes feed the iXBRL filing,
-    // which this override path does not cover), in K3's note order
-    // (k3-note-order.ts, ÅRL 5 kap. 3 §, K3 8.2).
-    noter = orderK3Notes(applyNoteOverrides(noterResult.notes, normalizeNoteOverrides(narrative?.note_overrides)))
+    // The company's own note texts, in K3's note order (k3-note-order.ts,
+    // ÅRL 5 kap. 3 §, K3 8.2).
+    noter = orderK3Notes(applyNoteOverrides(noterResult.notes, normalizeNoteOverrides(narrative?.note_overrides), 'k3'))
     noterWarnings = noterResult.warnings
     noterErrors = noterResult.errors
     shareCapital = noterResult.shareCapital
@@ -1002,8 +1001,16 @@ export async function buildArsredovisningReport(
       longTermDebtPrinted,
     )
     k2Disclosures = k2DisclosuresOfYear(narrative, tbFull.rows, equity_specification)
+    // The company's own text of note 1, for a form that prepares an
+    // årsredovisning. Not in a year that switched to K2: its note 1 states
+    // the reasons (BFNAR 2012:4 punkt 3), and an own text would replace them.
+    const takesOwnText =
+      isEntityType(entityType) && preparesArsredovisning(entityType) && !yearFramework.change_reason?.trim()
+    const k2Notes = takesOwnText
+      ? applyNoteOverrides(k2Noter.notes, normalizeNoteOverrides(narrative?.note_overrides), 'k2')
+      : k2Noter.notes
     // In the order of the posts they are about (k3-note-order.ts, ÅRL 5 kap. 3 §).
-    noter = orderK2Notes([...k2Noter.notes, ...disclosureNotes(k2Disclosures)], mapping)
+    noter = orderK2Notes([...k2Notes, ...disclosureNotes(k2Disclosures)], mapping)
     noterWarnings = k2Noter.warnings
     noterErrors = k2Noter.errors
     shareCapital = k2Noter.shareCapital
@@ -2372,23 +2379,20 @@ async function buildK2Noter(
   const longTermDebt = longTermDebtNote(narrative?.long_term_debt_over_five_years ?? null, longTermDebtPrinted)
   if (longTermDebt) notes.push({ number: notes.length + 1, ...longTermDebt })
 
-  // Ställda säkerheter (ÅRL 5:14 §): separate disclosure from
-  // eventualförpliktelser. The register in Avtal och åtaganden writes it;
-  // the manual text on arsredovisning_narratives overrides; "Inga." when
-  // neither says anything (register-disclosures.ts).
+  // Ställda säkerheter (ÅRL 5:14 §) and eventualförpliktelser (ÅRL 5:15 §),
+  // a note each. The register in Avtal och åtaganden writes them; the manual
+  // text on arsredovisning_narratives overrides (register-disclosures.ts).
+  // Neither says anything: no note. Both paragraphs ask only the company that
+  // has them, and K2 needs no note with nothing to state (BFN:s vägledning
+  // K2, the comment to punkt 18.1). The question stays open until it is
+  // answered (completeness.ts), so a note left out is a stated Nej.
   const disclosed = effectiveDisclosureTexts(narrative, registerTexts)
-  notes.push({
-    number: notes.length + 1,
-    title: 'Ställda säkerheter',
-    body: disclosed.securities_pledged || 'Inga.',
-  })
-
-  // Eventualförpliktelser (ÅRL 5:15 §)
-  notes.push({
-    number: notes.length + 1,
-    title: 'Eventualförpliktelser',
-    body: disclosed.contingent_liabilities || 'Inga.',
-  })
+  if (disclosed.securities_pledged) {
+    notes.push({ number: notes.length + 1, title: 'Ställda säkerheter', body: disclosed.securities_pledged })
+  }
+  if (disclosed.contingent_liabilities) {
+    notes.push({ number: notes.length + 1, title: 'Eventualförpliktelser', body: disclosed.contingent_liabilities })
+  }
 
   // Lån till ledande befattningshavare (ÅRL 5 kap. 18 §), which 5 kap. 1 §
   // puts on a mindre företag too. The statement is stored under the
