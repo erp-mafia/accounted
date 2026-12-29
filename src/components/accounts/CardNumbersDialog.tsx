@@ -10,10 +10,10 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { parseLast4 } from '@/components/accounts/parse-last4'
 import { cashAccountLabel } from '@/components/accounts/use-bank-account-actions'
-import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import type { CashAccount } from '@/types'
 
-type CardNumbersAccount = Pick<CashAccount, 'id' | 'name' | 'ledger_account' | 'card_last4' | 'is_primary' | 'bank_connection_id' | 'bank_connection'>
+type CardNumbersAccount = Pick<CashAccount, 'id' | 'name' | 'ledger_account' | 'card_last4' | 'is_primary' | 'bank_connection_id' | 'currency'>
 
 interface CardNumbersDialogProps {
   /** Null keeps the dialog closed. */
@@ -29,7 +29,7 @@ interface CardNumbersDialogProps {
  * in the Inkorg that shows one of them was paid with the company's card
  * (lib/documents/bank-match/known-cards.ts), and an account no bank row comes
  * in for is named as the paying one (lib/inkorg/payment-accounts.ts), never
- * the primary or one a connection holds. An empty field takes them away.
+ * the primary, one with a bank connection or one in another currency. An empty field takes them away.
  */
 export function CardNumbersDialog(props: CardNumbersDialogProps) {
   const { account } = props
@@ -84,7 +84,7 @@ function CardNumbersBody({ account, onClose, onSaved }: CardNumbersDialogProps &
           <DialogTitle>{t('card_numbers_title')}</DialogTitle>
           <DialogDescription data-ph-mask="">
             {t('card_numbers_lead', { account: cashAccountLabel(account) })}
-            {!account.is_primary && !isHeldByBank(account) && <> {t('card_numbers_lead_account')}</>}
+            {!account.is_primary && account.bank_connection_id === null && isLedgerCurrency(account.currency) && <> {t('card_numbers_lead_account')}</>}
           </DialogDescription>
         </DialogHeader>
         <form

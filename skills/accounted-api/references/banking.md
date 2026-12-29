@@ -655,7 +655,7 @@ Sparse update of one cash account. voucher_series (one letter A-Z, null clears) 
 - Payee fields on a PSP clearing account or a till return 400 INVOICE_PAYEE_ACCOUNT_INVALID: only 1920-1999 bank accounts print on invoices.
 - enabled on an account a bank connection holds returns 409 CASH_ACCOUNT_ENABLED_BANK_MANAGED; disabling the primary returns 400 CASH_ACCOUNT_DISABLE_PRIMARY, and one with unbooked transactions 400 CASH_ACCOUNT_DISABLE_UNRESOLVED.
 - An iban another account already carries (printed or as its bank identity iban, enabled or not) returns 409 CASH_ACCOUNT_IBAN_DUPLICATE with details.existing_cash_account_id. If that account was added by mistake: on it, send enabled=false and iban "" (one request is fine). On a disabled account typed in by hand, clearing or changing iban also moves its bank identity iban, which frees the IBAN for the right account.
-- card_last4 on an account outside 1920-1999 and the company card liability accounts returns 400 VALIDATION_ERROR (details.reason no_card_account). A number registered on two accounts names neither.
+- Numbers in card_last4 on an account outside 1920-1999 and the company card liability accounts return 400 VALIDATION_ERROR (details.reason no_card_account). A number registered on two accounts names neither.
 - Changing voucher_series only affects entries booked afterwards; nothing posted is renumbered.
 
 | Parameter | In | Type | Required | Notes |
