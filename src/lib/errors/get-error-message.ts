@@ -984,7 +984,8 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // correct), and an invoice that cannot be linked to a verifikat (it
       // says what stands in the way), and an invoice a failed registration
       // left behind (it says what can be done with that one, where the
-      // registry's says to book it). A conflict says which one it is; the
+      // registry's says to book it), and depreciation that stopped halfway
+      // (it names the verifikat posted by then). A conflict says which one it is; the
       // registry's English for it is the one word.
       if (
         locale === 'en' &&
@@ -1008,6 +1009,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
           structured.code === 'SI_CREATE_KEPT_UNBOOKED' ||
+          structured.code === 'VOUCHER_POSTED_THEN_FAILED' ||
           structured.code === 'CONFLICT' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&

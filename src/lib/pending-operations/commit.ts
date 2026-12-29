@@ -4949,8 +4949,8 @@ async function commitPostAnnualDepreciation(
   if (!fiscalPeriodId) return { error: 'fiscal_period_id is required', status: 400 }
   const assetIds = Array.isArray(params.asset_ids) ? (params.asset_ids as string[]) : undefined
 
+  const { commitAnnualPostings, DepreciationPartlyPostedError } = await import('@/lib/bokslut/assets/depreciation-engine')
   try {
-    const { commitAnnualPostings } = await import('@/lib/bokslut/assets/depreciation-engine')
     const { posted, skipped } = await commitAnnualPostings(supabase, companyId, userId, fiscalPeriodId, {
       assetIds,
     })
@@ -4968,6 +4968,18 @@ async function commitPostAnnualDepreciation(
       },
     }
   } catch (err) {
+    if (err instanceof DepreciationPartlyPostedError) {
+      // The dispatcher hands the proposal back for these, as when nothing was
+      // posted yet: approved again it skips every asset that is posted.
+      const { cause } = err
+      if (cause instanceof AccountsNotInChartError) {
+        // It answers its message: the one that names what is posted already.
+        cause.message = err.message
+        throw cause
+      }
+      if (cause instanceof BookingReviewRequiredError || cause instanceof BookingReviewLimitError) throw cause
+      throw new PartialCommitError(err.message, err.postedIds, err.cause, err.messageEn)
+    }
     return failUnlessBookkeepingError(err, 400)
   }
 }
