@@ -26,6 +26,7 @@ import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import type { OssUnaccountedVoucher, OssUnderlag } from '@/lib/webshop-orders/oss-underlag'
+import { ossCountsByPaymentDay } from '@/lib/webshop-orders/oss-sale-day'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 
 /**
@@ -41,7 +42,9 @@ const QUARTERS = [1, 2, 3, 4]
  * Warnings about what the underlag holds, each shown beside the rows it is
  * about. Every other warning names something missing from the underlag.
  */
-const IN_PLACE_WARNINGS = new Set(['vat_rate_mismatch', 'refund_vouchers_netted', 'supply_not_stated'])
+const IN_PLACE_WARNINGS = new Set([
+  'vat_rate_mismatch', 'refund_vouchers_netted', 'supply_not_stated', 'booked_in_later_quarter', 'delivery_day_unknown',
+])
 
 function VoucherTable({ vouchers }: { vouchers: OssUnaccountedVoucher[] }) {
   const t = useTranslations('oss_underlag')
@@ -142,8 +145,13 @@ export function OssUnderlagView() {
   const missing = report ? report.warnings.filter((w) => !IN_PLACE_WARNINGS.has(w.code)) : []
   const inPlace = (code: string) => report?.warnings.find((w) => w.code === code)
   const supplyNotStated = inPlace('supply_not_stated')
+  const bookedLater = inPlace('booked_in_later_quarter')
+  const undecided = report?.undecided_orders ?? []
+  const dayUnknown = inPlace('delivery_day_unknown')
+  // Without a VAT split an order has no row in the list: it is named under it.
+  const undecidedWithoutRow = dayUnknown?.order_numbers.filter((number) => !undecided.some((order) => order.order_number === number)) ?? []
   const incomplete =
-    !!report && (emptyNotNil || report.unaccounted.length > 0 || missing.some((w) => w.code !== 'rate_unavailable'))
+    !!report && ((emptyNotNil && !dayUnknown) || report.unaccounted.length > 0 || missing.some((w) => w.code !== 'rate_unavailable'))
 
   return (
     <div className="space-y-4">
@@ -185,6 +193,7 @@ export function OssUnderlagView() {
       ) : (
         <div className="space-y-6 animate-fade-in">
           {incomplete && <AttnLine>{t('attn_incomplete')}</AttnLine>}
+          {dayUnknown && <AttnLine>{t('attn_undecided')}</AttnLine>}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
@@ -207,6 +216,9 @@ export function OssUnderlagView() {
                 ? t('nil_unconfirmed', { date: formatDateLong(report.period.deadline) })
                 : t('deadline', { date: formatDateLong(report.period.deadline) })}
           </p>
+          {ossCountsByPaymentDay(report.period.start) && (
+            <p className="text-[13px] text-muted-foreground">{t('quarter_basis')}</p>
+          )}
 
           {report.rows.length > 0 && (
             <Card>
@@ -275,6 +287,52 @@ export function OssUnderlagView() {
             </Card>
           )}
 
+          {dayUnknown && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">{t('heading_undecided')}</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <p className="text-[13px]">{message(dayUnknown)}</p>
+                {undecided.length > 0 && (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{t('col_order')}</TableHead>
+                        <TableHead>{t('col_country')}</TableHead>
+                        <TableHead className="text-right">{t('col_rate')}</TableHead>
+                        <TableHead>{t('col_placed')}</TableHead>
+                        <TableHead>{t('col_paid')}</TableHead>
+                        <TableHead className="text-right">{t('col_net_eur')}</TableHead>
+                        <TableHead className="text-right">{t('col_vat_eur')}</TableHead>
+                        <TableHead>{t('col_counted')}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody className="stagger-enter">
+                      {undecided.map((order) => (
+                        <TableRow key={`${order.webshop_order_id}-${order.vat_rate}`}>
+                          <TableCell className="tabular-nums whitespace-nowrap">{order.order_number}</TableCell>
+                          <TableCell>{countryName(order.country)}</TableCell>
+                          <TableCell className="text-right tabular-nums whitespace-nowrap">{percent.format(order.vat_rate)}&nbsp;%</TableCell>
+                          <TableCell className="date-figures">{formatDate(order.order_date)}</TableCell>
+                          <TableCell className="date-figures">{order.paid_date ? formatDate(order.paid_date) : t('not_paid')}</TableCell>
+                          <TableCell className="text-right tabular-nums">{eur(order.net_eur)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{eur(order.vat_eur)}</TableCell>
+                          <TableCell>{t(order.counted ? 'counted_yes' : 'counted_no')}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+                {undecidedWithoutRow.length > 0 && (
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    {t('orders_label', { numbers: undecidedWithoutRow.join(', ') })}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
           {report.corrections.length > 0 && (
             <Card>
               <CardHeader>
@@ -301,6 +359,22 @@ export function OssUnderlagView() {
                     ))}
                   </TableBody>
                 </Table>
+              </CardContent>
+            </Card>
+          )}
+
+          {bookedLater && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">{t('heading_booked_later')}</CardTitle>
+              </CardHeader>
+              <CardContent className="text-[13px]">
+                <p>{message(bookedLater)}</p>
+                {bookedLater.order_numbers.length > 0 && (
+                  <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                    {t('orders_label', { numbers: bookedLater.order_numbers.join(', ') })}
+                  </p>
+                )}
               </CardContent>
             </Card>
           )}

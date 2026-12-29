@@ -897,11 +897,12 @@ export const webshopOrdersOssUnderlag = defineOperation({
   docs: {
     summary: 'Underlag for the OSS declaration (unionsordningen): a quarter\'s sales to consumers in other EU countries, per country and VAT rate, in euro.',
     description:
-      'Adds up what is booked on the OSS accounts (VAT code oss, the OSS output VAT account, accounts a store\'s country rule names for OSS, and 26xx accounts that name an OSS country) in a calendar quarter: per country, goods or services, and VAT rate the sales without VAT and the VAT, in euro at the ECB rate for the last day of the quarter (the next publication day when the ECB published none) and in kronor as booked. A verifikat that books a webshop order takes country and rate from the order, and goods or services from what the order\'s store states (supply: services when it says that nothing on the order ships, goods when it says that every line does, null when it does not say or the order holds both). One that books no order takes country and rate from its accounts, when the sales account names both (accounts.oss-countries), with supply null: the VAT follows the sales it is booked with. Refunds of an earlier quarter\'s orders, and stornos and rättelser of an earlier quarter\'s verifikat, are corrections of that quarter (country, quarter, VAT). unaccounted lists the verifikat with neither an order nor a country on their accounts: they count in ledger_vat_sek but in no row or total. accounts lists the OSS accounts that name a country, those a verifikat waits for (blocks_vouchers) and what their names suggest. warnings names what is missing or needs a look. Read-only; nothing is filed.',
+      'Adds up what is booked on the OSS accounts (VAT code oss, the OSS output VAT account, accounts a store\'s country rule names for OSS, and 26xx accounts that name an OSS country) in a calendar quarter: per country, goods or services, and VAT rate the sales without VAT and the VAT, in euro at the ECB rate for the last day of the quarter (the next publication day when the ECB published none) and in kronor as booked. From Q1 2027 a webshop order counts in the quarter it was paid when it is booked later, as the books stood on the last day to declare, and undecided_orders lists those placed, paid or booked in different quarters, or not paid. A verifikat that books a webshop order takes country and rate from the order, and goods or services from what the order\'s store states (supply: services when it says that nothing on the order ships, goods when it says that every line does, null when it does not say or the order holds both). One that books no order takes country and rate from its accounts, when the sales account names both (accounts.oss-countries), with supply null: the VAT follows the sales it is booked with. Refunds of an earlier quarter\'s orders, and stornos and rättelser of an earlier quarter\'s verifikat, are corrections of that quarter (country, quarter, VAT). unaccounted lists the verifikat with neither an order nor a country on their accounts: they count in ledger_vat_sek but in no row or total. accounts lists the OSS accounts that name a country, those a verifikat waits for (blocks_vouchers) and what their names suggest. warnings names what is missing or needs a look. Read-only; nothing is filed.',
     useWhen: 'Before filing the quarterly OSS declaration in Skatteverket\'s e-tjänst, or to check what the OSS accounts hold per country.',
     doNotUseFor: 'The Swedish momsdeklaration (OSS sales are outside it), EU sales taxed in Sweden below the distance-selling threshold, or invoices (they carry Swedish VAT only).',
     pitfalls: [
-      'Only booked orders count, in the quarter of the verifikat that books them: book the quarter\'s orders first (warnings unbooked_orders, which also names an order with a split payment, a gift card or an unclear payment method: that one is booked as a verifikat of its own, and a person then marks the order as booked on the Orders page and chooses the verifikat there, or the underlag misses it). Orders hidden on the Orders page are named on their own (warnings hidden_orders): they may be booked some other way, and whether they belong in the declaration is for a person to check.',
+      'Only booked orders count: book the quarter\'s orders first (warnings unbooked_orders, which also names an order with a split payment, a gift card or an unclear payment method: that one is booked as a verifikat of its own, and a person then marks the order as booked on the Orders page and chooses the verifikat there, or the underlag misses it). Through Q4 2026 an order counts in the quarter of the verifikat that books it. From Q1 2027 it counts in the quarter it was paid when that is earlier and not before 2027 (ML 22 kap. 32 a-32 d §§). A quarter answers as the books stood on its last day to declare: what is posted after that, also with an earlier date, is a correction of it (order_count) in the next return. warnings booked_in_later_quarter names the orders booked or reversed in another quarter than the one they count in, or after its last day, and ledger_vat_sek then differs from the totals. The day the return was filed is not known: have the person compare those orders with the return they filed. An order without an exchange rate or a VAT split, or on a verifikat dated before 2027, is named there but not corrected. One on a verifikat changed inside itself (correct-metadata, strike-lines) after its quarter was due is named too: a changed amount is not corrected, and one whose date moved can count twice. A refund counts on the verifikat\'s date. So does a verifikat that books no order, also when it is posted after the last day to declare that quarter: the person adds that correction to the next return, and checks that such a sale was delivered or paid in the quarter. Orders hidden on the Orders page are named on their own (warnings hidden_orders): they may be booked some other way, and whether they belong in the declaration is for a person to check.',
+      'undecided_orders (warnings delivery_day_unknown) are orders whose quarter depends on a day of delivery that no store sends: goods delivered before the payment belong to the quarter of the delivery, and older rules apply to goods delivered before 2027. counted says whether rows holds the order. Never assume the day: ask the person when each was delivered. One that belongs to another quarter than the one it counts in is taken off the one and added to the other by hand. If the quarter is already declared, the change is a correction of it in the next return. The paid date is the store\'s: for Shopify, and for some payment methods in other stores, it is the day the purchase was approved, not the day the money was drawn, so a shop that draws the money when it ships checks the orders at the end of a quarter too.',
       'Euro amounts are null until the ECB has published the rate for the last day of the quarter (warnings rate_unavailable); the kronor amounts are final.',
       'The VAT is declared with two decimals, never rounded. A nil_return quarter still needs a declaration.',
       'nil_return is true only when nothing is left outside the underlag: no unaccounted verifikat, no warning about a missing order, no VAT on the OSS accounts. Empty rows with nil_return false is NOT a nil return: a sale booked as a manual voucher on an account that names no country has nothing to take its country from (warnings vouchers_without_order), so the account is given its country or the sale is declared by hand from the sales records.',
@@ -923,6 +924,7 @@ export const webshopOrdersOssUnderlag = defineOperation({
           ledger_vat_sek: 190,
           unaccounted: [],
           refund_vouchers: [],
+          undecided_orders: [],
           accounts: [],
           warnings: [],
           nil_return: false,
@@ -955,6 +957,7 @@ export const webshopOrdersOssUnderlag = defineOperation({
         vat_eur: z.number().nullable(),
         vat_sek: z.number(),
         refund_count: z.number(),
+        order_count: z.number().optional().describe('Orders of that quarter booked, or reversed, after its last day to declare. Left out when there are none.'),
         voucher_count: z.number(),
       }),
     ),
@@ -978,6 +981,22 @@ export const webshopOrdersOssUnderlag = defineOperation({
     ledger_vat_sek: z.number(),
     unaccounted: z.array(OssVoucher),
     refund_vouchers: z.array(OssVoucher),
+    undecided_orders: z
+      .array(
+        z.object({
+          webshop_order_id: z.string().uuid(),
+          order_number: z.string(),
+          country: z.string(),
+          supply: z.enum(['goods', 'services']).nullable(),
+          vat_rate: z.number(),
+          order_date: z.string(),
+          paid_date: z.string().nullable(),
+          counted: z.boolean().describe('Whether rows holds the order.'),
+          net_eur: z.number().nullable(),
+          vat_eur: z.number().nullable(),
+        }),
+      )
+      .describe('From Q1 2027: orders whose quarter depends on the day of delivery, one per VAT rate, at this quarter\'s ECB rate. A person decides.'),
     accounts: z.array(
       z.object({
         account_number: z.string(),
@@ -999,7 +1018,7 @@ export const webshopOrdersOssUnderlag = defineOperation({
     name: 'gnubok_get_oss_underlag',
     title: 'OSS Underlag (One Stop Shop, Unionsordningen)',
     description:
-      "Underlag for the quarterly OSS declaration: sales to consumers in other EU countries per country and VAT rate, in euro at the ECB rate, corrections of earlier quarters, the OSS vouchers it does not cover and the accounts that need a country. Read-only.",
+      "Underlag for the quarterly OSS declaration: sales to consumers in other EU countries per country and VAT rate, in euro at the ECB rate, corrections of earlier quarters, OSS vouchers it does not cover, orders whose quarter a person decides, accounts that need a country. Read-only.",
     keywords: ['oss', 'one stop shop', 'unionsordningen', 'oss-deklaration', 'distansförsäljning', 'eu-moms', 'utländsk moms', 'shopify', 'e-handel', 'konto per land'],
   },
   run: async (ctx, input) => (await ossUnderlag()).getOssUnderlag(ctx, input),
