@@ -80,6 +80,7 @@ export const FX_MONTHLY_REVALUATION_POSTED_IN_PAIR = 'FX_MONTHLY_REVALUATION_POS
 export const FX_MONTHLY_REVALUATION_CORRECTION_REFUSED = 'FX_MONTHLY_REVALUATION_CORRECTION_REFUSED' as const
 export const FX_MONTHLY_REVALUATION_STORNO_REFUSED = 'FX_MONTHLY_REVALUATION_STORNO_REFUSED' as const
 export const FX_MONTHLY_REVALUATION_HALF_STANDS = 'FX_MONTHLY_REVALUATION_HALF_STANDS' as const
+export const FX_REVALUATION_DAY_NOT_OVER = 'FX_REVALUATION_DAY_NOT_OVER' as const
 export const BOOKING_REVIEW_LIMIT = 'BOOKING_REVIEW_LIMIT' as const
 
 // ============================================================================
@@ -1385,6 +1386,34 @@ export function monthlyRevaluationHalfStandsDetails(err: MonthlyRevaluationHalfS
 }
 
 /**
+ * A currency revaluation asked for before the day it values is over in
+ * Sweden (assertRevaluationDayOver, lib/bookkeeping/currency-revaluation.ts).
+ * Its rate can be out already: 31 December is never a bank day, so it takes
+ * the rate published on 30 December, while the payments and invoices of the
+ * days left still change what is valued. Refused before any write; both
+ * sentences name the first day it can be run.
+ */
+export class RevaluationDayNotOverError extends Error {
+  readonly code = FX_REVALUATION_DAY_NOT_OVER
+  readonly messageEn: string
+  constructor(
+    public readonly closingDate: string,
+    public readonly firstDay: string,
+  ) {
+    super(
+      `Valutaomvärderingen per ${closingDate} kan bokföras från och med ${firstDay}. Till dess kan betalningar och fakturor ändra det som omvärderas. Ingenting har bokförts.`,
+    )
+    this.messageEn = `The currency revaluation as of ${closingDate} can be booked from ${firstDay}. Until then payments and invoices can change what is revalued. Nothing was booked.`
+    this.name = 'RevaluationDayNotOverError'
+  }
+}
+
+/** The details a RevaluationDayNotOverError answers with, in every envelope. */
+export function revaluationDayNotOverDetails(err: RevaluationDayNotOverError) {
+  return { closing_date: err.closingDate, first_day: err.firstDay }
+}
+
+/**
  * A booking a booking review rule matches (booking_review_rules, accounted#130
  * step 2) that was about to be posted without a person's review: by a key,
  * an agent, a grant, cron, a bulk path or a one click. commit_journal_entry
@@ -1702,6 +1731,7 @@ export function isBookkeepingError(err: unknown): boolean {
     err instanceof MonthlyRevaluationCorrectionRefusedError ||
     err instanceof MonthlyRevaluationStornoRefusedError ||
     err instanceof MonthlyRevaluationHalfStandsError ||
+    err instanceof RevaluationDayNotOverError ||
     err instanceof BookingReviewLimitError ||
     err instanceof BookkeepingDatabaseError ||
     err instanceof MeaninglessCorrectionError ||
@@ -2086,6 +2116,13 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
   if (err instanceof MonthlyRevaluationHalfStandsError) {
     return NextResponse.json(
       { error: { code: err.code, message: err.message, details: monthlyRevaluationHalfStandsDetails(err) } },
+      { status: 409 }
+    )
+  }
+
+  if (err instanceof RevaluationDayNotOverError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.message, message_en: err.messageEn, details: revaluationDayNotOverDetails(err) } },
       { status: 409 }
     )
   }

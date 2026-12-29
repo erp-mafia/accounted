@@ -14,6 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { resetExchangeRateStateForTests } from '@/lib/currency/riksbanken'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 vi.mock('@/lib/bookkeeping/engine', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bookkeeping/engine')>()),
@@ -115,13 +116,6 @@ afterEach(() => {
 })
 
 describe('the closing rate is the balance sheet day\'s', () => {
-  it('posts nothing while the last bank day of the year is still ahead', async () => {
-    at('2026-12-29T09:00:00Z', '2026-12-28')
-
-    await expect(revalue(books(), '2026-12-31')).rejects.toMatchObject(refusedFor('2026-12-31'))
-    expect(createJournalEntry).not.toHaveBeenCalled()
-  })
-
   it('leaves the currency out of the preview, and names it', async () => {
     at('2026-12-29T09:00:00Z', '2026-12-28')
 
@@ -138,22 +132,11 @@ describe('the closing rate is the balance sheet day\'s', () => {
     expect(bookedGains()).toEqual([500])
   })
 
-  it('has that rate from the afternoon of 30 December', async () => {
-    at('2026-12-30T17:00:00Z', '2026-12-30')
+  it('books a bank day at its own rate', async () => {
+    at('2026-12-01T09:00:00Z', '2026-11-30')
 
-    await revalue(books(), '2026-12-31')
-
-    expect(bookedGains()).toEqual([500])
-  })
-
-  it('waits on a bank day until its own rate is out', async () => {
-    at('2026-11-30T09:00:00Z', '2026-11-27')
-    await expect(revalue(books(), '2026-11-30')).rejects.toMatchObject(refusedFor('2026-11-30'))
-    expect(createJournalEntry).not.toHaveBeenCalled()
-
-    resetExchangeRateStateForTests()
-    at('2026-11-30T17:00:00Z', '2026-11-30')
     await revalue(books(), '2026-11-30')
+
     expect(bookedGains()).toEqual([100])
   })
 
@@ -170,5 +153,40 @@ describe('the closing rate is the balance sheet day\'s', () => {
     await revalue(books('2026-12-30'), '2026-12-31')
 
     expect(bookedGains()).toEqual([500])
+  })
+})
+
+// The rate for 31 December is out from the afternoon of 30 December, but a
+// payment or an invoice of the days left still changes what is valued.
+describe('a day is revalued once it is over in Sweden', () => {
+  it.each([
+    ['before its rate is out', '2026-12-29T09:00:00Z', '2026-12-28'],
+    ['from the afternoon of 30 December, when its rate is out', '2026-12-30T17:00:00Z', '2026-12-30'],
+    ['on the day itself, to its last minute', '2026-12-31T22:59:00Z', '2026-12-30'],
+  ])('posts nothing %s, and says from which day it can be run', async (_when, now, published) => {
+    at(now, published)
+
+    const refusal = await revalue(books(), '2026-12-31').catch((err: unknown) => err)
+
+    expect(refusal).toMatchObject({ code: 'FX_REVALUATION_DAY_NOT_OVER', closingDate: '2026-12-31', firstDay: '2027-01-01' })
+    expect(getErrorMessage(refusal)).toContain('från och med 2027-01-01')
+    expect(getErrorMessage(refusal, { locale: 'en' })).toContain('from 2027-01-01')
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('books it from the first minute of the next day', async () => {
+    at('2026-12-31T23:00:00Z', '2026-12-30')
+
+    await revalue(books(), '2026-12-31')
+
+    expect(bookedGains()).toEqual([500])
+  })
+
+  it('still previews it before then', async () => {
+    at('2026-12-30T17:00:00Z', '2026-12-30')
+
+    const preview = await previewCurrencyRevaluation(books(), COMPANY, '2026-12-31')
+
+    expect(preview).toMatchObject({ totalGain: 500, missingClosingRates: [] })
   })
 })
