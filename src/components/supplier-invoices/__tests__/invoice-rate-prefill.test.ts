@@ -73,12 +73,23 @@ it('leaves the field to the lookup that was asked last', async () => {
   expect(field).toBe('11.1')
 })
 
+it('answers the rate it found to a registration that waits for it', async () => {
+  await expect(prefill('2026-12-27')).resolves.toBe('11.2046')
+  await expect(prefill('2027-01-10')).resolves.toBe('')
+})
+
 it('leaves it empty when the lookup fails', async () => {
   await prefill('2026-12-18')
   vi.mocked(fetch).mockRejectedValue(new Error('network error'))
 
   await prefill('2026-12-27')
   expect(field).toBe('')
+})
+
+it('gives up a lookup that does not answer, since a registration waits for it', async () => {
+  await prefill('2026-12-18')
+
+  expect(vi.mocked(fetch).mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal)
 })
 
 it('keeps what the user typed while it was asking', async () => {
@@ -101,4 +112,14 @@ it('is what the form fills the field with, and a new currency empties it at once
   expect(switched.slice(0, switched.indexOf('}'))).toContain("setValue('exchange_rate', '')")
   expect(form).toContain('prefillInvoiceRate({')
   expect(form).not.toContain('/api/currency/rate')
+})
+
+it('is what the form waits for before it registers, unless the rate is the user\'s own', () => {
+  const form = fs.readFileSync(path.resolve(__dirname, '../NewSupplierInvoiceForm.tsx'), 'utf8')
+
+  expect(form).toContain('rateLookupRef.current = prefillInvoiceRate({')
+  expect(form).toContain('stopped: () => cancelled || userTouchedRateRef.current')
+  // Typed while it waits, a rate would show and another one be registered.
+  expect(form).toMatch(/readOnly=\{isSubmitting\}\s+\{\.\.\.register\('exchange_rate'/)
+  expect(form).toContain('rateFor: async (data) => (userTouchedRateRef.current ? data.exchange_rate : rateLookupRef.current)')
 })
