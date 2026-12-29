@@ -2632,6 +2632,8 @@
     "preview_self_billing_agreement_ref": "Agreement reference",
     "preview_self_billed_posts": "Approval registers the self-billed invoice and books a voucher dated on the invoice date.",
     "preview_self_billed_cash": "Approval registers the self-billed invoice. The voucher is booked when payment is recorded.",
+    "preview_self_billed_document_posts": "The document is put on the voucher and stays there.",
+    "preview_self_billed_document_cash": "The document is added to the invoice's supporting documents.",
     "preview_self_billed_total_sek": "Total in SEK",
     "type_register_booked_invoice": "Booked invoice into the sales ledger",
     "type_register_booked_supplier_invoice": "Booked supplier invoice into the accounts payable ledger",

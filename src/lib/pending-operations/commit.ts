@@ -23,6 +23,7 @@ import { commitRememberFact } from '@/lib/agent-context/save-fact'
 import { parseEntityType, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { eventBus } from '@/lib/events'
 import { createSelfBilledSaleInvoice, type SelfBilledSaleFailure } from '@/lib/invoices/self-billed-sale'
+import { attachSelfBilledDocument, checkSelfBilledDocument, type SelfBilledDocumentCheck } from '@/lib/invoices/self-billed-document-attach'
 import { CreateSelfBilledInvoiceParamsSchema, selfBilledInvoiceFailure } from './schemas/create-self-billed-invoice'
 import { movesPriorResult, priorResultOmforingRefusal } from './prior-result-omforing'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
@@ -2315,9 +2316,28 @@ async function commitCreateSelfBilledInvoice(
   if (typeof totalSek !== 'number' || !Number.isFinite(totalSek) || typeof postsOnApproval !== 'boolean') {
     return selfBilledInvoiceRefusal({ code: 'review_changed' })
   }
+  const { document_id: documentId, ...input } = parsed.data
+  if (documentId) {
+    // Asked again before anything is written: approved with its document, the
+    // sale is not registered without it.
+    let check: SelfBilledDocumentCheck
+    try {
+      check = await checkSelfBilledDocument(supabase, companyId, documentId, { postsVoucher: postsOnApproval })
+    } catch (err) {
+      return readFailureKeepsPending(err, companyId, 'self_billed_document')
+    }
+    if (!check.ok) {
+      const reason = check.code === 'DOC_NOT_FOUND' ? 'Dokumentet finns inte längre.' : documentHeldElsewhereReasonSv(check.holder)
+      return {
+        error: `${reason} Självfakturan registrerades inte.`,
+        errorCode: check.code,
+        status: check.code === 'DOC_NOT_FOUND' ? 404 : 409,
+      }
+    }
+  }
   let result: Awaited<ReturnType<typeof createSelfBilledSaleInvoice>>
   try {
-    result = await createSelfBilledSaleInvoice(supabase, companyId, userId, parsed.data, { totalSek, postsOnApproval })
+    result = await createSelfBilledSaleInvoice(supabase, companyId, userId, input, { totalSek, postsOnApproval })
   } catch (err) {
     // The method is read before anything is written: an unreadable one keeps
     // the proposal pending for another approval.
@@ -2325,10 +2345,26 @@ async function commitCreateSelfBilledInvoice(
     throw err
   }
   if (!result.ok) return selfBilledInvoiceRefusal(result.failure)
+  if (documentId) {
+    const { journalEntryId } = result
+    const invoiceId = result.invoice.id
+    if (!(await attachSelfBilledDocument(supabase, companyId, { documentId, invoiceId, journalEntryId }))) {
+      // Registered: the ids say so, and the text what is left to do.
+      return {
+        error: journalEntryId
+          ? 'Självfakturan är registrerad och bokförd, men dokumentet kunde inte läggas på verifikatet. Registrera den inte en gång till. Lägg till dokumentet från verifikatet med Välj befintligt underlag.'
+          : 'Självfakturan är registrerad, men dokumentet kunde inte läggas på fakturan. Registrera den inte en gång till. Lägg till dokumentet under Underlag på fakturan.',
+        ...(journalEntryId ? { errorCode: 'VOUCHER_POSTED_NOT_LINKED' } : {}),
+        status: 409,
+        partialPostedIds: { invoice_id: invoiceId, ...(journalEntryId ? { journal_entry_id: journalEntryId } : {}) },
+      }
+    }
+  }
   return {
     data: {
       invoice_id: result.invoice.id,
       external_invoice_number: result.invoice.external_invoice_number,
+      ...(documentId ? { document_id: documentId } : {}),
       journal_entry_id: result.journalEntryId,
       status: result.invoice.status,
       total: result.invoice.total,

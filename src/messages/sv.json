@@ -2632,6 +2632,8 @@
     "preview_self_billing_agreement_ref": "Avtalsreferens",
     "preview_self_billed_posts": "Vid godkännande registreras självfakturan och ett verifikat bokförs på fakturadatumet.",
     "preview_self_billed_cash": "Vid godkännande registreras självfakturan. Den bokförs när betalningen registreras.",
+    "preview_self_billed_document_posts": "Dokumentet läggs på verifikatet och ligger kvar där.",
+    "preview_self_billed_document_cash": "Dokumentet läggs som underlag på fakturan.",
     "preview_self_billed_total_sek": "Totalt i SEK",
     "type_register_booked_invoice": "Bokförd faktura till kundreskontran",
     "type_register_booked_supplier_invoice": "Bokförd leverantörsfaktura till leverantörsreskontran",
