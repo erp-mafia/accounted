@@ -791,6 +791,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
               error: {
                 code: obj.code,
                 message: obj.message,
+                message_en: (obj as { messageEn?: unknown }).messageEn,
                 account_numbers: (obj as { accountNumbers?: unknown }).accountNumbers,
                 details: { ...obj },
               },
@@ -986,7 +987,8 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // says what stands in the way), and an invoice a failed registration
       // left behind (it says what can be done with that one, where the
       // registry's says to book it), and depreciation that stopped halfway
-      // (it names the verifikat posted by then). A conflict says which one it is; the
+      // (it names the verifikat posted by then), and a currency revaluation
+      // asked for too early (it names the first day it can be run). A conflict says which one it is; the
       // registry's English for it is the one word.
       if (
         locale === 'en' &&
@@ -1011,6 +1013,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
           structured.code === 'SI_CREATE_KEPT_UNBOOKED' ||
           structured.code === 'VOUCHER_POSTED_THEN_FAILED' ||
+          structured.code === 'FX_REVALUATION_DAY_NOT_OVER' ||
           structured.code === 'CONFLICT' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&

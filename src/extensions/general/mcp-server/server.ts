@@ -781,6 +781,7 @@ import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { assertNoUnfinishedSieImport } from '@/lib/core/bookkeeping/sie-import-hold'
 import { assertUnderlagFetched } from '@/lib/bookkeeping/underlag-fetch-hold'
 import { validateYearEndReadiness, previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
+import { assertRevaluationDayOver } from '@/lib/bookkeeping/currency-revaluation'
 import { resultMismatchSentences } from '@/lib/core/bookkeeping/prior-result-guard'
 import { nextYearRefusal } from '@/lib/core/bookkeeping/next-year-lock'
 import { nothingToClose } from '@/lib/core/bookkeeping/nothing-to-close'
@@ -28407,7 +28408,7 @@ export const tools: McpTool[] = [
       additionalProperties: false,
       properties: {
         fiscal_period_id: { type: 'string', format: 'uuid' },
-        closing_date: { type: 'string', description: 'Revaluation date (YYYY-MM-DD)' },
+        closing_date: { type: 'string', description: 'Revaluation date (YYYY-MM-DD), a day that is over' },
       },
       required: ['fiscal_period_id', 'closing_date'],
     },
@@ -28421,6 +28422,9 @@ export const tools: McpTool[] = [
       const closingDate = args.closing_date as string
       if (!fiscalPeriodId) throw badArgument('fiscal_period_id', 'fiscal_period_id is required')
       if (!closingDate) throw badArgument('closing_date', 'closing_date is required')
+      if (!isSaneDateString(closingDate)) throw badArgument('closing_date', 'closing_date must be YYYY-MM-DD')
+      // Refused at approval too, so it is never staged.
+      assertRevaluationDayOver(closingDate)
 
       return stage({
         supabase,

@@ -4444,7 +4444,8 @@ Re-rates open foreign-currency AR (1510) and AP (2440) at the closing date's Rik
 - Idempotency-Key is mandatory.
 - Engine returns null if no open foreign-currency items exist: the operation succeeds with result.revaluation_entry_id=null.
 - as_of_date defaults to period_end if omitted.
-- The operation fails with FX_CLOSING_RATE_UNAVAILABLE and posts nothing while Riksbanken has not published the closing date's rate, or does not answer (error.details.missingRates names each currency and date): run it again, with a new Idempotency-Key, once it has. A weekend or a holiday takes the rate of the last Swedish bank day before it, and 31 December is never a bank day.
+- as_of_date must be over (Swedish date): on the day itself or before it the operation fails with FX_REVALUATION_DAY_NOT_OVER and posts nothing, since payments and invoices can still change what is revalued. error.details.first_day is the first day it can be run, with a new Idempotency-Key.
+- The operation fails with FX_CLOSING_RATE_UNAVAILABLE and posts nothing while the closing date's rate cannot be read from Riksbanken (error.details.missingRates names each currency and date): run it again, with a new Idempotency-Key, once it has. A weekend or a holiday takes the rate of the last Swedish bank day before it, and 31 December is never a bank day.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

@@ -108,7 +108,7 @@ import type {
   SequenceMismatch,
   TrialBalanceRow,
 } from '@/types'
-import { hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
+import { addDaysIso, hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
 import { fiscalPeriodNotFound, fiscalPeriodOrNull, requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
@@ -336,7 +336,7 @@ export async function validateYearEndReadiness(
   if (!hasEnded(period.period_end, todayIsoStockholm())) {
     blockers.push({
       code: 'PERIOD_NOT_ENDED',
-      message: 'Perioden kan inte stängas: slutdatumet har inte passerat ännu',
+      message: `Perioden kan inte stängas: slutdatumet har inte passerat ännu. Den kan stängas från och med ${addDaysIso(period.period_end, 1)}`,
     })
   }
 

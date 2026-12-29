@@ -6070,6 +6070,20 @@ const FX: Record<string, StructuredErrorEntry> = {
         'Retry once Riksbanken has published the closing-date rate. Do not run it for an earlier date instead: that posts the year\'s revaluation at another day\'s rate, and it must then be reversed before the close.',
     },
   },
+  // The thrown sentences name both days (RevaluationDayNotOverError).
+  FX_REVALUATION_DAY_NOT_OVER: {
+    httpStatus: 409,
+    message_sv:
+      'Valutaomvärderingen kan bokföras från och med dagen efter den dag den gäller. Till dess kan betalningar och fakturor ändra det som omvärderas. Ingenting har bokförts.',
+    message_en:
+      'A currency revaluation can be booked from the day after the day it values. Until then payments and invoices can change what is revalued. Nothing was booked.',
+    thrown_message_sv: true,
+    retryable: false,
+    remediation: {
+      description:
+        'Run it again on details.first_day or later (Swedish date). Do not run it for an earlier date instead: that posts the year\'s revaluation at another day\'s rate, and it must then be reversed before the close. The year-end close revalues by itself, so waiting for the close is enough.',
+    },
+  },
   FX_MONTHLY_REVALUATION_DISABLED: {
     httpStatus: 503,
     message_sv: 'Valutaomvärdering per månadsskifte är inte tillgänglig här ännu.',
