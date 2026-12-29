@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { usePublishNeedCount } from './need-count'
+import { usePublishNeedCount, usePublishNeedCountBasis } from './need-count'
 import { countThings, countUrgentThings } from './need-model'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -16,7 +16,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { GuidedSteps, HemCalm, hemHref, type HemView, type LeadAction, type NeedRow } from './att-gora-views'
 import { HemOverview, type HemConnects, type HemOverviewData } from './HemOverview'
-import { countRowSpecs } from './need-rows'
+import { countRowSpecs, needCountBasis } from './need-rows'
 import { isAwaitingAttestInList } from '@/lib/supplier-invoices/list-tabs'
 import type { SupplierInvoiceRow } from './StepItems'
 import { formatCurrency, formatDate } from '@/lib/utils'
@@ -625,18 +625,15 @@ export default function AttGoraSection({
   const attestSteps = [...attestRows, ...(companyAttest ?? []).filter((row) => !personAttestIds.has(row.supplier_invoice_id))]
   // The rows that are a count and a place to go (need-rows.ts decides which
   // exist, in which group and how much each counts); the words are added here.
-  const specs = new Map(
-    countRowSpecs({
-      counts,
-      inboxHref: worklist.inboxHref ?? LEGACY_INBOX_HREF,
-      invoiceSetRows: invoiceSetRows.length,
-      personAttestRows: attestSteps.length,
-      openQuestions,
-      bookingScreen,
-      toBook: worklist.toBook,
-      preparedBankRows,
-    }).map((spec) => [spec.key, spec]),
-  )
+  const countRowInput = {
+    inboxHref: worklist.inboxHref ?? LEGACY_INBOX_HREF,
+    invoiceSetRows: invoiceSetRows.length,
+    personAttestRows: attestSteps.length,
+    openQuestions,
+    bookingScreen,
+    preparedBankRows,
+  }
+  const specs = new Map(countRowSpecs({ ...countRowInput, counts, toBook: worklist.toBook }).map((spec) => [spec.key, spec]))
   // A step that is many things names them: its heading says how many of what
   // ("7 underlag att hantera"), its primary the action, the object and the
   // count ("Granska 7 underlag"), both templates filled from the count.
@@ -1338,7 +1335,10 @@ export default function AttGoraSection({
     ) : null
 
   // The sidebar's Hem row shows the number Hem counts (need-count.ts).
-  usePublishNeedCount(company?.id, countThings(rows))
+  const things = countThings(rows)
+  usePublishNeedCount(company?.id, things)
+  // And what else it was made of, so the menu can read it again once Hem is left.
+  usePublishNeedCountBasis(company?.id, needCountBasis(things, { counts, toBook: worklist.toBook, overdueInvoices }, countRowInput))
 
   return (
     <section aria-label={t('att_gora_title')}>
