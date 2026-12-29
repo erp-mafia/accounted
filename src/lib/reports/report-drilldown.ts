@@ -19,7 +19,7 @@ export interface DrilldownWindow {
 
 /**
  * The report's dimension filter: one SIE dimension number and its codes, one
- * or more (a report over several sums them). The huvudbok takes one.
+ * or more (a report over several sums them).
  */
 export interface DrilldownDimension {
   dimNo: string

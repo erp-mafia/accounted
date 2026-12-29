@@ -7,7 +7,7 @@ import {
 import { parseLedgerRowSort, type LedgerRowSort } from '@/lib/reports/general-ledger-rows'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { parseDimensionFilterParams } from '@/lib/reports/dimension-filter'
+import { parseDimensionSelectionParams } from '@/lib/reports/dimension-filter'
 import { parseReportDateRange, type DateRange } from '@/lib/reports/date-range'
 import { isAccountNumber, isIsoDateShaped } from '@/lib/invariants'
 import { isUuid } from '@/lib/invariants/uuid'
@@ -83,7 +83,7 @@ export const GET = withRouteContext(
       }
     }
 
-    const dimFilter = parseDimensionFilterParams(searchParams)
+    const dimFilter = parseDimensionSelectionParams(searchParams)
     if (!dimFilter.ok) {
       return NextResponse.json({ error: dimFilter.error }, { status: 400 })
     }

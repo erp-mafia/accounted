@@ -184,7 +184,7 @@ export interface DimensionFilterPartialView {
  * the bank line that paid them does not).
  */
 export function dimensionFilterPartialView(
-  dimensions: Record<string, string>,
+  dimensions: DimensionSelection,
   options: { scopedOpeningBalances?: boolean; balanceCheck?: boolean } = {},
 ): DimensionFilterPartialView {
   return {

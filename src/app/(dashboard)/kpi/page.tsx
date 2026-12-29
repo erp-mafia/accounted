@@ -267,7 +267,7 @@ export default function KpiPage() {
       {/* Renders nothing unless the company uses dimensions; when a value is
           picked it shows the partial-view chip the filtered reports carry.
           Several values are summed (a group of kostnadsställen). */}
-      <DimensionFilter value={dimensionFilter} onChange={setDimensionFilter} multiple />
+      <DimensionFilter value={dimensionFilter} onChange={setDimensionFilter} />
 
       {fyReady && !selectedPeriod && <EmptyNoFiscalYear />}
 

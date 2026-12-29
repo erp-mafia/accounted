@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
+import { MAX_DIMENSION_FILTER_CODES } from '@/lib/reports/dimension-filter'
 import { generateGeneralLedger } from '@/lib/reports/general-ledger'
 import { tools } from '../server'
 
@@ -35,7 +36,7 @@ const PERIOD_ROW = {
 }
 
 /** Registry fixtures matching dimension-tools.test.ts conventions. */
-function enqueueRegistry(enqueue: (r: { data?: unknown; error?: unknown }) => void) {
+function enqueueRegistry(enqueue: (r: { data?: unknown; error?: unknown }) => void, moreValues: unknown[] = []) {
   enqueue({ data: { dimensions_enabled: true }, error: null }) // company_settings
   enqueue({ data: null, error: null }) // ensure_company_dimensions rpc
   enqueue({
@@ -47,6 +48,7 @@ function enqueueRegistry(enqueue: (r: { data?: unknown; error?: unknown }) => vo
   enqueue({
     data: [
       { id: 'v1', dimension_id: 'dim-6', code: 'P001', name: 'Villa Almgren takrenovering', is_active: true, start_date: null, end_date: null },
+      ...moreValues,
     ],
     error: null,
   })
@@ -57,12 +59,17 @@ beforeEach(() => {
 })
 
 describe('report tools declare the dimensions filter arg', () => {
-  it('is present with string-map shape on all three tools', () => {
-    for (const tool of [trialBalance, incomeStatement, generalLedger]) {
+  it('is a map to one value on the trial balance and income statement, and to one or a list on the general ledger', () => {
+    const oneOrList = { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }
+    for (const [tool, value] of [
+      [trialBalance, { type: 'string' }],
+      [incomeStatement, { type: 'string' }],
+      [generalLedger, oneOrList],
+    ] as const) {
       const props = (tool.inputSchema as { properties: Record<string, { type?: string; additionalProperties?: unknown }> }).properties
       expect(props.dimensions, tool.name).toBeDefined()
       expect(props.dimensions.type, tool.name).toBe('object')
-      expect(props.dimensions.additionalProperties, tool.name).toEqual({ type: 'string' })
+      expect(props.dimensions.additionalProperties, tool.name).toEqual(value)
     }
   })
 
@@ -235,6 +242,63 @@ describe('gnubok_get_general_ledger: dimensions filter', () => {
     })
     expect(result.dimension_filter).toEqual({ '6': 'fritext-projekt' })
     // Disabled → no ensure RPC, no registry reads.
+    expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+})
+
+describe('gnubok_get_general_ledger: several values of a dimension', () => {
+  const OFFICE_MOVE = { id: 'v2', dimension_id: 'dim-6', code: 'P002', name: 'Kontorsflytt', is_active: true, start_date: null, end_date: null }
+
+  function setup() {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: PERIOD_ROW, error: null }) // period info
+    enqueueRegistry(enqueue, [OFFICE_MOVE])
+    mockGeneralLedger.mockResolvedValueOnce({ accounts: [] } as never)
+    const read = (dimensions: unknown) =>
+      generalLedger.execute({ period_id: 'fp-1', dimensions }, 'company-1', 'user-1', supabase as never) as Promise<{
+        dimension_filter?: Record<string, string | string[]>
+        dimension_resolutions?: Array<{ resolved_code: string; input: string }>
+      }>
+    return { supabase, read }
+  }
+
+  it('resolves each value of a list and reads the ledger of them together', async () => {
+    const { supabase, read } = setup()
+    const result = await read({ '6': ['P001', 'kontorsflytt'] })
+
+    expect(mockGeneralLedger).toHaveBeenCalledWith(supabase, 'company-1', 'fp-1', undefined, undefined, {
+      dimensions: { '6': ['P001', 'P002'] },
+    })
+    expect(result.dimension_filter).toEqual({ '6': ['P001', 'P002'] })
+    expect(result.dimension_resolutions).toMatchObject([{ input: 'kontorsflytt', resolved_code: 'P002' }])
+  })
+
+  it('reads a value named twice once, as that value alone', async () => {
+    const { supabase, read } = setup()
+    const result = await read({ '6': ['P002', 'Kontorsflytt'] })
+
+    expect(mockGeneralLedger).toHaveBeenCalledWith(supabase, 'company-1', 'fp-1', undefined, undefined, {
+      dimensions: { '6': 'P002' },
+    })
+    expect(result.dimension_filter).toEqual({ '6': 'P002' })
+  })
+
+  it('refuses the whole list when one value is unknown', async () => {
+    const { read } = setup()
+    await expect(read({ '6': ['P001', 'Bryggeriet ombyggnad'] })).rejects.toThrow(/Okänt projekt[\s\S]*gnubok_create_dimension_value/)
+    expect(mockGeneralLedger).not.toHaveBeenCalled()
+  })
+
+  // Never read as no filter, which is the whole company's ledger.
+  it.each([
+    ['an empty list', { '6': [] }],
+    ['a blank value', { '6': ['P001', ' '] }],
+    ['more values than a report takes', { '6': Array.from({ length: MAX_DIMENSION_FILTER_CODES + 1 }, (_, i) => `P${i}`) }],
+    ['more combinations than a report takes', { '1': ['A', 'B'], '6': ['1', '2', '3', '4', '5', '6'] }],
+  ])('refuses %s', async (_label, dimensions) => {
+    const { supabase, read } = setup()
+    await expect(read(dimensions)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    expect(mockGeneralLedger).not.toHaveBeenCalled()
     expect(supabase.rpc).not.toHaveBeenCalled()
   })
 })
