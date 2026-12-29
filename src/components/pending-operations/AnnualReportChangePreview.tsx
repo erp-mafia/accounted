@@ -61,13 +61,17 @@ export function AnnualReportChangePreview({ data, detail = false }: { data: Reco
   const content = (row: AnnualReportChangeRow): ReactNode => {
     const after = say(row, row.after)
     if (row.renewed) return t('confirmed_again')
-    if (row.unchanged) return row.after === null ? t('unchanged') : t('unchanged_value', { value: after })
+    if (row.unchanged) {
+      if (row.after === null) return t('unchanged')
+      const same = t('unchanged_value', { value: after })
+      return isLongText(row.after) ? <LongText detail={detail} as="span">{same}</LongText> : same
+    }
     if (!('before' in row)) return isLongText(row.after) ? <LongText detail={detail}>{after}</LongText> : after
     const before = say(row, row.before)
     if (!isLongText(row.before) && !isLongText(row.after)) return <ValueChange before={before} after={after} />
     return (
       <span className="block space-y-1 text-left">
-        <LongText detail={detail} removed>{before}</LongText>
+        <LongText detail={detail} as="del">{before}</LongText>
         <LongText detail={detail}>{after}</LongText>
       </span>
     )
@@ -112,12 +116,17 @@ export function AnnualReportChangePreview({ data, detail = false }: { data: Reco
 }
 
 /** A text as it is written, line breaks included. Outside the review panel a long one scrolls in its place: it is never cut. */
-function LongText({ children, detail, removed = false }: { children: string; detail: boolean; removed?: boolean }) {
-  const className = cn('block whitespace-pre-wrap', removed ? 'text-muted-foreground' : 'no-underline', !detail && 'max-h-48 overflow-y-auto')
+function LongText({ children, detail, as: Tag = 'ins' }: { children: string; detail: boolean; as?: 'ins' | 'del' | 'span' }) {
+  const className = cn(
+    'block whitespace-pre-wrap text-left',
+    Tag === 'del' && 'text-muted-foreground',
+    Tag === 'ins' && 'no-underline',
+    !detail && 'max-h-48 overflow-y-auto',
+  )
   const focus = detail ? {} : { tabIndex: 0 }
-  return removed ? (
-    <del className={className} {...focus}>{children}</del>
-  ) : (
-    <ins className={className} {...focus}>{children}</ins>
+  return (
+    <Tag className={className} {...focus}>
+      {children}
+    </Tag>
   )
 }

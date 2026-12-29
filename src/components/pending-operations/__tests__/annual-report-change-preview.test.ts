@@ -159,6 +159,15 @@ describe('the approval card of an edit of the årsredovisning', () => {
     expect(await narrativeCard({ agm_date: '2026-10-01' }, { agm_date: '2026-10-01' })).toContain('2026-10-01 (oförändrat)')
   })
 
+  it('keeps the lines of a long text that is sent as it is stored', () => {
+    const description = 'Bolaget säljer cyklar.\nVerkstaden öppnade i mars.'
+    const rows = [{ field: 'description', before: description, after: description, unchanged: true }]
+    const op = { operation_type: 'update_arsredovisning_narrative', preview_data: { change_rows: rows } }
+    expect(renderToStaticMarkup(createElement(OperationPreview, { op }))).toMatch(
+      /<span class="[^"]*whitespace-pre-wrap[^"]*"[^>]*>Bolaget säljer cyklar\.\nVerkstaden öppnade i mars\. \(oförändrat\)<\/span>/,
+    )
+  })
+
   it('tells a blank text, which prints nothing, from no text, which the report fills in', async () => {
     const html = await narrativeCard(
       { description: 'Handel med cyklar.' },
