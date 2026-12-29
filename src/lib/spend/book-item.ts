@@ -10,7 +10,9 @@ import { BookkeepingDatabaseError, isBookkeepingError } from '@/lib/bookkeeping/
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { roundOre, sumOre } from '@/lib/money'
+import { previewWarnings } from '@/lib/operations/preview-warnings-note'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { mappingVersion } from '@/lib/posting/mapping-version'
 import { postedDespiteCommitError } from '@/lib/posting/commit-recovery'
@@ -23,7 +25,10 @@ import {
   evaluateSpendExpense,
   spendItemDescription,
   spendItemNotes,
+  spendPersonbilVatWarning,
+  spendPersonbilVatWarningOfSeveral,
   spendRepresentationJson,
+  type SpendReason,
   type SpendRepresentationPlan,
 } from './evaluate'
 import { loadSpendCompanyContext } from './master-data'
@@ -51,6 +56,23 @@ import { SPEND_ITEM_SUMMARY_COLUMNS, normalizeItemSummary, type SpendConnectionR
  * that it is a meal at a representation (representation_participants,
  * confirm_representation_meal), which a batch never gives.
  */
+
+export interface BookSpendOptions {
+  dryRun?: boolean
+  /**
+   * More than half the VAT on leasing or hiring a personbil (the review
+   * reason personbil_vat): Kortköp asks the person, and it waits like any
+   * other question. An agent or an integration has nobody at the click (the
+   * operations in lib/operations/spend.ts): it books, and the dry run and the
+   * answer carry the warning.
+   */
+  personbilVatAsWarning?: boolean
+}
+
+/** Whether an expense waits for a look only over the question the caller is told as a warning instead. */
+function asksOnlyPersonbilVat(reasons: readonly Pick<SpendReason, 'code'>[]): boolean {
+  return reasons.length > 0 && reasons.every((reason) => reason.code === 'personbil_vat')
+}
 
 export interface BookSpendItemInput {
   item_id: string
@@ -227,7 +249,7 @@ export function spendItemBusinessEvent(item: SpendItemRow, deductibleVat: number
 export async function bookSpendItem(
   ctx: OperationContext,
   input: BookSpendItemInput,
-  options: { dryRun?: boolean } = {},
+  options: BookSpendOptions = {},
 ): Promise<OperationOutcome<BookSpendItemResult>> {
   const { supabase, companyId, userId, log } = ctx
   const loaded = await loadItem(ctx, input.item_id)
@@ -264,7 +286,9 @@ export async function bookSpendItem(
     return { ok: false, code: 'SPEND_ITEM_NEEDS_REVIEW', details: { reasons: evaluation.reasons } }
   }
   if (evaluation.status === 'no_entry') return { ok: false, code: 'SPEND_ITEM_NOT_BOOKABLE', details: { status: 'no_entry' } }
-  if (evaluation.status === 'review' && !input.acknowledge_review) {
+  const personbilVat = options.personbilVatAsWarning ? spendPersonbilVatWarning(item.expense, company.vatRegistered) : null
+  const waits = evaluation.status === 'review' && !(options.personbilVatAsWarning && asksOnlyPersonbilVat(evaluation.reasons))
+  if (waits && !input.acknowledge_review) {
     return { ok: false, code: 'SPEND_ITEM_NEEDS_REVIEW', details: { reasons: evaluation.reasons } }
   }
   if (input.debit_account && !isBookableAccount(input.debit_account)) {
@@ -341,11 +365,12 @@ export async function bookSpendItem(
         provider_name: connection.provider_name,
         raw_sha256: item.raw_sha256,
         lines_sha256: linesSha256,
-        acknowledged_reasons: evaluation.status === 'review' ? evaluation.reasons : [],
+        acknowledged_reasons: waits ? evaluation.reasons : [],
         receipts: item.document_ids.length,
         // Representation: the head count and the part of the VAT deducted, as the approver confirms them.
         ...(plan.representation ? { representation: spendRepresentationJson(plan.representation) } : {}),
         journal_entry: toEntryPreview(entryInput),
+        ...(personbilVat ? { warnings: [personbilVat] } : {}),
       },
     }
   }
@@ -451,7 +476,7 @@ export async function bookSpendItem(
   if (markError) log.error('spend item booked mark failed; the verifikat link stands', markError, { itemId: item.id, entryId })
 
   const linked = await linkReceipts(ctx, item, entryId)
-  const warnings: OperationWarning[] = []
+  const warnings: OperationWarning[] = personbilVat ? [personbilVat] : []
   if (linked < item.document_ids.length) {
     warnings.push({
       code: 'SPEND_ITEM_RECEIPT_NOT_LINKED',
@@ -474,11 +499,19 @@ export async function bookSpendItem(
   }
 }
 
+/** A batch says each kind of warning once, a personbil's VAT for all its expenses together; every expense names its own by code. */
+function saidOnce(warnings: readonly OperationWarning[]): OperationWarning[] {
+  const personbilVat = spendPersonbilVatWarningOfSeveral(warnings.filter((warning): warning is VoucherWarning => warning.code === 'PERSONBIL_VAT_ABOVE_HALF'))
+  const first = new Map<string, OperationWarning>()
+  for (const warning of warnings) if (!first.has(warning.code)) first.set(warning.code, warning)
+  return [...first.values()].map((warning) => (personbilVat && warning.code === personbilVat.code ? personbilVat : warning))
+}
+
 /** The most expenses one batch books. */
 export const SPEND_BOOK_BATCH_MAX = 50
 
 export interface BookSpendItemsResult {
-  /** `warnings`: the codes of what the booking of that expense left for a person (a receipt that could not be linked). */
+  /** `warnings`: the codes of what the booking of that expense left for a person (a receipt that could not be linked, a personbil's VAT in full). */
   booked: Array<{ item_id: string; warnings?: string[] } & BookSpendItemResult>
   failed: Array<{ item_id: string; code: string }>
 }
@@ -498,7 +531,7 @@ export interface BookSpendItemsResult {
 export async function bookSpendItems(
   ctx: OperationContext,
   input: { item_ids: string[]; expected_raw_sha256?: Record<string, string>; expected_lines_sha256?: Record<string, string> },
-  options: { dryRun?: boolean } = {},
+  options: BookSpendOptions = {},
 ): Promise<OperationOutcome<BookSpendItemsResult>> {
   // Postgres compares uuids case-blind and answers in lowercase; an object
   // key does not, so ids and pin keys are read in lowercase: an unchanged
@@ -512,7 +545,7 @@ export async function bookSpendItems(
   const ids = [...new Set(input.item_ids.map((id) => id.toLowerCase()))].slice(0, SPEND_BOOK_BATCH_MAX)
   const { data, error } = await ctx.supabase
     .from('spend_items')
-    .select('id, status, amount, journal_entry_id')
+    .select('id, status, reasons, amount, journal_entry_id')
     .eq('company_id', ctx.companyId)
     .in('id', ids)
   // A failed read is not "none ready": the person would be told every expense waits for a look.
@@ -520,8 +553,12 @@ export async function bookSpendItems(
     ctx.log.error('spend batch lookup failed', error, { count: ids.length })
     return { ok: false, code: 'SPEND_READ_FAILED' }
   }
-  const rows = (data ?? []) as Array<{ id: string; status: string; amount: number | string; journal_entry_id: string | null }>
-  const ready = rows.filter((row) => row.status === 'ready' && !row.journal_entry_id)
+  const rows = (data ?? []) as Array<{ id: string; status: string; reasons: SpendReason[] | null; amount: number | string; journal_entry_id: string | null }>
+  const ready = rows.filter(
+    (row) =>
+      !row.journal_entry_id &&
+      (row.status === 'ready' || (row.status === 'review' && options.personbilVatAsWarning === true && asksOnlyPersonbilVat(row.reasons ?? []))),
+  )
   const skipped = ids.filter((id) => !ready.some((row) => row.id === id))
   // An expense the approver was not shown never books from a pinned batch.
   const unpinned = pinned ? ready.filter((row) => pinned[row.id] === undefined) : []
@@ -537,12 +574,13 @@ export async function bookSpendItems(
     // entry names the version it previews, for the approval to pin. An
     // expense the live checks refuse now (a period locked since it arrived)
     // is named in `refused` with its code, never priced or pinned.
-    const previews: Array<{ item_id: string; total_debit: number; raw_sha256: string; lines_sha256: string }> = []
+    const previews: Array<{ item_id: string; total_debit: number; raw_sha256: string; lines_sha256: string; warnings?: string[] }> = []
+    const said: OperationWarning[] = []
     const refused: Array<{ item_id: string; code: string }> = []
     for (const row of bookable) {
       let preview: OperationOutcome<BookSpendItemResult>
       try {
-        preview = await bookSpendItem(ctx, single(row.id), { dryRun: true })
+        preview = await bookSpendItem(ctx, single(row.id), { ...options, dryRun: true })
       } catch (err) {
         // As in the live loop: one expense that cannot be read is reported, the rest are previewed.
         ctx.log.error('spend batch preview of one expense failed', err as Error, { itemId: row.id })
@@ -551,12 +589,15 @@ export async function bookSpendItems(
       }
       if (preview.ok && preview.dryRun) {
         const entry = preview.preview.journal_entry as { total_debit?: number } | undefined
+        const warnings = previewWarnings(preview.preview)
         previews.push({
           item_id: row.id,
           total_debit: entry?.total_debit ?? 0,
           raw_sha256: String(preview.preview.raw_sha256),
           lines_sha256: String(preview.preview.lines_sha256),
+          ...(warnings.length > 0 ? { warnings: warnings.map((warning) => warning.code) } : {}),
         })
+        said.push(...warnings)
       } else if (!preview.ok) {
         refused.push({ item_id: row.id, code: preview.code })
       }
@@ -565,7 +606,14 @@ export async function bookSpendItems(
     return {
       ok: true,
       dryRun: true,
-      preview: { item_ids: previews.map((p) => p.item_id), skipped, refused, total_debit: totalDebit, entries: previews },
+      preview: {
+        item_ids: previews.map((p) => p.item_id),
+        skipped,
+        refused,
+        total_debit: totalDebit,
+        entries: previews,
+        ...(said.length > 0 ? { warnings: saidOnce(said) } : {}),
+      },
     }
   }
   const result: BookSpendItemsResult = {
@@ -579,7 +627,7 @@ export async function bookSpendItems(
   for (const row of bookable) {
     let outcome: OperationOutcome<BookSpendItemResult>
     try {
-      outcome = await bookSpendItem(ctx, single(row.id))
+      outcome = await bookSpendItem(ctx, single(row.id), options)
     } catch (err) {
       // One expense that cannot be read or booked is reported; the rest still book.
       ctx.log.error('spend batch booking of one expense failed', err as Error, { itemId: row.id })
@@ -590,10 +638,8 @@ export async function bookSpendItems(
       // A voucher whose receipt could not be linked stays booked, and says so with its expense.
       const codes = (outcome.warnings ?? []).map((warning) => warning.code)
       result.booked.push({ item_id: row.id, ...outcome.data, ...(codes.length > 0 ? { warnings: codes } : {}) })
-      for (const warning of outcome.warnings ?? []) {
-        if (!warnings.some((w) => w.code === warning.code)) warnings.push(warning)
-      }
+      warnings.push(...(outcome.warnings ?? []))
     } else if (!outcome.ok) result.failed.push({ item_id: row.id, code: outcome.code })
   }
-  return { ok: true, created: result.booked.length > 0, data: result, ...(warnings.length > 0 ? { warnings } : {}) }
+  return { ok: true, created: result.booked.length > 0, data: result, ...(warnings.length > 0 ? { warnings: saidOnce(warnings) } : {}) }
 }

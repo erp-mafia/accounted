@@ -25715,6 +25715,7 @@
     "reason_reverse_charge_not_registered": "Utgiften har omvänd moms och företaget är inte momsregistrerat, så det drar inte av någon ingående moms. Det bokförs inte härifrån: bokför utgiften som ett verifikat.",
     "reason_foreign_merchant_domestic_vat": "Säljaren finns i {country} men raden har svensk moms. Utländsk moms dras aldrig av i Sverige: kontrollera momskoden.",
     "reason_vat_amount_mismatch": "Angiven moms {stated} stämmer inte med momssatsen, som ger {expected}. Förslaget använder den angivna momsen: kontrollera den mot kvittot.",
+    "reason_personbil_vat": "Mer än hälften av momsen dras av på leasing eller hyra av personbil på {accounts} (ingående moms {vat}). {rule} Ska bara hälften dras av: bokför utgiften som ett verifikat och koppla det hit.",
     "reason_payroll_related": "Milersättning och traktamente hör till lönen: kontrollera beloppet mot de skattefria nivåerna innan du bokför, eller betala ut det via lönen.",
     "reason_counter_account_needed": "Ett privat köp eller ett kontantuttag bokförs inte som kostnad. Välj kontot som ska debiteras nedan.",
     "reason_wallet_account_differs": "Plattformen anger kortkontot som {provider}, men i inställningarna står {settings}. Förslaget använder {settings}.",
