@@ -599,16 +599,20 @@ function parseTransactionLine(
  * otherwise share the single key "0".
  */
 export function formatVoucherRef(
-  voucher: { series: string; number: number; numberOmitted?: boolean; numberRepeated?: boolean },
+  voucher: Pick<SIEVoucher, 'series' | 'number' | 'numberText' | 'numberOmitted' | 'numberRepeated'>,
   ordinal: number
 ): string {
   const series = voucher.series.trim()
   if (voucher.numberOmitted) return `${series}#${ordinal}`
   // A repeated number names its source voucher and stays unique: "A762#909".
-  return voucher.numberRepeated ? `${series}${voucher.number}#${ordinal}` : `${series}${voucher.number}`
+  const named = `${series}${voucher.numberText ?? voucher.number}`
+  return voucher.numberRepeated ? `${named}#${ordinal}` : named
 }
 
-/** How many repeated voucher numbers the preview warning names. */
+/** The largest number journal_entries.source_voucher_number holds. */
+export const MAX_SOURCE_VOUCHER_NUMBER = 2_147_483_647
+
+/** How many voucher numbers a preview warning names. */
 const REPEATED_REFS_NAMED = 10
 
 /**
@@ -625,31 +629,66 @@ const REPEATED_REFS_NAMED = 10
  * number there, and no other voucher's number moves. Only vouchers
  * with a series: without one there is no source key to collide. The order of
  * a file without repeats is untouched.
+ *
+ * A number the books cannot hold (`numberText`) is no source key either. Where
+ * the series rises through the file, its vouchers hold the numbers missing
+ * between them, and 31A keeps its place only when it fits there as number 31.
+ * Otherwise, and for a number that is not digits and a letter (2026-001), it
+ * goes last as a repeat does: in place it would take the next voucher's number.
+ * In a series out of order, and without a series, nothing is held and each
+ * voucher takes the next number in file order. There it stays, as one of them.
  */
 export function moveRepeatedVoucherNumbersLast(vouchers: SIEVoucher[]): string[] {
   const seen = new Set<string>()
-  const kept: SIEVoucher[] = []
-  const repeated: SIEVoucher[] = []
-  for (const voucher of vouchers) {
+  const last = new Map<string, number>()
+  const outOfOrder = new Set<string>()
+  const repeats = vouchers.map((voucher) => {
     const series = voucher.series.trim()
-    if (voucher.numberOmitted || !series) {
-      kept.push(voucher)
-      continue
+    if (voucher.numberOmitted || !series) return false
+    const key = `${series}\n${voucher.numberText ?? voucher.number}`
+    if (seen.has(key)) return true
+    seen.add(key)
+    if (voucher.numberText === undefined) {
+      if (voucher.number <= (last.get(series) ?? -Infinity)) outOfOrder.add(series)
+      last.set(series, voucher.number)
     }
-    const key = `${series}\u0000${voucher.number}`
-    if (seen.has(key)) {
-      repeated.push({ ...voucher, numberRepeated: true })
-    } else {
-      seen.add(key)
-      kept.push(voucher)
-    }
+    return false
+  })
+
+  // The next number of the same series that the books can hold, per voucher.
+  const upcoming = new Map<string, number>()
+  const next = new Array<number>(vouchers.length)
+  for (let i = vouchers.length - 1; i >= 0; i--) {
+    const voucher = vouchers[i]
+    const series = voucher.series.trim()
+    next[i] = upcoming.get(series) ?? MAX_SOURCE_VOUCHER_NUMBER + 1
+    if (!repeats[i] && !voucher.numberOmitted && voucher.numberText === undefined) upcoming.set(series, voucher.number)
   }
-  if (repeated.length === 0) return []
+
+  last.clear()
+  const kept: SIEVoucher[] = []
+  const again: SIEVoucher[] = []
+  const unplaced: SIEVoucher[] = []
+  vouchers.forEach((voucher, i) => {
+    const series = voucher.series.trim()
+    const numbered = !voucher.numberOmitted && series !== ''
+    const fits = voucher.numberText === undefined || !numbered || outOfOrder.has(series) ||
+      (/^\d+\p{L}$/u.test(voucher.numberText) && voucher.number > (last.get(series) ?? -Infinity) && voucher.number < next[i])
+    if (repeats[i] || !fits) {
+      ;(voucher.numberText === undefined ? again : unplaced).push({ ...voucher, numberRepeated: true })
+      return
+    }
+    if (numbered) last.set(series, voucher.number)
+    kept.push(voucher)
+  })
+  if (again.length + unplaced.length === 0) return []
+  const twice = vouchers.filter((_, i) => repeats[i]).map((voucher) => `${voucher.series.trim()}${voucher.numberText ?? voucher.number}`)
   // In place, without spreading: a file can hold tens of thousands of vouchers.
   vouchers.length = 0
   for (const voucher of kept) vouchers.push(voucher)
-  for (const voucher of repeated) vouchers.push(voucher)
-  return repeated.map((voucher) => `${voucher.series.trim()}${voucher.number}`)
+  for (const voucher of again) vouchers.push(voucher)
+  for (const voucher of unplaced) vouchers.push(voucher)
+  return twice
 }
 
 /** The most numbers the writer holds empty before one voucher (write_sie_job_entries: numberGap.count, five digits). */
@@ -1087,10 +1126,13 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           // other payroll/POS exports write `#VER "" "" 20240115 "text"`.
           // A blank number is therefore data, not a defect; `numberOmitted`
           // marks it so nothing downstream mistakes the placeholder 0 for a
-          // real source number. A non-empty token that is not a number stays
-          // an error, and the date stays compulsory.
+          // real source number. SIE gives a number no format, and some programs
+          // write 31A or 2026-001: read as 31, it took the number of another
+          // voucher. It is kept as `numberText`. A non-empty token without a
+          // leading digit stays an error, and the date stays compulsory.
           const sourceNumber = parseStringField(fields[2])
           const number = sourceNumber === '' ? 0 : parseInt(sourceNumber, 10)
+          const holdsNumber = sourceNumber === '' || (/^-?\d+$/.test(sourceNumber.trim()) && Math.abs(number) <= MAX_SOURCE_VOUCHER_NUMBER)
           const date = parseSIEDate(parseStringField(fields[3]))
           const description = parseStringField(fields[4])
 
@@ -1099,6 +1141,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
               series,
               number,
               ...(sourceNumber === '' ? {numberOmitted:true} : {}),
+              ...(holdsNumber ? {} : { numberText: sourceNumber.trim() }),
               date,
               description: description || '',
               lines: [],
@@ -1281,6 +1324,24 @@ export function parseSIEFile(content: string): ParsedSIEFile {
   if (jumps.length > REPEATED_REFS_NAMED) {
     addIssue(issues, 'warning', 0,
       `Verifikationsnumren hoppar för långt på ${jumps.length - REPEATED_REFS_NAMED} ställen till (${jumps.length} totalt). Även där numreras serien vidare utan tomma nummer.`, 'VER')
+  }
+
+  const withText = vouchers.filter((voucher) => voucher.numberText !== undefined)
+  if (withText.length > 0) {
+    const list = (some: SIEVoucher[]) => some.slice(0, REPEATED_REFS_NAMED).map((voucher) => `${voucher.series.trim()}${voucher.numberText}`).join(', ') +
+      (some.length > REPEATED_REFS_NAMED ? ` med flera (${some.length} totalt)` : '')
+    const last = withText.filter((voucher) => voucher.numberRepeated)
+    addIssue(
+      issues,
+      'warning',
+      0,
+      `Filen har verifikationsnummer som inte kan sparas som nummer: ${list(withText)}. Numret skrivs i verifikationens text. ` +
+        (last.length === 0 ? '' : last.length === withText.length
+          ? 'De bokförs sist i sin serie, och ingen annan verifikations nummer flyttas. '
+          : `Sist i sin serie bokförs ${list(last)}. Ingen annan verifikations nummer flyttas. `) +
+        'När en fil läggs till i ett redan importerat år jämförs de på datum, konton och belopp.',
+      'VER'
+    )
   }
 
   for (const accountNumber of referencedAccounts) {

@@ -308,7 +308,7 @@ describe('proposeMailedSIEFile: what it refuses, in Swedish', () => {
 
   it('a number the books cannot hold or recognise again', async () => {
     const long = ver('20260310001', '20260310', 'Dagskassa', [['1910', '10.00'], ['3001', '-10.00']])
-    expect(await refusal(books(), register([long]))).toContain('fler än nio siffror')
+    expect(await refusal(books(), register([long]))).toContain('för stora för att läsas in från ett mejl: Z20260310001')
     const far = ver('20260310', '20260310', 'Dagskassa', [['1910', '10.00'], ['3001', '-10.00']])
     expect(await refusal(books({ holds: null }), register([DAY, far]))).toContain('ligger för långt ifrån varandra')
   })

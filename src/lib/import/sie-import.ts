@@ -863,14 +863,15 @@ export async function resolveAccumulatingDimensions(
 /**
  * The series and number a voucher had in the source, as its entry keeps them.
  * A repeated number (moveRepeatedVoucherNumbersLast) is no source key: the
- * earlier voucher holds it in journal_import_source_owned_idx.
+ * earlier voucher holds it in journal_import_source_owned_idx. Nor is a number
+ * the column cannot hold (numberText).
  */
 export function sourceVoucherKey(
-  voucher: Pick<SIEVoucher, 'series' | 'number' | 'numberOmitted' | 'numberRepeated'>,
+  voucher: Pick<SIEVoucher, 'series' | 'number' | 'numberText' | 'numberOmitted' | 'numberRepeated'>,
 ): Pick<SIEPreparedEntry, 'sourceSeries' | 'sourceNumber'> {
   return {
     sourceSeries: voucher.series && voucher.series.trim() ? voucher.series.trim() : null,
-    sourceNumber: !voucher.numberOmitted && !voucher.numberRepeated && Number.isFinite(voucher.number) ? voucher.number : null,
+    sourceNumber: !voucher.numberOmitted && !voucher.numberRepeated && voucher.numberText === undefined && Number.isFinite(voucher.number) ? voucher.number : null,
   }
 }
 
@@ -1229,10 +1230,15 @@ export function prepareSIEVouchers(
       series: resolvedSeries,
       ...(held ? { numberGap: { count: held.count, explanation: numberGapExplanation(held) } } : {}),
       date: voucherDateStr,
-      // A repeat carries no source number, so its text names the source voucher.
-      description: voucher.numberRepeated
-        ? `${voucher.description || 'Import'} (${sourceSeries ?? ''}${voucher.number} i filen, numret upprepas)`
-        : voucher.description || `Import: ${voucherId}`,
+      // Without a source number the text names the source voucher. "<text> · <note>"
+      // keeps the note out of the counterparty's name (lib/parties/ledger-key.ts).
+      description: voucher.numberText !== undefined
+        ? voucher.description
+          ? `${voucher.description} · ${sourceSeries ?? ''}${voucher.numberText} i filen`
+          : `Import: ${sourceSeries ?? ''}${voucher.numberText}`
+        : voucher.numberRepeated
+          ? `${voucher.description || 'Import'} (${sourceSeries ?? ''}${voucher.number} i filen, numret upprepas)`
+          : voucher.description || `Import: ${voucherId}`,
       sourceSeries,
       sourceNumber,
       sourceType: isLikelyOpeningBalance ? 'opening_balance' : 'import',

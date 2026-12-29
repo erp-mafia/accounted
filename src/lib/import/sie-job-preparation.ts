@@ -45,7 +45,9 @@ export interface PreparedSummary {
 interface Snapshot { parsed: ParsedSIEFile; voucherGroups: number; hasCurrentYearIb: boolean; sourceSeries: string[];
   metadataGroups:number; artifactWarning?:string; openingBalanceVoucherCandidate?:boolean
   /** seriesNumberedInOrder over the whole file; absent in a snapshot sealed before it, which holds no missing number. */
-  numberedInOrder?:string[] }
+  numberedInOrder?:string[]
+  /** The file has a numberText voucher. A snapshot half saved before those got a place of their own lacks it, so its root differs and it is refused. */
+  numberTexts?:true }
 interface PreparationTotals {
   entries:number; movements:Array<[string,number]>; skippedSample:VoucherPreparation['skippedDetails']
   openingEntries?:number
@@ -244,7 +246,8 @@ async function snapshotSource(supabase: SupabaseClient, job: SIEPreparationJob, 
     metadataGroups:metadata.length,artifactWarning:artifactScan.flagged ? formatSieArtifactWarning(artifactScan) : undefined,
     sourceSeries:[...new Set(parsed.vouchers.map(v => v.series || input.options.voucherSeries || 'B'))],
     hasCurrentYearIb: getEffectiveOpeningBalances(parsed).balances.length > 0,
-    numberedInOrder: seriesNumberedInOrder(parsed.vouchers) }
+    numberedInOrder: seriesNumberedInOrder(parsed.vouchers),
+    ...(parsed.vouchers.some((voucher) => voucher.numberText !== undefined) ? { numberTexts: true as const } : {}) }
   // Save the effective set as well: the global OB-voucher check must not be
   // repeated on a subset of the file during mapping/finalization.
   const effective = getEffectiveOpeningBalances(parsed)
