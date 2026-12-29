@@ -46,6 +46,17 @@ export function vatReturnToSignHref(taxPeriod: string): string {
   return `/reports/vat-declaration?sign=${encodeURIComponent(taxPeriod)}`
 }
 
+/**
+ * The Moms page on the period a deadline names (?tax_period=2026-Q4, the
+ * deadline's own label), also while that period still runs. Without a label
+ * it reads, the page opens on the period it finds itself.
+ */
+export function vatPeriodHref(taxPeriod: string | null): string {
+  return vatReturnToSignFrom(taxPeriod) && taxPeriod
+    ? `/reports/vat-declaration?tax_period=${encodeURIComponent(taxPeriod)}`
+    : '/reports/vat-declaration'
+}
+
 /** The period such an address names, or null. */
 export function vatReturnToSignFrom(sign: string | null): VatPeriodSelection | null {
   const named = vatFilingPeriodFromTaxPeriod(sign)

@@ -6,9 +6,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { BankStateLine } from '@/components/bank-feed/BankStateLine'
-import { BankTiles } from '@/components/bank-feed/BankTiles'
-import { chosenBankOptions, useBankConnectFlow } from '@/components/bank-feed/use-bank-connect-flow'
-import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
+import { ConnectBankTiles } from '@/components/bank-feed/ConnectBankTiles'
 import { Button } from '@/components/ui/button'
 import { DrawnCheck } from '@/components/ui/done-chip'
 import { useBookingScreenEnabled } from '@/contexts/CompanyContext'
@@ -147,7 +145,7 @@ export function HemFirstThing({
     primary = goesOn ? (
       link(unfinishedBankHref(unfinished, bankHref), tBankState(`action_${unfinished.kind}`), 'default')
     ) : (
-      <ConnectBankTiles href={bankHref} />
+      <ConnectBankTiles href={bankHref} className="mb-2 max-w-[520px] grid-cols-2 sm:grid-cols-3" />
     )
     // The line of a refused or abandoned attempt offers the file itself.
     if (!unfinished || goesOn) second = link(bankFileHref, t('first_thing_connect_file'), 'link')
@@ -281,46 +279,6 @@ export function HemFirstThing({
     <>
       {block}
       {moveReceipt && moveOpen && <HemMoveReceipt receipt={moveReceipt} companyId={companyId} />}
-    </>
-  )
-}
-
-/** The bank dialog, loaded when it is first opened. */
-const BankConnectDialog = dynamic(() => import('@/components/bank-feed/BankConnectDialog').then((mod) => mod.BankConnectDialog), { ssr: false })
-
-/**
- * "Koppla banken" as the banks companies here connect most, one tile each
- * (POPULAR_BANKS), and "Annan bank" for the rest. Where the company's bank is
- * connected through the BankID dialog, a tile opens that dialog right here
- * with its bank already chosen, at its BankID when nothing else is left to
- * choose (chosenBankOptions; Annan bank opens it at the list), and once it
- * closes the page reads the company again (the first thing is then the next
- * one, or the block says where the connection stopped). Elsewhere, and until
- * that is known, each tile is the link to where a bank is connected. A bank
- * that signs on its own page comes back to the bank settings, which take the
- * dialog up again.
- */
-function ConnectBankTiles({ href }: { href: string }) {
-  const t = useTranslations('dashboard')
-  const router = useRouter()
-  const openPayments = useOpenPaymentsAvailability()
-  const bankFlow = useBankConnectFlow('banking')
-  const inPlace = openPayments.status === 'available'
-
-  return (
-    <>
-      <BankTiles
-        label={t('first_thing_connect_action')}
-        bankLabel={(bank) => t('first_thing_connect_bank', { bank: bank.name })}
-        otherLabel={t('first_thing_connect_other')}
-        onPick={inPlace ? (bank) => (bank ? bankFlow.open('new', chosenBankOptions(bank, openPayments.banks)) : bankFlow.open('new')) : undefined}
-        href={href}
-        className="mb-2 max-w-[520px] grid-cols-2 sm:grid-cols-3"
-      />
-      {bankFlow.isOpen ? (
-        // The dialog shows its own last step first: the page is read again when it has closed.
-        <BankConnectDialog flow={bankFlow} onClosed={() => router.refresh()} />
-      ) : null}
     </>
   )
 }

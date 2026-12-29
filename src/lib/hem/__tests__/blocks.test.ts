@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultHemBlocks, HEM_BLOCK_IDS, hemBlockRows, moveHemBlock, shownHemBlocks, storedHemBlocks, toggleHemBlock } from '../blocks'
+import { defaultHemBlocks, HEM_BLOCK_IDS, hemBlockRows, moveHemBlock, shownHemBlocks, storedHemBlocks, toggleHemBlock, waitingHemBlocks } from '../blocks'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
 
@@ -48,5 +48,15 @@ describe('hemBlockRows', () => {
     expect(widths(['deadlines', 'bank', 'tax_account', 'vat', 'payables'])).toEqual(['full', 'full', 'half', 'half', 'full'])
     expect(widths(['deadlines'])).toEqual(['full'])
     expect(widths([])).toEqual([])
+  })
+})
+
+describe('waitingHemBlocks', () => {
+  it('holds back the blocks nothing fills yet, and none that has something to show', () => {
+    expect(waitingHemBlocks({ bank: false, books: false, skatteverket: false })).toEqual(['bank', 'result', 'tax_account'])
+    expect(waitingHemBlocks({ bank: true, books: false, skatteverket: false })).toEqual(['result', 'tax_account'])
+    // Imported books hold the bank account's money too.
+    expect(waitingHemBlocks({ bank: false, books: true, skatteverket: false })).toEqual(['tax_account'])
+    expect(waitingHemBlocks({ bank: true, books: true, skatteverket: true })).toEqual([])
   })
 })

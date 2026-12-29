@@ -57,7 +57,7 @@ import { readNextStepFacts as readSharedNextStepFacts } from '@/lib/worklist/nex
 import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
 import { isHemNextStepEnabled } from '@/lib/env/hem-next-step-switch'
 import { isHemOverviewEnabled } from '@/lib/env/hem-overview-switch'
-import { shownHemBlocks, storedHemBlocks } from '@/lib/hem/blocks'
+import { shownHemBlocks, storedHemBlocks, waitingHemBlocks } from '@/lib/hem/blocks'
 import { storedHemPages } from '@/lib/hem/pages'
 import { loadAiClientsBoundTo } from '@/lib/onboarding/ai-clients.server'
 import { listOpenSuggestions } from '@/lib/suggestions/list'
@@ -75,8 +75,9 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { InitialSetupState, MomsPeriod, OnboardingProgress, UserUiState } from '@/types'
 import { LeftAfterKnownLine } from '@/components/dashboard/LeftAfterKnownLine'
 import { createLogger } from '@/lib/logger'
-import { hemBlockNodes, startHemBlockReads } from './hem-blocks'
-import { getDashboardAuthContext } from './request-context'
+import { roleMayWrite } from '@/lib/auth/role-may-write'
+import { hemBlockNodes, startHemBlockReads, type HemOffers } from './hem-blocks'
+import { getDashboardAuthContext, getDashboardCompanyRole, getDashboardSettings } from './request-context'
 
 /**
  * Hem's streamed sections. Each is an async server component rendered behind
@@ -548,10 +549,14 @@ export async function HemPanesSection({
   // an empty list there means every row is dealt with. Both reads are the
   // checklist's own (request-cached), and a failed one keeps the ordinary copy.
   let emptyLedger = false
+  // What can fill Hem's blocks. A failed read is taken as something to show: the block then says how it is.
+  const sources = { bank: true, books: true, skatteverket: hasSkatteverketConnected }
   if (bookedDuringSetup === false) {
     const [imports, transactions] = await Promise.all([countCompletedSieImports(companyId), countTransactions(companyId)])
     const bankFeed = hasBankFeed({ activeBankConnections: hasActiveBankConnection ? 1 : 0, transactionCount: transactions.count || 0 })
     emptyLedger = !imports.error && !transactions.error && !((imports.count || 0) > 0 && bankFeed)
+    sources.bank = bankFeed || !!transactions.error
+    sources.books = !!imports.error || (imports.count || 0) > 0
   }
 
   // Once the getting-started steps are closed, an empty list in a company that
@@ -577,7 +582,8 @@ export async function HemPanesSection({
 
   // The Skatteverket chip only shows for a company that is not connected, and
   // says "väntar på Skatteverket" while the register has not listed its grant.
-  const skvOmbudEnabled = await isSkatteverketOmbudEnabled()
+  // The role and the settings are rows the page already read (request-cached).
+  const [skvOmbudEnabled, role, { data: settings }] = await Promise.all([isSkatteverketOmbudEnabled(), getDashboardCompanyRole(), getDashboardSettings()])
   const skvOmbudWaiting =
     skvOmbudEnabled &&
     !setupOpen &&
@@ -599,6 +605,19 @@ export async function HemPanesSection({
     ) : (
       checklist
     )
+
+  // What the overview's empty blocks do. While Kom igång is open its steps
+  // connect the same things, so an empty block waits; once it is closed the
+  // block is the way to connect. A read-only member is offered neither, and
+  // sees the blocks as they are.
+  const canWrite = roleMayWrite(role)
+  const mayOffer = canWrite && !setupOpen
+  const offers: HemOffers = {
+    bank: mayOffer && !hasActiveBankConnection ? { state: bankState } : null,
+    books: mayOffer && settings && settings.initial_setup_path !== 'fresh' ? { setupCompleted: Boolean(settings.initial_setup_completed_at) } : null,
+    skatteverket: mayOffer && !hasSkatteverketConnected ? { ombudEnabled: skvOmbudEnabled, ombudWaiting: skvOmbudWaiting } : null,
+  }
+  const waiting = setupOpen && canWrite ? waitingHemBlocks(sources) : []
 
   const tHem = await getTranslations('hem')
   // A failed read leaves the line out: no deadline is not the same as none found.
@@ -640,7 +659,9 @@ export async function HemPanesSection({
           pages: overview.pages,
           unread: overview.unread,
           claude: overview.claude,
-          blocks: hemBlockNodes(overview.shown, { companyId, userId, now }),
+          blocks: hemBlockNodes(overview.shown.filter((id) => !waiting.includes(id)), { companyId, userId, now, offers }),
+          waiting,
+          connects: { bank: offers.bank !== null, tax_account: offers.skatteverket !== null },
           hasDrafts: resumeItems.length > 0,
         }
       }

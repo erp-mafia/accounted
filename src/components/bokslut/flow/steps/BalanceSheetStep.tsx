@@ -31,9 +31,10 @@ export function BalanceSheetStep() {
 
   const equity = br.equity_liabilities.find((row) => row.semantic_key === 'balance_sheet_equity_total')
   // Soliditet as the flerårsöversikt states it (build-data.ts), not worked out again here.
+  // Its last two rows are the year and the comparison year: a name can be shared with an older year.
   const overview = report.forvaltningsberattelse.flerarsoversikt.filter((row) => !row.stated)
-  const solidity = overview.find((row) => row.year === year)?.soliditet_pct ?? null
-  const previousSolidity = previousYear ? overview.find((row) => row.year === previousYear)?.soliditet_pct ?? null : null
+  const solidity = overview.at(-1)?.soliditet_pct ?? null
+  const previousSolidity = previousYear ? overview.at(-2)?.soliditet_pct ?? null : null
 
   const figures: FlowFigure[] = [
     { label: t('balance_sheet.figure_assets'), amount: formatCurrency(br.total_assets), note: previousNote(br.total_assets_previous) },
