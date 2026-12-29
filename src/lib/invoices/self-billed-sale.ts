@@ -201,8 +201,9 @@ export async function resolveSelfBilledSaleDraft(
   const isMixedRate = uniqueRates.size > 1
   const vatRate = isMixedRate ? null : (uniqueRates.values().next().value ?? vatRules.rate)
 
-  // Foreign currency: convert using the rate on the INVOICE date (ML 8 kap.
-  // 21 §), or the latest known one for a day up to a week ahead
+  // Foreign currency: convert using the rate on the INVOICE date, which stands
+  // for the day of the supply (ML 8 kap. 21 §) as no delivery date is read
+  // here, or the latest known one for a day up to a week ahead
   // (invoiceRateDay). Refuse rather than fall through to a silent 1:1 booking.
   let exchangeRate: number | null = null
   let exchangeRateDate: string | null = null

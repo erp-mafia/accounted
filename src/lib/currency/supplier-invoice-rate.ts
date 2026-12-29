@@ -44,7 +44,8 @@
  * refinement rather than changed silently.
  *
  * An invoice date up to a week ahead has no rate yet and takes the latest
- * known one (invoiceRateDay, the rule for the invoices we issue).
+ * known one (invoiceRateDay, the rule for the invoices we issue). Not where
+ * the rate is staged for a later approval (`staged` below).
  *
  * Failure semantics
  * -----------------
@@ -122,6 +123,13 @@ export interface SupplierInvoiceRateInput {
   invoiceDate: string
   /** `body.exchange_rate` when the caller supplied one. */
   suppliedRate?: number | null
+  /**
+   * The rate is kept on a staged operation, and the approval books it as it
+   * stands. The approval may come once the invoice date has its own rate, so
+   * the latest known one does not stand in here for a day the lookup has no
+   * rate for: without a rate staged, the approval reads it.
+   */
+  staged?: boolean
 }
 
 /**
@@ -190,7 +198,7 @@ export async function resolveSupplierInvoiceExchangeRate(
     return { ok: false, currency, invoiceDate: input.invoiceDate }
   }
 
-  const parsedDate = new Date(invoiceRateDay({ invoice_date: input.invoiceDate }))
+  const parsedDate = new Date(input.staged ? input.invoiceDate : invoiceRateDay({ invoice_date: input.invoiceDate }))
   if (Number.isNaN(parsedDate.getTime())) {
     return { ok: false, currency, invoiceDate: input.invoiceDate }
   }

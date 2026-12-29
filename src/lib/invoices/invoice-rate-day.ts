@@ -22,9 +22,10 @@ const DAYS_AHEAD = 7
  *
  * Also for the invoices we receive, which pass their invoice date only. A
  * self-billed invoice is our sale, issued in our name. For a supplier invoice
- * the same statement lets the buyer use the invoice date's rate, and "den
- * senaste noterade kursen" on a day without one. A bank row or a closing rate
- * keeps asking for its own day. Client-safe.
+ * the same statement (4.3) lets the buyer use the invoice date's rate when the
+ * invoice is issued close to the delivery, and "den senaste noterade kursen"
+ * on a day without one; it names no day ahead, which is read the same way
+ * here. A bank row or a closing rate keeps asking for its own day. Client-safe.
  */
 export function invoiceRateDay(invoice: { invoice_date: string; delivery_date?: string | null }): string {
   const day = invoice.delivery_date || invoice.invoice_date

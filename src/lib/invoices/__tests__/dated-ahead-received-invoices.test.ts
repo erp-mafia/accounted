@@ -85,3 +85,30 @@ describe.each(Object.entries(DOORS))('%s', (_name, convertedAt) => {
     expect(await convertedAt('2026-12-18')).toEqual({ rate: 11.1, of: '2026-12-18' })
   })
 })
+
+describe('a supplier invoice staged for a later approval', () => {
+  const staged = async (invoiceDate: string) => {
+    const found = await resolveSupplierInvoiceExchangeRate(supabase(), { currency: 'EUR', invoiceDate, staged: true })
+    return found.ok ? { rate: found.rate.exchangeRate, of: found.rate.exchangeRateDate } : 'none staged'
+  }
+
+  it('keeps no stand-in where the lookup has none, so the approval reads the rate', async () => {
+    expect(await staged('2026-12-31')).toBe('none staged')
+    expect(await staged('2027-01-03')).toBe('none staged')
+
+    // Approved in January, once the last bank day before the invoice date has its rate.
+    vi.setSystemTime(new Date('2027-01-05T09:00:00Z'))
+    resetExchangeRateStateForTests()
+    RATES['2026-12-30'] = 11.5
+    try {
+      expect(await DOORS['a supplier invoice']('2027-01-03')).toEqual({ rate: 11.5, of: '2026-12-30' })
+    } finally {
+      delete RATES['2026-12-30']
+    }
+  })
+
+  it('keeps the rate it has always kept nearer in time', async () => {
+    expect(await staged('2026-12-30')).toEqual({ rate: 11.2, of: '2026-12-23' })
+    expect(await staged('2026-12-18')).toEqual({ rate: 11.1, of: '2026-12-18' })
+  })
+})
