@@ -1,0 +1,112 @@
+/**
+ * A year before the report's whose books cannot be read. The report is built
+ * over the in-memory ledger and read back from both documents, the PDF and the
+ * iXBRL file, which must say the same: a figure that is not known is left
+ * empty in both, never printed as 0, and the report is held until it is read.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderToBuffer } from '@react-pdf/renderer'
+import { createLedgerFakeDb } from '@/tests/ledger-fake-db'
+import { BOOKS_COMPANY_ID, reportBooks } from '@/tests/fixtures/report-books'
+import { pdfTextStrings } from '@/tests/pdf-text'
+import { generateIxbrlDocument } from '@/lib/bokslut/ixbrl/document/generate'
+import { ArsredovisningK3PDF } from '../arsredovisning-k3-pdf'
+import { ArsredovisningPDF } from '../arsredovisning-pdf'
+import type { CanonicalAnnualReport } from '../compliance-types'
+import { buildCanonicalAnnualReport } from '../model'
+
+const unreadable = vi.hoisted(() => ({ periodId: null as string | null }))
+vi.mock('@/lib/reports/trial-balance', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/reports/trial-balance')>()
+  return {
+    ...actual,
+    generateTrialBalance: (...args: Parameters<typeof actual.generateTrialBalance>) =>
+      args[2] === unreadable.periodId ? Promise.reject(new Error('read failed')) : actual.generateTrialBalance(...args),
+  }
+})
+
+const RENDER_TIMEOUT = 60_000
+
+async function report(framework: 'k2' | 'k3'): Promise<CanonicalAnnualReport> {
+  const tables = reportBooks('aktiebolag')
+  const db = createLedgerFakeDb({
+    companyId: BOOKS_COMPANY_ID,
+    tables: { ...tables, companies: tables.companies.map((company) => ({ ...company, accounting_framework: framework })) },
+  })
+  return buildCanonicalAnnualReport(db.supabase as never, BOOKS_COMPANY_ID, 'fp-2025', {
+    generatedAt: '2026-02-01T10:00:00.000Z',
+    todayIso: '2026-02-01',
+  })
+}
+
+const held = (model: CanonicalAnnualReport) =>
+  model.validation.issues.filter((issue) => issue.code === 'AR-SOURCE-ERROR').map((issue) => issue.message)
+
+/** The flerårsöversikt as the iXBRL document's reader sees it: a row per key figure, the headings first. */
+function filedOverview(model: CanonicalAnnualReport): string[][] {
+  if (!model.ixbrl) throw new Error('the model carries no iXBRL input')
+  const { xhtml } = generateIxbrlDocument(model.ixbrl)
+  const start = xhtml.indexOf('<th>Flerårsöversikt')
+  return xhtml
+    .slice(start, xhtml.indexOf('</table>', start))
+    .split('</tr>')
+    .map((row) => [...row.matchAll(/<t([hd])[^>]*>([\s\S]*?)<\/t\1>/g)].map(([, , cell]) => plain(cell.split(/<[^>]*>/).join(''))))
+    .filter((cells) => cells.length > 0)
+}
+
+const plain = (text: string) => text.replace(/−/g, '-').replace(/\s/g, ' ')
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-02-01T10:00:00Z'))
+  // The K3 iXBRL document is behind its release flags (ixbrl/k3-release.ts).
+  vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
+  vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')
+  vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', '')
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+  unreadable.periodId = null
+})
+
+const UNREAD = [
+  {
+    year: '2024',
+    periodId: 'fp-2024',
+    says: 'Bokföringen för räkenskapsåret 2024 kunde inte hämtas, så jämförelsetalen saknas. ÅRL 3 kap. 5 § kräver föregående års belopp för varje post. Försök igen, och kontakta supporten om felet kvarstår.',
+  },
+  {
+    year: '2023',
+    periodId: 'fp-2023',
+    says: 'Beloppen för räkenskapsåret 2023 kunde inte hämtas, så flerårsöversikten kan inte visa dem. Försök igen, och kontakta supporten om felet kvarstår.',
+  },
+]
+const CASES = UNREAD.flatMap((unread) => (['k2', 'k3'] as const).map((framework) => ({ ...unread, framework })))
+
+describe('a year whose books cannot be read', () => {
+  it.each(CASES)('$framework, $year: no figure in the PDF or the iXBRL document, and the report is held', async ({ framework, year, periodId, says }) => {
+    const read = await report(framework)
+    unreadable.periodId = periodId
+    const model = await report(framework)
+
+    const [headings, ...rows] = filedOverview(model)
+    expect(headings.slice(1)).toEqual(['2025', '2024', '2023'])
+    const column = headings.indexOf(year)
+    expect(rows).toHaveLength(framework === 'k3' ? 4 : 3)
+    expect(rows.map((row) => row[column])).toEqual(rows.map(() => ''))
+
+    // The PDF prints a dash where the iXBRL document leaves the cell empty; the other years stand in both as before.
+    const template = framework === 'k3' ? ArsredovisningK3PDF : ArsredovisningPDF
+    const pdf = pdfTextStrings(await renderToBuffer(template({ data: model.report }))).map(plain).join('\n')
+    filedOverview(read).slice(1).forEach(([label, ...cells], index) => {
+      const printed = cells.map((cell, year) => (year + 1 === column ? '-' : cell))
+      expect(pdf).toContain(label + printed.join(''))
+      expect(rows[index]).toEqual([label, ...printed.map((cell) => (cell === '-' ? '' : cell))])
+    })
+
+    expect(held(read)).toEqual([])
+    expect(held(model)).toEqual([says])
+    expect(model.validation.ok).toBe(false)
+  }, RENDER_TIMEOUT)
+})

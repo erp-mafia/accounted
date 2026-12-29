@@ -162,13 +162,15 @@ export async function buildIxbrlInput(
   )
   const flerarsoversikt: FlerarsRow[] = []
   const flerarsPerioder: Array<{ start: string; end: string }> = []
+  // A figure that is not known stays null: Math.round(null) is 0.
+  const whole = (figure: number | null) => (figure === null ? null : Math.round(figure))
   for (const row of [...pdfData.forvaltningsberattelse.flerarsoversikt].reverse()) {
     const match = row.stated ?? periodByName.get(row.year)
     if (!match) continue // can't tag a year without a known period range
     flerarsoversikt.push({
       year: row.year,
-      nettoomsattning: Math.round(row.net_revenue),
-      resultatEfterFinansiellaPoster: Math.round(row.result_after_financial),
+      nettoomsattning: whole(row.net_revenue),
+      resultatEfterFinansiellaPoster: whole(row.result_after_financial),
       soliditetPct: row.soliditet_pct,
       ...(row.balance_sheet_total !== undefined ? { balansomslutning: row.balance_sheet_total } : {}),
     })

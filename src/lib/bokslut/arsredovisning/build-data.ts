@@ -446,9 +446,8 @@ export async function buildArsredovisningReport(
     (settings as { registered_office?: string | null } | null)?.registered_office?.trim() || null
 
   // Previous fiscal year → jämförelsesiffror (ÅRL 3:5 §). Resolved from the
-  // already-fetched period list; a TB failure downgrades to "no comparison
-  // year" with a warning instead of blocking the whole document (partial SIE
-  // imports can leave prior years without IB continuity).
+  // already-fetched period list; a year whose trial balance cannot be read
+  // leaves the draft without a comparison year and holds the report.
   const statementWarnings: string[] = []
   // Faults in the statements that make the document wrong as filed: completeness blocks on them.
   const statementErrors: string[] = []
@@ -483,8 +482,8 @@ export async function buildArsredovisningReport(
   // same statutory view as the current year: keep booked depreciation,
   // appropriations, and tax, excluding only the result-closing entry (also
   // when the previous system booked it and it arrived by SIE import). A
-  // failed pair downgrades to null: the comparison year is then left out with
-  // a warning, and an older year of the flerårsöversikt holds the report.
+  // failed pair downgrades to null: the year then has no figures, and the
+  // report is held.
   const tbTargets = new Map<string, PeriodRow>()
   if (prevPeriodRow) tbTargets.set(prevPeriodRow.id, prevPeriodRow)
   for (const p of overviewSlice) {
@@ -568,23 +567,19 @@ export async function buildArsredovisningReport(
     }
   }
 
-  // Previous fiscal year comparison (jämförelsesiffror): a TB failure
-  // downgrades to "no comparison year" with a warning instead of blocking.
   const previousTb = prevPeriodRow ? tbPairs.get(prevPeriodRow.id) ?? null : null
   const previousYearGap = prevPeriodRow ? gapOf(prevPeriodRow) : null
   if (prevPeriodRow && !previousTb) {
-    // Stated figures need that year's books for the posts left unstated:
-    // without them the column the person stated would not print, so the
-    // report is blocked instead of locked without it.
-    if (statesComparison) {
-      statementErrors.push(
-        `Bokföringen för räkenskapsåret ${prevPeriodRow.name} kunde inte hämtas, så jämförelsetalen som angetts för det kan inte skrivas ut. Försök igen, och kontakta supporten om felet kvarstår.`,
-      )
-    } else {
-      statementWarnings.push(
-        'Jämförelsesiffror kunde inte hämtas för föregående räkenskapsår, balans- och resultaträkningen visas utan jämförelseår. Kontrollera det föregående årets bokföring.',
-      )
-    }
+    // The year is in Accounted, so its column is not known rather than
+    // absent: the report is held, as an older year of the flerårsöversikt
+    // that cannot be read holds it, and never locked without the column.
+    // Stated figures need that year's books too, for the posts left unstated.
+    const missing = statesComparison
+      ? 'jämförelsetalen som angetts för det kan inte skrivas ut.'
+      : 'jämförelsetalen saknas. ÅRL 3 kap. 5 § kräver föregående års belopp för varje post.'
+    statementErrors.push(
+      `Bokföringen för räkenskapsåret ${prevPeriodRow.name} kunde inte hämtas, så ${missing} Försök igen, och kontakta supporten om felet kvarstår.`,
+    )
   }
   // A previous year that exists but holds no bookkeeping in Accounted (the
   // year was done in another system and klarmarkerad here) yields an all-zero
@@ -1507,12 +1502,12 @@ function buildFlerarsoversikt(
         ...(k3 ? { balance_sheet_total: mapping.totals.tillgangar.current } : {}),
       })
     } catch {
-      // The year's books could not be read: its row keeps its place, and the
-      // caller says so. No balansomslutning: the year's total is unknown, not 0.
+      // The year's books could not be read: its row keeps its place without
+      // figures, which are not known and never 0, and the caller holds the report.
       rows.push({
         year: p.name,
-        net_revenue: 0,
-        result_after_financial: 0,
+        net_revenue: null,
+        result_after_financial: null,
         soliditet_pct: null,
       })
     }
