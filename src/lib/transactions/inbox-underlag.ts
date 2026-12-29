@@ -310,10 +310,10 @@ async function anchorPaymentUnderlag(
 /**
  * Which of the given verifikat sit in a closed or locked fiscal period: the
  * same (is_closed, locked_at) pair enforce_period_lock_documents checks, so
- * a document link to them is known to fail before it is attempted. A read
- * error yields an empty set (nothing is reported as locked on a guess).
+ * a document link to them is known to fail before it is attempted. Throws on a
+ * failed read; lockedJournalEntryIds answers for a caller that goes on anyway.
  */
-export async function lockedJournalEntryIds(
+export async function readLockedJournalEntryIds(
   supabase: SupabaseClient,
   companyId: string,
   entryIds: string[],
@@ -330,19 +330,30 @@ export async function lockedJournalEntryIds(
       .in('id', part)
       .eq('company_id', companyId),
   )
-  if (error) {
-    log.error('Failed to resolve period lock state for inbox underlag anchoring', {
-      company_id: companyId,
-      error: error.message,
-    })
-    return locked
-  }
+  if (error) throw new Error(error.message)
   type PeriodLock = { is_closed?: boolean | null; locked_at?: string | null }
   for (const row of (data ?? []) as Array<{ id: string; fiscal_period: PeriodLock | PeriodLock[] | null }>) {
     const period = Array.isArray(row.fiscal_period) ? row.fiscal_period[0] : row.fiscal_period
     if (period?.is_closed || period?.locked_at) locked.add(row.id)
   }
   return locked
+}
+
+/** readLockedJournalEntryIds, with an empty set on a failed read: nothing is reported as locked on a guess. */
+export async function lockedJournalEntryIds(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryIds: string[],
+): Promise<Set<string>> {
+  try {
+    return await readLockedJournalEntryIds(supabase, companyId, entryIds)
+  } catch (err) {
+    log.error('Failed to resolve period lock state for inbox underlag anchoring', {
+      company_id: companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return new Set()
+  }
 }
 
 /**
