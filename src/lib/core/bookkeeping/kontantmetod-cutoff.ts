@@ -3891,6 +3891,7 @@ export async function postKontantmetodCutoff(
       ids[`carry_${c.invoiceId}`] = c.entryId
       if (c.stornoEntryId) ids[`storno_${c.invoiceId}`] = c.stornoEntryId
     }
+    for (const c of result.corrected) ids[`correction_${c.invoiceId}`] = c.correctionEntryId
     return ids
   }
 
