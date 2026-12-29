@@ -246,8 +246,8 @@ function stagedPins(params: Record<string, unknown>): StagedOrderPin[] | null {
 /**
  * The payments of a person's approval as their orders hold them now. Closed
  * when an order is gone or no longer a draft (the approval is all or
- * nothing), when one changed since staging or would get another banking day
- * than the one the proposal showed (changedSinceStaged), and when they go to
+ * nothing), when one changed since staging (changedSinceStaged; the banking
+ * day is the one approving now gives), and when they go to
  * more than one account (ordersByPayeeAccount), since the text says the
  * person checked the account: the commit refuses all of those, so a person
  * never signs what it would refuse.
