@@ -5,6 +5,7 @@ import type { RuleDecision } from '../autopilot-gate'
 
 const snapshotSuggestionsMock = vi.fn()
 const readRuleRecentDecisionsMock = vi.fn()
+const readRuleAmountLimitMock = vi.fn()
 const categorizeTransactionMock = vi.fn()
 const filedWarningMock = vi.fn()
 const actors: CommitActor[] = []
@@ -15,6 +16,9 @@ vi.mock('@/lib/suggestion-log/record', () => ({
 vi.mock('../track-record', async (original) => ({
   ...(await original<typeof import('../track-record')>()),
   readRuleRecentDecisions: (...args: unknown[]) => readRuleRecentDecisionsMock(...args),
+}))
+vi.mock('../service', () => ({
+  readRuleAmountLimit: (...args: unknown[]) => readRuleAmountLimitMock(...args),
 }))
 vi.mock('@/lib/transactions/categorize-core', () => ({
   categorizeTransaction: (...args: unknown[]) => categorizeTransactionMock(...args),
@@ -82,6 +86,7 @@ beforeEach(() => {
   actors.length = 0
   snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal()]))
   readRuleRecentDecisionsMock.mockResolvedValue(clean(6))
+  readRuleAmountLimitMock.mockResolvedValue(25)
   filedWarningMock.mockResolvedValue(null)
   categorizeTransactionMock.mockResolvedValue({ ok: true, dryRun: false, booked: { journal_entry_id: 'je-1', journal_entry_created: true } })
 })
@@ -166,6 +171,24 @@ describe('autoBookByRule', () => {
     expect(await autoBookByRule(supabase as never, 'company-1', 'user-1', { ...TX, merchant_name: 'Acme AB' })).toEqual({
       booked: false, reason: 'line_counterparty', templateId: RULE,
     })
+    expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('holds the line to the limit chosen for the rule', async () => {
+    // Booked at 419 so far: 499 is 19 percent more.
+    readRuleRecentDecisionsMock.mockResolvedValue(clean(6, -419))
+    expect(await book()).toMatchObject({ booked: true })
+    for (const limit of [10, 0]) {
+      readRuleAmountLimitMock.mockResolvedValue(limit)
+      expect(await book()).toEqual({ booked: false, reason: 'line_amount', templateId: RULE })
+    }
+    expect(readRuleAmountLimitMock).toHaveBeenCalledWith(supabase, 'company-1', RULE)
+    expect(categorizeTransactionMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a line whose rule’s limit cannot be read', async () => {
+    readRuleAmountLimitMock.mockRejectedValue(new Error('canceling statement due to statement timeout'))
+    expect(await book()).toEqual({ booked: false, reason: 'failed' })
     expect(categorizeTransactionMock).not.toHaveBeenCalled()
   })
 

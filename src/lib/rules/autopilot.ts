@@ -18,7 +18,8 @@
  *      disputes, moms of no one rate).
  *   3. The evidence on the day (lib/rules/autopilot-gate.ts): the rule's
  *      newest decisions were all booked as it proposed, and this line looks
- *      like them (who it names, direction and amount).
+ *      like them (who it names, direction, and an amount within the limit
+ *      chosen for the rule).
  *
  * Then the line is booked through categorizeTransaction exactly as the row's
  * one click books it (review_shown false, so the one-click check runs again
@@ -58,6 +59,7 @@ import { filedPeriodCategorizeWarning } from '@/lib/transactions/filed-vat-categ
 import { personbilVatOfCategorize } from '@/lib/transactions/personbil-vat-booking'
 import { AUTOPILOT_GATE_VERSION, lineFitsRule, ruleEarnsAutopilot } from './autopilot-gate'
 import { RULE_AUTOPILOT_ACTOR_LABEL } from './model'
+import { readRuleAmountLimit } from './service'
 import { lineCounterparty, readRuleRecentDecisions, type LineTexts } from './track-record'
 
 const moduleLog = createLogger('rules/autopilot')
@@ -129,7 +131,9 @@ export async function autoBookByRule(
     const decisions = await readRuleRecentDecisions(supabase, companyId, templateId)
     const earned = ruleEarnsAutopilot(decisions, top.template_version ?? null)
     if (!earned.earned) return { booked: false, reason: `not_earned_${earned.reason}`, templateId }
-    const fit = lineFitsRule(decisions, { amount: Number(tx.amount), counterparty: lineCounterparty(tx) })
+    // A limit that cannot be read is not guessed: the line waits (the catch below).
+    const amountLimit = await readRuleAmountLimit(supabase, companyId, templateId)
+    const fit = lineFitsRule(decisions, { amount: Number(tx.amount), counterparty: lineCounterparty(tx) }, amountLimit)
     if (!fit.fits) return { booked: false, reason: `line_${fit.reason}`, templateId }
 
     const input: CategorizeInput = {
@@ -156,7 +160,7 @@ export async function autoBookByRule(
     )
     if (!outcome.ok) return { booked: false, reason: `refused_${outcome.code}`, templateId }
     if (outcome.dryRun) return { booked: false, reason: 'dry_run', templateId }
-    log.info('bank line booked by its rule', { templateId, journalEntryId: outcome.booked.journal_entry_id, gate: AUTOPILOT_GATE_VERSION })
+    log.info('bank line booked by its rule', { templateId, journalEntryId: outcome.booked.journal_entry_id, gate: AUTOPILOT_GATE_VERSION, amountLimit })
     return { booked: true, journalEntryId: outcome.booked.journal_entry_id, templateId }
   } catch (error) {
     log.warn('rule autopilot failed; the line keeps its suggestion', {
