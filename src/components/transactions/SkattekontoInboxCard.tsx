@@ -224,11 +224,11 @@ export default function SkattekontoInboxCard({
             menu={
               <DropdownMenuContent align="end">
                 {matchSuggestion ? (
-                  <DropdownMenuItem onClick={() => onBokfor(row)}>{t('book_anyway')}</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!canWrite || processing} onClick={() => onBokfor(row)}>{t('book_anyway')}</DropdownMenuItem>
                 ) : (
-                  <DropdownMenuItem onClick={() => onMatch(row)}>{t('match_to_voucher')}</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!canWrite || processing} onClick={() => onMatch(row)}>{t('match_to_voucher')}</DropdownMenuItem>
                 )}
-                {onIgnore && <DropdownMenuItem onClick={() => onIgnore(row)}>{t('ignore')}</DropdownMenuItem>}
+                {onIgnore && <DropdownMenuItem disabled={!canWrite || processing} onClick={() => onIgnore(row)}>{t('ignore')}</DropdownMenuItem>}
               </DropdownMenuContent>
             }
           />
