@@ -1,18 +1,104 @@
 /**
- * The new supplier invoice form fills in the rate the server would store. For
- * an invoice dated a few days ahead that is the latest known one, so the form
- * asks for the same day (invoiceRateDay), not for the invoice date itself.
- * Components are not rendered in this suite (vitest runs in `node`), so the
- * wiring is pinned on the source.
+ * The new supplier invoice form fills in the rate the server would read, and
+ * keeps none that belongs to another date or currency: a rate the form sends
+ * is booked as the user's own.
  */
-import { expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+import { prefillInvoiceRate } from '../invoice-rate-prefill'
 
-it('asks for the rate of the day the server reads', () => {
+/** Riksbanken's answers by the day asked for; a day without one answers as the route does. */
+const RATES: Record<string, number> = { '2026-12-18': 11.1, '2026-12-27': 11.20456 }
+let field: string
+let typed: boolean
+
+const prefill = (invoiceDate: string) =>
+  prefillInvoiceRate({
+    currency: 'EUR',
+    invoiceDate,
+    setRate: (rate) => { field = rate },
+    stopped: () => typed,
+  })
+
+beforeEach(() => {
+  field = ''
+  typed = false
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-27T09:00:00Z') })
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const rate = RATES[new URL(String(input), 'https://x.test').searchParams.get('date') ?? '']
+    return rate
+      ? new Response(JSON.stringify({ data: { rate } }), { status: 200 })
+      : new Response(JSON.stringify({ error: 'Could not fetch exchange rate' }), { status: 502 })
+  })
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+it('fills in the rate of the invoice date', async () => {
+  await prefill('2026-12-18')
+  expect(field).toBe('11.1')
+})
+
+it('asks for the day the server reads: a few days ahead takes the latest known rate', async () => {
+  await prefill('2026-12-31')
+  expect(field).toBe('11.2046')
+})
+
+it('leaves the field empty when the new date has no rate, never the rate of the date before', async () => {
+  await prefill('2026-12-27')
+  expect(field).toBe('11.2046')
+
+  await prefill('2027-01-10')
+  expect(field).toBe('')
+})
+
+it('leaves the field to the lookup that was asked last', async () => {
+  let answerFirst = (_: Response) => {}
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve }))
+  let overtaken = false
+  const first = prefillInvoiceRate({
+    currency: 'EUR',
+    invoiceDate: '2027-01-10',
+    setRate: (rate) => { field = rate },
+    stopped: () => overtaken,
+  })
+
+  overtaken = true
+  await prefill('2026-12-18')
+  answerFirst(new Response(JSON.stringify({ error: 'Could not fetch exchange rate' }), { status: 502 }))
+  await first
+  expect(field).toBe('11.1')
+})
+
+it('leaves it empty when the lookup fails', async () => {
+  await prefill('2026-12-18')
+  vi.mocked(fetch).mockRejectedValue(new Error('network error'))
+
+  await prefill('2026-12-27')
+  expect(field).toBe('')
+})
+
+it('keeps what the user typed while it was asking', async () => {
+  vi.mocked(fetch).mockImplementation(async () => {
+    field = '11.5'
+    typed = true
+    return new Response(JSON.stringify({ data: { rate: 11.2 } }), { status: 200 })
+  })
+
+  await prefill('2026-12-18')
+  expect(field).toBe('11.5')
+})
+
+// Components are not rendered in this suite (vitest runs in `node`), so the
+// form's part is pinned on its source.
+it('is what the form fills the field with, and a new currency empties it at once', () => {
   const form = fs.readFileSync(path.resolve(__dirname, '../NewSupplierInvoiceForm.tsx'), 'utf8')
-  const lookups = form.match(/\/api\/currency\/rate\?[\s\S]*?\n\s*const res/g) ?? []
+  const switched = form.slice(form.indexOf('if (lastFxCurrencyRef.current !== watchedCurrency)'))
 
-  expect(lookups).toHaveLength(1)
-  expect(lookups[0]).toContain('date=${invoiceRateDay({ invoice_date: watchedInvoiceDate })}')
+  expect(switched.slice(0, switched.indexOf('}'))).toContain("setValue('exchange_rate', '')")
+  expect(form).toContain('prefillInvoiceRate({')
+  expect(form).not.toContain('/api/currency/rate')
 })
