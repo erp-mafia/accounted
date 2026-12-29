@@ -5,11 +5,12 @@
  * the one rule).
  *
  * A typed verifikat is asked by the confirm-before-posting guard
- * (lib/bookkeeping/voucher-warnings-guard.ts), and a category booking staged
- * over MCP carries the same text as a note on its proposal. The dashboard's
- * categorize and samlingsverifikat doors build their lines on the server, so
- * they ask here. The v1 doors do not ask: an integration books with no person
- * there to confirm.
+ * (lib/bookkeeping/voucher-warnings-guard.ts). The dashboard's categorize and
+ * samlingsverifikat doors build their lines on the server, so they ask here
+ * and book once the person has confirmed. An agent and an integration have no
+ * person at the click: a proposal carries the same text as a note for the
+ * one who approves it, and a v1 booking goes through with it in its answer,
+ * never a refusal.
  *
  * The cheap question comes first: only a booking that names a personbil
  * account pays for the dry run.
@@ -23,7 +24,7 @@ import { personbilVatAboveHalf, type VoucherWarning } from '@/lib/bookkeeping/vo
 import type { OperationContext } from '@/lib/operations/types'
 import type { BookingTemplateLibraryLine, LinePatternEntry } from '@/types'
 import type { BulkBookInput } from './bulk-book'
-import { bulkBookLines } from './bulk-book-lines'
+import { bulkBookLines, bulkBookPreviewLines } from './bulk-book-lines'
 import { categorizeBookingLines, type CategorizeBookingLinesOptions } from './categorize-booking-lines'
 import type { CategorizeInput } from './categorize-core'
 
@@ -75,6 +76,12 @@ export async function personbilVatBulkBookWarning(ctx: OperationContext, body: B
     })
     return null
   }
+}
+
+/** The same warning on a samlingsverifikat already dry-run (a preview, a staged proposal). Pure. */
+export function personbilVatPreviewWarning(preview: Record<string, unknown>): VoucherWarning | null {
+  const lines = bulkBookPreviewLines(preview)
+  return lines && personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
 }
 
 /**

@@ -4776,6 +4776,7 @@ Resolves the BAS account mapping for the transaction (via category, booking temp
 - A template_id or counterparty_template_id books its own reverse-charge box (its basis pair's, or the one its cost account reports itself): a reverse_charge_kind it does not book, or one beside a template that books no reverse-charge purchase, is refused with 400 VALIDATION_ERROR (details.field reverse_charge_kind, details.template_boxes). Send its box or none, or book by category.
 - A booking one of the company's blocks (booking review rules, Bokföringsregler > Spärrar in the app) matches is never booked from a key: it is staged for a person and answered 202 with the pending operation (staged_because BOOKING_REVIEW_REQUIRED). Approving it is web-only. With template_id or counterparty_template_id it cannot be staged and is refused with 409 BOOKING_REVIEW_REQUIRED.
 - A row dated in a momsperiod whose declaration is already filed is still booked: filing locks nothing. When the booking moves a ruta of that period, the answer (and the dry run) carries meta.warnings VAT_PERIOD_ALREADY_FILED with details.filed_periods (each period, the day it was filed and the rutor that move): tell the user the filed declaration may need a correction. Never a refusal.
+- Leasing or hire of a personbil (5615, 5820) deducts at most half its VAT unless an exception holds (ML 13 kap. 21-22 §§). A booking by account_override or a learned template that deducts more is still made, never refused, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. When it may not, correct the booked verifikat (POST /journal-entries/{id}/correct). Before booking, a dry run says it: with account_override, send the VAT to deduct as vat_amount (a learned template does not read it). Reverse charge is not judged.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -5619,6 +5620,7 @@ Per-item categorization mirroring the single :categorize endpoint. Same `{ resul
 - Per item, the same double-booking guards as `:categorize`: TRANSACTION_BOOK_POSSIBLE_DUPLICATE (the ledger already books that bank line, or with `candidate.skattekonto.paid_from` the same payment to Skatteverket on another bank account, see `:categorize`; override per item with `force: true` plus the echoed `expected_duplicate_journal_entry_id` / `expected_duplicate_transaction_id`) and TX_CATEGORIZE_SUGGEST_SI_MATCH / TX_CATEGORIZE_SUGGEST_CI_MATCH (an open invoice covers a plain 244x / 151x categorization; override with `confirm_no_match: true`). An item never dedupes against a verifikat booked earlier in the same batch, except the one that already books it as the other side of a transfer between own accounts.
 - Per item as on `:categorize`: reverse_charge without reverse_charge_kind takes the box from the seller country on that row's underlag, else the item fails with TX_CATEGORIZE_REVERSE_CHARGE_BOX_UNKNOWN.
 - Per item as on `:categorize`: a row dated in a momsperiod whose declaration is already filed is still booked, and the item carries warnings VAT_PERIOD_ALREADY_FILED (details.filed_periods) when its booking moves a ruta of that period: the filed declaration may need a correction.
+- Per item as on `:categorize`: a booking that deducts more than half the VAT on leasing or hiring a personbil (5615, 5820) is still made, and the item carries warnings PERSONBIL_VAT_ABOVE_HALF.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -5714,6 +5716,7 @@ Puts up to 200 transactions on ONE verifikat (samlingsverifikation, BFL 5 kap 6 
 - For SEK rows the lines on 1900-1999 must net to the rows' sum (BULK_BOOK_AMOUNT_MISMATCH), so a transfer between two own cash accounts is refused: categorize the row with account_override set to the other cash account, then link the other row with POST /transactions/{id}/link-journal-entry. Rows in another currency are measured on their own settlement account only, in that currency.
 - default_dimensions tag the business lines only: the bank side and the moms lines stay untagged. A line's own dimensions are kept as given.
 - A posted samlingsverifikat is permanent: undo with storno (POST /journal-entries/{id}/reverse).
+- Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still booked, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. A staged proposal says it to the person who approves it. Reverse charge is not judged.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
