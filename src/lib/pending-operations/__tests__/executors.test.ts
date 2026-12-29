@@ -1011,6 +1011,7 @@ describe('commitPendingOperation: post_annual_depreciation', () => {
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
     expect(result).toMatchObject({ code: 'ACCOUNTS_NOT_IN_CHART', account_numbers: ['7834'], operation_status: 'pending' })
+    expect(result.error).toMatch(/^Redan bokfört: A7\. .*Truck: .*7834/)
   })
 
   it('surfaces engine errors (e.g. locked period) as a failed commit', async () => {

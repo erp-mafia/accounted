@@ -112,9 +112,6 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [posting, setPosting] = useState(false)
-  // Why the last posting stopped: said in the card, which stays, since what
-  // was posted before it stopped stands and the rest can be posted again.
-  const [postError, setPostError] = useState<string | null>(null)
   const [taxDirty, setTaxDirty] = useState(false)
   const { canWrite, lockedTitle } = useViewerLock()
   const t = useTranslations('depreciation_panel')
@@ -150,10 +147,9 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
 
   const handlePost = useCallback(async () => {
     if (taxDirty) {
-      setPostError(t('save_tax_first'))
+      setError(t('save_tax_first'))
       return
     }
-    setPostError(null)
     setPosting(true)
     try {
       const res = await fetch(`/api/bookkeeping/fiscal-periods/${periodId}/depreciation`, {
@@ -163,9 +159,7 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
       })
       const body = await res.json()
       if (!res.ok) {
-        setPostError(getUserErrorMessage(body?.error) ?? t('post_failed'))
-        onPosted()
-        await load()
+        setError(getUserErrorMessage(body?.error) ?? t('post_failed'))
         return
       }
       const posted = body.data?.posted?.length ?? 0
@@ -173,7 +167,7 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
       onPosted()
       await load()
     } catch (err) {
-      setPostError(err instanceof Error ? getUserErrorMessage(err) : tCommon('unknown_error'))
+      setError(err instanceof Error ? getUserErrorMessage(err) : tCommon('unknown_error'))
     } finally {
       setPosting(false)
     }
@@ -291,7 +285,6 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
           </TableBody>
         </Table>
 
-        <RowFailure>{postError}</RowFailure>
         {anyPending && (
           <div className="flex justify-end">
             <Button onClick={handlePost} disabled={!canWrite || taxDirty} loading={posting} title={lockedTitle}>

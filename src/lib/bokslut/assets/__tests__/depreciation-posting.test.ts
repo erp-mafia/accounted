@@ -270,7 +270,8 @@ describe('commitAnnualPostings', () => {
       new BookkeepingDatabaseError('fetch_asset_depreciation_entry', 'fetch failed', undefined, 'je-3'),
     )
     expect(err).toMatchObject({
-      message: 'Redan bokfört: A12, A13, avskrivningen på Dator. Det ska inte bokföras igen. Kör om för resten.',
+      // The last one: nothing is left to run again for.
+      message: 'Redan bokfört: A12, A13, avskrivningen på Dator. Det ska inte bokföras igen.',
       postedIds: { depreciation_a1: 'je-1', depreciation_a2: 'je-2', depreciation_a3: 'je-3' },
     })
   })

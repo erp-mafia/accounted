@@ -805,7 +805,13 @@ export class DepreciationPartlyPostedError extends Error {
   readonly remediation = { description: 'Run the depreciation again for the rest: an asset that is posted is skipped.' }
   readonly postedIds: Record<string, string>
 
-  constructor(posted: readonly PostedDepreciation[], failed: Pick<Asset, 'id' | 'name'>, readonly cause: unknown) {
+  constructor(
+    posted: readonly PostedDepreciation[],
+    failed: Pick<Asset, 'id' | 'name'>,
+    readonly cause: unknown,
+    /** False when no asset is left to book: the last one was posted and not read back. */
+    rest = true,
+  ) {
     // The asset that failed can be posted too: only its read back failed.
     const alsoPosted = cause instanceof BookkeepingDatabaseError ? cause.postedEntryId : undefined
     const vouchers = posted.map((p) => formatVoucher(p.entry))
@@ -814,8 +820,8 @@ export class DepreciationPartlyPostedError extends Error {
     const reason = thrownRefusal(cause).error
     const whySv = alsoPosted ? '' : ` Avskrivningarna avbröts vid ${failed.name}: ${/[.!?]$/.test(reason) ? reason : `${reason}.`}`
     const whyEn = alsoPosted ? '' : ` The depreciation stopped at ${failed.name}: ${thrownReason(cause)}.`
-    super(`Redan bokfört: ${sv}. Det ska inte bokföras igen.${whySv} Kör om för resten.`)
-    this.messageEn = `Already posted: ${en}. Do not book them again.${whyEn} Run it again for the rest.`
+    super(`Redan bokfört: ${sv}. Det ska inte bokföras igen.${whySv}${rest ? ' Kör om för resten.' : ''}`)
+    this.messageEn = `Already posted: ${en}. Do not book them again.${whyEn}${rest ? ' Run it again for the rest.' : ''}`
     this.postedIds = Object.fromEntries([
       ...posted.map((p) => [`depreciation_${p.assetId}`, p.entry.id]),
       ...(alsoPosted ? [[`depreciation_${failed.id}`, alsoPosted]] : []),
@@ -933,7 +939,12 @@ export async function commitAnnualPostings(
         continue
       }
       const itselfPosted = error instanceof BookkeepingDatabaseError && error.postedEntryId !== undefined
-      if (posted.length > 0 || itselfPosted) throw new DepreciationPartlyPostedError(posted, item.asset, error)
+      if (posted.length > 0 || itselfPosted) {
+        const later = proposal.items.slice(proposal.items.indexOf(item) + 1)
+        const rest =
+          !itselfPosted || later.some((i) => !i.existingJournalEntryId && (!allowed || allowed.has(i.asset.id)))
+        throw new DepreciationPartlyPostedError(posted, item.asset, error, rest)
+      }
       throw error
     }
   }
