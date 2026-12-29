@@ -8735,6 +8735,19 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     retryable: false,
     thrown_message_sv: true,
   },
+  // An underlag booked on the account that paid it, with nothing else but moms
+  // (lib/operations/inbox-paying-account.ts); details.account is that account.
+  INBOX_BOOK_ON_PAYING_ACCOUNT: {
+    httpStatus: 400,
+    message_sv:
+      'Samma konto står i både debet och kredit, så själva köpet blir inte bokfört. Välj ett annat konto för köpet, till exempel ett kostnadskonto, och försök igen. Ett privat köp som är betalt med egna pengar ska inte bokföras alls.',
+    message_en:
+      'The same account is on both the debit and the credit side, so the purchase itself is not booked. Choose another account for the purchase, for example a cost account, and try again. A private purchase paid with private money is not booked at all.',
+    remediation: {
+      description:
+        'details.account is credited as the payment and debited as the purchase, so nothing but VAT is left. Send the lines again with the purchase on the account for what was bought. A private part on details.account beside a cost line is accepted.',
+    },
+  },
   // gnubok_bulk_book_inbox_items when none of the chosen inbox items can be
   // booked: each lacks a matched bank transaction, is booked already or is
   // not the company's. The thrown Swedish text counts each kind.

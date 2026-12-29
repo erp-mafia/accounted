@@ -70,12 +70,15 @@ export interface AgentToolError {
  * details.reason company_data_missing for the company's own data).
  * CREDIT_NOTE_REFUND_UNSUPPORTED says which case in details.reason, as its
  * registry sentence promises (not_issued for a draft kreditfaktura).
+ * INBOX_BOOK_ON_PAYING_ACCOUNT names the account that stands on both sides
+ * (details.account), as its remediation promises.
  */
 const CODES_WITH_DETAILS = new Set([
   'AGI_INCOMPLETE_DATA',
   'CREDIT_NOTE_REFUND_UNSUPPORTED',
   'DOC_ATTACH_OTHER_VERIFIKAT',
   'FORBIDDEN',
+  'INBOX_BOOK_ON_PAYING_ACCOUNT',
   'PREVIEW_STALE',
   'RATE_LIMITED',
   'SI_UNCREDIT_CREDIT_NOTE',

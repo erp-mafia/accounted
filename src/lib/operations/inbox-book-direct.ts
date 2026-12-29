@@ -13,7 +13,8 @@
  *   - an item already registered or booked is refused, and so is one whose
  *     other half of the purchase is booked (the pair guard);
  *   - a bank row named, or the item's matched row, must be unbooked; a
- *     foreign document's total is never booked as kronor;
+ *     foreign document's total is never booked as kronor, and what was bought
+ *     never on the account that paid it alone (./inbox-paying-account.ts);
  *   - the verifikat posts through the posting port, then the bank row and
  *     the item are claimed for it by compare-and-set (a lost race is
  *     reversed with a storno), the document is linked, the decision logged,
@@ -66,6 +67,7 @@ import { bankRowRefusalCode, decideBankRowRebooking } from '@/lib/transactions/i
 import type { InboxChannelContext, JournalEntry, Transaction } from '@/types'
 import { followPairedReceipt } from './inbox-companion'
 import { refuseWhenPairBooked } from './inbox-pair-guard'
+import { refuseOnPayingAccount } from './inbox-paying-account'
 import type { OperationContext } from './types'
 
 export type BookInboxItemDirectlyInput = z.infer<typeof BookInboxItemDirectlySchema>
@@ -192,6 +194,11 @@ export async function bookInboxItemDirectly(
       messageSv: `Beloppen är underlagets belopp i ${documentCurrency}, inte kronor. Ange beloppen i kronor, eller välj banktransaktionen som betalade underlaget. Är valutan fel rättar du den på underlaget.`,
       messageEn: `The amounts are the document's amounts in ${documentCurrency}, not SEK. Enter the amounts in SEK, or pick the bank transaction that paid the document. If the currency is wrong, correct it on the document.`,
     }))
+  }
+
+  const onPayingAccount = refuseOnPayingAccount(body.lines)
+  if (onPayingAccount) {
+    return refused(errorResponseFromCode(onPayingAccount.code, ctx.log, { requestId: ctx.requestId, details: onPayingAccount.details }))
   }
 
   // Importmoms with no ruta 50 line, as a company's own mall books it when
