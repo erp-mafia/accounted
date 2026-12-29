@@ -27355,7 +27355,7 @@
       },
       "expenses": {
         "name": "Utlägg",
-        "description": "Utlägg och körjournal, som betalas ut direkt eller med lönen. Du registrerar ett utlägg från kvittot i Inkorgen: svara Privat, som utlägg på frågan Vem betalade? Raden Utlägg i menyn visas när det första finns."
+        "description": "Utlägg och körjournal, som betalas ut direkt eller med lönen. Du registrerar ett utlägg från kvittot i Inkorgen: svara Privat, som utlägg på frågan Vem betalade? Alla utlägg ser du på sidan Utlägg under Inköp."
       },
       "payroll": {
         "name": "Lön",

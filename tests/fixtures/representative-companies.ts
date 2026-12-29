@@ -38,7 +38,6 @@ export interface RepresentativeCompany {
   disabledConfigKeys: string[]
   subscription: { status: string } | null
   navFlags: { has_webshop: boolean; has_mileage_trips: boolean }
-  hasExpenseClaims: boolean
   hasPosConnection: boolean
 }
 
@@ -87,7 +86,6 @@ export const REPRESENTATIVE_COMPANIES: readonly RepresentativeCompany[] = [
     disabledConfigKeys: [],
     subscription: { status: 'active' },
     navFlags: { has_webshop: false, has_mileage_trips: false },
-    hasExpenseClaims: false,
     hasPosConnection: false,
   },
   {
@@ -99,7 +97,6 @@ export const REPRESENTATIVE_COMPANIES: readonly RepresentativeCompany[] = [
     disabledConfigKeys: [],
     subscription: null,
     navFlags: { has_webshop: false, has_mileage_trips: false },
-    hasExpenseClaims: true,
     hasPosConnection: false,
   },
   {
@@ -116,7 +113,6 @@ export const REPRESENTATIVE_COMPANIES: readonly RepresentativeCompany[] = [
     disabledConfigKeys: ['bank_sync'],
     subscription: null,
     navFlags: { has_webshop: true, has_mileage_trips: true },
-    hasExpenseClaims: true,
     hasPosConnection: true,
   },
   {
@@ -128,7 +124,6 @@ export const REPRESENTATIVE_COMPANIES: readonly RepresentativeCompany[] = [
     disabledConfigKeys: ['ai'],
     subscription: { status: 'active' },
     navFlags: { has_webshop: false, has_mileage_trips: false },
-    hasExpenseClaims: false,
     hasPosConnection: false,
   },
   {
@@ -140,7 +135,6 @@ export const REPRESENTATIVE_COMPANIES: readonly RepresentativeCompany[] = [
     disabledConfigKeys: [],
     subscription: { status: 'active' },
     navFlags: { has_webshop: false, has_mileage_trips: false },
-    hasExpenseClaims: false,
     hasPosConnection: false,
   },
   {
@@ -152,7 +146,6 @@ export const REPRESENTATIVE_COMPANIES: readonly RepresentativeCompany[] = [
     disabledConfigKeys: [],
     subscription: null,
     navFlags: { has_webshop: false, has_mileage_trips: false },
-    hasExpenseClaims: false,
     hasPosConnection: false,
   },
 ]
@@ -172,7 +165,6 @@ export function representativeCompanyTables(c: RepresentativeCompany): Record<st
     company_subscriptions: { data: c.subscription },
     'rpc:company_capability_grant_rows': { data: c.grants },
     'rpc:get_dashboard_nav_flags': { data: [c.navFlags] },
-    expense_claims: { data: c.hasExpenseClaims ? [{ id: 'claim-1' }] : [] },
     pos_connections: { data: c.hasPosConnection ? [{ id: 'pos-1' }] : [] },
     company_members: {
       data: { company_id: c.id, role: 'owner', companies: { archived_at: c.companies.archived_at, name: 'Representative' } },
