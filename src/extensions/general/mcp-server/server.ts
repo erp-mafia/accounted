@@ -27694,7 +27694,7 @@ export const tools: McpTool[] = [
       // bank details, suppliers), which a reports:read key held by a member or
       // viewer must not take away. First, before any read or estimate.
       const denied = await requireCompanyAdmin(
-        { supabase, companyId, userId, log },
+        { supabase, companyId, userId },
         'Bara företagets ägare eller en administratör kan hämta revisionspaketet: det innehåller hela behandlingshistoriken.',
       )
       if (denied) throwOutcomeFailure(denied)

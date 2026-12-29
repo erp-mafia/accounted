@@ -728,13 +728,13 @@ export function AccountPickerDialog({
     return (
       <div
         key={account.uid}
-        className="flex items-center gap-3 p-3 hover:bg-secondary/35"
+        className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3 hover:bg-secondary/35 sm:flex-nowrap"
       >
         {/* Toggle area: label + Checkbox (a Radix Checkbox renders as
             its own <button role="checkbox">, so wrapping it in another
             <button> would be nested interactive elements: invalid HTML
             that browsers silently flatten and breaks event routing). */}
-        <label className="flex flex-1 min-w-0 cursor-pointer items-center gap-3">
+        <label className="flex min-w-0 flex-1 basis-full cursor-pointer items-center gap-3 sm:basis-0">
           <Checkbox
             checked={isChecked}
             onCheckedChange={() => toggle(account.uid)}
@@ -794,8 +794,9 @@ export function AccountPickerDialog({
           )}
         </label>
         {/* Ledger picker is a sibling of the label, not inside it:
-            otherwise clicking the Select would also toggle the checkbox. */}
-        <div className="w-44 shrink-0">
+            otherwise clicking the Select would also toggle the checkbox. On a
+            phone it takes a line of its own, or the name has no room. */}
+        <div className={cn('shrink-0 sm:block sm:w-44 sm:pl-0', isChecked ? 'w-full pl-7' : 'hidden')}>
           {isChecked && (
             <Select
               value={ledger}
