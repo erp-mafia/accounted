@@ -354,6 +354,11 @@ export interface Stop {
   status: PaymentOrderBatchRow['status']
   /** How its last BankID ended (signingFailureCode), or the reason the bank gave on a payment since; null when none ended it. */
   code: string | null
+  /**
+   * When it stopped, by its own history. A signing refused before its BankID
+   * has no event of that: when it was made, the earliest it can have stopped.
+   * Never the row's updated_at, which any later write of the row moves.
+   */
   at: number
   /**
    * Its last BankID. 'ended': the bank said how, so nobody signed with it, and
@@ -384,12 +389,12 @@ function bankIdEnded(detail: Record<string, unknown>): boolean {
 async function loadStop(writer: SupabaseClient, companyId: string, batchId: string): Promise<Stop | null> {
   const { data, error } = await writer
     .from('payment_order_batches')
-    .select('status, updated_at, signed_at, signing_started_at')
+    .select('status, created_at, signed_at, signing_started_at')
     .eq('id', batchId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) throw error
-  const signing = data as Pick<PaymentOrderBatchRow, 'status' | 'updated_at' | 'signed_at' | 'signing_started_at'> | null
+  const signing = data as Pick<PaymentOrderBatchRow, 'status' | 'created_at' | 'signed_at' | 'signing_started_at'> | null
   if (!signing || signing.signed_at) return null
   const { data: rows, error: eventsError } = await writer
     .from('payment_order_events')
@@ -404,12 +409,12 @@ async function loadStop(writer: SupabaseClient, companyId: string, batchId: stri
   const errors = ((rows ?? []) as Array<{ detail: Record<string, unknown> | null; occurred_at: string }>).map((e) => ({ detail: e.detail ?? {}, at: Date.parse(e.occurred_at) }))
   const failures = errors.filter((e) => signingFailureCode(e.detail) !== null)
   const startedAt = signing.signing_started_at === null ? 0 : Date.parse(signing.signing_started_at)
-  const none = startedAt === 0 && !errors.some((e) => e.detail.stage === 'restart')
+  const noOther = errors.find((e) => e.detail.stage === 'restart')
   return {
     status: signing.status,
     code: failures[0] ? signingFailureCode(failures[0].detail) : null,
-    at: failures.find((e) => !isReasonReadLater(e.detail))?.at ?? Date.parse(signing.updated_at),
-    bankId: none ? 'none' : errors.some((e) => e.at >= startedAt && bankIdEnded(e.detail)) ? 'ended' : 'unknown',
+    at: (failures.find((e) => !isReasonReadLater(e.detail)) ?? noOther)?.at ?? Date.parse(signing.created_at),
+    bankId: startedAt === 0 && !noOther ? 'none' : errors.some((e) => e.at >= startedAt && bankIdEnded(e.detail)) ? 'ended' : 'unknown',
   }
 }
 
@@ -437,23 +442,44 @@ async function recordSigningReason(
 const hasReasonOfItsOwn = ({ refusalCode: code }: ProviderPaymentState, stop: Stop): boolean => Boolean(code) && code !== stop.code && !isAboutSigning(code!)
 
 /**
+ * The payments whose amount has grown since then: more tax for a day that has
+ * an unsigned payment is added to that one, however old it is
+ * (create_skattekonto_payment_order).
+ */
+async function addedToSince(writer: SupabaseClient, companyId: string, since: string): Promise<string[]> {
+  const { data, error } = await writer
+    .from('payment_order_events')
+    .select('payment_order_id')
+    .eq('company_id', companyId)
+    .eq('event_type', 'edited')
+    .eq('detail->>reason', 'amount_added')
+    .gt('occurred_at', since)
+  if (error) throw error
+  return ((data ?? []) as Array<{ payment_order_id: string }>).map((event) => event.payment_order_id)
+}
+
+/**
  * Another payment of the same kind to the same account has been made since the
- * signing stopped, which may pay the same. Asked only where a payment kept at
- * the bank stops nobody from making one: of an invoice, a salary or an utlägg
- * there is one order at a time, a payment to the tax account or a manual one
- * is made again at any time.
+ * signing stopped, or added to, and may pay the same. Asked only where a
+ * payment kept at the bank stops nobody from making one: of an invoice, a
+ * salary or an utlägg there is one order at a time, a payment to the tax
+ * account or a manual one is made again at any time.
  */
 async function madeAgainSince(writer: SupabaseClient, order: PaymentOrderRow, stoppedAt: number): Promise<boolean> {
   if (order.purpose !== 'skattekonto' && order.purpose !== 'manual') return false
-  const { data, error } = await writer
-    .from('payment_orders')
-    .select('status, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban')
-    .eq('company_id', order.company_id)
-    .eq('purpose', order.purpose)
-    .gt('created_at', new Date(stoppedAt).toISOString())
+  const since = new Date(stoppedAt).toISOString()
+  const others = () =>
+    writer
+      .from('payment_orders')
+      .select('status, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban')
+      .eq('company_id', order.company_id)
+      .eq('purpose', order.purpose)
+  const addedTo = order.purpose === 'skattekonto' ? await addedToSince(writer, order.company_id, since) : []
+  const [made, grown] = await Promise.all([others().gt('created_at', since), addedTo.length > 0 ? others().in('id', addedTo) : null])
+  const error = made.error ?? grown?.error
   if (error) throw error
   const payee = paymentOrderPayeeKey(order)
-  return ((data ?? []) as PaymentOrderRow[]).some((other) => !ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(other.status) && paymentOrderPayeeKey(other) === payee)
+  return ([...(made.data ?? []), ...(grown?.data ?? [])] as PaymentOrderRow[]).some((other) => !ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(other.status) && paymentOrderPayeeKey(other) === payee)
 }
 
 /**

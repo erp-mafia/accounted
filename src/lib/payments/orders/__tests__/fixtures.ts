@@ -151,7 +151,12 @@ export function fakeProvider(overrides: Partial<PaymentInitiationProvider> = {})
  * undefined key is left out, as the client leaves it out of the request.
  */
 export function rowsTable<T extends object>(rows: T[]): TableMockResolver {
-  const field = (row: T, key: unknown) => (row as Record<string, unknown>)[key as string]
+  // 'detail->>reason' reads inside a json column, as PostgREST does.
+  const field = (row: T, key: unknown) => {
+    const [column, inside] = String(key).split('->>') as [string, string?]
+    const value = (row as Record<string, unknown>)[column]
+    return inside === undefined ? value : (value as Record<string, unknown> | null | undefined)?.[inside]
+  }
   return (chain) => {
     const matches = rows.filter((row) =>
       chain.every(({ method, args: [key, value, more] }) => {
@@ -165,8 +170,10 @@ export function rowsTable<T extends object>(rows: T[]): TableMockResolver {
     const update = chain.find((c) => c.method === 'update')
     const patch = update && Object.fromEntries(Object.entries(update.args[0] as object).filter(([, v]) => v !== undefined))
     if (patch) for (const row of matches) Object.assign(row, patch)
-    // Copies, as a database answers: what the code holds goes stale, the held rows do not.
-    const answer = matches.map((row) => ({ ...row }))
+    // Copies, as a database answers: what the code holds goes stale, the held rows do not. A plain list of columns answers with those alone.
+    const list = String(chain.findLast((c) => c.method === 'select')?.args[0] ?? '*')
+    const columns = /^[a-z_, ]+$/.test(list) ? list.split(',').map((column) => column.trim()) : null
+    const answer = matches.map((row) => (columns ? Object.fromEntries(columns.map((column) => [column, field(row, column)])) : { ...row }))
     return { data: chain.some((c) => c.method === 'maybeSingle') ? (answer[0] ?? null) : answer }
   }
 }

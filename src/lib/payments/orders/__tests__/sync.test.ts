@@ -453,6 +453,41 @@ describe('syncPaymentOrderStatuses', () => {
         expect(orders.map((o) => o.status)).toEqual(['awaiting_signature', 'awaiting_signature'])
       })
 
+      it.each([
+        ['their signings cannot be read', 'CANC'],
+        ['their signings cannot be read', 'RJCT'],
+        ['they cannot go back', 'CANC'],
+        ['they cannot go back', 'RJCT'],
+      ] as const)('do not end with their payments on a run when %s and the bank answers %s: the next one sends them back to be signed', async (broken, providerStatus) => {
+        const { orders, signing } = waitingFor(cancelled)
+        signing.status = 'failed'
+        happened({ event_type: 'error', payment_order_id: null, detail: { code: 'SIGNING_SESSION_PSU_CANCELLED', stage: 'signing' } })
+        resetPaymentInitiationProviders()
+        registerPaymentInitiationProvider(provider(vi.fn().mockResolvedValue({ providerStatus, status: providerStatus === 'CANC' ? 'cancelled' : 'rejected', messages: [] })))
+        const rows = rowsTable([signing])
+        if (broken === 'they cannot go back') failingBack(orders, 1)
+        else db.setTable('payment_order_batches', (chain) => (chain.some(({ method, args }) => method === 'eq' && args[1] === 'failed') ? { data: null, error: lost } : rows(chain)))
+
+        expect(await run()).toMatchObject({ checked: 2, moved: 0, errors: 1 })
+        expect(orders.map((o) => [o.status, o.provider_payment_id])).toEqual([['awaiting_signature', 'pay-o1'], ['awaiting_signature', 'pay-o2']])
+
+        db.setTable('payment_order_batches', rows)
+        expect(await run()).toMatchObject({ moved: 2, errors: 0 })
+        expect(orders.map((o) => [o.status, o.provider_payment_id])).toEqual([['approved', null], ['approved', null]])
+      })
+
+      it('follow a bank that has accepted their payments also on such a run', async () => {
+        const { orders, signing } = waitingFor(cancelled)
+        signing.status = 'failed'
+        resetPaymentInitiationProviders()
+        registerPaymentInitiationProvider(provider(vi.fn().mockResolvedValue({ providerStatus: 'ACSP', status: 'accepted', messages: [] })))
+        failingBack(orders, 1)
+
+        expect(await run()).toMatchObject({ checked: 2, moved: 2, errors: 1 })
+
+        expect(orders.map((o) => o.status)).toEqual(['accepted', 'accepted'])
+      })
+
       it.each(['awaiting_signature', 'signed'] as const)('are left waiting in a signing that is %s', async (status) => {
         const { orders, signing } = waitingFor(bankId('pending'))
         Object.assign(signing, { status, signing_started_at: minutesAgo(1) })

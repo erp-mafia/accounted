@@ -760,13 +760,15 @@ function signingRedirect(method: SigningMethod, ret: SigningReturnOrigin | null,
  * Answers how to take the mark back, for a start the bank refused. Throws when
  * it cannot be written: then the bank is not asked.
  */
-async function markFirstStart(writer: SupabaseClient, batch: PaymentOrderBatchRow): Promise<() => Promise<void>> {
+async function markFirstStart(writer: SupabaseClient, ctx: OperationContext, batch: PaymentOrderBatchRow): Promise<() => Promise<void>> {
   if (batch.signing_started_at) return async () => {}
   const at = new Date().toISOString()
   const { error } = await writer.from('payment_order_batches').update({ signing_started_at: at }).eq('id', batch.id).eq('company_id', batch.company_id).is('signing_started_at', null)
   if (error) throw error
   return async () => {
-    await writer.from('payment_order_batches').update({ signing_started_at: null }).eq('id', batch.id).eq('company_id', batch.company_id).eq('signing_started_at', at)
+    const { error: backError } = await writer.from('payment_order_batches').update({ signing_started_at: null }).eq('id', batch.id).eq('company_id', batch.company_id).eq('signing_started_at', at)
+    // The mark says that a BankID may be open: its payments wait longer than they need to.
+    if (backError) ctx.log.error('the mark of a BankID the bank refused to start could not be taken back', backError, { batchId: batch.id })
   }
 }
 
@@ -795,7 +797,7 @@ async function beginSca(
   const unpayable = await unpayableOrders(writer, waiting)
   if (unpayable.size > 0) return { ok: false, code: 'PAYMENT_ORDERS_INELIGIBLE', details: { orders: [...unpayable] } }
 
-  const takeMarkBack = await markFirstStart(writer, current)
+  const takeMarkBack = await markFirstStart(writer, ctx, current)
   let started
   try {
     started = await provider.startSigning(party, target, method, redirect)

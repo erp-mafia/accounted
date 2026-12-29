@@ -96,6 +96,7 @@ import {
   SCHEDULED_PAYMENT_READ_EVERY_MS,
   UNANSWERED_READ_STOP_DAYS,
   UNANSWERED_SIGNING_MINUTES,
+  isEndedByBank,
   type PaymentOrderStatus,
 } from './status'
 import { logPaymentOrderEvents, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
@@ -719,7 +720,7 @@ export async function syncPaymentOrderStatuses(
       .order('id', { ascending: true })
       .range(from, to),
   )
-  await endWaitsOfStoppedSignings(writer, log, result, atTheBank)
+  const unsettled = await endWaitsOfStoppedSignings(writer, log, result, atTheBank)
   const cancelAsked = await cancelAskedRecently(writer, log, atTheBank.filter((order) => !isDueForStatusRead(order, now)), now)
   const due = atTheBank.filter((order) => isDueForStatusRead(order, now, cancelAsked.has(order.id)))
   const orders = due.slice(0, BATCH_LIMIT)
@@ -755,6 +756,8 @@ export async function syncPaymentOrderStatuses(
     try {
       const state = await provider.getPaymentState(party, order.provider_payment_id, order.provider_payment_product ?? 'domestic')
       limits.banks.answered(order)
+      // Whether it is to be signed again goes by its signing: the next run asks.
+      if (unsettled.has(order.id) && isEndedByBank(state.providerStatus)) continue
       next = await followPayment(writer, { userId: null, log }, order, state)
       if (next !== order.status) result.moved += 1
     } catch (err) {
@@ -789,27 +792,33 @@ export async function syncPaymentOrderStatuses(
  * that ended it was cut short, or could not write, before its orders went back
  * to submitted (stopSigningOrders, release.ts). Nothing else moves one, and a
  * person can neither sign it again nor cancel it. Submitted, also in the rows
- * given, it is a payment the signing kept, which this run follows.
+ * given, it is a payment the signing kept, which this run follows. Answers
+ * which may still be such a one: their signing could not be read, or they could
+ * not go back.
  */
-async function endWaitsOfStoppedSignings(writer: SupabaseClient, log: Logger, result: PaymentStatusSyncResult, orders: readonly PaymentOrderRow[]): Promise<void> {
+async function endWaitsOfStoppedSignings(writer: SupabaseClient, log: Logger, result: PaymentStatusSyncResult, orders: readonly PaymentOrderRow[]): Promise<Set<string>> {
   const waiting = orders.filter((order) => order.status === 'awaiting_signature')
   const signings = [...new Set(waiting.flatMap((order) => order.batch_id ?? []))]
   const { data: ended, error } = await readInSlices<{ id: string }>(signings, (ids) => writer.from('payment_order_batches').select('id').in('id', ids).eq('status', 'failed'))
   if (error) {
     result.errors += 1
     log.error('the signings of payments waiting for a BankID could not be read', error)
-    return
+    return new Set(waiting.map((order) => order.id))
   }
+  const unsettled = new Set<string>()
   for (const { id } of ended) {
+    const inIt = waiting.filter((order) => order.batch_id === id)
     const { error: backError } = await writer.from('payment_orders').update({ status: 'submitted' }).eq('batch_id', id).eq('status', 'awaiting_signature')
     // The next run tries again.
     if (backError) {
       result.errors += 1
       log.error('orders of a stopped signing could not go back to submitted', backError, { batchId: id })
+      for (const order of inIt) unsettled.add(order.id)
       continue
     }
-    for (const order of waiting) if (order.batch_id === id) order.status = 'submitted'
+    for (const order of inIt) order.status = 'submitted'
   }
+  return unsettled
 }
 
 /**
