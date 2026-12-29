@@ -128,7 +128,6 @@ import { useCompany, useEmailSending } from '@/contexts/CompanyContext'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import PaymentBookingDialog from '@/components/invoices/PaymentBookingDialog'
-import RefundCreditNoteDialog from '@/components/invoices/RefundCreditNoteDialog'
 import SendInvoiceDialog from '@/components/invoices/SendInvoiceDialog'
 import { InvoiceAttachmentsSection } from '@/components/invoices/InvoiceAttachmentsSection'
 import { InvoiceUnderlagSection } from '@/components/invoices/InvoiceUnderlagSection'
@@ -136,9 +135,6 @@ import { selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document
 import { InvoiceDueDate } from '@/components/invoices/InvoiceDueDate'
 import { offersInvoiceAttachments } from '@/lib/invoices/invoice-attachment-limits'
 import QuotePartDialog from '@/components/invoices/QuotePartDialog'
-import UncreditInvoiceDialog from '@/components/invoices/UncreditInvoiceDialog'
-import { LinkBookedVoucherDialog } from '@/components/invoices/LinkBookedVoucherDialog'
-import { CopyInvoiceToCustomersDialog } from '@/components/invoices/CopyInvoiceToCustomersDialog'
 import { quoteInvoicingProgress } from '@/lib/invoices/quote-partial-invoice'
 import { VatTreatmentNotice } from '@/components/invoices/VatTreatmentNotice'
 import {
@@ -210,6 +206,11 @@ import { roundOre, sumOre } from '@/lib/money'
 
 // "Skicka påminnelse" opens on a click: loaded then, not with the invoice.
 const SendReminderDialog = dynamic(() => import('@/components/reminders/SendReminderDialog').then((m) => m.SendReminderDialog))
+// Dialogs few invoices open: loaded when the invoice can, or on the click, not with every invoice.
+const RefundCreditNoteDialog = dynamic(() => import('@/components/invoices/RefundCreditNoteDialog'), { ssr: false })
+const UncreditInvoiceDialog = dynamic(() => import('@/components/invoices/UncreditInvoiceDialog'), { ssr: false })
+const LinkBookedVoucherDialog = dynamic(() => import('@/components/invoices/LinkBookedVoucherDialog').then((m) => m.LinkBookedVoucherDialog), { ssr: false })
+const CopyInvoiceToCustomersDialog = dynamic(() => import('@/components/invoices/CopyInvoiceToCustomersDialog').then((m) => m.CopyInvoiceToCustomersDialog), { ssr: false })
 
 /** Minimized Peppol delivery projection from GET /api/invoices/[id]/peppol/deliveries. */
 interface PeppolDeliveryView {
