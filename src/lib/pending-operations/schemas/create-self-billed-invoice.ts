@@ -10,7 +10,7 @@ export const CreateSelfBilledInvoiceParamsSchema = CreateSelfBillingInvoiceSchem
   // Resolved to the document's own id at staging (an inbox item id is taken
   // too), so an id that is none is answered with where to find one.
   document_id: z.string().trim().min(1).optional()
-    .describe('The received invoice as stored in Accounted: document id or inbox item id. Approval attaches it, no separate link needed.'),
+    .describe('The received invoice as stored in Accounted: document id or inbox item id. Approval puts it on the voucher it posts, or links it to the invoice under the cash method.'),
 })
 
 export function selfBilledInvoiceFailure(failure: SelfBilledSaleFailure) {

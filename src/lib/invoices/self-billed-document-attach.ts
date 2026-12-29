@@ -33,7 +33,7 @@ export interface SelfBilledDocument {
 export type SelfBilledDocumentCheck =
   | { ok: true; document: SelfBilledDocument }
   | { ok: false; code: 'DOC_NOT_FOUND' }
-  | { ok: false; code: 'DOC_LINK_ALREADY_LINKED'; holder: DocumentLinkHolder | null }
+  | { ok: false; code: 'DOC_LINK_ALREADY_LINKED'; holder: DocumentLinkHolder | null; document: SelfBilledDocument }
 
 /**
  * Whether the registration can take the document. A superseded version is
@@ -56,10 +56,12 @@ export async function checkSelfBilledDocument(
   // An id that is no uuid (22P02) matches no document.
   if (error && error.code !== '22P02') throw dbError(error, 'self-billed document: lookup failed')
   if (error || !data || data.is_current_version === false) return { ok: false, code: 'DOC_NOT_FOUND' }
+  const document = { id: data.id, file_name: data.file_name, mime_type: data.mime_type ?? null }
   if (options.postsVoucher && data.journal_entry_id) {
-    return { ok: false, code: 'DOC_LINK_ALREADY_LINKED', holder: await readLinkHolder(supabase, companyId, data.journal_entry_id) }
+    const holder = await readLinkHolder(supabase, companyId, data.journal_entry_id)
+    return { ok: false, code: 'DOC_LINK_ALREADY_LINKED', holder, document }
   }
-  return { ok: true, document: { id: data.id, file_name: data.file_name, mime_type: data.mime_type ?? null } }
+  return { ok: true, document }
 }
 
 /**

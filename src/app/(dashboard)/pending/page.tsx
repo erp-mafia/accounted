@@ -219,9 +219,12 @@ function failedPartialPostedIds(op: PendingOperation): string | null {
  * What a failed_partial row says. A batch of reconciliation links that the
  * stuck-approval sweep closed part way (lib/pending-operations/
  * recover-stuck-committing.ts) booked nothing: it says how many of its pairs
- * stand linked, not that a posting was made.
+ * stand linked, not that a posting was made. A självfaktura that was saved
+ * says that it is registered: under kontantmetoden nothing was booked.
  */
 function failedPartialText(op: PendingOperation, t: (key: string, values?: Record<string, number>) => string): string {
+  const posted = (op.result_data as { posted_ids?: Record<string, string> } | null)?.posted_ids
+  if (op.operation_type === 'create_self_billed_invoice' && posted?.invoice_id) return t('failed_partial_self_billed_detail')
   const recovery = (op.result_data as { recovery?: Record<string, unknown> } | null)?.recovery
   const linked = recovery?.linked_pair_count
   const total = recovery?.pair_count

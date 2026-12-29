@@ -2327,7 +2327,7 @@ async function commitCreateSelfBilledInvoice(
       return readFailureKeepsPending(err, companyId, 'self_billed_document')
     }
     if (!check.ok) {
-      const reason = check.code === 'DOC_NOT_FOUND' ? 'Dokumentet finns inte längre.' : documentHeldElsewhereReasonSv(check.holder)
+      const reason = check.code === 'DOC_NOT_FOUND' ? 'Dokumentet har tagits bort eller ersatts av en ny version.' : documentHeldElsewhereReasonSv(check.holder)
       return {
         error: `${reason} Självfakturan registrerades inte.`,
         errorCode: check.code,

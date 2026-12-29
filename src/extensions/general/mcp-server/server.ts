@@ -3006,6 +3006,13 @@ interface StageOptions {
   /** Replay the stored proposal's reviewed fields, even when a new calculation differs. */
   replayStoredPreview?: boolean
   /**
+   * Why this proposal cannot be staged now, where the proposal's own approval
+   * may be the cause (its document sits on the verifikat it posted). A retry
+   * with the first call's key still gets the first answer; every other call,
+   * a dry run included, throws this and stages nothing.
+   */
+  refusal?: Error
+  /**
    * ISO yyyy-MM-dd date used to look up period_status before staging. When
    * provided, the response includes a `period_status` envelope so agents and
    * widgets can detect locked/closed periods without a round-trip. Failure to
@@ -3348,6 +3355,7 @@ async function stagePendingOperation(
 
   // ── Dry-run path: skip both the cache and the insert. Return the preview
   //    so the agent sees exactly what would happen without committing.
+  if (options.dryRun && options.refusal) throw options.refusal
   if (options.dryRun) {
     return {
       staged: false,
@@ -3394,6 +3402,9 @@ async function stagePendingOperation(
       } as Awaited<ReturnType<typeof stagePendingOperation>>
     }
   }
+
+  // Not a replay, so what the caller found stands.
+  if (options.refusal) throw options.refusal
 
   // ── The same proposal for the same bank rows is still pending (a retry
   //    without idempotency_key): answer with that operation, as a keyed
@@ -4245,27 +4256,32 @@ async function documentIdsForInboxItems(
 /**
  * The document a received self-billed invoice is staged with, under the rule
  * its approval asks again (self-billed-document-attach.ts). An inbox item id
- * where the document id belongs: the document it holds.
+ * where the document id belongs: the document it holds. One a verifikat holds
+ * comes back with its refusal, for stage() to throw: the verifikat may be the
+ * one this very proposal posted, and then a keyed retry is a replay.
  */
 async function selfBilledDocumentToStage(
   supabase: SupabaseClient,
   companyId: string,
   sentId: string,
   postsVoucher: boolean,
-): Promise<SelfBilledDocument> {
+): Promise<{ document: SelfBilledDocument; refusal?: Error }> {
   let check = await checkSelfBilledDocument(supabase, companyId, sentId, { postsVoucher })
   if (!check.ok && check.code === 'DOC_NOT_FOUND' && isUuid(sentId)) {
     const held = (await documentIdsForInboxItems(supabase, companyId, [sentId])).get(sentId)
     if (held) check = await checkSelfBilledDocument(supabase, companyId, held, { postsVoucher })
   }
-  if (check.ok) return check.document
+  if (check.ok) return { document: check.document }
   if (check.code === 'DOC_NOT_FOUND') throw documentNotFound(sentId)
-  throw codedRefusal(
-    'DOC_LINK_ALREADY_LINKED',
-    `${documentHeldElsewhereReasonEn(check.holder)} Check first that it does not book this sale already. ` +
-      'If it does not, stage the invoice without document_id and, once approved, link a copy to its voucher: ' +
-      'gnubok_link_document_to_voucher with copy: true.',
-  )
+  return {
+    document: check.document,
+    refusal: codedRefusal(
+      'DOC_LINK_ALREADY_LINKED',
+      `${documentHeldElsewhereReasonEn(check.holder)} Check first that it does not book this sale already. ` +
+        'If it does not, stage the invoice without document_id and, once approved, link a copy to its voucher: ' +
+        'gnubok_link_document_to_voucher with copy: true.',
+    ),
+  }
 }
 
 /**
@@ -12586,8 +12602,8 @@ export const tools: McpTool[] = [
         .select('accounting_method').eq('company_id', companyId).maybeSingle()
       const postsOnApproval = requireAccountingMethod(settings) === 'accrual'
       const { draft } = resolved
-      const document = sentDocumentId === undefined
-        ? null
+      const { document = null, refusal } = sentDocumentId === undefined
+        ? {}
         : await selfBilledDocumentToStage(supabase, companyId, sentDocumentId, postsOnApproval)
       return stage({
         supabase,
@@ -12619,6 +12635,7 @@ export const tools: McpTool[] = [
         actor,
         dateForPeriodCheck: postsOnApproval ? input.invoice_date : false,
         replayStoredPreview: true,
+        refusal,
         ...stagingOptions({ dry_run, idempotency_key }),
       })
     },

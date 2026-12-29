@@ -1,10 +1,10 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArchiveBoxIcon, DocumentTextIcon, PaperClipIcon, SpinnerIcon, XMarkIcon } from '@/components/icons'
 import { InvoiceArchivePicker, type ArchivedAttachmentPick } from '@/components/invoices/InvoiceArchivePicker'
-import { ReceivedInvoiceDocument } from '@/components/invoices/ReceivedInvoiceDocument'
 import { Button } from '@/components/ui/button'
 import { DetailSection } from '@/components/ui/detail-section'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -18,6 +18,12 @@ import { formatAttachmentSize } from '@/lib/invoices/invoice-attachment-limits'
 import type { InvoiceUnderlag } from '@/lib/invoices/invoice-underlag'
 import { MAX_UNDERLAG_PER_CALL } from '@/lib/invoices/invoice-underlag-limits'
 import { selfBilledDocumentShown } from '@/lib/invoices/self-billed-document'
+
+// Loaded on demand: only a received självfaktura shows its file here, so the
+// preview is not in the first load of every invoice's page.
+const ReceivedInvoiceDocument = dynamic(() =>
+  import('@/components/invoices/ReceivedInvoiceDocument').then((mod) => mod.ReceivedInvoiceDocument),
+)
 
 interface PendingUpload {
   key: string

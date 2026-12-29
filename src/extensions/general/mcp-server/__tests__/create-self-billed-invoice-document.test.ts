@@ -127,6 +127,34 @@ describe('staging', () => {
     const { operation } = await stageWith('cash', DOCUMENT_ID, [{ data: heldPdf }])
     expect(operation.params).toMatchObject({ document_id: DOCUMENT_ID })
   })
+
+  it('answers a keyed retry with the first answer, though the verifikat it posted now holds the document', async () => {
+    const mock = createQueuedMockSupabase()
+    const call = { ...input, document_id: DOCUMENT_ID, idempotency_key: 'key-1' }
+    const run = (args: Record<string, unknown> = call) =>
+      createInvoice.execute(args, 'company-1', 'user-1', mock.supabase as never)
+    /** Everything read before the key is looked up. */
+    const reads = (document: Read[]): Read[] => [
+      { data: customer }, { data: { accounting_method: 'accrual' } }, ...document,
+      { data: {} }, { data: { id: 'period-1', is_closed: false } },
+    ]
+    mock.enqueueMany([...reads([{ data: pdf }]), { data: null }, { data: { id: 'op-1' } }])
+    await run()
+    const stored = mock.findCall('idempotency_keys', 'insert')?.[0] as Record<string, unknown>
+    mock.reset()
+
+    const held: Read[] = [{ data: heldPdf }, { data: holder }]
+    mock.enqueueMany([...reads(held), { data: { ...stored, state: 'completed' } }])
+    await expect(run()).resolves.toMatchObject({ operation_id: 'op-1', idempotency_replay: true })
+
+    // Without a first answer to replay the refusal stands, in a dry run too.
+    mock.reset()
+    mock.enqueueMany([...reads(held), { data: null }])
+    await expect(run()).rejects.toMatchObject({ code: 'DOC_LINK_ALREADY_LINKED' })
+    mock.enqueueMany(reads(held))
+    await expect(run({ ...call, dry_run: true })).rejects.toMatchObject({ code: 'DOC_LINK_ALREADY_LINKED' })
+    expect(mock.findCalls('pending_operations', 'insert')).toEqual([])
+  })
 })
 
 describe('approval', () => {
