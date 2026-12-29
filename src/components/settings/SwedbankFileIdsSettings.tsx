@@ -7,13 +7,14 @@ import { usePaymentFileAccount } from '@/lib/hooks/use-payment-file-account'
 import { isSwedbankCompany } from '@/lib/payments/swedbank'
 import type { CompanySettings } from '@/types'
 
-/** The two company_settings columns this group edits, also its form field names. */
-const SWEDBANK_FILE_ID_FIELDS = ['swedbank_signer_id', 'swedbank_corporate_pay_id'] as const
+/** The company_settings columns this group edits, also its form field names. */
+const SWEDBANK_FILE_ID_FIELDS = ['swedbank_iso1_agreement_id', 'swedbank_signer_id', 'swedbank_corporate_pay_id'] as const
 
 /**
- * Swedbank's own ids for payment files (lib/payments/swedbank.ts): the
- * SignerID and the Corporate Pay agreement id that every pain.001 file to
- * Swedbank must carry. Shown to an owner or admin of a company whose bank
+ * Swedbank's own ids for payment files (lib/payments/swedbank.ts): the ISO 1.0
+ * agreement number, for supplier and tax files that also pay to bankgiro and
+ * plusgiro, and the SignerID and Corporate Pay agreement id of ISO 2.0, for
+ * salaries and payments to bank accounts. Shown to an owner or admin of a company whose bank
  * resolves to Swedbank (or a savings bank), whose payment files pay from a
  * Swedbank account (the primary bank account, lib/payments/paying-account.ts:
  * the files require the ids then, crm#1483), or that already has an id saved.
@@ -27,11 +28,28 @@ export function SwedbankFileIdsSettings({ settings }: { settings: CompanySetting
   const { account: payingAccount } = usePaymentFileAccount(null, { enabled: canEdit })
 
   if (!canEdit) return null
-  const hasIds = Boolean(settings.swedbank_signer_id || settings.swedbank_corporate_pay_id)
+  const hasIds = SWEDBANK_FILE_ID_FIELDS.some((field) => Boolean(settings[field]))
   if (!isSwedbankCompany(settings) && !payingAccount?.swedbank && !hasIds) return null
 
   return (
     <SettingsGroup label={t('heading')} help={t('help')}>
+      <SettingsRow
+        label={t('iso1_agreement_id_label')}
+        htmlFor="swedbank_iso1_agreement_id"
+        help={t('iso1_agreement_id_help')}
+        align="baseline"
+      >
+        <SettingsInput
+          key={settings.swedbank_iso1_agreement_id ?? ''}
+          id="swedbank_iso1_agreement_id"
+          name="swedbank_iso1_agreement_id"
+          defaultValue={settings.swedbank_iso1_agreement_id ?? ''}
+          placeholder="065566778899B001"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={35}
+        />
+      </SettingsRow>
       <SettingsRow label={t('signer_id_label')} htmlFor="swedbank_signer_id" help={t('signer_id_help')} align="baseline">
         <SettingsInput
           // Remount on a saved change so the field shows the stored,

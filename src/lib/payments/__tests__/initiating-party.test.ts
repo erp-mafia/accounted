@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { debtorPartyId, initiatingPartyId, resolveBankFileIds } from '@/lib/payments/initiating-party'
+import { debtorPartyId, initiatingPartyId, resolveBankFileIds, resolveSupplierFileIds } from '@/lib/payments/initiating-party'
 import {
   isNordeaBic,
   isNordeaCompany,
@@ -110,6 +110,41 @@ describe('resolveBankFileIds: what each debtor bank requires', () => {
   })
 })
 
+describe('resolveSupplierFileIds: Swedbank ISO 1.0 for supplier and tax files', () => {
+  const ISO1 = { swedbank_signer_id: null, swedbank_iso1_agreement_id: '065566778899B001' }
+  const iso1Ids = {
+    ok: true,
+    ids: { swedbank: null, swedbankIso1AgreementId: '065566778899B001', nordeaSignerId: null, nordeaAgreementId: null },
+  }
+
+  const ORG = '5566778899'
+
+  it('takes the ISO 1.0 agreement number alone, and before the 2.0 ids when both are saved', () => {
+    expect(resolveSupplierFileIds('SWEDSESS', ISO1, ORG)).toEqual(iso1Ids)
+    expect(resolveSupplierFileIds('swedsessxxx', { ...ISO1, ...SWEDBANK }, ORG)).toEqual(iso1Ids)
+  })
+
+  it('takes a number issued to another organisation number as not saved', () => {
+    expect(resolveSupplierFileIds('SWEDSESS', ISO1, '5560125790')).toMatchObject({ ok: false, missing: 'swedbank_ids' })
+    expect(resolveSupplierFileIds('SWEDSESS', { ...ISO1, ...SWEDBANK }, '5560125790')).toEqual(
+      resolveBankFileIds('SWEDSESS', SWEDBANK),
+    )
+  })
+
+  it('answers as resolveBankFileIds without the number, and at any other bank with it', () => {
+    for (const settings of [null, {}, SWEDBANK, { ...SWEDBANK, swedbank_iso1_agreement_id: '  ' }]) {
+      expect(resolveSupplierFileIds('SWEDSESS', settings, ORG)).toEqual(resolveBankFileIds('SWEDSESS', settings))
+    }
+    for (const bic of ['HANDSESS', 'NDEASESS', null]) {
+      expect(resolveSupplierFileIds(bic, ISO1, ORG)).toEqual(resolveBankFileIds(bic, ISO1))
+    }
+  })
+
+  it('never reaches the salary file: resolveBankFileIds still asks for the 2.0 ids', () => {
+    expect(resolveBankFileIds('SWEDSESS', ISO1)).toMatchObject({ ok: false, missing: 'swedbank_ids' })
+  })
+})
+
 describe('initiatingPartyId', () => {
   const swedbank = { signerId: '123456789ORI0001', corporatePayId: '123456789CPO0001' }
 
@@ -143,5 +178,14 @@ describe('debtorPartyId', () => {
       scheme: null,
     })
     expect(debtorPartyId({ orgNumber: '' })).toBeNull()
+  })
+})
+
+describe('Swedbank ISO 1.0 ids in a file', () => {
+  const debtor = { orgNumber: '556677-8899', swedbankIso1AgreementId: '065566778899B001' }
+
+  it('names the sender by the agreement number (BANK) and the debtor by the org number', () => {
+    expect(initiatingPartyId(debtor)).toEqual({ id: '065566778899B001', scheme: 'BANK' })
+    expect(debtorPartyId(debtor)).toEqual(debtorPartyId({ orgNumber: '556677-8899' }))
   })
 })

@@ -6,8 +6,8 @@
  * Interpretation of ISO 20022 payment messages (Svenska Bankforeningen,
  * "Common Payment Types in Sweden", Appendix 1), cross-checked against
  * Nordea Corporate Access Payables pain.001 examples v2.6 (2026-06-22) and
- * validated against Swedbank Validex (eken.validex.net, Swedbank MIG 1.0,
- * run 2026-08-10). Target banks: Swedbank, SEB, Handelsbanken, Nordea
+ * corrected after three rounds in Swedbank Validex (eken.validex.net,
+ * Swedbank MIG 1.0, run 2026-08-10). Target banks: Swedbank, SEB, Handelsbanken, Nordea
  * (pain.001.001.03 uploaded in the corporate portal).
  *
  * Wire-format constraints this file encodes (do not "improve" without a
@@ -89,7 +89,27 @@
  *    OCR is the Ustrd message: Swedbank takes only RF references there.
  *  - Free text drops the apostrophe, which MIG 2.0's character set lacks.
  *
- * A Swedbank debtor without the ids (a batch created before 2026-10-11)
+ * Swedbank ISO 1.0 (debtor.swedbankIso1AgreementId set, lib/payments/swedbank):
+ * the service that pays to bankgiro and plusgiro. The form is the MIG 1.0 one
+ * at the top of this header, with these differences:
+ *
+ *  - InitgPty is the agreement number (SchmeNm/Cd BANK), not the org number,
+ *    and DbtrAgt BIC is SWEDSESS (Validex rule 183).
+ *  - Plusgiro payees are debited from the company bankgiro like bankgiro
+ *    payees (rule 219): Swedbank makes no payment from an IBAN to a bankgiro
+ *    or a plusgiro (SoftOne's setup guide "ISO 20022 för Swedbank",
+ *    2026-03-12, section 2.2). The batch service leaves both out for a paying
+ *    account without a bankgiro.
+ *  - An OCR to a bank account is the Ustrd message, as in ISO 2.0: Swedbank
+ *    validates structured references, and an account takes RF ones only.
+ *  - An 8xxx clearing stored without its fifth digit gets it
+ *    (creditor-account.ts, 'swedbank_iso1').
+ *
+ * Validex was run on 2026-08-10 against the form at the top, three rounds
+ * that each found something to correct; no clean run is recorded, and these
+ * differences have not been through it.
+ *
+ * A Swedbank debtor with neither (a batch created before 2026-10-11)
  * renders in the MIG 1.0 form, byte for byte, so a stored file never changes.
  *
  * Nordea (lib/payments/nordea.ts, crm#1530). InitgPty/Id/OrgId/Othr/Id is
@@ -129,8 +149,7 @@ export interface SupplierPain001Debtor {
   bic: string
   /**
    * Company bankgiro (digits); enables the BGNR-to-BGNR debit Swedbank MIG
-   * 1.0 wants. Never debited at a bank in IBAN_DEBIT_FOR_BANKGIRO_PAYEES
-   * (Danske Bank, Nordea), nor in a Swedbank ISO 2.0 file.
+   * 1.0 wants. debitedBankgiro says which payments are drawn from it.
    */
   bankgiro?: string | null
   /** Company town; emitted as Dbtr/PstlAdr/TwnNm when present. */
@@ -142,6 +161,12 @@ export interface SupplierPain001Debtor {
    * which render in their original form.
    */
   swedbank?: SwedbankFileIds | null
+  /**
+   * Swedbank's ISO 1.0 agreement number: present only for a Swedbank debtor
+   * that saved it, and the file then takes the ISO 1.0 form (see the header).
+   * Never beside `swedbank`.
+   */
+  swedbankIso1AgreementId?: string | null
   /**
    * Nordea's Signer ID: present only for a Nordea debtor, written as the
    * InitgPty id. Absent on batches created before crm#1530, which render in
@@ -208,6 +233,22 @@ function debitsIbanForBankgiroPayees(bic: string): boolean {
   return IBAN_DEBIT_FOR_BANKGIRO_PAYEES.has(bic.replace(/\s/g, '').toUpperCase().slice(0, 8))
 }
 
+/**
+ * The company bankgiro a payment to this kind of payee is debited from, or
+ * null when it is debited from the IBAN. A bankgiro payee debits it wherever
+ * the debtor's bank takes that: not at Danske Bank and Nordea, nor in a
+ * Swedbank ISO 2.0 file (MIG 2.0 DbtrAcct: IBAN or BBAN only). A plusgiro
+ * payee debits it in a Swedbank ISO 1.0 file only (see the header).
+ */
+export function debitedBankgiro(
+  debtor: Pick<SupplierPain001Debtor, 'bic' | 'bankgiro' | 'swedbank' | 'swedbankIso1AgreementId'>,
+  payeeType: SupplierPayee['type'],
+): string | null {
+  if (debtor.swedbank || debitsIbanForBankgiroPayees(debtor.bic)) return null
+  const drawn = payeeType === 'bankgiro' || (payeeType === 'plusgiro' && Boolean(debtor.swedbankIso1AgreementId))
+  return drawn ? (debtor.bankgiro ?? '').replace(/\D/g, '') || null : null
+}
+
 export function generateSupplierPain001(
   debtor: SupplierPain001Debtor,
   payments: SupplierPain001Payment[],
@@ -230,30 +271,23 @@ export function generateSupplierPain001(
   // Nordea's form, chosen by the presence of the CCM agreement id.
   const nordea = !swedbank && Boolean(debtor.nordeaAgreementId)
   const text = (value: string) => sanitizeMigText(value, swedbank ? { apostrophe: false } : {})
-  // The company bankgiro is a debit account only where the debtor's bank takes
-  // one for a bankgiro payment; at Danske Bank and Nordea, and in a Swedbank
-  // ISO 2.0 file (MIG 2.0 DbtrAcct: IBAN or BBAN only), it is left out of
-  // the file.
-  const debtorBankgiro = swedbank || debitsIbanForBankgiroPayees(debtor.bic)
-    ? ''
-    : (debtor.bankgiro ?? '').replace(/\D/g, '')
+  // Swedbank's ISO 1.0 form, chosen by the presence of the agreement number.
+  const swedbankIso1 = !swedbank && Boolean(debtor.swedbankIso1AgreementId)
   const debtorName = text(debtor.name)
   // How a bank-account payee is written: the debtor bank's form, as it reads the file.
-  const accountForm = creditorAccountForm(debtor.bic, swedbank)
+  const accountForm = creditorAccountForm(debtor.bic, swedbank, swedbankIso1)
   // Sum the per-transaction amounts exactly as they are rendered (rounded to
   // ore): CtrlSum must equal the sum of the InstdAmt values or banks reject
   // the file, and summing raw floats then rounding once can differ by an ore.
   const totalAmount = sumRendered(payments)
 
-  // One PmtInf per distinct (execution date, debtor account form): a BGNR
-  // creditor must debit the company bankgiro (Swedbank MIG 1.0 rule 219),
-  // everything else debits the IBAN, and ReqdExctnDt is PmtInf-level. Original
-  // order is preserved within a group so the file reads like the batch it
-  // came from.
+  // One PmtInf per distinct (execution date, debtor account form): the company
+  // bankgiro where debitedBankgiro says so (Swedbank MIG 1.0 rule 219), the
+  // IBAN for everything else, and ReqdExctnDt is PmtInf-level. Original order
+  // is preserved within a group so the file reads like the batch it came from.
   const byGroup = new Map<string, SupplierPain001Payment[]>()
   for (const payment of payments) {
-    const bgnrDebit = debtorBankgiro !== '' && payment.payee.type === 'bankgiro'
-    const key = `${payment.paymentDate}|${bgnrDebit ? 'bgnr' : 'acct'}`
+    const key = `${payment.paymentDate}|${debitedBankgiro(debtor, payment.payee.type) ? 'bgnr' : 'acct'}`
     const group = byGroup.get(key)
     if (group) group.push(payment)
     else byGroup.set(key, [payment])
@@ -276,8 +310,9 @@ export function generateSupplierPain001(
   lines.push('        <Id>')
   lines.push('          <OrgId>')
   // The sender as the debtor's bank knows it (initiating-party.ts): the
-  // SignerID at Swedbank (BANK), the Signer ID at Nordea (CUST), the org
-  // number elsewhere. An org number there is what both banks refused.
+  // SignerID or the ISO 1.0 agreement number at Swedbank (BANK), the Signer ID
+  // at Nordea (CUST), the org number elsewhere. An org number there is what
+  // both banks refused.
   const initiator = initiatingPartyId(debtor) ?? { id: orgDigits, scheme: null }
   if (initiator.scheme) {
     pushSchemedId(lines, initiator.id, initiator.scheme)
@@ -295,7 +330,7 @@ export function generateSupplierPain001(
     const [date, form] = key.split('|')
     const group = byGroup.get(key) as SupplierPain001Payment[]
     const groupTotal = sumRendered(group)
-    const bgnrDebit = form === 'bgnr'
+    const debtorBankgiro = form === 'bgnr' ? debitedBankgiro(debtor, group[0].payee.type) : null
 
     lines.push('    <PmtInf>')
     lines.push(`      <PmtInfId>${escapeXml(suffixId(msgId, `-P${g + 1}`))}</PmtInfId>`)
@@ -343,7 +378,7 @@ export function generateSupplierPain001(
     lines.push('      </Dbtr>')
     lines.push('      <DbtrAcct>')
     lines.push('        <Id>')
-    if (bgnrDebit) {
+    if (debtorBankgiro) {
       lines.push('          <Othr>')
       lines.push(`            <Id>${escapeXml(debtorBankgiro)}</Id>`)
       lines.push('            <SchmeNm><Prtry>BGNR</Prtry></SchmeNm>')
@@ -362,7 +397,8 @@ export function generateSupplierPain001(
       lines.push(`          <BIC>${SWEDBANK_BIC}</BIC>`)
       lines.push('          <PstlAdr><Ctry>SE</Ctry></PstlAdr>')
     } else {
-      lines.push(`          <BIC>${escapeXml(debtor.bic)}</BIC>`)
+      // Validex rule 183: an ISO 1.0 file names Swedbank as SWEDSESS too.
+      lines.push(`          <BIC>${swedbankIso1 ? SWEDBANK_BIC : escapeXml(debtor.bic)}</BIC>`)
     }
     lines.push('        </FinInstnId>')
     lines.push('      </DbtrAgt>')
@@ -380,7 +416,7 @@ export function generateSupplierPain001(
       lines.push(`          <InstdAmt Ccy="SEK">${formatPainAmount(payment.amount)}</InstdAmt>`)
       lines.push('        </Amt>')
       pushCreditor(lines, payment, accountForm, text)
-      pushRemittance(lines, payment, swedbank !== null, text)
+      pushRemittance(lines, payment, { swedbankIso2: swedbank !== null, swedbankIso1 }, text)
       lines.push('      </CdtTrfTxInf>')
     }
 
@@ -471,15 +507,16 @@ function pushCreditor(
 function pushRemittance(
   lines: string[],
   payment: SupplierPain001Payment,
-  swedbankIso2: boolean,
+  { swedbankIso2, swedbankIso1 }: { swedbankIso2: boolean; swedbankIso1: boolean },
   text: (value: string) => string,
 ): void {
   const { reference, amount } = payment
   // MIG 2.0 Appendix: an OCR "can only be used with an Alias creditor account
   // identifier"; a bank account takes RF references only and rejects an
-  // incorrect one, so to an account Swedbank gets the OCR as the message.
+  // incorrect one, so to an account Swedbank gets the OCR as the message,
+  // under either agreement.
   const structured =
-    reference.type === 'ocr' && !(swedbankIso2 && payment.payee.type === 'bank_account')
+    reference.type === 'ocr' && !((swedbankIso2 || swedbankIso1) && payment.payee.type === 'bank_account')
   lines.push('        <RmtInf>')
   if (structured) {
     lines.push('          <Strd>')

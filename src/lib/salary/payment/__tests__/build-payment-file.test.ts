@@ -637,6 +637,30 @@ describe('buildSalaryPaymentFile for a Swedbank debtor', () => {
     expect(calls.filter((c) => c.method === 'insert' || c.method === 'update')).toHaveLength(0)
   })
 
+  it("refuses a salary file with only the ISO 1.0 agreement number saved: salaries go under Swedbank's ISO 2.0", async () => {
+    const { supabase, enqueueMany } = client()
+    enqueueMany([
+      { data: run },
+      { data: company },
+      {
+        data: {
+          ...swedbankSettings,
+          swedbank_signer_id: null,
+          swedbank_corporate_pay_id: null,
+          swedbank_iso1_agreement_id: '065566778899B001',
+        },
+      },
+      ...ONLY_1930,
+    ])
+    const result = await buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'pain001' })
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'SWEDBANK_IDS_MISSING',
+      details: { fields: ['swedbank_signer_id', 'swedbank_corporate_pay_id'] },
+    })
+  })
+
   it('also asks a company whose paying account is at a savings bank by its IBAN, naming only the missing id', async () => {
     const { supabase, enqueueMany } = client()
     enqueueMany([

@@ -42,6 +42,7 @@ vi.mock('@/lib/payments/batch-service', async (importOriginal) => {
   return {
     paysThroughSwedbankIso2: actual.paysThroughSwedbankIso2,
     supplierPain001Debtor: actual.supplierPain001Debtor,
+    swedbankIso1LacksBankgiro: actual.swedbankIso1LacksBankgiro,
     resolveBatchDebtor: (...args: unknown[]) => mockResolveBatchDebtor(...args),
   }
 })
@@ -524,8 +525,55 @@ describe('GET /api/skatteverket/tax-payments/[period]/payment-file', () => {
     expect(response.status).toBe(400)
     const body = await response.json()
     expect(body.error).toBe(
-      'Swedbanks ISO 2.0-avtal betalar bara till bankkonton, och Skatteverket tar bara emot betalningar på bankgiro. Betala skatten i internetbanken.',
+      'Swedbanks ISO 2.0-avtal betalar bara till bankkonton, och Skatteverket tar bara emot betalningar på bankgiro. ' +
+        'Har företaget Swedbanks ISO 1.0-avtal för leverantörsbetalningar: fyll i avtalsnumret under Inställningar → Källor → Betalningar via banken. Betala annars skatten i internetbanken.',
     )
+    expect(mockGeneratePain001).not.toHaveBeenCalled()
+  })
+
+  const swedbankIso1Debtor = {
+    name: 'Test AB',
+    org_number: '5566778899',
+    iban: 'SE3580000832790000012345',
+    bic: 'SWEDSESS',
+    bankgiro: '1234567',
+    city: 'Stockholm',
+    swedbank_iso1_agreement_id: '065566778899B001',
+  }
+
+  it('pays Skatteverket from the company bankgiro under Swedbank ISO 1.0, with the agreement number as the sender', async () => {
+    mockResolveBatchDebtor.mockResolvedValue({ ok: true, debtor: swedbankIso1Debtor })
+
+    const xml = await pain001ThroughRealGenerator()
+
+    const flat = xml.replace(/\s+/g, '')
+    expect(flat.match(/<InitgPty>.*?<\/InitgPty>/)![0]).toContain(
+      '<Othr><Id>065566778899B001</Id><SchmeNm><Cd>BANK</Cd></SchmeNm></Othr>',
+    )
+    const debtorAccounts = xml.match(/<DbtrAcct>[\s\S]*?<\/DbtrAcct>/g) ?? []
+    expect(debtorAccounts).toHaveLength(1)
+    expect(debtorAccounts[0]).toContain('<Id>1234567</Id>')
+    expect(debtorAccounts[0]).toContain('<SchmeNm><Prtry>BGNR</Prtry></SchmeNm>')
+    expect(xml.match(/<CdtrAcct>[\s\S]*?<\/CdtrAcct>/)![0]).toContain('<Id>50501055</Id>')
+    expect(xml).toContain('<Ref>1655446688087</Ref>')
+  })
+
+  it('returns 400 asking for the company bankgiro when Swedbank ISO 1.0 has none to debit', async () => {
+    mockResolveBatchDebtor.mockResolvedValue({ ok: true, debtor: { ...swedbankIso1Debtor, bankgiro: null } })
+    enqueue({ data: { id: 'agi-1', total_tax: 1000, total_avgifter: 500 } }) // agi
+    enqueue({ data: { name: 'Test AB', org_number: '5566778899', entity_type: 'aktiebolag' } }) // companies
+    enqueue({ data: { org_number: '5566778899' } }) // company_settings: the number's reader
+    enqueue({ data: { vat_registered: true, vat_taxable_base_over_40m: false } }) // company_settings: the due day's inputs
+
+    const response = await GET(
+      createMockRequest('/api/skatteverket/tax-payments/2026-04/payment-file', {
+        searchParams: { format: 'pain001' },
+      }),
+      createMockRouteParams({ period: '2026-04' }),
+    )
+
+    expect(response.status).toBe(400)
+    expect((await response.json()).error).toContain('Fyll i kontots bankgiro, med kontots egen IBAN och inte på något annat konto, under Inställningar → Fakturor, Bankkonton för kundfakturor')
     expect(mockGeneratePain001).not.toHaveBeenCalled()
   })
 
