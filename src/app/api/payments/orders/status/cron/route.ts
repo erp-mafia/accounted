@@ -14,8 +14,9 @@ export const maxDuration = 300
  * call to the bank may take the provider's 30 s timeout and a read may be
  * followed by a cancel, so the status sync stops starting reads 120 s before
  * maxDuration. The debit sweeps after it call no bank and may start a row
- * until 75 s before; the verification sweep, one call per record, until 60 s
- * before. What a pass leaves is first in the next run (15 minutes). Before
+ * until 75 s before; the mails about stopped signings and the verification
+ * sweep, one call per company or record, until 60 s before. What a pass
+ * leaves is first in the next run (15 minutes). Before
  * this the run asked every bank about every payment however long it took,
  * and on 2026-11-10 twelve reads a bank left unanswered took the whole 300 s:
  * the platform killed the run before the rest were read, the mails sent or
@@ -23,7 +24,7 @@ export const maxDuration = 300
  */
 const STATUS_SYNC_BUDGET_MS = 180_000
 const DEBIT_SWEEP_BUDGET_MS = 225_000
-const VERIFICATION_SWEEP_BUDGET_MS = 240_000
+const LAST_CALLS_BUDGET_MS = 240_000
 
 /**
  * GET /api/payments/orders/status/cron: every 15 minutes.
@@ -51,6 +52,7 @@ const VERIFICATION_SWEEP_BUDGET_MS = 240_000
  */
 export const GET = withCronContext('cron.payment_order_status', async (_request, ctx) => {
   const writer = createServiceClientNoCookies()
+  const lastCalls = runBudget(ctx.startedAt, LAST_CALLS_BUDGET_MS)
   const result = await syncPaymentOrderStatuses(writer, ctx.log, runBudget(ctx.startedAt, STATUS_SYNC_BUDGET_MS), runBudget(ctx.startedAt, DEBIT_SWEEP_BUDGET_MS))
   ctx.log.info('payment order status sync done', { ...result })
   let failedPaymentMails: FailedPaymentMailResult | { error: true }
@@ -63,12 +65,12 @@ export const GET = withCronContext('cron.payment_order_status', async (_request,
   }
   let stoppedSignings: StoppedSigningsReport | { error: true }
   try {
-    stoppedSignings = await reportStoppedSignings(writer, ctx.log)
+    stoppedSignings = await reportStoppedSignings(writer, ctx.log, new Date(), lastCalls)
   } catch (err) {
     stoppedSignings = { error: true }
     ctx.log.error('stopped signings could not be reported', err as Error)
   }
-  const verifications = await sweepPaymentVerifications(writer, ctx.log, new Date(), runBudget(ctx.startedAt, VERIFICATION_SWEEP_BUDGET_MS))
+  const verifications = await sweepPaymentVerifications(writer, ctx.log, new Date(), lastCalls)
   ctx.log.info('payments verification sweep done', { ...verifications })
   return NextResponse.json({ data: { ...result, failedPaymentMails, stoppedSignings, verifications } })
 })

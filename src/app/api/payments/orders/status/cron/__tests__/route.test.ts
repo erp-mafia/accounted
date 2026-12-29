@@ -42,7 +42,7 @@ describe('GET /api/payments/orders/status/cron', () => {
   it('runs the status sync, then the failed-payment mails, the stopped signings and the verification sweep, and returns every summary', async () => {
     const summary = { checked: 3, moved: 1, markedUnknown: 0, released: 0, abandoned: 1, signedLate: 0, cancelledForClosedInvoice: 1, heldForPerson: 0, settledByDebit: 0, linkedByDebit: 0, dayDebitsSuggested: 0, forgottenIps: 0, deferred: 0, banksNotAnswering: 0, errors: 0 }
     const failedPaymentMails = { considered: 1, mailed: 2, notified: 2, claimRefused: 0, errors: 0 }
-    const stoppedSignings = { considered: 2, reported: 1, errors: 0 }
+    const stoppedSignings = { considered: 2, reported: 1, deferred: 0, errors: 0 }
     const verifications = { considered: 2, refreshed: 2, renewalDue: 1, skipped: { doorClosed: 0, noOrgNumber: 0 }, deferred: 0, errors: 0 }
     vi.mocked(syncPaymentOrderStatuses).mockResolvedValueOnce(summary)
     vi.mocked(notifyFailedPayments).mockResolvedValueOnce(failedPaymentMails)
@@ -78,6 +78,7 @@ describe('GET /api/payments/orders/status/cron', () => {
     expect(sweepBudget.deadline).toBeGreaterThanOrEqual(before + 240_000)
     expect(sweepBudget.deadline).toBeLessThanOrEqual(after + 240_000)
     expect(sweepBudget.deadline + PAYMENTS_CONNECT_TIMEOUT_MS).toBeLessThan(before + maxDuration * 1000)
+    expect(vi.mocked(reportStoppedSignings).mock.calls[0]![3]!.deadline).toBe(sweepBudget.deadline)
     expect(syncBudget.deadline + 2 * PAYMENTS_CONNECT_TIMEOUT_MS).toBeLessThan(sweepBudget.deadline + 1)
     // The debit sweeps call no bank: they may start rows after the reads stop, and end before the verification sweep's last call.
     expect(debitSweepBudget.deadline).toBeGreaterThan(syncBudget.deadline)

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { runBudget } from '@/lib/api/run-budget'
 import type { SendEmailOptions, SendEmailResult } from '@/lib/email/service'
 import type { Logger } from '@/lib/logger'
 import { createRowsMockSupabase, createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
@@ -8,6 +9,7 @@ const sendEmail = vi.fn<(options: SendEmailOptions) => Promise<SendEmailResult>>
 const isConfigured = vi.fn(() => true)
 vi.mock('@/lib/email/service', () => ({ getEmailService: async () => ({ sendEmail, isConfigured }) }))
 
+import { UNANSWERED_SIGNING_MINUTES } from '../status'
 import { LARGE_SIGNING_SEK, QUIET_MINUTES, REPORT_WINDOW_HOURS, reportStoppedSignings } from '../stopped-signings'
 import type { PaymentOrderBatchRow } from '../types'
 import { batch, COMPANY, order, rowsTable, USER } from './fixtures'
@@ -52,6 +54,14 @@ function signing(id: string, startedMinutesAgo: number, overrides: Partial<Payme
   }
 }
 
+/** One more event of a signing: on the signing itself, or on its payment. */
+function adds(s: ReturnType<typeof signing>, minutes: number, on: 'signing' | 'payment', event_type: string, detail: Record<string, unknown>) {
+  s.events.push({
+    id: `${s.row.id}-added-${s.events.length}`, company_id: s.row.company_id, batch_id: s.row.id, payment_order_id: on === 'payment' ? s.order.id : null, event_type, detail, occurred_at: minutesAgo(minutes),
+  })
+  return s
+}
+
 /** The database: reads filter and sort as PostgREST does, a write compares and sets on the rows held here. */
 function database(signings: Array<ReturnType<typeof signing>>) {
   const held = {
@@ -64,7 +74,8 @@ function database(signings: Array<ReturnType<typeof signing>>) {
     if (calls.some((c) => c.method === 'update')) return rowsTable(held[name])(calls)
     let chain = reads.supabase.from(name) as unknown as Record<string, (...args: unknown[]) => unknown>
     for (const { method, args } of calls) chain = chain[method]!(...args) as typeof chain
-    return new Promise((resolve, reject) => (chain as unknown as PromiseLike<{ data: unknown }>).then(resolve, reject))
+    // Copies, as a database answers: what a run has read does not follow what another writes.
+    return new Promise((resolve, reject) => (chain as unknown as PromiseLike<{ data: object[] }>).then(({ data }) => resolve({ data: data.map((row) => ({ ...row })) }), reject))
   }
   const db = createTableMockSupabase({
     payment_order_batches: table('payment_order_batches'),
@@ -74,8 +85,11 @@ function database(signings: Array<ReturnType<typeof signing>>) {
     company_members: { data: [{ user_id: USER }] },
     profiles: { data: [{ id: USER, email: 'signer@example.se', deleted_at: null }] },
   })
-  return { db, reportedAt: (id: string) => held.payment_order_batches.find((r) => r.id === id)?.stop_reported_at }
+  const rowOf = (id: string) => held.payment_order_batches.find((r) => r.id === id)!
+  return { db, rowOf, reportedAt: (id: string) => rowOf(id).stop_reported_at }
 }
+
+const mailText = () => sendEmail.mock.calls[0]![0].text!
 
 const run = (db: ReturnType<typeof database>['db'], now = NOW) => reportStoppedSignings(db.supabase as unknown as SupabaseClient, log, now)
 
@@ -91,7 +105,7 @@ describe('reportStoppedSignings', () => {
   it('mails support once about a company stopped twice in a row, with why and the ids to ask the bank by', async () => {
     const { db, reportedAt } = database([signing('second', 20), signing('first', 40, { provider_batch_id: 'basket-1' }, ['DEBTOR_ACCOUNT_INVALID'])])
 
-    expect(await run(db)).toEqual({ considered: 1, reported: 1, errors: 0 })
+    expect(await run(db)).toEqual({ considered: 1, reported: 1, deferred: 0, errors: 0 })
 
     expect(sendEmail).toHaveBeenCalledTimes(1)
     const [mail] = sendEmail.mock.calls[0]!
@@ -100,8 +114,10 @@ describe('reportStoppedSignings', () => {
     // Nobody at the company is written to, and an answer goes nowhere near them.
     expect(mail.replyTo).toBeUndefined()
     expect(mail.text).toContain('stoppats 2 gånger i rad')
-    expect(mail.text).toContain('Organisationsnummer: 5560000001')
-    expect(mail.text).toContain('Signerat av: signer@example.se')
+    // The organisation number of an enskild firma is a personal number.
+    expect(mail.text).toContain(`Företags-id: ${COMPANY}`)
+    expect(mail.text! + mail.html).not.toContain('5560000001')
+    expect(mail.text).toContain('Startad av: signer@example.se')
     const stops = mail.text!.split('\n').filter((line) => line.startsWith('- '))
     expect(stops).toHaveLength(2)
     expect(stops[0]).toMatch(/^- 2026-10-20 12:10 \| ESSESESS \| 1 betalning, 1\s200\skr \| betaldag 2026-10-21 \| SCA_FAILED \| signering second \| betalning hos banken pay-second \| auktorisation auth-second$/)
@@ -135,9 +151,23 @@ describe('reportStoppedSignings', () => {
     expect(next.reportedAt('a')).toBe(NOW.toISOString())
   })
 
-  it('counts a signing that waits for its second signer as signed', async () => {
-    const { db } = database([signing('after', 20), signing('two', 30, { status: 'awaiting_second_signer' }, []), signing('before', 40)])
+  it('goes by when it signed, not by how old the signing it signed was', async () => {
+    // Left for days and signed after two others had stopped.
+    const old = signing('old', 3000, { status: 'signed', signed_at: minutesAgo(16) }, [])
+    const { db } = database([signing('second', 20), signing('first', 40), old])
     expect((await run(db)).reported).toBe(0)
+  })
+
+  it('claims a signing again that an earlier streak began with', async () => {
+    const left = signing('left', 3000, { status: 'created', stop_reported_at: minutesAgo(2900) }, [])
+    adds(left, 3000, 'signing', 'error', { code: 'FORMAT_ERROR', stage: 'start' })
+    adds(left, 40, 'signing', 'error', { code: 'FORMAT_ERROR', stage: 'start' })
+    const { db, reportedAt } = database([signing('second', 20), left, signing('signed', 2000, { status: 'signed', signed_at: minutesAgo(2000) }, [])])
+
+    expect((await run(db)).reported).toBe(1)
+
+    expect(reportedAt('left')).toBe(NOW.toISOString())
+    expect(mailText()).toContain('stoppats 2 gånger i rad')
   })
 
   it.each(['SIGNING_ABANDONED', 'SIGNING_SESSION_PSU_CANCELLED', 'AUTHENTICATION_SESSION_PSU_CANCELLED', 'SIGNING_SESSION_EXPIRED', 'AUTHENTICATION_SESSION_EXPIRED'])(
@@ -152,9 +182,79 @@ describe('reportStoppedSignings', () => {
     },
   )
 
+  it.each([
+    ['the reason the bank gave', 'PAYMENT_FAILED', 1],
+    ['no reason', null, 1],
+    ['that the person cancelled', 'SIGNING_SESSION_PSU_CANCELLED', 0],
+  ])('reads a BankID the status sync saw fail as the bank ended it: %s', async (_what, provider_code, reported) => {
+    const seen = signing('seen', 20, {}, [])
+    adds(seen, 20, 'signing', 'error', { code: 'SIGNING_ABANDONED', provider_code })
+    adds(seen, 20, 'payment', 'released', { reason: 'SIGNING_ABANDONED', cancelled_payment_id: 'pay-seen' })
+    const { db } = database([seen, signing('first', 40)])
+
+    expect((await run(db)).reported).toBe(reported)
+    if (reported) expect(mailText()).toContain(`| ${provider_code ?? 'SCA_FAILED'} | signering seen`)
+  })
+
+  it('counts every time the bank refused to start one signing, also after the person had left it', async () => {
+    const again = signing('again', 300, { status: 'created', provider_authorisation_id: null }, [])
+    adds(again, 200, 'signing', 'error', { code: 'SIGNING_ABANDONED', bank_id: 'pending' })
+    adds(again, 30, 'signing', 'error', { code: 'FORMAT_ERROR', stage: 'start' })
+    const once = database([again])
+    expect((await run(once.db)).reported).toBe(0)
+
+    adds(again, 20, 'signing', 'error', { code: 'SERVICE_BLOCKED', stage: 'start' })
+    const twice = database([again])
+    expect((await run(twice.db)).reported).toBe(1)
+    expect(mailText()).toContain('stoppats 2 gånger i rad')
+    expect(mailText()).toMatch(/^- 2026-10-20 12:10 \(stoppad 2 gånger\) .*FORMAT_ERROR, SERVICE_BLOCKED \| signering again/m)
+  })
+
+  it('counts a start refused for good once, though every payment let go for it says so', async () => {
+    const refused = signing('refused', 20, {}, [])
+    adds(refused, 20, 'payment', 'released', { reason: 'PSU_RIGHTS_MISSING', cancelled_payment_id: 'pay-1' })
+    adds(refused, 20, 'payment', 'error', { code: 'BANK_CANCEL_NOT_CONFIRMED', reason: 'PSU_RIGHTS_MISSING', provider_payment_id: 'pay-2' })
+    expect((await run(database([refused]).db)).reported).toBe(0)
+    expect((await run(database([refused, signing('first', 40)]).db)).reported).toBe(1)
+    expect(mailText()).toContain('stoppats 2 gånger i rad')
+  })
+
+  it('counts neither a refusal the same press answered with new payments, nor payments let go because the invoice was paid', async () => {
+    const expired = signing('expired', 25, {}, [])
+    adds(expired, 25, 'signing', 'error', { code: 'FORMAT_ERROR', stage: 'start' })
+    adds(expired, 25, 'payment', 'released', { reason: 'SIGNING_EXPIRED', cancelled_payment_id: 'pay-old' })
+    const anew = signing('anew', 20)
+    adds(anew, 25, 'payment', 'recreated_after_expired_signing', { previous_batch_id: 'expired' })
+    const paid = signing('paid', 30, { status: 'created' }, [])
+    adds(paid, 28, 'payment', 'released', { reason: 'INVOICE_CLOSED', cancelled_payment_id: 'pay-paid' })
+
+    expect((await run(database([anew, expired, paid]).db)).reported).toBe(0)
+
+    // The new ones were stopped too, and so was another before them.
+    expect((await run(database([anew, expired, paid, signing('first', 40)]).db)).reported).toBe(1)
+    expect(mailText()).not.toContain('signering expired')
+    expect(mailText()).not.toContain('signering paid')
+  })
+
+  it('names why a payment was never made', async () => {
+    const unsent = signing('unsent', 20, {}, [])
+    adds(unsent, 20, 'payment', 'released', { reason: 'CREATE_NOT_SENT', code: 'SERVICE_BLOCKED' })
+    await run(database([unsent, signing('first', 40)]).db)
+    expect(mailText()).toContain('| CREATE_NOT_SENT, SERVICE_BLOCKED | signering unsent')
+  })
+
+  it('counts payments the bank closed while the signing was open, by when it said so', async () => {
+    const closed = signing('closed', 300, { status: 'rejected' }, [])
+    closed.order = { ...closed.order, batch_id: 'closed', status: 'rejected', provider_payment_id: 'pay-closed', provider_status_at: minutesAgo(20) }
+    adds(closed, 20, 'payment', 'status_changed', {})
+    Object.assign(closed.events.at(-1)!, { to_status: 'rejected' })
+    expect((await run(database([closed, signing('first', 40)]).db)).reported).toBe(1)
+    expect(mailText()).toMatch(/^- 2026-10-20 12:10 .*ingen orsak angiven \| signering closed/m)
+  })
+
   it('counts payments refused in a signing that never started, not one made and left', async () => {
     const refused = signing('refused', 20, { status: 'created', provider_authorisation_id: null }, [])
-    refused.order = { ...refused.order, batch_id: 'refused', status: 'rejected', provider_payment_id: 'pay-refused', provider_error_code: 'DAILY_PAYMENT_LIMIT_EXCEEDED' }
+    refused.order = { ...refused.order, batch_id: 'refused', status: 'rejected', provider_payment_id: 'pay-refused', provider_status_at: minutesAgo(20), provider_error_code: 'DAILY_PAYMENT_LIMIT_EXCEEDED' }
     const known = database([refused, signing('first', 40)])
     expect((await run(known.db)).reported).toBe(1)
     expect(sendEmail.mock.calls[0]![0].text).toContain('DAILY_PAYMENT_LIMIT_EXCEEDED | signering refused | betalning hos banken pay-refused')
@@ -179,8 +279,15 @@ describe('reportStoppedSignings', () => {
   })
 
   it('waits while somebody is still trying', async () => {
-    const trying = database([signing('now', 2, { status: 'awaiting_signature' }, []), signing('second', 20), signing('first', 40)])
-    expect((await run(trying.db)).reported).toBe(0)
+    const open = (minutes: number) =>
+      database([signing('now', minutes, { status: 'awaiting_signature', signing_started_at: minutesAgo(minutes) }, []), signing('second', 20), signing('first', 40)])
+    expect((await run(open(UNANSWERED_SIGNING_MINUTES - 1).db)).reported).toBe(0)
+    // By then no BankID is open. The bank just never said how it ended.
+    expect((await run(open(UNANSWERED_SIGNING_MINUTES).db)).reported).toBe(1)
+
+    const pressedAgain = signing('second', 200, { status: 'created' }, [])
+    adds(pressedAgain, QUIET_MINUTES - 1, 'signing', 'error', { code: 'FORMAT_ERROR', stage: 'start' })
+    expect((await run(database([pressedAgain, signing('first', 240)]).db)).reported).toBe(0)
 
     const justStopped = database([signing('second', QUIET_MINUTES - 1), signing('first', 40)])
     expect((await run(justStopped.db)).reported).toBe(0)
@@ -190,19 +297,34 @@ describe('reportStoppedSignings', () => {
   it('leaves old history alone', async () => {
     const old = REPORT_WINDOW_HOURS * 60 + 1
     const { db } = database([signing('left', 20, {}, ['SIGNING_ABANDONED']), signing('second', old), signing('first', old + 20)])
-    expect(await run(db)).toEqual({ considered: 1, reported: 0, errors: 0 })
+    expect(await run(db)).toEqual({ considered: 1, reported: 0, deferred: 0, errors: 0 })
+  })
+
+  it('tells of a signing left for days once the bank refuses it again', async () => {
+    const left = signing('left', 3000, { status: 'created', total_amount: LARGE_SIGNING_SEK }, [])
+    adds(left, 20, 'signing', 'error', { code: 'FORMAT_ERROR', stage: 'start' })
+    expect((await run(database([left]).db)).reported).toBe(1)
   })
 
   it('sends nothing when another run claims the streak first', async () => {
-    const { db } = database([signing('second', 20), signing('first', 40)])
-    const read = db.supabase.from.getMockImplementation()!
-    db.supabase.from.mockImplementation((table: string) => {
-      const chain = read(table) as Record<string, (...args: unknown[]) => unknown>
-      return table === 'payment_order_batches' ? { select: chain.select, update: () => createTableMockSupabase({ claim: { data: [] } }).supabase.from('claim') } : chain
+    const { db, rowOf } = database([signing('second', 20), signing('first', 40)])
+    const others = minutesAgo(0)
+    // Between this run's reads and its claim.
+    db.setTable('companies', () => {
+      rowOf('first').stop_reported_at = others
+      return { data: { name: 'Bygg & Co AB' } }
     })
 
-    expect(await run(db)).toEqual({ considered: 1, reported: 0, errors: 0 })
+    expect(await run(db)).toEqual({ considered: 1, reported: 0, deferred: 0, errors: 0 })
     expect(sendEmail).not.toHaveBeenCalled()
+    expect(rowOf('first').stop_reported_at).toBe(others)
+  })
+
+  it('leaves the companies it has no time for to the next run', async () => {
+    const { db, reportedAt } = database([signing('second', 20), signing('first', 40)])
+    const spent = runBudget(Date.now() - 1000, 0)
+    expect(await reportStoppedSignings(db.supabase as unknown as SupabaseClient, log, NOW, spent)).toEqual({ considered: 1, reported: 0, deferred: 1, errors: 0 })
+    expect(reportedAt('first')).toBeNull()
   })
 
   it('tries again after a mail the provider refused, and never after one that may have gone out', async () => {
@@ -243,9 +365,9 @@ describe('reportStoppedSignings', () => {
       signing('second', 20), signing('first', 40),
       signing('second-2', 20, { company_id: 'company-2' }), signing('first-2', 40, { company_id: 'company-2' }),
     ])
-    db.setTable('companies', [{ data: null, error: { message: 'timeout' } }, { data: { name: 'Nästa AB', org_number: null } }])
+    db.setTable('companies', [{ data: null, error: { message: 'timeout' } }, { data: { name: 'Nästa AB' } }])
 
-    expect(await run(db)).toEqual({ considered: 2, reported: 1, errors: 1 })
+    expect(await run(db)).toEqual({ considered: 2, reported: 1, deferred: 0, errors: 1 })
     expect(sendEmail.mock.calls[0]![0].subject).toContain('Nästa AB')
   })
 })
