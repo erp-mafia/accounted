@@ -51,6 +51,24 @@ describe('a jump in the numbers of a series', () => {
     expect(jumpWarnings).toEqual([expect.stringContaining('i serie A hoppar från 1 till 120000')])
   })
 
+  it.each<[string, Array<[account: string, amount: string]>, number[]]>([
+    ['with one row', [['1930', '100.00']], [0, 0]],
+    ['that does not balance', [['1930', '100.00'], ['3001', '-50.00']], [0, 0]],
+    ['that rounds to one öre and is booked', [['1930', '0.004'], ['3001', '-0.005']], [0, 59_998, 59_999]],
+  ])('counts past a voucher %s as the import does', (_label, rows, holds) => {
+    const { booked, jumpWarnings } = read(ver('A', 1), ver('A', 60_000, rows), ver('A', 120_000))
+    expect(booked.map((entry) => entry[2])).toEqual(holds)
+    expect(jumpWarnings).toHaveLength(holds.length === 2 ? 1 : 0)
+  })
+
+  it('counts from the first number of the series when nothing before it is booked', () => {
+    const { booked, jumpWarnings } = read(ver('A', 1, ZERO), ver('A', 100_002))
+    expect(booked).toEqual([['A100002', 100_002, 0]])
+    expect(jumpWarnings).toEqual([expect.stringContaining('i serie A hoppar från 1 till 100002. Så många nummer kan inte hållas tomma: A100002 får seriens nästa nummer')])
+    const held = read(ver('A', 1, ZERO), ver('A', 100_000))
+    expect([held.booked, held.jumpWarnings]).toEqual([[['A100000', 100_000, 99_999]], []])
+  })
+
   it('is not named when nothing is booked after it, or in a series out of order, which holds no missing number', () => {
     const trailing = read(ver('A', 1), ver('A', 5), ver('A', 200_000, ZERO))
     expect(trailing.booked).toEqual([['A1', 1, 0], ['A5', 5, 3]])
@@ -68,7 +86,8 @@ describe('an amount too large to hold every öre', () => {
     const check = (amount: string) => () => validateSIEAccountingAmounts(parseSIEFile(content(amount)), mapped, { importTransactions: true, importOpeningBalances: true })
     expect(check('900000000000000.00')).toThrow(/Rad 8: Beloppet i #TRANS är för stort för att bokföras på öret/)
     expect(check('1e307')).toThrow('för stort')
-    expect(check('90071992547409.91')).not.toThrow()
+    expect(check('70368744177664.01')).toThrow('för stort')
+    expect(check('70368744177663.99')).not.toThrow()
   })
 })
 
@@ -78,6 +97,10 @@ describe('a voucher whose rows all round to 0 öre', () => {
     expect(skipped).toEqual([['A2', 'zero_lines']])
     expect(booked).toEqual([['A1', 1, 0], ['A3', 3, 1]])
     expect(gaps).toEqual([expect.stringContaining('A2 (saknar rader med belopp)')])
+  })
+
+  it('is left out the same way when it has one row', () => {
+    expect(read(ver('A', 1), ver('A', 2, [['1930', '0.004']])).skipped).toEqual([['A2', 'zero_lines']])
   })
 
   it('is booked when a row reaches one öre', () => {

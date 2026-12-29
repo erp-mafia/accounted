@@ -12,7 +12,7 @@
 
 import { exceedsFiscalYearCap, monthsBetween } from '@/lib/bookkeeping/validate-period-duration'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
 import { suggestVatTreatment } from '@/lib/vat/account-vat-treatment'
 import {
   describeObjectBalancePlan,
@@ -488,6 +488,9 @@ function registryName(issues: ParseIssue[], line: number, tag: string, what: str
   return kept
 }
 
+/** 2^46 kr, about 70 000 miljarder. Below it a number still holds every öre. */
+const MAX_EXACT_AMOUNT = 2 ** 46
+
 /** Keep preview tolerant without turning damaged financial records into zero. */
 function parseAmountField(
   field: string | undefined,
@@ -506,10 +509,10 @@ function parseAmountField(
     addIssue(issues, 'warning', line, message, tag, { code: 'invalid_amount', account, yearIndex })
     return null
   }
-  // SIE sets no upper limit (5.9), so the reader has its own: above this a
-  // number no longer holds every öre, and debit and credit that agree here
-  // differ in the database, which refuses the voucher at its own chunk.
-  if (Math.abs(amount) * 100 > Number.MAX_SAFE_INTEGER) {
+  // SIE sets no upper limit (5.9), so the reader has its own: from here on two
+  // amounts one öre apart can be the same number, and debit and credit that
+  // agree here differ in the database, which refuses the voucher at its own chunk.
+  if (Math.abs(amount) >= MAX_EXACT_AMOUNT) {
     addIssue(issues, 'warning', line, `Beloppet i #${tag} är för stort för att bokföras på öret: raden hoppas över`, tag,
       { code: 'invalid_amount', account, yearIndex })
     return null
@@ -643,30 +646,50 @@ export function moveRepeatedVoucherNumbersLast(vouchers: SIEVoucher[]): string[]
 /** The most numbers the writer holds empty before one voucher (write_sie_job_entries: numberGap.count, five digits). */
 export const MAX_HELD_NUMBERS = 99_999
 
-/** Whether the voucher moves at least one öre, so that the import can book it. */
-const hasAmount = (voucher: SIEVoucher) => voucher.lines.some((line) => roundOre(line.amount) !== 0)
+/** The amount as the import books it: rounded without its sign (prepareSIEVouchers). */
+export const asBooked = (amount: number) => (amount < 0 ? -roundOre(-amount) : roundOre(amount))
+
+/** Whether the import books the voucher when all its accounts have a target (the skips of prepareSIEVouchers). */
+function isBookable(voucher: SIEVoucher): boolean {
+  const rows = voucher.lines.filter((line) => line.amount !== 0).map((line) => asBooked(line.amount))
+  return rows.length > 1 && rows.some((row) => row !== 0) && Math.abs(sumOre(rows)) <= 1
+}
+
+export interface SIENumberJump {
+  series: string
+  /** The booked voucher before the jump, or null when nothing before it in the series is booked. */
+  after: number | null
+  from: number
+  to: number
+}
 
 /**
  * The jumps between two vouchers of a series that are too wide to hold empty:
  * A12, then A900000. The writer refuses such a hold, which stopped the import
  * at that voucher's chunk with the chunks before it booked. The import leaves
  * that one hold out (prepareSIEVouchers) and the preview says so. A voucher
- * without amounts between them is held too, so it does not shorten a jump. A
- * series out of order holds no missing number and has none.
+ * the import leaves out is held too, so it does not shorten a jump, first in
+ * the series or between two. A series out of order holds no missing number and
+ * has none.
  */
-export function jumpsTooWideToHold(vouchers: readonly SIEVoucher[]): Array<{ series: string; from: number; to: number }> {
+export function jumpsTooWideToHold(vouchers: readonly SIEVoucher[]): SIENumberJump[] {
   const last = new Map<string, number>()
+  const first = new Map<string, number>()
   const booked = new Map<string, number>()
   const disordered = new Set<string>()
-  const jumps: Array<{ series: string; from: number; to: number }> = []
+  const jumps: SIENumberJump[] = []
   for (const voucher of vouchers) {
     const series = voucher.series?.trim() ?? ''
     if (!series || voucher.numberOmitted || voucher.numberRepeated || !Number.isFinite(voucher.number)) continue
     if (voucher.number <= (last.get(series) ?? -Infinity)) disordered.add(series)
     last.set(series, voucher.number)
-    if (!hasAmount(voucher)) continue
-    const from = booked.get(series)
-    if (from !== undefined && voucher.number - from - 1 > MAX_HELD_NUMBERS) jumps.push({ series, from, to: voucher.number })
+    if (!first.has(series)) first.set(series, voucher.number)
+    if (!isBookable(voucher)) continue
+    const after = booked.get(series) ?? null
+    const from = after ?? first.get(series)!
+    // With nothing booked before it, the first number of the series is held as well.
+    const held = voucher.number - from - (after === null ? 0 : 1)
+    if (held > MAX_HELD_NUMBERS) jumps.push({ series, after, from, to: voucher.number })
     booked.set(series, voucher.number)
   }
   return jumps.filter((jump) => !disordered.has(jump.series))
@@ -1242,13 +1265,13 @@ export function parseSIEFile(content: string): ParsedSIEFile {
   }
 
   const jumps = jumpsTooWideToHold(vouchers)
-  for (const { series, from, to } of jumps.slice(0, REPEATED_REFS_NAMED)) {
+  for (const { series, after, from, to } of jumps.slice(0, REPEATED_REFS_NAMED)) {
     addIssue(
       issues,
       'warning',
       0,
       `Verifikationsnumren i serie ${series} hoppar från ${from} till ${to}. Så många nummer kan inte hållas tomma: ` +
-        `${series}${to} får numret närmast efter ${series}${from}, och serien numreras vidare därifrån.`,
+        `${series}${to} får ${after === null ? 'seriens nästa nummer' : `numret närmast efter ${series}${after}`}, och serien numreras vidare därifrån.`,
       'VER'
     )
   }

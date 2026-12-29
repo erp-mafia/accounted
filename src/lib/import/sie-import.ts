@@ -1130,10 +1130,10 @@ export function prepareSIEVouchers(
       continue
     }
 
-    // Fix 3: Separate empty (0 lines) from single-line vouchers. Rows that all
-    // round to 0 öre (0.004 against -0.004) are no amount either: the writer
+    // Fix 3: Separate empty (0 lines) from single-line vouchers. A row or more
+    // that all round to 0 öre (0.004 against -0.004) are no amount either: the writer
     // refuses a verifikat of 0, and stopped the import at that chunk.
-    if (lines.length === 0 || (lines.length > 1 && lines.every((line) => line.debit_amount === 0 && line.credit_amount === 0))) {
+    if (lines.every((line) => line.debit_amount === 0 && line.credit_amount === 0)) {
       results.skippedDetails.push({
         voucherId,
         date: voucherDate,
