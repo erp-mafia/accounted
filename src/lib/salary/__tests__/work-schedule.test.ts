@@ -10,6 +10,7 @@ import {
   dailyDivisor,
   defaultDayHours,
   hourlyDivisor,
+  sameHours,
   scheduledHoursPerDay,
 } from '@/lib/salary/work-schedule'
 import { deriveAbsenceLineItems } from '@/lib/salary/derive-absence-line-items'
@@ -79,6 +80,13 @@ describe('scheduledHoursPerDay', () => {
         expect(scheduledHoursPerDay(h, w)).toBe(inline(h, w))
       }
     }
+  })
+})
+
+describe('sameHours', () => {
+  it('compares to the two decimals the registers hold', () => {
+    expect(sameHours(7.33, 7.333)).toBe(true)
+    expect(sameHours(7.33, 7.34)).toBe(false)
   })
 })
 

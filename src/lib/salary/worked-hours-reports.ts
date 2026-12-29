@@ -38,7 +38,7 @@ import {
 import { premiumPayBasis, priceRule, ruleAppliesToEmployee, type PremiumRule } from './shift-premium-engine'
 import { listShiftPremiumRules } from './shift-premium-rules'
 import { listWorkedDays, upsertWorkedDays, type WorkedDayInput } from './worked-days'
-import { sameShifts, shiftColumns, shiftsOfDay, type WorkedShift } from './worked-shifts'
+import { sameShifts, shiftColumns, shiftsOfDay, shiftsToTheMinute, type WorkedShift } from './worked-shifts'
 
 export type WorkedHoursReportResult<T> = ReportResult<T>
 
@@ -98,7 +98,7 @@ const toMinutes = (time: string): string => time.slice(0, 5)
 export const reportTimes = (row: Pick<StoredReport, 'start_time' | 'end_time' | 'shifts'>) => ({
   start_time: row.start_time && toMinutes(row.start_time),
   end_time: row.end_time && toMinutes(row.end_time),
-  shifts: shiftsOfDay(row).map((shift) => ({ start_time: toMinutes(shift.start_time), end_time: toMinutes(shift.end_time) })),
+  shifts: shiftsToTheMinute(row),
 })
 
 const normalize = (row: StoredReport): WorkedHoursReportRow => ({ ...row, hours: Number(row.hours), ...reportTimes(row) })
@@ -411,7 +411,9 @@ export async function decideWorkedHoursReport(
  * named (upsertWorkedDays keepOmitted), so the merge happens inside the
  * upsert statement and a colleague's edit of the day just before it is kept.
  */
-function dayFromReport(report: DecidedReport): WorkedDayInput {
+export function dayFromReport(
+  report: Pick<DecidedReport, 'work_date' | 'hours' | 'start_time' | 'end_time' | 'shifts' | 'note'>,
+): WorkedDayInput {
   return {
     work_date: report.work_date,
     hours: Number(report.hours),

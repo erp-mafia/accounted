@@ -342,6 +342,7 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
       { work_date: '2026-03-02', hours: 8, start_time: '22:00', end_time: '06:00', notes: null },
     ]
     svc.upsertWorkedDays.mockResolvedValue({ ok: true, data: { count: 2, days: previewDays } })
+    svc.listWorkedDays.mockResolvedValue({ ok: true, data: [] })
 
     const preview = expectPreview(await run(op, valid, true))
 
@@ -356,7 +357,23 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
       carriedToRunId: null,
       dryRun: true,
     })
-    expect(preview).toMatchObject({ employee_id: EMPLOYEE_ID, employee_name: 'Anna Andersson', count: 2, from: '2026-03-02', to: '2026-03-03', days: previewDays })
+    expect(svc.listWorkedDays).toHaveBeenCalledWith(supabase, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, from: '2026-03-02', to: '2026-03-03', dates: ['2026-03-02', '2026-03-03'] })
+    expect(preview).toMatchObject({ employee_id: EMPLOYEE_ID, employee_name: 'Anna Andersson', count: 2, from: '2026-03-02', to: '2026-03-03' })
+    expect(preview.days).toEqual(previewDays)
+  })
+
+  it('dry run: names the registered day that a new one writes over, and stages nothing when it cannot be read', async () => {
+    const [replacing, free] = [
+      { work_date: '2026-03-02', hours: 4, start_time: null, end_time: null, shifts: [], notes: null },
+      { work_date: '2026-03-03', hours: 8, start_time: null, end_time: null, shifts: [], notes: null },
+    ]
+    svc.upsertWorkedDays.mockResolvedValue({ ok: true, data: { count: 2, days: [replacing, free] } })
+    svc.listWorkedDays.mockResolvedValue({ ok: true, data: [{ ...WORKED_ROW, work_date: '2026-03-02' }] })
+    const preview = expectPreview(await run(op, valid, true))
+    expect(preview.days).toEqual([{ ...replacing, replaces: expect.objectContaining({ hours: 8.5 }) }, free])
+
+    svc.listWorkedDays.mockResolvedValue({ ok: false, code: 'INTERNAL_ERROR', details: { message: 'timeout' } })
+    expect(expectFailure(await run(op, valid, true)).code).toBe('INTERNAL_ERROR')
   })
 
   it('commit: maps the stored rows into the output', async () => {
@@ -418,6 +435,9 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
     expect(op.mcp!.stage!.title(op.input.parse(day({})) as Record<string, unknown>).text).toBe(
       'Registrera arbetade timmar (1 dag, 2026-03-02)',
     )
+    expect(op.mcp!.stage!.title(input, { employee_name: 'Anna Andersson' }).text).toBe(
+      'Registrera arbetade timmar för Anna Andersson (2 dagar, 2026-03-02 till 2026-03-03)',
+    )
   })
 })
 
@@ -463,6 +483,9 @@ describe('employees.worked-days.delete (gnubok_delete_worked_days)', () => {
   it('titles the approval with the range', () => {
     expect(employeesWorkedDaysDelete.mcp!.stage!.title(op.input.parse(valid) as Record<string, unknown>).text).toBe(
       'Ta bort arbetade timmar 2026-03-02 till 2026-03-03',
+    )
+    expect(employeesWorkedDaysDelete.mcp!.stage!.title(op.input.parse(valid) as Record<string, unknown>, { employee_name: 'Anna Andersson' }).text).toBe(
+      'Ta bort arbetade timmar för Anna Andersson (2026-03-02 till 2026-03-03)',
     )
   })
 })

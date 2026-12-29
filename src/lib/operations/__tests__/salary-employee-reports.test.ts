@@ -43,15 +43,30 @@ const EMPLOYEE_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const USER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const REQUEST_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const REPORT_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+const RUN_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
 
-/** A client whose reads answer one row per table: what a dry run reads. */
-function readingClient(rows: Record<string, Record<string, unknown> | null>) {
+/** A client whose reads answer one row per table, and a list where one is read: what a dry run reads. */
+function readingClient(rows: Record<string, Record<string, unknown> | null>, lists: Record<string, unknown[] | Error> = {}) {
   const writes: string[] = []
+  const reads: Array<Record<string, unknown>> = []
+  const listed = (table: string) => {
+    const list = lists[table] ?? []
+    return list instanceof Error ? { data: null, error: { message: list.message } } : { data: list, error: null }
+  }
   const client = {
     from(table: string) {
+      const read: Record<string, unknown> = { table }
+      reads.push(read)
       const chain = {
         select: () => chain,
-        eq: () => chain,
+        eq: (column: string, value: unknown) => {
+          read[column] = value
+          return chain
+        },
+        gte: () => chain,
+        lte: () => chain,
+        order: () => chain,
+        then: (answer: (result: unknown) => unknown) => Promise.resolve(listed(table)).then(answer),
         maybeSingle: async () => ({ data: rows[table] ?? null, error: null }),
         insert: () => {
           writes.push(table)
@@ -65,7 +80,7 @@ function readingClient(rows: Record<string, Record<string, unknown> | null>) {
       return chain
     },
   }
-  return { client: client as never, writes }
+  return { client: client as never, writes, reads }
 }
 
 function ctxWith(supabase: unknown): OperationContext {
@@ -117,17 +132,58 @@ describe('salary.absence-requests.list', () => {
 })
 
 describe('salary.absence-requests.decide', () => {
+  const REQUEST = {
+    id: REQUEST_ID, employee_id: EMPLOYEE_ID, date_from: '2026-12-18', date_to: '2026-12-22', absence_type: 'vab', hours_per_day: '4.00',
+    note: 'Hämtar från förskolan', status: 'pending',
+  }
+  const PERSON = { first_name: 'Anna', last_name: 'Andersson', hours_per_week: 30, workdays_per_week: 5 }
+  const absence = (absence_date: string, hours: string, notes: string | null = null) => ({ absence_date, absence_type: 'vab', hours, notes })
+
   it('previews the days approval would write, reading the request and writing nothing', async () => {
-    const { client, writes } = readingClient({
-      employee_absence_requests: { id: REQUEST_ID, employee_id: EMPLOYEE_ID, date_from: '2026-12-21', date_to: '2026-12-25', absence_type: 'vacation', status: 'pending' },
-      employees: { first_name: 'Anna', last_name: 'Andersson' },
-    })
+    const { client, writes, reads } = readingClient({ employee_absence_requests: REQUEST, employees: PERSON })
     const input = { absence_request_id: REQUEST_ID, decision: 'approve', note: 'God jul' }
     const preview = expectPreview(await run(salaryAbsenceRequestsDecide, input, { dryRun: true, supabase: client }))
-    // Monday 21 to Friday 25 December: five weekdays, as the approval writes them.
-    expect(preview).toMatchObject({ employee_name: 'Anna Andersson', absence_type: 'vacation', days_to_register: 5, decision: 'approve', decision_note: 'God jul' })
+    // Friday 18 to Tuesday 22 December: three weekdays, as the approval writes them.
+    expect(preview).toEqual({
+      absence_request_id: REQUEST_ID,
+      decision: 'approve',
+      employee_id: EMPLOYEE_ID,
+      employee_name: 'Anna Andersson',
+      absence_type: 'vab',
+      date_from: '2026-12-18',
+      date_to: '2026-12-22',
+      hours_per_day: 4,
+      days_to_register: 3,
+      employee_note: 'Hämtar från förskolan',
+      decision_note: 'God jul',
+    })
+    expect(reads).toContainEqual({ table: 'salary_absence_days', company_id: COMPANY_ID, employee_id: EMPLOYEE_ID, absence_type: 'vab' })
+    expect(reads.filter((read) => read.company_id !== COMPANY_ID)).toEqual([])
     expect(writes).toEqual([])
     expect(svc.decideAbsenceRequest).not.toHaveBeenCalled()
+  })
+
+  it('previews the registered days an approval writes over, and none for a rejection', async () => {
+    // Saturday the 19th is registered too, and an approval leaves the weekend alone. The 18th and the 22nd hold one scheduled day already, the latter with the same note.
+    const registered = [absence('2026-12-18', '6.00'), absence('2026-12-19', '2.00'), absence('2026-12-21', '2.00', 'Tandläkare'), absence('2026-12-22', '6.00', REQUEST.note)]
+    const lists = { salary_absence_days: registered }
+    const { client } = readingClient({ employee_absence_requests: { ...REQUEST, hours_per_day: null }, employees: PERSON }, lists)
+    const decide = async (decision: string) =>
+      expectPreview(await run(salaryAbsenceRequestsDecide, { absence_request_id: REQUEST_ID, decision }, { dryRun: true, supabase: client }))
+    expect(await decide('approve')).toMatchObject({
+      hours_per_day: 6,
+      days_to_register: 3,
+      overwritten_days: [{ absence_date: '2026-12-21', hours: 2, notes: 'Tandläkare' }],
+    })
+    const rejected = await decide('reject')
+    expect(rejected).toMatchObject({ days_to_register: 0 })
+    expect(rejected).not.toHaveProperty('overwritten_days')
+  })
+
+  it('stages nothing when the registered days cannot be read', async () => {
+    const { client } = readingClient({ employee_absence_requests: REQUEST, employees: PERSON }, { salary_absence_days: new Error('timeout') })
+    const input = { absence_request_id: REQUEST_ID, decision: 'approve' }
+    expect(expectFailure(await run(salaryAbsenceRequestsDecide, input, { dryRun: true, supabase: client })).code).toBe('INTERNAL_ERROR')
   })
 
   it('refuses in the preview a request already decided or missing', async () => {
@@ -167,6 +223,9 @@ describe('salary.absence-requests.decide', () => {
     const title = salaryAbsenceRequestsDecide.mcp!.stage!.title
     expect(String(title({ absence_request_id: REQUEST_ID, decision: 'approve' }))).toBe('Godkänn rapporterad frånvaro')
     expect(String(title({ absence_request_id: REQUEST_ID, decision: 'reject' }))).toBe('Avslå rapporterad frånvaro')
+    const named = { employee_name: 'Anna Andersson' }
+    expect(String(title({ decision: 'approve' }, named))).toBe('Godkänn rapporterad frånvaro för Anna Andersson')
+    expect(String(title({ decision: 'reject' }, named))).toBe('Avslå rapporterad frånvaro för Anna Andersson')
   })
 })
 
@@ -190,20 +249,88 @@ describe('salary.worked-hours-reports', () => {
     expect(salaryWorkedHoursReportsList.output.safeParse(data).success).toBe(true)
   })
 
-  it('previews one day and decides through the service', async () => {
-    const { client } = readingClient({
-      employee_worked_hours_reports: {
-        id: REPORT_ID, employee_id: EMPLOYEE_ID, work_date: '2026-12-12', hours: '7.50', status: 'pending',
-        start_time: '16:00:00', end_time: '00:00:00', shifts: [{ start_time: '16:00:00', end_time: '19:00:00' }, { start_time: '19:30:00', end_time: '00:00:00' }],
-      },
-      employees: { first_name: 'Omar', last_name: 'Haddad' },
-    })
-    const preview = expectPreview(await run(salaryWorkedHoursReportsDecide, { worked_hours_report_id: REPORT_ID, decision: 'approve' }, { dryRun: true, supabase: client }))
-    expect(preview).toMatchObject({
-      employee_name: 'Omar Haddad', work_date: '2026-12-12', hours: 7.5, days_to_register: 1,
+  const shift = (start_time: string, end_time: string) => ({ start_time, end_time })
+  const REPORT = {
+    id: REPORT_ID, employee_id: EMPLOYEE_ID, work_date: '2026-12-12', hours: '7.50', status: 'pending', note: 'Stängde själv',
+    start_time: '16:00:00', end_time: '00:00:00', shifts: [shift('16:00:00', '19:00:00'), shift('19:30:00', '00:00:00')],
+  }
+  const PERSON = { first_name: 'Omar', last_name: 'Haddad' }
+  const REGISTERED = { work_date: '2026-12-12', hours: '6.00', start_time: '10:00:00', end_time: '16:00:00', shifts: null, notes: 'Butik' }
+  const decide = async (decision: string, report: Record<string, unknown>, registered: unknown[] | Error = []) => {
+    const { client, reads } = readingClient({ employee_worked_hours_reports: report, employees: PERSON }, { salary_worked_days: registered })
+    const input = { worked_hours_report_id: REPORT_ID, decision, note: 'Tack' }
+    return { reads, outcome: await run(salaryWorkedHoursReportsDecide, input, { dryRun: true, supabase: client }) }
+  }
+
+  it('previews the day that is reported, with its times and what the two say', async () => {
+    const { outcome, reads } = await decide('approve', REPORT)
+    expect(expectPreview(outcome)).toEqual({
+      worked_hours_report_id: REPORT_ID,
+      decision: 'approve',
+      employee_id: EMPLOYEE_ID,
+      employee_name: 'Omar Haddad',
+      work_date: '2026-12-12',
+      hours: 7.5,
       // The times are registered too, so the person who approves is shown them.
-      shifts: [{ start_time: '16:00', end_time: '19:00' }, { start_time: '19:30', end_time: '00:00' }],
+      start_time: '16:00',
+      end_time: '00:00',
+      shifts: [shift('16:00', '19:00'), shift('19:30', '00:00')],
+      notes: 'Stängde själv',
+      carried_to_run_id: null,
+      days_to_register: 1,
+      employee_note: 'Stängde själv',
+      decision_note: 'Tack',
     })
+    expect(reads).toContainEqual({ table: 'salary_worked_days', company_id: COMPANY_ID, employee_id: EMPLOYEE_ID })
+    expect(reads.filter((read) => read.company_id !== COMPANY_ID)).toEqual([])
+  })
+
+  it('previews the registered hours an approval writes over, and none for a rejection', async () => {
+    const replaces = { hours: 6, shifts: [shift('10:00', '16:00')], notes: 'Butik' }
+    expect(expectPreview((await decide('approve', REPORT, [REGISTERED])).outcome)).toMatchObject({ hours: 7.5, replaces })
+    const rejected = expectPreview((await decide('reject', REPORT, [REGISTERED])).outcome)
+    expect(rejected).toMatchObject({ hours: 7.5, days_to_register: 0 })
+    expect(rejected).not.toHaveProperty('replaces')
+  })
+
+  it('previews the registered times, note and later salary run that a report without them keeps', async () => {
+    const hoursAlone = { ...REPORT, note: null, start_time: null, end_time: null, shifts: null }
+    const { outcome } = await decide('approve', hoursAlone, [{ ...REGISTERED, carried_to_run_id: RUN_ID }])
+    expect(expectPreview(outcome)).toMatchObject({
+      hours: 7.5,
+      start_time: '10:00',
+      end_time: '16:00',
+      shifts: [shift('10:00', '16:00')],
+      notes: 'Butik',
+      carried_to_run_id: RUN_ID,
+      replaces: { hours: 6, shifts: [shift('10:00', '16:00')], notes: 'Butik' },
+      employee_note: null,
+    })
+    // A rejection keeps nothing: the day is shown as it was reported.
+    const rejected = expectPreview((await decide('reject', hoursAlone, [{ ...REGISTERED, carried_to_run_id: RUN_ID }])).outcome)
+    expect(rejected).toMatchObject({ hours: 7.5, start_time: null, end_time: null, shifts: [], notes: null, carried_to_run_id: null })
+  })
+
+  it('says of a day already registered as reported that nothing is written over', async () => {
+    const same = { ...REGISTERED, hours: '7.50', start_time: '16:00:17', end_time: '23:30:00' }
+    const { outcome } = await decide('approve', { ...REPORT, note: null, start_time: null, end_time: null, shifts: null }, [same])
+    expect(expectPreview(outcome)).not.toHaveProperty('replaces')
+  })
+
+  it('stages nothing when the registered day cannot be read', async () => {
+    expect(expectFailure((await decide('approve', REPORT, new Error('timeout'))).outcome).code).toBe('INTERNAL_ERROR')
+  })
+
+  it('titles the proposal by the decision and the employee', () => {
+    const title = salaryWorkedHoursReportsDecide.mcp!.stage!.title
+    expect(String(title({ decision: 'approve' }))).toBe('Godkänn rapporterade timmar')
+    expect(String(title({ decision: 'reject' }))).toBe('Avslå rapporterade timmar')
+    const named = { employee_name: 'Omar Haddad' }
+    expect(String(title({ decision: 'approve' }, named))).toBe('Godkänn rapporterade timmar för Omar Haddad')
+    expect(String(title({ decision: 'reject' }, named))).toBe('Avslå rapporterade timmar för Omar Haddad')
+  })
+
+  it('decides through the service', async () => {
 
     svc.decideWorkedHoursReport.mockResolvedValue({ ok: true, data: { id: REPORT_ID, status: 'rejected', days_registered: 0 } })
     const data = expectData(await run(salaryWorkedHoursReportsDecide, { worked_hours_report_id: REPORT_ID, decision: 'reject' }))

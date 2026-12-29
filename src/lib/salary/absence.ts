@@ -36,7 +36,7 @@ import { invalidateRegisterReaders, invalidateRunCalculationAgain } from './inva
 import { clearsOpenRuns, runNoLongerOpen } from './open-run'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
 import { namingReportClaim, type ReportClaim } from './report-claim'
-import { defaultDayHours } from './work-schedule'
+import { defaultDayHours, sameHours } from './work-schedule'
 
 export type AbsenceResult<T> =
   | { ok: true; data: T }
@@ -200,6 +200,21 @@ export async function listAbsenceDays(
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
   return { ok: true, data: (data ?? []) as unknown as AbsenceDayRow[] }
+}
+
+/**
+ * The registered days that an upsert of absence writes over: those of its
+ * type that hold other hours, or a note it does not keep. The person who
+ * approves it sees each as it is registered.
+ */
+export function overwrittenAbsence(
+  registered: readonly AbsenceDayRow[],
+  written: { dates: readonly string[]; hours: number; notes?: string | null },
+): Array<{ absence_date: string; hours: number; notes: string | null }> {
+  return registered
+    .filter((row) => written.dates.includes(row.absence_date))
+    .filter((row) => !sameHours(Number(row.hours), written.hours) || (row.notes && row.notes !== written.notes))
+    .map((row) => ({ absence_date: row.absence_date, hours: Number(row.hours), notes: row.notes }))
 }
 
 /**

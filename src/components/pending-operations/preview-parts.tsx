@@ -130,6 +130,22 @@ export function Fact({
   )
 }
 
+const COMPACT_TEXT = 160
+
+/** A text as it reads outside the review panel: a long one is cut, for the whole of it is a click away. */
+export const compactText = (text: string) => (text.length > COMPACT_TEXT ? `${text.slice(0, COMPACT_TEXT).trimEnd()}…` : text)
+
+/** What an update replaces, struck, then what it becomes: the reading of the rättelse log on a verifikat. */
+export function ValueChange({ before, after }: { before: ReactNode; after: ReactNode }) {
+  return (
+    <>
+      <del className="text-muted-foreground">{before}</del>
+      {' → '}
+      <ins className="no-underline">{after}</ins>
+    </>
+  )
+}
+
 /** A heading over a group of fields inside one list (an update's "Ändringar"). */
 export function FactGroupLabel({ children }: { children: ReactNode }) {
   const template = useIsTemplate()

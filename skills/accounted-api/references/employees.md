@@ -2503,7 +2503,7 @@ Example response `200`:
 **Approve or reject absence an employee reported.**
 `scope:payroll:write · risk:medium · idempotent · dry-run`
 
-Approve writes the request's weekdays into the payroll calendar as the reported type (vacation, sick, VAB...), with the reported hours or one scheduled day each, and marks the request approved; the salary run reads them like absence the employer registered. Reject writes nothing and marks it rejected. The employee sees the decision and the note on their page. The dry run (the staging preview) checks that the request still waits and counts the days approval would write.
+Approve writes the request's weekdays into the payroll calendar as the reported type (vacation, sick, VAB...), with the reported hours or one scheduled day each, and marks the request approved; the salary run reads them like absence the employer registered. Reject writes nothing and marks it rejected. The employee sees the decision and the note on their page. The dry run (the staging preview) checks that the request still waits, counts the days an approval would write and lists the registered days it writes over (overwritten_days).
 
 **Use when:** The person decides on what an employee reported ("approve Anna's vacation"), or before a salary run so the reported absence is in it.
 **Do not use for:** Absence nobody reported: accounted_register_absence. Changing the dates: reject, and the employee reports again, or register the right days yourself.
@@ -4173,7 +4173,7 @@ Example response `200`:
 **Approve or reject hours an employee reported.**
 `scope:payroll:write · risk:medium · idempotent · dry-run`
 
-Approve writes the reported day into the payroll calendar (the worked-days register: hours and shift times, which hourly pay and the OB and overtime rules read) and marks the report approved. Reject writes nothing and marks it rejected. The employee sees the decision and the note. The dry run (the staging preview) checks that the report still waits.
+Approve writes the reported day into the payroll calendar (the worked-days register: hours and shift times, which hourly pay and the OB and overtime rules read) and marks the report approved. Reject writes nothing and marks it rejected. The employee sees the decision and the note. The dry run (the staging preview) checks that the report still waits and shows the day as an approval leaves it, with the registered day it writes over (replaces).
 
 **Use when:** The person decides on hours an employee reported, or before a salary run so the reported hours are in it.
 **Do not use for:** Hours nobody reported: accounted_set_worked_days. Other hours than reported: reject, then register the right ones.
