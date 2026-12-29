@@ -50,6 +50,12 @@ describe('journey step layout', () => {
     expect(ruleFor('.jny-qarea {')).toMatch(/flex:\s*(1 1 auto|auto)\s*;/)
   })
 
+  it('lets a row of buttons that is wider than a phone wrap', () => {
+    // Centred on one line it sticks out at both edges, and nothing scrolls the
+    // left end back: the three buttons of a chosen SIE file take 414 px.
+    expect(ruleFor('.jny-qactions {')).toMatch(/flex-wrap:\s*wrap/)
+  })
+
   it('seats the action row at the bottom of the step, in the first act only', () => {
     // Two things the selector has to keep. Direct child: sticky travels only
     // inside its own containing block, so a row one div deeper has nowhere to
