@@ -68,7 +68,7 @@ import {
   type CheckedSIEJob,
   type SIEJobOptions,
 } from './sie-jobs'
-import { decodeBuffer, detectEncoding, parseSIEFile } from './sie-parser'
+import { decodeBuffer, detectEncoding, jumpsTooWideToHold, MAX_HELD_NUMBERS, parseSIEFile } from './sie-parser'
 import { remappedSIEAccounts, remappedSIEAccountsText, suggestSIEMappings } from './sie-preview-mappings'
 import { isVoucherOnlySIE } from './sie-voucher-only'
 import type { AccountMapping, ParsedSIEFile } from './types'
@@ -98,13 +98,10 @@ export const MAILED_SIE_MAX_VOUCHERS = 200
 
 /**
  * What the books can hold of a source number: the append matches a number of
- * at most nine digits (sie_append_plan), and the writer holds at most 99 999
- * numbers for verifikat missing in a file (write_sie_job_entries). Past
- * either the approved import would stop half-way, or never know the verifikat
- * again.
+ * at most nine digits (sie_append_plan). Past that the approved import would
+ * never know the verifikat again.
  */
 const MAX_SOURCE_NUMBER = 999_999_999
-const MAX_HELD_NUMBERS = 99_999
 
 /** The sender and the subject are the mail's to choose, so the card shows no more than this of them. */
 const MAX_MAIL_TEXT = 200
@@ -323,8 +320,8 @@ async function entriesToAdd(supabase: SupabaseClient, companyId: string, checked
   if (invalid.length > 0) throw sieAppendRefusalError(appendInvalidRefusal(invalid))
   if (prepared.preparedEntries.length === 0) throw new MailedSIERefusal('Filen innehåller inga verifikationer med belopp.')
   await refuseLockedDate(supabase, companyId, prepared.preparedEntries.map((entry) => entry.date).sort()[0])
-  if (heldNumbers(prepared.preparedEntries) > MAX_HELD_NUMBERS) {
-    throw new MailedSIERefusal(`Numren på filens verifikationer ligger för långt ifrån varandra för att läsas in i en serie. ${FIX_AT_SOURCE}`)
+  if (jumpsTooWideToHold(parsed.vouchers).length > 0 || heldNumbers(prepared.preparedEntries) > MAX_HELD_NUMBERS) {
+    throw new MailedSIERefusal(`Numren på filens verifikationer ligger för långt ifrån varandra för att läsas in från ett mejl. Läs in filen under ${IMPORT_PAGE} i stället.`)
   }
   return prepared.preparedEntries
 }
