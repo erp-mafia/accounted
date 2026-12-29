@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
 import type { EmployeeLoginResult, ResolvedEmployment } from '@/lib/salary/employee-logins'
 import { effectiveNetPayout } from '@/lib/salary/payment/effective-net'
-import { PAYSLIP_SENT_STATUSES } from './delivery-status'
+import { PAYSLIP_GIVEN_OUT_STATUSES } from './delivery-status'
 import { PAYSLIP_ISSUABLE_STATUSES } from './section-snapshot'
 
 /** One payslip as the employee's own page lists it. */
@@ -41,7 +41,7 @@ export async function listOwnPayslips(
       .select('salary_run_id')
       .eq('company_id', employment.companyId)
       .eq('employee_id', employment.employeeId)
-      .in('status', [...PAYSLIP_SENT_STATUSES]),
+      .in('status', [...PAYSLIP_GIVEN_OUT_STATUSES]),
     service
       .from('salary_run_employees')
       .select(

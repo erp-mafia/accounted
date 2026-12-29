@@ -17458,6 +17458,7 @@
     "rail_pay": "Pay",
     "rail_payslips": "Payslips",
     "rail_payslips_summary": "{sent} sent · {failed} failed · {skipped} skipped",
+    "rail_payslips_not_reached": "Did not reach {names}: check the email address and send again.",
     "rail_payslips_summary_unclear": "{sent} sent · {unconfirmed} may have arrived · {failed} failed · {skipped} skipped",
     "rail_book": "Book",
     "rail_agi": "AGI & tax",
