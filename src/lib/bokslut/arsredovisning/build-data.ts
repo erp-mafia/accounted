@@ -626,6 +626,17 @@ export async function buildArsredovisningReport(
           stated: mapping.previousStated ? statedFigures : {},
         })
       : null
+  // A comparison year with only its ingående balans in the books: nothing
+  // happened in it, or its bookkeeping is somewhere else, and the books read
+  // the same. Said, as for an older year of the flerårsöversikt. A year with
+  // an SIE file in place is spoken of above, and a stated column is not the books.
+  if (prevPeriodRow && previousYearGap === 'opening_balances' && !statesComparison && !balanceFileYears.has(prevPeriodRow.id)) {
+    const stated = comparisonFigures && !comparisonFigures.refused ? ', eller ange dess jämförelsetal,' : ''
+    const reopened = prevPeriodRow.is_closed ? '; ett klarmarkerat år öppnas igen under Inställningar > Bokföring och skatt > Räkenskapsår' : ''
+    statementWarnings.push(
+      `Räkenskapsåret ${prevPeriodRow.name} har bara ingående balanser i Accounted, så dess belopp visar årets ingående balanser och ett resultat på 0 kr. ÅRL 3 kap. 5 § kräver föregående års belopp för varje post. Om företaget hade verksamhet det året: bokför året eller importera det med verifikationer${stated} innan årsredovisningen lämnas in${reopened}.`,
+    )
+  }
   // Figures were stated while the comparison year was closed and it has been
   // opened since: they still print in place of the books, which may now be
   // corrected. Said, never dropped on a guess.
