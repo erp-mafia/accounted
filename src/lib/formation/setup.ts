@@ -263,13 +263,19 @@ export async function runFormationSetup(args: {
   if (formation.status === 'set_up' && formation.company_id) {
     return { companyId: formation.company_id, state: (formation.setup_state ?? {}) as SetupState }
   }
-  const lookup = args.input.lookup === undefined ? await registryAnswer(args.input.orgNumber) : args.input.lookup
-  const refusal = checkSetupInput({ ...args.input, lookup }, formation, args.today)
-  if (refusal) throw codedRefusal(refusal, 'The organisation number or registration date does not fit this formation.')
+  const refuseMismatch = (input: SetupInput) => {
+    const refusal = checkSetupInput(input, formation, args.today)
+    if (refusal) throw codedRefusal(refusal, 'The organisation number or registration date does not fit this formation.')
+  }
+  refuseMismatch(args.input)
 
   const answers: FormationAnswers = openAnswers(parseStoredAnswers(formation.answers))
   const blocking = blockingIssues(answers)
   if (blocking.length > 0) throw codedRefusal('FORMATION_INCOMPLETE', `Answers still break: ${blocking.map((i) => i.code).join(', ')}`)
+
+  // Asked last: a setup refused for what was typed costs no lookup.
+  const lookup = args.input.lookup === undefined ? await registryAnswer(args.input.orgNumber) : args.input.lookup
+  refuseMismatch({ ...args.input, lookup })
 
   const reg = args.input.registrationDate
   const deedDate = formation.deed_date && formation.deed_date <= reg ? formation.deed_date : reg
