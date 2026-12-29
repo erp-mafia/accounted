@@ -826,7 +826,49 @@ describe('correctEntry', () => {
     ])
   })
 
-  it('keeps the replacement posted when the reversal cleanup fails after a lost CAS', async () => {
+  /** The storno draws A13 and the rättelse A14. */
+  function numberPosted() {
+    let number = 13
+    vi.mocked(commitStornoOrCorrectionDraft).mockImplementation(async () => {
+      resultIdx++
+      return { error: null, voucherNumber: number++ }
+    })
+  }
+
+  it('names the storno that stands when the rättelse failed and the storno could not be cancelled', async () => {
+    setupResults()
+    // 5: the corrected verifikat is refused, with the storno (A13) posted.
+    results.splice(5, 1, { data: null, error: { message: 'DB error' } })
+    numberPosted()
+    vi.mocked(cancelOrphanedEntry).mockResolvedValue({ error: { message: 'fetch failed' } })
+
+    await expect(
+      correctEntry(makeClient() as never, 'company-1', 'user-1', 'orig-1', correctedLines),
+    ).rejects.toMatchObject({
+      code: 'VOUCHER_POSTED_THEN_FAILED',
+      postedEntryId: 'reversal-1',
+      postedVoucher: 'A13',
+    })
+  })
+
+  it('names the rättelse that stands when only the storno could be cancelled after a lost CAS', async () => {
+    setupResults()
+    results.splice(8, 1, { data: [], error: null }) // 8: the original was reversed by someone else
+    numberPosted()
+    vi.mocked(cancelOrphanedEntry)
+      .mockResolvedValueOnce({ error: null })
+      .mockResolvedValueOnce({ error: { message: 'fetch failed' } })
+
+    await expect(
+      correctEntry(makeClient() as never, 'company-1', 'user-1', 'orig-1', correctedLines),
+    ).rejects.toMatchObject({
+      code: 'VOUCHER_POSTED_THEN_FAILED',
+      postedEntryId: 'corrected-1',
+      postedVoucher: 'A14',
+    })
+  })
+
+  it('keeps the replacement posted, and names it, when the reversal cleanup fails after a lost CAS', async () => {
     const reversalEntry = makeJournalEntry({ id: 'reversal-1', reverses_id: 'orig-1' })
     const correctedEntry = makeJournalEntry({ id: 'corrected-1', correction_of_id: 'orig-1' })
     vi.mocked(cancelOrphanedEntry).mockResolvedValue({
@@ -847,9 +889,10 @@ describe('correctEntry', () => {
     ]
 
     const supabase = makeClient()
+    // Not "already reversed": the correction stands, and it is not made again.
     await expect(
       correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
-    ).rejects.toThrow('already reversed')
+    ).rejects.toMatchObject({ code: 'VOUCHER_POSTED_THEN_FAILED', postedEntryId: 'corrected-1' })
 
     // Cancelling the replacement while the reversal survives would net the
     // original to zero with nothing in its place.
@@ -858,7 +901,7 @@ describe('correctEntry', () => {
     ])
   })
 
-  it('keeps the original error when the rollback itself is refused', async () => {
+  it('names the storno, not the first error, when the rollback itself is refused', async () => {
     const reversalEntry = makeJournalEntry({ id: 'reversal-1', reverses_id: 'orig-1' })
     vi.mocked(cancelOrphanedEntry).mockResolvedValue({
       error: { message: 'was not posted within the last 15 minutes', code: '55000' },
