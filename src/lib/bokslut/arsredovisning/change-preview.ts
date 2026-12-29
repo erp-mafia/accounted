@@ -4,6 +4,7 @@
  * keyed field under the name the årsredovisning or its editor gives it.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { k2AssetPostLabel, k3AssetPostLabel } from '@/lib/bokslut/ixbrl/document/statements'
 import { chunk } from '@/lib/utils'
 import { changeLeaves, changeUnit, statedValue, type AnnualReportChangeRow, type ChangeValue } from './change-rows'
@@ -123,7 +124,7 @@ async function voucherNames(supabase: SupabaseClient, companyId: string, ids: st
   return new Map(
     entries.map((entry) => [
       entry.id,
-      [`${entry.voucher_series ?? ''}${entry.voucher_number ?? ''}`, entry.entry_date, entry.description].filter(Boolean).join(' '),
+      [formatVoucher(entry), entry.entry_date, entry.description].filter(Boolean).join(' '),
     ]),
   )
 }
