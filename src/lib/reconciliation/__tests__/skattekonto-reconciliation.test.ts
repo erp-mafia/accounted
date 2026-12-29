@@ -1428,6 +1428,7 @@ describe('a summarised year-end verifikat (crm#1043)', () => {
     sumAccountBalanceMock.mockReset()
     findOpeningBalanceFloorMock.mockReset()
     findOpeningBalanceFloorMock.mockResolvedValue(null)
+    balanceSheetBalanceAtMock.mockReset()
     loadImportedStornoPairsMock.mockReset()
     loadImportedStornoPairsMock.mockResolvedValue([])
   })
@@ -1503,6 +1504,18 @@ describe('a summarised year-end verifikat (crm#1043)', () => {
       entry_count: 1,
     })
     expect(s.items.unmatched_external.every((i) => i.covered_by_ledger === true)).toBe(true)
+  })
+
+  it('a balance sheet that opened the year on another amount does not make the events bookable again', async () => {
+    const agrees = await statusWith(false)
+    balanceSheetBalanceAtMock.mockResolvedValue(roundOre(YEAR_NET - 500))
+    const other = await statusWith(false)
+    expect(other).toMatchObject({ ledger_balance: roundOre(YEAR_NET - 500), difference: 500, unexplained_difference: 0 })
+    expect(other.skattekonto?.opening_difference).toBe(roundOre(BEFORE_HISTORY + 500))
+    // The verifikat holds the events whatever the year opened on: booking them would count them twice.
+    expect(other.cover).toEqual(agrees.cover)
+    expect(other.cover?.kind).toBe('ledger_agrees')
+    expect(other.items).toEqual(agrees.items)
   })
 
   it('after linking the 45 events: unexplained is unchanged, and the verifikat keeps a remainder equal to the opening difference, same sign', async () => {
