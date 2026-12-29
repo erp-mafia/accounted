@@ -21,6 +21,7 @@
     "page_not_found": "Sidan finns inte",
     "back_home": "Till Att göra",
     "sort_by": "Sortera efter {column}",
+    "sort_by_now": "Sortera efter {column}, nu {direction, select, asc {stigande} other {fallande}}",
     "undo": "Ångra",
     "open_in_new_tab": "Öppna i ny flik",
     "update_available": "En ny version finns tillgänglig.",
