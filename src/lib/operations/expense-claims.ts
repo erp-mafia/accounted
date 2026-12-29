@@ -2,12 +2,19 @@
  * Expense claim (utlägg) operations: an owner or employee paid a business
  * cost privately and the company owes them. List and read the register,
  * register a claim (which posts its verifikat), delete one (storno, never a
- * deleted verifikat), pay a person back, and book a bank outflow as that
- * repayment. Rules live in lib/expenses/expense-claim-actions.ts and
- * lib/expenses/expense-claims-service.ts.
+ * deleted verifikat), pay a person back, book a bank outflow as that
+ * repayment, and mark claims paid by a verifikat already booked. Rules live
+ * in lib/expenses/expense-claim-actions.ts,
+ * lib/expenses/expense-claims-service.ts and
+ * lib/expenses/expense-payout-link.ts.
  */
 import { z } from 'zod'
-import { CreateExpenseClaimSchema, CreateExpensePayoutSchema, MatchExpensePayoutSchema } from '@/lib/api/schemas'
+import {
+  CreateExpenseClaimSchema,
+  CreateExpensePayoutSchema,
+  LinkExpensePayoutSchema,
+  MatchExpensePayoutSchema,
+} from '@/lib/api/schemas'
 import {
   createExpenseClaim,
   getExpenseClaim,
@@ -17,6 +24,8 @@ import {
   removeExpenseClaim,
   toPublicClaim,
 } from '@/lib/expenses/expense-claim-actions'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { linkExpensePayout, type ExpensePayoutLinkResult } from '@/lib/expenses/expense-payout-link'
 import { friskvardSentences, type FriskvardAllowanceAfter } from '@/lib/expenses/friskvard-allowance'
 import { defineOperation } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
@@ -170,7 +179,7 @@ export const expenseClaimsCreate = defineOperation({
   docs: {
     summary: 'Register an expense claim (utlägg) and post its verifikat.',
     description:
-      'Books a business cost someone paid privately: Debit the cost account (net), Debit 2641 (vat_amount), Credit the person\'s liability account (gross), in one verifikat posted immediately. The liability account follows the claimant: employee_id books 2820; otherwise the owner\'s account for the legal form (2893 aktiebolag, 2018 enskild firma as egen insättning, 2890 förening member) with claimant_name. Foreign currency converts at exchange_rate or Riksbanken\'s rate for expense_date. reverse_charge (eu_services or non_eu_services) books omvänd skattskyldighet for a service under huvudregeln (SaaS, licences, ads, consulting) from a seller abroad that charged no VAT: the fiktiv moms 2645/2614 and the 4535|4531/4598 basis pair join the generated rows. lines replaces the generated rows (templates, hand-built rows) and must credit the liability account with exactly amount. dimensions ({sie_dim_no: code}, kostnadsställe/projekt) tags the cost line, or with lines every class 3-8 line, where a line\'s own dimensions win per key. document_id attaches the receipt to the verifikat; inbox_item_id marks the inbox item booked and attaches its own document as the receipt, so document_id is then not needed. Idempotent. Dry-runnable.',
+      'Books a business cost someone paid privately: Debit the cost account (net), Debit 2641 (vat_amount), Credit the person\'s liability account (gross), in one verifikat posted immediately. The liability account follows the claimant: employee_id books 2820; otherwise the owner\'s account for the legal form (2893 aktiebolag, 2018 enskild firma as egen insättning, 2890 förening member) with claimant_name. Foreign currency converts at exchange_rate or Riksbanken\'s rate for expense_date. reverse_charge (eu_services or non_eu_services) books omvänd skattskyldighet for a service under huvudregeln (SaaS, licences, ads, consulting) from a seller abroad that charged no VAT: the fiktiv moms 2645/2614 and the 4535|4531/4598 basis pair join the generated rows. lines replaces the generated rows (templates, hand-built rows) and must credit the liability account with exactly amount, on the only line on that account. dimensions ({sie_dim_no: code}, kostnadsställe/projekt) tags the cost line, or with lines every class 3-8 line, where a line\'s own dimensions win per key. document_id attaches the receipt to the verifikat; inbox_item_id marks the inbox item booked and attaches its own document as the receipt, so document_id is then not needed. Idempotent. Dry-runnable.',
     useWhen:
       'A receipt was paid with a private card or cash: the answer to "Vem betalade?" is the owner or an employee, not the company account.',
     doNotUseFor:
@@ -178,6 +187,7 @@ export const expenseClaimsCreate = defineOperation({
     pitfalls: [
       'amount is gross incl. VAT and vat_amount must be below it. Foreign VAT is not deductible on 2641: for a receipt from a seller abroad send vat_amount 0. Add reverse_charge only for a service under huvudregeln (SaaS, licences, ads, consulting) bought from a seller abroad that charged no VAT. Hotel, restaurant, taxi, passenger transport and event admission abroad are taxed where performed, and a VAT-exempt service (e.g. a bank fee) carries none: no reverse_charge, the whole amount is cost.',
       'With reverse_charge, an expense_account that reports a momsruta of its own that does not match the kind (4512, 4545-4547, 4531 with eu_services, a kontoplan momskod for another purchase, a reverse-charge momskod without a 25/12/6 % rate) or is 4598 answers 400 EXPENSE_CLAIM_INVALID_LINES: book on an ordinary cost account.',
+      'In lines, a second line on the liability account answers 400 EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT (details.account): the credit there is the claim itself, and with another line the person would be owed one amount and paid another. Put the cost on the account for what was bought, and leave a private part out of the claim.',
       'The verifikat is posted at once and is immutable: undo it with DELETE /expense-claims/{id}, which posts a storno.',
       'employee_id wins over claimant_name: the employee\'s own name is stored.',
       'A date in a locked period or behind the company lock date returns 400 PERIOD_LOCKED; no open fiscal year returns EXPENSE_CLAIM_NO_FISCAL_PERIOD.',
@@ -206,6 +216,7 @@ export const expenseClaimsCreate = defineOperation({
     'EXPENSE_CLAIM_CLAIMANT_REQUIRED',
     'EXPENSE_CLAIM_VAT_EXCEEDS_AMOUNT',
     'EXPENSE_CLAIM_INVALID_LINES',
+    'EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT',
     'EXPENSE_CLAIM_RATE_UNAVAILABLE',
     'EXPENSE_CLAIM_NO_FISCAL_PERIOD',
     'VOUCHER_POSTED_NOT_LINKED',
@@ -322,7 +333,7 @@ export const expenseClaimsRecordPayout = defineOperation({
     useWhen:
       'The person was paid back from an account without a bank feed, or the transfer cannot be matched to a bank row.',
     doNotUseFor:
-      'A repayment that is a bank transaction in Accounted: match it (POST /transactions/{id}/match-expense-payout), or the row gets booked twice. Repayment through salary is the payroll flow.',
+      'A repayment that is a bank transaction in Accounted: match it (POST /transactions/{id}/match-expense-payout), or the row gets booked twice. A repayment whose verifikat is already booked: link it (POST /expense-claims/payouts/link). Repayment through salary is the payroll flow.',
     pitfalls: [
       'All claims must belong to one person (400 EXPENSE_PAYOUT_MIXED_CLAIMANTS). Claims on different liability accounts are fine: each account is debited with what is owed there.',
       'A paid claim returns 409 EXPENSE_PAYOUT_ALREADY_PAID; one on a payslip returns 409 EXPENSE_PAYOUT_ON_PAYSLIP.',
@@ -354,7 +365,7 @@ export const expenseClaimsRecordPayout = defineOperation({
     name: 'gnubok_record_expense_payout',
     title: 'Record Expense Payout',
     description:
-      'Stage recording that one person was paid back for their utlägg: approval books liability against a 19xx account and marks the claims paid. For a bank row in Accounted use gnubok_match_expense_payout instead.',
+      'Stage recording that one person was paid back for their utlägg: approval books liability against a 19xx account and marks the claims paid. For a bank row in Accounted use gnubok_match_expense_payout instead; if the verifikat is already booked, gnubok_link_expense_payout.',
     keywords: ['betala ut utlägg', 'återbetala utlägg', 'utbetalning utlägg', 'ersätt utlägg'],
     stage: {
       pendingType: 'record_expense_payout',
@@ -363,6 +374,93 @@ export const expenseClaimsRecordPayout = defineOperation({
     },
   },
   run: (ctx, input, { dryRun }) => recordExpensePayout(ctx, input, { dryRun }),
+})
+
+export const expenseClaimsLinkPayout = defineOperation({
+  id: 'expense-claims.link-payout',
+  kind: 'write',
+  scope: 'suppliers:write',
+  risk: 'medium',
+  // Koppla bort is in the app only (session-route-parity.ts).
+  reversible: false,
+  docs: {
+    summary: 'Mark expense claims paid by a verifikat that is already booked.',
+    description:
+      'Links N registered claims of ONE person to the posted verifikat that already repaid them, and marks them paid. Books nothing and changes no verifikat. The verifikat must debit each liability account the claims are owed on (2013 for an enskild firma owner\'s 2018) with at least their sum; claims already linked to it count too, so one debit never pays two claims. Idempotent. Dry-runnable.',
+    useWhen:
+      'The repayment was booked by hand, for instance as one part of a larger transfer, and the claims still read as unpaid.',
+    doNotUseFor:
+      'A repayment that is not booked yet: record it (POST /expense-claims/payouts) or match its bank row (POST /transactions/{id}/match-expense-payout).',
+    pitfalls: [
+      'The verifikat must be booked by hand, from a bank row, from an inbox document or by import, or be a correction of one (409 EXPENSE_PAYOUT_LINK_VOUCHER_NOT_ELIGIBLE). A storno, a salary run, an opening balance and a payout Accounted booked are refused.',
+      'A verifikat that debits too little answers 409 EXPENSE_PAYOUT_LINK_VOUCHER_TOO_SMALL, with claims_sek and debited_sek per account in details.accounts.',
+      'The link follows the verifikat: a correction that still covers the claims takes it over. When the verifikat is reversed or deleted, the claims are registered again; when it is corrected to debit less, the links it no longer covers go, the newest first. A claim whose own verifikat is corrected to another debt account keeps its link only if the verifikat debits that account too. A verifikat in a locked period that is corrected in a later one keeps the link, and the correction counts those claims as its own.',
+      'No API or MCP call takes a link back: a person does it in Accounted (Utlägg, Koppla bort).',
+      'All claims must belong to one person (400 EXPENSE_PAYOUT_MIXED_CLAIMANTS).',
+    ],
+    example: {
+      request: { claim_ids: ['5a0a…'], journal_entry_id: '4d2a…' },
+      response: {
+        data: {
+          batch_id: 'e1f0…',
+          journal_entry_id: '4d2a…',
+          voucher_series: 'A',
+          voucher_number: 118,
+          entry_date: '2026-09-05',
+          description: 'Återbetalning lån och utlägg',
+          claimant_name: 'Anna Svensson',
+          total_sek: 500,
+          claim_count: 1,
+        },
+        meta: META,
+      },
+    },
+  },
+  input: LinkExpensePayoutSchema,
+  output: PayoutOut.extend({
+    voucher_series: z.string().nullable(),
+    entry_date: z.string(),
+    description: z.string().nullable(),
+    claimant_name: z.string(),
+  }),
+  errorCodes: [
+    'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND',
+    'EXPENSE_PAYOUT_ALREADY_PAID',
+    'EXPENSE_PAYOUT_MIXED_CLAIMANTS',
+    'EXPENSE_PAYOUT_ON_PAYSLIP',
+    'EXPENSE_PAYOUT_IN_BANK_PAYMENT',
+    'EXPENSE_PAYOUT_LINK_VOUCHER_NOT_FOUND',
+    'EXPENSE_PAYOUT_LINK_VOUCHER_NOT_ELIGIBLE',
+    'EXPENSE_PAYOUT_LINK_VOUCHER_TOO_SMALL',
+  ],
+  http: { method: 'POST', path: '/api/v1/companies/:companyId/expense-claims/payouts/link' },
+  mcp: {
+    name: 'gnubok_link_expense_payout',
+    title: 'Link Expense Payout',
+    description:
+      'Stage marking one person\'s utlägg paid by a posted verifikat that already repaid them (debits the liability account with at least their sum). Books nothing. If the repayment is not booked yet use gnubok_record_expense_payout or gnubok_match_expense_payout.',
+    keywords: ['koppla utlägg till verifikat', 'utlägg redan bokfört', 'markera utlägg som betalt', 'utlägg redan utbetalt'],
+    stage: {
+      pendingType: 'link_expense_payout',
+      title: (input) =>
+        stagedTitle('link_expense_payout')`Koppla ${Array.isArray(input.claim_ids) ? input.claim_ids.length : 0} utlägg till bokfört verifikat`,
+      // The approval card's rows, under the keys it has labels for: who was
+      // repaid, how much, and by which verifikat. total_sek stays: the key's
+      // amount limit reads it (unattended-limit.ts).
+      preview: (_input, answer) => {
+        const { voucher_series, voucher_number, entry_date, description, ...link } = answer as unknown as ExpensePayoutLinkResult
+        return {
+          ...link,
+          name: link.claimant_name,
+          total_amount: link.total_sek,
+          voucher_label: formatVoucher({ voucher_series, voucher_number }),
+          voucher_date: entry_date,
+          voucher_description: description,
+        }
+      },
+    },
+  },
+  run: (ctx, input, { dryRun }) => linkExpensePayout(ctx, input, { dryRun }),
 })
 
 export const transactionsMatchExpensePayout = defineOperation({

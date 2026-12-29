@@ -314,9 +314,11 @@ describe('priceOperation: operation-registry writes that move money', () => {
   it('prices a payment file, a bulk booking and utlägg by their totals', () => {
     expect(priceOperation('create_supplier_payment_batch', { total_amount: 45000 })).toBe(45000)
     expect(priceOperation('bulk_book_invoices', { total_debit: 90000 })).toBe(90000)
+    expect(priceOperation('bulk_book_invoices', { total_debit: null })).toBe(Number.POSITIVE_INFINITY)
     expect(priceOperation('create_expense_claim', { amount_sek: 350 })).toBe(350)
     expect(priceOperation('record_expense_payout', { total_sek: 1200 })).toBe(1200)
     expect(priceOperation('match_expense_payout', { total_sek: 1200 })).toBe(1200)
+    expect(priceOperation('link_expense_payout', { total_sek: 1200 })).toBe(1200)
   })
 
   it('stays unpriced (not enforced) when the nested path is missing', () => {

@@ -6,7 +6,10 @@
  * closed while its payment waited unsigned).
  *
  * The rules (the payment_orders migration, rules 2 and 5):
- *   - Only a confirmed cancel counts (PaymentCancelResult 'cancelled').
+ *   - Only a confirmed cancel counts (PaymentCancelResult 'cancelled'), or, in
+ *     a signing the bank refused for good, a payment it had ended itself
+ *     (letsOrderGo), also when only a later status read says so
+ *     (releaseKeptPayment).
  *   - The confirmed cancel and the release are written together, by
  *     release_payment_order, so neither is ever kept without the other.
  *   - An order whose invoice no longer needs paying is cancelled, not
@@ -29,7 +32,8 @@ import {
 } from '@/lib/payments/initiation/provider'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
 import { applyProviderState } from './apply-state'
-import { REASON_CODE } from './failed-payment-reason'
+import { PAYMENT_REFUSAL_CODES, PERMANENT_SIGNING_FAILURES, REASON_CODE } from './failed-payment-reason'
+import { isEndedByBank } from './status'
 import { logPaymentOrderEvents, type PaymentOrderRow } from './types'
 
 const PAYABLE: ReadonlySet<string> = new Set(PAYABLE_SUPPLIER_INVOICE_STATUSES)
@@ -165,13 +169,58 @@ async function askBankToCancel(
   }
 }
 
+/** What the order's history says of a cancel: one asked for (cancel_requested), or one the bank did not confirm (error). */
+interface CancelEvent {
+  event_type: string
+  batch_id: string | null
+  detail: Record<string, unknown> | null
+}
+
+/** Those of the order since it was last sent to the bank, newest first. */
+async function cancelEvents(writer: SupabaseClient, order: Pick<PaymentOrderRow, 'id' | 'company_id'>): Promise<CancelEvent[]> {
+  const { data, error } = await writer
+    .from('payment_order_events')
+    .select('event_type, batch_id, detail')
+    .eq('company_id', order.company_id)
+    .eq('payment_order_id', order.id)
+    .in('event_type', ['submitted', 'cancel_requested', 'error'])
+    .order('occurred_at', { ascending: false })
+  if (error) throw error
+  const events = (data ?? []) as CancelEvent[]
+  const sent = events.findIndex((event) => event.event_type === 'submitted')
+  return sent < 0 ? events : events.slice(0, sent)
+}
+
+/** Someone asked to cancel the payment. That stands: the bank ending it is what they asked for, never a reason to offer it to be signed again. */
+const cancelAsked = (events: readonly CancelEvent[]): boolean => events.some((event) => event.event_type === 'cancel_requested')
+
+/**
+ * Whether the bank's answer to a cancel lets the order go: it cancelled the
+ * payment, or, in a signing refused for good, it had ended the payment itself
+ * with that refusal (RJCT, as for the day's limit). In a signing that stops
+ * for another reason, a payment the bank ended was refused for what is in it.
+ * That order, and one someone had asked to cancel (or whose history cannot be
+ * read), is kept, and ends with the bank's answer when its status is read.
+ */
+async function letsOrderGo(writer: SupabaseClient, log: Logger, order: PaymentOrderRow, answer: PaymentCancelResult, reason: string): Promise<boolean> {
+  if (answer.outcome === 'cancelled') return true
+  if (!PERMANENT_SIGNING_FAILURES.has(reason) || !isEndedByBank(answer.providerStatus)) return false
+  try {
+    return !cancelAsked(await cancelEvents(writer, order))
+  } catch (error) {
+    log.error('a payment the bank ended is kept: its history could not be read', error, { orderId: order.id })
+    return false
+  }
+}
+
 /**
  * The bank holds a payment for this order in this signing: cancel it there,
- * and only a confirmed cancel lets the order go. 'kept' leaves the order
- * submitted with its payment id, for a person: Betalningar shows it as a
- * stopped signing (isKeptInStoppedSigning), never as on its way; 'moved'
- * means the order was no longer this payment in this signing, so nothing was
- * asked of the bank.
+ * and let the order go only when nothing is left there (letsOrderGo).
+ * 'kept' leaves the order submitted with its payment id, for a person:
+ * Betalningar shows it as a stopped signing (isKeptInStoppedSigning), never
+ * as on its way; 'moved' means the order was no longer this payment in this
+ * signing, so nothing was asked of the bank. The error it writes for a kept
+ * one is what releaseKeptPayment goes by.
  */
 export async function cancelAndRelease(
   writer: SupabaseClient,
@@ -207,7 +256,7 @@ export async function cancelAndRelease(
   }
 
   const { answer } = await askBankToCancel(provider, party, order, actor.log)
-  if (answer?.outcome !== 'cancelled') {
+  if (!answer || !(await letsOrderGo(writer, actor.log, order, answer, reason))) {
     await logPaymentOrderEvents(writer, [
       {
         company_id: actor.companyId,
@@ -238,6 +287,42 @@ export async function cancelAndRelease(
     result: released,
   })
   return 'kept'
+}
+
+/**
+ * An order kept in a signing the bank refused for good (cancelAndRelease,
+ * 'kept'), once a status read says that the bank ended its payment: back to
+ * approved, as if the bank had said so at once. Null for every other order,
+ * which ends with the bank's answer (applyProviderState): above all one
+ * someone asked to cancel, and one whose payment the bank refused for what is
+ * in it. A tax payment too: a kept one covers nothing (skattekonto-underway.ts),
+ * so another may have been made for the same money by then. Throws when the
+ * release cannot be written: the order stays, and the next read tries again.
+ */
+export async function releaseKeptPayment(
+  writer: SupabaseClient,
+  actor: ReleaseActor,
+  order: PaymentOrderRow,
+  state: ProviderPaymentState,
+): Promise<'approved' | 'cancelled' | null> {
+  if (order.status !== 'submitted' || !order.provider_payment_id || !isEndedByBank(state.providerStatus)) return null
+  if (order.purpose === 'skattekonto' || state.messages.some((code) => PAYMENT_REFUSAL_CODES.includes(code))) return null
+  const events = await cancelEvents(writer, order)
+  if (cancelAsked(events)) return null
+  // Of the signing it is in now: payments signed again are in a new one (rebatch_payment_orders_for_signing).
+  const kept = events.find(({ batch_id, detail }) => batch_id === order.batch_id && detail?.code === 'BANK_CANCEL_NOT_CONFIRMED' && detail.provider_payment_id === order.provider_payment_id)
+  const reason = kept?.detail?.reason
+  if (typeof reason !== 'string' || !PERMANENT_SIGNING_FAILURES.has(reason)) return null
+  const released = await releasePaymentOrder(writer, actor, {
+    companyId: order.company_id,
+    orderId: order.id,
+    batchId: order.batch_id,
+    providerPaymentId: order.provider_payment_id,
+    providerStatus: state.providerStatus,
+    reason,
+  })
+  if (released === 'error') throw new Error('a kept payment the bank ended could not be let go')
+  return released === 'approved' || released === 'cancelled' ? released : null
 }
 
 /** Where stopping a signing left its orders (stopSigningOrders). */

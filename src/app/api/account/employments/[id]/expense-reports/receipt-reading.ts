@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { receivedFileType } from '@/lib/core/documents/file-type'
 import { extractInvoiceFields, fetchOwnCompanyIdentity } from '@/lib/documents/inbox-extraction/extract-invoice-fields'
 import { declaredDocumentType } from '@/lib/documents/upload-types'
 import type { ReceiptReader } from '@/lib/expenses/employee-expense-reports'
@@ -14,7 +15,7 @@ export function receiptReaderFor(service: SupabaseClient, companyId: string): Re
   return async (receipt) => {
     const output = await extractInvoiceFields({
       buffer: Buffer.from(receipt.buffer),
-      mimeType: declaredDocumentType(receipt),
+      mimeType: receivedFileType(receipt.buffer, declaredDocumentType(receipt)),
       fileName: receipt.name,
       ownCompany: await fetchOwnCompanyIdentity(service, companyId),
     })

@@ -43,7 +43,9 @@ let pendingCounter = 0
  * here is the invoice's own document. The upload names the invoice
  * (self_billed_invoice_id), so it is stored straight onto that verifikat and
  * never reaches the Inkorg; the link here is the same reference. A document
- * picked from the archive stays a reference only, wherever it is. The help
+ * picked from the archive stays a reference only, wherever it is. What sits on
+ * that verifikat is listed here however it got there, and has no remove
+ * button: it stays on the verifikat, so it would only come back. The help
  * and a line under the buttons say so, and the upload takes one file, since
  * every file picked there lands on the verifikat for good.
  */
@@ -260,7 +262,7 @@ export function InvoiceUnderlagSection({
               <span className="hidden shrink-0 text-xs tabular-nums text-muted-foreground sm:inline">
                 {formatAttachmentSize(row.file_size_bytes, locale)}
               </span>
-              {canWrite && (
+              {canWrite && !row.on_registration_voucher && (
                 <Button
                   type="button"
                   variant="ghost"

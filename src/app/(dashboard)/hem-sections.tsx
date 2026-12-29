@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import { cache, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
 import { companyBankState, type BankStateRow, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
@@ -16,7 +16,10 @@ import {
   readHemAiConnection,
   readHemFirstTaskClient,
   readHemMoveReceipt,
+  readHemUiState,
+  readLeftAfterKnownPayments,
   readNextDeadline,
+  readSkattekontoPaymentDue,
   readSkatteverketConnected,
 } from './hem-reads'
 import NewUserChecklist from '@/components/onboarding/NewUserChecklist'
@@ -26,6 +29,7 @@ import {
   isSkatteverketOmbudEnabled,
 } from '@/lib/skatteverket/ombud-access'
 import AttGoraSection, { type HemNextStepFacts } from '@/components/dashboard/AttGoraSection'
+import type { HemOverviewData } from '@/components/dashboard/HemOverview'
 import { HemAgentQuestions } from '@/components/dashboard/HemAgentQuestions'
 import { HemMoveReceipt } from '@/components/dashboard/HemMoveReceipt'
 import ResumePane from '@/components/dashboard/ResumePane'
@@ -41,7 +45,6 @@ import {
   listPaymentsToSignDue,
   listPaymentsVerificationDue,
   listReturnsToSign,
-  listSkattekontoPaymentDue,
   listSuggestedMatches,
   listSupplierInvoiceAttestsDue,
   listSupplierPayeeChangesDue,
@@ -53,6 +56,10 @@ import { countPreparedBankRows } from '@/lib/worklist/agent-preparation'
 import { readNextStepFacts as readSharedNextStepFacts } from '@/lib/worklist/next-step-facts'
 import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
 import { isHemNextStepEnabled } from '@/lib/env/hem-next-step-switch'
+import { isHemOverviewEnabled } from '@/lib/env/hem-overview-switch'
+import { shownHemBlocks, storedHemBlocks } from '@/lib/hem/blocks'
+import { storedHemPages } from '@/lib/hem/pages'
+import { loadAiClientsBoundTo } from '@/lib/onboarding/ai-clients.server'
 import { listOpenSuggestions } from '@/lib/suggestions/list'
 import { countOpenQuestions } from '@/lib/questions/app-answer'
 import { loadGrantReview } from '@/lib/grants/review'
@@ -67,10 +74,9 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { InitialSetupState, MomsPeriod, OnboardingProgress, UserUiState } from '@/types'
 import { LeftAfterKnownLine } from '@/components/dashboard/LeftAfterKnownLine'
-import { isInvoicerRole } from '@/lib/auth/invoicer-role'
-import { loadLeftAfterKnownPayments, type LeftAfterKnownPayments } from '@/lib/forecast/known-left'
 import { createLogger } from '@/lib/logger'
-import { getDashboardAuthContext, getDashboardCompanyRole } from './request-context'
+import { hemBlockNodes, startHemBlockReads } from './hem-blocks'
+import { getDashboardAuthContext } from './request-context'
 
 /**
  * Hem's streamed sections. Each is an async server component rendered behind
@@ -146,25 +152,6 @@ const HEM_NOTICE_SLOT_SKIPS: ReadonlySet<Notice['category']> = new Set([
 ])
 
 const log = createLogger('hem')
-
-/**
- * What is left in the bank after the known payments, read once per request:
- * PageHeader writes its facts line twice (in the bar, and under it on a
- * phone). Nothing for a role that does not see the bank (an invoicer, who is
- * sent off Hem before this anyway), without a balance to start from, or when
- * the read fails: Hem never shows a figure with a part missing.
- */
-const readLeftAfterKnownPayments = cache(async (companyId: string, today: string): Promise<LeftAfterKnownPayments | null> => {
-  const role = await getDashboardCompanyRole()
-  if (!role || isInvoicerRole(role)) return null
-  const { supabase } = await getDashboardAuthContext()
-  try {
-    return await loadLeftAfterKnownPayments(supabase, companyId, today)
-  } catch (err) {
-    log.warn('left after known payments unavailable', { companyId, error: err instanceof Error ? err.message : String(err) })
-    return null
-  }
-})
 
 /**
  * Hem's facts line in the top bar: what is left after the known payments,
@@ -343,6 +330,34 @@ async function readNextStepFacts(companyId: string, userId: string, now: Date): 
   return readSharedNextStepFacts(supabase, companyId, userId, now)
 }
 
+/**
+ * What Hem shows as an overview (lib/env/hem-overview-switch.ts): the blocks
+ * this person chose, the pages their AI built, and where their Claude starts,
+ * which decides how "Bygg en egen sida" hands over its request.
+ */
+async function readHemOverview(companyId: string, userId: string, now: Date) {
+  // The blocks start as soon as it is known which they are, whatever else is waited for.
+  const stored = readHemUiState(userId)
+    .then((uiState) => ({ uiState, unread: false }))
+    .catch((err: unknown) => {
+      log.warn("a person's choices for Hem are unavailable", { companyId, error: err instanceof Error ? err.message : String(err) })
+      return { uiState: null, unread: true }
+    })
+    .then(({ uiState, unread }) => {
+      const choice = storedHemBlocks(uiState, companyId)
+      const shown = shownHemBlocks(choice)
+      startHemBlockReads(shown, { companyId, userId, now })
+      return { choice, shown, unread, pages: storedHemPages(uiState, companyId) }
+    })
+  const [own, connection, boundHere] = await Promise.all([
+    stored,
+    readHemAiConnection(userId),
+    loadAiClientsBoundTo(createServiceClient(), userId, companyId),
+  ])
+  const claude: HemOverviewData['claude'] = boundHere.includes('claude') ? 'here' : connection.clients.includes('claude') ? 'elsewhere' : 'none'
+  return { ...own, claude }
+}
+
 export async function HemPanesSection({
   companyId,
   userId,
@@ -364,6 +379,9 @@ export async function HemPanesSection({
   setupOpen: boolean
 }) {
   const { supabase } = await getDashboardAuthContext()
+  // Hem as an overview: the person's blocks and pages, and a head start for
+  // the reads of the blocks, which are drawn once everything below is in.
+  const overviewPromise = view === 'hem' && isHemOverviewEnabled(companyId) ? readHemOverview(companyId, userId, now) : null
   // Fetched once at the scan cap: the worklist count is the list's length,
   // which the Att göra suggested-matches row shows. Everything else runs in
   // the same wave.
@@ -373,7 +391,7 @@ export async function HemPanesSection({
   const expensePayoutsPromise = listExpensePayoutsDue(supabase, companyId)
   // And for the next uncovered skattekonto charge: Hem renders the Betala
   // row with amount, bankgiro and OCR; the worklist count is 1 or 0 from it.
-  const skattekontoPaymentPromise = listSkattekontoPaymentDue(supabase, companyId)
+  const skattekontoPaymentPromise = readSkattekontoPaymentDue(companyId)
   // And once more for the missing underlag: Hem renders what the biggest ones
   // need fetching from as the row's detail line, and the worklist count is the
   // total from the same RPC call rather than a second one at p_limit 1.
@@ -456,6 +474,7 @@ export async function HemPanesSection({
     moveReceipt,
     nextStep,
     preparedBankRows,
+    overview,
   ] =
     await Promise.all([
       // Pending-work counts come from lib/worklist: the same source as the
@@ -501,7 +520,8 @@ export async function HemPanesSection({
       attestedToPayPromise,
       paymentsToSignPromise,
       // Hem's glance line: the next open deadline from today on.
-      view === 'hem' ? readNextDeadline(companyId, todayIsoStockholm(now)) : null,
+      // The overview has the deadlines as a block, and no facts line to wait for.
+      view === 'hem' && !overviewPromise ? readNextDeadline(companyId, todayIsoStockholm(now)) : null,
       // The open questions put to the company: none where the list is not switched on.
       countOpenQuestions(supabase, companyId),
       readHemAiConnection(userId),
@@ -514,6 +534,7 @@ export async function HemPanesSection({
       isHemNextStepEnabled(companyId)
         ? countPreparedBankRows(supabase, companyId, { untriagedOnly: !isBookingScreenEnabled(companyId) })
         : 0,
+      overviewPromise,
     ])
 
   const { active: bankConnections, state: bankState } = bankOf(bankConnectionsRes, now)
@@ -613,6 +634,16 @@ export async function HemPanesSection({
       afterHeadline={afterHeadline}
       facts={facts}
       resume={view === 'borja' ? null : <ResumePane items={resumeItems} />}
+      overview={
+        overview && {
+          choice: overview.choice,
+          pages: overview.pages,
+          unread: overview.unread,
+          claude: overview.claude,
+          blocks: hemBlockNodes(overview.shown, { companyId, userId, now }),
+          hasDrafts: resumeItems.length > 0,
+        }
+      }
       worklist={worklist}
       expensePayouts={expensePayouts}
       attestsDue={attestsDue}

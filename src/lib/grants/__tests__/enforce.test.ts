@@ -234,9 +234,17 @@ describe('applyCompanyGrant', () => {
 
   it('releases the claim and reports a refused commit when the commit throws', async () => {
     const mock = db({ data: MATCH })
-    commitMock.mockRejectedValue(new Error('connection reset'))
+    commitMock.mockRejectedValue(new Error('could not claim the proposal: deadlock detected'))
     const outcome = await applyCompanyGrant(mock.supabase as never, { companyId: COMPANY, userId: USER, operationId: OP, credential, log })
-    expect(outcome).toMatchObject({ applied: true, committed: false, result: { status: 'failed', error: 'connection reset' } })
+    expect(outcome).toMatchObject({
+      applied: true,
+      committed: false,
+      result: {
+        status: 'failed',
+        error: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta supporten om det fortsätter.',
+        data: { message_en: 'could not claim the proposal.' },
+      },
+    })
     expect(mock.findCall('rpc:release_company_grant_use', 'rpc')).toEqual([{ p_use_id: 'use-1', p_reason: 'commit_threw' }])
   })
 

@@ -12,8 +12,8 @@
     "version": 4
   },
   "horizontal/swedish-accounting-compliance/changes-2025-2026": {
-    "hash": "64ea85d12d40343e15dcc9b2e1464125a10a39941f016faca7113225bf45c575",
-    "version": 5
+    "hash": "ba3b3dc886620c09781e0062f92d63b57e8f593cc0b2860d50574680b9b0d567",
+    "version": 6
   },
   "horizontal/swedish-accounting-compliance/skatteverket": {
     "hash": "b6e73c29e287ea1c4990532fa39a50b63c4cc78388d913bc18a2d5d660f27884",
@@ -60,8 +60,8 @@
     "version": 2
   },
   "horizontal/swedish-daily-bookkeeping/payment-providers": {
-    "hash": "7037f78858f35687ca041d340e13eea090658d6600045af2f25ff609588d5672",
-    "version": 2
+    "hash": "7abaafd533831e10e23f906170fd990a39a56c2271978b843ff2611ee26975a2",
+    "version": 4
   },
   "horizontal/swedish-daily-bookkeeping/skattekonto-and-owner": {
     "hash": "a75df772acd1ef6215cc75a5667fe7f4e7110c9e0fbb10ed0194e808a0b96426",
@@ -84,8 +84,8 @@
     "version": 4
   },
   "horizontal/swedish-e-invoicing/swedish-cius-and-specifics": {
-    "hash": "ba023bf7349d0cce4ae7a5e3bcd004533dd2d13976861055fde6b4350df45f63",
-    "version": 6
+    "hash": "1c2325a7a027bd0e3f13e862eb09be6d295bfa8b15227159fcc1446e8bc4425d",
+    "version": 7
   },
   "horizontal/swedish-ef-skatteplanering": {
     "hash": "ada339fa01a85e180882f2c5a0ad16dc657714e76a06944dc7b6f206572f4aaa",
@@ -252,12 +252,12 @@
     "version": 3
   },
   "horizontal/swedish-project-accounting": {
-    "hash": "47dfb6ee9d04cd6a67a930ff500fed01ed941fee3b3d877abba0865a75b28758",
-    "version": 7
+    "hash": "3109f09602a72b5d9e2797dac726332bc65d4ced1a23e56e4a0ec053af72203e",
+    "version": 8
   },
   "horizontal/swedish-project-accounting/accounts-and-entries": {
-    "hash": "70008104fbb2c3208e9e726213acdbdd7a74ac941a59d7bc61167e54ddbb68ad",
-    "version": 2
+    "hash": "139991f7f674b71edc2677c739d6957de638e97cc1c600997e0dac4999a96ee6",
+    "version": 3
   },
   "horizontal/swedish-project-accounting/k2-k3-revenue-recognition": {
     "hash": "78e2ef2f959d2ff38eaecabe669c4303b87c59cd7272b237c80f73fc17064226",
@@ -352,8 +352,8 @@
     "version": 5
   },
   "horizontal/swedish-vat/vat-compliance-reference": {
-    "hash": "bc8023dfc494d2f55ef31557b601b7953a72d76fe781047971ba46d7cd595d07",
-    "version": 7
+    "hash": "35c85643f4d009057be321d3582de4bce8195ae60e93bb024a4cd2e3f51f3b61",
+    "version": 9
   },
   "horizontal/swedish-year-end-closing": {
     "hash": "c506507bc0a4705586074f8648c18bff15b3cf1adffeb0acba2caabfb92fcccc",
@@ -452,8 +452,8 @@
     "version": 6
   },
   "vertical/bygg-hantverk": {
-    "hash": "e8598f1485ec106c832ed251fffad19dffe82a5028f3f850aab0fbaa987fc1bf",
-    "version": 3
+    "hash": "a2938b8cd0ed191cf8e382b5e0730f7d4836d638d645b808dd2b64da6d92f298",
+    "version": 4
   },
   "vertical/bygg-hantverk/kollektivavtal": {
     "hash": "8c1d35be2fc18473baaae526a55f63508187c47cba517e6e911a809b5a48f624",
@@ -476,16 +476,16 @@
     "version": 4
   },
   "vertical/e-handel": {
-    "hash": "21d5847fa1231c9fa6f561d795ea1768aaf9b786261940ec79169a023bf36c8c",
-    "version": 6
+    "hash": "195340eaeab50461f27afa4432d5aba9fe79c3e22a7ad60401cd9b16f99c60df",
+    "version": 8
   },
   "vertical/e-handel/dac7-rapportering": {
     "hash": "a9a46caa9c17e2677e5d3361ef337528c78df74505f439e05dbe702ec668f3dc",
     "version": 2
   },
   "vertical/e-handel/dropshipping-kedjetransaktioner": {
-    "hash": "d6d27f2119816deced2955de9f3b5ca40f6f42d0c9f6475a8752148b76923923",
-    "version": 4
+    "hash": "e3377cb47bd9afc6e3f8bf60df9f184121bbedc2becdd7bbf660f281ebab0052",
+    "version": 6
   },
   "vertical/e-handel/kollektivavtal-lager-e-handel": {
     "hash": "148ce725513801b4512b709883092e74a814d21d1ab4685bc04cf977e6990790",
@@ -496,28 +496,28 @@
     "version": 2
   },
   "vertical/e-handel/marketplace-deemed-supplier": {
-    "hash": "3f5fd7c626839c4e45242cb090b5910281ae36f6f00bb2341de1d679d50450bf",
-    "version": 4
+    "hash": "66fb00900143c4332bfc1f4c328ea0547636db3ac76860d103790567fcd1c7a0",
+    "version": 5
   },
   "vertical/e-handel/oss-ioss-mekanik": {
-    "hash": "e285459cd25327657e60f199ef5d48837cbc2b9360e4400a9b30d072b2c6859f",
-    "version": 3
+    "hash": "3684181a0437e6986ed0a64a0a6fb5027f0f1430e7508268ff997ca5b63ad3e7",
+    "version": 5
   },
   "vertical/e-handel/payment-providers": {
     "hash": "670db26463c3729d721c92a75cf9b65fa8175e809e5f0baef1d493cebe081141",
     "version": 5
   },
   "vertical/e-handel/skv-stallningstaganden-katalog": {
-    "hash": "b3e3eb9e789bd8525ed4af45896d70c8d79b8c207d4efb729d039b9d3734b498",
-    "version": 3
+    "hash": "2995a1c72f34b90543669fe315129ae61b91f76620613e62c9e0b54a3d0de2c6",
+    "version": 4
   },
   "vertical/e-handel/vouchers-presentkort": {
-    "hash": "26b2d5100431ea5b365c3a4ed10a0a2f78b151e07f5a062951d265fa5fd76a15",
-    "version": 5
+    "hash": "0d2a786831094bd5b8a97b6e72062bf0c76edbafd541f2654063be6c8c836538",
+    "version": 6
   },
   "vertical/konsult-it": {
-    "hash": "a9a29b59b14d7d3ca8f5fbdb6ff4e694d8bdbe18ff41064f3887e03acc223762",
-    "version": 7
+    "hash": "361b69cae21bcdd2a56b289ccff9b686576edc67cd92b31fe906d4b840503a9c",
+    "version": 8
   },
   "vertical/konsult-it/3-12-rules": {
     "hash": "ccb079f97374020d9f0d58e4c069b3980b16d35102dc59d426288d3dbac84658",
@@ -532,12 +532,12 @@
     "version": 4
   },
   "vertical/konsult-it/electronic-services-classification": {
-    "hash": "75e8cf244604ed0117d87e1a4aea7211e1ecf0e50613c7a6bbd8bba131255027",
-    "version": 3
+    "hash": "9489db97d77b1e77bb4497022bf41c28321a8de57a4b10c5994314d482da4eab",
+    "version": 4
   },
   "vertical/konsult-it/invoice-templates": {
-    "hash": "377014fe035a34f303b47c078ca9ea64d8dacf85d50d847d74321d7e3a0e4191",
-    "version": 3
+    "hash": "687169f6e9b67ddc248010eeff225c14ff4b56e26f8ff17d1a993aad50a28ec8",
+    "version": 4
   },
   "vertical/konsult-it/software-capitalization": {
     "hash": "dec6a384b9d2bbb9da362001636e7cfe2246033015b5c7172263d4631f3118bb",
@@ -556,8 +556,8 @@
     "version": 1
   },
   "vertical/restaurang-cafe/moms-och-forsaljning": {
-    "hash": "cbb5fa764ec4fa211ab034870585f3dcc33fe8c53d0ebf9d9010f143f5cd84f7",
-    "version": 1
+    "hash": "e7705dfddc1d2cbffb6c3327667265114b18d73b37939bdca8a47477d5321ce7",
+    "version": 2
   },
   "vertical/software-saas-ai": {
     "hash": "c35e54250599ef1d45779cbc10b2c2e57adcddea2c0b53b68b6f800bc651dfce",

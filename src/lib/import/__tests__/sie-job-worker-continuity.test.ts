@@ -83,6 +83,13 @@ describe('carriedForwardContinuity', () => {
     expect(reads.closing).not.toHaveBeenCalled()
   })
 
+  it('does not take a failed read for no difference', async () => {
+    reads.differences.mockResolvedValue(null)
+
+    expect(await carriedForwardContinuity(supabase, job(true), mappings)).toEqual({ differences: null, fileOpeningOff: false })
+    expect(reads.closing).not.toHaveBeenCalled()
+  })
+
   it('compares nothing for an import that booked the file\'s own #IB', async () => {
     expect(await carriedForwardContinuity(supabase, job(false), mappings)).toEqual({ differences: [], fileOpeningOff: false })
     expect(reads.differences).not.toHaveBeenCalled()

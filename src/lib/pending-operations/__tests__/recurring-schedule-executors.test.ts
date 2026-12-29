@@ -616,8 +616,9 @@ describe('commitPendingOperation: update_recurring_schedule', () => {
 
     expect(result.status).toBe('failed')
     expect(result.http_status).toBe(500)
-    // Same registry sentence the PATCH route returns.
+    // Same registry sentence the PATCH route returns, without the database's.
     expect(result.error).toMatch(/halvsparat/)
+    expect(JSON.stringify(result)).not.toContain('items insert failed')
     // And the same machine-readable code, so an MCP caller can detect the
     // partial state without substring-matching the Swedish prose.
     expect(result.code).toBe('INVOICE_RECURRING_UPDATE_PARTIAL')

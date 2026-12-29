@@ -43,7 +43,7 @@ export const POST = withRouteContext(
     })
     if (!result.success) return result.response
 
-    const { fiscal_period_id, lines, cascade } = result.data
+    const { fiscal_period_id, lines, cascade, without_file } = result.data
     const opLog = log.child({ fiscalPeriodId: fiscal_period_id })
 
     // Write-role (non-viewer) + company membership are enforced by
@@ -53,6 +53,8 @@ export const POST = withRouteContext(
     const outcome = await correctOpeningBalances(
       { supabase, companyId: companyId!, userId: user.id, log: opLog },
       { fiscal_period_id, lines, cascade },
+      // Entered by hand in the wizard: class 1-2 only, as at the API's door.
+      { balanceSheetOnly: without_file },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, opLog, requestId)
     if (outcome.dryRun) throw new Error('unreachable: no dry run on the dashboard')

@@ -71,6 +71,15 @@ describe('gnubok_get_task', () => {
     }
   })
 
+  it.each([['sv', sv], ['en', en]] as const)('sends a page of one\'s own to the skill that builds it, which names only tools that exist (%s)', (_locale, { hem_overview: hem }) => {
+    const slug = /kind "skill:([a-z-]+)"/.exec(hem.request)?.[1]
+    const skill = workflowSkills.find((s) => s.slug === slug)
+    expect(hem.request).toContain('get_task')
+    expect(skill?.itemKind).toBe('analysis')
+    const registry = new Set(tools.map((t) => t.name))
+    expect([...new Set(skill!.body.match(/gnubok_[a-z_]+/g))].filter((name) => !registry.has(name))).toEqual([])
+  })
+
   it.each([['sv', sv], ['en', en]] as const)("keeps Hem's own requests to one sentence and the tool that knows the rest (%s)", (_locale, { dashboard }) => {
     for (const prompt of [dashboard.first_thing_once_prompt, dashboard.first_thing_weekly_prompt]) {
       expect(prompt).toContain('get_task')

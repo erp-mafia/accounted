@@ -73,7 +73,7 @@ import {
   approveRunAsChecked,
   negativeNetPayees,
   negativeNetSentence,
-  sportsAvgiftSentences,
+  noUnderlagAvgiftSentences,
   validateRunForApproval,
   type ApprovalRefusal,
   type ApprovalRosterRow,
@@ -859,9 +859,9 @@ export async function advanceAndBookSalaryRun(
     // rest are warnings here, because the approval of the staged operation
     // is the user's "Godkänn ändå" (the payment-file step refuses them).
     const verdict = validateRunForApproval(roster as unknown as ApprovalRosterRow[], run)
-    const sportsAvgift = verdict.uncalculated.length === 0 ? sportsAvgiftSentences(roster as unknown as ApprovalRosterRow[]) : []
-    if (sportsAvgift.length > 0) {
-      return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'avgifter_amount_override', reason: sportsAvgift.join(' ') } }
+    const noUnderlagAvgift = verdict.uncalculated.length === 0 ? noUnderlagAvgiftSentences(roster as unknown as ApprovalRosterRow[]) : []
+    if (noUnderlagAvgift.length > 0) {
+      return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'avgifter_amount_override', reason: noUnderlagAvgift.join(' ') } }
     }
     if (verdict.blocking.length > 0) {
       return {

@@ -43,6 +43,7 @@
 
 import type { Transaction, SupplierInvoice } from '@/types'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
+import { inCreditPeriod } from '@/lib/dates/debit-window'
 import { roundOre } from '@/lib/money'
 import { isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { counterpartyGiroDigits, giroKey, isOwnGiroSettlement } from '@/lib/transactions/giro-counterparty'
@@ -153,23 +154,6 @@ function namesInvoiceSupplier(transaction: Transaction, invoice: SupplierInvoice
 }
 
 /**
- * The payment date falls in the invoice's credit period: [invoice_date − 5,
- * due_date + 5]; when only one date is known, ~30 days on the missing side
- * (typical net terms). This catches early payments (paid near the invoice
- * date, weeks before due) that a due-date-only window missed.
- */
-function paidInCreditPeriod(transaction: Transaction, invoice: SupplierInvoice): boolean {
-  if (!invoice.invoice_date && !invoice.due_date) return false
-  const DAY = 24 * 60 * 60 * 1000
-  const txMs = new Date(transaction.date).getTime()
-  const invoiceMs = invoice.invoice_date ? new Date(invoice.invoice_date).getTime() : null
-  const dueMs = invoice.due_date ? new Date(invoice.due_date).getTime() : null
-  const startMs = invoiceMs !== null ? invoiceMs - 5 * DAY : (dueMs as number) - 35 * DAY
-  const endMs = dueMs !== null ? dueMs + 5 * DAY : (invoiceMs as number) + 35 * DAY
-  return txMs >= startMs && txMs <= endMs
-}
-
-/**
  * Pass 1's reading: the row's reference and the invoice's payment reference
  * (its OCR number) carry the same digits. No amount is involved: the
  * reference identifies the invoice on its own.
@@ -211,7 +195,7 @@ function scoreInvoice(transaction: Transaction, invoice: SupplierInvoice, txGiro
   if (amountMatch && paidToInvoiceGiro(transaction, invoice, txGiros)) return scored(0.92, 'amount_bankgiro')
 
   // Pass 3: Exact amount + payment date within the credit period → 0.85
-  if (amountMatch && paidInCreditPeriod(transaction, invoice)) return scored(0.85, 'amount_date')
+  if (amountMatch && inCreditPeriod(transaction.date, invoice)) return scored(0.85, 'amount_date')
 
   // Pass 4: Fuzzy amount (±5) + supplier name in description → 0.70
   // Tolerance covers öresavrundning and minor fee differences. It is expressed

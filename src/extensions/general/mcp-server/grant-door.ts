@@ -144,6 +144,7 @@ export function withGrantOutcome(
     }
   }
   const operationStatus = outcome.result.operation_status
+  const messageEn = typeof outcome.result.data?.message_en === 'string' ? outcome.result.data.message_en : undefined
   const base = operationStatus === 'pending' ? result : (({ approve: _approve, ...rest }) => rest)(result)
   return {
     ...base,
@@ -154,11 +155,12 @@ export function withGrantOutcome(
       ...grant,
       ...(outcome.result.code ? { error_code: outcome.result.code } : {}),
       ...(outcome.result.error ? { error: outcome.result.error } : {}),
+      ...(messageEn ? { message_en: messageEn } : {}),
     },
     message:
       operationStatus === 'pending'
         ? `${String(result.message ?? '')} A company rule matched, but the booking was refused (${outcome.result.code ?? 'commit failed'}), so it waits for approval.`.trim()
-        : `A company rule matched, but the booking was refused (${outcome.result.code ?? 'commit failed'}: ${outcome.result.error ?? 'no detail'}); the staged operation is ${operationStatus ?? 'not committed'}.`,
+        : `A company rule matched, but the booking was refused (${outcome.result.code ?? 'commit failed'}: ${messageEn ?? outcome.result.error ?? 'no detail'}); the staged operation is ${operationStatus ?? 'not committed'}.`,
   }
 }
 

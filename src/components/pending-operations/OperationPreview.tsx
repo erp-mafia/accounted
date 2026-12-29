@@ -30,6 +30,7 @@ import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { VatRegistrationPreview } from './VatRegistrationPreview'
 import { WorkedDaysPreview, stagedWorkedDays } from './WorkedDaysPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
+import { LooksPaidLines, stagedLooksPaid } from '@/components/payments/LooksPaidLines'
 import { SupplierPayeeList, stagedOrderPayees, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
 import { PersonApprovalPayeeList, stagedPersonApproval } from '@/components/payments/PersonApprovalPayeeList'
 import { ProposalDocument } from './ProposalDocument'
@@ -44,9 +45,9 @@ import { voucherLineViews, type PostingLineLike } from '@/lib/bookkeeping/vouche
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { complianceWarningOf, type ComplianceWarning } from './vocabulary'
 import { formatPreviewNumber } from './preview-facts'
-import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, useIsTemplate } from './preview-parts'
+import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, factValueText, useIsTemplate } from './preview-parts'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
-import { proposalFacts, voucherFacts, withoutAccountsInChart } from './review-model'
+import { proposalFacts, recurringScheduleValue, voucherFacts, withoutAccountsInChart } from './review-model'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 // The subset of a PendingOperation the preview actually reads. operation_type
@@ -1298,25 +1299,67 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
   )
 }
 
-// A recurring schedule's change reads as any update's, except the lines for
-// its next invoice only: they are listed with their amounts, since an
-// auto-sending schedule sends them with no further approval.
-function RecurringSchedulePreview({ data, detail }: { data: Record<string, unknown>; detail: boolean }) {
+const lineTags = (row: PreviewInvoiceLine) => Object.entries(row.dimensions ?? {}).map(([dim, code]) => `${dim}: ${code}`).sort()
+
+/** The lines a recurring invoice bills, with their amounts, article and tags. */
+function ScheduleLines({ label, items, currency }: { label: string; items: PreviewInvoiceLine[]; currency: string }) {
   const t = useTranslations('pending')
-  const [changes, current, proposed] = [data.changes, data.current, data.proposed].map((part) => (isPlainObject(part) ? part : {}))
-  const lines = changes.one_off_items
-  const waiting = isPreviewInvoiceLines(current.one_off_items) ? current.one_off_items : []
-  if (!isPreviewInvoiceLines(lines) || lines.length + waiting.length === 0) return <GenericPreview data={data} detail={detail} />
-  const before = String(current.currency ?? 'SEK')
-  const after = String(proposed.currency ?? before)
-  const tags = (row: PreviewInvoiceLine) => Object.entries(row.dimensions ?? {}).map(([dim, code]) => `${dim}: ${code}`).sort()
-  const priced = (row: PreviewInvoiceLine) => ({
+  const priced = items.map((row) => ({
     ...row,
     line_total: computeLineNet(row.quantity, row.unit_price ?? 0),
     // A text row is saved without either.
     assigned:
-      row.line_type === 'text' ? '' : [...(row.article_name ? [t('preview_line_article', { name: row.article_name })] : []), ...tags(row)].join(' · '),
-  })
+      row.line_type === 'text' ? '' : [...(row.article_name ? [t('preview_line_article', { name: row.article_name })] : []), ...lineTags(row)].join(' · '),
+  }))
+  return (
+    <div className="space-y-1">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <InvoiceLineRows items={priced} currency={currency} />
+    </div>
+  )
+}
+
+// A new recurring invoice: when it bills, and the lines each invoice carries.
+function NewRecurringSchedulePreview({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
+  const [head = [], totals = []] = proposalFacts('create_recurring_schedule', data) ?? []
+  return (
+    <div className="space-y-3 text-sm">
+      <FactRows groups={[head]} />
+      {isPreviewInvoiceLines(data.items) && data.items.length > 0 && (
+        <ScheduleLines label={t('preview_schedule_lines')} items={data.items} currency={String(data.currency ?? 'SEK')} />
+      )}
+      <FactRows groups={[totals]} totalsFrom={0} />
+    </div>
+  )
+}
+
+// A recurring schedule's change reads as any update's, in the words of a new
+// one and with what moves along: the next run, the new customer's name. The
+// lines it replaces, and those for its next invoice only, are listed with
+// their amounts, since an auto-sending schedule sends them with no further
+// approval.
+function RecurringSchedulePreview({ data, detail }: { data: Record<string, unknown>; detail: boolean }) {
+  const t = useTranslations('pending')
+  const [changes, current, proposed] = [data.changes, data.current, data.proposed].map((part) => (isPlainObject(part) ? part : {}))
+  const before = String(current.currency ?? 'SEK')
+  const after = String(proposed.currency ?? before)
+  const { items, one_off_items: oneOff, ...fields } = changes
+  for (const field of ['customer_name', 'next_run_date']) {
+    if (field in current && field in proposed && proposed[field] !== current[field]) fields[field] = proposed[field]
+  }
+  const stated = (field: string, value: unknown) => (isPlainObject(value) ? value : factValueText(recurringScheduleValue(field, value), t))
+  const words = Object.fromEntries(
+    Object.keys(fields).map((field) => {
+      const to = stated(field, field in proposed ? proposed[field] : fields[field])
+      return [
+        t.has(`preview_field.schedule_${field}`) ? `schedule_${field}` : field,
+        field in current ? { from: stated(field, current[field]), to } : to,
+      ]
+    }),
+  )
+  const lines = isPreviewInvoiceLines(oneOff) ? oneOff : []
+  const waiting = isPreviewInvoiceLines(oneOff) && isPreviewInvoiceLines(current.one_off_items) ? current.one_off_items : []
   // What the card shows of a line. A text row is its text: the rest is stored as zeroes.
   const shown = (row: PreviewInvoiceLine, currency: string) =>
     JSON.stringify(
@@ -1331,7 +1374,7 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
             row.vat_rate ?? null,
             Boolean(row.accrue_to_period),
             row.article_id ?? null,
-            tags(row),
+            lineTags(row),
           ],
     )
   // A proposed line keeps one waiting line like it: of two alike, the second comes off.
@@ -1341,20 +1384,24 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
     if (kept >= 0) unmatched.splice(kept, 1)
     return kept < 0
   })
-  const block = (label: string, rows: PreviewInvoiceLine[], currency: string) => (
-    <div className="space-y-1">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <InvoiceLineRows items={rows.map(priced)} currency={currency} />
-    </div>
-  )
+  const blocks = [
+    { label: t('update_invoice_current_rows'), items: isPreviewInvoiceLines(items) && isPreviewInvoiceLines(current.items) ? current.items : [], currency: before },
+    { label: t('preview_new_lines'), items: isPreviewInvoiceLines(items) ? items : [], currency: after },
+    { label: t('preview_one_off_lines', { date: String(proposed.next_run_date ?? current.next_run_date ?? '') }), items: lines, currency: after },
+    { label: t('preview_one_off_lines_removed'), items: removed, currency: before },
+  ].filter((block) => block.items.length > 0)
+  const customer = 'customer_name' in fields ? null : proposed.customer_name ?? current.customer_name
   return (
     <div className="space-y-3 text-sm">
-      <FactList>
-        <Fact label={t('preview_field.customer_name')}>{String(proposed.customer_name ?? current.customer_name ?? '')}</Fact>
-      </FactList>
-      {Object.keys(changes).length > 1 && <GenericPreview data={data} detail={detail} />}
-      {lines.length > 0 && block(t('preview_one_off_lines', { date: String(proposed.next_run_date ?? current.next_run_date ?? '') }), lines, after)}
-      {removed.length > 0 && block(t('preview_one_off_lines_removed'), removed, before)}
+      {customer != null && (
+        <FactList>
+          <Fact label={t('preview_field.customer_name')}>{String(customer)}</Fact>
+        </FactList>
+      )}
+      {(Object.keys(fields).length > 0 || blocks.length === 0) && <GenericPreview data={{ changes: words }} detail={detail} />}
+      {blocks.map((block) => (
+        <ScheduleLines key={block.label} {...block} />
+      ))}
     </div>
   )
 }
@@ -1644,6 +1691,8 @@ export function OperationPreview({
       case 'mark_salary_run_paid':
       case 'send_payslips':
         return <GenericPreview data={salaryRunFacts(op.preview_data, detail)} detail={detail} />
+      case 'create_recurring_schedule':
+        return <NewRecurringSchedulePreview data={op.preview_data} />
       case 'update_recurring_schedule':
         return <RecurringSchedulePreview data={op.preview_data} detail={detail} />
       case 'update_account':
@@ -1701,8 +1750,22 @@ export function OperationPreview({
         // preview is that dialog's dry run. A payment in to the skattekonto
         // states no lines and keeps the plain review.
         const supplier = stagedSupplierPayees(op.preview_data)
-        return supplier ? <SupplierPayeeList payees={supplier.payees} total={supplier.total} /> : <GenericPreview data={op.preview_data} detail={detail} />
+        return (
+          <div className="space-y-3">
+            {supplier ? <SupplierPayeeList payees={supplier.payees} total={supplier.total} /> : <GenericPreview data={op.preview_data} detail={detail} />}
+            <LooksPaidLines payments={stagedLooksPaid(op.preview_data.lines)} />
+          </div>
+        )
       }
+      case 'create_supplier_payment_batch':
+        // The plain review, and under it what looks paid already, as Skapa
+        // betalfil says it: the items are a list, which the plain review leaves out.
+        return (
+          <div className="space-y-3">
+            <GenericPreview data={op.preview_data} detail={detail} />
+            <LooksPaidLines payments={stagedLooksPaid(op.preview_data.items)} />
+          </div>
+        )
       case 'approve_payment_orders': {
         // An agent's approval of drafts: each payment as the dry run of
         // gnubok_approve_payment_orders states it, payee, account and amount.

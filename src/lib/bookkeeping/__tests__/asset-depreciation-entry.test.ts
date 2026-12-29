@@ -231,6 +231,7 @@ describe('createAssetDepreciationEntry', () => {
     expect(err).toBeInstanceOf(BookkeepingDatabaseError)
     expect(err.operation).toBe('fetch_asset_depreciation_entry')
     expect(err.message).toMatch(/is committed but could not be reloaded/)
+    expect(err).toMatchObject({ code: 'VOUCHER_POSTED_THEN_FAILED', postedEntryId: 'draft-1' })
     expect(updates()).toHaveLength(0)
     expect(committedEvents()).toHaveLength(0)
   })

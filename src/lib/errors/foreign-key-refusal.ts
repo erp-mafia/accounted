@@ -44,6 +44,14 @@
  *     after its payment file was generated. The file is räkenskapsinformation
  *     kept for seven years (migration 20260919105035), so the run stays
  *     (3 refusals).
+ *   - fk_payment_orders_salary_run: a run that went back to draft after its
+ *     bank payments were prepared (migration 20261027100000). Going back
+ *     cancels the ones not yet approved and is refused while one is approved,
+ *     at the bank or executed, so on a draft none of them was carried out;
+ *     the orders are kept, and the run with them.
+ *   - agi_declarations_salary_run_id_fkey: a run that went back to draft with
+ *     an AGI that is kept, one that is filed for instance
+ *     (lib/salary/run-status-recall.ts).
  *   - salary_absence_days_carried_to_run_fkey,
  *     salary_worked_days_carried_to_run_fkey and
  *     salary_pay_inputs_carried_to_run_fkey: a draft that late days from an
@@ -54,12 +62,18 @@
  *   - transactions_document_id_fkey: a document that is still a bank
  *     transaction's underlag (ON DELETE RESTRICT, 20260506100000). It is
  *     detached from the transaction first (crm#230).
+ *
+ * tests/pg/delete-refusal-sentences.pg.test.ts reads the keys to salary runs,
+ * invoices, supplier invoices and bank payments out of the database and fails
+ * for one that is neither mapped here nor listed there with a reason.
  */
 import type { StructuredErrorRemediation } from './structured-errors'
 
 export type ForeignKeyRefusalCode =
   | 'JOURNAL_ENTRY_DELETE_BLOCKED_BY_REGISTER'
   | 'SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE'
+  | 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT'
+  | 'SALARY_RUN_DELETE_BLOCKED_BY_AGI'
   | 'SALARY_RUN_DELETE_BLOCKED_BY_LATE_DAYS'
   | 'DOCUMENT_DELETE_BLOCKED_BY_TRANSACTION'
   | 'RECORD_STILL_REFERENCED'
@@ -67,6 +81,8 @@ export type ForeignKeyRefusalCode =
 export const FOREIGN_KEY_REFUSAL_CODES: ReadonlySet<string> = new Set<ForeignKeyRefusalCode>([
   'JOURNAL_ENTRY_DELETE_BLOCKED_BY_REGISTER',
   'SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE',
+  'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT',
+  'SALARY_RUN_DELETE_BLOCKED_BY_AGI',
   'SALARY_RUN_DELETE_BLOCKED_BY_LATE_DAYS',
   'DOCUMENT_DELETE_BLOCKED_BY_TRANSACTION',
   'RECORD_STILL_REFERENCED',
@@ -80,6 +96,8 @@ export type ForeignKeyRefusalRegister =
   | 'accrual_origin'
   | 'payroll'
   | 'payment_file'
+  | 'bank_payment'
+  | 'agi_declaration'
   | 'late_days'
   | 'bank_transaction'
 
@@ -162,6 +180,30 @@ const PAYROLL_RUN_WITH_PAYMENT_FILE: MappedRefusal = {
   },
 }
 
+const PAYROLL_RUN_WITH_BANK_PAYMENT: MappedRefusal = {
+  code: 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT',
+  register: 'bank_payment',
+  sv: 'Lönekörningen kan inte raderas eftersom en bankbetalning har skapats för den, och betalningen sparas även om den aldrig genomfördes. Ändra lönekörningen i stället, eller låt den ligga kvar: ett utkast bokför ingenting.',
+  en: 'This payroll run cannot be deleted because a bank payment was created for it, and the payment is kept even if it was never carried out. Edit the payroll run instead, or leave it: a draft books nothing.',
+  remediation: {
+    description:
+      'A bank payment prepared for the run is kept with its history, also a cancelled one, so the run it belongs to stays. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run), or leave it as a draft, which books nothing. Deleting it again will not help.',
+    tool: 'gnubok_update_salary_run',
+  },
+}
+
+const PAYROLL_RUN_WITH_AGI: MappedRefusal = {
+  code: 'SALARY_RUN_DELETE_BLOCKED_BY_AGI',
+  register: 'agi_declaration',
+  sv: 'Lönekörningen kan inte raderas eftersom en arbetsgivardeklaration (AGI) har skapats från den, och deklarationen sparas. Ändra lönekörningen i stället. Deklarationen ändras inte av det: skapa den på nytt, och lämna in den igen om den redan är inlämnad.',
+  en: 'This payroll run cannot be deleted because an employer declaration (AGI) was created from it, and the declaration is kept. Edit the payroll run instead. That does not change the declaration: create it again, and file it again if it has already been filed.',
+  remediation: {
+    description:
+      'An employer declaration (AGI) made from the run is kept, so the run it belongs to stays: deleting it again will not help. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run). The declaration does not change with the run: create it again afterwards (gnubok_generate_agi), and file it again if it has already been filed.',
+    tool: 'gnubok_update_salary_run',
+  },
+}
+
 const PAYROLL_RUN_WITH_LATE_DAYS: MappedRefusal = {
   code: 'SALARY_RUN_DELETE_BLOCKED_BY_LATE_DAYS',
   register: 'late_days',
@@ -214,6 +256,8 @@ const MAPPED_REFUSALS: Record<string, MappedRefusal> = {
   salary_runs_vacation_entry_id_fkey: PAYROLL_VOUCHER,
   salary_runs_pension_entry_id_fkey: PAYROLL_VOUCHER,
   salary_payment_files_salary_run_id_fkey: PAYROLL_RUN_WITH_PAYMENT_FILE,
+  fk_payment_orders_salary_run: PAYROLL_RUN_WITH_BANK_PAYMENT,
+  agi_declarations_salary_run_id_fkey: PAYROLL_RUN_WITH_AGI,
   salary_absence_days_carried_to_run_fkey: PAYROLL_RUN_WITH_LATE_DAYS,
   salary_worked_days_carried_to_run_fkey: PAYROLL_RUN_WITH_LATE_HOURS,
   salary_pay_inputs_carried_to_run_fkey: PAYROLL_RUN_WITH_LATE_PAY_INPUTS,
@@ -225,7 +269,9 @@ const STILL_REFERENCED_REMEDIATION: StructuredErrorRemediation = {
     'Other records still point at this one; details.referenced_by names their table. Remove or re-point those records first, or keep this one (archive or deactivate it where the resource supports that). Retrying the same delete will not help.',
 }
 
-const REFUSED_DELETE_RE = /^update or delete on table "[^"]+" violates foreign key constraint "([^"]+)" on table "([^"]+)"/
+// Not anchored: dbError (lib/errors/db-error.ts) puts "Database error: " or the
+// caller's own words before the database's.
+const REFUSED_DELETE_RE = /\bupdate or delete on table "[^"]+" violates foreign key constraint "([^"]+)" on table "([^"]+)"/
 
 /** The { code, message } pair a Postgres error carries, directly or nested. */
 function databaseError(err: unknown): { code: string; message: string } | null {

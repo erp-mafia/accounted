@@ -8,6 +8,8 @@ import previous from '../one-definition/previous-fiscal-year-is-adjacent.mjs'
 import boundaries from '../one-definition/fiscal-year-boundaries-from-recorded-years.mjs'
 import first from '../one-definition/first-fiscal-period-definition.mjs'
 import ended from '../one-definition/fiscal-year-has-ended.mjs'
+import workedOn from '../one-definition/fiscal-year-still-worked-on.mjs'
+import deadline from '../one-definition/booking-deadline.mjs'
 import cap from '../one-definition/fiscal-year-18-month-cap.mjs'
 import calendar from '../one-definition/enskild-firma-calendar-year.mjs'
 
@@ -61,6 +63,28 @@ describe.each([
     'allYears.find((fy) => fy.start <= today && today <= fy.end)',
     ".gte('period_end', today)",
     ".lt('period_end', today)",
+  ]],
+  ['fiscal-year-still-worked-on', workedOn, [
+    'const lastDay = addDaysIso(period.period_end, 50)',
+    'const stillOpen = daysBetweenIso(fy.periodEnd, today) <= 50',
+    'if (today > bookingDeadline(period.period_end)) {',
+    'const open = bookingDeadline(year.end) >= today',
+    'if (bookingDeadline(fiscalYearEnd) < today) continue',
+  ], [
+    'const due = addDaysIso(period.period_end, 30)',
+    'const lastDay = addDaysIso(invoice.date, 50)',
+    'days_past_deadline: Math.max(0, daysBetweenIso(bookingDeadline(row.date), ctx.today)),',
+    'if (await isYearStillWorkedOn(supabase, companyId, year)) {',
+  ]],
+  ['booking-deadline', deadline, [
+    'while (addDaysIso(monthEnd, 50) >= today) {',
+    'return addDaysIso(addDaysIso(nextMonthFirst, -1), BOOKING_DEADLINE_DAYS_AFTER_MONTH)',
+    'const late = daysBetweenIso(month_end, today) > 50',
+    'if (daysBetweenIso(lastOfMonth, today) > BOOKING_DEADLINE_DAYS_AFTER_MONTH) {',
+  ], [
+    'while (bookingDeadline(monthEnd) >= today) {',
+    'const due = addDaysIso(deliveryDate, 50)',
+    'days: BOOKING_DEADLINE_DAYS_AFTER_MONTH,',
   ]],
   ['fiscal-year-18-month-cap', cap, [
     'monthsBetween(input.period.start, input.period.end) >= 18',

@@ -13,7 +13,7 @@ import { statedSettlement } from './ledger-carried-sek'
 import { bookedOreRounding, fxDifferenceLine, oreRoundingLine, oreSettlementResidual } from './ore-rounding'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
-import type { CreateJournalEntryLineInput, EntityType, InvoiceItem, VatTreatment } from '@/types'
+import type { CompanySettings, CreateJournalEntryLineInput, EntityType, InvoiceItem, VatTreatment } from '@/types'
 
 export interface ProposePaymentLinesInput {
   invoice: {
@@ -37,6 +37,8 @@ export interface ProposePaymentLinesInput {
     items?: InvoiceItem[]
     /** Per-invoice öresavrundning override; null = inherit the company setting. */
     ore_rounding?: boolean | null
+    /** A received självfaktura is the buyer's document: it is paid as it stands, never rounded. */
+    is_self_billed?: boolean | null
     /**
      * ROT/RUT-avdrag (fakturamodellen), invoice currency. The customer pays
      * total minus this; the rest is a receivable on Skatteverket (1513) that
@@ -122,8 +124,9 @@ export function resolveInvoicePaymentSourceType(opts: {
  * Cash: the kontantmetoden entry of buildInvoiceCashLines (see proposeCashLines).
  */
 export function proposePaymentLines(input: ProposePaymentLinesInput): FormLine[] {
-  const { invoice, accountingMethod, entityType, exchangeRateDifference } = input
+  const { accountingMethod, entityType, exchangeRateDifference } = input
   const { paymentAccount } = input
+  const invoice = input.invoice.is_self_billed ? { ...input.invoice, ore_rounding: false } : input.invoice
   const desc = buildInvoiceDescription('Betalning faktura', invoiceNumberOf(invoice))
 
   // #1717: an invoice with a prior partial payment gets a proposal that
@@ -136,13 +139,14 @@ export function proposePaymentLines(input: ProposePaymentLinesInput): FormLine[]
   // total. Propose the bank leg at the rounded amount and let 3740 carry the
   // residual, so the default booking matches what actually hits the bank.
   // getDisplayTotal returns delta 0 whenever rounding does not apply.
+  const company = input.companyOreRounding === undefined ? null : { ore_rounding: input.companyOreRounding }
   const roundingDelta = getDisplayTotal(
     { total: invoice.total, currency: invoice.currency, ore_rounding: invoice.ore_rounding },
-    input.companyOreRounding === undefined ? undefined : { ore_rounding: input.companyOreRounding },
+    company,
   ).roundingDelta
 
   if (accountingMethod === 'cash') {
-    return proposeCashLines(invoice, paymentAccount, entityType, roundingDelta)
+    return proposeCashLines(invoice, paymentAccount, entityType, company)
   }
 
   // 1513 is a kronor receivable, so the deduction converts with the invoice's
@@ -362,26 +366,18 @@ function proposeAccrualLines(
  * with no rate makes the builder refuse (InvoiceFxRateMissingError) instead
  * of relabelling the foreign numbers as kronor; the dialog shows it as a toast.
  *
- * Öresavrundning: the customer pays the rounded "Att betala", so that is the
- * bank amount the builder is given, exactly as a bank match gives it the
- * bank row: 1930 takes it and 3740 the residual.
+ * Öresavrundning: the customer pays the rounded "Att betala", so 1930 takes it
+ * and 3740 the residual (options.oreRounding).
  */
 function proposeCashLines(
   invoice: ProposePaymentLinesInput['invoice'],
   paymentAccount: string,
   entityType: EntityType,
-  roundingDelta = 0,
+  company: Pick<CompanySettings, 'ore_rounding'> | null,
 ): FormLine[] {
   // Kontantmetoden only reaches here: a ROT/RUT invoice books its first step.
-  const build = (knownBankSek?: number) =>
-    buildInvoiceCashLines(
-      invoice, entityType, invoice.customer_name ?? undefined, paymentAccount, knownBankSek, undefined,
-      { deferDeductionShare: true },
-    )
-  let { lines } = build()
-  if (roundingDelta !== 0) {
-    // The builder's first line is the settlement debit: the customer share.
-    lines = build(roundOre(lines[0].debit_amount + roundingDelta)).lines
-  }
-  return lines.map(toFormLine)
+  return buildInvoiceCashLines(
+    invoice, entityType, invoice.customer_name ?? undefined, paymentAccount, undefined, undefined,
+    { deferDeductionShare: true, oreRounding: { company } },
+  ).lines.map(toFormLine)
 }

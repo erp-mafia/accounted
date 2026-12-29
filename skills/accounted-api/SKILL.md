@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 564 endpoints.
+  pagination, scopes), and all 565 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -229,7 +229,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 564 operations. Paths are shown without
+API version `2026-05-12`, 565 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -413,7 +413,7 @@ POST /companies/{companyId}/invoices/{id}/send : Send a draft invoice to the cus
 POST /companies/{companyId}/invoices/{id}/send-digital-mailbox : Send a customer invoice to the customer's Kivra or Billo mailbox [scope:invoices:write risk:high idempotent dry-run]
 POST /companies/{companyId}/invoices/{id}/send-payment-confirmation : Email a paid invoice to the customer as a payment confirmation (betalningsbekräftelse) [scope:invoices:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/invoices/{id}/send-peppol : Send a customer invoice as a Peppol e-invoice (BIS Billing 3) through the access point [scope:invoices:write risk:high idempotent dry-run]
-GET /companies/{companyId}/invoices/{id}/underlag : List the archived documents a customer invoice rests on (its underlag), oldest link first [scope:invoices:read risk:low idempotent]
+GET /companies/{companyId}/invoices/{id}/underlag : List the archived documents a customer invoice rests on (its underlag) [scope:invoices:read risk:low idempotent]
 POST /companies/{companyId}/invoices/{id}/underlag : Link archived documents to a customer invoice as its underlag [scope:invoices:write risk:low idempotent dry-run reversible]
 DELETE /companies/{companyId}/invoices/{id}/underlag/{documentId} : Remove one document from a customer invoice's underlag [scope:invoices:write risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/invoices/bulk-book : Book many customer invoices in one call, each with its own outcome [scope:invoices:write risk:high idempotent dry-run]
@@ -447,7 +447,7 @@ POST /companies/{companyId}/customers/merge : Merge duplicate customers into one
 POST /companies/{companyId}/customers/merges/{mergeId}/undo : Undo a customer merge [scope:customers:write risk:medium idempotent dry-run reversible]
 ```
 
-### Suppliers (AP) (58)
+### Suppliers (AP) (59)
 
 Full detail: [references/suppliers.md](references/suppliers.md)
 
@@ -457,6 +457,7 @@ POST /companies/{companyId}/expense-claims : Register an expense claim (utlägg)
 GET /companies/{companyId}/expense-claims/{id} : Read one expense claim (utlägg) [scope:suppliers:read risk:low idempotent]
 DELETE /companies/{companyId}/expense-claims/{id} : Delete a registered expense claim; its verifikat is reversed by storno, never deleted [scope:suppliers:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/expense-claims/payouts : Record that the company paid a person back for their expense claims [scope:suppliers:write risk:medium idempotent dry-run]
+POST /companies/{companyId}/expense-claims/payouts/link : Mark expense claims paid by a verifikat that is already booked [scope:suppliers:write risk:medium idempotent dry-run]
 GET /companies/{companyId}/payment-orders : List bank payment orders (betalningar via banken), newest first [scope:suppliers:read risk:low idempotent]
 POST /companies/{companyId}/payment-orders : Prepare draft bank payments (betalningar via banken) for supplier invoices, or one payment in to the skattekonto [scope:suppliers:write risk:medium idempotent dry-run reversible]
 GET /companies/{companyId}/payment-orders/{id} : Read one bank payment order [scope:suppliers:read risk:low idempotent]

@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { formatCurrency } from '@/lib/utils'
 import { populateTemplatesFromSieVouchers, type SIELearningVoucher } from '@/lib/bookkeeping/counterparty-templates'
+import { firstYearStartSentence, readFirstYearStartDifference } from '@/lib/company/first-year-start'
 import { suggestPartiesForCompany, type SuggestSummary } from '@/lib/parties/suggest'
 import { findUntransferredResults } from '@/lib/reports/imbalance-diagnosis'
 import type { UntransferredResult } from '@/types'
@@ -88,6 +89,31 @@ export async function diagnoseUntransferredResults(
       message: err instanceof Error ? err.message : String(err),
     })
     return { results: [], warnings: [], notices: [] }
+  }
+}
+
+/**
+ * The company's first year starting on another day than Bolagsverket has it
+ * (first-year-start.ts): the import takes the file's year as the previous
+ * program had it, so its result says so while the start can still be moved.
+ */
+export async function diagnoseFirstYearStart(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+): Promise<{ warnings: string[]; notices: ImportNotice[] }> {
+  try {
+    const difference = await readFirstYearStartDifference(supabase, companyId, fiscalPeriodId)
+    if (!difference) return { warnings: [], notices: [] }
+    const { recorded, registered, source } = difference
+    const code = source === 'annual_report' ? 'sie_first_year_start_unlike_annual_report' : 'sie_first_year_starts_before_registration'
+    return { warnings: [firstYearStartSentence(difference)], notices: [makeNotice(code, 'action', { recorded, registered })] }
+  } catch (err) {
+    log.warn('first-year start check failed; the import is unaffected', {
+      companyId,
+      message: err instanceof Error ? err.message : String(err),
+    })
+    return { warnings: [], notices: [] }
   }
 }
 

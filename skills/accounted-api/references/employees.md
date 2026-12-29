@@ -108,6 +108,7 @@ Creates a new employee for the company. Requires Idempotency-Key (UUID). Support
 - regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Left out, the employee is not counted. Employee responses do not return it.
 - rd_deduction (works with research or development, FoU-avdrag, lag 2023:747) makes every salary run ask whether the month met the conditions. The answer is given per payslip, in the app or with accounted_set_rd_deduction_month over MCP, and decides the avdrag (20 % of the pay, ruta 470 and 475): the tick alone makes none. Employee responses do not return it.
 - sports_compensation (idrottsersättning, SAL 2 kap. 19 § and SFL 10 kap. 4 § 4) is for an idrottsutövare paid by an allmännyttig ideell förening that promotes sport, when the pay of the whole calendar year is expected to stay below half a prisbasbelopp: no skatteavdrag, no avgifter, and the pay is declared in ruta 131. Any other legal form returns 400. tax_table_number is not needed with it. A salary run warns when the pay of the year reaches the limit, and keeps warning after the tick is removed until the earlier runs of the year are corrected, because avgifter are then due on them too (SAL 2 kap. 24 §). Employee responses do not return it.
+- foreign_social_insurance_from and foreign_social_insurance_to (SAL 1 kap. 3 §) are the first and last day of an A1 certificate: the employee works in Sweden and is insured in another EU or EEA country or Switzerland. Both or neither: one without the other returns 400. Pay for days the certificate covers has no avgifter and ordinary skatteavdrag, and is declared in ruta 131. A payslip that also pays for time it does not cover (a month covered in part, late hours or semesterersättning from before it) carries avgifter in full, and the salary run warns. When the certificate is renewed, change only the end date. Not for a convention where part of the avgifter is paid in Sweden. Employee responses do not return them.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
 
 | Parameter | In | Type | Required | Notes |
@@ -165,7 +166,9 @@ Request body:
   arbetsstallenummer?: number,
   regional_support?: boolean,
   rd_deduction?: boolean,
-  sports_compensation?: boolean
+  sports_compensation?: boolean,
+  foreign_social_insurance_from?: string | null,
+  foreign_social_insurance_to?: string | null
 }
 ```
 
@@ -394,6 +397,7 @@ Partial update of an employee. Only the fields supplied in the body are changed:
 - regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Employee responses do not return it.
 - rd_deduction (works with research or development, FoU-avdrag, lag 2023:747) makes every salary run ask whether the month met the conditions; the answer, given per payslip in the app or with accounted_set_rd_deduction_month over MCP, decides the avdrag. Employee responses do not return it.
 - sports_compensation (idrottsersättning, SAL 2 kap. 19 § and SFL 10 kap. 4 § 4) is for an idrottsutövare paid by an allmännyttig ideell förening that promotes sport, when the pay of the whole calendar year is expected to stay below half a prisbasbelopp: no skatteavdrag, no avgifter, and the pay is declared in ruta 131. Any other legal form returns 400. A salary run warns when the pay of the year reaches the limit, and keeps warning after the tick is removed until the earlier runs of the year are corrected, because avgifter are then due on them too (SAL 2 kap. 24 §). Employee responses do not return it.
+- foreign_social_insurance_from and foreign_social_insurance_to (SAL 1 kap. 3 §) are the first and last day of an A1 certificate: the employee works in Sweden and is insured in another EU or EEA country or Switzerland. An employee has both dates or neither: an update that would leave one without the other returns 400. null on both removes the certificate. Pay for days the certificate covers has no avgifter and ordinary skatteavdrag, and is declared in ruta 131. A payslip that also pays for time it does not cover (a month covered in part, late hours or semesterersättning from before it) carries avgifter in full, and the salary run warns. When the certificate is renewed, change only the end date. Not for a convention where part of the avgifter is paid in Sweden. Employee responses do not return them.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
 
 | Parameter | In | Type | Required | Notes |
@@ -453,6 +457,8 @@ Request body:
   regional_support?: boolean,
   rd_deduction?: boolean,
   sports_compensation?: boolean,
+  foreign_social_insurance_from?: string | null,
+  foreign_social_insurance_to?: string | null,
   is_active?: boolean,
   sammaloneregeln_kollektivavtal_confirmed?: boolean
 }
@@ -2566,7 +2572,7 @@ Example response `200`:
 **The month's payroll as a checklist: what is done, what is next, who acts and by when.**
 `scope:payroll:read · risk:low · idempotent`
 
-Returns the payroll month in progress: the oldest salary run of the last months whose payroll is not finished (booked with its AGI filed), else the next month with no run yet. Seven steps in order: inputs (absence, vacation and hours employees reported through their own login wait for a decision), calculate, approve (by the banking day before payday, so the pay reaches the employees on the day), payslips (sent before the pay, so an employee can point out a missed day while the run can still be unapproved), pay, agi (the arbetsgivardeklaration of the payout month, with the day its tax and avgifter are due; done with Skatteverket's kvittens, or when the month was marked as filed outside Accounted after the pay went out) and book. next_step is the first step not done. waiting counts what waits on the employer from the employees, and how many employees report through a login of their own.
+Returns the payroll month in progress: the oldest salary run of the last months whose payroll is not finished (booked with its AGI filed), else the next month with no run yet. Seven steps in order: inputs (absence, vacation and hours employees reported through their own login wait for a decision), calculate, approve (by the banking day before payday, so the pay reaches the employees on the day), payslips (sent before the pay, so an employee can point out a missed day while the run can still be unapproved), pay (attention while the bank payment of a salary is stopped, also on a run marked as paid or booked; run.salaries_not_paid_out says how many), agi (the arbetsgivardeklaration of the payout month, with the day its tax and avgifter are due; done with Skatteverket's kvittens, or when the month was marked as filed outside Accounted after the pay went out) and book. next_step is the first step not done; on a run marked as paid or booked the agi comes before a stopped pay, because it has its day. waiting counts what waits on the employer from the employees, and how many employees report through a login of their own.
 
 **Use when:** Running the month: start here to know what to do next, and come back after each step.
 **Do not use for:** A run's figures: accounted_get_salary_run. The list of runs: accounted_list_salary_runs.
@@ -2585,7 +2591,7 @@ Response `200`:
   data: {
     period: { period_year: number, period_month: number },
     payment_date: string,
-    run: { salary_run_id: string, status: string, calculation: "not_calculated" | "stale" | "current" } | null,
+    run: { salary_run_id: string, status: string, calculation: "not_calculated" | "stale" | "current", salaries_not_paid_out: number } | null,
     steps: { key: "inputs" | "calculate" | "approve" | "payslips" | "pay" | "agi" | "book", state: "done" | "current" | "attention" | "upcoming", actor: "you" | "employees" | "accounted", due_date: string | null }[],
     next_step: "inputs" | "calculate" | "approve" | "payslips" | "pay" | "agi" | "book" | null,
     waiting: { absence_requests: number, worked_hours_reports: number, pay_input_reports: number, employees_with_login: number },
@@ -2615,7 +2621,8 @@ Example response `200`:
     "run": {
       "salary_run_id": "7e2a…",
       "status": "draft",
-      "calculation": "stale"
+      "calculation": "stale",
+      "salaries_not_paid_out": 0
     },
     "steps": [
       {

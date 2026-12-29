@@ -50,7 +50,7 @@ For every row decide which case it is. The case decides the tool:
 | Money in that pays an open kundfaktura | \`gnubok_match_transaction_to_invoice\` |
 | Outgoing payments that each pay the leverantörsfaktura in their \`suggested_match\` exactly (Att bokföra's ready-made matches) | \`gnubok_match_ready_supplier_payments\`: all of them in one proposal (search-only: reach it with \`gnubok_stage_tool\`) |
 | One payment covering several kundfakturor or several leverantörsfakturor, or one outgoing payment of one open leverantörsfaktura | \`gnubok_match_batch_allocate\` |
-| An event already booked on a posted verifikat (the user booked it manually) | \`gnubok_link_transaction_to_journal_entry\` (search-only: reach it with \`gnubok_stage_tool\`) |
+| An event already booked on a posted verifikat (the user booked it manually) | \`gnubok_link_transaction_to_journal_entry\`; if it paid a person back for utlägg that still read as unpaid, also \`gnubok_link_expense_payout\`, which marks them paid and books nothing (both search-only: reach them with \`gnubok_stage_tool\`) |
 | A transfer that pays one person back for utlägg: that person's open claims (\`gnubok_list_expense_claims\`, through \`gnubok_call_tool\`) sum to the amount exactly | \`gnubok_match_expense_payout\`, never \`category: "private"\`: that leaves the claims open, to be paid a second time (search-only: reach it with \`gnubok_stage_tool\`) |
 | A normal income or expense with no open invoice behind it | \`gnubok_categorize_transaction\` |
 | Several same-day, same-direction rows that belong in one samlingsverifikat, one row split over several accounts, or rows of several days that one posted verifikat settles (Stripe's monthly fee invoice) | \`gnubok_bulk_book_transactions\` |
@@ -214,7 +214,7 @@ If more rows remain than you worked through, say how many and offer another roun
 - \`gnubok_list_invoices\`, \`gnubok_list_supplier_invoices\` (open invoices before categorizing)
 - \`gnubok_list_unmatched_documents\`, \`gnubok_list_inbox_items\`, \`gnubok_get_inbox_item\`, \`gnubok_get_document_content\` (underlag)
 - \`gnubok_categorize_transaction\`, \`gnubok_match_transaction_to_invoice\`, \`gnubok_match_batch_allocate\`, \`gnubok_bulk_book_transactions\`, \`gnubok_ignore_transaction\`, \`gnubok_attach_document_to_transaction\`, \`gnubok_create_supplier_invoice_from_inbox\`, \`gnubok_approve_supplier_invoice\`, \`gnubok_bulk_book_inbox_items\`, \`gnubok_create_voucher\` (staged writes)
-- \`gnubok_create_expense_claim\`, \`gnubok_match_expense_payout\`, \`gnubok_link_transaction_to_journal_entry\`, \`gnubok_book_skattekonto_rows\`, \`gnubok_register_booked_supplier_invoice\` (search-only staged writes: call through \`gnubok_stage_tool({ tool, arguments })\`)
+- \`gnubok_create_expense_claim\`, \`gnubok_match_expense_payout\`, \`gnubok_link_expense_payout\`, \`gnubok_link_transaction_to_journal_entry\`, \`gnubok_book_skattekonto_rows\`, \`gnubok_register_booked_supplier_invoice\` (search-only staged writes: call through \`gnubok_stage_tool({ tool, arguments })\`)
 - \`gnubok_list_pending_operations\`, \`gnubok_approve_pending_operation\` (approval; \`render_ui: true\` for the widget where supported)
 - \`gnubok_remember_fact\` (only for rules the user confirms)
 - \`gnubok_search_tools\` (exact schemas for anything not listed here)

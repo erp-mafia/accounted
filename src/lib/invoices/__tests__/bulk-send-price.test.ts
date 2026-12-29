@@ -3,8 +3,12 @@
  * (lib/invoices/bulk-send-price.ts): fail closed when a draft's amount in
  * kronor is unknown, and at dispatch never below the staged price.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+
+const fetchExchangeRate = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/currency/riksbanken', () => ({ fetchExchangeRate }))
+
 import { bulkSendAmountSek, bulkSendPriceAtDispatch, draftAmountSek } from '../bulk-send-price'
 
 const sek = (total: number) => ({ total, total_sek: total, currency: 'SEK', exchange_rate: null })
@@ -62,6 +66,27 @@ describe('bulkSendPriceAtDispatch', () => {
     const price = await bulkSendPriceAtDispatch(supabase as never, 'company-1', params, { total_sek: 5000 })
 
     expect(price.totalSek).toBe(5000)
+  })
+
+  it('prices a foreign draft at the rate its send takes, and writes nothing', async () => {
+    fetchExchangeRate.mockResolvedValue({ currency: 'EUR', rate: 11.2465, date: '2026-12-21' })
+    const euro = { status: 'draft', document_type: 'invoice', currency: 'EUR', invoice_date: '2026-12-21', delivery_date: null, subtotal: 1000, vat_amount: 0, total: 1000 }
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({
+      data: [
+        { id: 'inv-a', ...euro, exchange_rate: 11.1, exchange_rate_date: '2026-12-18', total_sek: 11100 },
+        { id: 'inv-b', ...euro, exchange_rate: null, exchange_rate_date: null, total_sek: null },
+      ],
+    })
+
+    const price = await bulkSendPriceAtDispatch(supabase as never, 'company-1', params, { total_sek: 11100 })
+
+    expect(price.totalSek).toBe(22493)
+    expect([...price.perDraft]).toEqual([
+      ['inv-a', 11246.5],
+      ['inv-b', 11246.5],
+    ])
+    expect(findCalls('invoices', 'update')).toEqual([])
   })
 
   it('is unknown when the staged total was, when a draft is now, or when the read fails', async () => {

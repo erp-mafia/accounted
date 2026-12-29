@@ -7,21 +7,24 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { applyMetadata, jobInput, prepareSIEJob, readCheckpoint, readSIEClosingBalances, readSIESourceVouchers,
   SIE_CHECKPOINTS, sieJobRPC, type SIEAppendCounts } from './sie-job-preparation'
-import { getSIEJob, runsSIEJobs, SIEJobValidationError } from './sie-jobs'
+import { getSIEJob, runsSIEJobs, SIEJobValidationError, type SIEJobInput } from './sie-jobs'
 import { isSIEJobUnresolved, sealedSIEFinalOrdinals, type SIEChunkResult, type SIEJob } from './sie-job-contract'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { getMappingStats } from './account-mapper'
 import { yearClass9Mappings } from './sie-append'
 import { chosenClass9Accounts, usesClass9, type Class9Movements } from './sie-class9'
 import { computeVoucherNumberRanges, loadMappings } from './sie-import'
-import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile } from './types'
+import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile, SIEBookedOpeningDifference } from './types'
 import type { SIELearningVoucher } from '@/lib/bookkeeping/counterparty-templates'
 import { legacyNotices } from './notices'
 import { openingBalanceSplitRefusedNotice, type OpeningBalanceSplitRefusal } from './sie-object-balances'
 import { buildSIEAccountNames, buildSIEVatDefaults } from './account-sync'
 import { isoDay, sweepBankRowsAfterSIEImport } from './sie-post-import-sweep'
-import { diagnoseUntransferredResults, learnFromCompletedSIEImport, vouchersForLearning } from './sie-import-learning'
+import { diagnoseFirstYearStart, diagnoseUntransferredResults, learnFromCompletedSIEImport, vouchersForLearning } from './sie-import-learning'
 import { booksMatchFilePreviousYear, continuityNotices, diagnoseCarriedForwardDifferences,
-  storedOpeningBalances } from './sie-continuity'
+  findOutdatedOpeningDifferences, openingDifferenceOvertaken, storedOpeningBalances } from './sie-continuity'
+import { differencesAfterBooking, openingDifferenceAmount, openingDifferenceNotice, openingDifferenceOvertakenReason,
+  outdatedOpeningDifferenceNotice } from './sie-opening-difference'
 import { bookFileResultTransfer, resultTransferNotice } from './sie-result-transfer'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { alignYearlyVatDeadlinesWithBooks } from '@/lib/tax/deadline-generator'
@@ -49,12 +52,12 @@ export async function carriedForwardContinuity(
   supabase: SupabaseClient,
   job: SIEJob,
   mappings: AccountMapping[],
-): Promise<{ differences: OpeningBalanceDifference[]; fileOpeningOff: boolean }> {
+): Promise<{ differences: OpeningBalanceDifference[] | null; fileOpeningOff: boolean }> {
   const yearStart = isoDay(job.fiscal_year_start)
   if (!job.manifest.prior_activity || !yearStart) return {differences:[],fileOpeningOff:false}
   const differences = await diagnoseCarriedForwardDifferences(supabase,job.company_id,yearStart,
     job.manifest.effectiveOpeningBalances,mappings,job.fiscal_period_id)
-  if (differences.length === 0) return {differences,fileOpeningOff:false}
+  if (!differences?.length) return {differences,fileOpeningOff:false}
   let closing: ParsedSIEFile['closingBalances'] = []
   try { closing = await readSIEClosingBalances(supabase,job) }
   catch (err) {
@@ -65,8 +68,28 @@ export async function carriedForwardContinuity(
     {opening:storedOpeningBalances(job.manifest.effectiveOpeningBalances),closing},mappings)}
 }
 
+/** Something has come in between on the accounts of the approved difference. No retry gets past it. */
+class OpeningDifferenceOvertakenError extends Error {}
+
+/**
+ * The approved difference was measured before the file's vouchers went in, and
+ * the verifikat that books it is written after them. The year and the accounts
+ * are read once more in between: a split typed by hand since then, while the
+ * job stood still say, would be in the books twice.
+ */
+async function checkApprovedDifference(supabase: SupabaseClient, job: SIEJob, input: SIEJobInput): Promise<void> {
+  const approved = job.manifest.openingBalanceDifference as OpeningBalanceDifference[] | undefined
+  if (!approved) return
+  // The file's year, as when the list was measured: the company's may be longer.
+  const {start,end} = input.fiscalYear ?? {start:job.fiscal_year_start,end:job.fiscal_year_end}
+  const overtaken = await openingDifferenceOvertaken(supabase,job.company_id,{periodId:job.fiscal_period_id,start,end},approved,
+    job.manifest.effectiveOpeningBalances,input.mappings)
+  if (overtaken) throw new OpeningDifferenceOvertakenError(openingDifferenceOvertakenReason(overtaken))
+}
+
 async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number, learning: FinalizeLearning): Promise<boolean> {
-  const { options, mappings } = jobInput(job)
+  const input = jobInput(job)
+  const { options, mappings } = input
   // An append books the file's new vouchers and nothing else: the year's
   // chart, VAT defaults and year-level diagnoses stay the base import's.
   const appending = options.onExistingPeriod === 'append'
@@ -77,6 +100,8 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
   const { data: chunks, error } = await supabase.from('sie_import_chunks').select('chunk_no,state')
     .eq('company_id',job.company_id).eq('import_id',job.id).eq('phase','finalize').order('chunk_no')
   if (error) throw new Error(error.message)
+  // Preparation puts it first in the first chunk.
+  if (chunks?.[0]?.state !== 'completed') await checkApprovedDifference(supabase,job,input)
   for (const chunk of chunks ?? []) {
     if (Date.now() > deadline) return false
     if (chunk.state !== 'completed') await commitSIEImportChunk(supabase,job,chunk.chunk_no,'finalize')
@@ -135,8 +160,8 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     .reduce((sum,r) => sum+Number((r.result as Record<string,unknown>).created ?? 0),0)
   const opening = entries.filter(e => e.sourceType === 'opening_balance')
   if (opening.length > 1) throw new SIEJobValidationError('Importen innehåller flera ingående balansverifikationer. Granska och ångra importen.')
-  const adjustmentOrdinal = sealedSIEFinalOrdinals(job.manifest).adjustment
-  const adjustment = entries.find(e => e.sourceOrdinal === adjustmentOrdinal)
+  const ordinals = sealedSIEFinalOrdinals(job.manifest)
+  const adjustment = entries.find(e => e.sourceOrdinal === ordinals.adjustment)
   const warnings = [...(job.manifest.preparationWarnings as string[] ?? [])]
   if (skipped.total) warnings.push(`${skipped.total} verifikationer hoppades över. Behandlingshistoriken anger varje verifikation och orsak.`)
   const rounding = Number(job.manifest.openingBalanceRounding ?? 0)
@@ -168,8 +193,21 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
   // year whose file held no vouchers is missing its bookkeeping.
   const yearStart = isoDay(job.fiscal_year_start)
   const yearEnd = parsed.stats.fiscalYearEnd
-  const {differences:carried,fileOpeningOff} = diagnoses ? await carriedForwardContinuity(supabase,job,mappings)
+  const {differences:fromFile,fileOpeningOff} = diagnoses ? await carriedForwardContinuity(supabase,job,mappings)
     : {differences:[],fileOpeningOff:false}
+  // The part of it the submitter chose to have booked is in the books now
+  // (sie-opening-difference.ts): said as a verifikat, and only the rest differs.
+  const sealedDifference = job.manifest.openingBalanceDifference as OpeningBalanceDifference[] | undefined
+  const differenceEntry = sealedDifference && entries.find(e => e.sourceOrdinal === ordinals.openingBalance && e.sourceType === 'import')
+  const openingBalanceBooked: SIEBookedOpeningDifference | undefined = differenceEntry && {entryId:differenceEntry.id,
+    voucher:formatVoucher({voucher_series:differenceEntry.series,voucher_number:differenceEntry.voucherNumber}),date:parsed.stats.fiscalYearStart!,
+    accounts:sealedDifference.length,amount:openingDifferenceAmount(sealedDifference)}
+  const carried = openingBalanceBooked && fromFile ? differencesAfterBooking(fromFile,sealedDifference!) : fromFile ?? []
+  if (openingBalanceBooked) {
+    const told = openingDifferenceNotice(openingBalanceBooked)
+    warnings.push(told.text)
+    notices.push(told.notice)
+  }
   // Last year's result still on 2099 where the file's #IB has moved it: the
   // year-end's omföring, booked for the submitter and said, instead of a
   // difference to reconcile (sie-result-transfer.ts).
@@ -188,6 +226,20 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
       ? {from:yearStart,to:yearEnd} : null})
   warnings.push(...continuity.warnings)
   notices.push(...continuity.notices)
+  // The file's year stands as the old program had it: said while its start can still be corrected.
+  if (diagnoses) {
+    const firstYear = await diagnoseFirstYearStart(supabase,job.company_id,job.fiscal_period_id)
+    warnings.push(...firstYear.warnings)
+    notices.push(...firstYear.notices)
+  }
+  // A later year's booked difference was measured from this year's closing
+  // balance as it stood then, and every import changes that, also one that
+  // only adds vouchers.
+  for (const booked of isImport && yearStart ? await findOutdatedOpeningDifferences(supabase,job.company_id,yearStart) : []) {
+    const told = outdatedOpeningDifferenceNotice(booked)
+    warnings.push(told.text)
+    notices.push(told.notice)
+  }
   const voucherMap = entries.map(e => ({sourceId:e.sourceId,series:e.series,targetNumber:e.voucherNumber}))
   const stats = getMappingStats(mappings)
   const documentation: MigrationDocumentation = {
@@ -199,6 +251,7 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
       skippedEmpty:skipped.empty,skippedSingleLine:skipped.singleLine,skippedUnbalanced:skipped.unbalanced,skippedUnmapped:skipped.unmapped},
     openingBalanceRounding:rounding || null,migrationAdjustment:{created:!!adjustment,entryId:adjustment?.id ?? null,
       deltaAccounts:Number(job.manifest.migrationAdjustmentAccounts ?? 0)},...(resultTransfer ? {resultTransfer} : {}),
+    ...(openingBalanceBooked ? {openingBalanceBooked} : {}),
     voucherSeriesUsed:[...new Set(entries.map(e=>e.series))],voucherNumberRanges:computeVoucherNumberRanges(voucherMap),
     // Full mapping is retained in per-chunk receipts. Bound the final RPC.
     voucherNumberMapping:voucherMap.slice(0,200),
@@ -211,6 +264,7 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
       openingBalanceSkipped:job.manifest.prior_activity && options.importOpeningBalances ? 'prior_activity' : undefined,
       openingBalanceDifferences:ibDifferences.length ? ibDifferences.slice(0,200) : undefined,
       resultTransfer:resultTransfer ?? undefined,
+      openingBalanceBooked,
       migrationAdjustment:{created:!!adjustment,accountsAdjusted:Number(job.manifest.migrationAdjustmentAccounts ?? 0)},
       untransferredResults:untransferred.results.length ? untransferred.results : undefined,
       ...(appending && job.base_import_id ? {append:{baseImportId:job.base_import_id,
@@ -490,9 +544,9 @@ export function takenSourceVoucherReason(err: SIESourceVoucherTakenError): strin
  * exists (code deployed ahead of migration 20261122224500) the failure is
  * recorded as any other, as before.
  */
-async function stopOnTakenSourceVoucher(supabase: SupabaseClient, job: SIEJob, err: SIESourceVoucherTakenError): Promise<void> {
+async function stopJob(supabase: SupabaseClient, job: SIEJob, reason: string, err: Error): Promise<void> {
   try {
-    await sieJobRPC(supabase,job,'stop_sie_import_job',{p_reason:takenSourceVoucherReason(err)})
+    await sieJobRPC(supabase,job,'stop_sie_import_job',{p_reason:reason})
   } catch (stopError) {
     const code = (stopError as { code?: unknown }).code
     if (code !== 'PGRST202' && code !== '42883') throw stopError
@@ -566,7 +620,9 @@ export async function runSIEWorker(options: { importId?:string; budgetMs?:number
         }
         try {
           if (err instanceof SIESourceVoucherTakenError) {
-            await stopOnTakenSourceVoucher(supabase,job,err)
+            await stopJob(supabase,job,takenSourceVoucherReason(err),err)
+          } else if (err instanceof OpeningDifferenceOvertakenError) {
+            await stopJob(supabase,job,reason,err)
           } else if (err instanceof SIEJobValidationError && job.job_phase === 'prepare') {
             await sieJobRPC(supabase,job,'fail_sie_preparation',{p_reason:reason})
           } else {

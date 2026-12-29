@@ -1785,6 +1785,37 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
       "Undertecknare av fastställelseintyget saknas (kontrollera-kod 1169).",
     ],
   },
+  "overview_years": {
+    "missing": [
+      {
+        "name": "Räkenskapsår 2022",
+        "period_end": "2022-12-31",
+        "period_start": "2022-01-01",
+        "recorded": false,
+        "stated": null,
+      },
+    ],
+    "previous_year_missing": false,
+    "recorded": [
+      {
+        "first": false,
+        "has_figures": true,
+        "id": "fp-2024",
+        "name": "2024",
+        "period_end": "2024-12-31",
+        "period_start": "2024-01-01",
+      },
+      {
+        "first": false,
+        "has_figures": true,
+        "id": "fp-2023",
+        "name": "2023",
+        "period_end": "2023-12-31",
+        "period_start": "2023-01-01",
+      },
+    ],
+    "unplaced": [],
+  },
   "profile": {
     "auditor_firm_name": null,
     "auditor_opinion": null,
@@ -4854,6 +4885,37 @@ exports[`annual report over a ledger: enskild_firma > builds the canonical model
       "Årsstämmans beslut om resultatdisposition saknas i fastställelseintyget.",
       "Undertecknare av fastställelseintyget saknas (kontrollera-kod 1169).",
     ],
+  },
+  "overview_years": {
+    "missing": [
+      {
+        "name": "Räkenskapsår 2022",
+        "period_end": "2022-12-31",
+        "period_start": "2022-01-01",
+        "recorded": false,
+        "stated": null,
+      },
+    ],
+    "previous_year_missing": false,
+    "recorded": [
+      {
+        "first": false,
+        "has_figures": true,
+        "id": "fp-2024",
+        "name": "2024",
+        "period_end": "2024-12-31",
+        "period_start": "2024-01-01",
+      },
+      {
+        "first": false,
+        "has_figures": true,
+        "id": "fp-2023",
+        "name": "2023",
+        "period_end": "2023-12-31",
+        "period_start": "2023-01-01",
+      },
+    ],
+    "unplaced": [],
   },
   "profile": {
     "auditor_firm_name": null,

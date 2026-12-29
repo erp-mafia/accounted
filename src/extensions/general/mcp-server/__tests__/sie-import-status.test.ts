@@ -56,6 +56,27 @@ describe('MCP SIE legacy recovery', () => {
     expect(db.supabase.rpc).not.toHaveBeenCalled()
   })
 
+  it('names a verifikat that already books a part of that year\'s own IB, so it is never booked twice', async () => {
+    const next = (result: Record<string, unknown>) => (result.opening_balance_review as { next: string }).next
+    const year = { id: YEAR, name: 'Räkenskapsår 2026', period_start: '2026-01-01', opening_balance_entry_id: null, opening_balance_review_token: TOKEN }
+    const entry = { id: 'e-1', entry_date: '2026-01-01', voucher_series: 'M', voucher_number: 3 }
+    db.enqueueMany([{ data: reviewJob }, { data: year }, { data: [{ id: OTHER, entry_id: 'e-1' }] }, { data: [entry] },
+      { data: [{ id: 'l-1', journal_entry_id: 'e-1', account_number: '2350', debit_amount: 400, credit_amount: 0 }] }])
+    const result = await call()
+    expect(next(result)).toContain('Voucher M3 (2026-01-01) already booked the difference')
+    expect(outputValidator.safeParse(result).success).toBe(true)
+    expect(db.findCalls('sie_imports', 'eq')).toContainEqual(['fiscal_year_start', '2026-01-01'])
+
+    db.reset()
+    db.enqueueMany([{ data: reviewJob }, { data: year }, { data: [] }])
+    expect(next(await call())).not.toContain('already booked')
+
+    // A confirmed review asks for nothing, so nothing is read for it either.
+    db.reset()
+    db.enqueueMany([{ data: reviewJob }, { data: { ...year, opening_balance_review_token: null } }, { error: { message: 'down' } }])
+    expect(next(await call())).toBe('Confirmed: nothing to do.')
+  })
+
   it('says a confirmed review is closed, and gives no token to confirm it again', async () => {
     db.enqueueMany([{ data: reviewJob },
       { data: { id: YEAR, name: 'Räkenskapsår 2026', opening_balance_entry_id: IB, opening_balance_review_token: null } }])

@@ -7,7 +7,7 @@ import { readSIERequestFile } from '@/lib/import/sie-intake'
 import { z } from 'zod'
 import { accepted, paginated } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
-import { PaginationQueryShape, parsePaginationParams } from '@/lib/api/v1/pagination'
+import { DEFAULT_LIMIT, PaginationQueryShape, parsePaginationParams } from '@/lib/api/v1/pagination'
 import { registerEndpoint, dataEnvelope, listEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
@@ -19,10 +19,12 @@ import {
 } from '@/lib/import/sie-parser'
 import { submitSIEJob, SIEJobValidationError } from '@/lib/import/sie-jobs'
 import { previewSIEJob } from '@/lib/import/sie-job-preview'
+import { VOUCHER_PAGE_MAX } from '@/lib/import/sie-voucher-preview'
 import { listSIEImports } from '@/lib/import/sie-import-list'
 import { runSIEWorker } from '@/lib/import/sie-job-worker'
 import { suggestSIEMappings } from '@/lib/import/sie-preview-mappings'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
+import { BOOKING_DEADLINE_DAYS_AFTER_MONTH } from '@/lib/core/bookkeeping/booking-deadline'
 import { loadMappings } from '@/lib/import/sie-import'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { SIEJobOptionsSchema } from '@/lib/api/schemas'
@@ -118,11 +120,25 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
   },
 )
 
-const ImportQuery = z.object({
+const ImportFilters = z.object({
   include: z
     .enum(['lines'])
     .optional()
-    .describe('lines: with dry_run=true on an append, each of append.vouchers carries the lines it would be booked with (account after the mapping, amounts, text, dimensions). Default: the vouchers without their lines.'),
+    .describe('lines: with dry_run=true, the verifikat with the lines they would be booked with (account after the mapping, amounts, text, dimensions): a page of data.preview.vouchers on a plain import, append.vouchers on an append. Default: an append\'s vouchers without their lines, and no vouchers on a plain import.'),
+})
+/** The page of a plain import's preview, as parsePaginationParams reads it. */
+const ImportQuery = ImportFilters.extend({
+  cursor: z
+    .string()
+    .optional()
+    .describe('With dry_run=true&include=lines on a plain import: meta.next_cursor of the previous page, sent with the same file and options. Omit for the first page.'),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(VOUCHER_PAGE_MAX)
+    .optional()
+    .describe(`With dry_run=true&include=lines on a plain import: verifikat per page, 1-${VOUCHER_PAGE_MAX} (default ${DEFAULT_LIMIT}). Larger values are clamped to ${VOUCHER_PAGE_MAX}.`),
 })
 
 registerEndpoint({
@@ -141,15 +157,20 @@ registerEndpoint({
     'Files up to 50 MB use POST /imports/sie/upload, then upload bytes to Storage and submit storagePath + filename. Inline multipart is limited by the hosting gateway.',
     'An identical retry returns the same execution. Deliberate replacement requires options.onExistingPeriod=replace and options.supersedesImportId naming the reviewed predecessor, and uses a new batch after storno.',
     'A fiscal year that already has a posted ingående balans booked outside an import (by hand or by a year-end close) answers 409 SIE_IMPORT_PERIOD_HAS_OPENING_BALANCE when the import would book the file\'s IB on top of it (importOpeningBalances true and no earlier bookkeeping): resend with options.importOpeningBalances=false to import the vouchers on top of the posted IB. A year that already holds an import answers 409 SIE_IMPORT_PERIOD_ALREADY_IMPORTED.',
+    'A year imported on top of earlier bookkeeping opens on last year\'s closing balance, never on the file\'s #IB. The dry run answers every account that differs in data.preview.opening_balance_difference, with can_book. Leave it unbooked when something was booked in last year after the old system carried its balances over: then the file\'s #IB is the side that is off. When the old system split a balance over other accounts at the turn of the year (a loan and its next instalments), the user can have the difference booked: show them the accounts, and once they approve, send options.bookOpeningBalanceDifference: an array with account and difference of every row of accounts, as the dry run gave them. The import books it as its own voucher on the year\'s first day (details.openingBalanceBooked), and an undo of the import reverses it. Never send the list without asking. A finished fiscal year is left as it is: can_book is false once the year is closed or locked, its annual report is out for signature, signed or registered, or it ended more than ' + BOOKING_DEADLINE_DAYS_AFTER_MONTH + ' days ago. It is also false when the difference is more than a new split of balances (it changes what the assets or a part of the equity add up to, or touches bank, a credit line, skattekonto, customer or supplier balances), when last year closes on other balances in the file (#UB -1) than in the books, when it does not add up to zero, when it touches VAT accounts, untaxed reserves or a decided dividend (2898), when a voucher has moved it already, when the year before is missing or the first day is locked, and when the request leaves the opening balance out (importOpeningBalances false); reason says why, and what can be done instead, in Swedish. The import reads the books again and stops before it books anything when the difference is no longer the approved list. It reads the year and the approved accounts once more when the file\'s vouchers are in: when the year has become a finished one, or something has moved the accounts since, the operation stands at progress.phase paused with the reason in error.message. Undo the import then, and send the file again. A replacement (options.onExistingPeriod=replace) reverses that voucher with the import it replaces, and books the difference again only when the list is sent with it. When the list no longer holds, it is refused while that import still stands. A replacement has no dry run: to read the current list, undo that import and dry run the file again, but not in a finished year, where the voucher cannot be booked again.',
     'To add only the file\'s vouchers the year does not hold yet (the last weeks booked in the old system, a card provider, payroll or POS export), send options.onExistingPeriod=append: they post as their own batch beside the year\'s import, numbers continuing per series, and undo alone. A voucher with the same source series and number as a posted one, or, when none is posted, as an imported one the company has since reversed itself, is skipped when identical and refuses the whole append when changed (409 SIE_IMPORT_APPEND_CONFLICT, details.conflicts). One with no matching number but the same date and lines as a posted entry, as such a reversed one or as its storno (also on the reversed one\'s date) is a possible duplicate, skipped unless options.includePossibleDuplicates=true. Also 409: new vouchers under an #IB unlike the year\'s (SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS; a dry-run warning instead when the year opens on the file\'s own #UB -1 with that year\'s result added), an unbalanced or unmapped new voucher (SIE_IMPORT_APPEND_INVALID_VOUCHERS), nothing new (SIE_IMPORT_APPEND_NOTHING_NEW), a closed or locked period (SIE_IMPORT_PERIOD_LOCKED). options.seriesMap books a source series in another ({"K":"A"}). The year\'s import cannot be undone or replaced while an append is live (409 SIE_IMPORT_HAS_LIVE_APPEND).',
     'A file with #VER and no #IB, #UB or #RES (a card provider, payroll or POS export) is never a replacement of an imported year: 409 SIE_IMPORT_VOUCHERS_ONLY_FILE. Never undo the year\'s import for it: append it (options.onExistingPeriod=append).',
     'A file whose #ORGNR is not the company\'s organisation number answers 409 SIE_IMPORT_ORG_NUMBER_MISMATCH with both numbers in details. Check with the user, then resend with options.confirmOrgNumberMismatch=true to import it anyway. A file without #ORGNR is not checked.',
-    'Preview first with dry_run=true: send the same request and nothing is archived, queued or booked. 200 answers data.preview: mode (import or append), file (company, fiscal year and counts), fiscal_period_id (null when the import would create the year), org_number_match, validation (errors and warnings, in Swedish) and, for an append, append with counts (total, already_booked, possible_duplicates, to_add), vouchers (at most 500, each with would_add) and series. What the import would refuse is refused with the same code. A file or year that is already imported answers 409 SIE_IMPORT_PERIOD_ALREADY_IMPORTED (resending an identical import for real answers its operation_id again). The import decides again, since the books can change in between. onExistingPeriod=replace cannot be previewed (400).',
-    'To review the accounts and dimensions before booking an append, send ?dry_run=true&include=lines: each of append.vouchers then carries lines with account_number (after the account mapping), debit_amount, credit_amount, line_description and dimensions ({"<dim_no>": "<code>"}: "1" kostnadsställe, "6" projekt), the names GET /journal-entries?include=lines gives the booked lines. The lines take at most about 3 MB of the answer: a voucher whose lines do not fit has lines null and append.lines_truncated is true. A dimension code the import refuses (over 40 characters, or with ", { or }) is named in validation.warnings. A plain import previews no vouchers (append is null), with or without include. Without dry_run include changes nothing, so the import is the same request without dry_run. Any other value is 400 VALIDATION_ERROR.',
-    'validation.valid=false in a preview says the file has errors, such as vouchers that do not balance: export it again instead of importing it.',
+    'Preview first with dry_run=true: send the same request and nothing is archived, queued or booked. 200 answers data.preview: mode (import or append), file (company, fiscal year and counts), fiscal_period_id (null when the import would create the year), org_number_match, validation (errors and warnings, in Swedish), opening_balance_difference (accounts, can_book and reason; null when nothing differs and for an append) and, for an append, append with counts (total, already_booked, possible_duplicates, to_add), vouchers (at most 500, each with would_add) and series. What the import refuses when it is submitted is refused with the same code. A file or year that is already imported answers 409 SIE_IMPORT_PERIOD_ALREADY_IMPORTED (resending an identical import for real answers its operation_id again). The import decides again, since the books can change in between. onExistingPeriod=replace cannot be previewed (400).',
+    'To review the accounts and dimensions before booking an append, send ?dry_run=true&include=lines: each of append.vouchers then carries lines with account_number (after the account mapping), debit_amount, credit_amount, line_description and dimensions ({"<dim_no>": "<code>"}: "1" kostnadsställe, "6" projekt), the names GET /journal-entries?include=lines gives the booked lines. The lines take at most about 3 MB of the answer: a voucher whose lines do not fit has lines null and append.lines_truncated is true. A dimension code the import refuses (over 40 characters, or with ", { or }) is named in validation.warnings. Without dry_run include changes nothing, so the import is the same request without dry_run. Any other value is 400 VALIDATION_ERROR.',
+    `To see every verifikat and line a plain import would book, also for a whole fiscal year, send ?dry_run=true&include=lines&limit=${VOUCHER_PAGE_MAX} and read data.preview.vouchers page by page: pass meta.next_cursor as cursor, with the same file and options, until there is none. The file's vouchers come in file order (one that repeats a number of its series after the others) with source_voucher, source_voucher_series and source_voucher_number (its number in the file; null on a repeated one), source_type, series, date, description, amount (the sum of the debits), would_add and the same lines as above. One the import leaves out has would_add false, lines [] and skip_reason: zero_lines (no row has an amount), or rarely single_line (all it moves is one öre) or unbalanced (more than 1 krona off once each row is rounded to whole öre; up to that it is booked, with a rounding row on 3740). The verifikat the import adds itself come last, with source_voucher null: the opening balance, the difference from it when options.bookOpeningBalanceDifference holds the approved accounts, and an adjustment to the file's closing balances where a verifikat was left out for another reason than zero_lines. voucher_counts (to_add, skipped, generated) adds up to the verifikat on all pages. They are the entries the import hands to the bookkeeping, made by the same code.`,
+    'Moving several years: preview each year when the years before it are imported. An opening balance is booked only when the books hold no posted verifikat up to the end of its year, other opening balances and stornos aside (later years open on what the year before closed on), so a later year previewed against empty books lists an opening balance that its import leaves out.',
+    'Each page of that preview reads the whole file again. Upload a large one once with POST /imports/sie/upload and send the same storagePath and filename with every page. A page ends before limit when the answer would be too large, and a verifikat too large for any answer has lines null. A cursor from another company, file, account mapping or options is 400 VALIDATION_ERROR (field cursor), and so is one from before the books held earlier verifikat: start again without it.',
+    'The preview gives no voucher number: it is assigned when the verifikat is booked, normally the one in the file. After the import, GET /journal-entries lists each verifikat with the same source_voucher_series and source_voucher_number beside its id. One verifikat can come on top of the previewed ones: last year\'s result moved on in the new year (omföring), when the file has moved it and the books here have not. The finished operation names it in result.details.resultTransfer.',
+    'A file with errors, such as a verifikat that does not balance, is refused with 400 VALIDATION_ERROR by the dry run as by the import, and the message names the lines: export it again. validation.warnings do not stop the dry run, but read them: a company lock date on or after the first verifikat (the opening balance included) stops the import, and so does a dimension code it does not take (a plain import with include=lines is refused for it here too).',
     'The operation can take 1-5 minutes for multi-year files. The HTTP response returns immediately with operation_id; poll /operations/{id} every ~2s for status.',
     'Chunks are visible while importing. Filing and export are held until completion. Undo uses batch storno and retains accounting history.',
-    'options (a JSON string field) takes createFiscalPeriod, importOpeningBalances, importTransactions, updateAccountNames (each default true), voucherSeries (for vouchers the file gives no series; default B, as the dashboard), openingBalanceSeries (default: a series the file does not use), markImportedNoDocRequired (default false), onlyUsedAccounts (default false; true leaves out the BAS accounts with no balance and no voucher line in the file, while the file\'s own non-BAS accounts are still created and the archived file keeps everything), onExistingPeriod (block, replace or append), supersedesImportId, includePossibleDuplicates, seriesMap and confirmOrgNumberMismatch; any other key is 400.',
+    'options (a JSON string field) takes createFiscalPeriod, importOpeningBalances, importTransactions, updateAccountNames (each default true), voucherSeries (for vouchers the file gives no series; default B, as the dashboard), openingBalanceSeries (default: a series the file does not use), bookOpeningBalanceDifference (the approved accounts from the dry run; none by default), markImportedNoDocRequired (default false), onlyUsedAccounts (default false; true leaves out the BAS accounts with no balance and no voucher line in the file, while the file\'s own non-BAS accounts are still created and the archived file keeps everything), onExistingPeriod (block, replace or append), supersedesImportId, includePossibleDuplicates, seriesMap and confirmOrgNumberMismatch; any other key is 400.',
     'Account mappings are generated server-side from the file\'s #KONTO records (plus stored per-company overrides), by the same rules as the dashboard upload: a class 9 account carrying amounts is mapped to 2999 OBS-konto, also over a stored class 9 mapping, except one a person chose in the dashboard, which is kept when the file has no opening balance on it and the class 9 accounts chosen net to zero, or to what all of the file\'s class 9 does (choosing all of them always holds). When that leaves an amount on class 9 for the year, the warnings name it, in a dry run too. By default the file\'s account names are carried into the chart, renaming existing accounts whose names differ: pass options.updateAccountNames=false to keep BAS default names.',
   ],
   example: {
@@ -175,8 +196,10 @@ registerEndpoint({
 export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
   'imports.sie',
   async (request, ctx) => {
-    const query = ImportQuery.safeParse({ include: new URL(request.url).searchParams.get('include') ?? undefined })
+    const url = new URL(request.url)
+    const query = ImportFilters.safeParse({ include: url.searchParams.get('include') ?? undefined })
     if (!query.success) return v1ValidationError(ctx, query.error)
+    const page = parsePaginationParams(url, VOUCHER_PAGE_MAX)
 
     // Parse multipart form
     let formData: FormData
@@ -305,9 +328,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     let job
     try {
       if (ctx.dryRun) {
-        const preview = await previewSIEJob(ctx.supabase, ctx.companyId!, content, mappings, { filename: file.name, ...options },
-          { includeLines: query.data.include === 'lines' })
-        return dryRunPreview(preview, { requestId: ctx.requestId, log: ctx.log })
+        const { nextCursor, ...preview } = await previewSIEJob(ctx.supabase, ctx.companyId!, content, mappings,
+          { filename: file.name, ...options }, { includeLines: query.data.include === 'lines', ...page })
+        return dryRunPreview(preview, { requestId: ctx.requestId, log: ctx.log, nextCursor })
       }
       job = await submitSIEJob(ctx.supabase,ctx.companyId!,ctx.userId,content,mappings,{filename:file.name,...options},file,'sie_file',{
         source:'sie', via:'partner_api',
@@ -323,8 +346,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         return v1ErrorResponseFromCode(err.code, ctx.log, { requestId: ctx.requestId, details: err.details })
       }
       // An append refusal (issue #108): its sentence names the vouchers, and
-      // details carries the list.
-      if (err instanceof SIEJobValidationError && err.code !== 'VALIDATION_ERROR' && userFacingCode(err)) {
+      // details carries the list. A cursor of another preview: details names the field.
+      if (err instanceof SIEJobValidationError && (err.code !== 'VALIDATION_ERROR' || err.details) && userFacingCode(err)) {
         return v1ErrorResponseFromCode(err.code, ctx.log, { requestId: ctx.requestId, details: err.details,
           messageSv: getUserErrorMessage(err) })
       }

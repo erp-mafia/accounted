@@ -17,8 +17,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
-import { PAYMENT_REFUSAL_CODES, REASON_CODE } from './failed-payment-reason'
-import { PERMANENT_SIGNING_FAILURES } from './signing'
+import { PAYMENT_REFUSAL_CODES, PERMANENT_SIGNING_FAILURES, REASON_CODE } from './failed-payment-reason'
 
 /**
  * person: a user of the company asked for the cancel, in the app or through
@@ -142,8 +141,9 @@ export function signingFailureCode(detail: Record<string, unknown>): string | nu
 }
 
 /**
- * The code by which the bank refused for good to start BankID, or null. The
- * signing is stopped at once and has no event of its own for it: the code is
+ * The code by which the bank refused a signing for good before its BankID (a
+ * create, the basket or the start), or null. The signing is stopped at once
+ * and has no event of its own for it: the code is
  * the reason each of its orders was let go for (released), or of the cancel
  * the bank did not confirm.
  */

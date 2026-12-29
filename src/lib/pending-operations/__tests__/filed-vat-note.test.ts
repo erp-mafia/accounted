@@ -2164,6 +2164,7 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
       'approve_supplier_invoice',
       'record_expense_payout',
       'match_expense_payout',
+      'link_expense_payout',
       'reconciliation_residual',
       'undo_bank_import',
       'link_credit_note_to_invoice',

@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
+import { receiptImage } from '@/tests/fixtures/receipt-images'
 import { createIdempotencyKeysFake } from '@/tests/idempotency-fake'
 
 beforeAll(() => {
@@ -166,6 +167,16 @@ describe('POST /api/v1/companies/:companyId/inbox-items: auth and validation', (
     expect((await res.json()).error.code).toBe('INBOX_UPLOAD_UNSUPPORTED_TYPE')
   })
 
+  it('returns 400 for a web page, also under a type that does not say what it is', async () => {
+    for (const [name, type] of [['faktura.html', 'text/html'], ['faktura.pdf', 'image/pdf'], ['faktura', 'application/octet-stream']]) {
+      const page = pdf('<!DOCTYPE html><html>%PDF-1.4</html>', name, type)
+      const res = await POST(deliver({ file: page }, { 'Idempotency-Key': `page-${type}` }), params())
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.code).toBe('INBOX_UPLOAD_UNSUPPORTED_TYPE')
+    }
+    expect(fileInboxDeliveryMock).not.toHaveBeenCalled()
+  })
+
   it('returns 400 for an empty file', async () => {
     const res = await POST(deliver({ file: pdf('') }), params())
     expect(res.status).toBe(400)
@@ -266,6 +277,16 @@ describe('POST /api/v1/companies/:companyId/inbox-items: delivery', () => {
       ['document', DOC_ID],
       ['inbox_item', ITEM_ID],
     ])
+  })
+
+  it.each([
+    ['a photo sent as application/pdf', new File([receiptImage('jpeg')], 'kvitto.pdf', { type: 'application/pdf' }), 'image/jpeg'],
+    ['a PDF sent as image/pdf', pdf(PDF_BYTES, 'faktura.pdf', 'image/pdf'), 'application/pdf'],
+    ['a PDF sent as application/octet-stream with no extension', pdf(PDF_BYTES, 'faktura-1001', 'application/octet-stream'), 'application/pdf'],
+  ])('files %s as what it is', async (_what, file, type) => {
+    const res = await POST(deliver({ file }), params())
+    expect(res.status).toBe(201)
+    expect(fileInboxDeliveryMock.mock.calls.map(([, delivery]) => delivery.file.type)).toEqual([type])
   })
 
   it('books nothing: no supplier invoice, no verifikat, no commit', async () => {

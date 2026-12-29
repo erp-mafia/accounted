@@ -68,6 +68,12 @@ const RECEIPT_TEXT =
   'Kvitto order 4711\nPremium, 12 manader 1 188,00 kr\nMoms 25% 237,60 kr\nTotalt 1 188,00 kr\n' +
   'Betalt med kort som slutar pa 1234 den 20 april 2026\nLeverantoren AB, Gatan 1, 111 11 Stockholm'
 
+/** What a part that is no PDF holds: the bytes, not the type, say that a part is one. */
+const OTHER_CONTENT: Record<string, string> = {
+  'application/zip': 'PK\x03\x04 kvitton',
+  'text/vnd.google.email-reaction+json': '{"emoji":"ok","version":1}',
+}
+
 function part(overrides: Partial<ReceivedMailAttachment> & Pick<ReceivedMailAttachment, 'id'>): ReceivedMailAttachment {
   return {
     filename: 'faktura.pdf',
@@ -78,7 +84,7 @@ function part(overrides: Partial<ReceivedMailAttachment> & Pick<ReceivedMailAtta
     download: vi.fn(async () => ({
       filename: overrides.filename ?? 'faktura.pdf',
       contentType: overrides.contentType ?? 'application/pdf',
-      buffer: new TextEncoder().encode('%PDF-1.4 faktura').buffer as ArrayBuffer,
+      buffer: new TextEncoder().encode(OTHER_CONTENT[overrides.contentType ?? ''] ?? '%PDF-1.4 faktura').buffer as ArrayBuffer,
     })),
     ...overrides,
   }

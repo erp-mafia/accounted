@@ -13,6 +13,8 @@ type InvoiceTotalShape = {
   currency: string
   /** Per-invoice öresavrundning override. Wins over the company setting when set. */
   ore_rounding?: boolean | null
+  /** The öresavrundning a partial credit note takes back from its original (Invoice.credited_ore_rounding). */
+  credited_ore_rounding?: number | string | null
 }
 type CompanyRoundingShape = Pick<CompanySettings, 'ore_rounding'>
 
@@ -39,11 +41,25 @@ export interface DisplayTotal {
  * Callers that want a different null-fallback (e.g. supplier invoices, where
  * rounding never existed historically) pass `{ ore_rounding: false }` as the
  * company arg so a null per-invoice flag resolves to off.
+ *
+ * The partial credit note that takes the last of its original is the one
+ * document whose rounding is not its own total to whole kronor: it takes back
+ * what is left of its original's (credited_ore_rounding), so 999,75 invoiced
+ * as 1 000 and credited by 299,93 and 699,82 reads 299,93 and 700,07:
+ * together the 1 000.
  */
 export function getDisplayTotal(
   invoice: InvoiceTotalShape,
   company: CompanyRoundingShape | null | undefined,
 ): DisplayTotal {
+  if (invoice.credited_ore_rounding != null) {
+    const roundingDelta = roundOre(Number(invoice.credited_ore_rounding) || 0)
+    return {
+      displayed: roundOre(Number(invoice.total) + roundingDelta),
+      roundingDelta,
+      applies: roundingDelta !== 0,
+    }
+  }
   const enabled = invoice.ore_rounding ?? company?.ore_rounding ?? true
   if (!enabled || invoice.currency !== 'SEK') {
     return { displayed: invoice.total, roundingDelta: 0, applies: false }
@@ -78,6 +94,11 @@ export function isWholeKronaRoundingOf(
   if (statedTotal == null) return false
   const rounded = getDisplayTotal({ total: exactTotal, currency, ore_rounding: true }, null)
   return rounded.applies && rounded.displayed === statedTotal
+}
+
+/** What rounding an amount in SEK to whole kronor adds to it: 0,50 to 687,50, -0,40 to 1 000,40, 0 to 688. */
+export function wholeKronaOre(amount: number): number {
+  return getDisplayTotal({ total: amount, currency: 'SEK', ore_rounding: true }, null).roundingDelta
 }
 
 /**
@@ -139,10 +160,17 @@ export function storedHeaderOre(document: {
  * reads that ask what that verifikat booked of the öre; any other document
  * books and carries its exact total, so the read costs nothing for nothing.
  * Read off the total, not only the remainder: a part payment can leave
- * whole kronor open while 151x still carries the issue's öre.
+ * whole kronor open while 151x still carries the issue's öre. The partial
+ * credit note that takes the rest of its original (credited_ore_rounding)
+ * books its original's öre whatever its own total, whole kronor included.
  */
-export function hasOreToRound(document: { currency?: string | null; total?: number | string | null }): boolean {
+export function hasOreToRound(document: {
+  currency?: string | null
+  total?: number | string | null
+  credited_ore_rounding?: number | string | null
+}): boolean {
   if (!isKronorCurrency(document.currency) || document.total == null) return false
+  if (document.credited_ore_rounding != null) return true
   const total = Number(document.total)
   return Number.isFinite(total) && !Number.isInteger(roundOre(total))
 }

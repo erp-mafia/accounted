@@ -35,9 +35,12 @@
     "transactionUpdates": [],
     "outcome": {
       "status": "failed",
-      "data": null,
-      "error": "Can only reverse posted entries",
-      "code": null
+      "data": {
+        "currentStatus": "reversed",
+        "message_en": "Can only reverse posted entries"
+      },
+      "error": "Bara bokförda verifikationer kan återföras (storno).",
+      "code": "CANNOT_REVERSE_NON_POSTED"
     }
   }
 ]

@@ -354,6 +354,10 @@ const READ_ONLY_RPCS = new Set([
   // (migration 20261214113517): STABLE, the gnubok_link_spend_item_to_voucher
   // preview reads it; link_spend_item_to_entry runs at approval.
   'spend_item_link_verdict',
+  // Whether a booked verifikat may have paid the claims (migration
+  // 20261228165000): STABLE, the gnubok_link_expense_payout preview is its
+  // answer; link_expense_claims_to_verifikat runs at approval.
+  'expense_payout_link_verdict',
 ])
 
 /**
@@ -1426,6 +1430,14 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       chart_of_accounts: { is_active: true },
     },
     empty: ['salary_line_items'],
+  },
+  gnubok_link_expense_payout: {
+    rows: {
+      'rpc:expense_payout_link_verdict': {
+        ok: true, journal_entry_id: SOME_UUID, voucher_series: 'A', voucher_number: 12, entry_date: '2026-01-31',
+        description: 'Återbetalning', claimant_name: 'Anna Svensson', total_sek: 500, claim_count: 1,
+      },
+    },
   },
   // Operation registry, wave 1: bank accounts and settings are owner/admin
   // only on every door, so the preview reads the caller's role.

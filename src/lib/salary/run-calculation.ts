@@ -90,7 +90,7 @@ import {
   loadVacationWeekRows,
   type DerivedLineItem,
 } from './derive-absence-line-items'
-import { isEmptyDeviationWindow, monthWindow, runDeviationWindow } from './deviation-period'
+import { isEmptyDeviationWindow, monthWindow, payslipPaidDays, runDeviationWindow, type RunDeviationSource } from './deviation-period'
 import {
   calendarHoursGoneWarning,
   enteredHoursReplacedWarning,
@@ -112,16 +112,16 @@ import { computePremiums, premiumPayBasis } from './shift-premium-engine'
 import { premiumDaysWarnings, type PremiumDaysToCheck } from './premium-day-warnings'
 import { getCompanyEntityType } from '@/lib/company/context'
 import { paysSportsCompensation } from '@/lib/company/entity-type'
-import { multiplyOre, roundOre } from '@/lib/money'
+import { multiplyOre, roundOre, sumOre } from '@/lib/money'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { isFSkattPayslip } from './declared-avgifter'
+import { adjustedToNoAvgiftUnderlag, isFSkattPayslip } from './declared-avgifter'
 import { effectiveRow } from './effective-figures'
 import { vacationAccrualAvgifter } from './vacation-avgifter'
 import { rowsTheSwapTakesOver, rowTheSwapTakesOverMessage, runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
 import { calculationClearedColumn } from './invalidate-calculation'
 import { heldToSave, heldToSaveOf, onlyOpenRuns, saveTakenOver } from './open-run'
-import { isBaseSalaryDisplayLine, payslipLineFlags, pricedPayType, pricedRateAndDegree, type PayslipLineFlags } from './line-item-roles'
+import { isBaseSalaryDisplayLine, lineTypesWithRole, payslipLineFlags, pricedPayType, pricedRateAndDegree, type PayslipLineFlags } from './line-item-roles'
 import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
 import { computePriorYtd, loadOpeningBalances } from './ytd'
 import { needsTaxTable } from './tax-table-rule'
@@ -133,6 +133,7 @@ import {
   sportsCompensationLimit,
 } from './sports-compensation'
 import { sportsCompensationYearPay, type SportsCompensationYear } from './sports-compensation-year'
+import { FOREIGN_SOCIAL_INSURANCE_CATEGORY, certificateCoverage, otherDaysPaidFor } from './foreign-social-insurance'
 import { dailyDivisor, degreeAdjustedMonthlySalary, scheduledHoursPerDay } from './work-schedule'
 import { paidDaysPerDayOff, roundPaidDays } from './vacation-net-days'
 import { resolveVacationPayRate } from './vacation-pay-rate'
@@ -140,6 +141,7 @@ import { getVacationYearBounds, getVacationYearStart, type VacationYearBasis } f
 import {
   loadVariablePayRuns,
   payslipVariableVacationPay,
+  variableVacationPayEarnedOn,
   previousVacationYearStart,
   paidWithSalaryIssue,
   paidWithSalaryIssueMessage,
@@ -211,7 +213,7 @@ const F_SKATT_CHANGED_SINCE_CORRECTED: BilingualWarning = {
 /** Roster row updates in flight at once (step 9e). */
 const ROSTER_WRITE_CONCURRENCY = 10
 
-/** What the run being corrected says about idrottsersättning and F-skatt, per payslip. */
+/** What the run being corrected says about idrottsersättning, an A1 certificate and F-skatt, per payslip. */
 interface CorrectedPayslipRow {
   employee_id: string
   taxable_income: number | null
@@ -223,6 +225,7 @@ interface CorrectedPayslipRow {
 /** What a correction compares its own calculation of a payslip with. */
 interface CorrectedPayslip {
   wasSports: boolean
+  wasForeignInsured: boolean
   hadAvgifter: boolean
   /** Whether the pay was calculated with F-skatt; null without pay, when the payslip does not tell (isFSkattPayslip). */
   paidWithFSkatt: boolean | null
@@ -230,10 +233,12 @@ interface CorrectedPayslip {
 
 function correctedPayslip(row: CorrectedPayslipRow): CorrectedPayslip {
   const wasSports = row.avgifter_category === SPORTS_COMPENSATION_CATEGORY
+  const wasForeignInsured = row.avgifter_category === FOREIGN_SOCIAL_INSURANCE_CATEGORY
   const readsFSkatt = isFSkattPayslip(row)
   return {
     wasSports,
-    hadAvgifter: !wasSports && !readsFSkatt && row.avgifter_basis_override !== 0,
+    wasForeignInsured,
+    hadAvgifter: !wasSports && !wasForeignInsured && !readsFSkatt && row.avgifter_basis_override !== 0,
     paidWithFSkatt: Number(row.taxable_income) === 0 ? null : readsFSkatt,
   }
 }
@@ -258,6 +263,15 @@ const DERIVED_LINE_ABSENCE_TYPE: Record<DerivedLineItem['item_type'], string> = 
   parental_leave: 'parental',
   unpaid_leave: 'unpaid_leave',
 }
+/** The registered days a row sent in finished pays for: the hours worked, or an absence type. The rest say nothing of it. */
+const SENT_ROW_KIND: Partial<Record<SalaryLineItemType, string>> = {
+  ...DERIVED_LINE_ABSENCE_TYPE,
+  vacation: 'vacation',
+  hourly_salary: 'worked',
+  overtime: 'worked',
+  ...Object.fromEntries(DERIVED_PREMIUM_TYPES.map((type) => [type, 'worked'])),
+}
+const SENT_ROW_KINDS = new Set(Object.values(SENT_ROW_KIND))
 /** The absence types a run whose pay lines are given still reads from the register, by their Swedish name. */
 const REGISTER_READ_ABSENCE_LABELS = new Map([
   ['sick', 'sjukfrånvaro'],
@@ -1056,9 +1070,10 @@ export async function runSalaryCalculation(
       },
     }
   }
-  // Only the roster's hourly and premium employees price worked days.
+  // Only the roster's hourly and premium employees price worked days. Given
+  // lines price none: the late ones say which days their hours are for (8f).
   for (const employeeId of Array.from(workedDaysByEmployee.keys())) {
-    if (!workedDayEmployeeIds.includes(employeeId)) workedDaysByEmployee.delete(employeeId)
+    if (!payLinesAsGiven && !workedDayEmployeeIds.includes(employeeId)) workedDaysByEmployee.delete(employeeId)
   }
   const benefitsByEmployee = groupByEmployee(benefitsLoad.value)
   const recurringByEmployee = groupByEmployee(recurringLoad.value)
@@ -1185,6 +1200,12 @@ export async function runSalaryCalculation(
   const fSkattAddedByCorrection: string[] = []
   const sportsDroppedByCorrection: string[] = []
   const sportsAddedByCorrection: string[] = []
+  // Employees whose A1 certificate does not cover the days the pay is for,
+  // each with the certificate's dates.
+  const certificateExpired: string[] = []
+  const certificatePartly: string[] = []
+  const foreignInsuranceDroppedByCorrection: string[] = []
+  const foreignInsuranceAddedByCorrection: string[] = []
   // Employees whose personnummer could not be decrypted: their avgift rate,
   // which follows the age, is unknown, so their rows stay uncalculated.
   const unreadablePersonnummerEmployees: string[] = []
@@ -1555,6 +1576,10 @@ export async function runSalaryCalculation(
     //      since, or it is Timlön and the employee is now paid by the hour,
     //      whose Timlön the engine reads as Step 1's display, never as pay)
     //      refuses the calculation by name. Nothing is written yet.
+    // The dates this payslip's pay is for, where the pay has one: what an A1
+    // certificate has to cover besides the payslip's own days (8f).
+    const paidDates: string[] = []
+    let variablePayEarnedOn: VariablePayRun[] = []
     const derivedPayInputRows: Array<Record<string, unknown> & { item_type: SalaryLineItemType; amount: number; description: string } & PayslipLineFlags> = []
     for (const [idx, input] of (payInputsByEmployee.get(emp.id) ?? []).entries()) {
       const payType = payTypeById.get(input.pay_type_id)
@@ -1581,6 +1606,7 @@ export async function runSalaryCalculation(
       }
       const text = input.description ?? payType.name
       const late = input.input_date < deviation.start || input.input_date > deviation.end
+      if (priced.amount > 0 && payslipLineFlags(priced.itemType).is_avgift_basis) paidDates.push(input.input_date)
       derivedPayInputRows.push({
         salary_run_employee_id: sre.id,
         company_id: companyId,
@@ -1663,13 +1689,18 @@ export async function runSalaryCalculation(
         end_time: row.end_time,
         shifts: row.shifts,
       }))
-      const premiums = computePremiums({
-        employeeId: emp.id,
-        baseHourlyRate: pay.hourlyRate,
-        monthlySalary: pay.monthlySalary,
-        workedDays: shifts,
-        rules: premiumRules,
-      })
+      const premiumsFor = (workedDays: WorkedDayShift[]) =>
+        computePremiums({
+          employeeId: emp.id,
+          baseHourlyRate: pay.hourlyRate,
+          monthlySalary: pay.monthlySalary,
+          workedDays,
+          rules: premiumRules,
+        })
+      const premiums = premiumsFor(shifts)
+      if (emp.foreign_social_insurance_from) {
+        paidDates.push(...shifts.filter((shift) => premiumsFor([shift]).lines.some((l) => l.amount > 0)).map((shift) => shift.work_date))
+      }
       if (premiums.daysToCheck.length > 0) premiumDaysToCheck.push({ employee: employeeName, days: premiums.daysToCheck })
       derivedPremiumRows = premiums.lines.map((line, idx) => ({
         salary_run_employee_id: sre.id,
@@ -1802,6 +1833,8 @@ export async function runSalaryCalculation(
       })
     }
     let vacationPaySteps: CalculationStep[] = []
+    // Vacation pay for days off entered as a number, not as dates.
+    let undatedVacationPay = false
     // Given lines carry the vacation pay: a vacation line without an amount
     // records the days for the vacation ledger and pays nothing.
     const hasVacationDays =
@@ -1841,6 +1874,10 @@ export async function runSalaryCalculation(
         continue
       }
       vacationPaySteps = vacationPay.steps
+      if (vacationPay.rows.some((row) => row.amount > 0)) {
+        paidDates.push(...(calendarVacation?.dates ?? []))
+        undatedVacationPay = paidLikeDaysOff(vacationDaysOff(enteredVacationLines)) > 0
+      }
       for (const row of vacationPay.rows) {
         // Whether the row replaces salary is the one thing its type cannot say.
         const flags = {
@@ -1909,7 +1946,7 @@ export async function runSalaryCalculation(
     //      does not send it (external-pay-lines.ts).
     if (emp.vacation_rule === 'sammaloneregeln') {
       const finalSettlement = Boolean(emp.employment_end && emp.employment_end <= periodEnd)
-      const variable = payslipVariableVacationPay({
+      const variableInput = {
         paymentDate: run.payment_date,
         basis: vacationYearBasis,
         rate: resolveVacationPayRate(emp.vacation_days_per_year, emp.vacation_pay_rate),
@@ -1917,7 +1954,8 @@ export async function runSalaryCalculation(
         finalSettlement,
         thisRunVariablePay: sammaloneVariablePay(variablePayLines),
         thisRunPaidWithSalary: variableVacationPaidWithSalary(lineItems),
-      })
+      }
+      const variable = payslipVariableVacationPay(variableInput)
       const amount = variable.owed.unpaid
       if (amount > 0) {
         // A final pay settles the running semesterår as well.
@@ -1938,6 +1976,7 @@ export async function runSalaryCalculation(
           sort_order: 51,
         })
         lineItems.push(engineLine({ ...payslipLineFlags('semesterersattning'), item_type: 'semesterersattning', amount }))
+        variablePayEarnedOn = variableVacationPayEarnedOn(variableInput)
         variableVacationPayStep = {
           label: `${description} (Semesterlagen 16 a §)`,
           formula: finalSettlement
@@ -1984,6 +2023,86 @@ export async function runSalaryCalculation(
     //     at more than one percentage cannot be split by any rule
     //     (one-off-tax.ts splitTaxableIncome): refuse by name rather than a 500.
     //     Nothing has been written yet.
+    const paidDays = payslipPaidDays(emp.salary_type, run as RunDeviationSource)
+    const benefitTypes = lineTypesWithRole('benefit')
+    // What the engine counts in the avgiftsunderlag. It takes every absence row,
+    // sick_day15_plus too, which is flagged as outside it.
+    const paysAvgift = (li: (typeof lineItems)[number]) => li.isTaxable && li.amount > 0
+    // Hourly pay: sjuklön that the karensavdrag takes all of is pay for no day.
+    // Not for monthly pay, where the karensavdrag can be made on the salary.
+    const sickPayCancelled =
+      hourlyPay &&
+      sumOre(manualLineItems.filter((li) => li.itemType === 'sick_karens' || (li.itemType === 'sick_day2_14' && li.amount > 0)).map((li) => li.amount)) === 0
+    // Typed or sent in finished, so without a date. Not the engine's Step 1:
+    // the stored pay type can be the one before a switch.
+    const undatedRows = manualLineItems.filter(
+      (li) =>
+        paysAvgift(li) &&
+        !(li.itemType === 'sick_day2_14' && sickPayCancelled) &&
+        li.itemType !== 'semesterersattning' &&
+        !benefitTypes.includes(li.itemType) &&
+        !isBaseSalaryDisplayLine(li.itemType, [emp.salary_type]),
+    )
+    const registeredDays = employeeAbsence?.periodDays ?? []
+    const absentDates = registeredDays.filter((day) => ['sick', 'vab', 'parental'].includes(day.absence_type)).map((day) => day.absence_date)
+    if (payLinesAsGiven) {
+      // A row sent in finished can pay for every registered day of its kind,
+      // the late ones included, and one of no kind (other, bonus) for any.
+      // A day no row type is for (pregnancy, study) comes on any absence row.
+      const kinds = new Set<string>(undatedRows.map((li) => SENT_ROW_KIND[li.itemType] ?? 'any'))
+      if (hourlyPay && manualLineItems.some((li) => li.itemType === 'hourly_salary' && paysAvgift(li))) kinds.add('worked')
+      const absenceRowSent = [...kinds].some((kind) => kind !== 'worked')
+      const paidFor = (kind: string) => kinds.has(kind) || kinds.has('any') || (absenceRowSent && !SENT_ROW_KINDS.has(kind))
+      paidDates.push(...registeredDays.filter((day) => paidFor(day.absence_type)).map((day) => day.absence_date))
+      if (paidFor('worked')) paidDates.push(...employeeWorkedDays.map((day) => day.work_date))
+    } else {
+      if (hourlyPay) paidDates.push(...workedDayRows.map((day) => day.work_date))
+      // Sjuklön for hourly pay, where no salary runs on to deduct from.
+      if (absenceRows.some((row) => row.item_type === 'sick_day2_14' && row.amount > 0)) paidDates.push(...absenceResult.sickPayDates)
+      // Semesterersättning paid with the salary is also for the hours of sick, VAB and parental days.
+      if (emp.vacation_rule === 'semesterersattning' && absenceResult.qualifyingAbsenceHours > 0) paidDates.push(...absentDates)
+    }
+    // Paid out in money, vacation was earned from the first day, unless the
+    // row is marked as this payslip's own. Where it is paid with every salary
+    // the calculation pays that itself, so a typed row is for something else.
+    const vacationPaidOut = manualLineItems.filter(
+      (li) => li.itemType === 'semesterersattning' && li.amount > 0 && !li.settlesVariableVacationPay,
+    )
+    if (vacationPaidOut.length > 0) {
+      // Sent in finished, the two are told apart by the amount (the engine's
+      // Step 4b): what the pay beside it earns, then the registered absence,
+      // and above that vacation from before. A krona a row is rounding.
+      const paidWithSalary = payLinesAsGiven && emp.vacation_rule === 'semesterersattning'
+      const rate = resolveVacationPayRate(emp.vacation_days_per_year, emp.vacation_pay_rate)
+      const pay = sumOre(lineItems.filter((li) => li.isVacationBasis && li.itemType !== 'semesterersattning').map((li) => li.amount))
+      const absence = multiplyOre(emp.hourly_rate || 0, absenceResult.qualifyingAbsenceHours)
+      const sent = sumOre(vacationPaidOut.map((li) => li.amount)) - vacationPaidOut.length
+      if (paidWithSalary && sent > multiplyOre(pay, rate)) paidDates.push(...absentDates)
+      if (!paidWithSalary || sent > multiplyOre(roundOre(pay + absence), rate)) paidDates.push(emp.employment_start)
+    }
+    // Förmåner, after what the employee paid for them, and recurring lines are
+    // the month's, also where the hours are the month before's.
+    const paidForTheMonth =
+      benefitResolution.benefits.taxableTotal > 0 ||
+      derivedRecurringRows.map(engineLine).some((li) => !benefitTypes.includes(li.itemType) && paysAvgift(li))
+    const otherDays = otherDaysPaidFor({
+      dates: paidDates,
+      windows: [
+        ...variablePayEarnedOn.map((earlier) => earlier.days),
+        ...(paidForTheMonth ? [monthWindow(run.period_year, run.period_month)] : []),
+      ],
+      undatedAdditions: undatedVacationPay || undatedRows.length > 0,
+      deviation,
+    })
+    // False when all it pays for is dated elsewhere: late hours or a förmån alone, say.
+    // Given lines hold their base pay as rows; the hours and the salary on the payslip pay nothing there.
+    const ownDaysPaid =
+      (!payLinesAsGiven && (hourlyPay ? (derivedHoursWorked ?? 0) > 0 || enteredHours > 0 : Number(runMonthlySalary) > 0)) ||
+      undatedVacationPay ||
+      manualLineItems.some((li) => !benefitTypes.includes(li.itemType) && paysAvgift(li))
+    const coverage = certificateCoverage(emp, paidDays, otherDays, ownDaysPaid)
+    // An earlier payslip with avgifter may have paid for late days outside the certificate.
+    const certificate = coverage === 'whole' && variablePayEarnedOn.some((earlier) => !earlier.withoutAvgifter) ? 'part' : coverage
     let result: ReturnType<typeof calculateSalary>
     try {
       result = calculateSalary(
@@ -2002,6 +2121,7 @@ export async function runSalaryCalculation(
           jamkningValidTo: emp.jamkning_valid_to,
           fSkattStatus: emp.f_skatt_status,
           ...(emp.sports_compensation === true ? { sportsCompensation: true } : {}),
+          ...(certificate === 'whole' ? { foreignSocialInsurance: true } : {}),
           extraTaxAmount: emp.extra_tax_amount ?? null,
           extraTaxPercentage: emp.extra_tax_percentage ?? null,
           personnummer: emp.personnummer,
@@ -2055,6 +2175,25 @@ export async function runSalaryCalculation(
     if (corrected?.paidWithFSkatt === false && readsFSkatt && result.taxableIncome !== 0) fSkattAddedByCorrection.push(employeeName)
     if (corrected?.wasSports && !isSports && !readsFSkatt) sportsDroppedByCorrection.push(employeeName)
     if (corrected?.hadAvgifter && isSports) sportsAddedByCorrection.push(employeeName)
+    const isForeignInsured = result.avgifterCategory === FOREIGN_SOCIAL_INSURANCE_CATEGORY
+    // Kept with the calculation: the review before approval warns from it (run-review.ts).
+    const uncovered =
+      !isSports && !readsFSkatt && (certificate === 'expired' || certificate === 'part')
+        ? { coverage: certificate, from: emp.foreign_social_insurance_from, to: emp.foreign_social_insurance_to }
+        : null
+    // An avgiftsunderlag adjusted to 0 kr by hand carries no avgifter, whatever the certificate says.
+    const adjustedToZero = adjustedToNoAvgiftUnderlag({
+      avgifter_basis: result.avgifterBasis,
+      avgifter_category: result.avgifterCategory,
+      avgifter_basis_override: sre.avgifter_basis_override,
+    })
+    if (!isSports && !readsFSkatt && !adjustedToZero) {
+      const dated = `${employeeName} (${emp.foreign_social_insurance_from} till ${emp.foreign_social_insurance_to})`
+      if (certificate === 'expired') certificateExpired.push(dated)
+      if (certificate === 'part') certificatePartly.push(dated)
+      if (corrected?.wasForeignInsured && !isForeignInsured) foreignInsuranceDroppedByCorrection.push(employeeName)
+    }
+    if (corrected?.hadAvgifter && isForeignInsured) foreignInsuranceAddedByCorrection.push(employeeName)
     // The breakdown names where the variable vacation pay came from, next to
     // the additions it is part of.
     if (variableVacationPayStep) {
@@ -2171,7 +2310,9 @@ export async function runSalaryCalculation(
       // Without a readable personnummer the avgifter are a placeholder, so
       // the row gets none: the run reads stale, and review, approval,
       // booking and the AGI refuse it until a calculation that can read it.
-      calculation_breakdown: result.personnummerUnreadable ? null : { steps: result.steps },
+      calculation_breakdown: result.personnummerUnreadable
+        ? null
+        : { steps: result.steps, ...(uncovered ? { a1_certificate: uncovered } : {}) },
       ytd_gross: roundOre((ytdByEmployee.get(sre.employee_id)?.gross || 0) + result.grossSalary),
       ytd_tax: roundOre((ytdByEmployee.get(sre.employee_id)?.tax || 0) + effectiveTax),
       ytd_net: ytdByEmployee.get(sre.employee_id)?.net === null ? null : roundOre((ytdByEmployee.get(sre.employee_id)?.net ?? 0) + effectiveNet),
@@ -2704,6 +2845,55 @@ export async function runSalaryCalculation(
       en:
         `The month being corrected was calculated with employer contributions, and the correction counts it as sports compensation without tax or contributions: ${names}. ` +
         'The correction reads the tick Sports compensation as it is today. If it did not apply to the month being corrected, untick it and calculate again.',
+    })
+  }
+
+  if (certificateExpired.length > 0) {
+    const names = certificateExpired.join(', ')
+    pushBilingual({
+      sv:
+        `A1-intyget har gått ut, så lönen räknas med arbetsgivaravgifter: ${names}. ` +
+        'Är intyget förnyat, ändra slutdatumet på den anställde och beräkna om. Annars ta bort markeringen A1-intyg. ' +
+        'Avser lönen bara arbete medan intyget gällde, slå på Inte underlag för arbetsgivaravgifter i Avancerat läge.',
+      en:
+        `The A1 certificate has expired, so the pay is calculated with employer contributions: ${names.replaceAll(' till ', ' to ')}. ` +
+        'If the certificate has been renewed, change its end date on the employee and calculate again. Otherwise untick A1 certificate. ' +
+        'If the pay is only for work while the certificate was valid, turn on Not subject to employer contributions in Advanced mode.',
+    })
+  }
+  if (certificatePartly.length > 0) {
+    const names = certificatePartly.join(', ')
+    pushBilingual({
+      sv:
+        `A1-intyget gäller inte all tid som lönen avser, så hela lönen räknas med arbetsgivaravgifter, även för dagarna intyget gäller: ${names}. ` +
+        'Sena timmar, tillägg och semesterersättning kan avse tid före månaden. Är datumen fel, ändra dem på den anställde och beräkna om. ' +
+        'Gäller intyget all tid som lönen avser, slå på Inte underlag för arbetsgivaravgifter i Avancerat läge.',
+      en:
+        `The A1 certificate does not cover all the time the pay is for, so the whole pay is calculated with employer contributions, for the covered days too: ${names.replaceAll(' till ', ' to ')}. ` +
+        'Late hours, additions and vacation compensation can be for time before the month. If the dates are wrong, change them on the employee and calculate again. ' +
+        'If the certificate covers all the time the pay is for, turn on Not subject to employer contributions in Advanced mode.',
+    })
+  }
+  if (foreignInsuranceDroppedByCorrection.length > 0) {
+    const names = foreignInsuranceDroppedByCorrection.join(', ')
+    pushBilingual({
+      sv:
+        `Månaden som rättas beräknades utan arbetsgivaravgifter på grund av ett A1-intyg, och rättelsen räknar den med arbetsgivaravgifter: ${names}. ` +
+        'Rättelsen läser A1-intyget på den anställde som det är i dag. Gällde det hela månaden som rättas, ändra datumen och beräkna om.',
+      en:
+        `The month being corrected was calculated without employer contributions because of an A1 certificate, and the correction counts it with employer contributions: ${names}. ` +
+        'The correction reads the A1 certificate on the employee as it is today. If it covered the whole month being corrected, change the dates and calculate again.',
+    })
+  }
+  if (foreignInsuranceAddedByCorrection.length > 0) {
+    const names = foreignInsuranceAddedByCorrection.join(', ')
+    pushBilingual({
+      sv:
+        `Månaden som rättas beräknades med arbetsgivaravgifter, och rättelsen räknar den utan, eftersom A1-intyget täcker månaden: ${names}. ` +
+        'Rättelsen läser A1-intyget på den anställde som det är i dag. Gällde det inte månaden som rättas, ändra datumen och beräkna om.',
+      en:
+        `The month being corrected was calculated with employer contributions, and the correction counts it without them, because the A1 certificate covers the month: ${names}. ` +
+        'The correction reads the A1 certificate on the employee as it is today. If it did not cover the month being corrected, change the dates and calculate again.',
     })
   }
 

@@ -90,6 +90,9 @@ export function isBasPersonnelCostAccount(account: string): boolean {
   return PERSONNEL_COST_ACCOUNT.test(account)
 }
 
+/** Outtagen vinstutdelning: the liability from a dividend's decision to its payout. */
+export const DIVIDEND_LIABILITY_ACCOUNT = '2898'
+
 /** Where a limited company and an owner settle up: what the owner owes it, and what it owes the owner for an utlägg. */
 export const OWNER_SETTLEMENT_ACCOUNT = '2893'
 const CLAIM_ACCOUNT = new RegExp(`^(?:15|16(?!30)|${OWNER_SETTLEMENT_ACCOUNT})`)

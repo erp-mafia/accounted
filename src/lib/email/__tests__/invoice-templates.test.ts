@@ -867,16 +867,19 @@ describe('invoice email templates', () => {
 // invoice mail, but it never lists payment details (nothing is due) and never
 // applies the company's custom invoice texts.
 describe('payment confirmation email templates', () => {
-  const paidInvoice = makeInvoice({
-    invoice_number: '1042',
-    invoice_date: '2026-05-22',
-    currency: 'SEK',
-    total: 12500,
-    status: 'paid',
-    paid_amount: 12500,
-    remaining_amount: 0,
-    paid_at: '2026-06-10T12:00:00+00:00',
-  })
+  const paidInvoice = {
+    ...makeInvoice({
+      invoice_number: '1042',
+      invoice_date: '2026-05-22',
+      currency: 'SEK',
+      total: 12500,
+      status: 'paid',
+      paid_amount: 12500,
+      remaining_amount: 0,
+      paid_at: '2026-06-10T12:00:00+00:00',
+    }),
+    payment_ore: 0,
+  }
   const customText = makeCompanySettings({
     company_name: 'Acme AB',
     invoice_email_texts: { sv: { subject: 'Egen rubrik {fakturanummer}', body: 'Egen text' } },
@@ -910,6 +913,14 @@ describe('payment confirmation email templates', () => {
       expect(text).toContain('Betald: 2026-06-10')
       expect(text).toContain('Betalt belopp: 12\u00a0500,00 SEK')
       expect(text).not.toContain('IBAN')
+    })
+
+    it('states the 688 kr the customer paid, not the 687,50 kr that took off the invoice', () => {
+      const rounded = { ...data, invoice: { ...paidInvoice, total: 687.5, paid_amount: 687.5, payment_ore: 0.5 } }
+      expect(generatePaymentConfirmationEmailText(rounded)).toContain('Betalt belopp: 688,00 SEK')
+      const html = generatePaymentConfirmationEmailHtml(rounded)
+      expect(html).toContain('688,00 SEK')
+      expect(html).not.toContain('687,50')
     })
 
     it('ignores the company custom invoice texts', () => {
@@ -1043,7 +1054,7 @@ describe('"Svara direkt på det här mejlet" only when a Reply-To is set', () =>
   const customer = makeCustomer({ name: 'Erik Andersson', customer_type: 'individual', email: 'erik@example.se', language: 'sv' })
 
   it('prints the line when the message carries a reply address', () => {
-    const data = { invoice, customer, company, replyTo: 'faktura@acme.se' }
+    const data = { invoice: { ...invoice, payment_ore: 0 }, customer, company, replyTo: 'faktura@acme.se' }
     expect(generateInvoiceEmailHtml(data)).toContain('Svara direkt på det här mejlet')
     expect(generateInvoiceEmailText(data)).toContain('Svara direkt på det här mejlet')
     expect(generatePaymentConfirmationEmailHtml(data)).toContain('Svara direkt på det här mejlet')
@@ -1051,7 +1062,7 @@ describe('"Svara direkt på det här mejlet" only when a Reply-To is set', () =>
   })
 
   it('drops the line when no reply address resolved (replies would hit the noreply sender)', () => {
-    const data = { invoice, customer, company }
+    const data = { invoice: { ...invoice, payment_ore: 0 }, customer, company }
     expect(generateInvoiceEmailHtml(data)).not.toContain('Svara direkt')
     expect(generateInvoiceEmailText(data)).not.toContain('Svara direkt')
     expect(generatePaymentConfirmationEmailHtml(data)).not.toContain('Svara direkt')
@@ -1090,7 +1101,7 @@ describe('greeting names are HTML-escaped', () => {
   })
 
   it('escapes the greeting in the payment confirmation', () => {
-    const html = generatePaymentConfirmationEmailHtml({ invoice, customer: hostileCustomer, company })
+    const html = generatePaymentConfirmationEmailHtml({ invoice: { ...invoice, payment_ore: 0 }, customer: hostileCustomer, company })
     expect(html).not.toContain('<b>Evil</b>')
   })
 })

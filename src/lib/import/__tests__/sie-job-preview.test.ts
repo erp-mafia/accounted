@@ -23,6 +23,7 @@ vi.mock('../sie-continuity', async (load) => ({
 import { diagnoseOpeningBalanceContinuity } from '../sie-continuity'
 import { previewSIEJob } from '../sie-job-preview'
 import { sieAdmissionRefusalError, type SIEJobOptions } from '../sie-jobs'
+import { parseSIEFile } from '../sie-parser'
 import type { SIEPreparedEntry } from '../sie-job-contract'
 import type { SIEAppendVerdict } from '../sie-append'
 import type { AccountMapping } from '../types'
@@ -57,6 +58,8 @@ interface Books {
   /** The year already holds an import of this very file. */
   sameFile?: boolean
   lockedThrough?: string
+  /** What sie_import_prior_activity answers. */
+  earlierBooks?: boolean
 }
 
 function books(config: Books = {}) {
@@ -73,6 +76,7 @@ function books(config: Books = {}) {
     voucher_sequences: { data: [{ voucher_series: 'A' }] },
     company_settings: { data: { bookkeeping_locked_through: config.lockedThrough ?? null } },
     'rpc:sie_import_admission_refusal': { data: config.admission ?? null },
+    'rpc:sie_import_prior_activity': { data: config.earlierBooks ?? false },
     'rpc:sie_append_plan': () => {
       const args = mock.findCalls('rpc:sie_append_plan', 'rpc').at(-1)![0] as { p_entries: SIEPreparedEntry[] }
       return {
@@ -123,12 +127,37 @@ describe('previewSIEJob: an import', () => {
       fiscal_period_id: 'period-2026',
       org_number_match: true,
       validation: { valid: true, errors: [], warnings: expect.any(Array) },
+      opening_balance_difference: null,
       append: null,
     })
     expect(calls.filter((c) => WRITES.includes(c.method))).toEqual([])
     expect(calls.filter((c) => c.method === 'rpc').map((c) => c.table)).toEqual(['rpc:sie_import_admission_refusal'])
     // The double has no storage: archiving the file would throw.
     expect('storage' in client).toBe(false)
+  })
+
+  // What a page holds is previewSIEVouchers' own test.
+  it('answers a page of the vouchers when the lines are asked for, and still writes nothing', async () => {
+    const { client, calls } = books()
+    const first = await previewSIEJob(client, 'company-1', FILE, mappings, OPTIONS, { includeLines: true, limit: 1 })
+    expect(first).toMatchObject({
+      mode: 'import', append: null, voucher_counts: { to_add: 2, skipped: 0, generated: 0 },
+      vouchers: [{
+        source_voucher: 'A1', series: 'A', amount: 100, would_add: true,
+        lines: [{ account_number: '1930', debit_amount: 100 }, { account_number: '3001', credit_amount: 100 }],
+      }],
+    })
+    const second = await previewSIEJob(client, 'company-1', FILE, mappings, OPTIONS, { includeLines: true, limit: 1, cursor: first.nextCursor })
+    expect(second.vouchers!.map((v) => v.source_voucher)).toEqual(['A2'])
+    expect(second).not.toHaveProperty('nextCursor')
+    expect(calls.filter((c) => WRITES.includes(c.method))).toEqual([])
+    expect(new Set(calls.filter((c) => c.method === 'rpc').map((c) => c.table))).toEqual(new Set(['rpc:sie_import_admission_refusal']))
+  })
+
+  it('refuses the page of a year the import would refuse', async () => {
+    const { client } = books({ admission: { reason: 'existing_import', import_id: 'base-import' } })
+    await expect(previewSIEJob(client, 'company-1', FILE, mappings, OPTIONS, { includeLines: true }))
+      .rejects.toMatchObject({ code: 'SIE_IMPORT_PERIOD_ALREADY_IMPORTED' })
   })
 
   it('asks the admission rule with the import\'s own options', async () => {
@@ -164,6 +193,18 @@ describe('previewSIEJob: an import', () => {
     expect((await books().preview()).validation.warnings.join()).not.toContain('Klass 9')
   })
 
+  it('lists the first hundred warnings about single rows and how many more there are, and every one about the file', async () => {
+    const vouchers = [...Array.from({ length: 60 }, (_, i) => ver(String(i + 1), '20260304', '1.00')).flat(), ...ver('7', '20260304', '1.00')]
+    const content = [...HEAD, ...vouchers].join('\n').replaceAll('{}', '{1 ""}')
+    const onRows = parseSIEFile(content).issues.filter((issue) => issue.severity === 'warning' && issue.line > 0)
+    expect(onRows.length).toBeGreaterThan(110)
+    const { warnings } = (await books().preview(OPTIONS, content)).validation
+    expect(warnings.filter((w) => /^Line [1-9]/.test(w))).toEqual(onRows.slice(0, 100).map(({ line, message }) => `Line ${line}: ${message}`))
+    expect(warnings).toContain(`Filen har ${onRows.length - 100} varningar till om enskilda rader.`)
+    // The parser says this after every row.
+    expect(warnings).toContainEqual(expect.stringContaining('samma verifikationsnummer två gånger: A7'))
+  })
+
   it('warns when the file opens on other balances than last year closed on', async () => {
     expect((await books().preview()).validation.warnings).not.toContain('Ingående balans skiljer sig')
     vi.mocked(diagnoseOpeningBalanceContinuity).mockResolvedValueOnce({} as never)
@@ -171,8 +212,52 @@ describe('previewSIEJob: an import', () => {
   })
 })
 
+const OPENING = [...HEAD, '#KONTO 2081 "Aktiekapital"', '#IB 0 1930 1000.00', '#IB 0 2081 -1000.00',
+  ...ver('1', '20260304', '100.00'), ...ver('2', '20260305', '200.50')].join('\n')
+
+describe('previewSIEJob: the file\'s opening balance', () => {
+  const booked = async ({ client }: ReturnType<typeof books>, options: Partial<SIEJobOptions> = {}) =>
+    (await previewSIEJob(client, 'company-1', OPENING, mappings, { ...OPTIONS, ...options }, { includeLines: true }))
+      .vouchers!.map((v) => v.source_type)
+
+  it('is listed last, and not at all when the books hold earlier verifikat: the import leaves it out then', async () => {
+    expect(await booked(books())).toEqual(['import', 'import', 'opening_balance'])
+    const earlier = books({ earlierBooks: true, period: { ...OPEN_YEAR, period_end: '2027-06-30' } })
+    expect(await booked(earlier)).toEqual(['import', 'import'])
+    // Asked with the year's own last day, as start_sie_import_job asks.
+    expect(earlier.findCall('rpc:sie_import_prior_activity', 'rpc')).toEqual([
+      { p_company_id: 'company-1', p_period_end: '2027-06-30', p_supersedes_import_id: null }])
+  })
+
+  it('is asked about with the file\'s last day when the import creates the year, and not when it is not imported', async () => {
+    const newYear = books({ period: null })
+    expect(await booked(newYear)).toContain('opening_balance')
+    expect(newYear.findCall('rpc:sie_import_prior_activity', 'rpc')![0]).toMatchObject({ p_period_end: '2026-12-31' })
+    const without = books()
+    expect(await booked(without, { importOpeningBalances: false })).toEqual(['import', 'import'])
+    expect(without.findCall('rpc:sie_import_prior_activity', 'rpc')).toBeUndefined()
+  })
+})
+
 describe('previewSIEJob: the company lock date', () => {
   const behindLock = expect.stringContaining('låst t.o.m. 2026-03-31')
+
+  it('warns that it stops the opening balance, dated the year\'s first day, before the first voucher', async () => {
+    const stopsOpening = expect.stringContaining('låst t.o.m. 2026-01-31, och filens ingående balans bokförs 2026-01-01')
+    const warnings = async (config: Books, options: Partial<SIEJobOptions> = {}) =>
+      (await books({ lockedThrough: '2026-01-31', ...config }).preview({ ...OPTIONS, ...options }, OPENING)).validation.warnings
+    expect(await warnings({})).toContainEqual(stopsOpening)
+    expect(await warnings({}, { importTransactions: false })).toContainEqual(stopsOpening)
+    // Not one the import does not book.
+    expect((await warnings({}, { importOpeningBalances: false })).join()).not.toContain('låst')
+    expect((await warnings({ earlierBooks: true })).join()).not.toContain('låst')
+  })
+
+  it('says nothing for a voucher without amounts behind it, which the import leaves out', async () => {
+    const content = [...HEAD, ...ver('1', '20260105', '0.00'), '#VER A 2 20260106 "Tom"', '{', '}', ...ver('3', '20260304', '100.00')].join('\n')
+    const { validation } = await books({ lockedThrough: '2026-01-31' }).preview(OPTIONS, content)
+    expect(validation.warnings.join()).not.toContain('låst')
+  })
 
   it('warns that an import with a voucher behind it cannot be completed', async () => {
     expect((await books({ lockedThrough: '2026-03-31' }).preview()).validation.warnings).toContainEqual(behindLock)
@@ -315,10 +400,6 @@ describe('previewSIEJob: an append', () => {
       expect(await warnings('K'.repeat(40))).not.toContain('dimensionskoder')
     })
 
-    it('has no vouchers to show lines for in a plain import', async () => {
-      const preview = await previewSIEJob(books().client, 'company-1', FILE, mappings, OPTIONS, { includeLines: true })
-      expect(preview).toMatchObject({ mode: 'import', append: null })
-    })
   })
 
   it.each([

@@ -55,6 +55,16 @@ describe('validateEmployeeUpdate', () => {
     ])
   })
 
+  it('checks the A1 certificate on the row as it will be, and only when a date is sent', () => {
+    const certified = { ...VALID_ROW, foreign_social_insurance_from: '2026-01-01', foreign_social_insurance_to: '2026-12-31' }
+    const fields = (row: Record<string, unknown>, patch: Record<string, unknown>) => validateEmployeeUpdate(row, patch).map((i) => i.field)
+    expect(fields(certified, { foreign_social_insurance_to: '2027-12-31' })).toEqual([])
+    expect(fields(certified, { foreign_social_insurance_from: null, foreign_social_insurance_to: null })).toEqual([])
+    expect(fields(certified, { foreign_social_insurance_to: null })).toEqual(['foreign_social_insurance_to'])
+    expect(fields(certified, { foreign_social_insurance_to: '2025-12-31' })).toEqual(['foreign_social_insurance_to'])
+    expect(fields(VALID_ROW, { foreign_social_insurance_to: '2026-12-31' })).toEqual(['foreign_social_insurance_from'])
+  })
+
   it('lets optional contact fields be cleared', () => {
     expect(validateEmployeeUpdate(VALID_ROW, { email: null, phone: null, city: null })).toEqual([])
   })

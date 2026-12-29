@@ -25,6 +25,7 @@ export interface AmountToPayRow {
   total: number
   currency: string
   ore_rounding?: boolean | null
+  credited_ore_rounding?: number | null
   deduction_total?: number | null
   credited_invoice_id?: string | null
 }

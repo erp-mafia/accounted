@@ -244,6 +244,12 @@ describe('what is stored', () => {
     })
     expect(mockReverse).toHaveBeenCalledWith(expect.objectContaining({ entryId: 'je-1', reversalDate: '2026-02-15' }))
     expect(calls.some((c) => c.method === 'update' && (c.args[0] as { status?: string }).status === 'reversed')).toBe(true)
+
+    // The storno failed as well: the invoice stands with its verifikat, and is not to be registered again.
+    mockReverse.mockRejectedValueOnce(new Error('storno failed'))
+    expect(await createSupplierInvoice(ctx(), body(dated))).toEqual({
+      ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: 'si-new' },
+    })
   })
 
   it('an ordinary invoice has no registration and reads none', async () => {

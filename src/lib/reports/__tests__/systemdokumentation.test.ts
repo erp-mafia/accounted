@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { buildSystemdokumentation, loadSystemdokumentationFacts, type SystemdokumentationFacts } from '../systemdokumentation'
-import { CASH_PARTIAL_PAYMENT_RULE, COUNTERPARTY_SETOFF_RULE, EU_GOODS_REGISTRATION_DATE_RULE, KONTANTMETOD_CUTOFF_RULES, KONTANTMETOD_EU_GOODS_RULE, ROUNDED_INVOICE_TOTAL_RULE, SUPPLIER_INVOICE_ROUNDING_RULES, VOUCHER_SERIES_RULES } from '../system-rules'
+import { CASH_PARTIAL_PAYMENT_RULE, COUNTERPARTY_SETOFF_RULE, EU_GOODS_REGISTRATION_DATE_RULE, EXTERNAL_INVOICE_TOTAL_RULE, KONTANTMETOD_CUTOFF_RULES, KONTANTMETOD_EU_GOODS_RULE, ROUNDED_INVOICE_TOTAL_RULE, SUPPLIER_INVOICE_ROUNDING_RULES, VOUCHER_SERIES_RULES } from '../system-rules'
 
 vi.mock('@/lib/branding/service', () => ({
   getBranding: () => ({ appName: 'Accounted', appUrl: 'https://app.accounted.se' }),
@@ -218,6 +218,7 @@ describe('buildSystemdokumentation', () => {
     expect(byTitle['Öresavrundning på kundfakturor']).toContain('avstängd')
     // A total rounded before it came here is booked the same way whatever the setting.
     expect(byTitle['Öresavrundning på kundfakturor']).toContain(ROUNDED_INVOICE_TOTAL_RULE)
+    expect(byTitle['Öresavrundning på fakturor från andra system']).toBe(EXTERNAL_INVOICE_TOTAL_RULE)
     // #3440: the kontantmetoden year end is årsomföring per invoice, no vändning.
     expect(byTitle['Bokslut enligt kontantmetoden']).toBe(KONTANTMETOD_CUTOFF_RULES)
     expect(byTitle['Bokslut enligt kontantmetoden']).toContain('Ingen vändning bokförs.')

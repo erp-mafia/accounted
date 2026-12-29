@@ -22,10 +22,13 @@ export class PartialCommitError extends Error {
   readonly postedIds: Record<string, string>
   /** The underlying failure that interrupted the executor. */
   readonly cause: unknown
+  /** The English, for an agent, when the message is Swedish. */
+  readonly messageEn?: string
 
-  constructor(message: string, postedIds: Record<string, string>, cause?: unknown) {
+  constructor(message: string, postedIds: Record<string, string>, cause?: unknown, messageEn?: string) {
     super(message)
     this.postedIds = postedIds
     this.cause = cause
+    this.messageEn = messageEn
   }
 }

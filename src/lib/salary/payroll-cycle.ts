@@ -13,7 +13,8 @@
  *   payslips   the payslips are sent, before the pay: an employee who sees a
  *              missed sick day or travel compensation on the payslip can say
  *              so while the run can still be unapproved and calculated again
- *   pay        the net pay is paid out (paid_at)
+ *   pay        the net pay is paid out (paid_at), and no salary on it waits
+ *              for a payment that stopped (countSalariesNotPaidOut)
  *   agi        the arbetsgivardeklaration for the payout month is filed, with
  *              a kvittens (agiPeriodFiled) or marked as filed outside
  *              Accounted after the pay went out (agiPeriodMarkedFiled), the
@@ -32,6 +33,7 @@ import { previousBankDayIso } from '@/lib/payments/bank-days'
 import { getAgiPaymentDueDate } from '@/lib/tax/deadline-config'
 import { runCalculationState, type RunAmounts, type RunCalculationState } from './calculation-state'
 import { defaultRunPaymentDate, nextRunPeriod, type RunPeriod } from './next-run-period'
+import { countSalariesNotPaidOut } from './payment/not-paid-out'
 import { isPayslipSentStatus } from './payslips/delivery-status'
 
 export const CYCLE_STEP_KEYS = ['inputs', 'calculate', 'approve', 'payslips', 'pay', 'agi', 'book'] as const
@@ -55,9 +57,15 @@ export interface PayrollCycle {
   period: RunPeriod
   /** The run's payment date, or the company's payday for a month with no run yet. */
   payment_date: string
-  run: { salary_run_id: string; status: string; calculation: RunCalculationState } | null
+  run: {
+    salary_run_id: string
+    status: string
+    calculation: RunCalculationState
+    /** Salaries whose bank payment was stopped (countSalariesNotPaidOut): above 0, why the pay is not done. */
+    salaries_not_paid_out: number
+  } | null
   steps: CycleStep[]
-  /** The first step not done, or null when the month is finished. */
+  /** The first step not done, on a run marked paid the AGI before a pay that was stopped; null when the month is finished. */
   next_step: CycleStepKey | null
   /** What waits on the employer from the employees, and how many employees report themselves. */
   waiting: {
@@ -83,6 +91,8 @@ export interface CycleRun extends RunAmounts {
   /** Those of them without a calculation: >0 on a draft or review run makes it stale. */
   uncalculated_rows: number
   payslips: { sent: number; failed: number }
+  /** Salaries whose bank payment stopped (countSalariesNotPaidOut): >0 leaves a run marked paid to pay, for booking marks it by itself. */
+  salaries_not_paid_out: number
   agi_filed: boolean
 }
 
@@ -99,6 +109,9 @@ export interface CycleFacts {
 
 const STATUS_RANK: Record<string, number> = { draft: 0, review: 1, approved: 2, paid: 3, booked: 4 }
 
+/** The steps as a run marked paid takes them: a pay that was stopped can wait long for a person, and the AGI has its day. */
+const AGI_BEFORE_PAY: readonly CycleStepKey[] = ['inputs', 'calculate', 'approve', 'payslips', 'agi', 'pay', 'book']
+
 function rank(status: string): number {
   return STATUS_RANK[status] ?? -1
 }
@@ -111,7 +124,8 @@ function finished(run: CycleRun): boolean {
 /**
  * The cycle as a person and an agent read it, from facts the loader read.
  * The first step not done is current; a step that waits on someone else, or
- * whose day has passed, is attention.
+ * whose day has passed, is attention, and so is the pay, whatever its day,
+ * while the bank payment of a salary is stopped.
  */
 export function buildPayrollCycle(facts: CycleFacts): PayrollCycle {
   const live = [...facts.runs].sort((a, b) => a.period_year * 12 + a.period_month - (b.period_year * 12 + b.period_month))
@@ -131,13 +145,15 @@ export function buildPayrollCycle(facts: CycleFacts): PayrollCycle {
   const reports =
     facts.waiting.absence_requests + facts.waiting.worked_hours_reports + facts.waiting.pay_input_reports
   const status = open?.status ?? null
+  const markedPaid = status !== null && rank(status) >= rank('paid')
+  const notPaidOut = open?.salaries_not_paid_out ?? 0
   const done: Record<CycleStepKey, boolean> = {
     // Decided reports are in the calendar; the inputs are settled once the run
     // is approved, whatever arrives later (a late report goes to a later run).
     inputs: reports === 0 || (status !== null && rank(status) >= rank('approved')),
     calculate: status !== null && (rank(status) >= rank('approved') || calculation === 'current'),
     approve: status !== null && rank(status) >= rank('approved'),
-    pay: status !== null && rank(status) >= rank('paid'),
+    pay: markedPaid && notPaidOut === 0,
     payslips: open !== null && open.payslips.sent > 0 && open.payslips.failed === 0,
     agi: open?.agi_filed === true,
     book: status === 'booked',
@@ -168,11 +184,11 @@ export function buildPayrollCycle(facts: CycleFacts): PayrollCycle {
   // The order a run moves in: payslips, pay and AGI follow approval, booking
   // follows payment; each may be done before the step listed above it (the
   // pay never waits for the payslips).
-  const nextStep = CYCLE_STEP_KEYS.find((key) => !done[key]) ?? null
+  const nextStep = (markedPaid ? AGI_BEFORE_PAY : CYCLE_STEP_KEYS).find((key) => !done[key]) ?? null
   const steps: CycleStep[] = CYCLE_STEP_KEYS.map((key) => {
     let state: CycleStepState
     if (done[key]) state = 'done'
-    else if (key === 'inputs' && reports > 0) state = 'attention'
+    else if ((key === 'inputs' && reports > 0) || (key === 'pay' && notPaidOut > 0)) state = 'attention'
     else if (due[key] !== null && due[key]! < facts.today) state = 'attention'
     else if (key === nextStep) state = 'current'
     else state = 'upcoming'
@@ -182,7 +198,7 @@ export function buildPayrollCycle(facts: CycleFacts): PayrollCycle {
   return {
     period,
     payment_date: paymentDate,
-    run: open ? { salary_run_id: open.id, status: open.status, calculation } : null,
+    run: open ? { salary_run_id: open.id, status: open.status, calculation, salaries_not_paid_out: notPaidOut } : null,
     steps,
     next_step: nextStep,
     waiting: facts.waiting,
@@ -282,6 +298,7 @@ export async function loadPayrollCycle(
     salary_auto_run_days_before?: number | null
   } | null
   const rows = (runsResult.data ?? []) as RunRow[]
+  const notPaidOut = await countSalariesNotPaidOut(supabase, companyId, rows, today)
 
   const runs: CycleRun[] = await Promise.all(
     rows.map(async (row) => {
@@ -335,6 +352,7 @@ export async function loadPayrollCycle(
         roster_rows: onRun,
         uncalculated_rows: uncalculated,
         payslips: { sent, failed },
+        salaries_not_paid_out: notPaidOut.get(row.id) ?? 0,
         agi_filed: agiFiled,
       }
     }),

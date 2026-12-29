@@ -46,6 +46,8 @@ export interface FlerarsoversiktTableRow {
 export interface FlerarsoversiktTable {
   /** The column headings: each year's name, the newest first. */
   years: string[]
+  /** Which of those years the person stated by hand: the screens say so, the documents do not. */
+  stated: boolean[]
   /** The key figures, top to bottom (flerarsoversiktFigures). */
   rows: FlerarsoversiktTableRow[]
 }
@@ -74,6 +76,7 @@ export function flerarsoversiktTable(overview: readonly FlerarsoversiktRow[]): F
   const figures = flerarsoversiktFigures(overview.some((row) => row.balance_sheet_total !== undefined))
   return {
     years: columns.map((row) => row.year),
+    stated: columns.map((row) => row.stated !== undefined),
     rows: figures.map((figure) => ({
       figure,
       label: FLERARSOVERSIKT_FIGURE_LABELS[figure],

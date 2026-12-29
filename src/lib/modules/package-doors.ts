@@ -633,6 +633,8 @@ const EXPENSES: PackageDoors = {
     // Ending such a login.
     'DELETE /api/expense-claims/submitters/:id',
     'POST /api/expense-claims/payouts',
+    'POST /api/expense-claims/payouts/link',
+    'POST /api/expense-claims/payouts/:id/unlink',
     'POST /api/expense-claims/suggest-template',
     'POST /api/mileage/book',
     'POST /api/mileage/salary-push',
@@ -640,6 +642,7 @@ const EXPENSES: PackageDoors = {
     'PATCH /api/mileage/trips/:id',
     'op:expense-claims.delete',
     'op:expense-claims.record-payout',
+    'op:expense-claims.link-payout',
     'op:mileage-trips.book',
     'mcp:gnubok_book_mileage_period',
   ],

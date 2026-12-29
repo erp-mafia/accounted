@@ -136,6 +136,17 @@ describe('matchDepositsToRows with an entry of the bank\'s notification', () => 
     expect(ids(matchDepositsToRows([bare('500.00', '2026-12-01', '2026-12-08')], [farValue], REGISTER, ON_OWN_ACCOUNT))).toEqual(['tx-far'])
   })
 
+  it('lets the payer decide between two rows on the account, also when one\'s reference is the bank\'s bankgiro phrase', () => {
+    const named = row({ id: 'tx-named', date: '2026-12-01', amount: 500, description: ALFA.name, reference: ALFA.ocr })
+    const idOnly = row({ id: 'tx-id', date: '2026-12-01', amount: 500, description: 'SWED2612010AB1CD', reference: 'Bankgiro inbetalning' })
+    const alfa = bare('500.00', '2026-12-01', undefined, ALFA)
+    expect(ids(matchDepositsToRows([alfa], [idOnly, named], REGISTER, ON_OWN_ACCOUNT))).toEqual(['tx-named'])
+    // A row no account is known for is not read by its reference: the notification says which account it is.
+    const unbound = { ...idOnly, id: 'tx-unbound', cash_account_id: null }
+    expect(ids(matchDepositsToRows([alfa], [unbound, named], REGISTER, ON_OWN_ACCOUNT))).toEqual(['tx-named'])
+    expect(ids(matchDepositsToRows([alfa], [unbound], REGISTER, ON_OWN_ACCOUNT))).toEqual(['no_row'])
+  })
+
   it('gives each of two entries with different value dates its own row, in either order', () => {
     const first = bare('500.00', '2026-12-01', '2026-12-01')
     const second = bare('500.00', '2026-12-01', '2026-12-02')

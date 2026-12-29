@@ -249,6 +249,26 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/create-invoi
     expect(wroteTo(client, 'customers')).toBe(false)
   })
 
+  it.each([
+    ['a paid order with öre states them, as the store was paid', { total: 687.5, total_tax: 137.5 }, false],
+    ['a paid order in whole kronor follows the company, so rows an öre beside it still print what was paid', {}, undefined],
+    ['an unpaid order follows the company, as any other invoice', { total: 687.5, total_tax: 137.5, is_paid: false, paid_date: null }, undefined],
+  ])('öresavrundning: %s', async (_name, state, expected) => {
+    mockServiceClient.mockReturnValue(
+      makeClient({
+        company_members: MEMBER,
+        webshop_orders: [{ data: order(state), error: null }, { data: [{ id: ORDER_ID }], error: null }],
+        customers: { data: CUSTOMER, error: null },
+        invoices: { data: { id: INVOICE_ID, company_id: COMPANY_ID, status: 'draft', invoice_number: null, ...BUILD.invoiceFields }, error: null },
+        invoice_items: { data: null, error: null },
+      }),
+    )
+
+    expect((await post({ customer_id: CUSTOMER_ID })).status).toBe(201)
+    const built = buildInvoiceWriteDataMock.mock.calls[0][0] as { input: { ore_rounding?: boolean } }
+    expect(built.input.ore_rounding).toBe(expected)
+  })
+
   it('409 CONFLICT when a sync changed the order before the link, and the draft is rolled back', async () => {
     const client = makeClient({
       company_members: MEMBER,

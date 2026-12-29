@@ -16,15 +16,13 @@
  * uses the general rule because the system cannot tell which of those a
  * company qualifies for, and says so.
  */
+import { BOOKING_DEADLINE_DAYS_AFTER_MONTH, bookingDeadline } from '@/lib/core/bookkeeping/booking-deadline'
 import { addDaysIso, daysBetweenIso } from '@/lib/dates/iso'
 import { toHandle } from '@/lib/handles'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { countUnbookedBankTransactions } from '@/lib/transactions/unbooked'
 import { cannotCheck, sourceFailed } from '../shared'
 import type { CheckBreakdown, CheckContext, CheckDefinition, CheckItem, CheckRun, CheckSide, CheckSource } from '../types'
-
-/** BFNAR 2013:2 p. 3.6: booked at the latest 50 days after the end of the month of the affärshändelse. */
-export const BOOKING_DEADLINE_DAYS_AFTER_MONTH = 50
 
 /** Explanation rows read before the list stops and says so. */
 const MAX_ROWS = 2000
@@ -52,14 +50,8 @@ function lastDayOfPreviousMonth(iso: string): string {
  */
 export function overdueCutoff(today: string): string {
   let monthEnd = lastDayOfPreviousMonth(today)
-  while (addDaysIso(monthEnd, BOOKING_DEADLINE_DAYS_AFTER_MONTH) >= today) monthEnd = lastDayOfPreviousMonth(monthEnd)
+  while (bookingDeadline(monthEnd) >= today) monthEnd = lastDayOfPreviousMonth(monthEnd)
   return monthEnd
-}
-
-/** The booking deadline of a row dated `date`: 50 days after the end of its month. */
-export function bookingDeadline(date: string): string {
-  const nextMonthFirst = addDaysIso(`${date.slice(0, 7)}-28`, 4).slice(0, 7) + '-01'
-  return addDaysIso(addDaysIso(nextMonthFirst, -1), BOOKING_DEADLINE_DAYS_AFTER_MONTH)
 }
 
 function sidesOf(total: number | null, cutoff: string): CheckSide[] {

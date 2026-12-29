@@ -21,9 +21,9 @@ import { salaryCycleGet } from '@/lib/operations/salary-cycle'
 const CYCLE = {
   period: { period_year: 2026, period_month: 12 },
   payment_date: '2026-12-23',
-  run: null,
+  run: { salary_run_id: '7e2a0000-0000-4000-8000-000000000001', status: 'booked', calculation: 'current', salaries_not_paid_out: 1 },
   steps: [],
-  next_step: 'calculate',
+  next_step: 'agi',
   waiting: { absence_requests: 0, worked_hours_reports: 0, pay_input_reports: 0, employees_with_login: 0 },
   auto_run_date: null,
 }
@@ -64,6 +64,6 @@ describe('salary.cycle.get', () => {
   it('answers the same cycle, in its output schema', async () => {
     const outcome = await salaryCycleGet.run({ supabase: mockSupabase as never, companyId: 'company-1', userId: 'user-1', log: {} as never }, {}, { dryRun: false })
     expect(outcome).toEqual({ ok: true, data: CYCLE })
-    expect(salaryCycleGet.output.safeParse(CYCLE).success).toBe(true)
+    expect(salaryCycleGet.output.parse(CYCLE)).toEqual(CYCLE)
   })
 })

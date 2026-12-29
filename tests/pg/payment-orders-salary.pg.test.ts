@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { getPool, runAsServiceRole, withUserContext } from './setup'
+import { foreignKeyRefusal } from '@/lib/errors/foreign-key-refusal'
 import { ACTOR_HEADER, actorHeaderValue } from '@/lib/supabase/actor-header'
 import { insertAuthUser, insertCashAccount, insertCompanyMember, seedCompany } from './fixtures'
 
@@ -553,6 +554,25 @@ describe('the run follows its bank payments', () => {
       [orders.map((o) => o.id)],
     )
     expect(events.rows.map((e) => e.detail)).toEqual([{ reason: 'salary_run_recalled' }, { reason: 'salary_run_recalled' }])
+  })
+
+  it('keeps a draft whose payments were cancelled, and says why it cannot be deleted', async () => {
+    const p = await seedPayroll()
+    await createdSalaryOrders(p)
+    for (const status of ['review', 'draft']) {
+      await getPool().query(`UPDATE public.salary_runs SET status = $2 WHERE id = $1`, [p.runId, status])
+    }
+    expect(await countOrders(p.companyId, `status = 'cancelled'`)).toBe(2)
+
+    const refused = await getPool()
+      .query(`DELETE FROM public.salary_runs WHERE id = $1`, [p.runId])
+      .then(() => null, ({ code, message }: { code: string; message: string }) => ({ code, message }))
+
+    expect(foreignKeyRefusal(refused)).toMatchObject({
+      code: 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT',
+      register: 'bank_payment',
+      referencedBy: 'payment_orders',
+    })
   })
 
   it('names the person a service-role recall acts for, as an approval in the app commits it', async () => {

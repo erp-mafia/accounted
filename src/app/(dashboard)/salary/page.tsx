@@ -332,9 +332,11 @@ export default function SalaryPage() {
                 <tbody className="stagger-enter">
                   {(showAllRuns ? runs : runs.slice(0, RUNS_SHOWN)).map(run => {
                     // PostgREST count embed: employee_count is [{ count: n }].
-                    const employeeCount = (
-                      run as SalaryRun & { employee_count?: { count: number }[] }
-                    ).employee_count?.[0]?.count
+                    const { employee_count, salaries_not_paid_out: notPaidOut } = run as SalaryRun & {
+                      employee_count?: { count: number }[]
+                      salaries_not_paid_out?: number
+                    }
+                    const employeeCount = employee_count?.[0]?.count
                     const inFlight = run.status !== 'booked' && run.status !== 'corrected'
                     // The same status as the run header and the payslip page
                     // (lib/salary/run-status-display.ts): in-flight states wear
@@ -361,12 +363,20 @@ export default function SalaryPage() {
                         {/* overflow-hidden: see #2003, nothing in this cell
                             truncates so it must clip. */}
                         <td className={cn(TD_CLASS, 'max-w-0 w-full overflow-hidden whitespace-nowrap date-figures')}>
-                          <span className="inline-flex items-center gap-2">
+                          <span className={cn('inline-flex items-center gap-2', notPaidOut && 'max-w-full flex-wrap gap-y-1')}>
                             {statusDisplay && statusDisplay.chip === null ? (
                               <span className="text-muted-foreground">{statusLabel}</span>
                             ) : (
                               <Badge variant={statusDisplay?.chip ?? 'secondary'} className="font-normal">
                                 {statusLabel}
+                              </Badge>
+                            )}
+                            {/* The status cannot say it: booking a run marks
+                                it paid, whatever became of its payments. It
+                                wraps where the cell would clip it. */}
+                            {notPaidOut && (
+                              <Badge variant="warning" className="h-auto min-h-5.5 whitespace-normal py-0.5 font-normal">
+                                {t('run_payments_stopped', { count: notPaidOut })}
                               </Badge>
                             )}
                             {inFlight && (

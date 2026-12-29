@@ -34,6 +34,7 @@ vi.mock('@/lib/import/sie-continuity', async (load) => ({
 }))
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { diagnoseOpeningBalanceContinuity } from '@/lib/import/sie-continuity'
 import { GET, POST } from '../route'
 import { createTableMockSupabase } from '@/tests/helpers'
 
@@ -81,14 +82,15 @@ function books(config: { orgNumber?: string; admission?: unknown; imports?: unkn
       },
     },
     'rpc:sie_import_admission_refusal': { data: config.admission ?? null },
+    'rpc:sie_import_prior_activity': { data: false },
   })
   mockServiceClient.mockReturnValue(mock.supabase)
   return mock
 }
 
-function submit(query: string, options?: Record<string, unknown>, headers: Record<string, string> = {}) {
+function submit(query: string, options?: Record<string, unknown>, headers: Record<string, string> = {}, content = SIE) {
   const fd = new FormData()
-  fd.append('file', new File([SIE], 'kassa.se', { type: 'application/octet-stream' }))
+  fd.append('file', new File([content], 'kassa.se', { type: 'application/octet-stream' }))
   if (options) fd.append('options', JSON.stringify(options))
   return POST(new Request(`${URL_BASE}${query}`, { method: 'POST', headers: { ...AUTH, ...headers }, body: fd }), params)
 }
@@ -238,6 +240,103 @@ describe('POST /imports/sie?dry_run=true', () => {
       expect((await submit('?include=lines', APPEND)).status).toBe(202)
       expect(submitSIEJobMock).toHaveBeenCalledTimes(1)
       expect(JSON.stringify(submitSIEJobMock.mock.calls[0][5])).not.toContain('includeLines')
+    })
+  })
+
+  describe('include=lines on a plain import', () => {
+    const year = (vouchers: number) => [SIE.split('#VER')[0], ...Array.from({ length: vouchers }, (_, i) =>
+      `#VER A ${i + 1} 20260304 "Dagskassa"\n{\n#TRANS 1930 {} ${i + 1}.00\n#TRANS 3001 {} -${i + 1}.00\n}`)].join('\n')
+    const page = async (query: string, content = year(5)) => {
+      const res = await submit(`?dry_run=true&include=lines${query}`, undefined, {}, content)
+      return { status: res.status, ...(await res.json()) }
+    }
+    const refs = (answer: { data: { preview: { vouchers: Array<{ source_voucher: string }> } } }) =>
+      answer.data.preview.vouchers.map((v) => v.source_voucher)
+
+    it('answers the year a page at a time and starts nothing', async () => {
+      const { calls } = books()
+      const first = await page('&limit=2')
+      expect(first.status).toBe(200)
+      expect(first.data.preview).toMatchObject({ mode: 'import', append: null, voucher_counts: { to_add: 5, skipped: 0, generated: 0 } })
+      expect(first.data.preview.vouchers[0]).toEqual({
+        source_voucher: 'A1', source_voucher_series: 'A', source_voucher_number: 1, source_type: 'import', series: 'A',
+        date: '2026-03-04', description: 'Dagskassa', amount: 1, would_add: true, skip_reason: null,
+        lines: [
+          { account_number: '1930', debit_amount: 1, credit_amount: 0, line_description: null, dimensions: {} },
+          { account_number: '3001', debit_amount: 0, credit_amount: 1, line_description: null, dimensions: {} },
+        ],
+      })
+      const second = await page(`&limit=2&cursor=${first.meta.next_cursor}`)
+      const last = await page(`&limit=2&cursor=${second.meta.next_cursor}`)
+      expect([first, second, last].map(refs)).toEqual([['A1', 'A2'], ['A3', 'A4'], ['A5']])
+      expect(last.meta).not.toHaveProperty('next_cursor')
+      // The cursor is where every other list answers it, not inside the preview.
+      expect(first.data.preview).not.toHaveProperty('nextCursor')
+
+      expectNothingStarted()
+      expect(calls.filter((c) => ['insert', 'update', 'upsert', 'delete'].includes(c.method))).toEqual([])
+    })
+
+    it('clamps limit to 2000, over the 100 of the lists', async () => {
+      const { data, meta } = await page('&limit=5000', year(2001))
+      expect(data.preview.vouchers).toHaveLength(2000)
+      expect(meta.next_cursor).toEqual(expect.any(String))
+    })
+
+    it('refuses the cursor of another file and one that is none, naming the field', async () => {
+      const { meta } = await page('&limit=2')
+      for (const [cursor, content] of [[meta.next_cursor, year(6)], ['x', year(5)]]) {
+        const { status, error } = await page(`&cursor=${cursor}`, content)
+        expect(status).toBe(400)
+        expect(error.code).toBe('VALIDATION_ERROR')
+        expect(error.details).toMatchObject({ field: 'cursor' })
+      }
+    })
+
+    it('refuses a file the import refuses: a verifikat that does not balance', async () => {
+      const { status, error } = await page('', year(5).replace('#TRANS 1930 {} 3.00', '#TRANS 1930 {} 4.00'))
+      expect(status).toBe(400)
+      expect(JSON.stringify(error)).toContain('A3 balanserar inte')
+      expectNothingStarted()
+    })
+
+    it('answers no vouchers without it', async () => {
+      const { data } = await (await submit('?dry_run=true')).json()
+      expect(data.preview).not.toHaveProperty('vouchers')
+      expect(data.preview).not.toHaveProperty('voucher_counts')
+    })
+  })
+
+  describe('an opening balance that differs from the file', () => {
+    const accounts = [
+      { account: '2350', file: -600, books: -1000, difference: -400 },
+      { account: '2390', file: -400, books: 0, difference: 400 },
+    ]
+    const preview = (booking: 'offered' | 'finished_year', options?: Record<string, unknown>) => {
+      vi.mocked(diagnoseOpeningBalanceContinuity).mockResolvedValueOnce(
+        { carriedForward: true, differences: accounts, booking, sourceEdits: [], missingYears: [], noVouchers: false })
+      return submit('?dry_run=true', options)
+    }
+
+    it('answers every account it differs on, and takes those rows back as the approved list', async () => {
+      const shown = (await (await preview('offered')).json()).data.preview
+      expect(shown.opening_balance_difference).toEqual({ accounts, can_book: true, reason: null })
+
+      const told = await (await preview('offered', { bookOpeningBalanceDifference: shown.opening_balance_difference.accounts })).json()
+      expect(told.data.preview.validation.warnings).toContain('Skillnaden bokförs med en egen verifikation den 2026-01-01.')
+
+      const other = await preview('offered', { bookOpeningBalanceDifference: accounts.slice(0, 1) })
+      expect(other.status).toBe(400)
+      expect((await other.json()).error.message).toMatch(/har ändrats sedan den visades/)
+    })
+
+    it('leaves a finished year as it is: can_book is false with a reason of its own, and a list from an older answer is refused', async () => {
+      const { opening_balance_difference: difference } = (await (await preview('finished_year')).json()).data.preview
+      expect(difference).toEqual({ accounts, can_book: false, reason: expect.stringContaining('ett räkenskapsår som är avslutat') })
+
+      const refused = await preview('finished_year', { bookOpeningBalanceDifference: accounts })
+      expect(refused.status).toBe(400)
+      expect((await refused.json()).error.message).toBe(`${difference.reason} Ingenting från filen är bokfört.`)
     })
   })
 

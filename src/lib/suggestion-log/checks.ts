@@ -55,13 +55,15 @@ export const DECISION_CHECK_IDS = [
   // purchase out of a personal mailbox, a mail that reads as no business document, a document that belongs to
   // another of the mailbox owner's companies and was filed there (detail: that company's id), or a purchase that is
   // nobody's here (detail: someone_else | not_real). copy_of_open: the same document as an item still open in the
-  // Inkorg, the arriving one taken out (lib/operations/inbox-question.ts).
+  // Inkorg, the arriving one taken out (lib/operations/inbox-question.ts). invoice_settled: a mail that asks again
+  // for a registered invoice that was paid or credited after it came (detail: paid | credited), by the same module.
   'copy_of_booked',
   'copy_of_open',
   'private_purchase',
   'not_a_document',
   'filed_in_other_company',
   'not_the_companys',
+  'invoice_settled',
 ] as const
 export type DecisionCheckId = (typeof DECISION_CHECK_IDS)[number]
 

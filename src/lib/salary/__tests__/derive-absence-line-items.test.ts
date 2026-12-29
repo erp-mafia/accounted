@@ -1043,6 +1043,28 @@ describe('calculateParentalLeaveDeduction', () => {
 // ============================================================
 
 describe('deriveAbsenceLineItems: hourly pay', () => {
+  it('counts the first day of a sjuklöneperiod that pays more than its karensavdrag', () => {
+    const periodDays = ['2026-04-27', '2026-04-28'].map((date): AbsenceDay => ({ absence_date: date, absence_type: 'sick', hours: 8 }))
+    const result = deriveAbsenceLineItems(baseInput({ salaryType: 'hourly', hourlyRate: 200, hoursPerWeek: 40, periodDays }))
+    expect(result.sickPayDates).toEqual(['2026-04-27', '2026-04-28'])
+  })
+
+  it('names the sick days the employer pays for: day 1-14 of each sjuklöneperiod', () => {
+    const sick = (date: string): AbsenceDay => ({ absence_date: date, absence_type: 'sick', hours: 8 })
+    const result = deriveAbsenceLineItems(
+      baseInput({
+        salaryType: 'hourly',
+        hourlyRate: 200,
+        hoursPerWeek: 40,
+        periodDays: [sick('2026-04-14'), sick('2026-04-15'), sick('2026-04-27'), { absence_date: '2026-04-28', absence_type: 'vab', hours: 8 }],
+        lookbackSickDates: Array.from({ length: 13 }, (_, i) => `2026-04-${String(i + 1).padStart(2, '0')}`),
+      }),
+    )
+    // 14 April is day 14, 15 April day 15; 27 April begins a new sjuklöneperiod.
+    // Its karensavdrag takes all of that one day.
+    expect(result.sickPayDates).toEqual(['2026-04-14'])
+  })
+
   /** An hourly employee at 200 kr/h on a 40 h, five-day week. */
   const hourlyInput = (over: Partial<DeriveInput> = {}): DeriveInput =>
     baseInput({

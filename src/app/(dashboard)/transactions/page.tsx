@@ -586,10 +586,11 @@ export default function TransactionsPage() {
   // the warning and books anyway (the resend carries confirm_filed_vat_period)
   // or leaves the row. A row of a selection is not asked here: the batch names
   // the reason once for the rows it holds back. The same slot asks
-  // VOUCHER_NEEDS_CONFIRMATION, a row dated after today (the resend carries
-  // acknowledged_warnings), which a selection is never asked. The booking that
-  // asked waits for the answer (askBookingQuestion), so its caller gets the
-  // verifikat the resend booked: the review links its underlag to it.
+  // VOUCHER_NEEDS_CONFIRMATION, a row dated after today or too much moms on a
+  // personbil (the resend carries acknowledged_warnings), which a selection is
+  // never asked. The booking that asked waits for the answer
+  // (askBookingQuestion), so its caller gets the verifikat the resend booked:
+  // the review links its underlag to it.
   const [filedVatConfirm, setFiledVatConfirm] = useState<{ warnings: VoucherWarning[] } | null>(null)
   const filedVatAnswerRef = useRef<((confirmed: boolean) => void) | null>(null)
   // The same question for a selection, asked once after the pool settles
@@ -2210,7 +2211,7 @@ export default function TransactionsPage() {
     confirmForeignSellerVat?: boolean
     /** The person's answer to the filed-momsperiod warning: sent as confirm_filed_vat_period. */
     confirmFiledVatPeriod?: boolean
-    /** The warning codes the person confirmed (a row dated after today): sent as acknowledged_warnings. */
+    /** The warning codes the person confirmed (VOUCHER_NEEDS_CONFIRMATION): sent as acknowledged_warnings. */
     acknowledgedWarnings?: string[]
     // Set after the user confirms the booking-time duplicate warning. force
     // bypasses the guard; the bypass is bound to the reviewed candidate's
@@ -2490,8 +2491,8 @@ export default function TransactionsPage() {
         }
         const voucherWarnings = silent ? null : voucherWarningsOfRefusal(result)
         if (voucherWarnings) {
-          // A row dated after today: nothing was booked. "Bokför ändå" sends
-          // the same booking with the codes shown, and the server asks again.
+          // Nothing was booked. "Bokför ändå" sends the same booking with the
+          // codes shown, and the server asks again.
           setProcessingId(null)
           if (!(await askBookingQuestion(voucherWarnings))) return { ok: false, journalEntryId: null }
           return runCategorize({ ...args, acknowledgedWarnings: voucherWarnings.map((w) => w.code) })

@@ -76,6 +76,7 @@ import {
 } from '@/lib/invoices/branding-constants'
 import { DIMENSION_RULE_TYPES, ruleValueProblem } from '@/lib/dimensions/rule-value'
 import { validateEmployeeBankAccount } from '@/lib/payments/bank-account'
+import { validateForeignSocialInsurance } from '@/lib/salary/foreign-social-insurance'
 import { validateJamkning } from '@/lib/salary/jamkning-rules'
 import { needsTaxTable } from '@/lib/salary/tax-table-rule'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
@@ -178,6 +179,14 @@ export const SIEJobOptionsSchema = z.object({
   importTransactions: z.boolean().default(true),
   voucherSeries: z.string().trim().min(1).max(16).optional(),
   openingBalanceSeries: z.string().trim().min(1).max(16).optional(),
+  // The differences between last year's closing balance and the file's #IB, as
+  // they were shown, that the user chose to have booked as a verifikat on the
+  // year's first day (sie-opening-difference.ts). The approved list itself and
+  // not a yes: the import stops when the books have come to differ by anything
+  // else. Optional, not defaulted: never without a choice.
+  bookOpeningBalanceDifference: z.array(z.object({
+    account: accountNumberSchema, difference: z.number(),
+  })).min(1).max(10_000).optional(),
   updateAccountNames: z.boolean().default(true),
   markImportedNoDocRequired: z.boolean().default(false),
   // Create only the accounts the file uses (#63); unused #KONTO definitions
@@ -227,18 +236,22 @@ export const SIEJobMappingsSchema = z.array(z.object({
 })).max(10_000).superRefine((mappings, ctx) => {
   const sources = new Map<string, string>()
   for (const [index, mapping] of mappings.entries()) {
-    const serialized = JSON.stringify(mapping)
+    // A name is the account's label and decides nothing, so two names agree.
+    const serialized = JSON.stringify({ ...mapping, sourceName: '', targetName: '' })
     const previous = sources.get(mapping.sourceAccount)
     if (previous !== undefined && previous !== serialized) {
       ctx.addIssue({ code: 'custom', path: [index, 'sourceAccount'],
-        message: `Konto ${mapping.sourceAccount} har motstridiga kontokopplingar.` })
+        message: `Konto ${mapping.sourceAccount} står flera gånger i kontokopplingen med olika uppgifter, till exempel målkonto eller momskod. Behåll en rad för kontot, eller börja om importen så görs kontokopplingen på nytt.` })
     }
     sources.set(mapping.sourceAccount, serialized)
   }
 }).transform(mappings => {
-  // Repeated #KONTO definitions must not target the same metadata upsert row
-  // twice. Conflicting definitions are rejected before any import is queued.
-  return [...new Map(mappings.map(mapping => [mapping.sourceAccount, mapping])).values()]
+  // One mapping per account, so none targets the same metadata upsert row
+  // twice: the first is kept, as the parser keeps the first name (#KONTO).
+  // Conflicting ones are rejected before any import is queued.
+  const first = new Map<string, (typeof mappings)[number]>()
+  for (const mapping of mappings) if (!first.has(mapping.sourceAccount)) first.set(mapping.sourceAccount, mapping)
+  return [...first.values()]
 })
 export const SIEJobActionSchema = z.object({action:z.enum(['resume','undo'])})
 
@@ -3219,7 +3232,9 @@ export const DashboardCategorizeSchema = CategorizeTransactionSchema.safeExtend(
   confirm_filed_vat_period: z.boolean().optional(),
   /**
    * The codes the person confirmed after VOUCHER_NEEDS_CONFIRMATION: the row
-   * is dated after today (lib/transactions/dated-ahead-booking.ts).
+   * is dated after today (lib/transactions/dated-ahead-booking.ts), or
+   * deducts more than half the moms on leasing or hiring a personbil
+   * (lib/transactions/personbil-vat-booking.ts).
    */
   acknowledged_warnings: AcknowledgedWarningsSchema,
 })
@@ -3306,6 +3321,10 @@ export const BookWebshopOrderSchema = z.object({
     .regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z')
     .optional(),
   notes: z.string().max(2000).optional(),
+  // The order the dialog made its lines from (derivationFingerprint), so a
+  // store sync since then is refused. Required: a page loaded before the
+  // field existed is asked to load again.
+  order_fingerprint: z.string({ error: 'Ladda om sidan och bokför den igen' }).max(4000),
 })
 
 /**
@@ -3832,7 +3851,9 @@ export const BulkBookSchema = z
 export const DashboardBulkBookSchema = BulkBookSchema.safeExtend({
   confirm_filed_vat_period: z.boolean().optional(),
   // The answer to VOUCHER_NEEDS_CONFIRMATION: the rows' date is after today
-  // (lib/transactions/dated-ahead-booking.ts).
+  // (lib/transactions/dated-ahead-booking.ts), or the verifikat deducts more
+  // than half the moms on leasing or hiring a personbil
+  // (lib/transactions/personbil-vat-booking.ts).
   acknowledged_warnings: AcknowledgedWarningsSchema,
 })
 
@@ -5661,6 +5682,9 @@ export const OpeningBalanceExecuteSchema = z.object({
     debit_amount: nonNegativeAmount,
     credit_amount: nonNegativeAmount,
   }).refine(isSingleSidedLine, SINGLE_SIDED_LINE_ISSUE)).min(2, 'At least two lines are required for double-entry'),
+  // Entered by hand in the wizard: the verifikat then does not say that it
+  // came from an Excel import, and class 0 and 9 accounts are refused.
+  without_file: z.boolean().optional(),
 })
 
 export const OpeningBalanceCorrectSchema = OpeningBalanceExecuteSchema.extend({
@@ -6076,6 +6100,12 @@ const EmployeeSchemaBase = z.object({
   // förening; the form is checked in employee-commands.ts. No default here
   // either.
   sports_compensation: z.boolean().optional(),
+  // A1 certificate from another country (migration 20261229034000,
+  // lib/salary/foreign-social-insurance.ts): its first and last day, both or
+  // neither. Pay for days it covers has no avgifter (FK131) and ordinary
+  // skatteavdrag. null clears.
+  foreign_social_insurance_from: saneIsoDate.nullable().optional(),
+  foreign_social_insurance_to: saneIsoDate.nullable().optional(),
 })
 
 export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) => {
@@ -6165,6 +6195,10 @@ export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) =
 
   // Förhöjt skatteavdrag: kronor or percentage, never both.
   for (const issue of validateExtraTax(data)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message, path: [issue.field] })
+  }
+
+  for (const issue of validateForeignSocialInsurance(data)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message, path: [issue.field] })
   }
 
@@ -6348,6 +6382,14 @@ export const UpdateEmployeeSchema = EmployeeSchemaPatchBase.partial().superRefin
   // lib/salary/employee-update-rules.ts.
   for (const issue of validateExtraTax(data)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message, path: [issue.field] })
+  }
+
+  // A1 certificate: the pair is checkable here when the body carries both
+  // dates; one alone is checked on the merged row.
+  if (data.foreign_social_insurance_from !== undefined && data.foreign_social_insurance_to !== undefined) {
+    for (const issue of validateForeignSocialInsurance(data)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message, path: [issue.field] })
+    }
   }
 })
 
@@ -7478,6 +7520,17 @@ export const CreateExpensePayoutSchema = z.object({
   payout_date: saneIsoDate,
   cash_account: z.string().regex(/^19\d{2}$/, 'Ange ett likvidkonto i 19xx-serien'),
   notes: z.string().trim().max(1000).optional(),
+})
+
+/** Registered utlägg marked paid by a verifikat already in the books (lib/expenses/expense-payout-link.ts). */
+export const LinkExpensePayoutSchema = z.object({
+  claim_ids: z.array(uuid).min(1).max(200),
+  journal_entry_id: uuid,
+})
+
+/** The verifikat those utlägg could be linked to: claim_ids as a comma-separated list. */
+export const ExpensePayoutLinkCandidatesQuerySchema = z.object({
+  claim_ids: z.string().transform((value) => value.split(',')).pipe(z.array(uuid).min(1).max(200)),
 })
 
 const mileageVehicleType = z.enum(['own_car', 'company_car_fossil', 'company_car_electric'])

@@ -159,7 +159,11 @@ function parseSelect(input: string): SelectItem[] {
   return splitTopLevel(input).map((part) => {
     if (part === '*') return { kind: 'star', name: '*' }
     const open = part.indexOf('(')
-    if (open === -1) return { kind: 'column', name: part }
+    if (open === -1) {
+      // `alias:column->key` reads one key of a JSON column.
+      const [alias, column] = part.includes('->') ? part.split(':') : [undefined, part]
+      return { kind: 'column', name: column, alias }
+    }
     const head = part.slice(0, open)
     const body = part.slice(open + 1, part.lastIndexOf(')'))
     const [aliasOrTable, maybeTable] = head.includes(':') ? head.split(':') : [head, head]
@@ -315,7 +319,10 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
     const out: Row = {}
     for (const item of items) {
       if (item.kind === 'star') Object.assign(out, wire(row))
-      else if (item.kind === 'column') out[item.name] = row[item.name] === undefined ? null : wire(row[item.name])
+      else if (item.kind === 'column') {
+        const value = readPath(row, item.name.replaceAll('->', '.'))
+        out[item.alias ?? item.name] = value === undefined ? null : wire(value)
+      }
       else {
         const relation = RELATIONS[table]?.[item.name]
         if (!relation) throw new Error(`payroll-fake-db: no relation ${table} -> ${item.name}`)

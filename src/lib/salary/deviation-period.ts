@@ -114,6 +114,14 @@ export function runDeviationWindow(run: RunDeviationSource): DateWindow {
   return monthWindow(run.period_year, run.period_month)
 }
 
+/**
+ * The days a payslip pays for, whenever it is paid: a fixed salary is for the
+ * run's own month, hourly pay for the days the run reads.
+ */
+export function payslipPaidDays(salaryType: string | null | undefined, run: RunDeviationSource): DateWindow {
+  return salaryType === 'hourly' ? runDeviationWindow(run) : monthWindow(run.period_year, run.period_month)
+}
+
 /** True when the run's window is not simply its own pay month. */
 export function hasCustomDeviationWindow(run: RunDeviationSource): boolean {
   const effective = runDeviationWindow(run)

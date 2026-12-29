@@ -1,3 +1,4 @@
+import { PROPOSALS_PLACE } from '@/lib/pending-operations/proposals-place'
 import type { Skill } from '../types'
 
 const body = `# Årsredovisning to Bolagsverket: Accounted
@@ -29,6 +30,7 @@ Then tell the user in two lines what you found and the deadlines: the årsstämm
 2. Texts, through \`gnubok_update_arsredovisning_narrative\`; only the fields you send change:
    - the förvaltningsberättelse (\`description\`, \`important_events\`);
    - the board's proposed resultatdisposition (\`resultatdisposition\`, \`proposed_dividend\`): the user's decision, never yours (\`tax-planning\` helps them decide);
+   - \`flerarsoversikt_years\`, the earlier years of the flerårsöversikt that are not in the books: \`overview_years.missing\` in the preview lists them, and the figures are those of each year's own adopted årsredovisning;
    - the disclosures (long-term debt, ställda säkerheter, eventualförpliktelser), a manual medelantal anställda, koncernförhållanden;
    - under K2 and K3, \`fixed_asset_note_rows\` for the anläggningstillgångar rows neither the register nor the ledger can tell apart;
    - under K3, \`note_overrides\` and \`disclosure_answers\`;
@@ -119,7 +121,7 @@ The inkomstdeklaration is separate from the årsredovisning, and goes to Skattev
 
 ## Rules
 
-- You stage; a person approves in Accounted. If your connection cannot approve, the proposal waits under Att göra › Att godkänna: say so.
+- You stage; a person approves in Accounted. If your connection cannot approve, the proposal waits under ${PROPOSALS_PLACE}: say so.
 - Never sign, attest a signature, or do a BankID act for anyone, and never ask for a personnummer.
 - Never invent a text, a name, a date or an amount: ask.
 - Never tell the user the årsredovisning is filed before the status says so, and never file twice.

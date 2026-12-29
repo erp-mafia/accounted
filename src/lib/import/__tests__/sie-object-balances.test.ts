@@ -13,7 +13,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CreateJournalEntryLineInput } from '@/types'
 
 import { parseSIEFile, getEffectiveObjectOpeningBalances } from '../sie-parser'
-import { buildSIEOpeningBalanceEntry, validateIBBalance } from '../sie-import'
+import { buildSIEOpeningBalanceEntry, resolveAccumulatingDimensions, validateIBBalance } from '../sie-import'
 import { openingBalanceSplitRefusedNotice, planObjectBalances, splitBalanceLines } from '../sie-object-balances'
 import { collectSIEDimensionUsage } from '../sie-dimensions'
 import { prepareSIEOpeningBalance, toPrepared } from '../sie-job-preparation'
@@ -388,6 +388,25 @@ describe('toPrepared (resumable job path): nets per account and project bag', ()
   })
 })
 
+describe('resolveAccumulatingDimensions: what the IB is split on, before the import registers the file\'s dimensions as after', () => {
+  const dim = (sie_dim_no: number, resets_annually: boolean) => ({ sie_dim_no, resets_annually })
+  it.each([
+    ['projekt is carried over the year end', { data: [dim(1, true), dim(6, false), dim(21, false)] }, ['21', '6']],
+    ['there is no projekt yet: the import adds it, carried', { data: [dim(21, false)] }, ['21', '6']],
+    ['projekt starts over every year', { data: [dim(6, true), dim(21, false)] }, ['21']],
+  ])('%s', async (_what, registry, expected) => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(registry)
+    expect([...await resolveAccumulatingDimensions(supabase as unknown as SupabaseClient, 'co-1')].sort()).toEqual(expected)
+  })
+
+  it('is not guessed at when the registry cannot be read: the job tries the step again', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { message: 'timeout' } })
+    await expect(resolveAccumulatingDimensions(supabase as unknown as SupabaseClient, 'co-1')).rejects.toThrow('timeout')
+  })
+})
+
 describe('prepareSIEOpeningBalance (resumable job path): the split never fails an import', () => {
   const { supabase, enqueue, reset } = createQueuedMockSupabase()
   beforeEach(() => {
@@ -411,7 +430,6 @@ describe('prepareSIEOpeningBalance (resumable job path): the split never fails a
   const prepare = (input: CreateJournalEntryInput) => toPrepared(input, { id: 'job-1' }, 50_000, new Map())
 
   it('keeps the split when the registry accepts every object', async () => {
-    enqueue({ data: { dimensions_enabled: true } }) // company_settings
     enqueue({ data: [{ id: 'd6', sie_dim_no: 6, name: 'Projekt', is_active: true }] }) // dimensions
     enqueue({ data: [{ dimension_id: 'd6', code: 'P1', is_active: true }, { dimension_id: 'd6', code: 'P2', is_active: true }] })
     const result = await prepareSIEOpeningBalance(
@@ -435,8 +453,7 @@ describe('prepareSIEOpeningBalance (resumable job path): the split never fails a
     expect(supabase.from).not.toHaveBeenCalled()
   })
 
-  it('books the IB per account, flagged, when the registry refuses an object (as the direct path does)', async () => {
-    enqueue({ data: { dimensions_enabled: true } })
+  it('books the IB per account, flagged, when the registry refuses an object', async () => {
     enqueue({ data: [{ id: 'd6', sie_dim_no: 6, name: 'Projekt', is_active: true }] })
     enqueue({ data: [{ dimension_id: 'd6', code: 'P1', is_active: false }] }) // P1 archived
     const result = await prepareSIEOpeningBalance(

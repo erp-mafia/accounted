@@ -101,12 +101,13 @@ Sub-accounts:
 - Purpose: when invoiced amounts exceed recognized revenue, carry difference as liability
 - Normal balance: Kredit
 - Booking: Debet 3xxx / Kredit 2450
-- CRITICAL: moms on the underlying invoices must be reported at time of invoicing even though revenue is deferred
+- CRITICAL: the moms on the underlying invoices does not wait for the revenue. Byggtjänster: reported for the period the invoice is issued, paid or not (ML 7 kap. 24 §; with bokslutsmetoden when it is paid, at the latest in the last period of the year, 16 §). Other services: an invoice sent before the assignment, or a part of it delivered on its own, is finished is a förskott or a conto, reported for the period it is paid (ML 7 kap. 7 § and 14 § 3)
 
 ### 2420 Förskott från kunder
 
 - Records customer advance payments before work begins
 - Similar to 2450 but used for payments received before any invoicing/work
+- Credit 2420 with the amount excl. moms: the output moms on an advance is reported for the period the payment is received, not when the work is done or finally invoiced (ML 7 kap. 7 § and 14 § 3). Byggtjänster: the period the invoice is issued, or the period of the payment when there is no invoice (ML 7 kap. 24 §; with bokslutsmetoden the payment decides, 16 §)
 
 ### 4970 Förändring av pågående arbeten
 
@@ -125,8 +126,8 @@ Sub-accounts:
 
 This is the highest-error-rate area in project accounting:
 
-- **Upparbetad ej fakturerad intäkt (1620)**: pure periodisering, NO moms impact. VAT is only triggered when an actual invoice is issued.
-- **Fakturerad ej upparbetad intäkt (2450)**: moms on those invoices must be reported AT TIME OF INVOICING even though accounting books revenue as liability.
+- **Upparbetad ej fakturerad intäkt (1620)**: pure periodisering, NO moms impact while the work is in progress. Byggtjänster: the moms comes with the invoice, or with a payment received before it (ML 7 kap. 24 §). Other services: with the payment of a förskott or a conto, not with its invoice (14 § 3). Finished work: the period it was or should have been booked, invoiced or not (14 § 1; byggtjänster at the latest the second month after, 24 §). With bokslutsmetoden the payment decides, and what is unpaid at year-end is reported in the last period of the year (16 §).
+- **Fakturerad ej upparbetad intäkt (2450)**: the moms does not wait although the accounting books the revenue as a liability: byggtjänster in the period of the invoice (for bokslutsmetoden see 1620 above), other services in the period the förskott or a conto is paid (see 2450).
 - **Omvänd skattskyldighet** in construction: seller invoices without VAT when buyer "more than temporarily" sells byggtjänster. Per-project tracking of reverse charge status required.
 
 The engine must track moms reporting independently from revenue recognition on every project.
@@ -148,7 +149,7 @@ Debet 1620 {6 "X"}  200,000
 Kredit 3041 {6 "X"} 200,000
 ```
 
-No moms on this entry. Moms was reported on the 300,000 invoice when issued.
+No moms on this entry. The moms on the 300,000 invoice is reported on its own (see Moms timing mismatch above).
 
 ### Scenario B: Successiv vinstavräkning, fakturerad > upparbetad
 
@@ -163,7 +164,7 @@ Debet 3041 {6 "Y"}  100,000
 Kredit 2450 {6 "Y"} 100,000
 ```
 
-The moms on the 200,000 invoice was already reported. This entry is a pure revenue deferral.
+The moms on the 200,000 invoice is reported on its own (see Moms timing mismatch above). This entry is a pure revenue deferral.
 
 ### Scenario C: Alternativregeln (completed contract), costs during project
 

@@ -85,6 +85,10 @@ export const COMPANY_FEATURES = {
     env: 'HEM_NEXT_STEP_COMPANY_IDS',
     gates: 'Hem names the next step under its headline: approving what is prepared or letting the connected AI prepare is the page\'s button, connecting an AI and a weekly run are offers in the line',
   },
+  hem_overview: {
+    env: 'HEM_OVERVIEW_COMPANY_IDS',
+    gates: 'Hem as an overview: what is urgent, one row to the Inkorg, blocks the person chooses, and the pages their own AI built (where the decision inbox is on too)',
+  },
   booking_precedent: {
     env: 'BOOKING_PRECEDENT_COMPANY_IDS',
     gates: 'Bank row proposals led by how the counterparty was last booked',

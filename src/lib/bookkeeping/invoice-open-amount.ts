@@ -37,7 +37,7 @@
  * Pure: the invoice page imports it.
  */
 import { equalOre, roundOre } from '@/lib/money'
-import { OWED_INVOICE_STATUSES } from './matchable-statuses'
+import { isOwedInvoiceStatus, OWED_INVOICE_STATUSES } from './matchable-statuses'
 import { invoiceCustomerOutstanding, invoiceCustomerShare, type CustomerShareInvoice } from './customer-share'
 
 /** A credit note row against an invoice, as an embed or a read of credited_invoice_id gives it. */
@@ -163,6 +163,29 @@ export function invoiceOpenAmount(
   creditNotes: readonly CreditNoteAgainstInvoice[] | null | undefined,
 ): number {
   return roundOre(invoiceCustomerOutstanding(invoice, paid) - issuedCreditStillOff(creditNotes))
+}
+
+/**
+ * Whether a partial credit lowered what an issued invoice asks for, read off
+ * the invoice row alone: its remaining_amount (the open amount) is below what
+ * the payments leave of the customer's share. Payments never do that on an
+ * invoice that is not partly paid, and öresavrundning moves "Att betala", not
+ * remaining_amount. Only issued invoices: a draft's remaining_amount is
+ * written when it is created and not when it is edited, and nothing can
+ * credit a draft.
+ */
+export function partlyCredited(
+  invoice: CustomerShareInvoice & { status?: string | null; paid_amount?: number | null; remaining_amount?: number | null },
+): boolean {
+  if (!isOwedInvoiceStatus(invoice.status)) return false
+  if (typeof invoice.remaining_amount !== 'number') return false
+  const total = Number(invoice.total)
+  if (!Number.isFinite(total)) return false
+  const leftByPayments = invoiceCustomerOutstanding(
+    { total, deduction_total: invoice.deduction_total, deduction_reclaimed_total: invoice.deduction_reclaimed_total },
+    invoice.paid_amount ?? 0,
+  )
+  return roundOre(leftByPayments - invoice.remaining_amount) > 0
 }
 
 /** The original as settledByCredits reads it, with its credit notes embedded. */

@@ -16,7 +16,7 @@ import {
 } from '@/lib/api/v1/invoice-columns'
 
 /** Columns getAmountToPay + the Swish QR/totals path read off the invoice. */
-const AMOUNT_TO_PAY_COLUMNS = ['total', 'currency', 'ore_rounding', 'deduction_total', 'credited_invoice_id']
+const AMOUNT_TO_PAY_COLUMNS = ['total', 'currency', 'ore_rounding', 'credited_ore_rounding', 'deduction_total', 'credited_invoice_id']
 
 const parse = (projection: string): string[] => projection.split(',').map((c) => c.trim())
 

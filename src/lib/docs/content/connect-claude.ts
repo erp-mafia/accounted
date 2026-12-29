@@ -1,3 +1,5 @@
+import { PROPOSALS_PLACE_EN } from '@/lib/pending-operations/proposals-place'
+
 export const CONNECT_CLAUDE_MD = `# Connect with Claude
 
 > Talk to your bookkeeping. Connect Accounted to Claude (claude.ai, Claude Desktop, or Claude Code) and ask questions, categorise transactions, and prepare a momsdeklaration in plain language: every write still stages for your approval first.
@@ -10,7 +12,7 @@ Accounted ships an [MCP](https://modelcontextprotocol.io) server that exposes th
 https://app.accounted.se/api/extensions/ext/mcp-server/mcp?tool_namespace=accounted
 \`\`\`
 
-There are three ways to connect, depending on your client. All three reach the same tools and the same approval model: read tools answer immediately, write tools (categorise, mark paid, create voucher, year-end) **stage a pending operation** that you approve under **To do › To approve** (**/pending**) in the app, or in chat if you ticked **Godkänn** when you connected, before anything is booked.
+There are three ways to connect, depending on your client. All three reach the same tools and the same approval model: read tools answer immediately, write tools (categorise, mark paid, create voucher, year-end) **stage a pending operation** that you approve in the app under ${PROPOSALS_PLACE_EN}, or at **/pending**, or in chat if you ticked **Godkänn** when you connected, before anything is booked.
 
 ## Path A: claude.ai or Claude Desktop (one click)
 

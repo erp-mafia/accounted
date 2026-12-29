@@ -17,7 +17,11 @@
  * about nothing.
  *
  *   EVAL_ENV_FILE=<path to .env.local> BACKTEST_COMPANY_IDS=<uuid> \
- *     npx tsx --conditions react-server scripts/eval-inbox-question.ts [--limit 150] [--yes] [--details] [--out <file>]
+ *     npx tsx --conditions react-server scripts/eval-inbox-question.ts [--limit 150] [--items <id,id>] [--yes] [--details] [--out <file>]
+ *
+ * --items asks only about the named items (an id, or the start of one, among
+ * those --limit reads): a change to the question is tried on the few it is
+ * about before anything larger is run.
  *
  * Without --yes it prints how many items it would ask about and the most
  * that could cost, and asks nothing. --details prints one line per item: its
@@ -41,6 +45,7 @@ process.env.AI_EXTRACTION_MODEL = option('--small') ?? 'claude-haiku-5-5'
 process.env.AI_ASSISTANT_MODEL = option('--large') ?? 'claude-sonnet-5'
 const LIMIT = Number(option('--limit')) || 150
 const OUT = option('--out')
+const ITEMS = (option('--items') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
 const CONCURRENCY = 2
 const TRIES = 3
 const REMOVED_DAYS = 90
@@ -49,7 +54,7 @@ const MOST_PER_ITEM_USD = 0.025
 const SEK_PER_USD = 11
 
 /** The reasons the system gives when it takes an item out. */
-const SYSTEM_REASONS = ['copy_of_booked', 'copy_of_open', 'private_purchase', 'not_a_document', 'filed_in_other_company', 'not_the_companys']
+const SYSTEM_REASONS = ['copy_of_booked', 'copy_of_open', 'private_purchase', 'not_a_document', 'filed_in_other_company', 'not_the_companys', 'invoice_settled']
 
 type Row = Record<string, unknown>
 
@@ -100,7 +105,10 @@ async function main() {
   cases.sort((a, b) => rank(a.happened) - rank(b.happened))
   // An item taken out and put back is asked once, as what a person decided.
   const seen = new Set<string>()
-  const todo = cases.filter((c) => questionable(c.item) && !seen.has(c.item.id) && seen.add(c.item.id)).slice(0, LIMIT * companies.length)
+  const named = (id: string) => ITEMS.length === 0 || ITEMS.some((start) => id.startsWith(start))
+  const todo = cases.filter((c) => named(c.item.id) && questionable(c.item) && !seen.has(c.item.id) && seen.add(c.item.id)).slice(0, LIMIT * companies.length)
+  const missing = ITEMS.filter((start) => !todo.some((c) => c.item.id.startsWith(start)))
+  if (missing.length > 0) say(`Not found among the items read, or not open: ${missing.join(', ')}`)
 
   const mostSek = Math.ceil(todo.length * MOST_PER_ITEM_USD * SEK_PER_USD)
   const tally = new Map<string, number>()

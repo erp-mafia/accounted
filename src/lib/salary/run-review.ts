@@ -14,7 +14,8 @@
  *             payable bank account, F-skatt not verified, no e-mail, no tax
  *             table, an hourly employee with no hours, reports from the
  *             employee that still wait for a decision, employment ending in
- *             the period, idrottsersättning that has reached the year's limit
+ *             the period, idrottsersättning that has reached the year's limit,
+ *             an A1 certificate that does not cover the days the pay is for
  *   checked   a mark per payslip (salary_payslip_checks) for the net it was
  *             checked at: a payslip whose net has moved reads unchecked
  *
@@ -38,6 +39,7 @@ import { paysSportsCompensation } from '@/lib/company/entity-type'
 import { needsTaxTable } from './tax-table-rule'
 import { SPORTS_COMPENSATION_CATEGORY, reachesSportsCompensationLimit, sportsCompensationLimit } from './sports-compensation'
 import { sportsCompensationYearPay } from './sports-compensation-year'
+import { adjustedToNoAvgiftUnderlag } from './declared-avgifter'
 
 export type ReviewReason =
   | { code: 'new_employee' }
@@ -63,6 +65,8 @@ export type ReviewWarning =
   | { code: 'employment_ends'; blocking: false; date: string }
   | { code: 'sports_compensation_limit'; blocking: false; paid: number; limit: number }
   | { code: 'sports_compensation_earlier'; blocking: false; exempt: number; limit: number }
+  | { code: 'a1_certificate_expired'; blocking: false; to: string }
+  | { code: 'a1_certificate_partly'; blocking: false; from: string; to: string }
 
 export interface ReviewEmployee {
   employee_id: string
@@ -137,6 +141,13 @@ export interface ReviewEmployeeFacts {
    * payslip, and the prisbasbelopp the run was calculated with.
    */
   sports_compensation?: { current: boolean; paid: number; exempt: number; prisbasbelopp: number } | null
+  /**
+   * The A1 certificate of an employee whose pay in this run carries avgifter
+   * because it has run out before the days the pay is for, or covers only some
+   * of them (foreign-social-insurance.ts). Read from the calculation, which
+   * knows every day the pay is for.
+   */
+  a1_certificate?: { coverage: 'expired' | 'part'; from: string; to: string } | null
   check: { checked_at: string; checked_by: string | null; checked_net: number } | null
 }
 
@@ -210,6 +221,12 @@ export function reviewEmployee(facts: ReviewEmployeeFacts, period: { start: stri
     }
   }
 
+  const certificate = facts.a1_certificate
+  if (certificate?.coverage === 'expired') warnings.push({ code: 'a1_certificate_expired', blocking: false, to: certificate.to })
+  if (certificate?.coverage === 'part') {
+    warnings.push({ code: 'a1_certificate_partly', blocking: false, from: certificate.from, to: certificate.to })
+  }
+
   // A check holds for the net it was made at, on a calculated payslip.
   const check = facts.check
   const checked = check && sre.calculated && roundOre(Number(check.checked_net)) === net ? { at: check.checked_at, by: check.checked_by } : null
@@ -276,7 +293,10 @@ type RosterRow = {
   hours_worked: number | null
   salary_type: string | null
   avgifter_category: string | null
+  avgifter_basis: number | null
+  avgifter_basis_override: number | null
   taxable_income: number | null
+  a1_certificate: ReviewEmployeeFacts['a1_certificate']
   employee: (ReviewEmployeeFacts['employee'] & { first_name: string; last_name: string }) | null
 }
 
@@ -309,7 +329,7 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
     supabase
       .from('salary_run_employees')
       .select(
-        'id, employee_id, gross_salary, net_salary, tax_withheld, tax_withheld_override, monthly_salary, employment_degree, tax_table_number, hours_worked, salary_type, avgifter_category, taxable_income, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status, salary_type, tax_table_number, is_sidoinkomst, jamkning_percentage, employment_end)',
+        'id, employee_id, gross_salary, net_salary, tax_withheld, tax_withheld_override, monthly_salary, employment_degree, tax_table_number, hours_worked, salary_type, avgifter_category, avgifter_basis, avgifter_basis_override, taxable_income, a1_certificate:calculation_breakdown->a1_certificate, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status, salary_type, tax_table_number, is_sidoinkomst, jamkning_percentage, employment_end)',
       )
       .eq('company_id', companyId)
       .eq('salary_run_id', runId)
@@ -486,6 +506,8 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
       worked_hours: hoursBy.get(row.employee_id) ?? 0,
       reports_waiting: reportsBy.get(row.employee_id) ?? 0,
       sports_compensation: sportsFacts(row),
+      // An avgiftsunderlag adjusted to 0 kr since the calculation leaves no avgifter to warn about.
+      a1_certificate: adjustedToNoAvgiftUnderlag(row) ? null : row.a1_certificate,
       check: checksBy.get(row.employee_id) ?? null,
     }
   })

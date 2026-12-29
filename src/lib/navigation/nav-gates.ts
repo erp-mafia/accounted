@@ -67,6 +67,8 @@ export interface NavGateContext {
    * gathers hide. Absent reads as off.
    */
   decisionInboxEnabled?: boolean
+  /** Hem is an overview (lib/env/hem-overview-switch.ts): its row carries no number, the Inkorg's does. Absent reads as off. */
+  hemOverviewEnabled?: boolean
   /** The agent picture is switched on for the company (lib/env/agent-picture-switch.ts): the Agenter area is then the picture and the rules, with Chatt by its own switch. Absent reads as off. */
   agentPictureEnabled?: boolean
   /** The MCP server extension is built in (ENABLED_EXTENSION_IDS): the Koppla en agent row. Absent reads as off. */

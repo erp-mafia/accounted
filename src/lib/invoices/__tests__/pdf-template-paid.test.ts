@@ -220,6 +220,15 @@ describe('resolvePdfPaidState', () => {
     expect(state).toEqual({ kind: 'paid', paidAmount: 7000, remainingAmount: 0, paidDate: null })
   })
 
+  it('says what the customer paid: 688 kr where the payment took 687,50 kr off the invoice', () => {
+    const paid = paidInvoice({ total: 687.5, paid_amount: 687.5, payment_ore: 0.5 })
+    expect(resolvePdfPaidState(paid, 'invoice', false, 688)).toMatchObject({ paidAmount: 688, remainingAmount: 0 })
+    // Paid to the öre, although the invoice asked for 688.
+    expect(resolvePdfPaidState({ ...paid, payment_ore: 0 }, 'invoice', false, 688)).toMatchObject({ paidAmount: 687.5 })
+    const part = paidInvoice({ status: 'partially_paid', paid_amount: 300.4, payment_ore: -0.4, remaining_amount: 700 })
+    expect(renderText(part)).toContain('Betalt: 300,00 SEK')
+  })
+
   it('derives the remainder for a partly paid row that lacks remaining_amount', () => {
     const state = resolvePdfPaidState(
       { ...makeInvoice({ status: 'partially_paid', paid_amount: 4000.5 }), remaining_amount: undefined as unknown as number },

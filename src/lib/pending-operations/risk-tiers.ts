@@ -313,6 +313,7 @@ const RISK_TIERS = {
   delete_expense_claim: 'medium',
   record_expense_payout: 'medium',
   match_expense_payout: 'medium',
+  link_expense_payout: 'medium',
   // Operation registry, wave 1: setup capabilities.
   create_cash_account: 'low',
   update_cash_account: 'medium',

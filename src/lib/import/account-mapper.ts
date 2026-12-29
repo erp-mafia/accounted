@@ -319,6 +319,16 @@ export function applyMappingOverride(
 }
 
 /**
+ * Whether an account both mappings name goes to another target in `after`:
+ * amounts per company account measured through `before` then no longer hold.
+ */
+export function mappingTargetsDiffer(before: AccountMapping[], after: AccountMapping[]): boolean {
+  const targets = new Map(before.map((mapping) => [mapping.sourceAccount, mapping.targetAccount || '']))
+  return after.some(({ sourceAccount, targetAccount }) =>
+    targets.has(sourceAccount) && targets.get(sourceAccount) !== (targetAccount || ''))
+}
+
+/**
  * Convert mappings to a lookup map for quick access during import
  */
 export function mappingsToMap(mappings: AccountMapping[]): Map<string, string> {

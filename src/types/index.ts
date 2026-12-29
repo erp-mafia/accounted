@@ -298,6 +298,13 @@ export interface UserUiState {
   // for, never proof that it runs: Claude holds the schedule, and a run is seen
   // when it reaches Accounted (lib/agent-skills/unattended-run.ts).
   weekly_run_choice?: Record<string, { day: string; time: string }>
+  // Hem's blocks as this user ordered them and the ones shown, keyed per
+  // company (companyId -> choice, lib/hem/blocks.ts). Null in a patch goes
+  // back to the default.
+  hem_blocks?: Record<string, { order: string[]; on: string[] } | null>
+  // The pages this user's own AI built, linked on Hem, keyed per company
+  // (companyId -> name and link, lib/hem/pages.ts). Never what a page shows.
+  hem_pages?: Record<string, Array<{ title: string; url: string }>>
   // The newest mailed file this user has seen not saved, keyed per company
   // (companyId -> ISO timestamp of its arrival, lib/inkorg/unsaved-arrivals):
   // the line at the top of Inkommande shows only what came in after it.
@@ -2078,6 +2085,15 @@ export interface Invoice {
 
   /** Per-invoice öresavrundning override: the printed Att betala and the issue verifikat's 1510 and 3740. null = inherit company_settings.ore_rounding. */
   ore_rounding: boolean | null
+  /**
+   * The öresavrundning a partial credit note takes back from its original
+   * (creditedOreRounding, migration 20261229060000), signed as its total:
+   * -0,25 on the one that credits the last of 999,75 invoiced as 1 000. Null
+   * when it takes none back, and on every other document; at most one credit
+   * note per invoice has it. getDisplayTotal prints it. Optional in TS for
+   * pre-migration fixtures.
+   */
+  credited_ore_rounding?: number | null
 
   // VAT
   vat_treatment: VatTreatment
@@ -5996,6 +6012,14 @@ export interface Employee {
    * 20261220180537). Absent before the migration.
    */
   sports_compensation?: boolean
+  /**
+   * An A1 certificate from another country, first and last day, both or
+   * neither: no arbetsgivaravgifter on pay for days it covers
+   * (lib/salary/foreign-social-insurance.ts, migration 20261229034000).
+   * Absent before the migration.
+   */
+  foreign_social_insurance_from?: string | null
+  foreign_social_insurance_to?: string | null
   employment_type: EmploymentType
   // Which BAS wage series the employee books on (employment_type 'employee'
   // only): arbetare 70xx, tjänstemän 72xx. lib/salary/account-mapping.ts.

@@ -1153,6 +1153,37 @@ describe('header fallback and payment path: strict FX conversion', () => {
     ])
   })
 
+  it('the rest of an invoice credited in part: the bank takes the exact rest the invoice asks for, 3740 the issue öre', () => {
+    const rows = (invoice: Parameters<typeof buildInvoicePaymentLines>[0]) =>
+      buildInvoicePaymentLines(invoice, undefined, '1930').lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])
+    // 999,75 issued at 1 000 (Cr 3740 0,25), 299,93 credited: 699,82 open, 1510 carries 700,07.
+    const up = makeInvoice({ status: 'sent', currency: 'SEK', total: 999.75, remaining_amount: 699.82, paid_amount: 0 })
+    expect(rows({ ...up, carried_sek: 700.07 })).toEqual([
+      ['1930', 699.82, 0],
+      ['1510', 0, 700.07],
+      ['3740', 0.25, 0],
+    ])
+    // 200 of it paid since.
+    expect(rows({ ...up, status: 'partially_paid', paid_amount: 200, remaining_amount: 499.82, carried_sek: 500.07 })).toEqual([
+      ['1930', 499.82, 0],
+      ['1510', 0, 500.07],
+      ['3740', 0.25, 0],
+    ])
+    // 1 000,40 issued at 1 000 (Dr 3740 0,40), 300,15 credited: 700,25 open, 1510 carries 699,85.
+    const down = makeInvoice({ status: 'sent', currency: 'SEK', total: 1000.4, remaining_amount: 700.25, paid_amount: 0 })
+    expect(rows({ ...down, carried_sek: 699.85 })).toEqual([
+      ['1930', 700.25, 0],
+      ['1510', 0, 699.85],
+      ['3740', 0, 0.4],
+    ])
+    // Not credited, 200 paid: the rounded rest 1510 carries, as before.
+    const paid = { ...up, status: 'partially_paid' as const, paid_amount: 200, remaining_amount: 799.75 }
+    expect(rows({ ...paid, carried_sek: 800 })).toEqual([
+      ['1930', 800, 0],
+      ['1510', 0, 800],
+    ])
+  })
+
   describe('a stated difference, measured from the rate, on a ledger that says otherwise', () => {
     const rows = (lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>) =>
       lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])
@@ -1207,6 +1238,20 @@ describe('header fallback and payment path: strict FX conversion', () => {
         ['3960', 0, 200],
       ])
     })
+  })
+
+  it('buildInvoicePaymentLines paid with the "Att betala" of an invoice whose 1510 is at the exact amount', () => {
+    const invoice = makeInvoice({ total: 687.5, subtotal: 550, vat_amount: 137.5, ore_rounding: null } as Partial<Invoice>)
+    const paid = (company: { ore_rounding: boolean } | null, amount?: number, difference?: number) =>
+      buildInvoicePaymentLines(invoice, undefined, '1930', difference, amount, { company }).lines
+        .map((l) => [l.account_number, l.debit_amount, l.credit_amount])
+
+    expect(paid(null)).toEqual([['1930', 688, 0], ['1510', 0, 687.5], ['3740', 0, 0.5]])
+    expect(paid({ ore_rounding: false })).toEqual([['1930', 687.5, 0], ['1510', 0, 687.5]])
+    // A part payment is the amount that was paid.
+    expect(paid(null, 300.5)).toEqual([['1930', 300.5, 0], ['1510', 0, 300.5]])
+    // A stated difference says what arrived: 10 kr more than 1510 carries.
+    expect(paid(null, undefined, 10)).toEqual([['1930', 697.5, 0], ['1510', 0, 687.5], ['3960', 0, 10]])
   })
 
   it('createInvoicePaymentJournalEntry keeps identical numbers when total_sek is present without a rate', async () => {

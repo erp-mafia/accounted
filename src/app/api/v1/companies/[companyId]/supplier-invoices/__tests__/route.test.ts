@@ -119,6 +119,7 @@ import { POST as approveSI } from '../[id]/approve/route'
 import { POST as markPaidSI } from '../[id]/mark-paid/route'
 import { POST as creditSI } from '../[id]/credit/route'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
+import { createIdempotencyKeysFake } from '@/tests/idempotency-fake'
 import { listEndpoints, responseJsonSchema } from '@/lib/api/v1/registry'
 import { peppolGoodsInvoiceJson } from '@/lib/documents/reading/__tests__/fixtures'
 
@@ -787,6 +788,43 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
     const body = await res.json()
     expect(body.error.code).toBe('SI_CREATE_FAILED')
     expect(body.error.details.step).toBe('registration_journal_entry')
+  })
+
+  it('keeps the Idempotency-Key of a registration whose invoice stays, so a retry registers no second one', async () => {
+    mockedReg.mockRejectedValue(new Error('engine boom'))
+    const keys = createIdempotencyKeysFake()
+    const mock = supabaseFor({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      suppliers: { data: SAMPLE_SUPPLIER, error: null },
+      company_settings: { data: { accounting_method: 'accrual' }, error: null },
+      fiscal_periods: { data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null },
+      supplier_invoices: (chain) => (chain.some((c) => c.method === 'delete') ? { error: { message: 'connection reset' } } : { data: SAMPLE_SI }),
+      'rpc:claim_idempotency_key': (chain) => keys.rpc('claim_idempotency_key', chain[0]!.args[0] as Record<string, unknown>),
+    })
+    const tableOf = mock.supabase.from.getMockImplementation()!
+    mock.supabase.from.mockImplementation(((table: string) =>
+      table === 'idempotency_keys' ? keys.table() : tableOf(table)) as never)
+    mockServiceClient.mockReturnValue(mock.supabase)
+
+    const register = async () => {
+      const res = await createSI(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/supplier-invoices`, {
+          method: 'POST',
+          body: JSON.stringify(validBody),
+        }),
+        companyParams(COMPANY_ID),
+      )
+      return { status: res.status, replayed: res.headers.get('Idempotent-Replayed'), error: (await res.json()).error }
+    }
+    const first = await register()
+    expect(first).toMatchObject({
+      status: 409,
+      replayed: null,
+      error: { code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: SI_ID } },
+    })
+    // A stored refusal replays as 400 (v1IdempotentReplay), with the body it had.
+    expect(await register()).toEqual({ status: 400, replayed: 'true', error: first.error })
+    expect(mock.payloads('supplier_invoices', 'insert')).toHaveLength(1)
   })
 
   it('rolls back SI row and returns SI_CREATE_NO_FISCAL_PERIOD when no period covers invoice_date', async () => {

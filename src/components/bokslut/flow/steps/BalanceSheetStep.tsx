@@ -31,7 +31,7 @@ export function BalanceSheetStep() {
 
   const equity = br.equity_liabilities.find((row) => row.semantic_key === 'balance_sheet_equity_total')
   // Soliditet as the flerårsöversikt states it (build-data.ts), not worked out again here.
-  const overview = report.forvaltningsberattelse.flerarsoversikt
+  const overview = report.forvaltningsberattelse.flerarsoversikt.filter((row) => !row.stated)
   const solidity = overview.find((row) => row.year === year)?.soliditet_pct ?? null
   const previousSolidity = previousYear ? overview.find((row) => row.year === previousYear)?.soliditet_pct ?? null : null
 

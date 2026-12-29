@@ -42,7 +42,8 @@ const OVERVIEW_FIGURE_LABEL_KEY: Readonly<Record<FlerarsoversiktFigure, string>>
  * one row per key figure (the three K2 requires, and a K3 year's
  * balansomslutning), one column per year, the newest year first; in kronor
  * or, when the year states it so, in thousands rounded the way the PDF and
- * the iXBRL file round them.
+ * the iXBRL file round them. A year whose figures were entered by hand says
+ * so under its name.
  */
 export function OverviewTable({ rows, thousands }: { rows: readonly FlerarsoversiktRow[]; thousands: boolean }) {
   const t = useTranslations('annualReportFlow.directors_report')
@@ -60,9 +61,10 @@ export function OverviewTable({ rows, thousands }: { rows: readonly Flerarsovers
             <th scope="col" className={cn(HEAD_CELL, 'text-left')}>
               {thousands ? t('overview.unit_thousands') : t('overview.unit_kronor')}
             </th>
-            {table.years.map((year) => (
-              <th key={year} scope="col" className={cn(HEAD_CELL, 'w-[104px] text-right')}>
+            {table.years.map((year, i) => (
+              <th key={i} scope="col" className={cn(HEAD_CELL, 'w-[104px] text-right')}>
                 {year}
+                {table.stated[i] ? <span className="block font-normal">{t('overview.stated_mark')}</span> : null}
               </th>
             ))}
           </tr>
@@ -73,7 +75,7 @@ export function OverviewTable({ rows, thousands }: { rows: readonly Flerarsovers
               <td className="px-3 py-2">{t(OVERVIEW_FIGURE_LABEL_KEY[row.figure])}</td>
               {row.values.map((value, i) => (
                 <td
-                  key={table.years[i]}
+                  key={i}
                   className={cn('whitespace-nowrap px-3 py-2 text-right tabular-nums', i > 0 && 'text-muted-foreground')}
                 >
                   {cell(value, row.percent)}

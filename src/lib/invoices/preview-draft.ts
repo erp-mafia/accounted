@@ -14,6 +14,7 @@ import type {
 import { carriedRegistration, statesOwnVat, type InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
 import { registrationInvoiceRefusal } from '@/lib/invoices/registration-vat-rules'
 import { deriveInvoiceVatHeader, resolveInvoiceVatRules } from '@/lib/invoices/vat-rules'
+import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
 import { fetchVatRegistration } from '@/lib/vat/vat-registrations'
 import { smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
@@ -42,11 +43,12 @@ import {
   partialCreditNoteNumber,
   partialCreditOriginalRefusal,
   planPartialCredit,
+  readCreditedOreRounding,
   readEarlierCreditNotes,
   unfinishedPartialCredit,
   type EarlierCreditNote,
 } from '@/lib/invoices/partial-credit'
-import { creditBooksOriginalFirst, creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
+import { creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
@@ -339,7 +341,8 @@ async function buildCreditNotePreview(params: {
     // A partial credit: the chosen rows for their quantities, planned against
     // the credit notes the original already has and numbered after them, as
     // POST /api/invoices with lines writes it (partial-credit.ts). It prints
-    // its exact amounts (ore_rounding false).
+    // its exact amounts (ore_rounding false), and the original's
+    // öresavrundning when it takes the last of it (readCreditedOreRounding).
     const accountingMethod = company.accounting_method === 'cash' ? 'cash' : 'accrual'
     const journalEntryRequired = creditNoteNeedsJournalEntry(accountingMethod, original)
     let earlier: EarlierCreditNote[]
@@ -367,17 +370,26 @@ async function buildCreditNotePreview(params: {
       const refusal = partialCreditOriginalRefusal(original, { journalEntryRequired })
       if (refusal) return { ok: false, code: refusal.code, details: refusal.details }
       try {
-        const ledgerRefusal = await partialCreditLedgerRefusal(supabase, companyId, original, {
-          booksOriginalFirst: creditBooksOriginalFirst(company, original),
-        })
+        const ledgerRefusal = await partialCreditLedgerRefusal(supabase, companyId, original)
         if (ledgerRefusal) return { ok: false, code: ledgerRefusal.code, details: ledgerRefusal.details }
       } catch {
         return { ok: false, code: 'UNKNOWN_ERROR' }
       }
     }
-    const plan = planPartialCredit(original, partialLines, unfinished ? earlier.filter((note) => note.id !== unfinished.id) : earlier)
+    const others = unfinished ? earlier.filter((note) => note.id !== unfinished.id) : earlier
+    const plan = planPartialCredit(original, partialLines, others)
     if (!plan.ok) return { ok: false, code: plan.code, details: plan.details }
-    fields = partialCreditNoteFields(original, plan, { originalReference, reason, today: params.today })
+    let oreRounding: number | null
+    try {
+      // One already sent keeps what it was printed with.
+      oreRounding =
+        unfinished && unfinished.status !== 'draft'
+          ? (unfinished.credited_ore_rounding ?? null)
+          : await readCreditedOreRounding(supabase, companyId, original, plan.total, others, company)
+    } catch {
+      return { ok: false, code: 'UNKNOWN_ERROR' }
+    }
+    fields = partialCreditNoteFields(original, plan, { originalReference, reason, today: params.today, oreRounding })
     invoiceNumber = unfinished?.invoice_number ?? partialCreditNoteNumber(originalReference, earlier.length + 1)
     creditRows = partialCreditNoteItems('preview', plan).sort((a, b) => a.sort_order - b.sort_order)
   }
@@ -618,7 +630,8 @@ async function buildDraftPreview(params: {
   let exchangeRate: { rate: number; date: string } | null = null
   if (currency !== 'SEK') {
     try {
-      const rateData = await fetchExchangeRate(currency, new Date(input.delivery_date ?? invoiceDate), supabase)
+      const rateDay = invoiceRateDay({ invoice_date: invoiceDate, delivery_date: input.delivery_date })
+      const rateData = await fetchExchangeRate(currency, new Date(rateDay), supabase)
       if (rateData) exchangeRate = { rate: rateData.rate, date: rateData.date }
     } catch (err) {
       log.warn('preview exchange rate unavailable; rendering without SEK amounts', {
