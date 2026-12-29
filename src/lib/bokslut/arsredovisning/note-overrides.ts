@@ -37,6 +37,11 @@ const TITLE_BY_KEY: Record<EditableNoteKey, string> = {
   vasentliga_handelser_efter_balansdagen: 'Väsentliga händelser efter balansdagen',
 }
 
+/** The title the note is printed under, or null for a key that is no editable note. */
+export function editableNoteTitle(key: string): string | null {
+  return isEditableNoteKey(key) ? TITLE_BY_KEY[key] : null
+}
+
 export function isEditableNoteKey(value: string): value is EditableNoteKey {
   return (EDITABLE_NOTE_KEYS as readonly string[]).includes(value)
 }

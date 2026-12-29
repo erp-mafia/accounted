@@ -28,6 +28,7 @@ import { ReadySupplierPaymentsPreview } from './ReadySupplierPaymentsPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { VatRegistrationPreview } from './VatRegistrationPreview'
+import { AnnualReportChangePreview } from './AnnualReportChangePreview'
 import { WorkedDaysPreview, stagedWorkedDays } from './WorkedDaysPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
 import { LooksPaidLines, stagedLooksPaid } from '@/components/payments/LooksPaidLines'
@@ -45,7 +46,7 @@ import { voucherLineViews, type PostingLineLike } from '@/lib/bookkeeping/vouche
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { complianceWarningOf, type ComplianceWarning } from './vocabulary'
 import { formatPreviewNumber } from './preview-facts'
-import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, factValueText, useIsTemplate } from './preview-parts'
+import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, ValueChange, factValueText, useIsTemplate } from './preview-parts'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { proposalFacts, recurringScheduleValue, voucherFacts, withoutAccountsInChart } from './review-model'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
@@ -1115,18 +1116,6 @@ function isLongText(value: unknown): value is string {
   return typeof value === 'string' && (value.length > LONG_TEXT || value.includes('\n'))
 }
 
-// What an update replaces, struck, then what it becomes: the reading of the
-// rättelse log on a verifikat.
-function ValueChange({ before, after }: { before: ReactNode; after: ReactNode }) {
-  return (
-    <>
-      <del className="text-muted-foreground">{before}</del>
-      {' → '}
-      <ins className="no-underline">{after}</ins>
-    </>
-  )
-}
-
 // Outside the detail panel (the chat card, the confirm dialog) a long list of
 // verifikat stops after a few; the Granskning panel shows them all.
 const ENTRY_LIST_COMPACT = 3
@@ -1733,6 +1722,9 @@ export function OperationPreview({
       case 'create_vat_registration':
       case 'update_vat_registration':
         return <VatRegistrationPreview data={op.preview_data} />
+      case 'update_arsredovisning_narrative':
+      case 'update_arsredovisning_compliance':
+        return <AnnualReportChangePreview data={op.preview_data} detail={detail} />
       case 'set_worked_days':
       case 'delete_worked_days':
       case 'decide_worked_hours_report': {
