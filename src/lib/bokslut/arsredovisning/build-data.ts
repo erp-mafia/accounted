@@ -695,7 +695,9 @@ export async function buildArsredovisningReport(
 
   // The size class is judged on the two years before this one (eligibility.ts).
   const previousRows = previousTb ? (previousTb.full as TrialBalanceRow[]) : null
+  // Whether the oldest year in the books, the comparison year or this one, is the company's first.
   let previousIsFirst = false
+  let currentIsFirst = false
   const size: AnnualReportSizeMetrics = {
     previous: prevPeriodRow && sizeYear(prevPeriodRow, {
       gap: mapping.previousStated ? null : previousYearGap,
@@ -726,6 +728,9 @@ export async function buildArsredovisningReport(
     const { previous_year_framework: reportBefore } = await getAnnualReportProfile(supabase, companyId, prevPeriodRow.id)
     previousIsFirst = isFirstYear(prevPeriodRow, reportBefore, previousRows)
     if (previousIsFirst) size.earlier = BEFORE_THE_FIRST_YEAR
+  } else if (currentIdx === 0) {
+    const { previous_year_framework: reportBefore } = await getAnnualReportProfile(supabase, companyId, fiscalPeriodId)
+    currentIsFirst = isFirstYear(sortedPeriods[0], reportBefore, tbFull.rows)
   }
 
   // Merge precedence: caller overrides → persisted narrative → boilerplate
@@ -768,7 +773,7 @@ export async function buildArsredovisningReport(
   // and K3 (equity-specification.ts); the K2 iXBRL equity table reads it too.
   const equity_specification = await loadEquitySpecification(supabase, companyId, {
     posts: k3Presentation ? k3EquityPosts(legalForm) : k2EquityPosts(legalForm),
-    current: previousResult?.nextYear({ period, tbRows: tbFull.rows }) ?? { period, tbRows: tbFull.rows },
+    current: previousResult?.nextYear({ period, tbRows: tbFull.rows }) ?? { period, tbRows: tbFull.rows, firstYear: currentIsFirst },
     // A stated comparison column has no books year behind it: this year
     // opens on it, and its own changes are not read (a K2 report prints this
     // year's alone). The books' column tells the stated part of the opening
@@ -778,6 +783,10 @@ export async function buildArsredovisningReport(
       ? {
           period: prevPeriodRow,
           tbRows: previousTb.full as TrialBalanceRow[],
+          // K3 prints the comparison year too. A K2 report prints this year
+          // alone, and keeps what it stores of the year before as it was, so
+          // that it still is the version that was signed.
+          firstYear: k3Presentation !== null && previousIsFirst,
           ...(previousResult ? { readEntries: previousResult.readEntries } : {}),
           ...(previousFileYear?.kind === 'read'
             ? { balanceFile: { result: previousFileYear.results.current, previousResult: previousFileYear.results.previous } }
