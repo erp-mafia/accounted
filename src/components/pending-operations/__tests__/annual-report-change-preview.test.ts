@@ -126,6 +126,18 @@ describe('the approval card of an edit of the årsredovisning', () => {
     expect(html).toContain('A12 2025-09-30 Rättad hyra Ej angivet → Effekt av rättelse av fel')
   })
 
+  it('lists every classification of an edit with very many, and reads the names of the first 200 only', async () => {
+    const { narrativeChangeRows } = await import('@/lib/bokslut/arsredovisning/change-preview')
+    const ids = Array.from({ length: 450 }, (_, index) => `${String(index).padStart(8, '0')}-1111-4111-8111-111111111111`)
+    const { supabase } = context({ journal_entries: [] })
+    const reads = vi.spyOn(supabase, 'from')
+    const rows = await narrativeChangeRows(supabase, COMPANY, null, {
+      equity_movement_overrides: Object.fromEntries(ids.map((id) => [id, 'rattelse_av_fel'])),
+    } as never)
+    expect(rows.map((row) => row.part)).toEqual(ids)
+    expect(reads).toHaveBeenCalledTimes(2)
+  })
+
   it('says of a value sent as it is stored that it is unchanged', async () => {
     expect(await narrativeCard({ agm_date: '2026-10-01' }, { agm_date: '2026-10-01' })).toContain('2026-10-01 (oförändrat)')
   })

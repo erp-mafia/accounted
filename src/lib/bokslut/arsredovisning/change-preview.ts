@@ -99,6 +99,8 @@ function fieldRows(field: string, before: unknown, after: unknown, vouchers: Vou
   return rows.length > 0 ? rows : [{ field, before: null, after: null, unchanged: true }]
 }
 
+const NAMED_VOUCHERS_MAX = 200
+
 async function voucherNames(supabase: SupabaseClient, companyId: string, ids: string[]): Promise<VoucherNames> {
   const entries: Array<{
     id: string
@@ -107,8 +109,9 @@ async function voucherNames(supabase: SupabaseClient, companyId: string, ids: st
     entry_date: string
     description: string | null
   }> = []
-  // The ids travel in the request's address, which has a limit.
-  for (const some of chunk(ids, 100)) {
+  // The ids travel in the request's address, which has a limit, and the caller
+  // chooses how many there are: past NAMED_VOUCHERS_MAX a row stands under its id.
+  for (const some of chunk(ids.slice(0, NAMED_VOUCHERS_MAX), 100)) {
     const { data, error } = await supabase
       .from('journal_entries')
       .select('id, voucher_series, voucher_number, entry_date, description')
