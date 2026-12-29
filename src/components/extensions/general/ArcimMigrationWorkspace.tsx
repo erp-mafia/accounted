@@ -71,6 +71,7 @@ import {
   PROVIDER_CONNECTION_REFUSED_CODES,
   PROVIDER_DOCUMENT_SCOPES_UNAVAILABLE,
   PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER,
+  placedUnderlag,
   resumableDocumentImport,
   runArcimDocumentImportToCompletion,
   resolveArcimDocumentFollowUpProvider,
@@ -3206,12 +3207,12 @@ export function DocumentImportFollowUp({
       // The run is a success with exceptions, never a scoreboard: what landed
       // leads, and only the counts above zero follow, each with its own way
       // forward.
-      const { linked, skipped, unmatched, customerInvoicePdfs } = state.result
+      const { unmatched, customerInvoicePdfs } = state.result
       const apart = failedApart(state.result)
       // Customer invoice copies (Fortnox, Visma, Bokio) say where they went: a copy on the
       // invoice only is archived but not on a verifikat, so the lead, which
       // counts what is on the verifikat, leaves it out.
-      const invoiceOnly = customerInvoicePdfs?.invoiceOnly ?? 0
+      const { onVerifikat, alreadyThere, invoiceOnly } = placedUnderlag(state.result)
       const customerParts = [
         (customerInvoicePdfs?.linked ?? 0) > 0
           ? t('ext_arcim_documents_customer_invoice_pdfs_linked', { count: customerInvoicePdfs?.linked ?? 0 })
@@ -3224,11 +3225,11 @@ export function DocumentImportFollowUp({
       const customerSummary = customerParts.length > 0
         ? t('ext_arcim_documents_customer_invoice_pdfs', { provider, items: customerParts.join(', ') })
         : null
-      const skippedLine = skipped > 0 ? t('ext_arcim_documents_result_skipped', { count: skipped }) : null
+      const skippedLine = alreadyThere > 0 ? t('ext_arcim_documents_result_skipped', { count: alreadyThere }) : null
       body = (
         <DocumentState
           icon={<CheckCircleIcon className={cn(DOCUMENT_STATE_ICON, 'text-foreground')} aria-hidden="true" />}
-          lead={t('ext_arcim_documents_result_lead', { count: linked - invoiceOnly })}
+          lead={t('ext_arcim_documents_result_lead', { count: onVerifikat })}
           sub={skippedLine || customerSummary ? (
             <>
               {skippedLine}
