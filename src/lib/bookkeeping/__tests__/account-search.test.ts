@@ -126,14 +126,30 @@ describe('searchAccounts by what was bought', () => {
   it('finds the accounts for friskvård, a julklapp and a påminnelse, which no BAS name or description says', () => {
     expect(found('friskvård')).toEqual([['7699', 'friskvård till anställda'], ['7690', 'friskvård till anställda']])
     for (const query of ['påminnelse', 'påminnelseavgift']) expect(found(query)).toEqual([['6991', 'påminnelseavgift från leverantör']])
-    expect(numbers(searchAccounts(bas, 'julklapp')).sort()).toEqual(['5960', '6071', '6072', '7690', '7699'])
+    expect(numbers(searchAccounts(bas, 'julklapp')).sort()).toEqual(['5960', '6072', '7690', '7699'])
   })
 
   it('says who a gift is for, since the account depends on it', () => {
     const words = new Map(found('julklapp'))
     expect(words.get('7690')).toBe('julklapp till anställda')
-    expect(words.get('6071')).toBe('julklapp till kund')
-    expect(numbers(searchAccounts(bas, 'julklapp till kund'))).toEqual(['6071', '6072', '5960'])
+    expect(words.get('6072')).toBe('julklapp till kund')
+    expect(found('julklapp till personalen').map(([n]) => n)).toEqual(['7690', '7699'])
+  })
+
+  it('never suggests the deductible 6071 for a julklapp to a customer, not even when the chart has it', () => {
+    const index = buildAccountIndex({ active: chartOf(['6071', 'Representation, avdragsgill']), catalog: catalogue })
+    for (const query of ['julklapp', 'julklapp till kund', 'julklappar', 'julgåva']) {
+      expect(found(query, index).map(([n]) => n)).not.toContain('6071')
+    }
+    expect(found('julklapp till kund', index).map(([n]) => n)).toEqual(['6072', '5960'])
+    // A gift at a customer's jubilee can be deductible.
+    expect(found('present till kund', index).map(([n]) => n)).toEqual(['6071', '6072', '5960'])
+  })
+
+  it('says whose course it is: 7610 is for staff, the owner of an enskild firma books on 6991', () => {
+    const words = new Map(found('kurs'))
+    expect(words.get('7610')).toBe('kurs för anställda')
+    expect(words.get('6991')).toBe('kurs för ägaren i enskild firma')
   })
 
   it('lists a meal on the accounts that are not deductible, and a medlemsavgift on 6982 alone', () => {

@@ -33,27 +33,35 @@ const WORDS: readonly WordsOnAccounts[] = [
     words: [
       'julklapp till anställda', 'julklappar till anställda', 'julgåva till anställda', 'present till anställda',
       'presenter till anställda', 'gåva till anställda', 'gåvor till anställda', 'personalgåva',
+      'julklapp till personalen', 'present till personalen', 'gåva till personalen',
     ],
     accounts: ['7690', '7699'],
   },
+  // A representation gift at a holiday is not deductible (Skatteverket, Avdragslexikon
+  // för företag), so a julklapp is never suggested on 6071. One with the company's
+  // logo can be a reklamgåva, 5960.
+  { words: ['julklapp till kund', 'julklappar till kunder', 'julgåva till kund'], accounts: ['6072', '5960'] },
   {
-    words: [
-      'julklapp till kund', 'julklappar till kunder', 'julgåva till kund', 'present till kund', 'presenter till kunder',
-      'gåva till kund', 'gåvor till kunder', 'kundgåva', 'kundpresent',
-    ],
+    words: ['present till kund', 'presenter till kunder', 'gåva till kund', 'gåvor till kunder', 'kundgåva', 'kundpresent'],
     accounts: ['6071', '6072', '5960'],
   },
   { words: ['gåva till välgörenhet'], accounts: ['6993'] },
 
   // Friskvård (B3) is a benefit to staff.
   {
-    words: ['friskvård till anställda', 'friskvårdsbidrag', 'gymkort till anställda', 'träningskort till anställda', 'massage till anställda'],
+    words: [
+      'friskvård till anställda', 'friskvård till personalen', 'friskvårdsbidrag', 'gymkort till anställda',
+      'träningskort till anställda', 'massage till anställda',
+    ],
     accounts: ['7699', '7690'],
   },
 
   // A meal is not deductible, with a customer or with staff (B1, B2; IL 16 kap. 2 §).
   { words: ['lunch med kund', 'middag med kund', 'kundlunch', 'kundmiddag', 'affärslunch'], accounts: ['6072'] },
-  { words: ['lunch med personalen', 'middag med personalen', 'personallunch', 'julbord med personalen'], accounts: ['7632'] },
+  {
+    words: ['lunch med personalen', 'lunch med anställda', 'middag med personalen', 'middag med anställda', 'personallunch', 'julbord med personalen'],
+    accounts: ['7632'],
+  },
 
   // Paying late (B13), and fines (B6; IL 9 kap. 9 §).
   { words: ['påminnelseavgift från leverantör'], accounts: ['6991'] },
@@ -82,7 +90,13 @@ const WORDS: readonly WordsOnAccounts[] = [
   { words: ['elräkning'], accounts: ['5020'] },
 
   // Courses, books, memberships, insurance, bank, bookkeeping (B10 to B13).
-  { words: ['kurs', 'kursavgift', 'konferensavgift'], accounts: ['7610'] },
+  // 7610 is a cost for staff. An owner's own course in an enskild firma goes on
+  // 6991, as the purchase category expense_education books it (category-mapping.ts).
+  { words: ['kurs för anställda', 'kursavgift för anställda', 'konferensavgift för anställda'], accounts: ['7610'] },
+  {
+    words: ['kurs för ägaren i enskild firma', 'kursavgift för ägaren i enskild firma', 'konferensavgift för ägaren i enskild firma'],
+    accounts: ['6991'],
+  },
   { words: ['bok', 'böcker', 'dagstidning'], accounts: ['6970'] },
   { words: ['medlemsavgift', 'medlemskap'], accounts: ['6982'] },
   { words: ['reseförsäkring', 'ansvarsförsäkring'], accounts: ['6310'] },
