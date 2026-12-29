@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import sv from '@/messages/sv.json'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { HEM_BLOCK_IDS, type HemBlockId } from '@/lib/hem/blocks'
+import type { HemOffers } from '../hem-blocks'
 
 const reads = vi.hoisted(() => ({
   supabase: null as unknown,
@@ -22,6 +23,9 @@ const reads = vi.hoisted(() => ({
   kpi: vi.fn(),
   bankCheck: vi.fn(),
   skattekonto: vi.fn(),
+  sieImports: vi.fn(),
+  ownEntry: vi.fn(),
+  memberships: [] as unknown[],
 }))
 
 // React's cache() memoizes only inside a server render: a memo per module stands in for one request.
@@ -43,13 +47,29 @@ vi.mock('next-intl/server', () => ({
 vi.mock('../request-context', () => ({
   getDashboardAuthContext: async () => ({ supabase: reads.supabase }),
   getDashboardFiscalPeriods: async () => ({ data: reads.periods, error: null }),
+  getDashboardCompanyMemberships: async () => ({ data: reads.memberships, error: null }),
 }))
 vi.mock('../hem-reads', () => ({
+  countCompletedSieImports: reads.sieImports,
   readLeftAfterKnownPayments: reads.left,
   readNextDeadlines: reads.deadlines,
   readNextVatDeadline: reads.vatDeadline,
   readSkattekontoPaymentDue: reads.paymentDue,
 }))
+vi.mock('@/lib/bookkeeping/own-entries', () => ({ hasOwnEntry: reads.ownEntry }))
+// What the offers look like is tested beside them (hem-connect.test.ts): here, that each is made and with what.
+vi.mock('@/components/dashboard/HemConnectLazy', () => {
+  const offer = (name: string) =>
+    function Offer({ children, figure, ...props }: Record<string, unknown>) {
+      return createElement('div', null, `[${name} ${JSON.stringify(props)}]`, figure as never, children as never)
+    }
+  return {
+    HemConnectBank: offer('bank'),
+    HemConnectBankButton: offer('bank button'),
+    HemBringBooks: offer('books'),
+    HemConnectSkatteverket: offer('skatteverket'),
+  }
+})
 vi.mock('@/lib/forecast/adapters/opening', () => ({ loadOpening: reads.opening }))
 vi.mock('@/lib/reports/kpi-report', () => ({ generateKpiReport: reads.kpi }))
 vi.mock('@/lib/reconciliation/bank-balance-check', () => ({ checkBankBalance: reads.bankCheck }))
@@ -85,15 +105,15 @@ const LEFT = {
 }
 
 /** The text of the blocks shown, as one string, with the no-break spaces of the amounts as plain ones. */
-async function render(ids: HemBlockId[]) {
+async function render(ids: HemBlockId[], offers: Partial<HemOffers> = {}) {
   vi.resetModules()
   const { hemBlockNodes } = await import('../hem-blocks')
-  const nodes = hemBlockNodes(ids, { companyId: 'company-1', userId: 'user-1', now: NOW })
+  const nodes = hemBlockNodes(ids, { companyId: 'company-1', userId: 'user-1', now: NOW, offers: { bank: null, books: null, skatteverket: null, ...offers } })
   const stream = await renderToReadableStream(createElement(Fragment, null, ...ids.map((id) => nodes[id])))
   await stream.allReady
   const html = await new Response(stream).text()
   // What stands after each tag: the text, and the stream's own scripts, which say nothing a test looks for.
-  const words = html.split('<').map((part) => part.slice(part.indexOf('>') + 1))
+  const words = html.replaceAll('&quot;', '"').split('<').map((part) => part.slice(part.indexOf('>') + 1))
   return { html, text: words.join(' ').replace(/[\s\u00a0\u202f]+/g, ' ') }
 }
 
@@ -108,8 +128,11 @@ beforeEach(() => {
     },
   }).supabase
   reads.periods = [{ id: 'fy-2026', period_start: '2026-01-01', period_end: '2026-12-31' }]
+  reads.memberships = [{ company_id: 'company-1', companies: { entity_type: 'aktiebolag' } }]
+  reads.sieImports.mockResolvedValue({ count: 0, error: null })
+  reads.ownEntry.mockResolvedValue(false)
   reads.left.mockResolvedValue(LEFT)
-  reads.deadlines.mockResolvedValue({ data: [{ id: 'd1', title: 'Arbetsgivardeklaration december 2026', due_date: '2027-01-18' }], error: null })
+  reads.deadlines.mockResolvedValue({ data: [{ id: 'd1', title: 'Arbetsgivardeklaration december 2026', due_date: '2027-01-18', tax_deadline_type: 'arbetsgivardeklaration', tax_period: '2026-12' }], error: null })
   reads.vatDeadline.mockResolvedValue({ data: { due_date: '2027-02-12' }, error: null })
   reads.paymentDue.mockResolvedValue({ kind: 'charge', due: '2027-01-18', amount: 48720 })
   reads.kpi.mockResolvedValue({ ok: true, data: KPI })
@@ -143,7 +166,7 @@ describe("Hem's blocks", () => {
     expect(booked).not.toContain('Stämmer')
   })
 
-  it('shows the balance without its course when the payments could not be read, and offers the bank when there is none', async () => {
+  it('shows the balance without its course when the payments could not be read, and says when there is none', async () => {
     reads.left.mockResolvedValue(null)
     reads.opening.mockResolvedValue({ opening: { amount: 412300, source: 'bank', as_of: '2026-12-20T08:00:00Z', age_days: 8, accounts: [{ cash_account_id: 'ca-1' }] } })
     const balance = await render(['bank'])
@@ -156,7 +179,74 @@ describe("Hem's blocks", () => {
     reads.opening.mockResolvedValue({ opening: { amount: 0, source: 'unknown', accounts: [] } })
     const none = await render(['bank'])
     expect(none.text).toContain('Inget banksaldo ännu.')
-    expect(none.html).toContain('href="/import?mode=psd2"')
+    expect(none.html).not.toContain('/import')
+  })
+
+  it('is the way to connect the bank where there is no balance, and keeps the button under a figure from the books', async () => {
+    const offers = { bank: { state: { kind: 'none' as const } } }
+    reads.left.mockResolvedValue({ ...LEFT, bank: { ...LEFT.bank, source: 'booked', account_ids: [] } })
+    const booked = (await render(['bank'], offers)).text
+    expect(booked).toContain('412 300 kr')
+    expect(booked).toContain('[bank button {"bankState":{"kind":"none"}}]')
+
+    reads.left.mockResolvedValue(null)
+    reads.opening.mockResolvedValue({ opening: { amount: 0, source: 'unknown', accounts: [] } })
+    const none = (await render(['bank'], offers)).text
+    expect(none).toContain('[bank {"title":"På banken"')
+    expect(none).not.toContain('Inget banksaldo ännu.')
+  })
+
+  describe('a year with nothing booked', () => {
+    const offers = { books: { setupCompleted: true } }
+    beforeEach(() => {
+      reads.kpi.mockResolvedValue({ ok: true, data: { ...KPI, netResult: 0, months: KPI.months.map((month) => ({ ...month, income: 0, expenses: 0, net: 0 })) } })
+    })
+
+    it('asks for the old books of a company with none, by an import or booked here', async () => {
+      const { text } = await render(['result'], offers)
+      expect(text).toContain('[books {"title":"Resultat 2026","href":"/kpi","setupCompleted":true}]')
+      expect(text).not.toMatch(/\b0 kr/)
+    })
+
+    it.each([
+      ['has imported books', () => reads.sieImports.mockResolvedValue({ count: 1, error: null })],
+      ['has booked here another year', () => reads.ownEntry.mockResolvedValue(true)],
+      ['could not be asked about its imports', () => reads.sieImports.mockResolvedValue({ count: null, error: { message: 'timeout' } })],
+      ['could not be asked about its verifikat', () => reads.ownEntry.mockRejectedValue(new Error('timeout'))],
+    ])('says so and asks for nothing when the company %s', async (_, given) => {
+      given()
+      const { text } = await render(['result'], offers)
+      expect(text).toContain('Resultat 2026 Inget bokfört ännu.')
+      expect(text).not.toContain('[books')
+    })
+
+    it('says so without asking where nothing is offered, and reads nothing for it', async () => {
+      const { text, html } = await render(['result'])
+      expect(text).toContain('Inget bokfört ännu.')
+      expect(html).not.toContain('<figure')
+      expect(reads.sieImports).not.toHaveBeenCalled()
+      expect(reads.ownEntry).not.toHaveBeenCalled()
+    })
+  })
+
+  it('shows a result with something booked whatever is offered', async () => {
+    const { text } = await render(['result'], { books: { setupCompleted: false } })
+    expect(text).toContain('473 000 kr')
+    expect(text).not.toContain('[books')
+    expect(reads.ownEntry).not.toHaveBeenCalled()
+  })
+
+  it('is the way to connect Skatteverket, with the balance from before and what is known to be paid in', async () => {
+    const offers = { skatteverket: { ombudEnabled: true, ombudWaiting: false } }
+    const before = (await render(['tax_account'], offers)).text
+    expect(before).toContain('"ombudEnabled":true,"ombudWaiting":false}]')
+    expect(before).toContain('12 480 kr')
+
+    reads.skattekonto.mockResolvedValue(null)
+    const none = (await render(['tax_account'], offers)).text
+    expect(none).toContain('[skatteverket {"title":"Skattekonto"')
+    expect(none).toContain('Betala in 48 720 kr senast 18 jan. 2027')
+    expect(none).not.toMatch(/\b0 kr/)
   })
 
   it('reads the key figures once for every block that shows one', async () => {
@@ -184,8 +274,18 @@ describe("Hem's blocks", () => {
     expect(none).not.toMatch(/\b0 kr/)
   })
 
-  it('lists the deadlines, and says when there are none', async () => {
-    expect((await render(['deadlines'])).text).toContain('18 jan. Arbetsgivardeklaration december 2026')
+  it('lists the deadlines, each a link to where it is dealt with, and says when there are none', async () => {
+    const { text, html } = await render(['deadlines'])
+    expect(text).toContain('18 jan. Arbetsgivardeklaration december 2026')
+    expect(html).toMatch(/<a [^>]*href="\/salary"/)
+
+    // Its year-end document opens on the year it names.
+    reads.deadlines.mockResolvedValue({ data: [{ id: 'd2', title: 'Årsredovisning 2026', due_date: '2027-07-31', tax_deadline_type: 'arsredovisning', tax_period: '2026' }], error: null })
+    expect((await render(['deadlines'])).html).toContain('href="/bookkeeping/year-end/arsredovisning?period=fy-2026"')
+    // A form that cannot be read leaves the list to go to.
+    reads.memberships = []
+    expect((await render(['deadlines'])).html.match(/href="\/deadlines"/g)).toHaveLength(2)
+
     reads.deadlines.mockResolvedValue({ data: [], error: null })
     expect((await render(['deadlines'])).text).toContain('Inga kommande frister.')
   })

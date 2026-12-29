@@ -53,6 +53,11 @@ export function BlockAgrees({ children }: { children: ReactNode }) {
   )
 }
 
+/** What an empty block asks for, where its figure will stand. */
+export function BlockAsk({ children }: { children: ReactNode }) {
+  return <p className="mt-2 text-balance text-[15px] leading-[22px] text-strong">{children}</p>
+}
+
 /** A quiet line under the figure, or in its place when there is nothing to show. */
 export function BlockNote({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn('mt-1.5 text-[13px] text-muted-foreground', className)}>{children}</div>

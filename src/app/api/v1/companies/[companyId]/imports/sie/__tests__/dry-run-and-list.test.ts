@@ -183,6 +183,49 @@ describe('POST /imports/sie?dry_run=true', () => {
     expect(error.details).toMatchObject({ file_org_number: '556677-8899', company_org_number: '5599887766' })
   })
 
+  // The one rule every door reads (sie-amounts-without-target.ts). This route
+  // had a check of its own that refused a file for any such account on a voucher.
+  describe('an account without a target', () => {
+    const FORTNOX = SIE.replace('#KONTO 3001 "Försäljning"', '#KONTO 3001 "Försäljning"\n#KONTO 0099 "Systemkonto"')
+    const NETS_TO_ZERO = '\n#VER A 2 20260305 "Systemverifikat"\n{\n#TRANS 0099 {} 50.00\n#TRANS 0099 {} -50.00\n}'
+    const CARRIES_AN_AMOUNT = '\n#VER A 2 20260305 "Kostnad"\n{\n#TRANS 0099 {} 50.00\n#TRANS 1930 {} -50.00\n}'
+
+    it('does not stop the import when it nets to zero in its verifikat', async () => {
+      const content = FORTNOX + NETS_TO_ZERO
+      const dryRun = await submit('?dry_run=true', undefined, {}, content)
+      expect(dryRun.status).toBe(200)
+      expect((await dryRun.json()).data.preview.validation.warnings)
+        .toContain('Verifikation A2 bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.')
+      expectNothingStarted()
+
+      expect((await submit('', undefined, {}, content)).status).toBe(202)
+      expect(submitSIEJobMock).toHaveBeenCalledTimes(1)
+      const mappings = submitSIEJobMock.mock.calls[0][4] as Array<{ sourceAccount: string; targetAccount: string }>
+      expect(mappings.map((m) => [m.sourceAccount, m.targetAccount]).sort()).toEqual([['0099', ''], ['1930', '1930'], ['3001', '3001']])
+    })
+
+    it('shows the verifikat it leaves out, and why, and adds no adjustment for it', async () => {
+      const res = await submit('?dry_run=true&include=lines', undefined, {}, FORTNOX + '\n#UB 0 1930 100.00\n#RES 0 3001 -100.00' + NETS_TO_ZERO)
+      const { preview } = (await res.json()).data
+      expect(preview.voucher_counts).toEqual({ to_add: 1, skipped: 1, generated: 0 })
+      expect(preview.vouchers.map((v: Record<string, unknown>) => [v.source_voucher, v.would_add, v.skip_reason]))
+        .toEqual([['A1', true, null], ['A2', false, 'unmapped']])
+    })
+
+    it('stops it when the account carries an amount, and names the account and the verifikat', async () => {
+      const res = await submit('?dry_run=true', undefined, {}, FORTNOX + CARRIES_AN_AMOUNT)
+      expect(res.status).toBe(400)
+      const { error } = await res.json()
+      expect(error.code).toBe('SIE_IMPORT_UNMAPPED_ACCOUNTS')
+      expect(error.message).toContain('0099 Systemkonto (1 verifikation, till exempel A2)')
+      expect(error.details).toMatchObject({
+        accounts_without_target: [{ account: '0099', name: 'Systemkonto', vouchers: 1, first_voucher: 'A2', opening_balance: 0 }],
+        accounts_without_target_count: 1,
+      })
+      expectNothingStarted()
+    })
+  })
+
   it('says that a replacement cannot be previewed instead of previewing something else', async () => {
     const res = await submit('?dry_run=true', { onExistingPeriod: 'replace', supersedesImportId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' })
     expect(res.status).toBe(400)

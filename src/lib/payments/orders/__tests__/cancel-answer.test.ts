@@ -137,6 +137,28 @@ describe('a cancel the bank does not confirm', () => {
     )
   })
 
+  it.each([
+    ['did not confirm it', NOT_CONFIRMED],
+    ['refused it with an error', new PaymentProviderError('refused', 'RESOURCE_BLOCKED', false, 422)],
+  ])('is on record before the answer when it could not be written before the bank was asked, and the bank %s', async (_name, answer) => {
+    let writes = 0
+    db.setTable('payment_order_events', (chain) => {
+      const written = chain.some(({ method }) => method === 'insert')
+      return written && ++writes <= 2 ? { data: null, error: { message: 'connection lost' } } : { data: null }
+    })
+    const order = waitingOrder('o1', 1, { status: 'awaiting_signature' })
+    registerPaymentInitiationProvider(
+      fakeProvider({ cancelPayment: answer instanceof Error ? vi.fn().mockRejectedValue(answer) : vi.fn().mockResolvedValue(answer), getPaymentState: vi.fn().mockResolvedValue(RCVD) }),
+    )
+    db.setTable('payment_orders', { data: [order] })
+
+    await cancelPaymentOrder(ctx, { orderId: 'o1' })
+
+    const inserts = db.findCalls('payment_order_events', 'insert').map(([rows]) => rows as Array<Record<string, unknown>>)
+    // On its own, before the answer: two rows of one write share their time.
+    expect(inserts.map((rows) => rows.map((e) => e.event_type))).toEqual([['cancel_requested'], ['cancel_requested'], ['cancel_requested'], ['error']])
+  })
+
   it('a payment the bank rejected closes as rejected, not as cancelled', async () => {
     const order = waitingOrder('o1', 1, { status: 'submitted' })
     const outcome = await cancelAnswered(order, NOT_CONFIRMED, undefined, {

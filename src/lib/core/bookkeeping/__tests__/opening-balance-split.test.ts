@@ -261,8 +261,9 @@ describe('fetchObjectClosingBalances', () => {
         dimensions: [{ data: [{ sie_dim_no: 6 }] }],
         'rpc:compute_object_closing_balances': [{ data: closing }],
         fiscal_periods: [{ data: { period_start: '2026-01-01', opening_balance_entry_id: null } }],
-        journal_entries: [{ data: [{ id: 'ib-2026' }] }],
-        journal_entry_lines: [{ data: lines }],
+        // The verifikat is found, read as booked in the year, and found again by the reports.
+        journal_entries: Array.from({ length: 3 }, () => ({ data: [{ id: 'ib-2026' }] })),
+        journal_entry_lines: Array.from({ length: 3 }, () => ({ data: lines })),
         'rpc:compute_prior_opening_balances': [prior, prior],
       })
     }
