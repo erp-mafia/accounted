@@ -41,6 +41,11 @@ The first stable release of the public REST API. Six phases of development cover
 - **Docs: \`status\` can be \`reversed\` on both endpoints.** They always answered it, and \`GET /journal-entries\` now takes it as a filter too.
 - Additive; the API version date is unchanged.
 
+### Reconciliation: the balance is the balance sheet's (2026-12)
+
+- **Changed: \`gl_1930_balance\` and \`gl_1930_opening_balance\` on \`GET /reconciliation/bank/status\`** (2026-12-30). On an account in SEK the balance is now what the balance sheet shows on \`date_to\`. It could differ when the opening balance of a year had been corrected or cancelled, or left the account out, and a window that started inside a year answered what the window moved as the balance. \`gl_1930_opening_balance\` for such a window is what stood on the account the day before, where it was 0. \`gl_1930_period_movement\`, \`difference\`, \`unexplained_difference\`, \`is_reconciled\` and the counts are as before.
+- The API version date is unchanged.
+
 ### Reconciliation: a skattekonto kept outside the books can be read (2026-12)
 
 - **Changed: \`GET /reconciliation/accounts/skattekonto/items\` answers the rows of an enskild firma that keeps its skattekonto outside the books** (2026-12-27). It answered \`404\`. The rows are there to read, for example to see whether a payment to Skatteverket has arrived: \`outside_books\` is present, \`actions\` is empty on every row, no row has a \`proposal\`, and each bucket lists its newest rows first. No row is open work, also in the bucket \`unmatched_external\`: do not book, link or ignore them. \`outside_books.fetched_at\` is when Skatteverket was last read, \`null\` when the rows come from an imported statement. The account is still not in \`GET /reconciliation/accounts\`, and booking, linking and sign-off refuse as before. The MCP tool \`gnubok_list_reconciliation_items\` answers the same. For every other company nothing changes, and the API version date is unchanged.

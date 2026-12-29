@@ -935,7 +935,8 @@ export async function getSkattekontoReconciliationStatus(
       ? roundOre(sum + Number(r.belopp_skatteverket))
       : sum
   }, 0)
-  const ledgerBefore = roundOre(ledgerBeforeByDate + (ledgerBalance - sinceFloorBalance) - linkedBeforeStart)
+  const openedBeyondFloor = roundOre(ledgerBalance - sinceFloorBalance)
+  const ledgerBefore = roundOre(ledgerBeforeByDate + openedBeyondFloor - linkedBeforeStart)
 
   const liveLinkedEntryIds = new Set<string>()
   // What the live links explain of each verifikat: the rows' sum and count.
@@ -1358,12 +1359,15 @@ export async function getSkattekontoReconciliationStatus(
   }
 
   // Open rows the ledger already holds through open verifikat (see
-  // findLedgerCoverPoint).
+  // findLedgerCoverPoint). Asked of the lines since the floor, as the rows and
+  // the verifikat are: what the balance sheet opened on besides them says
+  // nothing about whether a verifikat holds a row, and must not make a held
+  // row bookable.
   const coverPoint = findLedgerCoverPoint({
     openEvents,
     openEntries: openEntries.map((e) => ({ id: e.head.id, date: e.head.entry_date, amount: e.amount })),
     ignoredEvents,
-    openingDifference,
+    openingDifference: openingDifference === null ? null : roundOre(openingDifference + openedBeyondFloor),
   })
   let cover: SkattekontoLedgerCover | null = null
   if (coverPoint) {
