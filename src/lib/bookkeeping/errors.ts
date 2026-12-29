@@ -1501,6 +1501,9 @@ export type BookkeepingOperation =
   // link to the draft could not be written, so nothing was posted.
   | 'record_business_event'
   | 'link_business_event'
+  // The adjustment of a vacation year close, stored on its closure once it is
+  // posted (lib/salary/semesterberedning.ts).
+  | 'link_vacation_year_closure'
   // Reads before a write whose failure is not "not found" (engine.ts): the
   // open period for a date, the period an entry names, the draft an edit
   // loads and the verifikat a storno reverses.
@@ -1522,6 +1525,8 @@ export class BookkeepingDatabaseError extends Error {
     public readonly pgCode?: string,
     /** The verifikat that is posted all the same: what failed came after it. */
     public readonly postedEntryId?: string,
+    /** Its voucher ("A7"), when it is known: the answer's sentence names it. */
+    public readonly postedVoucher?: string,
   ) {
     super(cause ? `Database operation "${operation}" failed: ${cause}` : `Database operation "${operation}" failed`)
     this.name = 'BookkeepingDatabaseError'
@@ -2285,12 +2290,20 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
     // A refusal the database raised on purpose answers with its code's
     // registry status: 409 for a conflict or the bank-booking guard, 400 for
     // a lock (PERIOD_LOCKED, as the doors that check the lock first answer).
+    // For a verifikat that stands, the sentence goes with it in both
+    // languages: a page names the voucher in it before it has the registry.
+    const posted = err.postedEntryId ? getErrorEntry(err.code) : undefined
     return NextResponse.json(
       {
         error: {
           code: err.code,
-          message: err.message,
-          details: { operation: err.operation, ...(err.postedEntryId ? { journal_entry_id: err.postedEntryId } : {}) },
+          message: posted?.message_sv ?? err.message,
+          ...(posted ? { message_en: posted.message_en } : {}),
+          details: {
+            operation: err.operation,
+            ...(err.postedEntryId ? { journal_entry_id: err.postedEntryId } : {}),
+            ...(err.postedVoucher ? { voucher: err.postedVoucher } : {}),
+          },
         },
       },
       { status: err.code === BOOKKEEPING_DATABASE_ERROR ? 500 : (getErrorEntry(err.code)?.httpStatus ?? 409) }

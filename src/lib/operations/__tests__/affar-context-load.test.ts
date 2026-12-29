@@ -476,7 +476,7 @@ describe('loadAffarContext', () => {
 
     it('offers the company card no bank feed brings rows in for, first when the receipt was paid with it', async () => {
       vi.mocked(readInboxBankMatch).mockResolvedValue(null)
-      vi.mocked(readInkorgPaymentAccounts).mockResolvedValue([{ id: 'card', name: 'Företagskort', ledger_account: '1931', kind: 'card', card_last4: ['3667'] }])
+      vi.mocked(readInkorgPaymentAccounts).mockResolvedValue([{ id: 'card', name: 'Företagskort', ledger_account: '1931', kind: 'card', card_last4: ['3667'], own_cards_only: true }])
       const ctx = await load(db({ invoice_inbox_items: { data: itemRow({ bank_match_transaction_id: null }) } }).client, { inboxItemId: ITEM })
       expect(ctx!.state).toMatchObject({ inkorg: { question: 'who_paid', actions: ['paid_from_account', 'match_purchase', 'expense'] } })
     })

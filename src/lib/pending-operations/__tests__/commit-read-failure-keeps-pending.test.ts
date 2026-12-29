@@ -280,6 +280,21 @@ describe('commitPendingOperation: a failed read keeps the proposal pending', () 
     expect(postingPortCalls).not.toHaveBeenCalled()
   })
 
+  it('ignore_transaction (a skattekonto row): the write, which the same approval can make again', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    const rowId = '22222222-2222-4222-8222-222222222222'
+    enqueue({ data: { id: 'op-1' } }) // CAS claim pending -> committing
+    enqueue({ data: { id: rowId, journal_entry_id: null, is_ignored: false, status: 'booked' } })
+    enqueue({ data: null, error: TIMEOUT }) // the write fails
+    enqueue({ data: null }) // dispatcher: back to pending
+    const op = makePendingOp('ignore_transaction', { skattekonto_transaction_id: rowId })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result).toMatchObject({ status: 'failed', code: 'TRANSIENT_ERROR', operation_status: 'pending' })
+    expect(findCalls('pending_operations', 'update').at(-1)).toEqual([{ status: 'pending' }])
+  })
+
   it('a sign-off the rules refuse still ends the proposal, with their code', async () => {
     const { supabase, enqueue, calls } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' } }) // CAS claim pending -> committing

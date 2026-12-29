@@ -36,6 +36,7 @@ import {
   getEffectiveObjectOpeningBalances,
   getEffectiveOpeningBalances,
   isBalanceSheetAccount,
+  MAX_HELD_NUMBERS,
   OPENING_BALANCE_DESCRIPTION_RE,
   SHARE_CAPITAL_DESCRIPTION_RE,
 } from './sie-parser'
@@ -1129,8 +1130,10 @@ export function prepareSIEVouchers(
       continue
     }
 
-    // Fix 3: Separate empty (0 lines) from single-line vouchers
-    if (lines.length === 0) {
+    // Fix 3: Separate empty (0 lines) from single-line vouchers. A row or more
+    // that all round to 0 öre (0.004 against -0.004) are no amount either: the writer
+    // refuses a verifikat of 0, and stopped the import at that chunk.
+    if (lines.every((line) => line.debit_amount === 0 && line.credit_amount === 0)) {
       results.skippedDetails.push({
         voucherId,
         date: voucherDate,
@@ -1214,7 +1217,10 @@ export function prepareSIEVouchers(
       }
     }
 
-    const held = pendingGaps[resolvedSeries]
+    // More than the writer takes is not held at all: the voucher follows the
+    // one before it, as the preview says (jumpsTooWideToHold).
+    const pending = pendingGaps[resolvedSeries]
+    const held = pending && pending.count <= MAX_HELD_NUMBERS ? pending : undefined
     delete pendingGaps[resolvedSeries]
 
     preparedVouchers.push({

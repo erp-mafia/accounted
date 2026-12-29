@@ -43,17 +43,29 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **New: \`invoice_logo_size\` in the company settings** (2026-12-29). \`GET /settings\` returns it and \`PATCH /settings\` takes \`small\`, \`standard\` or \`large\`. It sets how large the company logo is on the PDF of invoices, credit notes, quotes, proformas, order confirmations and delivery notes. The logo is scaled to fit, never cropped. Default \`standard\`, the size it has always had. Additive; the API version date is unchanged.
 
+### Cash accounts: a bank account can carry card numbers (2026-12)
+
+- **New: \`card_last4\` on \`PATCH /cash-accounts/{id}\`** (2026-12-29): the last four digits of the cards that pay from the account, on a bank account (1920-1999) or a company card. The list replaces the one before, \`null\` clears it, and it is owner/admin only. A receipt that shows one of them, and that no bank row pays, is offered to be booked against the account. \`card_last4\` in the responses can now be set on a bank account too. Additive; the API version date is unchanged.
+
 ### Invoices: a self-billed invoice lists the document on its own verifikat (2026-12)
 
 - **Changed: \`GET /invoices/{id}/underlag\` of a received self-billed invoice also lists what sits on the verifikat its registration posted** (2026-12-29), first and without a link. It answered only linked documents, so the customer's PDF was missing. The new field \`on_registration_voucher\` is \`true\` on such a row; its \`attached_at\` is when it was linked, or when it reached the archive if it never was. \`DELETE /invoices/{id}/underlag/{documentId}\` removes a link and leaves the document on its verifikat, so the row stays. Additive; the API version date is unchanged.
 
 ### Currency revaluation: a closing rate that is not out yet (2026-12)
 
-- **Changed: \`POST /fiscal-periods/{id}/currency-revaluation\` fails its operation with \`FX_CLOSING_RATE_UNAVAILABLE\` while Riksbanken has not published the closing date's rate** (2026-12-29), and \`error.details.missingRates\` names each currency and date. It booked the latest earlier rate. Nothing is posted: run it again once the rate is out. A weekend or a holiday takes the rate of the last Swedish bank day before it, as before. The MCP tool \`gnubok_run_currency_revaluation\` is refused the same way when it is approved, which uses the proposal up: stage it again once the rate is out. The API version date is unchanged.
+- **Changed: \`POST /fiscal-periods/{id}/currency-revaluation\` fails its operation with \`FX_CLOSING_RATE_UNAVAILABLE\` while Riksbanken has not published the closing date's rate** (2026-12-29), and \`error.details.missingRates\` names each currency and date. It booked the latest earlier rate. A \`POST /fiscal-periods/{id}/year-end\` that fails for the same reason keeps \`YEAR_END_FAILED\` and names them there too. Nothing is posted: run it again once the rate is out. A weekend or a holiday takes the rate of the last Swedish bank day before it, as before. The MCP tool \`gnubok_run_currency_revaluation\` is refused the same way when it is approved, which uses the proposal up: stage it again once the rate is out. The API version date is unchanged.
+
+### Invoices received: a date a few days ahead takes the latest known rate (2026-12)
+
+- **Changed: \`POST /supplier-invoices\` without \`exchange_rate\`, and \`POST /invoices\` with \`is_self_billed\`, take Riksbanken's latest known rate for an \`invoice_date\` up to a week ahead** (2026-12-29), as an invoice of your own does; so does \`POST /inbox-items/{id}/convert\`. When that rate was more than seven days older than the invoice date, as over a long holiday, they answered \`400\` (\`SI_FX_RATE_MISSING\`, \`VALIDATION_ERROR\`). An \`invoice_date\` further ahead still does while it has no rate. The API version date is unchanged.
 
 ### Payroll: a recalled approval is calculated again (2026-12)
 
 - **Changed: \`POST /salary-runs/{id}/unapprove\` also clears the calculation** (2026-12-29). What the run reads, such as the employee's card, can have changed while it was approved, and it could be approved again with the figures from before. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` until the run is calculated again: \`:revert\`, \`:calculate\`, then \`:approve\`. Until then its payslips show the amounts of the previous calculation, with \`calculation_breakdown\` null. The MCP tool \`gnubok_unapprove_salary_run\` does the same. The API version date is unchanged.
+
+### Bank rows and verifikat: more than half the VAT on a leased or hired passenger car is a warning (2026-12)
+
+- **New: the warning \`PERSONBIL_VAT_ABOVE_HALF\` in \`meta.warnings\`** (2026-12-29) of \`POST /transactions/{id}/categorize\`, \`POST /transactions/bulk-book\` and \`POST /journal-entries/{id}/commit\`, in \`warnings\` of the row in \`POST /transactions/batch-categorize\`, and in \`warnings\` of \`POST /journal-entries/{id}/correct\`: the verifikat deducts more than half the VAT on leasing or hire of a passenger car (5615, 5820), of which at most half is deductible (ML 13 kap. 22 §) unless an exception holds. The dry run says it too. It is booked all the same: show the person the text. Reverse charge is not judged. The proposal an agent stages for a bank row, a samlingsverifikat or a correction with \`gnubok_correct_entry\` carries the text to the one who approves it. Additive; the API version date is unchanged.
 
 ### Journal entries: the number a verifikat had before the move (2026-12)
 
@@ -65,6 +77,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **New: \`foreign_social_insurance_from\` and \`foreign_social_insurance_to\` on \`POST /employees\` and \`PATCH /employees/{id}\`** (2026-12-29). The first and last day of the A1 certificate of somebody who works in Sweden and is insured in another EU or EEA country or Switzerland. An employee has both dates or neither: a request that would leave one without the other answers \`400\`, so a \`PATCH\` with only the end date renews a stored certificate, and \`null\` on both removes it. Pay for days it covers has no arbetsgivaravgifter and ordinary skatteavdrag, and the AGI declares it in ruta 131. The payslip's \`avgifter_category\` is then \`foreign_social_insurance\`, a new value. A payslip that also pays for time the certificate does not cover (a month covered in part, late hours or semesterersättning from before it) carries avgifter in full, and \`:calculate\` warns. Employee responses do not return the dates.
 - **New: \`a1_certificate_expired\` and \`a1_certificate_partly\` among the warnings of \`GET /salary-runs/{id}/review\`** (2026-12-29), neither blocking. Additive; the API version date is unchanged.
+
+### Reconciliation: a pair skipped because the database did not answer (2026-12)
+
+- **New code in \`skipped[]\` of \`POST /reconciliation/accounts/{accountKey}/links\`: \`TRANSIENT_ERROR\`** (2026-12-30): the database did not answer in time, so the same pair can be sent again, with a new \`Idempotency-Key\`. It was \`LINK_RACE\` or \`UNKNOWN\`, with the database's own text in \`message\`. The API version date is unchanged.
 
 ### Reconciliation: a skattekonto kept outside the books can be read (2026-12)
 
@@ -88,6 +104,7 @@ The first stable release of the public REST API. Six phases of development cover
 ### Invoices: part of an invoice with öresavrundning can be credited (2026-12)
 
 - **New: \`POST /invoices/{id}/credit\` with \`lines\` takes an invoice whose verifikat booked an öresavrundning** (2026-12-29). It answered \`400 INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED\` with \`details.reason\` \`ore_rounding_booked\`, a reason that no longer exists. The rows are credited to the öre with their own VAT, and the öresavrundning stays with what is left of the invoice. A payment of the rest, \`remaining_amount\` to the öre, clears it. When the rest is credited instead, the partial credit that credits the last of the invoice takes it back: \`credited_ore_rounding\` on that credit note (also on \`GET /invoices/{id}\`, \`null\` on any other document), counted in its \`amount_to_pay\` and \`ore_rounding_amount\`. 999.75 invoiced as 1000 and credited by 299.93 and 699.82 gives \`amount_to_pay\` -299.93 and -700.07. Additive; the API version date is unchanged.
+- **Changed: a credit note of the whole of a paid invoice gives back what was paid** (2026-12-29). 999.75 invoiced as 1000 and paid with 999.75 is credited with \`amount_to_pay\` -999.75; it was -1000. An invoice that asked for 687.50 and was paid with 688 is credited with -688; it was -687.50 beside a verifikat of 688. The credit note states the difference in \`credited_ore_rounding\`, 0 when there is none. When the payment does not settle what it left (a fee, an overpayment that was kept, an invoice paid before it came to Accounted), the credit note is as before and \`credited_ore_rounding\` is \`null\`. So is the credit note of an unpaid invoice, of one with a ROT/RUT deduction and of one in a foreign currency, and every issued credit note.
 
 ### Invoices: the exchange rate is read again when a draft is issued (2026-12)
 
@@ -102,6 +119,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Transactions: a supplier match asks when the bank names another payment on the row (2026-12)
 
 - **Behaviour change: \`POST /transactions/{id}/match-supplier-invoice\` and a supplier batch on \`POST /transactions/{id}/match-batch\` answer \`409 BANK_ROW_NAMES_OTHER_PAYMENT\` for a transaction that carries the id of another payment made through Betala via banken** (2026-12-26), on a dry run too. Booked on the invoice in the request, that payment's own invoice stayed open and could be paid again. \`details\` names the payment (\`payment_order_id\`, \`purpose\`, \`supplier_invoice_id\`, \`supplier_invoice_number\`, \`amount\`, \`currency\`, \`requested_execution_date\`). Match the transaction to that invoice, or, when a person knows the bank is wrong, resend with the new optional field \`expected_payment_order_id\` set to \`details.payment_order_id\`; \`force\` does not answer for it. The MCP tool \`gnubok_match_batch_allocate\` takes the same field.
+
+### Expense claims: one whose verifikat is reversed is not paid out (2026-12)
+
+- **Changed: a payout of an expense claim whose own verifikat is reversed answers \`404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND\`** (2026-12-29), on a dry run too. The storno took the debt back, so nothing is owed on the claim, and the payout left the debt account in debit. It holds for a payout, for a bank row booked as one and for putting an employee's open claims on a payslip; paying a claim through the bank and marking it paid by a booked voucher already answered so. Remove the claim, and register it again if the cost should be in the books. The API version date is unchanged.
 
 ### Expense claims: a line on the claim's own account is named (2026-12)
 
@@ -192,7 +213,7 @@ The first stable release of the public REST API. Six phases of development cover
 ### Approvals: an operation that fails says why (2026-12)
 
 - **Changed: \`POST /pending-operations/{id}/approve\` answers an operation that fails with the code of its cause** (2026-12-29), for example \`409 SALARY_RUN_STORNO_BOOKED\`, with \`message\`, \`message_en\`, \`recovery_hint\` and the facts in \`details.data\`. It answered \`PENDING_OPERATION_COMMIT_FAILED\` and an English text that could be the database's own. A failure without a code still answers \`PENDING_OPERATION_COMMIT_FAILED\`. \`details.pending_operation.result\` keeps the same: the text (\`error\`, or \`reason\` beside \`auto_rejected: true\`), \`error_code\` and \`details\`. The MCP tool \`gnubok_approve_pending_operation\` answers them as \`error\`, \`error_code\` and \`data\`, and for several operations at once as \`error\`, \`message_en\`, \`remediation\` and \`error_code\` on each. The API version date is unchanged.
-- **New code: \`409 VOUCHER_POSTED_THEN_FAILED\`** (2026-12-29), with \`details.journal_entry_id\`: the verifikat is posted, but the call could not finish, as when the verifikat of an asset disposal could not be read back. It answered \`500 BOOKKEEPING_DATABASE_ERROR\`, which said to try again. An approval that meets it ends as \`failed_partial\`: \`500 PENDING_OPERATION_COMMIT_FAILED\` with \`details.commit_error_code\` \`partial_commit\`, and the verifikat in \`details.data.posted_ids\` (\`posted_ids\` from the MCP tool when several are approved at once). The API version date is unchanged.
+- **New code: \`409 VOUCHER_POSTED_THEN_FAILED\`** (2026-12-29), with \`details.journal_entry_id\`: the verifikat is posted, but the call could not finish, as when the verifikat of an asset disposal could not be read back. It answered \`500 BOOKKEEPING_DATABASE_ERROR\`, which said to try again. \`details.voucher\` is its number when it is known. \`POST /salary/vacation-year-close\` answers it too when the adjustment is posted but could not be stored on the closure; that was \`500 VACATION_CLOSE_ADJUSTMENT_FAILED\`, which said to book it by hand. An approval that meets it ends as \`failed_partial\`: \`500 PENDING_OPERATION_COMMIT_FAILED\` with \`details.commit_error_code\` \`partial_commit\`, and the verifikat in \`details.data.posted_ids\` (\`posted_ids\` from the MCP tool when several are approved at once). The API version date is unchanged.
 
 ### Year-end: a year with nothing to close says why (2026-12)
 
@@ -401,7 +422,8 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Inbox: a file is what its content shows (2026-12)
 
-- **Behaviour change: \`POST /inbox-items\` takes a PDF, JPEG, PNG, HEIC or WebP by its content, whatever type it is sent as** (2026-12-29). A JPEG sent as \`application/pdf\` answered \`400 DOC_UPLOAD_INVALID_CONTENT\`, and a PDF sent as \`image/pdf\` or \`application/octet-stream\` \`400 INBOX_UPLOAD_UNSUPPORTED_TYPE\`. Both are now filed, and the document's \`mime_type\` is what the content shows. A file whose content is none of the types is still refused. \`POST /documents\` stores a JPEG sent as \`application/pdf\` the same way; the types it can be sent as are unchanged.
+- **Behaviour change: \`POST /inbox-items\` takes a PDF, JPEG, PNG, HEIC or WebP by its content, whatever type it is sent as** (2026-12-29). A JPEG sent as \`application/pdf\` answered \`400 DOC_UPLOAD_INVALID_CONTENT\`, and a PDF sent as \`image/pdf\` or \`application/octet-stream\` \`400 INBOX_UPLOAD_UNSUPPORTED_TYPE\`. Both are now filed, and the document's \`mime_type\` is what the content shows. A file whose content is none of the types is still refused.
+- **Behaviour change: \`POST /documents\` and the MCP upload tools take a PDF or a picture by its content too** (2026-12-29). A PDF sent as \`image/pdf\` or \`application/octet-stream\`, a photo sent as \`image/jpg\` and a file sent without a type answered \`400 DOC_UPLOAD_UNSUPPORTED_TYPE\`. They are now stored, and \`mime_type\` is what the content shows. On \`POST /documents\` any other file sent without a type is read by its extension. The types that are taken are unchanged, and a file whose content is none of them is still refused. The API version date is unchanged.
 - **New reason \`unreadable_content\` on \`GET /inbox-items/inbound-mail\`** (2026-12-29): an attachment whose content is no PDF and no picture is \`rejected\` with it. It was \`failed\` before, which says that the mail can be sent again, and the same file was refused again. The API version date is unchanged.
 
 ### Inbox mail: an SIE file becomes a proposal (2026-12)

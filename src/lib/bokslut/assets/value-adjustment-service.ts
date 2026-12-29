@@ -30,7 +30,7 @@ import type { BusinessEventDraft } from '@/lib/posting/types'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ensureCompanyImpairmentAccount } from './asset-chart-accounts'
-import { AssetAlreadyDisposedError, AssetNotFoundError, getAsset } from './asset-service'
+import { AssetAlreadyDisposedError, AssetNotFoundError, getAsset, getAssetAfterPosting } from './asset-service'
 import { depreciationStartOf, isLand, plainAssetUnit, usesUnitEngine } from './asset-units'
 import {
   activeComponentsOf,
@@ -490,7 +490,7 @@ export async function postValueAdjustment(
     ],
   })
   return {
-    asset: (await getAsset(supabase, companyId, assetId)) ?? preview.asset,
+    asset: await getAssetAfterPosting(supabase, companyId, assetId, preview.asset),
     entry,
     preview,
   }

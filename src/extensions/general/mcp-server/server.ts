@@ -460,7 +460,7 @@ import { emailSendRefusal, issueStandingRefusal, type IssueRefusal } from '@/lib
 import { creditNoteEmailRefusal, readCreditNoteEmailOriginal } from '@/lib/invoices/credit-note-email'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { checkInvoiceMailboxSend } from '@/lib/invoices/digital-mailbox-send'
-import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
+import { invoiceAmountToPayFields, withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
 import { withPaymentReference, type PaymentReferenceRow } from '@/lib/invoices/payment-reference-fields'
 import { withInvoiceReminders } from '@/lib/invoices/reminder-fields'
 import { withInvoiceReadFields } from '@/lib/invoices/read-fields'
@@ -910,7 +910,7 @@ import {
 import { resolveInvoicePdfSource, type InvoicePdfDelivery } from '@/lib/invoices/invoice-pdf-source'
 import { renderStoredInvoicePdf } from '@/lib/invoices/stored-invoice-pdf'
 import { documentUploadLimits } from './document-upload-limits'
-import { refuseBrokenPdf } from './broken-pdf'
+import { calledUploadType, refuseCalledNoUnderlag, refuseNoUnderlag } from './document-upload-type'
 import { SIE_LIMITS } from '@/lib/import/sie-job-contract'
 import { apiKeyArrivalActor, readInboxItemArrivals, recordDocumentArrival, type ArrivalActor } from '@/lib/intake/arrivals'
 import { DOCUMENT_DETAIL_PARTS, parseDocumentDetailParts, readDocumentDetail } from '@/lib/documents/read/document-detail'
@@ -1006,6 +1006,7 @@ import {
   type DeductionBuyerInput,
 } from '@/lib/invoices/deduction-buyers-stored'
 import { resolveSelfBilledSaleDraft } from '@/lib/invoices/self-billed-sale'
+import { checkSelfBilledDocument, type SelfBilledDocument } from '@/lib/invoices/self-billed-document-attach'
 import { CreateSelfBilledInvoiceParamsSchema, selfBilledInvoiceFailure } from '@/lib/pending-operations/schemas/create-self-billed-invoice'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { getUserCompanies } from '@/lib/company/context'
@@ -1022,6 +1023,7 @@ import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-q
 import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES, AMOUNT_ONLY_LINE_MESSAGES_SV } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
+import { refuseOnPayingAccount } from '@/lib/operations/inbox-paying-account'
 import { stagedTitle, mapTitleText, joinTitleValues, type StagedTitle } from '@/lib/pending-operations/staged-title'
 import { PROPOSALS_PLACE } from '@/lib/pending-operations/proposals-place'
 import { titleI18nColumn, writeWithTitleMessage } from '@/lib/pending-operations/staged-title-column'
@@ -2262,6 +2264,7 @@ function reverseChargeBasisSummary(
   }
 }
 
+/** What the upload tools' schemas offer. What they take is in document-upload-type.ts. */
 const MCP_DOCUMENT_MIME_TYPES = [
   'application/pdf',
   'image/jpeg',
@@ -2269,8 +2272,6 @@ const MCP_DOCUMENT_MIME_TYPES = [
   'image/heic',
   'image/webp',
 ] as const
-
-const MCP_DOCUMENT_MIME_TYPE_SET = new Set<string>(MCP_DOCUMENT_MIME_TYPES)
 
 /**
  * The file name an upload tool was called with. Hosts do not reliably enforce
@@ -2283,42 +2284,6 @@ function requireMcpFileName(value: unknown): string {
     throw codedError('VALIDATION_ERROR', 'file_name is required: the file name with its extension, for example "faktura.pdf".')
   }
   return value
-}
-
-function resolveMcpDocumentMimeType(fileName: string, requestedMimeType: unknown): string {
-  let mimeType = typeof requestedMimeType === 'string' ? requestedMimeType : undefined
-  if (!mimeType) {
-    const extension = fileName.split('.').pop()?.toLowerCase()
-    const mimeMap: Record<string, string> = {
-      pdf: 'application/pdf',
-      jpg: 'image/jpeg',
-      jpeg: 'image/jpeg',
-      png: 'image/png',
-      heic: 'image/heic',
-      webp: 'image/webp',
-    }
-    mimeType = extension ? mimeMap[extension] : undefined
-    if (!mimeType) throw unsupportedDocumentType(`Cannot infer MIME type from extension: .${extension}. Allowed: PDF, JPEG, PNG, HEIC, WebP`)
-  }
-  if (!MCP_DOCUMENT_MIME_TYPE_SET.has(mimeType)) {
-    throw unsupportedDocumentType(`Unsupported file type: ${mimeType}. Allowed: PDF, JPEG, PNG, HEIC, WebP`)
-  }
-  return mimeType
-}
-
-/**
- * The upload tools archive underlag, a PDF or an image. A CSV, Excel, text or
- * Markdown file was a plain Error, so the agent read UNKNOWN_ERROR, "Något
- * gick fel. Försök igen." (22 calls in 30 days), for a file no retry makes
- * one. The inbox upload route's code, with where such a file goes instead.
- */
-function unsupportedDocumentType(messageEn: string): Error {
-  return codedRefusal('DOC_UPLOAD_UNSUPPORTED_TYPE', messageEn, {
-    description:
-      'Send the underlag as a PDF or an image (a text or spreadsheet underlag printed to PDF). A bank statement file ' +
-      '(CSV, Excel) is no underlag: send its rows with gnubok_create_transactions, or the user imports it in Accounted ' +
-      'under Importera bankfil (/import?mode=bank). A SIE file goes to gnubok_create_sie_upload.',
-  })
 }
 
 /**
@@ -3005,6 +2970,13 @@ interface StageOptions {
   /** Replay the stored proposal's reviewed fields, even when a new calculation differs. */
   replayStoredPreview?: boolean
   /**
+   * Why this proposal cannot be staged now, where the proposal's own approval
+   * may be the cause (its document sits on the verifikat it posted). A retry
+   * with the first call's key still gets the first answer; every other call,
+   * a dry run included, throws this and stages nothing.
+   */
+  refusal?: Error
+  /**
    * ISO yyyy-MM-dd date used to look up period_status before staging. When
    * provided, the response includes a `period_status` envelope so agents and
    * widgets can detect locked/closed periods without a round-trip. Failure to
@@ -3347,6 +3319,7 @@ async function stagePendingOperation(
 
   // ── Dry-run path: skip both the cache and the insert. Return the preview
   //    so the agent sees exactly what would happen without committing.
+  if (options.dryRun && options.refusal) throw options.refusal
   if (options.dryRun) {
     return {
       staged: false,
@@ -3393,6 +3366,9 @@ async function stagePendingOperation(
       } as Awaited<ReturnType<typeof stagePendingOperation>>
     }
   }
+
+  // Not a replay, so what the caller found stands.
+  if (options.refusal) throw options.refusal
 
   // ── The same proposal for the same bank rows is still pending (a retry
   //    without idempotency_key): answer with that operation, as a keyed
@@ -4239,6 +4215,37 @@ async function documentIdsForInboxItems(
     }
   }
   return held
+}
+
+/**
+ * The document a received self-billed invoice is staged with, under the rule
+ * its approval asks again (self-billed-document-attach.ts). An inbox item id
+ * where the document id belongs: the document it holds. One a verifikat holds
+ * comes back with its refusal, for stage() to throw: the verifikat may be the
+ * one this very proposal posted, and then a keyed retry is a replay.
+ */
+async function selfBilledDocumentToStage(
+  supabase: SupabaseClient,
+  companyId: string,
+  sentId: string,
+  postsVoucher: boolean,
+): Promise<{ document: SelfBilledDocument; refusal?: Error }> {
+  let check = await checkSelfBilledDocument(supabase, companyId, sentId, { postsVoucher })
+  if (!check.ok && check.code === 'DOC_NOT_FOUND' && isUuid(sentId)) {
+    const held = (await documentIdsForInboxItems(supabase, companyId, [sentId])).get(sentId)
+    if (held) check = await checkSelfBilledDocument(supabase, companyId, held, { postsVoucher })
+  }
+  if (check.ok) return { document: check.document }
+  if (check.code === 'DOC_NOT_FOUND') throw documentNotFound(sentId)
+  return {
+    document: check.document,
+    refusal: codedRefusal(
+      'DOC_LINK_ALREADY_LINKED',
+      `${documentHeldElsewhereReasonEn(check.holder)} Check first that it does not book this sale already. ` +
+        'If it does not, stage the invoice without document_id and, once approved, link a copy to its voucher: ' +
+        'gnubok_link_document_to_voucher with copy: true.',
+    ),
+  }
 }
 
 /**
@@ -12529,7 +12536,7 @@ export const tools: McpTool[] = [
   {
     name: 'gnubok_create_self_billed_invoice',
     title: 'Register a Received Self-Billed Invoice',
-    description: 'Stage a received self-billed invoice issued by your customer on your behalf. Use the customer’s invoice number and actual dates. Approval registers the sale and can post a voucher. There is no send step.',
+    description: 'Stage a received self-billed invoice issued by your customer on your behalf. Use the customer’s invoice number and actual dates. Approval registers the sale, can post a voucher, and attaches document_id. There is no send step.',
     keywords: ['självfaktura', 'självfakturering', 'mottagen självfaktura', 'self-billing'],
     catalogVisibility: 'search',
     inputSchema: {
@@ -12548,7 +12555,7 @@ export const tools: McpTool[] = [
         throw fieldValidationError('Invalid self-billed invoice', zodFieldIssues(parsed.error, raw))
       }
 
-      const input = parsed.data
+      const { document_id: sentDocumentId, ...input } = parsed.data
       const resolved = await resolveSelfBilledSaleDraft(supabase, companyId, input)
       if (!resolved.ok) {
         const { code, message } = selfBilledInvoiceFailure(resolved.failure)
@@ -12559,15 +12566,26 @@ export const tools: McpTool[] = [
         .select('accounting_method').eq('company_id', companyId).maybeSingle()
       const postsOnApproval = requireAccountingMethod(settings) === 'accrual'
       const { draft } = resolved
+      const { document = null, refusal } = sentDocumentId === undefined
+        ? {}
+        : await selfBilledDocumentToStage(supabase, companyId, sentDocumentId, postsOnApproval)
       return stage({
         supabase,
         companyId,
         userId,
         type: 'create_self_billed_invoice',
         title: stagedTitle('create_self_billed_invoice')`Registrera självfaktura ${input.external_invoice_number}: ${draft.customer.name} ${formatAmount(draft.total)} ${input.currency}`,
-        params: input,
+        params: { ...input, ...(document ? { document_id: document.id } : {}) },
         preview: {
           ...input,
+          ...(document
+            ? {
+                document_id: document.id,
+                document_file_name: document.file_name,
+                document_mime_type: document.mime_type,
+                ...(document.id === sentDocumentId ? {} : { resolved_from_inbox_item_id: sentDocumentId }),
+              }
+            : {}),
           customer_name: draft.customer.name,
           items: draft.items,
           subtotal: roundOre(draft.subtotal),
@@ -12581,6 +12599,7 @@ export const tools: McpTool[] = [
         actor,
         dateForPeriodCheck: postsOnApproval ? input.invoice_date : false,
         replayStoredPreview: true,
+        refusal,
         ...stagingOptions({ dry_run, idempotency_key }),
       })
     },
@@ -18159,6 +18178,9 @@ export const tools: McpTool[] = [
           transaction_date: transaction.date,
           invoice_number: invoiceNumberOf(invoice),
           invoice_total: invoice.total,
+          // What the invoice as issued asks the customer for: under
+          // öresavrundning that, not the total, is what a payment in full reads.
+          amount_to_pay: invoiceAmountToPayFields(invoice as AmountToPayRow, null).amount_to_pay,
           invoice_currency: invoice.currency,
           invoice_date: invoice.invoice_date,
           customer_name: (invoice.customer as Record<string, unknown>)?.name as string,
@@ -20502,9 +20524,7 @@ export const tools: McpTool[] = [
     annotations: ANNOTATIONS_STAGED_WRITE,
     async execute(args, companyId, userId, supabase) {
       const fileName = requireMcpFileName(args.file_name)
-      // Validation only: reject unsupported types before handing out a signed
-      // URL. The resolved value is re-derived identically at complete time.
-      resolveMcpDocumentMimeType(fileName, args.mime_type)
+      refuseCalledNoUnderlag(fileName, calledUploadType(fileName, args.mime_type))
       const uploadId = crypto.randomUUID()
       const reservation = await createPendingDocumentUpload(
         supabase,
@@ -20615,7 +20635,8 @@ export const tools: McpTool[] = [
         )
       }
       const fileName = requireMcpFileName(givenName ?? reserved?.fileName)
-      const mimeType = resolveMcpDocumentMimeType(fileName, args.mime_type ?? reserved?.mimeType ?? undefined)
+      const called = calledUploadType(fileName, args.mime_type ?? reserved?.mimeType)
+      refuseCalledNoUnderlag(fileName, called)
 
       const completed = await completePendingDocumentUpload(
         supabase,
@@ -20623,12 +20644,12 @@ export const tools: McpTool[] = [
         userId,
         uploadId,
         fileName,
-        mimeType,
+        called,
         undefined,
         // Archive only (crm#1848): nobody reads it for a booking, so the
         // document-extraction extension is told to stand down too ('none', as
         // every upload that already knows its verifikat).
-        { extractionOwner: archiveOnly ? 'none' : 'invoice-inbox', dedupeByContent: true, checkBytes: refuseBrokenPdf },
+        { extractionOwner: archiveOnly ? 'none' : 'invoice-inbox', dedupeByContent: true, checkBytes: refuseNoUnderlag },
       )
       if (completed.document.deduplicated) {
         return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, completed.document.id), docType)))
@@ -20642,7 +20663,7 @@ export const tools: McpTool[] = [
         userId,
         completed.document.id,
         fileName,
-        completed.document.mime_type ?? mimeType,
+        completed.document.mime_type ?? called,
         Buffer.from(completed.buffer),
         uploadId,
       ), docType)))
@@ -20683,7 +20704,6 @@ export const tools: McpTool[] = [
       if (typeof base64Content !== 'string' || base64Content.trim() === '') {
         throw codedError('VALIDATION_ERROR', 'file_content_base64 is required: the file\'s bytes, base64-encoded.')
       }
-      const namedType = resolveMcpDocumentMimeType(fileName, args.mime_type)
       const docType = readUploadDocType(args.doc_type, false)
 
       const buffer = Buffer.from(base64Content, 'base64')
@@ -20692,8 +20712,8 @@ export const tools: McpTool[] = [
       }
 
       const bytes = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
-      const mimeType = receivedFileType(bytes, namedType)
-      await refuseBrokenPdf(bytes, mimeType)
+      const mimeType = receivedFileType(bytes, calledUploadType(fileName, args.mime_type))
+      await refuseNoUnderlag(bytes, mimeType)
 
       // Content dedupe, as gnubok_complete_document_upload: the upload is
       // free-floating (no verifikat named), so the same bytes again are the
@@ -21599,6 +21619,7 @@ export const tools: McpTool[] = [
           currency,
           invoiceDate,
           suppliedRate: typeof rateOverride === 'number' ? rateOverride : null,
+          staged: true,
         })
         if (fx.ok && fx.rate.exchangeRate !== null) {
           exchangeRate = fx.rate.exchangeRate
@@ -27694,7 +27715,7 @@ export const tools: McpTool[] = [
       // bank details, suppliers), which a reports:read key held by a member or
       // viewer must not take away. First, before any read or estimate.
       const denied = await requireCompanyAdmin(
-        { supabase, companyId, userId, log },
+        { supabase, companyId, userId },
         'Bara företagets ägare eller en administratör kan hämta revisionspaketet: det innehåller hela behandlingshistoriken.',
       )
       if (denied) throwOutcomeFailure(denied)
@@ -30774,6 +30795,18 @@ export const tools: McpTool[] = [
             `The amounts are the document's amounts in ${currency}, not SEK: a line carries the document total as kronor. Restage with the lines in SEK (the SEK amount of the bank transaction that paid it), or correct the currency on the inbox item if it is wrong.`,
           )
         }
+        // What was bought on the account that paid it books nothing: refused
+        // by the book-direct route too, and checked again at approval.
+        const onPayingAccount = refuseOnPayingAccount(lines)
+        if (onPayingAccount) {
+          throw Object.assign(
+            codedRefusal(
+              onPayingAccount.code,
+              `Account ${onPayingAccount.details.account} is both debited and credited and nothing but VAT is left, so the purchase itself is not booked. Put the purchase on the account for what was bought and stage again.`,
+            ),
+            { details: onPayingAccount.details },
+          )
+        }
         inboxDocumentId = (inbox.document_id as string | null) ?? null
         inboxReading = (inbox as { extracted_data?: unknown }).extracted_data ?? null
       }
@@ -31126,7 +31159,9 @@ export const tools: McpTool[] = [
         log.warn('correct_entry: reverse-charge basis check failed (continuing)', err as Error)
         return null
       })
-      const warnings = [ownedBy?.hint_sv, vatWarning?.message_sv, basisTwice?.message_sv].filter(
+      // More than half the moms on leasing or hiring a personbil: advice too.
+      const personbilVat = personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+      const warnings = [ownedBy?.hint_sv, vatWarning?.message_sv, basisTwice?.message_sv, personbilVat?.message_sv].filter(
         (w): w is string => !!w,
       )
 
@@ -31205,7 +31240,9 @@ export const tools: McpTool[] = [
         dateForPeriodCheck: stornoTarget.date,
         // The approval card in Att göra shows compliance_warning: the
         // approver reads the double count there too.
-        ...(basisTwice ? { complianceNote: basisTwice.message_sv } : {}),
+        ...(basisTwice || personbilVat
+          ? { complianceNote: [basisTwice?.message_sv, personbilVat?.message_sv].filter(Boolean).join(' ') }
+          : {}),
       })
     },
   },

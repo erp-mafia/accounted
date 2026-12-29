@@ -20,7 +20,7 @@ export interface PaymentToMake {
  * by payee and amount with what speaks for it, said the same way wherever one is
  * signed or put in a payment file (Betala via banken, the sign dialog, a signing
  * link, Skapa betalfil, an agent's proposal) and over the rows on Betalningar.
- * Salaries and supplier invoices each have their own words: one is one
+ * Salaries, supplier invoices and tax payments each have their own words: one is one
  * attention line; several are counted there and named in a quiet list under it,
  * which scrolls when a whole run is in it. Renders nothing without one. A
  * warning only: the person may know that the money has not gone out.
@@ -34,6 +34,7 @@ export function LooksPaidLines({ payments }: { payments: readonly PaymentToMake[
     const date = formatDate(sign.date)
     if (sign.code === 'bank_row') return t('salary_paid_bank_row', { date })
     if (sign.code === 'payment_file') return t('salary_paid_file', { date })
+    if (sign.code === 'same_ocr_bank_row') return t('tax_paid_bank_row', { date })
     // The bank may give a row no text of its own.
     return t('invoice_paid_bank_row', { date, text: sign.text, texted: sign.text ? 'yes' : 'no' })
   }
@@ -41,10 +42,11 @@ export function LooksPaidLines({ payments }: { payments: readonly PaymentToMake[
     if (signs.length === 0) return []
     const reasons = new Intl.ListFormat(locale, { type: 'conjunction' }).format(signs.map(reason))
     const values = { name: payee_name, amount: formatCurrency(Number(amount), currency), reasons, count: signs.length }
-    return [{ values, invoice: signs[0].code === 'unmatched_bank_row', row: { id, text: t('looks_paid_row', values) } }]
+    return [{ values, code: signs[0].code, row: { id, text: t('looks_paid_row', values) } }]
   })
-  const salaries = paid.filter((payment) => !payment.invoice)
-  const invoices = paid.filter((payment) => payment.invoice)
+  const salaries = paid.filter(({ code }) => code !== 'unmatched_bank_row' && code !== 'same_ocr_bank_row')
+  const invoices = paid.filter(({ code }) => code === 'unmatched_bank_row')
+  const taxes = paid.filter(({ code }) => code === 'same_ocr_bank_row')
 
   return (
     <>
@@ -57,6 +59,11 @@ export function LooksPaidLines({ payments }: { payments: readonly PaymentToMake[
         one={invoices.length === 1 ? t('invoice_looks_paid', invoices[0].values) : null}
         several={t('invoices_look_paid', { count: invoices.length })}
         rows={invoices.map(({ row }) => row)}
+      />
+      <Said
+        one={taxes.length === 1 ? t('tax_looks_paid', taxes[0].values) : null}
+        several={t('taxes_look_paid', { count: taxes.length })}
+        rows={taxes.map(({ row }) => row)}
       />
     </>
   )

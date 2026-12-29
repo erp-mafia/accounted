@@ -56,7 +56,9 @@ export interface BatchAllocationFacts {
   partyId: string
   /** The allocation in the bank line's currency, as the request states it. */
   amount: number
-  invoice: { currency: string | null; remaining_amount: number | null; total: number }
+  /** The utgående moms the allocation's own rows book: kontantmetoden only, a clearing books none. */
+  outputVatSek?: number
+  invoice: { currency: string | null; remaining_amount: number | null; total: number; vat_treatment?: string | null }
 }
 
 /**
@@ -79,8 +81,10 @@ export function batchAllocationSettledAmount(facts: BatchAllocationFacts, transa
  * invoice is the subject, its customer or supplier the party. Amounts are
  * magnitudes: the debt settled in the invoice's currency
  * (batchAllocationSettledAmount) and the kronor of the bank line this
- * invoice took, when the bank line is in the ledger currency. No moms: the
- * clearing books none. The lines are match_batch_allocate's rule.
+ * invoice took, when the bank line is in the ledger currency. The moms is
+ * what its rows book: none on a clearing, and under kontantmetoden the
+ * invoice's own or an installment's share, as the single payment's event
+ * states it. The lines are match_batch_allocate's rule.
  */
 export function batchAllocationBusinessEvent(
   facts: BatchAllocationFacts,
@@ -99,7 +103,10 @@ export function batchAllocationBusinessEvent(
     currency: facts.invoice.currency ?? transaction.currency,
     amount: batchAllocationSettledAmount(facts, transactionCurrency),
     amountSek: isLedgerCurrency(transaction.currency) ? Math.abs(facts.amount) : null,
-    taxAmounts: [],
+    taxAmounts:
+      (facts.outputVatSek ?? 0) > 0
+        ? [{ tax: 'vat', treatment: facts.invoice.vat_treatment ?? null, amount_sek: facts.outputVatSek! }]
+        : [],
     evidence: {
       direction: customer ? 'in' : 'out',
       link_basis: linkBasis.link_basis,

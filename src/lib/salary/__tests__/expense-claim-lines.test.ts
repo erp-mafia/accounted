@@ -56,7 +56,7 @@ describe('listOpenExpenseClaimsForEmployee', () => {
     const open = await listOpenExpenseClaimsForEmployee(sb, COMPANY, EMPLOYEE)
 
     expect(open).toEqual([
-      { id: 'c-b', description: 'Tåg', expense_date: '2026-06-03', amount_sek: 1196, liability_account: '2820' },
+      { id: 'c-b', description: 'Tåg', expense_date: '2026-06-03', amount_sek: 1196, liability_account: '2820', verifikat_reversed: false },
     ])
     expect(findCall('salary_line_items', 'in')).toEqual(['source_expense_claim_id', ['c-a', 'c-b']])
   })
@@ -90,6 +90,25 @@ describe('addOpenExpenseClaimsToPayslip', () => {
     ])
     const result = await addOpenExpenseClaimsToPayslip(sb, { companyId: COMPANY, salaryRunId: RUN, employeeId: EMPLOYEE })
     expect(result).toMatchObject({ ok: false, code: 'SALARY_RUN_NO_OPEN_EXPENSE_CLAIMS' })
+  })
+
+  it('refuses when the verifikat of an open claim is reversed, and names the claim: nothing is owed on it', async () => {
+    const row = { expense_date: '2026-06-01', amount_sek: 100, liability_account: '2820' }
+    enqueueMany([
+      { data: { id: RUN, status: 'draft' } },
+      { data: { id: 'sre-1', employee_id: EMPLOYEE } },
+      {
+        data: [
+          { ...row, id: 'c-a', description: 'Kabel', entry: { status: 'posted' } },
+          { ...row, id: 'c-b', description: 'Tåg', entry: { status: 'reversed' } },
+        ],
+      },
+      { data: [] }, // on no payslip elsewhere
+      { data: [] }, // in no bank payment
+    ])
+    const result = await addOpenExpenseClaimsToPayslip(sb, { companyId: COMPANY, salaryRunId: RUN, employeeId: EMPLOYEE })
+    expect(result).toEqual({ ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND', details: { claim_id: 'c-b' } })
+    expect(findCalls('salary_line_items', 'insert')).toEqual([])
   })
 
   it('inserts one tax-free expense_reimbursement line per claim, linked, with the claim account and amount', async () => {

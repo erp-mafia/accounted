@@ -49,7 +49,7 @@ export type ReportSourceResponse = {
 }
 
 /**
- * Loader state passed to subscribers. Mirrors the React hook output so the
+ * Loader state read by subscribers. Mirrors the React hook output so the
  * pure (node-testable) loader can drive the same semantics as the hook.
  */
 export interface SourceLoaderState {
@@ -66,19 +66,23 @@ export interface SourceLoaderState {
  * Repeated calls to `load()` after a successful fetch are no-ops, so toggling
  * a row open/closed never refetches.
  */
-export function createSourceLoader(
-  fetcher: ReportSourceFetcher,
-  onChange: (state: SourceLoaderState) => void
-) {
+export function createSourceLoader(fetcher: ReportSourceFetcher) {
   let state: SourceLoaderState = { lines: null, loading: false, error: null }
+  const listeners = new Set<() => void>()
 
   const emit = (next: Partial<SourceLoaderState>) => {
     state = { ...state, ...next }
-    onChange(state)
+    listeners.forEach((listener) => listener())
   }
 
   return {
     getState: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
     load: async () => {
       if (state.lines !== null || state.loading) return
       emit({ loading: true, error: null })

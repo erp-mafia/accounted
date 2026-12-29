@@ -220,8 +220,9 @@ export function proposeCreditNoteSendLines(
     /**
      * The öresavrundning a full credit mirrors: what the original's issue
      * verifikat booked, or will book when the credit books it first
-     * (creditPreviewIssueOre). For a partial credit the öre it takes back
-     * (creditedOreRounding). 0 or absent: the exact amounts.
+     * (creditPreviewIssueOre). For a partial credit and for the whole of a
+     * paid invoice the öre it takes back (creditedOreRounding,
+     * readPaidInvoiceOreRounding). 0 or absent: the exact amounts.
      */
     issueOre?: number
     /**

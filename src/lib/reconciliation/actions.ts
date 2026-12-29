@@ -3,6 +3,9 @@ import { eventBus } from '@/lib/events/bus'
 import { createLogger } from '@/lib/logger'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { dbError } from '@/lib/errors/db-error'
+import { isTransientFailure } from '@/lib/errors/get-structured-error'
+import { toError } from '@/lib/errors/to-error'
+import { thrownRefusal } from '@/lib/pending-operations/thrown-refusal'
 import { isUuid } from '@/lib/invariants/uuid'
 import { hasBankLineJunctionRow } from '@/lib/transactions/is-booked'
 import {
@@ -118,6 +121,8 @@ export type PairSkipCode =
    * row is its own affärshändelse: book it, or unlink the other row first.
    */
   | 'VOUCHER_BANK_LEG_CONSUMED'
+  /** The database did not answer in time or was busy: the same pair can be sent again. */
+  | 'TRANSIENT_ERROR'
   | 'UNKNOWN'
 
 export interface AppliedLink {
@@ -199,7 +204,14 @@ function skipCodeFor(err: unknown): { code: PairSkipCode; message: string; linke
       ...(err.linkedRowIds && err.linkedRowIds.length > 0 ? { linked_external_ids: err.linkedRowIds } : {}),
     }
   }
-  return { code: 'UNKNOWN', message: err instanceof Error ? err.message : String(err) }
+  // A call that failed, no refusal of the pair: its own text is for the log,
+  // so what that text says of a retry goes in the code.
+  log.error('reconciliation pair skipped on a failed call', toError(err))
+  // dbError's outage: the database gave no answer, so there is no code to read.
+  const transient =
+    (err as { outage?: unknown } | null)?.outage === true ||
+    isTransientFailure(err, err instanceof Error ? err.message : String(err))
+  return { code: transient ? 'TRANSIENT_ERROR' : 'UNKNOWN', message: thrownRefusal(err).error }
 }
 
 /**
@@ -1099,9 +1111,9 @@ function bankUnlinkRefusal(r: UnlinkReconciliationResult): Error {
 
 /**
  * The registered code (lib/errors/structured-errors.ts) the v1 API answers a
- * refusal of this surface with, or null for one that is no business refusal
- * (a failed write), which stays a server error. The page routes and the MCP
- * executor read err.code themselves.
+ * refusal of this surface with, or null for one that is no business refusal,
+ * which stays a server error. The page routes and the MCP executor read
+ * err.code themselves.
  */
 export function reconciliationRefusalCode(err: SkattekontoLinkError): string | null {
   switch (err.code) {

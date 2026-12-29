@@ -966,6 +966,43 @@ describe('gnubok_create_voucher: staging gates', () => {
     })
   })
 
+  it('refuses an underlag booked on the account that paid it, before anything is staged', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'fp-1', is_closed: false, period_start: '2026-01-01', period_end: '2026-12-31', name: '2026' }, error: null })
+    enqueue({
+      data: [
+        { account_number: '2018', account_name: 'Egna insättningar', is_active: true },
+        { account_number: '2641', account_name: 'Debiterad ingående moms', is_active: true },
+      ],
+      error: null,
+    })
+    enqueue({
+      data: { id: 'inbox-own', document_id: 'doc-own', created_journal_entry_id: null, created_supplier_invoice_id: null, extracted_data: null },
+      error: null,
+    }) // invoice_inbox_items lookup
+
+    const refusal = await createVoucher
+      .execute(
+        {
+          entry_date: '2026-05-12',
+          description: 'Kvitto betalt privat',
+          fiscal_period_id: 'fp-1',
+          inbox_item_id: 'inbox-own',
+          lines: [
+            { account_number: '2018', debit_amount: 800, credit_amount: 0 },
+            { account_number: '2641', debit_amount: 200, credit_amount: 0 },
+            { account_number: '2018', debit_amount: 0, credit_amount: 1000 },
+          ],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+      )
+      .catch((err: unknown) => err)
+    expect(toToolError(refusal).error).toMatchObject({ code: 'INBOX_BOOK_ON_PAYING_ACCOUNT', details: { account: '2018' } })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
   it('inbox item without a stored document: no attach claim, inbox-variant warning', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({
@@ -1770,6 +1807,35 @@ describe('gnubok_correct_entry: a reverse-charge purchase counted twice', () => 
     expect(result.preview.warnings).toEqual([warning])
     expect(result.preview.compliance_warning).toEqual(warning)
     expect(result.message).toContain('WARNING: Rättelsen skulle räkna samma inköp två gånger')
+  })
+
+  it.each([
+    ['more than half', 250, true],
+    ['half', 125, false],
+  ])('a rättelse to the leasing of a personbil that deducts %s of its moms stages, and says so when it is more', async (_share, vat, warns) => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: original, error: null })
+    mock.enqueueMany(OPEN_STORNO_TARGET)
+    mock.enqueueMany(preparedCorrection(original))
+    mock.enqueue({ data: { bookkeeping_locked_through: null }, error: null })
+    mock.enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
+    mock.enqueue({ data: { id: 'op-correct-basis' }, error: null })
+    const result = (await correctEntry.execute(
+      {
+        entry_id: original.id,
+        lines: [
+          { account_number: '5615', debit_amount: 1250 - vat, credit_amount: 0 },
+          { account_number: '2641', debit_amount: vat, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 1250 },
+        ],
+      },
+      'company-1',
+      'user-1',
+      mock.supabase as never,
+    )) as { staged: boolean; preview: { compliance_warning?: string } }
+    expect(result.staged).toBe(true)
+    if (warns) expect(result.preview.compliance_warning).toContain('mer än hälften av momsen på leasing eller hyra av personbil på 5615')
+    else expect(result.preview.compliance_warning).toBeUndefined()
   })
 
   it('reads no kontoplan and warns of nothing for corrected lines without a basis pair', async () => {

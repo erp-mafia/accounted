@@ -83,6 +83,9 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
       foreignKey: 'id',
     },
   },
+  expense_claims: {
+    journal_entries: { table: 'journal_entries', kind: 'one', localKey: 'journal_entry_id', foreignKey: 'id' },
+  },
 }
 
 /** NOT NULL columns without a default, checked on every proposed row. */

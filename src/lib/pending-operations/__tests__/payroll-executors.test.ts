@@ -41,6 +41,7 @@ vi.mock('@/lib/salary/create-run', async () => {
   return { ...actual, createSalaryRunWithEmployees: (...a: unknown[]) => mockCreateRun(...a) }
 })
 
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { commitPendingOperation } from '../commit'
 
 import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
@@ -1366,6 +1367,34 @@ describe('commitPendingOperation: update_employee', () => {
 
     expect(result.status).toBe('rejected')
     expect(result.http_status).toBe(409)
+  })
+
+  it('names the posted adjustment of a vacation_year_close that failed after it', async () => {
+    mockCloseYear.mockRejectedValue(
+      new BookkeepingDatabaseError('link_vacation_year_closure', 'canceling statement due to statement timeout', '57014', 'je-1', 'K7'),
+    )
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // failed_partial
+
+    const op = makePendingOp({
+      operation_type: 'vacation_year_close',
+      params: { vacation_year_start: '2025-01-01' },
+      risk_level: 'high',
+    })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result).toMatchObject({
+      code: 'partial_commit',
+      operation_status: 'failed_partial',
+      data: { posted_ids: { journal_entry_id: 'je-1' } },
+    })
+    expect(result.error).toMatch(/Gör inte om samma sak.* Verifikationen är K7\.$/)
+    expect(result.data?.message_en).toMatch(/Do not do the same thing again.* The voucher is K7\.$/)
+    expect(result.error).not.toMatch(/manuellt|statement/)
+    expect(findCalls('pending_operations', 'update').at(-1)).toMatchObject([
+      { status: 'failed_partial', result_data: { error: result.error, posted_ids: { journal_entry_id: 'je-1' } } },
+    ])
   })
 
   it('rejects a jämkning percentage without an end date on the merged row (#2058)', async () => {

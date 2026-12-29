@@ -45,9 +45,9 @@ describe('a customer card starts an invoice for its customer', () => {
   it('chooses the customer only from the company list, a customer in the field winning', () => {
     const start = editor.indexOf('const initialCustomerRef = useRef(')
     expect(start).toBeGreaterThan(-1)
-    const effect = editor.slice(start, editor.indexOf('}, [customers, getValues, setValue])', start))
+    const effect = editor.slice(start, editor.indexOf('}, [customers, getValues, inboxCustomer, setValue])', start))
     expect(effect).toContain('!isEditMode && !isCopyMode && !props.initialSelfBilled')
-    expect(effect).toContain("if (getValues('customer_id')) {")
+    expect(effect).toContain("if ((getValues('customer_id') || '') !== onlyCustomerRef.current) {")
     expect(effect).toContain('if (!customers.some((c) => c.id === wanted)) return')
     // Into customer_id, where the customer effect applies the card's defaults.
     expect(effect).toContain("setValue('customer_id', wanted)")
@@ -58,14 +58,13 @@ describe('a customer card starts an invoice for its customer', () => {
 })
 
 describe('a självfaktura from the Inkorg opens for the customer who issued it', () => {
-  it('chooses the card the read buyer is, by the same door, and only once', () => {
-    const start = editor.indexOf('const readBuyerRef = useRef(fromInbox?.values.buyer ?? null)')
+  // What it chooses, and what it says, is run in editor/__tests__/self-billed-only-customer.test.ts.
+  it('chooses by the same door, and only once', () => {
+    const start = editor.indexOf('const inboxCustomerSettledRef = useRef(false)')
     expect(start).toBeGreaterThan(-1)
-    const effect = editor.slice(start, editor.indexOf('}, [customers, getValues, setValue])', start))
-    expect(effect).toContain('customerForReadBuyer(customers, buyer)?.id')
-    expect(effect.match(/readBuyerRef\.current = null/g)).toHaveLength(2)
-    // Who to check it against: the chosen customer, or a customer still to choose.
-    expect(editor).toContain("ts(watchCustomerId ? 'from_inbox_note' : 'from_inbox_note_pick_customer')")
+    const effect = editor.slice(start, editor.indexOf('}, [customers, getValues, inboxCustomer, setValue])', start))
+    expect(effect).toContain('inboxCustomerSettledRef.current ? null : inboxCustomer?.card.id')
+    expect(effect.match(/inboxCustomerSettledRef\.current = true/g)).toHaveLength(2)
   })
 })
 

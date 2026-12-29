@@ -199,4 +199,16 @@ describe('the attest link token door', () => {
     expect((await readDocument(createMockRequest('/api/attest/t/document'), params())).status).toBe(404)
     expect(download).not.toHaveBeenCalled()
   })
+
+  it('names the file the attester saves after the type it is stored as', async () => {
+    Object.assign(service.supabase, { storage: { from: vi.fn(() => ({ download: vi.fn(async () => ({ data: new Blob(['jpeg']), error: null })) })) } })
+    service.setTable('supplier_invoice_attest_links', { data: link() })
+    service.setTable('supplier_invoices', { data: { document_id: 'doc-1' } })
+    service.setTable('document_attachments', { data: { id: 'doc-1', file_name: 'faktura.pdf', mime_type: 'image/jpeg', storage_path: 'documents/company-1/user-1/faktura.pdf' } })
+
+    const res = await readDocument(createMockRequest('/api/attest/t/document'), params())
+
+    expect(res.headers.get('Content-Type')).toBe('image/jpeg')
+    expect(res.headers.get('Content-Disposition')).toBe(`inline; filename="faktura.jpg"; filename*=UTF-8''faktura.jpg`)
+  })
 })

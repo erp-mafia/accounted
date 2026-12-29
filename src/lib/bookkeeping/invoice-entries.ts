@@ -517,8 +517,9 @@ export async function createInvoicePaymentJournalEntry(
  * A full credit mirrors exactly the öresavrundning its original booked, at
  * issue or when it was paid (creditNoteIssueOre, read from the ledger), so
  * the pair nets to zero on 1510 and 3740; an original that booked none is
- * credited at the exact amounts. A partial credit books what it prints: its
- * exact amounts, and the öre it takes back (credited_ore_rounding).
+ * credited at the exact amounts. A partial credit, and a full one of a paid
+ * invoice, book what they print: the exact amounts, and the öre they take back
+ * (credited_ore_rounding).
  */
 export async function createCreditNoteJournalEntry(
   supabase: SupabaseClient,
@@ -747,7 +748,10 @@ export async function createInvoiceCashPartialEntry(
 export type PriorCashRecognitionRefusal =
   /** A read failed: unknown is never "matches". */
   | 'prior_payments_unreadable'
-  /** The payment rows do not add up to paid_amount, or one has no posted voucher. */
+  /**
+   * The payment rows do not add up to paid_amount, one has no posted voucher,
+   * or a rättelse changed the samlingsverifikat a deposit's installment is in.
+   */
   | 'prior_payments_untraceable'
   /** The vouchers recognised other revenue or moms than the pro-rata rule. */
   | 'prior_payments_not_pro_rata'
@@ -757,6 +761,17 @@ export type PriorCashRecognitionResult =
   | { ok: false; reason: PriorCashRecognitionRefusal; details?: Record<string, unknown> }
 
 /**
+ * What match_batch_allocate leaves on the payment row of an installment it
+ * booked (invoice_payments.cash_installment, 20261229155351): the net credit
+ * per account of this invoice's rows in the samlingsverifikat, and which
+ * verifikat that was.
+ */
+interface CashInstallmentRecord {
+  journal_entry_id: string
+  net_credit: Record<string, number | string>
+}
+
+/**
  * Whether the ledger holds exactly what the earlier installments of a
  * never-booked kontantmetoden invoice should have recognised, before the next
  * installment books on top of them.
@@ -764,14 +779,21 @@ export type PriorCashRecognitionResult =
  * The pro-rata builder computes an installment from paid_amount alone, which
  * is only right when every earlier payment was booked by the same rule. Some
  * were not: an import that set paid_amount without vouchers, a voucher linked
- * by hand, a batch voucher shared with other invoices, or a payment from
- * before the whole-payment guard existed that booked the whole invoice on its
- * first installment. Booking the next installment on top of those would count
- * revenue and moms twice, or never. So: the invoice's payment rows must add
- * up to paid_amount, each must point at a posted voucher, and those vouchers
- * must carry, per revenue and moms account, exactly `recognisedBefore` (net
- * credit). Struck lines of an inline rättelse are gone from the line table,
- * so the sum is the voucher as it stands.
+ * by hand, or a payment from before the whole-payment guard existed that
+ * booked the whole invoice on its first installment. Booking the next
+ * installment on top of those would count revenue and moms twice, or never.
+ * So: the invoice's payment rows must add up to paid_amount, each must point
+ * at a posted voucher, and together they must have recognised, per revenue
+ * and moms account, exactly `recognisedBefore` (net credit).
+ *
+ * What a voucher recognised is read off its lines. Struck lines of an inline
+ * rättelse are gone from the line table, so the sum is the voucher as it
+ * stands. An installment a deposit paid (match_batch_allocate) is in a
+ * samlingsverifikat that holds other invoices' sales on the same accounts:
+ * there it is the record on the payment row, which says what was booked and
+ * not what stands. So it counts only while the row still names the verifikat
+ * it was written for (a corrected one takes the row over) and no rättelse has
+ * changed the rows of that verifikat.
  */
 export async function checkPriorCashRecognition(
   supabase: SupabaseClient,
@@ -782,12 +804,16 @@ export async function checkPriorCashRecognition(
 ): Promise<PriorCashRecognitionResult> {
   const { data: rows, error: rowsError } = await supabase
     .from('invoice_payments')
-    .select('amount, journal_entry_id')
+    .select('amount, journal_entry_id, cash_installment')
     .eq('company_id', companyId)
     .eq('invoice_id', invoiceId)
   if (rowsError) return { ok: false, reason: 'prior_payments_unreadable' }
 
-  const paymentRows = (rows ?? []) as Array<{ amount: number | string | null; journal_entry_id: string | null }>
+  const paymentRows = (rows ?? []) as Array<{
+    amount: number | string | null
+    journal_entry_id: string | null
+    cash_installment?: CashInstallmentRecord | null
+  }>
   const rowTotal = sumOre(paymentRows.map((row) => Number(row.amount ?? 0)))
   if (!equalOre(rowTotal, priorPaid) || paymentRows.some((row) => !row.journal_entry_id)) {
     return {
@@ -813,22 +839,49 @@ export async function checkPriorCashRecognition(
     return { ok: false, reason: 'prior_payments_untraceable' }
   }
 
-  const { data: lines, error: linesError } = await supabase
-    .from('journal_entry_lines')
-    .select('journal_entry_id, account_number, debit_amount, credit_amount')
-    .in('journal_entry_id', entryIds)
-  if (linesError) return { ok: false, reason: 'prior_payments_unreadable' }
-
   const booked: Record<string, number> = {}
-  for (const line of (lines ?? []) as Array<{
-    account_number: string
-    debit_amount: number | string | null
-    credit_amount: number | string | null
-  }>) {
-    if (!(line.account_number in recognisedBefore)) continue
-    booked[line.account_number] = roundOre(
-      (booked[line.account_number] ?? 0) + Number(line.credit_amount ?? 0) - Number(line.debit_amount ?? 0),
-    )
+  const count = (account: string, netCredit: number) => {
+    if (!(account in recognisedBefore)) return
+    booked[account] = roundOre((booked[account] ?? 0) + netCredit)
+  }
+
+  // The installments of a deposit, by their record.
+  const recorded = paymentRows.filter((row) => row.cash_installment)
+  if (recorded.length > 0) {
+    const recordedIds = Array.from(new Set(recorded.map((row) => row.journal_entry_id as string)))
+    const { data: corrections, error: correctionsError } = await supabase
+      .from('journal_entry_rattelse_log')
+      .select('journal_entry_id')
+      .eq('company_id', companyId)
+      .eq('rattelse_type', 'lines')
+      .in('journal_entry_id', recordedIds)
+      .limit(1)
+    if (correctionsError) return { ok: false, reason: 'prior_payments_unreadable' }
+    const moved = recorded.find((row) => row.cash_installment!.journal_entry_id !== row.journal_entry_id)
+    const corrected = moved?.journal_entry_id ?? (corrections as Array<{ journal_entry_id: string }> | null)?.[0]?.journal_entry_id
+    if (corrected) {
+      return { ok: false, reason: 'prior_payments_untraceable', details: { corrected_journal_entry_id: corrected } }
+    }
+    for (const row of recorded) {
+      for (const [account, netCredit] of Object.entries(row.cash_installment!.net_credit ?? {})) count(account, Number(netCredit))
+    }
+  }
+
+  // Every other payment has a voucher of its own.
+  const ownIds = Array.from(new Set(paymentRows.filter((row) => !row.cash_installment).map((row) => row.journal_entry_id as string)))
+  if (ownIds.length > 0) {
+    const { data: lines, error: linesError } = await supabase
+      .from('journal_entry_lines')
+      .select('journal_entry_id, account_number, debit_amount, credit_amount')
+      .in('journal_entry_id', ownIds)
+    if (linesError) return { ok: false, reason: 'prior_payments_unreadable' }
+    for (const line of (lines ?? []) as Array<{
+      account_number: string
+      debit_amount: number | string | null
+      credit_amount: number | string | null
+    }>) {
+      count(line.account_number, Number(line.credit_amount ?? 0) - Number(line.debit_amount ?? 0))
+    }
   }
 
   const mismatches = Object.entries(recognisedBefore)

@@ -20,7 +20,7 @@ import { formatRowAmount } from '@/lib/utils'
 import type { InboxDocumentKind } from '@/lib/documents/inbox-kind'
 import { LIST_SEARCH_KEY, listSortKeys, listViewHref, listViewQuery, readListSearch, readListSort } from '@/lib/navigation/list-view-query'
 import {
-  compareTxRows,
+  compareIncompleteRows,
   TX_SORT_COLUMNS,
   TX_SORT_DEFAULT_COLUMN,
   TX_SORT_DEFAULT_DIRECTION,
@@ -226,18 +226,6 @@ export interface ToBookView {
   sort?: TxSort
 }
 
-/**
- * Bankrader's order (compareTxRows) for the list's rows. A document may have
- * no date or amount yet: without the one sorted on it comes last, whichever
- * way the sort goes, in the order it came.
- */
-function compareToBookRows(a: ToBookRow, b: ToBookRow, sort: TxSort): number {
-  const lacksA = a[sort.column] === null
-  const lacksB = b[sort.column] === null
-  if (lacksA || lacksB) return Number(lacksA) - Number(lacksB)
-  return compareTxRows({ date: a.date ?? '', amount: a.amount ?? 0 }, { date: b.date ?? '', amount: b.amount ?? 0 }, sort)
-}
-
 export function buildToBookRows(
   bankRows: readonly ToBookBankRow[],
   documents: readonly ToBookDocument[],
@@ -303,7 +291,7 @@ export function buildToBookRows(
     foundKind: null,
     suggestion: null,
   }))
-  return [...bank, ...docs, ...skv].sort((a, b) => compareToBookRows(a, b, DEFAULT_SORT))
+  return [...bank, ...docs, ...skv].sort((a, b) => compareIncompleteRows(a, b, DEFAULT_SORT))
 }
 
 /** Whether a row belongs under a filter. */
@@ -337,7 +325,7 @@ export function toBookShownRows(rows: readonly ToBookRow[], view: ToBookView): T
     .filter(
       (r) => inToBookFilter(r, view.filter) && bankRowMatchesSearch({ description: r.name, date: r.date, amount: r.amount }, query),
     )
-    .sort((a, b) => compareToBookRows(a, b, sort))
+    .sort((a, b) => compareIncompleteRows(a, b, sort))
 }
 
 /**

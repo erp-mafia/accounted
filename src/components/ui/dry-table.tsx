@@ -120,7 +120,7 @@ export function RowFoldout({ children }: { children: React.ReactNode }) {
 /** Rows a client-side list shows at first and adds per "Ladda fler". */
 export const SHOW_MORE_STEP = 100
 
-interface SortableThProps {
+interface SortButtonProps {
   label: string
   /** The column's sort, or null when the list is sorted on another column. */
   direction: 'asc' | 'desc' | null
@@ -129,42 +129,57 @@ interface SortableThProps {
   /** This column's place in a multi-column sort; shown when set. */
   rank?: number
   align?: 'left' | 'right'
+}
+
+/**
+ * The press that sorts a list on a column ("Sortera efter X"), with a
+ * keyboard focus ring and a 32px target (40px on touch). In a table
+ * SortableTh holds it and says which way the column runs. Over a list that
+ * is no table (the Inkorg) it stands on its own (`saysDirection`) and its
+ * name says it.
+ */
+export function SortButton({ label, direction, onSort, rank, align = 'left', saysDirection = false }: SortButtonProps & { saysDirection?: boolean }) {
+  const t = useTranslations('common')
+  const SortIcon = direction === 'asc' ? ArrowUpIcon : direction === 'desc' ? ArrowDownIcon : ArrowsUpDownIcon
+  return (
+    <button
+      type="button"
+      className={cn(
+        '-mx-2 inline-flex min-h-8 items-center gap-1 rounded-sm px-2 transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 pointer-coarse:min-h-10',
+        align === 'right' && 'ml-auto justify-end',
+      )}
+      aria-label={saysDirection && direction ? t('sort_by_now', { column: label, direction }) : t('sort_by', { column: label })}
+      onClick={onSort}
+    >
+      <span>{label}</span>
+      <SortIcon aria-hidden="true" className={cn('h-3.5 w-3.5 shrink-0', !direction && 'text-muted-foreground')} />
+      {rank != null && (
+        <span className="text-[12px] font-medium tabular-nums text-muted-foreground" aria-hidden="true">
+          {rank}
+        </span>
+      )}
+    </button>
+  )
+}
+
+interface SortableThProps extends SortButtonProps {
   className?: string
   /** A control of the table's own after the label, such as its column chooser. */
   children?: ReactNode
 }
 
 /**
- * A sortable dry-table head: the TH_CLASS idiom with a button that states
- * the sort to assistive tech (aria-sort, "Sortera efter X"), has a keyboard
- * focus ring and a 32px target (40px on touch). The invoice and supplier invoice lists had this; the
+ * A sortable dry-table head: the TH_CLASS idiom with the sort's button, the
+ * sort stated to assistive tech (aria-sort). The invoice and supplier invoice lists had this; the
  * customer, article and dimension lists had a bare button without any of it.
  */
-export function SortableTh({ label, direction, onSort, rank, align = 'left', className, children }: SortableThProps) {
-  const t = useTranslations('common')
-  const SortIcon = direction === 'asc' ? ArrowUpIcon : direction === 'desc' ? ArrowDownIcon : ArrowsUpDownIcon
+export function SortableTh({ className, children, ...sort }: SortableThProps) {
   return (
     <th
       className={cn(TH_CLASS, className)}
-      aria-sort={direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none'}
+      aria-sort={sort.direction === 'asc' ? 'ascending' : sort.direction === 'desc' ? 'descending' : 'none'}
     >
-      <button
-        type="button"
-        className={cn(
-          '-mx-2 inline-flex min-h-8 items-center gap-1 rounded-sm px-2 transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 pointer-coarse:min-h-10',
-          align === 'right' && 'ml-auto justify-end',
-        )}
-        aria-label={t('sort_by', { column: label })}
-        onClick={onSort}
-      >
-        <span>{label}</span>
-        <SortIcon aria-hidden="true" className={cn('h-3.5 w-3.5 shrink-0', !direction && 'text-muted-foreground')} />
-        {rank != null && (
-          <span className="text-[12px] font-medium tabular-nums text-muted-foreground" aria-hidden="true">
-            {rank}
-          </span>
-        )}
-      </button>
+      <SortButton {...sort} />
       {children}
     </th>
   )

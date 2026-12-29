@@ -78,8 +78,10 @@ describe('the inbox address', () => {
     expect(decisionInboxHref('tx:a1', 'q:b2')).toBe('/att-gora?rad=tx%3Aa1&nasta=q%3Ab2')
     expect(decisionInboxHref('tx:a1', 'tx:a1')).toBe('/att-gora?rad=tx%3Aa1')
     expect(decisionInboxHref('tx:a1', 'nonsense')).toBe('/att-gora?rad=tx%3Aa1')
-    // The search the row was found by comes back with it.
+    // The search the row was found by comes back with it, and the sort it was listed in.
     expect(decisionInboxHref('tx:a1', 'q:b2', ' kontor ')).toBe('/att-gora?rad=tx%3Aa1&nasta=q%3Ab2&q=kontor')
+    expect(decisionInboxHref('tx:a1', null, '', { column: 'amount', direction: 'desc' })).toBe('/att-gora?rad=tx%3Aa1&sort=amount&dir=desc')
+    expect(decisionInboxHref('tx:a1', null, '', null)).toBe('/att-gora?rad=tx%3Aa1')
     expect(decisionInboxHref(null, 'q:b2')).toBe('/att-gora')
   })
 

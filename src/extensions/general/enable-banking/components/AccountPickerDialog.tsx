@@ -20,10 +20,14 @@ import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { cardLedgerChoices } from '@/components/bank-feed/ledger-rows'
+import { useMayMakeCards } from '@/components/bank-feed/use-may-make-cards'
 import { useToast } from '@/components/ui/use-toast'
 import { ChevronRightIcon } from '@/components/icons'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
@@ -52,7 +56,7 @@ import {
 } from './BankSyncProgressDialog'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { cardLedgerOfListedAccount, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { classifyInitialSyncError } from '@/lib/bank-sync/initial-sync-error'
 import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
@@ -82,6 +86,12 @@ interface ChartAccount {
   account_number: string
   account_name: string
 }
+
+const ledgerItem = (acc: ChartAccount) => (
+  <SelectItem key={acc.account_number} value={acc.account_number}>
+    <span className="tabular-nums">{acc.account_number}</span> {acc.account_name}
+  </SelectItem>
+)
 
 type LookbackMode = 'gap-fill' | 'fast' | 'fiscal-year' | 'custom'
 type CustomSubMode = 'date' | 'previous-fiscal-year'
@@ -181,6 +191,9 @@ export function AccountPickerDialog({
   // whose default is unchanged. Read while the dialog is open only.
   const tLedger = useTranslations('bank_ledger_suggestion')
   const t = useTranslations('bank_account_picker')
+  // The words for a company card, as on the account's row under the connection.
+  const tCard = useTranslations('bank_ledger_change')
+  const mayMakeCards = useMayMakeCards()
   const tSync = useTranslations('bank_sync_text')
   const errorLocale = useLocale() as ErrorLocale
   const { suggestions: ledgerSuggestions } = useBankLedgerSuggestions({ enabled: open, connectionId })
@@ -445,6 +458,12 @@ export function AccountPickerDialog({
   }, [accounts, selected, ledgerByUid])
 
   function toggle(uid: string) {
+    // A card's liability account another ticked account was put on while this
+    // one was off is no longer its choice: two accounts cannot book there.
+    const ledger = ledgerByUid[uid]
+    if (!selected.has(uid) && isCardLedgerAccount(ledger) && [...selected].some(other => ledgerByUid[other] === ledger)) {
+      setLedgerByUid(prev => ({ ...prev, [uid]: '' }))
+    }
     setSelected(prev => {
       const next = new Set(prev)
       if (next.has(uid)) next.delete(uid)
@@ -686,10 +705,21 @@ export function AccountPickerDialog({
     const isChecked = selected.has(account.uid)
     const ledger = ledgerByUid[account.uid] || ''
     const ledgerExistsInChart = chartAccounts.some(c => c.account_number === ledger)
-    // A company card keeps its liability account here: only the ledger change
-    // (lib/cash-accounts/ledger-change.ts) moves it, and the save refuses it.
     const cardLedger = isCardLedgerAccount(ledger) ? ledger : null
-    const cardLedgerName = cardLedger ? allAccounts.find(a => a.account_number === cardLedger)?.account_name ?? '' : ''
+    const cardLedgerName = allAccounts.find(a => a.account_number === cardLedger)?.account_name ?? tCard('card_ledger_name')
+    // An account that already is a company card keeps its liability account
+    // here: only the ledger change (lib/cash-accounts/ledger-change.ts) moves
+    // it, and the save refuses it.
+    const cardLocked = cardLedger !== null
+      && (account.ledger_account === cardLedger || cardLedgerOfListedAccount(account, connectionId, cashAccounts) !== null)
+    // Any other account can be put on one, by those who may make it a card,
+    // while no other account books there or was put there in this dialog.
+    const heldLedgers = new Set(cashAccounts.map(row => row.ledger_account))
+    for (const uid of selected) if (uid !== account.uid && ledgerByUid[uid]) heldLedgers.add(ledgerByUid[uid])
+    const cardChoices = mayMakeCards && !cardLocked
+      ? cardLedgerChoices(cardLedger ?? '', allAccounts, heldLedgers, () => tCard('card_ledger_name'))
+      : []
+    const bankItems = chartAccounts.map(ledgerItem)
     // Shown only while the preselected ledger account still stands: once the
     // user picks another one, nothing here is "förvalt" any more.
     const suggested = suggestedByUid.get(account.uid)
@@ -698,13 +728,13 @@ export function AccountPickerDialog({
     return (
       <div
         key={account.uid}
-        className="flex items-center gap-3 p-3 hover:bg-secondary/35"
+        className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3 hover:bg-secondary/35 sm:flex-nowrap"
       >
         {/* Toggle area: label + Checkbox (a Radix Checkbox renders as
             its own <button role="checkbox">, so wrapping it in another
             <button> would be nested interactive elements: invalid HTML
             that browsers silently flatten and breaks event routing). */}
-        <label className="flex flex-1 min-w-0 cursor-pointer items-center gap-3">
+        <label className="flex min-w-0 flex-1 basis-full cursor-pointer items-center gap-3 sm:basis-0">
           <Checkbox
             checked={isChecked}
             onCheckedChange={() => toggle(account.uid)}
@@ -751,6 +781,11 @@ export function AccountPickerDialog({
                 {tLedger(preselectedReason.key, preselectedReason.values)}
               </p>
             )}
+            {isChecked && cardLedger && !cardLocked && (
+              <p className="text-xs text-muted-foreground">
+                {tCard('becomes_card', { to: `${cardLedger} ${cardLedgerName}` })}
+              </p>
+            )}
           </div>
           {account.balance !== undefined && (
             <p className="text-sm font-medium tabular-nums shrink-0">
@@ -759,8 +794,9 @@ export function AccountPickerDialog({
           )}
         </label>
         {/* Ledger picker is a sibling of the label, not inside it:
-            otherwise clicking the Select would also toggle the checkbox. */}
-        <div className="w-44 shrink-0">
+            otherwise clicking the Select would also toggle the checkbox. On a
+            phone it takes a line of its own, or the name has no room. */}
+        <div className={cn('shrink-0 sm:block sm:w-44 sm:pl-0', isChecked ? 'w-full pl-7' : 'hidden')}>
           {isChecked && (
             <Select
               value={ledger}
@@ -768,13 +804,13 @@ export function AccountPickerDialog({
                 ledgerTouched.current.add(account.uid)
                 setLedgerByUid(prev => ({ ...prev, [account.uid]: v }))
               }}
-              disabled={isSaving || cardLedger !== null}
+              disabled={isSaving || cardLocked}
             >
               <SelectTrigger className="w-full">
                 <SelectValue placeholder={t('ledger_placeholder')} />
               </SelectTrigger>
               <SelectContent>
-                {cardLedger && (
+                {cardLocked && cardLedger && (
                   <SelectItem value={cardLedger} disabled>
                     <span className="tabular-nums">{cardLedger}</span> {cardLedgerName}
                   </SelectItem>
@@ -785,11 +821,18 @@ export function AccountPickerDialog({
                     {t('ledger_not_in_chart', { ledger })}
                   </SelectItem>
                 )}
-                {chartAccounts.map(acc => (
-                  <SelectItem key={acc.account_number} value={acc.account_number}>
-                    <span className="tabular-nums">{acc.account_number}</span> {acc.account_name}
-                  </SelectItem>
-                ))}
+                {cardChoices.length === 0 ? bankItems : (
+                  <>
+                    <SelectGroup>
+                      <SelectLabel>{tCard('bank_group')}</SelectLabel>
+                      {bankItems}
+                    </SelectGroup>
+                    <SelectGroup>
+                      <SelectLabel>{tCard('card_group')}</SelectLabel>
+                      {cardChoices.map(ledgerItem)}
+                    </SelectGroup>
+                  </>
+                )}
               </SelectContent>
             </Select>
           )}

@@ -3,6 +3,7 @@ import type { EmailService, SendEmailOptions, SendEmailResult } from '@/lib/emai
 import { sendOutcome } from '@/lib/email/send-outcome'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import { deleteDocument, uploadDocument } from '@/lib/core/documents/document-service'
+import { downloadFileName } from '@/lib/documents/upload-types'
 import { dbError } from '@/lib/errors/db-error'
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -42,7 +43,7 @@ export interface TrackedInvoiceEmailInput {
   pdfBuffer: Buffer
   /**
    * The invoice's own attachments (lib/invoices/invoice-attachments.ts),
-   * emailed after the PDF in this order with their original file names.
+   * emailed after the PDF in this order, each named as it leaves (downloadFileName).
    */
   extraAttachments?: NonNullable<SendEmailOptions['attachments']>
   /**
@@ -230,7 +231,7 @@ export async function sendTrackedInvoiceEmail(
         content: pdfBuffer,
         contentType: PDF_CONTENT_TYPE,
       },
-      ...extraAttachments,
+      ...extraAttachments.map((file) => ({ ...file, filename: downloadFileName(file.filename, file.contentType) })),
     ],
   }
   // The email's place in the month's free emails, claimed just before the

@@ -3033,8 +3033,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   EXPENSE_PAYOUT_CLAIMS_NOT_FOUND: {
     httpStatus: 404,
-    message_sv: 'Något av utläggen hittades inte, eller så är verifikationen som bokför det återförd.',
-    message_en: 'One or more of the expense claims were not found, or the entry that books it is reversed.',
+    message_sv: 'Något av utläggen hittades inte, eller så är verifikationen som bokför det återförd. Är den återförd finns inget att betala: ta bort utlägget under Utlägg.',
+    message_en: 'One or more of the expense claims were not found, or the entry that books it is reversed. If it is reversed, nothing is owed: remove the claim under Expenses.',
   },
   EXPENSE_PAYOUT_ALREADY_PAID: {
     httpStatus: 409,
@@ -8735,6 +8735,19 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     retryable: false,
     thrown_message_sv: true,
   },
+  // An underlag booked on the account that paid it, with nothing else but moms
+  // (lib/operations/inbox-paying-account.ts); details.account is that account.
+  INBOX_BOOK_ON_PAYING_ACCOUNT: {
+    httpStatus: 400,
+    message_sv:
+      'Samma konto står i både debet och kredit, så själva köpet blir inte bokfört. Välj ett annat konto för köpet, till exempel ett kostnadskonto, och försök igen. Ett privat köp som är betalt med egna pengar ska inte bokföras alls.',
+    message_en:
+      'The same account is on both the debit and the credit side, so the purchase itself is not booked. Choose another account for the purchase, for example a cost account, and try again. A private purchase paid with private money is not booked at all.',
+    remediation: {
+      description:
+        'details.account is credited as the payment and debited as the purchase, so nothing but VAT is left. Send the lines again with the purchase on the account for what was bought. A private part on details.account beside a cost line is accepted.',
+    },
+  },
   // gnubok_bulk_book_inbox_items when none of the chosen inbox items can be
   // booked: each lacks a matched bank transaction, is booked already or is
   // not the company's. The thrown Swedish text counts each kind.
@@ -10345,8 +10358,8 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   VACATION_CLOSE_ADJUSTMENT_FAILED: {
     httpStatus: 500,
-    message_sv: 'Semestersaldona fördes över till nästa år, men justeringen kunde inte bokföras. Bokför justeringen manuellt från rapporten.',
-    message_en: 'Vacation balances rolled but the adjustment entry failed to book. Book the adjustment manually from the report.',
+    message_sv: 'Semestersaldona fördes över till nästa år, men justeringen kunde inte bokföras. Kontrollera att den inte redan finns bland verifikationerna och bokför den annars manuellt från rapporten.',
+    message_en: 'Vacation balances rolled but the adjustment entry failed to book. Check that it is not already among the vouchers, and otherwise book it manually from the report.',
   },
   // Not a lookup miss: the ledger row is seeded lazily (the first booked run
   // or the vacation year close), so before that there is no balance to read.
@@ -13221,6 +13234,22 @@ const MATCH_BATCH: Record<string, StructuredErrorEntry> = {
       'Företaget använder kontantmetoden och minst en av fakturorna är inte bokförd ännu: intäkt eller kostnad och moms bokförs vid betalningen. En samlingsmatchning bokför det för kundfakturor i kronor som betalas i sin helhet, alla på en gång, och för en enda leverantörsfaktura som betalas med hela transaktionen. Flera leverantörsfakturor, delbetalningar, fakturor i utländsk valuta och en blandning med redan bokförda fakturor går inte: matcha fakturan direkt mot transaktionen om den ensam motsvarar beloppet, annars markera varje faktura som betald och koppla sedan transaktionen till verifikaten.',
     message_en:
       'The company uses the cash method and at least one of the invoices is not booked yet: revenue or cost and VAT are booked at payment. A batch match books that for SEK customer invoices paid in full, all of them at once, and for a single supplier invoice paid by the whole transaction. Several supplier invoices, partial payments, foreign-currency invoices and a mix with booked invoices are not supported: match the invoice directly to the transaction if it alone covers the amount; otherwise mark each invoice as paid and then link the transaction to those vouchers.',
+  },
+  // Only while CASH_PARTIAL_PAYMENTS_ENABLED is set: which invoice and why follow
+  // (batchCashInstallmentRefusal, lib/invoices/batch-cash-method-guard.ts).
+  BATCH_CASH_INSTALLMENT_UNSUPPORTED: {
+    httpStatus: 400,
+    message_sv:
+      'En av fakturorna betalas i delar, och den här delen går inte att bokföra automatiskt under kontantmetoden. Ingenting har bokförts. Bokför delbetalningen som ett eget verifikat, markera de övriga fakturorna som betalda och koppla sedan transaktionen till verifikaten.',
+    message_en:
+      'One of the invoices is paid in parts, and this part cannot be booked automatically under the cash method. Nothing has been booked. Book the part payment as a voucher of its own, mark the other invoices as paid, then link the transaction to those vouchers.',
+  },
+  BATCH_CASH_INSTALLMENT_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Det som är betalt på en av fakturorna ändrades medan inbetalningen förbereddes, så ingenting har bokförts. Försök igen.',
+    message_en:
+      'What has been paid on one of the invoices changed while the payment was being prepared, so nothing has been booked. Try again.',
   },
   BATCH_CASH_LINES_INVALID: {
     httpStatus: 400,

@@ -214,15 +214,24 @@ export async function downloadCompanyFolderObject(
   return downloadDocumentObject(supabase, storagePath, companyId)
 }
 
-/** A signed URL for a document object, only for a key inside the company (createSignedUrl's answer otherwise). */
+/**
+ * A signed URL for a document object, only for a key inside the company
+ * (createSignedUrl's answer otherwise). `download` is the name the file is
+ * saved under. It is written into the URL here: the client encodes the name
+ * twice, so "kvitto på lunch.jpg" was saved as "kvitto%20p%C3%A5%20lunch.jpg".
+ */
 export async function signDocumentObject(
   supabase: SupabaseClient,
   storagePath: string,
   companyId: string,
   expiresIn: number,
-  options?: { download?: string | boolean }
+  options?: { download: string }
 ): Promise<{ data: { signedUrl: string } | null; error: { message: string; status?: number } | null }> {
   if (!isDocumentKeyOfCompany(storagePath, companyId)) return { data: null, error: keyOutsideCompany() }
   const bucket = supabase.storage.from(DOCUMENTS_BUCKET)
-  return options ? bucket.createSignedUrl(storagePath, expiresIn, options) : bucket.createSignedUrl(storagePath, expiresIn)
+  const signed = await bucket.createSignedUrl(storagePath, expiresIn)
+  if (!options || !signed.data) return signed
+  const url = signed.data.signedUrl
+  const signedUrl = `${url}${url.includes('?') ? '&' : '?'}download=${encodeURIComponent(options.download)}`
+  return { data: { signedUrl }, error: null }
 }

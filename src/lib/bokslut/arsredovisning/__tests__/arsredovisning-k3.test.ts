@@ -624,12 +624,18 @@ describe('buildArsredovisningData: the registers in Avtal och åtaganden', () =>
     expect(data.noter.find((n) => n.title === 'Eventualförpliktelser')).toHaveProperty('figures')
   })
 
-  it.each(['k2', 'k3'] as const)('%s: leaves the notes and the stored disclosures as before when nothing is registered', async (framework) => {
+  it.each([
+    ['k2', undefined],
+    ['k3', 'Inga.'],
+  ] as const)('%s: nothing registered and nothing written prints %s', async (framework, body) => {
     const supabase = makeSupabase({ accountingFramework: framework })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
-    expect(data.noter.find((n) => n.title === 'Ställda säkerheter')?.body).toBe('Inga.')
-    expect(data.noter.find((n) => n.title === 'Ställda säkerheter')).not.toHaveProperty('figures')
+    for (const title of ['Ställda säkerheter', 'Eventualförpliktelser']) {
+      const note = data.noter.find((n) => n.title === title)
+      expect(note?.body).toBe(body)
+      expect(note?.figures).toBeUndefined()
+    }
     expect(data.noter.find((n) => n.title === 'Koncernförhållanden')).toBeUndefined()
     expect(data.disclosures).not.toHaveProperty('from_registers')
   })
@@ -692,9 +698,11 @@ describe('buildArsredovisningData: the note on långfristiga skulder (ÅRL 5 kap
       const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
       expect(titles(data)).not.toContain('Långfristiga skulder')
       expect(data.noter.map((note) => note.number)).toEqual(data.noter.map((_note, index) => index + 1))
-      // The notes the law asks for whatever the books hold stay.
+      // The other notes stay. K2 prints ställda säkerheter and
+      // eventualförpliktelser only when there is something to state.
+      const others = ['Redovisnings- och värderingsprinciper', 'Medelantal anställda']
       expect(titles(data)).toEqual(
-        expect.arrayContaining(['Redovisnings- och värderingsprinciper', 'Medelantal anställda', 'Ställda säkerheter', 'Eventualförpliktelser']),
+        expect.arrayContaining(framework === 'k3' ? [...others, 'Ställda säkerheter', 'Eventualförpliktelser'] : others),
       )
     },
   )
@@ -3551,7 +3559,7 @@ describe('buildArsredovisningData: note overrides', () => {
     expect(note?.body).not.toBe('Tio.')
   })
 
-  it('K2: overrides are not applied (the K2 notes feed the iXBRL filing)', async () => {
+  it('K2: a text written for a K3 year is not applied, note 1 has a key of its own', async () => {
     const supabase = makeSupabase({
       accountingFramework: 'k2',
       noteOverrides: { redovisningsprinciper: 'Egen principtext.' },
@@ -3560,7 +3568,8 @@ describe('buildArsredovisningData: note overrides', () => {
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
     const principles = data.noter.find((n) => n.title.startsWith('Redovisnings'))
     expect(principles?.body).toContain('BFNAR 2016:10')
-    expect(principles?.key).toBeUndefined()
+    expect(principles?.key).toBe('redovisningsprinciper_k2')
+    expect(principles?.generated_body).toBeUndefined()
   })
 
   it('carries the cash-flow omission choice without deciding it (model.ts does)', async () => {

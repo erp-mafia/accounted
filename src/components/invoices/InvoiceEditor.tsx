@@ -180,7 +180,7 @@ import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
 import { selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document'
 import { INKORG_HREF } from '@/lib/inkorg/flag'
 import { forgetToBookRows } from '@/components/bookkeeping/to-book-cache'
-import { customerForReadBuyer, type SelfBilledInboxSource, type SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
+import { customerForSelfBilled, type SelfBilledInboxSource, type SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
 import { isFiscalYear } from '@/lib/invariants'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import AccrualPeriodControl from '@/components/bookkeeping/AccrualPeriodControl'
@@ -1519,25 +1519,33 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // below applies the card's terms, moms, language and references. A
   // customer already in the field wins, and an id the list never holds (not
   // this company's, an archived card) selects nothing. A självfaktura from
-  // the Inkorg opens the same way for the customer its reading names.
+  // the Inkorg opens the same way for the customer its reading names, or for
+  // the only one the company has had självfakturor from.
   const initialCustomerRef = useRef(
     !isEditMode && !isCopyMode && !props.initialSelfBilled ? (props.initialCustomerId ?? null) : null,
   )
-  const readBuyerRef = useRef(fromInbox?.values.buyer ?? null)
+  const inboxCustomer = useMemo(
+    () => (fromInbox ? customerForSelfBilled(customers, fromInbox) : null),
+    [customers, fromInbox],
+  )
+  const inboxCustomerSettledRef = useRef(false)
+  // The only one so far, while nobody has changed it: a list read again can
+  // hold the customer the document names, who goes first.
+  const onlyCustomerRef = useRef('')
   useEffect(() => {
-    const buyer = readBuyerRef.current
-    const wanted = initialCustomerRef.current ?? (buyer ? customerForReadBuyer(customers, buyer)?.id : null)
+    const wanted = initialCustomerRef.current ?? (inboxCustomerSettledRef.current ? null : inboxCustomer?.card.id)
     if (!wanted) return
-    if (getValues('customer_id')) {
+    if ((getValues('customer_id') || '') !== onlyCustomerRef.current) {
       initialCustomerRef.current = null
-      readBuyerRef.current = null
+      inboxCustomerSettledRef.current = true
       return
     }
     if (!customers.some((c) => c.id === wanted)) return
     initialCustomerRef.current = null
-    readBuyerRef.current = null
+    if (inboxCustomer?.from === 'history') onlyCustomerRef.current = wanted
+    else inboxCustomerSettledRef.current = true
     setValue('customer_id', wanted)
-  }, [customers, getValues, setValue])
+  }, [customers, getValues, inboxCustomer, setValue])
 
   // The currency an article pick gave the invoice, which nobody chose: a later
   // pick may change it while no other line has a price. One a person chose
@@ -5495,10 +5503,19 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
             )}
 
             {/* From the Inkorg (PH 325): what was read is a proposal to
-                check against the document, one click away in a new tab. */}
+                check against the document, one click away in a new tab. A
+                customer the document did not say is told apart, with the
+                name the document has when it is another. */}
             {isSelfBilled && fromInbox && (
               <p className="mt-4 text-sm text-muted-foreground">
-                {ts(watchCustomerId ? 'from_inbox_note' : 'from_inbox_note_pick_customer')}{' '}
+                {ts(
+                  !watchCustomerId
+                    ? 'from_inbox_note_pick_customer'
+                    : inboxCustomer?.from === 'history' && inboxCustomer.card.id === watchCustomerId
+                      ? inboxCustomer.otherName ? 'from_inbox_note_only_customer_other_name' : 'from_inbox_note_only_customer'
+                      : 'from_inbox_note',
+                  { name: inboxCustomer?.otherName ?? '' },
+                )}{' '}
                 <a
                   className={QUIET_LINK_CLASS}
                   href={`/api/documents/${encodeURIComponent(fromInbox.documentId)}/inline`}

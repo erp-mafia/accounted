@@ -194,8 +194,9 @@ export const COMPANY_SEARCH_LIMIT = 5
 /**
  * Free-text name search mapped to the same shape /lookup returns, one per
  * hit, active companies first. Empty array means nothing matched. One Lens
- * call per distinct query; a picked hit reuses its result, so the whole
- * search-and-pick flow costs the same as an org-number lookup.
+ * call per distinct query; a picked hit reuses its result. The company made
+ * from it costs one more, when the server asks for the number it is created
+ * with (lib/company/registry-snapshot.ts).
  */
 export async function searchCompaniesForLookup(
   query: string,

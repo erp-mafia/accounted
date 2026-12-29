@@ -1,11 +1,11 @@
 /**
  * The bank rows that may have paid what a payment is about to pay again, read
- * and thinned in one way for the two rules that say so before anyone signs it:
- * salary-looks-paid.ts and supplier-looks-paid.ts. A row counts when it is of
- * exactly the amount, is matched to no invoice, and is not the debit of a
- * payment made here. Which of the rows left may be the payment asked about is
- * each rule's own question: a salary has a payday, an invoice the day it was
- * written.
+ * and thinned in one way for the rules that say so before anyone signs it:
+ * salary-looks-paid.ts, supplier-looks-paid.ts and skattekonto-looks-paid.ts. A
+ * row counts when it is of exactly the amount, is matched to no invoice, and is
+ * not the debit of a payment made here. Which of the rows left may be the
+ * payment asked about is each rule's own question: a salary has a payday, an
+ * invoice the day it was written, a tax payment its OCR number.
  */
 import { debitInExecutionWindow } from '@/lib/dates/debit-window'
 import { daysBetweenIso } from '@/lib/dates/iso'

@@ -56,10 +56,11 @@ export async function createCompanyFromOnboarding(params: {
     endDate: string
     name: string
   }
-  // Optional TIC lookup result captured during the onboarding form. When
-  // supplied, persisted to companies.tic_snapshot so downstream features
-  // (specialized accountant agent composer, MCP briefing) can read the same
-  // Bolagsverket-sourced data the form used. Empty for manual entry paths.
+  // What the journey's own lookup in the company register showed. Read only
+  // for whether there was one: the server then asks the register itself and
+  // keeps that answer in companies.tic_snapshot (createCompanyCore's
+  // askRegistry), for the features that read Bolagsverket's data later.
+  // Empty for manual entry paths.
   ticLookup?: CompanyLookupResult | null
   // The companies the user already has under this org number, was shown and
   // chose a separate copy beside. Any other one answers `company_exists`.
@@ -199,9 +200,9 @@ async function createCompanyFromOnboardingImpl(params: {
     hasLiveCompany: await hasLiveCompany(supabase, user.id),
   })
 
-  // Steps 1-5 (company + owner via RPC, org number, TIC snapshot, chart,
-  // settings, fiscal period, tax deadlines, with rollback) are shared with
-  // the MCP and v1 creation paths: lib/company/create-company.ts.
+  // Steps 1-5 (company + owner via RPC, org number, chart, settings, fiscal
+  // period, tax deadlines, with rollback) and the register's answer after them
+  // are shared with the MCP and v1 creation paths: lib/company/create-company.ts.
   const created = await createCompanyCore(
     supabase,
     {
@@ -210,7 +211,7 @@ async function createCompanyFromOnboardingImpl(params: {
       orgNumber: params.settings.org_number as string | undefined,
       settings: params.settings,
       fiscalPeriod: params.fiscalPeriod,
-      ticLookup: params.ticLookup,
+      askRegistry: Boolean(params.ticLookup),
       // Public signup (any team but a byrå's) takes the profile derived from
       // the legal form only while PROFILES_APPLY_ON_SIGNUP is on; until then
       // it is recorded as a suggestion and the company keeps Standard. A

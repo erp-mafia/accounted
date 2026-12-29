@@ -20,6 +20,7 @@ import { createLogger } from '@/lib/logger'
 import type { CommitActor } from '@/lib/bookkeeping/actor-context'
 import { storableText } from '@/lib/invariants/storable-text'
 import { INTAKE_SOURCE_IDS, isIntakeSourceId, type IntakeSourceId } from '@/lib/intake/sources'
+import { downloadFileName } from '@/lib/documents/upload-types'
 import { isCompanyFolderDocumentKey, isDocumentKeyOfCompany, isPlainStorageKey } from '@/lib/core/documents/storage-key'
 
 const log = createLogger('intake/arrivals')
@@ -703,7 +704,7 @@ export async function summariseArrivals(
           const { data, error } = await opts.storageClient.storage
             .from(bucket)
             .createSignedUrl(arrival.original_path, opts.ttlSec ?? ARRIVAL_ORIGINAL_URL_TTL_SEC, {
-              download: fileName ?? true,
+              download: fileName ? downloadFileName(fileName, arrival.original_mime) : true,
             })
           if (error) throw new Error(error.message)
           if (data?.signedUrl) {
