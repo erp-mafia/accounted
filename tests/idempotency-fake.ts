@@ -2,8 +2,7 @@
  * In-memory `idempotency_keys` table for tests of the idempotency layer
  * (src/lib/api/idempotency.ts). Covers what its helpers send: eq filters, gt
  * on expires_at, order by created_at (desc), limit, maybeSingle, a head count
- * (with gte on created_at), an insert
- * that answers 23505 on the (user_id, company_id, key) unique index, as the
+ * (with gte on created_at), an insert that answers 23505 on the (user_id, company_id, key) unique index, as the
  * real table does, update and delete filtered by eq, and the
  * claim_idempotency_key RPC (`rpc`), which mirrors the SQL function in
  * supabase/migrations/20261016004000_idempotency_inflight_claims.sql. The
@@ -41,7 +40,8 @@ export function createIdempotencyKeysFake() {
     sequence += 1
     return `00000000-0000-4000-8000-${String(sequence).padStart(12, '0')}`
   }
-  const createdAt = () => new Date(Date.UTC(2026, 0, 1, 0, 0, sequence)).toISOString()
+  // The clock's time, as now() in the real table; the sequence keeps rows of the same millisecond in order.
+  const createdAt = () => new Date(Date.now() + sequence).toISOString()
   const isLive = (row: IdempotencyKeyRow) => new Date(row.expires_at).getTime() > Date.now()
   const remove = (predicate: (row: IdempotencyKeyRow) => boolean) => {
     for (let i = rows.length - 1; i >= 0; i -= 1) if (predicate(rows[i])) rows.splice(i, 1)

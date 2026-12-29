@@ -3,13 +3,11 @@
  * company and its members, and idempotency_keys with the claim the real
  * function makes (tests/idempotency-fake.ts). For the tests of
  * src/lib/email/send-ombud-link.ts and of the routes that use it.
- *
- * The fake's rows are created on 1 January 2026, so a test that counts them
- * sets its clock to that day (KEYS_DAY).
  */
 import { createIdempotencyKeysFake } from './idempotency-fake'
 import { createTableMockSupabase } from './helpers'
 
+/** The day the tests' clock starts on. */
 export const KEYS_DAY = new Date('2026-01-01T12:00:00Z')
 
 export interface FakeMember {
