@@ -23,6 +23,7 @@ const K2_ISSUES: ReadonlyArray<readonly [string, Section, Kind, AnnualReportFlow
   ['AR-STATEMENTS-EMPTY', 'statements', 'deviation', 'income_statement'],
   ['AR-IXBRL-STATEMENT-MISMATCH', 'statements', 'deviation', 'balance_sheet'],
   ['AR-COMPARATIVE-MISSING', 'statements', 'deviation', 'income_statement'],
+  ['AR-COMPARATIVE-YEAR-MISSING', 'statements', 'deviation', 'income_statement'],
   ['AR-EQUITY-BELOW-HALF-SHARE-CAPITAL', 'management_report', 'deviation', 'directors_report'],
   ['AR-OVERVIEW-STATED', 'management_report', 'deviation', 'directors_report'],
   ['AR-SHARE-COUNT-REGISTER-MISMATCH', 'notes', 'deviation', 'notes'],

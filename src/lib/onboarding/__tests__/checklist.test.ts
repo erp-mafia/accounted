@@ -10,6 +10,7 @@ import {
   sideDoorServerUrl,
   SIDE_DOORS,
   completionPatchBody,
+  newBusinessPatchBody,
   vatDeadlineLine,
   RECEIPT_UPLOAD_SOURCES,
   SKIPPABLE_SETUP_STEPS,
@@ -115,6 +116,13 @@ describe('completionPatchBody', () => {
     // import in that state. Without a path the route answers 400 and the
     // completion effect used to retry it forever.
     expect(completionPatchBody(null)).toEqual({ completed: true, path: 'migration' })
+  })
+})
+
+describe('newBusinessPatchBody', () => {
+  it('keeps a closed Kom igång closed the way it was: the route reopens it when a path is chosen', () => {
+    expect(newBusinessPatchBody(false)).toEqual({ path: 'fresh', dismissed: true })
+    expect(newBusinessPatchBody(true)).toEqual({ path: 'fresh', completed: true })
   })
 })
 
