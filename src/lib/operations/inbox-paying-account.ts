@@ -22,11 +22,13 @@
  *
  * Pure.
  */
+import { isImportBasisAccount, isReverseChargeBasisLeg } from '@/lib/bookkeeping/vat-entries'
 import { isMomsAccount } from '@/lib/reports/vat-declaration'
 import { CASH_OR_CARD_LEDGER_PATTERN } from '@/lib/cash-accounts/card-ledger'
 import { ENTITY_TYPES } from '@/lib/company/entity-type'
 import { resolveExpenseLiabilityAccount } from '@/lib/expenses/payer'
 import { ORE_ROUNDING_ACCOUNT, isZeroOre } from '@/lib/money'
+import { isBasisOffsetAccount } from '@/lib/vat/moms-box-mapping'
 
 export const ON_PAYING_ACCOUNT_CODE = 'INBOX_BOOK_ON_PAYING_ACCOUNT'
 
@@ -38,6 +40,9 @@ const PERSON_ACCOUNTS: ReadonlySet<string> = new Set([
 
 const paysPurchases = (account: string) => PERSON_ACCOUNTS.has(account) || CASH_OR_CARD_LEDGER_PATTERN.test(account)
 
+/** Either leg of the pair that reports a purchase from abroad in its VAT boxes (45xx D / 4598 K): it books no cost while it nets to zero. */
+const isBasisLeg = (account: string) => isReverseChargeBasisLeg(account) || isImportBasisAccount(account) || isBasisOffsetAccount(account)
+
 interface PayingAccountLine {
   account_number: string
   debit_amount?: number | null
@@ -46,8 +51,8 @@ interface PayingAccountLine {
 
 /**
  * The refusal, naming the paying account that stands in both debit and credit
- * while nothing but moms and öresutjämning is left beside it; null when the
- * lines book something.
+ * while nothing but moms, a basis pair and öresutjämning is left beside it;
+ * null when the lines book something.
  */
 export function refuseOnPayingAccount(
   lines: readonly PayingAccountLine[],
@@ -62,8 +67,13 @@ export function refuseOnPayingAccount(
     if (credit > 0) credited.add(account)
     net.set(account, (net.get(account) ?? 0) + debit - credit)
   }
+  const basis = [...net].reduce((sum, [account, amount]) => (isBasisLeg(account) ? sum + amount : sum), 0)
   const booked = [...net.keys()].filter(
-    (account) => !isZeroOre(net.get(account) ?? 0) && !isMomsAccount(account) && account !== ORE_ROUNDING_ACCOUNT,
+    (account) =>
+      !isZeroOre(net.get(account) ?? 0) &&
+      !isMomsAccount(account) &&
+      account !== ORE_ROUNDING_ACCOUNT &&
+      !(isBasisLeg(account) && isZeroOre(basis)),
   )
   const account = [...debited].find(
     (candidate) => credited.has(candidate) && paysPurchases(candidate) && booked.every((other) => other === candidate),
