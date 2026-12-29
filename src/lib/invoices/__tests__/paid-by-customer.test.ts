@@ -86,6 +86,8 @@ describe('oreBesideAmount: a refund of a credit note', () => {
     ['the rest after it, with the öre', -599.75, [['1510', 600], ['1930', -600]], -0.25],
     ['700 kr where 1510 held 700,07 kr', -699.82, [['1510', 700.07], ['1930', -700], ['3740', -0.07]], -0.18],
     ['a fee drawn with it', -999.75, [['1510', 1000], ['6570', 5], ['1930', -1005]], -0.25],
+    ['998 kr for 1 000 kr, the 2 kr kept on 3740', -1000, [['1510', 1000], ['1930', -998], ['3740', -2]], 2],
+    ['998 kr where 1510 held 1 000 kr for 999,75 kr', -999.75, [['1510', 1000], ['1930', -998], ['3740', -2]], 1.75],
     ['more paid back on the verifikat than the credit note', -999.75, [['1510', 1500], ['1930', -1500]], 0],
   ])('says what left the bank: %s', (_name, amount, rows, ore) => {
     expect(oreBesideAmount(amount, [amount], linesOf(rows))).toBe(ore)

@@ -113,6 +113,9 @@ function settledOreBesideAmount(
   // from the same account, or with kontantmetoden a row of the invoice itself:
   // read with it, and less it.
   const readings = [received, received - sumOre(beside.map(credit))].map((came) => roundOre(came - sumOre(onVoucher)))
+  const rounded = sumOre(
+    lines.filter((line) => line.account_number === ORE_ROUNDING_ACCOUNT).map((line) => credit(line) - debit(line)),
+  )
   if (onVoucher.length > 1) {
     const whole = onVoucher.map(wholeKronaOre)
     const all = onlyReading(readings, (ore) => equalOre(ore, sumOre(whole)))
@@ -121,11 +124,8 @@ function settledOreBesideAmount(
   }
   if (amount < 0) {
     const ore = readings[1]
-    return onlyOreApart(ore, 0) ? ore : 0
+    return onlyOreApart(ore, 0) || onlyOreApart(ore, rounded) || equalOre(ore, rounded) ? ore : 0
   }
-  const rounded = sumOre(
-    lines.filter((line) => line.account_number === ORE_ROUNDING_ACCOUNT).map((line) => credit(line) - debit(line)),
-  )
   return onlyReading(
     readings,
     (ore) =>

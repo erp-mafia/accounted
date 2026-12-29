@@ -468,9 +468,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // The credit this credit note and the invoice's earlier ones paid other
   // invoices with; null until it is read, and no refund is offered before.
   const [creditUsed, setCreditUsed] = useState<Map<string, number> | null>(null)
-  // The öresavrundning this credit note booked, read when a part of it has been
-  // paid back: what is left to refund is told with it (refundLedgerAmount).
-  const [creditBookedOre, setCreditBookedOre] = useState(0)
+  // The öresavrundning this credit note booked: what is left to refund is told
+  // with it (refundLedgerAmount). null when it could not be read.
+  const [creditBookedOre, setCreditBookedOre] = useState<number | null>(null)
   const [convertedFromInvoice, setConvertedFromInvoice] = useState<Invoice | null>(null)
   // Offert: the invoice created from this quote (converted_from_id points
   // back here), and the accept/decline round trip.
@@ -1041,7 +1041,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           setOriginalInvoice(original)
           Promise.all([
             readCreditNoteCreditUsed(supabase, data.company_id, [data, ...earlierCreditNotes(data, original.credit_notes)]),
-            creditNoteRefundedAmount(data) > 0 ? readCreditNoteBookedOre(supabase, data.company_id, data) : 0,
+            // Read before a first refund too, so the row is right at once after it.
+            readCreditNoteBookedOre(supabase, data.company_id, data).catch(() => {
+              // Not read: the row says so, and the refund dialog reads it itself.
+              return null
+            }),
           ]).then(
             ([used, bookedOre]) => {
               if (seq !== fetchSeqRef.current) return
@@ -3831,7 +3835,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                   </Link>
                 </DefRow>
               )}
-              {/* The role Fakturering reads no payments, so it is told no amount. */}
+              {/* The role Fakturering reads no payments and no verifikat, so it is told no amount. */}
               {isRefunded && !isInvoicer && (
                 <DefRow label={t('def_refunded')}>
                   {refundedAmount === null ? (
@@ -3844,9 +3848,15 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                   )}
                 </DefRow>
               )}
-              {refundPlan?.ok && isRefunded && (
+              {refundPlan?.ok && isRefunded && !isInvoicer && (
                 <DefRow label={t('def_refund_owed')}>
-                  <span className="tabular-nums">{formatCurrency(refundLedgerAmount(refundPlan, creditBookedOre), invoice.currency)}</span>
+                  {creditBookedOre === null ? (
+                    <span className="text-muted-foreground">{t('payment_status_unavailable')}</span>
+                  ) : (
+                    <span className="tabular-nums">
+                      {formatCurrency(refundLedgerAmount(refundPlan, creditBookedOre), invoice.currency)}
+                    </span>
+                  )}
                 </DefRow>
               )}
               {convertedFromInvoice && (
