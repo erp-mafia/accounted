@@ -3648,6 +3648,163 @@ describe('linkTransactionToVouchers', () => {
     expect(findCalls('transactions', 'update')).toEqual([])
   })
 
+  describe('a verifikat that moves the account both ways gives each direction its own room', () => {
+    // Two day reports. The second books its deposits in debet (10 000) and its
+    // refunds in kredit (500), so its net is 9 500. The bank paid 10 500 and
+    // 10 250: the first day's report takes 10 500 + 250, the second 10 000.
+    const dayReports = [
+      { journal_entry_id: E1, debit_amount: 10750, credit_amount: 0, currency: null, amount_in_currency: null },
+      { journal_entry_id: E2, debit_amount: 10000, credit_amount: 0, currency: null, amount_in_currency: null },
+      { journal_entry_id: E2, debit_amount: 0, credit_amount: 500, currency: null, amount_in_currency: null },
+    ]
+    const pointerRow = (id: string, entry: string, amount: number) => ({
+      id,
+      journal_entry_id: entry,
+      amount,
+      currency: 'SEK',
+      cash_account_id: null,
+    })
+    const split = (supabase: unknown, first: number | undefined, second: number | undefined) =>
+      linkTransactionToVouchers(
+        supabase as never,
+        'company-1',
+        'tx-1',
+        [
+          { journal_entry_id: E1, amount: first },
+          { journal_entry_id: E2, amount: second },
+        ],
+        'user-1',
+        '1930',
+        { dryRun: true },
+      )
+
+    it.each([
+      ['before the refunds are linked', []],
+      ['after the refunds are linked', [pointerRow('refund-1', E2, -250), pointerRow('refund-2', E2, -250)]],
+    ])('a deposit takes what the verifikat books in debet, not its net: %s', async (_name, refunds) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueReads(enqueue, {
+        tx: freeTx({ amount: 10250 }),
+        lines: dayReports,
+        pointers: [pointerRow('tx-first-day', E1, 10500), ...refunds],
+      })
+
+      expect(await split(supabase, 250, 10000)).toEqual({
+        success: true,
+        allocations: [
+          { journal_entry_id: E1, amount: 250 },
+          { journal_entry_id: E2, amount: 10000 },
+        ],
+      })
+    })
+
+    it('a payout takes what it books in kredit, although its net is money in', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueReads(enqueue, {
+        tx: freeTx({ amount: -800 }),
+        lines: [
+          { journal_entry_id: E1, debit_amount: 0, credit_amount: 300, currency: null, amount_in_currency: null },
+          ...dayReports.slice(1),
+        ],
+      })
+
+      expect(await split(supabase, -300, -500)).toMatchObject({ success: true })
+    })
+
+    it('never more than the verifikat books in the direction', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueReads(enqueue, { tx: freeTx({ amount: 10250 }), lines: dayReports })
+
+      expect(await split(supabase, 249, 10001)).toEqual({
+        success: false,
+        code: 'NOT_SETTLED',
+        error: 'Beloppet för verifikat A12 (10001) är större än verifikatets rad på 1930 (10000).',
+      })
+    })
+
+    it('never what another deposit holds, whether or not the refunds are linked', async () => {
+      for (const refunds of [[], [pointerRow('refund-1', E2, -500)]]) {
+        const { supabase, enqueue } = createQueuedMockSupabase()
+        enqueueReads(enqueue, {
+          tx: freeTx({ amount: 10250 }),
+          lines: dayReports,
+          pointers: [pointerRow('tx-other', E2, 4000), ...refunds],
+        })
+
+        expect(await split(supabase, 4249, 6001)).toEqual({
+          success: false,
+          code: 'OVER_ALLOCATED',
+          error:
+            'Beloppet för verifikat A12 (6001) är större än det som återstår av verifikatets rad på 1930 (6000): resten är redan kopplad till andra transaktioner.',
+        })
+      }
+    })
+
+    it.each([
+      ['to the öre', 9500],
+      ['less an öre of rounding', 9499.99],
+      ['plus an öre of rounding', 9500.01],
+    ])('nothing more once one net payout holds its whole net, %s', async (_name, payout) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueReads(enqueue, {
+        tx: freeTx({ amount: 800 }),
+        lines: dayReports,
+        pointers: [pointerRow('net-payout', E2, payout)],
+      })
+
+      expect(await split(supabase, 300, 500)).toEqual({
+        success: false,
+        code: 'OVER_ALLOCATED',
+        error:
+          'Verifikat A12 är redan kopplat till andra transaktioner för hela sitt netto på 1930 (9500). Hör fler transaktioner dit, koppla först dem som går åt andra hållet.',
+      })
+    })
+
+    it.each([
+      ['kredit', 150, -100, pointerRow('refunds', E2, -500)],
+      ['debet', 350, 100, pointerRow('deposits', E2, 10000)],
+    ])('a full side is refused by its own name, the other still has room: %s', async (side, amount, slice, holder) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueReads(enqueue, { tx: freeTx({ amount }), lines: dayReports, pointers: [holder] })
+
+      expect(await split(supabase, 250, slice)).toEqual({
+        success: false,
+        code: 'OVER_ALLOCATED',
+        error: `Det som verifikat A12 bokför i ${side} på 1930 är redan helt kopplat till andra transaktioner.`,
+      })
+    })
+
+    it.each([
+      ['the net when nothing holds the verifikat', 20250, [], 9500],
+      ['what other rows leave of the net', 16250, [pointerRow('tx-other', E2, 4000)], 5500],
+      ['the refunds, once the deposits are held', 10250, [pointerRow('tx-other', E2, 10000)], -500],
+    ])('an omitted slice is %s', async (_name, amount, pointers, slice) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueReads(enqueue, { tx: freeTx({ amount }), lines: dayReports, pointers })
+
+      expect(await split(supabase, undefined, undefined)).toEqual({
+        success: true,
+        allocations: [
+          { journal_entry_id: E1, amount: 10750 },
+          { journal_entry_id: E2, amount: slice },
+        ],
+      })
+    })
+
+    it('does not blame other rows for a verifikat that books nothing in the row currency', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueReads(enqueue, {
+        tx: freeTx({ amount: 15, currency: 'EUR' }),
+        lines: [
+          { journal_entry_id: E1, debit_amount: 115, credit_amount: 0, currency: 'EUR', amount_in_currency: 10 },
+          { journal_entry_id: E2, debit_amount: 100, credit_amount: 0, currency: 'EUR', amount_in_currency: 0 },
+        ],
+      })
+
+      expect(await split(supabase, 10, 5)).toMatchObject({ success: false, code: 'NOT_SETTLED' })
+    })
+  })
+
   it('does not link when the held slices cannot be read', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: freeTx() })
