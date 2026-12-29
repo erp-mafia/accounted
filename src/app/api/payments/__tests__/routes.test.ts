@@ -540,8 +540,10 @@ describe('payment orders before the bank has them', () => {
   it('says, on a tax payment that can still be signed, that the same amount with the same OCR has left the bank already', async () => {
     const OCR = '1655446688087'
     const tax = (id: string, status: string) =>
-      draftOrder({ id, status, amount: 12345, purpose: 'skattekonto', reference_type: 'ocr', reference: OCR, cash_account_id: ACCOUNT, requested_execution_date: '2026-11-12', created_at: '2026-11-11T08:00:00Z' })
+      draftOrder({ id, status, amount: 12345, purpose: 'skattekonto', reference_type: 'ocr', reference: OCR, cash_account_id: ACCOUNT, requested_execution_date: '2026-12-29', created_at: '2026-11-11T08:00:00Z' })
     enqueue({ data: [tax('draft', 'draft'), tax('signed', 'accepted')] })
+    // Its day was moved on when it was approved the first time.
+    enqueue({ data: [{ payment_order_id: 'draft', detail: { date_moved_from: '2026-11-12', date_moved_to: '2026-12-29' } }] })
     enqueue({ data: [{ id: 'tx-1', date: '2026-11-12', value_date: '2026-11-12', amount: -12345, currency: 'SEK', cash_account_id: ACCOUNT, description: 'Bg-bet.', reference: OCR, is_ignored: false }] })
     enqueue({ data: [] })
 

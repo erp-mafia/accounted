@@ -13,7 +13,7 @@ type Payment = Parameters<typeof paymentsLookingPaid>[2][number]
 
 const payment = (id: string, overrides: Partial<Payment>): Payment => ({
   id, purpose: 'manual', reference_type: 'message', reference: '', amount: 1000, currency: 'SEK', supplier_invoice_id: null, salary_run_id: null, employee_id: null, cash_account_id: 'acct-1',
-  requested_execution_date: '2026-10-23', ...overrides,
+  requested_execution_date: '2026-10-23', created_at: '2026-10-20T08:00:00Z', ...overrides,
 })
 const salary = payment('salary', { purpose: 'salary', salary_run_id: 'run-1', employee_id: 'emp-1' })
 const supplier = payment('supplier', { purpose: 'supplier_invoice', supplier_invoice_id: 'inv-1', amount: 575 })
