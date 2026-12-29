@@ -40,7 +40,6 @@ import { resolveFavorites } from '@/lib/navigation/favorites'
 import { menuAddress } from '@/lib/navigation/hem-address'
 import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { signOutAndNavigate } from '@/lib/auth/session-client'
-import { SettingsRail } from '@/components/settings/SettingsRail'
 import { readLastSettingsPath } from '@/lib/navigation/last-settings'
 import NewClientCompanyDialog from './NewClientCompanyDialog'
 import { AREA_SIDEBAR_ID, AreaSidebar, type AreaRow, type AreaRowGroup, type AreaSubRow } from './AreaSidebar'
@@ -50,6 +49,8 @@ import { useInboxPlaces } from './inbox-places'
 // The background reads of the Inkorg's list and of Hem's count load after the page, never with the menu every page draws first.
 const InboxListWarmup = dynamic(() => import('./InboxListWarmup').then((mod) => mod.InboxListWarmup), { ssr: false })
 const NeedCountRefresh = dynamic(() => import('./NeedCountRefresh').then((mod) => mod.NeedCountRefresh), { ssr: false })
+// The menu of Inställningar, which only its own pages draw: they load it with the page (SettingsShell), the others not at all.
+const SettingsRail = dynamic(() => import('@/components/settings/SettingsRail').then((mod) => mod.SettingsRail))
 import { DECISION_INBOX_PATH, DECISION_INBOX_PLACE_PARAM } from '@/lib/worklist/decision-inbox-address'
 import { useInboxUpload } from '@/components/inkorg/UploadButton'
 import { ShellUploadContext, type ShellUpload } from './HemPhoneUpload'
