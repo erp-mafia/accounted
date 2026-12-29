@@ -288,6 +288,22 @@ describe('a draft under a registration', () => {
       'INVOICE_VAT_REGISTRATION_NOT_VALID_ON_DATE',
     ])
   })
+
+  it('is not staged for sending as a Swedish invoice that still holds a line of a registration abroad', async () => {
+    const at = company()
+    // As a save that stopped between the header and the lines leaves it, at a
+    // rate Sweden has too. The database answers with the columns asked for.
+    const line = { ...row, vat_rate: 25, vat_amount: 250 } as Record<string, unknown>
+    at.setTable('invoice_items', (chain) => {
+      const asked = String(chain.find((call) => call.method === 'select')?.args[0]).split(',').map((name) => name.trim())
+      return { data: [Object.fromEntries(asked.map((name) => [name, line[name]]))] }
+    })
+    const swedish = { ...draft, vat_treatment: 'standard_25', vat_registration_id: null, seller_vat_number: null, vat_amount: 250, total: 1250 }
+
+    const { refusal } = await stagedIssueVerdict(at.supabase as never, COMPANY_ID, swedish as never)
+
+    expect(refusal?.code).toBe('INVOICE_VAT_REGISTRATION_CHANGED')
+  })
 })
 
 describe('gnubok_convert_invoice', () => {
