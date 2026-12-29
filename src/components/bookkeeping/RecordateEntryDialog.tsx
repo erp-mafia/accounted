@@ -186,7 +186,11 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
       onMoved()
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
-      setDialogFailure(getErrorMessageAfter(t('recordate_failed'), anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }))
+      setDialogFailure(getErrorMessageAfter(t('recordate_failed'), anyErr.body ?? err, {
+        context: 'journal_entry',
+        statusCode: anyErr.status,
+        locale: locale === 'en' ? 'en' : 'sv',
+      }))
     } finally {
       setIsSubmitting(false)
     }
