@@ -232,15 +232,17 @@ export function stoppedText(
   return why ?? (kept > 0 ? t('signing_still_kept', { count: kept }) : t('signing_poll_ended'))
 }
 
+/** Failures whose words say to try again and nothing else that helps. */
+const SAYS_TRY_AGAIN: ReadonlySet<string> = new Set(['SIGNING_UNSUCCESSFUL', ...BANKID_ENDED_BY_PERSON])
+
 /**
  * Why nothing was signed, on the signing step: the bank's reason in its own
- * words. How the person's BankID ended is said without them while the bank
- * still holds the payments (`waits`): they say to try again, which nobody can
- * until it lets go of them.
+ * words, but for those that say to try again (SAYS_TRY_AGAIN) while the bank
+ * still holds the payments (`waits`): nobody can until it lets go of them.
  */
 export function unsignedText(t: { has: (key: string) => boolean; (key: string, values?: Record<string, string>): string }, code: string | null, waits: boolean): string {
   if (code && PERMANENT_SIGNING_FAILURES.has(code)) return providerCodeText(t, code) ?? t('signing_failed_permanent', { code })
-  if (waits && code && BANKID_ENDED_BY_PERSON.has(code)) return t('signing_ended')
+  if (waits && code && SAYS_TRY_AGAIN.has(code)) return t('signing_ended')
   return providerCodeText(t, code) ?? t(waits ? 'signing_ended' : 'signing_failed')
 }
 

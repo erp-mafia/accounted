@@ -373,6 +373,17 @@ describe('a payment left at the bank unsigned, whose order was then signed again
     expect(await toldOf([gone, next], rows)).toEqual([['row-2', 'Anna Lindqvist']])
   })
 
+  it.each([
+    ['a transfer signed again a week later', 'manual', '2026-12-15'],
+    ['a payment to the tax account signed again three weeks later', 'skattekonto', '2026-12-01'],
+  ] as const)('does not hide that %s, cancelled here and made anew, was paid by the bank both times', async (_what, purpose, firstDay) => {
+    const what = { purpose, supplier_invoice_id: null, amount: 4200 }
+    const gone = paid('signed-again', { ...what, status: 'cancelled', provider_status: 'RCVD', signed_at: null, created_at: `${firstDay}T07:55:00Z` })
+    const event = left({ payment_order_id: gone.id, amount: '4200.00', requested_execution_date: firstDay, occurred_at: `${firstDay}T08:55:00Z` })
+    const debits = ['row-1', 'row-2'].map((id) => debit(id, { amount: -4200 }))
+    expect(await toldOf([gone, paid('made-anew', what)], debits, [event])).toEqual([['row-2', gone.payee_name]])
+  })
+
   it('is told of once for each that was carried out', async () => {
     const twice = [left(), left({ id: 'event-2', occurred_at: '2026-12-21T09:55:00Z', end_to_end_id: 'ACCsecond' })]
     expect(await toldOf([anna], [...rows, debit('row-3')], twice)).toHaveLength(2)

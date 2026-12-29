@@ -217,10 +217,10 @@ interface Books {
  * after all.
  */
 function findPaidTwice({ orders, again, salaries, debits, open, claimed, accounts }: Books): PaymentPaidTwiceDue[] {
-  /** The payment an order is: itself, or when it was made again the first one after it that the bank holds, else the last one made. */
+  /** The payment an order is: itself, or when it was made again the first one after it that the bank holds, else the one the last of them is. */
   const paymentOf = (order: PaidTwiceOrder): PaidTwiceOrder => {
-    const later = again.get(order) ?? [order]
-    return later.find((other) => other.status !== 'cancelled') ?? later.at(-1)!
+    const later = again.get(order)
+    return later ? (later.find((other) => other.status !== 'cancelled') ?? paymentOf(later.at(-1)!)) : order
   }
   /** The last day of what was made after each order that was cancelled and made again. */
   const until = new Map([...again].map(([gone, later]) => [gone, later.map((order) => order.requested_execution_date).sort().at(-1)!]))

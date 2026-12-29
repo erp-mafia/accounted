@@ -73,7 +73,7 @@ describe('where the signing flow goes after a poll (crm#1470)', () => {
   it.each(['sv', 'en'] as const)('never tells the person to try again while the bank holds the payments: there is no button for it yet (%s)', (locale) => {
     const messages = (locale === 'sv' ? sv : en).bank_payments
     const t = createTranslator({ locale, messages: { bank_payments: messages }, namespace: 'bank_payments' }) as unknown as Parameters<typeof unsignedText>[0]
-    for (const code of [...BANKID_ENDED_BY_PERSON, null]) expect(unsignedText(t, code, true)).toBe(messages.signing_ended)
+    for (const code of [...BANKID_ENDED_BY_PERSON, 'SIGNING_UNSUCCESSFUL', null]) expect(unsignedText(t, code, true)).toBe(messages.signing_ended)
     // The reason for anything else, and once they can be signed again, how to do better.
     expect(unsignedText(t, 'DAILY_PAYMENT_LIMIT_EXCEEDED', true)).toBe(messages.provider_DAILY_PAYMENT_LIMIT_EXCEEDED)
     expect(unsignedText(t, 'BANK_SERVICE_UNAVAILABLE', true)).toBe(messages.provider_BANK_SERVICE_UNAVAILABLE)

@@ -1151,6 +1151,24 @@ describe('startPaymentSigning', () => {
       }
     })
 
+    it('says when the bank had not answered, where it is not known if the BankID started: a refusal written while it was asked is of another start', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        const { signing, startSigning } = refusedStart()
+        startSigning.mockImplementation(async () => {
+          vi.setSystemTime(Date.now() + 3000)
+          throw new PaymentProviderError('timeout', 'TIMEOUT', false, null, true)
+        })
+        const gaveUpAt = new Date(Date.now() + 3000).toISOString()
+
+        expect(await restart()).toMatchObject({ ok: false, details: { outcome_unknown: true } })
+
+        expect(signing.signing_started_at).toBe(gaveUpAt)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('stays when it is of another start: an earlier one, or one made meanwhile', async () => {
       const theirs = '2026-10-01T08:00:00.000Z'
       const earlier = refusedStart({ signing_started_at: theirs })
@@ -3176,6 +3194,8 @@ describe('pollPaymentSigning', () => {
       happened(...before, { event_type: 'error', payment_order_id: null, detail: { code: 'PSU_RIGHTS_MISSING', stage: 'signing' } })
 
       expect(await pollPaymentSigning(ctx, { batchId: 'batch-1', signer: SIGNER })).toMatchObject({ ok: true, data: { failure_code: 'PSU_RIGHTS_MISSING' } })
+      // Events of the same moment keep their place from one page to the next.
+      expect(db.findCalls('payment_order_events', 'order')).toContainEqual(['id', { ascending: true }])
     })
 
     it('says no more than where its payments stand of a signing that stopped before a BankID ended', async () => {
