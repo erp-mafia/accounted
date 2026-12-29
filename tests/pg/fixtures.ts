@@ -270,6 +270,7 @@ export async function insertPostedJournalEntry(params: {
   voucherNumber?: number
   sourceType?: string
   sourceId?: string | null
+  correctionOfId?: string
   bankBookingContext?: BankBookingContext[]
   createdAt?: string
   committedAt?: string | null
@@ -291,10 +292,10 @@ export async function insertPostedJournalEntry(params: {
       `INSERT INTO public.journal_entries
          (id, user_id, company_id, fiscal_period_id, voucher_number, voucher_series,
           entry_date, description, source_type, source_id, status, created_at, committed_at,
-          import_batch_id,source_ordinal,source_content_hash,bank_booking_context)
+          import_batch_id,source_ordinal,source_content_hash,bank_booking_context,correction_of_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'draft',
                COALESCE($11::timestamptz, now()), $12::timestamptz,
-               $13,CASE WHEN $13::uuid IS NOT NULL THEN 0 END,CASE WHEN $13::uuid IS NOT NULL THEN repeat('a',64) END,$14::jsonb)`,
+               $13,CASE WHEN $13::uuid IS NOT NULL THEN 0 END,CASE WHEN $13::uuid IS NOT NULL THEN repeat('a',64) END,$14::jsonb,$15)`,
       [
         id,
         params.userId,
@@ -310,6 +311,7 @@ export async function insertPostedJournalEntry(params: {
         params.committedAt ?? null,
         batch,
         JSON.stringify(params.bankBookingContext ?? []),
+        params.correctionOfId ?? null,
       ],
     )
     if(params.legacyImport) await client.query('ALTER TABLE journal_entries ENABLE TRIGGER guard_sie_entry_provenance')
