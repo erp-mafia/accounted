@@ -5801,7 +5801,7 @@
     "policy_short_leave_rate_daily_divisor": "Per working day (monthly salary / daily divisor, weighted by hours)",
     "policy_short_leave_rate_annual_hourly": "Per hour (monthly salary × 12 / (52 × weekly hours))",
     "policy_long_leave_label": "Long leave",
-    "policy_long_leave_help": "Deduction for parental leave, unpaid leave and sick absence from day 15. Calendar-day deduction requires a five-day week.",
+    "policy_long_leave_help": "Deduction for parental leave, unpaid leave and sick absence from day 15. Calendar-day deduction requires a five-day week: for an employee with another working week the salary run is stopped when the leave may be longer than five working days or the sick absence reaches day 15.",
     "policy_long_leave_workdays": "Per working day for every absent day",
     "policy_long_leave_calendar_after_five_workdays": "Per calendar day once the leave exceeds five working days (a whole month = the whole monthly salary)",
     "policy_leave_context_label": "Basis for the length of a leave",

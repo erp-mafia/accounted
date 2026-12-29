@@ -999,7 +999,11 @@ describe('runSalaryCalculation: a run whose pay lines are given', () => {
   describe('a four-day week under the calendar-day leave convention', () => {
     const olle = employee(C, 'emp-olle', { first_name: 'Olle', monthly_salary: 32000, hours_per_week: 32, workdays_per_week: 4 })
     const SRE = `sre-${RUN}-emp-olle`
-    const parental = absence(C, 'emp-olle', dates('2026-09-14', 4).map((d): [string, string, number] => [d, 'parental', 8]))
+    const parental = absence(
+      C,
+      'emp-olle',
+      [...dates('2026-09-14', 4), ...dates('2026-09-21', 4)].map((d): [string, string, number] => [d, 'parental', 8]),
+    )
     const calendarPolicy = {
       company_settings: [
         { company_id: C, salary_net_rounding: false, salary_calculation_policy: { long_leave: 'calendar_after_five_workdays' } },
