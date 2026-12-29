@@ -13,6 +13,7 @@ import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { roundOre } from '@/lib/money'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { storedDistanceKm } from './stored-distance'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import {
@@ -200,8 +201,13 @@ export type BookMileageResult =
         | 'PERIOD_NOT_OPEN'
         | 'CLAIM_LOST'
         | 'TRIPS_CHANGED'
-        | 'STAMP_FAILED'
-      journalEntryId?: string
+    }
+  | {
+      ok: false
+      /** The verifikat is posted, but not every trip got its link. */
+      code: 'STAMP_FAILED'
+      journalEntryId: string
+      voucher: string
     }
   | {
       ok: false
@@ -589,7 +595,7 @@ export async function bookMileagePeriod(
   if (linkError || !linked || linked.length !== claimedIds.length) {
     // The verifikat exists and the trips are booked, but some rows lost the
     // entry link. Surface loudly so the körjournal can be repaired.
-    return { ok: false, code: 'STAMP_FAILED', journalEntryId: entry.id }
+    return { ok: false, code: 'STAMP_FAILED', journalEntryId: entry.id, voucher: formatVoucher(entry) }
   }
 
   return {

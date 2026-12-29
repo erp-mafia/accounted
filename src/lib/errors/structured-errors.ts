@@ -2943,8 +2943,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   MILEAGE_STAMP_FAILED: {
     httpStatus: 500,
-    message_sv: 'Verifikatet skapades men alla resor kunde inte markeras som bokförda. Kontrollera körjournalen innan du bokför perioden igen.',
-    message_en: 'The voucher was created but not every trip could be marked booked. Check the körjournal before booking the period again.',
+    message_sv: 'Milersättningen är bokförd, men alla resor kunde inte kopplas till verifikationen. Bokför inte perioden igen.',
+    message_en: 'The milersättning is booked, but not every trip could be linked to its voucher. Do not book the period again.',
   },
   // Expense claims (utlägg): register, delete, payout (lib/expenses/expense-claim-actions.ts).
   EXPENSE_CLAIM_NOT_FOUND: {

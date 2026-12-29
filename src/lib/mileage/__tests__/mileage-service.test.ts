@@ -543,13 +543,13 @@ describe('bookMileagePeriod', () => {
       period_id: 'period-1',
     } as never)
     vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
-    vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-1' } as never)
+    vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-1', voucher_series: 'A', voucher_number: 7 } as never)
 
     // Claim succeeds for both trips; the journal_entry_id backfill only lands
     // on one row.
     const supabase = stampSupabase([['t1', 't2'], ['t1']])
     const result = await bookMileagePeriod(supabase as never, 'company-1', 'user-1', params)
-    expect(result).toEqual({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1' })
+    expect(result).toEqual({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1', voucher: 'A7' })
   })
 
   it('reverts the claim when verifikat creation fails', async () => {
@@ -671,7 +671,7 @@ describe('bookMileagePeriod after a booking whose verifikat posted but whose tri
     ledger(db.tables)
 
     const first = await bookMileagePeriod(db.supabase as never, 'company-1', 'user-1', params)
-    expect(first).toEqual({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1' })
+    expect(first).toEqual({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1', voucher: 'A1' })
 
     // Past the claim's age guard, the trips still claimed and unlinked.
     age(db.tables, 10)

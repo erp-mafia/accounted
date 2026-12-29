@@ -6488,10 +6488,16 @@ async function commitBookMileagePeriod(
           status: 409,
         }
       }
-      return {
-        error: `Voucher ${result.journalEntryId} was created but trips could not all be linked; review the körjournal before booking again`,
-        status: 500,
-      }
+      // STAMP_FAILED: the verifikat is posted, so the approval ends half done
+      // with it, never as a refusal that reads as "nothing was booked".
+      const { message_sv: message, message_en } = getErrorEntry('MILEAGE_STAMP_FAILED')!
+      const error = { code: 'MILEAGE_STAMP_FAILED', message, message_en, details: { voucher: result.voucher } }
+      throw new PartialCommitError(
+        getErrorMessage({ error }),
+        { journal_entry_id: result.journalEntryId },
+        undefined,
+        getErrorMessage({ error }, { locale: 'en' }),
+      )
     }
     return {
       data: {
@@ -6503,6 +6509,7 @@ async function commitBookMileagePeriod(
       },
     }
   } catch (err) {
+    if (err instanceof PartialCommitError) throw err
     return caughtFailure(err, 500)
   }
 }
