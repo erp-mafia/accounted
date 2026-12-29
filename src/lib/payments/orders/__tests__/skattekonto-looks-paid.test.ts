@@ -34,7 +34,7 @@ function table(rows: Row[]): TableMockResolver {
 /** A tax payment of 12 345 kr for 12 November, made here the day before and still unsigned. */
 const tax = (overrides: Partial<SkattekontoPayment> = {}): SkattekontoPayment => ({
   id: 'tax', purpose: 'skattekonto', reference_type: 'ocr', reference: OCR, amount: 12345,
-  requested_execution_date: '2026-11-12', created_at: '2026-11-11T09:00:00Z', ...overrides,
+  requested_execution_date: '2026-11-12', ...overrides,
 })
 
 /** Paid in the online bank: a row that carries the OCR as the bank's reference. */
@@ -49,8 +49,13 @@ const order = (id: string, overrides: Row = {}): Row => ({
   matched_transaction_id: null, supplier_invoice_id: null, salary_run_id: null, employee_id: null, run: null, ...overrides,
 })
 
-function world({ rows = [], orders = [] }: { rows?: Row[]; orders?: Row[] }) {
-  const db = createTableMockSupabase({ transactions: table(rows), payment_orders: table(orders) })
+/** The record of an approval that moved the payment's day on, as approving and signing write it. */
+const moved = (payment_order_id: string, date_moved_from: string, date_moved_to: string, overrides: Row = {}): Row => ({
+  company_id: COMPANY, payment_order_id, event_type: 'approved', detail: { date_moved_from, date_moved_to }, ...overrides,
+})
+
+function world({ rows = [], orders = [], events = [] }: { rows?: Row[]; orders?: Row[]; events?: Row[] }) {
+  const db = createTableMockSupabase({ transactions: table(rows), payment_orders: table(orders), payment_order_events: table(events) })
   return {
     db,
     looksPaid: async (...asked: SkattekontoPayment[]) => Object.fromEntries(await skattekontoPaymentsLookingPaid(db.supabase as unknown as SupabaseClient, COMPANY, asked)),
@@ -99,19 +104,38 @@ describe('skattekontoPaymentsLookingPaid: the tax payments a bank row says are m
   it('leaves the month before\'s equal payment to that month, however early the next one is made here', async () => {
     expect(await world({ rows: [debit('last-month', '2026-10-12'), debit('fifteen-days-before', '2026-10-28')] }).looksPaid(tax())).toEqual({})
     expect(await world({ rows: [debit('last-month', '2026-10-12'), debit('fourteen-days-before', '2026-10-29')] }).looksPaid(tax())).toEqual({ tax: said('2026-10-29') })
-    // Made here two days after October's left, for 12 November.
-    expect(await world({ rows: [debit('last-month', '2026-10-12')] }).looksPaid(tax({ created_at: '2026-10-14T09:00:00Z' }))).toEqual({})
   })
 
   it('still says it when the payment\'s day has been moved on since, as approving and signing do when it has passed', async () => {
-    const moved = tax({ requested_execution_date: '2026-12-29' })
-    expect(await world({ rows: [debit('tx', '2026-11-12')] }).looksPaid(moved)).toEqual({ tax: said('2026-11-12') })
-    // The day it was made here, in Swedish time.
-    expect(await world({ rows: [debit('tx', '2026-11-12')] }).looksPaid({ ...moved, created_at: '2026-11-11T23:30:00Z' })).toEqual({ tax: said('2026-11-12') })
+    const late = tax({ requested_execution_date: '2026-12-29' })
+    const rows = [debit('tx', '2026-11-09')]
+    // Moved twice: the day it was made for is the first one.
+    const events = [moved('tax', '2026-11-30', '2026-12-29'), moved('tax', '2026-11-12', '2026-11-30')]
+    expect(await world({ rows, events }).looksPaid(late)).toEqual({ tax: said('2026-11-09') })
+    // An approval that moved nothing, another payment's and another company's say nothing of its day.
+    const others = [moved('tax', '', '', { detail: {} }), moved('other', '2026-11-12', '2026-12-29'), moved('tax', '2026-11-12', '2026-12-29', { company_id: 'company-2' })]
+    expect(await world({ rows, events: others }).looksPaid(late)).toEqual({})
+  })
+
+  it('lets each of two months\' equal payments keep its own row when the first one\'s day is moved on', async () => {
+    const november = tax({ id: 'november', requested_execution_date: '2026-12-21' })
+    const december = tax({ id: 'december', requested_execution_date: '2026-12-14' })
+    const rows = [debit('first', '2026-11-12'), debit('second', '2026-12-14')]
+    expect(await world({ rows, events: [moved('november', '2026-11-12', '2026-12-21')] }).looksPaid(november, december)).toEqual({
+      november: said('2026-11-12'), december: said('2026-12-14'),
+    })
+  })
+
+  it('lets a row speak for one payment: one with a nearer row of its own leaves the other to the month that was paid late', async () => {
+    const [november, december] = [tax({ id: 'november' }), tax({ id: 'december', requested_execution_date: '2026-12-14' })]
+    const rows = [debit('late', '2026-11-30'), debit('second', '2026-12-14')]
+    expect(await world({ rows }).looksPaid(november, december)).toEqual({ november: said('2026-11-30'), december: said('2026-12-14') })
+    expect(await world({ rows }).looksPaid(december, november)).toEqual({ november: said('2026-11-30'), december: said('2026-12-14') })
+    expect(await world({ rows: [debit('late', '2026-11-30')] }).looksPaid(november, december)).toEqual({ december: said('2026-11-30') })
   })
 
   it('says a row of two months\' equal payments that both wait for the one whose day it is nearest', async () => {
-    const [november, december] = [tax({ id: 'november' }), tax({ id: 'december', requested_execution_date: '2026-12-14', created_at: '2026-12-10T09:00:00Z' })]
+    const [november, december] = [tax({ id: 'november' }), tax({ id: 'december', requested_execution_date: '2026-12-14' })]
     expect(await world({ rows: [debit('tx', '2026-12-12')] }).looksPaid(november, december)).toEqual({ december: said('2026-12-12') })
     expect(await world({ rows: [debit('first', '2026-11-12'), debit('second', '2026-12-14')] }).looksPaid(november, december)).toEqual({ november: said('2026-11-12'), december: said('2026-12-14') })
     // Alone and left unsigned past its day, it was probably made since.
@@ -145,10 +169,10 @@ describe('skattekontoPaymentsLookingPaid: the tax payments a bank row says are m
 
     const { db, looksPaid } = world({ rows: [debit('tx', '2026-11-12', { reference: OTHER_OCR })] })
     expect(await looksPaid(tax())).toEqual({})
-    expect(db.tables()).toEqual(['transactions'])
+    expect(db.tables()).not.toContain('payment_orders')
   })
 
-  it.each(['transactions', 'payment_orders'])('never throws: says nothing when %s cannot be read', async (unread) => {
+  it.each(['transactions', 'payment_orders', 'payment_order_events'])('never throws: says nothing when %s cannot be read', async (unread) => {
     const { db, looksPaid } = world({ rows: [debit('tx', '2026-11-12')] })
     db.setTable(unread, { data: null, error: { message: 'boom' } })
     expect(await looksPaid(tax())).toEqual({})
