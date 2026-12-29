@@ -298,7 +298,7 @@ import {
 import { KPI_REPORT_OUTPUT_SCHEMA, parseKpiMetrics, pickKpiMetrics } from './kpi-report'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { parseLedgerAsOfDate } from '@/lib/reports/ledger-as-of'
-import { dimensionFilterPartialView } from '@/lib/reports/dimension-filter'
+import { dimensionFilterPartialView, MAX_DIMENSION_FILTER_CODES, type DimensionSelection } from '@/lib/reports/dimension-filter'
 import { runRowPersonnelCategory } from '@/lib/reports/salary-journal'
 // The momsdeklaration completeness verdict lives in core (vatFilingVerdict,
 // lib/reports/vat-close-check.ts) and is the web UI's "Kontroll av underlaget"
@@ -5890,13 +5890,54 @@ async function resolveReportDimensionFilter(
   return { filter: bags[0], resolutions }
 }
 
-// Input-schema fragment for that arg: identical shape on trial balance,
-// income statement, and general ledger.
+// Input-schema fragment for that arg: identical shape on trial balance and
+// income statement.
 const REPORT_DIMENSIONS_FILTER_SCHEMA = {
   type: 'object',
   additionalProperties: { type: 'string' },
   description: 'Filter: SIE dim no → value (code OR name), e.g. {"6":"P001"}. IB is scoped to it too: its tagged IB lines or prior tagged history (a project carries its balance; 26xx and annually reset dimensions open at 0).',
 } as const
+
+// The same arg on the general ledger, where a dimension also takes a list of
+// values: the ledger of those values together, as the huvudbok page shows it.
+const LEDGER_DIMENSIONS_FILTER_SCHEMA = {
+  type: 'object',
+  additionalProperties: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+  description: `${REPORT_DIMENSIONS_FILTER_SCHEMA.description} A list adds values up: {"1":["KS1","KS2"]}, max ${MAX_DIMENSION_FILTER_CODES}.`,
+} as const
+
+// resolveReportDimensionFilter for that arg. A list is resolved value by value
+// in one registry read, so a name in it resolves, or is refused with
+// candidates, exactly as a single one, and two names of one value are that
+// value once.
+async function resolveLedgerDimensionFilter(
+  supabase: SupabaseClient,
+  companyId: string,
+  raw: unknown,
+): Promise<{ filter?: DimensionSelection; resolutions: DimensionResolution[] }> {
+  const asked: Array<[string, unknown]> = raw && typeof raw === 'object' ? Object.entries(raw) : []
+  if (!asked.some(([, value]) => Array.isArray(value))) return resolveReportDimensionFilter(supabase, companyId, raw)
+
+  const lists = asked.map(([dimNo, value]): [string, unknown[]] => [dimNo, Array.isArray(value) ? value : [value]])
+  const named = lists.flatMap(([dimNo, values]) => values.map((value) => parseDimensionsArg({ [dimNo]: value }, 'dimensions')))
+  // Each combination of values is a read of its own (dimensionFilterBags).
+  const reads = lists.reduce((product, [, values]) => product * values.length, 1)
+  if (reads < 1 || reads > MAX_DIMENSION_FILTER_CODES || named.includes(undefined)) {
+    throw badArgument(
+      'dimensions',
+      `Invalid dimensions: a list holds 1 to ${MAX_DIMENSION_FILTER_CODES} values, e.g. {"1":["KS1","KS2"]}.`,
+      `Ogiltigt filter: en lista har 1 till ${MAX_DIMENSION_FILTER_CODES} värden, t.ex. {"1":["KS1","KS2"]}.`,
+    )
+  }
+  const { bags, resolutions } = await resolveDimensionBags(supabase, companyId, named)
+  const filter = Object.fromEntries(
+    lists.map(([dimNo]) => {
+      const codes = [...new Set(bags.flatMap((bag) => bag?.[dimNo] ?? []))]
+      return [dimNo, codes.length === 1 ? codes[0] : codes]
+    }),
+  )
+  return { filter, resolutions }
+}
 
 // Optional custom date range on the report tools. Historically from_date /
 // to_date were silently dropped (the inputSchema said additionalProperties:
@@ -17197,7 +17238,7 @@ export const tools: McpTool[] = [
         account_to: { type: 'string' },
         from_date: { type: 'string' },
         to_date: { type: 'string' },
-        dimensions: REPORT_DIMENSIONS_FILTER_SCHEMA,
+        dimensions: LEDGER_DIMENSIONS_FILTER_SCHEMA,
         limit: { type: 'integer' },
         offset: { type: 'integer' },
       },
@@ -17206,6 +17247,7 @@ export const tools: McpTool[] = [
       type: 'object',
       properties: {
         ...DIMENSION_FILTER_OUTPUT_PROPS,
+        dimension_filter: { type: 'object', description: 'Applied filter as registry codes; several as a list.' },
         count: { type: 'number' },
         total_count: { type: 'number' },
         has_more: { type: 'boolean' },
@@ -17229,7 +17271,7 @@ export const tools: McpTool[] = [
       const accountFrom = args.account_from as string | undefined
       const accountTo = args.account_to as string | undefined
 
-      const dimFilter = await resolveReportDimensionFilter(supabase, companyId, args.dimensions)
+      const dimFilter = await resolveLedgerDimensionFilter(supabase, companyId, args.dimensions)
 
       const [report, dataStatus] = await Promise.all([
         generateGeneralLedger(

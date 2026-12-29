@@ -112,12 +112,6 @@ const MENU_REPORT_LABEL_KEYS: Record<string, string> = {
 /** The reports that take a budget (accounted#134): Budget and Avvikelse beside the actuals. */
 const BUDGET_SLUGS = new Set(['resultatrapport', 'dimension-pnl'])
 
-/**
- * The filterable reports that sum several values of a dimension (a group of
- * kostnadsställen). The huvudbok pages one value's lines, so it takes one.
- */
-const SEVERAL_DIMENSION_VALUES_SLUGS = new Set(['resultatrapport', 'income-statement'])
-
 /** The window of a view that always covers the whole fiscal year (the resultatrapport per month). */
 const WHOLE_YEAR: DateRangeValue = {}
 
@@ -177,11 +171,8 @@ function FocusedReportInner({
     [shownPeriod],
   )
   const [dateRange, setDateRange] = useState<DateRangeValue>({})
-  const severalDimensionValues = SEVERAL_DIMENSION_VALUES_SLUGS.has(slug)
   const [dimensionFilter, setDimensionFilter] = useState<DimensionFilterValue | null>(() =>
-    DIMENSION_FILTER_SLUGS.has(slug) && fromUrl.dimension && (severalDimensionValues || fromUrl.dimension.codes.length === 1)
-      ? fromUrl.dimension
-      : null,
+    DIMENSION_FILTER_SLUGS.has(slug) ? fromUrl.dimension : null,
   )
   // The budget the report compares with (accounted#134): a year's own, so it
   // resets with the year.
@@ -355,9 +346,7 @@ function FocusedReportInner({
               storageKeyPrefix={report?.defaultRange ? `Accounted:report-range-preset:${slug}:` : undefined}
             />
           )}
-          {showDim && (
-            <DimensionFilter value={dimensionFilter} onChange={setDimensionFilter} multiple={severalDimensionValues} />
-          )}
+          {showDim && <DimensionFilter value={dimensionFilter} onChange={setDimensionFilter} />}
           {showBudget && <BudgetPicker periodId={selectedPeriod} value={budgetId} onChange={setBudgetId} />}
           {/* A report's own quick filters, search and facts portal in here
               (REPORT_FILTER_SLOT_ID). It is as wide as what it holds and grows
@@ -426,15 +415,12 @@ function FocusedView({
   ownerTaxHref: string | null
   sendsReturn: boolean
 }) {
-  // A report over several dimension values has no drill-down: the huvudbok
-  // shows one value's lines, which would not add up to the clicked sum.
-  const filteredDrilldown = dimensionFilter && dimensionFilter.codes.length > 1 ? undefined : drilldown
   switch (slug) {
     case 'resultatrapport':
       if (resultView === 'months') {
         return <ResultatrapportMonthsView periodId={periodId} dimensionFilter={dimensionFilter} />
       }
-      return <ResultatrapportView periodId={periodId} dateRange={dateRange} dimensionFilter={dimensionFilter} budgetId={budgetId} drilldown={filteredDrilldown} />
+      return <ResultatrapportView periodId={periodId} dateRange={dateRange} dimensionFilter={dimensionFilter} budgetId={budgetId} drilldown={drilldown} />
     case 'dimension-pnl':
       return <DimensionPnlView periodId={periodId} dateRange={dateRange} budgetId={budgetId} />
     case 'dimension-cross':
@@ -444,7 +430,7 @@ function FocusedView({
     case 'trial-balance':
       return <TrialBalanceView periodId={periodId} dateRange={dateRange} drilldown={drilldown} />
     case 'income-statement':
-      return <IncomeStatementView periodId={periodId} dateRange={dateRange} dimensionFilter={dimensionFilter} drilldown={filteredDrilldown} />
+      return <IncomeStatementView periodId={periodId} dateRange={dateRange} dimensionFilter={dimensionFilter} drilldown={drilldown} />
     case 'balance-sheet':
       return <BalanceSheetView periodId={periodId} dateRange={dateRange} drilldown={drilldown} />
     case 'vat-declaration':
