@@ -271,8 +271,26 @@ export function selectSIEAppendEntries(
  */
 export function invalidSkippedVouchers(skipped: ReturnType<typeof prepareSIEVouchers>['skippedDetails']): SIEAppendGroupResult['invalid'] {
   return skipped.flatMap((s): SIEAppendGroupResult['invalid'] => s.reason === 'unmapped'
-    ? (s.movesBalance === false ? [] : [{ sourceId: s.voucherId, reason: 'unmapped' }])
+    ? (s.leftOut ? [] : [{ sourceId: s.voucherId, reason: 'unmapped' }])
     : s.reason === 'unbalanced' || s.reason === 'single_line' ? [{ sourceId: s.voucherId, reason: 'unbalanced' }] : [])
+}
+
+/**
+ * The vouchers left out of an append (`leftOut`) whose number the books hold: booked with amounts, and since changed in
+ * the source to move none. Asked for without lines, so one that is booked never reads as the same.
+ */
+export async function changedLeftOutVouchers(
+  supabase: SupabaseClient, companyId: string, periodId: string, program: string | null,
+  skipped: ReturnType<typeof prepareSIEVouchers>['skippedDetails'],
+): Promise<SIEAppendGroupResult['conflicts']> {
+  const asked = skipped.flatMap((s): SIEPreparedEntry[] => s.leftOut
+    ? [{ ...s.leftOut, sourceId: s.voucherId, date: s.date, description: s.description, sourceType: 'import', sieImportId: PREVIEW_IMPORT_ID, lines: [] }] : [])
+  const verdicts = await readSIEAppendVerdicts(supabase, companyId, periodId, program, asked)
+  return asked.flatMap(({ sourceOrdinal, sourceId }) => {
+    const row = verdicts.get(sourceOrdinal)
+    if (!row) throw new Error(`SIE append plan has no verdict for ${sourceId}`)
+    return row.verdict === 'new' ? [] : [{ sourceId, voucher: row.voucher }]
+  })
 }
 
 /** What a preview says of the vouchers left out because an account on them has no target; none of them moves a balance. */
@@ -582,6 +600,7 @@ export async function planSIEAppend(
     prepared.preparedEntries)
   const selection = selectSIEAppendEntries(prepared.preparedEntries, verdicts, ordinal => parsed.vouchers[ordinal],
     accountMap, options)
+  selection.conflicts.push(...await changedLeftOutVouchers(supabase, companyId, period.id, parsed.header.program ?? null, prepared.skippedDetails))
   const invalid = [...invalidSkippedVouchers(prepared.skippedDetails), ...selection.invalid]
 
   const resultAccount = resultClosingAccounts(await resolveCompanyEntityType(supabase, companyId)).closing
@@ -619,7 +638,7 @@ export async function planSIEAppend(
     vouchersTruncated: vouchers.length > LIST_LIMIT, series,
     yearSeries: [...existingSeries].sort((a, b) => a.localeCompare(b, 'sv')), warnings: [
       ...class9Warning(mappings, reviewedMappings),
-      ...leftOutWithoutTargetWarnings(prepared.skippedDetails.filter(s => s.reason === 'unmapped' && s.movesBalance === false).map(s => s.voucherId)),
+      ...leftOutWithoutTargetWarnings(prepared.skippedDetails.filter(s => s.leftOut).map(s => s.voucherId)),
     ], refusal: null }
 
   if (selection.conflicts.length) return { ...plan, refusal: appendConflictRefusal(selection.conflicts) }

@@ -30029,7 +30029,9 @@ export const tools: McpTool[] = [
       const { class9OffZeroNoticeOf } = await import('@/lib/import/sie-class9')
       const class9Text = appendPlan ? null : class9OffZeroNoticeOf(parsed, mappings)
       const class9Texts = class9Text ? [class9Text] : []
-      const allWarnings = [...validation.warnings, ...encodingWarnings, ...bookedIbTexts, ...continuityTexts, ...remapTexts, ...class9Texts]
+      const { withoutTargetWarnings } = await import('@/lib/import/sie-job-preview')
+      const leftOutTexts = appendPlan ? [] : withoutTargetWarnings(parsed, mappings)
+      const allWarnings = [...validation.warnings, ...encodingWarnings, ...bookedIbTexts, ...continuityTexts, ...remapTexts, ...class9Texts, ...leftOutTexts]
       const verdict = !validation.valid
         ? 'invalid'
         : duplicate
@@ -30062,6 +30064,7 @@ export const tools: McpTool[] = [
       for (const w of continuityTexts) notices.push({ code: 'sie_ib_continuity', severity: 'action', text: w })
       for (const w of remapTexts) notices.push({ code: 'sie_account_remapped', severity: 'action', text: w })
       for (const w of class9Texts) notices.push({ code: 'sie_class9_off_zero', severity: 'notice', text: w })
+      for (const w of leftOutTexts) notices.push({ code: 'sie_voucher_without_target', severity: 'notice', text: w })
       for (const w of validation.warnings) notices.push({ code: 'legacy', severity: 'notice', text: w })
 
       const fileCompanyHint =
@@ -30296,7 +30299,9 @@ export const tools: McpTool[] = [
       // its warnings, which the card has no row for (preview.append).
       const { class9OffZeroNoticeOf } = await import('@/lib/import/sie-class9')
       const class9Text = append || !flags.importTransactions ? null : class9OffZeroNoticeOf(parsed, mappingsParse.data)
+      const { withoutTargetWarnings } = await import('@/lib/import/sie-job-preview')
       const complianceNote = [...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []), ...(class9Text ? [class9Text] : []),
+        ...(append || !flags.importTransactions ? [] : withoutTargetWarnings(parsed, mappingsParse.data)),
         ...(appendPlan?.warnings ?? [])].join(' ')
 
       // Another organisation's file is refused before the approver sees it,

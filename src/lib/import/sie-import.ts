@@ -923,8 +923,8 @@ export function prepareSIEVouchers(
     description: string
     reason: 'unmapped' | 'empty' | 'unbalanced' | 'zero_lines' | 'single_line'
     unmappedAccounts?: string[]
-    /** Whether leaving out an 'unmapped' one leaves an amount out of the books (movesABalance). */
-    movesBalance?: boolean
+    /** On an 'unmapped' one that moves no balance: where it was in the file, by which an append asks the books for it. */
+    leftOut?: Pick<SIEPreparedEntry, 'sourceOrdinal' | 'series' | 'sourceSeries' | 'sourceNumber'>
     balanceDiff?: number
     totalDebit?: number
     totalCredit?: number
@@ -1124,7 +1124,7 @@ export function prepareSIEVouchers(
         description: voucher.description,
         reason: 'unmapped',
         unmappedAccounts: [...unmappedAccountSet],
-        movesBalance: movesABalance(voucher.lines),
+        ...(movesABalance(voucher.lines) ? {} : { leftOut: { sourceOrdinal, series: resolvedSeries, ...sourceVoucherKey(voucher) } }),
         mappedLineCount: lines.length,
         originalLineCount: voucher.lines.length,
         sourceLines: voucher.lines.map(l => ({ account: l.account, amount: l.amount })),

@@ -275,6 +275,16 @@ describe('planSIEAppend', () => {
       expect((await plan(system('3', ['0099', '50.00'], ['0099', '-50.00']))).refusal?.code).toBe('SIE_IMPORT_APPEND_NOTHING_NEW')
     })
 
+    it('refuses when the books hold its number: booked with amounts, and changed since', async () => {
+      const file = parseSIEFile(sie(A2, system('3', ['0099', '50.00'], ['0099', '-50.00'])))
+      const { refusal, counts } = await planSIEAppend(books({ verdicts: { A3: 'conflict' } }), 'company-1', file, mappings)
+      expect(refusal?.code).toBe('SIE_IMPORT_APPEND_CONFLICT')
+      expect(refusal?.message).toContain('A3')
+      expect(counts.conflicts).toBe(1)
+      const asked = planRequests.flatMap((r) => r.p_entries as SIEPreparedEntry[]).find((e) => e.sourceId === 'A3')
+      expect(asked).toMatchObject({ sourceSeries: 'A', sourceNumber: 3, lines: [] })
+    })
+
     it('still refuses when a mapped account on it moves', async () => {
       const { refusal } = await plan(A2, system('3', ['0099', '50.00'], ['0099', '-50.00'], ['1930', '10.00'], ['3001', '-10.00']))
       expect(refusal?.code).toBe('SIE_IMPORT_APPEND_INVALID_VOUCHERS')
@@ -444,7 +454,8 @@ describe('helpers', () => {
       { voucherId: 'A1', date: '2026-01-01', description: '', reason: 'unmapped' },
       { voucherId: 'A2', date: '2026-01-01', description: '', reason: 'single_line' },
       { voucherId: 'A3', date: '2026-01-01', description: '', reason: 'zero_lines' },
-      { voucherId: 'A4', date: '2026-01-01', description: '', reason: 'unmapped', movesBalance: false },
+      { voucherId: 'A4', date: '2026-01-01', description: '', reason: 'unmapped',
+        leftOut: { sourceOrdinal: 3, series: 'A', sourceSeries: 'A', sourceNumber: 4 } },
     ])).toEqual([{ sourceId: 'A1', reason: 'unmapped' }, { sourceId: 'A2', reason: 'unbalanced' }])
   })
 

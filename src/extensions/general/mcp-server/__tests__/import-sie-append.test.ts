@@ -12,7 +12,9 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 // the tool's own.
 vi.mock('@/lib/pending-operations/filed-vat-note', () => ({ stagedFiledVatNote: async () => null }))
 
-vi.mock('@/lib/import/sie-append', () => ({ planSIEAppend: vi.fn() }))
+vi.mock('@/lib/import/sie-append', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/import/sie-append')>()), planSIEAppend: vi.fn(),
+}))
 vi.mock('@/lib/import/sie-jobs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/import/sie-jobs')>()),
   resolveSIEFiscalYear: vi.fn(async () => undefined),

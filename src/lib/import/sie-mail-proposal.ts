@@ -225,16 +225,20 @@ async function yearHolds(
  * import job itself would (SIE_IMPORT_UNFINISHED, which keeps the proposal
  * waiting): until it is done nobody knows which of the two it is.
  */
-export async function mailedSIETopsUp(supabase: SupabaseClient, companyId: string, content: string): Promise<boolean> {
+export async function mailedSIETopsUp(
+  supabase: SupabaseClient, companyId: string, content: string, mappings: AccountMapping[],
+): Promise<boolean> {
   const parsed = parseSIEFile(content)
   const held = await yearHolds(supabase, companyId, parsed)
   if (typeof held !== 'string') throw sieAdmissionRefusalError(held)
   // A top-up's plan refuses a date behind the company's lock date at the
   // approval; a year's first file has no plan, so it is asked here, as at
-  // staging. Its first verifikat with an amount is the one the job books first.
+  // staging. Its first verifikat with an amount and a target for every account
+  // is the one the job books first.
   if (held === 'no_import') {
+    const targets = mappingsToMap(mappings)
     const first = parsed.vouchers
-      .filter((voucher) => voucher.lines.some((line) => line.amount !== 0))
+      .filter((voucher) => voucher.lines.some((line) => line.amount !== 0) && voucher.lines.every((line) => targets.get(line.account)))
       .map(voucherDate)
       .sort()[0]
     if (first) await refuseLockedDate(supabase, companyId, first)
@@ -492,14 +496,14 @@ export async function proposeMailedSIEFile(
               : 'En annan SIE-import är inte klar, så filen har inte jämförts med det som redan är bokfört. Det görs när förslaget godkänns.',
           ]),
       ...(heldCount > 0
-        ? [`${heldCount} nummer som saknas i filen hålls tomma, så att serien följer filens numrering.`]
+        ? [`${heldCount} nummer som saknas i filen eller inte bokförs hålls tomma, så att serien följer filens numrering.`]
         : []),
       ...(duplicates > 0
         ? [`${duplicates} av filens verifikationer ser redan ut att vara bokförda (samma datum, konton och belopp) och läggs inte till.`]
         : []),
       ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
       ...(class9Text ? [class9Text] : []),
-      ...(checked.appendPlan ? checked.appendPlan.warnings : withoutTargetWarnings(checked)),
+      ...(checked.appendPlan ? checked.appendPlan.warnings : withoutTargetWarnings(checked.parsed, checked.mappings)),
     ]
 
     const previewData = {
