@@ -11,8 +11,9 @@
  * tables: it applies the filters, orders, pages with offset and limit, and
  * returns at most POSTGREST_MAX_ROWS rows, as max-rows does.
  *
- * Grammar: eq, neq, gt, gte, lt, lte, in, is, like and ilike, each also under
- * not., or=(...) and and=(...) groups, a filter on an embedded resource's
+ * Grammar: eq, neq, gt, gte, lt, lte, in, is, ov, like and ilike, each also
+ * under not., a Swedish web search (whole words and "or", unstemmed, over the
+ * seeded text), or=(...) and and=(...) groups, a filter on an embedded resource's
  * column (`embed.column`, read off the row's nested object, and the row kept
  * only when it holds, as for an !inner embed), order (asc or desc, nulls
  * first or last), offset, limit, a single object and an exact count. A
@@ -58,7 +59,7 @@ class Unmodelled extends Error {}
 type Truth = boolean | null
 type Test = (row: Row) => Truth
 
-const OPERATORS = new Set(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'in', 'is', 'like', 'ilike'])
+const OPERATORS = new Set(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'in', 'is', 'like', 'ilike', 'ov'])
 
 /** Split on the commas outside parentheses and double quotes. */
 function splitTopLevel(input: string): string[] {
@@ -129,6 +130,14 @@ function operation(op: string, operand: string): (value: unknown) => Truth {
     case 'in': {
       const list = new Set(listOf(operand))
       return (v) => (v == null ? null : list.has(String(v)))
+    }
+    case 'ov': {
+      const wanted = new Set(splitTopLevel(operand.slice(1, -1)).map(unquote))
+      return (v) => (v == null ? null : (v as unknown[]).some((element) => wanted.has(String(element))))
+    }
+    case 'wfts(swedish)': {
+      const either = operand.toLowerCase().split(' or ').map((side) => side.split(/\s+/).filter(Boolean))
+      return (v) => (v == null ? null : either.some((words) => words.every((word) => String(v).toLowerCase().split(/\s+/).includes(word))))
     }
     case 'eq':
       return (v) => (v == null ? null : String(v) === unquote(operand))
