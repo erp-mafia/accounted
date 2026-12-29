@@ -14,6 +14,9 @@
  *   registered Dr 2440. That verifikat could be linked as the payment of
  *   another invoice while the credit stayed open to be set off.
  *
+ *   Since 20261230003000 the link also counts what the credit took off its
+ *   own invoice: a kreditfaktura of an unpaid invoice settled that one.
+ *
  * What only real Postgres can prove here: the link's count of the refund, the
  * trigger that refuses the refund the credit no longer covers, the order of
  * the two when they run in two transactions, and the supplier link's refusal.
@@ -165,6 +168,85 @@ describe('link_invoice_to_voucher: a kreditfaktura that has been refunded', () =
   it('still settles another invoice with a credit nobody refunded', async () => {
     const company = await seedAccrualCompany()
     const { note, other } = await seedCredit(company)
+
+    expect(await link(company, other.id, note.entryId)).toMatchObject({ ok: true, payment_amount: 1000 })
+  })
+})
+
+describe('link_invoice_to_voucher: a credit that lowered its own invoice (20261230003000)', () => {
+  /** An invoice of 1 000 with `paid` on it, a kreditfaktura of `credit`, and another open invoice. */
+  async function seedOwn(company: Seeded, options: { paid: number; credit?: number; open?: number; booked?: number }) {
+    const customerId = await seedCustomer(company)
+    const credit = options.credit ?? 1000
+    const total = Math.max(1000, credit)
+    const original = await seedInvoice(company, customerId, total, {
+      status: credit === total ? 'credited' : options.paid > 0 ? 'partially_paid' : 'sent',
+      paid: options.paid,
+    })
+    const note = await seedInvoice(company, customerId, -credit, { creditedInvoiceId: original.id, booked: options.booked })
+    const other = await seedInvoice(company, customerId, options.open ?? 1000)
+    return { customerId, original, note, other }
+  }
+
+  it('refuses the credit of an unpaid invoice: it settled that invoice, and nothing of it is left', async () => {
+    const company = await seedAccrualCompany()
+    const { note, other } = await seedOwn(company, { paid: 0 })
+
+    expect(await link(company, other.id, note.entryId)).toMatchObject({
+      ok: false,
+      code: 'LINK_VOUCHER_FULLY_ALLOCATED',
+      details: { refunded: 0, own_invoice: 1000, already_linked: 0 },
+    })
+    expect(await paidAmount(other.id)).toBe(0)
+  })
+
+  it('gives the part the customer had paid: 400 of 1 000 paid, 400 settles another invoice, and no more', async () => {
+    const company = await seedAccrualCompany()
+    const { note, other } = await seedOwn(company, { paid: 400 })
+
+    expect(await link(company, other.id, note.entryId, 500)).toMatchObject({
+      ok: false,
+      code: 'LINK_VOUCHER_AMOUNT_EXCEEDS_VOUCHER',
+    })
+    expect(await link(company, other.id, note.entryId, 400)).toMatchObject({ ok: true, payment_amount: 400, voucher_remaining: 0 })
+  })
+
+  it('refuses a partial credit as the payment of the invoice it already lowered', async () => {
+    const company = await seedAccrualCompany()
+    const { original, note } = await seedOwn(company, { paid: 0, credit: 300 })
+    await getPool().query('UPDATE public.invoices SET remaining_amount = 700 WHERE id = $1', [original.id])
+
+    expect(await link(company, original.id, note.entryId)).toMatchObject({ ok: false, code: 'LINK_VOUCHER_FULLY_ALLOCATED' })
+    expect(await paidAmount(original.id)).toBe(0)
+  })
+
+  it('counts what an earlier credit note took off the invoice, and what that one paid elsewhere', async () => {
+    const company = await seedAccrualCompany()
+    const customerId = await seedCustomer(company)
+    // 1 000 with 700 paid: the first credit of 300 closes it, so all of the second is the customer's.
+    const original = await seedInvoice(company, customerId, 1000, { status: 'paid', paid: 700 })
+    const first = await seedInvoice(company, customerId, -300, { creditedInvoiceId: original.id })
+    const second = await seedInvoice(company, customerId, -200, { creditedInvoiceId: original.id })
+    await getPool().query(`UPDATE public.invoices SET created_at = now() - interval '1 day' WHERE id = $1`, [first.id])
+    const other = await seedInvoice(company, customerId, 200)
+
+    expect(await link(company, other.id, first.entryId)).toMatchObject({ ok: false, code: 'LINK_VOUCHER_FULLY_ALLOCATED' })
+    expect(await link(company, other.id, second.entryId)).toMatchObject({ ok: true, payment_amount: 200 })
+  })
+
+  it('is spent when the verifikat rounded the credit up: the öre is no credit', async () => {
+    const company = await seedAccrualCompany()
+    const customerId = await seedCustomer(company)
+    const original = await seedInvoice(company, customerId, 999.75, { status: 'credited' })
+    const note = await seedInvoice(company, customerId, -999.75, { creditedInvoiceId: original.id, booked: 1000 })
+    const other = await seedInvoice(company, customerId, 500)
+
+    expect(await link(company, other.id, note.entryId)).toMatchObject({ ok: false, code: 'LINK_VOUCHER_FULLY_ALLOCATED' })
+  })
+
+  it('leaves a few öre the original was settled without alone', async () => {
+    const company = await seedAccrualCompany()
+    const { note, other } = await seedOwn(company, { paid: 999.6 })
 
     expect(await link(company, other.id, note.entryId)).toMatchObject({ ok: true, payment_amount: 1000 })
   })
