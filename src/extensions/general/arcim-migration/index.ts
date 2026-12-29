@@ -75,6 +75,7 @@ import { UNDERLAG_SLICE_STARTED_KEY } from '@/lib/providers/underlag-fetch'
 import { supportsUnderlagImport, underlagRunLacksVoucherFiles } from '@/lib/providers/underlag-import'
 import { attachMigratedSupplierPayments } from '@/lib/invoices/attach-migrated-supplier-payments'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
+import { countImportedCopiesOnInvoiceOnly } from '@/lib/invoices/invoice-deliveries'
 import { relinkRegistrationVouchers } from './lib/relink-registration-vouchers'
 import { refreshMigratedSupplierPaymentState } from './lib/refresh-migrated-payment-state'
 import { completeBokioSupplierInvoices } from './lib/complete-bokio-supplier-invoices'
@@ -511,10 +512,22 @@ export const arcimMigrationExtension: Extension = {
               return null
             })
             : null
+          // The line says how many are on their verifikat, once the run is
+          // done. A failed count (null) leaves the line out, never the run:
+          // its files were fetched, and nothing below may say they were not.
+          const invoiceOnlyCopies = latestDocumentRun?.complete
+            ? await countImportedCopiesOnInvoiceOnly(companyId, latestDocumentRun.provider).catch((error: unknown) => {
+              moduleLog.warn('invoice copies on no verifikat not counted', {
+                companyId,
+                error: error instanceof Error ? error.message : String(error),
+              })
+              return null
+            })
+            : undefined
           // Whether the server picks a silent run up again reads the same
           // facts its worker does: the run's connection and the latest ledger
           // import (document-import-continuation.ts).
-          const latestDocumentImport = latestDocumentRun
+          const documentImportStatus = latestDocumentRun
             ? {
               ...documentImportRunStatus(
                 latestDocumentRun,
@@ -529,6 +542,9 @@ export const arcimMigrationExtension: Extension = {
                 ? { voucherFilesNeedReconnect: true as const }
                 : {}),
             }
+            : null
+          const latestDocumentImport = documentImportStatus && invoiceOnlyCopies !== null
+            ? { ...documentImportStatus, invoiceOnly: invoiceOnlyCopies }
             : null
           // Verifikat whose underlag an earlier run left on the copy a re-run
           // migration then reversed (#51): the page offers "Hämta underlag"
@@ -545,7 +561,7 @@ export const arcimMigrationExtension: Extension = {
           // kept stopped before it had a file to fetch.
           const underlagConsent = latestCompletedSieImport
             ? consents.find(c => supportsUnderlagImport(c.provider as string)
-              && (latestDocumentImport?.provider !== c.provider || documentImportRunCameToNothing(latestDocumentImport)))
+              && (documentImportStatus?.provider !== c.provider || documentImportRunCameToNothing(documentImportStatus)))
             : undefined
           const vouchersWithoutUnderlag = underlagConsent
             ? await countImportedVouchersWithoutUnderlag(supabase, companyId)

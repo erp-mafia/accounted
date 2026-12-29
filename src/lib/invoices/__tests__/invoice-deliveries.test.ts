@@ -22,6 +22,7 @@ vi.mock('@/lib/email/brand-sender', () => ({
 
 import {
   InvoiceDeliverySnapshotError,
+  countImportedCopiesOnInvoiceOnly,
   fetchInvoicesWithImportedCopy,
   recordImportedInvoiceDelivery,
   recordManualInvoiceDelivery,
@@ -608,5 +609,39 @@ describe('imported invoice originals', () => {
     expect([...invoiceIds]).toEqual(['invoice-1', 'invoice-2'])
     expect(from).toHaveBeenCalledWith('invoice_deliveries')
     expect(filters).toEqual([['company_id', 'company-1'], ['channel', 'import']])
+  })
+})
+
+describe('countImportedCopiesOnInvoiceOnly', () => {
+  const service = (answer: { count: number | null; error: { message: string; code: string } | null }) => {
+    const calls: unknown[][] = []
+    const node = {
+      select: (...args: unknown[]) => (calls.push(['select', ...args]), node),
+      eq: (...args: unknown[]) => (calls.push(['eq', ...args]), node),
+      is: (...args: unknown[]) => (calls.push(['is', ...args]), Promise.resolve(answer)),
+    }
+    const from = vi.fn(() => node)
+    mockCreateServiceClient.mockReturnValue({ from })
+    return { calls, from }
+  }
+
+  it("counts the provider's imported copies whose document is on no verifikat", async () => {
+    const { calls, from } = service({ count: 46, error: null })
+
+    expect(await countImportedCopiesOnInvoiceOnly('company-1', 'visma')).toBe(46)
+    expect(from).toHaveBeenCalledWith('invoice_deliveries')
+    expect(calls).toEqual([
+      ['select', 'id, document_attachments!inner(journal_entry_id)', { count: 'exact', head: true }],
+      ['eq', 'company_id', 'company-1'],
+      ['eq', 'channel', 'import'],
+      ['eq', 'provider', 'visma'],
+      ['is', 'document_attachments.journal_entry_id', null],
+    ])
+  })
+
+  it('never answers a failed read as none', async () => {
+    service({ count: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    await expect(countImportedCopiesOnInvoiceOnly('company-1', 'visma')).rejects.toThrow('statement timeout')
   })
 })

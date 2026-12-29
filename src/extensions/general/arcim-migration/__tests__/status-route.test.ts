@@ -54,6 +54,11 @@ vi.mock('../lib/replaced-copy-underlag', () => ({
   countUnderlagOnReplacedCopies: vi.fn(),
 }))
 
+vi.mock('@/lib/invoices/invoice-deliveries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-deliveries')>()),
+  countImportedCopiesOnInvoiceOnly: vi.fn(async () => 0),
+}))
+
 vi.mock('../lib/underlag-not-fetched', () => ({
   countImportedVouchersWithoutUnderlag: vi.fn(),
 }))
@@ -64,6 +69,7 @@ import { readProviderKeyUseFacts } from '../lib/key-use'
 import { countUnderlagOnReplacedCopies } from '../lib/replaced-copy-underlag'
 import { countImportedVouchersWithoutUnderlag } from '../lib/underlag-not-fetched'
 import { DOCUMENT_IMPORT_RUN_KEY, queuedDocumentImportRun, type DocumentImportRunSummary } from '../lib/document-import-run'
+import { countImportedCopiesOnInvoiceOnly } from '@/lib/invoices/invoice-deliveries'
 import { createServiceClient } from '@/lib/supabase/server'
 import { SIE_IMPORT_IN_PLACE_JOB_FILTER } from '@/lib/bookkeeping/sie-import-in-place'
 
@@ -475,7 +481,25 @@ describe('GET /status: latest underlag run (crm#1410)', () => {
     const { body, get } = await latestDocumentImport(STORED_RUN)
 
     expect(get).toHaveBeenCalledWith('document_import_run')
-    expect(body.latestDocumentImport).toEqual({ ...STORED_RUN, stalled: false, continuesOnServer: false })
+    expect(body.latestDocumentImport).toEqual({ ...STORED_RUN, stalled: false, continuesOnServer: false, invoiceOnly: 0 })
+  })
+
+  it('says how many copies of a finished run are on their invoice only, also for a run stored before', async () => {
+    ;(countImportedCopiesOnInvoiceOnly as Mock).mockResolvedValueOnce(46)
+    const { body } = await latestDocumentImport({ ...STORED_RUN, provider: 'visma', linked: 50, skipped: 0 })
+
+    expect(countImportedCopiesOnInvoiceOnly).toHaveBeenCalledWith('company-1', 'visma')
+    expect(body.latestDocumentImport).toMatchObject({ linked: 50, invoiceOnly: 46 })
+  })
+
+  it('shows no run whose copies could not be counted, and does not ask while one is unfinished', async () => {
+    ;(countImportedCopiesOnInvoiceOnly as Mock).mockRejectedValueOnce(new Error('statement timeout'))
+    expect((await latestDocumentImport(STORED_RUN)).body.latestDocumentImport).toBeNull()
+
+    ;(countImportedCopiesOnInvoiceOnly as Mock).mockClear()
+    const unfinished = { ...STORED_RUN, complete: false, scanned: 40, nextCursor: 'file-40' }
+    expect((await latestDocumentImport(unfinished)).body.latestDocumentImport).toMatchObject({ scanned: 40 })
+    expect(countImportedCopiesOnInvoiceOnly).not.toHaveBeenCalled()
   })
 
   it('says a finished run without the files on the verifikat needs the reconnect, and a missing licence does not', async () => {
@@ -726,6 +750,17 @@ describe('GET /status: underlag no run fetched', () => {
     ;(listConsents as Mock).mockResolvedValue([consent('fortnox')])
 
     expect((await underlagNotFetched(completed, keptRun(overrides))).value).toBeNull()
+    expect(countImportedVouchersWithoutUnderlag).not.toHaveBeenCalled()
+  })
+
+  // The copies of a finished run can all be on their invoices, so no imported
+  // verifikat has a file: only the run says that they were fetched.
+  it('does not call the files of a finished run unfetched when its copies could not be counted', async () => {
+    ;(listConsents as Mock).mockResolvedValue([consent('fortnox')])
+    ;(countImportedCopiesOnInvoiceOnly as Mock).mockRejectedValueOnce(new Error('statement timeout'))
+
+    const finished = keptRun({ complete: true, total: 50, scanned: 50, linked: 50 })
+    expect((await underlagNotFetched(completed, finished)).value).toBeNull()
     expect(countImportedVouchersWithoutUnderlag).not.toHaveBeenCalled()
   })
 
