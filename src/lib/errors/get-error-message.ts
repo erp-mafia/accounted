@@ -921,6 +921,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       if (
         structured.code === 'VOUCHER_POSTED_NOT_LINKED' ||
         structured.code === 'VOUCHER_POSTED_THEN_FAILED' ||
+        structured.code === 'MILEAGE_STAMP_FAILED' ||
         structured.code === 'PAYMENT_ALREADY_RECORDED'
       ) {
         // postedVoucher: the engine's error itself, spread into details above.

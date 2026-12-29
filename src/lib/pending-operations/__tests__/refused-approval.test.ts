@@ -168,6 +168,18 @@ describe('an operation that throws an error the registry knows', () => {
     expect(row).toEqual({ status: 'pending' })
   })
 
+  it('a milersättning whose verifikat is posted ends half done, with the verifikat named', async () => {
+    executor.bookMileagePeriod.mockResolvedValue({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1', voucher: 'A7' })
+    const { answer, row } = await approve(BOOK_MILEAGE)
+    const { message_sv, message_en } = getErrorEntry('MILEAGE_STAMP_FAILED')!
+    expect(answer).toMatchObject({
+      operation_status: 'failed_partial',
+      error: `${message_sv} Verifikationen är A7.`,
+      data: { posted_ids: { journal_entry_id: 'je-1' }, message_en: `${message_en} The voucher is A7.` },
+    })
+    expect(row).toMatchObject({ status: 'failed_partial', result_data: { posted_ids: { journal_entry_id: 'je-1' } } })
+  })
+
   it('a link that cannot be removed keeps its own sentence and code', async () => {
     executor.unmatchLink.mockRejectedValue(new SkattekontoLinkError('Transaktionen är inte kopplad till något verifikat.', 'NOT_LINKED'))
     const { answer } = await approve(UNMATCH)

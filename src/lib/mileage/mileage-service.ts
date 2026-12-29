@@ -13,6 +13,8 @@ import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { roundOre } from '@/lib/money'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { storedDistanceKm } from './stored-distance'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import {
@@ -200,8 +202,13 @@ export type BookMileageResult =
         | 'PERIOD_NOT_OPEN'
         | 'CLAIM_LOST'
         | 'TRIPS_CHANGED'
-        | 'STAMP_FAILED'
-      journalEntryId?: string
+    }
+  | {
+      ok: false
+      /** The verifikat is posted, but not every trip got its link. */
+      code: 'STAMP_FAILED'
+      journalEntryId: string
+      voucher: string
     }
   | {
       ok: false
@@ -574,7 +581,13 @@ export async function bookMileagePeriod(
       },
     })
   } catch (err) {
-    await revertClaim()
+    // The verifikat may be posted: the answer to the commit was lost (no code,
+    // or PostgREST's own lost connection), and so was the read that settles it. Released, the trips could be booked twice;
+    // kept, releaseOrphanedClaims frees them later unless a verifikat holds them.
+    const mayBePosted =
+      err instanceof BookkeepingDatabaseError &&
+      (err.postedEntryId || (err.operation === 'commit_entry' && (!err.pgCode || err.pgCode === 'PGRST001')))
+    if (!mayBePosted) await revertClaim()
     throw err
   }
 
@@ -589,7 +602,7 @@ export async function bookMileagePeriod(
   if (linkError || !linked || linked.length !== claimedIds.length) {
     // The verifikat exists and the trips are booked, but some rows lost the
     // entry link. Surface loudly so the körjournal can be repaired.
-    return { ok: false, code: 'STAMP_FAILED', journalEntryId: entry.id }
+    return { ok: false, code: 'STAMP_FAILED', journalEntryId: entry.id, voucher: formatVoucher(entry) }
   }
 
   return {

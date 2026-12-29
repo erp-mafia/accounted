@@ -28,6 +28,7 @@ import {
 } from '@/lib/mileage/mileage-service'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { loadPayrollConfig } from '@/lib/salary/payroll-config'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
@@ -543,13 +544,13 @@ describe('bookMileagePeriod', () => {
       period_id: 'period-1',
     } as never)
     vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
-    vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-1' } as never)
+    vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-1', voucher_series: 'A', voucher_number: 7 } as never)
 
     // Claim succeeds for both trips; the journal_entry_id backfill only lands
     // on one row.
     const supabase = stampSupabase([['t1', 't2'], ['t1']])
     const result = await bookMileagePeriod(supabase as never, 'company-1', 'user-1', params)
-    expect(result).toEqual({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1' })
+    expect(result).toEqual({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1', voucher: 'A7' })
   })
 
   it('reverts the claim when verifikat creation fails', async () => {
@@ -568,6 +569,21 @@ describe('bookMileagePeriod', () => {
     // Claim + revert both went through the update chain.
     expect(supabase.chain.update).toHaveBeenCalledWith({ status: 'booked' })
     expect(supabase.chain.update).toHaveBeenCalledWith({ status: 'draft' })
+  })
+
+  it.each([
+    ['may be posted: the claim stays', undefined, false],
+    ['lost its connection: the claim stays', 'PGRST001', false],
+    ['was refused by the database: the claim is released', '57014', true],
+  ])('a commit that %s', async (_what, pgCode, released) => {
+    vi.mocked(fetchAllRows).mockResolvedValue([trip({ id: 't1' })])
+    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({ status: 'open', period_id: 'period-1' } as never)
+    vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
+    vi.mocked(createJournalEntry).mockRejectedValue(new BookkeepingDatabaseError('commit_entry', 'fetch failed', pgCode))
+
+    const supabase = stampSupabase([['t1']])
+    await expect(bookMileagePeriod(supabase as never, 'company-1', 'user-1', params)).rejects.toThrow()
+    expect(vi.mocked(supabase.chain.update as (values: { status?: string }) => unknown).mock.calls.some(([values]) => values.status === 'draft')).toBe(released)
   })
 })
 
@@ -671,7 +687,7 @@ describe('bookMileagePeriod after a booking whose verifikat posted but whose tri
     ledger(db.tables)
 
     const first = await bookMileagePeriod(db.supabase as never, 'company-1', 'user-1', params)
-    expect(first).toEqual({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1' })
+    expect(first).toEqual({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1', voucher: 'A1' })
 
     // Past the claim's age guard, the trips still claimed and unlinked.
     age(db.tables, 10)
