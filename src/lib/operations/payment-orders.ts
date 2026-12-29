@@ -1192,8 +1192,8 @@ function agentApprovalRefusal(ids: readonly string[], rows: readonly AgentApprov
  * staging pins each order's amount, currency, paying account and day, and the
  * banking day the preview showed (pinParams), and the commit refuses an order
  * that changed since, such as a skattekonto order another due amount was
- * added to, or one approved a banking day later than staged, which would pay
- * on another day than the one shown. Nothing reaches the bank:
+ * added to, or a skattekonto order approved a banking day later than staged,
+ * which may pay after its due date (changedSinceStaged). Nothing reaches the bank:
  * a person still signs with BankID, on Betalningar or through
  * gnubok_request_payment_signature.
  */
@@ -1221,8 +1221,8 @@ export const paymentOrdersAttest = defineOperation({
       'skattekonto. A new or changed account, or an employee account no salary was paid to yet, is refused: stage ' +
       'gnubok_request_payment_approval for those, one proposal per account, which only a person approves, with their own BankID or in Accounted. Approving the ' +
       'proposal checks each payment again: one that is no ' +
-      'longer a draft, whose amount, currency, paying account or day changed after staging, or that would get another banking ' +
-      'day than the preview\'s execution_date (approved a banking day later than staged) is refused. ' +
+      'longer a draft, or whose amount, currency, paying account or day changed after staging, is refused. Approved a banking day ' +
+      'later than staged, a payment gets the next banking day; one in to the skattekonto is refused then, as it may be late. ' +
       'Approved, the orders wait for a BankID signing; a person takes an approval back on Betalningar. ' +
       'When the approval relays one made in your own system, name that person in approval_note: it is kept in each payment\'s history.',
     useWhen:
@@ -1233,7 +1233,7 @@ export const paymentOrdersAttest = defineOperation({
     pitfalls: [
       'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED: details.orders lists the payments to an account no person has confirmed and details.accounts groups them by account; stage gnubok_request_payment_approval once per account (a person approves each with BankID, or on Betalningar: details.approve_in_app) and the rest here without them.',
       'PAYMENT_ORDERS_WRONG_STATUS: an order is no longer a draft (details.orders); read the orders again.',
-      'PAYMENT_ORDERS_CHANGED_SINCE_STAGED: a payment changed after staging, such as a skattekonto payment another due amount was added to, or approving it now would give it another banking day than the preview showed (details.orders shows each as it is now, its execution_date now and the staged_execution_date shown); read the orders again and stage a new approval.',
+      'PAYMENT_ORDERS_CHANGED_SINCE_STAGED: a payment changed after staging, such as a skattekonto payment another due amount was added to, or a skattekonto payment would get another banking day than the preview showed if approved now (details.orders shows each as it is now, its execution_date now and the staged_execution_date shown); read the orders again and stage a new approval.',
       'SKATTEKONTO_PAYMENT_DAY_TAKEN: a skattekonto draft whose day passed would move onto a day that already has an open skattekonto payment; cancel it and prepare it again.',
     ],
     example: {
@@ -1470,9 +1470,8 @@ export const paymentOrdersRequestApproval = defineOperation({
       'through the answer\'s bankid_approval.url (no Accounted login needed), or in Accounted. They see each payment with the ' +
       'payee, the account, the amount, the day and the paying account before they approve, and approving confirms the account. ' +
       'An employee\'s account shows in full only in Accounted, to someone who may approve; the link shows its clearing number ' +
-      'and last four digits, as Betalningar does. A payment that is no longer a draft, that changed after staging, or that ' +
-      'would get another banking day than the preview\'s execution_date (approved a banking day later than staged) is ' +
-      'refused. Approved, the payments wait for a BankID signing.',
+      'and last four digits, as Betalningar does. A payment that is no longer a draft, or that changed after staging, is ' +
+      'refused; one approved after its day has passed gets the next banking day. Approved, the payments wait for a BankID signing.',
     useWhen:
       'gnubok_approve_payment_orders answered PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED for drafts the user wants paid: stage this ' +
       'once per account in its details.accounts and hand the person who approves payments each bankid_approval.url, for example in ' +
@@ -1486,7 +1485,7 @@ export const paymentOrdersRequestApproval = defineOperation({
       `At most ${PERSON_PAYMENT_APPROVAL_MAX_ORDERS} payments to the account per proposal, so the BankID app shows every payment the person signs for; stage another proposal for more.`,
       'PAYMENT_ORDERS_NO_PERSON_NEEDED: an order goes to an account paid before or in to the skattekonto (details.orders); stage those with gnubok_approve_payment_orders.',
       'PAYMENT_ORDERS_WRONG_STATUS: an order is no longer a draft (details.orders); read the orders again.',
-      'PAYMENT_ORDERS_CHANGED_SINCE_STAGED: a payment changed after staging, or approving it now would give it another banking day than the preview showed (details.orders shows each as it is now, its execution_date now and the staged_execution_date shown); read the orders again and stage a new proposal.',
+      'PAYMENT_ORDERS_CHANGED_SINCE_STAGED: a payment changed after staging: its amount, account, day, invoice or payee (details.orders shows each as it is now); read the orders again and stage a new proposal.',
       'A new or changed account is how invoice fraud gets paid: the person checks each account with the payee on a channel they already know, never through the invoice or the e-mail it came with.',
     ],
     example: {
