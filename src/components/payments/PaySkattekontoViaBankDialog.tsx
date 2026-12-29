@@ -14,6 +14,7 @@ import { formatCurrency, formatDate } from '@/lib/utils'
 import { skattekontoBankAppQr, skattekontoPaymentQrDay } from '@/lib/payments/bank-app-qr'
 import { BankAppQrDisclosure } from './BankAppQr'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
+import { cancelAll, madeAgainWith, previewOfMore } from './next-step'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { BankPaymentDialogFrame, useBankPaymentDialog } from './bank-payment-dialog'
 import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
@@ -129,7 +130,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const t = useTranslations('skattekonto_bank_payment')
   const tb = useTranslations('bank_payments')
   const bank = useBankPaymentDialog(open, { preferPrimary: true, toGiro: true })
-  const { availability, usage, accountId, account, primaryAccount, rememberAccount, accountRefusal, refuseAccount, fail } = bank
+  const { availability, usage, accountId, account, payableAccounts, primaryAccount, rememberAccount, accountRefusal, refuseAccount, fail } = bank
 
   const [phase, setPhase] = useState<Phase>('preview')
   /** What the person typed in the amount field; until they type, it shows the preview's amount. */
@@ -139,6 +140,10 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const [amount, setAmount] = useState<number | null>(null)
   /** '' leaves the day to the server (the banking day before the draw). */
   const [executionDate, setExecutionDate] = useState('')
+  /** The day of a payment nobody signed, which the one made instead of it keeps until the person picks another (madeAgainWith). */
+  const [keptDay, setKeptDay] = useState<string | null>(null)
+  /** What the payment nobody signed was to pay, when more than this dialog asked for was in it (merges_into). */
+  const [withEarlier, setWithEarlier] = useState<number | null>(null)
   const [preview, setPreview] = useState<SkattekontoPaymentPreview | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
   const [nothingDueReason, setNothingDueReason] = useState<NothingDueReason | null>(null)
@@ -149,6 +154,8 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   /** Betala allt som förfaller: the day whose declarations are paid instead of the one the dialog opened with. */
   const [payAllDue, setPayAllDue] = useState<string | null>(null)
   const changed = useRef(false)
+  /** One per preview: pressed again after a lost answer or a failed approval, the same payment is given back, never added to. */
+  const paymentKey = useRef('')
   const paying: SkattekontoPaymentSourceInput | null = payAllDue ? { source: 'due_date', due_date: payAllDue } : source
 
   // What the person types becomes the amount asked for after a pause. An
@@ -181,9 +188,10 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
     let cancelled = false
     setPreviewing(true)
     const named = sourceKey ? (JSON.parse(sourceKey) as SkattekontoPaymentSourceInput) : null
-    previewSkattekontoPayment({ cashAccountId: accountId, amount, executionDate: executionDate || null, source: named })
+    previewSkattekontoPayment({ cashAccountId: accountId, amount, executionDate: executionDate || keptDay, source: named })
       .then((data) => {
         if (cancelled) return
+        paymentKey.current = crypto.randomUUID()
         setPreview(data)
         setRefusal(null)
         setNothingDueReason(null)
@@ -204,7 +212,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
     return () => {
       cancelled = true
     }
-  }, [open, accountId, amount, executionDate, phase, sourceKey, refuseAccount, fail, tb])
+  }, [open, accountId, amount, executionDate, keptDay, phase, sourceKey, refuseAccount, fail, tb])
 
   const overCap = usage !== null && remainingBankPayments(usage) < 1
   const signable = preview !== null && refusal !== PLUSGIRO_ACCOUNT_REQUIRED
@@ -224,22 +232,51 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   // The not_filed lines step back for a late day or a payment that went out, as they always did.
   const duplicateExecuted = duplicates.some((w) => !w.status || w.status === 'executed')
   const lateLine = late ? t('late', { date: formatDate(late.due ?? preview?.due?.date ?? '') }) : null
+  const mergesInto = signable ? preview.merges_into : undefined
+  const mergeLine = mergesInto
+    ? t('merges_into', {
+        amount: formatCurrency(mergesInto.amount),
+        date: formatDate(preview?.requested_execution_date ?? ''),
+        total: formatCurrency(mergesInto.total),
+      })
+    : null
+  /** Added to the payment made here: more than the dialog said before it was pressed (previewOfMore). */
+  const addedToOwn = mergesInto !== undefined && mergesInto.payment_order_id === order?.id
+
+  /** Skatteverket's bankgiro needs no confirmation of the payee: the signature is the approval. */
+  async function approve(made: PaymentOrder, alone: boolean) {
+    // Approved already when only the answer to an earlier press was lost.
+    if (made.status === 'approved') return
+    try {
+      await approvePaymentOrders({ orderIds: [made.id], confirmedPayeeInvoiceIds: [] })
+    } catch (error) {
+      // The day's next payment, from another account or in a dialog opened again, would be added to a draft left behind.
+      if (alone) await cancelAll([made.id]).then(() => { paymentKey.current = crypto.randomUUID() }, () => {})
+      throw error
+    }
+  }
 
   async function signNow() {
     if (!preview) return
     setBusy(true)
     try {
       rememberAccount()
-      const prepared = await prepareSkattekontoPayment({
+      const { order: made } = await prepareSkattekontoPayment({
         cashAccountId: accountId,
         amount: preview.amount,
         executionDate: preview.requested_execution_date,
         source: paying,
+        idempotencyKey: paymentKey.current,
       })
       changed.current = true
-      setOrder(prepared.order)
-      // Skatteverket's bankgiro needs no confirmation of the payee: the signature is the approval.
-      await approvePaymentOrders({ orderIds: [prepared.order.id], confirmedPayeeInvoiceIds: [] })
+      setOrder(made)
+      const more = previewOfMore(preview, made)
+      if (more) {
+        // Pressed again, the same payment is given back, and signed as it is now shown.
+        setPreview(more)
+        return
+      }
+      await approve(made, !preview.merges_into)
       setPhase('sign')
     } catch (error) {
       const code = inlineRefusalOf(error)
@@ -253,6 +290,23 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
     } finally {
       setBusy(false)
     }
+  }
+
+  /** Back to the first screen, for all that the payment nobody signed was to pay: another payment of the same day may have been in it (merges_into), or added to it since. */
+  async function payFromAnotherAccount(letGo: string[]) {
+    const [cancelled] = await cancelAll(letGo)
+    if (order) {
+      const again = madeAgainWith(order, cancelled, preview?.amount)
+      setKeptDay(again.day)
+      if (again.amount !== null) {
+        setWithEarlier(again.amount)
+        setAmountTouched(true)
+        setAmountText(AMOUNT_INPUT_FORMAT.format(again.amount))
+        setAmount(again.amount)
+      }
+    }
+    setSigningStage('method')
+    setPhase('preview')
   }
 
   return (
@@ -283,6 +337,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
             bankName={account?.bank_name ?? null}
             closeButton={closeButton}
             onStageChange={setSigningStage}
+            onOtherAccount={payableAccounts.length > 1 ? payFromAnotherAccount : undefined}
             autoStart
           />
         )
@@ -338,7 +393,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
               type="date"
               min={earliestExecutionDateIso(todayIsoStockholm())}
               max={latestExecutionDateIso(todayIsoStockholm())}
-              value={executionDate || preview?.requested_execution_date || ''}
+              value={executionDate || preview?.requested_execution_date || keptDay || ''}
               onChange={(e) => setExecutionDate(e.target.value)}
               className="h-8 w-[160px] tabular-nums"
             />
@@ -347,6 +402,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       </dl>
 
       {amountInvalid && <p className="text-xs text-destructive">{t('amount_invalid')}</p>}
+      {withEarlier !== null && typedAmount === withEarlier && <p className="text-xs text-muted-foreground">{t('amount_with_earlier')}</p>}
       {declared && (
         <p className="text-xs text-muted-foreground">
           {t(declared.kind === 'agi' ? 'source_agi' : 'source_vat', {
@@ -414,9 +470,9 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       {preview?.date_moved_from && (
         <p className="text-xs text-muted-foreground">{t('date_moved', { from: formatDate(preview.date_moved_from) })}</p>
       )}
-      {/* One attention line: a payment that may already pay the declaration outweighs a late day, which then follows as a quiet line. */}
-      {duplicates.length > 0 ? <SkattekontoDuplicateLines warnings={duplicates} /> : lateLine && <AttnLine>{lateLine}</AttnLine>}
-      {duplicates.length > 0 && lateLine && <p className="text-xs text-muted-foreground">{lateLine}</p>}
+      {/* One attention line: a total that has grown outweighs a payment that may already pay the declaration, and that a late day, which then follows as a quiet line. */}
+      {addedToOwn ? <AttnLine>{mergeLine}</AttnLine> : duplicates.length > 0 ? <SkattekontoDuplicateLines warnings={duplicates} /> : lateLine && <AttnLine>{lateLine}</AttnLine>}
+      {(addedToOwn || duplicates.length > 0) && lateLine && <p className="text-xs text-muted-foreground">{lateLine}</p>}
       {!late &&
         !duplicateExecuted &&
         notFiled.map((w) => (
@@ -461,15 +517,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
 
       {signable && (
         <>
-          {preview.merges_into && (
-            <p className="text-xs text-muted-foreground">
-              {t('merges_into', {
-                amount: formatCurrency(preview.merges_into.amount),
-                date: formatDate(preview.requested_execution_date),
-                total: formatCurrency(preview.merges_into.total),
-              })}
-            </p>
-          )}
+          {mergeLine && !addedToOwn && <p className="text-xs text-muted-foreground">{mergeLine}</p>}
           <p className="text-xs text-muted-foreground">{t('sign_hint')}</p>
           <BankPaymentsAllowanceLine usage={usage} count={1} canRequest onIncluded={bank.raiseIncluded} onOpened={bank.chargeOpened} />
         </>

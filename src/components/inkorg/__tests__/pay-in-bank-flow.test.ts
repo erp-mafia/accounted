@@ -4,9 +4,9 @@ import { runPayInBank, type PayInBankDeps, type PayInBankStep } from '../pay-in-
 const ID = 'si-1'
 const invoice = { supplier_invoice_number: 'F-1', payment_reference: null, payee_bankgiro: '5050-1055', status: 'registered', total: 645, remaining_amount: 645, currency: 'SEK', due_date: '2099-01-20', supplier: { name: 'Exempel AB' } }
 
-function deps(stage: { batch: unknown; payment_order: unknown; provider_handoff?: unknown } | undefined, over: { closed?: () => boolean; setTick?: (id: string) => Promise<boolean> } = {}) {
+function deps(stage: { batch: unknown; payment_order: unknown; provider_handoff?: unknown } | undefined, over: { closed?: () => boolean; setTick?: (id: string) => Promise<boolean>; invoice?: object } = {}) {
   const reads: Record<string, unknown> = {
-    [`/api/supplier-invoices/${ID}`]: invoice,
+    [`/api/supplier-invoices/${ID}`]: over.invoice ?? invoice,
     [`/api/supplier-invoices/${ID}/payee`]: { hold: null },
     [`/api/supplier-invoices/lifecycle?ids=${ID}`]: { stages: stage ? { [ID]: stage } : {} },
   }
@@ -62,9 +62,29 @@ describe('runPayInBank', () => {
     expect(d.setTick).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['before', '2099-01-20'],
+    ['also after', '2020-01-20'],
+  ])('says that somebody pays it in the bank already, %s its due date, and sets no tick again', async (_name, due_date) => {
+    const d = deps(nothing, { invoice: { ...invoice, due_date, bank_entered_at: '2026-12-29T10:00:00Z' } })
+    expect(await run(d)).toEqual([expect.objectContaining({ status: 'ready', covered: 'by_hand', tick: 'skipped' })])
+    expect(d.setTick).not.toHaveBeenCalled()
+  })
+
   it('names the payment provider that holds the invoice, as its hand-over gives it', async () => {
     const steps = await run(deps({ batch: null, payment_order: null, provider_handoff: { provider_name: 'Exempelbetal' } }))
     expect(steps[0]).toMatchObject({ covered: 'payment_provider', providerName: 'Exempelbetal', tick: 'skipped' })
+  })
+
+  it.each([
+    ['the supplier card', {}, { clearing_number: '6000', account_number: '123 456 789' }, '6000 123456789'],
+    ['the invoice before the card', { payee_clearing: '6001', payee_account: '987654321' }, { clearing_number: '6000', account_number: '123456789' }, '6001 987654321'],
+    ['the card, written as one text', {}, { bank_account: '6000-123456789' }, '6000 123456789'],
+    ['digits that cannot be told apart', {}, { bank_account: '6000123456789' }, null],
+    ['neither', {}, {}, null],
+  ])('gives the account number to pay a supplier without a giro to: %s', async (_name, stated, card, account) => {
+    const steps = await run(deps(nothing, { invoice: { ...invoice, payee_bankgiro: null, ...stated, supplier: { name: 'Exempel AB', ...card } } }))
+    expect(steps[0]).toMatchObject({ status: 'ready', details: { account: account === null ? null : { kind: 'bank_account', value: account } } })
   })
 
   it('fails without a tick when what pays the invoice could not be read', async () => {

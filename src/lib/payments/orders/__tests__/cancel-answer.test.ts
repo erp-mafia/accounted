@@ -9,7 +9,7 @@ import {
 } from '@/lib/payments/initiation/provider'
 import type { OperationContext } from '@/lib/operations/types'
 import type { PaymentOrderRow } from '../types'
-import { batch, COMPANY, fakeProvider, USER, waitingOrder } from './fixtures'
+import { batch, claimedOrder, COMPANY, fakeProvider, order as approvedOrder, USER, waitingOrder } from './fixtures'
 
 const mock = vi.hoisted(() => ({ supabase: null as unknown }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
@@ -277,6 +277,42 @@ describe('an unsigned payment the bank will not cancel (crm#1282)', () => {
     const outcome = await cancelAnswered(order, answer, signing as Partial<CancelSigning> | string | undefined, { releaseUnsigned: true })
 
     expect(outcome.ok).toBe(false)
+    expect(db.findCall('payment_orders', 'update')).toBeUndefined()
+  })
+})
+
+// The payments of a signing nobody signed, out of the way before the same is
+// paid another way. What the bank has by then, somebody else has sent there.
+describe('a cancel of only what the bank does not have (onlyUnsent)', () => {
+  const ask = (order: PaymentOrderRow) => {
+    provider = fakeProvider()
+    registerPaymentInitiationProvider(provider)
+    db.setTable('payment_orders', { data: [order] })
+    return cancelPaymentOrder(ctx, { orderId: order.id, onlyUnsent: true })
+  }
+
+  it.each(['draft', 'approved'] as const)('cancels one that is %s, and answers what it was to pay', async (status) => {
+    expect(await ask(approvedOrder('o1', { status, amount: 18_000 }))).toEqual({ ok: true, data: { cancelled: true, status: 'cancelled', amount: 18_000 } })
+    expect(db.findCall('payment_orders', 'update')?.[0]).toMatchObject({ status: 'cancelled', cancelled_by: USER })
+    // Only while it still waits here.
+    expect(db.findCalls('payment_orders', 'eq')).toContainEqual(['status', status])
+  })
+
+  it('answers the same of one cancelled already: the answer to an earlier press may have been lost', async () => {
+    expect(await ask(approvedOrder('o1', { status: 'cancelled', amount: 18_000 }))).toEqual({ ok: true, data: { cancelled: true, status: 'cancelled', amount: 18_000 } })
+    expect(db.findCall('payment_orders', 'update')).toBeUndefined()
+  })
+
+  it.each([
+    ['is on its way to the bank', claimedOrder('o1')],
+    ['waits unsigned at the bank', waitingOrder('o1', 1)],
+    ['somebody signs now', waitingOrder('o1', 1, { status: 'awaiting_signature' })],
+    ['somebody has signed', waitingOrder('o1', 1, { status: 'accepted' })],
+    ['is paid', waitingOrder('o1', 1, { status: 'executed' })],
+    ['the bank refused', approvedOrder('o1', { status: 'failed' })],
+  ])('leaves alone one that %s, and never asks the bank', async (_name, order) => {
+    expect(await ask(order)).toEqual({ ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { status: order.status } })
+    expect(provider.cancelPayment).not.toHaveBeenCalled()
     expect(db.findCall('payment_orders', 'update')).toBeUndefined()
   })
 })

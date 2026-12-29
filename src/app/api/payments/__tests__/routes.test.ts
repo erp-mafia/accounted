@@ -801,8 +801,21 @@ describe('cancelling an order the bank may hold', () => {
     expect(findCall('payment_orders', 'update')?.[0]).toMatchObject({ status: 'cancelled', cancelled_by: 'user-1', provider_status: 'RCVD' })
   })
 
-  it('answers 400 for a release_unsigned that is not a boolean', async () => {
-    const response = await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, { release_unsigned: 'yes' }), params(ORDER))
+  it('leaves a payment the bank has alone on only_unsent, and asks the bank nothing', async () => {
+    const cancelPayment = vi.fn()
+    registerPaymentInitiationProvider({ id: 'open_payments', isAvailableFor: () => true, cancelPayment } as unknown as PaymentInitiationProvider)
+    enqueue({ data: [atBank()] })
+
+    const { status, body } = await parseJsonResponse<ErrorBody>(await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, { only_unsent: true }), params(ORDER)))
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('PAYMENT_ORDERS_WRONG_STATUS')
+    expect(cancelPayment).not.toHaveBeenCalled()
+    expect(findCall('payment_orders', 'update')).toBeUndefined()
+  })
+
+  it.each([{ release_unsigned: 'yes' }, { only_unsent: 'yes' }])('answers 400 for %j: not a boolean', async (body) => {
+    const response = await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, body), params(ORDER))
 
     expect(response.status).toBe(400)
     expect(findCall('payment_orders', 'update')).toBeUndefined()

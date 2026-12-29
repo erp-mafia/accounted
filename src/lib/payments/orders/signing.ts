@@ -100,7 +100,7 @@ import { recordVerificationCheck } from './verification-record'
 import { verificationRequiredFor } from './readiness'
 import { buildPartyContext, ownerSignsAccount, type SignerInput } from './party'
 import { paymentAccountContext } from './debtor'
-import { PERMANENT_SIGNING_FAILURES } from './failed-payment-reason'
+import { refusesSigningForGood } from './failed-payment-reason'
 import { cancelForClosedInvoice, endFailedSigning, endsWithItsPayment, followPayment, ordersAlreadyBooked, readStoppedPayments, REASON_WAIT_MS, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
 import { secondSignatureHere, secondSignatureOpen, secondSignatureViaApi } from './second-signature'
 import { logPaymentOrderEvents, PAYMENT_LET_GO_EVENTS, sanitizedProviderMessage, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
@@ -155,16 +155,18 @@ export interface SigningView {
   second_signature_here: boolean
   /**
    * The orders let go after a BankID that ended unsigned (cancelled,
-   * abandoned, expired): nothing of their payments is left to sign at the bank
-   * and the orders are approved again, to be signed anew in a new signing.
-   * Empty otherwise, and while the bank keeps a payment.
+   * abandoned, expired), or with a payment the bank refused before it: nothing
+   * of their payments is left to sign at the bank and the orders are approved
+   * again, to be signed anew in a new signing. Empty otherwise, and while the
+   * bank keeps a payment.
    */
   sign_anew: string[]
   /**
    * The payments for which the bank refused the whole signing, each with the
-   * bank's reason as a code (readStoppedPayments): the screen names their
-   * payees. Empty when the bank did not say. They are never in sign_anew: with
-   * them the next signing fails the same way.
+   * bank's reason as a code (readStoppedPayments, or the create it refused
+   * before any BankID, sendAndSign): the screen names their payees. Empty when
+   * the bank did not say. They are never in sign_anew: with them the next
+   * signing fails the same way.
    */
   refused_payments: RefusedPayment[]
   /**
@@ -467,7 +469,7 @@ interface UnsignedEnd {
  * they are not.
  */
 function unsignedView(batch: PaymentOrderBatchRow, orders: PaymentOrderRow[], end: UnsignedEnd): SigningView {
-  const signAnew = end.keeps || PERMANENT_SIGNING_FAILURES.has(end.code)
+  const signAnew = end.keeps || refusesSigningForGood(end.code)
     ? []
     : end.released.map((o) => o.id).filter((id) => !end.refused.some((r) => r.id === id))
   // One cancelled with the signing may have left it (release_payment_order). It
@@ -476,7 +478,7 @@ function unsignedView(batch: PaymentOrderBatchRow, orders: PaymentOrderRow[], en
   const told = end.cancelled.map((o) => ({ ...o, status: 'cancelled' as const }) as PaymentOrderRow)
   if (told.length > 0 && signAnew.length === 0 && end.refused.length === 0) told.push(...end.released.map((o) => ({ ...o, status: 'approved' as const })))
   const listed = [...orders.filter((o) => !told.some((t) => t.id === o.id)), ...told]
-  const followUp = end.keeps && !PERMANENT_SIGNING_FAILURES.has(end.code) && Date.now() - end.at < FOLLOW_STOP_MS
+  const followUp = end.keeps && !refusesSigningForGood(end.code) && Date.now() - end.at < FOLLOW_STOP_MS
   return { ...view(batch, listed, null, end.code, null, followUp), sign_anew: signAnew, refused_payments: end.refused }
 }
 
@@ -821,11 +823,12 @@ async function beginSca(
       return { ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE', details: { provider_code: code, outcome_unknown: true } }
     }
     if (error instanceof PaymentProviderError) await takeMarkBack()
-    const permanent = PERMANENT_SIGNING_FAILURES.has(code)
+    const permanent = refusesSigningForGood(code)
     if (permanent) {
       // Signing again cannot help: the payments are cancelled at the bank and
-      // the orders go back to approved, to be paid another way, by another
-      // signer, or once the person has raised a limit at the bank.
+      // the orders go back to approved, to be paid another way, from another
+      // account, by another signer, or once the person has raised a limit at
+      // the bank.
       await stopSigning(ctx, provider, party, current, code)
     }
     const answer = code === 'SCA_REDIRECT_UNSUPPORTED' ? 'PAYMENT_SIGNING_REDIRECT_UNSUPPORTED' : readFailure(error)
@@ -930,7 +933,7 @@ async function createBasket(
   } catch (error) {
     // A basket nobody signs is harmless; the payments in it are cancelled.
     const code = errorCodeOf(error)
-    await stopSigning(ctx, provider, party, batch, PERMANENT_SIGNING_FAILURES.has(code) ? code : `BASKET_${code}`)
+    await stopSigning(ctx, provider, party, batch, refusesSigningForGood(code) ? code : `BASKET_${code}`)
     return { ok: false, outcome: { ok: false, code: readFailure(error), details: { provider_code: code } } }
   }
   const { data: withBasket } = await writer
@@ -1012,6 +1015,17 @@ async function reattestWithBankDay(ctx: OperationContext, orders: PaymentOrderRo
 }
 
 /**
+ * A start refused for one or some of its payments, as a BankID the bank
+ * stopped for one is told (unsignedView): which, and the others let go with
+ * them, to be signed without them. On the refusal's details until
+ * withSigningAsItStands puts it on the signing the screen gets.
+ */
+function refusedForPayments(refused: RefusedPayment[], stopped: StoppedSigning): Pick<SigningView, 'refused_payments' | 'sign_anew'> {
+  const letGo = stopped.kept.length > 0 ? [] : [...stopped.released.map(({ order }) => order.id), ...stopped.unsent]
+  return { refused_payments: refused, sign_anew: letGo.filter((id) => !refused.some((r) => r.id === id)) }
+}
+
+/**
  * Every payment of a claimed signing created at the bank once (the marker,
  * the create, the id stored), a basket over them when there are several, and
  * BankID started. Shared by the first signing and a recreate after an
@@ -1041,9 +1055,13 @@ async function sendAndSign(
     for (const { order, code } of refusedHere) {
       if (await failOrder(writer, ctx, batch.id, order, code, null)) failed.add(order.id)
     }
-    await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED', failed)
+    const stopped = await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED', failed)
     const first = refusedHere[0]!
-    return { ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: first.code, payment_order_id: first.order.id } }
+    return {
+      ok: false,
+      code: 'PAYMENT_PROVIDER_REFUSED',
+      details: { provider_code: first.code, payment_order_id: first.order.id, ...refusedForPayments(refusedHere.map(({ order, code }) => ({ id: order.id, code })), stopped) },
+    }
   }
   const attempts = await createAttempts(writer, ctx.companyId, orders)
   // Payments abroad: the payee's bank and address from the card, checked
@@ -1091,8 +1109,8 @@ async function sendAndSign(
       const outcome = providerWriteOutcome(error)
       const code = outcome === 'refused' ? createRefusalCode(errorCodeOf(error), order) : errorCodeOf(error)
       ctx.log.warn('payment creation at the bank failed', { orderId: order.id, code, outcome })
-      // Refused for the signer, the agreement or a limit: nothing in the payment is wrong, so no order of the signing ends for it.
-      const refusedForGood = outcome === 'refused' && PERMANENT_SIGNING_FAILURES.has(code)
+      // Refused for the signer, the paying account, the agreement or a limit: nothing in the payment is wrong, so no order of the signing ends for it.
+      const refusedForGood = outcome === 'refused' && refusesSigningForGood(code)
       if (outcome === 'unknown') await holdOutcomeUnknown(writer, ctx, batch.id, order, code)
       else if (outcome === 'refused' && !refusedForGood) await failOrder(writer, ctx, batch.id, order, code, sanitizedProviderMessage(error))
       else {
@@ -1106,8 +1124,9 @@ async function sendAndSign(
           errorCode: code,
         })
       }
-      await stopSigning(ctx, provider, party, batch, refusedForGood ? code : 'SIGNING_STOPPED', new Set([order.id]))
-      return { ok: false, code: createFailure(outcome), details: { provider_code: code, payment_order_id: order.id } }
+      const stopped = await stopSigning(ctx, provider, party, batch, refusedForGood ? code : 'SIGNING_STOPPED', new Set([order.id]))
+      const refused = outcome === 'refused' && !refusedForGood ? refusedForPayments([{ id: order.id, code }], stopped) : {}
+      return { ok: false, code: createFailure(outcome), details: { provider_code: code, payment_order_id: order.id, ...refused } }
     }
     if (!(await storeProviderPayment(writer, ctx, batch.id, order, created))) {
       ctx.log.error('bank payment created but its id could not be stored', undefined, {
@@ -1354,7 +1373,9 @@ function sayingWhoSigns(outcome: OperationOutcome<SigningView>, party: { holderS
  * The refusal then carries the signing as it stands (details.signing), so
  * the screen signs it again or says where it stopped instead of offering the
  * same start. A released order leaves the signing: with none left in it, the
- * refusal stays as it was, and the same start may be tried again.
+ * refusal stays as it was, and the same start may be tried again. When the
+ * bank refused one of the payments, the signing names it, and the others that
+ * can be signed without it (refusedForPayments).
  */
 async function withSigningAsItStands(ctx: OperationContext, batchId: string, refusal: SigningRefusal, holderSigns = false): Promise<SigningRefusal> {
   let loaded
@@ -1365,20 +1386,23 @@ async function withSigningAsItStands(ctx: OperationContext, batchId: string, ref
     return refusal
   }
   if (!loaded || loaded.orders.length === 0) return refusal
-  const providerCode = typeof refusal.details?.provider_code === 'string' ? refusal.details.provider_code : null
-  const left = view(loaded.batch, loaded.orders, null, providerCode)
+  const { refused_payments, sign_anew, ...details } = refusal.details ?? {}
+  const refused = refused_payments ? ({ refused_payments, sign_anew } as ReturnType<typeof refusedForPayments>) : {}
+  const left = { ...view(loaded.batch, loaded.orders, null, typeof details.provider_code === 'string' ? details.provider_code : null), ...refused }
   // The signing it left is signed again from the same screen: it keeps who signs (sayingWhoSigns).
-  return { ...refusal, details: { ...(refusal.details ?? {}), signing: holderSigns ? { ...left, account_holder_signs: true } : left } }
+  return { ...refusal, details: { ...details, signing: holderSigns ? { ...left, account_holder_signs: true } : left } }
 }
 
 /**
- * A signing started again and refused for good is over, as after a first
- * start: the refusal carries what the bank still holds of it, if anything, so
- * the screen never says that all of it waits to be signed again.
+ * A signing started again and refused for good, or for one of its payments,
+ * is over, as after a first start: the refusal carries what the bank still
+ * holds of it, if anything, so the screen never says that all of it waits to
+ * be signed again.
  */
 async function refusedAgain(ctx: OperationContext, batchId: string, outcome: OperationOutcome<SigningView>): Promise<OperationOutcome<SigningView>> {
-  if (outcome.ok || !PERMANENT_SIGNING_FAILURES.has(String(outcome.details?.provider_code))) return outcome
-  return withSigningAsItStands(ctx, batchId, outcome)
+  if (outcome.ok) return outcome
+  const { provider_code: code, refused_payments: refused } = outcome.details ?? {}
+  return refused || refusesSigningForGood(String(code)) ? withSigningAsItStands(ctx, batchId, outcome) : outcome
 }
 
 /**

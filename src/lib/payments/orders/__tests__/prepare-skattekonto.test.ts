@@ -115,6 +115,12 @@ describe('prepareSkattekontoPaymentOrder', () => {
     expect(rpcArgs()).not.toHaveProperty('p_payee_bankgiro')
   })
 
+  it("creates with the caller's own key, so a repeat is given the payment the first call made", async () => {
+    const key = 'a1a1a1a1-0000-4000-8000-000000000001'
+    await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY, idempotencyKey: key })
+    expect(rpcArgs().p_idempotency_key).toBe(key)
+  })
+
   it('stays the next charge by default: no declaration is read and no combined parts are answered (crm#1260)', async () => {
     const result = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY, dryRun: true })
 

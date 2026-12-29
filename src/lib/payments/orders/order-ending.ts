@@ -17,7 +17,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
-import { PAYMENT_REFUSAL_CODES, PERMANENT_SIGNING_FAILURES, REASON_CODE } from './failed-payment-reason'
+import { refusesSigningForGood, PAYMENT_REFUSAL_CODES, REASON_CODE } from './failed-payment-reason'
 
 /**
  * person: a user of the company asked for the cancel, in the app or through
@@ -156,7 +156,7 @@ export const isReasonReadLater = (detail: Record<string, unknown>): boolean => d
  */
 function startRefusedForGood(event: HistoryRow): string | null {
   const reason = event.detail?.reason
-  return typeof reason === 'string' && PERMANENT_SIGNING_FAILURES.has(reason) ? reason : null
+  return typeof reason === 'string' && refusesSigningForGood(reason) ? reason : null
 }
 
 /** A cancel the bank was asked for, of the payment it holds for the order. */

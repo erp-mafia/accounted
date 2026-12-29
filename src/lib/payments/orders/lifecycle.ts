@@ -449,6 +449,10 @@ export async function approvePaymentOrders(
   return { ok: true, data: { approved } }
 }
 
+/**
+ * Approved orders back to draft. One that is a draft already counts, since
+ * the answer to an earlier call may have been lost; any other status refuses.
+ */
 export async function unapprovePaymentOrders(
   ctx: OperationContext,
   input: { orderIds: string[] },
@@ -477,8 +481,17 @@ export async function unapprovePaymentOrders(
     })),
     ctx.log,
   )
-  if (unapproved.length !== ids.length) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { unapproved } }
-  return { ok: true, data: { unapproved } }
+  if (unapproved.length !== ids.length) {
+    const { data: drafts, error: draftsError } = await writer
+      .from('payment_orders')
+      .select('id')
+      .eq('company_id', ctx.companyId)
+      .eq('status', 'draft')
+      .in('id', ids)
+    if (draftsError) throw draftsError
+    if ((drafts ?? []).length !== ids.length) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { unapproved } }
+  }
+  return { ok: true, data: { unapproved: ids } }
 }
 
 /**
@@ -501,6 +514,11 @@ export async function unapprovePaymentOrders(
  * an answer says nothing of the payment: it is read once, and the same holds
  * when the bank reports it unsigned (crm#1757). So does a bank that wants the
  * cancel signed (needs_authorisation) while its read shows the payment unsigned.
+ *
+ * With onlyUnsent the bank is never asked: the payments of a signing nobody
+ * signed are taken out of the way, to be paid another way, and one that
+ * somebody else has sent to the bank meanwhile is refused. One cancelled
+ * already counts, since the answer to an earlier press may have been lost.
  */
 export async function cancelPaymentOrder(
   ctx: OperationContext,
@@ -511,8 +529,10 @@ export async function cancelPaymentOrder(
     dryRun?: boolean
     /** Release here a payment the bank holds unsigned and will not cancel, when isReleasableUnsigned allows it. */
     releaseUnsigned?: boolean
+    /** Cancel it only while the bank does not have it, and answer what it was to pay (amount). */
+    onlyUnsent?: boolean
   },
-): Promise<OperationOutcome<{ cancelled: boolean; status: string; released_unsigned?: boolean }>> {
+): Promise<OperationOutcome<{ cancelled: boolean; status: string; released_unsigned?: boolean; amount?: number }>> {
   const [order] = await loadOrders(ctx, [input.orderId])
   if (!order) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' }
   const writer = createServiceClient()
@@ -606,12 +626,18 @@ export async function cancelPaymentOrder(
     }
   }
 
+  const unsent = input.onlyUnsent ? { amount: Number(order.amount) } : {}
   if (order.status === 'draft' || order.status === 'approved') {
     if (input.dryRun) {
       return { ok: true, dryRun: true, preview: { payment_order_id: order.id, status: order.status, at_bank: false, bank_asked: false } }
     }
     const done = await markCancelled(order.status, null)
-    return done ? { ok: true, data: { cancelled: true, status: 'cancelled' } } : { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
+    return done ? { ok: true, data: { cancelled: true, status: 'cancelled', ...unsent } } : { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
+  }
+  if (input.onlyUnsent) {
+    return order.status === 'cancelled'
+      ? { ok: true, data: { cancelled: true, status: 'cancelled', ...unsent } }
+      : { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { status: order.status } }
   }
   if (order.status === 'submitted' && !order.provider_payment_id) {
     return order.outcome_unknown_at
