@@ -44,9 +44,15 @@ const EDITABLE_NOTES: Record<EditableNoteKey, { framework: NoteFramework; title:
   redovisningsprinciper_k2: { framework: 'k2', title: 'Redovisnings- och värderingsprinciper' },
 }
 
-/** The title the note is printed under, or null for a key that is no editable note. */
+/**
+ * The title the note is printed under, or null for a key that is no editable
+ * note. Two keys can share a title, one per framework: those say which.
+ */
 export function editableNoteTitle(key: string): string | null {
-  return isEditableNoteKey(key) ? TITLE_BY_KEY[key] : null
+  if (!isEditableNoteKey(key)) return null
+  const { framework, title } = EDITABLE_NOTES[key]
+  const shared = EDITABLE_NOTE_KEYS.some((other) => other !== key && EDITABLE_NOTES[other].title === title)
+  return shared ? `${title} (${framework.toUpperCase()})` : title
 }
 
 export function isEditableNoteKey(value: string): value is EditableNoteKey {

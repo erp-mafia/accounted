@@ -133,6 +133,16 @@ describe('the approval card of an edit of the årsredovisning', () => {
     expect(html).toContain('A12 2025-09-30 Rättad hyra Ej angivet → Effekt av rättelse av fel')
   })
 
+  it('names each note by its title, and says which framework a note 1 is for', async () => {
+    const html = await narrativeCard(
+      { note_overrides: { redovisningsprinciper: 'Bolaget följer K3.' } },
+      { note_overrides: { redovisningsprinciper_k2: 'Bolaget följer K2.', vasentliga_handelser_efter_balansdagen: 'En ny butik.' } },
+    )
+    expect(html).toContain('Redovisnings- och värderingsprinciper (K3) Bolaget följer K3. → Ingen egen text')
+    expect(html).toContain('Redovisnings- och värderingsprinciper (K2) Ingen egen text → Bolaget följer K2.')
+    expect(html).toContain('Väsentliga händelser efter balansdagen Ingen egen text → En ny butik.')
+  })
+
   it('lists every classification of an edit with very many, and reads the names of the first 200 only', async () => {
     const { narrativeChangeRows } = await import('@/lib/bokslut/arsredovisning/change-preview')
     const ids = Array.from({ length: 450 }, (_, index) => `${String(index).padStart(8, '0')}-1111-4111-8111-111111111111`)
