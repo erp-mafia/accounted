@@ -1,6 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { TrialBalanceRow } from '@/types'
-import { findUnlinkedOpeningBalance } from '@/lib/import/opening-balance/unlinked'
 import { getOpeningBalances } from './opening-balances'
 import { addActivity, buildTrialBalanceRows as buildRows, type AccountSums as AccountBalances } from './trial-balance'
 
@@ -109,7 +108,7 @@ export function buildOpeningBalances(agg: KpiAggregates): AccountBalances {
  * on, both as the trial balance has them. The year's IB verifikat is no
  * movement, whether the period points at it or not
  * (findUnlinkedOpeningBalance). A year that points at none opens on what
- * getOpeningBalances answers, at the cost of a second round trip.
+ * getOpeningBalances answers, read first since it also names the verifikat.
  */
 export async function fetchKpiLedger(
   supabase: SupabaseClient,
@@ -121,17 +120,11 @@ export async function fetchKpiLedger(
     return { agg, openingBalances: buildOpeningBalances(agg) }
   }
 
-  const unlinked = await findUnlinkedOpeningBalance(supabase, companyId, period.period_start)
-  const [agg, opening] = await Promise.all([
-    fetchKpiAggregates(supabase, companyId, period.id, unlinked?.entryId ?? null),
-    getOpeningBalances(
-      supabase,
-      companyId,
-      { period_start: period.period_start, opening_balance_entry_id: null },
-      { unlinked }
-    ),
-  ])
-  return { agg, openingBalances: opening.balances }
+  const { balances, obEntryId } = await getOpeningBalances(supabase, companyId, {
+    period_start: period.period_start,
+    opening_balance_entry_id: null,
+  })
+  return { agg: await fetchKpiAggregates(supabase, companyId, period.id, obEntryId), openingBalances: balances }
 }
 
 /**

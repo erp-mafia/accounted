@@ -126,8 +126,8 @@ describe('fetchKpiLedger', () => {
   it('leaves an IB verifikat the year does not point at out of the movements, and opens on the earlier years', async () => {
     enqueue({ data: [{ id: 'ib-1' }] }) // journal_entries
     enqueue({ data: [ibLine('1930', 5000.5, 0), ibLine('1910', 100, 0), ibLine('2081', 0, 5100.5)] }) // journal_entry_lines
-    enqueue({ data: { ob: [{ account_number: '1930', debit: 5000.5, credit: 0 }] } }) // rpc get_kpi_report_aggregates
     enqueue({ data: PRIOR }) // rpc compute_prior_opening_balances
+    enqueue({ data: { ob: [{ account_number: '1930', debit: 5000.5, credit: 0 }] } }) // rpc get_kpi_report_aggregates
 
     const { openingBalances } = await fetchKpiLedger(supabase as never, 'company-1', YEAR)
 
@@ -138,8 +138,8 @@ describe('fetchKpiLedger', () => {
 
   it('opens a year without an IB verifikat on the earlier years', async () => {
     enqueue({ data: [] }) // journal_entries
-    enqueue({ data: {} }) // rpc get_kpi_report_aggregates
     enqueue({ data: PRIOR }) // rpc compute_prior_opening_balances
+    enqueue({ data: {} }) // rpc get_kpi_report_aggregates
 
     const { openingBalances } = await fetchKpiLedger(supabase as never, 'company-1', YEAR)
 
@@ -149,7 +149,6 @@ describe('fetchKpiLedger', () => {
 
   it('throws when the earlier years cannot be read, rather than open at zero', async () => {
     enqueue({ data: [] }) // journal_entries
-    enqueue({ data: {} }) // rpc get_kpi_report_aggregates
     enqueue({ error: { message: 'statement timeout' } }) // rpc compute_prior_opening_balances
 
     await expect(fetchKpiLedger(supabase as never, 'company-1', YEAR)).rejects.toThrow('statement timeout')
