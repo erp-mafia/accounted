@@ -1127,6 +1127,30 @@ describe('startPaymentSigning', () => {
       expect(signing.signing_started_at).toBeNull()
     })
 
+    it.each<[string, Partial<PaymentOrderBatchRow>]>([
+      ['its first BankID', {}],
+      ['one more', { signing_started_at: '2026-10-01T08:00:00.000Z' }],
+    ])('says when the bank was asked for %s, not when it answered: a payment made in between was made after it', async (_which, marked) => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        const { signing, asked, startSigning } = refusedStart(marked)
+        const answer = await fakeProvider().startSigning({} as never, {} as never, 'qr', null)
+        startSigning.mockImplementation(async () => {
+          asked.push(signing.signing_started_at)
+          vi.setSystemTime(Date.now() + 3000)
+          return answer
+        })
+        const askedAt = new Date().toISOString()
+
+        expect(await restart()).toMatchObject({ ok: true })
+
+        expect(asked).toEqual([marked.signing_started_at ?? askedAt])
+        expect(signing).toMatchObject({ status: 'awaiting_signature', signing_started_at: askedAt })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('stays when it is of another start: an earlier one, or one made meanwhile', async () => {
       const theirs = '2026-10-01T08:00:00.000Z'
       const earlier = refusedStart({ signing_started_at: theirs })
@@ -3143,6 +3167,15 @@ describe('pollPaymentSigning', () => {
 
       expect(await pollPaymentSigning(ctx, { batchId: 'batch-1', signer: SIGNER })).toMatchObject({ ok: true, data: { failure_code: 'PSU_RIGHTS_MISSING', sign_anew: [], refused_payments: [], follow_up: false } })
       expect(orders.map((o) => o.status)).toEqual(['approved', 'approved'])
+    })
+
+    it('tells why it stopped however long the history of its payments is', async () => {
+      registerPaymentInitiationProvider(fakeProvider())
+      holdSigning(db, batch({ status: 'failed', signing_target: 'payment', order_count: 1 }), [waitingOrder('o1', 1, { status: 'cancelled' })])
+      const before = Array.from({ length: 1000 }, (): HistoryEvent => ({ event_type: 'error', detail: { code: 'BANK_CANCEL_NOT_CONFIRMED' } }))
+      happened(...before, { event_type: 'error', payment_order_id: null, detail: { code: 'PSU_RIGHTS_MISSING', stage: 'signing' } })
+
+      expect(await pollPaymentSigning(ctx, { batchId: 'batch-1', signer: SIGNER })).toMatchObject({ ok: true, data: { failure_code: 'PSU_RIGHTS_MISSING' } })
     })
 
     it('says no more than where its payments stand of a signing that stopped before a BankID ended', async () => {

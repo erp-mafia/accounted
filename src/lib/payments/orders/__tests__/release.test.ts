@@ -229,6 +229,18 @@ describe('followPayment, of a payment that a stopped signing kept', () => {
     expect((await read({ ...given, others: others.slice(0, 1000) })).status).toBe('approved')
   })
 
+  it('asks for the ones that more tax was added to once each, no more at a time than an address holds', async () => {
+    const others = Array.from({ length: 150 }, (_, i) => ({ made: 600, status: i === 149 ? ('draft' as const) : ('cancelled' as const) }))
+    const added = [40, 20].flatMap((minutes) => others.map((_, i) => edited(`other-${i}`, 'amount_added', minutes)))
+    const given = { bank: RCVD, history: [...stopped(CANCELLED, 60), ...added], signing: AN_HOUR_AGO, order: TAX }
+
+    expect((await read({ ...given, others })).status).toBe('submitted')
+
+    const asked = db.findCalls('payment_orders', 'in').map(([, ids]) => ids as string[])
+    expect(asked.map((ids) => ids.length)).toEqual([100, 50])
+    expect(new Set(asked.flat()).size).toBe(150)
+  })
+
   it.each<Case & { to: PaymentOrderRow['status']; code?: string }>([
     { when: 'it refused what is in the payment', bank: rejectedFor('CREDITOR_ACCOUNT_INVALID'), history: stopped('RAW', 3), to: 'rejected', code: 'CREDITOR_ACCOUNT_INVALID' },
     { when: 'it ended the payment for a reason of its own', bank: rejectedFor('OCR_REF_INVALID'), history: stopped('RAW', 3), to: 'rejected', code: 'OCR_REF_INVALID' },

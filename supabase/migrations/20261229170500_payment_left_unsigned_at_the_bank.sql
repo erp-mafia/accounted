@@ -21,8 +21,10 @@
 --
 -- This migration:
 --   1. widens payment_order_events.event_type by 'left_unsigned': the record
---      that a payment was let go that way, with the end-to-end id and the day
---      its debit would have (listPaymentsPaidTwice, src/lib/worklist/paid-twice.ts).
+--      that a payment was let go that way, with what its debit would carry: the
+--      end-to-end id, the day, the amount and the account, which the order can
+--      have others of by its next payment (listPaymentsPaidTwice,
+--      src/lib/worklist/paid-twice.ts).
 --      Never 'provider_cancelled', which says that the bank cancelled it;
 --   2. lets enforce_payment_order_lifecycle clear a payment id on that event
 --      too;
@@ -333,9 +335,15 @@ BEGIN
       (company_id, payment_order_id, batch_id, event_type, provider_status, actor_user_id, detail)
     VALUES
       (p_company_id, p_order_id, p_batch_id, CASE WHEN v_unsigned THEN 'left_unsigned' ELSE 'provider_cancelled' END, p_provider_status, p_user_id,
-       jsonb_strip_nulls(jsonb_build_object('provider_payment_id', p_provider_payment_id, 'reason', p_reason,
-                                            'end_to_end_id', CASE WHEN v_unsigned THEN v_order.end_to_end_id END,
-                                            'requested_execution_date', CASE WHEN v_unsigned THEN v_order.requested_execution_date END)));
+       jsonb_strip_nulls(jsonb_build_object('provider_payment_id', p_provider_payment_id, 'reason', p_reason)
+                         || CASE WHEN v_unsigned
+                              THEN jsonb_build_object('end_to_end_id', v_order.end_to_end_id,
+                                                      'requested_execution_date', v_order.requested_execution_date,
+                                                      'amount', v_order.amount,
+                                                      'fx_total_amount', v_order.fx_total_amount,
+                                                      'cash_account_id', v_order.cash_account_id)
+                              ELSE '{}'::jsonb
+                            END));
   END IF;
 
   IF v_order.status = 'awaiting_signature' THEN

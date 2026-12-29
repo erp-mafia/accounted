@@ -1077,7 +1077,7 @@ describe('release_payment_order', () => {
   it.each(['RCVD', 'PDNG'])('leaves a payment the bank holds unsigned (%s) there once its signing has stopped, and pays its invoice through a new one', async (providerStatus) => {
     const paymentId = `op-pay-${providerStatus}`
     const ctx = await keptOrder(paymentId)
-    const { rows: before } = await getPool().query(`SELECT end_to_end_id FROM public.payment_orders WHERE id = $1`, [ctx.orderId])
+    const { rows: before } = await getPool().query(`SELECT end_to_end_id, amount::float8 AS amount, cash_account_id FROM public.payment_orders WHERE id = $1`, [ctx.orderId])
     expect(await release(ctx, paymentId, 'SIGNING_SESSION_EXPIRED', { providerStatus })).toEqual({ ok: true, status: 'approved' })
 
     const { rows } = await getPool().query(`SELECT status, batch_id, provider_payment_id, provider_status FROM public.payment_orders WHERE id = $1`, [ctx.orderId])
@@ -1088,8 +1088,8 @@ describe('release_payment_order', () => {
     expect(events.find((e) => e.event_type === 'left_unsigned')?.detail).toEqual({
       provider_payment_id: paymentId,
       reason: 'SIGNING_SESSION_EXPIRED',
-      end_to_end_id: before[0].end_to_end_id,
       requested_execution_date: '2026-10-20',
+      ...before[0],
     })
     expect(events.find((e) => e.event_type === 'released')?.detail).toEqual({ reason: 'SIGNING_SESSION_EXPIRED', unsigned_payment_id: paymentId })
 

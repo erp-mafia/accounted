@@ -317,6 +317,10 @@ describe('a payment left at the bank unsigned, whose order was then signed again
     provider_payment_id: 'pay-first',
     end_to_end_id: 'ACCfirst',
     requested_execution_date: DAY,
+    cash_account_id: 'acct-1',
+    // Text, as the database answers a value read out of the event's detail.
+    amount: String(NET),
+    fx_total_amount: null,
     ...overrides,
   })
   const toldOf = (orders: Order[], debits: Transaction[], events = [left()]) => told({ orders, rows: debits }, { payment_order_events: events })
@@ -332,6 +336,35 @@ describe('a payment left at the bank unsigned, whose order was then signed again
     const early = [debit('friday', on('2026-12-18')), debit('tuesday')]
     expect(await toldOf([anna], early, [left({ requested_execution_date: '2026-12-18' })])).toEqual([['friday', 'Anna Lindqvist']])
     expect(await toldOf([anna], early, [left()])).toEqual([])
+  })
+
+  it.each([
+    ['another account', salary('Anna', { cash_account_id: 'acct-2' }), {}, [debit('row-1', { cash_account_id: 'acct-2' }), debit('row-2')]],
+    [
+      'another currency exchange quote',
+      paid('abroad', { amount: 1000, currency: 'EUR', fx_total_amount: 11250.1 }),
+      { amount: '1000.00', fx_total_amount: '11234.50' },
+      [debit('row-1', { amount: -11250.1 }), debit('row-2', { amount: -11234.5 })],
+    ],
+    [
+      'more tax in it',
+      paid('tax', { purpose: 'skattekonto', supplier_invoice_id: null, amount: 15000 }),
+      { amount: '10000.00' },
+      [debit('row-1', { amount: -15000 }), debit('row-2', { amount: -10000 })],
+    ],
+  ])('is looked for as it was, when the order was signed again with %s', async (_what, again, then, debits) => {
+    const event = left({ payment_order_id: again.id, ...then })
+    expect(await toldOf([again], debits, [event])).toEqual([['row-2', again.payee_name]])
+    expect(await toldOf([again], debits.slice(0, 1), [event])).toEqual([])
+  })
+
+  it('is told of when its order left another there after it, with more tax in it', async () => {
+    const tax = paid('tax', { purpose: 'skattekonto', supplier_invoice_id: null, amount: 15000, status: 'approved' })
+    const twice = [
+      left({ payment_order_id: tax.id, amount: '10000.00' }),
+      left({ payment_order_id: tax.id, amount: '15000.00', id: 'event-2', occurred_at: '2026-12-21T09:55:00Z', end_to_end_id: 'ACCsecond' }),
+    ]
+    expect(await toldOf([tax], [debit('row-1', { amount: -15000 }), debit('row-2', { amount: -10000 })], twice)).toEqual([['row-2', tax.payee_name]])
   })
 
   it('is told of also when another order was made in place of that one', async () => {

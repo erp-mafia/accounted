@@ -64,6 +64,8 @@ type PaidTwiceOrder = DebitLinkCandidate &
     'salary_run_id' | 'employee_id' | 'payee_type' | 'payee_clearing' | 'counter_account' | 'provider_status' | 'created_at'
   > & {
     claims?: ReadonlyArray<{ expense_claim_id: string }> | null
+    /** Of a payment left at the bank unsigned: the order it was made for (withLeftUnsigned). */
+    left_by?: string
   }
 
 /** What a salary run pays one employee, whichever way it is paid. */
@@ -102,10 +104,12 @@ type BankRow = Pick<
  * of them says nothing of the kind (a transfer, a payment to the tax account),
  * it is the same amount to the same account with the same reference, for a day
  * too near to be the next of a standing one: a transfer can be made every
- * week, a payment to the tax account every month.
+ * week, a payment to the tax account every month. An order that left a payment
+ * at the bank is signed again in place of that one, also with more tax added.
  */
 function isInPlaceOf(order: PaidTwiceOrder, gone: PaidTwiceOrder): boolean {
   if (order.created_at <= gone.created_at) return false
+  if (gone.left_by && gone.left_by === (order.left_by ?? order.id)) return true
   if (order.supplier_invoice_id && gone.supplier_invoice_id) return order.supplier_invoice_id === gone.supplier_invoice_id
   if (order.salary_run_id && gone.salary_run_id) return order.salary_run_id === gone.salary_run_id && order.employee_id === gone.employee_id
   if (order.claims?.length && gone.claims?.length) {
@@ -326,7 +330,8 @@ async function readByAmount<Row>(amounts: readonly number[], read: (slice: numbe
 /**
  * The payments let go of here while the bank held them unsigned
  * (release_payment_order), each as its order was then: what they pay was free
- * to be paid again, by the same order too. In the order they happened.
+ * to be paid again, by the same order too, on another day, under another
+ * currency exchange quote or with more tax in it. In the order they happened.
  */
 interface LeftUnsigned {
   id: string
@@ -335,6 +340,9 @@ interface LeftUnsigned {
   provider_payment_id: string
   end_to_end_id: string
   requested_execution_date: string
+  cash_account_id: string
+  amount: string
+  fx_total_amount: string | null
 }
 
 const readLeftUnsigned = (supabase: SupabaseDataClient, companyId: string) =>
@@ -342,7 +350,7 @@ const readLeftUnsigned = (supabase: SupabaseDataClient, companyId: string) =>
     supabase
       .from('payment_order_events')
       .select(
-        'id, payment_order_id, occurred_at, provider_payment_id:detail->>provider_payment_id, end_to_end_id:detail->>end_to_end_id, requested_execution_date:detail->>requested_execution_date',
+        'id, payment_order_id, occurred_at, provider_payment_id:detail->>provider_payment_id, end_to_end_id:detail->>end_to_end_id, requested_execution_date:detail->>requested_execution_date, cash_account_id:detail->>cash_account_id, amount:detail->>amount, fx_total_amount:detail->>fx_total_amount',
       )
       .eq('company_id', companyId)
       .eq('event_type', 'left_unsigned')
@@ -358,10 +366,10 @@ const WITH_THE_BANK: ReadonlySet<PaymentOrderStatus> = new Set([...BANK_HELD_PAY
 function withLeftUnsigned(orders: readonly PaidTwiceOrder[], left: readonly LeftUnsigned[]): { orders: PaidTwiceOrder[]; gone: PaidTwiceOrder[] } {
   const now = new Map(orders.map((order) => [order.id, order]))
   const gone: PaidTwiceOrder[] = []
-  for (const { id, payment_order_id, occurred_at, ...payment } of left) {
+  for (const { id, payment_order_id, occurred_at, amount, fx_total_amount: total, ...payment } of left) {
     const order = now.get(payment_order_id)
     if (!order) continue
-    gone.push({ ...order, ...payment, id, status: 'cancelled' })
+    gone.push({ ...order, ...payment, id, left_by: order.id, status: 'cancelled', amount: Number(amount), fx_total_amount: total === null ? null : Number(total) })
     now.set(order.id, { ...order, created_at: occurred_at })
   }
   return { orders: [...now.values()], gone }

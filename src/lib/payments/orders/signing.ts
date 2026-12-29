@@ -90,6 +90,7 @@ import { dayTakenRefusal, isDayTakenError, skattekontoDayRefusal } from './skatt
 import type { PaymentOrderEvent } from './types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { sleep } from '@/lib/utils'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { createServiceClient } from '@/lib/supabase/server'
 import { applyProviderState } from './apply-state'
 import { signingFailureCode } from './order-ending'
@@ -760,9 +761,8 @@ function signingRedirect(method: SigningMethod, ret: SigningReturnOrigin | null,
  * Answers how to take the mark back, for a start the bank refused. Throws when
  * it cannot be written: then the bank is not asked.
  */
-async function markFirstStart(writer: SupabaseClient, ctx: OperationContext, batch: PaymentOrderBatchRow): Promise<() => Promise<void>> {
+async function markFirstStart(writer: SupabaseClient, ctx: OperationContext, batch: PaymentOrderBatchRow, at: string): Promise<() => Promise<void>> {
   if (batch.signing_started_at) return async () => {}
-  const at = new Date().toISOString()
   const { error } = await writer.from('payment_order_batches').update({ signing_started_at: at }).eq('id', batch.id).eq('company_id', batch.company_id).is('signing_started_at', null)
   if (error) throw error
   return async () => {
@@ -797,7 +797,9 @@ async function beginSca(
   const unpayable = await unpayableOrders(writer, waiting)
   if (unpayable.size > 0) return { ok: false, code: 'PAYMENT_ORDERS_INELIGIBLE', details: { orders: [...unpayable] } }
 
-  const takeMarkBack = await markFirstStart(writer, ctx, current)
+  // Before the bank is asked: a payment made while it answers was made after this BankID (Stop since, release.ts).
+  const askedAt = new Date().toISOString()
+  const takeMarkBack = await markFirstStart(writer, ctx, current, askedAt)
   let started
   try {
     started = await provider.startSigning(party, target, method, redirect)
@@ -849,7 +851,6 @@ async function beginSca(
     }
   }
 
-  const now = new Date().toISOString()
   let claimSigning = writer
     .from('payment_order_batches')
     .update({
@@ -857,7 +858,7 @@ async function beginSca(
       provider_authorisation_id: started.providerAuthorisationId,
       signing_method: started.method,
       signer_user_id: ctx.userId,
-      signing_started_at: now,
+      signing_started_at: askedAt,
     })
     .eq('id', batch.id)
     .eq('company_id', ctx.companyId)
@@ -2077,16 +2078,19 @@ async function followStoppedSigning(
 
 /** The view of a signing that ended unsigned (unsignedView), from its history. One that stopped before any BankID ended shows where its orders stand, and no more. */
 async function stoppedView(writer: SupabaseClient, companyId: string, { batch, orders }: { batch: PaymentOrderBatchRow; orders: PaymentOrderRow[] }): Promise<SigningView> {
-  const { data, error } = await writer
-    .from('payment_order_events')
-    .select('payment_order_id, event_type, detail, occurred_at')
-    .eq('company_id', companyId)
-    .eq('batch_id', batch.id)
-    .in('event_type', ['released', 'error'])
-    .order('occurred_at', { ascending: true })
-    .limit(1000)
-  if (error) throw error
-  const events = ((data ?? []) as Array<{ payment_order_id: string | null; event_type: string; detail: Record<string, unknown> | null; occurred_at: string }>).map((e) => ({ ...e, detail: e.detail ?? {} }))
+  type HistoryRow = { payment_order_id: string | null; event_type: string; detail: Record<string, unknown> | null; occurred_at: string }
+  const history = await fetchAllRows<HistoryRow>(({ from, to }) =>
+    writer
+      .from('payment_order_events')
+      .select('payment_order_id, event_type, detail, occurred_at')
+      .eq('company_id', companyId)
+      .eq('batch_id', batch.id)
+      .in('event_type', ['released', 'error'])
+      .order('occurred_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+  const events = history.map((e) => ({ ...e, detail: e.detail ?? {} }))
   const ended = events.findLast((e) => e.payment_order_id === null && signingFailureCode(e.detail) !== null)
   if (!ended) return view(batch, orders, null, null)
 

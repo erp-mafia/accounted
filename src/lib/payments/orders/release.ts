@@ -37,6 +37,7 @@ import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibil
 import { isUnsignedProviderStatus } from '@/lib/payments/initiation/connect'
 import { paymentOrderPayeeKey, type PaymentOrderPayeeSource } from '@/lib/payments/payee-change'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { applyProviderState } from './apply-state'
 import { isAboutSigning, isUnexplainedStop, PERMANENT_SIGNING_FAILURES, REASON_CODE, saysBankIdEnded } from './failed-payment-reason'
 import { bankRefusedPayment, cancelAskedBy, JOINS_SIGNING, isReasonReadLater, signingFailureCode } from './order-ending'
@@ -473,7 +474,7 @@ async function addedToSince(writer: SupabaseClient, companyId: string, since: st
       .order('id', { ascending: true })
       .range(from, to),
   )
-  return events.map((event) => event.payment_order_id)
+  return [...new Set(events.map((event) => event.payment_order_id))]
 }
 
 /**
@@ -497,10 +498,11 @@ async function madeAgainSince(writer: SupabaseClient, order: PaymentOrderRow, si
   const addedTo = order.purpose === 'skattekonto' ? await addedToSince(writer, order.company_id, since) : []
   const [made, grown] = await Promise.all([
     fetchAllRows<Other>(({ from, to }) => others().gt('created_at', since).order('id', { ascending: true }).range(from, to)),
-    addedTo.length > 0 ? fetchAllRows<Other>(({ from, to }) => others().in('id', addedTo).order('id', { ascending: true }).range(from, to)) : [],
+    readInSlices<Other>(addedTo, (slice) => others().in('id', slice)),
   ])
+  if (grown.error) throw grown.error
   const payee = paymentOrderPayeeKey(order)
-  return [...made, ...grown].some((other) => !ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(other.status) && paymentOrderPayeeKey(other) === payee)
+  return [...made, ...grown.data].some((other) => !ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(other.status) && paymentOrderPayeeKey(other) === payee)
 }
 
 /**
