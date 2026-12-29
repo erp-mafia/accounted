@@ -145,7 +145,7 @@ export function fakeProvider(overrides: Partial<PaymentInitiationProvider> = {})
 
 /**
  * A createTableMockSupabase answer backed by rows the test holds: every chain
- * reads (or, with update, writes) the rows its eq/is/in/not-is filters match,
+ * reads (or, with update, writes) the rows its eq/is/in/gt/not-is filters match,
  * so a test asserts where the rows end rather than the order of the calls.
  * Updates compare and set: the filters run on the rows as they were, and an
  * undefined key is left out, as the client leaves it out of the request.
@@ -157,6 +157,7 @@ export function rowsTable<T extends object>(rows: T[]): TableMockResolver {
       chain.every(({ method, args: [key, value, more] }) => {
         if (method === 'eq' || method === 'is') return field(row, key) === value
         if (method === 'in') return (value as unknown[]).includes(field(row, key))
+        if (method === 'gt') return String(field(row, key)) > String(value)
         if (method === 'not' && value === 'is') return field(row, key) !== more
         return true
       }),
@@ -200,22 +201,65 @@ export function asSession(
   return session
 }
 
+/** An event of a signing or of an order in it; of o1 in batch-1 unless it says otherwise. */
+export interface HistoryEvent {
+  event_type: string
+  company_id?: string
+  payment_order_id?: string | null
+  batch_id?: string | null
+  provider_status?: string | null
+  detail?: Record<string, unknown>
+  occurred_at?: string
+}
+
+/**
+ * payment_order_events as the database keeps it: the given events in the order
+ * they happened (an hour apart, the last one an hour ago, unless they say
+ * when), then what the code writes, each at its own time. Read in the order
+ * the query asks for. `rows` is the history itself, to read or to add to.
+ */
+export function eventsTable(before: readonly HistoryEvent[] = []): { rows: object[]; answer: TableMockResolver } {
+  const at = (event: HistoryEvent, ms: number) => ({ company_id: COMPANY, payment_order_id: 'o1', batch_id: 'batch-1', detail: {}, occurred_at: new Date(ms).toISOString(), ...event })
+  const rows: object[] = before.map((event, i) => at(event, Date.now() - (before.length - i) * 60 * 60_000))
+  return {
+    rows,
+    answer: (chain) => {
+      const written = chain.find(({ method }) => method === 'insert')
+      if (written) {
+        rows.push(...(written.args[0] as HistoryEvent[]).map((event) => at({ payment_order_id: null, batch_id: null, ...event }, Date.now())))
+        return { data: null }
+      }
+      const newestFirst = chain.some(({ method, args }) => method === 'order' && args[0] === 'occurred_at' && (args[1] as { ascending?: boolean } | undefined)?.ascending === false)
+      return rowsTable(newestFirst ? [...rows].reverse() : rows)(chain)
+    },
+  }
+}
+
 /**
  * A signing and its orders held as rows: the batch and order tables answer
  * from them (rowsTable), and release_payment_order moves an order by its
  * rules: one still in that signing with that payment goes back to approved,
- * out of the signing and without a payment id; anything else has moved.
+ * out of the signing and without a payment id, and `history` gets the events
+ * the database writes; anything else has moved. So has one the bank holds
+ * unsigned, unless it is submitted in a signing that stopped and nobody signed.
  */
-export function holdSigning(db: MockDb, signing: PaymentOrderBatchRow, orders: PaymentOrderRow[]): void {
+export function holdSigning(db: MockDb, signing: PaymentOrderBatchRow, orders: PaymentOrderRow[], history: object[] = []): void {
   db.setTable('payment_order_batches', rowsTable([signing]))
   db.setTable('payment_orders', rowsTable(orders))
   db.setTable('rpc:release_payment_order', () => {
-    const [args] = db.findCalls('rpc:release_payment_order', 'rpc').at(-1) as [{ p_order_id: string; p_batch_id: string | null; p_provider_payment_id: string | null }]
+    const [args] = db.findCalls('rpc:release_payment_order', 'rpc').at(-1) as [{ p_order_id: string; p_batch_id: string | null; p_provider_payment_id: string | null; p_provider_status: string | null; p_reason: string }]
     const row = orders.find((o) => o.id === args.p_order_id)
-    if (!row || row.batch_id !== args.p_batch_id || !['submitted', 'awaiting_signature'].includes(row.status) || row.provider_payment_id !== args.p_provider_payment_id) {
+    const unsigned = args.p_provider_payment_id !== null && ['RCVD', 'PDNG'].includes(args.p_provider_status ?? '')
+    if (
+      !row || row.batch_id !== args.p_batch_id || !['submitted', 'awaiting_signature'].includes(row.status) || row.provider_payment_id !== args.p_provider_payment_id ||
+      (unsigned && (row.status !== 'submitted' || row.signed_at || signing.status !== 'failed' || signing.signed_at))
+    ) {
       return { data: { ok: false, code: 'moved' } }
     }
     Object.assign(row, { status: 'approved', batch_id: null, provider_payment_id: null, provider_payment_product: null })
+    const event = { company_id: row.company_id, payment_order_id: row.id, batch_id: args.p_batch_id, detail: { reason: args.p_reason }, occurred_at: new Date().toISOString() }
+    if (args.p_provider_payment_id) history.push({ ...event, event_type: unsigned ? 'left_unsigned' : 'provider_cancelled' })
+    history.push({ ...event, event_type: 'released' })
     return { data: { ok: true, status: 'approved' } }
   })
 }

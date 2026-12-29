@@ -5,7 +5,8 @@
  * the payment (it refused one payment of a signing and closed it with the
  * others, bankRefusedStatus). All are final; nothing at the bank pays them
  * any more. Nor does it pay one it holds unsigned in a signing that stopped
- * (isKeptInStoppedSigning), until a person cancels it and makes it again.
+ * (isKeptInStoppedSigning), which waits to be signed again or for a person to
+ * cancel it.
  *
  * Open Payments has no payment webhooks. A final status arrives by polling:
  * while a person watches the signing (the signing poll, the follow-up after
@@ -386,7 +387,8 @@ interface UnsignedAtBankRow extends SalaryPayment {
  * Payments the bank holds unsigned in a signing that stopped
  * (isKeptInStoppedSigning), whatever they were to pay. The payment is still
  * open, so it covers its invoice or its salary and nothing else asks for
- * them, and it cannot be signed again. Each leaves when a person cancels it on
+ * them, and it cannot be signed as it is. Each leaves when it goes back to be
+ * signed anew (followPayment, release.ts) or a person cancels it on
  * Betalningar.
  *
  * Not the skattekonto, whose own row asks for the money again

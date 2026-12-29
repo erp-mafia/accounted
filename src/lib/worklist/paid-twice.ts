@@ -4,9 +4,11 @@
  * A payment the bank holds and an order cancelled here without the bank's word
  * that it ended it: when its signing had finished, whether that reached us or
  * not, the bank pays it. What it pays is free again meanwhile, so it is paid
- * once more, and both leave the account. No debit is matched to a cancelled
- * order (debit-match.ts), so the second one is an open bank row that looks
- * like a salary or an invoice to book, and booking it doubles the cost.
+ * once more, and both leave the account. So with a payment left at the bank
+ * unsigned whose order was signed again (left_unsigned). No debit is matched
+ * to a cancelled order (debit-match.ts), so the second one is an open bank row
+ * that looks like a salary or an invoice to book, and booking it doubles the
+ * cost.
  *
  * The company is told in Att göra (payment_paid_twice), derived here on every
  * read, so a debit that arrived long ago is told about too. Nothing is
@@ -321,6 +323,47 @@ async function readByAmount<Row>(amounts: readonly number[], read: (slice: numbe
   return (await Promise.all(chunk(amounts, ID_READ_CHUNK).map(read))).flat()
 }
 
+/**
+ * The payments let go of here while the bank held them unsigned
+ * (release_payment_order), each as its order was then: what they pay was free
+ * to be paid again, by the same order too. In the order they happened.
+ */
+interface LeftUnsigned {
+  id: string
+  payment_order_id: string
+  occurred_at: string
+  provider_payment_id: string
+  end_to_end_id: string
+  requested_execution_date: string
+}
+
+const readLeftUnsigned = (supabase: SupabaseDataClient, companyId: string) =>
+  fetchAllRows<LeftUnsigned>(({ from, to }) =>
+    supabase
+      .from('payment_order_events')
+      .select(
+        'id, payment_order_id, occurred_at, provider_payment_id:detail->>provider_payment_id, end_to_end_id:detail->>end_to_end_id, requested_execution_date:detail->>requested_execution_date',
+      )
+      .eq('company_id', companyId)
+      .eq('event_type', 'left_unsigned')
+      .order('occurred_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+
+/** The orders with each payment left unsigned as one of its own, cancelled here, and its order as made when it was let go of. */
+function withLeftUnsigned(orders: readonly PaidTwiceOrder[], left: readonly LeftUnsigned[]): { orders: PaidTwiceOrder[]; gone: PaidTwiceOrder[] } {
+  const now = new Map(orders.map((order) => [order.id, order]))
+  const gone: PaidTwiceOrder[] = []
+  for (const { id, payment_order_id, occurred_at, ...payment } of left) {
+    const order = now.get(payment_order_id)
+    if (!order) continue
+    gone.push({ ...order, ...payment, id, status: 'cancelled' })
+    now.set(order.id, { ...order, created_at: occurred_at })
+  }
+  return { orders: [...now.values()], gone }
+}
+
 /** What the salary runs paid from this day on pay each employee (payable.ts: a correction pays the difference, or the whole salary when the run before it was never paid). */
 async function readSalaries(supabase: SupabaseDataClient, companyId: string, since: string): Promise<RunSalary[]> {
   const { data, error } = await supabase
@@ -361,10 +404,11 @@ async function readClaimed(supabase: SupabaseDataClient, companyId: string, rowI
  * The payments that seem to have left the company's account twice and whose
  * extra bank row nobody has dealt with yet (findPaidTwice).
  *
- * One read for nearly every company: an order cancelled here without the
- * bank's word is rare. The bank rows are read only for one that was made
- * again, and only those of the bank's own feeds count: the import stores a
- * movement two of them hold once, but a bank file can hold it again.
+ * Two small reads for nearly every company: an order cancelled here without
+ * the bank's word is rare, and so is a payment left unsigned. The bank rows
+ * are read only for one that was made again, and only those of the bank's own
+ * feeds count: the import stores a movement two of them hold once, but a bank
+ * file can hold it again.
  *
  * Throws on a failed read; the worklist soft-fails it.
  */
@@ -379,10 +423,12 @@ export async function listPaymentsPaidTwice(supabase: SupabaseDataClient, compan
         .order('id', { ascending: true })
         .range(from, to),
     )
-  const cancelled = (await readOrders(['cancelled'])).filter(isCancelledWithoutTheBank)
-  if (cancelled.length === 0) return []
+  const [ended, left] = await Promise.all([readOrders(['cancelled']), readLeftUnsigned(supabase, companyId)])
+  if (left.length === 0 && !ended.some(isCancelledWithoutTheBank)) return []
 
-  const orders = [...cancelled, ...(await readOrders([...BANK_HELD_PAYMENT_ORDER_STATUSES, 'executed']))].sort((a, b) => a.created_at.localeCompare(b.created_at))
+  const read = withLeftUnsigned([...ended, ...(await readOrders([...BANK_HELD_PAYMENT_ORDER_STATUSES, 'executed']))], left)
+  const cancelled = [...read.orders.filter(isCancelledWithoutTheBank), ...read.gone]
+  const orders = [...cancelled, ...read.orders.filter((order) => order.status !== 'cancelled')].sort((a, b) => a.created_at.localeCompare(b.created_at))
   const again = new Map(
     cancelled.flatMap((gone) => {
       const later = orders.filter((order) => isInPlaceOf(order, gone))

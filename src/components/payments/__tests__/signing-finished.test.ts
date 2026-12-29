@@ -32,8 +32,8 @@ describe('where the signing flow goes after a poll (crm#1470)', () => {
   })
 
   it('never says that the payments are sent when nothing was signed: a failure that ends it, or an end another screen was told first', () => {
-    // A payment the bank kept, or one another screen's answer is still cancelling.
-    const kept = { ...view('failed', null), orders: [{ id: 'o1', status: 'submitted', provider_status: null, outcome_unknown: true, bank_confirming: false }] }
+    // A payment the bank keeps, which the server no longer follows for the screen.
+    const kept = { ...view('failed', null), orders: [{ id: 'o1', status: 'submitted', provider_status: 'ACTC', outcome_unknown: false, bank_confirming: false, signing_stopped: true }] }
     for (const unsigned of [view('failed', 'PSU_RIGHTS_MISSING'), view('failed', null), view('cancelled', null), kept]) {
       expect(stageAfter(unsigned)).toBe('stopped')
       expect(stageAfter(unsigned, true)).toBe('stopped')
@@ -44,12 +44,28 @@ describe('where the signing flow goes after a poll (crm#1470)', () => {
     }
   })
 
+  it('waits on the signing step while the server still follows a signing that stopped, for the reason and until it can be signed anew', () => {
+    const followed: SigningView = { ...view('failed', 'RAW'), follow_up: true, orders: [{ id: 'o1', status: 'submitted', provider_status: 'RCVD', outcome_unknown: false, signing_stopped: true }] }
+    expect(stageAfter(followed)).toBe('signing')
+    expect(stageAfter(followed, true)).toBe('signing')
+    // It is known which payment the bank refused, and the others are not let go yet.
+    const refused_payments = [{ id: 'o2', code: 'FORMAT_ERROR' }]
+    expect(stageAfter({ ...followed, refused_payments })).toBe('signing')
+    // The signing link would sign the refused payment with them: nothing to wait for there.
+    expect(stageAfter({ ...followed, refused_payments }, true)).toBe('stopped')
+    // A signed one the bank is still confirming is over.
+    expect(stageAfter({ ...view('signed', null), follow_up: true })).toBe('done')
+  })
+
   it.each(['sv', 'en'] as const)('gives the reason only of a failure for good: any other tells the person to do what the stopped screen has no way to (%s)', (locale) => {
     const messages = (locale === 'sv' ? sv : en).bank_payments
     const t = createTranslator({ locale, messages: { bank_payments: messages }, namespace: 'bank_payments' }) as unknown as Parameters<typeof stoppedText>[0]
     expect(stoppedText(t, 'PSU_RIGHTS_MISSING')).toBe(messages.provider_PSU_RIGHTS_MISSING)
+    expect(stoppedText(t, 'PSU_RIGHTS_MISSING', 1)).toBe(messages.provider_PSU_RIGHTS_MISSING)
     for (const code of ['SIGNING_SESSION_EXPIRED', 'BASKET_PAYMENTS_PARTIALLY_REJECTED', null]) {
       expect(stoppedText(t, code)).toBe(messages.signing_poll_ended)
+      // While the bank keeps payments of it, when they can be signed.
+      expect(stoppedText(t, code, 2)).toContain(locale === 'sv' ? 'inte släppt 2 betalningar' : 'not let go of 2 payments')
     }
   })
 

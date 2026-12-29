@@ -17,8 +17,8 @@ import { BankMark } from '@/components/banks/BankMark'
 import { PsuAuthoriserField } from '@/components/bankid/PsuAuthoriserField'
 import { normalizePsuAuthoriserId, takesPsuAuthoriserId } from '@/lib/bank-feed/psu-authoriser'
 import type { PaymentSigningReturn } from '@/lib/payments/orders/return-url'
-import { PERMANENT_SIGNING_FAILURES } from '@/lib/payments/orders/failed-payment-reason'
-import { asksForPersonalNumber, followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, refusalAsksForNumber, saysAccountHolderSigns, signsAnew } from './payment-order-status'
+import { isUnexplainedStop, PERMANENT_SIGNING_FAILURES } from '@/lib/payments/orders/failed-payment-reason'
+import { asksForPersonalNumber, followsStop, followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, refusalAsksForNumber, saysAccountHolderSigns, signsAnew } from './payment-order-status'
 import { VerificationStateText } from './VerificationStateText'
 import { verificationStep } from '@/lib/payments/orders/readiness'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
@@ -205,12 +205,13 @@ export function signingFinished(view: SigningView): boolean {
  * when the other payments were let go: the link signs all of its payments,
  * the refused one with them. A signing that ended unsigned, with nothing in
  * this answer to sign anew, is stopped too, never done: the dialogs title done
- * "the payments were sent". That is what a second screen on the same BankID
- * gets once the first was told how it ended, and a page reloaded after that.
+ * "the payments were sent". While the server still follows it at the bank
+ * (followsStop), the signing step waits for what comes of that.
  */
 export function stageAfter(view: SigningView, ordersFixed = false): SigningFlowStage {
   const refused = view.status === 'failed' && (view.refused_payments?.length ?? 0) > 0
-  if (refused && (ordersFixed || !signsAnew(view))) return 'stopped'
+  if (refused && ordersFixed) return 'stopped'
+  if (followsStop(view)) return 'signing'
   if ((view.status === 'failed' || view.status === 'cancelled') && !signsAnew(view)) return 'stopped'
   return signingFinished(view) ? 'done' : 'signing'
 }
@@ -218,11 +219,17 @@ export function stageAfter(view: SigningView, ordersFixed = false): SigningFlowS
 /**
  * Why nothing can be signed from a stopped screen: a failure for good, in its
  * own words. Any other failure's words say to sign again, or to look at each
- * payment, and the screen offers neither: the page loaded again says where the
- * payments stand.
+ * payment, and the screen offers neither: it says when the payments the bank
+ * still keeps can be signed, or that the page loaded again says where they
+ * stand.
  */
-export function stoppedText(t: Parameters<typeof providerCodeText>[0], code: string | null | undefined): string {
-  return (code && PERMANENT_SIGNING_FAILURES.has(code) ? providerCodeText(t, code) : null) ?? t('signing_poll_ended')
+export function stoppedText(
+  t: Parameters<typeof providerCodeText>[0] & ((key: string, values: Record<string, number>) => string),
+  code: string | null | undefined,
+  kept = 0,
+): string {
+  const why = code && PERMANENT_SIGNING_FAILURES.has(code) ? providerCodeText(t, code) : null
+  return why ?? (kept > 0 ? t('signing_still_kept', { count: kept }) : t('signing_poll_ended'))
 }
 
 /** Refusals that say what to do instead of signing: for a session, on the payment signing link, and at a bank that signs on its own page only. */
@@ -733,11 +740,14 @@ export function BankIdSigningFlow({
     }
   }, [polling, batchId, typedNumber, typedAuthoriser, setStage, client])
 
-  // After the BankID: a payment the bank is still confirming (crm desk #1267)
-  // is read again, with a growing pause, while the server follows it
-  // (follow_up). The server stops a few minutes after the signing, then the
-  // status sync takes over; the pauses run out on their own as well.
-  const followingUp = stage === 'done' && signing?.follow_up === true
+  // After the BankID the bank may have more to say, and the signing is read
+  // again, with a growing pause, while the server follows it (follow_up): a
+  // payment the bank is still confirming (crm desk #1267), or those it keeps
+  // after it stopped the signing (followsStop). The server stops a few minutes
+  // after the signing, then the status sync takes over; the pauses run out on
+  // their own as well.
+  const followingStop = stage === 'signing' && followsStop(signing)
+  const followingUp = followingStop || (stage === 'done' && signing?.follow_up === true)
   useEffect(() => {
     if (!followingUp || !batchId) return
     const controller = new AbortController()
@@ -745,18 +755,22 @@ export function BankIdSigningFlow({
     let stopped = false
     let attempt = 0
     const tick = async () => {
+      let over = false
       try {
         const view = await client.poll({ batchId, personalNumber: typedNumber, psuAuthoriserId: typedAuthoriser }, controller.signal)
         if (stopped) return
         setSigning(view)
+        if (followingStop) setStage(stageAfter(view, client.ordersFixed))
         if (!view.follow_up) return
-      } catch {
-        // A missed read is tried again after the next pause; an abort ends here.
+      } catch (error) {
+        // A missed read is tried again after the next pause, unless asking again cannot change it; an abort ends here.
         if (stopped) return
+        over = client.pollEnds?.(error) ?? false
       }
       attempt += 1
-      const delay = followUpDelayMs(attempt)
+      const delay = over ? null : followUpDelayMs(attempt)
       if (delay !== null) timer = setTimeout(tick, delay)
+      else if (followingStop) setStage('stopped')
     }
     const first = followUpDelayMs(0)
     if (first !== null) timer = setTimeout(tick, first)
@@ -765,7 +779,7 @@ export function BankIdSigningFlow({
       controller.abort()
       if (timer) clearTimeout(timer)
     }
-  }, [followingUp, batchId, typedNumber, typedAuthoriser, client])
+  }, [followingUp, followingStop, batchId, typedNumber, typedAuthoriser, setStage, client])
 
   // A new step from the bank: note when it began and that it happened.
   const step = signing?.status === 'awaiting_signature' ? (signing.step ?? null) : null
@@ -932,6 +946,8 @@ export function BankIdSigningFlow({
     const anew = signsAnew(signing)
     const signableAgain = !permanent && (signing.status === 'created' || anew)
     const signAgain = anew ? begin : restart
+    // Stopped, and the server still asks the bank: for the reason when the bank gave none, and until its payments can be signed anew.
+    const asksWhy = followingStop && !refusedLines && isUnexplainedStop(failure)
     const anotherStep = step !== null && stepsSeen.length > 1
     // The bank's own page: the method asked for, or the approach the bank imposed.
     const redirect = method === 'redirect' || signing.challenge?.approach === 'redirect'
@@ -1004,10 +1020,15 @@ export function BankIdSigningFlow({
               <BankPaymentsAllowanceLine usage={usage} count={signing.orders.length} refusal={allowance} canRequest={Boolean(client.usage)} onIncluded={raiseIncluded} onOpened={chargeOpened} />
             ) : refusedLines ? (
               refusedLines
-            ) : (
+            ) : asksWhy ? null : (
               <AttnLine>
-                {permanent && failure ? (providerCodeText(t, failure) ?? t('signing_failed_permanent', { code: failure })) : (providerCodeText(t, failure) ?? t('signing_failed'))}
+                {permanent && failure ? (providerCodeText(t, failure) ?? t('signing_failed_permanent', { code: failure })) : (providerCodeText(t, failure) ?? t(followingStop ? 'signing_ended' : 'signing_failed'))}
               </AttnLine>
+            )}
+            {followingStop && (
+              <p className="text-[13px] text-muted-foreground">
+                {asksWhy ? t('signing_reason_waiting') : t('signing_release_waiting', { count: signing.orders.filter((o) => o.signing_stopped).length })}
+              </p>
             )}
             {signableAgain && numberRequired && (
               <div className="space-y-2 text-left">
@@ -1050,7 +1071,7 @@ export function BankIdSigningFlow({
   const retryableSecond = signing?.status === 'awaiting_second_signer' && doneFailure !== null && !PERMANENT_SIGNING_FAILURES.has(doneFailure)
   const doneFailureText =
     stage === 'stopped'
-      ? stoppedText(t, doneFailure)
+      ? stoppedText(t, doneFailure, (signing?.orders ?? []).filter((o) => o.signing_stopped).length)
       : doneFailure
         ? (providerCodeText(t, doneFailure) ?? (retryableSecond ? t('signing_failed') : t('signing_failed_permanent', { code: doneFailure })))
         : null
@@ -1079,6 +1100,8 @@ export function BankIdSigningFlow({
                   <Badge variant="warning">{t('status_outcome_unknown')}</Badge>
                 ) : o.bank_confirming ? (
                   <Badge variant="outline">{t('status_bank_confirming')}</Badge>
+                ) : o.signing_stopped ? (
+                  <Badge variant="warning">{t('status_signing_stopped')}</Badge>
                 ) : variant ? (
                   <Badge variant={variant}>{secondHere && o.status === 'awaiting_second_signer' ? t('status_awaiting_second_signer_here') : statusLabel(o.status)}</Badge>
                 ) : (
