@@ -2542,10 +2542,15 @@ export async function runSalaryCalculation(
   }
 
   // 9d. Every derived row in one insert, employee by employee in roster
-  //     order. Rows without a back-link or provenance column get NULL there,
-  //     which is the column default.
+  //     order. The rows differ in which columns they name (only a pay input's
+  //     row carries dimensions), so a column a row leaves out takes the
+  //     column's default: PostgREST otherwise writes NULL there, which the
+  //     NOT NULL columns refuse.
   if (derivedLineRows.length > 0) {
-    const { error: insertError } = await heldToSave(supabase.from('salary_line_items').insert(derivedLineRows), token)
+    const { error: insertError } = await heldToSave(
+      supabase.from('salary_line_items').insert(derivedLineRows, { defaultToNull: false }),
+      token,
+    )
     if (insertError) {
       return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: insertError })
     }
