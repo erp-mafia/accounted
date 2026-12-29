@@ -37,6 +37,15 @@ export function changeLeaves(value: unknown, path: string[] = []): ChangeLeaf[] 
   return [{ path, value: value as ChangeValue }]
 }
 
+/** The texts a blank one is printed for as nothing. Every other blank text is read as none stated. */
+const PRINTS_BLANK: ReadonlySet<string> = new Set(['description', 'important_events', 'resultatdisposition'])
+
+/** A plain value as the report reads it: a blank text is '' where that prints nothing, else null. */
+export function statedValue(field: string, value: unknown): ChangeValue {
+  if (typeof value === 'string' && value.trim() === '') return PRINTS_BLANK.has(field) ? '' : null
+  return (value ?? null) as ChangeValue
+}
+
 const KRONOR_FIELDS: ReadonlySet<string> = new Set([
   'proposed_dividend',
   'long_term_debt_over_five_years',
@@ -64,7 +73,7 @@ export function stagedChangeRows(preview: Record<string, unknown>): AnnualReport
   const values = Object.entries({ ...sent, ...Object.fromEntries(cleared) })
   return values.flatMap(([field, value]): AnnualReportChangeRow[] => {
     const leaves = sentLeaves(value)
-    if (leaves.length === 0) return [{ field, after: value === '' ? '' : null }]
+    if (leaves.length === 0) return [{ field, after: statedValue(field, typeof value === 'string' ? value : null) }]
     return leaves.map(({ path, value: after }) => ({
       field,
       ...(path.length > 0 ? { part: path.join(' / ') } : {}),

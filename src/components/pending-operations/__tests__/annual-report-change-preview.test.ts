@@ -84,7 +84,7 @@ describe('the approval card of an edit of the årsredovisning', () => {
     )
     expect(html).toContain('Handel med cyklar. → Handel med cyklar och service.')
     expect(html).toContain(plain(`Föreslagen utdelning ${formatCurrency(50_000)} → ${formatCurrency(150_000)}`))
-    expect(html).toContain('Ställda säkerheter Företagsinteckning 500 000 kr. → Ej angivet')
+    expect(html).toContain('Ställda säkerheter Företagsinteckning 500 000 kr. → Ingen egen text')
   })
 
   it('shows a long text whole', async () => {
@@ -130,10 +130,15 @@ describe('the approval card of an edit of the årsredovisning', () => {
     expect(await narrativeCard({ agm_date: '2026-10-01' }, { agm_date: '2026-10-01' })).toContain('2026-10-01 (oförändrat)')
   })
 
-  it('tells a blank text from a cleared one, whose place the automatic text takes', async () => {
-    const html = await narrativeCard({ description: 'Handel med cyklar.' }, { description: null, important_events: '' })
-    expect(html).toContain('Verksamhetsbeskrivning Handel med cyklar. → Automatiskt')
-    expect(html).toContain('Väsentliga händelser under räkenskapsåret Automatiskt → Tom text')
+  it('tells a blank text, which prints nothing, from no text, which the report fills in', async () => {
+    const html = await narrativeCard(
+      { description: 'Handel med cyklar.' },
+      { description: null, important_events: '  ', contingent_liabilities: '', medelantal_anstallda_override: null },
+    )
+    expect(html).toContain('Verksamhetsbeskrivning Handel med cyklar. → Ingen egen text')
+    expect(html).toContain('Väsentliga händelser under räkenskapsåret Ingen egen text → Tom text')
+    expect(html).toContain('Eventualförpliktelser Oförändrat')
+    expect(html).toContain('Medelantal anställda Oförändrat')
   })
 
   it('says of a confirmation given again that it is, for its time is new', async () => {
@@ -185,7 +190,7 @@ describe('the approval card of an edit of the årsredovisning', () => {
     )
     expect(html).toContain(plain(`Föreslagen utdelning ${formatCurrency(150_000)}`))
     expect(html).toContain(plain(`Nettoomsattning ${formatCurrency(950_000)}`))
-    expect(html).toContain('Kundfordringar Automatiskt')
+    expect(html).toContain('Kundfordringar Inget eget värde')
     expect(html).toContain('Datum för årsstämman Ej angivet')
   })
 

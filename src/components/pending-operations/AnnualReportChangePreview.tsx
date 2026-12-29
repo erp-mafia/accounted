@@ -8,15 +8,22 @@ import { Fact, FactGroupLabel, FactList, STACKED_TEXT, ValueChange } from './pre
 
 const NUMBER = new Intl.NumberFormat('sv-SE')
 
-/** What the report fills in itself, from the books or with a standard text, while nothing is stated. */
-const AUTOMATIC_WHEN_UNSET: ReadonlySet<string> = new Set([
-  'description',
-  'important_events',
-  'resultatdisposition',
-  'medelantal_anstallda_override',
-  'note_overrides',
-  'comparison_figures',
-])
+/**
+ * What "nothing stated" reads as where the report then takes a text or a
+ * value of its own, from the books, a register or a standard sentence: "not
+ * set" would say that the place is left empty.
+ */
+const UNSET: Readonly<Record<string, 'no_own_text' | 'no_own_value'>> = {
+  description: 'no_own_text',
+  important_events: 'no_own_text',
+  resultatdisposition: 'no_own_text',
+  note_overrides: 'no_own_text',
+  securities_pledged: 'no_own_text',
+  contingent_liabilities: 'no_own_text',
+  parent_company_name: 'no_own_value',
+  medelantal_anstallda_override: 'no_own_value',
+  comparison_figures: 'no_own_value',
+}
 
 /** A label and its value longer than this together do not fit beside each other on a phone. */
 const ONE_LINE = 44
@@ -38,7 +45,7 @@ export function AnnualReportChangePreview({ data, detail = false }: { data: Reco
   const fields = [...new Set(rows.map((row) => row.field))]
 
   const say = ({ field, unit }: AnnualReportChangeRow, value: ChangeValue | undefined): string => {
-    if (value === null || value === undefined) return t(AUTOMATIC_WHEN_UNSET.has(field) ? 'automatic' : 'not_set')
+    if (value === null || value === undefined) return t(UNSET[field] ?? 'not_set')
     if (value === '') return t('blank')
     if (typeof value === 'boolean') return value ? t('yes') : t('no')
     if (typeof value === 'number') {

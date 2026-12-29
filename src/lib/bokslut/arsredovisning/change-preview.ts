@@ -6,7 +6,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { k2AssetPostLabel, k3AssetPostLabel } from '@/lib/bokslut/ixbrl/document/statements'
 import { chunk } from '@/lib/utils'
-import { changeLeaves, changeUnit, type AnnualReportChangeRow, type ChangeValue } from './change-rows'
+import { changeLeaves, changeUnit, statedValue, type AnnualReportChangeRow, type ChangeValue } from './change-rows'
 import { comparisonPostLabel } from './comparison-figures'
 import type { AnnualReportProfile } from './compliance-types'
 import { DISCLOSURE_REQUIREMENTS } from './disclosures'
@@ -78,8 +78,7 @@ function fieldRows(field: string, before: unknown, after: unknown, vouchers: Vou
   const stored = new Map(changeLeaves(before).map((leaf) => [JSON.stringify(leaf.path), leaf]))
   const written = new Map(changeLeaves(after).map((leaf) => [JSON.stringify(leaf.path), leaf]))
   if (!isKeyed(before) && !isKeyed(after)) {
-    // A blank text is stored as one: it prints nothing, where no text (null) prints the automatic one.
-    const [from, to] = [before, after].map((value) => (value ?? null) as ChangeValue)
+    const [from, to] = [before, after].map((value) => statedValue(field, value))
     const unit = changeUnit(field, [])
     return [{ field, before: from, after: to, ...(unit ? { unit } : {}), ...(from === to ? { unchanged: true as const } : {}) }]
   }
