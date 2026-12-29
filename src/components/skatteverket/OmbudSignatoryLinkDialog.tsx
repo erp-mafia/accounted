@@ -196,13 +196,13 @@ function OmbudSignatoryLinkDialogInner({ onClose }: { onClose: (changed: boolean
               <p className="break-words text-[13px]" data-ph-mask="">
                 <span className="text-muted-foreground">{t('mail_subject')}</span> {preview.subject}
               </p>
-              {/* An empty sandbox: the mail runs no script and opens nothing from here. */}
+              {/* An empty sandbox: the mail runs no script and opens nothing from here.
+                  ph-no-capture, as on the list of members below: a replay records attributes unmasked. */}
               <iframe
                 title={t('mail_frame_title')}
                 srcDoc={preview.html}
                 sandbox=""
-                data-ph-mask=""
-                className="h-[420px] w-full rounded-lg bg-control shadow-raised"
+                className="ph-no-capture h-[420px] w-full rounded-lg bg-control shadow-raised"
               />
             </div>
             <p className="break-words text-xs leading-relaxed text-muted-foreground" data-ph-mask="">
@@ -249,7 +249,7 @@ function OmbudSignatoryLinkDialogInner({ onClose }: { onClose: (changed: boolean
                 aria-describedby={`${fieldId}-hint`}
                 data-ph-mask=""
               />
-              <datalist id={`${fieldId}-members`}>
+              <datalist id={`${fieldId}-members`} className="ph-no-capture">
                 {members.map((member) => (
                   <option key={member} value={member} />
                 ))}

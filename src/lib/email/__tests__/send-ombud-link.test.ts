@@ -24,6 +24,7 @@ import {
   claimOmbudLinkMail,
   draftOmbudLinkMail,
   OMBUD_LINK_MAILS_PER_COMPANY,
+  OMBUD_LINK_MAILS_PER_RECIPIENT,
   OMBUD_LINK_MAILS_PER_SENDER,
   sendOmbudLinkMail,
   type OmbudLinkMail,
@@ -44,7 +45,8 @@ function useWorld(options?: Parameters<typeof ombudLinkMailWorld>[0]) {
 }
 
 const ask = (over: Partial<OmbudLinkMail> = {}): OmbudLinkMail => ({ companyId: 'company-1', userId: 'user-1', email: 'firma@example.com', ...over })
-const draft = (over: Partial<OmbudLinkMail> = {}) => draftOmbudLinkMail(world.service, ask(over))
+const REDOVISARE = '165560000000'
+const draft = (over: Partial<OmbudLinkMail> = {}, redovisare = REDOVISARE) => draftOmbudLinkMail(world.service, ask(over), redovisare)
 
 /** One press, as the route makes it: the outcome, or 'held' when an earlier mail stops it. */
 async function press(over: Partial<OmbudLinkMail> = {}) {
@@ -93,6 +95,16 @@ describe('who asks', () => {
   })
 })
 
+describe('the company', () => {
+  it('is named by its org number, which no sender can choose the words of', async () => {
+    expect((await draft())?.data.orgNumber).toBe('556000-0000')
+  })
+
+  it.each(['198501011234', '200101011234', '168501011234'])('a personal number is never mailed (%s)', async (redovisare) => {
+    expect((await draft({}, redovisare))?.data.orgNumber).toBeNull()
+  })
+})
+
 describe('what the sender can put in the mail', () => {
   it('is two names, each one short line with no address in it', async () => {
     useWorld({
@@ -102,10 +114,20 @@ describe('what the sender can put in the mail', () => {
     const { data } = (await draft())!
     expect(data.companyName.startsWith(`Bolaget Bcc: a@b.${HAIR_SPACE}se Ring oss genast `)).toBe(true)
     expect(data.companyName.endsWith('…')).toBe(true)
-    expect(data.companyName.replaceAll(HAIR_SPACE, '').length).toBeLessThanOrEqual(100)
+    expect(data.companyName.replaceAll(HAIR_SPACE, '').length).toBeLessThanOrEqual(60)
     expect(data.requester).toBe(`Skatteverket https:${HAIR_SPACE}//evil.${HAIR_SPACE}example/login`)
     await press()
     expect(mocks.sendEmail.mock.calls[0]![0].subject).not.toMatch(/[\r\n]/)
+  })
+
+  it.each(['08-123 456 78', '+46 70 123 45 67', '(0701) 234567', '0701234567'])('holds no phone number (%s)', async (phone) => {
+    useWorld({ companyName: `Ring ${phone} nu` })
+    expect((await draft())?.data.companyName).toBe('Ring … nu')
+  })
+
+  it('leaves the number in a company name alone', async () => {
+    useWorld({ companyName: 'Startbolaget 1234567 AB' })
+    expect((await draft())?.data.companyName).toBe('Startbolaget 1234567 AB')
   })
 
   it('goes to the one address, with no copy to anyone', async () => {
@@ -221,6 +243,17 @@ describe('the caps in 24 hours', () => {
     for (const [i, email] of others(OMBUD_LINK_MAILS_PER_SENDER).entries()) expect(await press({ companyId: `company-${i}`, email })).toBe('sent')
     expect(await press({ companyId: 'company-new' })).toBe('limited')
     expect(mocks.sendEmail).toHaveBeenCalledTimes(OMBUD_LINK_MAILS_PER_SENDER)
+  })
+
+  it('a recipient: whoever sends, for whatever company, and under whatever tag of the address', async () => {
+    const senders = Array.from({ length: OMBUD_LINK_MAILS_PER_RECIPIENT + 1 }, (_, i) => ({ id: `user-${i + 1}`, email: `sender${i}@example.com` }))
+    useWorld({ members: senders })
+    for (const [i, sender] of senders.slice(1).entries()) {
+      expect(await press({ userId: sender.id, companyId: `company-${i}`, email: `firma+${i}@example.com` })).toBe('sent')
+    }
+    expect(await press({ companyId: 'company-new' })).toBe('limited')
+    expect(await press({ companyId: 'company-new', email: 'annan@example.com' })).toBe('sent')
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(OMBUD_LINK_MAILS_PER_RECIPIENT + 1)
   })
 
   it('without a count there is no mail', async () => {

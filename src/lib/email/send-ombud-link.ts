@@ -7,13 +7,15 @@
  * give away access to a company's tax account. So:
  *
  *  - The words are ours. A sender's name and a company's name are all a
- *    sender can put in it, cut short and with nothing a mail client makes a
- *    link of. No note, no copy, no link from the caller.
+ *    sender can put in it, cut short and with no address or phone number to
+ *    turn to. No note, no copy, no link from the caller.
+ *  - It names the company by its org number too, which Skatteverket's page
+ *    shows the person who signs. Never a personal number.
  *  - It says who asks with their confirmed login address, which also gets the
  *    replies: a name is whatever its owner wrote. An account without a
  *    confirmed address mails nothing.
  *  - One mail per sender, company and address in 24 hours, and a cap per
- *    company and per sender. Both are rows in idempotency_keys, which no
+ *    company, per sender and per recipient. Both are rows in idempotency_keys, which no
  *    session can write: the claim is the row, the cap counts the rows.
  *
  * Not a customer mail, so it is not counted among the free plan's emails
@@ -35,16 +37,24 @@ import { unlinkable } from '@/lib/email/send-agent-summary'
 import { sendOutcome, type SendOutcome } from '@/lib/email/send-outcome'
 import type { EmailService } from '@/lib/email/service'
 import { toError } from '@/lib/errors/to-error'
+import { formatOrgNumberDisplay, isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
 import type { Logger } from '@/lib/logger'
 import { describeRequester } from '@/lib/signing/requests'
 
-/** In 24 hours: the first as for the client connect link; the second holds one person who reaches many companies. */
+/**
+ * In 24 hours: the first as for the client connect link; the second holds one
+ * person who reaches many companies; the third is all one mailbox gets,
+ * whoever sends.
+ */
 export const OMBUD_LINK_MAILS_PER_COMPANY = 10
 export const OMBUD_LINK_MAILS_PER_SENDER = 30
+export const OMBUD_LINK_MAILS_PER_RECIPIENT = 3
 const DAY_MS = 24 * 60 * 60 * 1000
 
 const SCOPE = 'ombud_link_mail'
-const MAX_NAME_LENGTH = 100
+const MAX_NAME_LENGTH = 60
+/** Eight digits or more, however they are spaced: a phone number, and longer than the number of an off-the-shelf company. */
+const PHONE_LENGTH_NUMBER = /[+(]?\d(?:[\s().\/-]*\d){7,}/g
 
 /** One mail: who sends it, for which company, to which address (trimmed, lower case). */
 export interface OmbudLinkMail {
@@ -59,9 +69,9 @@ export interface OmbudLinkMailDraft {
   sender: BrandSender
 }
 
-/** A name as the mail may carry it: one short line, and nothing in it that a mail client makes a link of. */
+/** A name as the mail may carry it: one short line, with no phone number and nothing that a mail client makes a link of. */
 function mailName(name: string): string {
-  const line = name.replace(/[\p{C}\s]+/gu, ' ').trim()
+  const line = name.replace(/[\p{C}\s]+/gu, ' ').replace(PHONE_LENGTH_NUMBER, '…').trim()
   return unlinkable(line.length > MAX_NAME_LENGTH ? `${line.slice(0, MAX_NAME_LENGTH - 1).trimEnd()}…` : line)
 }
 
@@ -86,8 +96,16 @@ async function recipientLocale(service: SupabaseClient, { companyId, email }: Om
   return isLocale(locale) ? locale : DEFAULT_LOCALE
 }
 
-/** Everything in the mail but its link; null when the sender has no confirmed address to be named by. A failed read throws. */
-export async function draftOmbudLinkMail(service: SupabaseClient, mail: OmbudLinkMail): Promise<OmbudLinkMailDraft | null> {
+/**
+ * Everything in the mail but its link; null when the sender has no confirmed
+ * address to be named by. `orgNumber` is the number the link is made for. A
+ * failed read throws.
+ */
+export async function draftOmbudLinkMail(
+  service: SupabaseClient,
+  mail: OmbudLinkMail,
+  orgNumber: string,
+): Promise<OmbudLinkMailDraft | null> {
   const { companyId, userId } = mail
   const [requesterEmail, company, { requester }, sender, locale] = await Promise.all([
     confirmedLoginAddress(service, userId),
@@ -104,6 +122,7 @@ export async function draftOmbudLinkMail(service: SupabaseClient, mail: OmbudLin
       requester: mailName(requester),
       requesterEmail,
       companyName: mailName(company.data.name as string),
+      orgNumber: isLegalPersonOrgNumber(orgNumber) ? formatOrgNumberDisplay(orgNumber) : null,
       appName: sender.brand?.appName ?? getBranding().appName,
     },
     sender,
@@ -115,6 +134,11 @@ function mailKey({ companyId, userId, email }: OmbudLinkMail): string {
   return `ombud-link-mail:${createHash('sha256').update(JSON.stringify([companyId, userId, email])).digest('hex')}`
 }
 
+/** The mailbox a mail goes to, as a hash: the tag after a plus reaches the same one. */
+function recipientHash(email: string): string {
+  return createHash('sha256').update(`ombud-link-mail-to:${email.replace(/\+[^@]*(?=@)/, '')}`).digest('hex')
+}
+
 /**
  * The right to send this mail, or null when the sender mailed the address for
  * this company in the last 24 hours, is doing so right now, or may have.
@@ -123,9 +147,9 @@ function mailKey({ companyId, userId, email }: OmbudLinkMail): string {
  */
 export async function claimOmbudLinkMail(service: SupabaseClient, mail: OmbudLinkMail): Promise<IdempotencyClaim | null> {
   const { companyId, userId } = mail
-  const key = mailKey(mail)
   try {
-    const claimed = await claimIdempotencyKey(service, { userId, companyId, scope: SCOPE, key, requestHash: key })
+    // The recipient as the row's request hash: what their cap counts.
+    const claimed = await claimIdempotencyKey(service, { userId, companyId, scope: SCOPE, key: mailKey(mail), requestHash: recipientHash(mail.email) })
     return 'claim' in claimed ? claimed.claim : null
   } catch (err) {
     if (err instanceof IdempotencyKeyInProgressError) return null
@@ -138,21 +162,29 @@ export async function claimOmbudLinkMail(service: SupabaseClient, mail: OmbudLin
  * pressed at the same moment count each other. No count is not a small one:
  * it throws.
  */
-async function pastDailyCap(service: SupabaseClient, { companyId, userId }: OmbudLinkMail): Promise<boolean> {
+async function pastDailyCap(service: SupabaseClient, { companyId, userId, email }: OmbudLinkMail): Promise<boolean> {
   const since = new Date(Date.now() - DAY_MS).toISOString()
-  const mails = async (column: 'company_id' | 'user_id', id: string) => {
+  const mails = async (column: 'company_id' | 'user_id' | 'request_hash', value: string) => {
     const { count, error } = await service
       .from('idempotency_keys')
       .select('id', { count: 'exact', head: true })
       .eq('scope', SCOPE)
-      .eq(column, id)
+      .eq(column, value)
       .gte('created_at', since)
     if (error) throw error
     if (typeof count !== 'number') throw new Error('idempotency_keys answered no count')
     return count
   }
-  const [ofCompany, ofSender] = await Promise.all([mails('company_id', companyId), mails('user_id', userId)])
-  return ofCompany > OMBUD_LINK_MAILS_PER_COMPANY || ofSender > OMBUD_LINK_MAILS_PER_SENDER
+  const [ofCompany, ofSender, toRecipient] = await Promise.all([
+    mails('company_id', companyId),
+    mails('user_id', userId),
+    mails('request_hash', recipientHash(email)),
+  ])
+  return (
+    ofCompany > OMBUD_LINK_MAILS_PER_COMPANY ||
+    ofSender > OMBUD_LINK_MAILS_PER_SENDER ||
+    toRecipient > OMBUD_LINK_MAILS_PER_RECIPIENT
+  )
 }
 
 /** `limited`: past a cap, so nothing was sent. */

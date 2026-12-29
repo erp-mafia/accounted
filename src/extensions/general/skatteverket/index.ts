@@ -1200,7 +1200,7 @@ async function readOmbudLinkMail(
   }
   const service = createServiceClientNoCookies()
   const mail = { companyId: ctx.companyId, userId: ctx.userId, email: body.data.email }
-  const draft = await draftOmbudLinkMail(service, mail)
+  const draft = await draftOmbudLinkMail(service, mail, company.orgNumber)
   if (!draft) return { answer: errorResponseFromCode('OMBUD_LINK_MAIL_NO_ADDRESS', log) }
   return { orgNumber: company.orgNumber, service, mail, draft }
 }

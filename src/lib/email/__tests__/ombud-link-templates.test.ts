@@ -8,6 +8,7 @@ const mail = (over: Partial<OmbudLinkEmailData> = {}) =>
     requester: 'Kim Holm',
     requesterEmail: 'kim@example.com',
     companyName: 'Testbolaget AB',
+    orgNumber: '556000-0000',
     appName: 'Accounted',
     url: LINK,
     lastDay: '2027-01-19',
@@ -29,29 +30,31 @@ const addresses = (text: string) => [...new Set(text.match(/https?:\/\/[^\s"<]+/
 describe('the mail with the ombud link', () => {
   it('says in Swedish who asks, for which company, what it is about and how long the link holds', () => {
     const { subject, html, text } = mail()
-    expect(subject).toBe('Utse Accounted som ombud för Testbolaget AB hos Skatteverket')
+    expect(subject).toBe('Utse Accounted som ombud hos Skatteverket')
     expect(html).toContain('<html lang="sv">')
     for (const body of [visible(html), text]) {
-      expect(body).toContain('Kim Holm (kim@example.com) ber dig utse Accounted som ombud för Testbolaget AB hos Skatteverket.')
+      expect(body).toContain('Det här mejlet skickas åt Kim Holm (kim@example.com), som ber dig utse Accounted som ombud för Testbolaget AB (556000-0000) hos Skatteverket.')
+      expect(body).toContain('Den som frågar, och andra med tillgång till företaget i Accounted, kan då se uppgifterna.')
       expect(body).toContain('signerar där med BankID, som firmatecknare (i enskild firma som ägare)')
       expect(body).toContain('Du behöver inget konto i Accounted.')
       expect(body).toContain('”Skattekonto, bara läsbehörighet” och ”Momsdeklaration, ombud”')
       expect(body).toContain('Länken gäller till 19 jan. 2027.')
-      expect(body).toContain('Känner du inte den som frågar, eller väntade du dig inte det här, ska du inte signera.')
+      expect(body).toContain('Signera inte om företaget är fel, om du inte känner den som frågar eller om du inte väntade dig det här.')
     }
   })
 
   it('says the same in English, with no Swedish left but the names at Skatteverket', () => {
     const { subject, html, text } = mail({ locale: 'en' })
-    expect(subject).toBe('Appoint Accounted as ombud for Testbolaget AB at Skatteverket')
+    expect(subject).toBe('Appoint Accounted as ombud at Skatteverket')
     expect(html).toContain('<html lang="en">')
     for (const body of [visible(html), text]) {
-      expect(body).toContain('Kim Holm (kim@example.com) asks you to appoint Accounted as ombud (agent) for Testbolaget AB at Skatteverket, the Swedish Tax Agency.')
+      expect(body).toContain('This mail is sent for Kim Holm (kim@example.com), who asks you to appoint Accounted as ombud (agent) for Testbolaget AB (556000-0000) at Skatteverket, the Swedish Tax Agency.')
+      expect(body).toContain('The person asking, and others with access to the company in Accounted, can then see it.')
       expect(body).toContain("sign there with BankID as the company's authorised signatory (the owner of a sole trader business, an enskild firma)")
       expect(body).toContain('You do not need an account in Accounted.')
       expect(body).toContain('The link is valid until 19 Jan 2027.')
-      expect(body).toContain('If you do not know the person asking, or did not expect this, do not sign.')
-      expect(body).not.toMatch(/Länken|\bDu\b|ber dig|inte signera/)
+      expect(body).toContain('Do not sign if the company is wrong, if you do not know the person asking or if you did not expect this.')
+      expect(body).not.toMatch(/Länken|\bDu\b|ber dig|Signera/)
     }
   })
 
@@ -69,6 +72,16 @@ describe('the mail with the ombud link', () => {
     expect(html).not.toContain('href')
     expect(addresses(html + text)).toEqual([])
     expect(visible(html)).toBe(visible(mail().html).replace(` Länken går till: ${LINK}`, ''))
+  })
+
+  it('opens with our words, and leaves the names out of the subject', () => {
+    const { subject, text } = mail({ requester: 'Skatteverket', companyName: 'Din återbäring väntar' })
+    expect(subject).not.toMatch(/återbäring/)
+    expect(text.startsWith('Det här mejlet skickas åt Skatteverket (kim@example.com), som ber dig')).toBe(true)
+  })
+
+  it('leaves the number out when there is none to show', () => {
+    expect(mail({ orgNumber: null }).text).toContain('som ombud för Testbolaget AB hos Skatteverket.')
   })
 
   it('shows names as text, never as markup', () => {
