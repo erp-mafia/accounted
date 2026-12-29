@@ -287,6 +287,18 @@ describe('who may mail it', () => {
     expect((await call(DEEP_LINK)).status).toBe(200)
   })
 
+  it.each(PATHS)('%s: a plan or a sender that cannot be read is an error with an answer, and nothing is sent', async (path) => {
+    const unread = Object.assign(new Error('connection lost'), { code: 'TRANSIENT_ERROR' })
+    mocks.hasCapability.mockRejectedValueOnce(unread)
+    const plan = await call(path, { email: ADDRESS })
+    expect([plan.status, (await plan.json()).error.code]).toEqual([503, 'TRANSIENT_ERROR'])
+    world.db.setTable('companies', { data: null, error: { message: 'connection lost' } })
+    const sender = await call(path, { email: ADDRESS })
+    expect(sender.status).toBeGreaterThanOrEqual(500)
+    expect((await sender.json()).error.code).toBeTruthy()
+    expectNothingDone()
+  })
+
   it.each(PATHS)('%s: 503 while system auth is off', async (path) => {
     vi.stubEnv('SKATTEVERKET_SYSTEM_AUTH_MODE', 'off')
     expect((await call(path, { email: ADDRESS })).status).toBe(503)

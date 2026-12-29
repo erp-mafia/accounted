@@ -74,7 +74,7 @@ import {
   markConnectionRevoked,
   recordProbeResult,
 } from './lib/connection-store'
-import { errorResponseFromCode, extractBookkeepingDetails, isTransientFailure } from '@/lib/errors/get-structured-error'
+import { errorResponse, errorResponseFromCode, extractBookkeepingDetails, isTransientFailure } from '@/lib/errors/get-structured-error'
 import { toError } from '@/lib/errors/to-error'
 import { dbError } from '@/lib/errors/db-error'
 import { userFacingFailure } from '@/lib/errors/get-error-message'
@@ -1194,20 +1194,29 @@ async function readOmbudLinkMail(
 ): Promise<{ orgNumber: string; service: SupabaseClient; mail: OmbudLinkMail; draft: OmbudLinkMailDraft } | Answered> {
   const company = await ombudLinkCompany(ctx)
   if ('answer' in company) return company
-  // Anyone can start a trial, for a company that is not theirs, and this mail
-  // reaches strangers in our name: a trial copies its link.
-  if (!(await hasCapabilityOrThrow(ctx.supabase, ctx.companyId, CAPABILITY.skatteverket, { excludeTrial: true }))) {
-    return { answer: errorResponseFromCode('OMBUD_LINK_MAIL_TRIAL', log) }
+  try {
+    // Anyone can start a trial, for a company that is not theirs, and this
+    // mail reaches strangers in our name: a trial copies its link.
+    if (!(await hasCapabilityOrThrow(ctx.supabase, ctx.companyId, CAPABILITY.skatteverket, { excludeTrial: true }))) {
+      return { answer: errorResponseFromCode('OMBUD_LINK_MAIL_TRIAL', log) }
+    }
+    const body = OmbudLinkMailSchema.safeParse(await request.json().catch(() => null))
+    if (!body.success) {
+      return { answer: errorResponseFromCode('VALIDATION_ERROR', log, { details: { issues: [NOT_AN_ADDRESS] } }) }
+    }
+    const service = createServiceClientNoCookies()
+    const mail = { companyId: ctx.companyId, userId: ctx.userId, email: body.data.email }
+    const draft = await draftOmbudLinkMail(service, mail, company.orgNumber)
+    if (!draft) return { answer: errorResponseFromCode('OMBUD_LINK_MAIL_NO_ADDRESS', log) }
+    return { orgNumber: company.orgNumber, service, mail, draft }
+  } catch (err) {
+    return notMailed(err, ctx)
   }
-  const body = OmbudLinkMailSchema.safeParse(await request.json().catch(() => null))
-  if (!body.success) {
-    return { answer: errorResponseFromCode('VALIDATION_ERROR', log, { details: { issues: [NOT_AN_ADDRESS] } }) }
-  }
-  const service = createServiceClientNoCookies()
-  const mail = { companyId: ctx.companyId, userId: ctx.userId, email: body.data.email }
-  const draft = await draftOmbudLinkMail(service, mail, company.orgNumber)
-  if (!draft) return { answer: errorResponseFromCode('OMBUD_LINK_MAIL_NO_ADDRESS', log) }
-  return { orgNumber: company.orgNumber, service, mail, draft }
+}
+
+/** A read that failed before anything was made or sent: said as that, so the dialog does not wonder whether the mail went. */
+function notMailed(err: unknown, ctx: ExtensionContext): Answered {
+  return { answer: errorResponse(err, log, { requestId: ctx.requestId }) }
 }
 
 /**
@@ -2040,8 +2049,9 @@ export const skatteverketExtension: Extension = {
         if ('answer' in asked) return asked.answer
         const { service, mail, draft, orgNumber } = asked
 
-        const claim = await claimOmbudLinkMail(service, mail)
+        const claim = await claimOmbudLinkMail(service, mail).catch((err: unknown) => notMailed(err, ctx))
         if (!claim) return errorResponseFromCode('OMBUD_LINK_ALREADY_MAILED', log)
+        if ('answer' in claim) return claim.answer
         const minted = await newOmbudLink(ctx, orgNumber)
         if ('answer' in minted) {
           await claim.release()
