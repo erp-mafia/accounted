@@ -261,8 +261,17 @@ export async function loadBalanceFileYears(
       const differenceAccount = row.manifest?.openingBalanceDifferenceAccount
       // An import from when a quoted account number kept its quotes sealed "3010"
       // with them on; the file read again has 3010.
-      const sealed = mappingsToMap(mappings.data as AccountMapping[])
-      const accountMap = new Map([...[...sealed].map(([account, target]) => [account.replace(/^"(.*)"$/, '$1'), target] as const), ...sealed])
+      const accountMap = new Map<string, string>()
+      const split = new Set<string>()
+      for (const [sealed, target] of mappingsToMap(mappings.data as AccountMapping[])) {
+        const account = sealed.replace(/^"(.*)"$/, '$1')
+        if (accountMap.has(account) && accountMap.get(account) !== target) split.add(account)
+        accountMap.set(account, target)
+      }
+      if (split.size > 0) {
+        found.set(year.periodId, { kind: 'not_used', filename, reason: `importen kopplade konto ${[...split].join(', ')} i filen till två olika konton` })
+        continue
+      }
       const result = balanceFileYearTrialBalance(
         parsed,
         accountMap,

@@ -250,6 +250,15 @@ describe('loadBalanceFileYears', () => {
     // @ts-expect-error: partial client
     const reading = (await loadBalanceFileYears(supabase([row]), 'co1', YEARS)).get('fp0')
     expect(reading).toMatchObject({ kind: 'read', results: { current: 40_000, previous: null } })
+
+    // The same account with and without quotes was two to that import. The file
+    // read again has one, so two targets cannot both be followed.
+    const twice = (targetAccount: string) => [...mappings, { ...mappings[0], sourceAccount: '3010', targetAccount }]
+    const read = async (both: unknown[]) => (await loadBalanceFileYears(
+      // @ts-expect-error: partial client
+      supabase([{ ...row, manifest: { input: { ...row.manifest.input, mappings: both } } }]), 'co1', YEARS)).get('fp0')
+    expect(await read(twice('3010'))).toMatchObject({ kind: 'read', results: { current: 40_000 } })
+    expect(await read(twice('8999'))).toMatchObject({ kind: 'not_used', reason: expect.stringContaining('konto 3010') })
   })
 
   it("allows the import's own difference on the account the manifest names", async () => {
