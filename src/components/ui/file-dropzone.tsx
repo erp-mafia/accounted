@@ -134,7 +134,7 @@ export function FileDropzone({ onFile, onFiles, extensions, accept = extensions?
         }}
       />
       {children}
-      {refusal && <RowFailure className="mt-2">{refusal}</RowFailure>}
+      {refusal && <RowFailure className="mt-2 text-center">{refusal}</RowFailure>}
     </div>
   )
 }
