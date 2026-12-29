@@ -4,6 +4,7 @@ import OnboardingBackdrop from '@/components/onboarding/OnboardingBackdrop'
 import OnboardingJourney from '@/components/onboarding/journey/OnboardingJourney'
 import { isScbConfigured } from '@/lib/parties/scb/config'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
+import { managesByra } from '@/lib/byra/access-model'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,7 +31,7 @@ export default async function NewClientCompanyPage() {
   if (!membership) {
     redirect('/')
   }
-  if (membership.role !== 'owner' && membership.role !== 'admin') {
+  if (!managesByra(membership.teamRole)) {
     redirect('/clients')
   }
 

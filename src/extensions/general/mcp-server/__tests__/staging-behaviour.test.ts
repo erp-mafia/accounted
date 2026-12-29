@@ -814,7 +814,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_invoice_byra_time: {
     args: { through: '2026-11-30', clients: [{ client_name: 'Alfa AB' }] },
     rows: {
-      team_members: { team_id: SOME_UUID, role: 'owner', teams: { id: SOME_UUID, name: 'Byrån', kind: 'byra' } },
+      team_members: { team_id: SOME_UUID, role: 'owner', all_companies: true, teams: { id: SOME_UUID, name: 'Byrån', kind: 'byra' } },
       company_members: { role: 'owner' },
       byra_invoicing: { company_id: COMPANY_ID, default_hourly_rate: 900 },
       byra_time_entries: { user_id: USER_ID, company_id: null, client_name: 'Alfa AB', activity: 'Lön', worked_on: '2026-11-03', hours: 1, billable_hours: 1, note: null },

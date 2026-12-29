@@ -5,7 +5,8 @@
  * and the clients' own people and connections, with what the byrå limits for
  * its own connections (connection_limits; saved by ./connection-limits.ts).
  *
- * For the byrå's owners and admins: the people who manage the team. The
+ * For the byrå's owners and the admins who reach every client: the people
+ * who manage the team. The
  * reads of keys, company lists and names go through the service role,
  * because a key is readable by its own person only; every read is keyed by
  * the team's live clients or by the people who are members of them, both
@@ -27,6 +28,7 @@ import { allowlistReachesCompany, credentialActor } from '@/lib/auth/api-keys'
 import { partnerClientNames, partnerSlugOf } from '@/lib/auth/oauth-partner-clients'
 import { resolvePersonNames } from '@/lib/attribution/person-names'
 import { getByraMembership, type ClientOverview } from '@/lib/clients/fetch-client-overview'
+import { runsByra } from '@/lib/company/member-company-access'
 import { fetchCompanySettingsNames } from '@/lib/company/settings-names'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
@@ -188,7 +190,7 @@ export async function loadByraAccess(
   const team = { id: membership.teamId, name: membership.teamName }
   if (!managesByra(membership.role)) return { allowed: false, team, role: membership.role }
 
-  // The team's live clients, on the person's session (an owner or admin reaches every one).
+  // The team's live clients, on the person's session (whoever runs the byrå reaches every one).
   const companies = await fetchAllRows<{ id: string; name: string }>(({ from, to }) =>
     supabase
       .from('companies')
@@ -229,9 +231,9 @@ async function accessPicture(
   service: SupabaseClient,
   teamId: string,
   companyIds: string[],
-): Promise<{ people: AccessPerson[]; connections: AccessConnection[] }> {
+): Promise<{ people: AccessPerson[]; connections: AccessConnection[]; managers: Set<string> }> {
   const [teamRows, memberRows] = await Promise.all([
-    reader.from('team_members').select('user_id, role').eq('team_id', teamId),
+    reader.from('team_members').select('user_id, role, all_companies').eq('team_id', teamId),
     readInSlices<{ company_id: string; user_id: string; role: string }>(companyIds, async (slice) => ({
       data: await fetchAllRows<{ id: string; company_id: string; user_id: string; role: string }>(({ from, to }) =>
         reader.from('company_members').select('id, company_id, user_id, role').in('company_id', slice).order('id', { ascending: true }).range(from, to),
@@ -242,7 +244,8 @@ async function accessPicture(
   if (teamRows.error) throw teamRows.error
   if (memberRows.error) throw memberRows.error
 
-  const teamRole = new Map(((teamRows.data ?? []) as Array<{ user_id: string; role: string }>).map((m) => [m.user_id, m.role]))
+  const team = (teamRows.data ?? []) as Array<{ user_id: string; role: string; all_companies: boolean | null }>
+  const teamRole = new Map(team.map((m) => [m.user_id, m.role]))
   // Which clients each person is a member of, and their role at each.
   const memberOf = new Map<string, string[]>()
   const companyRole = new Map<string, string>()
@@ -383,7 +386,9 @@ async function accessPicture(
     })
   }
 
-  return { people, connections }
+  // The team's people who run the byrå, and so may open Åtkomst.
+  const managers = new Set(team.filter(runsByra).map((m) => m.user_id))
+  return { people, connections, managers }
 }
 
 /** Åtkomst filtered to one client: where a byrå's owner or admin sees who reaches it. */
@@ -396,7 +401,7 @@ export interface ByraReach {
   teamName: string
   /** The byrå's own connections (agents, API keys, service accounts) that reach the company. */
   connections: number
-  /** Whether the person asking manages the byrå (owner or admin), and so may open its Åtkomst. */
+  /** Whether the person asking runs the byrå (runsByra), and so may open its Åtkomst. */
   viewerManagesByra: boolean
 }
 
@@ -419,12 +424,11 @@ export async function byraConnectionsReaching(service: SupabaseClient, companyId
   const byra = team as { id: string; name: string | null; kind: string } | null
   if (!byra || byra.kind !== 'byra') return null
 
-  const { people, connections } = await accessPicture(service, service, byra.id, [companyId])
-  const viewer = people.find((p) => p.userId === viewerId && p.side === 'byra')
+  const { connections, managers } = await accessPicture(service, service, byra.id, [companyId])
   return {
     teamId: byra.id,
     teamName: byra.name ?? '',
     connections: connections.filter((c) => c.side === 'byra' && c.companyIds.includes(companyId)).length,
-    viewerManagesByra: !!viewer && managesByra(viewer.role as ClientOverview['role']),
+    viewerManagesByra: managers.has(viewerId),
   }
 }

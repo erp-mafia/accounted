@@ -7412,7 +7412,7 @@ export const tools: McpTool[] = [
               teamIds.set(row.id, row.team_id)
             }
             const clientCount = teamRowsError ? null : companyIds.filter((id) => teamIds.get(id) === byra.teamId).length
-            team = { team_id: byra.teamId, name: byra.teamName, role: byra.role, client_count: clientCount }
+            team = { team_id: byra.teamId, name: byra.teamName, role: byra.teamRole, client_count: clientCount }
           }
         } catch (error) {
           log.warn('gnubok_list_companies team lookup failed', {

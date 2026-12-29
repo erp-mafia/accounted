@@ -1,6 +1,7 @@
 import { createServiceClient } from '@/lib/supabase/server'
 import { NextResponse, type NextRequest } from 'next/server'
 import { requireAuth } from '@/lib/auth/require-auth'
+import { filterReachedCompanyIds, runsByra } from '@/lib/company/member-company-access'
 import { reissueInvitation } from '@/lib/company/reissue-invitation'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
@@ -19,13 +20,16 @@ interface InviteRow {
   email: string
   role: string
   status: string
+  company_ids: string[] | null
   teams: { kind: string } | null
 }
 
 /**
  * Shared gate chain for acting on an existing invitation: it must exist, its
  * team must be kind='byra' (personal-team invitations are frozen surface),
- * and the caller must be owner/admin of that team. Returns the invitation row
+ * and the caller must be owner/admin of that team. An admin limited to chosen
+ * companies handles only invitations to companies they reach; any other is
+ * not found for them, as it is not in their list. Returns the invitation row
  * or the error response to bubble.
  */
 async function loadInviteForManagement(
@@ -35,7 +39,7 @@ async function loadInviteForManagement(
 ): Promise<{ invite: InviteRow } | { response: NextResponse }> {
   const { data: invitation } = await serviceClient
     .from('team_invitations')
-    .select('id, team_id, email, role, status, teams:team_id(kind)')
+    .select('id, team_id, email, role, status, company_ids, teams:team_id(kind)')
     .eq('id', inviteId)
     .maybeSingle()
 
@@ -53,14 +57,22 @@ async function loadInviteForManagement(
   // Role gate: the caller must be owner/admin of the invitation's team.
   const { data: membership } = await serviceClient
     .from('team_members')
-    .select('role')
+    .select('role, all_companies')
     .eq('team_id', invite.team_id)
     .eq('user_id', userId)
     .maybeSingle()
 
-  const callerRole = (membership as { role: string } | null)?.role
-  if (!callerRole || !['owner', 'admin'].includes(callerRole)) {
+  const caller = membership as { role: string; all_companies: boolean | null } | null
+  if (!caller || !['owner', 'admin'].includes(caller.role)) {
     return { response: NextResponse.json({ error: 'Behörighet saknas.' }, { status: 403 }) }
+  }
+
+  if (!runsByra(caller)) {
+    const granted = invite.company_ids ?? []
+    const reached = await filterReachedCompanyIds(serviceClient, userId, granted)
+    if (granted.length === 0 || reached.length !== granted.length) {
+      return { response: NextResponse.json({ error: 'Inbjudan hittades inte.' }, { status: 404 }) }
+    }
   }
 
   return { invite }

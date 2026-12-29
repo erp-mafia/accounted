@@ -30,6 +30,7 @@ import { flagEnabled } from '@/lib/env/public-flags'
 import { resolveDormantCompanyIds } from '@/lib/company/active-company'
 import { getExtensionNavItems } from '@/lib/extensions/sectors'
 import { CompanyProvider, type ByraTeamRef } from '@/contexts/CompanyContext'
+import { runsByra } from '@/lib/company/member-company-access'
 import { ReferenceDataSeed } from '@/components/providers/ReferenceDataSeed'
 import { FiscalScopeProvider } from '@/components/providers/FiscalScopeProvider'
 import { AllMessagesProvider } from '@/components/providers/AllMessagesProvider'
@@ -261,14 +262,14 @@ export default async function DashboardLayout({
   const membershipRows = teamMemberships
   const byraMembership = membershipRows.find((m) => m.teams?.kind === 'byra') ?? null
   // Byrå team membership gates the cockpit ("Klienter" nav + /clients).
+  const byraTeamRole =
+    byraMembership?.role === 'owner' || byraMembership?.role === 'admin' ? byraMembership.role : 'member'
   const byraTeam: ByraTeamRef | null = byraMembership?.teams
     ? {
         id: byraMembership.teams.id,
         name: byraMembership.teams.name,
-        role:
-          byraMembership.role === 'owner' || byraMembership.role === 'admin'
-            ? byraMembership.role
-            : 'member',
+        role: runsByra(byraMembership) ? byraTeamRole : 'member',
+        teamRole: byraTeamRole,
       }
     : null
   // Legacy single-team fields: the byrå team when present (the one consumers

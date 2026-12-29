@@ -3,7 +3,9 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
   ChosenCompanyIdsSchema,
+  filterReachedCompanyIds,
   filterTeamClientCompanyIds,
+  runsByra,
 } from '../member-company-access'
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
@@ -13,6 +15,19 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0
 
 beforeEach(() => {
   reset()
+})
+
+describe('runsByra', () => {
+  it('is an owner, or an admin who reaches every client company', () => {
+    expect(runsByra({ role: 'owner', all_companies: true })).toBe(true)
+    expect(runsByra({ role: 'admin', all_companies: true })).toBe(true)
+    expect(runsByra({ role: 'admin', all_companies: false })).toBe(false)
+    expect(runsByra({ role: 'member', all_companies: true })).toBe(false)
+  })
+
+  it('takes an unknown reach as limited', () => {
+    expect(runsByra({ role: 'admin', all_companies: null })).toBe(false)
+  })
 })
 
 describe('ChosenCompanyIdsSchema', () => {
@@ -47,5 +62,18 @@ describe('filterTeamClientCompanyIds', () => {
   it('throws on a read error instead of reporting the ids as foreign', async () => {
     enqueue({ error: { message: 'boom' } })
     await expect(filterTeamClientCompanyIds(client, 'team-1', [uuid(1)])).rejects.toBeTruthy()
+  })
+})
+
+describe('filterReachedCompanyIds', () => {
+  it('keeps only the companies the person is a member of, in input order', async () => {
+    enqueue({ data: [{ company_id: uuid(3) }, { company_id: uuid(1) }] })
+    await expect(filterReachedCompanyIds(client, 'user-1', [uuid(1), uuid(2), uuid(3)])).resolves.toEqual([uuid(1), uuid(3)])
+    expect(findCalls('company_members', 'eq')).toContainEqual(['user_id', 'user-1'])
+  })
+
+  it('throws on a read error instead of reporting no company', async () => {
+    enqueue({ error: { message: 'boom' } })
+    await expect(filterReachedCompanyIds(client, 'user-1', [uuid(1)])).rejects.toBeTruthy()
   })
 })

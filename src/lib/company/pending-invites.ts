@@ -347,8 +347,8 @@ export async function acceptPendingTeamInviteByToken(
     // Invitations never mint team owners (the invite route's schema forbids it;
     // re-checked here against hand-edited rows).
     const memberRole = invite.role === 'admin' ? 'admin' : 'member'
-    // Chosen companies apply to members only (owners and admins always have
-    // every company); NULL means all, as before.
+    // Chosen companies apply to member invitations only (an admin is invited to
+    // every company, and an owner limits them later); NULL means all, as before.
     const chosenIds =
       memberRole === 'member' && invite.company_ids && invite.company_ids.length > 0
         ? invite.company_ids

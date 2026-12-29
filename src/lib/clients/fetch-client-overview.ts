@@ -23,6 +23,7 @@
  */
 
 import { chunk as chunked } from '@/lib/utils'
+import { runsByra } from '@/lib/company/member-company-access'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -42,10 +43,30 @@ import {
   type DeadlineRowInput,
 } from '@/lib/clients/aggregate'
 
+export type ByraRole = 'owner' | 'admin' | 'member'
+
+export interface ByraMembership {
+  teamId: string
+  teamName: string
+  /**
+   * What the person is in everything that spans the byrå's clients: an admin
+   * limited to chosen clients is a member there (runsByra). The one to ask
+   * unless the matter is a client the person reaches, or a new one.
+   */
+  role: ByraRole
+  /**
+   * The role as the team has it, limited or not. For what concerns one client
+   * the person reaches, and for bringing in a new one.
+   */
+  teamRole: ByraRole
+}
+
 export interface ClientOverview {
   team: { id: string; name: string }
-  /** The caller's role in the byrå team: gates the create action (WL-15). */
-  role: 'owner' | 'admin' | 'member'
+  /** The caller's role in what spans the byrå's clients (ByraMembership.role). */
+  role: ByraRole
+  /** The caller's role as the team has it: gates the create action (WL-15). */
+  teamRole: ByraRole
   clients: ClientOverviewRow[]
 }
 
@@ -85,6 +106,7 @@ const log = createLogger('clients/fetch-client-overview')
 interface ByraMembershipRow {
   team_id: string
   role: string
+  all_companies: boolean | null
   teams: { id: string; name: string; kind: string } | null
 }
 
@@ -100,10 +122,10 @@ interface ByraMembershipRow {
 export async function getByraMembership(
   supabase: SupabaseClient,
   userId: string,
-): Promise<{ teamId: string; teamName: string; role: ClientOverview['role'] } | null> {
+): Promise<ByraMembership | null> {
   const { data, error } = await supabase
     .from('team_members')
-    .select('team_id, role, teams:team_id!inner(id, name, kind, created_at)')
+    .select('team_id, role, all_companies, teams:team_id!inner(id, name, kind, created_at)')
     .eq('user_id', userId)
     .eq('teams.kind', 'byra')
     .order('created_at', { ascending: true })
@@ -115,11 +137,12 @@ export async function getByraMembership(
   if (!data || data.length === 0) return null
 
   const row = data[0] as unknown as ByraMembershipRow
-  const role = row.role === 'owner' || row.role === 'admin' ? row.role : 'member'
+  const teamRole = row.role === 'owner' || row.role === 'admin' ? row.role : 'member'
   return {
     teamId: row.team_id,
     teamName: row.teams?.name ?? '',
-    role,
+    role: runsByra(row) ? teamRole : 'member',
+    teamRole,
   }
 }
 
@@ -153,6 +176,7 @@ export async function fetchClientOverview(
     return {
       team: { id: membership.teamId, name: membership.teamName },
       role: membership.role,
+      teamRole: membership.teamRole,
       clients: [],
     }
   }
@@ -160,6 +184,7 @@ export async function fetchClientOverview(
   return {
     team: { id: membership.teamId, name: membership.teamName },
     role: membership.role,
+    teamRole: membership.teamRole,
     clients: await fetchOverviewRowsForCompanies(supabase, companies, { includeBankSwitch: true, includeAttest: options.includeAttest }),
   }
 }

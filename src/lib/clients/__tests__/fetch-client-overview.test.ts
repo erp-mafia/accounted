@@ -116,7 +116,20 @@ describe('getByraMembership', () => {
     db.setTable('team_members', {
       data: [{ team_id: 't-1', role: 'accountant', teams: { id: 't-1', name: 'Siffra', kind: 'byra' } }],
     })
-    await expect(getByraMembership(supabase, 'u-1')).resolves.toEqual({ teamId: 't-1', teamName: 'Siffra', role: 'member' })
+    await expect(getByraMembership(supabase, 'u-1')).resolves.toEqual({ teamId: 't-1', teamName: 'Siffra', role: 'member', teamRole: 'member' })
+  })
+
+  it('makes an admin limited to chosen clients a member in what spans the byrå', async () => {
+    const roles = async (row: Record<string, unknown>) => {
+      db.setTable('team_members', { data: [{ team_id: 't-1', ...row, teams: { id: 't-1', name: 'Siffra', kind: 'byra' } }] })
+      const membership = await getByraMembership(supabase, 'u-1')
+      return [membership?.role, membership?.teamRole]
+    }
+    await expect(roles({ role: 'owner', all_companies: true })).resolves.toEqual(['owner', 'owner'])
+    await expect(roles({ role: 'admin', all_companies: true })).resolves.toEqual(['admin', 'admin'])
+    await expect(roles({ role: 'admin', all_companies: false })).resolves.toEqual(['member', 'admin'])
+    // A row that does not say is not taken for every client.
+    await expect(roles({ role: 'admin' })).resolves.toEqual(['member', 'admin'])
   })
 
   it('returns null for a user on no byrå team', async () => {

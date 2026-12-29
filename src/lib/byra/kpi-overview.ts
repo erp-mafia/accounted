@@ -72,6 +72,7 @@ export interface ByraKpiClientRow {
 export interface ByraKpiOverview {
   team: { id: string; name: string }
   role: ClientOverview['role']
+  teamRole: ClientOverview['teamRole']
   preset: KpiPeriodPreset
   range: KpiRange
   /** Full roster for the company filter chips (unfiltered). */
@@ -214,6 +215,7 @@ export async function fetchByraKpiOverview(
   const base: ByraKpiOverview = {
     team: overview.team,
     role: overview.role,
+    teamRole: overview.teamRole,
     preset,
     range,
     allClients: roster.map((c) => ({ companyId: c.companyId, name: c.name })),

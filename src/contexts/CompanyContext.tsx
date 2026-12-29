@@ -11,7 +11,10 @@ import { inboxHref } from '@/lib/inkorg/flag'
 export interface ByraTeamRef {
   id: string
   name: string
+  /** The person's role in what spans the byrå's clients: an admin limited to chosen clients is a member there. */
   role: 'owner' | 'admin' | 'member'
+  /** The role as the team has it: for a client the person reaches, and for a new one. */
+  teamRole: 'owner' | 'admin' | 'member'
   /**
    * Where "Tillbaka till klienter" points: '/clients' when the current host
    * is the byrå cockpit's home domain, else an absolute URL to that home
