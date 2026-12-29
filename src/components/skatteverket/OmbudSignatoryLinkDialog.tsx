@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import {
@@ -91,6 +91,7 @@ function OmbudSignatoryLinkDialogInner({ onClose }: { onClose: (changed: boolean
   const [error, setError] = useState<string | null>(null)
   const [issued, setIssued] = useState<Issued | null>(null)
   const [asked, setAsked] = useState(false)
+  const sending = useRef(false)
 
   const address = email.trim()
   const addressValid = address === '' || EMAIL_PATTERN.test(address)
@@ -119,7 +120,12 @@ function OmbudSignatoryLinkDialogInner({ onClose }: { onClose: (changed: boolean
   }
 
   async function send() {
+    // The second click of a double click, before the button is locked: the
+    // server would refuse it, and that answer would stand beside the first.
+    if (sending.current) return
+    sending.current = true
     const link = await run(() => mailOmbudLink(address, errorLocale, t('mail_no_answer')))
+    sending.current = false
     setAsked(true)
     if (link.ok) setIssued(link)
     else setError(link.error)
@@ -239,7 +245,7 @@ function OmbudSignatoryLinkDialogInner({ onClose }: { onClose: (changed: boolean
           <form className="space-y-4" onSubmit={submitAddress}>
             {canMail && (
               <label className="block space-y-2 text-[13px]">
-                <span className="text-muted-foreground">{t('email_label')}</span>
+                <span className="block text-muted-foreground">{t('email_label')}</span>
                 <Input
                   type="email"
                   autoComplete="off"
