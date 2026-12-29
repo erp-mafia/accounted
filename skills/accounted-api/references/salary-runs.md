@@ -1112,6 +1112,7 @@ Adds one tax-free expense_reimbursement line to the employee's payslip on a draf
 - No open claims returns 404 SALARY_RUN_NO_OPEN_EXPENSE_CLAIMS; a claim that lands on another payslip concurrently returns 409 EXPENSE_CLAIM_ALREADY_ON_PAYSLIP.
 - Adds all open claims of the employee at once; remove a line you do not want with DELETE /salary-runs/{id}/lines/{lineId}.
 - Where the company attests utlägg (Inställningar > Attest), a claim that waits for its attest is left off and counted in awaiting_attest_count; when every open claim waits, 409 SALARY_RUN_EXPENSE_CLAIMS_AWAIT_ATTEST.
+- An open claim whose own verifikat is reversed returns 404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND with details.claim_id, and nothing is added: nothing is owed on it, so remove the claim first.
 - Run POST /salary-runs/{id}/calculate afterwards so the totals include the lines.
 - The claims keep status registered until the run is booked. Until then GET /expense-claims names this run in their salary_run_id: they are paid with the salary and are no payout to make.
 
