@@ -608,7 +608,14 @@ function failUnlessBookkeepingError(err: unknown, status: number): ExecutorResul
 function postedThenFailed(err: unknown): PartialCommitError | null {
   if (!(err instanceof BookkeepingDatabaseError) || !err.postedEntryId) return null
   const { message_sv, message_en } = getErrorEntry(err.code)!
-  return new PartialCommitError(message_sv, { journal_entry_id: err.postedEntryId }, err, message_en)
+  // The voucher in the sentence, when the error knows it: the id says nothing to a person.
+  const error = { code: err.code, message: message_sv, message_en, details: { voucher: err.postedVoucher } }
+  return new PartialCommitError(
+    getErrorMessage({ error }),
+    { journal_entry_id: err.postedEntryId },
+    err,
+    getErrorMessage({ error }, { locale: 'en' }),
+  )
 }
 
 /**

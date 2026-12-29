@@ -10358,8 +10358,8 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   VACATION_CLOSE_ADJUSTMENT_FAILED: {
     httpStatus: 500,
-    message_sv: 'Semestersaldona fördes över till nästa år, men justeringen kunde inte bokföras. Bokför justeringen manuellt från rapporten.',
-    message_en: 'Vacation balances rolled but the adjustment entry failed to book. Book the adjustment manually from the report.',
+    message_sv: 'Semestersaldona fördes över till nästa år, men justeringen kunde inte bokföras. Kontrollera att den inte redan finns bland verifikationerna och bokför den annars manuellt från rapporten.',
+    message_en: 'Vacation balances rolled but the adjustment entry failed to book. Check that it is not already among the vouchers, and otherwise book it manually from the report.',
   },
   // Not a lookup miss: the ledger row is seeded lazily (the first booked run
   // or the vacation year close), so before that there is no balance to read.

@@ -914,12 +914,23 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       const booked = typeof structured.code === 'string' ? bankRowAlreadyBookedMessages(structured.code, structured.details) : null
       if (booked) return locale === 'en' ? booked.message_en : booked.message_sv
 
-      // A verifikat that stands unlinked, or the payment already on the
-      // invoice: the sentence is about that verifikat, so it names which,
-      // unless the route already did.
-      if (structured.code === 'VOUCHER_POSTED_NOT_LINKED' || structured.code === 'PAYMENT_ALREADY_RECORDED') {
-        const voucher = (structured.details as { voucher?: unknown } | undefined)?.voucher
-        const sentence = locale === 'en' ? structured.message_en : structured.message
+      // A verifikat that stands unlinked, one that was posted before something
+      // after it failed, or the payment already on the invoice: the sentence
+      // is about that verifikat, so it names which, unless the route already
+      // did.
+      if (
+        structured.code === 'VOUCHER_POSTED_NOT_LINKED' ||
+        structured.code === 'VOUCHER_POSTED_THEN_FAILED' ||
+        structured.code === 'PAYMENT_ALREADY_RECORDED'
+      ) {
+        // postedVoucher: the engine's error itself, spread into details above.
+        const named = structured.details as { voucher?: unknown; postedVoucher?: unknown } | undefined
+        const voucher = named?.voucher ?? named?.postedVoucher
+        // The engine's error has its own English as the message: the sentence
+        // is the registry's, or the server's until the registry is here.
+        const entry = structured.code === 'VOUCHER_POSTED_THEN_FAILED' ? getErrorEntry(structured.code) : undefined
+        const sentence =
+          locale === 'en' ? (entry?.message_en ?? structured.message_en) : (entry?.message_sv ?? structured.message)
         if (typeof voucher === 'string' && typeof sentence === 'string' && !sentence.includes(voucher)) {
           return locale === 'en' ? `${sentence} The voucher is ${voucher}.` : `${sentence} Verifikationen är ${voucher}.`
         }
