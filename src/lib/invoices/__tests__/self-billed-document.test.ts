@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { SELF_BILLED_DOCUMENT_RULE, selfBilledDocumentVoucherId, selfBilledRegistrationVoucherId } from '../self-billed-document'
+import {
+  SELF_BILLED_DOCUMENT_RULE,
+  selfBilledDocumentShown,
+  selfBilledDocumentVoucherId,
+  selfBilledRegistrationVoucherId,
+} from '../self-billed-document'
 
 const REGISTRATION = '55555555-5555-4555-8555-555555555555'
 const standing = { is_self_billed: true, document_type: 'invoice', status: 'sent', journal_entry_id: REGISTRATION }
@@ -55,5 +60,25 @@ describe('selfBilledRegistrationVoucherId', () => {
     expect(selfBilledRegistrationVoucherId({ ...standing, is_self_billed: false })).toBeNull()
     expect(selfBilledRegistrationVoucherId({ ...standing, document_type: 'quote' })).toBeNull()
     expect(selfBilledRegistrationVoucherId({ ...standing, journal_entry_id: null })).toBeNull()
+  })
+})
+
+describe('selfBilledDocumentShown', () => {
+  const onVoucher = { document_id: 'invoice', on_registration_voucher: true }
+  const linked = { document_id: 'wholesaler', on_registration_voucher: false }
+
+  it('is the first file on the registration verifikat, whatever else is linked', () => {
+    const later = { document_id: 'page-2', on_registration_voucher: true }
+    expect(selfBilledDocumentShown([onVoucher, later, linked])).toBe(onVoucher)
+    expect(selfBilledDocumentShown([linked, onVoucher])).toBe(onVoucher)
+  })
+
+  it('is the only linked file while no verifikat holds one (kontantmetoden)', () => {
+    expect(selfBilledDocumentShown([linked])).toBe(linked)
+  })
+
+  it('is none where nothing says which file is the invoice, or there is no file', () => {
+    expect(selfBilledDocumentShown([linked, { ...linked, document_id: 'other' }])).toBeNull()
+    expect(selfBilledDocumentShown([])).toBeNull()
   })
 })

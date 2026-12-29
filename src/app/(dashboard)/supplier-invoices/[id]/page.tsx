@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DetailSection, DefRow } from '@/components/ui/detail-section'
-import { FocusDocumentPreview, useDocumentMeta } from '@/components/inkorg/FocusDocumentPreview'
+import { ReceivedInvoiceDocument } from '@/components/invoices/ReceivedInvoiceDocument'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import {
   DropdownMenu,
@@ -197,29 +197,6 @@ function InlineAccountCell({
         </CategoryPopover>
       )}
     </>
-  )
-}
-
-/**
- * The supplier's document in the page, as the file itself (V7 Inköp: an
- * external document is shown, never redrawn), with the way to open it in
- * full size under it. The same preview the inbox uses.
- */
-function SupplierInvoiceDocument({ documentId, openLabel }: { documentId: string; openLabel: string }) {
-  const [generation, setGeneration] = useState(0)
-  const { meta, state } = useDocumentMeta(documentId, generation)
-  return (
-    <div className="overflow-hidden rounded-lg bg-control shadow-raised">
-      <FocusDocumentPreview
-        meta={meta}
-        state={state}
-        onRetry={() => setGeneration((n) => n + 1)}
-        className="h-[70vh] min-h-[420px]"
-      />
-      <div className="flex items-center justify-end border-t-hairline px-3 py-2">
-        <DocumentViewButton documentId={documentId} label={openLabel} />
-      </div>
-    </div>
   )
 }
 
@@ -1465,7 +1442,7 @@ export default function SupplierInvoiceDetailPage() {
           {/* The supplier's own document, shown as the file itself: also when
               it sits on the registration verifikat alone. */}
           {underlagDocumentId && (
-            <SupplierInvoiceDocument documentId={underlagDocumentId} openLabel={t('view_document')} />
+            <ReceivedInvoiceDocument documentId={underlagDocumentId} openLabel={t('view_document')} />
           )}
 
           {/* All of the invoice's underlag, the pages after the first among

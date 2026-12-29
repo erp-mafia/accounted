@@ -389,6 +389,8 @@ function InvoicePreview({ data, selfBilled = false }: { data: Record<string, unk
       {selfBilled && typeof data.posts_on_approval === 'boolean' && (
         <p className="text-muted-foreground">
           {t(data.posts_on_approval ? 'preview_self_billed_posts' : 'preview_self_billed_cash')}
+          {isUuid(data.document_id) &&
+            ` ${t(data.posts_on_approval ? 'preview_self_billed_document_posts' : 'preview_self_billed_document_cash')}`}
         </p>
       )}
       <div className={cn(!template && 'border-t-hairline pt-2')}>

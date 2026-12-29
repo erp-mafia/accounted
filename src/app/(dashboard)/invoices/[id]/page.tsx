@@ -3526,6 +3526,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             <InvoiceUnderlagSection
               invoiceId={invoice.id}
               canWrite={canWrite}
+              selfBilled={isSelfBilled}
               selfBilledVoucher={selfBilledDocumentVoucherId(invoice, { creditNoteStands: creditNote !== null }) !== null}
             />
           )}

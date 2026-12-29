@@ -35,6 +35,7 @@ const SELF_BILLED = { id: INVOICE, invoice_number: null, is_self_billed: true, d
 const onVoucher = (id: string, fileName: string, over: Record<string, unknown> = {}) => ({
   id,
   original_id: null,
+  is_current_version: true,
   ...underlagRow(id, fileName, { series: 'B', number: 19 }).document,
   journal_entry_id: VOUCHER,
   ...over,
@@ -117,11 +118,10 @@ describe('invoice underlag', () => {
             ],
           },
         })
-        // The company's own, the version that counts, its link not struck.
+        // The company's own, its link not struck.
         const filters = mock.calls.filter((c) => c.table === 'document_attachments').map((c) => [c.method, ...c.args])
         expect(filters).toContainEqual(['eq', 'company_id', COMPANY])
         expect(filters).toContainEqual(['eq', 'journal_entry_id', VOUCHER])
-        expect(filters).toContainEqual(['eq', 'is_current_version', true])
         expect(filters).toContainEqual(['is', 'link_struck_at', null])
       })
 
@@ -147,11 +147,27 @@ describe('invoice underlag', () => {
       it('a file replaced on the verifikat is listed as the version that counts, once', async () => {
         mock.enqueue({ data: SELF_BILLED })
         mock.enqueue({ data: [underlagRow(DOC_A, 'v1.pdf', { series: 'B', number: 19 })] })
-        mock.enqueue({ data: [onVoucher(DOC_B, 'v2.pdf', { original_id: DOC_A })] })
+        mock.enqueue({ data: [onVoucher(DOC_A, 'v1.pdf', { is_current_version: false }), onVoucher(DOC_B, 'v2.pdf', { original_id: DOC_A })] })
 
         const outcome = await listInvoiceUnderlag(ctx, INVOICE)
 
         expect((outcome as { data: { underlag: Array<{ document_id: string }> } }).data.underlag.map((u) => u.document_id)).toEqual([DOC_B])
+      })
+
+      it('a replaced file keeps its place before one added in between: the first is shown as the invoice', async () => {
+        mock.enqueue({ data: SELF_BILLED })
+        mock.enqueue({ data: [] })
+        mock.enqueue({
+          data: [
+            onVoucher(DOC_A, 'v1.pdf', { is_current_version: false }),
+            onVoucher('attachment', 'bilaga.pdf'),
+            onVoucher(DOC_B, 'v2.pdf', { original_id: DOC_A }),
+          ],
+        })
+
+        const outcome = await listInvoiceUnderlag(ctx, INVOICE)
+
+        expect((outcome as { data: { underlag: Array<{ document_id: string }> } }).data.underlag.map((u) => u.document_id)).toEqual([DOC_B, 'attachment'])
       })
 
       it('an ordinary invoice reads no verifikat: its file there is the invoice itself', async () => {
