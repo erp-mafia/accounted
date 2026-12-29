@@ -4,6 +4,7 @@ import { issuedInvoiceCopiesAmong } from '@/lib/documents/issued-invoice-copy'
 import { searchUnlinkedDocumentIds } from '@/lib/documents/read/search'
 import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
 import { dbError } from '@/lib/errors/db-error'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { documentsHeldByOpenExpenseReports } from '@/lib/documents/expense-report-hold'
 import { isInboxItemTaken, type StageFields } from '@/lib/documents/inbox-item-state'
@@ -19,7 +20,9 @@ import { isInboxItemTaken, type StageFields } from '@/lib/documents/inbox-item-s
  * row, a supplier invoice, an utlägg, a spend expense, an employee's open
  * expense report, a signed stock count or a matched or booked inbox item holds
  * is left out: linked here, it would be missing from the verifikat its own
- * record books later. So is the PDF of an invoice the company issued, sent
+ * record books later. So is a document that a proposal waiting for approval
+ * names: approving a customer loss posts its verifikat, and evidence linked
+ * elsewhere meanwhile would be missing from it. So is the PDF of an invoice the company issued, sent
  * from Accounted or imported from the previous system
  * (lib/documents/issued-invoice-copy.ts): under kontantmetoden it waits on no
  * verifikat until the payment is booked (anchorCustomerInvoiceDocument). And
@@ -96,13 +99,35 @@ interface HolderRow {
   document_id: string | null
 }
 
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
+
+/**
+ * Every id a proposal waiting for approval names. Read off the whole of its
+ * params, not field by field: each operation names its documents its own way
+ * (document_id, evidence_document_id, attachment_document_ids, links), and a
+ * field forgotten here would offer a document the approval needs. A failed
+ * read throws (fetchAllRows).
+ */
+async function idsNamedByWaitingProposals(supabase: SupabaseClient, companyId: string): Promise<Set<string>> {
+  const proposals = await fetchAllRows<{ id: string; params: unknown }>((range) =>
+    supabase
+      .from('pending_operations')
+      .select('id, params')
+      .eq('company_id', companyId)
+      .in('status', ['pending', 'committing'])
+      .order('id', { ascending: true })
+      .range(range.from, range.to),
+  )
+  return new Set(proposals.flatMap((proposal) => JSON.stringify(proposal.params ?? null).toLowerCase().match(UUID) ?? []))
+}
+
 /** Which of the documents another record holds as its own underlag. */
 async function documentsHeldElsewhere(
   supabase: SupabaseClient,
   companyId: string,
   documentIds: readonly string[],
 ): Promise<Set<string>> {
-  const [transactions, supplierInvoices, expenseClaims, spendItems, stockCounts, inboxItems, expenseReports, issuedCopies] = await Promise.all([
+  const [transactions, supplierInvoices, expenseClaims, spendItems, stockCounts, inboxItems, expenseReports, issuedCopies, proposed] = await Promise.all([
     readInSlices<HolderRow>(documentIds, (ids) =>
       supabase.from('transactions').select('document_id').eq('company_id', companyId).in('document_id', ids),
     ),
@@ -131,6 +156,7 @@ async function documentsHeldElsewhere(
     })),
     // On the service role: a member's own session sees only the deliveries they made themselves.
     issuedInvoiceCopiesAmong(createServiceClientNoCookies(), companyId, documentIds),
+    idsNamedByWaitingProposals(supabase, companyId),
   ])
   for (const read of [transactions, supplierInvoices, expenseClaims, spendItems, stockCounts, inboxItems, expenseReports]) {
     if (read.error) throw dbError(read.error, 'loose documents: holder read failed')
@@ -147,5 +173,6 @@ async function documentsHeldElsewhere(
     ...stockCounts.data.map((count) => count.signed_document_id),
     ...expenseReports.data,
     ...issuedCopies,
+    ...proposed,
   ])
 }

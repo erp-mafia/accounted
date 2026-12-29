@@ -110,6 +110,25 @@ describe('GET /api/arkiv/documents?loose=true', () => {
     expect(unmodelled).toEqual([])
   })
 
+  it('leaves out what a proposal waiting for approval names, in whichever field: approved, its verifikat needs it', async () => {
+    const proposal = (n: number, status: string, params: Row, company_id = COMPANY): Row => ({ id: uuid(n, 'ffffffff'), company_id, status, params })
+    const { unmodelled } = useGateway({
+      document_attachments: Array.from({ length: 7 }, (_, i) => attachment(i + 1)),
+      pending_operations: [
+        proposal(1, 'pending', { kind: 'confirmed', evidence_document_id: doc(1) }),
+        proposal(2, 'committing', { links: [{ document_id: doc(2), journal_entry_id: entry(1) }] }),
+        proposal(3, 'pending', { attachment_document_ids: [doc(3).toUpperCase()] }),
+        // Decided, another company's, and one that carries nothing: they hold no document here.
+        proposal(4, 'rejected', { document_id: doc(4) }),
+        proposal(5, 'committed', { document_id: doc(5) }),
+        proposal(6, 'pending', { document_id: doc(6) }, OTHER_COMPANY),
+        { id: uuid(7, 'ffffffff'), company_id: COMPANY, status: 'pending', params: null },
+      ],
+    })
+    expect(await call('?loose=true')).toEqual({ status: 200, ids: [doc(7), doc(6), doc(5), doc(4)] })
+    expect(unmodelled).toEqual([])
+  })
+
   it('leaves out what Accounted archived itself: the PDF of a sent invoice waits for the payment verifikat', async () => {
     const { unmodelled } = useGateway({
       document_attachments: [
@@ -189,6 +208,7 @@ describe('GET /api/arkiv/documents?loose=true', () => {
     'employee_expense_reports',
     'invoice_inbox_items',
     'invoice_deliveries',
+    'pending_operations',
   ])(
     'answers an error, never a held document as free, when %s cannot be read',
     async (table) => {
