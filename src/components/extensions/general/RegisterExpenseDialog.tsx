@@ -390,9 +390,15 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
 
   // The receipt's own toolbar comes before the form, and Radix would open on
   // it: the focus starts in the first field instead, as it does without a
-  // receipt. Not on a touch screen, where the keyboard would cover the receipt.
-  function focusFirstField(event: Event) {
-    if (!item.document_id || window.matchMedia('(pointer: coarse)').matches) return
+  // receipt. On a touch screen the dialog itself takes it, because a focused
+  // field raises the keyboard over the receipt.
+  function chooseOpeningFocus(event: Event) {
+    if (!item.document_id) return
+    if (window.matchMedia('(pointer: coarse)').matches) {
+      event.preventDefault()
+      if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true })
+      return
+    }
     const field = formRef.current?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')
     if (!field) return
     event.preventDefault()
@@ -402,7 +408,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
 
   return (
     <Dialog open={open} onOpenChange={(next) => !isSubmitting && onOpenChange(next)}>
-      <DialogContent size={item.document_id ? 'document' : 'form'} onOpenAutoFocus={focusFirstField}>
+      <DialogContent size={item.document_id ? 'document' : 'form'} onOpenAutoFocus={chooseOpeningFocus}>
         <DialogHeader>
           <DialogTitle>{reportId ? tReport('approve_dialog_title') : t('expense_dialog_title')}</DialogTitle>
           <DialogDescription>
