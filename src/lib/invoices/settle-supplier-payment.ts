@@ -23,7 +23,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { planSupplierPayment } from '@/lib/invoices/apply-supplier-payment'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
-import { findDuplicatePaymentCandidatesForSupplierInvoice } from '@/lib/invoices/duplicate-payment-candidates'
+import { findDuplicatePaymentCandidatesForSupplierInvoice, type DuplicatePaymentCandidate } from '@/lib/invoices/duplicate-payment-candidates'
 import {
   recordSamePaymentOverride,
   recordSupplierInvoiceDuplicateGuardBypass,
@@ -113,6 +113,14 @@ export interface SupplierSettlementInput {
   expectedJournalEntryId?: string
   /** Only the rows are shown, nothing is booked: neither question a person can answer is asked. */
   rowsOnly?: boolean
+  /**
+   * An agent's proposal, at its staging and at its approval
+   * (mark-supplier-invoice-paid.ts). It always asks for the same payment: the
+   * proposal pins its amount, so the approval would. It asks about bank rows
+   * for a part payment too, which nobody typed into a dialog, and still reads
+   * the rows that `force` overrides, for the person who approves.
+   */
+  proposal?: true
 }
 
 /** A mark-paid request body (MarkSupplierInvoicePaidSchema) as settlement input. */
@@ -156,6 +164,8 @@ export interface SupplierSettlementPlan {
   linesPeriodId: string | null
   /** The duplicate guard applied and the caller overrode it: the voucher records that. */
   overridesDuplicateGuard: boolean
+  /** The bank rows `force` overrides, read for a proposal only. */
+  overriddenBankRows: DuplicatePaymentCandidate[]
   /** The payment of the same amount and date the caller has seen and books this one beside: recorded too. */
   beside: RecordedPayment | null
   lastPaymentAccount: string | null
@@ -254,7 +264,7 @@ export async function planSupplierSettlement(
   // remainder is, so a repeat hears which payment is booked rather than that
   // the amount is too large. No force: the way on is naming that payment.
   let beside: RecordedPayment | null = null
-  if (input.amount !== undefined && !input.rowsOnly) {
+  if ((input.amount !== undefined || input.proposal) && !input.rowsOnly) {
     try {
       const asked = await askSamePayment(
         supabase,
@@ -357,11 +367,13 @@ export async function planSupplierSettlement(
   // Duplicate guard: last, so a warning never hides a refusal. A bank row that
   // already looks like this payment is surfaced before a new payment entry is
   // booked; a partial is an explicit, deliberate action and is not asked about
-  // a bank row.
+  // a bank row, unless an agent proposes it.
   // match_reason `already_booked` is a row that is already a verifikat: the
   // remedy is a rättelse, not a link, and the UI words it that way.
   const force = input.force === true
-  if (isFullyPaid && !force && !input.rowsOnly) {
+  const guarded = isFullyPaid || input.proposal === true
+  let overriddenBankRows: DuplicatePaymentCandidate[] = []
+  if (guarded && (!force || input.proposal) && !input.rowsOnly) {
     const candidates = await findDuplicatePaymentCandidatesForSupplierInvoice(supabase, {
       companyId,
       invoice: {
@@ -378,7 +390,8 @@ export async function planSupplierSettlement(
       paymentAmount,
       paymentDate,
     })
-    if (candidates.length > 0) return { ok: false, code: 'SI_PAID_LIKELY_DUPLICATE', details: { candidates } }
+    if (candidates.length > 0 && !force) return { ok: false, code: 'SI_PAID_LIKELY_DUPLICATE', details: { candidates } }
+    overriddenBankRows = candidates
   }
 
   return {
@@ -400,7 +413,8 @@ export async function planSupplierSettlement(
       exchangeRateDifference,
       registration,
       linesPeriodId,
-      overridesDuplicateGuard: force && isFullyPaid,
+      overridesDuplicateGuard: force && guarded,
+      overriddenBankRows,
       beside,
       lastPaymentAccount: (settingsRead.data as { last_supplier_payment_account?: string | null } | null)?.last_supplier_payment_account ?? null,
     },
@@ -435,7 +449,9 @@ export async function bookSupplierSettlement(
   try {
     journalEntryId = await postPaymentVoucher(ctx, plan, posting)
   } catch (err) {
-    if (isBookkeepingError(err)) return { ok: false, code: 'SI_PAID_FAILED', error: err }
+    if (isBookkeepingError(err)) {
+      return { ok: false, code: 'SI_PAID_FAILED', error: err, ...(registration.bookedHere ? { details: withRegistration({}) } : {}) }
+    }
     log.error('failed to create payment journal entry', err as Error)
     return {
       ok: false,

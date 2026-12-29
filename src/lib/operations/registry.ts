@@ -140,6 +140,7 @@ import {
   supplierInvoicesChangeSupplier,
   supplierInvoicesDelete,
   supplierInvoicesMarkBankEntered,
+  supplierInvoicesMarkPaid,
   supplierInvoicesUncredit,
   supplierInvoicesUpdate,
   supplierInvoicesUpdateItemAccount,
@@ -512,6 +513,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   supplierInvoicesUpdateItemAccount,
   supplierInvoicesChangeSupplier,
   supplierInvoicesMarkBankEntered,
+  supplierInvoicesMarkPaid,
   // MCP only: Att bokföra's ready-made supplier payments, many under one approval
   supplierInvoicesMatchReadyPayments,
   // self-billing-drafts (#4105)

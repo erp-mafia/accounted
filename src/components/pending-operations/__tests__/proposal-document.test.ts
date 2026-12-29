@@ -72,7 +72,7 @@ describe('proposalDocumentRef', () => {
   })
 
   it('points a supplier invoice proposal at the invoice, whose document is looked up', () => {
-    for (const operation_type of ['link_supplier_invoice_voucher', 'approve_supplier_invoice']) {
+    for (const operation_type of ['link_supplier_invoice_voucher', 'approve_supplier_invoice', 'mark_supplier_invoice_paid']) {
       expect(proposalDocumentRef({ operation_type, params: { supplier_invoice_id: INVOICE } })).toEqual({
         kind: 'supplier_invoice',
         supplierInvoiceId: INVOICE,

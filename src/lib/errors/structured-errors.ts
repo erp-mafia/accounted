@@ -9585,8 +9585,27 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
       'A likely-matching bank transaction was found for this supplier. Suggest linking it instead of creating a new payment entry.',
     remediation: {
       description:
-        'Inspect details.candidates[].match_reason. For an unlinked row, match it via POST /api/transactions/{id}/match-supplier-invoice. For `already_booked`, the row is already a posted verifikat (booked straight from the bank side): do NOT pay the invoice, correct the double booking instead (reverse one of the two vouchers with a storno entry and attach the underlag to the remaining one). Resend mark-paid with force: true only when the payment really is separate; on the v1 endpoint that retry needs a fresh Idempotency-Key.',
+        'Inspect details.candidates[].match_reason. For an unlinked row, match it via POST /api/transactions/{id}/match-supplier-invoice (over MCP: gnubok_match_batch_allocate). For `already_booked`, the row is already a posted verifikat (booked straight from the bank side): do NOT pay the invoice, correct the double booking instead (reverse one of the two vouchers with a storno entry and attach the underlag to the remaining one). Resend mark-paid with force: true only when the payment really is separate; on the v1 endpoint that retry needs a fresh Idempotency-Key.',
     },
+  },
+  // An agent's proposal only (lib/invoices/mark-supplier-invoice-paid.ts).
+  SI_PAID_LIKELY_BOOKED: {
+    httpStatus: 409,
+    message_sv:
+      'Det finns redan ett bokfört verifikat på samma belopp som inte är kopplat till någon faktura. Är det den här betalningen ska det kopplas till fakturan i stället.',
+    message_en:
+      'A posted verifikat of the same amount is linked to no invoice and may be this payment (details.vouchers). If it is, link it to the invoice instead of booking the payment again.',
+    remediation: {
+      description:
+        'Ask the person whether the verifikat in details.vouchers is this payment. If it is, link it with gnubok_link_supplier_invoice_to_voucher (journal_entry_id). Only when the person says that it is another payment, send the same call again with force: true.',
+    },
+  },
+  SI_PAID_PROPOSAL_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Fakturan eller dess betalningar har ändrats sedan förslaget lades, så betalningen skulle inte bokföras som förslaget visar. Inget har bokförts. Lägg förslaget igen.',
+    message_en:
+      'The invoice or its payments changed after the proposal was made, so the payment would not be booked as the proposal shows. Nothing was booked. Propose it again.',
   },
   // #2955: a foreign-currency invoice's payment clears the SEK its linked
   // vouchers carry on 244x (lib/bookkeeping/supplier-payment-amounts.ts).

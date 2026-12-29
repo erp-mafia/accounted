@@ -71,8 +71,15 @@ export function withAccountsAddedOnApproval<L extends { account_number: string; 
  * nothing.
  */
 export function stagedAccountsToAdd(previewData: unknown): string[] {
-  const { will_activate_accounts: named, lines } = (previewData ?? {}) as { will_activate_accounts?: unknown; lines?: unknown }
-  if (!Array.isArray(named) || !Array.isArray(lines)) return []
+  const preview = (previewData ?? {}) as Record<string, unknown>
+  const named = preview.will_activate_accounts
+  if (!Array.isArray(named)) return []
+  // The lines on the preview itself, or on the verifikat it states: a supplier
+  // invoice marked as paid, and the registration it books first.
+  const lines = [preview, preview.journal_entry, preview.registration_entry].flatMap((entry) => {
+    const own = (entry as { lines?: unknown } | null | undefined)?.lines
+    return Array.isArray(own) ? own : []
+  })
   const booked = new Set(lines.map((line) => (line as { account_number?: unknown } | null)?.account_number))
   return named.filter((number): number is string => typeof number === 'string' && booked.has(number))
 }

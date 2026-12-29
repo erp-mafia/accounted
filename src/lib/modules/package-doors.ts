@@ -500,6 +500,7 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'op:supplier-invoices.change-supplier',
     'op:supplier-invoices.delete',
     'op:supplier-invoices.mark-bank-entered',
+    'op:supplier-invoices.mark-paid',
     'op:supplier-invoices.match-ready-payments',
     'op:supplier-invoices.reject',
     'op:supplier-invoices.self-billing-drafts.delete',
