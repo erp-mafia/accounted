@@ -41,7 +41,7 @@ import {
 import { defineOperation, type OperationContext, type OperationOutcome, type OperationWarning } from './types'
 import { filedVatPeriodsReopenedBy } from '@/lib/vat/filed-periods-reopened'
 import { parseEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
-import { INVOICE_LAYOUTS, INVOICE_QR_MODES } from '@/types'
+import { INVOICE_LAYOUTS, INVOICE_LOGO_SIZES, INVOICE_QR_MODES } from '@/types'
 import { maskPersonnummer } from '@/lib/salary/personnummer-format'
 import { vacationYearAgreementWarnings } from '@/lib/salary/vacation-year'
 import { REGISTER_NOTES_PREVIEW_KEY } from '@/lib/company/registered-office-warning'
@@ -120,6 +120,7 @@ export const GENERAL_SETTINGS_FIELDS = [
   'invoice_header_text',
   'invoice_footer_text',
   'invoice_layout',
+  'invoice_logo_size',
   'send_invoice_reminders',
   'reminder_days_level_1',
   'reminder_days_level_2',
@@ -256,6 +257,10 @@ const SettingsResource = z.object({
     .enum(INVOICE_LAYOUTS)
     .nullable()
     .describe('The invoice PDF layout: standard, letter or centered. Null on a database without the column yet, which renders as standard.'),
+  invoice_logo_size: z
+    .enum(INVOICE_LOGO_SIZES)
+    .nullable()
+    .describe('Size of the company logo on the invoice PDF: small, standard or large. Null on a database without the column yet, which prints it as standard.'),
   ...Object.fromEntries(
     [
       'company_name', 'address_line1', 'address_line2', 'postal_code', 'city', 'registered_office', 'country', 'phone', 'email',
