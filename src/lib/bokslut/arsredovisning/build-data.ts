@@ -529,6 +529,8 @@ export async function buildArsredovisningReport(
   }
   for (const [periodId, year] of balanceFileYears) {
     if (year.kind === 'read') tbPairs.set(periodId, year.pair)
+    // Its figures are in the file: what the books hold of the year would print as 0 kr.
+    if (year.kind === 'failed') tbPairs.set(periodId, null)
     // An older year's file is spoken of with the flerårsöversikt, the one place that year shows.
     if (periodId !== prevPeriodRow?.id) continue
     const { name } = prevPeriodRow
@@ -569,7 +571,7 @@ export async function buildArsredovisningReport(
 
   const previousTb = prevPeriodRow ? tbPairs.get(prevPeriodRow.id) ?? null : null
   const previousYearGap = prevPeriodRow ? gapOf(prevPeriodRow) : null
-  if (prevPeriodRow && !previousTb) {
+  if (prevPeriodRow && !previousTb && balanceFileYears.get(prevPeriodRow.id)?.kind !== 'failed') {
     // The year is in Accounted, so its column is not known rather than
     // absent: the report is held, as an older year of the flerårsöversikt
     // that cannot be read holds it, and never locked without the column.
