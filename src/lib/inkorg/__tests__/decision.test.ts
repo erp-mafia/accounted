@@ -679,7 +679,7 @@ describe('focusDecision: paid with one of the company\'s own cards', () => {
   })
 
   it('leads with the card\'s own account when it is one no bank row comes in for', () => {
-    const card = { id: 'acc-1', name: 'Företagskort', ledger_account: '1940', kind: 'card' as const, card_last4: ['4821'] }
+    const card = { id: 'acc-1', name: 'Företagskort', ledger_account: '1940', kind: 'card' as const, card_last4: ['4821'], own_cards_only: true }
     const d = focusDecision(paidByCard({ kind: 'none', card: '4821' }), { paymentAccounts: [card] })
     expect(d.question).toBe('company_card')
     expect(d.evidence).toEqual({ kind: 'company_card', cardLast4: '4821', account: true })

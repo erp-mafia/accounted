@@ -20,6 +20,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { BankMark } from '@/components/banks/BankMark'
+import { parseLast4 } from '@/components/accounts/parse-last4'
 import { useToast } from '@/components/ui/use-toast'
 import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
 import { getBasLoadedByNumber } from '@/lib/bookkeeping/bas-lazy'
@@ -104,12 +105,6 @@ interface AddCardAccountDialogProps {
   onCreated?: (card: CashAccount) => void
   /** Preloaded ledger facts (the sandbox render); fetched when absent. */
   initialLedgerState?: LedgerState
-}
-
-function parseLast4(value: string): string[] | null {
-  const parts = value.split(/[\s,;]+/).map((part) => part.trim()).filter(Boolean)
-  if (parts.length === 0) return []
-  return parts.every((part) => part.length === 4 && /^\d+$/.test(part)) ? [...new Set(parts)] : null
 }
 
 /** What the company already books on each card ledger candidate, with the saldo of the used ones. */

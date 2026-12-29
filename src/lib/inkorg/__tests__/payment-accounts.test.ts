@@ -21,8 +21,9 @@ function row(overrides: Partial<Row> = {}): Row {
   }
 }
 
-const TANK: InkorgPaymentAccount = { id: 'tank', name: 'Tankkort', ledger_account: '1939', kind: 'bank', card_last4: [] }
-const CARD: InkorgPaymentAccount = { id: 'card', name: 'Företagskort', ledger_account: '2890', kind: 'card', card_last4: ['5511', '7702'] }
+const TANK: InkorgPaymentAccount = { id: 'tank', name: 'Tankkort', ledger_account: '1939', kind: 'bank', card_last4: [], own_cards_only: false }
+const FUEL: InkorgPaymentAccount = { ...TANK, id: 'fuel', name: 'Drivmedelskort', card_last4: ['3667'], own_cards_only: true }
+const CARD: InkorgPaymentAccount = { id: 'card', name: 'Företagskort', ledger_account: '2890', kind: 'card', card_last4: ['5511', '7702'], own_cards_only: true }
 
 describe('inkorgPaymentAccounts', () => {
   it('keeps the cards and the accounts no bank feed brings rows in for, cards first', () => {
@@ -57,8 +58,18 @@ describe('inkorgPaymentAccounts', () => {
     expect(inkorgPaymentAccounts([row({ id: 'only', ledger_account: '1939' })], NO_ROWS)).toEqual([])
   })
 
-  it('a bank account carries no card numbers', () => {
-    expect(inkorgPaymentAccounts([row({ is_primary: true }), row({ id: 'b', ledger_account: '1939', card_last4: ['5511'] })], NO_ROWS)[0].card_last4).toEqual([])
+  it('a bank account carries the numbers registered on it, as a card does', () => {
+    const [account] = inkorgPaymentAccounts([row({ is_primary: true }), row({ id: 'fuel', name: 'Drivmedelskort', ledger_account: '1939', card_last4: ['3667'] })], NO_ROWS)
+    expect(account).toEqual(FUEL)
+  })
+
+  it('a number on the primary account or on a fed one names no other account that carries it', () => {
+    const fuel = row({ id: 'fuel', ledger_account: '1939', card_last4: ['3667'] })
+    for (const other of [row({ id: 'primary', is_primary: true, card_last4: ['3667'] }), row({ id: 'fed', ledger_account: '1940', bank_connection_id: 'conn', card_last4: ['3667'] })]) {
+      const accounts = inkorgPaymentAccounts([row({ id: 'main', is_primary: true, ledger_account: '1935' }), other, fuel], NO_ROWS)
+      expect(accounts.map((a) => [a.id, a.card_last4, a.own_cards_only])).toEqual([['fuel', [], true]])
+      expect(namedPaymentAccount(accounts, '3667')).toBeNull()
+    }
   })
 
   it('drops a number another card carries, also a card left out for its rows: the purchase may be that card\'s row', () => {
@@ -81,6 +92,11 @@ describe('paymentAccountOfCard', () => {
     expect(paymentAccountOfCard([TANK, CARD], '•• 7702')).toBe(CARD)
   })
 
+  it('names a bank account the read number is registered on', () => {
+    expect(paymentAccountOfCard([TANK, CARD, FUEL], '3667')).toBe(FUEL)
+    expect(paymentAccountOfCard([CARD, { ...FUEL, card_last4: ['5511'] }], '5511')).toBeNull()
+  })
+
   it('never a guess: no number, an unknown number, or two cards with the same number name none', () => {
     expect(paymentAccountOfCard([CARD], null)).toBeNull()
     expect(paymentAccountOfCard([CARD], '5512')).toBeNull()
@@ -96,6 +112,9 @@ describe('namedPaymentAccount', () => {
     expect(namedPaymentAccount([CARD], null)).toBe(CARD)
     // The one card is not the card the receipt names: the person picks from the list.
     expect(namedPaymentAccount([CARD], '9999')).toBeNull()
+    // Nor is a bank account that says which cards pay from it.
+    expect(namedPaymentAccount([FUEL], '9999')).toBeNull()
+    expect(namedPaymentAccount([FUEL], null)).toBe(FUEL)
   })
 })
 
@@ -126,6 +145,12 @@ describe('focusDecision: paid with a card or another account without a bank feed
     expect(d.paymentAccount).toBe(CARD)
   })
 
+  it('leads with the bank account the receipt\'s card number is registered on', () => {
+    const d = focusDecision(receipt('3667'), { paymentAccounts: [FUEL, CARD] })
+    expect(d.actions).toEqual(['paid_from_account', 'match_purchase', 'expense'])
+    expect(d.paymentAccount).toBe(FUEL)
+  })
+
   it('reads the card off the receipt an invoice came with', () => {
     const invoice = makeItem({
       id: 'invoice',
@@ -143,7 +168,7 @@ describe('focusDecision: paid with a card or another account without a bank feed
   })
 
   it('names the card the evidence line shows when the invoice and its receipt read different cards', () => {
-    const OTHER: InkorgPaymentAccount = { id: 'other', name: 'Kort två', ledger_account: '2891', kind: 'card', card_last4: ['4400'] }
+    const OTHER: InkorgPaymentAccount = { id: 'other', name: 'Kort två', ledger_account: '2891', kind: 'card', card_last4: ['4400'], own_cards_only: true }
     const invoice = makeItem({
       id: 'invoice',
       extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { dueDate: '2026-10-30' }, payment: { method: 'card', cardLast4: '4400' } }),

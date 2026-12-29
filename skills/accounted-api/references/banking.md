@@ -645,16 +645,17 @@ Example response `200`:
 **Edit a bank account: verifikationsserie, payee details, name, or turn it on/off.**
 `scope:companies:write · risk:medium · idempotent · dry-run · reversible`
 
-Sparse update of one cash account. voucher_series (one letter A-Z, null clears) sets the verifikationsserie for entries booked from the account. The payee fields (bank_name, clearing_number, account_number, bankgiro, plusgiro, swish, iban, bic, bank_code, foreign_account_number), name and invoice_payee decide what customer invoices print; "" or null clears a field. enabled=false hides an account no bank connection holds from Konton and the booking flows. The ledger account (POST /cash-accounts/change-ledgers) and the primary flag are not editable here. Idempotent. Dry-runnable.
+Sparse update of one cash account. voucher_series (one letter A-Z, null clears) sets the verifikationsserie for entries booked from the account. The payee fields (bank_name, clearing_number, account_number, bankgiro, plusgiro, swish, iban, bic, bank_code, foreign_account_number), name and invoice_payee decide what customer invoices print; "" or null clears a field. enabled=false hides an account no bank connection holds from Konton and the booking flows. card_last4 lists the last four digits of the cards that pay from the account, and replaces the list; null clears it. A receipt that shows one of them, and that no bank row pays, is offered to be booked against the account. The ledger account (POST /cash-accounts/change-ledgers) and the primary flag are not editable here. Idempotent. Dry-runnable.
 
-**Use when:** The company changes bank details customers pay to, wants its own voucher series per bank account, or stops using a manually added account.
+**Use when:** The company changes bank details customers pay to, wants its own voucher series per bank account, stops using a manually added account, or keeps a card on an account of its own and wants its receipts to name that account.
 **Do not use for:** Making an account the primary (POST /cash-accounts/{id}/set-primary), choosing the default payee per currency (PUT /cash-accounts/payee-defaults) or moving a transaction to another account.
 
 **Pitfalls:**
-- Payee fields, name, invoice_payee and enabled are owner/admin only (403 FORBIDDEN); voucher_series alone is open to any writer.
+- Payee fields, name, invoice_payee, enabled and card_last4 are owner/admin only (403 FORBIDDEN); voucher_series alone is open to any writer.
 - Payee fields on a PSP clearing account or a till return 400 INVOICE_PAYEE_ACCOUNT_INVALID: only 1920-1999 bank accounts print on invoices.
 - enabled on an account a bank connection holds returns 409 CASH_ACCOUNT_ENABLED_BANK_MANAGED; disabling the primary returns 400 CASH_ACCOUNT_DISABLE_PRIMARY, and one with unbooked transactions 400 CASH_ACCOUNT_DISABLE_UNRESOLVED.
 - An iban another account already carries (printed or as its bank identity iban, enabled or not) returns 409 CASH_ACCOUNT_IBAN_DUPLICATE with details.existing_cash_account_id. If that account was added by mistake: on it, send enabled=false and iban "" (one request is fine). On a disabled account typed in by hand, clearing or changing iban also moves its bank identity iban, which frees the IBAN for the right account.
+- card_last4 on an account outside 1920-1999 and the company card liability accounts returns 400 VALIDATION_ERROR (details.reason no_card_account). A number registered on two accounts names neither.
 - Changing voucher_series only affects entries booked afterwards; nothing posted is renumbered.
 
 | Parameter | In | Type | Required | Notes |
@@ -680,7 +681,8 @@ Request body:
   voucher_series?: string | null,
   name?: string | null,
   invoice_payee?: boolean,
-  enabled?: boolean
+  enabled?: boolean,
+  card_last4?: string[] | null
 }
 ```
 
