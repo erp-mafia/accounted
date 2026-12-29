@@ -323,7 +323,7 @@ export async function createCreditNoteDraft(
         reason: input.reason,
         today,
       }),
-      ...(oreRounding !== null ? { credited_ore_rounding: oreRounding } : {}),
+      credited_ore_rounding: oreRounding,
       status: 'draft',
       creation_complete: false,
     })

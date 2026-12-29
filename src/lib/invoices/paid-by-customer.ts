@@ -135,8 +135,8 @@ interface PaymentRow {
 
 /**
  * A payment of an invoice whose verifikat could be read: its öre
- * (settledOreBesideAmount), and whether all that came in is money on one
- * account, with no cost and no second account a fee can stand on.
+ * (settledOreBesideAmount), and whether what came in, if anything, is money on
+ * one account, with no cost and no second account a fee can stand on.
  */
 interface ReadPayment {
   id: string
@@ -188,7 +188,7 @@ async function readPayments(
         .filter((line) => !isSaleLine(line) && line.account_number !== ORE_ROUNDING_ACCOUNT && debit(line) > 0)
         .map((line) => line.account_number),
     )
-    const moneyOnly = cameIn.size === 1 && ![...cameIn].some(isBasCostAccount)
+    const moneyOnly = cameIn.size <= 1 && ![...cameIn].some(isBasCostAccount)
     return onVoucher
       .filter((p) => p.invoice_id === invoiceId)
       .map((p) => ({ id: p.id, amount: Number(p.amount), ore: settledOreBesideAmount(Number(p.amount), amounts, live), moneyOnly }))

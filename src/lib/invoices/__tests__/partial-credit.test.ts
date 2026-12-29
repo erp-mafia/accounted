@@ -209,6 +209,7 @@ function books(
         status: 'draft',
         creation_complete: false,
         total: state.inserted.total,
+        credited_ore_rounding: state.inserted.credited_ore_rounding ?? null,
         invoice_number: state.inserted.invoice_number,
         created_at: '2026-12-04T10:00:00Z',
         items: [],
@@ -1265,6 +1266,19 @@ describe('an invoice with öresavrundning, credited whole', () => {
       expect(getDisplayTotal(state.inserted as never, { ore_rounding }).displayed).toBe(-paid)
     }
     expect(receivable()).toEqual(['1510', 0, paid])
+  })
+
+  it('687 paid of 687,50, and the 0,50 written off by itself: 687 goes back', async () => {
+    const payments = [
+      { amount: 687, lines: [['1930', 687], ['1510', -687]] as Lines },
+      { amount: 0.5, lines: [['3740', 0.5], ['1510', -0.5]] as Lines },
+    ]
+    const { supabase, state } = books({ original: { ...invoiced, ore_rounding: false }, extra: ledger(687.5, payments) })
+
+    await creditInvoice(ctx(supabase), ORIGINAL_ID, {})
+
+    expect(state.inserted).toMatchObject({ total: -687.5, credited_ore_rounding: 0.5 })
+    expect(receivable()).toEqual(['1510', 0, 687])
   })
 
   // 3740 holds something else beside the rounding, or the payment does not say

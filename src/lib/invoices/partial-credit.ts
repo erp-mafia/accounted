@@ -480,9 +480,9 @@ export function takesAllOfPaidInvoice(
  * differ, 3740 holds something else too: the öre of a fee, an overpayment
  * that was kept, the öre a payment in a shared deposit booked twice. Where the
  * payments do not say, neither can 3740: a deposit of 2 000 for 999,75 and
- * 1 000,25 books no öre for the first one. Then null, as for an unpaid invoice: the credit note
- * mirrors what the invoice asked for. Null and no read for any other invoice.
- * Throws on a failed read.
+ * 1 000,25 books no öre for the first one. Then null, as for an unpaid
+ * invoice: the credit note mirrors what the invoice asked for. Null and no
+ * read for any other invoice. Throws on a failed read.
  */
 export async function readPaidInvoiceOreRounding(
   supabase: Pick<SupabaseClient, 'rpc' | 'from'>,
