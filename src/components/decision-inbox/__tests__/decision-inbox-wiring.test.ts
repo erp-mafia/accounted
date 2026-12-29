@@ -379,7 +379,8 @@ describe("the inbox's groups in the menu", () => {
   it('reads the list in the background until a count is known, as the inbox reads it', () => {
     const WARMUP = read('../../dashboard/InboxListWarmup.tsx')
     expect(NAV).toContain("dynamic(() => import('./InboxListWarmup').then((mod) => mod.InboxListWarmup), { ssr: false })")
-    expect(NAV).toContain('navGate.decisionInboxEnabled === true && inboxDecisions === null')
+    expect(NAV).toContain('const readInboxCount = inboxDecisions === null || (inboxCountDue && pathname !== DECISION_INBOX_PATH)')
+    expect(NAV).toContain('navGate.decisionInboxEnabled === true && readInboxCount')
     expect(NAV).toContain('{warmInbox && <InboxListWarmup companyId={warmInbox} questionsEnabled={navGate.companyQuestionsEnabled === true} />}')
     expect(WARMUP).toContain('const read = useNextStepRows({ questionsEnabled })')
     expect(WARMUP).toContain('usePublishInboxCount(companyId, ready ? decisionCount(read.list, read.proposalCount) : null)')
