@@ -28,9 +28,12 @@ const plan = (fields: Partial<SIEAppendPlan> = {}): SIEAppendPlan => ({
 
 let page: Page
 let asked: Record<string, unknown>[]
+/** What the page is told of the plan: null while it is read, and the import waits. */
+let told: ('waiting' | 'by month' | 'on its date')[]
 let answer: (options: Record<string, unknown>) => SIEAppendPlan
 beforeEach(() => {
   asked = []
+  told = []
   vi.stubGlobal('fetch', async (_url: string, { body }: { body: FormData }) => {
     asked.push(JSON.parse(body.get('options') as string))
     return new Response(JSON.stringify({ data: answer(asked.at(-1)!) }))
@@ -48,7 +51,8 @@ function Step() {
   const [rowsByMonth, setRowsByMonth] = useState<boolean | null>(null)
   return SIEExistingYearChoice({ mode: 'append', onModeChange: () => {}, appendOnly: false, storagePath: 'stored/f.se', filename: 'f.se', mappings,
     includePossibleDuplicates: false, onIncludePossibleDuplicatesChange: () => {}, seriesMap, onSeriesMapChange: () => {},
-    rowsByMonth, onRowsByMonthChange: setRowsByMonth, onPlan: () => {} })
+    rowsByMonth, onRowsByMonthChange: setRowsByMonth,
+    onPlan: (read) => { told.push(!read ? 'waiting' : read.voucherMonths?.byMonth ? 'by month' : 'on its date') } })
 }
 const choice = () => drawn(page.current).find((el) => el.type === RowMonthsChoice)?.props
 const until = (check: () => void) => vi.waitFor(async () => { await page.act(() => {}); check() })
@@ -64,6 +68,14 @@ describe('rows dated in another month, in verifikat added to an imported year', 
     expect(choice()!.byMonth).toBe(!byMonth)
     await until(() => expect(asked).toHaveLength(2))
     expect(asked[1]).toEqual({ includePossibleDuplicates: false, seriesMap: {}, splitVouchersByMonth: !byMonth })
+  })
+
+  it('are not imported by the plan of the earlier answer while the new one is read', async () => {
+    answer = ({ splitVouchersByMonth }) => plan({ voucherMonths: { ...MONTHS, byMonth: splitVouchersByMonth !== false } })
+    page = await renderHook(Step, {})
+    await until(() => expect(told).toEqual(['waiting', 'by month']))
+    await page.act(() => choice()!.onChange(false))
+    await until(() => expect(told).toEqual(['waiting', 'by month', 'waiting', 'on its date']))
   })
 
   it('are not mentioned when no added verifikat has such a row', async () => {

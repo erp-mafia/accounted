@@ -2,9 +2,9 @@ import { sumOre } from '@/lib/money'
 import { makeNotice, type ImportNotice } from './notices'
 import { isLeftOutWithoutTarget } from './sie-amounts-without-target'
 import { asBooked } from './sie-class9'
-import { formatDate, sourceVoucherKey } from './sie-import'
+import { formatDate, incompleteVoucherReason, sourceVoucherKey } from './sie-import'
 import { hashSIEPayload } from './sie-job-contract'
-import { formatVoucherRef } from './sie-parser'
+import { formatVoucherRef, opensTheYear } from './sie-parser'
 import type { ParsedSIEFile, SIETransactionLine, SIEVoucher, SIEVoucherMonths, SIEVoucherMonthsAsBooked } from './types'
 
 /**
@@ -27,8 +27,10 @@ import type { ParsedSIEFile, SIETransactionLine, SIEVoucher, SIEVoucherMonths, S
  *
  * Rows move only as a whole month that balances to the öre and lies in the
  * file's fiscal year. The rest stay on the voucher's date, and are told. A
- * voucher the import leaves out for an account without a target is left out
- * whole (isLeftOutWithoutTarget): no month of it is booked alone.
+ * voucher the import leaves out is left out whole, and not counted: for an
+ * account without a target (isLeftOutWithoutTarget) or as incomplete
+ * (incompleteVoucherReason). So is the voucher the year opens on
+ * (opensTheYear) booked whole, on the year's first day.
  *
  * An append (sie-append.ts) does not read its file so split. The books may
  * hold a voucher of it whole or by month, whatever is chosen now, so it is
@@ -52,13 +54,19 @@ interface MonthParts {
 }
 
 type FiscalYear = { start: string; end: string }
-/** The accounts that have a target. */
-type Mapped = Parameters<typeof isLeftOutWithoutTarget>[1]
+/** What of the file a voucher's months are read with: its fiscal year, and what the year opens on. */
+type FileOf = Pick<ParsedSIEFile, 'stats' | 'openingBalances'>
+/** The accounts that have a target, each with its target. */
+type Targets = ReadonlyMap<string, string>
 
 const monthOf = (day: string) => day.slice(0, 7)
 
-/** How the voucher is booked by its rows' months, or null when every row with an amount is dated in the voucher's own. */
-function monthPartsOf(voucher: SIEVoucher, year: FiscalYear): MonthParts | null {
+/**
+ * How the voucher is booked by its rows' months, or null when every row with
+ * an amount is dated in the voucher's own, when the import skips it as
+ * incomplete, and for the one the year opens on.
+ */
+function monthPartsOf(voucher: SIEVoucher, year: FiscalYear, file: FileOf): MonthParts | null {
   const ownMonth = monthOf(formatDate(voucher.date))
   const dayOf = (line: SIETransactionLine) => formatDate(line.date ?? voucher.date)
   const months = new Map<string, SIETransactionLine[]>()
@@ -70,7 +78,8 @@ function monthPartsOf(voucher: SIEVoucher, year: FiscalYear): MonthParts | null 
     else months.set(month, [line])
   }
   const others = [...months.keys()].filter((month) => month !== ownMonth).sort()
-  if (!others.length) return null
+  if (!others.length || opensTheYear(voucher, file)) return null
+  if (incompleteVoucherReason(voucher.lines.filter(({ amount }) => amount !== 0).map(({ amount }) => asBooked(amount)))) return null
 
   const balances = (lines: SIETransactionLine[]) => sumOre(lines.map((line) => asBooked(line.amount))) === 0
   const inYear = (lines: SIETransactionLine[]) => lines.every((line) => dayOf(line) >= year.start && dayOf(line) <= year.end)
@@ -113,12 +122,12 @@ const isIn = (year: FiscalYear, date: Date) => formatDate(date) >= year.start &&
  * that is in the file's year. `rows_in_year` when booking the rows in their
  * own month, which was not chosen (`byMonth`), would take it in.
  */
-export function outsideYearRefusal(voucher: SIEVoucher, date: string, parsed: Pick<ParsedSIEFile, 'stats'>, byMonth: boolean):
+export function outsideYearRefusal(voucher: SIEVoucher, date: string, parsed: FileOf, byMonth: boolean):
   { message: string; details?: { rows_in_year: true } } | null {
   const year = yearOf(parsed)
   if (!year || (date >= year.start && date <= year.end)) return null
   const outside = `SIE-verifikation ${voucher.series}${voucher.number} (${date}) ligger utanför räkenskapsåret`
-  const parts = byMonth ? undefined : monthPartsOf(voucher, year)?.parts
+  const parts = byMonth ? undefined : monthPartsOf(voucher, year, parsed)?.parts
   return parts && isIn(year, parts[0].date)
     ? { message: `${outside}, men raderna är daterade i det. Den kommer med om du väljer att bokföra raderna i den månad de är daterade.`,
       details: { rows_in_year: true } }
@@ -133,9 +142,9 @@ export function outsideYearRefusal(voucher: SIEVoucher, date: string, parsed: Pi
  * groups before had.
  */
 export function voucherMonthsOf(
-  parsed: Pick<ParsedSIEFile, 'stats' | 'vouchers'>,
+  parsed: FileOf & Pick<ParsedSIEFile, 'vouchers'>,
   { mapped, startOrdinal = 0, among, counted }:
-    { mapped?: Mapped; startOrdinal?: number; among?: ReadonlySet<number>; counted?: SIEVoucherMonths | null } = {},
+    { mapped?: Parameters<typeof isLeftOutWithoutTarget>[1]; startOrdinal?: number; among?: ReadonlySet<number>; counted?: SIEVoucherMonths | null } = {},
 ): SIEVoucherMonths | null {
   const year = yearOf(parsed)
   if (!year) return counted ?? null
@@ -143,7 +152,7 @@ export function voucherMonthsOf(
     : { vouchers: 0, movable: 0, split: 0, added: 0, kept: 0, outside: 0, keptVouchers: [], examples: [] }
   for (const [index, voucher] of parsed.vouchers.entries()) {
     if (among && !among.has(startOrdinal + index) || mapped && isLeftOutWithoutTarget(voucher, mapped)) continue
-    const months = monthPartsOf(voucher, year)
+    const months = monthPartsOf(voucher, year, parsed)
     if (!months) continue
     const ref = formatVoucherRef(voucher, startOrdinal + index + 1)
     found.vouchers++
@@ -162,20 +171,20 @@ export function voucherMonthsOf(
   return found.vouchers ? found : null
 }
 
-/** A hash of what is booked of the parts: their dates, accounts, amounts, texts and objects. */
-const contentOf = (parts: MonthParts['parts']) => hashSIEPayload(parts.map(({ date, lines }) => ({ date: formatDate(date),
-  lines: lines.map(({ account, amount, description, dimensions }) => ({ account, amount: asBooked(amount), description, dimensions })) })))
+/** A hash of what is booked of the parts: their dates, accounts (the targets), amounts, texts and objects. */
+const contentOf = (parts: MonthParts['parts'], targets: Targets) => hashSIEPayload(parts.map(({ date, lines }) => ({ date: formatDate(date),
+  lines: lines.map(({ account, amount, description, dimensions }) => ({ account: targets.get(account), amount: asBooked(amount), description, dimensions })) })))
 
 /**
  * The voucher as its rows' months book it: itself first, with its number and
  * the rows that stay or come first, then a voucher for every further month.
  * Null when every row is dated in its own month, for a voucher that is such a
- * part already, and for one the import leaves out. `parsed` must carry its
- * fiscal year.
+ * part already, for one the import leaves out and for the one the year opens
+ * on. `parsed` must carry its fiscal year.
  */
-export function monthVouchersOf(voucher: SIEVoucher, parsed: Pick<ParsedSIEFile, 'stats'>, mapped: Mapped): SIEVoucher[] | null {
+export function monthVouchersOf(voucher: SIEVoucher, parsed: FileOf, targets: Targets): SIEVoucher[] | null {
   const year = yearOf(parsed)
-  const months = year && !voucher.byMonth && !isLeftOutWithoutTarget(voucher, mapped) ? monthPartsOf(voucher, year) : null
+  const months = year && !voucher.byMonth && !isLeftOutWithoutTarget(voucher, targets) ? monthPartsOf(voucher, year, parsed) : null
   if (!months) return null
   const { parts: [first, ...others], kept } = months
   const file = { fileDate: formatDate(voucher.date), parts: months.parts.length, ...(voucher.numberRepeated ? { repeated: true as const } : {}) }
@@ -185,7 +194,7 @@ export function monthVouchersOf(voucher: SIEVoucher, parsed: Pick<ParsedSIEFile,
     { ...voucher, ...first, byMonth: { ...file, part: 1,
       ...(kept.length ? { keptRows: { from: kept[0], to: kept[kept.length - 1] } } : {}),
       // The books know the voucher by its number, which only this part has: a change in the others is seen here.
-      ...(others.length && sourceVoucherKey(voucher).sourceNumber !== null ? { otherParts: contentOf(others) } : {}) } },
+      ...(others.length && sourceVoucherKey(voucher).sourceNumber !== null ? { otherParts: contentOf(others, targets) } : {}) } },
     ...others.map((part, index) => ({ ...source, ...part, ...(voucher.numberOmitted ? {} : { numberRepeated: true }),
       byMonth: { ...file, part: index + 2 } })),
   ]
@@ -197,12 +206,12 @@ export function monthVouchersOf(voucher: SIEVoucher, parsed: Pick<ParsedSIEFile,
  * numbers in `stats` stay the file's. The same file when nothing changes, also
  * when it has been through here before. `parsed` must carry its fiscal year.
  */
-export function splitVouchersByMonth(parsed: ParsedSIEFile, mapped: Mapped): ParsedSIEFile {
+export function splitVouchersByMonth(parsed: ParsedSIEFile, targets: Targets): ParsedSIEFile {
   const vouchers: SIEVoucher[] = []
   const further: SIEVoucher[] = []
   let changed = false
   for (const voucher of parsed.vouchers) {
-    const parts = monthVouchersOf(voucher, parsed, mapped)
+    const parts = monthVouchersOf(voucher, parsed, targets)
     if (parts) changed = true
     const [first, ...others] = parts ?? [voucher]
     vouchers.push(first)

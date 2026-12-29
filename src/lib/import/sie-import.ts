@@ -1182,7 +1182,8 @@ export function prepareSIEVouchers(
       continue
     }
 
-    if (lines.length === 1) {
+    const incomplete = incompleteVoucherReason(lines.map((line) => line.debit_amount - line.credit_amount))
+    if (incomplete === 'single_line') {
       results.skippedDetails.push({
         voucherId,
         date: voucherDate,
@@ -1199,7 +1200,7 @@ export function prepareSIEVouchers(
     // Validate balance, Fix 2: Tiered rounding with öresutjämning (ORE_ROUNDING_ACCOUNT, BAS 3740)
     const { totalDebit, totalCredit, difference } = lineBalance(lines)
     const balanceDiff = Math.abs(difference)
-    if (balanceDiff > 1.00) {
+    if (incomplete === 'unbalanced') {
       // More than 1 SEK off: incomplete voucher in source system, skip
       results.skippedDetails.push({
         voucherId,
@@ -1230,6 +1231,7 @@ export function prepareSIEVouchers(
     const voucherDateStr = formatDate(voucher.date)
     const isLikelyOpeningBalance =
       !hasCurrentYearIb &&
+      !voucher.byMonth &&
       !!fyStart && fyStart.slice(0, 10) === voucherDateStr &&
       lines.length > 0 &&
       lines.every((l) => isBalanceSheetAccount(l.account_number)) &&
@@ -1307,6 +1309,16 @@ export function prepareSIEVouchers(
   results.lastSourceNumbers = lastNumbers
 
   return results
+}
+
+/**
+ * Why the import skips a voucher whose every account has a target, by what its
+ * rows book (debit positive), or null when it books it: a single row, or more
+ * than a krona off balance. Up to that, an öresutjämning evens it out.
+ */
+export function incompleteVoucherReason(amounts: readonly number[]): 'single_line' | 'unbalanced' | null {
+  if (amounts.length === 1) return 'single_line'
+  return Math.abs(sumOre(amounts)) > 1 ? 'unbalanced' : null
 }
 
 /** How many held vouchers a gap explanation names before it summarises the rest. */

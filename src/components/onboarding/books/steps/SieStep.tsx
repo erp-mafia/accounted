@@ -623,7 +623,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
           <div className="jny-qactions">
             {files.length > 0 ? (
               <>
-                <Button variant="ghost" className="text-muted-foreground" onClick={() => { setFiles([]); setOptsOpen(false) }}>{t('sie_other_file')}</Button>
+                <Button variant="ghost" className="text-muted-foreground" onClick={() => { setFiles([]); setByMonthOn(false); setOptsOpen(false) }}>{t('sie_other_file')}</Button>
                 <Button variant="ghost" className="text-muted-foreground" onClick={() => inputRef.current?.click()}>{t('sie_add_file')}</Button>
               </>
             ) : flags.hasBanking && !ctx.findings?.bank.connected ? (
@@ -693,7 +693,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
           ) : null}
           {importError ? (
             <>
-              <Button variant="ghost" className="text-muted-foreground" onClick={() => { setPhase('drop'); setFiles([]); setModel(null); setShown(0); setTick(0); setImportError(null) }}>{t('sie_other_file')}</Button>
+              <Button variant="ghost" className="text-muted-foreground" onClick={() => { setPhase('drop'); setFiles([]); setByMonthOn(false); setModel(null); setShown(0); setTick(0); setImportError(null) }}>{t('sie_other_file')}</Button>
               {written > 0 ? (
                 <Button size="lg" onClick={() => { dispatch({ type: 'IMPORTED' }); dispatch({ type: 'TO_INSIGHT' }) }}>{t('to_insight')}</Button>
               ) : null}

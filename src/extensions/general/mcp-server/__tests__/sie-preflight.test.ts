@@ -267,6 +267,9 @@ describe('gnubok_sie_preflight', () => {
     const { warnings, notices } = await said(withSystem('#TRANS 0099 {} 50.00', '#TRANS 0099 {} -50.00'))
     expect(warnings).toContain('Verifikation A2 bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.')
     expect(notices).toContainEqual(expect.objectContaining({ code: 'sie_voucher_without_target', severity: 'notice' }))
+    // Its rows are then not said to be booked on its date, in whatever month they are.
+    const dated = await said(withSystem(`#TRANS 0099 {} 50.00 ${YEAR}0201`, `#TRANS 0099 {} -50.00 ${YEAR}0201`))
+    expect(dated.notices.map(({ code }) => code).filter((code) => /^sie_(rows|voucher)/.test(code))).toEqual(['sie_voucher_without_target'])
     expect((await said(withSystem('#TRANS 0099 {} 50.00', '#TRANS 1930 {} -50.00'))).warnings.join()).not.toContain('bokförs inte')
   })
 

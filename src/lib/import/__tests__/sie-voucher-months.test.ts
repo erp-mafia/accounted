@@ -7,8 +7,9 @@
 import { describe, expect, it } from 'vitest'
 import { roundOre } from '@/lib/money'
 import { prepareSIEVouchers } from '../sie-import'
+import { SIE_LIMITS } from '../sie-job-contract'
 import { SIEJobValidationError, validateSIEJobInput, type SIEJobOptions } from '../sie-jobs'
-import { parseSIEFile } from '../sie-parser'
+import { getEffectiveOpeningBalances, parseSIEFile } from '../sie-parser'
 import { monthVouchersOf, outsideYearRefusal, splitVouchersByMonth, voucherMonthsOf, voucherMonthsTold } from '../sie-voucher-months'
 import type { AccountMapping, ParsedSIEFile } from '../types'
 
@@ -37,6 +38,10 @@ function booked(content: string, byMonth = true) {
     rows: lines.map((line) => `${line.account_number} ${line.debit_amount - line.credit_amount}`),
   }))
 }
+
+/** What the import skips of a file booked by its rows' months. */
+const skipped = (content: string) => prepareSIEVouchers(split(parseSIEFile(content)), ACCOUNT_MAP, 'B', 'import-1',
+  { startOrdinal: 0, accountIds: new Map() }).skippedDetails
 
 const MAY_AND_JUNE = ver('T 1 20260531',
   ['1790', '200.00', '20260531'], ['1930', '-200.00', '20260531'], ['1790', '300.00', '20260610'], ['1930', '-300.00', '20260605'])
@@ -135,11 +140,22 @@ describe('rows that cannot move', () => {
 
   it('stay when the voucher itself does not balance: the import must see that it does not', () => {
     const file = sie(ver('T 1 20260531', ['1790', '200.00'], ['1930', '-150.00'], ['1790', '300.00', '20260601'], ['1930', '-300.00', '20260601']))
-    const { vouchers } = split(parseSIEFile(file))
-    expect(vouchers).toHaveLength(1)
-    expect(vouchers[0].byMonth).toMatchObject({ parts: 1, keptRows: { from: '2026-06-01', to: '2026-06-01' } })
-    expect(prepareSIEVouchers({ ...parseSIEFile(file), vouchers }, ACCOUNT_MAP, 'B', 'import-1', { startOrdinal: 0, accountIds: new Map() }).skippedDetails)
-      .toMatchObject([{ voucherId: 'T1', reason: 'unbalanced', balanceDiff: 50 }])
+    expect(split(parseSIEFile(file)).vouchers).toHaveLength(1)
+    expect(skipped(file)).toMatchObject([{ voucherId: 'T1', reason: 'unbalanced', balanceDiff: 50 }])
+  })
+
+  it.each([
+    ['is more than a krona off balance', [['1790', '200.00', '20260601'], ['1930', '-198.99', '20260601']], 'unbalanced'],
+    ['has one row', [['1790', '200.00', '20260601']], 'single_line'],
+  ] as const)('are not counted in a voucher the import skips, which %s', (_which, rows, reason) => {
+    const file = sie(ver('T 1 20260531', ...rows.map((row) => [...row] as [string, string, string])), NEXT)
+    expect(skipped(file)).toMatchObject([{ voucherId: 'T1', reason, date: '2026-05-31' }])
+    expect(voucherMonthsOf(parseSIEFile(file))).toBeNull()
+  })
+
+  it('move with a voucher that an öresutjämning evens out', () => {
+    expect(booked(sie(ver('T 1 20260531', ['1790', '200.00', '20260601'], ['1930', '-199.00', '20260601'])))).toEqual([
+      { number: 'T1', date: '2026-06-01', description: 'Hyra (daterad 2026-05-31 i filen)', rows: ['1790 200', '1930 -199', '3740 -1'] }])
   })
 
   it('balance to the öre, not to the krona', () => {
@@ -163,6 +179,23 @@ describe('a row under half an öre', () => {
     // Beside a month that moves, it stays with the first part and stops nothing.
     expect(booked(file(small, ['1790', '300.00', '20260601'], ['1930', '-300.00', '20260601'])).map(({ rows }) => rows))
       .toEqual([['1790 200', '1930 -200', '5010 0'], ['1790 300', '1930 -300']])
+  })
+})
+
+describe('a voucher over the largest size', () => {
+  it('refuses the file as the import stores it: by the month, or whole when it is added to an imported year', () => {
+    const month = (date: string) => Array.from({ length: SIE_LIMITS.voucherLines / 2 + 1 },
+      (_, i) => (i % 2 ? ['1930', '-1.00', date] : ['1790', '1.00', date]) as [string, string, string])
+    // An uneven number of rows would not balance.
+    const even = (rows: Array<[string, string, string]>) => rows.slice(0, rows.length - (rows.length % 2))
+    const content = sie(ver('T 1 20260531', ...even(month('20260531')), ...even(month('20260601')), ['1790', '1.00', '20260531'], ['1930', '-1.00', '20260531']))
+    const file = parseSIEFile(content)
+    expect(file.vouchers[0].lines.length).toBeGreaterThan(SIE_LIMITS.voucherLines)
+    const check = (more: Partial<SIEJobOptions>) => () => validateSIEJobInput(content, file, mappings,
+      { filename: 'f.se', createFiscalPeriod: true, importOpeningBalances: false, importTransactions: true, ...more })
+    expect(check({})).toThrow('SIE-verifikation T1 är för stor')
+    expect(check({ splitVouchersByMonth: true })).not.toThrow()
+    expect(check({ splitVouchersByMonth: true, onExistingPeriod: 'append' })).toThrow('SIE-verifikation T1 är för stor')
   })
 })
 
@@ -199,13 +232,36 @@ describe('an account without a target', () => {
 })
 
 describe('a voucher that is the year\'s opening balance', () => {
-  it('is taken for it as before, with rows in another month', () => {
-    const file = parseSIEFile(sie(['#VER A 1 20260101 "Ingående balans"', '{', '#TRANS 1930 {} 100.00', '#TRANS 1790 {} -100.00',
-      '#TRANS 1930 {} 7.00 20260201', '#TRANS 1790 {} -7.00 20260201', '}']))
-    const types = (parsed: typeof file) => prepareSIEVouchers(parsed, ACCOUNT_MAP, 'B', 'import-1', { startOrdinal: 0, accountIds: new Map() })
-      .preparedEntries.map(({ date, sourceType }) => [date, sourceType])
-    expect(types(file)).toEqual([['2026-01-01', 'opening_balance']])
-    expect(types(split(file))).toEqual([['2026-01-01', 'opening_balance'], ['2026-02-01', 'import']])
+  const opening = (...rows: string[]) => ['#VER A 1 20260101 "Ingående balans"', '{', ...rows, '}']
+  const LAST_YEAR = ['#UB -1 1930 100.00', '#UB -1 1790 -100.00']
+  const read = (rows: string[], balances: string[]) => parseSIEFile(sie(opening(...rows), balances))
+  /** What the year opens on besides its vouchers, and what each of them is booked as. */
+  const books = (parsed: ParsedSIEFile) => [getEffectiveOpeningBalances(parsed).balances.length,
+    ...prepareSIEVouchers(parsed, ACCOUNT_MAP, 'B', 'import-1', { startOrdinal: 0, accountIds: new Map() })
+      .preparedEntries.map(({ date, sourceType }) => `${date} ${sourceType}`)]
+
+  it.each([
+    ['all of them', ['#TRANS 1930 {} 100.00 20260201', '#TRANS 1790 {} -100.00 20260201']],
+    ['some of them', ['#TRANS 1930 {} 93.00', '#TRANS 1790 {} -93.00', '#TRANS 1930 {} 7.00 20260201', '#TRANS 1790 {} -7.00 20260201']],
+  ])('stays it, whole on the first day, with rows in another month: %s', (_which, rows) => {
+    const file = read(rows, LAST_YEAR)
+    expect(books(file)).toEqual([0, '2026-01-01 opening_balance'])
+    expect(split(file)).toBe(file)
+    expect(voucherMonthsOf(file)).toBeNull()
+  })
+
+  it('is a voucher like any other in a file with an ingående balans of its own', () => {
+    const file = read(['#TRANS 1930 {} 100.00 20260201', '#TRANS 1790 {} -100.00 20260201'], ['#IB 0 1930 5.00', '#IB 0 1790 -5.00'])
+    expect(books(file)).toEqual([2, '2026-01-01 import'])
+    expect(books(split(file))).toEqual([2, '2026-02-01 import'])
+    expect(voucherMonthsOf(file)).toMatchObject({ vouchers: 1, movable: 1 })
+  })
+
+  it('is never one month of a voucher that is not', () => {
+    // Whole it has a sale, so the year opens on last year's closing balance. January alone looks like an ingående balans.
+    const file = read(['#TRANS 1930 {} 100.00', '#TRANS 1790 {} -100.00', '#TRANS 1930 {} 7.00 20260201', '#TRANS 3001 {} -7.00 20260201'], LAST_YEAR)
+    expect(books(file)).toEqual([2, '2026-01-01 import'])
+    expect(books(split(file))).toEqual([2, '2026-01-01 import', '2026-02-01 import'])
   })
 })
 
@@ -276,6 +332,11 @@ describe('the file', () => {
     expect(other('300.00 20260610', '300.00 20260611')).toBe(first.byMonth?.otherParts)
     expect(other('300.00 20260605', '300.00 20260604')).not.toBe(first.byMonth?.otherParts)
     expect(other('1790 {} 300.00', '5010 {} 300.00')).not.toBe(first.byMonth?.otherParts)
+    // What is booked: the target, whatever the file's own number for it is.
+    const onTarget = (source: string, target: string) => splitVouchersByMonth(parseSIEFile(sie(ver('T 1 20260531', ['1790', '200.00'], ['1930', '-200.00'],
+      [source, '300.00', '20260610'], ['1930', '-300.00', '20260605']), NEXT)), new Map([...ACCOUNT_MAP, [source, target]])).vouchers[0].byMonth?.otherParts
+    expect(onTarget('5010', '5020')).not.toBe(onTarget('5010', '5010'))
+    expect(onTarget('5011', '5010')).toBe(onTarget('5010', '5010'))
     // Without a number the books know no part by it.
     const unnumbered = split(parseSIEFile(sie(['#VER "" "" 20260531 "Hyra"', ...MAY_AND_JUNE.slice(1)]))).vouchers
     expect(unnumbered.map(({ byMonth }) => byMonth?.otherParts)).toEqual([undefined, undefined])
@@ -304,7 +365,7 @@ describe('what is told of it', () => {
   })
 
   it('counts only the ones an append adds, group by group, by their place in the file', () => {
-    const group = (from: number, to: number) => ({ stats: file.stats, vouchers: file.vouchers.slice(from, to) })
+    const group = (from: number, to: number) => ({ ...file, vouchers: file.vouchers.slice(from, to) })
     const added = new Set([0, 3])
     const first = voucherMonthsOf(group(0, 2), { among: added })
     const both = voucherMonthsOf(group(2, 4), { startOrdinal: 2, among: added, counted: first })

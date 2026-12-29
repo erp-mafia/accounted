@@ -99,6 +99,19 @@ describe('rows dated in another month than their verifikat', { timeout: 60_000 }
     expect(progress().total).toBe(22)
   })
 
+  it('are asked about anew for another file', async () => {
+    await drop(months(), months())
+    await change()
+    await page.act(() => choice()!.props.onToggle())
+    await press(page, 'sie_other_file')
+    const input = drawn(page.current).find((el) => el.props.type === 'file')!
+    await page.act(() => input.props.onChange({ target: { files: [new File(['#FLAGGA 0'], '1.se')], value: '' } }))
+    await until(() => control(page, 'sie_import:1'))
+    expect(told()).toContain('rows_by_month_off:2')
+    await importAll(1)
+    expect(sent[0]).not.toHaveProperty('splitVouchersByMonth')
+  })
+
   it('are said to stop the import of a verifikat that is in the year only by them, until they are', async () => {
     await drop(months({ outside: 1 }), months({ outside: 2 }))
     expect(told()).toEqual(expect.arrayContaining(['rows_by_month_outside:3', 'rows_by_month_off:1']))

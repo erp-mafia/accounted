@@ -71,8 +71,8 @@ const mappingsOf = (source: string) => suggestSIEMappings(parseSIEFile(source), 
 const OPTIONS = { filename: 'kalla.se', createFiscalPeriod: true, importOpeningBalances: true, importTransactions: true }
 const BY_MONTH = { splitVouchersByMonth: true }
 
-async function run(books: Books, source: string, options: Partial<Parameters<typeof submitSIEJob>[5]> = {}) {
-  const job = await submitSIEJob(supabase, books.companyId, books.userId, source, mappingsOf(source), { ...OPTIONS, ...options })
+async function run(books: Books, source: string, options: Partial<Parameters<typeof submitSIEJob>[5]> = {}, mappings = mappingsOf(source)) {
+  const job = await submitSIEJob(supabase, books.companyId, books.userId, source, mappings, { ...OPTIONS, ...options })
   await runSIEWorker({ importId: job.id, supabase })
   let done = (await getSIEJob(supabase, books.companyId, job.id))!
   // A replacement waits for the import it replaces to be undone, a pass of its own.
@@ -169,6 +169,18 @@ describe('SIE import: rows dated in another month than their voucher (tool-pg)',
     expect(codes(result)).toEqual(['sie_rows_by_month', 'sie_rows_kept'])
   })
 
+  it('opens the year once when its opening balance is a voucher, whatever month its rows are dated in', { timeout: 120_000 }, async () => {
+    const books = await company()
+    const opening = ['#VER A 1 20260101 "Ingående balans"', '{', '#TRANS 1930 {} 1000.00 20260201', '#TRANS 2081 {} -1000.00 20260201', '}']
+    await run(books, file(opening, mayAndJune(), JULY).replaceAll('#IB 0 ', '#UB -1 '), BY_MONTH)
+    const { rows } = await getPool().query(
+      `SELECT e.entry_date::text AS date, e.source_type, (l.debit_amount - l.credit_amount)::float8 AS amount
+         FROM public.journal_entries e JOIN public.journal_entry_lines l ON l.journal_entry_id = e.id
+        WHERE e.company_id = $1 AND l.account_number = '2081'`, [books.companyId])
+    expect(rows).toEqual([{ date: '2026-01-01', source_type: 'opening_balance', amount: -1000 }])
+    expect(await perMonth(books)).toEqual({ '2026-05': 200, '2026-06': 300, '2026-07': -500 })
+  })
+
   describe('a later file for the year', () => {
     const append = { onExistingPeriod: 'append' as const }
     const AUGUST_AND_SEPTEMBER = ver('T 3 20260831', ['1790', '7.00', '20260831'], ['1930', '-7.00', '20260831'],
@@ -187,6 +199,18 @@ describe('SIE import: rows dated in another month than their voucher (tool-pg)',
       expect(result.details?.append).toMatchObject({ present: 2, possibleDuplicatesSkipped: 0, possibleDuplicatesIncluded: 0, added: 2 })
       expect(result.details?.voucherMonths).toMatchObject({ byMonth: true, vouchers: 1, split: 1, added: 1 })
       expect(codes(result)).toEqual(['sie_rows_by_month_appended'])
+    })
+
+    it('knows a voucher changed when only a later month of it now goes to another account', { timeout: 120_000 }, async () => {
+      const books = await company()
+      const rent = ver('T 1 20260531', ['1790', '200.00', '20260531'], ['1930', '-200.00', '20260531'], ['5010', '300.00', '20260605'], ['1930', '-300.00', '20260605'])
+      const source = file(rent, JULY).replace('#KONTO 1930', '#KONTO 5010 "Lokalhyra"\n#KONTO 1930')
+      await run(books, source, BY_MONTH)
+      const later = file(rent, JULY, AUGUST_AND_SEPTEMBER).replace('#KONTO 1930', '#KONTO 5010 "Lokalhyra"\n#KONTO 1930')
+      const elsewhere = mappingsOf(later).map((mapping) => (mapping.sourceAccount === '5010' ? { ...mapping, targetAccount: '5020', targetName: 'El', isOverride: true } : mapping))
+      await expect(run(books, later, append, elsewhere)).rejects.toThrow('men annat innehåll: T1.')
+      await run(books, later, append)
+      expect((await perMonth(books))['2026-08']).toBe(7)
     })
 
     it('shows in a dry run the verifikat it then adds', { timeout: 120_000 }, async () => {

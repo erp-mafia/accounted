@@ -421,8 +421,10 @@ export function validateSIEAccountingAmounts(parsed: ParsedSIEFile, accountMap: 
 
 /** `file` as it was read, not split by month: what is checked of a voucher's parts is split here. */
 export function validateSIEJobInput(content: string, file: ParsedSIEFile, mappings: AccountMapping[], options: SIEJobOptions): void {
-  const mapped = new Set(mappings.filter(m => isAccountNumber(m.targetAccount)).map(m => m.sourceAccount))
-  const parsed = options.splitVouchersByMonth ? splitVouchersByMonth(file, mapped) : file
+  const targets = new Map(mappings.filter(m => isAccountNumber(m.targetAccount)).map(m => [m.sourceAccount, m.targetAccount]))
+  const mapped = new Set(targets.keys())
+  const parsed = options.splitVouchersByMonth ? splitVouchersByMonth(file, targets) : file
+  const append = options.onExistingPeriod === 'append'
   if (!content || Buffer.byteLength(content, 'utf8') > SIE_LIMITS.fileBytes) {
     throw new SIEJobValidationError('SIE-filen måste vara högst 50 MB och får inte vara tom.')
   }
@@ -447,7 +449,8 @@ export function validateSIEJobInput(content: string, file: ParsedSIEFile, mappin
     throw new SIEJobValidationError(OPENING_DIFFERENCE_NEEDS_OPENING_BALANCE)
   }
   const required = new Set<string>()
-  if (options.importTransactions) for (const voucher of parsed.vouchers) {
+  // An append stores the vouchers whole, and splits the ones it adds (sie-job-preparation.ts): their size is checked so.
+  if (options.importTransactions) for (const voucher of (append ? file : parsed).vouchers) {
     // A voucher without lines (#BTRANS only, or an empty block) is skipped at
     // preparation as empty and never posted, so neither its size nor its date
     // can refuse the file. One such voucher dated in the previous year refused
@@ -460,7 +463,7 @@ export function validateSIEJobInput(content: string, file: ParsedSIEFile, mappin
     }
     const date = voucherDate(voucher)
     // An append is refused for the ones it adds (appendOutsideYearRefusal): the books can hold this one already, by its rows' months.
-    const outside = options.onExistingPeriod === 'append' ? null
+    const outside = append ? null
       : outsideYearRefusal(voucher, date, parsed, options.splitVouchersByMonth === true || isLeftOutWithoutTarget(voucher, mapped))
     if (outside) throw new SIEJobValidationError(outside.message, undefined, outside.details)
   }

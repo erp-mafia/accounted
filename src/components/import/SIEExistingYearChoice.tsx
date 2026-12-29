@@ -70,6 +70,8 @@ export function SIEExistingYearChoice({
     const controller = new AbortController()
     setLoading(true)
     setError(null)
+    // The plan on screen is of the earlier answers: nothing is imported by it.
+    onPlan(null)
     const form = new FormData()
     form.append('storagePath', storagePath)
     form.append('filename', filename)

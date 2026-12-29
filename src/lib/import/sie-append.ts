@@ -208,7 +208,7 @@ export type SIEAppendParts = ReadonlyMap<number, SIEPreparedEntry[]>
  * the whole file as in the job, which reads it group by group.
  */
 export function prepareSIEAppendParts(
-  parsed: Pick<ParsedSIEFile, 'stats' | 'vouchers'>,
+  parsed: Pick<ParsedSIEFile, 'stats' | 'openingBalances' | 'vouchers'>,
   entries: SIEPreparedEntry[],
   { mapped, startOrdinal, partOrdinal }: { mapped: ReadonlyMap<string, string>; startOrdinal: number; partOrdinal: number },
   prepare: (vouchers: SIEVoucher[], startOrdinal: number) => SIEPreparedEntry[],
@@ -254,7 +254,7 @@ export async function yearRowMonths(
 
 /** Whether an append of the file books rows in the month they are dated: as asked, else as planSIEAppend finds. */
 export async function appendBooksByMonth(
-  supabase: SupabaseClient, companyId: string, parsed: Pick<ParsedSIEFile, 'stats' | 'vouchers' | 'header'>, asked?: boolean,
+  supabase: SupabaseClient, companyId: string, parsed: Pick<ParsedSIEFile, 'stats' | 'openingBalances' | 'vouchers' | 'header'>, asked?: boolean,
 ): Promise<boolean> {
   // Most files have no such rows, and nothing to ask the books for.
   if (!voucherMonthsOf(parsed)) return false
@@ -467,7 +467,7 @@ export function countPartlyBooked(found: SIEPartlyBooked[], before?: SIEPartlyBo
 /** The refusal of the first voucher an append would add on a day outside the file's year. The books may hold others there. */
 export function appendOutsideYearRefusal(
   { entries }: Pick<SIEAppendGroupResult, 'entries'>, voucherAt: (sourceOrdinal: number) => SIEVoucher | undefined,
-  parsed: Pick<ParsedSIEFile, 'stats'>, byMonth: boolean,
+  parsed: Pick<ParsedSIEFile, 'stats' | 'openingBalances'>, byMonth: boolean,
 ): SIEAppendRefusal | null {
   for (const { sourceOrdinal, date } of entries) {
     // A further part has no voucher of its own in the file, and always lies in the year.
