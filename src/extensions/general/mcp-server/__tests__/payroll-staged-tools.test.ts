@@ -542,7 +542,7 @@ describe('gnubok_register_absence', () => {
   })
 
   it('names the registered days that it writes over, and stages nothing when they cannot be read', async () => {
-    const register = async (registered: { data?: unknown; error?: unknown }) => {
+    const register = async (registered: { data?: unknown; error?: unknown }, scopes: { __keyScopes?: string[] } = {}) => {
       const mock = createQueuedMockSupabase()
       mock.enqueue({ data: { id: 'emp-1' } }) // service assertEmployee (dry-run preflight)
       mock.enqueue({ data: [] }) // register lock lookup: no locking runs
@@ -554,7 +554,7 @@ describe('gnubok_register_absence', () => {
       mock.enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
       mock.enqueue({ data: { id: 'op-2' }, error: null }) // pending_operations insert
       const answer = registerAbsence.execute(
-        { employee_id: 'emp-1', from: '2026-03-06', to: '2026-03-09', absence_type: 'sick', notes: 'Feber' },
+        { employee_id: 'emp-1', from: '2026-03-06', to: '2026-03-09', absence_type: 'sick', notes: 'Feber', ...scopes },
         'company-1', 'user-1', mock.supabase as never, { type: 'user' },
       ) as Promise<{ preview: Record<string, unknown> }>
       return { mock, answer }
@@ -572,6 +572,15 @@ describe('gnubok_register_absence', () => {
     const filters = over.mock.findCalls('salary_absence_days', 'eq').map((filter) => filter.join('='))
     expect(filters.sort()).toEqual(['absence_type=sick', 'absence_type=sick', 'company_id=company-1', 'company_id=company-1', 'employee_id=emp-1', 'employee_id=emp-1'])
     expect((await (await register({ data: rows.slice(1) })).answer).preview).not.toHaveProperty('overwritten_days')
+
+    // A key that writes payroll and does not read it is told the date and nothing it holds, in the answer and in what is stored.
+    const held = await register({ data: rows }, { __keyScopes: ['payroll:write'] })
+    expect((await held.answer).preview).toMatchObject({ day_count: 2, overwritten_dates: ['2026-03-06'] })
+    const stored = held.mock.findCall('pending_operations', 'insert')
+    for (const said of [await held.answer, stored]) expect(JSON.stringify(said)).not.toMatch(/overwritten_days|Tandläkare/)
+    expect(JSON.stringify(stored)).toContain('overwritten_dates')
+    const told = await register({ data: rows }, { __keyScopes: ['payroll:write', 'payroll:read'] })
+    expect((await told.answer).preview).toEqual((await (await register({ data: rows })).answer).preview)
 
     const unread = await register({ data: null, error: { message: 'timeout' } })
     await expect(unread.answer).rejects.toThrow()
