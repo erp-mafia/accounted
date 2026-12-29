@@ -9,9 +9,9 @@
  * so it holds whichever call ended them.
  *
  * Told about: a company stopped STOPS_IN_A_ROW times since it last signed, or
- * once with LARGE_SIGNING_SEK or more that it has not signed since, whatever
- * else it signed. What the person ended is no stop (cancelled in BankID, or
- * left until it ran out). Somebody who is still trying is left alone for
+ * once with LARGE_SIGNING_SEK or more, unless it has signed at least half as
+ * much since. What the person ended is no stop (cancelled in BankID, or left
+ * until it ran out). Somebody who is still trying is left alone for
  * QUIET_MINUTES.
  *
  * Once per streak: the mail is claimed on the signing the streak began with
@@ -60,10 +60,9 @@ const HISTORY_DAYS = 90
 /** The bank's payment ids named per signing: enough to ask about it, however many it holds. */
 const PAYMENT_IDS_NAMED = 5
 /**
- * What one run reads at most, the newest first, however much there is: over
- * ten times the most events a day had held, and four times the most signings
- * a company had made in HISTORY_DAYS, in December 2026. An event left out was
- * read by the runs before.
+ * What one run reads at most, the newest first, however much there is: far
+ * more events than a day holds, and signings than a company makes in
+ * HISTORY_DAYS. An event left out was read by the runs before.
  */
 const EVENTS_READ = 5_000
 const SIGNINGS_READ = 200
@@ -103,16 +102,13 @@ type Signing = Pick<
 >
 
 const ORDER_COLUMNS =
-  'id, batch_id, status, amount, currency, signed_at, cancelled_by, provider_error_code, provider_payment_id, provider_status_at, requested_execution_date, debtor_snapshot'
+  'id, batch_id, status, cancelled_by, provider_error_code, provider_payment_id, provider_status_at, requested_execution_date, debtor_snapshot'
 
 type SignedOrder = Pick<
   PaymentOrderRow,
   | 'id'
   | 'batch_id'
   | 'status'
-  | 'amount'
-  | 'currency'
-  | 'signed_at'
   | 'cancelled_by'
   | 'provider_error_code'
   | 'provider_payment_id'
@@ -137,6 +133,8 @@ interface Stopped {
   signing: Signing
   /** When, oldest first (stopTimes). */
   times: number[]
+  /** One of them left much unsigned (isLarge). */
+  large: boolean
   /** The codes its history and its payments hold, in the order they came. */
   codes: string[]
   events: SigningEvent[]
@@ -154,8 +152,8 @@ export interface StoppedSigningsReport {
   errors: number
 }
 
-/** Why a signing stopped, as codes: what its events say, then what the bank refused of the payments still in it. */
-function codesOf(signing: Signing, events: readonly SigningEvent[], orders: readonly SignedOrder[]): string[] {
+/** Why a signing stopped, as codes: what its events say, then what the bank closed its payments for. */
+function codesOf(events: readonly SigningEvent[], closed: readonly SignedOrder[]): string[] {
   const told = events.flatMap(({ payment_order_id, event_type, detail }) => {
     if (!detail || !TELLS_OF_A_STOP.has(event_type)) return []
     // A payment let go, and a cancel the bank did not confirm, name what the signing was stopped for.
@@ -163,31 +161,28 @@ function codesOf(signing: Signing, events: readonly SigningEvent[], orders: read
     if (detail.code === 'BANK_CANCEL_NOT_CONFIRMED') return [detail.reason]
     return [(payment_order_id === null && signingFailureCode(detail)) || detail.code, detail.provider_code]
   })
-  const refused = orders.filter((order) => order.batch_id === signing.id).map((order) => order.provider_error_code)
-  return [...new Set([...told, ...refused])].filter(
+  return [...new Set([...told, ...closed.map((order) => order.provider_error_code)])].filter(
     (code): code is string => typeof code === 'string' && REASON_CODE.test(code) && !NAMES_NO_REASON.has(code),
   )
 }
 
 const ENDS_UNPAID: ReadonlySet<string> = new Set(BANK_REFUSED_END_STATUSES)
 
-/** The bank refused the payment, or closed it with a reason. One cancelled without any is somebody's cancel. */
+/** The bank refused the payment, or closed it with a reason. One cancelled without any is somebody's cancel; one a person cancelled here may still hold the reason of an earlier stop. */
 const closedByBank = ({ status, cancelled_by, provider_error_code }: SignedOrder) =>
   ENDS_UNPAID.has(status) && (status !== 'cancelled' || (!cancelled_by && provider_error_code !== null))
-
-/** The payments of a signing were made anew in another: in the press the bank had answered with a refusal, or in one it had not. */
-type MadeAnew = 'after_refusal' | 'unrefused'
 
 /**
  * When a signing was stopped, oldest first: at each BankID the bank failed or
  * refused to start, by the signing's own events. A start refused for good has
  * none, only the payments let go for it name it. Nor has a signing whose
  * payments the bank closed while its BankID was open: they tell when. One with
- * nothing of the kind on record stopped once if it failed; one made and left
- * did not. No stop is what the person ended, nor a refusal that the same press
- * answered by making the payments anew.
+ * neither stopped once if its history says why (a payment never made, or one
+ * nobody knows the fate of); one made and left says nothing. No stop is what
+ * the person ended, nor a refusal (its code: madeAnewAfter) that the same press
+ * answered by making the payments anew in another signing.
  */
-function stopTimes(signing: Signing, events: readonly SigningEvent[], orders: readonly SignedOrder[], codes: readonly string[], anew: MadeAnew | undefined): number[] {
+function stopTimes(signing: Signing, events: readonly SigningEvent[], closed: readonly SignedOrder[], codes: readonly string[], madeAnewAfter: unknown): number[] {
   const attempts: Array<{ code: string; at: number }> = []
   for (const { payment_order_id, event_type, detail, occurred_at } of events) {
     if (!detail || !TELLS_OF_A_STOP.has(event_type)) continue
@@ -199,25 +194,34 @@ function stopTimes(signing: Signing, events: readonly SigningEvent[], orders: re
       attempts.push({ code: detail.reason, at: Date.parse(occurred_at) })
     }
   }
-  if (anew === 'after_refusal') attempts.pop()
-  if (!anew) {
-    const closed = orders.filter((order) => order.batch_id === signing.id && closedByBank(order))
-    const closedAt = Math.max(0, ...closed.map((order) => Date.parse(order.provider_status_at ?? signing.created_at)))
-    const code = codes.find((c) => ENDED_BY_THE_PERSON.has(c)) ?? ''
-    if (attempts.length === 0) {
-      const told = events.find((event) => TELLS_OF_A_STOP.has(event.event_type))?.occurred_at
-      if (signing.status === 'failed' || codes.length > 0 || closed.length > 0) attempts.push({ code, at: told ? Date.parse(told) : closedAt || Date.parse(signing.created_at) })
-    } else if (closed.length > 0 && signing.signing_started_at && Date.parse(signing.signing_started_at) > attempts.at(-1)!.at) {
-      // Started again after the last of them.
-      attempts.push({ code, at: closedAt })
-    }
+  const last = attempts.at(-1)
+  if (last && last.code === madeAnewAfter) attempts.pop()
+  const closedAt = latest(closed.map((order) => order.provider_status_at))
+  const code = codes.find((c) => ENDED_BY_THE_PERSON.has(c)) ?? ''
+  if (!last && (codes.length > 0 || closed.length > 0)) {
+    const told = events.find((event) => TELLS_OF_A_STOP.has(event.event_type))?.occurred_at
+    attempts.push({ code, at: closedAt || Date.parse(told ?? signing.created_at) })
+  } else if (last && closedAt && signing.signing_started_at && Date.parse(signing.signing_started_at) > last.at) {
+    // Started again after the last of them.
+    attempts.push({ code, at: closedAt })
   }
   return attempts.filter(({ code }) => !ENDED_BY_THE_PERSON.has(code)).map(({ at }) => at)
 }
 
-/** Whether much of a stopped signing is still to be signed, here or in any other. */
-const isLarge = (orders: readonly SignedOrder[]) =>
-  sumOre(orders.filter((order) => !order.signed_at && isKronorCurrency(order.currency)).map((order) => Number(order.amount))) >= LARGE_SIGNING_SEK
+/** When a signing was signed: when its BankID started, since the status sync may hear of the signature long after others were stopped. */
+const signedTime = ({ signed_at, signing_started_at }: Signing) => signed_at && (signing_started_at ?? signed_at)
+
+const kronor = ({ currency, total_amount }: Signing) => (isKronorCurrency(currency) ? Number(total_amount) : 0)
+
+const latest = (times: ReadonlyArray<string | null | undefined>) => Math.max(0, ...times.map((at) => (at ? Date.parse(at) : 0)))
+
+/**
+ * Whether a stop left much unsigned. What the company has signed since goes by
+ * amount: the same bills are often paid by new payments, without the one that
+ * stopped the rest.
+ */
+const isLarge = (signing: Signing, at: number, signings: readonly Signing[]) =>
+  kronor(signing) >= LARGE_SIGNING_SEK && 2 * sumOre(signings.filter((other) => latest([signedTime(other)]) > at).map(kronor)) < kronor(signing)
 
 const lastOf = (times: readonly number[]) => times[times.length - 1]!
 
@@ -246,9 +250,6 @@ function isTrying({ status, created_at, signing_started_at }: Signing, now: Date
   return now.getTime() - started < (status === 'awaiting_signature' ? UNANSWERED_SIGNING_MINUTES : QUIET_MINUTES) * 60_000
 }
 
-/** When a signing was signed, or 0. By its BankID's start: the status sync may see the signature long after others were stopped. */
-const signedTime = ({ signed_at, signing_started_at }: Signing) => (signed_at ? Math.min(Date.parse(signed_at), Date.parse(signing_started_at ?? signed_at)) : 0)
-
 /** A company's stopped signings since it last signed one, the latest stop first; empty while it is still trying, and once the streak is told about. */
 async function stoppedSince(writer: SupabaseClient, companyId: string, now: Date): Promise<Stopped[]> {
   const { data: made, error: madeError } = await writer
@@ -260,13 +261,13 @@ async function stoppedSince(writer: SupabaseClient, companyId: string, now: Date
     .limit(SIGNINGS_READ)
   if (madeError) throw madeError
   const signings = (made ?? []) as Signing[]
-  // When it signed, not which row it signed: a signing left for days is signed on its old row.
-  const lastSigned = Math.max(0, ...signings.map(signedTime))
-  const lastTold = Math.max(0, ...signings.map(({ stop_reported_at }) => (stop_reported_at ? Date.parse(stop_reported_at) : 0)))
-  if (lastTold > lastSigned) return []
+  // The streak last told about ends with the first signature heard of after the mail: never, until there is one.
+  const lastTold = latest(signings.map(({ stop_reported_at }) => stop_reported_at))
+  const toldUntil = lastTold && Math.min(...signings.map(({ signed_at }) => latest([signed_at])).filter((at) => at > lastTold))
   if (signings.some((signing) => isTrying(signing, now))) return []
-  // What was large and is still unsigned was not ended by signing something else.
-  const largeSince = Math.min(lastSigned, Math.max(lastTold, now.getTime() - REPORT_WINDOW_HOURS * 3_600_000))
+  // When it signed, not which row it signed: a signing left for days is signed on its old row.
+  const lastSigned = latest(signings.map(signedTime))
+  const windowStart = now.getTime() - REPORT_WINDOW_HOURS * 3_600_000
 
   const unsigned = signings.filter(({ signed_at }) => !signed_at)
   const events: SigningEvent[] = []
@@ -295,17 +296,19 @@ async function stoppedSince(writer: SupabaseClient, companyId: string, now: Date
     if (error) throw error
     for (const order of (data ?? []) as SignedOrder[]) orders.set(order.id, order)
   }
-  const anew = new Map<unknown, MadeAnew>(
-    events.flatMap(({ event_type, detail }) => (event_type === 'recreated_after_expired_signing' ? [[detail?.previous_batch_id, detail?.provider_code ? 'after_refusal' : 'unrefused']] : [])),
+  const madeAnewAfter = new Map(
+    events.flatMap(({ event_type, detail }) => (event_type === 'recreated_after_expired_signing' ? [[detail?.previous_batch_id, detail?.provider_code] as const] : [])),
   )
   return unsigned
     .flatMap((signing) => {
       const own = events.filter((event) => event.batch_id === signing.id)
       const itsOrders = [...new Set(own.flatMap((event) => event.payment_order_id ?? []))].flatMap((id) => orders.get(id) ?? [])
-      const codes = codesOf(signing, own, itsOrders)
-      const since = isLarge(itsOrders) ? largeSince : lastSigned
-      const times = stopTimes(signing, own, itsOrders, codes, anew.get(signing.id)).filter((at) => at > since)
-      return times.length > 0 ? [{ signing, times, codes, events: own, orders: itsOrders }] : []
+      const closed = itsOrders.filter((order) => order.batch_id === signing.id && closedByBank(order))
+      const codes = codesOf(own, closed)
+      const large = (at: number) => isLarge(signing, at, signings)
+      // One that left much unsigned was not ended by signing something else.
+      const times = stopTimes(signing, own, closed, codes, madeAnewAfter.get(signing.id)).filter((at) => at > toldUntil && (at > lastSigned || (at > windowStart && large(at))))
+      return times.length > 0 ? [{ signing, times, large: times.some(large), codes, events: own, orders: itsOrders }] : []
     })
     .sort((a, b) => lastOf(b.times) - lastOf(a.times))
 }
@@ -313,7 +316,7 @@ async function stoppedSince(writer: SupabaseClient, companyId: string, now: Date
 /** Whether a streak is told about: enough stops, or a large one, the last of them neither a moment ago nor long past. */
 function isTold(stopped: readonly Stopped[], now: Date): boolean {
   const stops = stopped.flatMap(({ times }) => times)
-  if (stops.length < STOPS_IN_A_ROW && !stopped.some(({ orders }) => isLarge(orders))) return false
+  if (stops.length < STOPS_IN_A_ROW && !stopped.some(({ large }) => large)) return false
   const since = now.getTime() - Math.max(...stops)
   return since >= QUIET_MINUTES * 60_000 && since <= REPORT_WINDOW_HOURS * 3_600_000
 }
@@ -346,7 +349,7 @@ function stopLine({ signing, times, codes, events, orders }: Stopped): string {
 /** The company by its name and id. Never its organisation number, which for an enskild firma is a personal number. */
 function streakMail(companyName: string | null, companyId: string, starters: readonly string[], stopped: readonly Stopped[], stops: number) {
   const name = companyName?.trim() || companyId
-  const opening = stops === 1 ? 'Signeringen av en stor betalning har stoppats.' : `Signeringen av betalningar har stoppats ${stops} gånger i rad.`
+  const opening = stops === 1 ? 'Signeringen av en stor betalning har stoppats.' : `Signeringen av betalningar har stoppats ${stops} gånger.`
   const facts = [`Företag: ${name}`, `Företags-id: ${companyId}`, `Startad av: ${starters.join(', ') || '(okänt)'}`]
   const lines = stopped.map(stopLine)
   const footer = `Nästa mejl om företaget kommer om det stoppas igen efter en signering som gått igenom, annars tidigast efter ${HISTORY_DAYS} dagar.`

@@ -121,7 +121,7 @@ describe('reportStoppedSignings', () => {
     expect(mail.subject).toMatch(/bankbetalningar\] Signeringen stoppas: Bygg & Co AB$/)
     // Nobody at the company is written to, and an answer goes nowhere near them.
     expect(mail.replyTo).toBeUndefined()
-    expect(mail.text).toContain('stoppats 2 gånger i rad')
+    expect(mail.text).toContain('stoppats 2 gånger')
     // The organisation number of an enskild firma is a personal number.
     expect(mail.text).toContain(`Företags-id: ${COMPANY}`)
     expect(mail.text! + mail.html).not.toContain('5560000001')
@@ -171,7 +171,8 @@ describe('reportStoppedSignings', () => {
 
   describe('of half a million kronor or more, stopped before something else was signed', () => {
     const LARGE = { total_amount: LARGE_SIGNING_SEK }
-    const signed = () => signing('signed', 18, { status: 'signed', signing_started_at: minutesAgo(18), signed_at: minutesAgo(18) }, [])
+    const signed = (minutes = 18, overrides: Partial<PaymentOrderBatchRow> = {}) =>
+      signing(`signed-${minutes}`, minutes, { status: 'signed', signing_started_at: minutesAgo(minutes), signed_at: minutesAgo(minutes), ...overrides }, [])
 
     it('is told about all the same, once', async () => {
       const { db, reportedAt } = database([signed(), signing('large', 20, LARGE), signing('small', 25)])
@@ -180,18 +181,30 @@ describe('reportStoppedSignings', () => {
       expect(mailText()).not.toContain('signering small')
       expect(reportedAt('large')).toBe(NOW.toISOString())
 
-      // Nor again after the next signature.
-      const next = database([signed(), signing('large', 40, { ...LARGE, stop_reported_at: minutesAgo(22) })])
-      expect((await run(next.db)).reported).toBe(0)
+      // Nor again after the next signature, stopped once more before it or not.
+      const again = signing('large', 40, { ...LARGE, stop_reported_at: minutesAgo(30) })
+      adds(again, 22, 'signing', 'error', { code: 'FORMAT_ERROR', stage: 'start' })
+      expect((await run(database([signed(), again]).db)).reported).toBe(0)
     })
 
-    it('is not when its payments have been signed since, or it was stopped more than a day ago', async () => {
-      const large = signing('large', 20, LARGE)
-      large.order = { ...large.order, status: 'accepted', batch_id: 'signed', signed_at: minutesAgo(18) }
-      expect((await run(database([signed(), large]).db)).reported).toBe(0)
+    it.each([
+      { signedSince: 'half of it, whatever payments that was', by: signed(18, { total_amount: LARGE_SIGNING_SEK / 2 }), reported: 0 },
+      { signedSince: 'less than half', by: signed(18, { total_amount: LARGE_SIGNING_SEK / 2 - 0.01 }), reported: 1 },
+      { signedSince: 'as much in another currency', by: signed(18, { ...LARGE, currency: 'EUR' }), reported: 1 },
+      { signedSince: 'as much, but before it stopped', by: signed(21, LARGE), reported: 1 },
+    ])('is told about by what was signed since: $signedSince', async ({ by, reported }) => {
+      expect((await run(database([by, signing('large', 20, LARGE)]).db)).reported).toBe(reported)
+    })
 
-      const old = signing('large', REPORT_WINDOW_HOURS * 60 + 1, LARGE)
-      expect((await run(database([signing('one', 16), signed(), old]).db)).reported).toBe(0)
+    it('is not once it stopped more than a day ago, though it counts while nothing has been signed since', async () => {
+      const old = () => signing('large', REPORT_WINDOW_HOURS * 60 + 1, LARGE)
+      expect((await run(database([signing('one', 16), signed(), old()]).db)).reported).toBe(0)
+      expect((await run(database([signing('one', 16), old()]).db)).reported).toBe(1)
+      expect(mailText()).toContain('stoppats 2 gånger')
+    })
+
+    it('is large in kronor', async () => {
+      expect((await run(database([signing('large', 20, { ...LARGE, currency: 'JPY' })]).db)).reported).toBe(0)
     })
   })
 
@@ -213,7 +226,7 @@ describe('reportStoppedSignings', () => {
     const { db, reportedAt } = claimedOnce()
     expect((await run(db)).reported).toBe(1)
     expect(reportedAt('left')).toBe(NOW.toISOString())
-    expect(mailText()).toContain('stoppats 2 gånger i rad')
+    expect(mailText()).toContain('stoppats 2 gånger')
   })
 
   it('leaves the streak in the log before the mail, for a run that ends between them', async () => {
@@ -261,7 +274,7 @@ describe('reportStoppedSignings', () => {
     adds(again, 20, 'signing', 'error', { code: 'SERVICE_BLOCKED', stage: 'start' })
     const twice = database([again])
     expect((await run(twice.db)).reported).toBe(1)
-    expect(mailText()).toContain('stoppats 2 gånger i rad')
+    expect(mailText()).toContain('stoppats 2 gånger')
     expect(mailText()).toMatch(/^- 2026-10-20 12:10 \(stoppad 2 gånger\) .*FORMAT_ERROR, SERVICE_BLOCKED \| signering again/m)
   })
 
@@ -273,7 +286,7 @@ describe('reportStoppedSignings', () => {
     adds(refused, 20, 'payment', 'error', { code: 'BANK_CANCEL_NOT_CONFIRMED', reason: 'PSU_RIGHTS_MISSING', provider_payment_id: 'pay-2' })
     expect((await run(database([refused]).db)).reported).toBe(0)
     expect((await run(database([refused, signing('first', 40)]).db)).reported).toBe(1)
-    expect(mailText()).toContain('stoppats 2 gånger i rad')
+    expect(mailText()).toContain('stoppats 2 gånger')
   })
 
   it('counts neither a refusal the same press answered with new payments, nor payments let go because the invoice was paid', async () => {
@@ -299,6 +312,18 @@ describe('reportStoppedSignings', () => {
     adds(unsent, 20, 'payment', 'released', { reason: 'CREATE_NOT_SENT', code: 'SERVICE_BLOCKED' })
     await run(database([unsent, signing('first', 40)]).db)
     expect(mailText()).toMatch(/^- 2026-10-20 12:10 .*\| CREATE_NOT_SENT, SERVICE_BLOCKED \| signering unsent/m)
+  })
+
+  it('counts a signing whose payment was refused, or may have been made, before any BankID, by when that was', async () => {
+    const refused = signing('refused', 300, { status: 'created', provider_authorisation_id: null }, [])
+    refused.order = { ...refused.order, batch_id: 'refused', status: 'failed', provider_error_code: 'FORMAT_ERROR' }
+    adds(refused, 20, 'payment', 'error', { code: 'FORMAT_ERROR', stage: 'create' })
+    const unknown = signing('unknown', 200, { status: 'created', provider_authorisation_id: null }, [])
+    adds(unknown, 30, 'payment', 'outcome_unknown', { code: 'SERVICE_UNAVAILABLE' })
+    expect((await run(database([unknown, refused]).db)).reported).toBe(1)
+    const [latest, before] = mailText().split('\n').filter((line) => line.startsWith('- '))
+    expect(latest).toMatch(/^- 2026-10-20 12:10 .*\| FORMAT_ERROR \| signering refused/)
+    expect(before).toMatch(/^- 2026-10-20 12:00 .*\| SERVICE_UNAVAILABLE \| signering unknown/)
   })
 
   it('counts a signing the bank takes no more BankID for', async () => {
@@ -339,6 +364,36 @@ describe('reportStoppedSignings', () => {
     waiting.events[0]!.batch_id = 'half'
     expect((await run(database([half, waiting, signing('first', 40)]).db)).reported).toBe(1)
     expect(mailText()).toMatch(/^- 2026-10-20 12:10 .*CREDITOR_ACCOUNT_INVALID \| signering half/m)
+  })
+
+  it('leaves out only the refusal that press met, not an earlier one for another reason', async () => {
+    const refused = signing('refused', 100, {}, [])
+    refused.events = refused.events.filter(({ event_type }) => event_type !== 'released')
+    adds(refused, 100, 'signing', 'error', { code: 'SERVICE_BLOCKED', stage: 'start' })
+    // The bank already had a BankID on them, which leaves no refused start behind.
+    const anew = signing('anew', 20)
+    adds(anew, 21, 'payment', 'recreated_after_expired_signing', { previous_batch_id: 'refused', provider_code: 'SERVICE_INVALID' })
+    expect((await run(database([anew, refused]).db)).reported).toBe(1)
+    expect(mailText()).toContain('SERVICE_BLOCKED | signering refused')
+  })
+
+  it('counts payments that the bank closed long after nobody could say how their BankID ended by when it closed them', async () => {
+    const left = closes(adds(signing('left', 3000, {}, []), 2900, 'signing', 'error', { code: 'SIGNING_ABANDONED', bank_id: 'unreadable' }), 20, 'rejected', null)
+    left.events = left.events.filter(({ event_type }) => event_type !== 'released')
+    expect((await run(database([left, signing('first', 40)]).db)).reported).toBe(1)
+    expect(mailText()).toMatch(/^- 2026-10-20 12:10 .*signering left/m)
+  })
+
+  it('counts a payment closed by the bank in the signing it was in, and none that a person cancelled', async () => {
+    const closed = closes(signing('closed', 200, { status: 'rejected' }, []), 20, 'rejected', null)
+    // In this one before it was moved to that.
+    const before = signing('before', 300, { status: 'cancelled' }, [])
+    before.events[0]!.payment_order_id = closed.order.id
+    expect((await run(database([before, closed]).db)).reported).toBe(0)
+
+    const cancelled = closes(signing('cancelled', 200, { status: 'created' }, []), 20, 'cancelled', 'PSU_RIGHTS_MISSING')
+    cancelled.order.cancelled_by = USER
+    expect((await run(database([cancelled, signing('first', 40)]).db)).reported).toBe(0)
   })
 
   it('counts a refusal of a payment abroad whose rate then ran out before the next press', async () => {
@@ -400,6 +455,19 @@ describe('reportStoppedSignings', () => {
     expect((await run(justStopped.db, new Date(NOW.getTime() + 2 * 60_000))).reported).toBe(1)
   })
 
+  it('ends a streak told about with a signature it hears of after the mail, whenever that was made', async () => {
+    const told = { stop_reported_at: minutesAgo(60) }
+    const signed = (heard: number) => signing('signed', 90, { status: 'signed', signing_started_at: minutesAgo(90), signed_at: minutesAgo(heard) }, [])
+    expect((await run(database([signing('new-2', 20), signing('new-1', 40), signed(55), signing('first', 100, told)]).db)).reported).toBe(1)
+    expect((await run(database([signing('new-2', 20), signing('new-1', 40), signed(65), signing('first', 100, told)]).db)).reported).toBe(0)
+  })
+
+  it('looks no further back than ninety days', async () => {
+    const DAY = 24 * 60
+    expect((await run(database([signing('new', 20), signing('old', 90 * DAY + 1)]).db)).reported).toBe(0)
+    expect((await run(database([signing('new', 20), signing('old', 90 * DAY - 1)]).db)).reported).toBe(1)
+  })
+
   it('leaves old history alone', async () => {
     const old = REPORT_WINDOW_HOURS * 60 + 1
     const { db } = database([signing('left', 20, {}, ['SIGNING_ABANDONED']), signing('second', old), signing('first', old + 20)])
@@ -437,7 +505,7 @@ describe('reportStoppedSignings', () => {
     // As many signings as are read of one company, and one stopped before them.
     const { db } = database([signing('oldest', 400), ...Array.from({ length: 200 }, (_, n) => signing(`new-${n}`, 20 + n))])
     expect((await run(db)).reported).toBe(1)
-    expect(mailText()).toContain('stoppats 200 gånger i rad')
+    expect(mailText()).toContain('stoppats 200 gånger')
     expect(mailText()).not.toContain('signering oldest')
 
     // As many events as are read of a day, all after the last of another company: the runs before this one read that.
@@ -490,5 +558,9 @@ describe('reportStoppedSignings', () => {
 
     expect(await run(db)).toEqual({ considered: 2, reported: 1, deferred: 0, errors: 1 })
     expect(sendEmail.mock.calls[0]![0].subject).toContain('Nästa AB')
+
+    // Signings that cannot be read are an error, not a company without any.
+    db.setTable('payment_order_batches', { data: null, error: { message: 'timeout' } })
+    expect(await run(db)).toEqual({ considered: 2, reported: 0, deferred: 0, errors: 2 })
   })
 })
