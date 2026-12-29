@@ -34,6 +34,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
+import { amountHeldAgainst } from './amount-due'
 import { normalizeCurrencyCode, invoiceAmountSek } from './duplicate-guard-currency'
 import { descriptionMentionsReference } from '@/lib/invariants/reference-number'
 import { normalizeOcrReference } from './duplicate-payment-guard'
@@ -505,8 +506,8 @@ export function matchInvoiceCandidates(
 
   for (const invoice of filteredInvoices) {
     const referenceInText = referenceInTextIds.has(invoice.id as string)
-    // Use remaining_amount for partially paid invoices, otherwise total
-    const invoiceAmount = invoice.remaining_amount ?? invoice.total
+    // What the invoice asks for when the row pays exactly that, else what is open.
+    const invoiceAmount = amountHeldAgainst(invoice, transaction.amount)
 
     // Every pass below compares amounts, so they need one shared unit. No
     // shared unit means this invoice is not a candidate at all: it must never
