@@ -732,10 +732,10 @@ describe('refresh-token dead-session classification', () => {
     }
   })
 
-  it('classifies 400 "Refresh Token status is expired" as SESSION_EXPIRED', async () => {
-    // Exact prod payload observed 2026-07-24: the AGI kvittenser cron hit
-    // this every 15 minutes and error-logged it because only the 404
-    // dialect was classified.
+  // Exact prod payloads: "expired" observed 2026-07-24 (the AGI kvittenser cron
+  // error-logged it every 15 minutes), "inactive" 2026-12-28 (the momsdeklaration
+  // status answered an unknown error and never asked for a new login).
+  it.each(['expired', 'inactive'])('classifies 400 "Refresh Token status is %s" as SESSION_EXPIRED', async (status) => {
     const { getTokens } = await import('../lib/token-store')
     const { refreshAccessToken } = await import('../lib/oauth')
     vi.mocked(getTokens)
@@ -744,12 +744,12 @@ describe('refresh-token dead-session classification', () => {
       .mockResolvedValueOnce(expiredTokens)
     vi.mocked(refreshAccessToken).mockRejectedValueOnce(
       new Error(
-        'Skatteverket token refresh failed (400): {\n  "error":"access_denied",\n  "error_description":"Refresh Token status is expired"\n}\n',
+        `Skatteverket token refresh failed (400): {\n  "error":"access_denied",\n  "error_description":"Refresh Token status is ${status}"\n}\n`,
       ),
     )
 
     try {
-      await skvRequest(fakeSupabase, 'user-400-expired', 'comp-1', 'GET', '/x', AUDIT)
+      await skvRequest(fakeSupabase, `user-400-${status}`, 'comp-1', 'GET', '/x', AUDIT)
       expect.fail('expected throw')
     } catch (e) {
       expect(e).toBeInstanceOf(SkatteverketAuthError)
