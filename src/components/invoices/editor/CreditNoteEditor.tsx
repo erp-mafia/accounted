@@ -52,6 +52,7 @@ import {
   creditedByRow,
   creditedOreRounding,
   hasUnlinkedCreditNote,
+  paidInvoiceOreRounding,
   partialCreditLedgerRefusal,
   partialCreditNoteLines,
   partialCreditNoteNumber,
@@ -60,6 +61,7 @@ import {
   quantityLeftToCredit,
   readEarlierCreditNotes,
   sameQuantity,
+  takesAllOfPaidInvoice,
   takesLastOfInvoice,
   unfinishedPartialCredit,
   type EarlierCreditNote,
@@ -312,13 +314,17 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   const otherCreditNotes = earlierCreditNotes.filter((note) => note.id !== unfinished?.id)
   const plan = invoice && partial && quantitiesValid ? planPartialCredit(invoice, chosenLines, otherCreditNotes) : null
   const okPlan = plan?.ok ? plan : null
-  // The öresavrundning this part takes back from the invoice: what the books
-  // still hold of it (invoiceHeldOre), when it credits the last of the
-  // invoice. undefined while they are read, null when it takes none. One
-  // already sent keeps what it was printed with. Preview only: the credit
-  // reads the books again when it is written and when it is issued.
+  // The öresavrundning this credit says it takes back from the invoice: what
+  // the books still hold of it (invoiceHeldOre), when a part credits the last
+  // of the invoice, and when all of a paid one is credited. undefined while
+  // they are read, null when it says none. One already sent keeps what it was
+  // printed with. Preview only: the credit reads the books again when it is
+  // written and when it is issued.
   const alreadySent = !!unfinished && unfinished.status !== 'draft'
-  const takesLast = !!invoice && !!okPlan && !alreadySent && takesLastOfInvoice(invoice, okPlan.total, otherCreditNotes)
+  const takesLast =
+    !!invoice &&
+    !alreadySent &&
+    (partial ? !!okPlan && takesLastOfInvoice(invoice, okPlan.total, otherCreditNotes) : takesAllOfPaidInvoice(invoice))
   const [heldOre, setHeldOre] = useState<{ invoiceId: string; ore: number } | null>(null)
   useEffect(() => {
     if (!takesLast || !invoice || !company?.id) return
@@ -340,9 +346,11 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
     ? (unfinished.credited_ore_rounding ?? null)
     : !takesLast
       ? null
-      : heldOre?.invoiceId === invoice.id
-        ? creditedOreRounding(okPlan.total, heldOre.ore)
-        : undefined
+      : heldOre?.invoiceId !== invoice.id
+        ? undefined
+        : okPlan
+          ? creditedOreRounding(okPlan.total, heldOre.ore)
+          : paidInvoiceOreRounding(invoice, heldOre.ore)
   // What stops this credit, said under the rows; null when it can go.
   function describePartialProblem(): string | null {
     if (!partial) return null
@@ -633,8 +641,8 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   const originalItems = new Map(items.map((item) => [item.id, item]))
   const creditSubtotal = partial ? creditedAmount(okPlan?.subtotal ?? 0) : creditedAmount(invoice.subtotal)
   const creditTotal = partial ? creditedAmount(okPlan?.total ?? 0) : creditedAmount(invoice.total)
-  // As the credit note prints it: a credit of the whole invoice rounds as the
-  // invoice did, a part takes back the öresavrundning only as the last one.
+  // As the credit note prints it: what it takes back (takenOre), else a credit
+  // of the whole invoice rounds as the invoice did, and a part not at all.
   const shownTotal = getDisplayTotal(
     { total: creditTotal, currency, ore_rounding: partial ? false : invoice.ore_rounding, credited_ore_rounding: takenOre },
     companySettings,
@@ -737,8 +745,8 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
       // No legal form, no proposal: the accounts depend on it, and a guess
       // would show a reversal that is not the one booked.
       const entityType = companySettings?.entity_type ?? company?.entity_type
-      // A part books the öresavrundning it prints (takenOre).
-      const mirroredOre = partial ? -(takenOre ?? 0) : resolvedIssueOre
+      // It books the öresavrundning it says it takes back (takenOre).
+      const mirroredOre = partial || takenOre != null ? -(takenOre ?? 0) : resolvedIssueOre
       const lines = isEntityType(entityType) && mirroredOre !== null
         ? proposeCreditNoteSendLines(
             { ...invoice, customer: invoice.customer ?? undefined },

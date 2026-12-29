@@ -452,6 +452,42 @@ export async function readCreditedOreRounding(
   return creditedOreRounding(credited, await invoiceHeldOre(supabase, companyId, original, { booksFirst, company: settings }))
 }
 
+/**
+ * Whether the credit note of the whole invoice says itself what it takes back
+ * of the öresavrundning: once the invoice is paid. The payment settled the
+ * öre one way or the other, and the credit note gives back what was paid.
+ * Until then nothing has, so it prints and books the mirror of the invoice
+ * (creditNoteIssueOre). Not a ROT/RUT invoice, whose öre no credit note takes
+ * back (issueBookedOre).
+ */
+export function takesAllOfPaidInvoice(
+  original: Pick<OreRoundedInvoice, 'currency' | 'total' | 'deduction_total'> & { status?: string | null },
+): boolean {
+  return original.status === 'paid' && hasOreToRound(original) && !num(original.deduction_total)
+}
+
+/**
+ * creditedOreRounding for the credit note of the whole of a paid invoice
+ * (takesAllOfPaidInvoice). 999,75 asked for as 1 000 and paid with 999,75
+ * holds none of the 0,25: 0, so the credit note prints and books 999,75. Null
+ * would round it as the invoice was, and give the 0,25 back once more. 687,50
+ * asked for to the öre and paid with 688 holds 0,50, and 688 goes back.
+ */
+export function paidInvoiceOreRounding(original: Pick<OreRoundedInvoice, 'total'>, held: number): number {
+  return creditedOreRounding(num(original.total), held) ?? 0
+}
+
+/** paidInvoiceOreRounding as the books stand now, null for any other invoice, which costs no read. Throws on a failed read. */
+export async function readPaidInvoiceOreRounding(
+  supabase: Pick<SupabaseClient, 'rpc' | 'from'>,
+  companyId: string,
+  original: OreRoundedInvoice & CustomerCreditNoteOriginal,
+): Promise<number | null> {
+  if (!takesAllOfPaidInvoice(original)) return null
+  // A paid invoice is never booked first (creditBooksOriginalFirst).
+  return paidInvoiceOreRounding(original, await invoiceHeldOre(supabase, companyId, original, { booksFirst: false, company: null }))
+}
+
 /** A saved credit note, as its öresavrundning is read again. */
 type SavedCreditNote = Pick<Invoice, 'id' | 'status' | 'total'> & {
   credited_ore_rounding?: number | null
@@ -460,9 +496,9 @@ type SavedCreditNote = Pick<Invoice, 'id' | 'status' | 'total'> & {
 
 /**
  * The öresavrundning a saved credit note takes back as the books stand now
- * (readCreditedOreRounding): its invoice can have been paid, or a payment of
- * it reversed, while the draft of a partial one lay unsent. A full credit
- * note, and one already issued, keep theirs. Throws on a failed read.
+ * (readCreditedOreRounding, readPaidInvoiceOreRounding for a full one): its
+ * invoice can have been paid, or a payment of it reversed, while the draft
+ * lay unsent. One already issued keeps its own. Throws on a failed read.
  */
 export async function currentOreRounding(
   supabase: Pick<SupabaseClient, 'rpc' | 'from'>,
@@ -471,7 +507,8 @@ export async function currentOreRounding(
   original: OreRoundedInvoice & CustomerCreditNoteOriginal,
   settings: OreRoundingSettings,
 ): Promise<number | null> {
-  if (creditNote.status !== 'draft' || !isPartialCreditNote(creditNote)) return creditNote.credited_ore_rounding ?? null
+  if (creditNote.status !== 'draft') return creditNote.credited_ore_rounding ?? null
+  if (!isPartialCreditNote(creditNote)) return readPaidInvoiceOreRounding(supabase, companyId, original)
   const others = (await readEarlierCreditNotes(supabase, companyId, original.id)).filter((note) => note.id !== creditNote.id)
   return readCreditedOreRounding(supabase, companyId, original, -num(creditNote.total), others, settings)
 }

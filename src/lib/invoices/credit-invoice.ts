@@ -88,6 +88,7 @@ import {
   planPartialCredit,
   readCreditedOreRounding,
   readEarlierCreditNotes,
+  readPaidInvoiceOreRounding,
   unfinishedPartialCredit,
   withCurrentOreRounding,
   type EarlierCreditNote,
@@ -223,9 +224,10 @@ export type CreditNoteDraftResult =
  * so its deterministic KR number is reused, and a half-written one (items
  * failed) is removed again. A credit note whose credit was undone
  * (lib/invoices/uncredit-invoice.ts) is never reopened: it was issued, and
- * it keeps its number. The caller has run creditNoteRefusal. Issuing it is
- * issueCreditNoteDraft's job: until then nothing is booked and the original
- * keeps its status.
+ * it keeps its number. The draft says what it takes back of the öresavrundning
+ * as the books stand now (withCurrentOreRounding). The caller has run
+ * creditNoteRefusal. Issuing it is issueCreditNoteDraft's job: until then
+ * nothing is booked and the original keeps its status.
  */
 export async function createCreditNoteDraft(
   supabase: SupabaseClient,
@@ -237,6 +239,17 @@ export async function createCreditNoteDraft(
 ): Promise<CreditNoteDraftResult> {
   const originalRef = creditNoteOriginalReference(original) as string
   const today = todayIsoStockholm()
+  const drafted = async (
+    creditNote: CreditRow,
+    outcome: Extract<CreditNoteDraftResult, { ok: true }>['outcome'],
+  ): Promise<CreditNoteDraftResult> => {
+    try {
+      return { ok: true, creditNote: await withCurrentOreRounding(supabase, companyId, creditNote, original, null), outcome }
+    } catch (error) {
+      log.error('credit note draft: its öresavrundning could not be read', error as Error, { creditNoteId: creditNote.id })
+      return { ok: false, code: 'DB_ERROR', dbError: error as { code?: string; message?: string } }
+    }
+  }
 
   // The full credit note of the original is the one numbered KR-<original>:
   // a partial credit's KR-<original>-<n> is never reused or reopened here.
@@ -286,9 +299,9 @@ export async function createCreditNoteDraft(
       if (reopenedError || !reopened) {
         return { ok: false, code: 'DB_ERROR', dbError: reopenedError ?? { message: 'Credit note draft not found' } }
       }
-      return { ok: true, creditNote: reopened as CreditRow, outcome: 'reopened' }
+      return drafted(reopened as CreditRow, 'reopened')
     }
-    return { ok: true, creditNote: existing as CreditRow, outcome: 'existing' }
+    return drafted(existing as CreditRow, 'existing')
   }
 
   const { data: creditNote, error: creditNoteError } = await supabase
@@ -324,7 +337,7 @@ export async function createCreditNoteDraft(
         return { ok: false, code: 'DB_ERROR', dbError: racedError }
       }
       if (raced?.credit_undone_at) return { ok: false, code: 'INVOICE_CREDIT_UNDONE_BEFORE' }
-      if (raced) return { ok: true, creditNote: raced as CreditRow, outcome: 'existing' }
+      if (raced) return drafted(raced as CreditRow, 'existing')
     }
     log.error('credit note insert failed', creditNoteError)
     return { ok: false, code: 'INVOICE_CREATE_INSERT_FAILED', dbError: creditNoteError }
@@ -381,7 +394,7 @@ export async function createCreditNoteDraft(
     return { ok: false, code: 'INVOICE_CREATE_ITEMS_FAILED' }
   }
 
-  return { ok: true, creditNote: complete as CreditRow, outcome: 'created' }
+  return drafted(complete as CreditRow, 'created')
 }
 
 export interface IssueCreditNoteDraftInput {
@@ -832,6 +845,12 @@ async function creditInvoiceThen<T>(
     return finish(partial.creditNote, credit)
   }
   if (options.dryRun) {
+    let oreRounding: number | null
+    try {
+      oreRounding = await readPaidInvoiceOreRounding(supabase, companyId, originalRow)
+    } catch (error) {
+      return { ok: false, code: 'UNKNOWN_ERROR', error }
+    }
     const {
       deduction_personnummer_encrypted: _encrypted,
       deduction_buyers: _buyers,
@@ -846,6 +865,7 @@ async function creditInvoiceThen<T>(
         status: 'sent',
         document_type: 'invoice',
         ...fields,
+        ...(oreRounding !== null ? { credited_ore_rounding: oreRounding } : {}),
         items: (originalRow.items ?? []).map((item) => {
           const { invoice_id: _invoiceId, ...row } = buildCreditNoteItem('', item)
           return row

@@ -787,7 +787,8 @@ function headerOreOf(
  *                      original's issue verifikat booked on 1510
  *                      (issueBookedOre: 0,25 for 999,75 booked at 1 000,
  *                      -0,50 for 1 000,50 booked at 1 000), a partial one
- *                      what it prints (credited_ore_rounding). Whatever its
+ *                      and a full one of a paid invoice what they print
+ *                      (credited_ore_rounding). Whatever its
  *                      own flag or the company setting says today, so they
  *                      net to zero on 1510 and 3740.
  *
