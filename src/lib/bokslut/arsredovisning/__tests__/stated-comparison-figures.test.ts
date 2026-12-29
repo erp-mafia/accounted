@@ -164,10 +164,9 @@ describe('stated comparison figures', () => {
       'jämförelsetalen som angetts för det kan inte skrivas ut',
     )
 
-    // Nothing stated: the column is left out with a warning, as before.
+    // Nothing stated: the report is held for the column all the same (annual-report-comparison-year-gap.test.ts).
     const books = await build()
-    expect(issueCodes(books, 'error')).not.toContain('AR-SOURCE-ERROR')
-    expect(books.validation.issues.some((issue) => issue.message.includes('Jämförelsesiffror kunde inte hämtas'))).toBe(true)
+    expect(books.validation.issues.find((issue) => issue.code === 'AR-SOURCE-ERROR')?.message).toContain('jämförelsetalen saknas')
   })
 
   it('refuses new figures while the comparison year is open, and still prints what is stated', async () => {
