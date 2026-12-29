@@ -36,10 +36,21 @@ function makeSupabase(opts: { tx?: unknown; member?: boolean } = {}) {
         companies: { entity_type: 'aktiebolag' },
         company_settings: { vat_registered: true },
       }
+      // Answers with the columns asked for and no others, as PostgREST does.
+      let columns = '*'
+      const row = () => {
+        const whole = rows[table] as Record<string, unknown> | null
+        if (!whole || columns === '*') return whole
+        const names = new Set(columns.split(',').map((name) => name.trim()))
+        return Object.fromEntries(Object.entries(whole).filter(([name]) => names.has(name)))
+      }
       const chain = {
-        select: () => chain,
+        select: (list: string) => {
+          columns = list
+          return chain
+        },
         eq: () => chain,
-        maybeSingle: async () => ({ data: rows[table] ?? null }),
+        maybeSingle: async () => ({ data: row() }),
       }
       return chain
     },
@@ -87,6 +98,12 @@ describe('POST /api/agent/categorize', () => {
     const res = await POST(createMockRequest('/x', { method: 'POST', body: body() }), createMockRouteParams({}))
     expect(res.status).toBe(200)
     expect(gatherCandidates).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.anything())
+  })
+  it('gathers the candidates from the whole bank row, as the transactions page does', async () => {
+    const tx = { id: VALID_TX, amount: -500, cash_account_id: 'ca-1', mcc_code: 5541, counterparty_account: '5050-1055', amount_sek: -5600, stripe_managed_payments: true }
+    requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase: makeSupabase({ tx }), error: null })
+    await POST(createMockRequest('/x', { method: 'POST', body: body() }), createMockRouteParams({}))
+    expect(gatherCandidates).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.objectContaining(tx))
   })
   it('429 when rate limited', async () => {
     checkRate.mockResolvedValue({ ok: false })
