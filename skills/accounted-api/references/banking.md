@@ -6433,12 +6433,13 @@ Creates an unnumbered draft kundfaktura from the order's lines, VAT rates and cu
 
 **Pitfalls:**
 - Refused when the order is already invoiced (409 WEBSHOP_ORDER_ALREADY_INVOICED with details.invoice_id), booked, marked as booked, voided, hidden, a refund, or still in the transactions feed.
-- A sync from the store that changes the order while the draft is made leaves nothing behind: 409 CONFLICT (details.cause order_changed_by_sync); call again.
+- A sync from the store that changes the order while the draft is made leaves no invoice behind: 409 CONFLICT (details.cause order_changed_by_sync); call again.
 - paid_at_issue=true on an unpaid order is refused (WEBSHOP_ORDER_NOT_PAID).
 - The draft has no number until it is sent or marked sent; review its lines and VAT before that. Deleting the draft releases the order.
 - Issuing it paid with POST /invoices/{id}/mark-sent needs paid_at_issue.account_number: the account the customer paid to, usually the one the store books the order's payment method to (1686 for a card payment provider, 19xx for a bank account).
 - A new customer gets the order's billing address when the store sent one; a scraped organisation number is never written to the customer card.
 - Creating that customer is a customer write: a key without customers:write gets 403 INSUFFICIENT_SCOPE (details.required_scope customers:write), dry run too, unless customer_id is given or a customer already has the order's email.
+- A VAT number the buyer gave at checkout goes on a customer this call creates once VIES confirms it. With fill_customer_vat_number=true (needs customers:write) an existing EU business customer without a number gets it too, when the order holds goods sent to another EU country without VAT from the store, the number is of the customer's country, the seller is VAT registered, the company name on the order is the customer's and the customer has no other draft, recurring invoice, open sales order or proposal awaiting approval; customer_vat_number_filled says whether it did. It stays on the customer if the draft is then refused or deleted. A number already on the customer is never changed.
 - A shop selling through Kustom Checkout gets each order twice, from its own feed (woocommerce, shopify, nyehandel, api) and from the Kustom settlement report (kustom), with the same order_number: it books from one of them only. Once a row of the order is posted from one (a verifikat, an invoice), the other's rows are refused (WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE): book a return only such a row has with your own verifikat. With nothing posted, the side whose row was first marked as booked decides the same way; while nothing of it is booked, the shop's row books it and the Kustom row is refused (WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED). Booked from both already: WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES until one is reversed.
 
 | Parameter | In | Type | Required | Notes |
@@ -6452,7 +6453,8 @@ Request body:
 {
   customer_id?: string,
   customer?: { name?: string | null, company?: string | null, email?: string | null },
-  paid_at_issue?: boolean
+  paid_at_issue?: boolean,
+  fill_customer_vat_number?: boolean
 }
 ```
 
@@ -6472,6 +6474,7 @@ Response `200`:
     invoice_status: "draft",
     customer_id: string,
     customer_created: boolean,
+    customer_vat_number_filled: boolean,
     invoice_date: string,
     due_date: string,
     currency: string,
@@ -6498,6 +6501,7 @@ Example response `200`:
     "invoice_status": "draft",
     "customer_id": "7c1d…",
     "customer_created": false,
+    "customer_vat_number_filled": false,
     "invoice_date": "2026-10-14",
     "due_date": "2026-11-13",
     "currency": "SEK",
