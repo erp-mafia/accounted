@@ -460,7 +460,7 @@ import { emailSendRefusal, issueStandingRefusal, type IssueRefusal } from '@/lib
 import { creditNoteEmailRefusal, readCreditNoteEmailOriginal } from '@/lib/invoices/credit-note-email'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { checkInvoiceMailboxSend } from '@/lib/invoices/digital-mailbox-send'
-import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
+import { invoiceAmountToPayFields, withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
 import { withPaymentReference, type PaymentReferenceRow } from '@/lib/invoices/payment-reference-fields'
 import { withInvoiceReminders } from '@/lib/invoices/reminder-fields'
 import { withInvoiceReadFields } from '@/lib/invoices/read-fields'
@@ -18159,6 +18159,9 @@ export const tools: McpTool[] = [
           transaction_date: transaction.date,
           invoice_number: invoiceNumberOf(invoice),
           invoice_total: invoice.total,
+          // What the invoice as issued asks the customer for: under
+          // öresavrundning that, not the total, is what a payment in full reads.
+          amount_to_pay: invoiceAmountToPayFields(invoice as AmountToPayRow, null).amount_to_pay,
           invoice_currency: invoice.currency,
           invoice_date: invoice.invoice_date,
           customer_name: (invoice.customer as Record<string, unknown>)?.name as string,
