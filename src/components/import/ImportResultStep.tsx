@@ -85,6 +85,8 @@ export default function ImportResultStep({
   // The books open on the file's own previous year on every account: the
   // file's #IB is the side that is off (booksMatchFilePreviousYear).
   const ibFileOff = (result.notices ?? []).some((n) => n.code === 'sie_ib_file_differs_from_previous_year')
+  // Last year's result the import could not move: its own notice says what to do about the two accounts.
+  const resultNotMoved = (result.notices ?? []).some((n) => n.code === 'sie_result_not_transferred')
   // Outcome rows that show beside the reveal too (the reveal carries the counts).
   const hasOutcomeRows =
     !!result.nextPeriodIBResync ||
@@ -394,7 +396,7 @@ export default function ImportResultStep({
               <HelpPopover className="ml-2 inline-flex align-middle">
                 <div className="space-y-2">
                   <p>{t(ibFileOff ? 'ib_file_off_result_body' : 'ib_differs_result_body', { count: ibDifferences.length })}</p>
-                  <p>{t(ibFileOff ? 'ib_file_off_advice' : 'ib_continuity_advice')}</p>
+                  {!resultNotMoved && <p>{t(ibFileOff ? 'ib_file_off_advice' : 'ib_continuity_advice')}</p>}
                 </div>
               </HelpPopover>
             }
