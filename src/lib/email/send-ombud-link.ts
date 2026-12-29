@@ -1,0 +1,208 @@
+/**
+ * Mailing the link that appoints the app as a company's ombud at Skatteverket
+ * to the person who may sign for the company (the Skatteverket extension's
+ * deeplink/mail routes).
+ *
+ * It goes in our name to an address somebody typed, and asks its reader to
+ * give away access to a company's tax account. So:
+ *
+ *  - The words are ours. A sender's name and a company's name are all a
+ *    sender can put in it, cut short and with nothing a mail client makes a
+ *    link of. No note, no copy, no link from the caller.
+ *  - It says who asks with their confirmed login address, which also gets the
+ *    replies: a name is whatever its owner wrote. An account without a
+ *    confirmed address mails nothing.
+ *  - One mail per sender, company and address in 24 hours, and a cap per
+ *    company and per sender. Both are rows in idempotency_keys, which no
+ *    session can write: the claim is the row, the cap counts the rows.
+ *
+ * Not a customer mail, so it is not counted among the free plan's emails
+ * (lib/usage/free-email.ts).
+ *
+ * SERVICE client throughout: auth.users, other members' rows and
+ * idempotency_keys are not reachable through RLS.
+ */
+import { createHash } from 'crypto'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { DEFAULT_LOCALE, isLocale, type Locale } from '@/i18n/config'
+import { claimIdempotencyKey, IdempotencyKeyInProgressError, type IdempotencyClaim } from '@/lib/api/idempotency'
+import { confirmedLoginAddress } from '@/lib/auth/confirmed-login-address'
+import { getBranding } from '@/lib/branding/service'
+import { getSenderForCompany, type BrandSender } from '@/lib/email/brand-sender'
+import { getCompanyEmailService } from '@/lib/email/company-email-service'
+import { ombudLinkEmail, type OmbudLinkEmailData } from '@/lib/email/ombud-link-templates'
+import { unlinkable } from '@/lib/email/send-agent-summary'
+import { sendOutcome, type SendOutcome } from '@/lib/email/send-outcome'
+import type { EmailService } from '@/lib/email/service'
+import { toError } from '@/lib/errors/to-error'
+import type { Logger } from '@/lib/logger'
+import { describeRequester } from '@/lib/signing/requests'
+
+/** In 24 hours: the first as for the client connect link; the second holds one person who reaches many companies. */
+export const OMBUD_LINK_MAILS_PER_COMPANY = 10
+export const OMBUD_LINK_MAILS_PER_SENDER = 30
+const DAY_MS = 24 * 60 * 60 * 1000
+
+const SCOPE = 'ombud_link_mail'
+const MAX_NAME_LENGTH = 100
+
+/** One mail: who sends it, for which company, to which address (trimmed, lower case). */
+export interface OmbudLinkMail {
+  companyId: string
+  userId: string
+  email: string
+}
+
+/** The mail, but for the link: what ombudLinkEmail needs of it, and who it is from. */
+export interface OmbudLinkMailDraft {
+  data: Omit<OmbudLinkEmailData, 'url' | 'lastDay'>
+  sender: BrandSender
+}
+
+/** A name as the mail may carry it: one short line, and nothing in it that a mail client makes a link of. */
+function mailName(name: string): string {
+  const line = name.replace(/[\p{C}\s]+/gu, ' ').trim()
+  return unlinkable(line.length > MAX_NAME_LENGTH ? `${line.slice(0, MAX_NAME_LENGTH - 1).trimEnd()}…` : line)
+}
+
+/**
+ * The language a member of the company has chosen, else Swedish. Only the
+ * company's own members are looked at: whether another address has an account
+ * here is not the sender's to learn.
+ */
+async function recipientLocale(service: SupabaseClient, { companyId, email }: OmbudLinkMail): Promise<Locale> {
+  const members = await service.from('company_members').select('user_id').eq('company_id', companyId)
+  if (members.error) throw members.error
+  const profiles = await service
+    .from('profiles')
+    .select('id, email')
+    .in('id', members.data.map((member) => member.user_id as string))
+  if (profiles.error) throw profiles.error
+  const recipient = profiles.data.find((profile) => (profile.email as string | null)?.trim().toLowerCase() === email)
+  if (!recipient) return DEFAULT_LOCALE
+  const preferences = await service.from('user_preferences').select('locale').eq('user_id', recipient.id as string).maybeSingle()
+  if (preferences.error) throw preferences.error
+  const locale: unknown = preferences.data?.locale
+  return isLocale(locale) ? locale : DEFAULT_LOCALE
+}
+
+/** Everything in the mail but its link; null when the sender has no confirmed address to be named by. A failed read throws. */
+export async function draftOmbudLinkMail(service: SupabaseClient, mail: OmbudLinkMail): Promise<OmbudLinkMailDraft | null> {
+  const { companyId, userId } = mail
+  const [requesterEmail, company, { requester }, sender, locale] = await Promise.all([
+    confirmedLoginAddress(service, userId),
+    service.from('companies').select('name').eq('id', companyId).single(),
+    describeRequester(service, companyId, userId),
+    getSenderForCompany(companyId),
+    recipientLocale(service, mail),
+  ])
+  if (company.error) throw company.error
+  if (!requesterEmail) return null
+  return {
+    data: {
+      locale,
+      requester: mailName(requester),
+      requesterEmail,
+      companyName: mailName(company.data.name as string),
+      appName: sender.brand?.appName ?? getBranding().appName,
+    },
+    sender,
+  }
+}
+
+/** The mail's key, here and at the provider. A hash: neither keeps the address. */
+function mailKey({ companyId, userId, email }: OmbudLinkMail): string {
+  return `ombud-link-mail:${createHash('sha256').update(JSON.stringify([companyId, userId, email])).digest('hex')}`
+}
+
+/**
+ * The right to send this mail, or null when the sender mailed the address for
+ * this company in the last 24 hours, is doing so right now, or may have.
+ * Taken before the link is made. Released when no link comes of it;
+ * sendOmbudLinkMail settles it otherwise.
+ */
+export async function claimOmbudLinkMail(service: SupabaseClient, mail: OmbudLinkMail): Promise<IdempotencyClaim | null> {
+  const { companyId, userId } = mail
+  const key = mailKey(mail)
+  try {
+    const claimed = await claimIdempotencyKey(service, { userId, companyId, scope: SCOPE, key, requestHash: key })
+    return 'claim' in claimed ? claimed.claim : null
+  } catch (err) {
+    if (err instanceof IdempotencyKeyInProgressError) return null
+    throw err
+  }
+}
+
+/**
+ * Whether the mail is past a cap. Its own claim is one of the rows, so mails
+ * pressed at the same moment count each other. No count is not a small one:
+ * it throws.
+ */
+async function pastDailyCap(service: SupabaseClient, { companyId, userId }: OmbudLinkMail): Promise<boolean> {
+  const since = new Date(Date.now() - DAY_MS).toISOString()
+  const mails = async (column: 'company_id' | 'user_id', id: string) => {
+    const { count, error } = await service
+      .from('idempotency_keys')
+      .select('id', { count: 'exact', head: true })
+      .eq('scope', SCOPE)
+      .eq(column, id)
+      .gte('created_at', since)
+    if (error) throw error
+    if (typeof count !== 'number') throw new Error('idempotency_keys answered no count')
+    return count
+  }
+  const [ofCompany, ofSender] = await Promise.all([mails('company_id', companyId), mails('user_id', userId)])
+  return ofCompany > OMBUD_LINK_MAILS_PER_COMPANY || ofSender > OMBUD_LINK_MAILS_PER_SENDER
+}
+
+/** `limited`: past a cap, so nothing was sent. */
+export type OmbudLinkMailOutcome = SendOutcome | 'limited'
+
+/**
+ * Mail the link and settle the claim: sent, or maybe sent, holds the address
+ * for 24 hours; a mail that did not go out frees it. The caller hands the
+ * link to its sender whatever comes of the mail.
+ */
+export async function sendOmbudLinkMail(
+  service: SupabaseClient,
+  params: OmbudLinkMail & { claim: IdempotencyClaim; draft: OmbudLinkMailDraft; link: { url: string; lastDay: string }; log: Logger },
+): Promise<OmbudLinkMailOutcome> {
+  const { claim, ...mail } = params
+  const outcome = await deliver(service, mail)
+  if (outcome === 'sent' || outcome === 'unknown') await claim.complete('success', { mail: outcome })
+  else await claim.release()
+  return outcome
+}
+
+async function deliver(
+  service: SupabaseClient,
+  mail: OmbudLinkMail & { draft: OmbudLinkMailDraft; link: { url: string; lastDay: string }; log: Logger },
+): Promise<OmbudLinkMailOutcome> {
+  const { companyId, email, draft, link, log } = mail
+  let emailService: EmailService
+  try {
+    if (await pastDailyCap(service, mail)) {
+      log.warn('ombud link mail past the daily cap: not sent', { companyId })
+      return 'limited'
+    }
+    emailService = await getCompanyEmailService(companyId)
+  } catch (err) {
+    // Before the provider heard of it: no count is no mail.
+    log.error('ombud link mail not sent', toError(err), { companyId })
+    return 'refused'
+  }
+  const result = await emailService.sendEmail({
+    to: email,
+    ...ombudLinkEmail({ ...draft.data, ...link }),
+    fromName: draft.sender.fromName ?? undefined,
+    fromAddress: draft.sender.fromAddress ?? undefined,
+    replyTo: draft.data.requesterEmail,
+    // A press after a crash, when the claim has lapsed unsettled, is still the same mail to the provider.
+    idempotencyKey: mailKey(mail),
+  })
+  const outcome = sendOutcome(result)
+  // The address is the recipient's and the link is for them: neither is logged.
+  if (outcome === 'sent') log.info('ombud link mailed', { companyId, messageId: result.messageId })
+  else log.error('ombud link mail failed', new Error(result.error ?? 'unknown'), { companyId, outcome })
+  return outcome
+}

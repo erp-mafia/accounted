@@ -53,17 +53,89 @@ export type OmbudLinkRequest =
 export async function requestOmbudDeepLink(locale: ErrorLocale = 'sv', fallback?: string): Promise<OmbudLinkRequest> {
   try {
     const res = await fetch(`${BASE}/deeplink`, { method: 'POST', signal: AbortSignal.timeout(OMBUD_LINK_TIMEOUT_MS) })
-    const body = (await res.json().catch(() => ({}))) as {
-      data?: { djuplank?: unknown; already_appointed?: unknown; expires_on?: unknown }
-      error?: unknown
-    }
-    if (res.ok && body.data?.already_appointed === true) return { ok: true, alreadyAppointed: true }
-    const url = typeof body.data?.djuplank === 'string' ? body.data.djuplank : null
-    if (!res.ok || !url) return { ok: false, error: body.error ? getErrorMessage(body, { locale, fallback }) : (fallback ?? null) }
-    const expiresOn = typeof body.data?.expires_on === 'string' ? body.data.expires_on : null
-    return { ok: true, alreadyAppointed: false, url, expiresOn }
+    return readLinkAnswer(res, await readBody(res), locale, fallback)
   } catch {
     return { ok: false, error: fallback ?? null }
+  }
+}
+
+interface LinkAnswer {
+  data?: { djuplank?: unknown; already_appointed?: unknown; expires_on?: unknown; mail?: unknown; subject?: unknown; html?: unknown; reply_to?: unknown }
+  error?: unknown
+}
+
+async function readBody(res: Response): Promise<LinkAnswer> {
+  return ((await res.json().catch(() => null)) as LinkAnswer | null) ?? {}
+}
+
+function readLinkAnswer(res: Response, body: LinkAnswer, locale: ErrorLocale, fallback?: string): OmbudLinkRequest {
+  if (res.ok && body.data?.already_appointed === true) return { ok: true, alreadyAppointed: true }
+  const url = typeof body.data?.djuplank === 'string' ? body.data.djuplank : null
+  if (!res.ok || !url) return { ok: false, error: body.error ? getErrorMessage(body, { locale, fallback }) : (fallback ?? null) }
+  const expiresOn = typeof body.data?.expires_on === 'string' ? body.data.expires_on : null
+  return { ok: true, alreadyAppointed: false, url, expiresOn }
+}
+
+function postAddress(path: string, email: string): Promise<Response> {
+  return fetch(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+    signal: AbortSignal.timeout(OMBUD_LINK_TIMEOUT_MS),
+  })
+}
+
+/** The mail to the signatory as it will be sent; its link is made when it goes out. */
+export interface OmbudLinkMailPreview {
+  subject: string
+  html: string
+  replyTo: string
+}
+
+/** Ask for the mail an address would get. Nothing is made or sent. */
+export async function previewOmbudLinkMail(
+  email: string,
+  locale: ErrorLocale,
+  fallback: string,
+): Promise<{ ok: true; mail: OmbudLinkMailPreview } | { ok: false; error: string }> {
+  try {
+    const res = await postAddress('/deeplink/mail/preview', email)
+    const body = await readBody(res)
+    const { subject, html, reply_to: replyTo } = body.data ?? {}
+    if (res.ok && typeof subject === 'string' && typeof html === 'string' && typeof replyTo === 'string') {
+      return { ok: true, mail: { subject, html, replyTo } }
+    }
+    return { ok: false, error: body.error ? getErrorMessage(body, { locale, fallback }) : fallback }
+  } catch {
+    return { ok: false, error: fallback }
+  }
+}
+
+/**
+ * What came of the mail beside its link: `refused` and `limited` (the cap for
+ * a day) did not go out, `unknown` may have.
+ */
+export type OmbudLinkMailResult = 'sent' | 'refused' | 'limited' | 'unknown'
+const MAIL_RESULTS: readonly unknown[] = ['sent', 'refused', 'limited'] satisfies OmbudLinkMailResult[]
+
+/**
+ * Have the server make the link and mail it. The link comes back too, so it
+ * can be copied whatever came of the mail. `noAnswer` is what the caller says
+ * when the answer never came or said nothing: the mail may have gone out.
+ */
+export async function mailOmbudLink(
+  email: string,
+  locale: ErrorLocale,
+  noAnswer: string,
+): Promise<OmbudLinkRequest & { mail?: OmbudLinkMailResult }> {
+  try {
+    const res = await postAddress('/deeplink/mail', email)
+    const body = await readBody(res)
+    const link = readLinkAnswer(res, body, locale, noAnswer)
+    if (!link.ok || link.alreadyAppointed) return link
+    return { ...link, mail: MAIL_RESULTS.includes(body.data?.mail) ? (body.data?.mail as OmbudLinkMailResult) : 'unknown' }
+  } catch {
+    return { ok: false, error: noAnswer }
   }
 }
 

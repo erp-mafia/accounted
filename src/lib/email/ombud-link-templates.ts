@@ -1,0 +1,72 @@
+import type { Locale } from '@/i18n/config'
+import { formatDateLong } from '@/lib/utils'
+import { attestMailHtml, attestMailParagraph, escapeHtml } from './attest-mail-layout'
+
+export interface OmbudLinkEmailData {
+  locale: Locale
+  /** Who asks: the byrå when the sender acts through one, else the person, else the company. */
+  requester: string
+  /** The sender's confirmed login address. */
+  requesterEmail: string
+  companyName: string
+  appName: string
+  /** The link to Skatteverket; null in the preview, which is shown before the link is made. */
+  url: string | null
+  /** The last day the link opens (yyyy-mm-dd). */
+  lastDay: string
+}
+
+/** The two behörigheter, by the names Skatteverket shows the person who signs. */
+const BEHORIGHETER = ['Skattekonto, bara läsbehörighet', 'Momsdeklaration, ombud'] as const
+
+/** The mail's own words. `asks` follows the requester's name. */
+function words({ locale, requesterEmail, companyName, appName, lastDay }: OmbudLinkEmailData) {
+  const until = formatDateLong(lastDay, locale)
+  const [skattekonto, moms] = BEHORIGHETER
+  if (locale === 'en') {
+    return {
+      subject: `Appoint ${appName} as ombud for ${companyName} at Skatteverket`,
+      asks: `(${requesterEmail}) asks you to appoint ${appName} as ombud (agent) for ${companyName} at Skatteverket, the Swedish Tax Agency. ${appName} can then fetch information about the company's tax account and VAT from there.`,
+      signs: `The link opens Skatteverket's e-service with everything filled in. You sign there with BankID as the company's authorised signatory (the owner of a sole trader business, an enskild firma). You do not need an account in ${appName}.`,
+      permissions: `The permissions are called "${skattekonto}" and "${moms}". You can withdraw them at any time in the e-service Ombud och behörigheter.`,
+      button: 'Open at Skatteverket',
+      footer: `The link is valid until ${until}. If you do not know the person asking, or did not expect this, do not sign.`,
+    }
+  }
+  return {
+    subject: `Utse ${appName} som ombud för ${companyName} hos Skatteverket`,
+    asks: `(${requesterEmail}) ber dig utse ${appName} som ombud för ${companyName} hos Skatteverket. Då kan ${appName} hämta uppgifter om företagets skattekonto och moms därifrån.`,
+    signs: `Länken öppnar Skatteverkets e-tjänst med allt ifyllt. Du signerar där med BankID, som firmatecknare (i enskild firma som ägare). Du behöver inget konto i ${appName}.`,
+    permissions: `Behörigheterna heter ”${skattekonto}” och ”${moms}”. Du kan återkalla dem när du vill i e-tjänsten Ombud och behörigheter.`,
+    button: 'Öppna hos Skatteverket',
+    footer: `Länken gäller till ${until}. Känner du inte den som frågar, eller väntade du dig inte det här, ska du inte signera.`,
+  }
+}
+
+/**
+ * The mail with the link that appoints the app as a company's ombud at
+ * Skatteverket, to the person who may sign for the company. They may never
+ * have heard of the app, and what they sign gives it access to a company's
+ * tax account: so the mail says who asks with an address that is proven
+ * theirs, names what is signed as Skatteverket's page does, shows where the
+ * link goes, and tells whoever does not know the sender not to sign.
+ */
+export function ombudLinkEmail(data: OmbudLinkEmailData): { subject: string; html: string; text: string } {
+  const { subject, asks, signs, permissions, button, footer } = words(data)
+  return {
+    subject,
+    html: attestMailHtml({
+      title: subject,
+      bodyHtml:
+        `<p style="margin: 0 0 16px 0; font-size: 15px;"><strong>${escapeHtml(data.requester)}</strong> ${escapeHtml(asks)}</p>` +
+        attestMailParagraph(signs) +
+        attestMailParagraph(permissions),
+      button: { label: button, url: data.url },
+      showUrl: true,
+      footer,
+      appName: data.appName,
+      locale: data.locale,
+    }),
+    text: [`${data.requester} ${asks}`, signs, permissions, ...(data.url ? [`${button}: ${data.url}`] : []), footer].join('\n\n'),
+  }
+}

@@ -20,6 +20,7 @@
  */
 import { createHash } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { confirmedLoginAddress } from '@/lib/auth/confirmed-login-address'
 import { checkRateLimit } from '@/lib/auth/rate-limit-http'
 import { getBranding } from '@/lib/branding/service'
 import {
@@ -93,13 +94,6 @@ export function unlinkableButApp(text: string, appUrls: readonly string[]): stri
     .split(ADDRESS_START)
     .map((part, i) => (i % 2 === 1 && leadsToApp(part.replace(TRAILING_PUNCTUATION, ''), appUrls) ? part : unlinkable(part)))
     .join('')
-}
-
-/** The user's login address once confirmed, null without one. A failed read throws: it is not "no address". */
-async function confirmedLoginAddress(service: SupabaseClient, userId: string): Promise<string | null> {
-  const { data, error } = await service.auth.admin.getUserById(userId)
-  if (error) throw error
-  return data.user?.email_confirmed_at ? (data.user.email ?? null) : null
 }
 
 export async function sendAgentSummary(
