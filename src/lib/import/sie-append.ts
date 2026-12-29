@@ -262,11 +262,25 @@ export function selectSIEAppendEntries(
   return result
 }
 
-/** The skipped vouchers an append cannot leave out: an unmapped account or an unbalanced one. */
+/**
+ * The skipped vouchers an append cannot leave out: an unbalanced one, or one
+ * that moves a balance on an unmapped account. One that moves none (Fortnox
+ * 0099, the same amount in debit and credit) is left out as an import leaves
+ * it out: no door offers such an account a target, so refusing it would refuse
+ * every append of a file that has one.
+ */
 export function invalidSkippedVouchers(skipped: ReturnType<typeof prepareSIEVouchers>['skippedDetails']): SIEAppendGroupResult['invalid'] {
   return skipped.flatMap((s): SIEAppendGroupResult['invalid'] => s.reason === 'unmapped'
-    ? [{ sourceId: s.voucherId, reason: 'unmapped' }]
+    ? (s.movesBalance === false ? [] : [{ sourceId: s.voucherId, reason: 'unmapped' }])
     : s.reason === 'unbalanced' || s.reason === 'single_line' ? [{ sourceId: s.voucherId, reason: 'unbalanced' }] : [])
+}
+
+/** What a preview says of the vouchers left out because an account on them has no target; none of them moves a balance. */
+export function leftOutWithoutTargetWarnings(refs: string[]): string[] {
+  if (!refs.length) return []
+  return [refs.length === 1
+    ? `Verifikation ${refs[0]} bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.`
+    : `${refs.length} verifikationer bokförs inte: ${namedRefs(refs)}. De är på konton utan målkonto och ändrar inga saldon.`]
 }
 
 export function appendConflictRefusal(conflicts: SIEAppendGroupResult['conflicts']): SIEAppendRefusal {
@@ -603,7 +617,10 @@ export async function planSIEAppend(
 
   const plan: SIEAppendPlan = { ...located, counts, mappings, vouchers: vouchers.slice(0, LIST_LIMIT),
     vouchersTruncated: vouchers.length > LIST_LIMIT, series,
-    yearSeries: [...existingSeries].sort((a, b) => a.localeCompare(b, 'sv')), warnings: class9Warning(mappings, reviewedMappings), refusal: null }
+    yearSeries: [...existingSeries].sort((a, b) => a.localeCompare(b, 'sv')), warnings: [
+      ...class9Warning(mappings, reviewedMappings),
+      ...leftOutWithoutTargetWarnings(prepared.skippedDetails.filter(s => s.reason === 'unmapped' && s.movesBalance === false).map(s => s.voucherId)),
+    ], refusal: null }
 
   if (selection.conflicts.length) return { ...plan, refusal: appendConflictRefusal(selection.conflicts) }
   // Before the #IB: what adds nothing cannot add on top of a wrong opening

@@ -68,6 +68,7 @@ import {
   type CheckedSIEJob,
   type SIEJobOptions,
 } from './sie-jobs'
+import { withoutTargetWarnings } from './sie-job-preview'
 import { decodeBuffer, detectEncoding, parseSIEFile } from './sie-parser'
 import { remappedSIEAccounts, remappedSIEAccountsText, suggestSIEMappings } from './sie-preview-mappings'
 import { isVoucherOnlySIE } from './sie-voucher-only'
@@ -498,7 +499,7 @@ export async function proposeMailedSIEFile(
         : []),
       ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
       ...(class9Text ? [class9Text] : []),
-      ...(checked.appendPlan?.warnings ?? []),
+      ...(checked.appendPlan ? checked.appendPlan.warnings : withoutTargetWarnings(checked)),
     ]
 
     const previewData = {

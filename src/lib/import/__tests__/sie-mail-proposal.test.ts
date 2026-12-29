@@ -194,6 +194,16 @@ describe('proposeMailedSIEFile: what it stages', () => {
     expect(staged().complianceNote).toContain('2 nummer som saknas i filen hålls tomma')
   })
 
+  it('names a verifikat it leaves out, as a top-up and as a first file: Fortnox 0099 in both debit and credit', async () => {
+    const system = ver('18', '20260311', 'System', [['0099', '50.00'], ['0099', '-50.00']])
+    for (const holds of [undefined, null]) {
+      vi.mocked(insertStagedOperation).mockClear()
+      expect(await propose(books({ holds }), register([DAY, system]))).toMatchObject({ outcome: 'proposed' })
+      expect(staged().previewData).toMatchObject({ voucher_count: 1 })
+      expect(staged().complianceNote).toContain('Verifikation Z18 bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.')
+    }
+  })
+
   it('names what a first import leaves on class 9 when a person has chosen to keep it there', async () => {
     const time = ver('21', '20260311', 'Maskintid', [['9010', '250.00'], ['6110', '-250.00']])
     const noteWith = async (remembered: Record<string, unknown>[]) => {

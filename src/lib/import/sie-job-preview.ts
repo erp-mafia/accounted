@@ -3,7 +3,7 @@ import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
 import { dbError } from '@/lib/errors/db-error'
 import { checkSIEImportAdmission } from './sie-admission'
 import { mappingsToMap } from './account-mapper'
-import { namedRefs, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendVoucher } from './sie-append'
+import { leftOutWithoutTargetWarnings, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendVoucher } from './sie-append'
 import { formatSieArtifactWarning, scanSieForCp1252Artifacts } from './sie-artifact-scan'
 import { class9OffZeroNoticeOf } from './sie-class9'
 import { continuityWarnings, diagnoseOpeningBalanceContinuity } from './sie-continuity'
@@ -168,13 +168,11 @@ function vouchersWithoutTarget({ parsed, mappings }: Pick<CheckedSIEJob, 'parsed
   return parsed.vouchers.filter((voucher) => voucher.lines.some((line) => !targets.get(line.account)))
 }
 
-function withoutTargetWarnings(checked: CheckedSIEJob): string[] {
+/** Names them, for a plain import; an append's plan names its own. */
+export function withoutTargetWarnings(checked: Pick<CheckedSIEJob, 'parsed' | 'mappings' | 'options'>): string[] {
   const leftOut = new Set(checked.options.importTransactions ? vouchersWithoutTarget(checked) : [])
-  if (!leftOut.size) return []
-  const refs = checked.parsed.vouchers.flatMap((voucher, index) => leftOut.has(voucher) ? [formatVoucherRef(voucher, index + 1)] : [])
-  return [refs.length === 1
-    ? `Verifikation ${refs[0]} bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.`
-    : `${refs.length} verifikationer bokförs inte: ${namedRefs(refs)}. De är på konton utan målkonto och ändrar inga saldon.`]
+  return leftOutWithoutTargetWarnings(
+    checked.parsed.vouchers.flatMap((voucher, index) => leftOut.has(voucher) ? [formatVoucherRef(voucher, index + 1)] : []))
 }
 
 /**
@@ -248,7 +246,7 @@ async function previewWarnings(
     ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
     ...(class9 ? [class9] : []),
     ...dimensionCodeWarnings(checked),
-    // An append refuses such a voucher (appendInvalidRefusal), so none is left out there.
+    // An append's plan names its own.
     ...(appendPlan ? [] : withoutTargetWarnings(checked)),
     ...(appendPlan ? appendPlan.warnings : await lockDateWarnings(supabase, companyId, checked, openingBalanceOn)),
   ]
