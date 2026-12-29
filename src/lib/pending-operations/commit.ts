@@ -6482,22 +6482,23 @@ async function commitBookMileagePeriod(
           status: 400,
         }
       }
-      if (result.code === 'TRIPS_CHANGED' || result.code === 'CLAIM_LOST') {
-        return {
-          error: 'The körjournal changed since this booking was staged; stage it again to get a fresh preview',
-          status: 409,
-        }
-      }
       // STAMP_FAILED: the verifikat is posted, so the approval ends half done
       // with it, never as a refusal that reads as "nothing was booked".
-      const { message_sv: message, message_en } = getErrorEntry('MILEAGE_STAMP_FAILED')!
-      const error = { code: 'MILEAGE_STAMP_FAILED', message, message_en, details: { voucher: result.voucher } }
-      throw new PartialCommitError(
-        getErrorMessage({ error }),
-        { journal_entry_id: result.journalEntryId },
-        undefined,
-        getErrorMessage({ error }, { locale: 'en' }),
-      )
+      if (result.code === 'STAMP_FAILED') {
+        const { message_sv: message, message_en } = getErrorEntry('MILEAGE_STAMP_FAILED')!
+        const error = { code: 'MILEAGE_STAMP_FAILED', message, message_en, details: { voucher: result.voucher } }
+        throw new PartialCommitError(
+          getErrorMessage({ error }),
+          { journal_entry_id: result.journalEntryId },
+          undefined,
+          getErrorMessage({ error }, { locale: 'en' }),
+        )
+      }
+      // TRIPS_CHANGED or CLAIM_LOST
+      return {
+        error: 'The körjournal changed since this booking was staged; stage it again to get a fresh preview',
+        status: 409,
+      }
     }
     return {
       data: {
