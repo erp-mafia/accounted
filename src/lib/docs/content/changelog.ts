@@ -57,7 +57,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Currency revaluation: only once the day is over (2026-12)
 
-- **Changed: \`POST /fiscal-periods/{id}/currency-revaluation\` fails its operation with \`FX_REVALUATION_DAY_NOT_OVER\` while \`as_of_date\` is today or later (Swedish date)** (2026-12-30), and \`error.details.first_day\` is the first day it can be run. The rate for 31 December is out on 30 December, so a revaluation run then was booked on balances that the payments and invoices of the days left still change, and the year-end close stopped on it. Nothing is posted: run it again from that day, or leave it to \`POST /fiscal-periods/{id}/year-end\`, which revalues by itself. The MCP tool \`gnubok_run_currency_revaluation\` refuses to stage it before then. The API version date is unchanged.
+- **Changed: \`POST /fiscal-periods/{id}/currency-revaluation\` fails its operation with \`FX_REVALUATION_DAY_NOT_OVER\` while \`as_of_date\` is today or later (Swedish date)** (2026-12-30), and \`error.details.first_day\` is the first day it can be run. The rate for 31 December is out on 30 December, so a revaluation run then was booked on balances that the payments and invoices of the days left still change, and the year-end close stopped on it. Nothing is posted. For \`period_end\`, leave it to \`POST /fiscal-periods/{id}/year-end\`: it revalues by itself, and it still stops while the year has a revaluation of its own posted, whenever that was run. The MCP tool \`gnubok_run_currency_revaluation\` refuses to stage it before then. The API version date is unchanged.
 
 ### Currency revaluation: a closing rate that is not out yet (2026-12)
 

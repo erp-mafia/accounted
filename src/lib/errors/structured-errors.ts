@@ -6081,7 +6081,7 @@ const FX: Record<string, StructuredErrorEntry> = {
     retryable: false,
     remediation: {
       description:
-        'Run it again on details.first_day or later (Swedish date). Do not run it for an earlier date instead: that posts the year\'s revaluation at another day\'s rate, and it must then be reversed before the close. The year-end close revalues by itself, so waiting for the close is enough.',
+        'For the last day of the fiscal year, leave it to the year-end close: it revalues by itself, and it stops while the year has a revaluation of its own posted, until that is reversed. For another day, run it again on details.first_day or later (Swedish date). Do not take an earlier date instead: that posts the year\'s revaluation at another day\'s rate.',
     },
   },
   FX_MONTHLY_REVALUATION_DISABLED: {

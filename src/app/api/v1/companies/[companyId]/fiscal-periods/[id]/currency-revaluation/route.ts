@@ -43,7 +43,7 @@ registerEndpoint({
   description:
     'Re-rates open foreign-currency AR (1510) and AP (2440) at the closing date\'s Riksbanken rate and posts the SEK delta to 3960 (valutakursvinst) / 7960 (valutakursförlust), and the kronor of each foreign-currency bank account that is reconciled through that date (its 19xx account) against 8331 / 8336. An account that is not reconciled is left out. Returns 202 with operation_id. Idempotent per-period: the engine throws if a revaluation has already been posted for the same fiscal_period_id.',
   useWhen:
-    'Before /year-end if your books have open foreign-currency receivables or payables. /year-end also runs this internally, so you only need to call it separately when you want the FX-only entry without the full closing.',
+    'When you want the FX-only entry without the full closing, for books with open foreign-currency receivables or payables. /year-end runs this internally, so it is no step before the close.',
   doNotUseFor:
     'Re-running on the same period (CURRENCY_REVALUATION_ALREADY_EXISTS). Revaluing a closed period (the trigger blocks JE writes to closed periods).',
   pitfalls: [
@@ -51,6 +51,7 @@ registerEndpoint({
     'Engine returns null if no open foreign-currency items exist: the operation succeeds with result.revaluation_entry_id=null.',
     'as_of_date defaults to period_end if omitted.',
     'as_of_date must be over (Swedish date): on the day itself or before it the operation fails with FX_REVALUATION_DAY_NOT_OVER and posts nothing, since payments and invoices can still change what is revalued. error.details.first_day is the first day it can be run, with a new Idempotency-Key.',
+    'For period_end, leave it to /year-end: the close revalues by itself, and it stops while the year has a revaluation of its own posted, until that is reversed.',
     'The operation fails with FX_CLOSING_RATE_UNAVAILABLE and posts nothing while the closing date\'s rate cannot be read from Riksbanken (error.details.missingRates names each currency and date): run it again, with a new Idempotency-Key, once it has. A weekend or a holiday takes the rate of the last Swedish bank day before it, and 31 December is never a bank day.',
   ],
   example: {
