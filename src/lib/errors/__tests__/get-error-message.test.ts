@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import {
   getErrorMessage,
-  getErrorMessageAfter,
   getProviderResourceForbiddenMessage,
   isSwedishUserMessage,
   looksLikeUserFacingSwedish,
 } from '../get-error-message'
+import { getErrorMessageAfter } from '../get-error-message-after'
 import { getErrorEntry, listErrorCodes, SI_CREATE_INVALID_INPUT_REASONS } from '../structured-errors'
 import { errorResponse, errorResponseFromCode, getStructuredError } from '../get-structured-error'
 import {

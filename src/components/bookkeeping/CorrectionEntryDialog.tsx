@@ -36,7 +36,7 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
-import { getErrorMessageAfter } from '@/lib/errors/get-error-message'
+import { getErrorMessageAfter } from '@/lib/errors/get-error-message-after'
 import { SpinnerIcon } from '@/components/icons'
 import { formatAmount, formatDate } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'

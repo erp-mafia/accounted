@@ -736,17 +736,6 @@ export function getErrorMessage(
   return mapErrorMessage(error, options)
 }
 
-/**
- * The message after a page's own lead ("Kunde inte flytta verifikatet: ...").
- * The lead is left out when a verifikat was posted before the failure: "could
- * not be saved" contradicts it, and invites the person to do it again.
- */
-export function getErrorMessageAfter(lead: string, error: unknown, options: GetErrorMessageOptions = {}): string {
-  const message = getErrorMessage(error, options)
-  const code = (error as { error?: { code?: unknown } } | null | undefined)?.error?.code
-  return code === 'VOUCHER_POSTED_THEN_FAILED' ? message : `${lead}: ${message}`
-}
-
 function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): string {
   const { locale = 'sv' } = options
 
@@ -945,10 +934,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           locale === 'en' ? (entry?.message_en ?? structured.message_en) : (entry?.message_sv ?? structured.message)
         if (typeof voucher === 'string' && typeof sentence === 'string' && !sentence.includes(voucher)) {
           // A rättelse can leave two: its storno and the corrected one.
-          if (voucher.includes(', ')) {
-            return locale === 'en' ? `${sentence} The vouchers are ${voucher}.` : `${sentence} Verifikationerna är ${voucher}.`
-          }
-          return locale === 'en' ? `${sentence} The voucher is ${voucher}.` : `${sentence} Verifikationen är ${voucher}.`
+          const several = voucher.includes(', ')
+          return locale === 'en'
+            ? `${sentence} The voucher${several ? 's are' : ' is'} ${voucher}.`
+            : `${sentence} Verifikation${several ? 'erna' : 'en'} är ${voucher}.`
         }
       }
 
