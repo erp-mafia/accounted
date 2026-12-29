@@ -867,7 +867,10 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
 
   // Att göra leads here with the period whose declaration waits for its
   // signature: the page opens on it, on the step with the signing link.
-  const toSign = vatReturnToSignFrom(useSearchParams().get('sign'))
+  const query = useSearchParams()
+  const toSign = vatReturnToSignFrom(query.get('sign'))
+  // A deadline on Hem leads here with the period it names.
+  const asked = toSign ?? vatReturnToSignFrom(query.get('tax_period'))
   const signing = toSign?.periodType === periodType && toSign.year === year && toSign.period === period
 
   // Seeded once settings AND the filing records for the company have
@@ -878,7 +881,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
     setAppliedCompany(companyKey)
     // The address speaks for the company the page opened with, not for one switched to.
     const initial =
-      (appliedCompany === null ? toSign : null) ??
+      (appliedCompany === null ? asked : null) ??
       resolveInitialVatPeriodSelection({
         momsPeriod: settings?.moms_period ?? null,
         over40m: settings?.vat_taxable_base_over_40m === true,
