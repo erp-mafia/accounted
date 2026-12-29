@@ -29962,7 +29962,7 @@ export const tools: McpTool[] = [
       }
 
       const { parseSIEFile, validateSIEFile } = await import('@/lib/import/sie-parser')
-      const { getMappingStats } = await import('@/lib/import/account-mapper')
+      const { getMappingStats, mappingsToMap } = await import('@/lib/import/account-mapper')
       const { suggestSIEMappings, remappedSIEAccounts, remappedSIEAccountsText } = await import('@/lib/import/sie-preview-mappings')
       const { scanSieForCp1252Artifacts, formatSieArtifactWarning } = await import('@/lib/import/sie-artifact-scan')
       const { generateImportPreview, checkDuplicateImport, checkDuplicatePeriodImport, loadMappings } = await import('@/lib/import/sie-import')
@@ -30137,7 +30137,7 @@ export const tools: McpTool[] = [
       // Rows dated in another month than their voucher: where they belong is
       // the user's to say. Of an append, the vouchers it adds.
       const { voucherMonthsOf, voucherMonthsTold } = await import('@/lib/import/sie-voucher-months')
-      const fileMonths = appendPlan ? null : voucherMonthsOf(parsed)
+      const fileMonths = appendPlan ? null : voucherMonthsOf(parsed, { mapped: mappingsToMap(mappings) })
       const voucherMonths = appendPlan?.voucherMonths ?? (fileMonths ? { ...fileMonths, byMonth: false } : null)
       const monthsTold = voucherMonths ? voucherMonthsTold(voucherMonths, appendPlan !== null) : []
       const inParts = voucherMonths?.byMonth ? voucherMonths.added : 0
