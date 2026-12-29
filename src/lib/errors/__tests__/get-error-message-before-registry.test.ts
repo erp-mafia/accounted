@@ -4,10 +4,13 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/errors/structured-errors', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/errors/structured-errors')>()),
-  getErrorEntry: () => undefined,
-}))
+vi.mock('@/lib/errors/structured-errors', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/errors/structured-errors')>()
+  return {
+    ...actual,
+    getErrorEntry: (code: string) => (code === 'VOUCHER_POSTED_THEN_FAILED' ? undefined : actual.getErrorEntry(code)),
+  }
+})
 
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 
