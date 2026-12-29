@@ -9323,6 +9323,20 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_create_supplier_invoice_from_inbox',
     },
   },
+  // A row on 2440-2449: the registration writes the payable itself
+  // (lib/supplier-invoices/payable-row-account.ts).
+  SI_ITEM_ACCOUNT_PAYABLE: {
+    httpStatus: 400,
+    message_sv:
+      'En fakturarad kan inte ligga på ett konto för leverantörsskulder (2440-2449). Skulden till leverantören bokförs automatiskt. Välj kontot för det som är köpt, till exempel ett kostnadskonto.',
+    message_en:
+      'An invoice line cannot be on an accounts payable account (2440-2449). The debt to the supplier is booked automatically. Choose the account for what was bought, for example a cost account.',
+    remediation: {
+      description:
+        'details.field names the line and details.account_number its account. Send the account the purchase belongs on (a cost, stock or asset account); the 2440 leg is written by the registration. Nothing was written.',
+      resource: 'Accounted://chart-of-accounts',
+    },
+  },
   // Feedback seq 983757: the inbox door staged lines incl. VAT as net and
   // credited 2440 with more than the invoice total.
   SI_CREATE_TOTALS_MISMATCH: {

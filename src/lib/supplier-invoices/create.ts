@@ -83,6 +83,7 @@ import {
   documentForRegistration,
 } from '@/lib/supplier-invoices/released-underlag'
 import { keptInvoiceAnswer, type KeptInvoice } from '@/lib/supplier-invoices/kept-invoice'
+import { payableRowAccountRefusal } from '@/lib/supplier-invoices/payable-row-account'
 import { parseEntityType } from '@/lib/company/entity-type'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { extractBookkeepingDetails } from '@/lib/errors/get-structured-error'
@@ -506,6 +507,9 @@ export async function createSupplierInvoice(
     if (body.is_self_billed) return registerOnlyRefusal('self_billed')
     if (paidPrivately) return registerOnlyRefusal('paid_privately')
   }
+
+  const payableAccount = payableRowAccountRefusal(body.items)
+  if (payableAccount) return payableAccount
 
   // Särskild löneskatt (SLP): the 7533/2514 pair is only lawful on pension
   // premiums, so the flag is rejected on any non-741x account, and rejected
