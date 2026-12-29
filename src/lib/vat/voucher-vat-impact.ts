@@ -24,23 +24,35 @@
  *
  * The rutor a counted voucher moves come from vatRutaContributions, the fold
  * rutorFromTotals files, over the voucher's own account totals: the same
- * account-to-ruta map, including the company's own classification.
+ * account-to-ruta map, including the company's own classification. What a line
+ * on 242x adds to ruta 05 as an advance from a customer rests on the verifikat
+ * before it, so there the posted books are followed with the voucher in them
+ * (followCustomerAdvances).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MomsPeriod, VatDeclarationRutor } from '@/types'
 import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 import { createLogger } from '@/lib/logger'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
   ACCOUNT_RUTA,
+  fetchAssetSales,
+  fetchCustomerAdvanceHistory,
+  fetchInvoiceDeferralShares,
+  followCustomerAdvances,
   formatPeriodLabel,
+  hasCustomerAdvanceLine,
   isMomsAccount,
+  isReadAsAssetSale,
+  linesKey,
   RUTA_49_TERMS,
   VAT_ACCOUNTS,
   VAT_INPUT_ACCOUNTS,
   VAT_OUTPUT_ACCOUNTS,
   VAT_SETTLEMENT_NET_ACCOUNTS,
   vatRutaContributions,
+  type AdvanceEntry,
   type MomsredovisningDetection,
 } from '@/lib/reports/vat-declaration'
 import {
@@ -280,6 +292,8 @@ type ImpactInput = {
   dynamicVatAccounts?: Pick<DynamicVatAccounts, 'mappingByAccount' | 'explicitAccounts'>
   /** A storno of a posted verifikat (reverses_id set), whose momsredovisning shape the SQL reads the other way round. */
   storno?: boolean
+  /** What it changes in ruta 05 of its period as an advance from a customer (customerAdvanceChanges). */
+  customerAdvance?: number
 }
 
 /** What the declaration reads of a verifikat: whether it counts it, why not, and the rutor it moves. */
@@ -299,9 +313,10 @@ function voucherDeclarationReading(input: ImpactInput): VoucherDeclarationReadin
       : { counted: null, excluded_as: null, rutor_change: rutorChangeOfLines(lines, input.dynamicVatAccounts) }
   }
   const shape = momsredovisningShapeOfLines(lines, input.taxAccounts, { storno: input.storno === true })
-  return shape
-    ? { counted: false, excluded_as: shape, rutor_change: {} }
-    : { counted: true, excluded_as: null, rutor_change: rutorChangeOfLines(lines, input.dynamicVatAccounts) }
+  if (shape) return { counted: false, excluded_as: shape, rutor_change: {} }
+  const { ruta05 = 0, ...change } = rutorChangeOfLines(lines, input.dynamicVatAccounts)
+  const underlag = roundOre(ruta05 + (input.customerAdvance ?? 0))
+  return { counted: true, excluded_as: null, rutor_change: underlag === 0 ? change : { ruta05: underlag, ...change } }
 }
 
 /** The reading in one Swedish sentence, for the approver. */
@@ -408,12 +423,100 @@ async function readImpactAccounts(
   return { taxAccounts, dynamicVatAccounts }
 }
 
+/** A voucher about to be posted. */
+interface StagedVoucher {
+  entryDate: string
+  lines: readonly VoucherImpactLine[]
+  /** A storno of a posted verifikat, and which one when the caller knows. */
+  storno?: boolean
+  reversesId?: string
+}
+
+/** What one verifikat changes in ruta 05 as an advance from a customer: `voucher` is its place among the vouchers, null for a posted one. */
+export interface AdvanceChange {
+  entry_date: string
+  ruta05: number
+  voucher: number | null
+}
+
+/**
+ * What posting the vouchers changes in ruta 05 as advances from customers
+ * (followCustomerAdvances): the posted books are followed without them and
+ * with them, and every verifikat that then reads otherwise is named. A
+ * delivery is in ruta 05 until the advance it was paid by is booked, so a
+ * posted one changes too, in the voucher's period or in a later one.
+ *
+ * Left out, as the declaration leaves them out: a voucher that is a
+ * momsredovisning, and an advance an asset sale's own reading holds
+ * (isReadAsAssetSale). A storno whose original the caller does not name is
+ * matched by its lines. The books are read to today, to the last voucher, and
+ * to `until` when the caller names a later day: a posted verifikat can be
+ * dated ahead. Nothing is read when no voucher has a line on 242x. Throws when
+ * a read fails.
+ */
+async function customerAdvanceChanges(
+  supabase: SupabaseClient,
+  companyId: string,
+  vouchers: readonly StagedVoucher[],
+  { taxAccounts, dynamicVatAccounts }: { taxAccounts: string[]; dynamicVatAccounts: DynamicVatAccounts },
+  until = '',
+): Promise<AdvanceChange[]> {
+  const onAdvances = vouchers
+    .map((voucher, index) => ({ ...voucher, index }))
+    .filter(({ lines, storno }) => hasCustomerAdvanceLine(lines) && !momsredovisningShapeOfLines(lines, taxAccounts, { storno: storno === true }))
+  if (onAdvances.length === 0) return []
+  const end = [todayIsoStockholm(), until, ...onAdvances.map((voucher) => voucher.entryDate)].reduce((a, b) => (a > b ? a : b))
+  const [posted, deferrals, assetSales] = await Promise.all([
+    fetchCustomerAdvanceHistory(supabase, companyId, end),
+    fetchInvoiceDeferralShares(supabase, companyId),
+    fetchAssetSales(supabase, companyId),
+  ])
+  const reversed = new Set(posted.map((entry) => entry.reverses_id))
+  const originalOf = ({ entryDate, lines, storno, reversesId }: StagedVoucher): string | null => {
+    if (!storno) return null
+    if (reversesId) return reversesId
+    const key = linesKey(lines, true)
+    const alike = posted.filter((entry) => !reversed.has(entry.id) && linesKey(entry.lines) === key)
+    const original = alike.find((entry) => entry.entry_date === entryDate) ?? alike[0]
+    if (original) reversed.add(original.id)
+    return original?.id ?? null
+  }
+  const staged = onAdvances.map((voucher): AdvanceEntry & { voucher: number } => ({
+    id: `staged:${voucher.index}`, entry_date: voucher.entryDate, voucher_number: null,
+    reverses_id: originalOf(voucher), lines: voucher.lines, voucher: voucher.index,
+  }))
+  const before = followCustomerAdvances(posted, dynamicVatAccounts, deferrals)
+  const after = followCustomerAdvances([...posted, ...staged], dynamicVatAccounts, deferrals)
+  return [...posted.map((entry) => ({ ...entry, voucher: null })), ...staged].flatMap(({ id, entry_date, lines, voucher }) => {
+    const ruta05 = roundOre((after.get(id)?.underlag ?? 0) - (before.get(id)?.underlag ?? 0))
+    return ruta05 === 0 || isReadAsAssetSale(id, lines, assetSales, dynamicVatAccounts) ? [] : [{ entry_date, ruta05, voucher }]
+  })
+}
+
+/**
+ * customerAdvanceChanges with the company's VAT setup read for it, for a
+ * caller that judges the filed periods the vouchers reach. A rättelse is two
+ * vouchers: the storno of its original, and its own. Empty for a company that
+ * files no momsdeklaration.
+ */
+export async function vouchersAdvanceChanges(
+  supabase: SupabaseClient,
+  companyId: string,
+  vouchers: readonly StagedVoucher[],
+  options: { kontoplanAfter?: KontoplanAfter } = {},
+): Promise<AdvanceChange[]> {
+  if (!vouchers.some((voucher) => hasCustomerAdvanceLine(voucher.lines))) return []
+  if ((await readVatSettings(supabase, companyId))?.vat_registered === false) return []
+  return customerAdvanceChanges(supabase, companyId, vouchers, await readImpactAccounts(supabase, companyId, options.kontoplanAfter))
+}
+
 /**
  * What the declaration reads of each of the many verifikat one approval
  * posts (an SIE file's vouchers, the stornos of an import), with the
  * company's setup read once for all of them: the rutor each moves when the
  * declaration counts it, null for one it leaves out (a momsredovisning).
- * Plain verifikat only, neither an ingående balans nor a rättelse: an
+ * Without what they change as advances from customers, which reaches other
+ * verifikat than these (vouchersAdvanceChanges). Plain verifikat only, neither an ingående balans nor a rättelse: an
  * ingående balans is never a change one can name (previewVoucherVatDeclaration
  * leaves it out or decides it at posting), and a rättelse is judged as the
  * pair it posts (./voucher-filed-period-warning.ts). Null when the company
@@ -458,6 +561,8 @@ export async function previewVoucherVatDeclaration(
     isOpeningBalance: boolean
     /** A storno of a posted verifikat (reverses_id set), whose momsredovisning shape the SQL reads the other way round. */
     storno?: boolean
+    /** Its lines alone, for a caller that adds vouchersAdvanceChanges itself. */
+    withoutAdvances?: boolean
   },
 ): Promise<VoucherVatDeclarationImpact> {
   try {
@@ -479,6 +584,12 @@ export async function previewVoucherVatDeclaration(
         ? vatPeriodOfDate(supabase, companyId, row.moms_period, input.entryDate)
         : Promise.resolve(null),
     ])
+    // What the period's posted verifikat then read otherwise is part of its change.
+    const customerAdvance = input.isOpeningBalance || input.withoutAdvances
+      ? 0
+      : (await customerAdvanceChanges(supabase, companyId, [input], { taxAccounts, dynamicVatAccounts }, vatPeriod?.end))
+          .filter(({ voucher, entry_date }) => voucher !== null || (vatPeriod && vatPeriod.start <= entry_date && entry_date <= vatPeriod.end))
+          .reduce((sum, { ruta05 }) => roundOre(sum + ruta05), 0)
 
     return voucherVatDeclarationImpact({
       lines: input.lines,
@@ -488,6 +599,7 @@ export async function previewVoucherVatDeclaration(
       taxAccounts,
       dynamicVatAccounts,
       storno: input.storno === true,
+      customerAdvance,
     })
   } catch (err) {
     log.warn('voucher VAT impact unavailable', {

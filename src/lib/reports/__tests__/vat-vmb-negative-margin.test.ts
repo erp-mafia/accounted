@@ -145,7 +145,9 @@ describe('calculateVatDeclaration with a negative vinstmarginal', () => {
             })))
           : builder(() => []),
       ),
-      rpc: vi.fn(async () => {
+      rpc: vi.fn(async (name: string) => {
+        // No verifikat has a line on 242x.
+        if (name === 'get_entries_with_account_lines') return { data: [], error: null }
         const byAccount = new Map<string, { debit: number; credit: number }>()
         for (const l of ledger) {
           const t = byAccount.get(l.account_number) ?? { debit: 0, credit: 0 }

@@ -5,7 +5,7 @@ import type { VatFilingRecord } from '../filing-record'
 const listVatFilings = vi.fn<() => Promise<VatFilingRecord[]>>()
 vi.mock('../filing-record-store', () => ({ listVatFilings: () => listVatFilings() }))
 
-import { distinctFiledVatPeriods, filedVatPeriodOfDate, filedVatPeriodsOfDates } from '../filed-period-for-date'
+import { distinctFiledVatPeriods, filedVatPeriodOfDate, filedVatPeriodsOfDates, filedVatPeriodsReached } from '../filed-period-for-date'
 
 function record(overrides: Partial<VatFilingRecord>): VatFilingRecord {
   return {
@@ -76,6 +76,13 @@ describe('filedVatPeriodsOfDates', () => {
     expect(listVatFilings).toHaveBeenCalledTimes(1)
     expect([...found.keys()].sort()).toEqual(['2026-08-06', '2026-09-27'])
     expect(found.get('2026-09-27')).toEqual(Q3)
+  })
+
+  it('names the dates before a filed period, in one read', async () => {
+    listVatFilings.mockResolvedValue([record({})])
+    const { filed, before } = await filedVatPeriodsReached(supabase, 'c-1', ['2026-06-30', '2026-08-06', '2026-10-20'])
+    expect(listVatFilings).toHaveBeenCalledTimes(1)
+    expect([[...filed.keys()], [...before]]).toEqual([['2026-08-06'], ['2026-06-30']])
   })
 
   it('reads nothing when no date is asked', async () => {
