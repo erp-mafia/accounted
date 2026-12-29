@@ -1,6 +1,5 @@
 'use client'
 
-import { useCallback } from 'react'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -11,6 +10,8 @@ import {
   TableCellsIcon,
 } from '@/components/icons'
 import { FileDropzone } from '@/components/ui/file-dropzone'
+
+const EXTENSIONS = ['.xlsx', '.xls', '.csv', '.ods']
 
 interface OpeningBalanceUploadStepProps {
   onFileSelect: (file: File) => void
@@ -29,16 +30,7 @@ export default function OpeningBalanceUploadStep({
   error,
   errorAction,
 }: OpeningBalanceUploadStepProps) {
-  const ACCEPTED_TYPES = '.xlsx,.xls,.csv,.ods'
-
   const t = useTranslations('import')
-  const handleFile = useCallback((file: File) => {
-    const ext = file.name.split('.').pop()?.toLowerCase()
-    if (!ext || !['xlsx', 'xls', 'csv', 'ods'].includes(ext)) {
-      return
-    }
-    onFileSelect(file)
-  }, [onFileSelect])
 
   return (
     <Card>
@@ -51,8 +43,8 @@ export default function OpeningBalanceUploadStep({
       <CardContent className="space-y-4">
         {/* Drop zone */}
         <FileDropzone
-          onFile={handleFile}
-          accept={ACCEPTED_TYPES}
+          onFile={onFileSelect}
+          extensions={EXTENSIONS}
           disabled={isLoading}
           label={t('ob_upload_choose_file')}
           className="flex flex-col items-center justify-center p-10"

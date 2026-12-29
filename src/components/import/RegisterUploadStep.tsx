@@ -1,6 +1,5 @@
 'use client'
 
-import { useCallback } from 'react'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -25,9 +24,9 @@ interface RegisterUploadStepProps {
 }
 
 
-const TABLE_EXTENSIONS: readonly string[] = ['xlsx', 'xls', 'csv', 'ods']
+const TABLE_EXTENSIONS: readonly string[] = ['.xlsx', '.xls', '.csv', '.ods']
 /** Anställda also reads a PAXml personnel file, Fortnox Lön's only export of it. */
-const EMPLOYEE_EXTENSIONS: readonly string[] = [...TABLE_EXTENSIONS, 'pax', 'xml']
+const EMPLOYEE_EXTENSIONS: readonly string[] = [...TABLE_EXTENSIONS, '.pax', '.xml']
 
 export default function RegisterUploadStep({
   entity,
@@ -48,14 +47,6 @@ export default function RegisterUploadStep({
           hint: t(`register_upload_${entity}_hint`),
         }
 
-  const extensions = entity === 'employees' ? EMPLOYEE_EXTENSIONS : TABLE_EXTENSIONS
-
-  const handleFile = useCallback((file: File) => {
-    const ext = file.name.split('.').pop()?.toLowerCase()
-    if (!ext || !extensions.includes(ext)) return
-    onFileSelect(file)
-  }, [onFileSelect, extensions])
-
   return (
     <Card>
       <CardHeader>
@@ -64,8 +55,8 @@ export default function RegisterUploadStep({
       </CardHeader>
       <CardContent className="space-y-4">
         <FileDropzone
-          onFile={handleFile}
-          accept={extensions.map((ext) => `.${ext}`).join(',')}
+          onFile={onFileSelect}
+          extensions={entity === 'employees' ? EMPLOYEE_EXTENSIONS : TABLE_EXTENSIONS}
           disabled={isLoading}
           label={copy.title}
           className="flex flex-col items-center justify-center p-10"
