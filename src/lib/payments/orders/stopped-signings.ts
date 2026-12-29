@@ -59,6 +59,14 @@ export const REPORT_WINDOW_HOURS = 24
 const HISTORY_DAYS = 90
 /** The bank's payment ids named per signing: enough to ask about it, however many it holds. */
 const PAYMENT_IDS_NAMED = 5
+/**
+ * What one run reads at most, the newest first, however much there is: over
+ * ten times the most events a day had held, and four times the most signings
+ * a company had made in HISTORY_DAYS, in December 2026. An event left out was
+ * read by the runs before.
+ */
+const EVENTS_READ = 5_000
+const SIGNINGS_READ = 200
 
 /** How a signing the person ended reads (signingFailureCode): cancelled in BankID, or left until it ran out. */
 const ENDED_BY_THE_PERSON: ReadonlySet<string> = new Set([
@@ -215,15 +223,18 @@ const lastOf = (times: readonly number[]) => times[times.length - 1]!
 
 /** The companies with something in a signing refused, let go or in doubt within the window. */
 async function companiesStopped(writer: SupabaseClient, now: Date): Promise<string[]> {
-  const rows = await fetchAllRows<{ id: string; company_id: string }>(({ from, to }) =>
-    writer
-      .from('payment_order_events')
-      .select('id, company_id')
-      // TELLS_OF_A_STOP, and BANK_REFUSED_END_STATUSES for what only a payment's own move tells.
-      .or('event_type.in.(error,released,outcome_unknown),to_status.in.(rejected,failed,cancelled)')
-      .gte('occurred_at', new Date(now.getTime() - REPORT_WINDOW_HOURS * 3_600_000).toISOString())
-      .order('id', { ascending: true })
-      .range(from, to),
+  const rows = await fetchAllRows<{ id: string; company_id: string }>(
+    ({ from, to }) =>
+      writer
+        .from('payment_order_events')
+        .select('id, company_id')
+        // TELLS_OF_A_STOP, and a payment the bank ended, which only the payment's own move may tell of.
+        .or('event_type.in.(error,released,outcome_unknown),provider_status.in.(RJCT,CANC)')
+        .gte('occurred_at', new Date(now.getTime() - REPORT_WINDOW_HOURS * 3_600_000).toISOString())
+        .order('occurred_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to),
+    { maxRows: EVENTS_READ },
   )
   return [...new Set(rows.map((row) => row.company_id))]
 }
@@ -240,16 +251,15 @@ const signedTime = ({ signed_at, signing_started_at }: Signing) => (signed_at ? 
 
 /** A company's stopped signings since it last signed one, the latest stop first; empty while it is still trying, and once the streak is told about. */
 async function stoppedSince(writer: SupabaseClient, companyId: string, now: Date): Promise<Stopped[]> {
-  const signings = await fetchAllRows<Signing>(({ from, to }) =>
-    writer
-      .from('payment_order_batches')
-      .select(SIGNING_COLUMNS)
-      .eq('company_id', companyId)
-      .gte('created_at', new Date(now.getTime() - HISTORY_DAYS * 86_400_000).toISOString())
-      .order('created_at', { ascending: true })
-      .order('id', { ascending: true })
-      .range(from, to),
-  )
+  const { data: made, error: madeError } = await writer
+    .from('payment_order_batches')
+    .select(SIGNING_COLUMNS)
+    .eq('company_id', companyId)
+    .gte('created_at', new Date(now.getTime() - HISTORY_DAYS * 86_400_000).toISOString())
+    .order('created_at', { ascending: false })
+    .limit(SIGNINGS_READ)
+  if (madeError) throw madeError
+  const signings = (made ?? []) as Signing[]
   // When it signed, not which row it signed: a signing left for days is signed on its old row.
   const lastSigned = Math.max(0, ...signings.map(signedTime))
   const lastTold = Math.max(0, ...signings.map(({ stop_reported_at }) => (stop_reported_at ? Date.parse(stop_reported_at) : 0)))

@@ -58,7 +58,7 @@ function signing(id: string, startedMinutesAgo: number, overrides: Partial<Payme
 function closes(s: ReturnType<typeof signing>, minutes: number, status: 'rejected' | 'cancelled', provider_error_code: string | null) {
   s.order = { ...s.order, batch_id: s.row.id, status, provider_payment_id: `pay-${s.row.id}`, provider_status_at: minutesAgo(minutes), provider_error_code }
   adds(s, minutes, 'payment', 'status_changed', {})
-  Object.assign(s.events.at(-1)!, { to_status: status })
+  Object.assign(s.events.at(-1)!, { to_status: status, provider_status: status === 'rejected' ? 'RJCT' : 'CANC' })
   return s
 }
 
@@ -431,6 +431,21 @@ describe('reportStoppedSignings', () => {
     const spent = runBudget(Date.now() - 1000, 0)
     expect(await reportStoppedSignings(db.supabase as unknown as SupabaseClient, log, NOW, spent)).toEqual({ considered: 1, reported: 0, deferred: 1, errors: 0 })
     expect(reportedAt('first')).toBeNull()
+  })
+
+  it('reads the newest first and no more than one run can take, however much a company has made', async () => {
+    // As many signings as are read of one company, and one stopped before them.
+    const { db } = database([signing('oldest', 400), ...Array.from({ length: 200 }, (_, n) => signing(`new-${n}`, 20 + n))])
+    expect((await run(db)).reported).toBe(1)
+    expect(mailText()).toContain('stoppats 200 gånger i rad')
+    expect(mailText()).not.toContain('signering oldest')
+
+    // As many events as are read of a day, all after the last of another company: the runs before this one read that.
+    sendEmail.mockClear()
+    const busy = signing('busy', 20)
+    for (let n = 0; n < 5_000; n += 1) adds(busy, 20, 'payment', 'error', { code: 'BANK_CANCEL_NOT_CONFIRMED' })
+    const early = { company_id: 'company-2' }
+    expect((await run(database([busy, signing('early-2', 600, early), signing('early-1', 640, early)]).db)).considered).toBe(1)
   })
 
   it('tries again after a mail the provider refused, and never after one that may have gone out', async () => {
