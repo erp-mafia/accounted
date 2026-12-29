@@ -14,6 +14,7 @@ import {
   CannotReverseStornoError,
   JournalEntryNotBalancedError,
   TargetPeriodClosedError,
+  bookkeepingErrorResponse,
 } from '@/lib/bookkeeping/errors'
 import { OPEN_BANKING_FAILURE_TEXTS } from '@/lib/bank-feed/failure-text'
 
@@ -248,6 +249,26 @@ describe('getErrorMessage: a verifikat that is posted and not linked', () => {
   it('leaves a sentence that names it already, and one without a number, as they are', () => {
     expect(getErrorMessage(body('Verifikation A7 är bokförd.', { voucher: 'A7' }), { locale: 'sv' })).toBe('Verifikation A7 är bokförd.')
     expect(getErrorMessage(body(entry.message_sv, {}), { locale: 'sv' })).toBe(entry.message_sv)
+  })
+})
+
+describe('getErrorMessage: a verifikat posted before something after it failed', () => {
+  const entry = getErrorEntry('VOUCHER_POSTED_THEN_FAILED')!
+
+  it("names it in the registry's sentence, never in the engine's English", async () => {
+    const error = new BookkeepingDatabaseError('post_reversal_entry', 'fetch failed', undefined, 'je-1', 'A7')
+    const body = await bookkeepingErrorResponse(error)!.json()
+
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(`${entry.message_sv} Verifikationen är A7.`)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(`${entry.message_en} The voucher is A7.`)
+  })
+
+  it('says it without a number when none is known', async () => {
+    const error = new BookkeepingDatabaseError('post_reversal_entry', 'fetch failed', undefined, 'je-1')
+    const body = await bookkeepingErrorResponse(error)!.json()
+
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(entry.message_sv)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(entry.message_en)
   })
 })
 
