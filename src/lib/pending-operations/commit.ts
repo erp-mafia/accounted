@@ -1347,9 +1347,8 @@ async function commitIgnoreTransaction(
       return { data: { skattekonto_transaction_id: result.external_id, is_ignored: result.is_ignored } }
     } catch (err) {
       if (!(err instanceof SkattekontoLinkError)) {
-        // A failed read of the row changed nothing: the proposal stays
-        // pending instead of being used up. (A failed update is
-        // SkattekontoLinkError LINK_RACE, rethrown below.)
+        // A failed read or write of the row: the same approval can be given
+        // again, so the proposal stays pending instead of being used up.
         if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
           return readFailureKeepsPending(err, companyId, 'skattekonto_transactions')
         }

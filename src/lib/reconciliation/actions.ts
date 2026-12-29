@@ -3,6 +3,8 @@ import { eventBus } from '@/lib/events/bus'
 import { createLogger } from '@/lib/logger'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { dbError } from '@/lib/errors/db-error'
+import { toError } from '@/lib/errors/to-error'
+import { thrownRefusal } from '@/lib/pending-operations/thrown-refusal'
 import { isUuid } from '@/lib/invariants/uuid'
 import { hasBankLineJunctionRow } from '@/lib/transactions/is-booked'
 import {
@@ -199,7 +201,9 @@ function skipCodeFor(err: unknown): { code: PairSkipCode; message: string; linke
       ...(err.linkedRowIds && err.linkedRowIds.length > 0 ? { linked_external_ids: err.linkedRowIds } : {}),
     }
   }
-  return { code: 'UNKNOWN', message: err instanceof Error ? err.message : String(err) }
+  // A call that failed, no refusal of the pair: its own text is for the log.
+  log.error('reconciliation pair skipped on a failed call', toError(err))
+  return { code: 'UNKNOWN', message: thrownRefusal(err).error }
 }
 
 /**
@@ -1099,9 +1103,9 @@ function bankUnlinkRefusal(r: UnlinkReconciliationResult): Error {
 
 /**
  * The registered code (lib/errors/structured-errors.ts) the v1 API answers a
- * refusal of this surface with, or null for one that is no business refusal
- * (a failed write), which stays a server error. The page routes and the MCP
- * executor read err.code themselves.
+ * refusal of this surface with, or null for one that is no business refusal,
+ * which stays a server error. The page routes and the MCP executor read
+ * err.code themselves.
  */
 export function reconciliationRefusalCode(err: SkattekontoLinkError): string | null {
   switch (err.code) {
