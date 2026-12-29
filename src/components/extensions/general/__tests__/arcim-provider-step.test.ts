@@ -758,3 +758,52 @@ describe('ProviderStep, a finished underlag run that left files out', () => {
     expect(page).toContain('Voucher C31, the year from 2022-09-01')
   })
 })
+
+/**
+ * A company that moved with the unpaid supplier invoices only had no way to
+ * the paid ones but running the whole migration again, while the onboarding
+ * says they can be fetched later under Import och flytt. The Fortnox row
+ * fetches them now.
+ */
+describe('paid supplier invoices that never came with the move', () => {
+  const left = sv.extensions.ext_arcim_paid_supplier_invoices_left
+  const fetchThem = sv.extensions.ext_arcim_paid_supplier_invoices_fetch
+  const offered = (connectionStatus: ConnectionStatus) =>
+    renderToString(createElement(IntlProvider, { locale: 'sv', messages: sv, timeZone: 'Europe/Stockholm' }, createElement(ProviderStep, {
+      onSelect: () => {},
+      onResync: () => {},
+      onFetchDocuments: () => {},
+      onFetchPaidSupplierInvoices: async () => null,
+      onDisconnect: () => {},
+      connectionStatus,
+      isLoadingStatus: false,
+    })))
+
+  it('says where they are and offers to fetch them on the Fortnox row', () => {
+    const html = offered({ ...status(true), paidSupplierInvoicesToFetch: true })
+    expect(html).toContain(left)
+    expect(html).toContain(fetchThem)
+  })
+
+  it('offers nothing once they are in, before a ledger import, or for another system', () => {
+    for (const connectionStatus of [
+      { ...status(true), paidSupplierInvoicesToFetch: false },
+      status(true),
+      { ...status(false), paidSupplierInvoicesToFetch: true },
+      { ...status(true, [BOKIO_CONSENT]), paidSupplierInvoicesToFetch: true },
+    ]) expect(offered(connectionStatus)).not.toContain(fetchThem)
+  })
+
+  it('does not call the key unused beside the offer that needs it', () => {
+    const idle = status(true, [{ ...FORTNOX_CONSENT, keyUse: 'idle' }])
+    expect(offered(idle)).toContain(sv.extensions.ext_arcim_key_remove)
+    expect(offered({ ...idle, paidSupplierInvoicesToFetch: true })).not.toContain(sv.extensions.ext_arcim_key_remove)
+  })
+
+  it('starts the register job for the supplier invoices alone, the paid ones included', () => {
+    const source = readFileSync(resolve(__dirname, '../ArcimMigrationWorkspace.tsx'), 'utf8')
+    const start = source.slice(source.indexOf('const handleFetchPaidSupplierInvoices ='))
+    expect(start).toContain("JSON.stringify({ consentId: existingConsentId, resources: ['supplierInvoices'], allSupplierInvoices: true })")
+    expect(source).toContain('onFetchPaidSupplierInvoices={handleFetchPaidSupplierInvoices}')
+  })
+})

@@ -99,6 +99,8 @@ function buildSupabase(opts: {
   latestCompleted: Row | null
   user?: { id: string } | null
   counts?: Record<string, number>
+  /** The rows of migration_jobs. */
+  jobs?: Row[]
   unread?: string
 }) {
   const unread = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' }, count: null }
@@ -107,6 +109,7 @@ function buildSupabase(opts: {
     const q: RecordedQuery = { table, filters: [], single: false }
     queries.push(q)
     const resolve = () => {
+      if (table === 'migration_jobs' && opts.unread !== table) return { data: opts.jobs ?? [], error: null }
       if (table !== 'sie_imports') return opts.unread === table ? unread : { data: null, error: null, count: opts.counts?.[table] ?? 0 }
       const completedOnly = q.filters.some(([column, value]) => column === 'status' && value === 'completed')
       if (q.single && opts.unread === 'latestCompleted') return unread
@@ -772,5 +775,54 @@ describe('GET /status: underlag no run fetched', () => {
     const { value } = await underlagNotFetched(completed, keptRun({ serverFailures: 5, licenseMissing: true }))
 
     expect(value).toEqual({ provider: 'fortnox', vouchers: 1240 })
+  })
+})
+
+/**
+ * GET /status `paidSupplierInvoicesToFetch`: Fortnox is listed unpaid only
+ * unless a job asked for the paid ones, so the Fortnox row offers them.
+ */
+describe('GET /status: paid supplier invoices left in Fortnox', () => {
+  const completed = sieRow('sie-1', 'completed', '2026-12-15T10:00:00Z')
+  const job = (overrides: Row = {}): Row => ({
+    provider: 'fortnox', resources: ['supplierInvoices'], phase: 'completed', refused_resources: {}, fiscal_year_scope: null, ...overrides,
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(listConsents as Mock).mockResolvedValue([{ id: 'consent-1', provider: 'fortnox', status: 1 }])
+    ;(createServiceClient as Mock).mockReturnValue(buildService({}))
+  })
+
+  async function toFetch(opts: Partial<Parameters<typeof buildSupabase>[0]> = {}) {
+    const { supabase, queries } = buildSupabase({ history: [completed], latestCompleted: completed, ...opts })
+    const res = await handler(statusRequest(), buildCtx(supabase))
+    const { status, body } = await parseJsonResponse<{ paidSupplierInvoicesToFetch: boolean }>(res)
+    expect(status).toBe(200)
+    return { value: body.paidSupplierInvoicesToFetch, asked: queries.filter((q) => q.table === 'migration_jobs') }
+  }
+
+  it('is true when no job fetched them, and asks for the company’s jobs only', async () => {
+    const { value, asked } = await toFetch({ jobs: [job()] })
+    expect(value).toBe(true)
+    expect(asked[0].filters).toEqual([['company_id', 'company-1'], ['provider', 'fortnox']])
+  })
+
+  it('is false once a job brought them', async () => {
+    expect((await toFetch({ jobs: [job(), job({ fiscal_year_scope: { allSupplierInvoices: true } })] })).value).toBe(false)
+  })
+
+  it('stays true when the job that asked for them was refused the register or stopped part-way', async () => {
+    const asked = { fiscal_year_scope: { allSupplierInvoices: true } }
+    expect((await toFetch({ jobs: [job({ ...asked, refused_resources: { supplierInvoices: 'forbidden' } })] })).value).toBe(true)
+    expect((await toFetch({ jobs: [job({ ...asked, phase: 'import' })] })).value).toBe(true)
+  })
+
+  it('is false without a Fortnox connection or a ledger import, and when the jobs cannot be read', async () => {
+    expect((await toFetch({ latestCompleted: null })).value).toBe(false)
+    expect((await toFetch({ unread: 'migration_jobs' })).value).toBe(false)
+    ;(listConsents as Mock).mockResolvedValue([{ id: 'consent-2', provider: 'visma', status: 1 }])
+    const other = await toFetch()
+    expect(other).toEqual({ value: false, asked: [] })
   })
 })
