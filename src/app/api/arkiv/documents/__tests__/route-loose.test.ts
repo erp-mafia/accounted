@@ -12,9 +12,11 @@ import { createGatewaySupabase, GATEWAY_URL_LIMIT, type GatewayOptions } from '@
 
 vi.mock('@/lib/auth/require-auth', () => ({ requireAuth: vi.fn() }))
 vi.mock('@/lib/company/context', () => ({ getActiveCompanyId: vi.fn() }))
+vi.mock('@/lib/auth/api-keys', async (original) => ({ ...(await original<object>()), createServiceClientNoCookies: vi.fn() }))
 
 import { NextResponse } from 'next/server'
 import { GET } from '../route'
+import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { getActiveCompanyId } from '@/lib/company/context'
 
@@ -38,8 +40,16 @@ const item = (documentId: string, over: Row = {}): Row => ({
   created_supplier_invoice_id: null, created_journal_entry_id: null, routed_to_arkiv_at: null, ...over,
 })
 
-function useGateway(tables: Record<string, Row[]>, options: GatewayOptions = {}) {
-  const gateway = createGatewaySupabase(tables, { ...options, rpc: { search_document_pages: () => [], ...options.rpc } })
+/** A page of a document, with its document's verifikat as the read embeds it. */
+const page = (document: Row, text: string, pageNo = 1): Row => ({
+  company_id: document.company_id, document_id: document.id, page_no: pageNo, tsv: text, created_at: document.created_at,
+  document_attachments: { journal_entry_id: document.journal_entry_id },
+})
+
+/** The member's session, which sees no colleague's invoice deliveries (their SELECT policy), and the service role, which does. */
+function useGateway({ invoice_deliveries = [], ...tables }: Record<string, Row[]>, options: GatewayOptions = {}) {
+  const gateway = createGatewaySupabase(tables, options)
+  ;(createServiceClientNoCookies as ReturnType<typeof vi.fn>).mockReturnValue(createGatewaySupabase({ invoice_deliveries }, options).supabase)
   ;(requireAuth as ReturnType<typeof vi.fn>).mockResolvedValue({ user: { id: 'user-1', email: 't@t.se' }, supabase: gateway.supabase })
   return gateway
 }
@@ -113,6 +123,19 @@ describe('GET /api/arkiv/documents?loose=true', () => {
     expect(unmodelled).toEqual([])
   })
 
+  it('leaves out an invoice PDF a colleague imported from the previous system: only its delivery holds it', async () => {
+    const { unmodelled } = useGateway({
+      document_attachments: [attachment(1, { upload_source: 'api', file_name: 'Faktura 1001.pdf' }), attachment(2, { upload_source: 'api' })],
+      invoice_deliveries: [
+        { company_id: COMPANY, document_attachment_id: doc(1), channel: 'import', status: 'sent' },
+        { company_id: OTHER_COMPANY, document_attachment_id: doc(2), channel: 'import', status: 'sent' },
+      ],
+    })
+    expect(await call('?loose=true')).toEqual({ status: 200, ids: [doc(2)] })
+    expect(await call('?loose=true&q=faktura')).toEqual({ status: 200, ids: [] })
+    expect(unmodelled).toEqual([])
+  })
+
   it('leaves out a superseded version, a line link, a discarded file, a bank payload and another company', async () => {
     useGateway({
       document_attachments: [
@@ -128,14 +151,24 @@ describe('GET /api/arkiv/documents?loose=true', () => {
   })
 
   it('finds an old document by file name and by page text behind newer booked ones with the same words', async () => {
-    const booked = Array.from({ length: 150 }, (_, i) => attachment(i + 10, { file_name: `faktura-${i}.pdf`, journal_entry_id: entry(i + 1) }))
-    const { requests, unmodelled } = useGateway(
-      { document_attachments: [...booked, attachment(1, { file_name: 'faktura-SB1.pdf' }), attachment(2, { file_name: 'scan.pdf' })] },
-      { rpc: { search_document_pages: () => [...booked.map((d) => d.id), doc(2)].map((document_id) => ({ document_id, page_no: 1, file_name: 'x', headline: null, rank: 1 })) } },
-    )
+    const booked = Array.from({ length: 600 }, (_, i) => attachment(i + 10, { file_name: `faktura-${i}.pdf`, journal_entry_id: entry(i + 1) }))
+    const scan = attachment(2, { file_name: 'scan.pdf' })
+    const { requests, unmodelled } = useGateway({
+      document_attachments: [...booked, attachment(1, { file_name: 'faktura-SB1.pdf' }), scan],
+      document_pages: [...booked.map((d) => page(d, 'Faktura Leverantören AB')), page(scan, 'Faktura Leverantören AB'), page(scan, 'Faktura sida två', 2)],
+    })
     expect(await call('?loose=true&q=faktura&limit=100')).toEqual({ status: 200, ids: [doc(2), doc(1)] })
+    // No page carries every word, so any of them will do, as in the archive's own search.
+    expect(await call('?loose=true&q=leverantören+kvartal')).toEqual({ status: 200, ids: [doc(2)] })
     expect(requests.every((r) => r.url.length <= GATEWAY_URL_LIMIT)).toBe(true)
     expect(unmodelled).toEqual([])
+  })
+
+  it('finds an old document by file name behind more newer matches than one read answers that can never be listed', async () => {
+    const payloads = Array.from({ length: 600 }, (_, i) => attachment(i + 10, { file_name: `psd2-response-2026-12-${i}.json`, mime_type: 'application/json' }))
+    const sent = Array.from({ length: 600 }, (_, i) => attachment(i + 700, { file_name: `2026-12-faktura-${i}.pdf`, upload_source: 'system' }))
+    useGateway({ document_attachments: [...payloads, ...sent, attachment(1, { file_name: 'Hyra 2026-12.pdf' })] })
+    expect(await call('?loose=true&q=2026-12')).toEqual({ status: 200, ids: [doc(1)] })
   })
 
   it('fills the page past newer documents that something holds', async () => {
@@ -155,6 +188,7 @@ describe('GET /api/arkiv/documents?loose=true', () => {
     'inventory_counts',
     'employee_expense_reports',
     'invoice_inbox_items',
+    'invoice_deliveries',
   ])(
     'answers an error, never a held document as free, when %s cannot be read',
     async (table) => {
@@ -162,4 +196,9 @@ describe('GET /api/arkiv/documents?loose=true', () => {
       expect((await call('?loose=true')).status).toBe(500)
     },
   )
+
+  it('answers an error, never an empty search, when the page text cannot be read', async () => {
+    useGateway({ document_attachments: [attachment(1)] }, { refuse: (request) => request.table === 'document_pages' })
+    expect((await call('?loose=true&q=kvitto')).status).toBe(500)
+  })
 })

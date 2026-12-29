@@ -103,6 +103,23 @@ describe('InboxDocumentPicker: Arkiv', () => {
     await page.unmount()
   })
 
+  it('keeps "Andra verifikat" to what another verifikat holds, and says when it could not be read', async () => {
+    const onVerifikat = (id: string, file_name: string) => ({ ...ARCHIVED, document_id: id, file_name, linked: { journal_entry_id: id, voucher: 'A1' } })
+    arkivAnswer = () => json(200, { data: [ARCHIVED, onVerifikat('v', 'egen.pdf'), onVerifikat('other', 'annan.pdf')] })
+    const page = await renderHook(() => InboxDocumentPicker({ open: true, onClose: nothing, journalEntryId: 'v' }), undefined)
+    await page.act(() => tabs(page)!.props.onChange('linked'))
+    await settle(page)
+    expect(reads.at(-1)).toBe('/api/arkiv/documents?limit=100')
+    const shown = (name: string) => drawn(page.current).some((el) => el.type === 'button' && textOf(el).includes(name))
+    expect([shown('faktura-1.pdf'), shown('egen.pdf'), shown('annan.pdf')]).toEqual([false, false, true])
+    arkivAnswer = () => json(500, { error: 'boom' })
+    await openArchive(page)
+    await page.act(() => tabs(page)!.props.onChange('linked'))
+    await settle(page)
+    expect(drawn(page.current).some((el) => el.type === LoadError)).toBe(true)
+    await page.unmount()
+  })
+
   it('offers only the Inkorg where the verifikat does not exist yet', async () => {
     const page = await renderHook(() => InboxDocumentPicker({ open: true, onClose: nothing, onSelect: nothing }), undefined)
     expect(tabs(page)).toBeUndefined()

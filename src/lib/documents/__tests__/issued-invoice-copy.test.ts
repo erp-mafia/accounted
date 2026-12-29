@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { isIssuedInvoiceCopy } from '../issued-invoice-copy'
+import { isIssuedInvoiceCopy, issuedInvoiceCopiesAmong } from '../issued-invoice-copy'
 
 const mock = createQueuedMockSupabase()
 const { enqueue, reset, findCalls } = mock
@@ -27,5 +27,19 @@ describe('isIssuedInvoiceCopy', () => {
   it('throws when the deliveries cannot be read, so an unknown hold never reads as free', async () => {
     enqueue({ error: { code: '57014', message: 'statement timeout' } })
     await expect(isIssuedInvoiceCopy(supabase, 'co-1', 'doc-1')).rejects.toMatchObject({ code: '57014' })
+  })
+})
+
+describe('issuedInvoiceCopiesAmong', () => {
+  it('names the documents an invoice delivery of the company holds', async () => {
+    enqueue({ data: [{ document_attachment_id: 'doc-2' }] })
+    expect(await issuedInvoiceCopiesAmong(supabase, 'co-1', ['doc-1', 'doc-2'])).toEqual(new Set(['doc-2']))
+    expect(findCalls('invoice_deliveries', 'eq')).toEqual([['company_id', 'co-1']])
+    expect(findCalls('invoice_deliveries', 'in')).toEqual([['document_attachment_id', ['doc-1', 'doc-2']]])
+  })
+
+  it('throws when the deliveries cannot be read', async () => {
+    enqueue({ error: { code: '57014', message: 'statement timeout' } })
+    await expect(issuedInvoiceCopiesAmong(supabase, 'co-1', ['doc-1'])).rejects.toMatchObject({ code: '57014' })
   })
 })

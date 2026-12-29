@@ -1,6 +1,6 @@
 export default {
   rule: 'loose-document',
-  says: 'An archived document can go on a verifikat as it is when it is on no verifikat, is the current version, was not made by Accounted itself, and no bank row, supplier invoice, utlägg, spend expense, open expense report, signed stock count or handled inbox item holds it.',
+  says: 'An archived document can go on a verifikat as it is when it is on no verifikat, is the current version, was not made by Accounted itself, is not the PDF of an invoice the company issued (issuedInvoiceCopiesAmong), and no bank row, supplier invoice, utlägg, spend expense, open expense report, signed stock count or handled inbox item holds it.',
   home: 'src/lib/arkiv/documents/loose-documents.ts: readLooseDocumentIds',
   why: 'A link is permanent. A list that forgot one of the holders would offer the underlag of a purchase not booked yet, and the verifikat that later books it would lack it.',
   match: [

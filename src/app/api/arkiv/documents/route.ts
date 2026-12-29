@@ -11,7 +11,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
 import { folderQuery, isFolderKey } from '@/lib/arkiv/folders'
 import { fillTypeFromClassification } from '@/lib/documents/locked-period'
-import { LOOSE_DOCUMENT_SCAN, readLooseDocumentIds } from '@/lib/arkiv/documents/loose-documents'
+import { readLooseDocumentIds } from '@/lib/arkiv/documents/loose-documents'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK, readInSlices } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
@@ -101,36 +101,32 @@ export const GET = withRouteContext('arkiv.documents', async (request, ctx) => {
     if (pageOrder.length === 0) return NextResponse.json({ data: [], next_offset: null })
   }
 
-  let searchIds: string[] | null = null
-  if (q && q.length >= 2) {
-    // A loose search drops the hits already on a verifikat below, so it reads more of them than it lists.
-    const hits = loose ? LOOSE_DOCUMENT_SCAN : limit
-    let pages: PageHit[]
-    try {
-      pages = await searchDocumentPages(ctx.supabase, ctx.companyId, q, hits)
-    } catch (err) {
-      return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 })
-    }
-    const byName = ctx.supabase
-      .from('document_attachments')
-      .select('id')
-      .eq('company_id', ctx.companyId)
-      .ilike('file_name', `%${q.replace(/[%_]/g, ' ')}%`)
-      .limit(hits)
-    const names = await (loose ? byName.is('journal_entry_id', null) : byName)
-    if (names.error) return NextResponse.json({ error: getErrorMessage(names.error) }, { status: 500 })
-    searchIds = [...new Set([...pages.map((p) => p.document_id), ...((names.data ?? []) as Array<{ id: string }>).map((d) => d.id)])]
-    if (searchIds.length === 0) return NextResponse.json({ data: [] })
-  }
-
+  const search = q && q.length >= 2 ? q : undefined
   let looseIds: string[] | null = null
+  let searchIds: string[] | null = null
   if (loose) {
     try {
-      looseIds = await readLooseDocumentIds(ctx.supabase, ctx.companyId, { among: searchIds ?? undefined, limit })
+      looseIds = await readLooseDocumentIds(ctx.supabase, ctx.companyId, { q: search, limit })
     } catch (err) {
       return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 })
     }
     if (looseIds.length === 0) return NextResponse.json({ data: [] })
+  } else if (search) {
+    let pages: PageHit[]
+    try {
+      pages = await searchDocumentPages(ctx.supabase, ctx.companyId, search, limit)
+    } catch (err) {
+      return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 })
+    }
+    const names = await ctx.supabase
+      .from('document_attachments')
+      .select('id')
+      .eq('company_id', ctx.companyId)
+      .ilike('file_name', `%${search.replace(/[%_]/g, ' ')}%`)
+      .limit(limit)
+    if (names.error) return NextResponse.json({ error: getErrorMessage(names.error) }, { status: 500 })
+    searchIds = [...new Set([...pages.map((p) => p.document_id), ...((names.data ?? []) as Array<{ id: string }>).map((d) => d.id)])]
+    if (searchIds.length === 0) return NextResponse.json({ data: [] })
   }
 
   type DocRow = { id: string; created_at: string; file_name: string; mime_type?: string | null; file_size_bytes?: number | null; doc_type: string | null; admission_state: string; journal_entry_id: string | null; journal_entry_line_id?: string | null; extracted_data: Record<string, unknown> | null; page_count: number | null }
@@ -146,8 +142,8 @@ export const GET = withRouteContext('arkiv.documents', async (request, ctx) => {
       .limit(cap)
     return ids ? query.in('id', ids) : query
   }
-  // The ids the rows are read by: the loose documents (already among the
-  // search hits), the search hits, the folder page, or both of the last two.
+  // The ids the rows are read by: the loose documents, the search hits, the
+  // folder page, or both of the last two.
   // Read in slices, then newest first and cut to `cap`, as one read ordered
   // and limited over the whole list answered.
   const searchSet = searchIds ? new Set(searchIds) : null

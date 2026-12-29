@@ -1,4 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { issuedInvoiceCopiesAmong } from '@/lib/documents/issued-invoice-copy'
+import { searchUnlinkedDocumentIds } from '@/lib/documents/read/search'
 import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
 import { dbError } from '@/lib/errors/db-error'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
@@ -16,12 +19,13 @@ import { isInboxItemTaken, type StageFields } from '@/lib/documents/inbox-item-s
  * row, a supplier invoice, an utlägg, a spend expense, an employee's open
  * expense report, a signed stock count or a matched or booked inbox item holds
  * is left out: linked here, it would be missing from the verifikat its own
- * record books later. So is every file Accounted archived itself
- * (upload_source 'system'): under kontantmetoden the PDF of a sent invoice
- * waits on no verifikat until the payment is booked
- * (anchorCustomerInvoiceDocument). A document still open in the Inkorg is
- * listed: the link stamps its inbox item (linkDocumentToVoucher), whichever
- * tab it was picked in.
+ * record books later. So is the PDF of an invoice the company issued, sent
+ * from Accounted or imported from the previous system
+ * (lib/documents/issued-invoice-copy.ts): under kontantmetoden it waits on no
+ * verifikat until the payment is booked (anchorCustomerInvoiceDocument). And
+ * so is every file Accounted archived itself (upload_source 'system'). A
+ * document still open in the Inkorg is listed: the link stamps its inbox item
+ * (linkDocumentToVoucher), whichever tab it was picked in.
  *
  * Not fetchUnlinkedDocuments (lib/documents/unlinked-documents.ts): that one
  * counts what nothing at all refers to, and takes a failed lookup for no hold.
@@ -32,7 +36,7 @@ import { isInboxItemTaken, type StageFields } from '@/lib/documents/inbox-item-s
  * the held ones are dropped after the read, so reading only as many as are
  * asked for would hide older loose documents behind them.
  */
-export const LOOSE_DOCUMENT_SCAN = 500
+const LOOSE_DOCUMENT_SCAN = 500
 
 interface Candidate {
   id: string
@@ -41,17 +45,19 @@ interface Candidate {
 
 /**
  * The ids of the company's loose documents, newest first, at most `limit`:
- * among `among` when given (the hits of a search), else among the newest
- * LOOSE_DOCUMENT_SCAN documents without a verifikat. A failed read throws
- * with its SQLSTATE (dbError): an unknown hold never reads as loose.
+ * found among the newest LOOSE_DOCUMENT_SCAN documents without a verifikat,
+ * or with `q` among as many that match it by file name or by page text. A
+ * failed read throws with its SQLSTATE (dbError): an unknown hold never reads
+ * as loose.
  */
 export async function readLooseDocumentIds(
   supabase: SupabaseClient,
   companyId: string,
-  options: { among?: readonly string[]; limit: number },
+  options: { q?: string; limit: number },
 ): Promise<string[]> {
-  const read = (ids: readonly string[] | null) => {
-    const query = supabase
+  const { q, limit } = options
+  const candidates = () =>
+    supabase
       .from('document_attachments')
       .select('id, created_at')
       .eq('company_id', companyId)
@@ -63,23 +69,26 @@ export async function readLooseDocumentIds(
       .or('upload_source.is.null,upload_source.neq.system')
       .order('created_at', { ascending: false })
       .limit(LOOSE_DOCUMENT_SCAN)
-    return ids ? query.in('id', [...ids]) : query
+  const reads = q
+    ? await Promise.all([
+        candidates().ilike('file_name', `%${q.replace(/[%_]/g, ' ')}%`),
+        searchUnlinkedDocumentIds(supabase, companyId, q, LOOSE_DOCUMENT_SCAN).then((ids) =>
+          readInSlices<Candidate>(ids, (slice) => candidates().in('id', slice)),
+        ),
+      ])
+    : [await candidates()]
+  const found = new Map<string, Candidate>()
+  for (const read of reads) {
+    if (read.error) throw dbError(read.error, 'loose documents: document read failed')
+    for (const candidate of (read.data ?? []) as Candidate[]) found.set(candidate.id, candidate)
   }
-  const found = options.among ? await readInSlices<Candidate>(options.among, read) : await read(null)
-  if (found.error) throw dbError(found.error, 'loose documents: document read failed')
-  const newestFirst = ((found.data ?? []) as Candidate[]).sort((a, b) =>
-    a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0,
-  )
-  if (newestFirst.length === 0) return []
+  if (found.size === 0) return []
 
-  const held = await documentsHeldElsewhere(
-    supabase,
-    companyId,
-    newestFirst.map((d) => d.id),
-  )
-  return newestFirst
+  const held = await documentsHeldElsewhere(supabase, companyId, [...found.keys()])
+  return [...found.values()]
     .filter((d) => !held.has(d.id))
-    .slice(0, options.limit)
+    .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
+    .slice(0, limit)
     .map((d) => d.id)
 }
 
@@ -93,7 +102,7 @@ async function documentsHeldElsewhere(
   companyId: string,
   documentIds: readonly string[],
 ): Promise<Set<string>> {
-  const [transactions, supplierInvoices, expenseClaims, spendItems, stockCounts, inboxItems, expenseReports] = await Promise.all([
+  const [transactions, supplierInvoices, expenseClaims, spendItems, stockCounts, inboxItems, expenseReports, issuedCopies] = await Promise.all([
     readInSlices<HolderRow>(documentIds, (ids) =>
       supabase.from('transactions').select('document_id').eq('company_id', companyId).in('document_id', ids),
     ),
@@ -120,6 +129,8 @@ async function documentsHeldElsewhere(
       data: [...(await documentsHeldByOpenExpenseReports(supabase, companyId, ids))],
       error: null,
     })),
+    // On the service role: a member's own session sees only the deliveries they made themselves.
+    issuedInvoiceCopiesAmong(createServiceClientNoCookies(), companyId, documentIds),
   ])
   for (const read of [transactions, supplierInvoices, expenseClaims, spendItems, stockCounts, inboxItems, expenseReports]) {
     if (read.error) throw dbError(read.error, 'loose documents: holder read failed')
@@ -135,5 +146,6 @@ async function documentsHeldElsewhere(
     ...spendItems.data.flatMap((item) => item.document_ids),
     ...stockCounts.data.map((count) => count.signed_document_id),
     ...expenseReports.data,
+    ...issuedCopies,
   ])
 }
