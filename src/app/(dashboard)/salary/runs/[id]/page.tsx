@@ -95,6 +95,8 @@ import { payslipSendSummary } from '@/lib/salary/payslips/send-summary'
 import { PAYMENTS_PAGE_PATH } from '@/lib/payments/orders/page-path'
 import { SALARY_BANK_PAYMENT_LIVE_STATUSES } from '@/lib/salary/payment/in-bank-payment'
 import type { AgiFilingMark } from '@/lib/deadlines/agi-period-filed'
+import type { OpenRunMileage } from '@/lib/mileage/mileage-service'
+import { RowFailure } from '@/components/ui/row-failure'
 import type { SalaryRunEmployee } from '@/types'
 
 /** Anchor of the AGI section, the target of a booked run's header action. */
@@ -139,6 +141,9 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // Registered utlägg (#2331): fetched only while the run is a draft, the
   // one status in which they can be put on a payslip.
   const [openClaims, setOpenClaims] = useState<OpenClaimRow[]>([])
+  // The körjournal's trips waiting for a payout, per employee: read with the claims above.
+  const [openMileage, setOpenMileage] = useState<OpenRunMileage[]>([])
+  const [mileageFailure, setMileageFailure] = useState<string | null>(null)
   const [preview, setPreview] = useState<PreviewData | null>(null)
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
@@ -253,8 +258,13 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
             setOpenClaims(((json?.data as OpenClaimRow[] | undefined) ?? []).filter(payslipTakes)),
           )
           .catch(() => setOpenClaims([]))
+        void fetch(`/api/mileage/salary-push?run_id=${id}`)
+          .then(async (mileageRes) => (mileageRes.ok ? mileageRes.json() : null))
+          .then((json) => setOpenMileage((json?.data as OpenRunMileage[] | undefined) ?? []))
+          .catch(() => setOpenMileage([]))
       } else {
         setOpenClaims([])
+        setOpenMileage([])
       }
       if (data?.period_year && data?.period_month) {
         const period = formatAgiPeriodDashed(agiReportingPeriod(data))
@@ -744,6 +754,37 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         variant: 'destructive',
       })
     } finally {
+      setActionLoading(null)
+    }
+  }
+
+  // "Lägg till milersättning": the employee's trips as tax-free lines, one
+  // call per calendar year (the rate is the year's). A call that fails keeps
+  // the lines already added, and the offer then holds the trips still left.
+  async function handleAddMileage(offer: OpenRunMileage) {
+    setActionLoading(`mileage-${offer.employee_id}`)
+    setMileageFailure(null)
+    try {
+      for (const period of offer.periods) {
+        const res = await fetch('/api/mileage/salary-push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ run_id: id, employee_id: offer.employee_id, ...period, include_unassigned: offer.include_unassigned }),
+        })
+        if (!res.ok) {
+          const body = await res.json().catch(() => null)
+          setMileageFailure(getErrorMessage(body, { context: 'salary', statusCode: res.status }))
+          return
+        }
+      }
+      toast({
+        title: t('toast_mileage_added'),
+        description: t('toast_mileage_added_detail', { count: offer.trip_count, amount: formatRunAmount(offer.total_amount) }),
+      })
+    } catch (err) {
+      setMileageFailure(getErrorMessage(err))
+    } finally {
+      await loadRun()
       setActionLoading(null)
     }
   }
@@ -1607,7 +1648,10 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         onSalaryEdit={handleSalaryEdit}
         openExpenseClaims={openExpenseClaims}
         onAddExpenseClaims={handleAddExpenseClaims}
+        openMileage={Object.fromEntries(openMileage.map((offer) => [offer.employee_id, offer]))}
+        onAddMileage={handleAddMileage}
       />
+      <RowFailure>{mileageFailure}</RowFailure>
 
       {/* The month's FoU-avdrag question, only when somebody on the run is asked. */}
       <RunRdDeduction

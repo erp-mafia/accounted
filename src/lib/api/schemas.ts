@@ -7624,6 +7624,8 @@ export const BookMileagePeriodSchema = z
     message: 'Milersättning bokförs per kalenderår: dela upp perioden per år',
   })
 
+export const MileageRunOffersQuerySchema = z.object({ run_id: uuid })
+
 export const MileageSalaryPushSchema = z
   .object({
     run_id: uuid,
