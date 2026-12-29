@@ -89,8 +89,9 @@ export const POST = withRouteContext(
             {
               transactionIds: [id],
               inboxItemId: booking.inbox_item_id,
-              // Gone past in the row's own duplicate question, which the booking below verifies.
-              dismissedEntryId: booking.force ? booking.expected_duplicate_journal_entry_id : null,
+              // Gone past in the row's own duplicate question. The booking below checks the
+              // verifikat named here only when no bank row is named to answer for it.
+              dismissedEntryId: booking.force && !booking.expected_duplicate_transaction_id ? booking.expected_duplicate_journal_entry_id : null,
               lines: () => categorizeBookingLines(supabase, user.id, companyId, id, booking, { ...coreOptions, log }),
             },
             log,

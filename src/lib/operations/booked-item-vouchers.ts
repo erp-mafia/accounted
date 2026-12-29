@@ -15,6 +15,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SameInvoice } from '@/lib/inkorg/same-invoice'
 import type { SamePurchase } from '@/lib/inkorg/same-purchase'
 import type { Logger } from '@/lib/logger'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { resolveBookedJournalEntryIds } from '@/lib/transactions/inbox-underlag'
 
 /** What a booked inbox item says about where it is booked (lib/documents/inbox-item-state.ts itemStage), or a booked file that is none. */
@@ -38,15 +39,15 @@ export interface BookedPlace {
 
 /** The posted ones among these verifikat, by id, with their lines. */
 async function postedEntries(supabase: SupabaseClient, companyId: string, ids: readonly string[]): Promise<Map<string, PurchaseEntry>> {
-  if (ids.length === 0) return new Map()
-  const { data, error } = await supabase
-    .from('journal_entries')
-    .select('id, status, source_type, entry_date, description, voucher_series, voucher_number, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
-    .eq('company_id', companyId)
-    .eq('status', 'posted')
-    .in('id', [...new Set(ids)])
+  const { data, error } = await readInSlices<PurchaseEntry>([...new Set(ids)], (slice) =>
+    supabase
+      .from('journal_entries')
+      .select('id, status, source_type, entry_date, description, voucher_series, voucher_number, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
+      .eq('company_id', companyId)
+      .eq('status', 'posted')
+      .in('id', slice))
   if (error) throw new Error(`verifikat of booked items: ${error.message}`)
-  return new Map(((data ?? []) as PurchaseEntry[]).map((row) => [row.id, row]))
+  return new Map(data.map((row) => [row.id, row]))
 }
 
 /**
@@ -76,17 +77,15 @@ export async function placesOfBookedItems(
     payment_journal_entry_id: string | null
     payments: { journal_entry_id: string | null }[] | null
   }
-  const invoices = new Map<string, InvoiceRow>()
-  if (invoiceIds.length > 0) {
-    const { data, error } = await supabase
+  const { data: invoiceRows, error } = await readInSlices<InvoiceRow>(invoiceIds, (slice) =>
+    supabase
       .from('supplier_invoices')
       .select('id, status, registration_journal_entry_id, payment_journal_entry_id, payments:supplier_invoice_payments(journal_entry_id)')
       .eq('company_id', companyId)
-      .in('id', invoiceIds)
-      .not('status', 'in', '(credited,reversed)')
-    if (error) throw new Error(`supplier invoices of booked items: ${error.message}`)
-    for (const row of (data ?? []) as InvoiceRow[]) invoices.set(row.id, row)
-  }
+      .in('id', slice)
+      .not('status', 'in', '(credited,reversed)'))
+  if (error) throw new Error(`supplier invoices of booked items: ${error.message}`)
+  const invoices = new Map(invoiceRows.map((row) => [row.id, row]))
 
   const idsOf = new Map<string, { ids: string[]; invoicePaid: boolean }>()
   for (const item of items) {

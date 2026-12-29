@@ -1,5 +1,6 @@
 /** Which verifikat a booked inbox item is on, as a list names it (lib/operations/booked-item-vouchers.ts). */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { placesOfBookedItems, vouchersOfCopies } from '../booked-item-vouchers'
 import { database, paymentLines, purchaseLines, verifikat, type Row } from './booked-tables'
 
@@ -52,6 +53,19 @@ describe('placesOfBookedItems', () => {
       { id: 'booked', created_journal_entry_id: 'je-reg', matched_transaction_id: 'tx-1' },
     ])
     expect(on(places)).toEqual([['again', ['je-again']], ['undone', []], ['booked', ['je-reg']]])
+  })
+
+  it('reads a long list in slices a gateway takes, and names every item', async () => {
+    const many = Array.from({ length: ID_READ_CHUNK * 2 + 1 }, (_, i) => i)
+    const db = database({
+      supplier_invoices: many.map((i) => ({ id: `si-${i}`, status: 'registered', registration_journal_entry_id: `je-${i}`, payment_journal_entry_id: null })),
+      journal_entries: many.map((i) => verifikat(`je-${i}`, i + 1, purchaseLines(1250, '2440'))),
+    })
+    const places = await placesOfBookedItems(db.supabase, 'co-1', many.map((i) => ({ id: `item-${i}`, created_supplier_invoice_id: `si-${i}` })))
+    expect(on(places)).toEqual(many.map((i) => [`item-${i}`, [`je-${i}`]]))
+    for (const table of ['supplier_invoices', 'journal_entries']) {
+      expect(db.findCalls(table, 'in').map(([, ids]) => (ids as string[]).length)).toEqual([ID_READ_CHUNK, ID_READ_CHUNK, 1])
+    }
   })
 
   it('leaves out an item whose supplier invoice is credited', async () => {

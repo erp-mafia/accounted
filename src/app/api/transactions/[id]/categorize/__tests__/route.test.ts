@@ -2349,15 +2349,23 @@ describe('POST /api/transactions/[id]/categorize', () => {
 
   it('does not ask again about the verifikat the person went past in the duplicate question', async () => {
     const VOUCHER = '770e8400-e29b-41d4-a716-446655440222'
-    for (const force of [true, undefined]) {
+    const SIBLING_UUID = '660e8400-e29b-41d4-a716-446655440111'
+    const answers = [
+      { answer: { force: true, expected_duplicate_journal_entry_id: VOUCHER }, dismissed: VOUCHER },
+      { answer: { expected_duplicate_journal_entry_id: VOUCHER }, dismissed: null },
+      // Answered by the bank row, so nothing has checked the verifikat named beside it.
+      { answer: { force: true, expected_duplicate_transaction_id: SIBLING_UUID, expected_duplicate_journal_entry_id: VOUCHER }, dismissed: null },
+      { answer: { force: true, expected_duplicate_transaction_id: SIBLING_UUID }, dismissed: null },
+    ]
+    for (const { answer, dismissed } of answers) {
       enqueue({ data: makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null }), error: null })
       const request = createMockRequest('/api/transactions/tx-1/categorize', {
         method: 'POST',
-        body: { is_business: true, category: 'expense_software', force, expected_duplicate_journal_entry_id: VOUCHER },
+        body: { is_business: true, category: 'expense_software', ...answer },
       })
       await POST(request, createMockRouteParams({ id: 'tx-1' }))
       expect(bookedInvoiceWarningsMock).toHaveBeenLastCalledWith(
-        expect.anything(), 'company-1', expect.objectContaining({ dismissedEntryId: force ? VOUCHER : null }), expect.anything(),
+        expect.anything(), 'company-1', expect.objectContaining({ dismissedEntryId: dismissed }), expect.anything(),
       )
     }
   })

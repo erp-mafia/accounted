@@ -258,6 +258,7 @@ export default function ApprovalCard({
     if (!rejectCategory) return
     setState('rejecting')
     setErrorMessage(null)
+    setRefusalCode(null)
     const categoryLabel = t(rejectionCategoryKey(rejectCategory))
     const reason = rejectReason.trim()
     const body = {
