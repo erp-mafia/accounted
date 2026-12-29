@@ -279,6 +279,13 @@ describe('getErrorMessage: a verifikat posted before something after it failed',
     expect(body.error).toMatchObject({ message: entry.message_sv, message_en: entry.message_en })
   })
 
+  it('names both when a rättelse left its storno and the corrected one', async () => {
+    const body = await bookkeepingErrorResponse(new BookkeepingDatabaseError('post_corrected_entry', 'x', undefined, 'je-1', 'A13, A14'))!.json()
+
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(`${entry.message_sv} Verifikationerna är A13, A14.`)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(`${entry.message_en} The vouchers are A13, A14.`)
+  })
+
   it("comes without the page's lead, which says that nothing was saved", async () => {
     const posted = await bookkeepingErrorResponse(new BookkeepingDatabaseError('post_corrected_entry', 'x', undefined, 'je-1', 'A7'))!.json()
     const refused = await bookkeepingErrorResponse(new BookkeepingDatabaseError('post_corrected_entry', 'x'))!.json()

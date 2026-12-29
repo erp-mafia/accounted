@@ -884,6 +884,22 @@ describe('correctEntry', () => {
     expect(vi.mocked(cancelOrphanedEntry).mock.calls).toEqual([[supabase, 'company-1', 'user-1', 'corrected-1']])
   })
 
+  // The rättelse may be posted: cancelled, its storno would leave the amounts counted twice.
+  it('keeps the storno, and names it, when nobody can say whether the rättelse was posted', async () => {
+    setupResults()
+    results.splice(8, results.length, { data: null, error: { message: 'fetch failed' } }, { data: null, error: { message: 'fetch failed' } })
+    vi.mocked(commitStornoOrCorrectionDraft)
+      .mockImplementationOnce(async () => (resultIdx++, { error: null, voucherNumber: 13 }))
+      .mockImplementationOnce(async () => (resultIdx++, { error: { message: 'fetch failed' } }))
+    vi.mocked(cancelOrphanedEntry).mockResolvedValueOnce({ error: { message: 'fetch failed' } })
+    const supabase = makeClient()
+
+    await expect(
+      correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines),
+    ).rejects.toMatchObject({ code: 'VOUCHER_POSTED_THEN_FAILED', postedEntryId: 'reversal-1', postedVoucher: 'A13' })
+    expect(vi.mocked(cancelOrphanedEntry).mock.calls).toEqual([[supabase, 'company-1', 'user-1', 'corrected-1']])
+  })
+
   it('keeps the first error when the cancel landed and only its answer was lost', async () => {
     setupResults()
     results.splice(5, results.length, // 5: the rättelse's header is refused, then the storno as it stands
@@ -935,11 +951,14 @@ describe('correctEntry', () => {
       { data: { status: 'posted', reversed_by_id: null }, error: null }, // 10: re-read original
     ]
 
+    numberPosted()
+
     const supabase = makeClient()
     // Not "already reversed": the correction stands, and it is not made again.
+    // Both that stand are named.
     await expect(
       correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
-    ).rejects.toMatchObject({ code: 'VOUCHER_POSTED_THEN_FAILED', postedEntryId: 'corrected-1' })
+    ).rejects.toMatchObject({ code: 'VOUCHER_POSTED_THEN_FAILED', postedEntryId: 'corrected-1', postedVoucher: 'A13, A14' })
 
     // Cancelling the replacement while the reversal survives would net the
     // original to zero with nothing in its place.
@@ -966,7 +985,7 @@ describe('correctEntry', () => {
     const supabase = makeClient()
     await expect(
       correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
-    ).rejects.toThrow(BookkeepingDatabaseError)
+    ).rejects.toMatchObject({ code: 'VOUCHER_POSTED_THEN_FAILED', postedEntryId: 'reversal-1' })
     expect(cancelOrphanedEntry).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', 'reversal-1')
   })
 

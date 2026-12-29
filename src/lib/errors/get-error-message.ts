@@ -944,6 +944,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
         const sentence =
           locale === 'en' ? (entry?.message_en ?? structured.message_en) : (entry?.message_sv ?? structured.message)
         if (typeof voucher === 'string' && typeof sentence === 'string' && !sentence.includes(voucher)) {
+          // A rättelse can leave two: its storno and the corrected one.
+          if (voucher.includes(', ')) {
+            return locale === 'en' ? `${sentence} The vouchers are ${voucher}.` : `${sentence} Verifikationerna är ${voucher}.`
+          }
           return locale === 'en' ? `${sentence} The voucher is ${voucher}.` : `${sentence} Verifikationen är ${voucher}.`
         }
       }

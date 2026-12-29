@@ -253,41 +253,45 @@ async function entryAsItStands(
 }
 
 /**
- * Cancel a draft whose commit answered an error. The commit may have landed
- * all the same (the answer was lost), so when the cancel does not go through
- * either, a verifikat that stands is named; a draft leaves the commit's error
- * to the caller.
+ * Cancel a draft whose commit answered an error, and say what is left of it.
+ * The commit may have landed all the same (the answer was lost), so when the
+ * cancel does not go through either, the entry's own status settles it: the
+ * verifikat when it is posted, null when nothing stands, 'unknown' when it
+ * cannot be read.
  */
 async function cancelUncommitted(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
   entryId: string,
-  operation: 'post_reversal_entry' | 'post_corrected_entry',
-  commitError: { message: string },
-): Promise<void> {
-  if (await cancelEntry(supabase, companyId, userId, entryId)) return
+): Promise<LeftEntry | 'unknown' | null> {
+  if (await cancelEntry(supabase, companyId, userId, entryId)) return null
   const entry = await entryAsItStands(supabase, companyId, entryId)
-  if (entry?.status === 'posted') throw leftPosted(entry, operation, commitError.message)
+  if (!entry) return 'unknown'
+  return entry.status === 'posted' ? entry : null
 }
+
+type LeftEntry = { id: string; voucher_series: string; voucher_number?: number }
 
 /**
  * The answer of a correction that stopped with one of its own verifikat still
- * posted: it names that verifikat, so the correction is not made once more
- * beside it. What stopped it goes to the log.
+ * posted: it names that verifikat, and the storno that stands `beside` it, so
+ * the correction is not made once more. What stopped it goes to the log.
  */
 function leftPosted(
-  entry: { id: string; voucher_series: string; voucher_number?: number },
+  entry: LeftEntry,
   operation: 'post_reversal_entry' | 'post_corrected_entry',
   stoppedBy: string,
+  beside?: LeftEntry,
 ): BookkeepingDatabaseError {
+  const vouchers = [beside, entry].flatMap((left) => (left?.voucher_number ? [formatVoucher(left)] : []))
   console.error(`[storno] correctEntry: ${entry.id} is left posted after: ${stoppedBy}`)
   return new BookkeepingDatabaseError(
     operation,
     `${entry.id} is left posted: the correction stopped after it`,
     undefined,
     entry.id,
-    entry.voucher_number ? formatVoucher(entry) : undefined,
+    vouchers.join(', ') || undefined,
   )
 }
 
@@ -787,7 +791,10 @@ export async function correctEntry(
   )
 
   if (postReversalError) {
-    await cancelUncommitted(supabase, companyId, userId, reversalEntry.id, 'post_reversal_entry', postReversalError)
+    // Unknown is answered with the commit's error: a storno that stands
+    // refuses the next attempt (assertNoStandingStorno).
+    const left = await cancelUncommitted(supabase, companyId, userId, reversalEntry.id)
+    if (left && left !== 'unknown') throw leftPosted(left, 'post_reversal_entry', postReversalError.message)
     if (postReversalError instanceof UnattendedCommitLimitExceededError) throw postReversalError
     throw new BookkeepingDatabaseError('post_reversal_entry', postReversalError.message)
   }
@@ -900,14 +907,18 @@ export async function correctEntry(
     )
 
     if (postCorrectedError) {
-      await cancelUncommitted(supabase, companyId, userId, correctedEntry.id, 'post_corrected_entry', postCorrectedError)
+      const left = await cancelUncommitted(supabase, companyId, userId, correctedEntry.id)
+      // The storno is the one known to stand. It is kept: without it, a
+      // corrected verifikat that did land would count the amounts twice.
+      if (left === 'unknown') throw leftPosted(postedStorno, 'post_reversal_entry', postCorrectedError.message)
+      if (left) throw leftPosted(left, 'post_corrected_entry', postCorrectedError.message, postedStorno)
       if (postCorrectedError instanceof UnattendedCommitLimitExceededError) throw postCorrectedError
       throw new BookkeepingDatabaseError('post_corrected_entry', postCorrectedError.message)
     }
     correctedNumber = voucherNumber
   } catch (err) {
-    // The corrected verifikat is posted after all and could not be cancelled.
-    // Its storno stays with it, so the amounts are right.
+    // The corrected verifikat is posted after all, or may be, and could not be
+    // cancelled. Its storno stays with it.
     if (err instanceof BookkeepingDatabaseError && err.postedEntryId) throw err
     // Cancel the reversal entry (posted → cancelled). Original was never
     // modified so no rollback needed: it's still 'posted'.
@@ -968,13 +979,13 @@ export async function correctEntry(
         .single()
       if (originalNow?.status !== 'reversed' || originalNow.reversed_by_id !== reversalEntry.id) {
         // Anything else keeps the replacement posted beside the surviving
-        // reversal, so the amounts stay right; the links need a manual look.
-        // The replacement is the one to name: it leads to the original, and
-        // the storno stands beside it.
+        // reversal, and both are named: they need a manual look, also at the
+        // amounts when somebody else's storno reversed the original.
         throw leftPosted(
           postedCorrection,
           'post_corrected_entry',
           `a failed CAS on ${originalEntryId}; its storno ${reversalEntry.id} could not be cancelled either`,
+          postedStorno,
         )
       }
     }
