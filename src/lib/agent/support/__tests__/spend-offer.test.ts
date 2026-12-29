@@ -29,6 +29,16 @@ describe('loadSpendNotOfferedLines', () => {
     expect(spendNotOfferedLines()).toContain('Hänvisa inte till Kortköp')
   })
 
+  it('keeps the refusal to Kortköp: a credit card can still come with the bank connection or from its statement', () => {
+    const lines = spendNotOfferedLines()
+    // The bank decides which accounts it sends, so no card is promised and none is ruled out.
+    expect(lines).toContain('kreditkort hos en bank kan komma med i bankkopplingen')
+    expect(lines).toContain('Inställningar → Källor → Bank')
+    expect(lines).toContain('Lova inte')
+    expect(lines).toContain('Lägg till konto → Företagskort')
+    expect(lines).not.toMatch(/Att koppla företagskort/)
+  })
+
   it('says the same on an installation without a connector key', async () => {
     listAvailableSpendProviders.mockResolvedValue({ ok: false, code: 'SPEND_CONNECT_UNCONFIGURED' })
     expect(await load()).toBe(spendNotOfferedLines())

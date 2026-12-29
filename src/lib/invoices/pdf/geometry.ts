@@ -1,3 +1,5 @@
+import type { InvoiceLogoSize } from '@/types'
+
 /**
  * Page geometry of the invoice PDF: the zones every page is built from.
  *
@@ -86,9 +88,18 @@ export const TABLE_HEADER_HEIGHT_PT = 20
 export const USABLE_PAGE_HEIGHT_PT =
   A4_HEIGHT_PT - PAGE_PADDING_TOP_PT - PAGE_PADDING_BOTTOM_PT - TABLE_HEADER_HEIGHT_PT
 
-/** Logo slot in the identity band: fixed, the image contained inside it. */
-export const LOGO_SLOT_HEIGHT_PT = 60
-export const LOGO_SLOT_WIDTH_PT = 220
+/**
+ * The logo slot in the identity band per size
+ * (company_settings.invoice_logo_size), the image contained inside it. The
+ * centred layout's slot is narrower: it leaves a strip free on each side for
+ * the status stamp, 160pt beside a small or standard logo and 130pt beside a
+ * large one, where the stamp is set smaller (styles.ts: STAMP_TYPE_COMPACT).
+ */
+export const LOGO_SLOTS = {
+  small: { height: 44, width: 160, centredWidth: 142 },
+  standard: { height: 60, width: 220, centredWidth: 195 },
+  large: { height: 80, width: 290, centredWidth: 255 },
+} as const satisfies Record<InvoiceLogoSize, { height: number; width: number; centredWidth: number }>
 
 /** The one payment QR code: 96pt square (UsingQR asks for at least that, quiet zone included). */
 export const PAYMENT_QR_PT = 96

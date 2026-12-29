@@ -2,7 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
 import { dbError } from '@/lib/errors/db-error'
 import { checkSIEImportAdmission } from './sie-admission'
-import type { SIEAppendOptions, SIEAppendPlan, SIEAppendVoucher } from './sie-append'
+import { mappingsToMap } from './account-mapper'
+import { namedRefs, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendVoucher } from './sie-append'
 import { formatSieArtifactWarning, scanSieForCp1252Artifacts } from './sie-artifact-scan'
 import { class9OffZeroNoticeOf } from './sie-class9'
 import { continuityWarnings, diagnoseOpeningBalanceContinuity } from './sie-continuity'
@@ -13,10 +14,10 @@ import {
   checkSIEJob, offerMigrationRestart, sieAdmissionRefusalError, sieFileAlreadyImportedError, sieJobInput, SIEJobValidationError,
   voucherDate, type CheckedSIEJob, type SIEJobOptions,
 } from './sie-jobs'
-import { calculateFileHash, getEffectiveOpeningBalances, validateSIEFile } from './sie-parser'
+import { calculateFileHash, formatVoucherRef, getEffectiveOpeningBalances, validateSIEFile } from './sie-parser'
 import { remappedSIEAccounts, remappedSIEAccountsText } from './sie-preview-mappings'
 import { previewLine, previewSIEVouchers, VOUCHER_PAGE_MAX, type SIEPreviewLine, type SIEVoucherPage } from './sie-voucher-preview'
-import type { AccountMapping, OpeningBalanceContinuity, OpeningBalanceDifference } from './types'
+import type { AccountMapping, OpeningBalanceContinuity, OpeningBalanceDifference, SIEVoucher } from './types'
 
 /**
  * What submitting an SIE file would import, snake_case as the v1 API answers
@@ -158,16 +159,37 @@ async function priorActivity(supabase: SupabaseClient, companyId: string, period
 }
 
 /**
+ * The vouchers the import leaves out because an account on them has no target.
+ * checkSIEJob let the file through, so none of them moves a balance
+ * (sie-amounts-without-target.ts).
+ */
+function vouchersWithoutTarget({ parsed, mappings }: Pick<CheckedSIEJob, 'parsed' | 'mappings'>): SIEVoucher[] {
+  const targets = mappingsToMap(mappings)
+  return parsed.vouchers.filter((voucher) => voucher.lines.some((line) => !targets.get(line.account)))
+}
+
+function withoutTargetWarnings(checked: CheckedSIEJob): string[] {
+  const leftOut = new Set(checked.options.importTransactions ? vouchersWithoutTarget(checked) : [])
+  if (!leftOut.size) return []
+  const refs = checked.parsed.vouchers.flatMap((voucher, index) => leftOut.has(voucher) ? [formatVoucherRef(voucher, index + 1)] : [])
+  return [refs.length === 1
+    ? `Verifikation ${refs[0]} bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.`
+    : `${refs.length} verifikationer bokförs inte: ${namedRefs(refs)}. De är på konton utan målkonto och ändrar inga saldon.`]
+}
+
+/**
  * A plain import starts whatever the company lock date is, and stops on the
  * first verifikat behind it. An append is refused by its plan instead.
  * `openingBalanceOn` is the day the file's opening balance would be booked.
  */
 async function lockDateWarnings(
-  supabase: SupabaseClient, companyId: string, { parsed, options }: CheckedSIEJob, openingBalanceOn: string | null,
+  supabase: SupabaseClient, companyId: string, checked: CheckedSIEJob, openingBalanceOn: string | null,
 ): Promise<string[]> {
-  // One without an amount is left out of the import, whatever its date.
+  const { parsed, options } = checked
+  // One without an amount, or on an account without a target, is left out of the import, whatever its date.
+  const leftOut = new Set(vouchersWithoutTarget(checked))
   const dates = options.importTransactions
-    ? parsed.vouchers.filter((voucher) => voucher.lines.some((line) => line.amount !== 0)).map(voucherDate) : []
+    ? parsed.vouchers.filter((voucher) => voucher.lines.some((line) => line.amount !== 0) && !leftOut.has(voucher)).map(voucherDate) : []
   const first = (openingBalanceOn ? [openingBalanceOn, ...dates] : dates).sort()[0]
   if (!first) return []
   const lock = await resolvePeriodLockForDate(supabase, companyId, first)
@@ -226,6 +248,8 @@ async function previewWarnings(
     ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
     ...(class9 ? [class9] : []),
     ...dimensionCodeWarnings(checked),
+    // An append refuses such a voucher (appendInvalidRefusal), so none is left out there.
+    ...(appendPlan ? [] : withoutTargetWarnings(checked)),
     ...(appendPlan ? appendPlan.warnings : await lockDateWarnings(supabase, companyId, checked, openingBalanceOn)),
   ]
 }

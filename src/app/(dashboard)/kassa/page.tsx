@@ -23,6 +23,7 @@ import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-tabl
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
+import { BUTTON_LABEL_CLASS } from '@/components/transactions/list-widths'
 import { usePosHealthText } from '@/components/pos-sales/reason-text'
 import { tenderAmount, type PosClearingBalanceJson, type PosConnectionJson, type PosDayJson } from '@/components/pos-sales/types'
 
@@ -244,7 +245,7 @@ export default function PosSalesPage() {
         </div>
       ) : (
         <div className="stagger-enter">
-          <div className="-mx-2 overflow-x-auto">
+          <div className="@container -mx-2 overflow-x-auto">
             <table className="w-full border-collapse text-[13px]">
               <thead>
                 <tr>
@@ -286,7 +287,15 @@ export default function PosSalesPage() {
                       <div className="flex items-center justify-end gap-1">
                         {canWrite && !day.journal_entry_id && day.status !== 'empty' ? (
                           <Button variant="outline" className={HOVER_REVEAL_CLASS} onClick={() => setOpenDayId(day.id)}>
-                            {day.status === 'ready' ? t('action_book') : t('action_review')}
+                            {day.status === 'ready' ? (
+                              // It opens the booking to look through, so never a bare Bokför.
+                              <>
+                                <span className={BUTTON_LABEL_CLASS.long.short}>{t('action_review')}</span>
+                                <span className={BUTTON_LABEL_CLASS.long.whole}>{t('action_review_and_book')}</span>
+                              </>
+                            ) : (
+                              t('action_review')
+                            )}
                           </Button>
                         ) : null}
                         <DropdownMenu>

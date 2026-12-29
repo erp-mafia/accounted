@@ -21,6 +21,7 @@ import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-tabl
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
+import { BUTTON_LABEL_CLASS } from '@/components/transactions/list-widths'
 import { useSpendFetchToast, useSpendHealthText, useSpendKindText, type SpendFetchResultJson } from '@/components/spend/reason-text'
 import type { SpendConnectionJson, SpendItemJson } from '@/components/spend/types'
 
@@ -284,7 +285,7 @@ export default function SpendPage() {
         </div>
       ) : (
         <div className="stagger-enter">
-          <div className="overflow-x-auto">
+          <div className="@container overflow-x-auto">
             <table className="w-full border-collapse text-[13px]">
               <thead>
                 <tr>
@@ -326,7 +327,15 @@ export default function SpendPage() {
                     <td className={cn(TD_CLASS, 'whitespace-nowrap text-right')} onClick={(e) => e.stopPropagation()}>
                       {canWrite && !item.journal_entry_id && (item.status === 'ready' || item.status === 'review') ? (
                         <Button variant="outline" className={HOVER_REVEAL_CLASS} onClick={() => setOpenItemId(item.id)}>
-                          {item.status === 'ready' ? t('action_book') : t('action_review')}
+                          {item.status === 'ready' ? (
+                            // It opens the booking to look through, so never a bare Bokför.
+                            <>
+                              <span className={BUTTON_LABEL_CLASS.long.short}>{t('action_review')}</span>
+                              <span className={BUTTON_LABEL_CLASS.long.whole}>{t('action_review_and_book')}</span>
+                            </>
+                          ) : (
+                            t('action_review')
+                          )}
                         </Button>
                       ) : null}
                     </td>
