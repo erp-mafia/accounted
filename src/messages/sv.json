@@ -5802,7 +5802,7 @@
     "policy_short_leave_rate_daily_divisor": "Per arbetsdag (månadslön / dagdivisor, vägt med timmar)",
     "policy_short_leave_rate_annual_hourly": "Per timme (månadslön × 12 / (52 × veckoarbetstid))",
     "policy_long_leave_label": "Längre frånvaro",
-    "policy_long_leave_help": "Avdrag för föräldraledighet, tjänstledighet utan lön och sjukfrånvaro från dag 15. Kalenderdagsavdrag kräver femdagarsvecka.",
+    "policy_long_leave_help": "Avdrag för föräldraledighet, tjänstledighet utan lön och sjukfrånvaro från dag 15. Kalenderdagsavdrag kräver femdagarsvecka: för en anställd med en annan arbetsvecka stoppas lönekörningen när ledigheten kan vara längre än fem arbetsdagar eller sjukfrånvaron når dag 15.",
     "policy_long_leave_workdays": "Per arbetsdag för varje frånvarodag",
     "policy_long_leave_calendar_after_five_workdays": "Per kalenderdag när frånvaron är längre än fem arbetsdagar (hel månad = hela månadslönen)",
     "policy_leave_context_label": "Underlag för frånvarons längd",
