@@ -1182,6 +1182,8 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   { name: 'customer_merges', file: 'customer_merges.json', orderBy: 'created_at' },
   { name: 'articles', file: 'articles.json', orderBy: 'created_at' },
   // Customer invoicing
+  // The further looks an invoice, order or schedule can name (invoice_design_id).
+  { name: 'invoice_designs', file: 'invoice_designs.json', orderBy: 'created_at' },
   { name: 'invoices', file: 'invoices.json', orderBy: 'invoice_date' },
   {
     name: 'invoice_items',

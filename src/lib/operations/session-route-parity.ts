@@ -229,6 +229,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   ),
   'POST /api/settings/logo': gap('P3', 'invoice logo upload'),
   'DELETE /api/settings/logo': gap('P3'),
+  'POST /api/invoice-designs': gap('P3', 'a further invoice look, made where its logo is uploaded and the result seen; the API lists them (GET /invoice-designs)'),
+  'PATCH /api/invoice-designs/:id': gap('P3'),
+  'POST /api/invoice-designs/:id/logo': gap('P3'),
+  'DELETE /api/invoice-designs/:id/logo': gap('P3'),
   'POST /api/settings/invoice-font': gap('P3', 'invoice font upload'),
   'DELETE /api/settings/invoice-font': gap('P3'),
   'POST /api/settings/booking-templates': gap('P3', 'booking templates (konteringsmallar)'),
@@ -1516,5 +1520,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * the register again, the app first.
  * 187 -> 188: Koppla bort on utlägg linked to a verifikat, the payouts list
  * first; linking them has its doors.
+ * 188 -> 192: adding, changing and archiving an invoice design and its logo
+ * file, gaps like the standard look's logo; listing them has its doors.
  */
-export const GAP_CEILING = 188
+export const GAP_CEILING = 192
