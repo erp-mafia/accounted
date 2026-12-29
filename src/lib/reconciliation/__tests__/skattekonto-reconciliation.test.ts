@@ -1770,6 +1770,20 @@ describe('findLedgerCoverPoint: arithmetic only, exact to the öre', () => {
     ).toEqual({ through_date: '2026-05-31', kind: 'events_equal' })
   })
 
+  it('ledger_agrees on either opening difference: the one of the balance sheet, or the one since the floor', () => {
+    const books = {
+      openEvents: [ev('e1', '2026-02-12', 30), ev('e2', '2026-03-12', 30)],
+      openEntries: [ev('v1', '2026-03-31', 90)],
+      ignoredEvents: [],
+    }
+    const cover = { through_date: '2026-03-31', kind: 'ledger_agrees' }
+    // An IB that was corrected: the floor counts last year twice.
+    expect(findLedgerCoverPoint({ ...books, openingDifference: 30, openingDifferenceSinceFloor: -470 })).toEqual(cover)
+    // An IB that leaves the account out: the balance sheet opens it on 0.
+    expect(findLedgerCoverPoint({ ...books, openingDifference: 530, openingDifferenceSinceFloor: 30 })).toEqual(cover)
+    expect(findLedgerCoverPoint({ ...books, openingDifference: 530, openingDifferenceSinceFloor: -470 })).toBeNull()
+  })
+
   it('one öre off is not a cover', () => {
     expect(
       findLedgerCoverPoint({

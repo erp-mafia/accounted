@@ -257,8 +257,12 @@ export function findLedgerCoverPoint(input: {
   openEntries: Array<DatedAmount & { id: string }>
   ignoredEvents: DatedAmount[]
   openingDifference: number | null
+  /** The opening difference on the lines since the floor, where the balance
+   *  sheet opened on another amount. A cover on either holds: a row is not
+   *  bookable while one of the two says a verifikat has it. */
+  openingDifferenceSinceFloor?: number | null
 }): { through_date: string; kind: SkattekontoLedgerCover['kind'] } | null {
-  const { openEvents, openEntries, ignoredEvents, openingDifference } = input
+  const { openEvents, openEntries, ignoredEvents, openingDifference, openingDifferenceSinceFloor } = input
   if (openEvents.length === 0 || openEntries.length === 0) return null
   const ore = (n: number) => Math.round(n * 100)
   const lastDate = [...openEvents, ...openEntries].reduce((max, r) => (r.date > max ? r.date : max), '')
@@ -273,7 +277,7 @@ export function findLedgerCoverPoint(input: {
     }
     return { sum, count }
   }
-  const openingOre = openingDifference === null ? null : ore(openingDifference)
+  const openingOre = [openingDifference, openingDifferenceSinceFloor].flatMap((n) => (n == null ? [] : [ore(n)]))
   let found: { through_date: string; kind: SkattekontoLedgerCover['kind'] } | null = null
   for (const date of points) {
     const events = sumTo(openEvents, date)
@@ -282,7 +286,7 @@ export function findLedgerCoverPoint(input: {
     const gap = entries.sum - events.sum
     if (gap === 0) {
       found = { through_date: date, kind: 'events_equal' }
-    } else if (openingOre !== null && gap - sumTo(ignoredEvents, date).sum - openingOre === 0) {
+    } else if (openingOre.includes(gap - sumTo(ignoredEvents, date).sum)) {
       found = { through_date: date, kind: 'ledger_agrees' }
     }
   }
@@ -1359,15 +1363,15 @@ export async function getSkattekontoReconciliationStatus(
   }
 
   // Open rows the ledger already holds through open verifikat (see
-  // findLedgerCoverPoint). Asked of the lines since the floor, as the rows and
-  // the verifikat are: what the balance sheet opened on besides them says
-  // nothing about whether a verifikat holds a row, and must not make a held
-  // row bookable.
+  // findLedgerCoverPoint). Asked of the balance sheet's opening side and of the
+  // lines since the floor: where the two differ, neither may make a row bookable
+  // that the other says a verifikat holds.
   const coverPoint = findLedgerCoverPoint({
     openEvents,
     openEntries: openEntries.map((e) => ({ id: e.head.id, date: e.head.entry_date, amount: e.amount })),
     ignoredEvents,
-    openingDifference: openingDifference === null ? null : roundOre(openingDifference + openedBeyondFloor),
+    openingDifference,
+    openingDifferenceSinceFloor: openingDifference === null ? null : roundOre(openingDifference + openedBeyondFloor),
   })
   let cover: SkattekontoLedgerCover | null = null
   if (coverPoint) {

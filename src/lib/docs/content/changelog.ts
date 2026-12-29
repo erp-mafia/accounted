@@ -43,7 +43,8 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Reconciliation: the balance is the balance sheet's (2026-12)
 
-- **Changed: \`gl_1930_balance\` and \`gl_1930_opening_balance\` on \`GET /reconciliation/bank/status\`** (2026-12-30). On an account in SEK the balance is now what the balance sheet shows on \`date_to\`. It could differ when the opening balance of a year had been corrected or cancelled, or left the account out, and a window that started inside a year answered what the window moved as the balance. \`gl_1930_opening_balance\` for such a window is what stood on the account the day before, where it was 0. \`gl_1930_period_movement\`, \`difference\`, \`unexplained_difference\`, \`is_reconciled\` and the counts are as before.
+- **Changed: \`gl_1930_balance\` and \`gl_1930_opening_balance\` on \`GET /reconciliation/bank/status\`** (2026-12-30). On an account in SEK the balance is now what the balance sheet shows on \`date_to\`. It could differ when the opening balance of a year had been corrected or cancelled, or left the account out, and a window that started inside a year answered what the window moved as the balance. \`gl_1930_opening_balance\` is what the account stood at when the comparison starts, so it is no longer 0 for a window that starts after the opening balance. \`ledger_balance_before_start\` and \`opening_difference\` follow. \`gl_1930_period_movement\`, \`difference\`, \`unexplained_difference\`, \`is_reconciled\` and the counts are as before.
+- **Changed: \`ledger_balance\` of the skattekonto on \`GET /reconciliation/accounts/skattekonto\`** (2026-12-30) is the figure of the balance sheet too, and \`difference\`, \`opening_difference\` and \`is_reconciled\` follow it. \`unexplained_difference\` and the counts are as before.
 - The API version date is unchanged.
 
 ### Reconciliation: a skattekonto kept outside the books can be read (2026-12)
