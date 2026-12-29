@@ -6,6 +6,8 @@ import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
  * A lookup that finds none empties the field: what stands in it is the rate of
  * the invoice date before. The server then reads the rate itself or refuses,
  * where it would book a rate that is sent to it as the user's own.
+ *
+ * Answers the rate it found, or '', for a registration that waits for it.
  */
 export async function prefillInvoiceRate(input: {
   currency: string
@@ -13,10 +15,11 @@ export async function prefillInvoiceRate(input: {
   setRate: (rate: string) => void
   /** True once the form asks for another rate, or the user has typed one. */
   stopped: () => boolean
-}): Promise<void> {
-  const rate = await lookUp(input.currency, input.invoiceDate)
-  if (input.stopped()) return
-  input.setRate(rate ? String(Math.round(rate * 10000) / 10000) : '')
+}): Promise<string> {
+  const found = await lookUp(input.currency, input.invoiceDate)
+  const rate = found ? String(Math.round(found * 10000) / 10000) : ''
+  if (!input.stopped()) input.setRate(rate)
+  return rate
 }
 
 async function lookUp(currency: string, invoiceDate: string): Promise<number | null> {

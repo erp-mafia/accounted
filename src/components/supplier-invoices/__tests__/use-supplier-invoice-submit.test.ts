@@ -161,6 +161,47 @@ describe('useSupplierInvoiceSubmit: under a VAT registration in another country'
   })
 })
 
+describe('useSupplierInvoiceSubmit: a registration while the rate of a new invoice date is on its way', () => {
+  // The field still holds the rate of the date before when the person saves.
+  const invoice = (payer: PayerChoice): SupplierInvoiceFormData => ({ ...form(payer), currency: 'EUR', exchange_rate: '11.1' })
+  const sent = () => JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body)) as SupplierInvoiceFormData
+
+  it('waits for it, busy, and registers at it', async () => {
+    let answer = (_rate: string) => {}
+    const rateFor = vi.fn(() => new Promise<string>((resolve) => { answer = resolve }))
+    const hook = () => render({ isEF: true, acknowledgesInReview: async () => false, rateFor })
+    const saved = hook().onSubmit(invoice('unpaid'))
+
+    expect(rateFor).toHaveBeenCalledWith(invoice('unpaid'))
+    expect(hook().isSubmitting).toBe(true)
+    expect(requests()).toEqual([])
+
+    answer('11.2')
+    await saved
+    await vi.waitFor(() => expect(requests()).toEqual([CREATE, APPROVE]))
+    expect(sent().exchange_rate).toBe('11.2')
+  })
+
+  it('shows it in the review, and registers at it', async () => {
+    const hook = () => render({ rateFor: async () => '11.2' })
+    await hook().onSubmit(invoice('unpaid'))
+    expect(hook()).toMatchObject({ showReview: true, isSubmitting: false, pendingData: { exchange_rate: '11.2' } })
+
+    await hook().handleConfirm()
+    expect(sent().exchange_rate).toBe('11.2')
+  })
+
+  it('has it when the bank row is picked', async () => {
+    const hook = () => render({ rateFor: async () => '11.2' })
+    await hook().onSubmit(invoice('company'))
+    expect(hook()).toMatchObject({ showBankPicker: true, isSubmitting: false })
+
+    await hook().handlePickTransaction('tx-X')
+    await hook().handleConfirm()
+    expect(sent().exchange_rate).toBe('11.2')
+  })
+})
+
 describe('useSupplierInvoiceSubmit: a bank row belongs to the submit it was picked for', () => {
   const companies: Array<[string, boolean, string[]]> = [
     // An enskild firma's registration is attested at once; an aktiebolag's is not.

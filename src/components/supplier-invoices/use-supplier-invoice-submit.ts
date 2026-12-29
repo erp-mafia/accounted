@@ -101,6 +101,12 @@ interface UseSupplierInvoiceSubmitParams {
    */
   acknowledgesInReview?: (data: SupplierInvoiceFormData) => Promise<boolean>
   /**
+   * The rate that belongs to the submitted date and currency. The field can
+   * still hold the rate of the date before while the lookup runs, and a rate
+   * that is sent is booked as the person's own, so it is waited for.
+   */
+  rateFor?: (data: SupplierInvoiceFormData) => Promise<string>
+  /**
    * Focus router for the always-enabled primary: called instead of a toast
    * when a required field is missing (supplier, invoice number, row account,
    * goods or services), in the same priority order as the next-step line.
@@ -142,6 +148,7 @@ export function useSupplierInvoiceSubmit({
   euSupplier,
   registrationRefused = false,
   acknowledgesInReview,
+  rateFor,
 }: UseSupplierInvoiceSubmitParams) {
   const locale = useLocale() as ErrorLocale
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -263,6 +270,17 @@ export function useSupplierInvoiceSubmit({
     }
   }
 
+  async function withItsRate(submitted: SupplierInvoiceFormData): Promise<SupplierInvoiceFormData> {
+    if (!rateFor) return submitted
+    // Busy while it is waited for: a second click must not register twice.
+    setIsSubmitting(true)
+    try {
+      return { ...submitted, exchange_rate: await rateFor(submitted) }
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
   async function onSubmit(data: SupplierInvoiceFormData) {
     setSubmitFailure(null)
     if (documentUploadInProgress) {
@@ -359,6 +377,11 @@ export function useSupplierInvoiceSubmit({
       return
     }
 
+    await goOnWith(await withItsRate(data))
+  }
+
+  /** What was submitted passed the checks above: the bank row, the review or the registration is next. */
+  async function goOnWith(data: SupplierInvoiceFormData) {
     dispatchPending({ type: 'submitted', data, knownTransactionId: inboxItemId ? settleTransactionId : null })
     if (data.payer === 'company') {
       if (settleTransactionId && inboxItemId) {

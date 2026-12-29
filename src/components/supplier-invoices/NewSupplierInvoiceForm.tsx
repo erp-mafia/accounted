@@ -1095,11 +1095,14 @@ export default function NewSupplierInvoiceForm({
   // a manual edit when only the invoice date changes within the same currency.
   const userTouchedRateRef = useRef(false)
   const lastFxCurrencyRef = useRef<string | null>(null)
+  // The last lookup asked for: a registration waits for it (rateFor below).
+  const rateLookupRef = useRef<Promise<string>>(Promise.resolve(''))
   useEffect(() => {
     if (watchedCurrency === 'SEK') {
       setValue('exchange_rate', '')
       userTouchedRateRef.current = false
       lastFxCurrencyRef.current = null
+      rateLookupRef.current = Promise.resolve('')
       return
     }
     if (lastFxCurrencyRef.current !== watchedCurrency) {
@@ -1110,7 +1113,7 @@ export default function NewSupplierInvoiceForm({
     }
     if (userTouchedRateRef.current) return
     let cancelled = false
-    void prefillInvoiceRate({
+    rateLookupRef.current = prefillInvoiceRate({
       currency: watchedCurrency,
       invoiceDate: watchedInvoiceDate,
       setRate: (rate) => setValue('exchange_rate', rate),
@@ -2265,6 +2268,7 @@ export default function NewSupplierInvoiceForm({
     // The payable is not a form field: the one shown goes along, as with the debounced lookup.
     acknowledgesInReview: async (data) =>
       (await checkDuplicates({ ...data, total: figures.toPay }))?.reference?.needs_acknowledgement === true,
+    rateFor: async (data) => (userTouchedRateRef.current ? data.exchange_rate : rateLookupRef.current),
   })
 
   // Gone, or never there: nothing is left for the unmount cleanup to remove.
