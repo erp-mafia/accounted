@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CreateInvoiceSchema, InvoicePreviewSchema, UpdateInvoiceSchema } from '@/lib/api/schemas'
 import { buildInvoiceWritePayload } from '@/lib/invoices/editor-payload'
 import { buildEditorPreviewRequest } from '@/lib/invoices/editor/preview-request'
-import { ownDeductionField, ownDeductionPayload, typedOwnDeduction } from '@/lib/invoices/own-deduction-form'
+import { dropsOwnDeduction, ownDeductionField, ownDeductionPayload, typedOwnDeduction } from '@/lib/invoices/own-deduction-form'
 
 /** The editor's field for a lower ROT or RUT: what it reads, sends and opens with. */
 const item = {
@@ -88,5 +88,19 @@ describe('ownDeductionField', () => {
     expect(ownDeductionField({ deduction_own_amount: 1200 })).toBe('1200')
     expect(ownDeductionField({ deduction_own_amount: null })).toBe('')
     expect(ownDeductionField({})).toBe('')
+  })
+})
+
+describe('dropsOwnDeduction', () => {
+  it('drops the amount with the customer it was about', () => {
+    expect(dropsOwnDeduction('cust-a', 'cust-b')).toBe(true)
+    // Taken off first and another one picked after.
+    expect(dropsOwnDeduction('cust-a', '')).toBe(true)
+  })
+
+  it('keeps it for the same customer, and for the first one picked', () => {
+    expect(dropsOwnDeduction('cust-a', 'cust-a')).toBe(false)
+    expect(dropsOwnDeduction(null, 'cust-a')).toBe(false)
+    expect(dropsOwnDeduction(null, '')).toBe(false)
   })
 })

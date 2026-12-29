@@ -107,7 +107,7 @@ import ArticleCombobox from '@/components/invoices/ArticleCombobox'
 import { DeductionBuyersFields, buyerNameFieldId } from '@/components/invoices/DeductionBuyersFields'
 import { isCustomerName } from '@/lib/invoices/deduction-buyers'
 import { buyerFormRows, buyerFormState, isSharing, removeBuyer, startSharing } from '@/lib/invoices/deduction-buyers-form'
-import { ownDeductionField, typedOwnDeduction } from '@/lib/invoices/own-deduction-form'
+import { dropsOwnDeduction, ownDeductionField, typedOwnDeduction } from '@/lib/invoices/own-deduction-form'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { computeLineNet, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
@@ -2262,7 +2262,12 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     const customer = watchCustomerId ? customers.find((c) => c.id === watchCustomerId) : null
     // Another customer was picked. Otherwise it is the same one, in a list that was read again.
     const switched = customerChangedForReference(followedCustomerRef.current, watchCustomerId)
-    if (customer || !watchCustomerId) followedCustomerRef.current = watchCustomerId || null
+    if (customer || !watchCustomerId) {
+      if (dropsOwnDeduction(followedCustomerRef.current, watchCustomerId) && getValues('deduction_amount')) {
+        adaptValue('deduction_amount', '', { shouldDirty: true })
+      }
+      followedCustomerRef.current = watchCustomerId || null
+    }
     if (watchCustomerId) {
       setSelectedCustomer(customer || (customersLoading && initialCustomer?.id === watchCustomerId ? initialCustomer : null))
 

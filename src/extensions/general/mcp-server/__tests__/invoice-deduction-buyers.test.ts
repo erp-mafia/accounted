@@ -58,7 +58,11 @@ const ROT_LINE = {
 
 const REGISTERED = { vat_registered: true, accounting_method: 'accrual' }
 
-function world(invoice: Record<string, unknown> = {}, settings: Record<string, unknown> = REGISTERED) {
+function world(
+  invoice: Record<string, unknown> = {},
+  settings: Record<string, unknown> = REGISTERED,
+  row: Record<string, unknown> = ROT_ROW,
+) {
   return createTableMockSupabase({
     invoices: {
       data: {
@@ -85,11 +89,11 @@ function world(invoice: Record<string, unknown> = {}, settings: Record<string, u
         deduction_personnummer_last4: null,
         deduction_buyers: STORED,
         default_dimensions: {},
-        items: [{ ...ROT_ROW }],
+        items: [{ ...row }],
         ...invoice,
       },
     },
-    invoice_items: { data: [{ ...ROT_ROW }] },
+    invoice_items: { data: [{ ...row }] },
     customers: { data: makeCustomer({ id: CUSTOMER_ID, customer_type: 'individual', personal_number: null }) },
     company_settings: { data: settings },
     pending_operations: { data: { id: 'op-1' } },
@@ -101,8 +105,13 @@ type Staged = {
   preview: { deduction_buyers?: Buyers; deduction_total?: number; changes?: Record<string, unknown> }
 }
 
-async function update(args: Record<string, unknown>, invoice?: Record<string, unknown>, settings?: Record<string, unknown>) {
-  const { supabase, findCalls } = world(invoice, settings)
+async function update(
+  args: Record<string, unknown>,
+  invoice?: Record<string, unknown>,
+  settings?: Record<string, unknown>,
+  row?: Record<string, unknown>,
+) {
+  const { supabase, findCalls } = world(invoice, settings, row)
   const result = (await tool('gnubok_update_invoice').execute(
     { invoice_id: INVOICE_ID, ...args },
     'company-1',
@@ -113,8 +122,13 @@ async function update(args: Record<string, unknown>, invoice?: Record<string, un
   return { result, params }
 }
 
-async function approve(params: Record<string, unknown>, invoice?: Record<string, unknown>, settings?: Record<string, unknown>) {
-  const { supabase, findCalls } = world(invoice, settings)
+async function approve(
+  params: Record<string, unknown>,
+  invoice?: Record<string, unknown>,
+  settings?: Record<string, unknown>,
+  row?: Record<string, unknown>,
+) {
+  const { supabase, findCalls } = world(invoice, settings, row)
   const committed = await commitPendingOperation(supabase as never, 'user-1', 'company-1', {
     id: 'op-1',
     user_id: 'user-1',
@@ -191,6 +205,22 @@ describe('gnubok_update_invoice', () => {
     expect(result.preview.deduction_buyers?.map((b) => b.amount)).toEqual([939, 936])
     const { stored } = await approve(params)
     expect(stored!.deduction_buyers).toEqual(STORED)
+  })
+
+  it('shows what the approval stores when the draft was saved under other rules', async () => {
+    const pair = { deduction_buyers: [{ buyer_id: KIM, name: 'Kim' }, { buyer_id: ALEX, name: 'Alex' }] }
+    const same = async (settings: Record<string, unknown>, row: Record<string, unknown>, total: number) => {
+      const draft = { deduction_total: row.deduction_amount }
+      const { result, params } = await update(pair, draft, settings, row)
+      expect(result.preview.deduction_total).toBe(total)
+      expect(result.preview.deduction_buyers?.map((b) => b.amount)).toEqual([total / 2, total / 2])
+      expect((await approve(params, draft, settings, row)).stored).toMatchObject({ deduction_total: total })
+    }
+    // Written with 25 % VAT before the company left the VAT register: 10 000 kr now gives 3 000, not 3 750.
+    await same({ vat_registered: false, accounting_method: 'accrual' }, ROT_ROW, 3000)
+    // Written in öre, before the deduction was whole kronor: 670 kr of RUT gives 418, not 418.75.
+    const rut = { deduction_type: 'rut', work_type: 'STAD', housing_designation: null }
+    await same(REGISTERED, { ...ROT_ROW, ...rut, unit_price: 67, line_total: 670, vat_amount: 167.5, deduction_amount: 418.75 }, 418)
   })
 
   it('goes back to one buyer with a list of one', async () => {

@@ -99,31 +99,33 @@ export async function previewEditedDeduction(
       .from('invoice_items')
       .select('line_type, deduction_type, work_type, line_total, vat_rate, vat_amount, deduction_amount')
       .eq('invoice_id', invoice.id)
+      .order('sort_order', { ascending: true })
     if (error) throw dbError(error)
     rows = ((data ?? []) as EditedRow[]).map((row) =>
       chargesVat ? row : { ...row, vat_rate: 0, vat_amount: 0 },
     )
   }
 
-  if (lines || edit.ownAmount !== undefined) {
-    const items = rows.map((row) => ({
-      quantity: 1,
-      unit_price: row.line_total,
-      vat_rate: row.vat_rate,
-      deduction_type: row.deduction_type,
-      work_type: row.work_type,
-    }))
-    let ownAmount = edit.ownAmount
-    if (ownAmount === undefined && rows.some((row) => row.deduction_type)) {
-      ownAmount = await fetchOwnDeduction(supabase, companyId, invoice)
-    }
-    if (ownAmount != null) {
-      const issue = ownDeductionIssue(items, { currency: invoice.currency, ownAmount })
-      if (issue) return { ok: false, error: ownDeductionError(issue) }
-    }
-    const deductions = computeLineDeductions(items, { currency: invoice.currency, ownAmount })
-    rows = rows.map((row, i) => ({ ...row, deduction_amount: deductions[i] }))
+  // Worked out again also when the edit names neither lines nor an amount: the
+  // approval rebuilds the draft's own lines, and what they give can have
+  // changed since they were saved.
+  const items = rows.map((row) => ({
+    quantity: 1,
+    unit_price: row.line_total,
+    vat_rate: row.vat_rate,
+    deduction_type: row.deduction_type,
+    work_type: row.work_type,
+  }))
+  let ownAmount = edit.ownAmount
+  if (ownAmount === undefined && rows.some((row) => row.deduction_type)) {
+    ownAmount = await fetchOwnDeduction(supabase, companyId, invoice)
   }
+  if (ownAmount != null) {
+    const issue = ownDeductionIssue(items, { currency: invoice.currency, ownAmount })
+    if (issue) return { ok: false, error: ownDeductionError(issue) }
+  }
+  const deductions = computeLineDeductions(items, { currency: invoice.currency, ownAmount })
+  rows = rows.map((row, i) => ({ ...row, deduction_amount: deductions[i] }))
   const deductionTotal = sumOre(rows.map((row) => Number(row.deduction_amount ?? 0)))
   if (!given && !existing) return { ok: true, buyers: [], deductionTotal }
 

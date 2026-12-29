@@ -30,3 +30,12 @@ export function ownDeductionPayload(text: string): number | null {
   const typed = typedOwnDeduction(text)
   return Number.isNaN(typed) ? 0 : typed
 }
+
+/**
+ * Whether a typed amount goes when the invoice's customer changes: it was about
+ * what the first buyer had left. The first customer picked takes nothing off,
+ * since the amount may have been typed before it.
+ */
+export function dropsOwnDeduction(previousCustomerId: string | null, customerId: string | null | undefined): boolean {
+  return previousCustomerId !== null && previousCustomerId !== (customerId || null)
+}
