@@ -153,6 +153,10 @@ describe('checkPriorCashRecognition', () => {
       await expect(run(record('je-1', { '3001': 450, '2611': 50 })).result).resolves.toMatchObject({ ok: false, reason: 'prior_payments_not_pro_rata' })
     })
 
+    it('refuses a record without shares', async () => {
+      await expect(run({ journal_entry_id: 'je-1' }).result).resolves.toMatchObject({ ok: false, reason: 'prior_payments_not_pro_rata' })
+    })
+
     it('refuses once a rättelse has changed the verifikat or moved the payment to another', async () => {
       await expect(run(record(), { data: [{ journal_entry_id: 'je-1' }] }).result).resolves.toEqual({
         ok: false,

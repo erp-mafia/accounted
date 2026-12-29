@@ -862,7 +862,7 @@ export async function checkPriorCashRecognition(
       return { ok: false, reason: 'prior_payments_untraceable', details: { corrected_journal_entry_id: corrected } }
     }
     for (const row of recorded) {
-      for (const [account, netCredit] of Object.entries(row.cash_installment!.net_credit)) count(account, Number(netCredit))
+      for (const [account, netCredit] of Object.entries(row.cash_installment!.net_credit ?? {})) count(account, Number(netCredit))
     }
   }
 

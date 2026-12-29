@@ -210,7 +210,7 @@ const INSTALLMENT_REFUSALS: Partial<Record<BatchCashUnsupported, { sv: string; e
     sv: 'har ROT- eller RUT-avdrag, eller skattereduktion för grön teknik',
     en: 'has a ROT, RUT or green technology deduction',
   },
-  accrual: { sv: 'har periodiserade rader', en: 'has accrued rows' },
+  accrual: { sv: 'har periodiserade rader', en: 'has rows spread over several periods' },
   lines_do_not_match_total: {
     sv: 'har rader som inte stämmer med totalen',
     en: 'has rows that do not add up to its total',
@@ -224,8 +224,8 @@ const INSTALLMENT_REFUSALS: Partial<Record<BatchCashUnsupported, { sv: string; e
     en: 'has an earlier payment that cannot be traced in the books',
   },
   prior_payments_not_pro_rata: {
-    sv: 'har en tidigare betalning som inte är bokförd som en delbetalning',
-    en: 'has an earlier payment that is not booked as a part payment',
+    sv: 'har tidigare betalningar vars bokförda intäkt och moms inte stämmer med det som är betalt',
+    en: 'has earlier payments whose booked revenue and VAT do not match what has been paid',
   },
 }
 

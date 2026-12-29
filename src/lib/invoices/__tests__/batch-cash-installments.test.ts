@@ -233,11 +233,11 @@ describe('batchCashInstallmentRefusal', () => {
 
   it.each([
     ['tax_deduction', /Faktura 101 har ROT- eller RUT-avdrag/, /Invoice 101 has a ROT, RUT/],
-    ['accrual', /Faktura 101 har periodiserade rader\.$/, /Invoice 101 has accrued rows\.$/],
+    ['accrual', /Faktura 101 har periodiserade rader\.$/, /Invoice 101 has rows spread over several periods\.$/],
     ['lines_do_not_match_total', /Faktura 101 har rader som inte stämmer med totalen/, /Invoice 101 has rows/],
     ['remaining_mismatch', /Faktura 101 har ett återstående belopp/, /Invoice 101 has a remaining amount/],
     ['prior_payments_untraceable', /Faktura 101 har en tidigare betalning/, /Invoice 101 has an earlier payment/],
-    ['prior_payments_not_pro_rata', /inte är bokförd som en delbetalning/, /not booked as a part payment/],
+    ['prior_payments_not_pro_rata', /bokförda intäkt och moms inte stämmer med det som är betalt/, /do not match what has been paid/],
   ] as const)('%s names the invoice and the reason', (unsupported, sv, en) => {
     const refusal = batchCashInstallmentRefusal({ unsupported, invoiceId: A }, unbooked)
     expect(refusal).toMatchObject({ code: 'BATCH_CASH_INSTALLMENT_UNSUPPORTED', details: { unsupported, invoice_id: A } })
