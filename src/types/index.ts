@@ -2657,6 +2657,13 @@ export interface ExchangeRate {
   currency: string
   rate: number
   date: string
+  /**
+   * An earlier day's rate standing in for the day asked for: that day's own is
+   * not published yet, or could not be read. Absent on the day's rate, also
+   * when that is the last bank day's before a weekend or a holiday
+   * (lib/currency/riksbanken.ts). A closing rate is never one of these.
+   */
+  provisional?: true
 }
 
 // ============================================================
