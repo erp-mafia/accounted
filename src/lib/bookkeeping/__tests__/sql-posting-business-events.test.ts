@@ -110,6 +110,24 @@ describe('batchAllocationBusinessEvent', () => {
     expect(row.mapping_version).toMatch(/^se\.customer-payment-lines@/)
   })
 
+  it('states the utgående moms the allocation books under kontantmetoden', () => {
+    const row = accepted(
+      batchAllocationBusinessEvent(
+        {
+          kind: 'customer_invoice',
+          invoiceId: INVOICE,
+          partyId: PARTY,
+          amount: 400,
+          outputVatSek: 80,
+          invoice: { currency: 'SEK', remaining_amount: 1000, total: 1000, vat_treatment: 'standard_25' },
+        },
+        { date: '2026-03-15', currency: 'SEK' },
+        CONFIRMED,
+      ),
+    )
+    expect(row).toMatchObject({ amount: 400, amount_sek: 400, tax_amounts: [{ tax: 'vat', treatment: 'standard_25', amount_sek: 80 }] })
+  })
+
   it('a supplier invoice: purchase.paid, money out; no kronor from a bank line in another currency', () => {
     const row = accepted(
       batchAllocationBusinessEvent(

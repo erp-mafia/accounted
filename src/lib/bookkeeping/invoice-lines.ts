@@ -1442,7 +1442,7 @@ export const CASH_PARTIAL_FIRST_DESCRIPTION = 'Kontant delbetalning kundfaktura'
  * and a later credit note (buildCreditNoteLines) reverses them exactly. Each
  * moms line of an installment is within one öre of the exact pro-rata share.
  *
- * Refuses foreign-currency and ROT/RUT/grön teknik invoices
+ * Refuses foreign-currency, ROT/RUT/grön teknik and periodiserade invoices
  * (cashProRataUnsupportedReason), an invoice whose lines do not add up to its
  * total, and an amount that is not positive or exceeds what is still owed.
  * Assumes the earlier installments were booked by this builder: the caller

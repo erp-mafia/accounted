@@ -2986,7 +2986,11 @@ async function announceRpcPostedEntry(
 
 export interface MatchBatchAllocationInput {
   transactionId: string
-  /** The allocations exactly as match_batch_allocate takes them. */
+  /**
+   * The allocations exactly as match_batch_allocate takes them. One installment
+   * of an unbooked kontantmetoden invoice carries cash_paid_before (migration
+   * 20261229155351); a database without it refuses the allocation.
+   */
   allocations: unknown[]
   /**
    * The payment service's fees on the row (payoutFeeLines,
