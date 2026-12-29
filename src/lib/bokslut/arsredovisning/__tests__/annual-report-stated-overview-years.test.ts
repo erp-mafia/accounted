@@ -539,5 +539,16 @@ describe('a year typed in for the flerårsöversikt', () => {
   it('asks for the year before the report first when it is the one that is missing', async () => {
     const moved = await report({ without: ['fp-2023', 'fp-2024'], years: [] })
     expect(moved.overview_years).toMatchObject({ previous_year_missing: true, missing: [] })
+    // The statements print one year alone, as a first year's do: the check says so, and that the import mends it.
+    expect(moved.report.previous_period).toBeNull()
+    expect(moved.validation.issues.filter((issue) => issue.code === 'AR-COMPARATIVE-YEAR-MISSING')).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        section: 'statements',
+        message: expect.stringContaining('visas utan jämförelsetal'),
+        remediation: expect.stringContaining('SIE-fil'),
+      }),
+    ])
+    expect(issueCodes(await report({ years: [] }))).not.toContain('AR-COMPARATIVE-YEAR-MISSING')
   })
 })

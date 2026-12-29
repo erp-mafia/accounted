@@ -113,6 +113,17 @@ export function completionPatchBody(
 }
 
 /**
+ * Body of the PATCH that records a new business (no old books to bring) once
+ * the checklist is closed. The route reopens the checklist when a path is
+ * chosen, so the body closes it again the way it was closed.
+ */
+export function newBusinessPatchBody(
+  completed: boolean,
+): { path: 'fresh'; completed: true } | { path: 'fresh'; dismissed: true } {
+  return completed ? { path: 'fresh', completed: true } : { path: 'fresh', dismissed: true }
+}
+
+/**
  * Whether this member may record the company's setup state (path, completed,
  * dismissed). The state lives in company_settings, which RLS lets only
  * `owner` and `admin` write (user_is_company_admin), and PATCH

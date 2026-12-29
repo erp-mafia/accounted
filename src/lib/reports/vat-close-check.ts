@@ -508,6 +508,7 @@ export async function vatFilingVerdict(
       vmbOutputVatByRate: declaration.vmbOutputVatByRate,
       negativeVinstmarginal: declaration.negativeVinstmarginal,
       assetSalesBookedTwice: declaration.assetSalesBookedTwice,
+      advancesPaidEarlier: declaration.advancesPaidEarlier,
       vmbForenklad: declaration.vmbForenklad?.answer,
     }),
     scan,
