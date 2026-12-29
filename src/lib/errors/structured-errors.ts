@@ -6057,7 +6057,7 @@ const FX: Record<string, StructuredErrorEntry> = {
     retryable: true,
     remediation: {
       description:
-        'Retry once Riksbanken has published the closing-date rate, or run the revaluation for a closing date that has a published observation.',
+        'Retry once Riksbanken has published the closing-date rate. Do not run it for an earlier date instead: that posts the year\'s revaluation at another day\'s rate, and it must then be reversed before the close.',
     },
   },
   FX_MONTHLY_REVALUATION_DISABLED: {
