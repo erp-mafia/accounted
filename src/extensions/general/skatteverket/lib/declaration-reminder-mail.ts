@@ -6,7 +6,8 @@
  * What it says, and why: the declaration and its last day, that the
  * connection has to be renewed with BankID before anything can be sent from
  * the app, and that the login lasts about ten hours (lib/skatteverket/
- * session-lifetime.ts), so it is done when sending, not now. Each link opens
+ * session-lifetime.ts), so it is done when sending, not now. The button
+ * starts that login; the declarations have a link each. Each link opens
  * the named company first (/oppna, lib/company/open-link.ts): a person in
  * several companies would otherwise land in whichever they had open last.
  * The look is the shared one of the attest and agent summary mails. Swedish
@@ -30,6 +31,8 @@ export interface DeclarationReminderMailData {
   declarations: ReminderDeclaration[]
   /** Where each is sent from, absolute, through the company's /oppna link. */
   links: Record<ReminderDeclaration, string>
+  /** Starts the BankID login to Skatteverket, absolute, through the company's /oppna link. */
+  connectUrl: string
   /** Brand override: the app name of the company's brand. Absent = platform default. */
   appName?: string
 }
@@ -38,11 +41,14 @@ const NAME: Record<ReminderDeclaration, string> = { vat: 'momsdeklarationen', ag
 
 /** The line before each link: where the declaration is sent from. */
 const WHERE: Record<ReminderDeclaration, string> = {
-  vat: 'Momsdeklarationen',
+  vat: 'Momsdeklarationen skickas från momssidan',
   agi: 'Arbetsgivardeklarationen skickas från lönekörningen',
 }
 
-const BUTTON: Record<ReminderDeclaration, string> = { vat: 'Öppna momsdeklarationen', agi: 'Öppna lönekörningarna' }
+const OPEN: Record<ReminderDeclaration, string> = { vat: 'Öppna momsdeklarationen', agi: 'Öppna lönekörningarna' }
+
+/** What the mail is for: the button, and the last line above the footer in plain text. */
+const CONNECT = 'Anslut till Skatteverket med BankID'
 
 const ORDER: ReminderDeclaration[] = ['vat', 'agi']
 
@@ -93,27 +99,27 @@ export function declarationReminderText(data: DeclarationReminderMailData): stri
   return [
     lead(data),
     '',
+    ...inOrder(data).map((d) => `${WHERE[d]}: ${data.links[d]}`),
+    '',
     connection(appName),
     '',
-    ...inOrder(data).map((d) => `${WHERE[d]}: ${data.links[d]}`),
+    `${CONNECT}: ${data.connectUrl}`,
     '',
     footer(data, appName),
   ].join('\n')
 }
 
-/** The first declaration due is the button; another due the same day is a link above it. */
+/** The BankID login is the button, right below what it is for; each declaration due is a link above. */
 export function declarationReminderHtml(data: DeclarationReminderMailData): string {
   const appName = data.appName ?? getBranding().appName
-  // The caller names at least one; 'vat' only satisfies the type.
-  const [first = 'vat', ...others] = inOrder(data)
-  const otherLinks = others.map((d) => {
+  const links = inOrder(data).map((d) => {
     const url = escapeHtml(data.links[d])
-    return `<p style="margin: 0 0 16px 0; font-size: 15px;">${escapeHtml(WHERE[d])}: <a href="${url}" style="color: #111;">${escapeHtml(BUTTON[d])}</a></p>`
+    return `<p style="margin: 0 0 16px 0; font-size: 15px;">${escapeHtml(WHERE[d])}: <a href="${url}" style="color: #111;">${escapeHtml(OPEN[d])}</a></p>`
   })
   return attestMailHtml({
     title: declarationReminderSubject(data),
-    bodyHtml: [attestMailParagraph(lead(data)), attestMailParagraph(connection(appName)), ...otherLinks].join(''),
-    button: { label: BUTTON[first], url: data.links[first] },
+    bodyHtml: [attestMailParagraph(lead(data)), ...links, attestMailParagraph(connection(appName))].join(''),
+    button: { label: CONNECT, url: data.connectUrl },
     showUrl: true,
     footer: footer(data, appName),
     appName,
