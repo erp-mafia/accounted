@@ -966,6 +966,7 @@ describe('the latest run under its connection (crm#1410)', () => {
       kind: 'complete',
       date: '2026-10-22T09:20:11Z',
       present: 2971,
+      invoiceOnly: 0,
       total: 3003,
       unmatched: 27,
       unmatchedFiles: [],
@@ -980,6 +981,21 @@ describe('the latest run under its connection (crm#1410)', () => {
       refusedAnswers: [],
       unreachable: [],
     })
+  })
+
+  // The line said that all 50 were on their verifikat, and the verifikat stood
+  // without a file: the copies had gone on the invoices.
+  it('leaves the invoice copies that are on their invoice only out of the count of verifikat', () => {
+    const copies = { ...run, provider: 'visma', total: 50, scanned: 50, unmatched: 0, locked: 0, lockedPeriods: [] }
+
+    expect(documentImportRunNote({ ...copies, linked: 50, skipped: 0, invoiceOnly: 46 }))
+      .toMatchObject({ present: 4, invoiceOnly: 46, total: 50 })
+    // Fetched again: every copy was found in place, and is where it was.
+    expect(documentImportRunNote({ ...copies, linked: 0, skipped: 50, invoiceOnly: 46 }))
+      .toMatchObject({ present: 4, invoiceOnly: 46, total: 50 })
+    // Copies of an earlier run beyond what this one went through never make it negative.
+    expect(documentImportRunNote({ ...copies, linked: 3, skipped: 0, invoiceOnly: 46 }))
+      .toMatchObject({ present: 0, invoiceOnly: 3 })
   })
 
   it('tells the files a new run can bring from the invoices the provider will not hand out', () => {

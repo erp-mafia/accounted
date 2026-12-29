@@ -911,6 +911,17 @@ function documentRunLeftOut(
   ].filter((item): item is string => item !== null)
 }
 
+/** The customer invoice copies a finished run put on the invoice only, which its count of verifikat leaves out. */
+function invoiceOnlyCopiesLine(
+  note: FinishedDocumentImportNote,
+  provider: string,
+  t: ReturnType<typeof useTranslations<'extensions'>>,
+): string | null {
+  if (note.invoiceOnly === 0) return null
+  const items = t('ext_arcim_documents_customer_invoice_pdfs_invoice_only', { count: note.invoiceOnly })
+  return t('ext_arcim_documents_customer_invoice_pdfs', { provider, items })
+}
+
 /**
  * A ledger import whose underlag never came: how many verifikat are in the
  * books without their files, and the two ways to get them (the row's "Hämta
@@ -975,11 +986,13 @@ export function DocumentImportRunLine({ run }: { run: DocumentImportRunStatus })
     provider,
     t,
   )
+  const invoiceOnly = invoiceOnlyCopiesLine(note, provider, t)
   return (
     <>
       <p className={line}>
         {t('ext_arcim_documents_last_run_complete', { date: formatDate(note.date), present: note.present, total: note.total })}
       </p>
+      {invoiceOnly && <p className={line}>{invoiceOnly}</p>}
       {left.length > 0 && <p className={line}>{t('ext_arcim_documents_last_run_left', { items: left.join(', ') })}</p>}
       <LeftOutUnderlagLists note={note} provider={provider} />
       {filesNeedReconnect && (
@@ -3110,6 +3123,7 @@ export function DocumentImportFollowUp({
     ]
     const finished = state.finished ?? null
     const leftOut = finished ? documentRunLeftOut(finished, provider, t) : []
+    const invoiceOnly = finished ? invoiceOnlyCopiesLine(finished, provider, t) : null
     // A run the server finished on this connection leads: its files are on
     // their verifikat, and fetching again (for files added in the source
     // since) is the quiet way on that says it only adds what is missing. An
@@ -3125,9 +3139,10 @@ export function DocumentImportFollowUp({
           present: finished.present,
           total: finished.total,
         })}
-        sub={leftOut.length > 0 ? (
+        sub={invoiceOnly || leftOut.length > 0 ? (
           <>
-            {t('ext_arcim_documents_last_run_left', { items: leftOut.join(', ') })}
+            {invoiceOnly && <span className="block">{invoiceOnly}</span>}
+            {leftOut.length > 0 && t('ext_arcim_documents_last_run_left', { items: leftOut.join(', ') })}
             <LeftOutUnderlagLists note={finished} provider={provider} />
           </>
         ) : undefined}

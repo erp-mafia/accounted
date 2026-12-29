@@ -401,3 +401,23 @@ export async function fetchInvoicesWithImportedCopy(companyId: string): Promise<
   )
   return new Set(rows.map((row) => row.invoice_id))
 }
+
+/**
+ * How many of a provider's imported originals are on their invoice only:
+ * archived, but on no verifikat, since none could be singled out for them. The
+ * underlag run counts such a copy among the files it brought, so whoever says
+ * how many are on their verifikat takes these away. Read from the documents,
+ * so it holds for a run that found the copies in place, and for one stored
+ * before anyone asked. Service client for the reason above.
+ */
+export async function countImportedCopiesOnInvoiceOnly(companyId: string, provider: string): Promise<number> {
+  const { count, error } = await createServiceClient()
+    .from('invoice_deliveries')
+    .select('id, document_attachments!inner(journal_entry_id)', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('channel', 'import')
+    .eq('provider', provider)
+    .is('document_attachments.journal_entry_id', null)
+  if (error) throw dbError(error, null)
+  return count ?? 0
+}

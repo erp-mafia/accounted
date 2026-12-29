@@ -74,6 +74,29 @@ function render(connectionStatus: ConnectionStatus | null, locale: 'sv' | 'en' =
 const fetchDocuments = sv.extensions.ext_arcim_documents_fetch_action
 const connectAnother = 'Anslut ytterligare system'
 
+// The line said that all 50 were on their verifikat; 46 were on their invoice only.
+describe('ProviderStep, a finished run whose invoice copies are on no verifikat', () => {
+  const run = {
+    provider: 'visma', startedAt: '2026-10-22T08:53:31Z', updatedAt: '2026-10-22T09:20:11Z',
+    complete: true, total: 50, scanned: 50, linked: 50, skipped: 0, unmatched: 0, failed: 0, locked: 0,
+    lockedPeriods: [], unmatchedSamples: [], unreachableSources: [], nextCursor: null, stalled: false,
+  }
+  const page = (invoiceOnly: number, locale?: 'en') =>
+    render({ ...status(true, [{ ...FORTNOX_CONSENT, provider: 'visma' }]), latestDocumentImport: { ...run, invoiceOnly } }, locale)
+      .replace(/<!-- -->/g, '')
+
+  it('counts only those on a verifikat, and says where the others are', () => {
+    expect(page(46)).toContain('4 av 50 finns på verifikaten.')
+    expect(page(46)).toMatch(/Kundfakturorna från [^<]*Visma[^<]* som PDF: 46 bara på fakturan\./)
+    expect(page(46, 'en')).toMatch(/The customer invoices from [^<]*Visma[^<]* as PDF: 46 on the invoice only\./)
+  })
+
+  it('says nothing of invoices when every copy is on its verifikat', () => {
+    expect(page(0)).toContain('50 av 50 finns på verifikaten.')
+    expect(page(0)).not.toContain('bara på fakturan')
+  })
+})
+
 describe('ProviderStep, a company without a completed ledger import (crm#1118)', () => {
   it('offers to continue the import, not to sync again', () => {
     const html = render(status(false))

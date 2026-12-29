@@ -75,6 +75,7 @@ import { UNDERLAG_SLICE_STARTED_KEY } from '@/lib/providers/underlag-fetch'
 import { supportsUnderlagImport, underlagRunLacksVoucherFiles } from '@/lib/providers/underlag-import'
 import { attachMigratedSupplierPayments } from '@/lib/invoices/attach-migrated-supplier-payments'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
+import { countImportedCopiesOnInvoiceOnly } from '@/lib/invoices/invoice-deliveries'
 import { relinkRegistrationVouchers } from './lib/relink-registration-vouchers'
 import { refreshMigratedSupplierPaymentState } from './lib/refresh-migrated-payment-state'
 import { completeBokioSupplierInvoices } from './lib/complete-bokio-supplier-invoices'
@@ -503,7 +504,11 @@ export const arcimMigrationExtension: Extension = {
           // reload (crm#1410). Display only: a failed read shows nothing.
           const { settings } = ctx
           const latestDocumentRun = settings
-            ? await readDocumentImportRun(settings).then(run => run && withRefusedCopies(settings, run)).catch((error: unknown) => {
+            ? await readDocumentImportRun(settings).then(async run => run && {
+              ...(await withRefusedCopies(settings, run)),
+              // The line says how many are on their verifikat, once the run is done.
+              ...(run.complete ? { invoiceOnly: await countImportedCopiesOnInvoiceOnly(companyId, run.provider) } : {}),
+            }).catch((error: unknown) => {
               moduleLog.warn('document import run unavailable', {
                 companyId,
                 error: error instanceof Error ? error.message : String(error),
@@ -528,6 +533,7 @@ export const arcimMigrationExtension: Extension = {
               ...(FORTNOX_DOCUMENT_SCOPES_APPROVED && underlagRunLacksVoucherFiles(latestDocumentRun)
                 ? { voucherFilesNeedReconnect: true as const }
                 : {}),
+              invoiceOnly: latestDocumentRun.invoiceOnly,
             }
             : null
           // Verifikat whose underlag an earlier run left on the copy a re-run

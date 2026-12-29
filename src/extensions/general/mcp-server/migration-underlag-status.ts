@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readUnderlagFetch } from '@/lib/providers/underlag-fetch'
 import { unmatchedUnderlagFiles, type UnmatchedUnderlagFile } from '@/lib/providers/underlag-unmatched'
+import { countImportedCopiesOnInvoiceOnly } from '@/lib/invoices/invoice-deliveries'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('mcp-server/migration-underlag-status')
@@ -40,6 +41,8 @@ export type MigrationUnderlagStatus =
       license_missing?: true
       updated_at: string | null
       on_verifikat: number
+      /** Customer invoice PDFs on their invoice only, on no verifikat, so not in on_verifikat. Absent when there are none. */
+      on_invoice_only?: number
       total: number
       unmatched: number
       failed: number
@@ -175,11 +178,14 @@ export async function migrationUnderlagStatus(
       run.needsReconnect === true ? 'needs_reconnect'
         : run.complete === true ? 'complete'
           : fetch?.state === 'stopped' ? 'stopped' : 'incomplete'
+    const inPlace = count(run.linked) + count(run.skipped)
+    const invoiceOnly = inPlace > 0 ? Math.min(await countImportedCopiesOnInvoiceOnly(companyId, provider), inPlace) : 0
     return {
       status,
       ...(status === 'stopped' && run.licenseMissing === true ? { license_missing: true as const } : {}),
       updated_at: typeof run.updatedAt === 'string' ? run.updatedAt : null,
-      on_verifikat: count(run.linked) + count(run.skipped),
+      on_verifikat: inPlace - invoiceOnly,
+      ...(invoiceOnly > 0 ? { on_invoice_only: invoiceOnly } : {}),
       total: count(run.total),
       unmatched: count(run.unmatched),
       failed: count(run.failed),

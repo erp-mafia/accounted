@@ -1088,6 +1088,8 @@ export type DocumentImportRunNote =
       date: string
       /** On their verifikat: linked by this run or already there. */
       present: number
+      /** Customer invoice copies on their invoice only, so not in `present`. */
+      invoiceOnly: number
       total: number
       unmatched: number
       /** The first files behind `unmatched`. */
@@ -1131,10 +1133,13 @@ export function documentImportRunNote(
     if (run.scanned === 0 && run.total === 0) return { kind: 'queued', date: run.updatedAt }
     return { kind: run.stalled ? 'resuming' : 'running', ...at }
   }
+  const inPlace = run.linked + run.skipped
+  const invoiceOnly = Math.min(run.invoiceOnly ?? 0, inPlace)
   return {
     kind: 'complete',
     date: run.updatedAt,
-    present: run.linked + run.skipped,
+    present: inPlace - invoiceOnly,
+    invoiceOnly,
     total: run.total,
     unmatched: run.unmatched,
     unmatchedFiles: unmatchedUnderlagFiles(run.provider, run.unmatchedSamples),
