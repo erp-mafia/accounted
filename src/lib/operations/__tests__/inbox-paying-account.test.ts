@@ -17,6 +17,7 @@ describe('refuseOnPayingAccount', () => {
   it.each<[string, Row[]]>([
     ['the moms of a purchase from abroad', [['2018', 1000, 0], ['2645', 250, 0], ['2614', 0, 250], ['2018', 0, 1000]]],
     ['the moms and the basis pair of a purchase from abroad', [['2018', 1000, 0], ['4535', 1000, 0], ['4598', 0, 1000], ['2645', 250, 0], ['2614', 0, 250], ['2018', 0, 1000]]],
+    ['moms that waits for the payment', [['2018', 800, 0], ['2648', 200, 0], ['2018', 0, 1000]]],
     ['öresutjämning', [['2018', 99.6, 0], ['3740', 0.4, 0], ['2018', 0, 100]]],
     ['two lines for what was bought', [['2018', 600, 0], ['2018', 400, 0], ['2018', 0, 1000]]],
     ['a cost that is taken back again', [['5410', 500, 0], ['5410', 0, 500], ['2018', 1000, 0], ['2018', 0, 1000]]],
@@ -30,6 +31,8 @@ describe('refuseOnPayingAccount', () => {
     ['a private part beside the cost', [['5410', 640, 0], ['2641', 160, 0], ['2018', 200, 0], ['2018', 0, 1000]]],
     ['a cost on the basis account itself', [['4535', 1000, 0], ['2645', 250, 0], ['2614', 0, 250], ['2018', 100, 0], ['2018', 0, 1100]]],
     ['money back on the same receipt', [['5410', 100, 0], ['1930', 20, 0], ['1930', 0, 120]]],
+    ['the moms and a private tax the owner paid in one sum', [['2650', 7000, 0], ['2018', 3000, 0], ['2018', 0, 10000]]],
+    ['a punktskatt the owner paid with something private', [['2660', 700, 0], ['2018', 300, 0], ['2018', 0, 1000]]],
     ['a stock purchase', [['1400', 1000, 0], ['2018', 200, 0], ['2018', 0, 1200]]],
     ['a sale', [['1930', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250]]],
     ['a private purchase from the company account', [['2013', 1000, 0], ['1930', 0, 1000]]],

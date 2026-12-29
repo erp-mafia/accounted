@@ -8,4 +8,7 @@ export default {
     /['"`]INBOX_BOOK_ON_PAYING_ACCOUNT['"`]/,
   ],
   sanctioned: ['lib/operations/inbox-paying-account.ts'],
+  allowed: {
+    'extensions/general/mcp-server/tool-result.ts': 'lists the codes whose details an agent is given; it decides no refusal.',
+  },
 }
