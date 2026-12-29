@@ -9,21 +9,27 @@
 --   1. The CHECK and the promotion trigger hold for owners alone. A limited
 --      member who becomes admin keeps the chosen companies.
 --   2. set_team_member_companies() takes an admin, whose rows carry the
---      company role admin.
+--      company role admin. Setting a limit also revokes the pending
+--      invitations the person sent that give more than it, and takes back the
+--      team role the signup list promises their address.
 --   3. Running the byrå means owner, or admin who reaches every company.
 --      A limited admin is a member in everything that spans the byrå's
 --      clients: user_is_team_admin() (writes to team_members, team_invitations
 --      and teams), the whole team's hours and invoicing (byra_time_teams,
---      byra_time_week_totals_for), and the records of former clients
+--      byra_time_week_totals_for), the records of former clients
 --      (byra_client_kyc, client_connect_identities,
---      byra_client_register_checks). Without this a limited admin could lift
---      the limit from their own session, or read about a client they are kept
---      out of.
+--      byra_client_register_checks), the shared skills every client inherits
+--      (company_skills) and who may sign up through the byrå
+--      (brand_signup_allowlist). Without this a limited admin could lift the
+--      limit from their own session, read about a client they are kept out
+--      of, or change what an agent is told in its books.
 --   4. Only an owner sets or lifts an admin's limit
 --      (enforce_team_member_role_transitions). The team routes, which write on
 --      the service role, hold the same rule.
 --   5. accept_company_team_transfer(): the person who asked for the company
 --      reaches it, also when the team sync leaves them out.
+--   6. merge_user_accounts(): two logins of one person in one team keep the
+--      limit of the stronger role, so a merge does not lift an admin's limit.
 --
 -- No row changes: every owner and admin has all_companies = true today, so
 -- every rule answers as before until an owner limits an admin.
@@ -118,6 +124,26 @@ BEGIN
   UPDATE public.team_members SET all_companies = false
   WHERE id = v_member.id AND all_companies;
 
+  -- Two ways around the limit go with it. An invitation the person sent that
+  -- gives more than they now reach: accepted by an address of their own, it
+  -- would open every client.
+  UPDATE public.team_invitations i SET status = 'revoked'
+  WHERE i.team_id = v_member.team_id
+    AND i.invited_by = v_member.user_id
+    AND i.status = 'pending'
+    AND (i.role <> 'member' OR i.company_ids IS NULL OR NOT i.company_ids <@ p_company_ids);
+
+  -- And the role the byrå's signup list promises their address
+  -- (join_byra_teams_for_user): a new login with it would join without the
+  -- limit. The address stays on the list.
+  UPDATE public.brand_signup_allowlist a SET team_role = NULL
+  FROM public.brands b, auth.users u
+  WHERE b.id = a.brand_id
+    AND b.team_id = v_member.team_id
+    AND u.id = v_member.user_id
+    AND a.email = lower(u.email)
+    AND a.team_role IS NOT NULL;
+
   -- Only team-sourced rows move. A membership someone added directly on a
   -- company (source = 'direct', the company owner among them) stays.
   DELETE FROM public.company_members cm
@@ -143,6 +169,8 @@ COMMENT ON FUNCTION public.set_team_member_companies(uuid, uuid[]) IS
   'Sets which client companies a byrå team member or admin reaches: NULL for '
   'every company (including new ones), else exactly the given team companies. '
   'Refuses an owner. Only team-sourced company_members rows change. No '
+  'invitation the person sent stays open beyond the choice, and the signup '
+  'list promises their address no team role. No '
   'authorization check of its own: called by the team routes (which check the '
   'caller: an owner for an admin''s row) on the service role. Not callable by '
   'anon or authenticated.';
@@ -275,6 +303,114 @@ ALTER POLICY byra_client_register_checks_select_team_admin ON public.byra_client
       SELECT tm.team_id
       FROM public.team_members tm
       WHERE tm.user_id = (SELECT auth.uid())
+        AND tm.role IN ('owner', 'admin')
+        AND tm.all_companies
+    )
+  );
+
+-- The byrå's shared skills: every client inherits them, so they are changed by
+-- the people who run it. A client's own skills keep their rule. As in
+-- 20261027060817, with all_companies added to the team branch.
+ALTER POLICY company_skills_insert ON public.company_skills
+  WITH CHECK (
+    created_by = (SELECT auth.uid())
+    AND (
+      (
+        company_id IN (SELECT public.user_company_ids())
+        AND EXISTS (
+          SELECT 1 FROM public.company_members cm
+          WHERE cm.company_id = company_skills.company_id
+            AND cm.user_id = (SELECT auth.uid())
+            AND cm.role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text])
+        )
+      )
+      OR EXISTS (
+        SELECT 1 FROM public.team_members tm
+        WHERE tm.team_id = company_skills.team_id
+          AND tm.user_id = (SELECT auth.uid())
+          AND tm.role = ANY (ARRAY['owner'::text, 'admin'::text])
+          AND tm.all_companies
+      )
+    )
+  );
+
+ALTER POLICY company_skills_update ON public.company_skills
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.company_members cm
+      WHERE cm.company_id = company_skills.company_id
+        AND cm.user_id = (SELECT auth.uid())
+        AND cm.role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text])
+    )
+    OR EXISTS (
+      SELECT 1 FROM public.team_members tm
+      WHERE tm.team_id = company_skills.team_id
+        AND tm.user_id = (SELECT auth.uid())
+        AND tm.role = ANY (ARRAY['owner'::text, 'admin'::text])
+        AND tm.all_companies
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.company_members cm
+      WHERE cm.company_id = company_skills.company_id
+        AND cm.user_id = (SELECT auth.uid())
+        AND cm.role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text])
+    )
+    OR EXISTS (
+      SELECT 1 FROM public.team_members tm
+      WHERE tm.team_id = company_skills.team_id
+        AND tm.user_id = (SELECT auth.uid())
+        AND tm.role = ANY (ARRAY['owner'::text, 'admin'::text])
+        AND tm.all_companies
+    )
+  );
+
+ALTER POLICY company_skills_delete ON public.company_skills
+  USING (
+    share_status = 'private'::text
+    AND (
+      EXISTS (
+        SELECT 1 FROM public.company_members cm
+        WHERE cm.company_id = company_skills.company_id
+          AND cm.user_id = (SELECT auth.uid())
+          AND cm.role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text])
+      )
+      OR EXISTS (
+        SELECT 1 FROM public.team_members tm
+        WHERE tm.team_id = company_skills.team_id
+          AND tm.user_id = (SELECT auth.uid())
+          AND tm.role = ANY (ARRAY['owner'::text, 'admin'::text])
+          AND tm.all_companies
+      )
+    )
+  );
+
+-- Who may sign up through the byrå's page: a signup becomes a client of the
+-- byrå, so the list is kept by the people who run it. As in 20261103231023
+-- (insert) and 20260827120000 (delete), with all_companies added.
+ALTER POLICY "brand_signup_allowlist_insert" ON public.brand_signup_allowlist
+  WITH CHECK (
+    team_role IS NULL
+    AND EXISTS (
+      SELECT 1
+      FROM public.brands b
+      JOIN public.team_members tm ON tm.team_id = b.team_id
+      WHERE b.id = brand_id
+        AND tm.user_id = (SELECT auth.uid())
+        AND tm.role IN ('owner', 'admin')
+        AND tm.all_companies
+    )
+  );
+
+ALTER POLICY "brand_signup_allowlist_delete" ON public.brand_signup_allowlist
+  USING (
+    EXISTS (
+      SELECT 1
+      FROM public.brands b
+      JOIN public.team_members tm ON tm.team_id = b.team_id
+      WHERE b.id = brand_id
+        AND tm.user_id = (SELECT auth.uid())
         AND tm.role IN ('owner', 'admin')
         AND tm.all_companies
     )
@@ -442,6 +578,263 @@ BEGIN
   WHERE id = v_request.id;
 
   RETURN v_request.team_id;
+END;
+$$;
+
+-- =============================================================================
+-- 6. Merging two logins does not lift an admin's limit
+-- =============================================================================
+
+-- As in 20261223142355; only all_companies in step 2 changes. CREATE OR
+-- REPLACE keeps the grants (service role only).
+CREATE OR REPLACE FUNCTION public.merge_user_accounts(p_token_hash text, p_into uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO ''
+AS $$
+DECLARE
+  v_req public.account_merges%ROWTYPE;
+  v_state text;
+  v_from uuid;
+  r record;
+  n int;
+  v_companies int := 0;
+  v_teams int := 0;
+  v_employee_logins int := 0;
+  v_skatteverket int := 0;
+  v_mailboxes int := 0;
+  v_whatsapp int := 0;
+  v_attest int := 0;
+  v_task_rules int := 0;
+  v_conversations int := 0;
+  v_agent_keys int := 0;
+  v_outcome jsonb;
+  auth_table text;
+BEGIN
+  SELECT * INTO v_req FROM public.account_merges WHERE token_hash = p_token_hash FOR UPDATE;
+  IF v_req.id IS NULL THEN
+    RAISE EXCEPTION 'merge_user_accounts: no such request' USING ERRCODE = 'P0002', DETAIL = 'not_found';
+  END IF;
+
+  SELECT s.state INTO v_state FROM public.account_merge_request_state(p_token_hash, p_into) s;
+  IF v_state = 'wrong_account' THEN
+    RAISE EXCEPTION 'merge_user_accounts: the request belongs to another login'
+      USING ERRCODE = '42501', DETAIL = 'wrong_account';
+  ELSIF v_state IS DISTINCT FROM 'ready' THEN
+    RAISE EXCEPTION 'merge_user_accounts: the request cannot be merged (%)', v_state
+      USING ERRCODE = '22023', DETAIL = v_state;
+  END IF;
+
+  v_from := v_req.from_user_id;
+
+  -- 1. Company memberships, copied first: a team membership removed below
+  --    takes its team-sourced company rows with it.
+  FOR r IN SELECT * FROM public.company_members WHERE user_id = v_from LOOP
+    -- The stronger role, and direct when either membership was: a direct
+    -- membership outlives the team it came with, so it is never made one
+    -- that leaves with the team.
+    UPDATE public.company_members mine
+       SET role = CASE
+                    WHEN public.account_merge_company_role_rank(r.role) > public.account_merge_company_role_rank(mine.role)
+                      THEN r.role
+                    ELSE mine.role
+                  END,
+           source = CASE WHEN mine.source = 'direct' OR r.source = 'direct' THEN 'direct' ELSE 'team' END
+     WHERE mine.company_id = r.company_id
+       AND mine.user_id = p_into
+       AND (
+         public.account_merge_company_role_rank(r.role) > public.account_merge_company_role_rank(mine.role)
+         OR (mine.source = 'team' AND r.source = 'direct')
+       );
+    IF NOT EXISTS (
+      SELECT 1 FROM public.company_members mine WHERE mine.company_id = r.company_id AND mine.user_id = p_into
+    ) THEN
+      INSERT INTO public.company_members (company_id, user_id, role, invited_by, joined_at, source)
+      VALUES (r.company_id, p_into, r.role, r.invited_by, r.joined_at, r.source);
+      v_companies := v_companies + 1;
+    END IF;
+  END LOOP;
+
+  -- 2. Team memberships: the stronger team role with its own reach, and every
+  -- company if either had it in the same role. A limited admin's other login
+  -- does not make them an admin of every company.
+  FOR r IN SELECT * FROM public.team_members WHERE user_id = v_from LOOP
+    IF EXISTS (SELECT 1 FROM public.team_members mine WHERE mine.team_id = r.team_id AND mine.user_id = p_into) THEN
+      UPDATE public.team_members mine
+         SET role = CASE
+                      WHEN r.role = 'owner' OR mine.role = 'owner' THEN 'owner'
+                      WHEN r.role = 'admin' OR mine.role = 'admin' THEN 'admin'
+                      ELSE mine.role
+                    END,
+             all_companies = CASE
+                      WHEN r.role = mine.role THEN mine.all_companies OR r.all_companies
+                      WHEN r.role = 'owner' OR (r.role = 'admin' AND mine.role = 'member') THEN r.all_companies
+                      ELSE mine.all_companies
+                    END
+       WHERE mine.team_id = r.team_id AND mine.user_id = p_into;
+    ELSE
+      INSERT INTO public.team_members (team_id, user_id, role, all_companies, joined_at)
+      VALUES (r.team_id, p_into, r.role, r.all_companies, r.joined_at);
+      v_teams := v_teams + 1;
+    END IF;
+  END LOOP;
+  DELETE FROM public.team_members WHERE user_id = v_from;
+  DELETE FROM public.company_members WHERE user_id = v_from;
+
+  -- 3. The person's own connections.
+  -- An employee login: the survivor's own for the same company wins.
+  UPDATE public.employee_logins b
+     SET revoked_at = now(), revoked_by = p_into
+   WHERE b.user_id = v_from AND b.revoked_at IS NULL
+     AND EXISTS (
+       SELECT 1 FROM public.employee_logins mine
+        WHERE mine.company_id = b.company_id AND mine.user_id = p_into AND mine.revoked_at IS NULL
+     );
+  UPDATE public.employee_logins SET user_id = p_into
+   WHERE user_id = v_from AND revoked_at IS NULL;
+  GET DIAGNOSTICS v_employee_logins = ROW_COUNT;
+
+  -- Skatteverket tokens: one per login and company; the survivor's wins.
+  UPDATE public.skatteverket_tokens b SET user_id = p_into
+   WHERE b.user_id = v_from
+     AND NOT EXISTS (
+       SELECT 1 FROM public.skatteverket_tokens mine
+        WHERE mine.user_id = p_into AND mine.company_id IS NOT DISTINCT FROM b.company_id
+     );
+  GET DIAGNOSTICS v_skatteverket = ROW_COUNT;
+  DELETE FROM public.skatteverket_tokens WHERE user_id = v_from;
+
+  UPDATE public.mail_connections SET connected_by = p_into WHERE connected_by = v_from;
+  GET DIAGNOSTICS v_mailboxes = ROW_COUNT;
+
+  -- The WhatsApp link: one live link per login; the survivor's wins.
+  IF EXISTS (SELECT 1 FROM public.whatsapp_phone_links WHERE user_id = p_into AND revoked_at IS NULL) THEN
+    UPDATE public.whatsapp_phone_links SET revoked_at = now()
+     WHERE user_id = v_from AND revoked_at IS NULL;
+  ELSE
+    UPDATE public.whatsapp_phone_links SET user_id = p_into
+     WHERE user_id = v_from AND revoked_at IS NULL;
+    GET DIAGNOSTICS v_whatsapp = ROW_COUNT;
+  END IF;
+  DELETE FROM public.whatsapp_link_codes WHERE user_id = v_from;
+
+  -- The remembered payment signer: one per login; the survivor's wins.
+  IF EXISTS (SELECT 1 FROM public.payment_signers WHERE user_id = p_into) THEN
+    DELETE FROM public.payment_signers WHERE user_id = v_from;
+  ELSE
+    UPDATE public.payment_signers SET user_id = p_into WHERE user_id = v_from;
+  END IF;
+
+  -- Attest limits (one per login, company and scope; the survivor's wins) and
+  -- substitutes (a person never substitutes for themselves).
+  UPDATE public.company_attest_limits b SET user_id = p_into
+   WHERE b.user_id = v_from
+     AND NOT EXISTS (
+       SELECT 1 FROM public.company_attest_limits mine
+        WHERE mine.company_id = b.company_id AND mine.user_id = p_into AND mine.scope = b.scope
+     );
+  GET DIAGNOSTICS n = ROW_COUNT;
+  v_attest := n;
+  DELETE FROM public.company_attest_limits WHERE user_id = v_from;
+  DELETE FROM public.company_attest_substitutes
+   WHERE (user_id = v_from AND substitute_user_id = p_into)
+      OR (user_id = p_into AND substitute_user_id = v_from);
+  UPDATE public.company_attest_substitutes SET user_id = p_into WHERE user_id = v_from;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  v_attest := v_attest + n;
+  UPDATE public.company_attest_substitutes SET substitute_user_id = p_into WHERE substitute_user_id = v_from;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  v_attest := v_attest + n;
+
+  -- Task rules in force follow the person where the survivor may own them
+  -- (byra_task_rules_guard: a team member who can write for the client); the
+  -- rest are left without an owner, which the task list shows. An ended rule
+  -- takes no change and keeps its history.
+  UPDATE public.byra_task_rules b SET assignee_user_id = p_into
+   WHERE b.assignee_user_id = v_from
+     AND b.ended_on IS NULL
+     AND EXISTS (
+       SELECT 1
+         FROM public.team_members tm
+         JOIN public.company_members cm
+           ON cm.user_id = tm.user_id AND cm.company_id = b.company_id AND cm.role NOT IN ('invoicer', 'viewer')
+        WHERE tm.team_id = b.team_id AND tm.user_id = p_into
+     );
+  GET DIAGNOSTICS v_task_rules = ROW_COUNT;
+  UPDATE public.byra_task_rules SET assignee_user_id = NULL
+   WHERE assignee_user_id = v_from AND ended_on IS NULL;
+
+  UPDATE public.agent_conversations SET user_id = p_into WHERE user_id = v_from;
+  GET DIAGNOSTICS v_conversations = ROW_COUNT;
+  UPDATE public.chat_sessions SET user_id = p_into WHERE user_id = v_from;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  v_conversations := v_conversations + n;
+  UPDATE public.chat_messages SET user_id = p_into WHERE user_id = v_from;
+  UPDATE public.company_formations SET user_id = p_into WHERE user_id = v_from;
+
+  -- 4. Agent connections stop: their sponsor is fixed.
+  UPDATE public.api_keys SET revoked_at = now() WHERE user_id = v_from AND revoked_at IS NULL;
+  GET DIAGNOSTICS v_agent_keys = ROW_COUNT;
+  UPDATE public.agent_identities SET revoked_at = now()
+   WHERE sponsor_user_id = v_from AND revoked_at IS NULL;
+  DELETE FROM public.oauth_client_registrations WHERE user_id = v_from;
+  DELETE FROM public.oauth_flows WHERE user_id = v_from;
+  DELETE FROM public.provider_otc WHERE user_id = v_from;
+
+  -- 5. The other login's own state, and every way to sign in with it.
+  DELETE FROM public.user_preferences      WHERE user_id = v_from;
+  DELETE FROM public.notification_settings WHERE user_id = v_from;
+  DELETE FROM public.notification_log      WHERE user_id = v_from;
+  DELETE FROM public.push_subscriptions    WHERE user_id = v_from;
+  DELETE FROM public.notice_dismissals     WHERE user_id = v_from;
+  DELETE FROM public.email_change_requests WHERE user_id = v_from;
+  DELETE FROM public.idempotency_keys      WHERE user_id = v_from;
+  DELETE FROM public.mcp_tasks             WHERE user_id = v_from;
+  DELETE FROM public.agent_rate_counters   WHERE user_id = v_from;
+  DELETE FROM public.sandbox_seed_attempts WHERE user_id = v_from;
+
+  IF to_regclass('auth.refresh_tokens') IS NOT NULL THEN
+    EXECUTE 'DELETE FROM auth.refresh_tokens WHERE user_id = $1' USING v_from::text;
+  END IF;
+  FOREACH auth_table IN ARRAY ARRAY[
+    'auth.sessions', 'auth.mfa_factors', 'auth.flow_state', 'auth.one_time_tokens', 'auth.identities'
+  ] LOOP
+    IF to_regclass(auth_table) IS NOT NULL THEN
+      EXECUTE format('DELETE FROM %s WHERE user_id = $1', auth_table) USING v_from;
+    END IF;
+  END LOOP;
+
+  -- The address is freed; the name stays with the history the login made.
+  UPDATE public.profiles SET email = NULL, updated_at = now() WHERE id = v_from;
+  UPDATE auth.users
+     SET email             = NULL,
+         email_change      = '',
+         raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) - 'has_password'
+   WHERE id = v_from;
+
+  -- 6. The record, and no request left open on either login.
+  v_outcome := jsonb_build_object(
+    'companies', v_companies,
+    'teams', v_teams,
+    'employee_logins', v_employee_logins,
+    'skatteverket_tokens', v_skatteverket,
+    'mailboxes', v_mailboxes,
+    'whatsapp', v_whatsapp,
+    'attest', v_attest,
+    'task_rules', v_task_rules,
+    'conversations', v_conversations,
+    'agent_keys_revoked', v_agent_keys
+  );
+
+  UPDATE public.account_merges
+     SET status = 'merged', merged_at = now(), outcome = v_outcome, from_email = NULL
+   WHERE id = v_req.id;
+  UPDATE public.account_merges
+     SET status = 'superseded', from_email = NULL
+   WHERE status = 'pending' AND (from_user_id IN (v_from, p_into) OR into_user_id = v_from);
+
+  RETURN v_outcome || jsonb_build_object('from_user_id', v_from, 'from_email', v_req.from_email);
 END;
 $$;
 

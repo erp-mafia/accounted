@@ -279,7 +279,7 @@ describe('POST /api/team/invite', () => {
     it('invites a member to companies they reach', async () => {
       enqueue({ data: [byraMembership('admin', false)] })
       enqueue({ data: [{ id: reached }] }) // clients of the team
-      enqueue({ data: [{ company_id: reached }] }) // the caller's own reach
+      enqueue({ data: [{ company_id: reached, role: 'admin' }] }) // the caller's own reach
       enqueue({ data: null })
       enqueue({ data: null })
       enqueue({ data: { id: 'invite-4' } })
@@ -302,7 +302,7 @@ describe('POST /api/team/invite', () => {
     it('answers a client they are kept out of as one the byrå does not have', async () => {
       enqueue({ data: [byraMembership('admin', false)] })
       enqueue({ data: [{ id: reached }, { id: hidden }] })
-      enqueue({ data: [{ company_id: reached }] })
+      enqueue({ data: [{ company_id: reached, role: 'admin' }] })
 
       const { status, body } = await parseJsonResponse<{ error: string }>(
         await POST(makeReq({ email: 'konsult@byra.se', companyIds: [reached, hidden] })),

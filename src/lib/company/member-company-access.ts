@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
 import { chunk } from '@/lib/utils'
 
 /**
@@ -72,9 +73,11 @@ export async function filterTeamClientCompanyIds(
 }
 
 /**
- * The team's client companies the person reaches, in input order. Asked where
- * a limited admin chooses companies for somebody else: they hand on only what
- * they reach. Service-role client, as above.
+ * The team's client companies the person reaches and keeps the books of, in
+ * input order. Asked where a limited admin chooses companies for somebody
+ * else: the invited person gets the company role member, so a company the
+ * admin only reads or invoices in is not theirs to hand on. Service-role
+ * client, as above.
  */
 export async function filterReachedCompanyIds(
   serviceClient: SupabaseClient,
@@ -85,11 +88,13 @@ export async function filterReachedCompanyIds(
   for (const ids of chunk(companyIds, IN_CLAUSE_CHUNK)) {
     const { data, error } = await serviceClient
       .from('company_members')
-      .select('company_id')
+      .select('company_id, role')
       .eq('user_id', userId)
       .in('company_id', ids)
     if (error) throw error
-    for (const row of (data ?? []) as { company_id: string }[]) reached.add(row.company_id)
+    for (const row of (data ?? []) as { company_id: string; role: string }[]) {
+      if (isBookkeepingWriterRole(row.role)) reached.add(row.company_id)
+    }
   }
   return companyIds.filter((id) => reached.has(id))
 }

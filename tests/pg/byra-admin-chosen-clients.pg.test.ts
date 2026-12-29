@@ -10,7 +10,9 @@ import { insertAuthUser } from '@/tests/pg/fixtures'
 //      clients from the sync, NULL opens every company, owners are refused
 //   2. a promoted member keeps the chosen companies; an owner gets them all
 //   3. a limited admin cannot lift the limit from their own session, and an
-//      admin who reaches everything cannot lift or set another admin's
+//      admin who reaches everything cannot lift or set another admin's; the
+//      limit revokes invitations they sent beyond it and takes back the role
+//      the signup list promises their address
 //   4. what spans the byrå's clients is closed to a limited admin: the whole
 //      team's hours, the records of former clients
 //   5. a limited admin reaches the clients they bring in
@@ -176,7 +178,7 @@ describe('a role change', () => {
 describe('only an owner lifts or sets the limit of an admin', () => {
   const LIFT = `UPDATE public.team_members SET all_companies = true WHERE id = $1`
 
-  it('a limited admin cannot from their own session, nor through a colleague', async () => {
+  it('a limited admin cannot from their own session, nor through a second account of their own', async () => {
     const b = await seedByra()
     expect(await commitAs(b.limitedId, LIFT, [b.limitedRow])).toBe(0)
 
@@ -220,6 +222,65 @@ describe('only an owner lifts or sets the limit of an admin', () => {
     expect(await commitAs(b.adminId, `UPDATE public.team_members SET role = 'admin' WHERE id = $1`, [member])).toBe(1)
 
     expect(await teamRow(b.limitedRow)).toEqual({ role: 'admin', all_companies: false })
+  })
+
+  it('invitations they sent before the limit give no more than it does', async () => {
+    const b = await seedByra()
+    await setCompanies(b.limitedRow, null)
+    const invite = async (invitedBy: string, role: 'admin' | 'member', companyIds: string[] | null) => {
+      const { rows } = await getPool().query<{ id: string }>(
+        `INSERT INTO public.team_invitations (team_id, email, role, company_ids, token_hash, invited_by, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now() + interval '7 days') RETURNING id`,
+        [b.teamId, `${randomUUID()}@example.com`, role, companyIds, randomUUID(), invitedBy],
+      )
+      return rows[0]!.id
+    }
+    const beyond = [
+      await invite(b.limitedId, 'admin', null),
+      await invite(b.limitedId, 'member', null),
+      await invite(b.limitedId, 'member', [b.open, b.hidden]),
+    ]
+    const within = await invite(b.limitedId, 'member', [b.open])
+    const someoneElses = await invite(b.adminId, 'admin', null)
+
+    await setCompanies(b.limitedRow, [b.open])
+
+    const { rows } = await getPool().query<{ id: string }>(
+      `SELECT id FROM public.team_invitations WHERE team_id = $1 AND status = 'pending'`,
+      [b.teamId],
+    )
+    expect(rows.map((r) => r.id).sort()).toEqual([within, someoneElses].sort())
+    const revoked = await getPool().query<{ status: string }>(`SELECT status FROM public.team_invitations WHERE id = ANY ($1)`, [beyond])
+    expect(revoked.rows.map((r) => r.status)).toEqual(['revoked', 'revoked', 'revoked'])
+  })
+
+  it('a new login with their address does not join as an admin of every client', async () => {
+    const b = await seedByra()
+    await setCompanies(b.limitedRow, null)
+    const brandId = randomUUID()
+    await getPool().query(
+      `INSERT INTO public.brands (id, team_id, domain, app_name, brand_color, support_email)
+       VALUES ($1, $2, $3, 'Testbrand', '#2563eb', 'support@testbrand.example')`,
+      [brandId, b.teamId, `${randomUUID().slice(0, 8)}.accounted.se`],
+    )
+    const list = (userId: string) =>
+      getPool().query(
+        `INSERT INTO public.brand_signup_allowlist (brand_id, email, team_role)
+         SELECT $1, lower(email), 'admin' FROM auth.users WHERE id = $2`,
+        [brandId, userId],
+      )
+    await list(b.limitedId)
+    await list(b.adminId)
+
+    await setCompanies(b.limitedRow, [b.open])
+
+    const { rows } = await getPool().query<{ user_id: string; team_role: string | null }>(
+      `SELECT u.id AS user_id, a.team_role
+       FROM public.brand_signup_allowlist a JOIN auth.users u ON lower(u.email) = a.email
+       WHERE a.brand_id = $1`,
+      [brandId],
+    )
+    expect(Object.fromEntries(rows.map((r) => [r.user_id, r.team_role]))).toEqual({ [b.limitedId]: null, [b.adminId]: 'admin' })
   })
 
   it('an owner can', async () => {
@@ -316,6 +377,57 @@ describe('what spans the clients of the byrå', () => {
       })
     expect(await seenBy(b.adminId)).toEqual([b.open, b.hidden].sort())
     expect(await seenBy(b.limitedId)).toEqual([b.open])
+  })
+
+  it('the shared skills every client inherits are changed by those who run the byrå', async () => {
+    const b = await seedByra()
+    const add = (userId: string) =>
+      commitAs(
+        userId,
+        `INSERT INTO public.company_skills (team_id, created_by, name, description, body) VALUES ($1, $2, 'Rutin', 'D', 'Text')`,
+        [b.teamId, userId],
+      )
+    expect(await add(b.ownerId)).toBe(1)
+    expect(await add(b.adminId)).toBe(1)
+    expect(await sqlstateOf(() => add(b.limitedId))).toBe('42501')
+
+    const EDIT = `UPDATE public.company_skills SET body = 'Ny text' WHERE team_id = $1`
+    const REMOVE = `DELETE FROM public.company_skills WHERE team_id = $1`
+    expect(await commitAs(b.limitedId, EDIT, [b.teamId])).toBe(0)
+    expect(await commitAs(b.limitedId, REMOVE, [b.teamId])).toBe(0)
+    expect(await commitAs(b.adminId, EDIT, [b.teamId])).toBe(2)
+    expect(await commitAs(b.adminId, REMOVE, [b.teamId])).toBe(2)
+
+    // The skills of one client they reach stay theirs to change.
+    expect(
+      await commitAs(
+        b.limitedId,
+        `INSERT INTO public.company_skills (company_id, created_by, name, description, body) VALUES ($1, $2, 'Rutin', 'D', 'Text')`,
+        [b.open, b.limitedId],
+      ),
+    ).toBe(1)
+  })
+
+  it('who may sign up through the byrå is decided by those who run it', async () => {
+    const b = await seedByra()
+    const brandId = randomUUID()
+    await getPool().query(
+      `INSERT INTO public.brands (id, team_id, domain, app_name, brand_color, support_email)
+       VALUES ($1, $2, $3, 'Testbrand', '#2563eb', 'support@testbrand.example')`,
+      [brandId, b.teamId, `${randomUUID().slice(0, 8)}.accounted.se`],
+    )
+    const add = (userId: string) =>
+      commitAs(userId, `INSERT INTO public.brand_signup_allowlist (brand_id, email) VALUES ($1, $2)`, [
+        brandId,
+        `${randomUUID()}@example.com`,
+      ])
+    expect(await add(b.ownerId)).toBe(1)
+    expect(await add(b.adminId)).toBe(1)
+    expect(await sqlstateOf(() => add(b.limitedId))).toBe('42501')
+
+    const REMOVE = `DELETE FROM public.brand_signup_allowlist WHERE brand_id = $1`
+    expect(await commitAs(b.limitedId, REMOVE, [brandId])).toBe(0)
+    expect(await commitAs(b.adminId, REMOVE, [brandId])).toBe(2)
   })
 })
 

@@ -67,9 +67,20 @@ describe('filterTeamClientCompanyIds', () => {
 
 describe('filterReachedCompanyIds', () => {
   it('keeps only the companies the person is a member of, in input order', async () => {
-    enqueue({ data: [{ company_id: uuid(3) }, { company_id: uuid(1) }] })
+    enqueue({ data: [{ company_id: uuid(3), role: 'admin' }, { company_id: uuid(1), role: 'member' }] })
     await expect(filterReachedCompanyIds(client, 'user-1', [uuid(1), uuid(2), uuid(3)])).resolves.toEqual([uuid(1), uuid(3)])
     expect(findCalls('company_members', 'eq')).toContainEqual(['user_id', 'user-1'])
+  })
+
+  it('leaves out a company the person only reads or invoices in: an invitation gives the role member', async () => {
+    enqueue({
+      data: [
+        { company_id: uuid(1), role: 'viewer' },
+        { company_id: uuid(2), role: 'invoicer' },
+        { company_id: uuid(3), role: 'owner' },
+      ],
+    })
+    await expect(filterReachedCompanyIds(client, 'user-1', [uuid(1), uuid(2), uuid(3)])).resolves.toEqual([uuid(3)])
   })
 
   it('throws on a read error instead of reporting no company', async () => {

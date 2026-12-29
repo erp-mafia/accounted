@@ -224,7 +224,7 @@ describe('GET /api/team/members', () => {
     enqueue({ data: [{ id: 'user-1', email: 'konsult@byra.se' }, { id: 'user-2', email: 'kollega@byra.se' }] })
     // team companies, then which of them the caller reaches
     enqueue({ data: [{ id: 'co-a', name: 'Alfa AB' }, { id: 'co-hidden', name: 'Hemlig AB' }] })
-    enqueue({ data: [{ company_id: 'co-a' }] })
+    enqueue({ data: [{ company_id: 'co-a', role: 'admin' }] })
     // the limited people's memberships
     enqueue({
       data: [

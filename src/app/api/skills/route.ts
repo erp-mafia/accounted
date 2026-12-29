@@ -5,6 +5,7 @@ import { validateBody, validateQuery } from '@/lib/api/validate'
 import { loadCatalogSkill, loadSkillCatalog } from '@/lib/agent-skills/catalog'
 import { attachCommunityMeta } from '@/lib/agent-skills/community'
 import { CreateCompanySkillSchema } from '@/lib/agent-skills/validation'
+import { runsByra } from '@/lib/company/member-company-access'
 import { createServiceClient } from '@/lib/supabase/server'
 
 const QuerySchema = z.object({ slug: z.string().min(1).max(250).optional() }).strict()
@@ -34,9 +35,9 @@ export const POST = withRouteContext('skills.create', async (request, { supabase
     const { data: company, error } = await supabase.from('companies').select('team_id').eq('id', companyId).single()
     if (error) throw error
     if (!company?.team_id) return NextResponse.json({ error: { code: 'VALIDATION_ERROR', message: 'Företaget tillhör ingen byrå.', message_en: 'The company has no team.' } }, { status: 400 })
-    const { data: membership, error: memberError } = await supabase.from('team_members').select('role').eq('team_id', company.team_id).eq('user_id', user.id).maybeSingle()
+    const { data: membership, error: memberError } = await supabase.from('team_members').select('role, all_companies').eq('team_id', company.team_id).eq('user_id', user.id).maybeSingle()
     if (memberError) throw memberError
-    if (!membership || !['owner', 'admin'].includes(membership.role)) return NextResponse.json({ error: { code: 'FORBIDDEN', message: 'Endast byråns administratörer kan ändra gemensamma skills.', message_en: 'Only team administrators may change shared skills.' } }, { status: 403 })
+    if (!membership || !runsByra(membership)) return NextResponse.json({ error: { code: 'FORBIDDEN', message: 'Endast byråns administratörer kan ändra gemensamma skills.', message_en: 'Only team administrators may change shared skills.' } }, { status: 403 })
     teamId = company.team_id
   }
   if (input.kind === 'catalog') {

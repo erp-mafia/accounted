@@ -134,7 +134,7 @@ describe('an admin limited to chosen companies', () => {
   it('revokes an invitation to companies they reach', async () => {
     enqueue({ data: invite(['co-a']) })
     enqueue({ data: limited })
-    enqueue({ data: [{ company_id: 'co-a' }] })
+    enqueue({ data: [{ company_id: 'co-a', role: 'admin' }] })
     enqueue({ data: null })
     expect((await DELETE(req, routeParams)).status).toBe(200)
     expect(findCalls('team_invitations', 'update')).toEqual([[{ status: 'revoked' }]])
@@ -145,7 +145,7 @@ describe('an admin limited to chosen companies', () => {
       // One that also grants a client they are kept out of.
       enqueue({ data: invite(['co-a', 'co-hidden']) })
       enqueue({ data: limited })
-      enqueue({ data: [{ company_id: 'co-a' }] })
+      enqueue({ data: [{ company_id: 'co-a', role: 'admin' }] })
       expect((await handler(req, routeParams)).status).toBe(404)
       // One to every company.
       enqueue({ data: invite(null) })

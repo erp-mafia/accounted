@@ -319,6 +319,37 @@ describe('account merge (pg)', () => {
     expect(await membership(clientId, other)).toBeNull()
   })
 
+  it.each(['the limited admin', 'the member'])(
+    'does not lift the limit of a byrå admin whose other login is a member of every client, merged into %s',
+    async (survivor) => {
+      const lead = await insertUser(uniqueEmail('lead'))
+      const emails = { admin: uniqueEmail('admin'), member: uniqueEmail('member') }
+      const admin = await insertUser(emails.admin)
+      const member = await insertUser(emails.member)
+      const { rows: team } = await getPool().query<{ id: string }>(
+        `INSERT INTO public.teams (name, created_by, kind) VALUES ('Byrån', $1, 'byra') RETURNING id`,
+        [lead],
+      )
+      const teamId = team[0]!.id
+      await getPool().query(`INSERT INTO public.team_members (team_id, user_id, role) VALUES ($1, $2, 'owner')`, [teamId, lead])
+      await getPool().query(
+        `INSERT INTO public.team_members (team_id, user_id, role, all_companies) VALUES ($1, $2, 'admin', false), ($1, $3, 'member', true)`,
+        [teamId, admin, member],
+      )
+
+      const [into, fromEmail] = survivor === 'the member' ? [member, emails.admin] : [admin, emails.member]
+      const token = randomUUID()
+      await request(into, fromEmail, token)
+      await merge(token, into)
+
+      const { rows } = await getPool().query(
+        `SELECT user_id, role, all_companies FROM public.team_members WHERE team_id = $1 AND user_id IN ($2, $3)`,
+        [teamId, admin, member],
+      )
+      expect(rows).toEqual([{ user_id: into, role: 'admin', all_companies: false }])
+    },
+  )
+
   it('tells nobody about the other login before the link proves the mailbox, then refuses a second factor or BankID', async () => {
     const main = await insertUser(uniqueEmail('main'))
     const totpEmail = uniqueEmail('totp')
