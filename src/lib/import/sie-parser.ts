@@ -303,6 +303,10 @@ function leapYearFebruaryEnd(end: string): string | null {
 /**
  * Parse a quoted string field from SIE
  * Handles: "value" or value
+ *
+ * Every field may be quoted, numbers and dates included (SIE 4C, 5.7), so every
+ * field is read through this: compared or parsed raw, "1930" is another account
+ * than 1930, and a year index in quotes is no year.
  */
 function parseStringField(field: string): string {
   if (!field) return ''
@@ -738,7 +742,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
     try {
       switch (tag) {
         case 'FLAGGA':
-          header.flagga = parseInt(fields[1], 10) || 0
+          header.flagga = parseInt(parseStringField(fields[1]), 10) || 0
           break
 
         case 'FORMAT':
@@ -746,7 +750,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           break
 
         case 'SIETYP':
-          header.sieType = parseInt(fields[1], 10) as SIEType
+          header.sieType = parseInt(parseStringField(fields[1]), 10) as SIEType
           if (![1, 2, 3, 4].includes(header.sieType)) {
             addIssue(issues, 'warning', lineNum, `Okänd SIE-typ: ${fields[1]}. Filen tolkas som SIE4.`, tag)
             header.sieType = 4
@@ -760,7 +764,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'GEN':
           if (fields[1]) {
-            header.generatedDate = parseSIEDateString(fields[1])
+            header.generatedDate = parseSIEDateString(parseStringField(fields[1]))
           }
           break
 
@@ -800,9 +804,9 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           // the current year (#RAR 0) with a precise Swedish error that needs
           // the real dates, and dropping the record here would degrade that
           // message to "no fiscal year defined".
-          const yearIndex = parseInt(fields[1], 10)
-          const start = parseSIEDateString(fields[2])
-          const statedEnd = parseSIEDateString(fields[3])
+          const yearIndex = parseInt(parseStringField(fields[1]), 10)
+          const start = parseSIEDateString(parseStringField(fields[2]))
+          const statedEnd = parseSIEDateString(parseStringField(fields[3]))
 
           if (!Number.isInteger(yearIndex)) {
             addIssue(issues, 'warning', lineNum, `Ogiltigt årsindex i #RAR: "${fields[1] ?? ''}"`, tag)
@@ -853,7 +857,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'KONTO': {
           // #KONTO number "name"
-          const number = fields[1]
+          const number = parseStringField(fields[1])
           const name = parseStringField(fields[2])
 
           if (number && name) {
@@ -876,14 +880,12 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'SRU': {
           // #SRU accountNumber sruCode
-          const accountNum = fields[1]
-          const sruCode = fields[2]
+          const accountNum = parseStringField(fields[1])
+          const sruCode = parseStringField(fields[2])
           const account = accountsByNumber.get(accountNum)
-          if (account) {
+          if (account && sruCode) {
             account.sruCode = sruCode
-            // Some programs quote the code ("7241").
-            const code = parseStringField(sruCode)
-            if (code) (account.sruCodes ??= []).push(code)
+            ;(account.sruCodes ??= []).push(sruCode)
           }
           break
         }
@@ -892,7 +894,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           // #KTYP accountNumber type
           // Bollbok 2025 writes the type unquoted (T), Bollbok 2026 writes it
           // quoted ("T"). parseStringField strips the quotes in both cases.
-          const accountNum = fields[1]
+          const accountNum = parseStringField(fields[1])
           const accountType = parseStringField(fields[2])
           const account = accountsByNumber.get(accountNum)
           if (account) {
@@ -903,8 +905,8 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'IB': {
           // #IB yearIndex accountNumber amount [quantity]
-          const yearIndex = parseInt(fields[1], 10)
-          const account = fields[2]
+          const yearIndex = parseInt(parseStringField(fields[1]), 10)
+          const account = parseStringField(fields[2])
           const amount = parseAmountField(fields[3], tag, issues, lineNum, account, yearIndex)
           if (amount === null) break
           const quantity = fields[4] ? parseNumberField(fields[4]) : undefined
@@ -917,8 +919,8 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'UB': {
           // #UB yearIndex accountNumber amount [quantity]
-          const yearIndex = parseInt(fields[1], 10)
-          const account = fields[2]
+          const yearIndex = parseInt(parseStringField(fields[1]), 10)
+          const account = parseStringField(fields[2])
           const amount = parseAmountField(fields[3], tag, issues, lineNum, account, yearIndex)
           if (amount === null) break
           const quantity = fields[4] ? parseNumberField(fields[4]) : undefined
@@ -931,8 +933,8 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'RES': {
           // #RES yearIndex accountNumber amount [quantity]
-          const yearIndex = parseInt(fields[1], 10)
-          const account = fields[2]
+          const yearIndex = parseInt(parseStringField(fields[1]), 10)
+          const account = parseStringField(fields[2])
           const amount = parseAmountField(fields[3], tag, issues, lineNum, account, yearIndex)
           if (amount === null) break
           const quantity = fields[4] ? parseNumberField(fields[4]) : undefined
