@@ -297,11 +297,18 @@ describe('POST /api/inkorg/items/:id/book', () => {
   it('registers an unpaid invoice, creating its supplier from the reading', async () => {
     loads({ ...CONSULTING, bank: null }, { ...ITEM, description: 'Konsult AB', reading: CONSULTING.reading })
     createSupplierMock.mockResolvedValue({ ok: true, data: { id: SUPPLIER_ID }, created: true })
-    convertMock.mockResolvedValue({ ok: true, created: true, data: { invoice: { id: 'si-1', arrival_number: 3 }, items: [], registration_journal_entry_id: 'je-reg', inbox_item_id: ITEM_ID } })
+    convertMock.mockResolvedValue({
+      ok: true,
+      created: true,
+      data: { invoice: { id: 'si-1', arrival_number: 3 }, items: [], registration_journal_entry_id: 'je-reg', inbox_item_id: ITEM_ID },
+      warnings: [{ code: 'SUPPLIER_PAYEE_CHANGED', message_sv: 'Nya bankuppgifter.', message_en: 'New bank details.' }],
+    })
     enqueueMany([{ data: { id: 'je-reg', voucher_series: 'A', voucher_number: 72 } }])
     const token = await tokenFor()
-    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await post({ preview_token: token }))
+    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown>; warnings?: unknown }>(await post({ preview_token: token }))
     expect(status).toBe(200)
+    // What the registration left for a person is said by the click that made it.
+    expect(body.warnings).toEqual([{ code: 'SUPPLIER_PAYEE_CHANGED', message: 'Nya bankuppgifter.', message_en: 'New bank details.' }])
     expect(body.data).toMatchObject({ form: 'register', voucher: 'A72', supplier_created: true, supplier_id: SUPPLIER_ID, supplier_invoice_id: 'si-1' })
     expect(createSupplierMock).toHaveBeenCalledWith(
       expect.objectContaining({ companyId: 'company-1' }),
@@ -353,12 +360,13 @@ describe('POST /api/inkorg/items/:id/book', () => {
     settleMock.mockResolvedValue({
       ok: true,
       data: { supplier_invoice_id: 'si-2', arrival_number: 4, registration_journal_entry_id: 'je-reg', settled: true, invoice_status: 'paid', payment_journal_entry_id: 'je-pay', settlement_error: null },
-      warnings: [],
+      warnings: [{ code: 'SUPPLIER_PAYEE_CHANGED', message: 'Nya bankuppgifter.', message_en: 'New bank details.' }],
     })
     enqueueMany([{ data: { id: 'je-reg', voucher_series: 'A', voucher_number: 73 } }])
     const token = await tokenFor()
-    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await post({ preview_token: token, transaction_id: TX_ID }))
+    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown>; warnings?: unknown }>(await post({ preview_token: token, transaction_id: TX_ID }))
     expect(status).toBe(200)
+    expect(body.warnings).toEqual([{ code: 'SUPPLIER_PAYEE_CHANGED', message: 'Nya bankuppgifter.', message_en: 'New bank details.' }])
     expect(body.data).toMatchObject({ form: 'register_and_settle', voucher: 'A73', settled: true, supplier_invoice_id: 'si-2', supplier_created: false })
     expect(settleMock).toHaveBeenCalledWith(
       expect.objectContaining({ companyId: 'company-1', requestId: expect.any(String) }),
