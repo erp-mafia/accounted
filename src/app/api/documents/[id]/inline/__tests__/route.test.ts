@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { contentDispositionFilename } from '@/lib/api/content-disposition'
 import { receiptImage } from '@/tests/fixtures/receipt-images'
 import {
   parseJsonResponse,
@@ -200,16 +201,45 @@ describe('GET /api/documents/[id]/inline', () => {
     expect(res.headers.get('Content-Security-Policy')).toBeNull()
   })
 
-  it('previews the detected type while retaining a mismatched original filename', async () => {
+  // The browser saves the file under this name. A photo mailed as kvitto.pdf
+  // was saved as kvitto.pdf, opened in a PDF reader, and called damaged.
+  it.each([
+    ['kvitto.pdf', 'kvitto.jpg'],
+    ['receipt.png', 'receipt.jpg'],
+    ['Kvitto 2026.12', 'Kvitto 2026.12.jpg'],
+    ['kvitto', 'kvitto.jpg'],
+    ['IMG_4711.JPG', 'IMG_4711.JPG'],
+    ['kvitto.jpeg', 'kvitto.jpeg'],
+  ])('serves a photo called %s as the JPEG it is stored as, saved as %s', async (storedName, savedName) => {
     const buffer = receiptImage('jpeg')
-    enqueue({ data: makeDoc({ file_name: 'receipt.png', mime_type: 'image/jpeg' }), error: null })
+    enqueue({ data: makeDoc({ file_name: storedName, mime_type: 'image/jpeg' }), error: null })
     downloadMock.mockResolvedValue({ data: new Blob([buffer], { type: 'image/png' }), error: null })
-    const res = await GET(makeReq(), createMockRouteParams({ id: 'doc-1' }))
+    const res = await GET(makeReq('?original=1'), createMockRouteParams({ id: 'doc-1' }))
     expect(res.status).toBe(200)
     expect(res.headers.get('Content-Type')).toBe('image/jpeg')
-    expect(res.headers.get('Content-Disposition')).toContain('filename="receipt.png"')
+    expect(contentDispositionFilename(res.headers.get('Content-Disposition'))).toBe(savedName)
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff')
     expect(await res.arrayBuffer()).toEqual(buffer)
+  })
+
+  it('names a preview, and a decoded HEIC, after the JPEG they are, whatever the photo was called', async () => {
+    const savedName = (res: Response) => contentDispositionFilename(res.headers.get('Content-Disposition'))
+
+    ensurePreviewMock.mockResolvedValue(Buffer.from('PREVIEW'))
+    for (const [storedName, previewName] of [['kvitto.pdf', 'kvitto.jpg'], ['Kvitto 2026.12', 'Kvitto 2026.12.jpg']]) {
+      enqueue({ data: makeDoc({ file_name: storedName, mime_type: 'image/jpeg', file_size_bytes: 4_900_000 }), error: null })
+      expect(savedName(await GET(makeReq(), createMockRouteParams({ id: 'doc-1' })))).toBe(previewName)
+    }
+
+    downloadMock.mockResolvedValue({ data: new Blob([new Uint8Array([0x00, 0x00, 0x00, 0x18])]), error: null })
+    decodeHeicMock.mockResolvedValue(Buffer.from('JPEGDATA'))
+    enqueue({ data: makeDoc({ file_name: 'kvitto.pdf', mime_type: 'image/heic' }), error: null })
+    expect(savedName(await GET(makeReq('?original=1'), createMockRouteParams({ id: 'doc-1' })))).toBe('kvitto.jpg')
+
+    // Not decoded: served, and named, as the HEIC it is.
+    decodeHeicMock.mockRejectedValue(new Error('not a HEIF'))
+    enqueue({ data: makeDoc({ file_name: 'kvitto.pdf', mime_type: 'image/heic' }), error: null })
+    expect(savedName(await GET(makeReq('?original=1'), createMockRouteParams({ id: 'doc-1' })))).toBe('kvitto.heic')
   })
 
   it('serves HTML documents with a sandboxing CSP that blocks outbound requests', async () => {

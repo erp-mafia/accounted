@@ -8,6 +8,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockRequest, createTableMockSupabase, parseJsonResponse } from '@/tests/helpers'
+import { contentDispositionFilename } from '@/lib/api/content-disposition'
 import { hashSigningToken } from '@/lib/signing/tokens'
 
 const db = createTableMockSupabase()
@@ -222,6 +223,21 @@ describe('GET /api/signera/:token/document', () => {
     expect(res.headers.get('Cache-Control')).toBe('private, no-store')
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([0x25, 0x50, 0x44, 0x46]))
     expect(db.findCalls('document_attachments', 'eq')).toEqual(expect.arrayContaining([['company_id', COMPANY], ['id', DOC]]))
+  })
+
+  it.each([
+    ['hyresavtal.pdf', 'hyresavtal.pdf'],
+    ['hyresavtal.docx', 'hyresavtal.pdf'],
+    ['Hyresavtal v1.2', 'Hyresavtal v1.2.pdf'],
+  ])('serves %s, a PDF, to be saved as %s, before and after signing', async (storedName, savedName) => {
+    const token = freshToken()
+    db.setTable('document_attachments', { data: { file_name: storedName, storage_path: `documents/${COMPANY}/${DOC}.pdf` } })
+    const toSign = await documentRoute(get(`/api/signera/${token}/document`), params(token))
+    expect(contentDispositionFilename(toSign.headers.get('Content-Disposition'))).toBe(savedName)
+
+    db.setTable('signing_requests', { data: requestRow({ status: 'completed', completed_at: new Date().toISOString(), signed_document_id: 'signed-doc', evidence_document_id: 'evidence-doc' }) })
+    const signedCopy = await documentRoute(get(`/api/signera/${token}/document?copy=signed`), params(token))
+    expect(contentDispositionFilename(signedCopy.headers.get('Content-Disposition'))).toBe(savedName)
   })
 
   it('notes that the signer opened the document, once, while they are still to sign', async () => {
