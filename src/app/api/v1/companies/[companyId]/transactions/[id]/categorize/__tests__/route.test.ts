@@ -275,6 +275,57 @@ describe('POST /api/v1/.../transactions/{id}/categorize: a momsperiod already fi
   })
 })
 
+describe('POST /api/v1/.../transactions/{id}/categorize: the moms on leasing or hiring a personbil', () => {
+  // The rule itself runs, on the booking's own dry run (lib/transactions/personbil-vat-booking.ts).
+  const lease = (moms: Record<string, unknown>) => ({ is_business: true, category: 'expense_vehicle', account_override: '5615', ...moms })
+  function leaseSupabase() {
+    const row = { id: TX_ID, company_id: COMPANY_ID, date: '2026-05-12', amount: -1250, currency: 'SEK', merchant_name: 'Billeasing AB', cash_account_id: null, journal_entry_id: null }
+    return createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' } },
+      transactions: (chain) => (chain.some(({ method }) => method === 'update') ? { data: [{ id: TX_ID }] } : { data: row }),
+      company_settings: { data: { entity_type: 'aktiebolag', vat_registered: true } },
+      chart_of_accounts: (chain) =>
+        chain.some(({ method }) => ['maybeSingle', 'single'].includes(method))
+          ? { data: { account_number: '5615', account_class: 5, is_active: true } }
+          : { data: ['5615', '2641', '1930'].map((account_number) => ({ account_number, account_class: Number(account_number[0]), is_active: true })) },
+      fiscal_periods: (chain) =>
+        chain.some(({ method }) => method === 'maybeSingle')
+          ? { data: { id: 'period-1', is_closed: false, locked_at: null } }
+          : { data: [{ id: 'period-1' }] },
+    })
+  }
+  const send = async (body: unknown, query = '') => {
+    mockServiceClient.mockReturnValue(leaseSupabase().supabase)
+    const res = await POST(makeRequest(body, query), routeParams())
+    return { status: res.status, body: await res.json() }
+  }
+
+  it('books all of it and says so in meta.warnings, on the dry run too', async () => {
+    const booked = await send(lease({ vat_treatment: 'standard_25' }))
+    expect(booked.status).toBe(200)
+    expect(booked.body.data.journal_entry_created).toBe(true)
+    expect(createTxJE).toHaveBeenCalledTimes(1)
+    expect(booked.body.meta.warnings).toEqual([
+      {
+        code: 'PERSONBIL_VAT_ABOVE_HALF',
+        message_sv: expect.stringContaining('hälften'),
+        message_en: expect.stringContaining('half'),
+        details: expect.objectContaining({ accounts: ['5615'], input_vat: 250, personbil_base: 1000 }),
+      },
+    ])
+
+    const dry = await send(lease({ vat_treatment: 'standard_25' }), '?dry_run=true')
+    expect(dry.body.meta.warnings).toEqual(booked.body.meta.warnings)
+    expect(createTxJE).toHaveBeenCalledTimes(1)
+  })
+
+  it('says nothing when half of it is deducted', async () => {
+    const booked = await send(lease({ vat_treatment: 'standard_25', vat_amount: 125 }))
+    expect(booked.status).toBe(200)
+    expect(booked.body.meta.warnings).toBeUndefined()
+  })
+})
+
 describe('POST /api/v1/.../transactions/{id}/categorize underlag propagation', () => {
   it('propagates underlag onto the fresh verifikat after a successful booking', async () => {
     const { supabase } = happyPathSupabase()

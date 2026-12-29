@@ -22,10 +22,17 @@ vi.mock('@/lib/transactions/categorize-core', () => ({
 vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
   filedPeriodCategorizeWarning: (...args: unknown[]) => filedWarningMock(...args),
 }))
+/** Who asks right now: null is the caller of the sync, such as an API key. */
+let acting: CommitActor | null = null
 vi.mock('@/lib/bookkeeping/actor-context-node', () => ({
-  runWithActor: (actor: CommitActor, fn: () => Promise<unknown>) => {
+  runWithActor: async (actor: CommitActor, fn: () => Promise<unknown>) => {
     actors.push(actor)
-    return fn()
+    acting = actor
+    try {
+      return await fn()
+    } finally {
+      acting = null
+    }
   },
 }))
 
@@ -66,11 +73,12 @@ function snapshotWith(proposals: BookingProposal[], directBooking: { enabled: bo
 const clean = (n: number, amount = -499, version: number | null = 2): RuleDecision[] =>
   Array.from({ length: n }, () => ({ asProposed: true, boxUnconfirmed: false, amount, counterparty: 'google cloud', version }))
 
-const { supabase } = createQueuedMockSupabase()
+const { supabase, enqueue, reset } = createQueuedMockSupabase()
 const book = () => autoBookByRule(supabase as never, 'company-1', 'user-1', TX)
 
 beforeEach(() => {
   vi.clearAllMocks()
+  reset()
   actors.length = 0
   snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal()]))
   readRuleRecentDecisionsMock.mockResolvedValue(clean(6))
@@ -89,7 +97,10 @@ describe('autoBookByRule', () => {
     expect(options.unattended).toEqual({ basis: 'system_derived', evidence: { rule_id: `counterparty:${RULE}` } })
     // The snapshot the decision was made on is the one the booking records.
     expect(options.suggestionSnapshot).toBe(await snapshotSuggestionsMock.mock.results[0].value)
-    expect(actors).toEqual([{ type: 'system', label: RULE_AUTOPILOT_ACTOR_LABEL, userId: 'user-1', withoutReview: true }])
+    // The questions before it are asked as the same actor.
+    expect(new Set(actors.map((actor) => JSON.stringify(actor)))).toEqual(
+      new Set([JSON.stringify({ type: 'system', label: RULE_AUTOPILOT_ACTOR_LABEL, userId: 'user-1', withoutReview: true })]),
+    )
     expect(readRuleRecentDecisionsMock).toHaveBeenCalledWith(supabase, 'company-1', RULE)
   })
 
@@ -162,6 +173,86 @@ describe('autoBookByRule', () => {
     filedWarningMock.mockResolvedValue({ code: 'VAT_PERIOD_FILED' })
     expect(await book()).toEqual({ booked: false, reason: 'filed_vat_period', templateId: RULE })
     expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
+  describe('a rule on the leasing or hire of a personbil', () => {
+    /** What the rule would post of 1 000 kr: its dry run, then the booking itself. */
+    function posts(inputVat: number) {
+      snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal({ debit_account: '5615' })]))
+      readRuleRecentDecisionsMock.mockResolvedValue(clean(6))
+      enqueue({ data: { debit_account: '5615', credit_account: '1930', line_pattern: null } })
+      const line = (account_number: string, debit_amount: number, credit_amount = 0) => ({ account_number, debit_amount, credit_amount })
+      categorizeTransactionMock.mockImplementation(async (...args: unknown[]) =>
+        (args[5] as { dryRun?: boolean }).dryRun
+          ? {
+              ok: true,
+              dryRun: true,
+              preview: { would_create_journal_entry: true, lines: [line('5615', 1000 - inputVat), line('2641', inputVat), line('1930', 0, 1000)] },
+            }
+          : { ok: true, dryRun: false, booked: { journal_entry_id: 'je-1', journal_entry_created: true } },
+      )
+    }
+    const bookings = () => categorizeTransactionMock.mock.calls.filter(([, , , , , options]) => !(options as { dryRun?: boolean }).dryRun)
+
+    it('leaves a line that would deduct more than half its moms: that is a person’s to confirm', async () => {
+      posts(200)
+      expect(await book()).toEqual({ booked: false, reason: 'personbil_vat', templateId: RULE })
+      expect(bookings()).toHaveLength(0)
+    })
+
+    it('judges the lines the booking would post: the dry run gets the booking’s own options', async () => {
+      posts(100)
+      await book()
+      const [dry, live] = categorizeTransactionMock.mock.calls.map(([, , , , input, options]) => ({ input, options: options as Record<string, unknown> }))
+      expect(dry.input).toEqual(live.input)
+      for (const option of ['onBooked', 'withoutReview', 'unattended']) expect(dry.options[option]).toEqual(live.options[option])
+    })
+
+    it('leaves a line whose check fails: nobody is there to notice', async () => {
+      posts(200)
+      reset()
+      enqueue({ data: null, error: { message: 'canceling statement due to statement timeout' } })
+      expect(await book()).toEqual({ booked: false, reason: 'failed' })
+      expect(bookings()).toHaveLength(0)
+    })
+
+    it('leaves a line whose dry run is refused: nobody has seen what it would deduct', async () => {
+      posts(200)
+      const answer = categorizeTransactionMock.getMockImplementation()!
+      categorizeTransactionMock.mockImplementation(async (...args: unknown[]) =>
+        (args[5] as { dryRun?: boolean }).dryRun ? { ok: false, code: 'PERIOD_LOCKED', details: { reason: 'lookup_failed' } } : answer(...args),
+      )
+      expect(await book()).toEqual({ booked: false, reason: 'personbil_vat_unread', templateId: RULE })
+      expect(bookings()).toHaveLength(0)
+    })
+
+    it('asks both questions as the actor that books, not as the API key whose sync brought the line', async () => {
+      posts(200)
+      const asked: (string | undefined)[] = []
+      const answer = categorizeTransactionMock.getMockImplementation()!
+      categorizeTransactionMock.mockImplementation(async (...args: unknown[]) => {
+        asked.push(acting?.type)
+        return answer(...args)
+      })
+      filedWarningMock.mockImplementation(async () => {
+        asked.push(acting?.type)
+        return null
+      })
+      expect(await book()).toEqual({ booked: false, reason: 'personbil_vat', templateId: RULE })
+      expect(asked).toEqual(['system', 'system'])
+    })
+
+    it('books one that deducts half, as the same actor', async () => {
+      posts(100)
+      const asked: (string | undefined)[] = []
+      const answer = categorizeTransactionMock.getMockImplementation()!
+      categorizeTransactionMock.mockImplementation(async (...args: unknown[]) => {
+        asked.push(acting?.type)
+        return answer(...args)
+      })
+      expect(await book()).toEqual({ booked: true, journalEntryId: 'je-1', templateId: RULE })
+      expect(asked).toEqual(['system', 'system'])
+    })
   })
 
   it('reports a refusal of the booking path as a line left alone', async () => {

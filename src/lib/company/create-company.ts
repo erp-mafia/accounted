@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { normalizeOrgNumber } from '@/lib/company-lookup/normalize-org-number'
+import { normalizeOrgNumber } from '@/lib/invariants/org-number'
 import {
   normalizeVatNumber,
   isValidSwedishVatNumber,
@@ -8,7 +8,6 @@ import {
 } from '@/lib/vat/vat-number'
 import { regenerateTaxDeadlinesForUser, toDeadlineSettings } from '@/lib/tax/deadline-generator'
 import type { CompanySettingsForDeadlines } from '@/lib/tax/deadline-config'
-import type { CompanyLookupResult } from '@/lib/company-lookup/types'
 import type { EntityType } from '@/types'
 import { checkPeriodDuration } from '@/lib/bookkeeping/validate-period-duration'
 import { fiscalYearLockedToCalendar } from '@/lib/company/entity-type'
@@ -17,6 +16,7 @@ import { signupProfileColumns } from '@/lib/modules/signup-profile'
 import { createLogger } from '@/lib/logger'
 import { createServiceClient } from '@/lib/supabase/server'
 import { registeredOfficeFromRegistry } from './registered-office'
+import { registryAnswer, storeRegistryAnswer } from './registry-snapshot'
 
 const log = createLogger('company.create')
 
@@ -48,7 +48,13 @@ export interface CreateCompanyInput {
    */
   settings: Record<string, unknown>
   fiscalPeriod: { startDate: string; endDate: string; name: string }
-  ticLookup?: CompanyLookupResult | null
+  /**
+   * Whether the company register is asked about the number and its answer kept
+   * with the company (./registry-snapshot.ts). For a door whose user looked
+   * the company up there. The answer itself is never the caller's to give.
+   * Default false: the company starts without one.
+   */
+  askRegistry?: boolean
   /**
    * Whether the profile derived from the legal form also becomes the
    * company's profile (companies.profile_id). The derived profile is always
@@ -126,6 +132,10 @@ export async function createCompanyCore(
   // unconfigured register costs at most that and leaves the säte unset.
   const registeredOfficeLookup = registeredOfficeFromRegistry(cleanedOrgNumber)
 
+  // What the register says about the company, asked the same way: started now,
+  // never rejects, capped by its own deadline.
+  const registryLookup = input.askRegistry ? registryAnswer(cleanedOrgNumber) : null
+
   // 1. Create company + owner membership atomically via RPC
   const { data: newCompanyIdRaw, error: companyError } = await createCompanyRow()
   const newCompanyId = typeof newCompanyIdRaw === 'string' ? newCompanyIdRaw : null
@@ -174,26 +184,6 @@ export async function createCompanyCore(
     if (orgUpdateError) {
       await rollback('org_number update failed', orgUpdateError)
       return { error: COMPANY_CREATION_ERRORS.org_number_save_failed }
-    }
-  }
-
-  // Persist whatever lookup data the caller already gathered. Do NOT call
-  // /profile here: that handler fans out to 13 Lens calls and the 5 s
-  // timeout in tic-fetch.ts ate ~530 wasted calls in May before yielding
-  // zero snapshots (every signup's /profile timed out, but the in-flight
-  // upstream fetches still counted against quota). A full profile is fetched
-  // lazily by ensureTicSnapshot (lib/agent/composer/tic-fetch.ts), from the
-  // flows that need one, so only those companies spend the budget.
-  if (input.ticLookup) {
-    const { error: ticErr } = await supabase
-      .from('companies')
-      .update({
-        tic_snapshot: input.ticLookup,
-        tic_snapshot_fetched_at: new Date().toISOString(),
-      })
-      .eq('id', newCompanyId)
-    if (ticErr) {
-      console.warn('[createCompany] tic snapshot persist failed', ticErr)
     }
   }
 
@@ -284,7 +274,18 @@ export async function createCompanyCore(
     return { error: COMPANY_CREATION_ERRORS.deadlines_failed }
   }
 
-  // 6. The profile derived from the legal form (Profiles and Suggestions):
+  // 6. The register's answer, kept with the company. Best-effort: the company
+  // is complete without it. It is the single lookup, one Lens call at most.
+  // Do NOT call /profile here: that handler fans out to 13 Lens calls and the
+  // 5 s timeout in tic-fetch.ts ate ~530 wasted calls in May before yielding
+  // zero snapshots (every signup's /profile timed out, but the in-flight
+  // upstream fetches still counted against quota). A full profile is fetched
+  // lazily by ensureTicSnapshot (lib/agent/composer/tic-fetch.ts), from the
+  // flows that need one, so only those companies spend the budget.
+  const registered = await registryLookup
+  if (registered) await storeRegistryAnswer(newCompanyId, registered)
+
+  // 7. The profile derived from the legal form (Profiles and Suggestions):
   // recorded as a suggestion, and the company's profile only when the caller
   // applies it. Best-effort and last: the company is complete without it,
   // and a failed write leaves Standard (every package on), which hides

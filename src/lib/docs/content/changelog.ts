@@ -43,6 +43,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **New: \`invoice_logo_size\` in the company settings** (2026-12-29). \`GET /settings\` returns it and \`PATCH /settings\` takes \`small\`, \`standard\` or \`large\`. It sets how large the company logo is on the PDF of invoices, credit notes, quotes, proformas, order confirmations and delivery notes. The logo is scaled to fit, never cropped. Default \`standard\`, the size it has always had. Additive; the API version date is unchanged.
 
+### Cash accounts: a bank account can carry card numbers (2026-12)
+
+- **New: \`card_last4\` on \`PATCH /cash-accounts/{id}\`** (2026-12-29): the last four digits of the cards that pay from the account, on a bank account (1920-1999) or a company card. The list replaces the one before, \`null\` clears it, and it is owner/admin only. A receipt that shows one of them, and that no bank row pays, is offered to be booked against the account. \`card_last4\` in the responses can now be set on a bank account too. Additive; the API version date is unchanged.
+
 ### Invoices: a self-billed invoice lists the document on its own verifikat (2026-12)
 
 - **Changed: \`GET /invoices/{id}/underlag\` of a received self-billed invoice also lists what sits on the verifikat its registration posted** (2026-12-29), first and without a link. It answered only linked documents, so the customer's PDF was missing. The new field \`on_registration_voucher\` is \`true\` on such a row; its \`attached_at\` is when it was linked, or when it reached the archive if it never was. \`DELETE /invoices/{id}/underlag/{documentId}\` removes a link and leaves the document on its verifikat, so the row stays. Additive; the API version date is unchanged.
@@ -51,9 +55,17 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Changed: \`POST /fiscal-periods/{id}/currency-revaluation\` fails its operation with \`FX_CLOSING_RATE_UNAVAILABLE\` while Riksbanken has not published the closing date's rate** (2026-12-29), and \`error.details.missingRates\` names each currency and date. It booked the latest earlier rate. Nothing is posted: run it again once the rate is out. A weekend or a holiday takes the rate of the last Swedish bank day before it, as before. The MCP tool \`gnubok_run_currency_revaluation\` is refused the same way when it is approved, which uses the proposal up: stage it again once the rate is out. The API version date is unchanged.
 
+### Invoices received: a date a few days ahead takes the latest known rate (2026-12)
+
+- **Changed: \`POST /supplier-invoices\` without \`exchange_rate\`, and \`POST /invoices\` with \`is_self_billed\`, take Riksbanken's latest known rate for an \`invoice_date\` up to a week ahead** (2026-12-29), as an invoice of your own does; so does \`POST /inbox-items/{id}/convert\`. When that rate was more than seven days older than the invoice date, as over a long holiday, they answered \`400\` (\`SI_FX_RATE_MISSING\`, \`VALIDATION_ERROR\`). An \`invoice_date\` further ahead still does while it has no rate. The API version date is unchanged.
+
 ### Payroll: a recalled approval is calculated again (2026-12)
 
 - **Changed: \`POST /salary-runs/{id}/unapprove\` also clears the calculation** (2026-12-29). What the run reads, such as the employee's card, can have changed while it was approved, and it could be approved again with the figures from before. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` until the run is calculated again: \`:revert\`, \`:calculate\`, then \`:approve\`. Until then its payslips show the amounts of the previous calculation, with \`calculation_breakdown\` null. The MCP tool \`gnubok_unapprove_salary_run\` does the same. The API version date is unchanged.
+
+### Bank rows and verifikat: more than half the VAT on a leased or hired passenger car is a warning (2026-12)
+
+- **New: the warning \`PERSONBIL_VAT_ABOVE_HALF\` in \`meta.warnings\`** (2026-12-29) of \`POST /transactions/{id}/categorize\`, \`POST /transactions/bulk-book\` and \`POST /journal-entries/{id}/commit\`, in \`warnings\` of the row in \`POST /transactions/batch-categorize\`, and in \`warnings\` of \`POST /journal-entries/{id}/correct\`: the verifikat deducts more than half the VAT on leasing or hire of a passenger car (5615, 5820), of which at most half is deductible (ML 13 kap. 22 §) unless an exception holds. The dry run says it too. It is booked all the same: show the person the text. Reverse charge is not judged. The proposal an agent stages for a bank row, a samlingsverifikat or a correction with \`gnubok_correct_entry\` carries the text to the one who approves it. Additive; the API version date is unchanged.
 
 ### Journal entries: the number a verifikat had before the move (2026-12)
 

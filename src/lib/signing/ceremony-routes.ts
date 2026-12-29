@@ -6,11 +6,13 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { contentDisposition } from '@/lib/api/content-disposition'
 import { downloadDocumentObject } from '@/lib/core/documents/storage-key'
+import { downloadFileName } from '@/lib/documents/upload-types'
 import { validateBody } from '@/lib/api/validate'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { cancelSignatureSession, declineSignature, describeForSigner, noteSignerOpened, pollSignature, startSignature } from './ceremony'
 import type { SignerRouteContext } from './route'
+import { SIGNABLE_MIME_TYPE } from './signable-file'
 import { SIGNING_DECLINE_REASON_MAX } from './types'
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' }
@@ -54,8 +56,8 @@ export async function respondDocument(request: Request, { scope, log, requestId 
   return new NextResponse(blob, {
     status: 200,
     headers: {
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': contentDisposition(wantsSignedCopy ? 'attachment' : 'inline', row.file_name),
+      'Content-Type': SIGNABLE_MIME_TYPE,
+      'Content-Disposition': contentDisposition(wantsSignedCopy ? 'attachment' : 'inline', downloadFileName(row.file_name, SIGNABLE_MIME_TYPE)),
       ...NO_STORE,
       'X-Content-Type-Options': 'nosniff',
     },

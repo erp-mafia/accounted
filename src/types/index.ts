@@ -1182,8 +1182,9 @@ export interface CashAccount extends CashAccountPayeeFields {
   // here so rows built in code before the column existed still type, and read
   // as 'bank' when absent (isCardCashAccount).
   kind?: CashAccountKind
-  // Card rows only: who issued the card and the last four digits of the
-  // cards billed on the statement.
+  // card_issuer: card rows only, who issued the card. card_last4: the last
+  // four digits of the cards that pay from the account, on a card or a bank
+  // row (20261229160500).
   card_issuer?: CardIssuer | null
   card_last4?: string[] | null
   created_at: string

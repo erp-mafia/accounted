@@ -43,6 +43,7 @@ import { matchTransactionBatch, type MatchBatchInput } from '@/lib/transactions/
 import { amountToOre } from '@/lib/transactions/external-id'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
 import type { BankTransactionPartInput, Transaction } from '@/types'
+import { amountHeldAgainst } from './amount-due'
 import { bookCustomerBankMatch, type BookCustomerBankMatchResult } from './book-customer-bank-match'
 import { normalizeCurrencyCode } from './duplicate-guard-currency'
 import { CONFIDENCE, type MatchableInvoice } from './invoice-matching'
@@ -152,9 +153,9 @@ export interface SplitAllocation {
  * The allocations of a complete Bankgirot deposit split when every part
  * names its invoice exactly (invoiceNamedExactly on the part's reference)
  * and that invoice is the one the split suggested for it, each invoice once,
- * no part above what is left on its invoice; else null. The caller has
- * already found the split complete (splitIsComplete: two or more parts,
- * summing to the row).
+ * no part above what is left on its invoice, or above what the invoice asks
+ * for (amountHeldAgainst); else null. The caller has already found the split
+ * complete (splitIsComplete: two or more parts, summing to the row).
  */
 export function exactReferenceSplitAllocations(
   parts: readonly BankTransactionPartInput[],
@@ -172,8 +173,7 @@ export function exactReferenceSplitAllocations(
     if (!(amount > 0)) return null
     const invoice = invoiceNamedExactly(part.reference, part.currency, invoices)
     if (!invoice || invoice.id !== suggestion.suggested_invoice_id || seen.has(invoice.id)) return null
-    const remaining = Number(invoice.remaining_amount ?? invoice.total ?? 0)
-    if (amountToOre(amount) > amountToOre(remaining)) return null
+    if (amountToOre(amount) > amountToOre(amountHeldAgainst(invoice, amount))) return null
     seen.add(invoice.id)
     allocations.push({ invoice_id: invoice.id, amount })
   }

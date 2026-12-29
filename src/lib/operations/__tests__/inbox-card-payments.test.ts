@@ -58,7 +58,7 @@ describe('readInboxCardPayments', () => {
 
   it('looks for no bank row for a card registered on an account no bank row comes in for', async () => {
     const { supabase, calls } = createQueuedMockSupabase()
-    const card = { id: 'acc-1', name: 'Företagskort', ledger_account: '1940', kind: 'card' as const, card_last4: ['4821'] }
+    const card = { id: 'acc-1', name: 'Företagskort', ledger_account: '1940', kind: 'card' as const, card_last4: ['4821'], own_cards_only: true }
     const out = await readInboxCardPayments(supabase as unknown as SupabaseClient, 'company-1', [receipt('r', 459)], { rateFor: rate, paymentAccounts: [card] })
     expect(out.get('r')).toEqual({ kind: 'none', card: '4821' })
     expect(calls).toHaveLength(0)

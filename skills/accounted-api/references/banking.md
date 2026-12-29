@@ -645,16 +645,17 @@ Example response `200`:
 **Edit a bank account: verifikationsserie, payee details, name, or turn it on/off.**
 `scope:companies:write · risk:medium · idempotent · dry-run · reversible`
 
-Sparse update of one cash account. voucher_series (one letter A-Z, null clears) sets the verifikationsserie for entries booked from the account. The payee fields (bank_name, clearing_number, account_number, bankgiro, plusgiro, swish, iban, bic, bank_code, foreign_account_number), name and invoice_payee decide what customer invoices print; "" or null clears a field. enabled=false hides an account no bank connection holds from Konton and the booking flows. The ledger account (POST /cash-accounts/change-ledgers) and the primary flag are not editable here. Idempotent. Dry-runnable.
+Sparse update of one cash account. voucher_series (one letter A-Z, null clears) sets the verifikationsserie for entries booked from the account. The payee fields (bank_name, clearing_number, account_number, bankgiro, plusgiro, swish, iban, bic, bank_code, foreign_account_number), name and invoice_payee decide what customer invoices print; "" or null clears a field. enabled=false hides an account no bank connection holds from Konton and the booking flows. card_last4 lists the last four digits of the cards that pay from the account, and replaces the list; null clears it. A receipt that shows one of them, and that no bank row pays, is offered to be booked against the account. The ledger account (POST /cash-accounts/change-ledgers) and the primary flag are not editable here. Idempotent. Dry-runnable.
 
-**Use when:** The company changes bank details customers pay to, wants its own voucher series per bank account, or stops using a manually added account.
+**Use when:** The company changes bank details customers pay to, wants its own voucher series per bank account, stops using a manually added account, or keeps a card on an account of its own and wants its receipts to name that account.
 **Do not use for:** Making an account the primary (POST /cash-accounts/{id}/set-primary), choosing the default payee per currency (PUT /cash-accounts/payee-defaults) or moving a transaction to another account.
 
 **Pitfalls:**
-- Payee fields, name, invoice_payee and enabled are owner/admin only (403 FORBIDDEN); voucher_series alone is open to any writer.
+- Payee fields, name, invoice_payee, enabled and card_last4 are owner/admin only (403 FORBIDDEN); voucher_series alone is open to any writer.
 - Payee fields on a PSP clearing account or a till return 400 INVOICE_PAYEE_ACCOUNT_INVALID: only 1920-1999 bank accounts print on invoices.
 - enabled on an account a bank connection holds returns 409 CASH_ACCOUNT_ENABLED_BANK_MANAGED; disabling the primary returns 400 CASH_ACCOUNT_DISABLE_PRIMARY, and one with unbooked transactions 400 CASH_ACCOUNT_DISABLE_UNRESOLVED.
 - An iban another account already carries (printed or as its bank identity iban, enabled or not) returns 409 CASH_ACCOUNT_IBAN_DUPLICATE with details.existing_cash_account_id. If that account was added by mistake: on it, send enabled=false and iban "" (one request is fine). On a disabled account typed in by hand, clearing or changing iban also moves its bank identity iban, which frees the IBAN for the right account.
+- Numbers in card_last4 on an account outside 1920-1999 and the company card liability accounts return 400 VALIDATION_ERROR (details.reason no_card_account). A number registered on two accounts names neither.
 - Changing voucher_series only affects entries booked afterwards; nothing posted is renumbered.
 
 | Parameter | In | Type | Required | Notes |
@@ -680,7 +681,8 @@ Request body:
   voucher_series?: string | null,
   name?: string | null,
   invoice_payee?: boolean,
-  enabled?: boolean
+  enabled?: boolean,
+  card_last4?: string[] | null
 }
 ```
 
@@ -4776,6 +4778,7 @@ Resolves the BAS account mapping for the transaction (via category, booking temp
 - A template_id or counterparty_template_id books its own reverse-charge box (its basis pair's, or the one its cost account reports itself): a reverse_charge_kind it does not book, or one beside a template that books no reverse-charge purchase, is refused with 400 VALIDATION_ERROR (details.field reverse_charge_kind, details.template_boxes). Send its box or none, or book by category.
 - A booking one of the company's blocks (booking review rules, Bokföringsregler > Spärrar in the app) matches is never booked from a key: it is staged for a person and answered 202 with the pending operation (staged_because BOOKING_REVIEW_REQUIRED). Approving it is web-only. With template_id or counterparty_template_id it cannot be staged and is refused with 409 BOOKING_REVIEW_REQUIRED.
 - A row dated in a momsperiod whose declaration is already filed is still booked: filing locks nothing. When the booking moves a ruta of that period, the answer (and the dry run) carries meta.warnings VAT_PERIOD_ALREADY_FILED with details.filed_periods (each period, the day it was filed and the rutor that move): tell the user the filed declaration may need a correction. Never a refusal.
+- Leasing or hire of a personbil (5615, 5820) deducts at most half its VAT unless an exception holds (ML 13 kap. 21-22 §§). A booking by account_override or a learned template that deducts more is still made, never refused, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. When it may not, correct the booked verifikat (POST /journal-entries/{id}/correct). Before booking, a dry run says it: with account_override, send the VAT to deduct as vat_amount (a learned template does not read it). Reverse charge is not judged.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -5619,6 +5622,7 @@ Per-item categorization mirroring the single :categorize endpoint. Same `{ resul
 - Per item, the same double-booking guards as `:categorize`: TRANSACTION_BOOK_POSSIBLE_DUPLICATE (the ledger already books that bank line, or with `candidate.skattekonto.paid_from` the same payment to Skatteverket on another bank account, see `:categorize`; override per item with `force: true` plus the echoed `expected_duplicate_journal_entry_id` / `expected_duplicate_transaction_id`) and TX_CATEGORIZE_SUGGEST_SI_MATCH / TX_CATEGORIZE_SUGGEST_CI_MATCH (an open invoice covers a plain 244x / 151x categorization; override with `confirm_no_match: true`). An item never dedupes against a verifikat booked earlier in the same batch, except the one that already books it as the other side of a transfer between own accounts.
 - Per item as on `:categorize`: reverse_charge without reverse_charge_kind takes the box from the seller country on that row's underlag, else the item fails with TX_CATEGORIZE_REVERSE_CHARGE_BOX_UNKNOWN.
 - Per item as on `:categorize`: a row dated in a momsperiod whose declaration is already filed is still booked, and the item carries warnings VAT_PERIOD_ALREADY_FILED (details.filed_periods) when its booking moves a ruta of that period: the filed declaration may need a correction.
+- Per item as on `:categorize`: a booking that deducts more than half the VAT on leasing or hiring a personbil (5615, 5820) is still made, and the item carries warnings PERSONBIL_VAT_ABOVE_HALF.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -5714,6 +5718,7 @@ Puts up to 200 transactions on ONE verifikat (samlingsverifikation, BFL 5 kap 6 
 - For SEK rows the lines on 1900-1999 must net to the rows' sum (BULK_BOOK_AMOUNT_MISMATCH), so a transfer between two own cash accounts is refused: categorize the row with account_override set to the other cash account, then link the other row with POST /transactions/{id}/link-journal-entry. Rows in another currency are measured on their own settlement account only, in that currency.
 - default_dimensions tag the business lines only: the bank side and the moms lines stay untagged. A line's own dimensions are kept as given.
 - A posted samlingsverifikat is permanent: undo with storno (POST /journal-entries/{id}/reverse).
+- Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still booked, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. A staged proposal says it to the person who approves it. Reverse charge is not judged.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

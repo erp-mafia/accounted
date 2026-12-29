@@ -295,6 +295,12 @@ describe('cashProRataUnsupportedReason', () => {
     expect(cashProRataUnsupportedReason({ currency: 'EUR' })).toBe('foreign_currency')
   })
 
+  it('refuses an invoice with a periodiserad row', () => {
+    const item = { deduction_type: null, accrual_period_start: '2026-10-01', accrual_period_end: '2027-03-31' }
+    expect(cashProRataUnsupportedReason({ currency: 'SEK', items: [{}, item] })).toBe('accrual')
+    expect(cashProRataUnsupportedReason({ currency: 'SEK', items: [{ ...item, accrual_period_start: null, accrual_period_end: null }] })).toBeNull()
+  })
+
   it('refuses a deduction on the header or on any item', () => {
     expect(cashProRataUnsupportedReason({ currency: 'SEK', deduction_total: 7500 })).toBe('tax_deduction')
     expect(

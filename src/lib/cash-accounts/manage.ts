@@ -36,7 +36,7 @@ import type { CashAccount, Currency } from '@/types'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { CreateCardAccountSchema, CreateCashAccountSchema, UpdateCashAccountFieldsSchema } from '@/lib/api/schemas'
 import { UUID_RE } from '@/lib/invariants/uuid'
-import { hasOpenTransactions, readHeldByBank, setEnabled, setVoucherSeries } from '@/lib/cash-accounts/service'
+import { hasOpenTransactions, readHeldByBank, setCardNumbers, setEnabled, setVoucherSeries } from '@/lib/cash-accounts/service'
 import { isBankCashAccount, isUsableInvoicePayee } from '@/lib/cash-accounts/invoice-payee-rules'
 import {
   ensureChartAccount,
@@ -55,6 +55,7 @@ import { requireCompanyAdmin } from '@/lib/operations/access'
 
 const BANK_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan ändra bankkonton och betaluppgifter.'
 const CARD_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan lägga till företagskort.'
+const CARD_NUMBERS_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan ändra kortnumren på ett konto.'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -302,12 +303,14 @@ async function loadCardLedgerUsage(ctx: OperationContext): Promise<Record<string
 // ---------------------------------------------------------------------------
 
 /**
- * Three independent concerns on one of the company's accounts: the
+ * Four independent concerns on one of the company's accounts: the
  * verifikationsserie override (any writer), the payee fields + name +
- * invoice_payee (owner/admin, bank-type rows only) and enabled (owner/admin,
+ * invoice_payee (owner/admin, bank-type rows only), enabled (owner/admin,
  * never a connection-held row, never disabling the primary or an account
- * with unbooked transactions). Ledger account and primary have their own
- * guarded flows.
+ * with unbooked transactions) and card_last4, the cards that pay from it
+ * (owner/admin, bank accounts and company cards: a receipt that shows one of
+ * them is offered to be booked against this account). Ledger account and
+ * primary have their own guarded flows.
  */
 export async function updateCashAccount(
   ctx: OperationContext,
@@ -333,6 +336,10 @@ export async function updateCashAccount(
   // it would decide whether an approved payee shows.
   if (touchesPayee || input.enabled !== undefined) {
     const denied = await requireCompanyAdmin(ctx, BANK_ADMIN_MESSAGE)
+    if (denied) return denied
+  }
+  if (input.card_last4 !== undefined) {
+    const denied = await requireCompanyAdmin(ctx, CARD_NUMBERS_ADMIN_MESSAGE)
     if (denied) return denied
   }
 
@@ -414,6 +421,30 @@ export async function updateCashAccount(
     }
   }
 
+  if (input.card_last4 !== undefined) {
+    const { data: existing, error: existingError } = await supabase
+      .from('cash_accounts')
+      .select('id, ledger_account')
+      .eq('company_id', companyId)
+      .eq('id', cashAccountId)
+      .maybeSingle()
+    if (existingError) return failed(existingError)
+    if (!existing) return NOT_FOUND
+    const row = existing as Pick<CashAccount, 'ledger_account'>
+    // A till or a payment provider's clearing account has no card of its own.
+    // Numbers left on one that was a bank account before can be taken away.
+    if (input.card_last4 !== null && !isBankCashAccount(row) && !isCardLedgerAccount(row.ledger_account)) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        messageSv: 'Kortnummer kan bara anges på ett bankkonto (1920-1999) eller ett företagskort.',
+        messageEn: 'Card numbers can only be set on a bank account (1920-1999) or a company card.',
+        details: { field: 'card_last4', reason: 'no_card_account', cash_account_id: cashAccountId },
+      }
+    }
+    verified = true
+  }
+
   // Why setEnabled() would refuse this row; null when it would not. The rules
   // themselves live in setEnabled()'s UPDATE predicate: this read only turns
   // a refusal into the right code, so it runs up front and again if the
@@ -471,6 +502,7 @@ export async function updateCashAccount(
     const changes: Record<string, unknown> = { ...payeeUpdate }
     if (input.voucher_series !== undefined) changes.voucher_series = input.voucher_series
     if (input.enabled !== undefined) changes.enabled = input.enabled
+    if (input.card_last4 !== undefined) changes.card_last4 = input.card_last4
     if (identityIban !== undefined) changes.bank_identity_iban = identityIban
     return { ok: true, dryRun: true, preview: { cash_account_id: cashAccountId, changes } }
   }
@@ -479,6 +511,10 @@ export async function updateCashAccount(
   try {
     if (input.voucher_series !== undefined) {
       updated = await setVoucherSeries(supabase, companyId, cashAccountId, input.voucher_series)
+      if (!updated) return NOT_FOUND
+    }
+    if (input.card_last4 !== undefined) {
+      updated = await setCardNumbers(supabase, companyId, cashAccountId, input.card_last4)
       if (!updated) return NOT_FOUND
     }
     if (touchesPayee) {

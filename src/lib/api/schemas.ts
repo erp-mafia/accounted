@@ -4286,6 +4286,13 @@ const InvoicePaymentAccountSchema = z.object({
     .or(z.literal('')),
 })
 
+/** The last four digits of each card that pays from the account, deduplicated. */
+const CardLast4Schema = z
+  .array(z.string().trim().length(4, 'Ange kortets fyra sista siffror').regex(/^\d+$/, 'Ange kortets fyra sista siffror'))
+  .min(1)
+  .max(20)
+  .transform((values) => [...new Set(values)])
+
 /**
  * PATCH /api/cash-accounts/[id]: the verifikationsserie override plus the
  * payee fields (migration 20260904010000). Payee keys share the field rules
@@ -4300,6 +4307,9 @@ export const UpdateCashAccountFieldsSchema = InvoicePaymentAccountSchema.extend(
   // enabled state is owned by the AccountPickerDialog (enabled_uids), and
   // setEnabled() refuses it (409), so the shape alone cannot say which.
   enabled: z.boolean().optional(),
+  // The cards that pay from the account; null takes them away. Bank accounts
+  // (1920-1999) and company cards only, which the service checks on the row.
+  card_last4: CardLast4Schema.nullable().optional(),
 }).strict()
 
 /**
@@ -4324,13 +4334,6 @@ const CARD_LEDGER_MESSAGE = `Ett företagskort bokförs på ${CARD_LEDGER_RANGE_
 
 /** The card's liability account: the allowlist of the cash_accounts_card_shape CHECK. */
 const CardLedgerAccountSchema = z.string().regex(CARD_LEDGER_PATTERN, CARD_LEDGER_MESSAGE)
-
-/** The last four digits of each card billed on the statement, deduplicated. */
-const CardLast4Schema = z
-  .array(z.string().trim().length(4, 'Ange kortets fyra sista siffror').regex(/^\d+$/, 'Ange kortets fyra sista siffror'))
-  .min(1)
-  .max(20)
-  .transform((values) => [...new Set(values)])
 
 /**
  * POST /api/cash-accounts with kind 'card': a company card (företagskort).
@@ -4377,7 +4380,7 @@ export const CreateCashAccountRequestSchema = CreateCashAccountSchema.extend({
     issue('ledger_account', 'Bankkonton bokförs på 1920-1999')
   }
   if (value.card_issuer !== undefined) issue('card_issuer', 'Bara ett företagskort har kortutgivare')
-  if (value.card_last4 !== undefined) issue('card_last4', 'Bara ett företagskort har kortsiffror')
+  if (value.card_last4 !== undefined) issue('card_last4', 'Ange kortsiffrorna på kontot efteråt')
   if (value.voucher_series !== undefined) issue('voucher_series', 'Sätt verifikationsserien på kontot efteråt')
 })
 

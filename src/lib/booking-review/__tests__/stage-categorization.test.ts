@@ -60,6 +60,30 @@ describe('stageBlockedCategorization: the reverse-charge box', () => {
   })
 })
 
+describe('stageBlockedCategorization: the moms on leasing or hiring a personbil', () => {
+  const note = async (inputVat: number) => {
+    mockCategorize.mockResolvedValue({
+      ok: true,
+      dryRun: true,
+      preview: {
+        ...preview,
+        lines: [
+          { account_number: '5615', debit_amount: 1250 - inputVat, credit_amount: 0 },
+          { account_number: '2641', debit_amount: inputVat, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 1250 },
+        ],
+      },
+    })
+    await stagedParams({ is_business: true, category: 'expense_vehicle', account_override: '5615' })
+    return (mockInsert.mock.lastCall![1] as { complianceNote?: string }).complianceNote
+  }
+
+  it('is a note for the person who approves when more than half of it is deducted', async () => {
+    expect(await note(250)).toContain('hälften av momsen på leasing eller hyra av personbil på 5615')
+    expect(await note(125)).toBeUndefined()
+  })
+})
+
 describe('stageBlockedCategorization: an account the chart lacks', () => {
   it('names it on the proposal, for the approval to add', async () => {
     mockCategorize.mockResolvedValue({

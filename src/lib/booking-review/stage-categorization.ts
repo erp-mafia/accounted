@@ -12,6 +12,8 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { withAccountsAddedOnApproval } from '@/lib/bookkeeping/accounts-on-approval'
+import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
+import { personbilVatAboveHalf } from '@/lib/bookkeeping/voucher-plausibility'
 import type { Logger } from '@/lib/logger'
 import { insertStagedOperation, type StagedOperationInserted } from '@/lib/pending-operations/stage'
 import { categorizeTransaction, type CategorizeInput } from '@/lib/transactions/categorize-core'
@@ -95,6 +97,9 @@ export async function stageBlockedCategorization(
       },
       actor: input.actor,
       dateForPeriodCheck: tx.date,
+      // More than half the moms on leasing or hiring a personbil: the person
+      // who approves reads what the dashboard asks.
+      complianceNote: personbilVatAboveHalf(preview.lines, isPersonbilLeaseOrHireAccount)?.message_sv,
     },
     input.log,
   )

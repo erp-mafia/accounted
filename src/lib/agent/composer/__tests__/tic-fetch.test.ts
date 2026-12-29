@@ -12,6 +12,14 @@ vi.mock('@/lib/extensions/registry', () => ({
   extensionRegistry: { getAll: vi.fn(async () => registryExtensions.list) },
 }))
 
+// The server's own client, which stores what was fetched. buildSupabase puts
+// one here per test.
+const server = vi.hoisted(() => ({ client: null as unknown }))
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: vi.fn(),
+  createServiceClient: () => server.client,
+}))
+
 import { ensureTicSnapshot } from '../tic-fetch'
 import { FISCAL_YEAR_REOPEN_REGISTRY_KEYS } from '@/lib/core/bookkeeping/fiscal-year-reopen'
 
@@ -31,18 +39,26 @@ import { FISCAL_YEAR_REOPEN_REGISTRY_KEYS } from '@/lib/core/bookkeeping/fiscal-
 
 const COMPANY_ID = 'company-uuid'
 
+/**
+ * The caller's session, and the server's client beside it. `updateCalls` are
+ * the server's writes, `sessionUpdateCalls` the session's. `admin` is what
+ * user_is_company_admin answers the session: an error when it cannot say.
+ */
 function buildSupabase(
   selectResult: { data: unknown; error: unknown } = { data: null, error: null },
   settingsSelectResult: { data: unknown; error: unknown } = { data: null, error: null },
   updateResult: { error: unknown } = { error: null },
+  admin: { data: unknown; error: unknown } = { data: true, error: null },
 ) {
   const updateCalls: unknown[][] = []
+  const updatedIds: unknown[] = []
+  const sessionUpdateCalls: unknown[][] = []
   const fromCalls: string[] = []
   const from = vi.fn().mockImplementation((table: string) => {
     fromCalls.push(table)
     // Build a chain that resolves to whichever select result matches the
     // table. The function under test queries `companies` first, then
-    // optionally `company_settings`, then `companies.update`.
+    // optionally `company_settings`.
     const chain: Record<string, unknown> = {}
     const methods = ['select', 'eq', 'limit', 'maybeSingle', 'single']
     for (const m of methods) {
@@ -57,17 +73,32 @@ function buildSupabase(
       }
     }
     chain.update = (payload: unknown) => {
-      updateCalls.push([payload])
-      const updateChain: Record<string, unknown> = {}
-      updateChain.eq = () => Promise.resolve(updateResult)
-      return updateChain
+      sessionUpdateCalls.push([payload])
+      return { eq: () => Promise.resolve(updateResult) }
     }
     return chain
   })
+  server.client = {
+    from: (table: string) => ({
+      update: (payload: unknown) => {
+        updateCalls.push([payload])
+        return {
+          eq: (column: string, value: unknown) => {
+            updatedIds.push([table, column, value])
+            return Promise.resolve(updateResult)
+          },
+        }
+      },
+    }),
+  }
+  const rpc = vi.fn(async (_name: string, _args: unknown) => admin)
   return {
-    supabase: { from } as never,
+    supabase: { from, rpc } as never,
+    rpc,
     fromCalls,
     updateCalls,
+    updatedIds,
+    sessionUpdateCalls,
   }
 }
 
@@ -128,7 +159,7 @@ describe('ensureTicSnapshot: cache miss & refetch', () => {
     const profile = { statuses: [], companyName: 'Fresh AB' }
     profileService.mockResolvedValue(profile)
 
-    const { supabase, updateCalls } = buildSupabase({
+    const { supabase, updateCalls, updatedIds, sessionUpdateCalls } = buildSupabase({
       data: { org_number: '5560125790', tic_snapshot: null, tic_snapshot_fetched_at: null },
       error: null,
     })
@@ -143,11 +174,10 @@ describe('ensureTicSnapshot: cache miss & refetch', () => {
     // Asked the TIC extension's profile service for the company's org number
     expect(profileService).toHaveBeenCalledTimes(1)
     expect(profileService).toHaveBeenCalledWith('5560125790', { purpose: 'profile' })
-    // Persisted via UPDATE
-    expect(updateCalls).toHaveLength(1)
-    const persisted = updateCalls[0][0] as Record<string, unknown>
-    expect(persisted.tic_snapshot).toEqual(profile)
-    expect(persisted.tic_snapshot_fetched_at).toBeDefined()
+    // Stored on the company's row, by the server's client
+    expect(updateCalls).toEqual([[{ tic_snapshot: profile, tic_snapshot_fetched_at: expect.any(String) }]])
+    expect(updatedIds).toEqual([['companies', 'id', COMPANY_ID]])
+    expect(sessionUpdateCalls).toEqual([])
   })
 
   it('refetches when cached snapshot is stale (>7 days)', async () => {
@@ -198,6 +228,76 @@ describe('ensureTicSnapshot: cache miss & refetch', () => {
     expect(result.source).toBe('fetched')
     expect(result.snapshot).toEqual(v2Profile)
     expect(profileService).toHaveBeenCalledTimes(1)
+  })
+})
+
+// The stored answer is replaced for whoever may update the company, the owner
+// or an admin; the server's client writes it past the row policy, so the same
+// predicate is asked first.
+describe('ensureTicSnapshot: who the stored answer is replaced for', () => {
+  const minuteAgo = () => new Date(Date.now() - 60_000).toISOString()
+  const stored = { statuses: [], companyName: 'Stored AB' }
+  const fresh = { statuses: [], companyName: 'Fresh AB' }
+
+  it('asks again on refetch although the stored answer is fresh, for an admin', async () => {
+    profileService.mockResolvedValue(fresh)
+    const { supabase, rpc, updateCalls } = buildSupabase({
+      data: { org_number: '5560125790', tic_snapshot: stored, tic_snapshot_fetched_at: minuteAgo() },
+      error: null,
+    })
+
+    const result = await ensureTicSnapshot({ supabase, companyId: COMPANY_ID, refetch: true })
+
+    expect(rpc).toHaveBeenCalledWith('user_is_company_admin', { p_company_id: COMPANY_ID })
+    expect(result).toEqual({ snapshot: fresh, source: 'fetched' })
+    expect(updateCalls).toHaveLength(1)
+  })
+
+  it('leaves the stored answer and its date alone when the register does not answer a refetch', async () => {
+    profileService.mockRejectedValue(new Error('ECONNREFUSED'))
+    const { supabase, updateCalls, sessionUpdateCalls } = buildSupabase({
+      data: { org_number: '5560125790', tic_snapshot: stored, tic_snapshot_fetched_at: minuteAgo() },
+      error: null,
+    })
+
+    const result = await ensureTicSnapshot({ supabase, companyId: COMPANY_ID, refetch: true })
+
+    expect(result).toEqual({ snapshot: stored, source: 'fallback', reason: 'unavailable' })
+    expect(updateCalls).toEqual([])
+    expect(sessionUpdateCalls).toEqual([])
+  })
+
+  it.each([
+    ['is not the owner or an admin', { data: false, error: null }],
+    ['could not be checked', { data: null, error: { message: 'timeout' } }],
+  ])('stores nothing for a caller who %s', async (_label, admin) => {
+    profileService.mockResolvedValue(fresh)
+    const recent = buildSupabase(
+      { data: { org_number: '5560125790', tic_snapshot: stored, tic_snapshot_fetched_at: minuteAgo() }, error: null },
+      undefined,
+      undefined,
+      admin,
+    )
+    // A fresh stored answer stands: nothing is asked.
+    expect(await ensureTicSnapshot({ supabase: recent.supabase, companyId: COMPANY_ID, refetch: true })).toEqual({
+      snapshot: stored,
+      source: 'cached',
+    })
+    expect(profileService).not.toHaveBeenCalled()
+
+    // A missing one is asked for, and serves this request alone.
+    const none = buildSupabase(
+      { data: { org_number: '5560125790', tic_snapshot: null, tic_snapshot_fetched_at: null }, error: null },
+      undefined,
+      undefined,
+      admin,
+    )
+    expect(await ensureTicSnapshot({ supabase: none.supabase, companyId: COMPANY_ID })).toEqual({
+      snapshot: fresh,
+      source: 'fetched',
+    })
+    expect(none.updateCalls).toEqual([])
+    expect(none.sessionUpdateCalls).toEqual([])
   })
 })
 
