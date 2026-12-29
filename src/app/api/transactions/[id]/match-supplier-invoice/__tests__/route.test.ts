@@ -1430,17 +1430,20 @@ describe('POST /api/transactions/[id]/match-supplier-invoice: a deferred invoice
       ok: true,
       journalEntryId: 'je-registration',
       bookedHere: true,
-      warnings: [],
+      warnings: [{ code: 'ACCRUAL_SCHEDULE_FAILED', message_sv: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }],
     })
 
     const res = await POST(makeReq(), createMockRouteParams({ id: TX_UUID }))
     const { status, body } = await parseJsonResponse<{
       journal_entry_id: string
       registration_journal_entry_id?: string
+      warnings?: unknown
     }>(res)
 
     expect(status).toBe(200)
     expect(body.registration_journal_entry_id).toBe('je-registration')
+    // What the registration left undone is said by the match that booked it.
+    expect(body.warnings).toEqual([{ code: 'ACCRUAL_SCHEDULE_FAILED', message: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }])
     expect(vi.mocked(planRegistrationBeforeSettlement)).toHaveBeenCalledWith(
       expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
       expect.objectContaining({ id: SI_UUID }),
@@ -1452,6 +1455,29 @@ describe('POST /api/transactions/[id]/match-supplier-invoice: a deferred invoice
       lines: Array<{ account_number: string; debit_amount: number }>
     }
     expect(input.lines.find((l) => l.account_number === '2440')?.debit_amount).toBe(2390)
+  })
+
+  it('a payment refused after the registration was booked still says what the registration left undone', async () => {
+    enqueueHappyPath({
+      transaction: { amount: -2390, currency: 'SEK' },
+      invoice: { currency: 'SEK', remaining_amount: 2390 },
+    })
+    vi.mocked(planRegistrationBeforeSettlement).mockResolvedValueOnce(requiredPlan)
+    vi.mocked(bookRegistrationBeforeSettlement).mockResolvedValueOnce({
+      ok: true,
+      journalEntryId: 'je-registration',
+      bookedHere: true,
+      warnings: [{ code: 'ACCRUAL_SCHEDULE_FAILED', message_sv: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }],
+    })
+    mockCreateJournalEntry.mockRejectedValueOnce(new Error('engine down'))
+
+    const res = await POST(makeReq(), createMockRouteParams({ id: TX_UUID }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string }; warnings?: unknown }>(res)
+
+    expect(status).toBeGreaterThanOrEqual(400)
+    expect(body.error.code).toBe('MATCH_SI_JE_FAILED')
+    // The same match again finds the registration booked, so nothing says it later.
+    expect(body.warnings).toEqual([{ code: 'ACCRUAL_SCHEDULE_FAILED', message: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }])
   })
 
   it('clears what the registration will leave on 2440, off its dry run: no voucher holds it yet', async () => {

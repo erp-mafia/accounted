@@ -121,6 +121,7 @@ import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import type { ChartVatTreatments } from '@/lib/bookkeeping/vat-entries'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
+import type { OperationWarning } from '@/lib/operations/types'
 
 /**
  * The transactions row as the doors read it (`select('*')`): the fields the
@@ -209,6 +210,8 @@ export type BookSupplierBankMatchResult =
       paidAt: string | null
       /** The registration verifikat this match booked first (defer_invoice_booking), else null. */
       registrationJournalEntryId: string | null
+      /** What that registration left undone (a periodisering that could not be created). */
+      warnings: OperationWarning[]
       /** The supplier_invoice_payments row this match wrote. */
       paymentRowId: string
     }
@@ -219,6 +222,8 @@ export type BookSupplierBankMatchResult =
       details?: Record<string, unknown>
       /** Set when the route answers through errorResponse(error) rather than the code. */
       error?: unknown
+      /** What a registration this match booked first left undone: it stands, and the next match no longer books it. */
+      warnings?: OperationWarning[]
     }
 
 /**
@@ -250,6 +255,8 @@ interface MatchProgress {
   reversed: { journalEntryId: string; voucher: string | null } | null
   /** The registration verifikat booked first (defer_invoice_booking). */
   registrationJournalEntryId: string | null
+  /** What that registration left undone. */
+  registrationWarnings: OperationWarning[]
   /** This match's payment verifikat, when it posted and its cancel failed. */
   standingPaymentEntryId: string | null
   /** The claimed row could not be released from the invoice again. */
@@ -263,9 +270,11 @@ export async function bookSupplierBankMatch(
   supabase: SupabaseClient,
   args: BookSupplierBankMatchArgs,
 ): Promise<BookSupplierBankMatchResult> {
-  const progress: MatchProgress = { reversed: null, registrationJournalEntryId: null, standingPaymentEntryId: null, rowNotReleased: false }
+  const progress: MatchProgress = { reversed: null, registrationJournalEntryId: null, registrationWarnings: [], standingPaymentEntryId: null, rowNotReleased: false }
   const result = await runSupplierBankMatch(supabase, args, progress)
-  return result.ok || !progress.reversed ? result : refusedAfterStorno(result, progress.reversed, progress)
+  if (result.ok) return result
+  const refusal = progress.reversed ? refusedAfterStorno(result, progress.reversed, progress) : result
+  return progress.registrationWarnings.length > 0 ? { ...refusal, warnings: progress.registrationWarnings } : refusal
 }
 
 /**
@@ -281,7 +290,7 @@ function refusedAfterStorno(
   refusal: Extract<BookSupplierBankMatchResult, { ok: false }>,
   reversed: NonNullable<MatchProgress['reversed']>,
   progress: MatchProgress,
-): BookSupplierBankMatchResult {
+): Extract<BookSupplierBankMatchResult, { ok: false }> {
   const thrown = refusal.error !== undefined ? classifyError(refusal.error) : null
   const thrownEntry = thrown && thrown.code !== 'UNKNOWN_ERROR' ? getErrorEntry(thrown.code) : undefined
   // As errorResponse words it: an error no code names keeps the match's own code.
@@ -650,6 +659,7 @@ async function runSupplierBankMatch(
   const registration = await bookRegistrationBeforeSettlement(opCtx, registrationPlan)
   if (!registration.ok) return registration
   if (registration.bookedHere) progress.registrationJournalEntryId = registration.journalEntryId
+  progress.registrationWarnings = registration.warnings
 
   // The row's own categorization, which the person asked to replace: reversed
   // last, once nothing above can refuse. The engine releases the row (its
@@ -1032,6 +1042,7 @@ async function runSupplierBankMatch(
     settledInvoice,
     paidAt,
     registrationJournalEntryId: registration.bookedHere ? registration.journalEntryId : null,
+    warnings: registration.warnings,
     paymentRowId: recorded.id,
   }
 }
