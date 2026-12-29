@@ -46,7 +46,7 @@ import { resolveUserLabelsFromProfiles } from '@/lib/reports/behandlingshistorik
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { stopAutoRuleOnInlineCorrection, type ChainEntry } from '@/lib/bookkeeping/handlers/unlearn-on-reversal'
 import { refuseCorrectedImportVatWithoutBase, type ImportVatShapeLine } from '@/lib/bookkeeping/import-vat-base'
-import { isBankLedgerAccount } from '@/lib/core/bookkeeping/correction-bank-leg'
+import { bankLegRefusal, loadBankAnchor, type BankAnchor } from '@/lib/core/bookkeeping/inline-rattelse-bank-leg'
 import {
   assertNoOwnCorrectionFlow,
   refuseK3TransitionCorrection,
@@ -757,15 +757,15 @@ async function previewLineRattelse(
   if (importVat) return importVat
 
   // Reconciliation anchors. A reskontra side (15xx under a customer payment,
-  // 24xx under a supplier payment) must keep its net: refused here as the RPC
-  // does. A bank side may only change to the exact linked bank amount, which
-  // the RPC computes at commit; the preview flags it instead of guessing.
+  // 24xx under a supplier payment) must keep its net, and a bank side may only
+  // change to the exact linked bank amount (inline-rattelse-bank-leg.ts):
+  // refused here as the RPC does.
   const netDelta = new Map<string, number>()
   for (const l of struck) netDelta.set(l.account_number, (netDelta.get(l.account_number) ?? 0) - (l.debit_amount - l.credit_amount))
   for (const l of added) netDelta.set(l.account_number, (netDelta.get(l.account_number) ?? 0) + (l.debit_amount - l.credit_amount))
   const changedAccounts = [...netDelta.entries()].filter(([, d]) => Math.abs(roundOre(d)) >= 0.005).map(([acc]) => acc)
 
-  const anchors = await loadAnchors(supabase, companyId, entry.id)
+  const anchors = await loadAnchors(supabase, companyId, entry)
   if (!anchors) {
     ctx.log.error('failed to read reconciliation anchors for rättelse preview', new Error('anchor read failed'), { entryId })
     return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
@@ -777,9 +777,11 @@ async function previewLineRattelse(
       )
     }
   }
-  const bankAccountsChanged = anchors.bank
-    ? changedAccounts.filter((acc) => isBankLedgerAccount(acc, anchors.cashLedgerAccounts))
-    : []
+  for (const acc of changedAccounts) {
+    const onAccount = resulting.filter((l) => l.account_number === acc)
+    const bankLeg = bankLegRefusal(anchors.bank, acc, roundOre(sumSide(onAccount, 'debit_amount') - sumSide(onAccount, 'credit_amount')))
+    if (bankLeg) return refused(bankLeg)
+  }
 
   const struckDebit = sumSide(struck, 'debit_amount')
   const addedDebit = sumSide(added, 'debit_amount')
@@ -804,18 +806,10 @@ async function previewLineRattelse(
       changed_amount_sek: Math.max(struckDebit, addedDebit),
       would_seed_accounts: wouldSeed,
       anchored_to: {
-        bank_transaction: anchors.bank,
+        bank_transaction: anchors.bank.linked,
         customer_payment: anchors.customerPayment,
         supplier_payment: anchors.supplierPayment,
       },
-      ...(bankAccountsChanged.length > 0
-        ? {
-            bank_anchor_check: {
-              accounts: bankAccountsChanged,
-              note: 'The verifikat is linked to a bank transaction: at commit the net on these accounts must equal the linked bank amount, or the rättelse is refused and storno is the path.',
-            },
-          }
-        : {}),
       will: `strike ${struck.length} line(s) and add ${added.length} line(s) inside the same verifikat, logging the struck originals with who and when (BFL 5 kap 5 §); no new verifikat, no voucher number`,
     },
   }
@@ -893,28 +887,19 @@ async function k3TransitionRefusal(
 async function loadAnchors(
   supabase: SupabaseClient,
   companyId: string,
-  entryId: string,
-): Promise<{ bank: boolean; customerPayment: boolean; supplierPayment: boolean; cashLedgerAccounts: string[] } | null> {
-  const [tx, links, invoicePayments, supplierPayments] = await Promise.all([
-    supabase.from('transactions').select('id').eq('company_id', companyId).eq('journal_entry_id', entryId).limit(1),
-    supabase.from('transaction_voucher_links').select('id').eq('company_id', companyId).eq('journal_entry_id', entryId).limit(1),
-    supabase.from('invoice_payments').select('id').eq('journal_entry_id', entryId).limit(1),
-    supabase.from('supplier_invoice_payments').select('id').eq('journal_entry_id', entryId).limit(1),
+  entry: PostedEntryRow,
+): Promise<{ bank: BankAnchor; customerPayment: boolean; supplierPayment: boolean } | null> {
+  const [bank, invoicePayments, supplierPayments] = await Promise.all([
+    loadBankAnchor(supabase, companyId, entry),
+    supabase.from('invoice_payments').select('id').eq('journal_entry_id', entry.id).limit(1),
+    supabase.from('supplier_invoice_payments').select('id').eq('journal_entry_id', entry.id).limit(1),
   ])
   // A failed read is not "no anchor": null, and the preview refuses.
-  if (tx.error || links.error || invoicePayments.error || supplierPayments.error) return null
-  const bank = (tx.data ?? []).length > 0 || (links.data ?? []).length > 0
-  let cashLedgerAccounts: string[] = []
-  if (bank) {
-    const { data, error } = await supabase.from('cash_accounts').select('ledger_account').eq('company_id', companyId)
-    if (error) return null
-    cashLedgerAccounts = (data ?? []).map((r) => r.ledger_account as string).filter(Boolean)
-  }
+  if (!bank || invoicePayments.error || supplierPayments.error) return null
   return {
     bank,
     customerPayment: (invoicePayments.data ?? []).length > 0,
     supplierPayment: (supplierPayments.data ?? []).length > 0,
-    cashLedgerAccounts,
   }
 }
 
