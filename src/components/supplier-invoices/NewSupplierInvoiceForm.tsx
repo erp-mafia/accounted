@@ -107,7 +107,7 @@ import { VatRateCell, RcRateSelect, RegistrationRateSelect, AmountCell } from '@
 import { PurchaseRegistrationField } from '@/components/supplier-invoices/PurchaseRegistrationField'
 import { useSupplierInvoiceData } from '@/components/supplier-invoices/use-supplier-invoice-data'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
-import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
+import { prefillInvoiceRate } from '@/components/supplier-invoices/invoice-rate-prefill'
 import { isInvoiceTypeEnabled } from '@/lib/invoices/invoice-type-toggles'
 import { accountAfterInvoiceWords, ownRowAccrual, useInboxPrefill, type InboxItemData } from '@/components/supplier-invoices/use-inbox-prefill'
 import { accrualFrameworkOf, accrualThresholdSek } from '@/components/bookkeeping/accrual-k2-hint'
@@ -1103,28 +1103,20 @@ export default function NewSupplierInvoiceForm({
       return
     }
     if (lastFxCurrencyRef.current !== watchedCurrency) {
-      // Currency switched: drop the previous currency's manual-edit flag.
+      // Currency switched: drop the previous currency's rate and manual-edit flag.
+      setValue('exchange_rate', '')
       userTouchedRateRef.current = false
       lastFxCurrencyRef.current = watchedCurrency
     }
     if (userTouchedRateRef.current) return
     let cancelled = false
-    ;(async () => {
-      try {
-        const url = `/api/currency/rate?currency=${watchedCurrency}${
-          watchedInvoiceDate ? `&date=${invoiceRateDay({ invoice_date: watchedInvoiceDate })}` : ''
-        }`
-        const res = await fetch(url)
-        if (!res.ok) return
-        const { data } = await res.json()
-        if (cancelled || !data?.rate) return
-        // Don't clobber a value the user typed while we were fetching.
-        if (userTouchedRateRef.current) return
-        setValue('exchange_rate', String(Math.round(data.rate * 10000) / 10000))
-      } catch {
-        // Non-critical: user can type the rate manually.
-      }
-    })()
+    void prefillInvoiceRate({
+      currency: watchedCurrency,
+      invoiceDate: watchedInvoiceDate,
+      setRate: (rate) => setValue('exchange_rate', rate),
+      // Don't clobber a value the user typed while we were fetching.
+      stopped: () => cancelled || userTouchedRateRef.current,
+    })
     return () => { cancelled = true }
   }, [watchedCurrency, watchedInvoiceDate, setValue])
 
