@@ -35,6 +35,18 @@ vi.mock('../gl-balance', async (importOriginal) => ({
   findOpeningBalanceFloor: (...args: unknown[]) => findOpeningBalanceFloorMock(...args),
 }))
 
+// The balance sheet opens on what the floor finds: the same figure as the
+// lines from the floor to the snapshot.
+const balanceSheetAgrees = async () => {
+  await Promise.resolve()
+  const { calls, results } = sumAccountBalanceMock.mock
+  return results[calls.findLastIndex((c) => (c[3] as { cutoffDate?: string }).cutoffDate !== undefined)].value
+}
+vi.mock('@/lib/bookkeeping/account-balance', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/account-balance')>()),
+  balanceSheetBalanceAt: () => balanceSheetAgrees(),
+}))
+
 const loadImportedStornoPairsMock = vi.fn()
 vi.mock('@/lib/skatteverket/skattekonto-cancelled-entries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/skatteverket/skattekonto-cancelled-entries')>()),
