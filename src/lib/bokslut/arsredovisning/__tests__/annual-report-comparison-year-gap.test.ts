@@ -34,7 +34,10 @@ const RENDER_TIMEOUT = 60_000
 
 /** `emptied`: a year whose figures are in an imported SIE balance file, with nothing booked in it. */
 async function report(framework: 'k2' | 'k3', emptied?: string): Promise<CanonicalAnnualReport> {
-  const tables = withoutBooks(reportBooks('aktiebolag'), emptied)
+  return reportOf(withoutBooks(reportBooks('aktiebolag'), emptied), framework)
+}
+
+async function reportOf(tables: ReturnType<typeof reportBooks>, framework: 'k2' | 'k3'): Promise<CanonicalAnnualReport> {
   const db = createLedgerFakeDb({
     companyId: BOOKS_COMPANY_ID,
     tables: { ...tables, companies: tables.companies.map((company) => ({ ...company, accounting_framework: framework })) },
@@ -140,4 +143,41 @@ describe('a year whose books cannot be read', () => {
     expect(held(read)).toEqual([])
     expect(held(model)).toEqual([says])
   }, RENDER_TIMEOUT)
+
+  it.each(['books', 'SIE balance file'])('its opening is not known (%s): it is not called the first year, and a year stated before it stays', async (source) => {
+    const tables = reportBooks('aktiebolag')
+    tables.fiscal_periods = tables.fiscal_periods
+      .filter((year) => year.id !== 'fp-2023')
+      .map((year) => (year.id === 'fp-2024' ? { ...year, name: 'Första räkenskapsåret 2024', previous_period_id: null } : year))
+    const stated = { period_start: '2023-01-01', net_revenue: 100_000, result_after_financial: 5_000, soliditet_pct: 40 }
+    tables.arsredovisning_narratives[0].flerarsoversikt_years = { '2023-12-31': stated }
+    if (source === 'books') unreadable.periodId = 'fp-2024'
+    else unreadable.filePeriodId = 'fp-2024'
+
+    const model = await reportOf(tables, 'k2')
+    expect(model.overview_years?.missing[0]?.stated).toMatchObject(stated)
+    expect(model.overview_years?.unplaced).toEqual([])
+    expect(model.eligibility.size_classification).toBe('unknown')
+  })
+
+  it('what the year before it closed on is not known either, never 0 kr under the size limits', async () => {
+    const tables = reportBooks('aktiebolag')
+    tables.journal_entries = tables.journal_entries.filter(
+      (entry) => entry.fiscal_period_id !== 'fp-2023' || entry.source_type === 'opening_balance',
+    )
+    tables.arsredovisning_narratives.push({ company_id: BOOKS_COMPANY_ID, fiscal_period_id: 'fp-2023', medelantal_anstallda_override: 0 })
+    unreadable.filePeriodId = 'fp-2024'
+
+    expect((await reportOf(tables, 'k2')).eligibility.size_classification).toBe('unknown')
+  })
+
+  it('says of stated comparison figures that they cannot be printed', async () => {
+    const tables = withoutBooks(reportBooks('aktiebolag'), 'fp-2024')
+    tables.arsredovisning_narratives[0].comparison_figures = { Nettoomsattning: 900_000 }
+    unreadable.filePeriodId = 'fp-2024'
+
+    expect(held(await reportOf(tables, 'k2'))).toEqual([
+      'Den importerade SIE-filen för räkenskapsåret 2024 (saldon.se) kunde inte läsas, så jämförelsetalen som angetts för det kan inte skrivas ut. Försök igen, och kontakta supporten om felet kvarstår.',
+    ])
+  })
 })

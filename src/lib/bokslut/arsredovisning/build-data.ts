@@ -546,8 +546,11 @@ export async function buildArsredovisningReport(
         )
       }
     } else {
+      const missing = statesComparison
+        ? 'jämförelsetalen som angetts för det kan inte skrivas ut'
+        : 'årets jämförelsesiffror kan inte tas fram'
       statementErrors.push(
-        `Den importerade SIE-filen för räkenskapsåret ${name} (${year.filename}) kunde inte läsas, så årets jämförelsesiffror kan inte tas fram. Försök igen, och kontakta supporten om felet kvarstår.`,
+        `Den importerade SIE-filen för räkenskapsåret ${name} (${year.filename}) kunde inte läsas, så ${missing}. Försök igen, och kontakta supporten om felet kvarstår.`,
       )
     }
   }
@@ -691,7 +694,7 @@ export async function buildArsredovisningReport(
   }
 
   // The size class is judged on the two years before this one (eligibility.ts).
-  const previousRows = (previousTb?.full ?? []) as TrialBalanceRow[]
+  const previousRows = previousTb ? (previousTb.full as TrialBalanceRow[]) : null
   let previousIsFirst = false
   const size: AnnualReportSizeMetrics = {
     previous: prevPeriodRow && sizeYear(prevPeriodRow, {
@@ -717,7 +720,7 @@ export async function buildArsredovisningReport(
       }),
       total: totals.tillgangar.current,
       sales: rr.Nettoomsattning.current,
-      closedOn: () => ownOpeningTotal(prevPeriodRow, previousRows, legalForm),
+      closedOn: previousRows && (() => ownOpeningTotal(prevPeriodRow, previousRows, legalForm)),
     })
   } else if (prevPeriodRow && prevPeriodRow === sortedPeriods[0]) {
     const { previous_year_framework: reportBefore } = await getAnnualReportProfile(supabase, companyId, prevPeriodRow.id)
@@ -849,7 +852,7 @@ export async function buildArsredovisningReport(
         has_figures: gap === null || gap === 'unreadable',
         first: year.id === prevPeriodRow?.id
           ? previousIsFirst
-          : isFirstYear(year, null, (tbPairs.get(year.id)?.full ?? []) as TrialBalanceRow[]),
+          : isFirstYear(year, null, (tbPairs.get(year.id)?.full as TrialBalanceRow[] | undefined) ?? null),
       }
     })
   const missingYears = missingOverviewYears(period, recordedYears, statedOverviewYears)
@@ -1358,7 +1361,8 @@ interface PeriodRow {
  * kr would put it under every limit. What a year with only its ingående balans
  * closed on is read from the year after it. With nobody employed, and nothing
  * that says it closed on another total than it opened on, nothing happened in
- * it; otherwise its bookkeeping is somewhere else.
+ * it; otherwise its bookkeeping is somewhere else, and while the year after it
+ * cannot be read nobody knows which.
  */
 function sizeYear(
   year: PeriodRow,
@@ -1367,12 +1371,13 @@ function sizeYear(
     medelantal: YearMedelantal | null
     total: number | null
     sales: number | null
-    closedOn: () => number | null
+    /** Null when the year after it could not be read. */
+    closedOn: (() => number | null) | null
   },
 ): AnnualReportMetricsYear {
   const employees = medelantal?.figure ?? null
-  const closing = gap === 'opening_balances' ? closedOn() : null
-  const known = !gap || (gap === 'opening_balances' && employees === 0 && (closing ?? total) === total)
+  const closing = gap === 'opening_balances' && closedOn ? closedOn() : null
+  const known = !gap || (gap === 'opening_balances' && closedOn !== null && employees === 0 && (closing ?? total) === total)
   const sold = known ? sales : null
   return {
     name: year.name,
@@ -1421,14 +1426,16 @@ const BEFORE_THE_FIRST_YEAR: AnnualReportMetricsYear = {
  * start on another day than the first of a month, which only a first year has
  * (BFL 3 kap. 1 and 3 §§). No year that opens on an earlier result or a debt
  * is: all that can come before the first is the capital paid in (BAS 2080-2089,
- * aktieägartillskott on 2093 and överkurs on 2097).
+ * aktieägartillskott on 2093 and överkurs on 2097). What a year that could
+ * not be read (`rows` null) opens on is not known, so it is not called the first.
  */
 function isFirstYear(
   year: PeriodRow,
   reportBefore: AnnualReportProfile['previous_year_framework'],
-  rows: readonly TrialBalanceRow[],
+  rows: readonly TrialBalanceRow[] | null,
 ): boolean {
   return (
+    rows !== null &&
     (isDeclaredFirstFiscalYearName(year.name) || reportBefore === 'none' || !year.period_start.endsWith('-01'))
     && !opensOnEarlierYear(rows)
   )
