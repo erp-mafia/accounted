@@ -332,7 +332,7 @@ async function buildCreditNotePreview(params: {
   const nowIso = new Date().toISOString()
   // The credit page sends its reason as the note.
   const reason = optionalTrimmed(input.notes)
-  let fields: ReturnType<typeof partialCreditNoteFields> = buildCreditNoteFields(original, { originalReference, reason, today: params.today })
+  let fields: ReturnType<typeof buildCreditNoteFields> & { credited_ore_rounding?: number } = buildCreditNoteFields(original, { originalReference, reason, today: params.today })
   let invoiceNumber = creditNoteNumber(originalReference)
   let creditRows = [...(original.items ?? [])]
     .sort((a, b) => a.sort_order - b.sort_order)
