@@ -15727,6 +15727,8 @@
     "validation_quantity_positive": "Antalet måste vara större än 0",
     "validation_received_date_required": "Ankomstdatum krävs",
     "from_inbox_note": "Ifylld från underlaget i Inkorgen. Kontrollera kunden och uppgifterna mot dokumentet.",
+    "from_inbox_note_only_customer": "Ifylld från underlaget i Inkorgen. Kunden är förvald, eftersom alla självfakturor hittills kommer från den. Kontrollera kunden och uppgifterna mot dokumentet.",
+    "from_inbox_note_only_customer_other_name": "Ifylld från underlaget i Inkorgen. Kunden är förvald, eftersom alla självfakturor hittills kommer från den. I dokumentet står {name}: kontrollera att det är samma kund, och uppgifterna mot dokumentet.",
     "from_inbox_note_pick_customer": "Ifylld från underlaget i Inkorgen. Välj kunden som utfärdade självfakturan och kontrollera uppgifterna mot dokumentet.",
     "from_inbox_open_document": "Visa underlaget",
     "inbox_link_failed_title": "Underlaget kom inte med",
