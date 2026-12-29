@@ -22,7 +22,7 @@ vi.mock('../sie-continuity', async (load) => ({
 
 import { diagnoseOpeningBalanceContinuity } from '../sie-continuity'
 import { previewSIEJob } from '../sie-job-preview'
-import { sieAdmissionRefusalError, type SIEJobOptions } from '../sie-jobs'
+import { sieAdmissionRefusalError, submitSIEJob, type SIEJobOptions } from '../sie-jobs'
 import { parseSIEFile } from '../sie-parser'
 import type { SIEPreparedEntry } from '../sie-job-contract'
 import type { SIEAppendVerdict } from '../sie-append'
@@ -263,37 +263,76 @@ describe('previewSIEJob: the file\'s opening balance', () => {
 })
 
 describe('previewSIEJob: the company lock date', () => {
-  const behindLock = expect.stringContaining('låst t.o.m. 2026-03-31')
+  const refused = (config: Books, options: Partial<SIEJobOptions> = {}, content?: string) =>
+    books(config).preview({ ...OPTIONS, ...options }, content).then(() => null, (e: { code?: string; message: string; details?: unknown }) => e)
 
-  it('warns that it stops the opening balance, dated the year\'s first day, before the first voucher', async () => {
-    const stopsOpening = expect.stringContaining('låst t.o.m. 2026-01-31, och filens ingående balans bokförs 2026-01-01')
-    const warnings = async (config: Books, options: Partial<SIEJobOptions> = {}) =>
-      (await books({ lockedThrough: '2026-01-31', ...config }).preview({ ...OPTIONS, ...options }, OPENING)).validation.warnings
-    expect(await warnings({})).toContainEqual(stopsOpening)
-    expect(await warnings({}, { importTransactions: false })).toContainEqual(stopsOpening)
+  it('refuses an opening balance behind it, dated the year\'s first day, before the first voucher', async () => {
+    const stopsOpening = {
+      code: 'SIE_IMPORT_PERIOD_LOCKED',
+      message: expect.stringContaining('låst t.o.m. 2026-01-31, och filens ingående balans bokförs 2026-01-01'),
+      details: { locked_through: '2026-01-31', opening_balance_date: '2026-01-01' },
+    }
+    const opening = (config: Books = {}, options: Partial<SIEJobOptions> = {}) => refused({ lockedThrough: '2026-01-31', ...config }, options, OPENING)
+    expect(await opening()).toMatchObject(stopsOpening)
+    expect(await opening({}, { importTransactions: false })).toMatchObject(stopsOpening)
     // Not one the import does not book.
-    expect((await warnings({}, { importOpeningBalances: false })).join()).not.toContain('låst')
-    expect((await warnings({ earlierBooks: true })).join()).not.toContain('låst')
+    expect(await opening({}, { importOpeningBalances: false })).toBeNull()
+    expect(await opening({ earlierBooks: true })).toBeNull()
+    // But the vouchers of a year whose opening balance stays out.
+    expect(await opening({ earlierBooks: true, lockedThrough: '2026-12-31' }))
+      .toMatchObject({ code: 'SIE_IMPORT_PERIOD_LOCKED', message: expect.stringContaining('filens första verifikation är daterad') })
   })
 
-  it('says nothing for a voucher without amounts behind it, which the import leaves out', async () => {
+  it('lets through a voucher without amounts behind it, which the import leaves out', async () => {
     const content = [...HEAD, ...ver('1', '20260105', '0.00'), '#VER A 2 20260106 "Tom"', '{', '}', ...ver('3', '20260304', '100.00')].join('\n')
-    const { validation } = await books({ lockedThrough: '2026-01-31' }).preview(OPTIONS, content)
-    expect(validation.warnings.join()).not.toContain('låst')
+    expect(await refused({ lockedThrough: '2026-01-31' }, {}, content)).toBeNull()
   })
 
-  it('warns that an import with a voucher behind it cannot be completed', async () => {
-    expect((await books({ lockedThrough: '2026-03-31' }).preview()).validation.warnings).toContainEqual(behindLock)
+  it('refuses an import with a voucher behind it, naming both dates', async () => {
+    expect(await refused({ lockedThrough: '2026-03-31' })).toMatchObject({
+      code: 'SIE_IMPORT_PERIOD_LOCKED',
+      message: expect.stringContaining('låst t.o.m. 2026-03-31, och filens första verifikation är daterad 2026-03-04. Ingenting har importerats.'),
+      details: { locked_through: '2026-03-31', first_voucher_date: '2026-03-04' },
+    })
   })
 
-  it('says nothing about one before the file\'s first voucher, or without its vouchers', async () => {
-    expect((await books({ lockedThrough: '2026-03-03' }).preview()).validation.warnings.join()).not.toContain('låst')
-    const { warnings } = (await books({ lockedThrough: '2026-03-31' }).preview({ ...OPTIONS, importTransactions: false })).validation
-    expect(warnings).not.toContainEqual(behindLock)
+  it('lets through one before the file\'s first voucher, or a file imported without its vouchers', async () => {
+    expect(await refused({ lockedThrough: '2026-03-03' })).toBeNull()
+    expect(await refused({ lockedThrough: '2026-03-31' }, { importTransactions: false })).toBeNull()
   })
 
   it('refuses an append behind it, as its plan does', async () => {
     await expect(books({ lockedThrough: '2026-03-31' }).preview(APPEND)).rejects.toMatchObject({ code: 'SIE_IMPORT_PERIOD_LOCKED' })
+  })
+})
+
+describe('submitSIEJob: the company lock date', () => {
+  const submit = (config: Books, options: Partial<SIEJobOptions> = {}, content = FILE) => {
+    const b = books(config)
+    return { ...b, sent: submitSIEJob(b.client, 'company-1', 'user-1', content, mappings, { ...OPTIONS, ...options }).catch((e: unknown) => e) }
+  }
+
+  it('refuses as the dry run does, before the file is archived, the year created or a job started', async () => {
+    const { sent, calls } = submit({ lockedThrough: '2026-03-31' })
+    expect(await sent).toMatchObject({
+      code: 'SIE_IMPORT_PERIOD_LOCKED', details: { locked_through: '2026-03-31', first_voucher_date: '2026-03-04' },
+    })
+    expect(calls.filter((c) => WRITES.includes(c.method))).toEqual([])
+    expect(calls.filter((c) => c.method === 'rpc').map((c) => c.table)).toEqual(['rpc:sie_import_admission_refusal'])
+  })
+
+  // The double has no storage, so a submission that goes on stops at archiving.
+  it.each([
+    ['a file sent again while its import runs', { admission: UNFINISHED }],
+    ['a year that is already imported', { admission: { reason: 'existing_import', import_id: 'imp-1' } }],
+  ] as Array<[string, Books]>)('leaves %s to the job\'s own answer', async (_what, config) => {
+    const { sent } = submit({ lockedThrough: '2026-03-31', ...config })
+    expect(await sent).toBeInstanceOf(TypeError)
+  })
+
+  it('leaves a replacement to its RPC, which checks the lock for the undo as well', async () => {
+    const { sent } = submit({ lockedThrough: '2026-03-31' }, { onExistingPeriod: 'replace', supersedesImportId: '11111111-1111-4111-8111-111111111111' }, OPENING)
+    expect(await sent).toBeInstanceOf(TypeError)
   })
 })
 

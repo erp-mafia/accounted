@@ -7230,7 +7230,7 @@ const BANK_FILE: Record<string, StructuredErrorEntry> = {
     message_sv:
       'Räkenskapsåret eller bokföringens låsdatum täcker datum som importen behöver bokföra på. Lås upp under Inställningar > Bokföring och försök igen.',
     message_en:
-      'The fiscal year, or the company lock date, covers dates this SIE run must write: stornos are dated like the vouchers they reverse. Unlock under Settings > Bookkeeping, then retry.',
+      'The fiscal year, or the company lock date, covers dates this SIE run must write: imported vouchers keep their dates, and stornos are dated like the vouchers they reverse. Unlock under Settings > Bookkeeping, then retry.',
     retryable: false,
     remediation: {
       description:
