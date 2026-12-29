@@ -1,7 +1,7 @@
 ---
 name: payroll
 description: Run monthly Swedish payroll and prepare AGI. Use when the user says "lon", "loner", "lonekorning", "payroll", "arbetsgivardeklaration", "AGI", "arbetsgivaravgifter", or asks about salary bookings, formaner, or sick pay in a payroll context.
-argument-hint: [month]
+argument-hint: "[month]"
 ---
 
 # Payroll
