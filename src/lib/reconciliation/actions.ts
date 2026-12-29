@@ -3,6 +3,7 @@ import { eventBus } from '@/lib/events/bus'
 import { createLogger } from '@/lib/logger'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { dbError } from '@/lib/errors/db-error'
+import { isTransientFailure } from '@/lib/errors/get-structured-error'
 import { toError } from '@/lib/errors/to-error'
 import { thrownRefusal } from '@/lib/pending-operations/thrown-refusal'
 import { isUuid } from '@/lib/invariants/uuid'
@@ -120,6 +121,8 @@ export type PairSkipCode =
    * row is its own affärshändelse: book it, or unlink the other row first.
    */
   | 'VOUCHER_BANK_LEG_CONSUMED'
+  /** The database did not answer in time or was busy: the same pair can be sent again. */
+  | 'TRANSIENT_ERROR'
   | 'UNKNOWN'
 
 export interface AppliedLink {
@@ -201,9 +204,11 @@ function skipCodeFor(err: unknown): { code: PairSkipCode; message: string; linke
       ...(err.linkedRowIds && err.linkedRowIds.length > 0 ? { linked_external_ids: err.linkedRowIds } : {}),
     }
   }
-  // A call that failed, no refusal of the pair: its own text is for the log.
+  // A call that failed, no refusal of the pair: its own text is for the log,
+  // so what that text says of a retry goes in the code.
   log.error('reconciliation pair skipped on a failed call', toError(err))
-  return { code: 'UNKNOWN', message: thrownRefusal(err).error }
+  const transient = isTransientFailure(err, err instanceof Error ? err.message : String(err))
+  return { code: transient ? 'TRANSIENT_ERROR' : 'UNKNOWN', message: thrownRefusal(err).error }
 }
 
 /**

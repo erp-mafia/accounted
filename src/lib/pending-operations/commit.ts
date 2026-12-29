@@ -7319,6 +7319,11 @@ async function commitReconciliationMatch(
     log.error('reconciliation pairs skipped on a failed call', { pendingOperationId: committingOperationId(), companyId, accountKey, failed })
   }
   if (result.applied.length + settled.length === 0) {
+    // Nothing is linked, and only because the database did not answer: the
+    // same approval can be given again.
+    if (result.skipped.length > 0 && result.skipped.every((pair) => pair.code === 'TRANSIENT_ERROR')) {
+      return readFailureKeepsPending(new Error(result.skipped[0].message), companyId, 'reconciliation_match')
+    }
     return {
       error: nothingLinked(result.skipped),
       errorCode: result.skipped[0]?.code,

@@ -114,6 +114,14 @@ describe('PATCH /skattekonto/transaktioner/:id/ignore', () => {
     expect(res.status).toBe(409)
   })
 
+  it("answers a failed write in our words, never in the database's", async () => {
+    enqueue({ data: { id: ROW_ID, journal_entry_id: null, is_ignored: false } })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const res = await findRoute().handler(makeRequest({ is_ignored: true }), makeContext())
+    expect(res.status).toBe(500)
+    expect((await res.json()).error).toBe('Kunde inte uppdatera skattekonto-transaktionen.')
+  })
+
   it('unignores a row without the journal_entry_id guard', async () => {
     enqueue({ data: { id: ROW_ID, journal_entry_id: null, is_ignored: true } })
     enqueue({ data: [{ id: ROW_ID }] })

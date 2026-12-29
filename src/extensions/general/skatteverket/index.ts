@@ -78,6 +78,7 @@ import { errorResponseFromCode, extractBookkeepingDetails, isTransientFailure } 
 import { toError } from '@/lib/errors/to-error'
 import { dbError } from '@/lib/errors/db-error'
 import { userFacingFailure } from '@/lib/errors/get-error-message'
+import { withoutDatabaseText } from '@/lib/pending-operations/thrown-refusal'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { currentSkvEnvironment, hasOmbudReadAccess, resolveReadAuth, resolveUserReadAuth } from './lib/resolve-auth'
 import { probeCompanyGrants } from './lib/grant-probe'
@@ -243,7 +244,8 @@ const SKV_UNEXPECTED_FAILURE_MESSAGE =
  */
 function skvUnexpectedFailureMessage(err: unknown): string {
   if (isTimeoutError(err)) return skvUnavailableAnswer().messageSv
-  return userFacingFailure(err, SKV_UNEXPECTED_FAILURE_MESSAGE)
+  // A Swedish label in front of the database's words does not make them ours.
+  return withoutDatabaseText({ error: userFacingFailure(err, SKV_UNEXPECTED_FAILURE_MESSAGE) }).error
 }
 
 /**
@@ -3615,7 +3617,7 @@ export const skatteverketExtension: Extension = {
         try {
           await setSkattekontoRowIgnored(ctx.supabase, ctx.companyId, id, isIgnored)
         } catch (err) {
-          if (!(err instanceof SkattekontoLinkError)) throw err
+          if (!(err instanceof SkattekontoLinkError)) return handleSkvError(err)
           const status = err.code === 'TRANSACTION_NOT_FOUND' ? 404 : err.code === 'ALREADY_BOOKED' ? 409 : 500
           return NextResponse.json({ error: err.message }, { status })
         }
