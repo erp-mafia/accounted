@@ -453,6 +453,7 @@ import {
 import { fetchRetagLockFacts, retagBlockOf } from '@/lib/dimensions/retag-lock'
 import { createCustomer, updateCustomer } from '@/lib/customers/customer-commands'
 import { UpdateInvoiceParamsSchema } from '@/lib/pending-operations/schemas/update-invoice'
+import { invoiceDesignName } from '@/lib/invoices/invoice-designs'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
 import { isRegisteredFromBooks } from '@/lib/bookkeeping/registered-from-books'
 import { registrationVoucherLabel } from '@/lib/invoices/register-booked-rules'
@@ -12690,6 +12691,7 @@ export const tools: McpTool[] = [
         notes: { type: 'string' },
         payment_link_url: { type: 'string', description: 'https pay link in email and PDF' },
         qr_mode: { type: 'string', enum: [...INVOICE_QR_MODES], description: 'PDF payment QR' },
+        invoice_design_id: { type: 'string', description: 'gnubok_list_invoice_designs' },
         // The invoice's own VAT treatment, as on POST /v1 invoices: the
         // shared builder judges it (resolveInvoiceVatRules) and refuses what
         // the customer and the destination do not support.
@@ -12898,6 +12900,7 @@ export const tools: McpTool[] = [
         notes: (args.notes as string) || null,
         payment_link_url: paymentLinkUrl,
         ...(qrMode ? { qr_mode: qrMode } : {}),
+        ...(args.invoice_design_id ? { invoice_design_id: args.invoice_design_id } : {}),
         // Only when sent: absent lets the customer decide, as on POST /v1.
         ...(args.vat_treatment !== undefined ? { vat_treatment: args.vat_treatment } : {}),
         ...(args.delivery_country !== undefined ? { delivery_country: args.delivery_country } : {}),
@@ -12922,6 +12925,8 @@ export const tools: McpTool[] = [
       const { invoiceFields, items: builtItems } = staged.build
       // Who shares the deduction and what each one gets, numbers masked.
       const sharedBy = shownDeductionBuyers(invoiceFields, builtItems)
+      // The look it prints in, by name: the builder has refused another company's.
+      const designName = await invoiceDesignName(supabase, companyId, args.invoice_design_id as string | undefined)
       // Why the treatment is what it is (#2749, #2558): the builder's
       // explanation, staged structured (preview.vat_warnings, for the approval
       // card and the agent) and folded into the tool message as a WARNING
@@ -12971,6 +12976,7 @@ export const tools: McpTool[] = [
             : {}),
           // Sold under a VAT registration abroad: the number it prints.
           ...carriedRegistration(invoiceFields),
+          ...(designName ? { invoice_design_name: designName } : {}),
           invoice_date: invoiceDate,
           due_date: dueDate,
           document_type: documentType,
@@ -29206,22 +29212,23 @@ export const tools: McpTool[] = [
     name: 'gnubok_update_invoice',
     keywords: ['ändra faktura', 'kundfaktura', 'faktura'],
     title: 'Update Draft Invoice',
-    description: 'Stage an edit to a DRAFT invoice (no verifikat, not self-billed, not a credit note; else gnubok_credit_invoice): header and/or items (FULL REPLACE: read them first with gnubok_get_invoice via gnubok_call_tool).',
+    description: 'Stage edits to a DRAFT invoice (no verifikat, not self-billed or a credit note; else gnubok_credit_invoice): header and/or items (FULL REPLACE: first gnubok_get_invoice via gnubok_call_tool).',
     outputSchema: STAGED_OPERATION_SCHEMA,
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        invoice_id: { type: 'string', description: 'Draft invoice UUID (gnubok_list_invoices).' },
+        invoice_id: { type: 'string', description: 'gnubok_list_invoices' },
         notes: { type: 'string' },
         invoice_date: { type: 'string', description: 'YYYY-MM-DD' },
-        due_date: { type: 'string', description: 'YYYY-MM-DD' },
-        delivery_date: { type: ['string', 'null'], description: 'YYYY-MM-DD; null clears.' },
+        due_date: { type: 'string' },
+        delivery_date: { type: ['string', 'null'], description: 'null clears.' },
         your_reference: { type: 'string' },
         our_reference: { type: 'string' },
         invoice_marking: { type: 'string', description: 'As on gnubok_create_invoice' },
         delivery_address: { type: ['object', 'null'], description: 'As on gnubok_create_invoice; null clears.' },
-        qr_mode: { type: ['string', 'null'], enum: [...INVOICE_QR_MODES, null], description: 'null = company default' },
+        qr_mode: { type: ['string', 'null'], enum: [...INVOICE_QR_MODES, null], description: 'null = default' },
+        invoice_design_id: { type: ['string', 'null'], description: 'null = standard' },
         deduction_buyers: {
           type: 'array',
           items: { type: 'object' },
@@ -29242,16 +29249,16 @@ export const tools: McpTool[] = [
               vat_rate: { type: 'number', description: '0-100' },
               article_id: {
                 type: 'string',
-                description: 'Article UUID (gnubok_list_articles); fills what the line omits, vat_rate if VAT rules allow.',
+                description: 'gnubok_list_articles; fills what the line omits, vat_rate if VAT rules allow.',
               },
               line_type: {
                 type: 'string',
                 enum: ['product', 'text'],
-                description: 'text = free-text row: no amounts, never books.',
+                description: 'text = no amounts, never books',
               },
               revenue_account: {
                 type: ['string', 'null'],
-                description: 'BAS class 1-3 posting override; null books by VAT treatment.',
+                description: 'Class 1-3 posting override; null = by VAT',
               },
               deduction_type: { type: ['string', 'null'], description: 'rot, rut or gron_teknik' },
               labor_hours: { type: ['number', 'null'] },
@@ -29275,7 +29282,7 @@ export const tools: McpTool[] = [
         default_dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
-          description: 'As on gnubok_create_invoice; replaces the bag, {} clears.',
+          description: 'As on gnubok_create_invoice; replaces all, {} clears.',
         },
         dry_run: STAGING_ARGS_PROPERTIES.dry_run,
         idempotency_key: STAGING_ARGS_PROPERTIES.idempotency_key,
@@ -29317,7 +29324,7 @@ export const tools: McpTool[] = [
       }
 
       const headerChanges: Record<string, unknown> = {}
-      for (const key of ['notes', 'invoice_date', 'due_date', 'delivery_date', 'your_reference', 'our_reference', 'invoice_marking']) {
+      for (const key of ['notes', 'invoice_date', 'due_date', 'delivery_date', 'your_reference', 'our_reference', 'invoice_marking', 'invoice_design_id']) {
         if (args[key] !== undefined) headerChanges[key] = args[key]
       }
       if (args.delivery_address !== undefined) headerChanges.delivery_address = parseDeliveryAddressArg(args.delivery_address)
@@ -29366,6 +29373,13 @@ export const tools: McpTool[] = [
           `${invoice.is_self_billed ? ', self-billed' : ''}${invoice.credited_invoice_id ? ', credit note' : ''}). ` +
           `Sent, paid, or booked invoices are immutable: use gnubok_credit_invoice instead.`
         )
+      }
+
+      // A design the company does not have is refused here, while the agent
+      // can still correct it, not when a person approves.
+      const designName = await invoiceDesignName(supabase, companyId, args.invoice_design_id as string | null | undefined)
+      if (designName === undefined) {
+        throw codedRefusal('INVOICE_DESIGN_NOT_FOUND', 'The company has no such invoice design. List them with gnubok_list_invoice_designs, or send null for the standard look.')
       }
 
       const currency = ((invoice.currency as string) || 'SEK') as Currency
@@ -29699,6 +29713,7 @@ export const tools: McpTool[] = [
           ...(isQuote ? { document_type: 'quote', quote_status: invoice.quote_status ?? null } : {}),
           currency,
           changes: shownChanges,
+          ...(args.invoice_design_id !== undefined ? { invoice_design_name: designName } : {}),
           ...(editedBuyers.length > 0 ? { deduction_buyers: editedBuyers } : {}),
           ...(editedDeduction !== undefined ? { deduction_total: editedDeduction } : {}),
           ...(stagedItems
