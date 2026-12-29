@@ -100,6 +100,16 @@ describe('formation setup and the company register', () => {
     expect(mocks.createCompanyCore).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['a number that is not one', { orgNumber: '1234567890' }],
+    ['a registration date still to come', { registrationDate: '2026-12-24' }],
+  ])('refuses %s without asking the register', async (_label, input) => {
+    await expect(setUp(input)).rejects.toMatchObject({ code: 'FORMATION_ORG_NUMBER_MISMATCH' })
+
+    expect(mocks.registryAnswer).not.toHaveBeenCalled()
+    expect(mocks.createCompanyCore).not.toHaveBeenCalled()
+  })
+
   it('asks no second time when the door has asked the register itself', async () => {
     await expect(setUp({ lookup: { companyName: 'Testbolaget Nord AB', legalEntityType: 'AB', isCeased: false } as never })).rejects.toMatchObject({ code: 'FORMATION_SETUP_FAILED' })
     await expect(setUp({ lookup: null })).rejects.toMatchObject({ code: 'FORMATION_SETUP_FAILED' })
