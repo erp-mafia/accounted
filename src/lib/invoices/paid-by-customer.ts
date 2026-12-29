@@ -5,7 +5,7 @@ import { isCustomerReceivableAccount } from '@/lib/bookkeeping/customer-receivab
 import { wholeKronaOre } from '@/lib/bookkeeping/invoice-rounding'
 import { readLiveVoucherLines, type LiveVoucherLine } from '@/lib/bookkeeping/live-voucher-lines'
 import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
-import { isBasRevenueAccount } from '@/lib/bookkeeping/result-account-ranges'
+import { isBasCostAccount, isBasRevenueAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { dbError } from '@/lib/errors/db-error'
 import { ORE_ROUNDING_ACCOUNT, equalOre, roundOre, sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -118,25 +118,34 @@ interface PaymentRow {
   journal_entry_id: string | null
 }
 
+/** A payment of an invoice whose verifikat could be read: its öre (oreBesideAmount), and whether a cost is booked with it. */
+interface ReadPayment {
+  id: string
+  amount: number
+  ore: number
+  withCost: boolean
+}
+
 /**
- * The öre of an invoice's payments (oreBesideAmount), by payment id. A payment in
- * another currency or without a verifikat, and one whose verifikat is not
- * live, has none that can be read and is not in the map. Throws on a read
- * error: the caller says what it states then.
+ * The payments of an invoice whose verifikat says what came in, and how many
+ * payments it has in all. A payment in another currency or without a
+ * verifikat, and one whose verifikat is not live, cannot be read. Throws on a
+ * read error.
  */
-export async function fetchPaymentOre(
+async function readPayments(
   supabase: Pick<SupabaseClient, 'rpc' | 'from'>,
   companyId: string,
   invoiceId: string,
-): Promise<Map<string, number>> {
+): Promise<{ count: number; read: ReadPayment[] }> {
   const { data: own, error } = await supabase
     .from('invoice_payments')
     .select('journal_entry_id')
     .eq('company_id', companyId)
     .eq('invoice_id', invoiceId)
   if (error) throw dbError(error, 'invoice payments')
+  const count = own?.length ?? 0
   const vouchers = [...new Set((own ?? []).flatMap((p): string[] => p.journal_entry_id ?? []))]
-  if (vouchers.length === 0) return new Map()
+  if (vouchers.length === 0) return { count, read: [] }
   const [booked, ...lines] = await Promise.all([
     // Every payment on those verifikat: other invoices' too.
     fetchAllRows<PaymentRow>(({ from, to }) =>
@@ -150,15 +159,49 @@ export async function fetchPaymentOre(
     ),
     ...vouchers.map((voucher) => readLiveVoucherLines(supabase, companyId, voucher, 'payment verifikat')),
   ])
-  return new Map(vouchers.flatMap((voucher, i): [string, number][] => {
+  const read = vouchers.flatMap((voucher, i): ReadPayment[] => {
     const live = lines[i]
     const onVoucher = booked.filter((p) => p.journal_entry_id === voucher)
     if (!live || !onVoucher.every((p) => isKronorCurrency(p.currency))) return []
     const amounts = onVoucher.map((p) => Number(p.amount))
+    const withCost = live.some((line) => isBasCostAccount(line.account_number) && !isSaleLine(line) && debit(line) > 0)
     return onVoucher
       .filter((p) => p.invoice_id === invoiceId)
-      .map((p) => [p.id, oreBesideAmount(Number(p.amount), amounts, live)])
-  }))
+      .map((p) => ({ id: p.id, amount: Number(p.amount), ore: oreBesideAmount(Number(p.amount), amounts, live), withCost }))
+  })
+  return { count, read }
+}
+
+/**
+ * The öre of an invoice's payments (oreBesideAmount), by payment id. A payment
+ * that cannot be read (readPayments) is not in the map. Throws on a read
+ * error: the caller says what it states then.
+ */
+export async function fetchPaymentOre(
+  supabase: Pick<SupabaseClient, 'rpc' | 'from'>,
+  companyId: string,
+  invoiceId: string,
+): Promise<Map<string, number>> {
+  return new Map((await readPayments(supabase, companyId, invoiceId)).read.map((p) => [p.id, p.ore]))
+}
+
+/**
+ * The öre paid beside the total of an invoice paid in full, or null when the
+ * books do not settle it: a payment that cannot be read, none at all (paid
+ * before Accounted), payments that are not the total (a loss written off), or
+ * a cost on a payment's verifikat. A provider that kept a fee of 15 kr out of
+ * 1 000 paid for 999,75 is booked as 985 and a fee of 14,75: the same rows as
+ * a fee of 14,75 out of 999,75. Throws on a read error.
+ */
+export async function readOrePaidInFull(
+  supabase: Pick<SupabaseClient, 'rpc' | 'from'>,
+  companyId: string,
+  invoice: { id: string; total: number },
+): Promise<number | null> {
+  const { count, read } = await readPayments(supabase, companyId, invoice.id)
+  if (count === 0 || read.length !== count || read.some((p) => p.withCost)) return null
+  if (!equalOre(sumOre(read.map((p) => p.amount)), Number(invoice.total))) return null
+  return sumOre(read.map((p) => p.ore))
 }
 
 /** The invoice's side of the figure. `payment_ore` is the sum of its payments' öre (fetchPaymentOre). */

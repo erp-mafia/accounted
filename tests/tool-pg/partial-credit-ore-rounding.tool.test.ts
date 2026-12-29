@@ -847,6 +847,43 @@ describe('an invoice with öresavrundning, credited whole', () => {
     expect(await owed(c)).toEqual(both(0))
   })
 
+  // Paid what was asked, but 3740 does not say so: the payment beside another
+  // invoice's leaves the second one to book the 0,25 again.
+  it('500 in a deposit with another invoice and 500 alone: the 1 000 that was paid goes back', async () => {
+    const c = await company()
+    const [{ id }, other] = [await issued(c, TEN_HOURS), await issued(c, TEN_HOURS)]
+    await payTogether(c, [[id, 500], [other.id, 999.75]])
+    await payByBank(c, id, 500)
+    const note = await creditAll(c, id)
+    expect(await invoice(note)).toMatchObject({ total: -999.75, ore: null })
+    expect(await refund(c, note)).toBe(1000)
+  })
+
+  it('a provider kept a fee of the 1 000: the 1 000 goes back, not less', async () => {
+    const c = await company()
+    const { id } = await issued(c, TEN_HOURS)
+    const response = await v1MarkPaid(
+      new Request(`http://localhost/api/v1/companies/${c.companyId}/invoices/${id}/mark-paid`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer test-fixture-not-a-real-key', 'Idempotency-Key': randomUUID(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payment_date: TODAY,
+          lines: [
+            { account_number: '1930', debit_amount: 985 },
+            { account_number: '6570', debit_amount: 14.75 },
+            { account_number: '3740', debit_amount: 0.25 },
+            { account_number: '1510', credit_amount: 1000 },
+          ],
+        }),
+      }),
+      { params: Promise.resolve({ companyId: c.companyId, id }) },
+    )
+    expect(response.status, await response.clone().text()).toBe(200)
+    const note = await creditAll(c, id)
+    expect(await invoice(note)).toMatchObject({ total: -999.75, ore: null })
+    expect(await refund(c, note)).toBe(1000)
+  })
+
   it('over the API: the amount to pay is what goes back', async () => {
     const c = await company()
     const { id } = await issued(c, TEN_HOURS)

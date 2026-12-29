@@ -2101,11 +2101,11 @@ export interface Invoice {
    * (creditedOreRounding, migration 20261229060000), signed as its total:
    * -0,25 on the partial one that credits the last of 999,75 invoiced as
    * 1 000. The credit note of the whole of a paid invoice states what the
-   * payment left on 3740, 0 included (paidInvoiceOreRounding). Null on a
-   * partial one that takes none back, on the credit note of a whole unpaid
-   * invoice, and on every other document; at most one credit note per invoice
-   * has it. getDisplayTotal prints it. Optional in TS for pre-migration
-   * fixtures.
+   * payment left on 3740, 0 included, when the payment settles it
+   * (readPaidInvoiceOreRounding). Null on a partial one that takes none back,
+   * on any other full credit note, and on every other document; at most one
+   * credit note per invoice has it. getDisplayTotal prints it. Optional in TS
+   * for pre-migration fixtures.
    */
   credited_ore_rounding?: number | null
 

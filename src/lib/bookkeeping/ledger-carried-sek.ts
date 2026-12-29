@@ -327,7 +327,8 @@ type CreditIssueOreSource = Pick<StoredHeader, 'total' | 'vat_amount'> & {
  * The öre a credit note says itself that it takes back
  * (credited_ore_rounding), signed as issueBookedOre: it prints them, so its
  * verifikat books them. A partial one always says it, and so does the full
- * credit note of a paid invoice. Null for any other full one, which mirrors
+ * credit note of a paid invoice when the payment settles it
+ * (readPaidInvoiceOreRounding). Null for any other full one, which mirrors
  * what its original booked.
  */
 function statedCreditOre(credit: CreditIssueOreSource): number | null {

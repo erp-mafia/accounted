@@ -1198,21 +1198,47 @@ describe('an invoice with öresavrundning, credited whole', () => {
     paid_amount: 687.5,
     remaining_amount: 0,
   }
-  /** Its issue verifikat put `issued` on 1510, and its payment `ore` on 3740 (credit less debit). */
-  const ledger = (issued: number, ore: number | null) => ({
+  type Lines = Array<[account: string, amount: number]>
+  /** What a payment that clears `issued` off 1510 books, with `ore` on 3740 (credit less debit). */
+  const cleared = (issued: number, ore: number): Lines => [['1930', roundOre(issued + ore)], ['1510', -issued], ['3740', -ore]]
+  /**
+   * Its issue verifikat put `issued` on 1510. Its payments: the 3740 row of the
+   * one that cleared it, the rows of each (debit above zero), or none.
+   */
+  const ledger = (issued: number, paidWith: number | null | Array<{ amount: number; lines: Lines; shared?: number }>) => {
+    const payments =
+      paidWith === null ? [] : typeof paidWith === 'number' ? [{ amount: 687.5, lines: cleared(issued, paidWith) }] : paidWith
+    const rows = payments.map((payment, i) => ({ id: `p${i}`, invoice_id: ORIGINAL_ID, amount: payment.amount, currency: 'SEK', journal_entry_id: `je-payment-${i}`, invoice: { invoice_number: 'F-1042' } }))
+    const others = payments.flatMap(({ shared }, i) =>
+      shared ? [{ id: `o${i}`, invoice_id: 'another-invoice', amount: shared, currency: 'SEK', journal_entry_id: `je-payment-${i}` }] : [],
+    )
+    return {
     'rpc:invoice_issue_receivable_sek': {
       data: [{ invoice_id: ORIGINAL_ID, currency: 'SEK', total: 687.5, deduction_total: 0, sek: issued, payments: [] }],
     },
-    invoice_payments: (calls: { method: string; args: unknown[] }[]) => ({
-      data: ore !== null && !calls.some((c) => c.method === 'neq') ? [{ journal_entry_id: 'je-payment' }] : [],
+    invoice_payments: (calls: { method: string; args: unknown[] }[]) => {
+      // Those of the invoice, the others on their verifikat, or every one on them.
+      if (calls.some((c) => c.method === 'neq')) return { data: others }
+      return { data: calls.some((c) => c.method === 'in') ? [...rows, ...others] : rows }
+    },
+    'rpc:live_journal_entry': (calls: { method: string; args: unknown[] }[]) => ({
+      data: [{ entry_id: (calls.flatMap((c) => c.args).find((arg) => !!arg && typeof arg === 'object' && 'p_entry_id' in arg) as { p_entry_id: string }).p_entry_id }],
     }),
-    'rpc:live_journal_entry': { data: [{ entry_id: 'je-payment' }] },
-    journal_entries: (calls: { method: string; args: unknown[] }[]) => ({
-      data: calls.some((c) => c.method === 'eq' && c.args[0] === 'id' && c.args[1] === 'je-payment')
-        ? { id: 'je-payment', status: 'posted', lines: [{ account_number: '3740', debit_amount: Math.max(0, -(ore ?? 0)), credit_amount: Math.max(0, ore ?? 0) }] }
-        : null,
-    }),
-  })
+    journal_entries: (calls: { method: string; args: unknown[] }[]) => {
+      const id = calls.find((c) => c.method === 'eq' && c.args[0] === 'id')?.args[1]
+      const at = rows.findIndex((payment) => payment.journal_entry_id === id)
+      if (at < 0) return { data: null }
+      const lines = payments[at]!.lines.map(([account_number, amount], sort_order) => ({
+        account_number,
+        debit_amount: Math.max(0, amount),
+        credit_amount: Math.max(0, -amount),
+        line_description: account_number === '1510' ? 'Betalning faktura F-1042' : '',
+        sort_order,
+      }))
+      return { data: { id, status: 'posted', lines } }
+    },
+    }
+  }
   const receivable = () => entryLines().find(([account]) => account === '1510')
 
   it.each([
@@ -1239,6 +1265,34 @@ describe('an invoice with öresavrundning, credited whole', () => {
       expect(getDisplayTotal(state.inserted as never, { ore_rounding }).displayed).toBe(-paid)
     }
     expect(receivable()).toEqual(['1510', 0, paid])
+  })
+
+  // 3740 holds something else beside the rounding, or the payment does not say
+  // what the customer paid: the 688 the invoice asked for, as before.
+  it.each([
+    ['300 in a deposit with another invoice, then 388 alone: the 0,50 booked twice', [
+      { amount: 300, lines: [['1930', 800], ['1510', -300], ['1510', -500]] as Lines, shared: 500 },
+      { amount: 387.5, lines: [['1930', 388], ['1510', -387.5], ['3740', -0.5]] as Lines },
+    ]],
+    ['a provider kept 15 of the 688: the fee takes the 0,50', [
+      { amount: 687.5, lines: [['1930', 673], ['6570', 14.5], ['3740', 0.5], ['1510', -688]] as Lines },
+    ]],
+    ['689 paid, and the 1,50 over kept on 3740', [
+      { amount: 687.5, lines: [['1930', 689], ['3740', 0.5], ['1510', -688], ['3740', -1.5]] as Lines },
+    ]],
+    ['paid before Accounted: no payment to read', null],
+    ['payments that are not the whole of it', [{ amount: 600, lines: [['1930', 600], ['1510', -600]] as Lines }]],
+  ])('%s: the mirror of the invoice', async (_label, payments) => {
+    const { supabase, state } = books({ original: { ...invoiced, ore_rounding: true }, extra: ledger(688, payments) })
+
+    const shown = await creditInvoice(ctx(supabase), ORIGINAL_ID, {}, { dryRun: true })
+    expect(shown).toMatchObject({ ok: true })
+    expect((shown as { preview: Record<string, unknown> }).preview).not.toHaveProperty('credited_ore_rounding')
+
+    await creditInvoice(ctx(supabase), ORIGINAL_ID, {})
+    expect(state.inserted?.credited_ore_rounding ?? null).toBeNull()
+    expect(getDisplayTotal(state.inserted as never, { ore_rounding: false }).displayed).toBe(-688)
+    expect(receivable()).toEqual(['1510', 0, 688])
   })
 
   it.each([
@@ -1285,6 +1339,8 @@ describe('an invoice with öresavrundning, credited whole', () => {
     expect(await creditInvoice(ctx(supabase), ORIGINAL_ID, {})).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
     expect(mocks.createJournalEntry).not.toHaveBeenCalled()
     expect(state.original).toMatchObject({ status: 'paid' })
+    // No draft is left either.
+    expect(state.inserted).toBeNull()
   })
 
   it('the preview on the credit page prints the same', async () => {

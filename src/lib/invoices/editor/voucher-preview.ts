@@ -222,7 +222,7 @@ export function proposeCreditNoteSendLines(
      * verifikat booked, or will book when the credit books it first
      * (creditPreviewIssueOre). For a partial credit and for the whole of a
      * paid invoice the öre it takes back (creditedOreRounding,
-     * paidInvoiceOreRounding). 0 or absent: the exact amounts.
+     * readPaidInvoiceOreRounding). 0 or absent: the exact amounts.
      */
     issueOre?: number
     /**

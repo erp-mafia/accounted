@@ -62,6 +62,7 @@ import type { Logger } from '@/lib/logger'
 import { equalOre, roundOre } from '@/lib/money'
 import { buildCreditNoteFields, creditedAmount, creditNoteNumber, creditNoteOriginalReference } from './build-credit-note'
 import { buildCreditNoteItem } from './build-credit-note-item'
+import { readOrePaidInFull } from './paid-by-customer'
 
 /** One row of the original to credit, and how much of its quantity. */
 export interface PartialCreditLine {
@@ -468,24 +469,33 @@ export function takesAllOfPaidInvoice(
 
 /**
  * creditedOreRounding for the credit note of the whole of a paid invoice
- * (takesAllOfPaidInvoice). 999,75 asked for as 1 000 and paid with 999,75
- * holds none of the 0,25: 0, so the credit note prints and books 999,75. Null
- * would round it as the invoice was, and give the 0,25 back once more. 687,50
- * asked for to the öre and paid with 688 holds 0,50, and 688 goes back.
+ * (takesAllOfPaidInvoice), as the books stand now. 999,75 asked for as 1 000
+ * and paid with 999,75 holds none of the 0,25: 0, so the credit note prints
+ * and books 999,75. Null would round it as the invoice was, and give the 0,25
+ * back once more. 687,50 asked for to the öre and paid with 688 holds 0,50,
+ * and 688 goes back.
+ *
+ * Only when what 3740 holds of the invoice (invoiceHeldOre) is what its
+ * payments say was paid beside the total (readOrePaidInFull). Where they
+ * differ, or the payments do not say, 3740 holds something else too: the öre
+ * of a fee, an overpayment that was kept, the öre a payment in a shared
+ * deposit booked twice. Then null, as for an unpaid invoice: the credit note
+ * mirrors what the invoice asked for. Null and no read for any other invoice.
+ * Throws on a failed read.
  */
-export function paidInvoiceOreRounding(original: Pick<OreRoundedInvoice, 'total'>, held: number): number {
-  return creditedOreRounding(num(original.total), held) ?? 0
-}
-
-/** paidInvoiceOreRounding as the books stand now, null for any other invoice, which costs no read. Throws on a failed read. */
 export async function readPaidInvoiceOreRounding(
   supabase: Pick<SupabaseClient, 'rpc' | 'from'>,
   companyId: string,
-  original: OreRoundedInvoice & CustomerCreditNoteOriginal,
+  original: OreRoundedInvoice & { status?: string | null },
 ): Promise<number | null> {
   if (!takesAllOfPaidInvoice(original)) return null
-  // A paid invoice is never booked first (creditBooksOriginalFirst).
-  return paidInvoiceOreRounding(original, await invoiceHeldOre(supabase, companyId, original, { booksFirst: false, company: null }))
+  const [paid, held] = await Promise.all([
+    readOrePaidInFull(supabase, companyId, original),
+    // A paid invoice is never booked first (creditBooksOriginalFirst).
+    invoiceHeldOre(supabase, companyId, original, { booksFirst: false, company: null }),
+  ])
+  if (paid === null || !equalOre(paid, held)) return null
+  return creditedOreRounding(num(original.total), held) ?? 0
 }
 
 /** A saved credit note, as its öresavrundning is read again. */
@@ -525,7 +535,16 @@ export async function withCurrentOreRounding<T extends SavedCreditNote>(
   original: OreRoundedInvoice & CustomerCreditNoteOriginal,
   settings: OreRoundingSettings,
 ): Promise<T> {
-  const ore = await currentOreRounding(supabase, companyId, creditNote, original, settings)
+  return withOreRounding(supabase, companyId, creditNote, await currentOreRounding(supabase, companyId, creditNote, original, settings))
+}
+
+/** The credit note with this öresavrundning, written on the draft when it changed. Throws on a failed write. */
+export async function withOreRounding<T extends SavedCreditNote>(
+  supabase: Pick<SupabaseClient, 'from'>,
+  companyId: string,
+  creditNote: T,
+  ore: number | null,
+): Promise<T> {
   if (ore === (creditNote.credited_ore_rounding ?? null)) return creditNote
   const { error } = await supabase
     .from('invoices')

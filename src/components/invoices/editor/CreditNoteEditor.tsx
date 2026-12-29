@@ -52,7 +52,6 @@ import {
   creditedByRow,
   creditedOreRounding,
   hasUnlinkedCreditNote,
-  paidInvoiceOreRounding,
   partialCreditLedgerRefusal,
   partialCreditNoteLines,
   partialCreditNoteNumber,
@@ -60,6 +59,7 @@ import {
   planPartialCredit,
   quantityLeftToCredit,
   readEarlierCreditNotes,
+  readPaidInvoiceOreRounding,
   sameQuantity,
   takesAllOfPaidInvoice,
   takesLastOfInvoice,
@@ -315,9 +315,10 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   const plan = invoice && partial && quantitiesValid ? planPartialCredit(invoice, chosenLines, otherCreditNotes) : null
   const okPlan = plan?.ok ? plan : null
   // The öresavrundning this credit says it takes back from the invoice: what
-  // the books still hold of it (invoiceHeldOre), when a part credits the last
-  // of the invoice, and when all of a paid one is credited. undefined while
-  // they are read, null when it says none. One already sent keeps what it was
+  // the books still hold of it when a part credits the last of the invoice
+  // (invoiceHeldOre), and what was paid beside the total when all of a paid
+  // one is credited (readPaidInvoiceOreRounding). undefined while the books
+  // are read, null when it says none. One already sent keeps what it was
   // printed with. Preview only: the credit reads the books again when it is
   // written and when it is issued.
   const alreadySent = !!unfinished && unfinished.status !== 'draft'
@@ -325,32 +326,35 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
     !!invoice &&
     !alreadySent &&
     (partial ? !!okPlan && takesLastOfInvoice(invoice, okPlan.total, otherCreditNotes) : takesAllOfPaidInvoice(invoice))
-  const [heldOre, setHeldOre] = useState<{ invoiceId: string; ore: number } | null>(null)
+  const [heldOre, setHeldOre] = useState<{ invoiceId: string; partial: boolean; ore: number | null } | null>(null)
   useEffect(() => {
     if (!takesLast || !invoice || !company?.id) return
     let cancelled = false
     const invoiceId = invoice.id
-    void invoiceHeldOre(supabase, company.id, invoice, { booksFirst: booksOriginalFirst, company: companySettings }).then(
+    const read = partial
+      ? invoiceHeldOre(supabase, company.id, invoice, { booksFirst: booksOriginalFirst, company: companySettings })
+      : readPaidInvoiceOreRounding(supabase, company.id, invoice)
+    void read.then(
       (ore) => {
-        if (!cancelled) setHeldOre({ invoiceId, ore })
+        if (!cancelled) setHeldOre({ invoiceId, partial, ore })
       },
       () => {
-        if (!cancelled) setHeldOre({ invoiceId, ore: 0 })
+        if (!cancelled) setHeldOre({ invoiceId, partial, ore: null })
       },
     )
     return () => {
       cancelled = true
     }
-  }, [supabase, takesLast, invoice, company?.id, booksOriginalFirst, companySettings])
+  }, [supabase, takesLast, partial, invoice, company?.id, booksOriginalFirst, companySettings])
   const takenOre = alreadySent
     ? (unfinished.credited_ore_rounding ?? null)
     : !takesLast
       ? null
-      : heldOre?.invoiceId !== invoice.id
+      : heldOre?.invoiceId !== invoice.id || heldOre.partial !== partial
         ? undefined
         : okPlan
-          ? creditedOreRounding(okPlan.total, heldOre.ore)
-          : paidInvoiceOreRounding(invoice, heldOre.ore)
+          ? creditedOreRounding(okPlan.total, heldOre.ore ?? 0)
+          : heldOre.ore
   // What stops this credit, said under the rows; null when it can go.
   function describePartialProblem(): string | null {
     if (!partial) return null
