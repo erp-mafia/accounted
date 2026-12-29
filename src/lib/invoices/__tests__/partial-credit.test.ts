@@ -4,7 +4,8 @@
  * are priced by the invoice row rules, a row is never credited past what is
  * left of it, the original keeps its payment state with a lower open amount
  * until its credit notes cover it, and the credit that covers it moves it to
- * 'credited'. A full credit is unchanged (credit-invoice.test.ts).
+ * 'credited'. A full credit is in credit-invoice.test.ts, but for the
+ * öresavrundning it takes back, which has one rule for both.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
@@ -44,7 +45,7 @@ vi.mock('@/lib/core/documents/document-service', () => ({ uploadDocument: mocks.
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({ recordManualInvoiceDelivery: vi.fn() }))
 vi.mock('@/lib/collections/forward-hook', () => ({ scheduleCollectionForwardDrain: vi.fn() }))
 
-import { creditInvoice, creditNoteRefusal, draftPartialCredit } from '../credit-invoice'
+import { createCreditNoteDraft, creditInvoice, creditNoteRefusal, draftPartialCredit } from '../credit-invoice'
 import {
   creditedByRow,
   creditedOreRounding,
@@ -57,6 +58,7 @@ import {
   takesLastOfInvoice,
   type EarlierCreditNote,
 } from '../partial-credit'
+import { buildInvoicePreviewDraft } from '../preview-draft'
 import type { Invoice, InvoiceItem } from '@/types'
 
 const log: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => log }
@@ -207,6 +209,7 @@ function books(
         status: 'draft',
         creation_complete: false,
         total: state.inserted.total,
+        credited_ore_rounding: state.inserted.credited_ore_rounding ?? null,
         invoice_number: state.inserted.invoice_number,
         created_at: '2026-12-04T10:00:00Z',
         items: [],
@@ -242,7 +245,10 @@ function books(
       }
       return { data: [{ id }] }
     }
-    if (value(calls, 'credited_invoice_id') === ORIGINAL_ID) return { data: state.notes }
+    if (value(calls, 'credited_invoice_id') === ORIGINAL_ID) {
+      const number = value(calls, 'invoice_number')
+      return { data: number === undefined ? state.notes : (state.notes.find((note) => note.invoice_number === number) ?? null) }
+    }
     if (value(calls, 'id') === ORIGINAL_ID) return { data: { ...state.original, credit_notes: state.notes } }
     if (value(calls, 'id') === CREDIT_ID) {
       return { data: { ...state.inserted, customer: ORIGINAL.customer, items: state.insertedItems, document_type: 'invoice' } }
@@ -1175,6 +1181,216 @@ describe('an invoice with öresavrundning, credited in parts', () => {
     expect(part).toMatchObject({ ok: true, preview: { original_credited_in_full: false } })
     expect((part as { preview: object }).preview).not.toHaveProperty('credited_ore_rounding')
     expect(state.inserted).toBeNull()
+  })
+})
+
+describe('an invoice with öresavrundning, credited whole', () => {
+  // 550 + 137,50 = 687,50, asked for as 688, or to the öre with the rounding off.
+  const PARTS_687 = row('item-parts', { quantity: 1, unit_price: 550, line_total: 550, vat_amount: 137.5 })
+  const invoiced = {
+    items: [PARTS_687],
+    subtotal: 550,
+    subtotal_sek: 550,
+    vat_amount: 137.5,
+    vat_amount_sek: 137.5,
+    total: 687.5,
+    total_sek: 687.5,
+    status: 'paid',
+    paid_amount: 687.5,
+    remaining_amount: 0,
+  }
+  type Lines = Array<[account: string, amount: number]>
+  /** What a payment that clears `issued` off 1510 books, with `ore` on 3740 (credit less debit). */
+  const cleared = (issued: number, ore: number): Lines => [['1930', roundOre(issued + ore)], ['1510', -issued], ['3740', -ore]]
+  /**
+   * Its issue verifikat put `issued` on 1510. Its payments: the 3740 row of the
+   * one that cleared it, the rows of each (debit above zero), or none.
+   */
+  const ledger = (issued: number, paidWith: number | null | Array<{ amount: number; lines: Lines; shared?: number | number[] }>) => {
+    const payments =
+      paidWith === null ? [] : typeof paidWith === 'number' ? [{ amount: 687.5, lines: cleared(issued, paidWith) }] : paidWith
+    const rows = payments.map((payment, i) => ({ id: `p${i}`, invoice_id: ORIGINAL_ID, amount: payment.amount, currency: 'SEK', journal_entry_id: `je-payment-${i}`, invoice: { invoice_number: 'F-1042' } }))
+    const others = payments.flatMap(({ shared }, i) =>
+      [shared ?? []].flat().map((amount, j) => ({ id: `o${i}-${j}`, invoice_id: `another-invoice-${j}`, amount, currency: 'SEK', journal_entry_id: `je-payment-${i}` })),
+    )
+    return {
+    'rpc:invoice_issue_receivable_sek': {
+      data: [{ invoice_id: ORIGINAL_ID, currency: 'SEK', total: 687.5, deduction_total: 0, sek: issued, payments: [] }],
+    },
+    invoice_payments: (calls: { method: string; args: unknown[] }[]) => {
+      // Those of the invoice, the others on their verifikat, or every one on them.
+      if (calls.some((c) => c.method === 'neq')) return { data: others }
+      return { data: calls.some((c) => c.method === 'in') ? [...rows, ...others] : rows }
+    },
+    'rpc:live_journal_entry': (calls: { method: string; args: unknown[] }[]) => ({
+      data: [{ entry_id: (calls.flatMap((c) => c.args).find((arg) => !!arg && typeof arg === 'object' && 'p_entry_id' in arg) as { p_entry_id: string }).p_entry_id }],
+    }),
+    journal_entries: (calls: { method: string; args: unknown[] }[]) => {
+      const id = calls.find((c) => c.method === 'eq' && c.args[0] === 'id')?.args[1]
+      const at = rows.findIndex((payment) => payment.journal_entry_id === id)
+      if (at < 0) return { data: null }
+      const lines = payments[at]!.lines.map(([account_number, amount], sort_order) => ({
+        account_number,
+        debit_amount: Math.max(0, amount),
+        credit_amount: Math.max(0, -amount),
+        line_description: account_number === '1510' ? 'Betalning faktura F-1042' : '',
+        sort_order,
+      }))
+      return { data: { id, status: 'posted', lines } }
+    },
+    }
+  }
+  const receivable = () => entryLines().find(([account]) => account === '1510')
+
+  it.each([
+    ['asked for 688 and paid with it', true, 688, 0, -0.5],
+    // The payment took the 0,50 back off 3740, so none is left for the credit note.
+    ['asked for 688 and paid with the exact 687,50', true, 688, -0.5, 0],
+    // Nothing was rounded at issue: the 0,50 came with the payment.
+    ['asked for 687,50 and paid with 688', false, 687.5, 0.5, -0.5],
+    ['asked for 687,50 and paid with it', false, 687.5, 0, 0],
+  ])('%s: the document and the verifikat give back what was paid', async (_label, rounding, issuedAt, ore, credited) => {
+    const { supabase, state } = books({ original: { ...invoiced, ore_rounding: rounding }, extra: ledger(issuedAt, ore) })
+
+    const shown = await creditInvoice(ctx(supabase), ORIGINAL_ID, {}, { dryRun: true })
+    expect(shown).toMatchObject({ ok: true, preview: { total: -687.5, credited_ore_rounding: credited } })
+    expect(state.inserted).toBeNull()
+
+    const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, {})
+
+    expect(result).toMatchObject({ ok: true, creditNoteId: CREDIT_ID })
+    expect(state.inserted).toMatchObject({ subtotal: -550, vat_amount: -137.5, total: -687.5, credited_ore_rounding: credited })
+    const paid = roundOre(687.5 - credited)
+    // Whatever the company's setting says today.
+    for (const ore_rounding of [true, false]) {
+      expect(getDisplayTotal(state.inserted as never, { ore_rounding }).displayed).toBe(-paid)
+    }
+    expect(receivable()).toEqual(['1510', 0, paid])
+  })
+
+  it('687 paid of 687,50, and the 0,50 written off by itself: 687 goes back', async () => {
+    const payments = [
+      { amount: 687, lines: [['1930', 687], ['1510', -687]] as Lines },
+      { amount: 0.5, lines: [['3740', 0.5], ['1510', -0.5]] as Lines },
+    ]
+    const { supabase, state } = books({ original: { ...invoiced, ore_rounding: false }, extra: ledger(687.5, payments) })
+
+    await creditInvoice(ctx(supabase), ORIGINAL_ID, {})
+
+    expect(state.inserted).toMatchObject({ total: -687.5, credited_ore_rounding: 0.5 })
+    expect(receivable()).toEqual(['1510', 0, 687])
+  })
+
+  // 3740 holds something else beside the rounding, or the payment does not say
+  // what the customer paid: the 688 the invoice asked for, as before.
+  it.each([
+    ['300 in a deposit with another invoice, then 388 alone: the 0,50 booked twice', [
+      { amount: 300, lines: [['1930', 800], ['1510', -300], ['1510', -500]] as Lines, shared: 500 },
+      { amount: 387.5, lines: [['1930', 388], ['1510', -387.5], ['3740', -0.5]] as Lines },
+    ]],
+    ['a provider kept 15 of the 688: the fee takes the 0,50', [
+      { amount: 687.5, lines: [['1930', 673], ['6570', 14.5], ['3740', 0.5], ['1510', -688]] as Lines },
+    ]],
+    ['689 paid, and the 1,50 over kept on 3740', [
+      { amount: 687.5, lines: [['1930', 689], ['3740', 0.5], ['1510', -688], ['3740', -1.5]] as Lines },
+    ]],
+    ['689,20 paid, and the 1,70 over kept on 3740', [
+      { amount: 687.5, lines: [['1930', 689.2], ['3740', 0.5], ['1510', -688], ['3740', -1.7]] as Lines },
+    ]],
+    ['988 for this one, 100,25 and 200,25: all in whole kronor, or all to the öre', [
+      {
+        amount: 687.5,
+        lines: [['1930', 988], ['1510', -688], ['3740', 0.5], ['1510', -100], ['3740', -0.25], ['1510', -200], ['3740', -0.25]] as Lines,
+        shared: [100.25, 200.25],
+      },
+    ]],
+    ['a deposit of 688 and the exact 312,60: one in whole kronor, the other to the öre', [
+      { amount: 687.5, lines: [['1930', 1000.6], ['1510', -688], ['3740', 0.5], ['1510', -313], ['3740', -0.1]] as Lines, shared: 312.6 },
+    ]],
+    ['a fee on a balance account took the 0,50', [
+      { amount: 687.5, lines: [['1930', 673], ['2990', 14.5], ['3740', 0.5], ['1510', -688]] as Lines },
+    ]],
+    ['paid before Accounted: no payment to read', null],
+    ['payments that are not the whole of it', [{ amount: 600, lines: [['1930', 600], ['1510', -600]] as Lines }]],
+  ])('%s: the mirror of the invoice', async (_label, payments) => {
+    const { supabase, state } = books({ original: { ...invoiced, ore_rounding: true }, extra: ledger(688, payments) })
+
+    const shown = await creditInvoice(ctx(supabase), ORIGINAL_ID, {}, { dryRun: true })
+    expect(shown).toMatchObject({ ok: true })
+    expect((shown as { preview: Record<string, unknown> }).preview).not.toHaveProperty('credited_ore_rounding')
+
+    await creditInvoice(ctx(supabase), ORIGINAL_ID, {})
+    expect(state.inserted?.credited_ore_rounding ?? null).toBeNull()
+    expect(getDisplayTotal(state.inserted as never, { ore_rounding: false }).displayed).toBe(-688)
+    expect(receivable()).toEqual(['1510', 0, 688])
+  })
+
+  it.each([
+    ['unpaid', { status: 'sent', paid_amount: 0, remaining_amount: 687.5 }, 688, null],
+    ['overdue', { status: 'overdue', paid_amount: 0, remaining_amount: 687.5 }, 688, null],
+  ])('%s: the mirror of the invoice, with no figure of its own', async (_label, state_, issuedAt, ore) => {
+    const { supabase, state } = books({ original: { ...invoiced, ...state_ }, extra: ledger(issuedAt, ore) })
+
+    await creditInvoice(ctx(supabase), ORIGINAL_ID, {})
+
+    expect(state.inserted?.credited_ore_rounding ?? null).toBeNull()
+    expect(getDisplayTotal(state.inserted as never, { ore_rounding: false }).displayed).toBe(-688)
+    expect(receivable()).toEqual(['1510', 0, 688])
+  })
+
+  it('the payment reversed while the draft lay unsent, and paid again: the draft follows the books', async () => {
+    let ore: number | null = -0.5
+    const { supabase, state } = books({
+      original: invoiced,
+      extra: {
+        ...ledger(688, -0.5),
+        invoice_payments: (calls: { method: string; args: unknown[] }[]) => ledger(688, ore).invoice_payments(calls),
+      },
+    })
+    const original = () => ({ ...ORIGINAL, ...state.original }) as unknown as Invoice & { items: InvoiceItem[] }
+    const draft = () => createCreditNoteDraft(supabase as never, COMPANY_ID, USER_ID, original(), {}, log)
+
+    expect(await draft()).toMatchObject({ ok: true, outcome: 'created', creditNote: { credited_ore_rounding: 0 } })
+    expect(state.inserted).toMatchObject({ status: 'draft', credited_ore_rounding: 0 })
+
+    ore = null
+    Object.assign(state.original, { status: 'sent', paid_amount: 0, remaining_amount: 687.5 })
+    expect(await draft()).toMatchObject({ ok: true, outcome: 'existing', creditNote: { credited_ore_rounding: null } })
+    expect(state.inserted).toMatchObject({ status: 'draft', credited_ore_rounding: null })
+  })
+
+  it('books that cannot be read: refused, and nothing is credited', async () => {
+    const { supabase, state } = books({
+      original: invoiced,
+      extra: { ...ledger(688, 0), invoice_payments: { data: null, error: { code: '57014', message: 'timeout' } } },
+    })
+
+    expect(await creditInvoice(ctx(supabase), ORIGINAL_ID, {}, { dryRun: true })).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(await creditInvoice(ctx(supabase), ORIGINAL_ID, {})).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+    expect(state.original).toMatchObject({ status: 'paid' })
+    // No draft is left either.
+    expect(state.inserted).toBeNull()
+  })
+
+  it('the preview on the credit page prints the same', async () => {
+    const preview = async (original: object, extra: object) => {
+      const { supabase } = books({ original: { ...invoiced, ...original }, extra: { customers: { data: { id: 'customer-1', name: 'Kund' } }, ...extra } })
+      const result = await buildInvoicePreviewDraft({
+        supabase: supabase as never,
+        companyId: COMPANY_ID,
+        userId: USER_ID,
+        input: { credited_invoice_id: ORIGINAL_ID, notes: 'Fel pris' } as never,
+      })
+      if (!result.ok) throw new Error(JSON.stringify(result))
+      return getDisplayTotal(result.draft.invoice as never, { ore_rounding: true }).displayed
+    }
+    expect(await preview({ ore_rounding: true }, ledger(688, -0.5))).toBe(-687.5)
+    expect(await preview({ ore_rounding: false }, ledger(687.5, 0.5))).toBe(-688)
+    // Unpaid: as the invoice prints, whatever the company's setting says today.
+    const unpaid = { status: 'sent', paid_amount: 0, remaining_amount: 687.5 }
+    expect(await preview({ ...unpaid, ore_rounding: true }, ledger(688, null))).toBe(-688)
+    expect(await preview({ ...unpaid, ore_rounding: false }, ledger(687.5, null))).toBe(-687.5)
   })
 })
 

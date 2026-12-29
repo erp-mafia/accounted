@@ -13,7 +13,7 @@ type InvoiceTotalShape = {
   currency: string
   /** Per-invoice öresavrundning override. Wins over the company setting when set. */
   ore_rounding?: boolean | null
-  /** The öresavrundning a partial credit note takes back from its original (Invoice.credited_ore_rounding). */
+  /** The öresavrundning a credit note says it takes back from its original (Invoice.credited_ore_rounding). */
   credited_ore_rounding?: number | string | null
 }
 type CompanyRoundingShape = Pick<CompanySettings, 'ore_rounding'>
@@ -42,11 +42,12 @@ export interface DisplayTotal {
  * rounding never existed historically) pass `{ ore_rounding: false }` as the
  * company arg so a null per-invoice flag resolves to off.
  *
- * The partial credit note that takes the last of its original is the one
- * document whose rounding is not its own total to whole kronor: it takes back
- * what is left of its original's (credited_ore_rounding), so 999,75 invoiced
- * as 1 000 and credited by 299,93 and 699,82 reads 299,93 and 700,07:
- * together the 1 000.
+ * A credit note that says what it takes back of its original's rounding
+ * (credited_ore_rounding) is the one document whose rounding is not its own
+ * total to whole kronor. The partial one that takes the last of the original
+ * does, so 999,75 invoiced as 1 000 and credited by 299,93 and 699,82 reads
+ * 299,93 and 700,07: together the 1 000. So does the full one of a paid
+ * original, which reads what was paid: 999,75 when that was 999,75.
  */
 export function getDisplayTotal(
   invoice: InvoiceTotalShape,
@@ -160,9 +161,9 @@ export function storedHeaderOre(document: {
  * reads that ask what that verifikat booked of the öre; any other document
  * books and carries its exact total, so the read costs nothing for nothing.
  * Read off the total, not only the remainder: a part payment can leave
- * whole kronor open while 151x still carries the issue's öre. The partial
- * credit note that takes the rest of its original (credited_ore_rounding)
- * books its original's öre whatever its own total, whole kronor included.
+ * whole kronor open while 151x still carries the issue's öre. A credit note
+ * that says what it takes back of its original's öre (credited_ore_rounding)
+ * books that whatever its own total, whole kronor included.
  */
 export function hasOreToRound(document: {
   currency?: string | null

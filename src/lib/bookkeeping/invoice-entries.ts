@@ -517,8 +517,9 @@ export async function createInvoicePaymentJournalEntry(
  * A full credit mirrors exactly the öresavrundning its original booked, at
  * issue or when it was paid (creditNoteIssueOre, read from the ledger), so
  * the pair nets to zero on 1510 and 3740; an original that booked none is
- * credited at the exact amounts. A partial credit books what it prints: its
- * exact amounts, and the öre it takes back (credited_ore_rounding).
+ * credited at the exact amounts. A partial credit, and a full one of a paid
+ * invoice, book what they print: the exact amounts, and the öre they take back
+ * (credited_ore_rounding).
  */
 export async function createCreditNoteJournalEntry(
   supabase: SupabaseClient,

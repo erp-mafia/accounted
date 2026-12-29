@@ -134,9 +134,9 @@ const InvoiceDetail = z.object({
   // The invoice's rounding choice. Frozen when it is issued; null only on a
   // draft (it follows the company setting until issued).
   ore_rounding: z.boolean().nullable().optional(),
-  // On the partial credit note that credits the last of its invoice: the
-  // öresavrundning of the invoice it takes back. Null when it takes none
-  // back, and on any other document.
+  // On the partial credit note that credits the last of its invoice, and on
+  // the credit note of a whole paid one (0 when the payment left none): the
+  // öresavrundning of the invoice it takes back. Null on any other document.
   credited_ore_rounding: z.number().nullable().optional(),
   remaining_amount: z.number(),
   // The reference the invoice asks the payer to quote, as its PDF prints it
@@ -241,7 +241,7 @@ registerEndpoint({
   pitfalls: [
     'Returns 404 if the invoice does not belong to the company in the URL: does not leak existence across companies.',
     'paid_at and remaining_amount can lag behind the latest payment by a few seconds during high-volume reconciliation.',
-    'total is the exact invoice total the books carry; amount_to_pay is what the invoice asks the customer for: total after öresavrundning (ore_rounding_amount), minus any ROT/RUT deduction. Reconcile payments against amount_to_pay. A credit note carries the credited invoice\'s rounding choice, so a whole credit has the same ore_rounding_amount with the opposite sign. An issued invoice keeps the rounding it was issued with: a later change of the company setting changes neither field.',
+    'total is the exact invoice total the books carry; amount_to_pay is what the invoice asks the customer for: total after öresavrundning (ore_rounding_amount), minus any ROT/RUT deduction. Reconcile payments against amount_to_pay. A credit note carries the credited invoice\'s rounding choice, so a whole credit of an unpaid invoice has the same ore_rounding_amount with the opposite sign; one of a paid invoice gives back what was paid, stated in credited_ore_rounding (null there: the same rounding as the invoice). An issued invoice keeps the rounding it was issued with: a later change of the company setting changes neither field.',
     PAYMENT_REFERENCE_PITFALL,
     INVOICE_REMINDER_PITFALL,
   ],
