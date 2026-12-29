@@ -13223,6 +13223,22 @@ const MATCH_BATCH: Record<string, StructuredErrorEntry> = {
     message_en:
       'The company uses the cash method and at least one of the invoices is not booked yet: revenue or cost and VAT are booked at payment. A batch match books that for SEK customer invoices paid in full, all of them at once, and for a single supplier invoice paid by the whole transaction. Several supplier invoices, partial payments, foreign-currency invoices and a mix with booked invoices are not supported: match the invoice directly to the transaction if it alone covers the amount; otherwise mark each invoice as paid and then link the transaction to those vouchers.',
   },
+  // Only while CASH_PARTIAL_PAYMENTS_ENABLED is set: which invoice and why follow
+  // (batchCashInstallmentRefusal, lib/invoices/batch-cash-method-guard.ts).
+  BATCH_CASH_INSTALLMENT_UNSUPPORTED: {
+    httpStatus: 400,
+    message_sv:
+      'En av fakturorna betalas i delar, och den här delen går inte att bokföra automatiskt under kontantmetoden. Ingenting har bokförts. Bokför delbetalningen som ett eget verifikat, markera de övriga fakturorna som betalda och koppla sedan transaktionen till verifikaten.',
+    message_en:
+      'One of the invoices is paid in parts, and this part cannot be booked automatically under the cash method. Nothing has been booked. Book the part payment as a voucher of its own, mark the other invoices as paid, then link the transaction to those vouchers.',
+  },
+  BATCH_CASH_INSTALLMENT_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Det som är betalt på en av fakturorna ändrades medan inbetalningen förbereddes, så ingenting har bokförts. Försök igen.',
+    message_en:
+      'What has been paid on one of the invoices changed while the payment was being prepared, so nothing has been booked. Try again.',
+  },
   BATCH_CASH_LINES_INVALID: {
     httpStatus: 400,
     message_sv:
