@@ -104,17 +104,21 @@ export function RunProgressBar(props: RunProgressBarProps) {
     ? steps.find(s => s.key === 'payslips')
     : (steps.find(s => s.state === 'active' && s.key !== 'payslips') ?? steps.find(s => s.state === 'active'))
 
-  // The one exception line, if any. A payslip that failed to go out is the
-  // employer's to resend; an AGI parked at Skatteverket waits on something
+  // The one exception line, if any. A payslip that failed to go out, or whose
+  // email bounced, is the employer's to resend, so it says whose; an AGI parked at Skatteverket waits on something
   // outside this page. Everything else is said by the header's button.
+  const notReached = deliveries?.not_reached ?? []
   const exception =
     payslipsAvailable && deliveries && deliveries.failed > 0
-      ? t(deliveries.unconfirmed ? 'rail_payslips_summary_unclear' : 'rail_payslips_summary', {
-          sent: deliveries.sent,
-          unconfirmed: deliveries.unconfirmed ?? 0,
-          failed: deliveries.failed - (deliveries.unconfirmed ?? 0),
-          skipped: deliveries.skipped,
-        })
+      ? [
+          t(deliveries.unconfirmed ? 'rail_payslips_summary_unclear' : 'rail_payslips_summary', {
+            sent: deliveries.sent,
+            unconfirmed: deliveries.unconfirmed ?? 0,
+            failed: deliveries.failed - (deliveries.unconfirmed ?? 0),
+            skipped: deliveries.skipped,
+          }),
+          notReached.length > 0 ? t('rail_payslips_not_reached', { names: notReached.join(', ') }) : null,
+        ].filter(Boolean).join('. ')
       : run.status === 'booked' && agiState === 'awaiting_signing'
         ? t('rail_agi_awaiting_signature')
         : run.status === 'booked' && agiState === 'underlag_submitted'

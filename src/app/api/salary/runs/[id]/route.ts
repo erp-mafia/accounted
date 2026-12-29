@@ -157,14 +157,21 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       // Of failed, the emails that may have arrived all the same.
       unconfirmed: 0,
       skipped: 0,
+      // Whose payslip did not reach them: refused at the send, or bounced after it.
+      not_reached: [] as string[],
       last_sent_at: deliveries?.[0]?.sent_at ?? null,
     }
+    const nameById = new Map<string, string>(
+      (employees || []).map((row) => [row.employee_id, [row.employee?.first_name, row.employee?.last_name].filter(Boolean).join(' ')]),
+    )
     for (const latest of latestByEmployee.values()) {
       if (isPayslipSentStatus(latest.status)) deliveriesSummary.sent++
       else if (latest.status === 'skipped') deliveriesSummary.skipped++
       else {
         deliveriesSummary.failed++
+        const name = nameById.get(latest.employee_id)
         if (isUnconfirmedPayslipDelivery(latest)) deliveriesSummary.unconfirmed++
+        else if (name) deliveriesSummary.not_reached.push(name)
       }
     }
 

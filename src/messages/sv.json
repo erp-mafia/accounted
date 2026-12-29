@@ -17456,6 +17456,7 @@
     "rail_pay": "Betala",
     "rail_payslips": "Lönebesked",
     "rail_payslips_summary": "{sent} skickade · {failed} misslyckade · {skipped} hoppade över",
+    "rail_payslips_not_reached": "Nådde inte fram till {names}: kontrollera e-postadressen och skicka igen.",
     "rail_payslips_summary_unclear": "{sent} skickade · {unconfirmed} kan ha kommit fram · {failed} misslyckade · {skipped} hoppade över",
     "rail_book": "Bokför",
     "rail_agi": "AGI & skatt",
