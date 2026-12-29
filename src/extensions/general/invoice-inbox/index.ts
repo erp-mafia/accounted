@@ -39,7 +39,9 @@ import { readInboxBookedPayments } from '@/lib/operations/inbox-booked-payments'
 import { readInboxCardPayments } from '@/lib/operations/inbox-card-payments'
 import { readInkorgPaymentAccounts } from '@/lib/inkorg/payment-accounts-read'
 import type { CardPayment } from '@/lib/inkorg/card-payment'
+import type { PurchaseOnEntry } from '@/lib/inkorg/purchase-on-entry'
 import { readSameFileOnEntry, type SameFileOnEntry } from '@/lib/inkorg/same-file'
+import { readPurchaseOnEntry } from '@/lib/operations/inbox-purchase-on-entry'
 import { readInboxBankMatch, readInboxBankMatches, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { readCardKnown, readCardOf, readKnownCards } from '@/lib/documents/bank-match/known-cards'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
@@ -988,6 +990,19 @@ export const invoiceInboxExtension: Extension = {
           }
         }
 
+        // The purchase looks booked on a posted verifikat already, by hand or by
+        // a card service (lib/inkorg/purchase-on-entry.ts): the focus view asks
+        // whether it is that one. As for the same file, only before the first
+        // decision, and a failed read says nothing.
+        let purchaseOnEntry: PurchaseOnEntry | null = null
+        if (!sameFileOnEntry && row.document_id && stage === 'needs_action') {
+          try {
+            purchaseOnEntry = await readPurchaseOnEntry(ctx.supabase, ctx.companyId, row, releasedEntries)
+          } catch (err) {
+            extensionLog.warn('inbox item booked purchase read failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
+          }
+        }
+
         // What the underlag bought, computed at read time (null when ambiguous),
         // and what else the evidence points to for the picker.
         const purchaseCategory = await resolveInboxPurchaseCategoryChoices(ctx.supabase, ctx.companyId, row)
@@ -1021,6 +1036,7 @@ export const invoiceInboxExtension: Extension = {
             bank_match: bankMatch,
             bank_match_no_match_reason: noMatchReason,
             same_file_on_entry: sameFileOnEntry,
+            purchase_on_entry: purchaseOnEntry,
             ...(documentReading ? { reading: documentReading } : {}),
           },
         })

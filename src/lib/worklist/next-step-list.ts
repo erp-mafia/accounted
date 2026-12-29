@@ -210,6 +210,7 @@ const DOCUMENT_PLACE: Readonly<Record<DecisionQuestion, NextStepPlace | null>> =
   already_paid: 'koppla',
   already_booked_with: 'koppla',
   same_file_booked: 'koppla',
+  purchase_on_entry: 'koppla',
   same_invoice_handled: 'koppla',
   same_purchase_booked: 'koppla',
   same_purchase_open: 'koppla',
