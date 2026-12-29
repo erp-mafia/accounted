@@ -3,6 +3,7 @@
 import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { useState, useEffect, useRef, use } from 'react'
 import { useCompanySettings, useFiscalPeriods, useVatRegistrations } from '@/lib/reference-data/hooks'
+import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
@@ -84,12 +85,14 @@ import {
   type InvoicePdfSource,
 } from '@/lib/invoices/invoice-pdf-source'
 import { fetchPaymentOre, paidByCustomer, statesPaid } from '@/lib/invoices/paid-by-customer'
+import { fixedInvoiceEmailRecipients } from '@/lib/invoices/email-recipients'
 import { isPaymentConfirmationEligible } from '@/lib/invoices/payment-confirmation'
 import { invoiceCopyEmail } from '@/lib/invoices/resend-eligibility'
 import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
 import { hasOwnInvoicePdf } from '@/lib/invoices/own-invoice-pdf'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { hasRequiredInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
+import { NoMailDomainsNotice } from '@/components/invoices/NoMailDomainsNotice'
 import { InvoicePaymentDetailsPanel } from '@/components/invoices/InvoicePaymentDetailsPanel'
 import { failureDescription } from '@/lib/browser/action-failure'
 import {
@@ -165,7 +168,6 @@ import { openDeferredTab } from '@/lib/browser/deferred-tab'
 import { useBranding } from '@/lib/branding/brand-context'
 import { getCountryName } from '@/lib/vat/country-codes'
 import { REMINDERS_SENDING_ENABLED, remindersActiveFor } from '@/lib/invoices/reminders-enabled'
-import { SendReminderDialog } from '@/components/reminders/SendReminderDialog'
 import { useInvoiceReminderLadder } from '@/components/reminders/use-invoice-reminder-ladder'
 import { DetailPageSkeleton } from '@/components/common/DetailPageSkeleton'
 import { CollectionCaseCard } from '@/components/collections/CollectionCaseCard'
@@ -203,6 +205,9 @@ import {
   type MailboxSendBlock,
 } from '@/lib/invoices/digital-mailbox-view'
 import { roundOre, sumOre } from '@/lib/money'
+
+// "Skicka påminnelse" opens on a click: loaded then, not with the invoice.
+const SendReminderDialog = dynamic(() => import('@/components/reminders/SendReminderDialog').then((m) => m.SendReminderDialog))
 
 /** Minimized Peppol delivery projection from GET /api/invoices/[id]/peppol/deliveries. */
 interface PeppolDeliveryView {
@@ -2658,6 +2663,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     </>
   )
 
+  // A copy and a payment confirmation go to the customer and the fixed copies.
+  const noMailNotice = invoice.customer && (
+    <NoMailDomainsNotice recipients={fixedInvoiceEmailRecipients(companySettings, invoice.customer)} customerId={invoice.customer.id} />
+  )
+
   return (
     <div className="space-y-8 stagger-enter" onClickCapture={dropListMemoryOnClick}>
       {/* Header: serif title with one status element, a quiet meta line, and
@@ -4139,12 +4149,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       )}
 
       {/* After a send the invoice is read again: the Påminnelser card lists sent reminders. */}
-      {showReminderItem && company && (
+      {showReminderDialog && showReminderItem && company && (
         <SendReminderDialog
           invoiceId={invoice.id}
           companyId={company.id}
           canWrite={canWrite}
-          open={showReminderDialog}
+          open
           onOpenChange={setShowReminderDialog}
           onSent={() => void fetchInvoice()}
         />
@@ -4650,7 +4660,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         })}
         confirmLabel={t('payment_confirmation_confirm_action')}
         onConfirm={sendPaymentConfirmation}
-      />
+      >
+        {noMailNotice}
+      </ConfirmDialog>
 
       {resendDelivery && (
         <ConfirmDialog
@@ -4664,7 +4676,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           })}
           confirmLabel={t('resend_confirm_action')}
           onConfirm={() => resendInvoice()}
-        />
+        >
+          {noMailNotice}
+        </ConfirmDialog>
       )}
       {/* Never emailed from here: the PDF is made now, so the dialog says it
           may differ from the one issued if anything changed since. */}
@@ -4679,7 +4693,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           })}
           confirmLabel={t('resend_fresh_confirm_action')}
           onConfirm={() => resendInvoice()}
-        />
+        >
+          {noMailNotice}
+        </ConfirmDialog>
       )}
       {/* The customer's first email of it, so the due date is worth a look:
           the invoice may have waited since it was issued. */}
@@ -4695,7 +4711,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           })}
           confirmLabel={t('resend_fresh_action')}
           onConfirm={() => resendInvoice(true)}
-        />
+        >
+          {noMailNotice}
+        </ConfirmDialog>
       )}
 
       {canCopyToCustomers && showCopyToCustomers && (

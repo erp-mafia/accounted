@@ -41,6 +41,7 @@ import {
 } from '@/lib/invariants/zod'
 import { ISO_DATE_RE, ISO_DATE_MESSAGE_SV } from '@/lib/invariants/iso-date'
 import { INVOICE_EMAIL_BODY_MAX_LENGTH, INVOICE_EMAIL_SUBJECT_MAX_LENGTH } from '@/lib/invoices/invoice-email-limits'
+import { EMAIL_DOMAINS_PER_ASK } from '@/lib/invoices/no-mail-batch'
 import { orgNumberKey } from '@/lib/invariants/org-number'
 import { isUuid } from '@/lib/invariants/uuid'
 import { validateBankgiroNumber } from '@/lib/bankgiro/luhn'
@@ -5480,11 +5481,14 @@ export const ValidateVatNumberSchema = z.object({
   customer_id: uuid.optional(),
 })
 
-// GET /api/invoices/email-domain: whether an invoice recipient's domain takes
-// mail (lib/email/recipient-domain.ts). The domain alone, never the whole
+// GET /api/invoices/email-domain: whether the domains of a send's recipients
+// take mail (lib/email/recipient-domain.ts). The domain alone, never the whole
 // address: a query string is copied into request logs.
 export const RecipientDomainQuerySchema = z.object({
-  domain: z.string().trim().min(1, 'Ange en domän').max(253, 'Domänen är för lång'),
+  domain: z
+    .array(z.string().trim().min(1, 'Ange en domän').max(253, 'Domänen är för lång'))
+    .min(1, 'Ange en domän')
+    .max(EMAIL_DOMAINS_PER_ASK, `Högst ${EMAIL_DOMAINS_PER_ASK} domäner åt gången`),
 })
 
 // ============================================================

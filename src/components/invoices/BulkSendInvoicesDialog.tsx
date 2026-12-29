@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { NoMailInvoicesNotice } from '@/components/invoices/NoMailInvoicesNotice'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { LoadError } from '@/components/ui/empty-state'
 import { Label } from '@/components/ui/label'
@@ -43,7 +44,8 @@ import { chunk, cn, formatCurrency, formatDate } from '@/lib/utils'
  * already emailed gets a copy again only when the person ticks it. Sending
  * runs each invoice's own send route one at a time and reports each invoice
  * in its row. The plan comes from GET /api/invoices/send-plan
- * (lib/invoices/bulk-send-plan.ts).
+ * (lib/invoices/bulk-send-plan.ts). An invoice whose email goes to a domain
+ * that takes no mail is named before the person sends, and still sent.
  *
  * Mount it while it is open: it reads the plan when it mounts.
  */
@@ -77,15 +79,22 @@ type RowOutcome =
   | { state: 'failed'; message: string }
   | { state: 'stopped' }
 
-type Plan = { state: 'loading' } | { state: 'failed'; message: string | null } | { state: 'ready'; steps: BulkSendStep[] }
+type Plan = { state: 'loading' } | { state: 'failed'; message: string | null } | ({ state: 'ready' } & ReadPlan)
+
+interface ReadPlan {
+  steps: BulkSendStep[]
+  /** The domains each invoice's email would go to, by invoice id. */
+  mailDomains: Record<string, string[]>
+}
 
 /**
  * The plan, a slice of ids at a time. Each slice is told how many e-fakturor
  * the slices before it planned, so the month's sends left are counted down
  * across the whole batch.
  */
-async function readPlan(ids: readonly string[]): Promise<{ ok: true; steps: BulkSendStep[] } | { ok: false; body: unknown; status: number }> {
+async function readPlan(ids: readonly string[]): Promise<({ ok: true } & ReadPlan) | { ok: false; body: unknown; status: number }> {
   const steps: BulkSendStep[] = []
+  const mailDomains: ReadPlan['mailDomains'] = {}
   for (const slice of chunk([...ids], BULK_SEND_PLAN_MAX_IDS)) {
     const peppolPlanned = steps.filter((step) => step.action !== 'skip' && step.way === 'peppol').length
     const response = await fetch(
@@ -93,11 +102,12 @@ async function readPlan(ids: readonly string[]): Promise<{ ok: true; steps: Bulk
     )
     const body: unknown = await response.json().catch(() => null)
     if (!response.ok) return { ok: false, body, status: response.status }
-    const sliceSteps = (body as { data?: { steps?: unknown } } | null)?.data?.steps
-    if (!Array.isArray(sliceSteps)) return { ok: false, body: null, status: response.status }
-    steps.push(...(sliceSteps as BulkSendStep[]))
+    const data = (body as { data?: { steps?: unknown; mail_domains?: ReadPlan['mailDomains'] } } | null)?.data
+    if (!Array.isArray(data?.steps)) return { ok: false, body: null, status: response.status }
+    steps.push(...(data.steps as BulkSendStep[]))
+    Object.assign(mailDomains, data.mail_domains)
   }
-  return { ok: true, steps }
+  return { ok: true, steps, mailDomains }
 }
 
 export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIssue, onCompanyChanged, onDone }: Props) {
@@ -124,7 +134,7 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
         if (cancelled) return
         setPlan(
           result.ok
-            ? { state: 'ready', steps: result.steps }
+            ? { state: 'ready', steps: result.steps, mailDomains: result.mailDomains }
             : { state: 'failed', message: result.body ? getErrorMessage(result.body, { statusCode: result.status, locale }) : null },
         )
       },
@@ -295,6 +305,19 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
           </div>
         )}
 
+        {plan.state === 'ready' && !ran && (
+          <NoMailInvoicesNotice
+            emails={invoices.map(({ id, invoiceNumber, customerName }) => {
+              const step = stepById.get(id)
+              return {
+                id,
+                name: [invoiceNumber, customerName].filter(Boolean).join(' ') || t('bulk_send_draft_label'),
+                domains: plan.mailDomains[id] ?? [],
+                goes: step !== undefined && step.action !== 'skip' && step.way === 'email',
+              }
+            })}
+          />
+        )}
         {resendable > 0 && !ran && (
           <div className="flex items-start gap-2">
             <Checkbox

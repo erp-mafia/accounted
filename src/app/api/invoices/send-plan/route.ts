@@ -6,6 +6,7 @@ import { getCompanyRole } from '@/lib/auth/require-write'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { loadBulkSendCompanyFacts, loadBulkSendInvoiceFacts } from '@/lib/invoices/bulk-send-facts'
 import { planBulkSend } from '@/lib/invoices/bulk-send-plan'
+import { mailDomainsShownTo } from '@/lib/invoices/email-recipients'
 import { BULK_SEND_PLAN_MAX_IDS } from '@/lib/invoices/bulk-send-steps'
 import { createServiceClient } from '@/lib/supabase/server'
 
@@ -26,6 +27,10 @@ const QuerySchema = z.object({
  * already delivered among them, lib/invoices/bulk-send-plan.ts). A read:
  * nothing is numbered, issued or sent. The list then sends each step through
  * the invoice's own send route, which checks everything again.
+ *
+ * `mail_domains` holds, per invoice, the domains its email would go to, as
+ * the person may see them: the dialog asks GET /api/invoices/email-domain
+ * about them, so a slow lookup never holds up the plan.
  */
 export const GET = withRouteContext(
   'invoice.send_plan',
@@ -48,15 +53,13 @@ export const GET = withRouteContext(
     // The ways a role does not reach are left out of its plan (bulk-send-facts.ts).
     const resolved = await getCompanyRole(supabase, user.id, { companyId, role })
     const service = createServiceClient()
-    const company = await loadBulkSendCompanyFacts({
-      supabase,
-      service,
-      companyId,
-      role: resolved.ok ? resolved.role : null,
-      log,
-    })
+    const personRole = resolved.ok ? resolved.role : null
+    const company = await loadBulkSendCompanyFacts({ supabase, service, companyId, role: personRole, log })
     const invoices = await loadBulkSendInvoiceFacts(supabase, service, companyId, ids)
     const steps = planBulkSend(ids, invoices, company, { peppolPlanned: parsed.data.peppol_planned })
-    return privateNoStore(NextResponse.json({ data: { steps } }))
+    const mailDomains = Object.fromEntries(
+      invoices.flatMap(({ id, customer }) => (customer ? [[id, mailDomainsShownTo(personRole, company.emailCopies, customer)]] : [])),
+    )
+    return privateNoStore(NextResponse.json({ data: { steps, mail_domains: mailDomains } }))
   },
 )

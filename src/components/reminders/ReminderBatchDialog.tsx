@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { ExclamationTriangleIcon } from '@/components/icons'
+import { NoMailInvoicesNotice } from '@/components/invoices/NoMailInvoicesNotice'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogFailure, DialogHeader, DialogTitle, DialogConsequence } from '@/components/ui/dialog'
@@ -247,6 +248,16 @@ export function ReminderBatchDialog({ operationId, open, onOpenChange, onCommitt
                     <ExclamationTriangleIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />
                     {t(warnings.allKey)}
                   </div>
+                )}
+                {pending && (
+                  <NoMailInvoicesNotice
+                    emails={items.map((item) => ({
+                      id: item.invoice_id,
+                      name: [item.invoice_number, item.customer_name].filter(Boolean).join(' '),
+                      domains: item.mail_domains ?? [],
+                      goes: !unticked.includes(item.invoice_id),
+                    }))}
+                  />
                 )}
                 {/* Customer data throughout: names, invoice numbers, the addresses the reminders go to. */}
                 <Table className="min-w-[44rem] border-y-hairline" data-ph-mask="">
