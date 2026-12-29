@@ -58,7 +58,7 @@ class Unmodelled extends Error {}
 type Truth = boolean | null
 type Test = (row: Row) => Truth
 
-const OPERATORS = new Set(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'in', 'is', 'like', 'ilike'])
+const OPERATORS = new Set(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'in', 'is', 'like', 'ilike', 'ov'])
 
 /** Split on the commas outside parentheses and double quotes. */
 function splitTopLevel(input: string): string[] {
@@ -129,6 +129,10 @@ function operation(op: string, operand: string): (value: unknown) => Truth {
     case 'in': {
       const list = new Set(listOf(operand))
       return (v) => (v == null ? null : list.has(String(v)))
+    }
+    case 'ov': {
+      const wanted = new Set(splitTopLevel(operand.slice(1, -1)).map(unquote))
+      return (v) => (v == null ? null : (v as unknown[]).some((element) => wanted.has(String(element))))
     }
     case 'eq':
       return (v) => (v == null ? null : String(v) === unquote(operand))
