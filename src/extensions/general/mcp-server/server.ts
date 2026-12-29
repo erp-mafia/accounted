@@ -30779,9 +30779,12 @@ export const tools: McpTool[] = [
         // by the book-direct route too, and checked again at approval.
         const onPayingAccount = refuseOnPayingAccount(lines)
         if (onPayingAccount) {
-          throw codedRefusal(
-            onPayingAccount.code,
-            `Account ${onPayingAccount.details.account} is both debited and credited and nothing but VAT is left, so the purchase itself is not booked. Put the purchase on the account for what was bought and stage again.`,
+          throw Object.assign(
+            codedRefusal(
+              onPayingAccount.code,
+              `Account ${onPayingAccount.details.account} is both debited and credited and nothing but VAT is left, so the purchase itself is not booked. Put the purchase on the account for what was bought and stage again.`,
+            ),
+            { details: onPayingAccount.details },
           )
         }
         inboxDocumentId = (inbox.document_id as string | null) ?? null

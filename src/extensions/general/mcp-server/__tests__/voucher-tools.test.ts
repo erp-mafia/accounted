@@ -981,8 +981,8 @@ describe('gnubok_create_voucher: staging gates', () => {
       error: null,
     }) // invoice_inbox_items lookup
 
-    await expect(
-      createVoucher.execute(
+    const refusal = await createVoucher
+      .execute(
         {
           entry_date: '2026-05-12',
           description: 'Kvitto betalt privat',
@@ -997,8 +997,9 @@ describe('gnubok_create_voucher: staging gates', () => {
         'company-1',
         'user-1',
         supabase as never,
-      ),
-    ).rejects.toMatchObject({ code: 'INBOX_BOOK_ON_PAYING_ACCOUNT' })
+      )
+      .catch((err: unknown) => err)
+    expect(toToolError(refusal).error).toMatchObject({ code: 'INBOX_BOOK_ON_PAYING_ACCOUNT', details: { account: '2018' } })
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
 
