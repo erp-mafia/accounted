@@ -19,6 +19,8 @@ export interface AnnualReportChangeRow {
   unit?: 'kr' | 'percent'
   /** The save sends what is stored already. */
   unchanged?: true
+  /** A confirmation given again: the answer is the same, its time is new. */
+  renewed?: true
 }
 
 export interface ChangeLeaf {
@@ -57,9 +59,12 @@ export function stagedChangeRows(preview: Record<string, unknown>): AnnualReport
   if (Array.isArray(preview.change_rows)) return preview.change_rows as AnnualReportChangeRow[]
   const sent = preview.changes
   if (!sent || typeof sent !== 'object') return []
-  return Object.entries(sent).flatMap(([field, value]): AnnualReportChangeRow[] => {
+  // The answers a "not a parent company" clears were always said, beside what was sent.
+  const cleared = Array.isArray(preview.clears) ? preview.clears.map((field) => [String(field), null] as const) : []
+  const values = Object.entries({ ...sent, ...Object.fromEntries(cleared) })
+  return values.flatMap(([field, value]): AnnualReportChangeRow[] => {
     const leaves = sentLeaves(value)
-    if (leaves.length === 0) return [{ field, after: null }]
+    if (leaves.length === 0) return [{ field, after: value === '' ? '' : null }]
     return leaves.map(({ path, value: after }) => ({
       field,
       ...(path.length > 0 ? { part: path.join(' / ') } : {}),

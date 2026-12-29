@@ -5,6 +5,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { k2AssetPostLabel, k3AssetPostLabel } from '@/lib/bokslut/ixbrl/document/statements'
+import { chunk } from '@/lib/utils'
 import { changeLeaves, changeUnit, type AnnualReportChangeRow, type ChangeValue } from './change-rows'
 import { comparisonPostLabel } from './comparison-figures'
 import type { AnnualReportProfile } from './compliance-types'
@@ -77,7 +78,8 @@ function fieldRows(field: string, before: unknown, after: unknown, vouchers: Vou
   const stored = new Map(changeLeaves(before).map((leaf) => [JSON.stringify(leaf.path), leaf]))
   const written = new Map(changeLeaves(after).map((leaf) => [JSON.stringify(leaf.path), leaf]))
   if (!isKeyed(before) && !isKeyed(after)) {
-    const [from, to] = [stored, written].map((leaves) => leaves.get('[]')?.value ?? null)
+    // A blank text is stored as one: it prints nothing, where no text (null) prints the automatic one.
+    const [from, to] = [before, after].map((value) => (value ?? null) as ChangeValue)
     const unit = changeUnit(field, [])
     return [{ field, before: from, after: to, ...(unit ? { unit } : {}), ...(from === to ? { unchanged: true as const } : {}) }]
   }
@@ -99,20 +101,23 @@ function fieldRows(field: string, before: unknown, after: unknown, vouchers: Vou
 }
 
 async function voucherNames(supabase: SupabaseClient, companyId: string, ids: string[]): Promise<VoucherNames> {
-  if (ids.length === 0) return new Map()
-  const { data, error } = await supabase
-    .from('journal_entries')
-    .select('id, voucher_series, voucher_number, entry_date, description')
-    .eq('company_id', companyId)
-    .in('id', ids)
-  if (error) throw new Error(`Failed to read the verifikat of the equity classifications: ${error.message}`)
-  const entries = (data ?? []) as Array<{
+  const entries: Array<{
     id: string
     voucher_series: string | null
     voucher_number: number | null
     entry_date: string
     description: string | null
-  }>
+  }> = []
+  // The ids travel in the request's address, which has a limit.
+  for (const some of chunk(ids, 100)) {
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select('id, voucher_series, voucher_number, entry_date, description')
+      .eq('company_id', companyId)
+      .in('id', some)
+    if (error) throw new Error(`Failed to read the verifikat of the equity classifications: ${error.message}`)
+    entries.push(...(data ?? []))
+  }
   return new Map(
     entries.map((entry) => [
       entry.id,
@@ -157,6 +162,8 @@ export function complianceChangeRows(
       field in CONFIRMED_AT
         ? stored[CONFIRMED_AT[field as keyof typeof CONFIRMED_AT]] !== null
         : stored[field as keyof AnnualReportProfile]
+    // Confirming again stores a new time, which is what lets the report be locked again.
+    if (field in CONFIRMED_AT && before && after) return [{ field, before: true, after: true, renewed: true as const }]
     return fieldRows(field, before, after, new Map())
   })
 }

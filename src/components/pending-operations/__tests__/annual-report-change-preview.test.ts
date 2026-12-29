@@ -130,6 +130,31 @@ describe('the approval card of an edit of the årsredovisning', () => {
     expect(await narrativeCard({ agm_date: '2026-10-01' }, { agm_date: '2026-10-01' })).toContain('2026-10-01 (oförändrat)')
   })
 
+  it('tells a blank text from a cleared one, whose place the automatic text takes', async () => {
+    const html = await narrativeCard({ description: 'Handel med cyklar.' }, { description: null, important_events: '' })
+    expect(html).toContain('Verksamhetsbeskrivning Handel med cyklar. → Automatiskt')
+    expect(html).toContain('Väsentliga händelser under räkenskapsåret Automatiskt → Tom text')
+  })
+
+  it('says of a confirmation given again that it is, for its time is new', async () => {
+    expect(await complianceCard({ narrative_confirmed_at: '2026-08-01T10:00:00Z' }, { narrative_confirmed: true })).toContain(
+      'Texterna är granskade Ja (bekräftas på nytt)',
+    )
+  })
+
+  it('sets a value under a label it does not fit beside, in the review panel', async () => {
+    const ctx = context({ arsredovisning_narratives: [narrativeRow({})] })
+    const preview_data = await staged(
+      updateArsredovisningNarrative(ctx, YEAR.id, { proposed_dividend: 1, kassaflodesanalys_omission_confirmed: true } as never, { dryRun: true }),
+    )
+    const html = renderToStaticMarkup(
+      createElement(OperationPreview, { op: { operation_type: 'update_arsredovisning_narrative', preview_data }, detail: true, template: true }),
+    )
+    const labelClass = (label: string) => html.match(new RegExp(`<dt class="([^"]*)">${label}`))?.[1]
+    expect(labelClass('Föreslagen utdelning')).toContain('shrink-0')
+    expect(labelClass('Bekräftat att bolaget inte är ett större företag')).not.toContain('shrink-0')
+  })
+
   it('shows the compliance answers in words, with the confirmations and what an answer clears', async () => {
     const html = await complianceCard(
       {
@@ -160,8 +185,18 @@ describe('the approval card of an edit of the årsredovisning', () => {
     )
     expect(html).toContain(plain(`Föreslagen utdelning ${formatCurrency(150_000)}`))
     expect(html).toContain(plain(`Nettoomsattning ${formatCurrency(950_000)}`))
-    expect(html).toContain('Kundfordringar Ej angivet')
+    expect(html).toContain('Kundfordringar Automatiskt')
     expect(html).toContain('Datum för årsstämman Ej angivet')
+  })
+
+  it('shows what a "not a parent company" staged before that clears', () => {
+    const html = card('update_arsredovisning_compliance', {
+      changes: { is_parent_company: false },
+      clears: ['parent_group_size', 'prepares_consolidated_accounts'],
+    })
+    expect(html).toContain('Moderföretag Nej')
+    expect(html).toContain('Koncernens storlek Ej angivet')
+    expect(html).toContain('Upprättar koncernredovisning Ej angivet')
   })
 
   it('has a name for every field an edit can change, in both languages', () => {

@@ -8,6 +8,19 @@ import { Fact, FactGroupLabel, FactList, STACKED_TEXT, ValueChange } from './pre
 
 const NUMBER = new Intl.NumberFormat('sv-SE')
 
+/** What the report fills in itself, from the books or with a standard text, while nothing is stated. */
+const AUTOMATIC_WHEN_UNSET: ReadonlySet<string> = new Set([
+  'description',
+  'important_events',
+  'resultatdisposition',
+  'medelantal_anstallda_override',
+  'note_overrides',
+  'comparison_figures',
+])
+
+/** A label and its value longer than this together do not fit beside each other on a phone. */
+const ONE_LINE = 44
+
 const isLongText = (value: ChangeValue | undefined): boolean =>
   typeof value === 'string' && (value.length > STACKED_TEXT || value.includes('\n'))
 
@@ -25,7 +38,8 @@ export function AnnualReportChangePreview({ data, detail = false }: { data: Reco
   const fields = [...new Set(rows.map((row) => row.field))]
 
   const say = ({ field, unit }: AnnualReportChangeRow, value: ChangeValue | undefined): string => {
-    if (value === null || value === undefined || value === '') return t('not_set')
+    if (value === null || value === undefined) return t(AUTOMATIC_WHEN_UNSET.has(field) ? 'automatic' : 'not_set')
+    if (value === '') return t('blank')
     if (typeof value === 'boolean') return value ? t('yes') : t('no')
     if (typeof value === 'number') {
       if (unit === 'kr') return formatCurrency(value)
@@ -39,6 +53,7 @@ export function AnnualReportChangePreview({ data, detail = false }: { data: Reco
 
   const content = (row: AnnualReportChangeRow): ReactNode => {
     const after = say(row, row.after)
+    if (row.renewed) return t('confirmed_again')
     if (row.unchanged) return row.after === null ? t('unchanged') : t('unchanged_value', { value: after })
     if (!('before' in row)) return isLongText(row.after) ? <LongText detail={detail}>{after}</LongText> : after
     const before = say(row, row.before)
@@ -52,17 +67,20 @@ export function AnnualReportChangePreview({ data, detail = false }: { data: Reco
   }
 
   const name = (field: string) => (t.has(`field.${field}`) ? t(`field.${field}`) : field)
-  const fact = (row: AnnualReportChangeRow, label: string, key: string, nested = false) => (
-    <Fact
-      key={key}
-      label={label}
-      nested={nested}
-      numeric={typeof (row.after ?? row.before) === 'number'}
-      textLength={isLongText(row.before) || isLongText(row.after) ? STACKED_TEXT + 1 : undefined}
-    >
-      {content(row)}
-    </Fact>
-  )
+  const fact = (row: AnnualReportChangeRow, label: string, key: string, nested = false) => {
+    const values = 'before' in row && !row.unchanged ? `${say(row, row.before)} → ${say(row, row.after)}` : say(row, row.after)
+    return (
+      <Fact
+        key={key}
+        label={label}
+        nested={nested}
+        numeric={typeof (row.after ?? row.before) === 'number'}
+        textLength={label.length + values.length > ONE_LINE ? STACKED_TEXT + 1 : undefined}
+      >
+        {content(row)}
+      </Fact>
+    )
+  }
 
   return (
     <div className="space-y-2 text-sm">
