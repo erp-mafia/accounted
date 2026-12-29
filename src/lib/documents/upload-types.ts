@@ -172,7 +172,9 @@ export function isAllowedInboxUploadWithMail(file: { name?: string | null; type?
 
 /** The type a file name's extension implies, or null for a name that says none of these. */
 export function typeFromFileName(name: string | null | undefined): string | null {
-  return EXTENSION_TYPES[extensionOf(name)] ?? null
+  const extension = extensionOf(name)
+  // Own keys only: a file may be called "x.constructor".
+  return Object.hasOwn(EXTENSION_TYPES, extension) ? EXTENSION_TYPES[extension] : null
 }
 
 /**

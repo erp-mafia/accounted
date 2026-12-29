@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { readFormOr400 } from '@/lib/api/read-form'
 import { computeSHA256, uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
+import { uploadedFileType } from '@/lib/documents/uploaded-file-type'
 import { readUploadedFile } from '@/lib/core/documents/staged-upload'
 import {
   keyAfterStrikes,
@@ -114,14 +115,15 @@ export const POST = withRouteContext(
       override,
     } = fields.data
 
-    const validationError = validateDocumentFile({ size: file.size, type: file.type })
+    const type = await uploadedFileType(file)
+    const validationError = validateDocumentFile({ size: file.size, type })
     if (validationError) {
       const code = /storlek|stor|MB/i.test(validationError)
         ? 'DOC_UPLOAD_TOO_LARGE'
         : 'DOC_UPLOAD_UNSUPPORTED_TYPE'
       return errorResponseFromCode(code, log, {
         requestId,
-        details: { reason: validationError, sizeBytes: file.size, mimeType: file.type },
+        details: { reason: validationError, sizeBytes: file.size, mimeType: type },
       })
     }
 
@@ -250,7 +252,7 @@ export const POST = withRouteContext(
         supabase,
         user.id,
         companyId!,
-        { name: fileName, buffer, type: file.type },
+        { name: fileName, buffer, type },
         {
           upload_source: 'file_upload',
           journal_entry_id: journalEntryId,

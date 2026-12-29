@@ -58,6 +58,7 @@ import {
   MAX_DOCUMENT_SIZE,
   ALLOWED_DOCUMENT_TYPES,
 } from '@/lib/core/documents/document-service'
+import { uploadedFileType } from '@/lib/documents/uploaded-file-type'
 import { missingUploadTarget, type MissingUploadTarget } from '@/lib/core/documents/upload-target'
 import type { DocumentUploadSource } from '@/types'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -112,7 +113,7 @@ registerEndpoint({
   pitfalls: [
     'Idempotency-Key is mandatory; multipart retries with the same key replay the cached response.',
     `Max size ${MAX_DOCUMENT_SIZE / 1024 / 1024} MB enforced server-side: DOC_UPLOAD_TOO_LARGE on overrun. On the hosted service the platform refuses a request body over 4.5 MB before it reaches Accounted (a plain-text 413, no error envelope), so keep files there under 4 MB.`,
-    `Only ${ALLOWED_DOCUMENT_TYPES.join(' / ')} accepted: DOC_UPLOAD_UNSUPPORTED_TYPE otherwise.`,
+    `Only ${ALLOWED_DOCUMENT_TYPES.join(' / ')} accepted: DOC_UPLOAD_UNSUPPORTED_TYPE otherwise, or DOC_UPLOAD_INVALID_CONTENT for a file sent as one of these whose content is not that. The content decides whether a file is a PDF or a picture: a JPEG sent as application/pdf is stored as the JPEG it is. Any other file sent without a type, or as application/octet-stream, is read by its extension.`,
     'WORM: once linked to a posted journal entry, the document row cannot be modified or deleted (DB trigger). Upload-then-link is reversible (the document exists with journal_entry_id=null until linked); once linked, treat as immutable.',
     'A journal_entry_id whose verifikat is in a locked or closed fiscal year answers 400 DOC_UPLOAD_PERIOD_LOCKED and stores nothing. recovery_hint names the way forward: unlock or reopen the year first, or upload without journal_entry_id to archive the file unlinked. Either way, send the next attempt with a new Idempotency-Key: the refusal is cached under the old one.',
     'Every upload stores its own row unless dedupe_by_content=true: then, without journal_entry_id, bytes already in the archive answer that document (deduplicated: true, duplicate_of = id, still 201), whose journal_entry_id may already be set. To put it on another verifikat too, POST /documents/{id}/link with copy: true.',
@@ -177,7 +178,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       })
     }
 
-    const validationError = validateDocumentFile({ size: file.size, type: file.type })
+    const type = await uploadedFileType(file)
+    const validationError = validateDocumentFile({ size: file.size, type })
     if (validationError) {
       // The validator returns a Swedish string. Bucket by error category
       // so the agent receives a stable code.
@@ -277,7 +279,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         ctx.supabase,
         ctx.userId,
         ctx.companyId!,
-        { name: file.name, buffer, type: file.type },
+        { name: file.name, buffer, type },
         {
           upload_source: uploadSource,
           journal_entry_id: journalEntryId,

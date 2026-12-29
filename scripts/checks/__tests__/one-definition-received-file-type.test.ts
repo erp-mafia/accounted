@@ -18,13 +18,21 @@ describe('received-file-type', () => {
     'if (!INBOX_UPLOAD_TYPES.includes(file.type)) {',
     'const filable = files.filter((f) => INBOX_UPLOAD_TYPES.includes(f.contentType))',
     'if (!UPLOAD_ALLOWED_MIME_TYPES.has(file.type)) {',
+    'if (!ALLOWED_DOCUMENT_TYPES.includes(file.type)) {',
+    'if (!ALLOWED_DOCUMENT_TYPES.includes(input.file.type)) {',
+    'const validationError = validateDocumentFile({ size: file.size, type: file.type })',
+    'const invalid = validateDocumentFile({ size: file.size, type: declaredDocumentType(file) })',
   ])('catches %s', (line) => {
     expect(hits(line)).toBe(true)
   })
 
   it.each([
     'const type = receivedFileType(buffer, declaredDocumentType(file))',
+    'const type = await uploadedFileType(file)',
     'if (!INBOX_UPLOAD_TYPES.includes(type)) {',
+    'const validationError = validateDocumentFile({ size: file.size, type })',
+    // A signing service: its route settled the type.
+    'const invalid = validateDocumentFile({ size: input.file.buffer.byteLength, type: input.file.type })',
     // A signed upload is asked for its type before there are bytes.
     'if (!UPLOAD_ALLOWED_MIME_TYPES.has(mimeType)) {',
     'if (!EMAIL_ALLOWED_MIME_TYPES.has(download.contentType)) {',
