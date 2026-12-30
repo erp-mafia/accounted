@@ -683,8 +683,9 @@ function byVoucher(a: OssUnaccountedVoucher, b: OssUnaccountedVoucher): number {
  * - A verifikat reversed in a LATER quarter still counts here: in this
  *   quarter the books held it, and the storno is that later quarter's matter.
  * - An order whose verifikat a rättelse has moved to another quarter
- *   (`moves`) is in no row: the storno cancels the verifikat in the quarter it
- *   left, and nothing links the order to the rättelse. It is named
+ *   (`moves`) is in no row: its verifikat was cancelled in the quarter it left,
+ *   or never on the OSS accounts there, and nothing links the order to the
+ *   rättelse. It is named
  *   (`moved_by_correction`) in the rättelse's quarter, in the one it was paid
  *   in, and in the one it left unless the rättelse took it to where it was paid.
  * - An order its verifikat books on the accounts of a VAT registration in the
