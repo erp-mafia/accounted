@@ -256,6 +256,21 @@ describe('a voucher that is the year\'s opening balance', () => {
     expect(voucherMonthsOf(file)).toBeNull()
   })
 
+  it.each([
+    ['all of them on the first', ['#TRANS 1930 {} 100.00 20260101', '#TRANS 1790 {} -100.00 20260101']],
+    ['some in a later month', ['#TRANS 1930 {} 93.00 20260101', '#TRANS 1790 {} -93.00 20260101', '#TRANS 1930 {} 7.00 20260201', '#TRANS 1790 {} -7.00 20260201']],
+  ])('is one dated before the year with its rows on the first day too, and is booked there whole: %s', (_which, rows) => {
+    const file = parseSIEFile(sie(['#VER A 1 20251231 "Ingående balans"', '{', ...rows, '}'], LAST_YEAR))
+    expect(books(split(file))).toEqual([0, '2026-01-01 opening_balance'])
+    expect(voucherMonthsOf(file)).toMatchObject({ vouchers: 1, movable: 1, split: 0, added: 0, kept: 0 })
+    expect(split(split(file))).toEqual(split(file))
+  })
+
+  it('is not one the file dates later in the year: that corrects the balance the year opened on', () => {
+    const file = parseSIEFile(sie(['#VER A 1 20260331 "Ingående balans"', '{', '#TRANS 1930 {} 5.00 20260101', '#TRANS 1790 {} -5.00 20260101', '}'], LAST_YEAR))
+    expect(books(split(file))).toEqual([2, '2026-01-01 import'])
+  })
+
   it('is a voucher like any other in a file with an ingående balans of its own', () => {
     const file = read(['#TRANS 1930 {} 100.00 20260201', '#TRANS 1790 {} -100.00 20260201'], ['#IB 0 1930 5.00', '#IB 0 1790 -5.00'])
     expect(books(file)).toEqual([2, '2026-01-01 import'])
