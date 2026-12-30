@@ -260,7 +260,7 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     differences:carried,
     // The one verifikat no job RPC writes, so nothing else asks whose job it is by now. An empty step of the job does
     // (lock_sie_execution): it refuses a run whose lease has lapsed, and gives the one that has it two minutes more.
-    mayPost:async () => {}}).catch(err => {
+    mayPost:() => applyMetadata(supabase,job,'no_documents',SIE_CHECKPOINTS.resultTransfer,[])}).catch(err => {
     const due = err instanceof ResultTransferNotBookedError
     retryLastStep(job,due ? 'Omföringen av föregående års resultat kunde inte bokföras.'
       : 'Omföringen av föregående års resultat kunde inte kontrolleras.',err)
@@ -574,6 +574,7 @@ export async function finishCompletedSIEImport(
 const LOST_LEASE = 'SIE worker lease or attempt is stale'
 
 function isLostLease(err: unknown): boolean {
+  if (err instanceof ResultTransferNotBookedError) return isLostLease(err.cause)
   if (err instanceof BookkeepingDatabaseError) return err.cause === LOST_LEASE
   return err instanceof Error && err.message === LOST_LEASE
 }

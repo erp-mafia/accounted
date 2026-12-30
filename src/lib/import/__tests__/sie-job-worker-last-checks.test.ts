@@ -1,11 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { steps, clock } = vi.hoisted(() => ({ steps: { post: vi.fn() }, clock: { today: '' } }))
+const { steps, clock } = vi.hoisted(() => ({ steps: { post: vi.fn(), planned: vi.fn() }, clock: { today: '' } }))
 vi.mock('@/lib/dates/iso', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/dates/iso')>()), todayIsoStockholm: () => clock.today,
 }))
 vi.mock('@/lib/auth/api-keys', () => ({ createServiceClientNoCookies: vi.fn() }))
 vi.mock('@/lib/posting/port', () => ({ postingPort: { recordEvent: vi.fn(), postJournalEntry: steps.post } }))
+vi.mock('@/lib/core/bookkeeping/result-appropriation-service', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/core/bookkeeping/result-appropriation-service')>()
+  return { ...real, planResultAppropriation: async (...asked: Parameters<typeof real.planResultAppropriation>) => {
+    const plan = await real.planResultAppropriation(...asked)
+    await steps.planned()
+    return plan
+  } }
+})
 vi.mock('@/lib/tax/deadline-generator', () => ({ alignYearlyVatDeadlinesWithBooks: vi.fn() }))
 vi.mock('../sie-post-import-sweep', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../sie-post-import-sweep')>()), sweepBankRowsAfterSIEImport: vi.fn(),
@@ -150,8 +158,7 @@ describe('the omföring of last year\'s result that the preview promised', () =>
 
   it('is booked once when another run has taken the job over between this run\'s look for one and its posting', async () => {
     const books = booksWith2023()
-    // Asked for by the comparison with the file, and then by the plan of the omföring.
-    books.whenVouchersAreIn(() => books.overtakenAt('compute_prior_opening_balances', 2))
+    steps.planned.mockImplementationOnce(books.overtaken)
     const run = await books.import(sieFile(2024, MOVED))
 
     expect(omforingar(books)).toHaveLength(1)
