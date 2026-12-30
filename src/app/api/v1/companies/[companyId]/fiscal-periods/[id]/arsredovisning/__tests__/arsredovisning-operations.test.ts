@@ -396,7 +396,7 @@ describe('POST .../arsredovisning/narrative', () => {
     }
 
     // The approval card lists what the save writes: the other note is not on it.
-    use(STORED)
+    use({ ...STORED, fiscal_period_frameworks: { data: { framework: 'k3' }, error: null } })
     const preview = await (await post({ note_overrides: { vasentliga_handelser_efter_balansdagen: 'Ny lokal.' } }, '?dry_run=true')).json()
     expect(preview.data.preview.change_rows).toEqual([
       { field: 'note_overrides', part: 'Väsentliga händelser efter balansdagen', before: null, after: 'Ny lokal.' },
