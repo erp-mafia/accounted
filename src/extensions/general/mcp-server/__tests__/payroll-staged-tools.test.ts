@@ -1089,7 +1089,7 @@ describe('gnubok_create_employee', () => {
         pending_operations: { data: { id: 'op-3' }, error: null },
       })
       const args = { ...validArgs, clearing_number: '6000', bank_account_number: '1234567', email: 'anna@example.com', ...extra }
-      return ((await createEmployee.execute(args, 'company-1', 'user-1', supabaseMock as never, { type: 'agent_chat' })) as { preview: Record<string, unknown> }).preview
+      return ((await createEmployee.execute(args, 'company-1', 'user-1', supabaseMock as never, { type: 'mcp_oauth' })) as { preview: Record<string, unknown> }).preview
     }
     const half = await stagedPreview({ employment_degree: 50, employment_end: '2026-06-30' })
     expect(half).toMatchObject({ monthly_salary: 35000, employment_degree: 50, employment_end: '2026-06-30', bank_details_provided: true })
