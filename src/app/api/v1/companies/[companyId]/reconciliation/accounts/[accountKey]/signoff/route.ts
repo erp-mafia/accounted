@@ -57,6 +57,7 @@ const SignoffResponse = z.object({
     .object({
       account_key: z.string(),
       through_date: z.string(),
+      currency: z.string(),
       external_balance: z.number().nullable(),
       ledger_balance: z.number().nullable(),
       unexplained_difference: z.number().nullable(),

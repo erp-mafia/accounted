@@ -23,6 +23,7 @@
  * booking the hand-written gnubok_book_salary_run, which also walks an
  * approved run through paid.
  */
+import { salaryPaidAheadNote } from '@/lib/pending-operations/skipped-warning-notes'
 import { z } from 'zod'
 import { AddEmployeeToRunSchema, CreateSalaryLineItemSchema } from '@/lib/api/schemas'
 import { MAX_LIMIT } from '@/lib/api/v1/pagination'
@@ -945,6 +946,7 @@ export const salaryRunsMarkPaid = defineOperation({
     stage: {
       pendingType: 'mark_salary_run_paid',
       title: () => stagedTitle('mark_salary_run_paid')`Markera lönekörningen som utbetald`,
+      extras: (_input, p) => salaryPaidAheadNote(p as Parameters<typeof salaryPaidAheadNote>[0]),
     },
   },
   run: async (ctx, { salary_run_id, confirm_payment_date_ahead }, { dryRun }) => {

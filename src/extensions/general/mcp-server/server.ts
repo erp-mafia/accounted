@@ -644,6 +644,8 @@ import {
 import { supersedeIdenticalProposals } from '@/lib/pending-operations/identical-proposal'
 import { generateBalanceSheet } from '@/lib/reports/balance-sheet'
 import { withSIEExternalReport } from '@/lib/import/sie-period-read'
+import { correctionChainDepth } from '@/lib/core/bookkeeping/correction-chain'
+import { deepChainNote, forcedSignoffNote, OTHER_COMPANY_SIE_NOTE } from '@/lib/pending-operations/skipped-warning-notes'
 import type { UnexplainedBriefing } from '@/lib/unexplained'
 import {
   accountsOpeningBalanceLeavesOut,
@@ -19906,6 +19908,7 @@ export const tools: McpTool[] = [
           external_balance: typeof args.external_balance === 'number' ? args.external_balance : null,
         },
         preview: previewData,
+        ...forcedSignoffNote(previewData, args.note as string | undefined),
         actor,
         next: {
           description: 'After approval, the account shows "avstämt t.o.m." in the Avstämning page and on its status.',
@@ -30497,10 +30500,10 @@ export const tools: McpTool[] = [
       const voucherMonths = append ? appendPlan?.voucherMonths : fileMonths && flags.importTransactions ? { ...fileMonths, byMonth } : null
       const inParts = voucherMonths?.byMonth ? voucherMonths.added : 0
       const { withoutTargetWarnings } = await import('@/lib/import/sie-job-preview')
-      const complianceNote = [...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []), ...(class9Text ? [class9Text] : []),
+      const importNotes = [...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []), ...(class9Text ? [class9Text] : []),
         ...(voucherMonths ? voucherMonthsTold(voucherMonths, append).map(({ text }) => text) : []),
         ...(append || !flags.importTransactions ? [] : withoutTargetWarnings(parsed, mappingsParse.data)),
-        ...(appendPlan?.warnings ?? [])].join(' ')
+        ...(appendPlan?.warnings ?? [])]
 
       // Another organisation's file is refused before the approver sees it,
       // unless the user confirmed it belongs here. submitSIEJob checks again
@@ -30518,6 +30521,7 @@ export const tools: McpTool[] = [
             'Ask the user whether the file belongs in this company; only on their yes, call again with confirm_org_number_mismatch=true.',
         )
       }
+      const complianceNote = [...(orgCheck.mismatch ? [OTHER_COMPANY_SIE_NOTE] : []), ...importNotes].join(' ')
 
       // What the approver signs: only the parts the flags import (crm#1294).
       const importParts = [
@@ -31315,6 +31319,7 @@ export const tools: McpTool[] = [
         sidesSwapped,
         inFirstOpenPeriodWhenLocked: true,
       })
+      const deepChain = allowDeepChain ? deepChainNote(await correctionChainDepth(supabase, companyId, original)).complianceNote : undefined
 
       const originalLines = original.lines || []
       // The object the verifikat books, if any (advice, never a refusal): the
@@ -31427,8 +31432,8 @@ export const tools: McpTool[] = [
         dateForPeriodCheck: stornoTarget.date,
         // The approval card in Att göra shows compliance_warning: the
         // approver reads the double count there too.
-        ...(basisTwice || personbilVat
-          ? { complianceNote: [basisTwice?.message_sv, personbilVat?.message_sv].filter(Boolean).join(' ') }
+        ...(deepChain || basisTwice || personbilVat
+          ? { complianceNote: [deepChain, basisTwice?.message_sv, personbilVat?.message_sv].filter(Boolean).join(' ') }
           : {}),
       })
     },
@@ -31531,6 +31536,7 @@ export const tools: McpTool[] = [
       const { entryDate: stornoDate } = await prepareReversal(supabase, companyId, userId, entryId, reversalDate, {
         allowDeepChain,
       })
+      const deepChain = allowDeepChain ? deepChainNote(await correctionChainDepth(supabase, companyId, original)) : {}
 
       const originalLines =
         (await withAllLines(supabase, original, 'account_number, debit_amount, credit_amount, line_description')).lines || []
@@ -31599,6 +31605,7 @@ export const tools: McpTool[] = [
           ...(warnings.length > 0 ? { warnings } : {}),
           will: 'post a storno that mirrors the original with debits and credits swapped, link via reverses_id, and leave the original visible (BFL 5 kap, makulering)',
         },
+        ...deepChain,
         actor,
         next: {
           description: 'After commit, the storno is posted and the original stays visible. Confirm with gnubok_query_journal.',
