@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
+import { hasOwners, isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
 import { useLocale, useTranslations } from 'next-intl'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -80,7 +80,7 @@ import {
   expensePayoutDebits,
   outstandingByClaimant as groupOutstandingByClaimant,
 } from '@/lib/expenses/expense-payout-candidates'
-import { lastOwnerClaimantName, takesExpenseSubmitters } from '@/lib/expenses/payer'
+import { lastOwnerClaimantName, ownerFallbackName, takesExpenseSubmitters } from '@/lib/expenses/payer'
 import { claimExpenseAccount, receiptCostSplit } from '@/lib/expenses/receipt-rows'
 import { readingRowsPerRate, type PartialReading } from '@/lib/supplier-invoices/reading-rate-rows'
 import {
@@ -457,6 +457,13 @@ export default function ExpenseClaimsPage() {
   // Only an owner or admin releases the claims of an executed bank payment (the route requires it too).
   const isAdmin = companyContext?.role === 'owner' || companyContext?.role === 'admin'
   const ownerLiability = isEntityType(entityType) ? ownerSettlementAccount(entityType, 'contribution') : '2893'
+  // A förening has members where other forms have an owner. A claim without a
+  // typed name is stored under the same noun as from Underlag: claims group by name.
+  const ownerFallback = ownerFallbackName(entityType)
+  const ownerOptionLabel = t(
+    !isEntityType(entityType) || hasOwners(entityType) ? 'form_claimant_owner' : 'form_claimant_member',
+    { account: ownerLiability },
+  )
   const liabilityAccount = claimant === OWNER_VALUE ? ownerLiability : '2820'
   const parsedAmount = parseFloat(amount) || 0
   const parsedVat = parseFloat(vatAmount) || 0
@@ -808,7 +815,7 @@ export default function ExpenseClaimsPage() {
 
   const claimantDisplay =
     claimant === OWNER_VALUE
-      ? ownerName || t('owner_fallback_name')
+      ? ownerName || ownerFallback
       : (() => {
           const e = employees.find((x) => x.id === claimant)
           return e ? `${e.first_name} ${e.last_name}` : ''
@@ -1106,7 +1113,7 @@ export default function ExpenseClaimsPage() {
         // account the next receipt from this seller opens with.
         expense_account: claimExpenseAccount(editorRows, expenseAccount),
       }
-      if (claimant === OWNER_VALUE) body.claimant_name = ownerName || t('owner_fallback_name')
+      if (claimant === OWNER_VALUE) body.claimant_name = ownerName || ownerFallback
       else body.employee_id = claimant
       // The booking editor's rows plus the locked liability line; amounts in
       // claim currency, converted by the service at the booking rate.
@@ -1665,12 +1672,12 @@ export default function ExpenseClaimsPage() {
                   {step === 1 ? t('step_details') : t('step_booking')}
                 </span>
               </DialogTitle>
-              <HelpPopover className="shrink-0">{t('new_claim_help')}</HelpPopover>
+              <HelpPopover className="shrink-0">{t('new_claim_help', { account: ownerLiability })}</HelpPopover>
             </div>
             {step === 2 && bookingMode === 'book' ? (
               <DialogDescription>{t('step_booking_help')}</DialogDescription>
             ) : (
-              <DialogDescription className="sr-only">{t('new_claim_help')}</DialogDescription>
+              <DialogDescription className="sr-only">{t('new_claim_help', { account: ownerLiability })}</DialogDescription>
             )}
           </DialogHeader>
 
@@ -1841,7 +1848,7 @@ export default function ExpenseClaimsPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={OWNER_VALUE}>{t('form_claimant_owner', { account: ownerLiability })}</SelectItem>
+                      <SelectItem value={OWNER_VALUE}>{ownerOptionLabel}</SelectItem>
                       {employees.map((e) => (
                         <SelectItem key={e.id} value={e.id}>
                           {e.first_name} {e.last_name}
@@ -1859,7 +1866,7 @@ export default function ExpenseClaimsPage() {
                     id="ec_owner_name"
                     value={ownerName}
                     onChange={(e) => setOwnerName(e.target.value)}
-                    placeholder={t('owner_fallback_name')}
+                    placeholder={ownerFallback}
                   />
                 </div>
               )}
