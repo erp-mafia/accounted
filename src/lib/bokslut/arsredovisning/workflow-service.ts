@@ -540,7 +540,10 @@ export async function updateArsredovisningNarrative(
     }
 
     if (dryRun) {
-      const stored = await getNarrative(ctx.supabase, ctx.companyId, fiscalPeriodId)
+      const [stored, reported] = await Promise.all([
+        getNarrative(ctx.supabase, ctx.companyId, fiscalPeriodId),
+        input.note_overrides ? getFiscalPeriodFramework(ctx.supabase, ctx.companyId, fiscalPeriodId) : undefined,
+      ])
       return {
         ok: true,
         dryRun: true,
@@ -549,7 +552,7 @@ export async function updateArsredovisningNarrative(
           fields: Object.keys(input),
           changes: input,
           fiscal_year: fiscalYear,
-          change_rows: await narrativeChangeRows(ctx.supabase, ctx.companyId, stored, withMergedKeyedFields(stored, input)),
+          change_rows: await narrativeChangeRows(ctx.supabase, ctx.companyId, stored, withMergedKeyedFields(stored, input), reported),
           clears_narrative_confirmation: true,
         },
       }

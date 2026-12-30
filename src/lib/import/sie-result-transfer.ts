@@ -105,6 +105,8 @@ function movesAsFile(booked: BookedOmforing, resultAccount: string, file: FileRe
  * it could not be booked, and any other error when a read failed: whether the
  * year needs it is then not known (the year may hold another omföring). A
  * later try finds what an earlier one booked, so the caller can ask again.
+ * Two runs at once could each find none, so `mayPost` asks whether this one
+ * still holds the import, and the year is read once more after it.
  */
 export async function bookFileResultTransfer(
   supabase: SupabaseClient,
@@ -114,6 +116,8 @@ export async function bookFileResultTransfer(
     userId: string
     actor: CommitActor | null
     differences: readonly OpeningBalanceDifference[]
+    /** Awaited before the verifikat is written; throws when this run may no longer write it. */
+    mayPost: () => Promise<unknown>
   },
 ): Promise<SIEResultTransfer | null> {
   const { companyId, fiscalPeriodId } = input
@@ -125,11 +129,12 @@ export async function bookFileResultTransfer(
   if (!file) return null
   const closing = accounts.result
   const moved = { from: closing, to: file.account, amount: roundOre(Math.abs(file.net)) }
-  const booked = await bookedOmforingar(supabase, companyId, fiscalPeriodId)
-  if (booked.length > 0) {
+  const found = (booked: BookedOmforing[]): SIEResultTransfer | null => {
     const same = booked.find((entry) => movesAsFile(entry, closing, file))
     return same ? { entryId: same.id, voucher: same.voucher, date: same.date, ...moved } : null
   }
+  const booked = await bookedOmforingar(supabase, companyId, fiscalPeriodId)
+  if (booked.length > 0) return found(booked)
 
   // The year-end's plan decides the amount, from the books: what the file
   // moved must be exactly that, between the same two accounts.
@@ -137,10 +142,14 @@ export async function bookFileResultTransfer(
   if (!plan || !equalOre(plan.net, file.net) || plan.resultAccount !== closing || plan.priorResultAccount !== file.account) {
     return null
   }
+  // From here on it is known to be due, whatever fails.
+  const notBooked = (err: unknown): never => { throw new ResultTransferNotBookedError(moved, err) }
+  await input.mayPost().catch(notBooked)
+  // The plan took its time: another door may have booked one meanwhile.
+  const meanwhile = await bookedOmforingar(supabase, companyId, fiscalPeriodId).catch(notBooked)
+  if (meanwhile.length > 0) return found(meanwhile)
   const post = () => postResultAppropriation(supabase, companyId, input.userId, plan)
-  const entry = await (input.actor ? runWithActor(input.actor, post) : post()).catch((err: unknown) => {
-    throw new ResultTransferNotBookedError(moved, err)
-  })
+  const entry = await (input.actor ? runWithActor(input.actor, post) : post()).catch(notBooked)
   return { entryId: entry.id, voucher: formatVoucher(entry), date: plan.periodStart, ...moved }
 }
 

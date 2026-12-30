@@ -94,10 +94,13 @@ function kept(): string[][] {
   return store.mock.calls.map(([, , options], i) => [(options as { contentType: string }).contentType, String(rows[i])])
 }
 
+const ENTRY = { id: ids.entry, fiscal_period_id: ids.period, status: 'posted', source_voucher_series: 'A', source_voucher_number: 31 }
+
 beforeEach(() => {
   mock = createTableMockSupabase({
     company_members: { data: { company_id: ids.company, role: 'owner' } },
-    journal_entries: { data: { id: ids.entry, fiscal_period_id: ids.period, status: 'posted', source_voucher_series: 'A', source_voucher_number: 31 } },
+    // One verifikat, or a list of them when it is asked for by a list of ids.
+    journal_entries: (calls) => ({ data: calls.some(({ method }) => method === 'in') ? [ENTRY] : ENTRY }),
     document_attachments: (calls) => ({ data: calls.find((c) => c.method === 'insert')?.args[0] ?? { id: ids.document, company_id: ids.company } }),
     account_reconciliation_attachments: (calls) => ({ data: calls.find((c) => c.method === 'insert')?.args[0] ?? null }),
     'rpc:create_document_version': { data: ids.document },

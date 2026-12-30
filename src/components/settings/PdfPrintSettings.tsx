@@ -20,7 +20,9 @@ import {
 import {
   DEFAULT_INVOICE_ACCENT_COLOR,
   DEFAULT_INVOICE_PRIMARY_COLOR,
+  brandingUploadMaxMb,
   INVOICE_FONT_FAMILIES,
+  INVOICE_FONT_UPLOAD_MAX_MB,
   INVOICE_FOOTER_TEXT_MAX_LENGTH,
   INVOICE_HEADER_TEXT_MAX_LENGTH,
   normalizeInvoiceColor,
@@ -364,8 +366,15 @@ export function PdfPrintSettings({ settings, onUpdate }: PdfPrintSettingsProps) 
     setIsSavingFont(false)
   }, [onUpdate, saveSettings, failedTitle, clearRowFailure, failRow])
 
+  const fontMaxMb = brandingUploadMaxMb(INVOICE_FONT_UPLOAD_MAX_MB)
+
   async function uploadFont(file: File) {
     clearRowFailure()
+    if (file.size > fontMaxMb * 1024 * 1024) {
+      failRow(FONT_ROW, t('font_too_large', { max: fontMaxMb }))
+      if (fontInputRef.current) fontInputRef.current.value = ''
+      return
+    }
     setIsUploadingFont(true)
     try {
       const formData = new FormData()
@@ -475,7 +484,7 @@ export function PdfPrintSettings({ settings, onUpdate }: PdfPrintSettingsProps) 
         help={
           <div className="space-y-2">
             <p>{t('font_help')}</p>
-            <p>{t('font_file_help')}</p>
+            <p>{t('font_file_help', { max: fontMaxMb })}</p>
           </div>
         }
       >

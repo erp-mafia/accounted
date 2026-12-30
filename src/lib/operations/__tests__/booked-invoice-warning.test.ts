@@ -4,7 +4,7 @@
  * is not asked of a payment, a part of the invoice or another document.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { bookedInvoiceWarnings } from '../booked-invoice-warning'
+import { bookedInvoicesOf, bookedInvoiceWarnings } from '../booked-invoice-warning'
 import { bookingLines, database, paymentLines, purchaseLines, verifikat, type Row } from './booked-tables'
 
 const COMPANY = 'co-1'
@@ -382,6 +382,38 @@ describe('bookedInvoiceWarnings: at a door', () => {
       db.setTable(failing, { data: null, error: { message: 'boom' } })
       expect(await ask(db, { transactionIds: ['tx-1'] })).toEqual([])
       expect(log.warn).toHaveBeenCalledTimes(1)
+      // A caller that must not book on an unread answer gets the failure.
+      await expect(bookedInvoicesOf(db.supabase, COMPANY, { inboxItemId: 'new', transactionIds: ['tx-1'], lines: purchaseLines(1250) })).rejects.toThrow('boom')
     }
+  })
+
+  it('takes no copy for unbooked when the verifikat of its bank row cannot be read', async () => {
+    const onItsRow = {
+      'by its row alone': booked({ created_journal_entry_id: null, matched_transaction_id: 'tx-9' }),
+      'by its row again after a storno': booked({ created_journal_entry_id: 'je-reversed', matched_transaction_id: 'tx-9' }),
+    }
+    for (const [how, copy] of Object.entries(onItsRow)) {
+      const db = database({
+        invoice_inbox_items: [item('new'), copy],
+        transactions: [{ id: 'tx-9', journal_entry_id: null }],
+        transaction_voucher_links: [{ transaction_id: 'tx-9', journal_entry_id: 'je-1' }],
+        journal_entries: [A123],
+      })
+      const asked = { inboxItemId: 'new', lines: purchaseLines(1250) }
+      expect(await bookedInvoicesOf(db.supabase, COMPANY, asked), how).toHaveLength(1)
+      db.setTable('transaction_voucher_links', { data: null, error: { message: 'boom' } })
+      await expect(bookedInvoicesOf(db.supabase, COMPANY, asked), how).rejects.toThrow('boom')
+    }
+  })
+
+  it('still names the copy it could read to a person, when the bank row of another item cannot be read', async () => {
+    const db = database({
+      invoice_inbox_items: [item('new'), booked(), item('other', { matched_transaction_id: 'tx-9' }, { name: 'Annat AB', invoice: { invoiceNumber: '77' } })],
+      transactions: [{ id: 'tx-9', journal_entry_id: null }],
+      journal_entries: [A123],
+    })
+    db.setTable('transaction_voucher_links', { data: null, error: { message: 'boom' } })
+    expect((await ask(db))[0]?.details.voucher).toBe('A123')
+    await expect(bookedInvoicesOf(db.supabase, COMPANY, { inboxItemId: 'new', lines: purchaseLines(1250) })).rejects.toThrow('boom')
   })
 })

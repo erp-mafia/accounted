@@ -22,7 +22,8 @@ const InviteSchema = z.object({
  * opens the Koppla banken flow for this company without a login. Owners and
  * admins only (requireAdmin, and the table's RLS policy says the same). With
  * recipient_email the link is mailed; the URL comes back either way so the
- * sender can pass it on by other means. Answers { url, expires_at, email_sent }.
+ * sender can pass it on by other means. Answers { url, expires_at, email_sent },
+ * and beside it `warnings` when a limit held the mail back or its fate is unknown.
  */
 export const POST = withRouteContext(
   'bank_feed.invite',
@@ -50,7 +51,7 @@ export const POST = withRouteContext(
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
-    return NextResponse.json({ data: outcome.data })
+    return NextResponse.json({ data: outcome.data, ...(outcome.warnings ? { warnings: outcome.warnings } : {}) })
   },
   { requireAdmin: true },
 )

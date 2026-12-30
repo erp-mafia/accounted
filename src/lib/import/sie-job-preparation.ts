@@ -34,7 +34,7 @@ import { appendConflictRefusal, appendInvalidRefusal, appendNothingNewRefusal, a
 
 // Disjoint namespaces keep immutable receipts stable when work resumes.
 export const SIE_CHECKPOINTS = { accounts: 0, dimensions: 10_000, values: 20_000,
-  mappings: 40_000, names: 50_000, noDocuments: 60_000, snapshot: 100_000, prepared: 200_000 } as const
+  mappings: 40_000, names: 50_000, noDocuments: 60_000, resultTransfer: 90_000, snapshot: 100_000, prepared: 200_000 } as const
 
 type VoucherPreparation = ReturnType<typeof prepareSIEVouchers>
 export interface PreparedSummary {

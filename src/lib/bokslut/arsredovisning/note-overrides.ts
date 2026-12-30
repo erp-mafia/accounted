@@ -55,6 +55,25 @@ export function editableNoteTitle(key: string): string | null {
   return shared ? `${title} (${framework.toUpperCase()})` : title
 }
 
+/** How the year is reported (fiscal_period_frameworks). */
+interface ReportedYear {
+  framework: NoteFramework
+  change_reason: string | null
+}
+
+/**
+ * A year that switched to K2: its note 1 states the reasons (BFNAR 2012:4
+ * punkt 3), and an own text would replace them, so it is not printed.
+ */
+export function noteOneStatesTheSwitch(year: ReportedYear): boolean {
+  return year.framework === 'k2' && Boolean(year.change_reason?.trim())
+}
+
+/** Whether the year's årsredovisning prints an own text of this note. */
+export function printsOwnNoteText(key: string, year: ReportedYear): boolean {
+  return isEditableNoteKey(key) && EDITABLE_NOTES[key].framework === year.framework && !noteOneStatesTheSwitch(year)
+}
+
 export function isEditableNoteKey(value: string): value is EditableNoteKey {
   return (EDITABLE_NOTE_KEYS as readonly string[]).includes(value)
 }

@@ -194,6 +194,7 @@ import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
 import { BOOKED_MEANWHILE_NEXT, bookedInvoiceAtApproval } from './booked-invoice-note'
 import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { classifyError, isPeriodLockRefusal, isTransientFailure } from '@/lib/errors/get-structured-error'
+import { isOutage } from '@/lib/errors/outage'
 import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
 import { bookingReviewLimitCovers } from '@/lib/booking-review/operation-gate'
 import { stagedBookingReview } from '@/lib/pending-operations/staged-booking-review'
@@ -547,6 +548,15 @@ function readFailureKeepsPending(error: unknown, companyId: string, read: string
     status: 503,
     returnToPending: true,
   }
+}
+
+/**
+ * Whether a call failed for a moment: the database was busy, or gave no answer
+ * at all (a gateway's page has no code to read that from). Only for a step
+ * that can be run again whether or not it landed.
+ */
+function failedForNow(err: unknown): boolean {
+  return isOutage(err) || isTransientFailure(err, err instanceof Error ? err.message : String(err))
 }
 
 /**
@@ -1325,8 +1335,22 @@ async function commitUpdateArticle(
   return { data: { article_id: outcome.data.id } }
 }
 
-
 async function commitIgnoreTransaction(
+  supabase: SupabaseClient,
+  companyId: string,
+  pendingOp: PendingOperation,
+  userId: string,
+): Promise<ExecutorResult> {
+  try {
+    return await setIgnoredAsStaged(supabase, companyId, pendingOp, userId)
+  } catch (err) {
+    // Each way below sets the flag alone and can be run again.
+    if (failedForNow(err)) return readFailureKeepsPending(err, companyId, 'ignore_transaction')
+    throw err
+  }
+}
+
+async function setIgnoredAsStaged(
   supabase: SupabaseClient,
   companyId: string,
   pendingOp: PendingOperation,
@@ -1358,14 +1382,7 @@ async function commitIgnoreTransaction(
       if (!result) return { error: 'Skattekontot finns inte för företaget.', status: 404 }
       return { data: { skattekonto_transaction_id: result.external_id, is_ignored: result.is_ignored } }
     } catch (err) {
-      if (!(err instanceof SkattekontoLinkError)) {
-        // A failed read or write of the row: the same approval can be given
-        // again, so the proposal stays pending instead of being used up.
-        if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
-          return readFailureKeepsPending(err, companyId, 'skattekonto_transactions')
-        }
-        throw err
-      }
+      if (!(err instanceof SkattekontoLinkError)) throw err
       if (err.code === 'TRANSACTION_NOT_FOUND') {
         return { error: err.message, errorCode: 'NOT_FOUND', status: 404 }
       }
@@ -7459,9 +7476,7 @@ async function commitReconciliationUnmatch(
   } catch (err) {
     if (!(err instanceof SkattekontoLinkError)) {
       // As for the match above: the same approval can be given again.
-      if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
-        return readFailureKeepsPending(err, companyId, 'reconciliation_unmatch')
-      }
+      if (failedForNow(err)) return readFailureKeepsPending(err, companyId, 'reconciliation_unmatch')
       return caughtFailure(err, 500)
     }
     const error = skipMessage(err.message)

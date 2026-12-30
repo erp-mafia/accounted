@@ -71,9 +71,9 @@ export interface WebshopOrderUpsert {
    */
   customer_vat_number?: string | null
   /**
-   * Shopify, Nyehandel and api: no line of the order needs shipping (digital products,
-   * services); a refund row takes its order's. Omitted by the other
-   * platforms, stored as false.
+   * Shopify, WooCommerce, Nyehandel and api: no line of the order needs shipping
+   * (digital products, services); a refund row takes its order's. Omitted by
+   * the other platforms, stored as false.
    */
   ships_nothing?: boolean
   /**

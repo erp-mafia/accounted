@@ -16,3 +16,14 @@ export function cohortYearFromAccount(accountNumber: string): number | null {
   // 2020-decade interpretation for now and surface ambiguity in a warning.
   return 2020 + lastDigit
 }
+
+/**
+ * Which year's fond an account holds, seen from one räkenskapsår: 2125 and its
+ * "nr 2" twin 2135 name 2025, 2110 names no year. The decade is not compared:
+ * the accounts are reused every ten years.
+ */
+export function fondAccountNames(accountNumber: string, fiscalYear: number): 'this year' | 'another year' | 'no year' {
+  const year = cohortYearFromAccount(accountNumber)
+  if (year === null) return 'no year'
+  return year % 10 === fiscalYear % 10 ? 'this year' : 'another year'
+}

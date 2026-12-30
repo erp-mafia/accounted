@@ -91,7 +91,7 @@ function seed() {
     employee_benefits: [{ id: 'benefit-1', company_id: C, employee_id: 'anna', ...BENEFIT_INPUT, valid_to: null, metadata: {}, is_active: true }],
     employee_recurring_lines: [{ id: 'recurring-1', company_id: C, employee_id: 'anna', ...RECURRING_INPUT, account_number: null, benefit_type: null, valid_to: null, metadata: {}, is_active: true }],
     employee_opening_balances: [],
-    expense_claims: [{ id: 'claim-1', company_id: C, employee_id: 'anna', status: 'registered', description: 'Tåg', expense_date: '2026-09-02', amount_sek: 420, liability_account: '2820' }],
+    expense_claims: [{ id: 'claim-1', company_id: C, employee_id: 'anna', status: 'registered', description: 'Tåg', expense_date: '2026-09-02', amount_sek: 420, liability_account: '2820', journal_entry_id: 'je-claim' }],
     shift_premium_rules: [{ id: 'rule-1', company_id: C, ...RULE_INPUT }],
     salary_pay_types: [
       { id: 'pt-ob1', company_id: C, code: 'OB1', name: 'OB kväll', item_type: 'other', account_number: null, default_unit_price: 38.5, is_active: true },

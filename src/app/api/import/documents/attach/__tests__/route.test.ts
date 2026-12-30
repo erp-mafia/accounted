@@ -49,51 +49,73 @@ let heldCopies: Record<string, unknown>[] = []
 let heldCopiesError: { message: string } | null = null
 /** Rows with those bytes on the target whose link a person has struck. */
 let struckOnTarget: { id: string; link_struck_at: string }[] = []
+/** The other verifikat the target's voucher was booked as, and which of them a person has struck the file from. */
+let otherParts: Record<string, unknown>[] = []
+let struckOnParts: string[] = []
+/** The verifikat that correct one of them: its underlag went along to it. */
+let corrections: { id: string; correction_of_id: string }[] = []
 /** The verifikat those rows sit on. */
 let holderEntries: Record<string, unknown>[] = []
 /** Every `.eq()` the route sent, per table, so a test can read what a lookup keyed on. */
 let eqFilters: { table: string; column: string; value: unknown }[] = []
+/** And the column of every `.in()`. */
+let inFilters: string[] = []
 
 const supabase = {
   from(table: string) {
-    const inColumns = new Set<string>()
-    let single = false
+    const among = new Map<string, unknown[]>()
     let seriesWithDigit = false
-    let onTarget = false
+    let withoutNumber = false
+    let columns = ''
+    /** Only what was asked for: a part is found by columns that a read can leave out. */
+    const asSelected = (row: Record<string, unknown>) =>
+      Object.fromEntries(columns.split(', ').filter((column) => column in row).map((column) => [column, row[column]]))
 
     const result = () => {
       if (seriesWithDigit) return { data: [], error: null }
+      if (table === 'sie_imports') return { data: otherParts.length ? [{ id: 'import-1' }] : [], error: null }
       if (table === 'fiscal_periods') return { data: PERIODS, error: null, count: PERIODS.length }
       if (table === 'document_attachments') {
         if (heldCopiesError) return { data: null, error: heldCopiesError }
-        if (!onTarget) return { data: heldCopies, error: null }
-        return { data: [...struckOnTarget, ...heldCopies.filter((copy) => copy.journal_entry_id === TARGET_ID)], error: null }
+        const on = among.get('journal_entry_id')
+        if (!on) return { data: heldCopies, error: null }
+        const struck = [...(on.includes(TARGET_ID) ? struckOnTarget : []),
+          ...struckOnParts.filter((id) => on.includes(id)).map((id) => ({ id: `struck-${id}`, link_struck_at: '2024-05-01T10:00:00Z' }))]
+        return { data: [...struck, ...heldCopies.filter((copy) => on.includes(copy.journal_entry_id))], error: null }
       }
-      if (single) return { data: targetEntry, error: null }
-      if (inColumns.has('id')) return { data: holderEntries, error: null }
-      return { data: inColumns.size > 0 ? vouchers : [], error: null, count: vouchers.length }
+      if (table === 'journal_entry_rattelse_log') return { data: [], error: null }
+      if (withoutNumber) return { data: otherParts.map(asSelected), error: null }
+      const corrected = among.get('correction_of_id')
+      if (corrected) return { data: corrections.filter((row) => corrected.includes(row.correction_of_id)), error: null }
+      const ids = among.get('id')
+      if (ids) return { data: [targetEntry, ...holderEntries].filter((row) => row !== null && ids.includes(row.id)).map((row) => asSelected(row!)), error: null }
+      return { data: among.size > 0 ? vouchers : [], error: null, count: vouchers.length }
     }
 
     const chain: Record<string, unknown> = {}
-    for (const method of ['select', 'not', 'is', 'order', 'limit']) {
+    for (const method of ['not', 'order', 'limit']) {
       chain[method] = () => chain
     }
+    chain.select = (selected: string) => {
+      columns = selected
+      return chain
+    }
+    chain.is = (column: string) => {
+      withoutNumber ||= column === 'source_voucher_number'
+      return chain
+    }
     chain.eq = (column: string, value: unknown) => {
-      if (table === 'document_attachments' && column === 'journal_entry_id') onTarget = true
       eqFilters.push({ table, column, value })
       return chain
     }
-    chain.maybeSingle = () => {
-      single = true
+    // The plan asks whether the year has a series with a digit, and for the other parts by their text.
+    chain.filter = (column: string) => {
+      seriesWithDigit ||= column === 'source_voucher_series'
       return chain
     }
-    // The one filter() of the plan: whether the year has a series with a digit.
-    chain.filter = () => {
-      seriesWithDigit = true
-      return chain
-    }
-    chain.in = (column: string) => {
-      inColumns.add(column)
+    chain.in = (column: string, values: unknown[]) => {
+      among.set(column, values)
+      inFilters.push(column)
       return chain
     }
     chain.range = () => Promise.resolve(result())
@@ -165,8 +187,11 @@ function makeRequest(options: {
   mimeType?: string
   /** Sent straight to Storage first: the form carries the reference, not the bytes. */
   staged?: boolean
+  /** The other parts of the voucher that the preview named. */
+  otherPartIds?: string[]
 }) {
   const form = new FormData()
+  for (const id of options.otherPartIds ?? []) form.append('other_part_id', id)
   if (options.staged) {
     form.append('upload_id', STAGED_UPLOAD_ID)
     form.append('file_name', options.fileName ?? 'A31_8c2db060.pdf')
@@ -201,8 +226,12 @@ describe('POST /api/import/documents/attach', () => {
     heldCopies = []
     heldCopiesError = null
     struckOnTarget = []
+    otherParts = []
+    struckOnParts = []
+    corrections = []
     holderEntries = []
     eqFilters = []
+    inFilters = []
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase })
     getCompanyRoleMock.mockResolvedValue({ ok: true, role: 'owner', companyId: 'company-1' })
     uploadDocumentMock.mockResolvedValue({ id: 'doc-1', file_name: 'A31_8c2db060.pdf' })
@@ -281,6 +310,126 @@ describe('POST /api/import/documents/attach', () => {
 
     expect(res.status).toBe(404)
     expect(uploadDocumentMock).not.toHaveBeenCalled()
+  })
+
+  describe('a voucher the import booked as one verifikat per month', () => {
+    const PARTS = ['66666666-6666-4666-8666-666666666666', '77777777-7777-4777-8777-777777777777']
+    const booked = { fiscal_period_id: PERIOD_OPEN, status: 'posted', import_batch_id: 'import-1' }
+    beforeEach(() => {
+      targetEntry = { ...VOUCHER, ...booked, description: 'Hyra (del 1 av 3)' }
+      otherParts = PARTS.map((id, index) => ({ ...VOUCHER, ...booked, id, voucher_number: 90 + index, source_voucher_number: null,
+        description: `Hyra (A31 i filen, daterad 2024-03-14, del ${index + 2} av 3)` }))
+    })
+    const attachedTo = () => uploadDocumentMock.mock.calls.map((call) => call[4].journal_entry_id)
+    /** The file as the wizard sends it: with every part its preview named, unless a test says otherwise. */
+    const attach = async (options: Parameters<typeof makeRequest>[0] = {}) =>
+      parseJsonResponse<{ data: { id: string }; struck_on?: string[]; error?: { code: string } }>(
+        await POST(makeRequest({ otherPartIds: PARTS, ...options }), emptyParams))
+
+    it('gets the file on every part, each a document of its own', async () => {
+      const { status, body } = await attach()
+
+      expect(status).toBe(200)
+      expect(body).toEqual({ data: { id: 'doc-1', file_name: 'A31_8c2db060.pdf' } })
+      expect(attachedTo()).toEqual([TARGET_ID, ...PARTS])
+      // The same evidence on all, and a key per verifikat: a new run finds the same rows.
+      const options = uploadDocumentMock.mock.calls.map((call) => call[4])
+      expect(options.map((option) => option.idempotency_key)).toEqual([TARGET_ID, ...PARTS])
+      expect(new Set(options.map((option) => JSON.stringify(option.linkBasis))).size).toBe(1)
+    })
+
+    it('is completed by a new run where one stopped between the parts, and nothing is attached twice', async () => {
+      heldCopies = [TARGET_ID, PARTS[0]].map((id) => ({ id: `doc-${id}`, journal_entry_id: id, link_evidence: null }))
+
+      const { status, body } = await attach()
+
+      expect(status).toBe(200)
+      expect(body.data.id).toBe(`doc-${TARGET_ID}`)
+      expect(attachedTo()).toEqual([PARTS[1]])
+    })
+
+    it('is not refused for the file being on a part of it already, put there by hand', async () => {
+      heldCopies = [{ id: 'doc-by-hand', journal_entry_id: PARTS[1], link_evidence: null }]
+      holderEntries = [otherParts[1]]
+
+      expect((await attach()).status).toBe(200)
+      expect(attachedTo()).toEqual([TARGET_ID, PARTS[0]])
+    })
+
+    it.each([
+      ['a tab from before the parts were shown', []],
+      ['a part the preview did not find', [PARTS[0]]],
+      ['a part that is no longer one', [...PARTS, OTHER_ID]],
+      ['another verifikat in a part\'s place', [PARTS[0], OTHER_ID]],
+    ])('is linked to nothing when the person approved other parts: %s', async (_case, otherPartIds) => {
+      const { status, body } = await attach({ otherPartIds })
+
+      expect([status, body.error?.code]).toEqual([409, 'UNDERLAG_PARTS_CHANGED'])
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
+      // Nor by hand: the person saw the same preview.
+      expect((await attach({ otherPartIds, override: true, fileName: 'kvitto.pdf' })).status).toBe(409)
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
+    })
+
+    it('refuses parts for a verifikat that has none, and one that is no id', async () => {
+      otherParts = []
+      expect((await attach()).body.error?.code).toBe('UNDERLAG_PARTS_CHANGED')
+      expect((await attach({ otherPartIds: ['A90'] })).status).toBe(400)
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
+    })
+
+    it('says which part a person has struck the file from, and leaves it off there', async () => {
+      struckOnParts = [PARTS[0]]
+
+      const { status, body } = await attach()
+
+      expect([status, body.struck_on]).toEqual([200, ['A90']])
+      expect(attachedTo()).toEqual([TARGET_ID, PARTS[1]])
+    })
+
+    it('goes on every part by hand too, and back on one it was struck from', async () => {
+      struckOnParts = [PARTS[0]]
+
+      const { status, body } = await attach({ override: true, fileName: 'kvitto.pdf' })
+
+      expect([status, body.struck_on]).toEqual([200, undefined])
+      expect(attachedTo()).toEqual([TARGET_ID, ...PARTS])
+      // A document of its own beside the struck one.
+      const keys = uploadDocumentMock.mock.calls.map((call) => call[4].idempotency_key)
+      expect(keys).toEqual([TARGET_ID, `${PARTS[0]}:after:struck-${PARTS[0]}`, PARTS[1]])
+    })
+
+    it('says that the file is on some of them when a part does not take it, and that it was not saved when the first does not', async () => {
+      uploadDocumentMock.mockResolvedValueOnce({ id: 'doc-1' }).mockRejectedValueOnce(new Error('Storage upload failed'))
+      const { status, body } = await attach()
+      expect([status, body.error?.code]).toEqual([500, 'UNDERLAG_PARTS_INCOMPLETE'])
+      expect(attachedTo()).toEqual([TARGET_ID, PARTS[0]])
+
+      uploadDocumentMock.mockRejectedValueOnce(new Error('Storage upload failed'))
+      expect((await attach()).body.error?.code).toBe('DOC_UPLOAD_STORAGE_FAILED')
+    })
+
+    it('is completed when a part, and the first, have been corrected since: the file went along to what corrects them', async () => {
+      targetEntry = { ...targetEntry, status: 'reversed' }
+      otherParts[0].status = 'reversed'
+      corrections = [{ id: 'corrects-the-first', correction_of_id: TARGET_ID }, { id: 'corrects-a-part', correction_of_id: PARTS[0] },
+        { id: 'corrects-that', correction_of_id: 'corrects-a-part' }]
+      heldCopies = ['corrects-the-first', 'corrects-that'].map((id) => ({ id: `doc-${id}`, journal_entry_id: id, link_evidence: null }))
+      holderEntries = heldCopies.map(({ journal_entry_id: id }) => ({ ...VOUCHER, id, source_voucher_number: null, status: 'posted' }))
+
+      for (const override of [false, true]) {
+        uploadDocumentMock.mockClear()
+        const { status, body } = await attach({ override })
+        expect([status, body.data?.id]).toEqual([200, 'doc-corrects-the-first'])
+        expect(attachedTo()).toEqual([PARTS[1]])
+      }
+    })
+  })
+
+  it('asks for no corrections of a voucher that is one verifikat', async () => {
+    targetEntry = { ...VOUCHER, fiscal_period_id: PERIOD_OPEN, status: 'reversed' }
+    expect((await POST(makeRequest({}), emptyParams)).status).toBe(200)
+    expect(inFilters).not.toContain('correction_of_id')
   })
 
   it('refuses a target the filename does not resolve to', async () => {

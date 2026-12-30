@@ -7,12 +7,16 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { HOSTED_REQUEST_BODY_LIMIT_BYTES } from '@/lib/documents/upload-size'
 import {
+  brandingUploadMaxMb,
   DEFAULT_INVOICE_ACCENT_COLOR,
   DEFAULT_INVOICE_PRIMARY_COLOR,
+  INVOICE_FONT_UPLOAD_MAX_MB,
   INVOICE_FOOTER_TEXT_MAX_LENGTH,
   INVOICE_HEADER_TEXT_MAX_LENGTH,
+  LOGO_UPLOAD_MAX_MB,
   normalizeInvoiceColor,
 } from '@/lib/invoices/branding-constants'
 import { resolveBranding } from '@/lib/invoices/pdf/styles'
@@ -77,5 +81,25 @@ describe('the settings save of the header and footer line', () => {
     expect(
       UpdateSettingsSchema.safeParse({ invoice_header_text: null, invoice_footer_text: null }).success,
     ).toBe(true)
+  })
+})
+
+describe('the largest logo and font a form sends', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it.each([LOGO_UPLOAD_MAX_MB, INVOICE_FONT_UPLOAD_MAX_MB])('fits a request the hosting platform carries (%i MB route)', (routeMaxMb) => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+    expect(brandingUploadMaxMb(routeMaxMb) * 1024 * 1024).toBeLessThan(HOSTED_REQUEST_BODY_LIMIT_BYTES)
+  })
+
+  it('is what the route takes on self-hosted', () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+    expect(brandingUploadMaxMb(LOGO_UPLOAD_MAX_MB)).toBe(LOGO_UPLOAD_MAX_MB)
+    expect(brandingUploadMaxMb(INVOICE_FONT_UPLOAD_MAX_MB)).toBe(INVOICE_FONT_UPLOAD_MAX_MB)
+  })
+
+  it('never exceeds a route that takes less than the platform', () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+    expect(brandingUploadMaxMb(2)).toBe(2)
   })
 })

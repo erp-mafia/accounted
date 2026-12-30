@@ -82,7 +82,10 @@ async function supplierInvoiceReview(
       : staged ? { reverse_charge: staged === 'reverse_charge', vat_treatment: staged } : {},
   )
   const total = Number(params.total) || 0
-  const exchangeRate = typeof params.exchange_rate === 'number' ? params.exchange_rate : null
+  // A rate the approval reads again is staged on the preview only: the closest
+  // there is to judge the amount in kronor by, as one kept in params was.
+  const shownRate = (op.preview_data as { exchange_rate?: unknown } | null)?.exchange_rate
+  const exchangeRate = [params.exchange_rate, shownRate].find((rate): rate is number => typeof rate === 'number') ?? null
   const amountSek = exchangeRate === null ? Math.abs(total) : sekOfForeign(Math.abs(total), exchangeRate)
   // The supplier decides the reverse charge and the rule's counterparty, the
   // VAT registration whether the seller's moms is cost: unread, what it would

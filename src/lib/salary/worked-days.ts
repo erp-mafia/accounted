@@ -37,8 +37,8 @@ import { CarriedToRunIdSchema, registerRowReadByRun } from './late-days'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
 import { namingReportClaim, type ReportClaim } from './report-claim'
-import { defaultDayHours } from './work-schedule'
-import { sameClockTime, sentHours, shiftColumns, shiftHours, shiftsOfDay, type WorkedShift } from './worked-shifts'
+import { defaultDayHours, sameHours } from './work-schedule'
+import { sameClockTime, sentHours, shiftColumns, shiftHours, shiftsOfDay, shiftsText, shiftsToTheMinute, type WorkedShift } from './worked-shifts'
 import { dayShiftsProblem, ShiftTimesSchema } from './worked-shifts-schema'
 import { isSaneDateString, SANE_DATE_MESSAGE } from '@/lib/invariants/iso-date'
 import { clockTimeSchema, isoDateSchema } from '@/lib/invariants/zod'
@@ -103,6 +103,25 @@ export interface WorkedDayPreview {
   shifts: WorkedShift[]
   notes: string | null
   carried_to_run_id: string | null
+}
+
+/**
+ * A day as it would be registered, with the registered day it writes over
+ * under `replaces`: the person who approves it reads the one against the
+ * other. Without one when the date is free, or when nothing they can read
+ * goes: the hours are the same, the times to the minute too, and no note is
+ * lost.
+ */
+export function withReplacedDay<Day extends WorkedDayInput>(
+  day: Day,
+  registered: readonly WorkedDayRow[],
+): Day & { replaces?: { hours: number; shifts: WorkedShift[]; notes: string | null } } {
+  const before = registered.find((row) => row.work_date === day.work_date)
+  if (!before) return day
+  const hours = Number(before.hours)
+  const losesNote = before.notes && before.notes !== day.notes
+  if (sameHours(hours, day.hours) && shiftsText(before) === shiftsText(day) && !losesNote) return day
+  return { ...day, replaces: { hours, shifts: shiftsToTheMinute(before), notes: before.notes } }
 }
 
 /**
@@ -357,19 +376,22 @@ export async function listWorkedDays(
     employeeId: string
     from: string
     to: string
+    /** Only these dates of the range: a batch write's, which can be years apart. */
+    dates?: string[]
   },
 ): Promise<WorkedDaysResult<WorkedDayRow[]>> {
   const emp = await assertWorkedDaysEmployee(supabase, args.companyId, args.employeeId)
   if (!emp.ok) return emp
 
-  const { data, error } = await supabase
+  let query = supabase
     .from('salary_worked_days')
     .select('id, work_date, hours, start_time, end_time, shifts, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
     .eq('company_id', args.companyId)
     .eq('employee_id', args.employeeId)
     .gte('work_date', args.from)
     .lte('work_date', args.to)
-    .order('work_date', { ascending: true })
+  if (args.dates) query = query.in('work_date', args.dates)
+  const { data, error } = await query.order('work_date', { ascending: true })
 
   if (error) {
     return { ok: false, code: 'INTERNAL_ERROR', details: dbDetails(error) }

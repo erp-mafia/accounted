@@ -404,6 +404,7 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
           if (result.success) {
             writtenBefore += result.journalEntriesCreated ?? 0
             setTick(writtenBefore)
+            dispatch({ type: 'IMPORT_REMARKS', remarks: result.remarks ?? [] })
             void invalidateReferenceData(['ref:accounts', 'ref:fiscal-periods'])
           }
           return result

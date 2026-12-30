@@ -16,7 +16,7 @@ import type { SameInvoice } from '@/lib/inkorg/same-invoice'
 import type { SamePurchase } from '@/lib/inkorg/same-purchase'
 import type { Logger } from '@/lib/logger'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
-import { resolveBookedJournalEntryIds } from '@/lib/transactions/inbox-underlag'
+import { resolveBookedJournalEntryIds, type BookedEntryIdsReader } from '@/lib/transactions/inbox-underlag'
 
 /** What a booked inbox item says about where it is booked (lib/documents/inbox-item-state.ts itemStage), or a booked file that is none. */
 export interface BookedItem {
@@ -65,6 +65,7 @@ export async function placesOfBookedItems(
   supabase: SupabaseClient,
   companyId: string,
   items: readonly BookedItem[],
+  bookedEntryIds: BookedEntryIdsReader = resolveBookedJournalEntryIds,
 ): Promise<Map<string, BookedPlace>> {
   const out = new Map<string, BookedPlace>()
   if (items.length === 0) return out
@@ -107,7 +108,7 @@ export async function placesOfBookedItems(
 
   const rowOf = new Map(items.flatMap((item) => (item.matched_transaction_id && out.get(item.id)?.entries.length === 0 ? [[item.id, item.matched_transaction_id] as const] : [])))
   if (rowOf.size > 0) {
-    const bookedNow = await resolveBookedJournalEntryIds(supabase, companyId, [...new Set(rowOf.values())])
+    const bookedNow = await bookedEntryIds(supabase, companyId, [...new Set(rowOf.values())])
     const live = await postedEntries(supabase, companyId, [...bookedNow.values()])
     for (const [id, transactionId] of rowOf) {
       const entry = live.get(bookedNow.get(transactionId) ?? '')

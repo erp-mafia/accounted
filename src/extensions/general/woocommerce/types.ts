@@ -120,6 +120,11 @@ export interface WooOrder {
   total: string
   total_tax: string
   prices_include_tax: boolean
+  /**
+   * False when every product on the order is virtual and downloadable
+   * (WC_Order::needs_processing). Sent since WooCommerce 6.6.
+   */
+  needs_processing?: boolean
   date_created_gmt: string
   date_modified_gmt: string
   /** Set when payment completed; drives is_paid and the paid date. */
@@ -169,6 +174,8 @@ export interface WooOrder {
     total: string
     total_tax: string
     taxes?: Array<{ id: number; total: string }>
+    /** The product's article number, '' when it has none; null when the product is deleted. */
+    sku?: string | null
   }>
   tax_lines?: Array<{
     rate_id: number

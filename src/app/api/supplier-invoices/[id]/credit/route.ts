@@ -50,7 +50,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     // Response shape predates the service: the credit note row, its verifikat
     // and any non-blocking warnings.
-    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv }))
+    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
     return NextResponse.json({
       data: outcome.data.credit_note,
       journal_entry_id: outcome.data.journal_entry_id,

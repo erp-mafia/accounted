@@ -23,7 +23,7 @@ import type { ParsedSIEFile, SIETransactionLine, SIEVoucher, SIEVoucherMonths, S
  * voucher's number, the others repeat it, last in the file, so that they take
  * the next free numbers in the series and no other voucher's number moves. The
  * booked text says which voucher of the file they are, and its date
- * (sourceNote in sie-import.ts).
+ * (sourceNote in lib/documents/source-note.ts).
  *
  * Rows move only as a whole month that balances to the öre and lies in the
  * file's fiscal year. The rest stay on the voucher's date, and are told. A

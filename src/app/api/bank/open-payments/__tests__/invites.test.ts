@@ -1,11 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockRequest, createTableMockSupabase, parseJsonResponse } from '@/tests/helpers'
+import { createIdempotencyKeysFake } from '@/tests/idempotency-fake'
 
 const db = createTableMockSupabase()
+let keys = createIdempotencyKeysFake()
+/** The service role: the same tables, and idempotency_keys with its claim function, which no session reaches. */
+const service = {
+  from: (table: string) => (table === 'idempotency_keys' ? keys.table() : db.supabase.from(table)),
+  rpc: (...args: Parameters<typeof keys.rpc>) => keys.rpc(...args),
+}
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(db.supabase),
-  createServiceClient: () => db.supabase,
+  createServiceClient: () => service,
 }))
 vi.mock('@/lib/company/context', () => ({
   requireCompanyId: vi.fn().mockResolvedValue('company-1'),
@@ -29,6 +36,7 @@ vi.mock('@/lib/email/brand-sender', () => ({
 const mail = vi.hoisted(() => ({ sendEmail: vi.fn(), isConfigured: vi.fn().mockReturnValue(true) }))
 vi.mock('@/lib/email/service', () => ({ getEmailService: vi.fn().mockResolvedValue(mail) }))
 
+import { LINK_MAILS_PER_COMPANY, LINK_MAILS_PER_RECIPIENT } from '@/lib/email/link-mail-limit'
 import { POST } from '../invites/route'
 
 const ID = '11111111-1111-4111-8111-111111111111'
@@ -37,11 +45,12 @@ const none = { params: Promise.resolve({}) }
 const post = (body?: unknown) => createMockRequest('/api/bank/open-payments/invites', { method: 'POST', ...(body === undefined ? {} : { body }) })
 
 type ErrorBody = { error: { code: string; message: string } }
-type Data = { data: { url: string; expires_at: string; email_sent: boolean; invite_id: string } }
+type Data = { data: { url: string; expires_at: string; email_sent: boolean; invite_id: string }; warnings?: Array<{ code: string; message_sv: string; message_en: string }> }
 
 beforeEach(() => {
   vi.clearAllMocks()
   db.reset()
+  keys = createIdempotencyKeysFake()
   db.supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1', email: 'byra@example.se' } } })
   isAdminMock.mockResolvedValue(true)
   door.openBankFeedDoor.mockResolvedValue({ ok: true, connect: {} })
@@ -151,5 +160,67 @@ describe('POST /api/bank/open-payments/invites', () => {
     expect(status).toBe(404)
     expect(body.error.code).toBe('NOT_FOUND')
     expect(db.payloads('bank_connect_invites', 'insert')).toEqual([])
+  })
+
+  describe('the mail', () => {
+    const NO_ANSWER = { success: false, error: 'timeout', outcomeUnknown: true }
+    const REFUSED = { success: false, error: 'invalid to', outcomeUnknown: false }
+    async function send(over: Record<string, unknown> = {}) {
+      const { status, body } = await parseJsonResponse<Data>(await POST(post({ offer_payments: true, recipient_email: 'anna@example.se', bic: 'SWEDSESS', ...over }), none))
+      expect(status).toBe(200)
+      expect(body.data.url).toContain('/koppla/')
+      return { sent: body.data.email_sent, warning: body.warnings?.[0]?.code ?? null }
+    }
+
+    it('goes out once in a day: a second press still answers a link, and says why it was not mailed', async () => {
+      expect(await send()).toEqual({ sent: true, warning: null })
+      expect(await send({ recipient_email: ' Anna@Example.se'.trim() })).toEqual({ sent: false, warning: 'BANK_LINK_ALREADY_MAILED' })
+      expect(mail.sendEmail).toHaveBeenCalledTimes(1)
+      expect(db.payloads('bank_connect_invites', 'insert')).toHaveLength(2)
+    })
+
+    it('two presses at the same moment are one mail', async () => {
+      const both = await Promise.all([send(), send()])
+      expect(both.filter(({ sent }) => sent)).toHaveLength(1)
+      expect(mail.sendEmail).toHaveBeenCalledTimes(1)
+    })
+
+    it('another bank is a mail of its own', async () => {
+      expect((await send()).sent).toBe(true)
+      expect((await send({ bic: 'ESSESESS' })).sent).toBe(true)
+      expect((await send({ replace_connection_id: ID })).sent).toBe(true)
+    })
+
+    it('one that was refused may be sent again; one nobody knows the fate of may not', async () => {
+      mail.sendEmail.mockResolvedValueOnce(REFUSED)
+      expect(await send()).toEqual({ sent: false, warning: null })
+      mail.sendEmail.mockResolvedValueOnce(NO_ANSWER)
+      expect(await send()).toEqual({ sent: false, warning: 'BANK_LINK_MAIL_UNKNOWN' })
+      expect(await send()).toEqual({ sent: false, warning: 'BANK_LINK_ALREADY_MAILED' })
+      expect(mail.sendEmail).toHaveBeenCalledTimes(2)
+    })
+
+    it('stops at the cap of the recipient and of the company, and the link is still made', async () => {
+      const banks = ['SWEDSESS', 'ESSESESS', 'HANDSESS', 'NDEASESS']
+      for (const [i, bic] of banks.entries()) {
+        expect(await send({ bic })).toEqual(i < LINK_MAILS_PER_RECIPIENT ? { sent: true, warning: null } : { sent: false, warning: 'BANK_LINK_MAIL_LIMITED' })
+      }
+      for (let i = LINK_MAILS_PER_RECIPIENT; i <= LINK_MAILS_PER_COMPANY; i += 1) {
+        expect((await send({ recipient_email: `person${i}@example.se` })).sent).toBe(i < LINK_MAILS_PER_COMPANY)
+      }
+      expect(mail.sendEmail).toHaveBeenCalledTimes(LINK_MAILS_PER_COMPANY)
+    })
+
+    it('without a claim that holds there is no mail, and the link is still made', async () => {
+      keys.rpc = async () => ({ data: null, error: { code: 'PGRST202', message: 'no function' } }) as never
+      expect(await send()).toEqual({ sent: false, warning: null })
+      expect(mail.sendEmail).not.toHaveBeenCalled()
+    })
+
+    it('keeps neither the address nor the link in the claim', async () => {
+      await send()
+      expect(keys.rows).toHaveLength(1)
+      expect(JSON.stringify(keys.rows)).not.toMatch(/example\.se|koppla/)
+    })
   })
 })

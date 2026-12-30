@@ -478,6 +478,14 @@ describe('parseSIEFile', () => {
       ])
     })
 
+    it('reads an #UNDERDIM under itself as a plain dimension and says so: the registry refuses a dimension that is its own parent', () => {
+      const { dimensions, issues } = parseSIEFile(['#FLAGGA 0', '#SIETYP 4', '#RAR 0 20240101 20241231', '#UNDERDIM 20 "Team" 20'].join('\n'))
+      expect(dimensions).toEqual([{ sieDimNo: 20, name: 'Team' }])
+      expect(issues.filter((issue) => issue.tag === 'UNDERDIM')).toEqual([expect.objectContaining({
+        severity: 'warning', message: 'Dimension 20 står som underdimension till sig själv och läses in som en vanlig dimension. Koder och belopp påverkas inte.',
+      })])
+    })
+
     it('parses quoted VER fields (series, number, date)', () => {
       const result = parseSIEFile(SIE_QUOTED_FIELDS)
       expect(result.vouchers).toHaveLength(1)

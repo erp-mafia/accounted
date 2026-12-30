@@ -160,7 +160,18 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
     chunk(args, { phase: args.p_phase, payload: args.p_payload, state: args.p_phase === 'prepare' ? 'completed' : 'pending' })
     return { data: null }
   })
+  /** What lock_sie_execution, which every step of a job goes through, answers a run that no longer holds it. */
+  const STALE = { error: { message: 'SIE worker lease or attempt is stale' } }
   rpc('apply_sie_import_metadata', (args) => {
+    if (jobOf(args).worker_id !== args.p_worker_id) return STALE
+    if (['accounts', 'dimensions', 'dimension_values'].includes(String(args.p_kind)) !== (jobOf(args).job_phase === 'prepare')) {
+      return { error: { message: 'SIE metadata in wrong phase' } }
+    }
+    const saved = tables.sie_import_chunks.find((row) => row.import_id === args.p_import_id && row.phase === 'prepare' && row.chunk_no === args.p_chunk_no)
+    if (saved) {
+      return JSON.stringify(saved.payload) === JSON.stringify(args.p_payload) ? { data: saved.result }
+        : { error: { message: 'SIE metadata retry changed payload' } }
+    }
     chunk(args, { phase: 'prepare', payload: args.p_payload, state: 'completed', result: { created: 0, renamed: [] } })
     return { data: {} }
   })
@@ -194,6 +205,7 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
     return { data: saved.result }
   })
   rpc('complete_sie_import_job', (args) => {
+    if (jobOf(args).worker_id !== args.p_worker_id) return STALE
     const result = args.p_result as ImportResult
     const booked = result.details?.openingBalanceBooked
     return { data: void Object.assign(jobOf(args), { job_state: 'completed', status: 'completed', job_result: result, migration_documentation: args.p_documentation,
@@ -278,6 +290,12 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
     failing: (table: string, times = Infinity) => {
       let left = times
       setTable(table, (chain) => (left-- > 0 ? { error: { message: 'down' } } : functions.get(table)!(chain)))
+    },
+    /** Another run claims the import whose run now stands still past its lease, and carries it to its end. */
+    overtaken: async () => {
+      const job = tables.sie_imports.at(-1)!
+      job.claimed = false
+      await runSIEWorker({ supabase: client, importId: String(job.id) })
     },
     /** What happens in the books while the next import runs, after the file's vouchers are posted. */
     whenVouchersAreIn: (happens: () => void) => { whenVouchersAreIn = happens },

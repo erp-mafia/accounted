@@ -23,12 +23,10 @@ vi.mock('@/lib/email/brand-sender', async (importOriginal) => ({
 import {
   claimOmbudLinkMail,
   draftOmbudLinkMail,
-  OMBUD_LINK_MAILS_PER_COMPANY,
-  OMBUD_LINK_MAILS_PER_RECIPIENT,
-  OMBUD_LINK_MAILS_PER_SENDER,
   sendOmbudLinkMail,
   type OmbudLinkMail,
 } from '../send-ombud-link'
+import { LINK_MAILS_PER_COMPANY, LINK_MAILS_PER_RECIPIENT, LINK_MAILS_PER_SENDER } from '../link-mail-limit'
 
 const LINK = { url: 'https://sso.skatteverket.se/ombud?x=1', lastDay: '2026-01-22' }
 const HAIR_SPACE = String.fromCodePoint(0x200a)
@@ -236,36 +234,36 @@ describe('the caps in 24 hours', () => {
 
   it('a company: one more mail than allowed is not sent, by nobody in it, and its address stays free', async () => {
     useWorld({ members: [{ id: 'user-1', email: 'kim@example.com' }, { id: 'user-2', email: 'alex@example.com' }] })
-    for (const email of others(OMBUD_LINK_MAILS_PER_COMPANY)) expect(await press({ email })).toBe('sent')
+    for (const email of others(LINK_MAILS_PER_COMPANY)) expect(await press({ email })).toBe('sent')
     expect(await press()).toBe('limited')
     expect(await press({ userId: 'user-2' })).toBe('limited')
     expect(await press({ companyId: 'company-2' })).toBe('sent')
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(OMBUD_LINK_MAILS_PER_COMPANY + 1)
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(LINK_MAILS_PER_COMPANY + 1)
     vi.setSystemTime(new Date(KEYS_DAY.getTime() + 25 * 60 * 60 * 1000))
     expect(await press()).toBe('sent')
   })
 
   it('a sender: the companies they reach share one cap', async () => {
-    for (const [i, email] of others(OMBUD_LINK_MAILS_PER_SENDER).entries()) expect(await press({ companyId: `company-${i}`, email })).toBe('sent')
+    for (const [i, email] of others(LINK_MAILS_PER_SENDER).entries()) expect(await press({ companyId: `company-${i}`, email })).toBe('sent')
     expect(await press({ companyId: 'company-new' })).toBe('limited')
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(OMBUD_LINK_MAILS_PER_SENDER)
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(LINK_MAILS_PER_SENDER)
   })
 
   it('a recipient: whoever sends, for whatever company, and under whatever tag of the address', async () => {
-    const senders = Array.from({ length: OMBUD_LINK_MAILS_PER_RECIPIENT + 1 }, (_, i) => ({ id: `user-${i + 1}`, email: `sender${i}@example.com` }))
+    const senders = Array.from({ length: LINK_MAILS_PER_RECIPIENT + 1 }, (_, i) => ({ id: `user-${i + 1}`, email: `sender${i}@example.com` }))
     useWorld({ members: senders })
     for (const [i, sender] of senders.slice(1).entries()) {
       expect(await press({ userId: sender.id, companyId: `company-${i}`, email: `firma+${i}@example.com` })).toBe('sent')
     }
     expect(await press({ companyId: 'company-new' })).toBe('limited')
     expect(await press({ companyId: 'company-new', email: 'annan@example.com' })).toBe('sent')
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(OMBUD_LINK_MAILS_PER_RECIPIENT + 1)
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(LINK_MAILS_PER_RECIPIENT + 1)
   })
 
   it('a Gmail mailbox is one recipient, however its address is dotted', async () => {
     const forms = ['a.bc@gmail.com', 'ab.c+x@gmail.com', 'abc@googlemail.com', 'a.b.c@gmail.com']
     for (const [i, email] of forms.entries()) {
-      expect(await press({ companyId: `company-${i}`, email })).toBe(i < OMBUD_LINK_MAILS_PER_RECIPIENT ? 'sent' : 'limited')
+      expect(await press({ companyId: `company-${i}`, email })).toBe(i < LINK_MAILS_PER_RECIPIENT ? 'sent' : 'limited')
     }
     expect(await press({ email: 'a.bc@example.com' })).toBe('sent')
     expect(await press({ email: 'abc@example.com' })).toBe('sent')

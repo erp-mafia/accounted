@@ -15,7 +15,7 @@
  *   - registered, on no payslip or on a draft run's: Ta bort, which reverses
  *     the verifikat and removes the claim together. Its own storno passes the
  *     reverseEntry option expenseClaimRemoval and is let through by the hook
- *     list.
+ *     list, unless the claim was paid out since Ta bort read it.
  *   - paid out, or on the payslip of a run past draft (repaid with the
  *     salary): Ta bort refuses both, so the verifikat is corrected instead
  *     (Rätta); a correction moves the claim's pointer to the corrected
@@ -39,6 +39,35 @@ import { readPayslipLinesForClaims } from '@/lib/salary/expense-claim-payout-sta
 
 const log = createLogger('expenses/claim-verifikat-reversal')
 
+async function claimOfVerifikat(
+  supabase: SupabaseClient,
+  companyId: string,
+  journalEntryId: string,
+): Promise<{ id: string; status: string } | null> {
+  const { data, error } = await supabase
+    .from('expense_claims')
+    .select('id, status')
+    .eq('company_id', companyId)
+    .eq('journal_entry_id', journalEntryId)
+  if (error) throw new Error(`expense claim verifikat: lookup by voucher failed: ${error.message}`)
+  return ((data ?? []) as Array<{ id: string; status: string }>)[0] ?? null
+}
+
+/**
+ * Ta bort's own storno, asked right before it is written: throws
+ * PaidExpenseClaimStornoError when the claim was paid out after Ta bort read it
+ * as registered. Reversed all the same, the payout would clear a debt that is
+ * gone.
+ */
+export async function assertRemovedClaimIsUnpaid(
+  supabase: SupabaseClient,
+  companyId: string,
+  journalEntryId: string,
+): Promise<void> {
+  const claim = await claimOfVerifikat(supabase, companyId, journalEntryId)
+  if (claim?.status === 'paid') throw new PaidExpenseClaimStornoError(claim.id)
+}
+
 /**
  * Throws RegisteredExpenseClaimStornoError when the claim the verifikat books
  * can be removed with Ta bort, and PaidExpenseClaimStornoError when it is paid
@@ -49,13 +78,7 @@ export async function assertExpenseClaimVerifikatReversible(
   companyId: string,
   journalEntryId: string,
 ): Promise<void> {
-  const { data, error } = await supabase
-    .from('expense_claims')
-    .select('id, status')
-    .eq('company_id', companyId)
-    .eq('journal_entry_id', journalEntryId)
-  if (error) throw new Error(`expense claim verifikat: lookup by voucher failed: ${error.message}`)
-  const claim = ((data ?? []) as Array<{ id: string; status: string }>)[0]
+  const claim = await claimOfVerifikat(supabase, companyId, journalEntryId)
   if (!claim) return
   if (claim.status === 'paid') throw new PaidExpenseClaimStornoError(claim.id)
 
