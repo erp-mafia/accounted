@@ -835,7 +835,7 @@ export function BankIdSigningFlow({
   }, [polling, batchId, typedNumber, typedAuthoriser, setStage, client])
 
   // The number kept for the way back (continueToBank) goes when the signing is
-  // over or its screen is left. Until then a page loaded again finds it.
+  // over or its screen is left.
   const signingId = stage === 'signing' ? batchId : null
   useEffect(() => {
     if (!signingId) return
@@ -963,6 +963,9 @@ export function BankIdSigningFlow({
           signingLink: client.signingLinks === true && !ownerMustSign,
         })
       : []
+  // A signing this screen did not start may have been in the name of somebody else. Payments made anew go out in the
+  // name of the person logged in, or of who signed last (signerRemembered): said beside the button that makes them.
+  const nameMayChange = (resume !== null || pendingBatchId !== null) && !typedNumber && !needsPersonalNumber && !ownerMustSign
   // Without the payments the bank refused or keeps, it is the others that are signed.
   const againLabel = letGo.length < asked.length ? t('sign_others', { count: letGo.length }) : t('try_again')
 
@@ -989,6 +992,18 @@ export function BankIdSigningFlow({
     setOtherSigner(true)
     setStage('method')
   }
+
+  const asAnotherLine = (
+    <p className="text-xs text-muted-foreground">
+      {t.rich(signerRemembered ? 'remembered_signer' : 'other_signer', {
+        link: (chunks) => (
+          <button type="button" className={QUIET_LINK_CLASS} onClick={signHereAsAnother} disabled={busy || leaving !== null}>
+            {chunks}
+          </button>
+        ),
+      })}
+    </p>
+  )
 
   const stepButtons = (shown: readonly NextStep[], filled = true) =>
     shown.map((step, i) => {
@@ -1071,17 +1086,7 @@ export function BankIdSigningFlow({
         {keptLine}
         {waitsLine}
         {steps.includes('again') && bankBusyLine}
-        {steps.includes('signer') && (
-          <p className="text-xs text-muted-foreground">
-            {t.rich('other_signer', {
-              link: (chunks) => (
-                <button type="button" className={QUIET_LINK_CLASS} onClick={signHereAsAnother} disabled={busy || leaving !== null}>
-                  {chunks}
-                </button>
-              ),
-            })}
-          </p>
-        )}
+        {(steps.includes('signer') || (steps.includes('again') && nameMayChange)) && asAnotherLine}
         {payInBankLine}
         <DialogFooter>
           {actionFailure && <DialogFailure>{actionFailure}</DialogFailure>}
@@ -1290,6 +1295,7 @@ export function BankIdSigningFlow({
                 </Button>
               </div>
             )}
+            {signableAgain && anew && nameMayChange && asAnotherLine}
             {signableAgain && !redirect && (
               <div className="flex flex-wrap justify-center gap-2">
                 <Button variant="outline" onClick={() => signAgain(other)} loading={busy && method === other} disabled={signAgainWaits}>
@@ -1378,6 +1384,7 @@ export function BankIdSigningFlow({
           <p className="text-xs text-muted-foreground">{t('result_sign_alone', { bank: bankLabel })}</p>
         </div>
       )}
+      {steps.includes('again') && nameMayChange && asAnotherLine}
       {payInBankLine}
       <DialogFooter>
         {actionFailure && <DialogFailure>{actionFailure}</DialogFailure>}

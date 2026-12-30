@@ -7,8 +7,10 @@
  * or the wrong person. Kept under what is signed: the link's token, or the
  * signing. Never the server, never local storage.
  */
+const KEPT = 'betala:pn:'
+
 function keyOf(signed: string): string {
-  return `betala:pn:${signed.slice(0, 8)}`
+  return `${KEPT}${signed.slice(0, 8)}`
 }
 
 export function keepTypedPersonalNumber(signed: string, personalNumber: string | null): void {
@@ -32,6 +34,17 @@ export function recallTypedPersonalNumber(signed: string): string | null {
 export function forgetTypedPersonalNumber(signed: string): void {
   try {
     window.sessionStorage.removeItem(keyOf(signed))
+  } catch {
+    // Nothing kept.
+  }
+}
+
+/** Every number this tab keeps: nobody is on the way back from the bank's page, so none is asked for again. */
+export function forgetTypedPersonalNumbers(): void {
+  try {
+    const { sessionStorage } = window
+    const keys = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i))
+    for (const key of keys) if (key?.startsWith(KEPT)) sessionStorage.removeItem(key)
   } catch {
     // Nothing kept.
   }

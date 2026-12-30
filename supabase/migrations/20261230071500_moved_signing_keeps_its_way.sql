@@ -1,6 +1,7 @@
 -- pg-test: tests/pg/payment-orders.pg.test.ts
 --
--- Payments that move to a new signing are signed the way they were made for.
+-- Payments that move to a new signing are signed the way they were made for,
+-- by the person they were made for.
 --
 -- A bank that signs both with a BankID in our screen and on its own page fixes
 -- the way when a payment is created there, and refuses the other from then on.
@@ -11,10 +12,15 @@
 -- write, left payments made for the bank's own page in a signing that asks for
 -- a BankID, which the bank refuses every time.
 --
--- The new signing now takes the way of the one it comes from, in the same
--- transaction. Body copied from the only definition, 20261010090000; the one
--- change is signing_method in the INSERT. Same signature, search_path,
--- SECURITY DEFINER and grants. No data changes.
+-- The same went for the number and the IP address the payments were made with
+-- (payment_batch_psus), which the bank wants on every later call to them. The
+-- next press then named whoever was logged in, and the status sync, which has
+-- no address of its own to send, could not read that the bank had them signed.
+--
+-- The new signing now takes both from the one it comes from, in the same
+-- transaction. Body copied from the only definition, 20261010090000, with two
+-- changes: signing_method in the INSERT, and the row of payment_batch_psus.
+-- Same signature, search_path, SECURITY DEFINER and grants. No data changes.
 CREATE OR REPLACE FUNCTION public.rebatch_payment_orders_for_signing(
   p_company_id uuid,
   p_batch_id   uuid,
@@ -149,6 +155,11 @@ BEGIN
     (p_company_id, v_actor, v_old.provider, CASE WHEN v_count > 1 THEN 'basket' ELSE 'payment' END,
      'created', v_count, v_total, v_currency, v_old.signing_method)
   RETURNING * INTO v_batch;
+
+  INSERT INTO public.payment_batch_psus (batch_id, company_id, psu_id_enc, psu_ip_address)
+  SELECT v_batch.id, p.company_id, p.psu_id_enc, p.psu_ip_address
+    FROM public.payment_batch_psus p
+   WHERE p.batch_id = v_old.id;
 
   UPDATE public.payment_orders po
      SET batch_id = v_batch.id

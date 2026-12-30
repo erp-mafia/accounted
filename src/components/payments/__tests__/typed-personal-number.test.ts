@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { forgetTypedPersonalNumber, keepTypedPersonalNumber, recallTypedPersonalNumber } from '../typed-personal-number'
+import { forgetTypedPersonalNumber, forgetTypedPersonalNumbers, keepTypedPersonalNumber, recallTypedPersonalNumber } from '../typed-personal-number'
 
 const NUMBER = '199001012385'
 
@@ -9,7 +9,15 @@ function storage(blocked = false): Map<string, string> {
   vi.stubGlobal('window', {
     get sessionStorage() {
       if (blocked) throw new Error('SecurityError')
-      return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key) }
+      return {
+        get length() {
+          return kept.size
+        },
+        key: (i: number) => [...kept.keys()][i] ?? null,
+        getItem: (key: string) => kept.get(key) ?? null,
+        setItem: (key: string, value: string) => kept.set(key, value),
+        removeItem: (key: string) => kept.delete(key),
+      }
     },
   })
   return kept
@@ -37,10 +45,22 @@ describe('the number typed before the person signs on the page of the bank', () 
     expect([...kept.keys()]).toEqual(['betala:pn:abcdefgh'])
   })
 
+  it('stays behind for no signing that was left, and nothing else of the tab goes with it', () => {
+    const kept = storage()
+    keepTypedPersonalNumber('batch-1-left', NUMBER)
+    keepTypedPersonalNumber('batch-2-left', NUMBER)
+    kept.set('something:else', 'kept')
+
+    forgetTypedPersonalNumbers()
+
+    expect([...kept.keys()]).toEqual(['something:else'])
+  })
+
   it('is typed again where the browser keeps nothing', () => {
     storage(true)
     keepTypedPersonalNumber('batch-1', NUMBER)
     forgetTypedPersonalNumber('batch-1')
+    forgetTypedPersonalNumbers()
     expect(recallTypedPersonalNumber('batch-1')).toBeNull()
   })
 })
