@@ -32,6 +32,7 @@ import type { Transaction } from '@/types'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { refuseImportVatWithoutBase } from '@/lib/bookkeeping/import-vat-base'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
 
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'transaction.book',
@@ -312,10 +313,15 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     // The lines are the person's own: the booking-time VAT and revenue
     // warnings apply (lib/bookkeeping/voucher-warnings-guard.ts). Duplicates
-    // are this door's own guard above, so only the plausibility half runs.
+    // are this door's own guard above, so only the plausibility half runs,
+    // and the row's underlag booked already from another copy of it
+    // (lib/operations/booked-invoice-warning.ts), which that guard cannot see:
+    // on any other verifikat than the one the person just went past there.
+    const dismissedEntryId = duplicateVerdict.kind === 'forced' ? duplicateVerdict.journal_entry_id : null
     const voucherGuard = await runVoucherWarningsGuard(supabase, companyId, { entry_date, description, lines }, log, {
       acknowledged: acknowledged_warnings,
       checkDuplicates: false,
+      extra: await bookedInvoiceWarnings(supabase, companyId, { transactionIds: [id], lines, dismissedEntryId }, log),
     })
     if (!voucherGuard.ok) {
       return errorResponseFromCode(voucherGuard.code, log, { requestId, details: voucherGuard.details })

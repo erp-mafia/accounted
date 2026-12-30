@@ -173,7 +173,9 @@ function generatorsGivenDimensions(src: string): string[] {
 function appliesDimensionFilter(code: string): boolean {
   return (
     code.includes('REPORT_DIMENSIONS_FILTER_SCHEMA') ||
+    code.includes('LEDGER_DIMENSIONS_FILTER_SCHEMA') ||
     code.includes('resolveReportDimensionFilter(') ||
+    code.includes('resolveLedgerDimensionFilter(') ||
     /\.contains\(\s*['"]dimensions['"]/.test(code) ||
     generatorsGivenDimensions(code).length > 0
   )

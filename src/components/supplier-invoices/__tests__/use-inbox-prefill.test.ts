@@ -9,7 +9,7 @@ import { reverseChargeRateOf } from '@/lib/supplier-invoices/reverse-charge-rate
 import { totalFirstFill, rowNetFromInvoiceTotals } from '@/lib/supplier-invoices/total-first'
 import { accountAfterInvoiceWords, ownRowAccrual, readingFormRows, readingRowsForNewTreatment, readingRowsStand, useInboxPrefill, type InboxItemData } from '../use-inbox-prefill'
 
-vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }))
+vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key, useLocale: () => 'sv' }))
 
 type Apply = (item: InboxItemData) => boolean
 

@@ -1,8 +1,22 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { validateBody } from '@/lib/api/validate'
-import { MileageSalaryPushSchema } from '@/lib/api/schemas'
-import { pushMileageToSalaryRun } from '@/lib/mileage/mileage-service'
+import { validateBody, validateQuery } from '@/lib/api/validate'
+import { MileageRunOffersQuerySchema, MileageSalaryPushSchema } from '@/lib/api/schemas'
+import { listOpenMileageForRun, pushMileageToSalaryRun } from '@/lib/mileage/mileage-service'
+
+/**
+ * GET /api/mileage/salary-push?run_id=
+ *
+ * What POST would put on the run: each employee's trips waiting for a payout,
+ * for the run's page to offer.
+ */
+export const GET = withRouteContext('mileage.salary_push_offers', async (request, { supabase, companyId }) => {
+  const query = validateQuery(request, MileageRunOffersQuerySchema)
+  if (!query.success) return query.response
+  const offers = await listOpenMileageForRun(supabase, companyId, query.data.run_id)
+  if (!offers) return NextResponse.json({ error: 'Lönekörningen hittades inte' }, { status: 404 })
+  return NextResponse.json({ data: offers })
+})
 
 export const POST = withRouteContext(
   'mileage.salary_push',

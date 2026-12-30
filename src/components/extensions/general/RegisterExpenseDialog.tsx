@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import {
   Dialog,
   DialogContent,
@@ -19,6 +19,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useToast } from '@/components/ui/use-toast'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
+import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { ExpenseClaimantFields } from '@/components/expenses/ExpenseClaimantFields'
@@ -26,7 +27,8 @@ import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowance
 import { useLearnedExpenseAccount } from '@/components/expenses/use-learned-expense-account'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { useAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { useBasCatalog } from '@/lib/hooks/use-bas-catalog'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre, parseAmountInput, formatAmountInput } from '@/lib/money'
@@ -110,6 +112,8 @@ function parseAmount(raw: string): number {
  * En anställd" in the Underlag pane. One screen, prefilled from the
  * extraction: who, where the seller is, cost account, amount and VAT, then
  * the outcome spelled out before anything posts (design convention 10).
+ * The receipt stands beside the form, as in BookDirectlyDialog, because the
+ * dialog covers the page it was opened from and every field is read off it.
  * Posts through POST /api/expense-claims, which books cost + moms (or, for a
  * service bought abroad without VAT, omvänd skattskyldighet) against the
  * person's liability account and stamps the inbox item as booked.
@@ -117,8 +121,11 @@ function parseAmount(raw: string): number {
 export default function RegisterExpenseDialog({ open, onOpenChange, item, payer, onSuccess, employeeReport, onRefused }: Props) {
   const t = useTranslations('inbox_workspace')
   const tReport = useTranslations('employee_expenses')
+  const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { accounts } = useAccounts()
+  // Standard accounts the chart lacks: the booking adds the one picked (lib/bookkeeping/account-backfill.ts).
+  const { catalog } = useBasCatalog()
   const entityType = useCompanyOptional()?.company?.entity_type ?? null
   const liabilityAccount = resolveExpenseLiabilityAccount(entityType, payer)
 
@@ -244,7 +251,8 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     () => accounts.find((a) => a.account_number === expenseAccount) ?? null,
     [accounts, expenseAccount],
   )
-  const accountName = accountRow?.account_name ?? ''
+  const accountName =
+    accountRow?.account_name ?? catalog.find((a) => a.account_number === expenseAccount)?.account_name ?? ''
 
   // The reverse-charge lines from the function the service books them with,
   // so the preview cannot drift; null when the cost account reports a box of
@@ -327,7 +335,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
       }
       if (!res.ok) {
         setDialogFailure(
-          `${reportId ? tReport('approve_failed_title') : t('expense_failed_title')}: ${getErrorMessage(json, { context: 'journal_entry', statusCode: res.status })}`,
+          `${reportId ? tReport('approve_failed_title') : t('expense_failed_title')}: ${getErrorMessage(json, { context: 'journal_entry', statusCode: res.status, locale })}`,
         )
         onRefused?.()
         return
@@ -372,6 +380,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     toast,
     t,
     tReport,
+    locale,
     reportId,
     onSuccess,
     onRefused,
@@ -379,9 +388,29 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     setDialogFailure,
   ])
 
+  const formRef = useRef<HTMLDivElement>(null)
+
+  // The receipt's own toolbar comes before the form, and Radix would open on
+  // it: the focus starts in the first field instead, as it does without a
+  // receipt. On a touch screen the dialog itself takes it, because a focused
+  // field raises the keyboard over the receipt.
+  function chooseOpeningFocus(event: Event) {
+    if (!item.document_id) return
+    if (window.matchMedia('(pointer: coarse)').matches) {
+      event.preventDefault()
+      if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true })
+      return
+    }
+    const field = formRef.current?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')
+    if (!field) return
+    event.preventDefault()
+    field.focus({ preventScroll: true })
+    if (field instanceof HTMLInputElement) field.select()
+  }
+
   return (
     <Dialog open={open} onOpenChange={(next) => !isSubmitting && onOpenChange(next)}>
-      <DialogContent size="form">
+      <DialogContent size={item.document_id ? 'document' : 'form'} onOpenAutoFocus={chooseOpeningFocus}>
         <DialogHeader>
           <DialogTitle>{reportId ? tReport('approve_dialog_title') : t('expense_dialog_title')}</DialogTitle>
           <DialogDescription>
@@ -395,169 +424,169 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
-          {reportId ? (
-            // The report's own employee and receipt: shown, never chosen.
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
-              <p>
+        <div className={item.document_id ? 'grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,520px)]' : undefined}>
+          {/* The receipt: beside the form from lg, where it stays in sight
+              while the form scrolls; above it on a smaller screen, at 35vh, so
+              the form is still within reach (as in BookDirectlyDialog). */}
+          {item.document_id && (
+            <div className="h-[35vh] lg:sticky lg:top-0 lg:h-[min(72vh,calc(100dvh-15rem))] lg:self-start">
+              <DocumentViewerPane documentId={item.document_id} className="h-full" />
+            </div>
+          )}
+
+          <div ref={formRef} className="min-w-0 space-y-4">
+            {reportId ? (
+              // The report's own employee: shown, never chosen.
+              <p className="text-sm">
                 <span className="text-muted-foreground">{tReport('approve_employee')}</span>{' '}
                 <span data-ph-mask="">{reportEmployeeName}</span>
               </p>
-              {item.document_id && (
-                <a
-                  href={`/api/documents/${item.document_id}/inline?original=1`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline underline-offset-[3px]"
-                >
-                  {tReport('requests_open_receipt')}
-                </a>
-              )}
-            </div>
-          ) : (
-            <ExpenseClaimantFields
-              payer={payer}
-              ownerName={ownerName}
-              onOwnerNameChange={setOwnerName}
-              employeeId={employeeId}
-              onEmployeeChange={(id, name) => {
-                setEmployeeId(id)
-                setEmployeeName(name)
-              }}
-              disabled={isSubmitting}
-              idPrefix="re"
-            />
-          )}
+            ) : (
+              <ExpenseClaimantFields
+                payer={payer}
+                ownerName={ownerName}
+                onOwnerNameChange={setOwnerName}
+                employeeId={employeeId}
+                onEmployeeChange={(id, name) => {
+                  setEmployeeId(id)
+                  setEmployeeName(name)
+                }}
+                disabled={isSubmitting}
+                idPrefix="re"
+              />
+            )}
 
-          <div className="space-y-1.5">
-            <Label htmlFor="re-description">{t('expense_description')}</Label>
-            <Input
-              id="re-description"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              disabled={isSubmitting}
-            />
-          </div>
-
-          {/* Where the seller is and what was bought decide the moms, not the
-              currency (crm#1028). Asked before the amounts so the Moms field
-              follows the answer; unanswered blocks Bokför, each option
-              carries its consequence. */}
-          <div className="space-y-1.5">
-            <Label htmlFor="re-vat-case">{t('expense_vat_case')}</Label>
-            <Select
-              value={vatCase ?? ''}
-              onValueChange={(next) => setVatCase(next as ExpenseVatCase)}
-              disabled={isSubmitting}
-            >
-              <SelectTrigger id="re-vat-case">
-                {/* Explicit children: the items render label + help, and the
-                    trigger shows the label alone. */}
-                <SelectValue placeholder={t('expense_vat_case_placeholder')}>
-                  {vatCase ? t(`expense_vat_case_${vatCase}`) : null}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent align="start" className="w-[var(--radix-select-trigger-width)]">
-                {vatCaseOptions.map((option) => (
-                  <SelectItem key={option} value={option} className="py-2">
-                    <span className="block">{t(`expense_vat_case_${option}`)}</span>
-                    <span className="block text-xs text-muted-foreground">{t(`expense_vat_case_help_${option}`)}</span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              {vatCase ? t(`expense_vat_case_help_${vatCase}`) : t('expense_vat_case_required')}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-1.5">
-              <Label htmlFor="re-date">{t('expense_date')}</Label>
+              <Label htmlFor="re-description">{t('expense_description')}</Label>
               <Input
-                id="re-date"
-                type="date"
-                value={expenseDate}
-                onChange={(e) => setExpenseDate(e.target.value)}
+                id="re-description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
                 disabled={isSubmitting}
               />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="re-amount">{t('expense_amount', { currency })}</Label>
-              <Input
-                id="re-amount"
-                inputMode="decimal"
-                value={amountInput}
-                onChange={(e) => setAmountInput(e.target.value)}
-                disabled={isSubmitting}
-                className="tabular-nums"
-              />
-              {/* The employee's own figure, said because they found the reading wrong: shown, never filled in. */}
-              {reportStatedAmount != null && (
-                <p className="text-xs text-attn">{tReport('approve_stated_amount', { amount: formatAmountInput(reportStatedAmount) })}</p>
-              )}
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="re-vat">{t('expense_vat')}</Label>
-              <Input
-                id="re-vat"
-                inputMode="decimal"
-                value={vatLocked ? '0' : vatInput}
-                onChange={(e) => setVatInput(e.target.value)}
-                disabled={isSubmitting || vatLocked}
-                className="tabular-nums"
-              />
-            </div>
-          </div>
 
-          <div className="space-y-1.5">
-            <Label>{t('expense_account')}</Label>
-            <AccountCombobox
-              value={expenseAccount}
-              accounts={accounts}
-              onChange={(account) => {
-                accountPicked.current = true
-                setExpenseAccount(account)
-              }}
-              disabled={isSubmitting}
-              selectedName={accountName}
-            />
-            {learnedAccount && expenseAccount === learnedAccount && merchant && (
-              <p data-ph-mask="" className="text-xs text-muted-foreground">
-                {t('expense_account_learned', { merchant })}
+            {/* Where the seller is and what was bought decide the moms, not the
+                currency (crm#1028). Asked before the amounts so the Moms field
+                follows the answer; unanswered blocks Bokför, each option
+                carries its consequence. */}
+            <div className="space-y-1.5">
+              <Label htmlFor="re-vat-case">{t('expense_vat_case')}</Label>
+              <Select
+                value={vatCase ?? ''}
+                onValueChange={(next) => setVatCase(next as ExpenseVatCase)}
+                disabled={isSubmitting}
+              >
+                <SelectTrigger id="re-vat-case">
+                  {/* Explicit children: the items render label + help, and the
+                      trigger shows the label alone. */}
+                  <SelectValue placeholder={t('expense_vat_case_placeholder')}>
+                    {vatCase ? t(`expense_vat_case_${vatCase}`) : null}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent align="start" className="w-[var(--radix-select-trigger-width)]">
+                  {vatCaseOptions.map((option) => (
+                    <SelectItem key={option} value={option} className="py-2">
+                      <span className="block">{t(`expense_vat_case_${option}`)}</span>
+                      <span className="block text-xs text-muted-foreground">{t(`expense_vat_case_help_${option}`)}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {vatCase ? t(`expense_vat_case_help_${vatCase}`) : t('expense_vat_case_required')}
               </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="re-date">{t('expense_date')}</Label>
+                <Input
+                  id="re-date"
+                  type="date"
+                  value={expenseDate}
+                  onChange={(e) => setExpenseDate(e.target.value)}
+                  disabled={isSubmitting}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="re-amount">{t('expense_amount', { currency })}</Label>
+                <Input
+                  id="re-amount"
+                  inputMode="decimal"
+                  value={amountInput}
+                  onChange={(e) => setAmountInput(e.target.value)}
+                  disabled={isSubmitting}
+                  className="tabular-nums"
+                />
+                {/* The employee's own figure, said because they found the reading wrong: shown, never filled in. */}
+                {reportStatedAmount != null && (
+                  <p className="text-xs text-attn">{tReport('approve_stated_amount', { amount: formatAmountInput(reportStatedAmount) })}</p>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="re-vat">{t('expense_vat')}</Label>
+                <Input
+                  id="re-vat"
+                  inputMode="decimal"
+                  value={vatLocked ? '0' : vatInput}
+                  onChange={(e) => setVatInput(e.target.value)}
+                  disabled={isSubmitting || vatLocked}
+                  className="tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>{t('expense_account')}</Label>
+              <AccountCombobox
+                value={expenseAccount}
+                accounts={accounts}
+                catalog={catalog}
+                onChange={(account) => {
+                  accountPicked.current = true
+                  setExpenseAccount(account)
+                }}
+                disabled={isSubmitting}
+                selectedName={accountName}
+              />
+              {learnedAccount && expenseAccount === learnedAccount && merchant && (
+                <p data-ph-mask="" className="text-xs text-muted-foreground">
+                  {t('expense_account_learned', { merchant })}
+                </p>
+              )}
+              {reverseChargeLines === null && (
+                <p className="attn text-xs">{t('expense_reverse_charge_account', { account: expenseAccount })}</p>
+              )}
+            </div>
+
+            <FriskvardAllowanceNote
+              employeeId={payer === 'employee' ? employeeId : null}
+              employeeName={employeeName}
+              expenseAccount={expenseAccount}
+              expenseDate={expenseDate}
+              amountSek={isLedgerCurrency(currency) ? amount : null}
+            />
+
+            {/* Kostnadsställe/projekt on the cost line (VAT and the liability
+                leg stay untagged). */}
+            {dimensionsEnabled && (
+              <LineDimensionFields dimensions={dimensions} onChange={setDimension} disabled={isSubmitting} />
             )}
-            {reverseChargeLines === null && (
-              <p className="attn text-xs">{t('expense_reverse_charge_account', { account: expenseAccount })}</p>
+
+            {previewLines.length > 0 && (
+              <div className="rounded-lg px-4 py-3 text-xs text-muted-foreground space-y-2 bg-control shadow-raised">
+                {/* Kronor only for a receipt in the ledger currency: the rows are in the receipt's currency until the service converts them. */}
+                <VoucherLinesTable lines={previewLines} withCurrency={isLedgerCurrency(currency)} />
+                {payer === 'owner' && ownerIsTheCompany ? (
+                  <p>{t('expense_outcome_ef')}</p>
+                ) : (
+                  claimantName && <p>{t('expense_outcome_att_gora', { name: claimantName })}</p>
+                )}
+                {!isLedgerCurrency(currency) && <p>{t('expense_fx_note')}</p>}
+              </div>
             )}
           </div>
-
-          <FriskvardAllowanceNote
-            employeeId={payer === 'employee' ? employeeId : null}
-            employeeName={employeeName}
-            expenseAccount={expenseAccount}
-            expenseDate={expenseDate}
-            amountSek={isLedgerCurrency(currency) ? amount : null}
-          />
-
-          {/* Kostnadsställe/projekt on the cost line (VAT and the liability
-              leg stay untagged). */}
-          {dimensionsEnabled && (
-            <LineDimensionFields dimensions={dimensions} onChange={setDimension} disabled={isSubmitting} />
-          )}
-
-          {previewLines.length > 0 && (
-            <div className="rounded-lg px-4 py-3 text-xs text-muted-foreground space-y-2 bg-control shadow-raised">
-              {/* Kronor only for a receipt in the ledger currency: the rows are in the receipt's currency until the service converts them. */}
-              <VoucherLinesTable lines={previewLines} withCurrency={isLedgerCurrency(currency)} />
-              {payer === 'owner' && ownerIsTheCompany ? (
-                <p>{t('expense_outcome_ef')}</p>
-              ) : (
-                claimantName && <p>{t('expense_outcome_att_gora', { name: claimantName })}</p>
-              )}
-              {!isLedgerCurrency(currency) && <p>{t('expense_fx_note')}</p>}
-            </div>
-          )}
         </div>
 
         <DialogFooter>

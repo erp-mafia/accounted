@@ -46,6 +46,7 @@ import {
 } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { isUnsettledSupplierInvoiceStatus } from '@/lib/supplier-invoices/lifecycle'
 import { reverseChargeAccountRefusal } from '@/lib/supplier-invoices/create'
+import { payableRowAccountRefusal } from '@/lib/supplier-invoices/payable-row-account'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import {
@@ -257,6 +258,11 @@ export async function moveSupplierInvoiceItemAccount(
       }
     }
     return { ok: true, data: { changed: false } }
+  }
+
+  const payableAccount = payableRowAccountRefusal([{ account_number: accountNumber }])
+  if (payableAccount) {
+    return { ...payableAccount, details: { ...payableAccount.details, field: 'account_number', supplier_invoice_item_id: itemId } }
   }
 
   // A reverse-charge line cannot move to an account that declares the

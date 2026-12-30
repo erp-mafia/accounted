@@ -1,4 +1,5 @@
 import { ORE_TOLERANCE } from '@/lib/money'
+import { itemHasAccrual } from './accruals/account-suggestions'
 import { supplierInvoiceReverseChargeKind } from './vat-entries'
 
 /**
@@ -218,12 +219,13 @@ function isEuGoodsAcquisition(
  *   second time on the settlement account.
  *
  * Callers reject with INVOICE_PAID_CASH_PARTIAL_UNSUPPORTED (customer) or
- * SI_CASH_PARTIAL_UNSUPPORTED (supplier). The one exception is the customer
- * settlement service (settleInvoicePayment) while CASH_PARTIAL_PAYMENTS_ENABLED
- * is set: for the shapes cashProRataUnsupportedReason accepts, it books the
- * payment with the pro-rata builder (buildInvoiceCashPartialLines) instead of
- * refusing. Every other door still refuses, so a non-null result here never
- * means "book the full cash entry". Invoices already booked at issue are
+ * SI_CASH_PARTIAL_UNSUPPORTED (supplier). The exceptions are the customer
+ * settlement service (settleInvoicePayment) and the pooled match
+ * (planBatchCashLines) while CASH_PARTIAL_PAYMENTS_ENABLED is set: for the
+ * shapes cashProRataUnsupportedReason accepts, they book the payment with the
+ * pro-rata builder (buildInvoiceCashPartialLines) instead of refusing. Every
+ * other door still refuses, so a non-null result here never means "book the
+ * full cash entry". Invoices already booked at issue are
  * never affected: their payment is a plain clearing entry against 1510/2440,
  * which handles partials fine.
  */
@@ -301,22 +303,31 @@ export function supplierRowsRefusal(
  *   only their share and Skatteverket pays the deduction later (1513). When
  *   the 1513 leg and its revenue belong to a customer installment is a
  *   question for the accountant, so these stay whole-payment only.
+ * - 'accrual': a periodiserad row books on 29xx or 17xx and is dissolved by
+ *   the schedule its own verifikat creates; the cash entry books försäljning,
+ *   so a share of it would lose the periodisering.
  *
  * The builder itself also refuses an invoice whose revenue and moms lines do
- * not add up to its total, and settleInvoicePayment refuses when the earlier
- * installments in the ledger are not the pro-rata ones (both are reasons the
- * caller sees in the details of INVOICE_PAID_CASH_PARTIAL_UNSUPPORTED).
+ * not add up to its total, and the doors refuse when the earlier installments
+ * in the ledger are not the pro-rata ones (reasons the caller sees in the
+ * details of INVOICE_PAID_CASH_PARTIAL_UNSUPPORTED, and of the pooled match's
+ * BATCH_CASH_INSTALLMENT_UNSUPPORTED).
  */
-export type CashProRataUnsupportedReason = 'foreign_currency' | 'tax_deduction'
+export type CashProRataUnsupportedReason = 'foreign_currency' | 'tax_deduction' | 'accrual'
 
 export function cashProRataUnsupportedReason(invoice: {
   currency?: string | null
   deduction_total?: number | null
-  items?: ReadonlyArray<{ deduction_type?: string | null }> | null
+  items?: ReadonlyArray<{
+    deduction_type?: string | null
+    accrual_period_start?: string | null
+    accrual_period_end?: string | null
+  }> | null
 }): CashProRataUnsupportedReason | null {
   if ((invoice.currency || 'SEK') !== 'SEK') return 'foreign_currency'
   if (Math.abs(invoice.deduction_total ?? 0) > ORE_TOLERANCE) return 'tax_deduction'
   if ((invoice.items ?? []).some((item) => !!item.deduction_type)) return 'tax_deduction'
+  if ((invoice.items ?? []).some((item) => itemHasAccrual(item))) return 'accrual'
   return null
 }
 

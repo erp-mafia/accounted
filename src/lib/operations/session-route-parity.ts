@@ -1195,6 +1195,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/skatteverket/disconnect': gap('P3', 'connect is covered by gnubok_connect_skatteverket'),
   'POST /api/extensions/ext/skatteverket/system-connection/verify': uiOnly('Skatteverket system/ombud connection setup via the e-tjänst'),
   'POST /api/extensions/ext/skatteverket/system-connection/deeplink': uiOnly('Skatteverket system/ombud connection setup via the e-tjänst'),
+  'POST /api/extensions/ext/skatteverket/system-connection/deeplink/mail': uiOnly('Skatteverket system/ombud connection setup via the e-tjänst'),
+  'POST /api/extensions/ext/skatteverket/system-connection/deeplink/mail/preview': uiOnly('shows the person the mail before they send it'),
   'DELETE /api/extensions/ext/skatteverket/system-connection': uiOnly('Skatteverket system/ombud connection setup via the e-tjänst'),
   'POST /api/extensions/ext/skatteverket/declaration/validate': covered(['gnubok_vat_declaration_validate']),
   'POST /api/extensions/ext/skatteverket/declaration/draft': covered(['gnubok_vat_declaration_submit'], 'submit saves the draft and locks it for signing in one step'),

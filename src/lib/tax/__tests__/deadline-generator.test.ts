@@ -1541,7 +1541,8 @@ describe('helårsmoms follows the EU trade recorded from the books', () => {
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date(2026, 10, 14, 12))
+    // Noon in Sweden, as an instant: it comes after UNDONE_AT below on every computer.
+    vi.setSystemTime(new Date('2026-11-14T11:00:00Z'))
   })
 
   afterEach(() => {

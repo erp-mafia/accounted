@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
 import { createQueuedMockSupabase, createMockRequest, parseJsonResponse } from '@/tests/helpers'
 
-const { supabase, reset } = createQueuedMockSupabase()
+const { supabase, reset, enqueue } = createQueuedMockSupabase()
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -358,5 +358,22 @@ describe('dashboard reconciliation routes', () => {
     expect(res.status).toBe(400)
     const { body } = await parseJsonResponse<{ error: string; code: string }>(res)
     expect(body).toEqual({ error: sv, code: 'LINK_IS_BOOKING' })
+  })
+
+  // The real service, on a database that answers the write with an error.
+  it.each(['unlink', 'ignore'])('%s answers a failed write in our words, never in the database\'s', async (action) => {
+    const actual = await vi.importActual<typeof import('@/lib/reconciliation/actions')>('@/lib/reconciliation/actions')
+    unmatchMock.mockImplementationOnce(actual.unmatchLink)
+    ignoreMock.mockImplementationOnce(actual.setItemIgnored)
+    enqueue({ data: { id: ROW, journal_entry_id: action === 'unlink' ? ENTRY : null, is_ignored: false, status: 'booked' } })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const res =
+      action === 'unlink'
+        ? await linkDELETE(createMockRequest(`/api/reconciliation/accounts/skattekonto/links/${ROW}`, { method: 'DELETE' }), p({ accountKey: 'skattekonto', linkId: ROW }))
+        : await ignorePOST(createMockRequest(`/api/reconciliation/accounts/skattekonto/items/${ROW}/ignore`, { method: 'POST', body: {} }), p({ accountKey: 'skattekonto', itemId: ROW }))
+    const { body } = await parseJsonResponse<{ error: unknown }>(res)
+    expect(JSON.stringify(body)).not.toContain('statement timeout')
+    expect(res.status).toBe(503)
   })
 })

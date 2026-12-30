@@ -381,6 +381,49 @@ describe('PATCH /api/rules/[id]', () => {
     expect(findCalls('suggestion_log', 'eq')).toContainEqual(['suggestions->0->>source_id', `counterparty:${RULE_ID}`])
   })
 
+  it('takes the amount limit with the auto step', async () => {
+    enqueue({ data: rule })
+    enqueue({ data: Array.from({ length: 6 }, () => decision(true)) })
+    enqueue({ data: { version: 1 } })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: { ...rule, mode: 'auto' } })
+    expect((await patch({ mode: 'auto', auto_amount_limit: 0 })).status).toBe(200)
+    expect(findCalls('categorization_templates', 'update')[0]).toEqual([{ mode: 'auto', auto_amount_limit: 0 }])
+  })
+
+  it('rejects an amount limit that is none of the three', async () => {
+    for (const auto_amount_limit of [5, 100, -1, '10', null]) expect((await patch({ auto_amount_limit })).status).toBe(400)
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('widens the limit of a rule that books on its own for an owner or admin only', async () => {
+    isCompanyAdminMock.mockResolvedValue(false)
+    enqueue({ data: { ...rule, mode: 'auto', auto_amount_limit: 0 } })
+    expect((await patch({ auto_amount_limit: 25 })).status).toBe(403)
+    expect(findCalls('categorization_templates', 'update')).toEqual([])
+    isCompanyAdminMock.mockResolvedValue(true)
+    enqueue({ data: { ...rule, mode: 'auto', auto_amount_limit: 0 } })
+    enqueue({ data: { ...rule, mode: 'auto' } })
+    expect((await patch({ auto_amount_limit: 25 })).status).toBe(200)
+    expect(findCalls('categorization_templates', 'update')[0]).toEqual([{ auto_amount_limit: 25 }])
+  })
+
+  it('lets a member narrow the limit, and set any on a rule that only proposes', async () => {
+    isCompanyAdminMock.mockResolvedValue(false)
+    enqueue({ data: { ...rule, mode: 'auto', auto_amount_limit: 25 } })
+    enqueue({ data: { ...rule, mode: 'auto' } })
+    expect((await patch({ auto_amount_limit: 10 })).status).toBe(200)
+    enqueue({ data: { ...rule, auto_amount_limit: 0 } })
+    enqueue({ data: rule })
+    expect((await patch({ auto_amount_limit: 25 })).status).toBe(200)
+  })
+
+  it('returns 404 when the rule to limit is not the company’s', async () => {
+    enqueue({ data: null })
+    expect((await patch({ auto_amount_limit: 0 })).status).toBe(404)
+    expect(findCalls('categorization_templates', 'update')).toEqual([])
+  })
+
   it('refuses the auto step to a member who is not an owner or admin', async () => {
     isCompanyAdminMock.mockResolvedValue(false)
     const res = await patch({ mode: 'auto' })

@@ -146,7 +146,7 @@ export function noteSource(note: NoteEntry, answers: NotesAnswers): NoteSource {
 /**
  * The save a text answer (ställda säkerheter, eventualförpliktelser) makes.
  * Ja with a text stores the text; Ja without one is no answer yet, unless the
- * register's text is there to print. Nej stores no text and prints "Inga."
+ * register's text is there to print. Nej stores no text: K2 prints no note, K3 "Inga."
  * Null when Nej cannot be stored: the register's text would still print (the
  * typed text only ever replaces it), so the register has to change instead.
  */
@@ -256,7 +256,7 @@ export function principleParagraphs(report: Pick<ArsredovisningData, 'k3_disclos
   ]
 }
 
-/** A K3 note's text as the company may write over it. */
+/** A note's text as the company may write over it. */
 export interface OwnNoteText {
   /** What the editor starts from: the stored own text, else the generated one. */
   text: string
@@ -267,7 +267,7 @@ export interface OwnNoteText {
 }
 
 /**
- * The text of a note the company may write itself (K3, note-overrides.ts),
+ * The text of a note the company may write itself (note-overrides.ts),
  * without the principle paragraphs the report adds after it: an own text
  * holding them would print them twice. Null for a note without a key, or one
  * whose text does not end with the paragraphs it should (it is not offered

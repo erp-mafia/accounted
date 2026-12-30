@@ -80,7 +80,7 @@ const ONE_CLICK_FORMS: Partial<Record<DecisionAction, ReadonlyArray<NonNullable<
  * Evidence that already says where the payment is, or that none is found: the
  * bank check's reason for proposing nothing would contradict it.
  */
-const BANK_CHECK_SILENT: ReadonlySet<DecisionEvidence['kind']> = new Set(['bank_match', 'payment_booked', 'payment_candidates', 'company_card', 'same_purchase', 'nothing_to_book'])
+const BANK_CHECK_SILENT: ReadonlySet<DecisionEvidence['kind']> = new Set(['bank_match', 'payment_booked', 'payment_candidates', 'company_card', 'same_purchase', 'nothing_to_book', 'on_entry'])
 
 /** What POST /items/:id/suggest-booking answers, as far as the focus view reads it. */
 export interface SuggestedBooking {
@@ -168,6 +168,7 @@ export function FocusDecision({
   canWrite = true,
   noMatchReason = null,
   paymentAccounts = [],
+  onOtherPurchase,
 }: {
   item: InkorgItem
   decision: Decision
@@ -204,6 +205,8 @@ export function FocusDecision({
   noMatchReason?: BankMatchNoMatchReason | null
   /** The company's cards and other accounts no bank feed brings rows in for (lib/inkorg/payment-accounts.ts). */
   paymentAccounts?: readonly InkorgPaymentAccount[]
+  /** "Det är ett annat köp" (other_purchase): the item asks its usual question instead. */
+  onOtherPurchase: () => void
 }) {
   const t = useTranslations('inkorg')
   const tWork = useTranslations('inbox_workspace')
@@ -343,6 +346,25 @@ export function FocusDecision({
       const res = await post(`${ITEM_URL(item.id)}/match-transaction`, { transaction_id: transactionId, check_fit: true })
       if (!res.ok) return failed(t('attach_to_payment_failed'), res)
       toast({ title: voucher ? t('attached_to_payment', { voucher }) : t('attached_to_payment_no_voucher') })
+      await onDone({ leaves: true })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /**
+   * The verifikat books this purchase already (purchase_on_entry): the document
+   * becomes one of its underlag through the link door, which stamps the item
+   * with it. Nothing is booked, and a link to a verifikat stays, so no Ångra.
+   */
+  async function attachToEntry() {
+    if (decision.evidence?.kind !== 'on_entry' || !item.document_id) return
+    const { journalEntryId, voucher } = decision.evidence
+    setBusy('attach_to_entry')
+    try {
+      const res = await post(`/api/documents/${item.document_id}/link`, { journal_entry_id: journalEntryId, inbox_item_id: item.id })
+      if (!res.ok) return failed(t('attach_to_payment_failed'), res)
+      toast({ title: t('attached_to_payment', { voucher }) })
       await onDone({ leaves: true })
     } finally {
       setBusy(null)
@@ -763,10 +785,22 @@ export function FocusDecision({
           </Button>
         )
       }
+      case 'attach_to_entry':
+        return decision.evidence?.kind === 'on_entry' ? (
+          <Button key={action} variant={variant} className={width} disabled={busy !== null} loading={busy === 'attach_to_entry'} onClick={() => void attachToEntry()}>
+            {t('action_attach_to_payment', { voucher: decision.evidence.voucher })}
+          </Button>
+        ) : null
+      case 'other_purchase':
+        return (
+          <Button key={action} variant={variant} className={width} disabled={busy !== null} onClick={onOtherPurchase}>
+            {t('action_other_purchase')}
+          </Button>
+        )
       case 'open_booked_entry': {
-        // The verifikat the other half of the purchase is booked on, or the one the same file sits on.
+        // The verifikat the other half of the purchase is booked on, or the one the same file or the purchase sits on.
         const entryId =
-          decision.evidence?.kind === 'same_file_on'
+          decision.evidence?.kind === 'same_file_on' || decision.evidence?.kind === 'on_entry'
             ? decision.evidence.journalEntryId
             : item.pairing?.role === 'booked_companion'
               ? (item.pairing.journal_entry_id ?? null)
@@ -872,7 +906,9 @@ export function FocusDecision({
         ? t('q_not_read_provider')
         : evidence?.kind === 'payment_candidates' && evidence.rows.length === 1
           ? t('q_which_payment_one')
-          : t(`q_${decision.question}`)
+          : decision.question === 'same_invoice_handled'
+            ? t('q_same_invoice_handled', { voucher: item.same_invoice?.handled_voucher ?? 'none' })
+            : t(`q_${decision.question}`)
   const rendered = buttons.map(renderAction).filter(Boolean)
   // The item is on its way to the supplier ledger: its accounts are changed in the invoice form (a row each,
   // so one invoice can be split on several), which one click skips. The verifikat editor under it books
@@ -929,7 +965,7 @@ export function FocusDecision({
       {item.same_invoice && (
         <p className="text-xs text-muted-foreground">
           {item.same_invoice.handled_item_id
-            ? t('same_invoice_handled')
+            ? t('same_invoice_handled', { voucher: item.same_invoice.handled_voucher ?? 'none' })
             : t('same_invoice_open', { count: item.same_invoice.item_ids.length })}
         </p>
       )}
@@ -981,6 +1017,16 @@ export function FocusDecision({
           {decision.editorEscape && (
             <button type="button" onClick={() => setOpen('editor')} className={cn(QUIET_LINK_CLASS, 'text-xs')}>
               {registersInvoice ? t('action_book_without_invoice') : tWork('payer_open_editor')}
+            </button>
+          )}
+          {decision.quietActions.includes('attach_to_entry') && decision.evidence?.kind === 'on_entry' && (
+            <button type="button" disabled={busy !== null} onClick={() => void attachToEntry()} className={cn(QUIET_LINK_CLASS, 'text-xs')}>
+              {t('action_attach_to_payment', { voucher: decision.evidence.voucher })}
+            </button>
+          )}
+          {decision.quietActions.includes('other_purchase') && (
+            <button type="button" disabled={busy !== null} onClick={onOtherPurchase} className={cn(QUIET_LINK_CLASS, 'text-xs')}>
+              {t('action_other_purchase')}
             </button>
           )}
           {decision.quietActions.includes('not_underlag') && (
@@ -1246,8 +1292,12 @@ function Evidence({ evidence, suggestion }: { evidence: DecisionEvidence | null;
       }
       case 'same_file_on':
         return t('ev_same_file_on', { voucher: evidence.voucher })
+      case 'on_entry':
+        return `${t(`ev_on_entry_${evidence.basis}`, { voucher: evidence.voucher, date: shortDate(evidence.date, locale), text: evidence.text })} ${t(`ev_on_entry_${evidence.place}`)}`
       case 'same_purchase':
-        return t(evidence.booked ? `ev_same_purchase_booked_${evidence.basis}` : `ev_same_purchase_open_${evidence.basis}`)
+        return evidence.booked
+          ? t(`ev_same_purchase_booked_${evidence.basis}`, { voucher: evidence.voucher ?? 'none' })
+          : t(`ev_same_purchase_open_${evidence.basis}`)
       case 'nothing_to_book':
         return t(
           evidence.zeroTotal

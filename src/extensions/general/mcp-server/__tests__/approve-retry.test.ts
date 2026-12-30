@@ -16,6 +16,7 @@ vi.mock('@/lib/pending-operations/commit', () => ({
   commitPendingOperation: (...args: unknown[]) => commitSpy(...args),
 }))
 
+import { BOOKED_MEANWHILE_NEXT } from '@/lib/pending-operations/booked-invoice-note'
 import { tools } from '../server'
 
 const approve = tools.find((t) => t.name === 'gnubok_approve_pending_operation')!
@@ -234,6 +235,21 @@ describe('gnubok_approve_pending_operation: a resent approval', () => {
       next: { tool: 'gnubok_create_voucher' },
     })
     expect((result.next as { description: string }).description).toContain('acknowledged_warnings')
+  })
+
+  it('says to reject it first when the invoice of a bank row was booked meanwhile: staged again unchanged it answers the same card', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: operation({ operation_type: 'categorize_transaction', risk_level: 'medium' }), error: null })
+    commitSpy.mockResolvedValue({
+      status: 'failed',
+      error: 'Fakturanummer 1042 är redan bokfört på verifikat A1.',
+      http_status: 409,
+      code: 'VOUCHER_NEEDS_CONFIRMATION',
+      data: { warnings: [], message_en: 'x', remediation: BOOKED_MEANWHILE_NEXT },
+      operation_status: 'pending',
+    })
+
+    expect(await run(supabase)).toMatchObject({ status: 'failed', operation_status: 'pending', next: BOOKED_MEANWHILE_NEXT })
   })
 
   // crm#1813: two attaches of one statement staged together; the first

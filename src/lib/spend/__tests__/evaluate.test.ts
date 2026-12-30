@@ -69,7 +69,7 @@ function expense(overrides: Partial<SpendExpenseModel> = {}): SpendExpenseModel 
 
 const BOOKABLE = new Set([
   '1610', '1685', '1910', '1930', '1940', '1941', '2013', '2820', '2893',
-  '4010', '5410', '5460', '5800', '6071', '6540', '6570', '7331',
+  '4010', '5410', '5460', '5611', '5615', '5800', '6071', '6540', '6570', '7331',
 ])
 
 function ctx(overrides: Partial<SpendEvaluationContext> = {}): SpendEvaluationContext {
@@ -237,6 +237,48 @@ describe('evaluateSpendExpense', () => {
 
       const refund = expense({ kind: 'refund', amount: -5000, lines: [line({ amount: -5000, vat: { code: 'SE25', type: 'standard', rate: 0.25, amount: -1000 } })] })
       expect(evaluateSpendExpense(refund, ctx()).reasons.map((r) => r.code)).toEqual(['vat_over_simplified_limit'])
+    })
+
+    describe('leasing or hire of a personbil with its moms in full', () => {
+      // 1 000 kr and 250 kr moms: at most 125 kr of it is deductible.
+      const lease = (overrides: Partial<SpendExpenseModel> = {}) => expense({ lines: [line({ account: '5615' })], ...overrides })
+
+      it('asks a person: the receipt books all of it as ingående moms', () => {
+        expect(evaluateSpendExpense(lease(), ctx())).toEqual({
+          status: 'review',
+          reasons: [{ code: 'personbil_vat', params: { accounts: '5615', input_vat_sek: 250 } }],
+          rejection: null,
+        })
+        expect(sides(buildSpendItemEntry(lease(), entryCtx()).lines)).toEqual([['5615', 1000, 0], ['2641', 250, 0], ['1940', 0, 1250]])
+      })
+
+      it('asks when fuel with moms is on the same receipt', () => {
+        const withFuel = lease({
+          amount: 1875,
+          lines: [line({ account: '5615' }), line({ account: '5611', amount: 625, vat: { code: 'SE25', type: 'standard', rate: 0.25, amount: 125 } })],
+        })
+        expect(evaluateSpendExpense(withFuel, ctx()).reasons).toEqual([{ code: 'personbil_vat', params: { accounts: '5615', input_vat_sek: 250 } }])
+      })
+
+      it('asks when a larger cost without moms is on the same receipt', () => {
+        const withInsurance = lease({
+          amount: 6250,
+          lines: [line({ account: '5615' }), line({ account: '5611', amount: 5000, vat: { code: 'MOMSFRI', type: 'standard', rate: 0, amount: null } })],
+        })
+        expect(evaluateSpendExpense(withInsurance, ctx()).reasons.map((r) => r.code)).toContain('personbil_vat')
+      })
+
+      it.each([
+        ['a receipt that has not come: nothing is deducted', lease({ files: [] }), ctx(), ['vat_without_receipt']],
+        ['a line without moms', lease({ lines: [line({ account: '5615', vat: { code: 'MOMSFRI', type: 'standard', rate: 0, amount: null } })] }), ctx(), []],
+        ['a refund, which gives the moms back', lease({ kind: 'refund', amount: -1250, lines: [line({ account: '5615', amount: -1250, vat: { code: 'SE25', type: 'standard', rate: 0.25, amount: -250 } })] }), ctx(), []],
+        ['half the moms, coded on two lines', lease({ lines: [line({ account: '5615', amount: 625, vat: { code: 'SE25', type: 'standard', rate: 0.25, amount: 125 } }), line({ account: '5615', amount: 625, vat: { code: 'MOMSFRI', type: 'standard', rate: 0, amount: null } })] }), ctx(), []],
+        ['another cost account', expense(), ctx(), []],
+        ['reverse charge, which the rule leaves out', lease({ lines: [line({ account: '5615', vat: { code: 'EUTJ', type: 'reverse', rate: 0.25, amount: 312.5 } })] }), ctx(), []],
+        ['a company that is not VAT registered: nothing is deducted', lease(), ctx({ vatRegistered: false }), ['vat_code_unknown']],
+      ])('does not ask about %s', (_name, model, context, reasons) => {
+        expect(evaluateSpendExpense(model, context).reasons.map((r) => r.code)).toEqual(reasons)
+      })
     })
 
     it('representation, with the number of attendees', () => {

@@ -317,19 +317,21 @@ export async function fetchIssueBookedOre(
 
 type StoredHeader = Parameters<typeof storedHeaderOre>[0]
 
-/** What creditNoteIssueOre reads off the credit note itself: its signed header, its rows, and the öre a partial one takes back. */
+/** What creditNoteIssueOre reads off the credit note itself: its signed header, its rows, and the öre it says it takes back. */
 type CreditIssueOreSource = Pick<StoredHeader, 'total' | 'vat_amount'> & {
   credited_ore_rounding?: number | string | null
   items?: ReadonlyArray<NonNullable<StoredHeader['items']>[number] & { credited_item_id?: string | null }> | null
 }
 
 /**
- * The öre a partial credit note takes back, signed as issueBookedOre: it
- * states and prints them itself (credited_ore_rounding), so its verifikat
- * books what it prints. Null for a full credit note, which mirrors what its
- * original booked.
+ * The öre a credit note says itself that it takes back
+ * (credited_ore_rounding), signed as issueBookedOre: it prints them, so its
+ * verifikat books them. A partial one always says it, and so does the full
+ * credit note of a paid invoice when the payment settles it
+ * (readPaidInvoiceOreRounding). Null for any other full one, which mirrors
+ * what its original booked.
  */
-function partialCreditOre(credit: CreditIssueOreSource): number | null {
+function statedCreditOre(credit: CreditIssueOreSource): number | null {
   if (credit.credited_ore_rounding == null && !isPartialCreditNote(credit)) return null
   return 0 - roundOre(Number(credit.credited_ore_rounding) || 0)
 }
@@ -499,14 +501,15 @@ export async function invoiceHeldOre(
  * until whatever settles the rest takes them: a payment, which clears what
  * 1510 carries, or the partial credit of the last of it, which says itself
  * what it takes back and prints it (credited_ore_rounding,
- * lib/invoices/partial-credit.ts). Read from the ledger, never from a flag or
- * the company setting of today.
+ * lib/invoices/partial-credit.ts). So does the full credit note of a paid
+ * invoice, whose payment settled the öre. Read from the ledger, never from a
+ * flag or the company setting of today.
  *
- * An original whose issue booked no öre (kontantmetoden, or issued before the
- * issue verifikat booked them) got them on 3740 when the customer paid the
- * rounded amount: the credit mirrors those (paymentBookedOre), so the refund
- * is what was paid and what the kreditfaktura prints. Unpaid, or paid at the
- * exact total, it has none, and the credit reverses the exact total.
+ * A full credit note of a paid invoice written before credit notes stated
+ * their öre says nothing. An original whose issue booked no öre
+ * (kontantmetoden, or issued before the issue verifikat booked them) got them
+ * on 3740 when the customer paid the rounded amount: that credit note mirrors
+ * those (paymentBookedOre).
  *
  * An original imported at its rounded total (storedHeaderOre) is credited at
  * that total, so one whose verifikat stands at its rows' total mirrors the
@@ -525,7 +528,7 @@ export async function creditNoteIssueOre(
 ): Promise<number> {
   const originalId = credit.credited_invoice_id
   if (!originalId) return 0
-  const stated = partialCreditOre(credit)
+  const stated = statedCreditOre(credit)
   if (stated !== null) return stated
   const roundedHeader = storedHeaderOre(credit) !== 0
   if (!(hasOreToRound(credit) || roundedHeader)) return 0
@@ -612,7 +615,7 @@ export async function creditPreviewIssueOre(
   company: Pick<CompanySettings, 'ore_rounding'> | null,
 ): Promise<number> {
   try {
-    if (booksOriginalFirst && partialCreditOre(credit) === null) {
+    if (booksOriginalFirst && statedCreditOre(credit) === null) {
       return equalOre(-credit.total, original.total) ? await oreTheIssueWillBook(supabase, companyId, original, company) : 0
     }
     return await creditNoteIssueOre(supabase, companyId, {

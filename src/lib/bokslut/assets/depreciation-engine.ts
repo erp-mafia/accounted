@@ -1,5 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { AssetDepreciationRefusedError } from '@/lib/bookkeeping/errors'
+import {
+  AssetDepreciationRefusedError,
+  BookkeepingDatabaseError,
+  VOUCHER_POSTED_THEN_FAILED,
+} from '@/lib/bookkeeping/errors'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { thrownReason, thrownRefusal } from '@/lib/pending-operations/thrown-refusal'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { mappingVersion } from '@/lib/posting/mapping-version'
@@ -778,6 +784,51 @@ export function assetDepreciationBusinessEvent(args: {
   }
 }
 
+interface PostedDepreciation {
+  assetId: string
+  entry: JournalEntry
+  scheduleId: string
+}
+
+/**
+ * The batch stopped with verifikat posted: an asset failed after others had
+ * theirs, or its own was posted and could not be read back. Each of them
+ * stands on its own, so the answer names them and why the rest was not
+ * booked. Running it again is safe: an asset that is posted is skipped.
+ */
+export class DepreciationPartlyPostedError extends Error {
+  readonly name = 'DepreciationPartlyPostedError'
+  readonly code = VOUCHER_POSTED_THEN_FAILED
+  /** Read with the message as one pair (classifyError). */
+  readonly messageEn: string
+  /** The registry's says never to send the call again, which holds for one verifikat. */
+  readonly remediation = { description: 'Run the depreciation again for the rest: an asset that is posted is skipped.' }
+  readonly postedIds: Record<string, string>
+
+  constructor(
+    posted: readonly PostedDepreciation[],
+    failed: Pick<Asset, 'id' | 'name'>,
+    readonly cause: unknown,
+    /** False when no asset is left to book: the last one was posted and not read back. */
+    rest = true,
+  ) {
+    // The asset that failed can be posted too: only its read back failed.
+    const alsoPosted = cause instanceof BookkeepingDatabaseError ? cause.postedEntryId : undefined
+    const vouchers = posted.map((p) => formatVoucher(p.entry))
+    const sv = [...vouchers, ...(alsoPosted ? [`avskrivningen på ${failed.name}`] : [])].join(', ')
+    const en = [...vouchers, ...(alsoPosted ? [`the depreciation of ${failed.name}`] : [])].join(', ')
+    const reason = thrownRefusal(cause).error
+    const whySv = alsoPosted ? '' : ` Avskrivningarna avbröts vid ${failed.name}: ${/[.!?]$/.test(reason) ? reason : `${reason}.`}`
+    const whyEn = alsoPosted ? '' : ` The depreciation stopped at ${failed.name}: ${thrownReason(cause)}.`
+    super(`Redan bokfört: ${sv}. Det ska inte bokföras igen.${whySv}${rest ? ' Kör om för resten.' : ''}`)
+    this.messageEn = `Already posted: ${en}. Do not book them again.${whyEn}${rest ? ' Run it again for the rest.' : ''}`
+    this.postedIds = Object.fromEntries([
+      ...posted.map((p) => [`depreciation_${p.assetId}`, p.entry.id]),
+      ...(alsoPosted ? [[`depreciation_${failed.id}`, alsoPosted]] : []),
+    ])
+  }
+}
+
 /**
  * Commit the proposal as journal entries. Creates ONE journal entry per
  * asset (rather than a single batch entry) so each can be reversed
@@ -786,7 +837,8 @@ export function assetDepreciationBusinessEvent(args: {
  *
  * Skips assets that already have a posted schedule för this period: the
  * unique constraint would block them, and silently skipping is more useful
- * than throwing. Returns the list of (asset_id, schedule, entry) tuples.
+ * than throwing. Returns the list of (asset_id, schedule, entry) tuples; a
+ * failure with a verifikat posted throws DepreciationPartlyPostedError.
  */
 export async function commitAnnualPostings(
   supabase: SupabaseClient,
@@ -795,7 +847,7 @@ export async function commitAnnualPostings(
   fiscalPeriodId: string,
   options: { assetIds?: string[] } = {},
 ): Promise<{
-  posted: { assetId: string; entry: JournalEntry; scheduleId: string }[]
+  posted: PostedDepreciation[]
   skipped: { assetId: string; reason: string }[]
 }> {
   const proposal = await proposeAnnualPostings(supabase, companyId, fiscalPeriodId)
@@ -803,7 +855,7 @@ export async function commitAnnualPostings(
   const periodName = proposal.fiscalPeriod.name
 
   const allowed = options.assetIds ? new Set(options.assetIds) : null
-  const posted: { assetId: string; entry: JournalEntry; scheduleId: string }[] = []
+  const posted: PostedDepreciation[] = []
   const skipped: { assetId: string; reason: string }[] = []
 
   for (const item of proposal.items) {
@@ -885,6 +937,13 @@ export async function commitAnnualPostings(
       if (error instanceof AssetDepreciationRefusedError) {
         skipped.push({ assetId: item.asset.id, reason: error.reason })
         continue
+      }
+      const itselfPosted = error instanceof BookkeepingDatabaseError && error.postedEntryId !== undefined
+      if (posted.length > 0 || itselfPosted) {
+        const later = proposal.items.slice(proposal.items.indexOf(item) + 1)
+        const rest =
+          !itselfPosted || later.some((i) => !i.existingJournalEntryId && (!allowed || allowed.has(i.asset.id)))
+        throw new DepreciationPartlyPostedError(posted, item.asset, error, rest)
       }
       throw error
     }

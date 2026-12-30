@@ -2,7 +2,7 @@
 
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { DialogFailure, useDialogFailure } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -11,7 +11,7 @@ import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/components/ui/use-toast'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { parseVoucherNumber, voucherNumberMatches } from '@/lib/invoices/voucher-label'
 import { formatAmountInput, roundOre } from '@/lib/money'
 import { formatCurrency, formatDate } from '@/lib/utils'
@@ -105,6 +105,7 @@ export default function LinkVoucherPicker({
 }: LinkVoucherPickerProps) {
   const { toast } = useToast()
   const t = useTranslations('invoice_link_voucher')
+  const locale = useLocale() as ErrorLocale
 
   // Supplier mode links against an AP debit (2440) or, for a kontantmetod
   // invoice that was never booked at registration, a bank/cash credit (19xx);
@@ -286,7 +287,7 @@ export default function LinkVoucherPicker({
       })
       if (!response.ok) {
         const body = await response.json().catch(() => null)
-        setLinkFailure(`${t('link_failed_title')}: ${getErrorMessage(body, { context: errorContext, statusCode: response.status })}`)
+        setLinkFailure(`${t('link_failed_title')}: ${getErrorMessage(body, { context: errorContext, statusCode: response.status, locale })}`)
         return
       }
       const body = await response.json().catch(() => null)
@@ -298,7 +299,7 @@ export default function LinkVoucherPicker({
       })
       onLinked()
     } catch (err) {
-      setLinkFailure(`${t('link_failed_title')}: ${getErrorMessage(err, { context: errorContext })}`)
+      setLinkFailure(`${t('link_failed_title')}: ${getErrorMessage(err, { context: errorContext, locale })}`)
     } finally {
       setSubmitting(false)
     }

@@ -31,7 +31,7 @@ import { invoiceSettlementSideFor } from '../invoice-settlement-side'
 
 // The refund of a kreditfaktura's own credit is read in its own module, tested
 // in credit-note-voucher-use.test.ts; no voucher here is a credit note's.
-vi.mock('@/lib/invoices/credit-note-voucher-use', () => ({ creditNoteRefundUses: vi.fn(async () => new Map()) }))
+vi.mock('@/lib/invoices/credit-note-voucher-use', () => ({ creditNoteVoucherUses: vi.fn(async () => new Map()) }))
 // The same for a supplier's own open credit (supplier-open-credit.test.ts).
 vi.mock('@/lib/invoices/supplier-open-credit', () => ({ openCreditRegistrationIds: vi.fn(async () => new Set()) }))
 // Which voucher line settles the invoice is a DB function

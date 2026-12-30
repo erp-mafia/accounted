@@ -959,6 +959,23 @@ describe('reconciliation MCP tools', () => {
     error = await refusal(pairArgs)
     expect(error.code).toBe('TRANSIENT_ERROR')
     expect(error.retryable).toBe(true)
+
+    // A failed skattekonto read says so in our words, which name no timeout.
+    matchMock.mockResolvedValueOnce({
+      dry_run: true,
+      considered: 1,
+      applied: [],
+      skipped: [
+        {
+          pair: { external_ids: [ROW], journal_entry_ids: [ENTRY] },
+          code: 'TRANSIENT_ERROR',
+          message: 'Kunde inte läsa skattekonto-transaktionen.',
+        },
+      ],
+    })
+    error = await refusal(pairArgs)
+    expect(error.code).toBe('TRANSIENT_ERROR')
+    expect(error.retryable).toBe(true)
   })
 
   it('reconcile_match refuses a pair without both id arrays as VALIDATION_ERROR before the engine runs', async () => {

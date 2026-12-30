@@ -35,3 +35,14 @@ export function createRenderTracker(): RenderTracker {
 
 /** One per tab: module scope lives exactly as long as the router cache does. */
 export const renderTracker = createRenderTracker()
+
+/** How old a live page may be when the person comes back to its tab. */
+export const RENDER_MAX_AGE_MS = 5 * 60_000
+
+/**
+ * Whether a page rendered (or last asked for again) at `at` is to be read
+ * again as the person comes back to it. Both times are the browser's own.
+ */
+export function renderIsOld(at: number, now: number): boolean {
+  return now - at >= RENDER_MAX_AGE_MS
+}

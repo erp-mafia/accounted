@@ -28,6 +28,7 @@ import { matchTransactionBatch, type MatchBatchInput } from '@/lib/transactions/
 import { batchRotRutPayoutDoor } from '@/lib/invoices/batch-rot-rut-payouts'
 import { checkBankHeldPayments, withBankHeldPaymentWarnings } from '@/lib/payments/orders/signed-payment'
 import { bulkBookTransactions } from '@/lib/transactions/bulk-book'
+import { personbilVatBulkBookWarning, personbilVatPreviewWarning } from '@/lib/transactions/personbil-vat-booking'
 import { coveredDayReason, type CoveredFeedRows } from '@/lib/bookkeeping/feed-row-coverage'
 import { unusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
 import { hasScope, type ApiKeyScope } from '@/lib/auth/api-keys'
@@ -40,7 +41,7 @@ import {
   type AlreadyExplainedDetails,
 } from '@/lib/invoices/already-explained-guard'
 import { defineOperation } from './types'
-import { datedAheadNote } from './preview-warnings-note'
+import { datedAheadNote, previewWarningsNote } from './preview-warnings-note'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
@@ -527,6 +528,8 @@ export const transactionsMatchBatch = defineOperation({
     'BATCH_TX_EXPLAINED_CHECK_FAILED',
     'BANK_ROW_NAMES_OTHER_PAYMENT',
     'BATCH_CASH_METHOD_UNBOOKED_INVOICE',
+    'BATCH_CASH_INSTALLMENT_UNSUPPORTED',
+    'BATCH_CASH_INSTALLMENT_CHANGED',
     'BATCH_CASH_LINES_INVALID',
     'BATCH_CASH_LINES_MIXED',
     'BATCH_TX_NOT_FOUND',
@@ -825,6 +828,7 @@ export const transactionsBulkBook = defineOperation({
       'For SEK rows the lines on 1900-1999 must net to the rows\' sum (BULK_BOOK_AMOUNT_MISMATCH), so a transfer between two own cash accounts is refused: categorize the row with account_override set to the other cash account, then link the other row with POST /transactions/{id}/link-journal-entry. Rows in another currency are measured on their own settlement account only, in that currency.',
       'default_dimensions tag the business lines only: the bank side and the moms lines stay untagged. A line\'s own dimensions are kept as given.',
       'A posted samlingsverifikat is permanent: undo with storno (POST /journal-entries/{id}/reverse).',
+      'Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still booked, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. A staged proposal says it to the person who approves it. Reverse charge is not judged.',
     ],
     example: {
       request: {
@@ -985,6 +989,11 @@ export const transactionsBulkBook = defineOperation({
         // The latest row date: a link may carry rows of several dates.
         const txDate = String(p.tx_date_to ?? p.tx_date ?? '')
         const jeDate = String(p.existing_entry_date ?? '')
+        // A new samlingsverifikat dated after today, or with more than half
+        // the moms on leasing or hiring a personbil: the approver reads what
+        // the dashboard asks. A link posts nothing.
+        const notes = p.mode === 'create_new' ? [datedAheadNote(p.tx_date), previewWarningsNote(p)] : []
+        const complianceNote = notes.flatMap((note) => note.complianceNote ?? []).join(' ')
         return {
           next: {
             description:
@@ -994,9 +1003,7 @@ export const transactionsBulkBook = defineOperation({
           // The later of the two dates: rows in an open period linked to a
           // verifikat in a locked one must report the locked one.
           periodDate: jeDate > txDate ? jeDate : txDate,
-          // A new samlingsverifikat dated after today: the approver reads the
-          // warning the dashboard asks. A link posts nothing.
-          ...(p.mode === 'create_new' ? datedAheadNote(p.tx_date) : {}),
+          ...(complianceNote ? { complianceNote } : {}),
         }
       },
       // The legal limits read as legal limits, with the split that works: a
@@ -1131,6 +1138,16 @@ export const transactionsBulkBook = defineOperation({
       },
     },
   },
-  run: (ctx, input, { dryRun }) =>
-    bulkBookTransactions(ctx, input, { dryRun, via: 'api_force' }),
+  // More than half the moms on leasing or hiring a personbil: the dashboard
+  // asks first, an agent or an integration reads it in the answer. Asked
+  // before the booking: a template's lines come from a dry run of its own,
+  // which reads the rows unbooked.
+  run: async (ctx, input, { dryRun }) => {
+    const booking = dryRun ? null : await personbilVatBulkBookWarning(ctx, input)
+    const outcome = await bulkBookTransactions(ctx, input, { dryRun, via: 'api_force' })
+    if (!outcome.ok) return outcome
+    const warning = outcome.dryRun ? personbilVatPreviewWarning(outcome.preview) : booking
+    if (!warning) return outcome
+    return outcome.dryRun ? { ...outcome, preview: { ...outcome.preview, warnings: [warning] } } : { ...outcome, warnings: [...(outcome.warnings ?? []), warning] }
+  },
 })

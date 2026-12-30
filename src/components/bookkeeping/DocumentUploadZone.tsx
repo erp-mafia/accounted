@@ -17,6 +17,7 @@ import {
 import { postDocumentForm } from '@/lib/documents/direct-upload'
 import { prepareDocumentUpload } from '@/lib/documents/shrink-image'
 import { DOCUMENT_UPLOAD_ACCEPT, isAllowedDocumentFile } from '@/lib/documents/upload-types'
+import { withContentType } from '@/lib/documents/picked-file'
 import { addUploads, finishUpload, removeUpload, type UploadedFilesUpdate } from './upload-list'
 
 export interface UploadedFile {
@@ -211,48 +212,32 @@ export default function DocumentUploadZone({
     const remaining = maxFiles - files.length
     if (remaining <= 0) return
 
+    // Listed before the files are read: the host waits for a row that uploads.
+    const rows = newFiles.slice(0, remaining).map((file): UploadedFile => ({
+      file,
+      status: 'uploading',
+      fileName: file.name,
+      fileSize: file.size,
+      uploadKey: `upload-${++uploadCounter}`,
+    }))
+    onFilesChange(addUploads(rows))
+
+    const read = await Promise.all(rows.map(async (row) => ({ ...row, file: await withContentType(row.file) })))
+    // Same allowlist and type reading as POST /api/documents
+    // (lib/documents/upload-types), so a file the picker offers is never
+    // refused here and then accepted by the server, or the other way round.
+    const refusalOf = (file: File) =>
+      !isAllowedDocumentFile(file) ? t('unsupported_type') : file.size > MAX_FILE_SIZE ? t('too_large') : null
     const validFiles: UploadedFile[] = []
-
-    for (const file of newFiles.slice(0, remaining)) {
-      // Same allowlist and type reading as POST /api/documents
-      // (lib/documents/upload-types), so a file the picker offers is never
-      // refused here and then accepted by the server, or the other way round.
-      if (!isAllowedDocumentFile(file)) {
-        validFiles.push({
-          file,
-          status: 'error',
-          error: t('unsupported_type'),
-          fileName: file.name,
-          fileSize: file.size,
-          uploadKey: `upload-${++uploadCounter}`,
-        })
-        continue
-      }
-      if (file.size > MAX_FILE_SIZE) {
-        validFiles.push({
-          file,
-          status: 'error',
-          error: t('too_large'),
-          fileName: file.name,
-          fileSize: file.size,
-          uploadKey: `upload-${++uploadCounter}`,
-        })
-        continue
-      }
-      validFiles.push({
-        file,
-        status: 'uploading',
-        fileName: file.name,
-        fileSize: file.size,
-        uploadKey: `upload-${++uploadCounter}`,
-      })
+    for (const row of read) {
+      const error = refusalOf(row.file)
+      if (error) onFilesChange(finishUpload({ ...row, status: 'error', error }))
+      else validFiles.push(row)
     }
-
-    onFilesChange(addUploads(validFiles))
 
     // Upload files that passed validation. Each result lands on the host's
     // list as it is by then, not on the one this drop started from.
-    for (const f of validFiles.filter((f) => f.status === 'uploading')) {
+    for (const f of validFiles) {
       const result = await uploadFile(f)
       onFilesChange(finishUpload(result))
       if (result.status === 'uploaded' && result.id) onUploaded?.(result)

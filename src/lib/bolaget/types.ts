@@ -7,6 +7,9 @@
  * supabase/migrations/20261029210000_bolaget_registers.sql.
  */
 
+/** The lowest aktiekapital a private aktiebolag is registered with, in kronor (ABL 1 kap. 5 §). */
+export const MIN_SHARE_CAPITAL = 25_000
+
 export const COMPANY_ROLE_KINDS = [
   'styrelseledamot',
   'styrelseordforande',

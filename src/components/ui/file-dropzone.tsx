@@ -22,6 +22,13 @@ interface FileDropzoneProps {
    * valid files: it maps extensions to system types, and .sie/.se/.si have none.
    */
   accept?: string
+  /**
+   * The file name endings the step takes, '.csv' and so on, and '' for a file
+   * without one. The picker offers them, and a file with any other is not
+   * handed on: the zone says which it takes. A drop never had the picker's
+   * filter, and the picker's can be switched off.
+   */
+  extensions?: readonly string[]
   disabled?: boolean
   /** The zone's accessible name, e.g. "Välj SIE-fil". */
   label: string
@@ -31,6 +38,12 @@ interface FileDropzoneProps {
   children: ReactNode
 }
 
+/** The ending of a file's name with its dot, in lower case, or '' for a name without one. */
+function extensionOf({ name }: File): string {
+  const dot = name.lastIndexOf('.')
+  return dot < 0 ? '' : name.slice(dot).toLowerCase()
+}
+
 /**
  * The drop zone of an import step: drop a file on it, or click it, or focus
  * it and press Enter or Space, to pick one. The five import steps each wrote
@@ -38,21 +51,27 @@ interface FileDropzoneProps {
  * keyboard could not reach, three opened it through a page-global element id,
  * and every one dropped the drag tint whenever the pointer crossed a child.
  */
-export function FileDropzone({ onFile, onFiles, accept, disabled = false, label, invalid = false, className, children }: FileDropzoneProps) {
+export function FileDropzone({ onFile, onFiles, extensions, accept = extensions?.filter(Boolean).join(','), disabled = false, label, invalid = false, className, children }: FileDropzoneProps) {
   const t = useTranslations('common')
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
-  // More files were dropped than the step takes.
-  const [tooMany, setTooMany] = useState(false)
+  // Why the last drop or pick was not taken: too many files, or one of another type.
+  const [refusal, setRefusal] = useState<string | null>(null)
   const open = () => {
     if (!disabled) inputRef.current?.click()
   }
   const take = (list: FileList | null | undefined) => {
     const files = Array.from(list ?? [])
     if (files.length === 0) return
-    setTooMany(!onFiles && files.length > 1)
+    const refused = !onFiles && files.length > 1
+      ? t('one_file_at_a_time')
+      : extensions && files.some((file) => !extensions.includes(extensionOf(file)))
+        ? t('file_type_not_taken', { extensions: extensions.filter(Boolean).join(', ') })
+        : null
+    setRefusal(refused)
+    if (refused) return
     if (onFiles) onFiles(files)
-    else if (files.length === 1) onFile(files[0])
+    else onFile(files[0])
   }
 
   return (
@@ -67,7 +86,7 @@ export function FileDropzone({ onFile, onFiles, accept, disabled = false, label,
         'rounded-lg border border-dashed transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-offset-2',
         dragging
           ? 'border-foreground/40 bg-secondary/60'
-          : invalid || tooMany
+          : invalid || refusal
             ? 'bg-destructive/8'
             : 'border-foreground/20 hover:border-foreground/35 hover:bg-secondary/35',
         disabled ? 'pointer-events-none opacity-60' : 'cursor-pointer',
@@ -115,7 +134,7 @@ export function FileDropzone({ onFile, onFiles, accept, disabled = false, label,
         }}
       />
       {children}
-      {tooMany && <RowFailure className="mt-2">{t('one_file_at_a_time')}</RowFailure>}
+      {refusal && <RowFailure className="mt-2 text-center">{refusal}</RowFailure>}
     </div>
   )
 }

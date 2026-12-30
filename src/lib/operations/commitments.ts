@@ -389,8 +389,8 @@ export const agreementsEnd = defineOperation({
 // ── Ställda säkerheter and eventualförpliktelser ───────────────────
 
 const NoteTextsOut = z.object({
-  securities_pledged: z.string().nullable().describe('The ställda säkerheter note text the register writes (null: "Inga.").'),
-  contingent_liabilities: z.string().nullable().describe('The eventualförpliktelser note text the register writes (null: "Inga.").'),
+  securities_pledged: z.string().nullable().describe('The ställda säkerheter note text the register writes (null: nothing to state, so a K2 årsredovisning prints no note and a K3 one "Inga.").'),
+  contingent_liabilities: z.string().nullable().describe('The eventualförpliktelser note text the register writes (null: nothing to state, so a K2 årsredovisning prints no note and a K3 one "Inga.").'),
 })
 
 export const securitiesList = defineOperation({

@@ -14,6 +14,7 @@ vi.mock('@/lib/composition/voucher-block-warnings', () => ({
 }))
 vi.mock('../voucher-duplicate-check', () => ({ detectVoucherDuplicates: vi.fn().mockResolvedValue([]) }))
 
+import { detectVoucherDuplicates } from '../voucher-duplicate-check'
 import { confirmVoucherWarnings, runVoucherWarningsGuard } from '../voucher-warnings-guard'
 
 const supabase = {} as SupabaseClient
@@ -70,6 +71,20 @@ describe('runVoucherWarningsGuard: the blocks\' warnings', () => {
     })
 
     expect(result.ok).toBe(false)
+  })
+
+  it('names one verifikat once: what the door found by the underlag, before the same date, text and amounts', async () => {
+    const onEntry = (code: 'POSSIBLE_DUPLICATE_VOUCHER' | 'INVOICE_ALREADY_BOOKED', journal_entry_id: string) => ({ code, message_sv: 'sv', message_en: 'en', details: { journal_entry_id } })
+    const twin = onEntry('POSSIBLE_DUPLICATE_VOUCHER', 'je-2')
+    const found = [onEntry('POSSIBLE_DUPLICATE_VOUCHER', 'je-1'), twin] as never
+    vi.mocked(detectVoucherDuplicates).mockResolvedValueOnce(found).mockResolvedValueOnce(found)
+    const extra = [onEntry('INVOICE_ALREADY_BOOKED', 'je-1')]
+    const input = { entry_date: '2026-09-27', description: 'Loopia', lines }
+
+    expect(await runVoucherWarningsGuard(supabase, 'c-1', input, log, { extra })).toMatchObject({ ok: false, details: { warnings: [twin, extra[0]] } })
+    // The one confirmed is not an answer to the other.
+    const half = await runVoucherWarningsGuard(supabase, 'c-1', input, log, { extra, acknowledged: ['POSSIBLE_DUPLICATE_VOUCHER'] })
+    expect(half.ok).toBe(false)
   })
 
   it('never lets a block that cannot tell stop a booking', async () => {

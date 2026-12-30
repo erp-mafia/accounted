@@ -3,6 +3,9 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({ bookedInvoiceWarnings: vi.fn(async () => []) }))
 // The filed-momsperiod note (lib/pending-operations/filed-vat-note.ts) reads
 // the filing record at staging: none here, so the stubbed reads stay the
 // tool's own. Its own tests and staging-approval-path.test.ts pin it.

@@ -219,9 +219,12 @@ function failedPartialPostedIds(op: PendingOperation): string | null {
  * What a failed_partial row says. A batch of reconciliation links that the
  * stuck-approval sweep closed part way (lib/pending-operations/
  * recover-stuck-committing.ts) booked nothing: it says how many of its pairs
- * stand linked, not that a posting was made.
+ * stand linked, not that a posting was made. A självfaktura that was saved
+ * says that it is registered: under kontantmetoden nothing was booked.
  */
 function failedPartialText(op: PendingOperation, t: (key: string, values?: Record<string, number>) => string): string {
+  const posted = (op.result_data as { posted_ids?: Record<string, string> } | null)?.posted_ids
+  if (op.operation_type === 'create_self_billed_invoice' && posted?.invoice_id) return t('failed_partial_self_billed_detail')
   const recovery = (op.result_data as { recovery?: Record<string, unknown> } | null)?.recovery
   const linked = recovery?.linked_pair_count
   const total = recovery?.pair_count
@@ -431,8 +434,10 @@ export default function PendingOperationsPage() {
   // Approvals the booking's duplicate guard stopped: the proposal is still
   // pending, and the person answers the possible duplicate here (match it,
   // book anyway, or leave it). One dialog at a time, in the order they came.
+  // This prompt and the warnings' (voucherConfirms) each keep what the person
+  // answered in the other: sent without it, the two would ask in turns.
   const [duplicatePrompts, setDuplicatePrompts] = useState<
-    Array<{ op: PendingOperation; candidate: BookedDuplicateCandidate }>
+    Array<{ op: PendingOperation; candidate: BookedDuplicateCandidate; acknowledgedWarnings?: string[] }>
   >([])
   // Radix' onCheckedChange carries no mouse event: the preceding click records
   // whether shift was held, for range selection.
@@ -518,7 +523,9 @@ export default function PendingOperationsPage() {
   const showInWalk = (id: string) => window.dispatchEvent(new CustomEvent(SHOW_PROPOSAL_EVENT, { detail: id }))
   // One dialog at a time, in the order the approvals answered: the queue can
   // bring a second one while the first is being read.
-  const [voucherConfirms, setVoucherConfirms] = useState<Array<{ op: PendingOperation; warnings: VoucherWarning[] }>>([])
+  const [voucherConfirms, setVoucherConfirms] = useState<
+    Array<{ op: PendingOperation; warnings: VoucherWarning[]; expectedDuplicateJournalEntryId?: string }>
+  >([])
   // A salary run's bank payments where the pay may already have left
   // (SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED): the person answers here,
   // never the agent that staged it, and the approval goes again with the
@@ -840,7 +847,7 @@ export default function PendingOperationsPage() {
       // still pending; the person decides in the duplicate dialog.
       const candidate = json?.error?.details?.candidate as BookedDuplicateCandidate | undefined
       if (res.status === 409 && code === 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE' && candidate) {
-        setDuplicatePrompts((prev) => [...prev.filter((prompt) => prompt.op.id !== op.id), { op, candidate }])
+        setDuplicatePrompts((prev) => [...prev.filter((prompt) => prompt.op.id !== op.id), { op, candidate, acknowledgedWarnings }])
         return
       }
       // A refusal that closed the proposal: said on its way out of the list.
@@ -848,7 +855,7 @@ export default function PendingOperationsPage() {
       if (refusal?.closed) return closeRefusedRow(op, refusal)
       // Still pending, and the person can fix it: the warnings to confirm,
       // or what to fix on the row.
-      if (refusal && askToFixRefusal(op, refusal)) return
+      if (refusal && askToFixRefusal(op, refusal, expectedDuplicateJournalEntryId)) return
       // getErrorMessage handles both `{ error: string }` and the structured
       // `{ error: { code, message } }` envelope (the latter would otherwise
       // toast "[object Object]") and never surfaces raw English.
@@ -954,12 +961,12 @@ export default function PendingOperationsPage() {
   // booking-time warnings open for the person to confirm; anything else is
   // said on the row with the link to the fix. False when the refusal is not
   // one of those: the caller then reports it as a plain failure.
-  function askToFixRefusal(op: PendingOperation, refusal: ApprovalRefusal): boolean {
+  function askToFixRefusal(op: PendingOperation, refusal: ApprovalRefusal, expectedDuplicateJournalEntryId?: string): boolean {
     const fix = fixableRefusalFor(op.operation_type, refusal.code)
     if (!fix || !refusal.code) return false
     const warnings = refusal.details.warnings
     if (refusal.code === 'VOUCHER_NEEDS_CONFIRMATION' && Array.isArray(warnings) && warnings.length > 0) {
-      const prompt = { op, warnings: warnings as VoucherWarning[] }
+      const prompt = { op, warnings: warnings as VoucherWarning[], expectedDuplicateJournalEntryId }
       setVoucherConfirms((prev) => [...prev.filter((waiting) => waiting.op.id !== op.id), prompt])
       return true
     }
@@ -2083,7 +2090,7 @@ export default function PendingOperationsPage() {
         onBookAnyway={() => {
           if (!duplicatePrompt) return
           closeDuplicatePrompt()
-          void queueApproval(duplicatePrompt.op, duplicatePrompt.candidate.journal_entry_id)
+          void queueApproval(duplicatePrompt.op, duplicatePrompt.candidate.journal_entry_id, duplicatePrompt.acknowledgedWarnings)
         }}
         matchTransaction={duplicatePromptTransactionId ? { id: duplicatePromptTransactionId } : null}
         onMatched={(_transactionId, _journalEntryId, voucherLabel) => {
@@ -2103,9 +2110,9 @@ export default function PendingOperationsPage() {
         onCancel={closeVoucherConfirm}
         onConfirm={() => {
           if (!voucherConfirm) return
-          const { op, warnings } = voucherConfirm
+          const { op, warnings, expectedDuplicateJournalEntryId } = voucherConfirm
           closeVoucherConfirm()
-          void queueApproval(op, undefined, warnings.map((warning) => warning.code))
+          void queueApproval(op, expectedDuplicateJournalEntryId, warnings.map((warning) => warning.code))
         }}
       />
 

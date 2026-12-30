@@ -22,6 +22,7 @@ import { bookedOnAccount, focusDecision, type DecisionQuestion, type InkorgStart
 import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
 import { arrivedAt, doorOf, itemHeadline, mailboxOf, mailSenderOf, shownMailbox, type InkorgItem } from '@/lib/inkorg/items'
 import type { SameFileOnEntry } from '@/lib/inkorg/same-file'
+import type { PurchaseOnEntry } from '@/lib/inkorg/purchase-on-entry'
 import { formatCurrency, formatRowAmount } from '@/lib/utils'
 import { useCapability } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
@@ -59,6 +60,8 @@ interface ItemDetail {
   matched_supplier_id?: string | null
   /** The posted verifikat the same file sits on already, or null. */
   same_file_on_entry?: SameFileOnEntry | null
+  /** The posted verifikat the purchase looks booked on already, or null. */
+  purchase_on_entry?: PurchaseOnEntry | null
 }
 
 type DetailState = { key: string; detail: ItemDetail | null; readingFailed: boolean }
@@ -205,14 +208,17 @@ export function FocusStage({
   const { detail, loading: detailLoading, waiting: detailWaiting, readingFailed } = useItemDetail(item.id, revision)
   // A document nobody read gets "Läs igen" only where the server would read it (retry-extraction needs ai).
   const canRead = useCapability(CAPABILITY.ai)
+  // "Det är ett annat köp": this item asks its usual question, for as long as it is open.
+  const [otherPurchaseFor, setOtherPurchaseFor] = useState<string | null>(null)
   // Until the detail lands, the match the list read carried: the question does not change under the person.
-  // The same file on a verifikat is known from the detail only: until it lands the item asks as the list read it.
+  // The same file, or the purchase, on a verifikat is known from the detail only: until it lands the item asks as the list read it.
   const decision = focusDecision(item, {
     bankMatch: detail ? (detail.bank_match ?? null) : (item.bank_match ?? null),
     startable,
     companion,
     canRead,
     sameFileOnEntry: detail?.same_file_on_entry ?? null,
+    purchaseOnEntry: otherPurchaseFor === item.id ? null : (detail?.purchase_on_entry ?? null),
     paymentAccounts,
   })
   const suggestion = useSuggestion(item.id, item.matched_transaction_id, decision.question === 'book_purchase')
@@ -255,12 +261,13 @@ export function FocusStage({
   const metaParts = metaFacts.filter((part): part is { text: string; sender?: boolean } => Boolean(part.text))
 
   // The company's own invoice bought nothing, a letter about the skattekonto is no purchase, and a purchase
-  // booked already (payment_booked) is categorised on its verifikat: no category is asked for.
+  // booked already (payment_booked, on_entry) is categorised on its verifikat: no category is asked for.
   const category = (chooseAccount?: () => void) =>
     item.extracted_data &&
     !isOwnIssuedInvoice(item.extracted_data) &&
     decision.evidence?.kind !== 'tax_account' &&
     decision.evidence?.kind !== 'payment_booked' &&
+    decision.evidence?.kind !== 'on_entry' &&
     detail?.purchase_category !== undefined ? (
       <PurchaseCategoryChip
         itemId={item.id}
@@ -406,6 +413,7 @@ export function FocusStage({
         canWrite={canWrite}
         openEditor={openEditor}
         noMatchReason={detail?.bank_match_no_match_reason ?? null}
+        onOtherPurchase={() => setOtherPurchaseFor(item.id)}
       />
 
       <WhatWeKnow

@@ -30,7 +30,6 @@ export interface NavGateFlags {
   /** Kortköp: a spend connection exists, live or ended (computed by the layout). */
   requiresSpend?: boolean
   requiresMileage?: boolean
-  requiresExpenses?: boolean
   // Arkiv: shown only for companies in the ARKIV_COMPANY_IDS rollout (computed by the layout).
   requiresArkiv?: boolean
   /** Signeringar: shown only where BankID document signing is switched on (lib/navigation/nav-rollouts.ts). */
@@ -182,7 +181,7 @@ export const NAV_V2_COMPANY: NavV2Item[] = [
       },
       // Kortköp: card and spend platform expenses (Pleo and the like via Accounted Connect), shown once a platform is connected.
       { href: '/kortkop', module: 'spend', labelKey: 'spend_items', requiresSpend: true, betaBadge: true },
-      { href: '/expenses', module: 'expenses', labelKey: 'expenses', requiresExpenses: true },
+      { href: '/expenses', module: 'expenses', labelKey: 'expenses' },
       { href: '/mileage', module: 'expenses', labelKey: 'mileage', requiresMileage: true },
       // Betalningar took over Betalfiler (connections plan, milestone 1): bank
       // payments by where they stand, and the payment files behind a link.

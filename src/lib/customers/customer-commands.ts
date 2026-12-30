@@ -109,7 +109,7 @@ function readCiphertext(ciphertext: string): string | null {
  * The VIES columns for an EU business's VAT number, resolved before the write
  * so the stored row never shows a stale verdict. Best effort: a VIES error
  * leaves the number unverified, never fails the save. Also used by Skapa
- * faktura from a webshop order, for the customer it creates.
+ * faktura from a webshop order, for the customer it creates or fills in.
  */
 export async function viesColumns(
   ctx: Pick<OperationContext, 'log'>,

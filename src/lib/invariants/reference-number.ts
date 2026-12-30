@@ -11,6 +11,19 @@ export function normalizeOcrReference(value: string | null | undefined): string 
 }
 
 /**
+ * `reference` as descriptionMentionsReference finds it in a text, written as a
+ * regular expression that JavaScript and Postgres (`imatch`) read alike, so a
+ * search in the database finds the texts the comparison accepts and no others.
+ * Null when it is too short to look for.
+ */
+export function referencePattern(reference: string | number): string | null {
+  const needle = String(reference).replace(/\s+/g, '')
+  if (needle.length < 2) return null
+  const spaced = [...needle].map((ch) => ch.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')).join('\\s*')
+  return `(?<!\\d)${spaced}(?!\\d)`
+}
+
+/**
  * True when `reference` occurs in `description` as a whole number, never as
  * part of a longer digit run. Whitespace inside the reference does not count,
  * so an OCR string typed in groups ("1234 5678") still matches; whitespace next
@@ -25,11 +38,10 @@ export function descriptionMentionsReference(
 ): boolean {
   if (!description || reference === null || reference === undefined) return false
   const needle = String(reference).replace(/\s+/g, '').toLowerCase()
-  if (needle.length < 2) return false
   // The cheap no first: a matcher asks this for every invoice of a pool.
   if (!description.replace(/\s+/g, '').toLowerCase().includes(needle)) return false
-  const spaced = [...needle].map((ch) => ch.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')).join('\\s*')
-  return new RegExp(`(?<!\\d)${spaced}(?!\\d)`, 'i').test(description)
+  const pattern = referencePattern(reference)
+  return pattern !== null && new RegExp(pattern, 'i').test(description)
 }
 
 /**

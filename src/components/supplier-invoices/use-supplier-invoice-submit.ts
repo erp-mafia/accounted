@@ -1,11 +1,12 @@
 'use client'
 
 import { useEffect, useReducer, useRef, useState, type RefObject } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useFailure } from '@/components/ui/lost-failure'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { answerOf, type Answer } from '@/lib/browser/answer'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
 import { findIllegalVatRateRow } from '@/lib/vat/supplier-invoice-line-checks'
 import {
@@ -38,7 +39,8 @@ export interface CreateResult {
     /** Set when the invoice was booked as an utlägg (a person paid). */
     expense_claim?: { id: string; claimant_name: string; liability_account: string } | null
   }
-  warnings?: Array<{ code: string; message: string }>
+  /** What the server warned about beside the registration: said with it, every one (outcomeToast). */
+  warnings?: AnswerWarning[]
   error?:
     | string
     | {
@@ -101,6 +103,12 @@ interface UseSupplierInvoiceSubmitParams {
    */
   acknowledgesInReview?: (data: SupplierInvoiceFormData) => Promise<boolean>
   /**
+   * The rate that belongs to the submitted date and currency. The field can
+   * still hold the rate of the date before while the lookup runs, and a rate
+   * that is sent is booked as the person's own, so it is waited for.
+   */
+  rateFor?: (data: SupplierInvoiceFormData) => Promise<string>
+  /**
    * Focus router for the always-enabled primary: called instead of a toast
    * when a required field is missing (supplier, invoice number, row account,
    * goods or services), in the same priority order as the next-step line.
@@ -142,7 +150,9 @@ export function useSupplierInvoiceSubmit({
   euSupplier,
   registrationRefused = false,
   acknowledgesInReview,
+  rateFor,
 }: UseSupplierInvoiceSubmitParams) {
+  const locale = useLocale() as ErrorLocale
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [showReview, setShowReview] = useState(false)
   // A check that stops the registration says so in the form's action bar (RowFailure);
@@ -223,30 +233,13 @@ export function useSupplierInvoiceSubmit({
   async function postCreate(data: SupplierInvoiceFormData): Promise<Answer<CreateResult>> {
     const url = supplierInvoiceCreateUrl(data.payer, inboxItemId)
 
-    const created = await answerOf<CreateResult>(
+    return answerOf<CreateResult>(
       fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildPayload(data)),
       }),
     )
-    const { ok, result } = created
-    if (ok && result.warnings?.some((warning) => warning.code === 'DOCUMENT_LINK_FAILED')) {
-      toast({
-        title: t('document_link_warning_title'),
-        description: t('document_link_warning_description'),
-        variant: 'destructive',
-      })
-    }
-    // The invoice states bank details the supplier card lacks: registered,
-    // but its payment waits for a person's approval (lib/payments/payee-alerts.ts).
-    if (
-      ok &&
-      result.warnings?.some((warning) => warning.code === 'SUPPLIER_PAYEE_CHANGED' || warning.code === 'SUPPLIER_PAYEE_NEW')
-    ) {
-      toast({ title: t('payee_alert_toast_title'), description: t('payee_alert_toast_description') })
-    }
-    return created
   }
 
   // Whether the review dialog comes first (registrationPassesReview). Asked
@@ -257,6 +250,17 @@ export function useSupplierInvoiceSubmit({
     try {
       const acknowledges = (await acknowledgesInReview?.(data)) ?? false
       return registrationPassesReview({ isEF, personPaid: isPersonPayer(data.payer), acknowledges })
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  async function withItsRate(submitted: SupplierInvoiceFormData): Promise<SupplierInvoiceFormData> {
+    if (!rateFor) return submitted
+    // Busy while it is waited for: a second click must not register twice.
+    setIsSubmitting(true)
+    try {
+      return { ...submitted, exchange_rate: await rateFor(submitted) }
     } finally {
       setIsSubmitting(false)
     }
@@ -358,6 +362,14 @@ export function useSupplierInvoiceSubmit({
       return
     }
 
+    const rated = await withItsRate(data)
+    // The form was left meanwhile, and what was uploaded in it is gone with it.
+    if (!mounted.current) return
+    await goOnWith(rated)
+  }
+
+  /** What was submitted passed the checks above: the bank row, the review or the registration is next. */
+  async function goOnWith(data: SupplierInvoiceFormData) {
     dispatchPending({ type: 'submitted', data, knownTransactionId: inboxItemId ? settleTransactionId : null })
     if (data.payer === 'company') {
       if (settleTransactionId && inboxItemId) {
@@ -408,7 +420,7 @@ export function useSupplierInvoiceSubmit({
 
     if (isPersonPayer(data.payer)) {
       const claim = result.data.expense_claim
-      toast({
+      toast(outcomeToast({
         title: t('expense_registered_title'),
         // An enskild firma owner's claim is an egen insättning (2018): no
         // debt, so there is no Att göra row to point at.
@@ -419,7 +431,7 @@ export function useSupplierInvoiceSubmit({
                 number: result.data.arrival_number,
               })
             : t('arrival_number_label', { number: result.data.arrival_number }),
-      })
+      }, result.warnings, locale))
       onExpenseRegistered?.()
       finishCreate()
       setIsSubmitting(false)
@@ -429,14 +441,14 @@ export function useSupplierInvoiceSubmit({
     // Auto-approve for EF
     const approved = await answerOf(fetch(`/api/supplier-invoices/${result.data.id}/approve`, { method: 'POST' }))
     if (!approved.ok) {
-      toast({
+      toast(outcomeToast({
         title: t('warning_title'),
         description: t('auto_approve_failed_description'),
         variant: 'destructive',
-      })
+      }, result.warnings, locale))
       finishCreate(result.data.id)
     } else {
-      toast({ title: t('invoice_registered_title'), description: t('arrival_number_label', { number: result.data.arrival_number }) })
+      toast(outcomeToast({ title: t('invoice_registered_title'), description: t('arrival_number_label', { number: result.data.arrival_number }) }, result.warnings, locale))
       finishCreate(opensCreated ? result.data.id : undefined)
     }
     setIsSubmitting(false)
@@ -468,28 +480,25 @@ export function useSupplierInvoiceSubmit({
     setShowReview(false)
     // Clear dirty state: see comment in handleDirectSubmit.
     reset(data)
-    if (result.warnings?.some((warning) => warning.code === 'SUPPLIER_PAYEE_CHANGED' || warning.code === 'SUPPLIER_PAYEE_NEW')) {
-      toast({ title: t('payee_alert_toast_title'), description: t('payee_alert_toast_description') })
-    }
     if (answer.settled) {
-      toast({
+      toast(outcomeToast({
         title: t('invoice_registered_and_matched_title'),
         description: t('invoice_registered_and_matched_description', { number: answer.arrival_number }),
-      })
+      }, result.warnings, locale))
     } else {
       // An EF registration is attested at once (handleDirectSubmit); a paid one has nothing left to attest.
       // An attest that did not land is said in the same toast (one toast shows at a time).
       const attested = isEF
         ? (await fetch(`/api/supplier-invoices/${answer.supplier_invoice_id}/approve`, { method: 'POST' }).catch(() => null))?.ok === true // null: not attested, said below
         : true
-      toast({
+      toast(outcomeToast({
         title: t('invoice_registered_match_failed_title'),
         description: [
-          getErrorMessage({ error: answer.settlement_error }, { context: 'supplier_invoice' }),
+          getErrorMessage({ error: answer.settlement_error }, { context: 'supplier_invoice', locale }),
           attested ? null : t('auto_approve_failed_description'),
         ].filter(Boolean).join(' '),
         variant: 'destructive',
-      })
+      }, result.warnings, locale))
     }
     finishCreate(answer.supplier_invoice_id)
     setIsSubmitting(false)
@@ -525,7 +534,7 @@ export function useSupplierInvoiceSubmit({
       reset(pendingData)
 
       if (pendingTransactionId) {
-        const matched = await answerOf(
+        const matched = await answerOf<Pick<CreateResult, 'warnings'>>(
           fetch(`/api/transactions/${pendingTransactionId}/match-supplier-invoice`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -534,19 +543,19 @@ export function useSupplierInvoiceSubmit({
         )
 
         if (matched.ok) {
-          toast({
+          toast(outcomeToast({
             title: t('invoice_registered_and_matched_title'),
             description: t('invoice_registered_and_matched_description', { number: arrivalNumber }),
-          })
+          }, [...(result.warnings ?? []), ...(matched.result.warnings ?? [])], locale))
         } else {
-          toast({
+          toast(outcomeToast({
             title: t('invoice_registered_match_failed_title'),
-            description: getErrorMessage(matched.result, { context: 'supplier_invoice', statusCode: matched.status }),
+            description: getErrorMessage(matched.result, { context: 'supplier_invoice', statusCode: matched.status, locale }),
             variant: 'destructive',
-          })
+          }, [...(result.warnings ?? []), ...(matched.result.warnings ?? [])], locale))
         }
       } else {
-        toast({ title: t('invoice_registered_title'), description: t('arrival_number_label', { number: arrivalNumber }) })
+        toast(outcomeToast({ title: t('invoice_registered_title'), description: t('arrival_number_label', { number: arrivalNumber }) }, result.warnings, locale))
       }
 
       finishCreate(invoiceId)
@@ -591,7 +600,7 @@ export function useSupplierInvoiceSubmit({
   function handleCreateError({ status, result, lost }: Answer<CreateResult>, where: 'bar' | 'review' = 'bar') {
     const text = lost
       ? t('register_no_answer')
-      : `${t('register_invoice_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice', statusCode: status })}`
+      : `${t('register_invoice_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice', statusCode: status, locale })}`
     if (where === 'review') setReviewFailure(text)
     else setSubmitFailure(text)
   }
@@ -603,9 +612,9 @@ export function useSupplierInvoiceSubmit({
     setIsResolvingConflict(true)
 
     setConflictFailure(null)
-    const uncredited = await answerOf(fetch(`/api/supplier-invoices/${existingId}/uncredit`, { method: 'POST' }))
+    const uncredited = await answerOf<Pick<CreateResult, 'warnings'>>(fetch(`/api/supplier-invoices/${existingId}/uncredit`, { method: 'POST' }))
     if (!uncredited.ok) {
-      setConflictFailure(`${t('uncredit_failed_title')}: ${getErrorMessage(uncredited.result, { context: 'supplier_invoice', statusCode: uncredited.status })}`)
+      setConflictFailure(`${t('uncredit_failed_title')}: ${getErrorMessage(uncredited.result, { context: 'supplier_invoice', statusCode: uncredited.status, locale })}`)
       setIsResolvingConflict(false)
       return
     }
@@ -621,23 +630,23 @@ export function useSupplierInvoiceSubmit({
     setIsResolvingConflict(false)
 
     if (ok && result.data) {
-      toast({
+      toast(outcomeToast({
         title: t('uncredit_and_register_success_title'),
         description: t('arrival_number_label', { number: result.data.arrival_number }),
-      })
+      }, [...(uncredited.result.warnings ?? []), ...(result.warnings ?? [])], locale))
       reset(pendingData)
       finishCreate(result.data.id)
       return
     }
 
-    toast({
+    toast(outcomeToast({
       title: t('uncredit_but_register_failed_title'),
       description: t('uncredit_but_register_failed_description', {
         number: existingNumber,
-        reason: lost ? t('register_no_answer') : getErrorMessage(result, { context: 'supplier_invoice', statusCode: status }),
+        reason: lost ? t('register_no_answer') : getErrorMessage(result, { context: 'supplier_invoice', statusCode: status, locale }),
       }),
       variant: 'destructive',
-    })
+    }, uncredited.result.warnings, locale))
   }
 
   function handlePickNewNumber() {
@@ -680,9 +689,9 @@ export function useSupplierInvoiceSubmit({
     // Auto-approve before matching, so the invoice is in the 'approved' state
     // that match-supplier-invoice expects (it accepts registered too, but
     // EF's expectation is fully-booked).
-    await answerOf(fetch(`/api/supplier-invoices/${invoiceId}/approve`, { method: 'POST' }))
+    const approved = await answerOf(fetch(`/api/supplier-invoices/${invoiceId}/approve`, { method: 'POST' }))
 
-    const matched = await answerOf(
+    const matched = await answerOf<Pick<CreateResult, 'warnings'>>(
       fetch(`/api/transactions/${transactionId}/match-supplier-invoice`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -692,16 +701,20 @@ export function useSupplierInvoiceSubmit({
     setIsSubmitting(false)
 
     if (matched.ok) {
-      toast({
+      toast(outcomeToast({
         title: t('invoice_registered_and_matched_title'),
         description: t('invoice_registered_and_matched_description', { number: arrivalNumber }),
-      })
+      }, [...(result.warnings ?? []), ...(matched.result.warnings ?? [])], locale))
     } else {
-      toast({
+      toast(outcomeToast({
         title: t('invoice_registered_match_failed_title'),
-        description: getErrorMessage(matched.result, { context: 'supplier_invoice', statusCode: matched.status }),
+        // A paid invoice has nothing left to attest; one still unpaid has.
+        description: [
+          getErrorMessage(matched.result, { context: 'supplier_invoice', statusCode: matched.status, locale }),
+          approved.ok ? null : t('auto_approve_failed_description'),
+        ].filter(Boolean).join(' '),
         variant: 'destructive',
-      })
+      }, [...(result.warnings ?? []), ...(matched.result.warnings ?? [])], locale))
     }
     reset(pendingData)
     finishCreate(invoiceId)

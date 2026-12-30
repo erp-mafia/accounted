@@ -45,10 +45,12 @@ import { bankRowRefusalCode, decideBankRowRebooking, type GatedBankRow } from '@
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import {
   bankPaymentLetsBankRowPay,
+  claimVerifikatReversed,
   readLiveBankPaymentsForClaims,
   readPayslipLinesForClaims,
   withExpenseClaimPayoutState,
   type ExpenseClaimPayoutState,
+  type WithClaimVerifikat,
 } from '@/lib/salary/expense-claim-payout-state'
 import { readInboxItemBookingState } from '@/lib/documents/inbox-item-claim'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
@@ -596,9 +598,9 @@ export interface ExpensePayoutInput {
 
 /**
  * Read-only mirror of create_expense_payout_batch's checks, in its order:
- * each claim registered, not on a payslip, one claimant, all found; the
- * transfer (bank-line mode) equal to the total; an open, unlocked year; the
- * accounts active in the chart.
+ * each claim registered, its own verifikat not reversed, not on a payslip, one
+ * claimant, all found; the transfer (bank-line mode) equal to the total; an
+ * open, unlocked year; the accounts active in the chart.
  */
 async function previewPayout(
   ctx: OperationContext,
@@ -614,11 +616,11 @@ async function previewPayout(
 
   const { data: claimRows, error } = await supabase
     .from('expense_claims')
-    .select('id, status, employee_id, claimant_name, liability_account, amount_sek')
+    .select('id, status, employee_id, claimant_name, liability_account, amount_sek, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
     .eq('company_id', companyId)
     .in('id', claimIds)
   if (error) return failed(error)
-  const claims = (claimRows ?? []) as Array<{
+  const claims = (claimRows ?? []) as unknown as Array<WithClaimVerifikat & {
     id: string
     status: string
     employee_id: string | null
@@ -629,6 +631,8 @@ async function previewPayout(
 
   const notOpen = claims.find((c) => c.status !== 'registered')
   if (notOpen) return { ok: false, code: 'EXPENSE_PAYOUT_ALREADY_PAID', details: { claim_id: notOpen.id } }
+  const reversed = claims.find(claimVerifikatReversed)
+  if (reversed) return { ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND', details: { claim_id: reversed.id } }
 
   const payslipLines = await readPayslipLinesForClaims(supabase, companyId, claimIds)
   const onPayslip = claimIds.find((id) => payslipLines.has(id))
@@ -727,7 +731,7 @@ async function previewPayout(
 
 function payoutFailure(
   ctx: OperationContext,
-  result: { code: CreatePayoutBatchFailureCode; detail?: string; error?: unknown },
+  result: { code: CreatePayoutBatchFailureCode; detail?: string; details?: Record<string, unknown>; error?: unknown },
 ): Failure {
   // An RPC exception (a period-lock or lock-date trigger) keeps its own
   // error, so the doors classify it (PERIOD_LOCKED, ...) instead of a 500.
@@ -738,7 +742,7 @@ function payoutFailure(
   if (code === 'EXPENSE_PAYOUT_FAILED') {
     ctx.log.error('expense payout failed', new Error(result.detail ?? result.code))
   }
-  return { ok: false, code }
+  return { ok: false, code, ...(result.details ? { details: result.details } : {}) }
 }
 
 /** The company pays one person back for N of their registered claims. */

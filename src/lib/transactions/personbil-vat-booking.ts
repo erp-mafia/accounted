@@ -5,16 +5,20 @@
  * the one rule).
  *
  * A typed verifikat is asked by the confirm-before-posting guard
- * (lib/bookkeeping/voucher-warnings-guard.ts), and a category booking staged
- * over MCP carries the same text as a note on its proposal. The dashboard's
- * categorize and samlingsverifikat doors build their lines on the server, so
- * they ask here. The v1 doors do not ask: an integration books with no person
- * there to confirm.
+ * (lib/bookkeeping/voucher-warnings-guard.ts). The dashboard's categorize and
+ * samlingsverifikat doors build their lines on the server, so they ask here
+ * and book once the person has confirmed. An agent and an integration have no
+ * person at the click: a proposal carries the same text as a note for the
+ * one who approves it, and a v1 booking goes through with it in its answer,
+ * never a refusal.
  *
  * The cheap question comes first: only a booking that names a personbil
  * account pays for the dry run.
  *
- * A check that cannot be made is null, logged: it never stops a booking.
+ * A check that cannot be made is null, logged: it never stops a booking a
+ * person or an integration asked for. The autopilot asks with
+ * personbilVatOfCategorize, which throws, or says that there were no lines to
+ * judge: a row nobody chose to book waits.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { mappingRuleAccount } from '@/lib/bookkeeping/bank-leg'
@@ -23,7 +27,7 @@ import { personbilVatAboveHalf, type VoucherWarning } from '@/lib/bookkeeping/vo
 import type { OperationContext } from '@/lib/operations/types'
 import type { BookingTemplateLibraryLine, LinePatternEntry } from '@/types'
 import type { BulkBookInput } from './bulk-book'
-import { bulkBookLines } from './bulk-book-lines'
+import { bulkBookLines, bulkBookPreviewLines } from './bulk-book-lines'
 import { categorizeBookingLines, type CategorizeBookingLinesOptions } from './categorize-booking-lines'
 import type { CategorizeInput } from './categorize-core'
 
@@ -41,9 +45,8 @@ export async function personbilVatCategorizeWarning(
   options: CategorizeBookingLinesOptions,
 ): Promise<VoucherWarning | null> {
   try {
-    if (!(await accountsNamed(supabase, companyId, booking)).some(isPersonbilLeaseOrHireAccount)) return null
-    const lines = await categorizeBookingLines(supabase, userId, companyId, transactionId, booking, options)
-    return lines && personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+    const asked = await personbilVatOfCategorize(supabase, userId, companyId, transactionId, booking, options)
+    return asked === 'no_lines' ? null : asked
   } catch (err) {
     options.log.warn('personbil VAT check failed before a category booking (continuing)', {
       transactionId,
@@ -51,6 +54,25 @@ export async function personbilVatCategorizeWarning(
     })
     return null
   }
+}
+
+/**
+ * The same warning, for a caller that must not book when it cannot be read: a
+ * failed check throws, and a booking on a personbil account whose dry run gives
+ * no lines (refused, or nothing to post) is 'no_lines', not a no.
+ */
+export async function personbilVatOfCategorize(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  transactionId: string,
+  booking: CategorizeInput,
+  options: CategorizeBookingLinesOptions,
+): Promise<VoucherWarning | 'no_lines' | null> {
+  if (!(await accountsNamed(supabase, companyId, booking)).some(isPersonbilLeaseOrHireAccount)) return null
+  const lines = await categorizeBookingLines(supabase, userId, companyId, transactionId, booking, options)
+  if (!lines) return 'no_lines'
+  return personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
 }
 
 /**
@@ -75,6 +97,12 @@ export async function personbilVatBulkBookWarning(ctx: OperationContext, body: B
     })
     return null
   }
+}
+
+/** The same warning on a samlingsverifikat already dry-run (a preview, a staged proposal). Pure. */
+export function personbilVatPreviewWarning(preview: Record<string, unknown>): VoucherWarning | null {
+  const lines = bulkBookPreviewLines(preview)
+  return lines && personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
 }
 
 /**

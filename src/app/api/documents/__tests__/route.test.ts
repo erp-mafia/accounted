@@ -119,7 +119,8 @@ describe('POST /api/documents', () => {
   })
 
   it('returns 400 for a file type the archive does not accept', async () => {
-    const res = await POST(makeRequest({ file: pdf('run.exe', 'application/x-msdownload') }) as never, createMockRouteParams({}))
+    const program = new File(['MZ\x00\x03'], 'run.exe', { type: 'application/x-msdownload' })
+    const res = await POST(makeRequest({ file: program }) as never, createMockRouteParams({}))
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
 
     expect(status).toBe(400)

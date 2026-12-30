@@ -43,6 +43,7 @@ export type NextStep =
   | { kind: 'payment_link' }
   | { kind: 'personnummer' }
   | { kind: 'buyers' }
+  | { kind: 'deduction_amount' }
   | { kind: 'housing' }
   | { kind: 'external_number' }
   | { kind: 'received_date' }
@@ -65,6 +66,8 @@ export interface NextStepInput {
   personnummer: string
   /** Several buyers share the deduction and their rows are not done (buyerFormState). */
   buyersOpen?: boolean
+  /** The invoice's own ROT or RUT amount cannot be used as typed (ownDeductionIssue). */
+  ownDeductionOpen?: boolean
   /**
    * A ROT or grön teknik line exists AND a deduction amount is claimed
    * (fastighetsbeteckning is then required). Derive via deriveRequiresHousing
@@ -141,6 +144,7 @@ export function deriveNextStep(input: NextStepInput): NextStep {
   if (input.paymentLinkInvalid) return { kind: 'payment_link' }
   if (input.requiresPersonnummer && !input.personnummer.trim()) return { kind: 'personnummer' }
   if (input.buyersOpen) return { kind: 'buyers' }
+  if (input.ownDeductionOpen) return { kind: 'deduction_amount' }
   if (input.requiresHousing && !input.housingDesignation.trim()) return { kind: 'housing' }
 
   if (input.isSelfBilled) {

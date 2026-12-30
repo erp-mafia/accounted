@@ -17,6 +17,7 @@ const invoice = (payee_name: string, amount: number, looks_paid = [row('2026-12-
 const salary = (payee_name: string, amount: number): PaymentToMake => ({
   id: payee_name, payee_name, amount, looks_paid: [{ code: 'bank_row', date: '2026-12-22' }, { code: 'run_paid' }],
 })
+const tax = (id: string, amount: number): PaymentToMake => ({ id, payee_name: 'Skatteverket', amount, looks_paid: [{ code: 'same_ocr_bank_row', date: '2026-12-14' }] })
 const waiting: PaymentToMake = { id: 'waiting', payee_name: 'Fabrikam Inc', amount: 900 }
 
 describe('LooksPaidLines', () => {
@@ -63,9 +64,23 @@ describe('LooksPaidLines', () => {
     expect(said('sv', salary('Alex Example', 28000), salary('Kim Example', 27000))[0]).toBe('2 löner verkar redan vara betalda. Kontrollera i banken innan de signeras.')
   })
 
+  it('names a tax payment with the day the same amount left with the same OCR number, and counts several', () => {
+    expect(said('sv', tax('t1', 12345))).toEqual([
+      `Skattebetalningen på ${money(12345)} verkar redan vara gjord: samma belopp med samma OCR-nummer drogs 2026-12-14. Kontrollera i banken innan den signeras.`,
+    ])
+    expect(said('en', tax('t1', 12345))).toEqual([
+      `The tax payment of ${money(12345)} looks made already: the same amount with the same OCR number was debited on 2026-12-14. Check in the bank before it is signed.`,
+    ])
+    expect(said('sv', tax('t1', 12345), tax('t2', 500), salary('Alex Example', 28000)).slice(1)).toEqual([
+      '2 skattebetalningar kan redan vara gjorda. Kontrollera i banken innan de signeras.',
+      `Skatteverket, ${money(12345)}: samma belopp med samma OCR-nummer drogs 2026-12-14`,
+      `Skatteverket, ${money(500)}: samma belopp med samma OCR-nummer drogs 2026-12-14`,
+    ])
+  })
+
   it('reads nothing Swedish under the English catalogue', () => {
-    const text = said('en', salary('Alex Example', 28000), invoice('Northwind Traders', 575), invoice('Contoso Ltd', 90))
-    expect(text).toHaveLength(4)
+    const text = said('en', salary('Alex Example', 28000), invoice('Northwind Traders', 575), invoice('Contoso Ltd', 90), tax('t1', 12345))
+    expect(text).toHaveLength(5)
     expect(text.filter((line) => looksSwedish(line))).toEqual([])
   })
 })

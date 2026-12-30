@@ -18,6 +18,7 @@ vi.mock('@/lib/reports/general-ledger', () => ({
   generateGeneralLedgerOverview: vi.fn(),
 }))
 
+import { MAX_DIMENSION_FILTER_CODES } from '@/lib/reports/dimension-filter'
 import { generateGeneralLedgerOverview } from '@/lib/reports/general-ledger'
 import { GET } from '../route'
 
@@ -77,6 +78,28 @@ describe('GET /api/reports/general-ledger/accounts', () => {
     expect(mockOverview).toHaveBeenCalledWith(supabase, 'company-1', 'period-1', '1900', '1999', {
       dimensions: { '6': 'P1' }, fromDate: '2026-06-01', toDate: '2026-06-30',
     })
+  })
+
+  it('passes several dimension values to the overview, and refuses more than a report takes', async () => {
+    enqueue({ data: PERIOD })
+    mockOverview.mockResolvedValue(OVERVIEW)
+    const several = await GET(
+      createMockRequest('/api/reports/general-ledger/accounts?period_id=period-1&dim_no=1&dim_code=F1&dim_code=F2'),
+      noParams,
+    )
+    expect(several.status).toBe(200)
+    expect(mockOverview).toHaveBeenCalledWith(supabase, 'company-1', 'period-1', undefined, undefined, expect.objectContaining({
+      dimensions: { '1': ['F1', 'F2'] },
+    }))
+
+    mockOverview.mockClear()
+    const codes = Array.from({ length: MAX_DIMENSION_FILTER_CODES + 1 }, (_, i) => `dim_code=F${i}`).join('&')
+    const tooMany = await GET(
+      createMockRequest(`/api/reports/general-ledger/accounts?period_id=period-1&dim_no=1&${codes}`),
+      noParams,
+    )
+    expect(tooMany.status).toBe(400)
+    expect(mockOverview).not.toHaveBeenCalled()
   })
 
   it('returns 500 with the generic report error when the overview fails', async () => {

@@ -6,7 +6,7 @@
  * the rows that carry data of their own (an invoice, a person, a document).
  */
 
-import type { WorklistCategory } from '@/lib/worklist/types'
+import type { WorklistCategory, WorklistCounts } from '@/lib/worklist/types'
 import { TO_BOOK_PATH } from '@/lib/bookkeeping/to-book'
 import { attestRemainder, type NeedGroup } from './need-model'
 import type { StepItemsKind } from './StepItems'
@@ -161,4 +161,31 @@ export function countRowSpecs({ counts, inboxHref, invoiceSetRows, personAttestR
   })
 
   return specs
+}
+
+/** What the worklist counts are read with, and `other`: the things on Hem that come from its own reads. */
+export type NeedCountBasis = Omit<CountRowInput, 'counts' | 'toBook'> & { other: number }
+
+/** The things on Hem that the worklist counts alone give, as AttGoraSection draws them. */
+function thingsFromCounts(worklist: Pick<WorklistCounts, 'counts' | 'toBook' | 'overdueInvoices'>, input: Omit<CountRowInput, 'counts' | 'toBook'>): number {
+  const { counts } = worklist
+  const rows = countRowSpecs({ ...input, counts, toBook: worklist.toBook }).reduce((sum, spec) => sum + spec.things, 0)
+  // One row each, whatever the batch holds.
+  const batches = (counts.collection_batch_ready > 0 ? 1 : 0) + (counts.reminder_batch_ready > 0 ? 1 : 0)
+  return rows + batches + Math.max(0, counts.attested_to_pay ?? 0) + (worklist.overdueInvoices?.count ?? 0)
+}
+
+/**
+ * What Hem's count (`total`) was made of besides the worklist counts, for the
+ * menu to read the count again without drawing Hem (NeedCountRefresh). The
+ * rows of Hem's own reads (a document to sign, a bank to switch) stand as Hem
+ * last saw them; what is booked, approved and paid is what moves by the hour.
+ */
+export function needCountBasis(total: number, worklist: Parameters<typeof thingsFromCounts>[0], input: Omit<CountRowInput, 'counts' | 'toBook'>): NeedCountBasis {
+  return { ...input, other: total - thingsFromCounts(worklist, input) }
+}
+
+/** Hem's count with the worklist counts read now. */
+export function needCountNow({ other, ...input }: NeedCountBasis, worklist: Parameters<typeof thingsFromCounts>[0]): number {
+  return Math.max(0, thingsFromCounts(worklist, input) + other)
 }

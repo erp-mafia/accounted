@@ -50,7 +50,7 @@ vi.mock('@/lib/documents/inbox-extraction/extract-invoice-fields', async (import
   return { ...actual, extractInvoiceFields: mocks.extractInvoiceFields }
 })
 
-import { refuseBrokenPdf } from '../broken-pdf'
+import { refuseNoUnderlag } from '../document-upload-type'
 import { tools } from '../server'
 import { uploadCompanyNote } from '../tool-reach'
 import { toToolError } from '../tool-result'
@@ -297,7 +297,7 @@ describe('MCP model-free document upload tools', () => {
       // The inbox item created right after owns extraction; the
       // document-extraction extension must yield on the uploaded event.
       // Same bytes again land on the existing document (dedupeByContent).
-      { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseBrokenPdf },
+      { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseNoUnderlag },
     )
     expect(inboxInsert.insert).toHaveBeenCalledWith(
       expect.objectContaining({ id: uploadId, document_id: uploadId }),
@@ -354,7 +354,7 @@ describe('MCP model-free document upload tools', () => {
         'application/pdf',
         undefined,
         // 'none': the document-extraction extension stands down as well.
-        { extractionOwner: 'none', dedupeByContent: true, checkBytes: refuseBrokenPdf },
+        { extractionOwner: 'none', dedupeByContent: true, checkBytes: refuseNoUnderlag },
       )
       expect(inboxInserts).toEqual([])
       expect(mocks.extractInvoiceFields).not.toHaveBeenCalled()
@@ -456,7 +456,7 @@ describe('MCP model-free document upload tools', () => {
         'invoice.pdf',
         'application/pdf',
         undefined,
-        { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseBrokenPdf },
+        { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseNoUnderlag },
       )
       expect(result).toMatchObject({ document_id: uploadId, inbox_item_id: uploadId })
       expect(result).not.toHaveProperty('archive_only')
@@ -497,7 +497,7 @@ describe('MCP model-free document upload tools', () => {
       'invoice.pdf',
       'application/pdf',
       undefined,
-      { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseBrokenPdf },
+      { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseNoUnderlag },
     )
     expect(result).toMatchObject({ document_id: uploadId, inbox_item_id: uploadId })
     const schema = findTool('gnubok_complete_document_upload').inputSchema as { required: string[] }

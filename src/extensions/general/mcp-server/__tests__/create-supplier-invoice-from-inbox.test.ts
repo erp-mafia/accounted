@@ -1421,6 +1421,7 @@ describe('gnubok_create_supplier_invoice_from_inbox: exchange rate resolution', 
       currency: 'USD',
       invoiceDate: '2026-04-24',
       suppliedRate: null,
+      staged: true,
     })
     expect(result.preview.exchange_rate).toBe(9.51731)
     expect(result.preview.exchange_rate_source).toBe('riksbanken')
@@ -1445,6 +1446,7 @@ describe('gnubok_create_supplier_invoice_from_inbox: exchange rate resolution', 
       currency: 'USD',
       invoiceDate: '2026-04-24',
       suppliedRate: 9.6,
+      staged: true,
     })
     expect(result.preview.exchange_rate).toBe(9.6)
     expect(result.preview.exchange_rate_source).toBe('supplied')

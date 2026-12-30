@@ -93,6 +93,8 @@ import {
   MonthlyRevaluationCorrectionRefusedError,
   MonthlyRevaluationPostedInPairError,
   MonthlyRevaluationHalfStandsError,
+  RevaluationDayNotOverError,
+  revaluationDayNotOverDetails,
   MonthlyRevaluationStornoRefusedError,
   BookingReviewRequiredError,
   BookingReviewLimitError,
@@ -347,12 +349,18 @@ function thrownIssues(error: unknown): Record<string, unknown> | undefined {
   return Array.isArray(issues) && issues.length > 0 ? { issues } : undefined
 }
 
+/** The closing rates a revaluation or a close was refused for want of: both languages name each currency and day from them. */
+function thrownMissingRates(error: unknown): Record<string, unknown> | undefined {
+  const missingRates = (error as { missingRates?: unknown } | null)?.missingRates
+  return Array.isArray(missingRates) && missingRates.length > 0 ? { missingRates } : undefined
+}
+
 export function classifyError(error: unknown): ErrorClassification {
   // Typed bookkeeping errors carry their own code and the fields behind it.
   if (isBookkeepingError(error)) {
     const { code, details } = extractBookkeepingDetails(error)
-    // A refusal that names its record in both sentences keeps them.
-    const own = error instanceof UnexplainedPaidStornoError
+    // A refusal that names its record or its day in both sentences keeps them.
+    const own = error instanceof UnexplainedPaidStornoError || error instanceof RevaluationDayNotOverError
       ? { message_sv: error.message, message_en: error.messageEn }
       : {}
     return { code, details: asDetails(details), ...own, transient: false }
@@ -442,7 +450,7 @@ export function classifyError(error: unknown): ErrorClassification {
     return {
       code,
       ...(typeof messageEn === 'string' && messageEn ? { message_sv: message, message_en: messageEn } : {}),
-      ...(code === 'VALIDATION_ERROR' ? { details: thrownIssues(error) } : {}),
+      details: code === 'VALIDATION_ERROR' ? thrownIssues(error) : thrownMissingRates(error),
       ...(remediation ? { remediation } : {}),
       transient,
     }
@@ -873,6 +881,9 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   if (err instanceof MonthlyRevaluationHalfStandsError) {
     return { code: err.code, details: monthlyRevaluationHalfStandsDetails(err) }
   }
+  if (err instanceof RevaluationDayNotOverError) {
+    return { code: err.code, details: revaluationDayNotOverDetails(err) }
+  }
   if (err instanceof BookingReviewLimitError) {
     return { code: err.code, details: { amount_sek: err.amountSek, limit_sek: err.limitSek } }
   }
@@ -941,6 +952,7 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
         operation: err.operation,
         ...(err.pgCode ? { pgCode: err.pgCode } : {}),
         ...(err.postedEntryId ? { journal_entry_id: err.postedEntryId } : {}),
+        ...(err.postedVoucher ? { voucher: err.postedVoucher } : {}),
       },
     }
   }
@@ -990,6 +1002,11 @@ function buildResponse(
   if (!authoredMessage && code === 'VALIDATION_ERROR' && Array.isArray((details as { issues?: unknown } | undefined)?.issues)) {
     body.error.message = getErrorMessage(body, { locale: 'sv' })
     body.error.message_en = getErrorMessage(body, { locale: 'en' })
+  }
+  // A refused revaluation or close names the closing rate it waits for: the
+  // year-end page shows error.message. The English sentence points at details.
+  if (!authoredMessage && code === 'FX_CLOSING_RATE_UNAVAILABLE' && thrownMissingRates(details)) {
+    body.error.message = getErrorMessage(body, { locale: 'sv' })
   }
   // The same for a refused supplier invoice: the sentence for its
   // details.reason, so a v1 client and the dashboard read which rule refused

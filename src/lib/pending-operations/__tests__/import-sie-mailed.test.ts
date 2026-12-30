@@ -60,7 +60,7 @@ describe('approving a mailed SIE file', () => {
   it('tops up a year that holds an import', async () => {
     vi.mocked(mailedSIETopsUp).mockResolvedValue(true)
     expect(await approve()).toMatchObject({ status: 'committed', data: { import_id: 'imp-1' } })
-    expect(mailedSIETopsUp).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.stringContaining('#FNAMN "Kök AB"'))
+    expect(mailedSIETopsUp).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.stringContaining('#FNAMN "Kök AB"'), expect.any(Array))
     expect(submitted()[5]).toMatchObject({
       onExistingPeriod: 'append', createFiscalPeriod: false, importOpeningBalances: false, updateAccountNames: false, onlyUsedAccounts: true,
     })

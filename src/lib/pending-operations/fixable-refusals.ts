@@ -39,7 +39,11 @@ export const FIXABLE_REFUSALS: Readonly<Record<string, FixableRefusal>> = {
   // booking leaves a behandlingshistorik record of what was confirmed.
   // post_draft_entry: the same guard on a draft, also after reads only
   // (lib/operations/draft-posting.ts).
-  VOUCHER_NEEDS_CONFIRMATION: { operationTypes: ['create_voucher', 'post_draft_entry'] },
+  // categorize_transaction, bulk_book_transactions: the row's invoice was
+  // booked from another copy of it after the card was made. Asked by the
+  // dispatcher before its claim, so the proposal stays pending for every door
+  // (./booked-invoice-note.ts).
+  VOUCHER_NEEDS_CONFIRMATION: { operationTypes: ['create_voucher', 'post_draft_entry', 'categorize_transaction', 'bulk_book_transactions'] },
   // prepare_salary_payment_orders: a paid or booked run, one with a payment
   // file, or one with a payment that did not go through may have been paid
   // another way. The service refuses after

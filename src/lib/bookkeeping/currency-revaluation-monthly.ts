@@ -14,6 +14,7 @@ import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-status
 import { createLogger } from '@/lib/logger'
 import type { JournalEntry } from '@/types'
 import {
+  assertRevaluationDayOver,
   ClosingRateUnavailableError,
   currencyRevaluationBusinessEvent,
   monthEndHalvesLeftStanding,
@@ -136,6 +137,7 @@ export async function executeMonthlyCurrencyRevaluation(
     .single()
   if (periodError || !period) throw new BookkeepingDatabaseError('check_existing_revaluation', periodError?.message ?? 'not found')
   assertMonthEndInsidePeriod(monthEnd, period.period_start, period.period_end)
+  assertRevaluationDayOver(monthEnd)
 
   let preview: CurrencyRevaluationPreviewWithExclusions | undefined
   for (let attempt = 1; ; attempt += 1) {

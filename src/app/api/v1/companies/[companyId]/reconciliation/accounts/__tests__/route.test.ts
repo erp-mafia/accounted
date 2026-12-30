@@ -432,6 +432,30 @@ describe('v1 reconciliation accounts', () => {
       expect(res.status).toBe(500)
     })
 
+    it('a write that timed out is TRANSIENT_ERROR, as a failed read is: the client may send it again', async () => {
+      authOk(['reconciliation:write'])
+      const actual = await vi.importActual<typeof import('@/lib/reconciliation/actions')>('@/lib/reconciliation/actions')
+      unmatchMock.mockImplementationOnce(actual.unmatchLink)
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { role: 'owner' } },
+          idempotency_keys: { data: null },
+          skattekonto_transactions: [
+            { data: { id: ROW, journal_entry_id: ENTRY } },
+            { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+          ],
+        }),
+      )
+      const res = await linkDELETE(
+        req(`${BASE}/skattekonto/links/${ROW}`, { method: 'DELETE' }),
+        params({ accountKey: 'skattekonto', linkId: ROW }),
+      )
+      expect(res.status).toBe(503)
+      const body = (await res.json()) as ErrorBody
+      expect(body.error.code).toBe('TRANSIENT_ERROR')
+      expect(JSON.stringify(body)).not.toContain('statement timeout')
+    })
+
     it('POST ignore answers a booked row 409 TX_IGNORE_ALREADY_BOOKED and a bad body 400', async () => {
       authOk(['reconciliation:write'])
       ignoreMock.mockRejectedValueOnce(new SkattekontoLinkError('En bokförd transaktion kan inte ignoreras.', 'ALREADY_BOOKED'))

@@ -46,7 +46,9 @@ so an application-only rollback cannot restore the old writer.
   result changes the plan, and then nothing is booked. Undo leaves it, as it
   leaves the close's; the next import of the year finds it and books none. A
   storno in the same year takes it away, and the next import books it again.
-  Any other difference stays a warning.
+  Any other difference stays a warning. When the comparison cannot be read, or
+  the omföring cannot be booked, the job is tried again; after the third failure
+  in a row the import completes and its result says what was not done.
 
 Limits: 50 MiB per file, 150,000 vouchers, 20,000 lines and
 8 MiB per voucher, 200 vouchers, 2,000 lines and 1 MiB per chunk. A voucher over

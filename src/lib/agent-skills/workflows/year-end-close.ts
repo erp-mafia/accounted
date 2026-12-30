@@ -107,7 +107,7 @@ ${CUTOFF_STEP}
 - Buildings, förbättringsutgifter på annans fastighet (1120-1129) and markanläggningar, under K2 and K3 alike: \`gnubok_set_asset_tax_plan\` with the tax depreciation rate the user or their tax adviser gives (a building: IL 19 kap. 5 §). It is search-only: if your client does not list it, stage it through \`gnubok_stage_tool\`. A förbättringsutgift på annans fastighet takes at most 5 % a year, 10 % for täckdiken (IL 19 kap. 26 §); when the lease ends and it leaves the register (\`gnubok_dispose_asset\`), INK2S 4.9 deducts what is left of it (19 kap. 28 § andra stycket). Byggnadsinventarier in rented premises are inventarier, with no tax plan (19 kap. 27 §). Without a plan INK2S 4.9 makes no adjustment for the asset.
 
 ### Currency revaluation (optional)
-The close revalues open foreign-currency items at the balansdag rate by itself: open invoices against 3960/7960, and every foreign-currency bank account that is avstämd through balansdagen against 8331/8336. \`gnubok_year_end_readiness\` names a currency account it leaves out (not avstämd, or kronor booked on it): reconcile that account before the close. Run \`gnubok_run_currency_revaluation({ fiscal_period_id, closing_date })\` with \`closing_date\` = the period's \`period_end\` only if the user wants to see the FX effect before the close. One revaluation per period: never run it twice.
+The close revalues open foreign-currency items at the balansdag rate by itself: open invoices against 3960/7960, and every foreign-currency bank account that is avstämd through balansdagen against 8331/8336. \`gnubok_year_end_readiness\` names a currency account it leaves out (not avstämd, or kronor booked on it): reconcile that account before the close. If the user wants to see the FX effect before the close, clear the blockers first: once \`gnubok_year_end_readiness\` says \`ready: true\`, its \`include_preview\` shows it without booking anything. Do not run \`gnubok_run_currency_revaluation\` for \`period_end\` before the close: the close stops on a revaluation that is already posted, until it is reversed. For any date it is refused until the day after \`closing_date\`, since payments and invoices still change what is revalued. One revaluation per period: never run it twice.
 
 ## Step 5: Bokslutsdispositioner and tax: decisions the owner takes
 
@@ -221,7 +221,7 @@ In the user's language, short groups:
 - \`gnubok_get_k3_transition\`, \`gnubok_start_k3_transition\`, \`gnubok_split_asset_at_k3_transition\`, \`gnubok_update_k3_transition\`, \`gnubok_commit_k3_transition\`, \`gnubok_delete_k3_transition\`: the transition to K3
 - \`gnubok_set_asset_tax_plan\`: the tax plan of a building, förbättringsutgift på annans fastighet or markanläggning, K2 and K3 (search-only, via \`gnubok_stage_tool\`)
 - \`gnubok_replace_asset_component\`, \`gnubok_post_asset_value_adjustment\`, \`gnubok_set_development_model\`, \`gnubok_set_deferred_tax_inputs\`: K3 years
-- \`gnubok_run_currency_revaluation\`: optional FX review before the close
+- \`gnubok_run_currency_revaluation\`: a revaluation of its own, seldom needed: the close revalues by itself and stops on one already posted
 - \`gnubok_propose_dispositioner\`, \`gnubok_create_voucher\`: bokslutsdispositioner and tax
 - \`gnubok_run_year_end\`: the close (high-risk; no tool reopens a closed year)
 - \`gnubok_unlock_period\`: only to undo a lock taken before the close

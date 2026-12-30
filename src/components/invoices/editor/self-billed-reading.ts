@@ -11,8 +11,9 @@
  * The person checks every field against the document before registering.
  *
  * - Kund: the buyer the document names, who issued it, when one card in the
- *   company's own register is that party (customerForReadBuyer). Otherwise the
- *   person picks the customer.
+ *   company's own register is that party (cardsForReadBuyer), else the
+ *   only customer the company has had självfakturor from
+ *   (customerForSelfBilled). Otherwise the person picks the customer.
  * - Fakturanummer (kundens), fakturadatum, förfallodatum and valuta: as read.
  *   A date the reading could not read stays for the form's own default.
  * - Mottagningsdatum: the day the document came into the Inkorg.
@@ -76,6 +77,8 @@ export interface SelfBilledInboxSource {
   documentId: string
   fileName: string | null
   values: SelfBilledReadingValues
+  /** The one customer every earlier självfaktura came from (onlySelfBillingCustomerId), or null. */
+  onlyCustomerId: string | null
 }
 
 export interface SelfBilledReadingSource {
@@ -120,8 +123,8 @@ function vatNumbersOf(orgNumber: string | null | undefined, vatNumber: string | 
 }
 
 /**
- * The customer card the read buyer is, or null when no card or more than one
- * could be it: then the person picks.
+ * The customer cards the read buyer could be: the one it is, or several when
+ * the document does not tell them apart.
  *
  * The numbers decide (organisationsnummer, VAT number, or a Swedish VAT
  * number against the organisationsnummer it is made from). Several cards on
@@ -134,10 +137,9 @@ function vatNumbersOf(orgNumber: string | null | undefined, vatNumber: string | 
  * share (a VAT group has one VAT number for several companies), and a private
  * person's card is never the business that issues a självfaktura.
  */
-export function customerForReadBuyer<T extends CustomerCard>(customers: readonly T[], buyer: ReadBuyer): T | null {
+function cardsForReadBuyer<T extends CustomerCard>(customers: readonly T[], buyer: ReadBuyer): T[] {
   const name = normalizeNameForMatch(buyer.name)
   const sameName = (card: T) => name !== null && normalizeNameForMatch(card.name) === name
-  const only = (cards: T[]) => (cards.length === 1 ? cards[0] : null)
 
   const cards = customers.filter(
     (card) =>
@@ -150,10 +152,45 @@ export function customerForReadBuyer<T extends CustomerCard>(customers: readonly
       sameOrgNumber(card.org_number, buyer.orgNumber) ||
       vatNumbersOf(card.org_number, card.vat_number).some((vat) => vatNumbers.includes(vat)),
   )
-  if (byNumber.length > 0) return only(byNumber) ?? only(byNumber.filter(sameName))
+  if (byNumber.length > 0) {
+    const named = byNumber.length > 1 ? byNumber.filter(sameName) : []
+    return named.length > 0 ? named : byNumber
+  }
 
-  const documentHasNumber = !!(buyer.orgNumber || buyer.vatNumber)
-  return only(cards.filter((card) => sameName(card) && !(documentHasNumber && (card.org_number || card.vat_number))))
+  return cards.filter((card) => sameName(card) && !bothHaveNumbers(card, buyer))
+}
+
+/** Whether the card and the document each have a number, so that numbers that do not meet are two parties. */
+function bothHaveNumbers(card: CustomerCard, buyer: ReadBuyer): boolean {
+  return !!(buyer.orgNumber || buyer.vatNumber) && !!(card.org_number || card.vat_number)
+}
+
+/**
+ * The customer a självfaktura from the Inkorg opens for, and what says so:
+ *
+ * - 'document': the buyer the document names, when the register has it.
+ * - 'history': the only customer the company has had självfakturor from so
+ *   far, for a document that names no buyer or none the register can tell.
+ *   Never against the document: a card whose number is another than the
+ *   document's is another party, and when the document could be several cards
+ *   it has to be one of them.
+ *
+ * Null: the person picks. The customer is a proposal either way, and the form
+ * says which of the two it is. `otherName` is what the document calls a
+ * 'history' customer's issuer when that is not the card's name: a shorter
+ * name for the same party or somebody else, which only the person can tell.
+ */
+export function customerForSelfBilled<T extends CustomerCard>(
+  customers: readonly T[],
+  source: { values: Pick<SelfBilledReadingValues, 'buyer'>; onlyCustomerId: string | null },
+): { card: T; from: 'document' | 'history'; otherName: string | null } | null {
+  const { buyer } = source.values
+  const read = buyer ? cardsForReadBuyer(customers, buyer) : []
+  if (read.length === 1) return { card: read[0], from: 'document', otherName: null }
+  const only = (read.length > 1 ? read : customers).find((card) => card.id === source.onlyCustomerId)
+  if (!only || (read.length === 0 && buyer && bothHaveNumbers(only, buyer))) return null
+  const isOther = normalizeNameForMatch(buyer?.name) !== normalizeNameForMatch(only.name)
+  return { card: only, from: 'history', otherName: (isOther && buyer?.name) || null }
 }
 
 export function selfBilledFromReading(

@@ -13,7 +13,8 @@
  *   - an item already registered or booked is refused, and so is one whose
  *     other half of the purchase is booked (the pair guard);
  *   - a bank row named, or the item's matched row, must be unbooked; a
- *     foreign document's total is never booked as kronor;
+ *     foreign document's total is never booked as kronor, and what was bought
+ *     never on the account that paid it alone (./inbox-paying-account.ts);
  *   - the verifikat posts through the posting port, then the bank row and
  *     the item are claimed for it by compare-and-set (a lost race is
  *     reversed with a storno), the document is linked, the decision logged,
@@ -64,8 +65,10 @@ import { finalFromLines, linesOf, recordDecisions, snapshotSuggestions } from '@
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { bankRowRefusalCode, decideBankRowRebooking } from '@/lib/transactions/is-booked'
 import type { InboxChannelContext, JournalEntry, Transaction } from '@/types'
+import { bookedInvoiceWarnings } from './booked-invoice-warning'
 import { followPairedReceipt } from './inbox-companion'
 import { refuseWhenPairBooked } from './inbox-pair-guard'
+import { refuseOnPayingAccount } from './inbox-paying-account'
 import type { OperationContext } from './types'
 
 export type BookInboxItemDirectlyInput = z.infer<typeof BookInboxItemDirectlySchema>
@@ -194,6 +197,11 @@ export async function bookInboxItemDirectly(
     }))
   }
 
+  const onPayingAccount = refuseOnPayingAccount(body.lines)
+  if (onPayingAccount) {
+    return refused(errorResponseFromCode(onPayingAccount.code, ctx.log, { requestId: ctx.requestId, details: onPayingAccount.details }))
+  }
+
   // Importmoms with no ruta 50 line, as a company's own mall books it when
   // its fiktiv moms sits on 2615 (#83): refused before anything is posted.
   const importVat = await refuseImportVatWithoutBase(ctx.supabase, ctx.companyId, body.lines)
@@ -216,7 +224,14 @@ export async function bookInboxItemDirectly(
     : []
   // The company's own invoice, already in Försäljning: its sale is booked there (lib/inkorg/own-sale-twin.ts).
   const ownInvoiceTwin = reading ? await ownInvoiceTwinWarnings(ctx.supabase, ctx.companyId, reading, ctx.log) : []
-  const extra = [...foreignSeller, ...ownInvoiceTwin]
+  // The same invoice or receipt, booked already from another copy of it (./booked-invoice-warning.ts).
+  const bookedInvoice = await bookedInvoiceWarnings(
+    ctx.supabase,
+    ctx.companyId,
+    { inboxItemId: item.id, transactionIds: transaction ? [transaction.id] : [], lines: body.lines },
+    ctx.log,
+  )
+  const extra = [...foreignSeller, ...ownInvoiceTwin, ...bookedInvoice]
   const voucherGuard = await runVoucherWarningsGuard(ctx.supabase, ctx.companyId, body, ctx.log, {
     acknowledged: body.acknowledged_warnings,
     ...(extra.length > 0 ? { extra } : {}),

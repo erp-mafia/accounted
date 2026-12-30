@@ -31,6 +31,7 @@ vi.mock('@/lib/api/v1/operations', async (importOriginal) => ({
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { failOperation, startOperation } from '@/lib/api/v1/operations'
+import { ClosingRateUnavailableError } from '@/lib/bookkeeping/currency-revaluation'
 import { nothingToClose } from '@/lib/core/bookkeeping/nothing-to-close'
 import { executeYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -90,5 +91,15 @@ describe('POST /fiscal-periods/:id/year-end: a year with nothing to close', () =
 
     expect((await closeYear()).status).toBe(202)
     expect(vi.mocked(failOperation).mock.calls[0]?.[1]).toMatchObject({ id: OPERATION_ID, error: { code: 'YEAR_END_FAILED' } })
+  })
+
+  it('names the closing rate it waits for', async () => {
+    const missingRates = [{ currency: 'EUR' as const, date: '2026-12-31' }]
+    vi.mocked(executeYearEndClosing).mockRejectedValue(new ClosingRateUnavailableError(missingRates))
+
+    expect((await closeYear()).status).toBe(202)
+    expect(vi.mocked(failOperation).mock.calls[0]?.[1]).toMatchObject({
+      error: { code: 'YEAR_END_FAILED', details: { missingRates } },
+    })
   })
 })

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Input } from '@/components/ui/input'
@@ -29,7 +29,7 @@ import type { LineDimensions } from '@/components/bookkeeping/payment-line-dimen
 import type { PaymentLinePayload, PaymentPreviewLine } from '@/components/bookkeeping/payment-preview-lines'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { useSupplierPaymentAccount } from '@/components/supplier-invoices/use-supplier-payment-account'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { formatAmountInput, parseAmountInput } from '@/lib/money'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -117,6 +117,7 @@ export function SupplierPaymentDialog({
   const t = useTranslations('supplier_invoice_detail')
   const tMatch = useTranslations('tx_invoice_match')
   const tRecorded = useTranslations('recorded_payment')
+  const locale = useLocale() as ErrorLocale
   const [payTab, setPayTab] = useState<'new' | 'existing'>(linkTo ? 'existing' : 'new')
   // Opened again for a verifikat to link: on Befintlig verifikation.
   useEffect(() => {
@@ -236,7 +237,7 @@ export function SupplierPaymentDialog({
           if (!cancelled) {
             const errorField = (errBody as { error?: { code?: string; details?: { registration_first?: unknown } } } | null)?.error
             setMarkPaidPreviewError({
-              message: getErrorMessage(errBody, { statusCode: res.status, context: 'supplier_invoice' }),
+              message: getErrorMessage(errBody, { statusCode: res.status, context: 'supplier_invoice', locale }),
               code: errorField?.code ?? null,
               registrationFirst: errorField?.details?.registration_first === true,
             })
@@ -255,7 +256,7 @@ export function SupplierPaymentDialog({
       cancelled = true
       ctrl.abort()
     }
-  }, [open, invoice.id, payAmountNum, paymentAccount, paySekOverride, paymentDate])
+  }, [open, invoice.id, payAmountNum, paymentAccount, paySekOverride, paymentDate, locale])
 
   /** `held`: the payment as it was sent before the server asked, with the answer added. */
   async function handleMarkPaid(held?: EnteredPayment) {
@@ -292,7 +293,7 @@ export function SupplierPaymentDialog({
           setDuplicate(null)
           onOpenChange(false)
         } else {
-          setDialogFailure(`${t('payment_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice' })}`)
+          setDialogFailure(`${t('payment_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice', locale })}`)
         }
       } else {
         toast({

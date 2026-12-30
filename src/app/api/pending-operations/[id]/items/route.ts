@@ -3,12 +3,14 @@ import { z } from 'zod'
 import type { RouteContext } from '@/lib/api/with-route-context'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
+import { getCompanyRole } from '@/lib/auth/require-write'
 import { COLLECTIONS_BATCH_TYPE, remainingBatchItems } from '@/lib/collections/batch'
 import { loadBatchRemovals } from '@/lib/collections/batch-removals'
 import { batchParamsSchema } from '@/lib/collections/batch-schema'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { dailyBatchTypeOf, type DailyBatchType } from '@/lib/pending-operations/daily-batches'
 import { REMINDER_BATCH_ITEM_KIND, REMINDER_BATCH_TYPE, remainingReminderItems } from '@/lib/reminders/batch'
+import { withTodaysRecipients } from '@/lib/reminders/batch-recipients'
 import { reminderBatchParamsSchema } from '@/lib/reminders/batch-schema'
 
 const ParamsSchema = z.object({ id: z.uuid() })
@@ -67,13 +69,15 @@ async function reminderBatchView(
   const removed = (await loadBatchRemovals(ctx.supabase, ctx.companyId, op.id))
     .filter((r) => (r.kind as string) === REMINDER_BATCH_ITEM_KIND)
     .map((r) => r.invoice_id)
+  const resolved = await getCompanyRole(ctx.supabase, ctx.user.id, ctx)
+  const items = remainingReminderItems(params.data, removed)
   return NextResponse.json({
     data: {
       id: op.id,
       status: op.status,
       created_at: op.created_at,
       batch_date: params.data.batch_date,
-      items: remainingReminderItems(params.data, removed),
+      items: await withTodaysRecipients(ctx.supabase, ctx.companyId, resolved.ok ? resolved.role : null, items, ctx.log),
       excluded: params.data.excluded,
       removed_invoice_ids: removed,
     },

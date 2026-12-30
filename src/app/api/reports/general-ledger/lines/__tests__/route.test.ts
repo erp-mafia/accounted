@@ -19,6 +19,7 @@ vi.mock('@/lib/reports/general-ledger', () => ({
   generateGeneralLedgerArrangedPage: vi.fn(),
 }))
 
+import { MAX_DIMENSION_FILTER_CODES } from '@/lib/reports/dimension-filter'
 import { generateGeneralLedgerAccountPage, generateGeneralLedgerArrangedPage } from '@/lib/reports/general-ledger'
 import { GET } from '../route'
 
@@ -101,12 +102,28 @@ describe('GET /api/reports/general-ledger/lines', () => {
     })
   })
 
-  it('returns 400 for a second dimension value: the huvudbok pages one value\'s lines', async () => {
+  it('reads the page of several dimension values together, a repeated one once', async () => {
+    enqueue({ data: PERIOD })
+    mockPage.mockResolvedValue({ lines: [], next: null })
     const res = await GET(
-      createMockRequest('/api/reports/general-ledger/lines?period_id=period-1&account=1930&dim_no=1&dim_code=F1&dim_code=F2'),
+      createMockRequest('/api/reports/general-ledger/lines?period_id=period-1&account=1930&dim_no=1&dim_code=F1&dim_code=F2&dim_code=F1'),
       noParams,
     )
-    expect(res.status).toBe(400)
+    expect(res.status).toBe(200)
+    expect(mockPage).toHaveBeenCalledWith(supabase, 'company-1', 'period-1', '1930', expect.objectContaining({
+      dimensions: { '1': ['F1', 'F2'] },
+    }))
+  })
+
+  it('returns 400 for more dimension values than a report takes, and for a second dimension', async () => {
+    const codes = Array.from({ length: MAX_DIMENSION_FILTER_CODES + 1 }, (_, i) => `dim_code=F${i}`).join('&')
+    for (const filter of [`dim_no=1&${codes}`, 'dim_no=1&dim_no=6&dim_code=F1&dim_code=P1']) {
+      const res = await GET(
+        createMockRequest(`/api/reports/general-ledger/lines?period_id=period-1&account=1930&${filter}`),
+        noParams,
+      )
+      expect(res.status, filter).toBe(400)
+    }
     expect(mockPage).not.toHaveBeenCalled()
   })
 
@@ -228,6 +245,19 @@ describe('GET /api/reports/general-ledger/lines', () => {
         offset: 500,
       })
       expect(mockPage).not.toHaveBeenCalled()
+    })
+
+    it('arranges the lines of several dimension values together', async () => {
+      enqueue({ data: PERIOD })
+      mockArranged.mockResolvedValue(arrangedPage)
+      const res = await GET(
+        createMockRequest('/api/reports/general-ledger/lines?period_id=period-1&account=1930&dim_no=1&dim_code=F1&dim_code=F2&sort=date_desc'),
+        noParams,
+      )
+      expect(res.status).toBe(200)
+      expect(mockArranged).toHaveBeenCalledWith(supabase, 'company-1', 'period-1', '1930', expect.objectContaining({
+        dimensions: { '1': ['F1', 'F2'] },
+      }))
     })
 
     it('takes a sort alone, a search alone and an offset alone', async () => {

@@ -7,6 +7,10 @@ export const CreateSelfBilledInvoiceParamsSchema = CreateSelfBillingInvoiceSchem
   received_date: z.iso.date().describe('Date the company received the document, YYYY-MM-DD.'),
   due_date: z.iso.date(),
   items: SelfBillingInvoiceItemSchema.strict().array().min(1, 'At least one item is required'),
+  // Resolved to the document's own id at staging (an inbox item id is taken
+  // too), so an id that is none is answered with where to find one.
+  document_id: z.string().trim().min(1).optional()
+    .describe('The received invoice as stored in Accounted: document id or inbox item id. Approval puts it on the voucher it posts, or links it to the invoice under the cash method.'),
 })
 
 export function selfBilledInvoiceFailure(failure: SelfBilledSaleFailure) {

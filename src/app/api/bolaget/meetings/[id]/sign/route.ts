@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { declaredDocumentType } from '@/lib/core/documents/document-service'
+import { uploadedFileType } from '@/lib/documents/uploaded-file-type'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { signMeetingManually } from '@/lib/bolaget/meetings/signing'
 import { bolagetGateResponse, operationContext } from '@/lib/bolaget/session'
@@ -44,7 +44,7 @@ export const POST = withRouteContext<Params>(
     const upload = form.get('file')
     const file =
       upload instanceof File && upload.size > 0
-        ? { name: upload.name, buffer: await upload.arrayBuffer(), type: declaredDocumentType({ name: upload.name, type: upload.type }) }
+        ? { name: upload.name, buffer: await upload.arrayBuffer(), type: await uploadedFileType(upload) }
         : null
     const outcome = await signMeetingManually(operationContext(ctx), id, {
       signedOn: parsed.data.signed_on,

@@ -14,6 +14,8 @@ import { badArgument, codedRefusal } from '../refusal'
 import { userFacing } from '../user-facing'
 import { dbError } from '../db-error'
 import { JournalEntryNotFoundError } from '@/lib/bookkeeping/errors'
+import { ClosingRateUnavailableError } from '@/lib/bookkeeping/currency-revaluation'
+import { getErrorMessage } from '../get-error-message'
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 
@@ -115,5 +117,17 @@ describe('classifyError: the same code on every door', () => {
     expect(res.status).toBe(400)
     expect(body.error.details.issues).toEqual([{ field: 'invoice_id', message: 'Obligatoriskt fält saknas.' }])
     expect(body.error.message).toContain('invoice_id')
+  })
+
+  it('names the currency and the day whose closing rate is missing, as the message promises', async () => {
+    const missingRates = [{ currency: 'EUR' as const, date: '2026-12-31' }]
+    const err = new ClosingRateUnavailableError(missingRates)
+    expect(getStructuredError(err).message_sv).toContain('EUR per 2026-12-31')
+
+    const res = errorResponse(err, log as never, { requestId: 'req-1' })
+    const body = (await res.json()) as { error: { code: string; details: unknown } }
+    expect(body.error).toMatchObject({ code: 'FX_CLOSING_RATE_UNAVAILABLE', details: { missingRates } })
+    // What the year-end page shows.
+    expect(getErrorMessage(body.error)).toContain('EUR per 2026-12-31')
   })
 })

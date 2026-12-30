@@ -1290,3 +1290,109 @@ describe('buildInvoiceWriteData: several buyers share the skattereduktion', () =
     expect('code' in result && result.code).toBe('INVOICE_CREATE_ROT_RUT_VALIDATION')
   })
 })
+
+describe('buildInvoiceWriteData: a lower ROT or RUT than the lines give', () => {
+  const PNR_A = '199001012385'
+  const PNR_B = '199604102393'
+  const rot = (unit_price: number) => ({
+    description: 'Takarbete',
+    quantity: 1,
+    unit: 'tim',
+    unit_price,
+    vat_rate: 25,
+    deduction_type: 'rot' as const,
+    work_type: 'BYGG',
+    labor_hours: 1,
+  })
+  const plainItem = { description: 'Virke', quantity: 1, unit: 'st', unit_price: 100, vat_rate: 25 }
+
+  function build(input: Partial<InvoiceWriteInput>, existingOwnDeduction?: number | null, documentType: InvoiceDocumentType = 'invoice', customerChanged = false) {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { vat_registered: true }, error: null })
+    return buildInvoiceWriteData({
+      supabase: supabase as unknown as SupabaseClient,
+      companyId: 'company-1',
+      customer: makeCustomer({ customer_type: 'individual', personal_number: encryptPersonnummer(PNR_A) }),
+      documentType,
+      input: { ...baseHeader, items: [rot(10000)], deduction_housing_designation: 'Exempelby 1:1', ...input },
+      existingOwnDeduction,
+      customerChanged,
+    })
+  }
+
+  it('stores it on the header and spread over the lines, and leaves price and VAT alone', async () => {
+    const items = [rot(10000), plainItem, rot(6000)]
+    const full = await build({ items })
+    const lower = await build({ items, deduction_amount: 1600 })
+    expect([full, lower]).toMatchObject([{ ok: true }, { ok: true }])
+    if (!full.ok || !lower.ok) return
+    // 12 500 and 7 500 with VAT: 3 750 + 2 250 in full, 10 to 6 of 1 600 here.
+    expect(full.items.map((item) => item.deduction_amount)).toEqual([3750, 0, 2250])
+    expect(lower.items.map((item) => item.deduction_amount)).toEqual([1000, 0, 600])
+    expect(lower.invoiceFields).toMatchObject({ deduction_total: 1600, deduction_own_amount: 1600, total: 20125, remaining_amount: 18525 })
+    // The column is new: an invoice without a stated amount never names it.
+    expect(full.invoiceFields).not.toHaveProperty('deduction_own_amount')
+    expect((await build({ deduction_amount: null }) as typeof full).invoiceFields).not.toHaveProperty('deduction_own_amount')
+    for (const field of ['subtotal', 'vat_amount', 'total'] as const) {
+      expect(lower.invoiceFields[field]).toBe(full.invoiceFields[field])
+    }
+  })
+
+  it('keeps the amount a draft has when the edit names none, and drops it for null', async () => {
+    const kept = await build({ items: [rot(8000)] }, 1200)
+    expect(kept.ok && kept.invoiceFields).toMatchObject({ deduction_total: 1200, deduction_own_amount: 1200 })
+    const full = await build({ deduction_amount: null }, 1200)
+    expect(full.ok && full.invoiceFields).toMatchObject({ deduction_total: 3750, deduction_own_amount: null })
+    const changed = await build({ deduction_amount: 900 }, 1200)
+    expect(changed.ok && changed.invoiceFields).toMatchObject({ deduction_total: 900, deduction_own_amount: 900 })
+  })
+
+  it('keeps an amount that was all the lines gave when they later give more', async () => {
+    const stated = await build({ deduction_amount: 3750 })
+    expect(stated.ok && stated.invoiceFields.deduction_own_amount).toBe(3750)
+    const larger = await build({ items: [rot(12000)] }, 3750)
+    expect(larger.ok && larger.invoiceFields.deduction_total).toBe(3750)
+  })
+
+  it('drops a kept amount with the last deduction line', async () => {
+    const result = await build({ items: [plainItem] }, 1200)
+    expect(result.ok && result.invoiceFields).toMatchObject({ deduction_total: 0, deduction_own_amount: null, total: 125 })
+  })
+
+  it('does not take the amount along to another customer', async () => {
+    const result = await build({}, 1200, 'invoice', true)
+    expect(result.ok && result.invoiceFields).toMatchObject({ deduction_total: 3750, deduction_own_amount: null })
+  })
+
+  it('refuses a kept amount the new lines cannot carry, instead of lowering it in silence', async () => {
+    // 1 250 with VAT gives 375.
+    const result = await build({ items: [rot(1000)] }, 1200)
+    expect(result).toMatchObject({ ok: false, code: 'INVOICE_CREATE_ROT_RUT_VALIDATION' })
+    expect(JSON.stringify(result)).toContain('högst 375 kr')
+  })
+
+  it('shares the lower amount between the buyers', async () => {
+    const result = await build({
+      deduction_amount: 1200,
+      deduction_buyers: [
+        { name: 'Kim', personnummer: PNR_A, share_percent: 75 },
+        { name: 'Alex', personnummer: PNR_B, share_percent: 25 },
+      ],
+    })
+    expect(result.ok && result.invoiceFields).toMatchObject({
+      deduction_total: 1200,
+      deduction_buyers: [{ share_bp: 7500 }, { share_bp: 2500 }],
+    })
+  })
+
+  it.each([
+    ['more than the lines give', { deduction_amount: 3751 }, 'invoice'],
+    ['ROT and RUT on one invoice', { deduction_amount: 100, items: [rot(10000), { ...rot(1000), deduction_type: 'rut' as const, work_type: 'STAD' }] }, 'invoice'],
+    ['no deduction line', { deduction_amount: 100, items: [plainItem] }, 'invoice'],
+    ['a document without deduction', { deduction_amount: 100, items: [plainItem] }, 'proforma'],
+  ] as const)('refuses it for %s', async (_what, input, documentType) => {
+    const result = await build(input as Partial<InvoiceWriteInput>, null, documentType)
+    expect(result.ok).toBe(false)
+    expect('code' in result && result.code).toBe('INVOICE_CREATE_ROT_RUT_VALIDATION')
+  })
+})

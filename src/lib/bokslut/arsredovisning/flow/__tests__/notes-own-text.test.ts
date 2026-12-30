@@ -87,7 +87,7 @@ function built(
     accounting_framework: 'k3',
     company: { entity_type: 'aktiebolag' },
     forvaltningsberattelse: { description: 'Konsultverksamhet.' },
-    noter: applyNoteOverrides(notes, ownTexts),
+    noter: applyNoteOverrides(notes, ownTexts, 'k3'),
     disclosures: { omit_kassaflodesanalys: false, kassaflodesanalys_omission_confirmed: false },
     kassaflodesanalys,
     warnings: [],
