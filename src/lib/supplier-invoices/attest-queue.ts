@@ -64,7 +64,7 @@ export async function describeAttestQueue(service: SupabaseClient, companyId: st
 
 /** Does this invoice wait for the person's attest now? What its document route asks. */
 export async function invoiceAwaitsAttestOf(service: SupabaseClient, companyId: string, userId: string, invoiceId: string): Promise<boolean> {
-  const { due } = await loadSupplierInvoiceAttestsDue(service, companyId, userId, { invoiceId })
+  const { due } = await loadSupplierInvoiceAttestsDue(service, companyId, userId, { invoiceIds: [invoiceId] })
   return due.some((d) => d.supplier_invoice_id === invoiceId)
 }
 
@@ -78,9 +78,8 @@ export async function decideAttestQueue(
   decisions: readonly AttestQueueDecision[],
 ): Promise<{ results: AttestBatchDecisionResult[]; page: AttestQueuePageData }> {
   const { service, op } = ctx
-  const asked = new Set(decisions.map((d) => d.invoice_id))
-  const { due } = await loadSupplierInvoiceAttestsDue(service, op.companyId, op.userId)
-  const ids = due.map((d) => d.supplier_invoice_id).filter((id) => asked.has(id))
+  const { due } = await loadSupplierInvoiceAttestsDue(service, op.companyId, op.userId, { invoiceIds: decisions.map((d) => d.invoice_id) })
+  const ids = due.map((d) => d.supplier_invoice_id)
   const before =
     ids.length === 0 ? [] : (await describeAttestInvoices(service, { companyId: op.companyId, attesterId: op.userId, ids, mailedAt: null })).invoices
   const results = await decideAttestInvoices(ctx, decisions, {

@@ -42,8 +42,8 @@ export interface SupplierInvoiceAttestsDue {
 export interface AttestsDueOptions {
   /** Read only this many invoices awaiting attest, soonest due first. Left out: every one of them. */
   scanCap?: number
-  /** Ask about this one invoice only. */
-  invoiceId?: string
+  /** Ask about these invoices only. */
+  invoiceIds?: readonly string[]
 }
 
 /**
@@ -81,7 +81,7 @@ export async function loadSupplierInvoiceAttestsDue(
       .in('status', ['registered', 'overdue'])
       .is('approved_at', null)
       .eq('is_credit_note', false)
-    return (options.invoiceId ? read.eq('id', options.invoiceId) : read).order('due_date', { ascending: true })
+    return (options.invoiceIds ? read.in('id', [...options.invoiceIds]) : read).order('due_date', { ascending: true })
   }
   let invoices: Row[]
   if (options.scanCap !== undefined) {

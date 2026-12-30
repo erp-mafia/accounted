@@ -161,6 +161,13 @@ describe('loadSupplierInvoiceAttestsDue', () => {
     }
   })
 
+  it('reads only the invoices it is asked about, those of them that wait', async () => {
+    const supplier_invoices = [invoice(1), invoice(2), invoice(3, { approved_at: '2026-12-02T10:00:00Z', status: 'approved' })]
+    const { due } = await loadSupplierInvoiceAttestsDue(client({ supplier_invoices }), 'c1', 'kim', { invoiceIds: [uuid(2), uuid(3)] })
+    expect(due.map((d) => d.supplier_invoice_id)).toEqual([uuid(2)])
+    expect((await loadSupplierInvoiceAttestsDue(client({ supplier_invoices }), 'c1', 'kim', { invoiceIds: [] })).due).toEqual([])
+  })
+
   it('reads only as many invoices as the caller caps it to', async () => {
     const supplier_invoices = Array.from({ length: 5 }, (_, i) => invoice(i + 1))
     expect((await loadSupplierInvoiceAttestsDue(client({ supplier_invoices }), 'c1', 'kim', { scanCap: 2 })).due).toHaveLength(2)
