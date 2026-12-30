@@ -100,6 +100,12 @@ export interface ResolvedSupplierInvoiceRate {
   exchangeRateDate: string | null
   /** Where the rate came from. Diagnostics only; never affects the arithmetic. */
   source: 'sek' | 'supplied' | 'fetched'
+  /**
+   * An earlier day's rate standing in for a day whose own is not published yet
+   * (ExchangeRate.provisional). Books an invoice registered now; a rate kept
+   * for a later approval must not be one.
+   */
+  provisional?: true
 }
 
 export type SupplierInvoiceRateResult =
@@ -124,10 +130,11 @@ export interface SupplierInvoiceRateInput {
   /** `body.exchange_rate` when the caller supplied one. */
   suppliedRate?: number | null
   /**
-   * The rate is kept on a staged operation, and the approval books it as it
-   * stands. The approval may come once the invoice date has its own rate, so
-   * the latest known one does not stand in here for a day the lookup has no
-   * rate for: without a rate staged, the approval reads it.
+   * The rate is for a staged operation, and one kept there is booked by the
+   * approval as it stands. The approval may come once the invoice date has its
+   * own rate, so the latest known one does not stand in here for a day the
+   * lookup has no rate for, and a `provisional` one is only shown: without a
+   * rate staged, the approval reads it.
    */
   staged?: boolean
 }
@@ -227,6 +234,7 @@ export async function resolveSupplierInvoiceExchangeRate(
       exchangeRate: fetched.rate,
       exchangeRateDate: fetched.date ?? null,
       source: 'fetched',
+      ...(fetched.provisional ? { provisional: true } : {}),
     },
   }
 }

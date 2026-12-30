@@ -171,6 +171,20 @@ describe('stagedBookingReview: a staged supplier invoice from the Inkorg', () =>
     expect(await judge({ accounts: ['5410'] as never }, [{ ...goods[0], reverse_charge_rate: 0.19 }])).toEqual({ matched: [], amountSek: 11452.3 })
   })
 
+  it('judges a foreign invoice whose rate the approval reads by the rate its preview shows', async () => {
+    const shown = {
+      ...STAGED,
+      params: { ...STAGED.params, currency: 'EUR', exchange_rate: null },
+      preview_data: { ...STAGED.preview_data, exchange_rate: 11.5 },
+    }
+    mock.setTable('booking_review_rules', { data: [{ ...RULE, accounts: ['5410'] }] })
+    const unrelated = await stagedBookingReview(mock.supabase as never, 'c-1', shown as never)
+    mock.setTable('booking_review_rules', { data: [{ ...RULE, accounts: ['2440'] }] })
+    const matched = await stagedBookingReview(mock.supabase as never, 'c-1', shown as never)
+    expect(unrelated).toBeNull()
+    expect(matched).toMatchObject({ matched: [expect.anything()], amountSek: 14375 })
+  })
+
   it('makes a foreign invoice without a rate wait for a person while the company has blocks', async () => {
     const noRate = { ...STAGED, params: { ...STAGED.params, currency: 'EUR', exchange_rate: null } }
     mock.setTable('booking_review_rules', { data: [{ ...RULE, accounts: ['5410'] }] })
