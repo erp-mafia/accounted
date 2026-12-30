@@ -102,8 +102,8 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   // Attest posts nothing, but it releases the invoice for payment, which is
   // what create_supplier_payment_batch is priced for. The staging tool
   // (gnubok_approve_supplier_invoice) writes total_sek, the invoice's total
-  // in SEK; ops staged before it carried only total (the invoice currency,
-  // SEK for most), read so they are not left unpriced.
+  // in SEK; ops staged before it carried only total, read on an invoice in
+  // SEK so they are not left unpriced.
   approve_supplier_invoice: ['total_sek', 'total'],
   book_webshop_day: ['journal_entry.total_debit'],
   book_spend_item: ['journal_entry.total_debit'],
@@ -128,23 +128,29 @@ const PRICED_BY_PREVIEW: Readonly<Record<string, (record: Record<string, unknown
  * The types above whose amount is in the currency of the invoice or the bank
  * row (`currency` names the preview field that says which), with what their
  * preview states in kronor when that is another currency: the verifikat it
- * posts, or the total at the staged rate. A preview without one is over any
- * ceiling, so a person approves it: 9 000 EUR is not 9 000 kr. A preview
- * without a currency is read as kronor. (approve_supplier_invoice states its
- * SEK total itself, and a Peppol invoice is always in kronor.)
+ * posts, the SEK total, or the total at Riksbanken's rate. A preview without
+ * one is over any ceiling, so a person approves it: 9 000 EUR is not 9 000 kr.
+ * A preview without a currency is read as kronor. (A Peppol invoice is always
+ * in kronor.)
  */
 const FOREIGN_PRICES: Readonly<
   Record<string, { currency: string; sek: (record: Record<string, unknown>) => number | null }>
 > = {
   mark_invoice_paid: { currency: 'currency', sek: (record) => readAmount(record, 'journal_entry_preview.total_debit') },
   categorize_transaction: { currency: 'currency', sek: (record) => linesDebitSide(record.lines) },
-  create_supplier_invoice_from_inbox: { currency: 'currency', sek: totalAtStagedRate },
+  create_supplier_invoice_from_inbox: { currency: 'currency', sek: totalAtFetchedRate },
+  approve_supplier_invoice: { currency: 'currency', sek: (record) => readAmount(record, 'total_sek') },
   // A link posts nothing: no kronor on the card, as on a bulk link (bulkBookPrice).
   link_transaction_journal_entry: { currency: 'transaction_currency', sek: () => null },
 }
 
-/** A preview's total at the rate it was staged with, or null without a rate. */
-function totalAtStagedRate(record: Record<string, unknown>): number | null {
+/**
+ * A preview's total at the rate it was staged with, or null without a rate
+ * from Riksbanken: one the caller supplied (source 'supplied' from the MCP
+ * tool, no observation date from v1) would let the key set its own price.
+ */
+function totalAtFetchedRate(record: Record<string, unknown>): number | null {
+  if (record.exchange_rate_source !== 'riksbanken' && typeof record.exchange_rate_date !== 'string') return null
   const total = readAmount(record, 'total')
   const rate = readAmount(record, 'exchange_rate')
   return total === null || !rate ? null : sekOfForeign(total, rate)

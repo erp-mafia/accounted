@@ -177,7 +177,11 @@ describe('priceOperation', () => {
         ],
       }),
     ).toBe(103500)
-    expect(priceOperation('create_supplier_invoice_from_inbox', { ...eur, exchange_rate: 11.5 })).toBe(103500)
+    // As the MCP tool stages it, and as v1 does.
+    const staged = { ...eur, exchange_rate: 11.5 }
+    expect(priceOperation('create_supplier_invoice_from_inbox', { ...staged, exchange_rate_source: 'riksbanken' })).toBe(103500)
+    expect(priceOperation('create_supplier_invoice_from_inbox', { ...staged, exchange_rate_date: '2026-10-02' })).toBe(103500)
+    expect(priceOperation('approve_supplier_invoice', { ...eur, total_sek: 103500 })).toBe(103500)
   })
 
   it('prices an amount in another currency over any ceiling when the preview holds no kronor', () => {
@@ -185,7 +189,11 @@ describe('priceOperation', () => {
     for (const [type, preview] of [
       ['mark_invoice_paid', { ...eur, journal_entry_preview: null }],
       ['categorize_transaction', { currency: 'EUR', amount: 9000 }],
-      ['create_supplier_invoice_from_inbox', { ...eur, exchange_rate: null }],
+      ['create_supplier_invoice_from_inbox', { ...eur, exchange_rate: null, exchange_rate_source: 'lookup_failed' }],
+      // A rate the caller supplied would let the key set its own price.
+      ['create_supplier_invoice_from_inbox', { ...eur, exchange_rate: 0.1, exchange_rate_source: 'supplied' }],
+      ['create_supplier_invoice_from_inbox', { ...eur, exchange_rate: 0.1, exchange_rate_date: null }],
+      ['approve_supplier_invoice', { ...eur, total_sek: null }],
       ['link_transaction_journal_entry', { transaction_currency: 'EUR', transaction_amount: -9000 }],
     ] as const) {
       expect(priceOperation(type, preview), type).toBe(Number.POSITIVE_INFINITY)
@@ -489,9 +497,11 @@ describe('priceOperation: attest of a supplier invoice (#124)', () => {
     ).toEqual({ exceeded: true, attempted: 11250, limit: 10000 })
   })
 
-  it('falls back to total for an attest staged before total_sek, or when no SEK total exists', () => {
+  it('falls back to total for an attest staged before total_sek, never to one in another currency', () => {
     expect(priceOperation('approve_supplier_invoice', { total: 25000, currency: 'SEK' })).toBe(25000)
-    expect(priceOperation('approve_supplier_invoice', { total: 25000, currency: 'USD', total_sek: null })).toBe(25000)
+    expect(priceOperation('approve_supplier_invoice', { total: 25000, currency: 'USD', total_sek: null })).toBe(
+      Number.POSITIVE_INFINITY,
+    )
   })
 
   it('never stops a person approving it in the app', () => {
