@@ -153,6 +153,20 @@ describe('runVoucherWarningsGuard: a date ahead and a personbil lease with all i
     expect(result).toEqual({ ok: true, acknowledged: [] })
   })
 
+  it('asks about the paying account on both sides, but not a door that posts without a person', async () => {
+    const itself = [
+      { account_number: '1930', debit_amount: 500, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 500 },
+    ]
+    const input = { entry_date: '2026-12-10', description: 'Köp', lines: itself }
+    const refused = await runVoucherWarningsGuard(supabase, 'c-1', input, log, { checkDuplicates: false })
+    expect(refused).toMatchObject({ ok: false, details: { warnings: [{ code: 'PAYING_ACCOUNT_BOTH_SIDES', details: { account: '1930' } }] } })
+    expect(await runVoucherWarningsGuard(supabase, 'c-1', input, log, { checkDuplicates: false, personAdvice: false })).toEqual({
+      ok: true,
+      acknowledged: [],
+    })
+  })
+
   it('does not ask again about a rättelse on its original\'s date ahead', async () => {
     const replaces = { entry_date: '2026-12-31', lines }
     const result = await runVoucherWarningsGuard(supabase, 'c-1', { entry_date: '', description: '', lines, replaces }, log, {
