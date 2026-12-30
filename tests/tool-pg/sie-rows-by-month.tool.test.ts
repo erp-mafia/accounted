@@ -31,6 +31,7 @@ import { createJournalEntry, reverseEntry } from '@/lib/bookkeeping/engine'
 import { correctEntry } from '@/lib/core/bookkeeping/storno-service'
 import { strikeDocumentLink } from '@/lib/documents/strike-link'
 import { buildUnderlagPlan, type UnderlagPlanRow } from '@/lib/documents/underlag-import'
+import { fetchOtherParts, vouchersById } from '@/lib/documents/voucher-ref-resolver'
 import { previewSIEJob } from '@/lib/import/sie-job-preview'
 import { runSIEWorker } from '@/lib/import/sie-job-worker'
 import { getSIEJob, requestSIEJobAction, submitSIEJob } from '@/lib/import/sie-jobs'
@@ -589,6 +590,24 @@ describe('SIE import: rows dated in another month than their voucher (tool-pg)',
       }
     })
 
+    it('goes on the parts of its own voucher whatever the series is called', { timeout: 120_000 }, async () => {
+      const books = await company()
+      const names = ['A(', 'B_', 'B%', 'C*', 'D|T', 'E.', 'F+', 'G[a]', 'H{2}', '^I$', 'J?', 'K\\d', 'Å Ä', 'L,M', 'T']
+      await run(books, file(...names.map((series, index) => ver(`"${series}" 1 20260531`, ...rowsOf(mayAndJune(`${300 + index}.00`))))), BY_MONTH)
+      const { rows: booked } = await getPool().query<{ id: string; series: string; number: number | null; amount: number }>(
+        `SELECT e.id, e.source_voucher_series AS series, e.source_voucher_number AS number, sum(l.debit_amount)::float8 AS amount
+           FROM public.journal_entries e JOIN public.journal_entry_lines l ON l.journal_entry_id = e.id WHERE e.company_id = $1 GROUP BY e.id`, [books.companyId])
+      const firsts = booked.filter(({ number }) => number !== null)
+      expect(firsts.map(({ series }) => series).sort()).toEqual([...names].sort())
+      const amountOf = new Map(booked.map(({ id, amount }) => [id, amount]))
+      const { data: vouchers } = await vouchersById(supabase, books.companyId, firsts.map(({ id }) => id))
+      for (const asked of [vouchers, ...vouchers.map((voucher) => [voucher])]) {
+        const parts = await fetchOtherParts(supabase, books.companyId, asked)
+        expect(asked.map(({ id, source_voucher_series: series }) => [series, parts.get(id)?.parts.map((part) => amountOf.get(part.id)), parts.get(id)?.notFound]))
+          .toEqual(asked.map(({ source_voucher_series: series }) => [series, [300 + names.indexOf(series!)], 0]))
+      }
+    })
+
     it('counts no part as missing of a voucher whose own text is that it is one of several', { timeout: 120_000 }, async () => {
       const books = await company()
       await run(books, file(mayAndJune(), ver('T 2 20260701', ...rowsOf(JULY)).map((row) => row.replace('"Hyra"', '"Försäkring (del 1 av 3)"'))), BY_MONTH)
@@ -600,6 +619,11 @@ describe('SIE import: rows dated in another month than their voucher (tool-pg)',
       await run(books, file(mayAndJune(), JULY, AUGUST_AND_SEPTEMBER), BY_MONTH)
       await reverseEntry(supabase, books.companyId, books.userId, await numbered(books, 'T5'))
       await reworded(books, await numbered(books, 'T3'), 'Lokalhyra')
+      // A row struck inside the verifikat is in the log of the changes too, without a text.
+      const { rows: [line] } = await getPool().query<{ id: string }>(
+        `SELECT id FROM public.journal_entry_lines WHERE journal_entry_id = $1 AND account_number = '1790'`, [await numbered(books, 'T4')])
+      expect((await supabase.rpc('correct_entry_lines_inline', { p_company_id: books.companyId, p_entry_id: await numbered(books, 'T4'), p_user_id: books.userId,
+        p_strike_line_ids: [line.id], p_new_lines: [{ account_number: '1790', debit_amount: 300, credit_amount: 0, line_description: 'Juni' }] })).error).toBeNull()
       const [t1, t3] = await preview(books, 'T1.pdf', 'T3.pdf')
       expect([t1, t3].map(told)).toEqual([[['T1', ['T4'], 0]], [['T3', ['T5'], 0]]])
       for (const row of [t1, t3]) expect(await attach(books, row)).toEqual([200, 'attached'])

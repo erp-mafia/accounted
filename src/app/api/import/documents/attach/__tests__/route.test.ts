@@ -93,7 +93,7 @@ const supabase = {
     }
 
     const chain: Record<string, unknown> = {}
-    for (const method of ['not', 'like', 'or', 'order', 'limit']) {
+    for (const method of ['not', 'order', 'limit']) {
       chain[method] = () => chain
     }
     chain.select = (selected: string) => {
@@ -108,9 +108,9 @@ const supabase = {
       eqFilters.push({ table, column, value })
       return chain
     }
-    // The one filter() of the plan: whether the year has a series with a digit.
-    chain.filter = () => {
-      seriesWithDigit = true
+    // The plan asks whether the year has a series with a digit, and for the other parts by their text.
+    chain.filter = (column: string) => {
+      seriesWithDigit ||= column === 'source_voucher_series'
       return chain
     }
     chain.in = (column: string, values: unknown[]) => {

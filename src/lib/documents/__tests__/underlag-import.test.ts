@@ -50,10 +50,6 @@ function makeVoucher(overrides: Partial<VoucherRow> & Pick<VoucherRow, 'id'>): V
   }
 }
 
-/** What a LIKE keeps, its escapes read as Postgres reads them. */
-const like = (pattern: string) => new RegExp(`^${pattern.replace(/\\(.)|(%)|(_)|([^\\%_]+)/g, (_match, escaped, any, one, text) =>
-  any ? '.*' : one ? '.' : (escaped ?? text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))}$`)
-
 /**
  * Minimal Supabase double keyed on the query SHAPE rather than call order:
  * buildUnderlagPlan fires the voucher and period reads concurrently, so an
@@ -68,6 +64,8 @@ function makeSupabase(opts: {
   byMonthImports?: string[]
   /** Every change of a text, the oldest first: whose, from and to. */
   changedTexts?: Array<[id: string, from: string, to: string]>
+  /** Filled with what each read of the verifikat without a number brought home. */
+  partsRead?: string[][]
 }): SupabaseClient {
   const periods = opts.periods ?? PERIODS
 
@@ -83,15 +81,14 @@ function makeSupabase(opts: {
       Object.fromEntries(columns.split(', ').map((column) => [column, row[column as keyof VoucherRow]]))
     /** The verifikat asked for by id, or null. */
     let byId: unknown[] | null = null
-    let eitherText: RegExp[] = []
+    /** The changes asked for: by the text before them, or whose they are. */
+    let changesOf: (change: [id: string, from: string, to: string]) => boolean = () => false
 
     const result = () => {
       if (table === 'fiscal_periods') return { data: periods, error: null, count: periods.length }
       if (table === 'sie_imports') return { data: (opts.byMonthImports ?? []).map((id) => ({ id })), error: null }
       if (table === 'journal_entry_rattelse_log') {
-        const [old, current] = eitherText
-        return { data: (opts.changedTexts ?? []).filter(([, from, to]) => old.test(from) || current.test(to))
-          .map(([id, from]) => ({ journal_entry_id: id, old_description: from })), error: null }
+        return { data: (opts.changedTexts ?? []).filter(changesOf).map(([id, from]) => ({ journal_entry_id: id, old_description: from })), error: null }
       }
       if (byId) return { data: opts.vouchers.filter((voucher) => byId!.includes(voucher.id)).map(asSelected), error: null }
       if (columns === 'source_voucher_series') {
@@ -100,7 +97,9 @@ function makeSupabase(opts: {
         return { data: next ? [{ source_voucher_series: next }] : [], error: null }
       }
       if (withoutNumber) {
-        return { data: opts.vouchers.filter((voucher) => voucher.source_voucher_number === null && asked.every((keeps) => keeps(voucher))).map(asSelected), error: null }
+        const parts = opts.vouchers.filter((voucher) => voucher.source_voucher_number === null && asked.every((keeps) => keeps(voucher)))
+        opts.partsRead?.push(parts.map(({ id }) => id))
+        return { data: parts.map(asSelected), error: null }
       }
       // Only the number-filtered read returns the voucher rows; the bare
       // count read answers "does this ledger have ANY source refs at all".
@@ -119,20 +118,14 @@ function makeSupabase(opts: {
       withoutNumber ||= column === 'source_voucher_number'
       return chain
     }
-    chain.like = (column: keyof VoucherRow, pattern: string) => {
-      asked.push((row) => like(pattern).test(String(row[column] ?? '')))
-      return chain
-    }
-    chain.or = (either: string) => {
-      eitherText = ['old', 'new'].map((which) => like(new RegExp(`${which}_description\\.like\\."([^"]*)"`).exec(either)![1]))
-      return chain
-    }
     chain.select = (selected: string) => {
       columns = selected
       return chain
     }
-    chain.filter = () => {
-      onlyWithDigit = true
+    chain.filter = (column: string, _operator: string, pattern: string) => {
+      if (column === 'description') asked.push((row) => new RegExp(pattern).test(row.description ?? ''))
+      else if (column === 'old_description') changesOf = ([, before]) => new RegExp(pattern).test(before)
+      else onlyWithDigit = true
       return chain
     }
     chain.gt = (_column: string, value: string) => {
@@ -142,6 +135,7 @@ function makeSupabase(opts: {
     chain.in = (column: string, values: unknown[]) => {
       filteredByNumber ||= column === 'source_voucher_number'
       if (column === 'id') byId = values
+      if (column === 'journal_entry_id') changesOf = ([id]) => values.includes(id)
       asked.push((row) => values.includes(row[column as keyof VoucherRow]))
       return chain
     }
@@ -419,7 +413,7 @@ describe('buildUnderlagPlan', () => {
       const all = [reworded(first, 'Lokalhyra mars'), reworded(second, 'Lokalhyra april', 'Hyra (A32 i filen, daterad 2024-03-14, del 2 av 2)', 'April'),
         reworded(third, third.description!)]
       expect(await shown(all, 'A31.pdf')).toEqual([[['je-1', ['je-2', 'je-3'], 0]]])
-      // One file and a folder of them read the books differently, and say the same.
+      // The same in a folder, where the other vouchers are asked for too.
       const another = { ...first, id: 'another', description: 'Hyra (del 1 av 2)', source_voucher_number: 32 }
       expect(await shown([...all, another], 'A32.pdf')).toEqual([[['another', [], 0]]])
       expect(await shown([...all, another], 'A31.pdf', 'A32.pdf')).toEqual([[['je-1', ['je-2', 'je-3'], 0]], [['another', [], 0]]])
@@ -483,6 +477,23 @@ describe('buildUnderlagPlan', () => {
         expect(plan.rows[0].candidates[0]).not.toHaveProperty('parts_not_found')
       })
 
+    it('reads the parts of the vouchers it asks for only, and finds those of a folder of any size', async () => {
+      const split = Array.from({ length: 120 }, (_, index) => [
+        { ...first, id: `first-${index}`, description: 'Hyra (del 1 av 2)', source_voucher_number: index + 1 },
+        part(`second-${index}`, `A${index + 1}`, '2 av 2'),
+      ])
+      const planned = async (count: number) => {
+        const partsRead: string[][] = []
+        const plan = await buildUnderlagPlan(makeSupabase({ vouchers: split.flat(), byMonthImports: [BATCH], partsRead }), 'company-1',
+          split.slice(0, count).map((_, index) => `A${index + 1}.pdf`), PERIOD_OPEN)
+        return { partsRead, found: plan.rows.map((row) => row.candidates[0].other_parts?.map((other) => other.journal_entry_id)) }
+      }
+      expect(await planned(2)).toEqual({ partsRead: [['second-0', 'second-1']], found: [['second-0'], ['second-1']] })
+      const folder = await planned(120)
+      expect(folder.found).toEqual(split.map(([, second]) => [second.id]))
+      expect(folder.partsRead.map((ids) => ids.length)).toEqual([50, 50, 20])
+    })
+
     it('names the parts of a whole year in the order of their months', async () => {
       const year = Array.from({ length: 11 }, (_, index) => part(`je-${index + 2}`, 'A31', `${index + 2} av 12`))
       const shuffled = [...year].reverse()
@@ -499,7 +510,10 @@ describe('buildUnderlagPlan', () => {
       }
       const plan = ['journal_entries', 'journal_entries', 'fiscal_periods']
       expect(await reads([], 'A31.pdf')).toEqual([...plan, 'sie_imports'])
-      expect(await reads([BATCH], 'A31.pdf')).toEqual([...plan, 'sie_imports', 'journal_entries', 'journal_entry_rattelse_log'])
+      const ofParts = ['sie_imports', 'journal_entries', 'journal_entry_rattelse_log']
+      expect(await reads([BATCH], 'A31.pdf', [first])).toEqual([...plan, ...ofParts])
+      // And what a person has done to the parts that were found.
+      expect(await reads([BATCH], 'A31.pdf')).toEqual([...plan, ...ofParts, 'journal_entry_rattelse_log'])
       // Moved by something that is no SIE import: there is no import to ask.
       expect(await reads([BATCH], 'A31.pdf', [makeVoucher({ id: 'je-1' })])).toEqual(plan)
       expect(await reads([BATCH], 'A99.pdf')).not.toContain('sie_imports')
@@ -725,7 +739,7 @@ describe('underlagHeldElsewhere', () => {
         return opts.entriesError ? { data: null, error: opts.entriesError } : { data: (opts.entries ?? []).map(asSelected), error: null }
       }
       const chain: Record<string, unknown> = {}
-      for (const method of ['eq', 'in', 'not', 'is', 'like', 'or']) {
+      for (const method of ['eq', 'in', 'not', 'is', 'filter']) {
         chain[method] = (...args: unknown[]) => {
           filters.push({ table, method, args })
           if (args[0] === 'link_struck_at') struck = method === 'not'

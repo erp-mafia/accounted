@@ -10,7 +10,8 @@ import { prepareSIEVouchers } from '../sie-import'
 import { SIE_LIMITS } from '../sie-job-contract'
 import { SIEJobValidationError, validateSIEJobInput, type SIEJobOptions } from '../sie-jobs'
 import { getEffectiveOpeningBalances, parseSIEFile } from '../sie-parser'
-import { furtherPartOf, monthVouchersOf, outsideYearRefusal, splitVouchersByMonth, voucherMonthsOf, voucherMonthsTold } from '../sie-voucher-months'
+import { furtherPartOf, furtherPartsPattern, sourceNote } from '@/lib/documents/source-note'
+import { monthVouchersOf, outsideYearRefusal, splitVouchersByMonth, voucherMonthsOf, voucherMonthsTold } from '../sie-voucher-months'
 import type { AccountMapping, ParsedSIEFile } from '../types'
 
 const ACCOUNTS = ['1790', '1930', '3001', '5010']
@@ -395,6 +396,27 @@ describe('a part, read back from what the books say of it', () => {
       [`${text}, ändrad`, 'T'], [`${text} `, 'T'], [text.replace('del 2', 'del 1'), 'T'], [text.replace('del 2', 'del 02'), 'T'],
       ['Hyra (del 2 av 2)', 'T'], ['Hyra (T1 i filen, del 2 av 2)', 'T'], ['Hyra', 'T'],
     ]) expect(furtherPartOf(other, series), other).toBeNull()
+  })
+
+  it('at once, however long a text the file gives', { timeout: 5_000 }, () => {
+    // Read digit by digit from every digit, as many as these take half a minute.
+    const digits = '1'.repeat(200_000)
+    expect(furtherPartOf(`${digits} (T1 i filen, daterad 2026-05-31, del 2 av 2)`, 'T')).toEqual({ number: 1, part: 2, parts: 2 })
+    expect(furtherPartOf(`${digits} i filen, daterad 2026-05-31, del 2 av 2)`, 'T')).toBeNull()
+  })
+
+  it('by the pattern of its own voucher and of no other', () => {
+    const vouchers = ([['T', 1], ['T', 11], ['TR1', 11], ['TR11', 1], ['', 7], ['A(', 3], ['B_', 205], ['C*', 1], ['D|T', 1], ['E.', 1], ['F\\', 1], ['G"', 1], ['H[a', 1]] as const)
+      .map(([series, number]) => ({ series, number }))
+    const texts = vouchers.map((voucher) =>
+      `Hyra (${sourceNote({ ...voucher, numberRepeated: true, byMonth: { fileDate: '2026-05-31', part: 2, parts: 2 } }, '')})`)
+    for (const [index, voucher] of vouchers.entries()) {
+      const pattern = new RegExp(furtherPartsPattern([voucher]))
+      expect(texts.map((text) => pattern.test(text)), voucher.series).toEqual(vouchers.map((_, other) => other === index))
+    }
+    const all = new RegExp(furtherPartsPattern(vouchers))
+    expect(texts.every((text) => all.test(text))).toBe(true)
+    expect(all.test('Hyra (T2 i filen, daterad 2026-05-31, del 2 av 2)')).toBe(false)
   })
 })
 

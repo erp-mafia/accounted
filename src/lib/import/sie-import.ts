@@ -59,7 +59,7 @@ import { fiscalYearName } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { checkPeriodDuration, isFirstFiscalPeriod } from '@/lib/bookkeeping/validate-period-duration'
 import { fiscalYearLockedToCalendar, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
-import { sourceRefText } from '@/lib/documents/filename-voucher-ref'
+import { sourceNote } from '@/lib/documents/source-note'
 import { userFacing } from '@/lib/errors/user-facing'
 import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
@@ -874,38 +874,6 @@ export function sourceVoucherKey(
     sourceSeries: voucher.series && voucher.series.trim() ? voucher.series.trim() : null,
     sourceNumber: !voucher.numberOmitted && !voucher.numberRepeated && Number.isFinite(voucher.number) ? voucher.number : null,
   }
-}
-
-/**
- * What the booked text says of the file's voucher where the entry's number,
- * date or rows no longer do: a repeated number, and a voucher booked by its
- * rows' months (sie-voucher-months.ts). `date` is the entry's. The verifikat
- * search reads it, an append compares it (sie_append_plan), and a voucher's
- * parts are found by it (furtherPartOf): with another wording, a voucher that
- * is already booked would look like a changed one.
- */
-export function sourceNote(
-  { series, number, numberRepeated, byMonth }: Pick<SIEVoucher, 'series' | 'number' | 'numberRepeated' | 'byMonth'>,
-  date: string,
-): string | null {
-  const notes: string[] = []
-  // Said once, by the first note that tells of the file.
-  const inFile = (note: string) => notes.push(notes.some((said) => said.endsWith(' i filen')) ? note : `${note} i filen`)
-  if (numberRepeated) {
-    const inSeries = series?.trim() ?? ''
-    // A part is told from the parts of every other voucher by this alone: TR11-1 is not TR1's 11, nor the second T1 the first.
-    inFile(byMonth ? sourceRefText(inSeries, number) : `${inSeries}${number}`)
-    if (!byMonth || byMonth.repeated) notes.push('numret upprepas')
-  }
-  if (byMonth) {
-    if (byMonth.fileDate !== date) inFile(`daterad ${byMonth.fileDate}`)
-    if (byMonth.parts > 1) notes.push(`del ${byMonth.part} av ${byMonth.parts}`)
-    if (byMonth.keptRows) {
-      const { from, to } = byMonth.keptRows
-      inFile(`rader daterade ${from === to ? from : `${from} till ${to}`}`)
-    }
-  }
-  return notes.length ? notes.join(', ') : null
 }
 
 /**

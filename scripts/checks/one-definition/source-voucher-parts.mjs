@@ -7,5 +7,5 @@ export default {
     // "del 2 av 3" looked for in a booked text, as a pattern or as a LIKE.
     /\bdel (?:1|%|\(?\\d(?:\+|\{[\d,]+\})?\)?) av (?:%|\(?\\d)/,
   ],
-  sanctioned: ['lib/import/sie-voucher-months.ts', 'lib/documents/voucher-ref-resolver.ts'],
+  sanctioned: ['lib/documents/source-note.ts'],
 }

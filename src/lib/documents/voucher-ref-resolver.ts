@@ -24,11 +24,11 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { sourceRefText } from '@/lib/documents/filename-voucher-ref'
+import { furtherPartOf, furtherPartsPattern } from '@/lib/documents/source-note'
 import { dbError } from '@/lib/errors/db-error'
-import { furtherPartOf } from '@/lib/import/sie-voucher-months'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { readInSlices, type SlicedRead } from '@/lib/supabase/read-in-slices'
+import { chunk } from '@/lib/utils'
 
 /** A voucher as written in the source system. */
 export interface SourceVoucherRef {
@@ -367,6 +367,31 @@ export function vouchersById(supabase: SupabaseClient, companyId: string, ids: r
     supabase.from('journal_entries').select(VOUCHER_COLUMNS).eq('company_id', companyId).in('id', slice))
 }
 
+/** The text that each of these verifikat had before anybody changed it, by id. None for one whose text and date nobody has changed. */
+async function textsBeforeChanges(supabase: SupabaseClient, companyId: string, ids: readonly string[]): Promise<Map<string, string>> {
+  const changes = await readInSlices<{ journal_entry_id: string; old_description: string | null }>(ids, async (slice) => ({
+    data: await fetchAllRows(({ from, to }) =>
+      supabase
+        .from('journal_entry_rattelse_log')
+        .select('journal_entry_id, old_description')
+        .eq('company_id', companyId)
+        .eq('rattelse_type', 'metadata')
+        .in('journal_entry_id', slice)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    error: null,
+  }))
+  if (changes.error) throw dbError(changes.error, 'parts of a voucher: change log lookup failed')
+  const texts = new Map<string, string>()
+  for (const { journal_entry_id: id, old_description: text } of changes.data) if (!texts.has(id)) texts.set(id, text ?? '')
+  return texts
+}
+
+/** Vouchers per read of fetchOtherParts, whose names and imports are in the URL. */
+const PARTS_QUERY_CHUNK = 50
+
 /** A voucher's verifikat beside the one that carries its number (fetchOtherParts). */
 export interface OtherParts {
   /** In the order of their months. */
@@ -404,66 +429,62 @@ export async function fetchOtherParts(
   if (imports.error) throw dbError(imports.error, 'parts of a voucher: import lookup failed')
   const byMonth = new Set(imports.data.map(({ id }) => id))
   const firsts = numbered.filter((voucher) => byMonth.has(voucher.import_batch_id!))
-  if (firsts.length === 0) return found
 
-  // One voucher's parts by its number, a folder of files' by one read of every part.
-  const ref = firsts.length === 1 ? `(${escapeLikePattern(sourceRefText(firsts[0].source_voucher_series, firsts[0].source_voucher_number!))} i filen` : ''
-  const years = [...new Set(firsts.map((voucher) => voucher.fiscal_period_id))]
-  const [further, changedTexts] = await Promise.all([
-    readInSlices<VoucherRow>([...byMonth], async (ids) => ({
-      data: await fetchAllRows<VoucherRow>(({ from, to }) =>
+  // By their names: what is read follows from what is asked for, however many vouchers the import split.
+  for (const asked of chunk(firsts, PARTS_QUERY_CHUNK)) {
+    const years = [...new Set(asked.map((voucher) => voucher.fiscal_period_id))]
+    const pattern = furtherPartsPattern(asked.map((voucher) =>
+      ({ series: voucher.source_voucher_series, number: Number(voucher.source_voucher_number) })))
+    const [saying, onceSaying] = await Promise.all([
+      fetchAllRows<VoucherRow>(({ from, to }) =>
         supabase
           .from('journal_entries')
           .select(VOUCHER_COLUMNS)
           .eq('company_id', companyId)
           .in('fiscal_period_id', years)
-          .in('import_batch_id', ids)
+          .in('import_batch_id', [...new Set(asked.map((voucher) => voucher.import_batch_id!))])
           .is('source_voucher_number', null)
           .in('status', ATTACHABLE_STATUSES)
-          .like('description', `%${ref}%, del % av %)`)
+          .filter('description', 'match', pattern)
           .order('id', { ascending: true })
           .range(from, to),
       ),
-      error: null,
-    })),
-    fetchAllRows<{ journal_entry_id: string; old_description: string | null }>(({ from, to }) =>
-      supabase
-        .from('journal_entry_rattelse_log')
-        .select('journal_entry_id, old_description')
-        .eq('company_id', companyId)
-        .or('old_description.like."% i filen, daterad %, del % av %)",new_description.like."% i filen, daterad %, del % av %)"')
-        .order('created_at', { ascending: true })
-        .order('id', { ascending: true })
-        .range(from, to),
-    ),
-  ])
-  if (further.error) throw dbError(further.error, 'parts of a voucher: verifikat lookup failed')
+      fetchAllRows<{ journal_entry_id: string }>(({ from, to }) =>
+        supabase
+          .from('journal_entry_rattelse_log')
+          .select('journal_entry_id')
+          .eq('company_id', companyId)
+          .filter('old_description', 'match', pattern)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+    ])
+    const seen = new Set(saying.map(({ id }) => id))
+    const others = [...new Set(onceSaying.map((change) => change.journal_entry_id))].filter((id) => !seen.has(id))
+    const [reworded, given] = await Promise.all([
+      vouchersById(supabase, companyId, others),
+      textsBeforeChanges(supabase, companyId, [...seen, ...others]),
+    ])
+    if (reworded.error) throw dbError(reworded.error, 'parts of a voucher: reworded verifikat lookup failed')
+    const unnumbered = [...saying, ...reworded.data.filter((row) => row.source_voucher_number === null &&
+      years.includes(row.fiscal_period_id) && ATTACHABLE_STATUSES.includes(row.status ?? ''))]
 
-  // The oldest change read of a verifikat is the first of all, or the one that wrote such a text on it. Either
-  // way the text before it says what the import booked: a part of a voucher, or none.
-  const written = new Map<string, string>()
-  for (const { journal_entry_id: id, old_description: text } of changedTexts) if (!written.has(id)) written.set(id, text ?? '')
-  const saysItStill = new Set(further.data.map(({ id }) => id))
-  const reworded = await vouchersById(supabase, companyId, [...written.keys()].filter((id) => !saysItStill.has(id)))
-  if (reworded.error) throw dbError(reworded.error, 'parts of a voucher: reworded verifikat lookup failed')
-  const unnumbered = [...further.data, ...reworded.data.filter((row) => row.source_voucher_number === null &&
-    years.includes(row.fiscal_period_id) && ATTACHABLE_STATUSES.includes(row.status ?? ''))]
-
-  const voucherKey = (row: VoucherRow, number: number) => JSON.stringify([row.import_batch_id, row.source_voucher_series ?? '', number])
-  const saying = new Map<string, Array<{ row: VoucherRow; part: number; parts: number }>>()
-  for (const row of unnumbered) {
-    const said = furtherPartOf(written.get(row.id) ?? row.description ?? '', row.source_voucher_series ?? '')
-    if (!said) continue
-    const key = voucherKey(row, said.number)
-    saying.set(key, [...(saying.get(key) ?? []), { row, ...said }])
-  }
-  for (const first of firsts) {
-    const said = saying.get(voucherKey(first, Number(first.source_voucher_number))) ?? []
-    // What two verifikat say they are, neither is taken for.
-    const parts = said.filter(({ part }) => said.filter((other) => other.part === part).length === 1).sort((a, b) => a.part - b.part)
-    const booked = Math.max(1, ...said.map((one) => one.parts))
-    const notFound = booked - 1 - parts.length
-    if (parts.length > 0 || notFound > 0) found.set(first.id, { parts: parts.map(({ row }) => row), notFound })
+    const voucherKey = (row: VoucherRow, number: number) => JSON.stringify([row.import_batch_id, row.source_voucher_series ?? '', number])
+    const partsOf = new Map<string, Array<{ row: VoucherRow; part: number; parts: number }>>()
+    for (const row of unnumbered) {
+      const said = furtherPartOf(given.get(row.id) ?? row.description ?? '', row.source_voucher_series ?? '')
+      if (!said) continue
+      const key = voucherKey(row, said.number)
+      partsOf.set(key, [...(partsOf.get(key) ?? []), { row, ...said }])
+    }
+    for (const first of asked) {
+      const said = partsOf.get(voucherKey(first, Number(first.source_voucher_number))) ?? []
+      // What two verifikat say they are, neither is taken for.
+      const parts = said.filter(({ part }) => said.filter((other) => other.part === part).length === 1).sort((a, b) => a.part - b.part)
+      const booked = Math.max(1, ...said.map((one) => one.parts))
+      const notFound = booked - 1 - parts.length
+      if (parts.length > 0 || notFound > 0) found.set(first.id, { parts: parts.map(({ row }) => row), notFound })
+    }
   }
   return found
 }
