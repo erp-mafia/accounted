@@ -37,7 +37,8 @@
  * invoice or receipt is on a verifikat already (bookedInvoicesOf). One of
  * these three questions that cannot be answered, by a read that fails or a
  * dry run that gives no lines, leaves the line as well: nobody is there to
- * notice. The booking's own duplicate guard books on when its reads fail.
+ * notice. So does the booking's own duplicate guard when it cannot be read
+ * (CategorizeOptions.unattended).
  *
  * Undo is the bank line's own Ångra (a storno through the engine; the row
  * goes back to Att bokföra). A booking on the rule's accounts that is

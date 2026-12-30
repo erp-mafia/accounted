@@ -148,6 +148,8 @@ export function jobInput(job: Pick<SIEJob,'manifest' | 'file_hash'>): SIEJobInpu
   const mappings = SIEJobMappingsSchema.safeParse(input.mappings)
   const options = SIEJobOptionsSchema.safeParse(input.options)
   if (!mappings.success || !options.success) throw new SIEJobValidationError('Importens kontokopplingar eller inställningar är ogiltiga.')
+  // checkSIEJob seals it only with vouchers. A job sealed before it did so reads its file whole too.
+  if (!options.data.importTransactions) delete options.data.splitVouchersByMonth
   const checkedMappings = new Map(mappings.data.map(mapping => [mapping.sourceAccount, mapping]))
   // Accepted jobs retain their original checkpoint positions across upgrades.
   // Identical duplicates are safe within a checkpoint; removing them globally

@@ -56,6 +56,7 @@ vi.mock('@/lib/bookkeeping/settlement-account', () => ({ resolveSettlementAccoun
 
 import { matchTransactionBatch, singleSupplierAllocation, type MatchBatchInput } from '../match-batch'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
+import { detectExplainingVoucherSetForTransaction } from '@/lib/invoices/duplicate-payment-detection'
 
 const TX_ID = '11111111-1111-4111-8111-111111111111'
 const SI_A = '22222222-2222-4222-8222-222222222222'
@@ -161,6 +162,24 @@ describe('matchTransactionBatch: a supplier invoice whose payment the books alre
     expect(await matchTransactionBatch(ctx(), TX_ID, one, { dryRun: false })).toMatchObject({ ok: false })
     expect(mockBook).not.toHaveBeenCalled()
     expect(mockCommitBatch).not.toHaveBeenCalled()
+  })
+})
+
+describe('matchTransactionBatch: the already-booked check cannot be read', () => {
+  it('is refused when nobody confirmed the batch, and goes on when a person did', async () => {
+    vi.mocked(detectExplainingVoucherSetForTransaction).mockRejectedValueOnce(new Error('statement timeout'))
+    db.enqueue({ data: TX })
+    expect(await matchTransactionBatch(ctx(), TX_ID, one, { dryRun: true, unattended: true })).toMatchObject({
+      ok: false,
+      code: 'BANK_ROW_READ_FAILED',
+      details: { read: 'duplicate_check' },
+    })
+
+    db = createQueuedMockSupabase()
+    vi.mocked(detectExplainingVoucherSetForTransaction).mockRejectedValueOnce(new Error('statement timeout'))
+    db.enqueue({ data: TX })
+    db.enqueue({ data: INVOICE })
+    expect(await matchTransactionBatch(ctx(), TX_ID, one, { dryRun: true })).toMatchObject({ ok: true })
   })
 })
 

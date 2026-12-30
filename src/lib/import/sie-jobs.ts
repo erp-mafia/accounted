@@ -632,7 +632,7 @@ export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
   }
   const mapped = mappingsToMap(mappings)
   // Sealed only when it books otherwise than without it.
-  const byMonth = options.splitVouchersByMonth === true && voucherMonthsOf(parsed, { mapped }) !== null
+  const byMonth = options.importTransactions && options.splitVouchersByMonth === true && voucherMonthsOf(parsed, { mapped }) !== null
   if (!byMonth) delete options.splitVouchersByMonth
   validateSIEJobInput(content, parsed, mappings, options)
   // Every door passes here (dashboard, onboarding, v1, MCP approval, provider

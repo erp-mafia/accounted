@@ -401,9 +401,9 @@ describe('detectCoveringVoucher', () => {
     expect(zero.queries).toHaveLength(0)
   })
 
-  it('fails open when the linked rows cannot be read: a failed check never blocks a booking', async () => {
+  it('throws when the linked rows cannot be read: unread is not "nothing holds the row"', async () => {
     const { client } = a13Db({}, { failTables: ['transaction_voucher_links'] })
-    expect(await detectCoveringVoucher(client, COMPANY, stripeRow())).toBeNull()
+    await expect(detectCoveringVoucher(client, COMPANY, stripeRow())).rejects.toThrow('could not be read')
   })
 
   it('uses a settlement account the caller already resolved', async () => {

@@ -925,7 +925,7 @@ describe('detectExplainingVoucherSet', () => {
     expect(set?.total).toBe(11500)
   })
 
-  it('fails open (null) when a link lookup resolves with an error instead of throwing', async () => {
+  it('throws when a link lookup resolves with an error', async () => {
     const entries = [leg({ je_id: 'je-1', date: '2026-07-31', debit: 1000 })]
     enqueue({ data: entries.map((r) => r.journal_entry), error: null })
     enqueue({
@@ -937,20 +937,12 @@ describe('detectExplainingVoucherSet', () => {
     // transactions lookup fails: PostgREST resolves, it does not throw.
     enqueue({ data: null, error: { message: 'permission denied' } })
     enqueue({ data: [], error: null })
-    const set = await detectExplainingVoucherSet(supabase as never, {
-      ...baseArgs,
-      transactionAmount: 1000,
-    })
-    expect(set).toBeNull()
+    await expect(detectExplainingVoucherSet(supabase as never, { ...baseArgs, transactionAmount: 1000 })).rejects.toThrow('permission denied')
   })
 
-  it('fails open (null) when the ledger scan throws', async () => {
+  it('throws when the ledger scan fails', async () => {
     enqueue({ data: null, error: { message: 'boom' } })
-    const set = await detectExplainingVoucherSet(supabase as never, {
-      ...baseArgs,
-      transactionAmount: 1000,
-    })
-    expect(set).toBeNull()
+    await expect(detectExplainingVoucherSet(supabase as never, { ...baseArgs, transactionAmount: 1000 })).rejects.toThrow('boom')
   })
 })
 
