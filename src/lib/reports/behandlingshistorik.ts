@@ -2205,6 +2205,11 @@ const GUARD_LABELS: Record<string, { code: string; event: string; check: string 
     event: 'Dubbelbetalningskontroll förbikopplad',
     check: 'möjlig dubbelbetalning av kundfaktura',
   },
+  credit_note_refund_likely_booked: {
+    code: 'invoice.refund_likely_booked_guard_bypassed',
+    event: 'Dubbelbetalningskontroll förbikopplad',
+    check: 'återbetalningen kan redan vara bokförd, kreditfaktura',
+  },
   payment_already_recorded: {
     code: 'payment.already_recorded_guard_bypassed',
     event: 'Dubbelbetalningskontroll förbikopplad',
