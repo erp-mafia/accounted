@@ -29429,7 +29429,7 @@
     "bo_failed": "Could not save the assessment",
     "bo_history": "Earlier assessments",
     "bo_none": "no beneficial owner",
-    "attn_bo_differs": "The share register shows other beneficial owners than those confirmed. Make a new assessment.",
+    "attn_bo_differs": "The share register has changed, or the confirmed beneficial owners do not match it or the latest assessment. Make a new assessment.",
     "attn_bo_first": "The beneficial owners have not been assessed yet. Check the proposal from the share register and confirm.",
     "attn_bo_file": "The beneficial owners changed and must be filed with Bolagsverket without delay.",
     "attn_bo_file_action": "File with Bolagsverket",
