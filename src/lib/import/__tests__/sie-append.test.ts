@@ -207,14 +207,14 @@ describe('planSIEAppend', () => {
       expect(plan.vouchers.map((v) => [v.sourceId, v.verdict])).toEqual([['A1#2', 'possible_duplicate']])
     })
 
-    it('is judged by the whole file when only a part of its vouchers is asked about', async () => {
-      const parsed = parseSIEFile(sie(A1, TWIN))
+    it('is judged by the whole file when only a part of its vouchers is asked about, and the file is read once', async () => {
+      const parsed = parseSIEFile(sie(A1, TWIN, ver('B', '8', '20260304', 'Faktura 8', [['1930', '100.00'], ['3001', '-100.00']])))
       const twin = prepareSIEVouchers(parsed, new Map(ACCOUNTS.map((n) => [n, n])), 'B', 'batch',
         { startOrdinal: 0, accountIds: new Map(ACCOUNTS.map((n) => [n, `id-${n}`])) }).preparedEntries.slice(1)
       const read = vi.fn(async () => numberedVouchersOf(parsed.vouchers))
       const asked = (config: Books) => readSIEAppendVerdicts(books(config), 'company-1', 'period-2026', 'Fortnox', twin, read)
-      expect((await asked({ verdicts: { B7: 'possible_duplicate' }, alike: { B7: [a1] } })).get(1))
-        .toEqual({ sourceOrdinal: 1, verdict: 'new', entryId: null, voucher: null })
+      expect((await asked({ verdicts: { B7: 'possible_duplicate', B8: 'possible_duplicate' }, alike: { B7: [a1], B8: [a1] } }))).toEqual(new Map(
+        [1, 2].map((ordinal) => [ordinal, { sourceOrdinal: ordinal, verdict: 'new', entryId: null, voucher: null }])))
       expect(read).toHaveBeenCalledTimes(1)
       // Nothing to ask the file for.
       expect((await asked({ verdicts: { B7: 'possible_duplicate' } })).get(1)?.verdict).toBe('possible_duplicate')

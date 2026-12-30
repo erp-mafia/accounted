@@ -348,12 +348,13 @@ export async function readSIEAppendVerdicts(
     if (questions.length) askedInParts.set(entry, questions)
   }
   await flush()
+  let file: ReadonlyMap<string, string> | undefined
   for (const [asked, { alikeSources, ...row }] of verdicts) {
     if (!alikeSources) continue
     const number = numbers.get(asked)
-    const held = number === undefined ? undefined : await fileVouchers()
-    const own = held?.get(number!)
-    const others = own !== undefined && alikeSources.every((source) => held!.get(sourceNumberKey(source.series, source.number)) === own)
+    if (number !== undefined) file ??= await fileVouchers()
+    const own = number === undefined ? undefined : file?.get(number)
+    const others = own !== undefined && alikeSources.every((source) => file?.get(sourceNumberKey(source.series, source.number)) === own)
     verdicts.set(asked, others ? { ...row, verdict: 'new', entryId: null, voucher: null } : row)
   }
   for (const [{ sourceOrdinal, sourceNumber }, questions] of askedInParts) {
