@@ -1012,7 +1012,8 @@ describe('POST /api/v1/.../transactions/{id}/categorize duplicate-payment guard 
           amount_ore: -34950,
           via: 'api_force',
         }),
-        actor: { type: 'user', id: 'user-1' },
+        // The key booked over it, for the person who made the key.
+        actor: { type: 'api_key', id: 'user-1', label: 'Unnamed API key' },
       }),
     )
   })

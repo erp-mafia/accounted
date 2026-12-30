@@ -310,11 +310,14 @@ export async function recordAccountingMethodCorrection(
   correction: AccountingMethodCorrection,
   settingsRowId: string | null,
 ): Promise<OperationWarning | null> {
+  const who = actingAuditActor(ctx.userId)
   try {
     const { error } = await createServiceClient()
       .from('audit_log')
       .insert({
-        ...actingAuditActor(ctx.userId),
+        user_id: who.user_id,
+        actor_type: who.actor_type,
+        actor_label: who.actor_label,
         company_id: ctx.companyId,
         action: 'GUARD_BYPASSED',
         table_name: 'company_settings',

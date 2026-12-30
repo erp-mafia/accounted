@@ -4,7 +4,7 @@ export default {
   home: 'src/lib/bookkeeping/acting-actor.ts: actingAuditActor, actingHistoryActor',
   why: "Shared booking code knows only the user id, so each record written there named the person, also when their agent or key had approved.",
   match: [
-    /actor: \{ type: 'user', id: (?:\w+\.)?(?:userId|user\.id) \}/,
+    /\bactor: \{ type: 'user', id: [\w.]+ \}/,
     /user_id: (?:\w+\.)?(?:userId|user\.id), actor_type: 'user'/,
   ],
   sanctioned: ['lib/bookkeeping/acting-actor.ts'],

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { ProcessingHistoryActor } from '@/types'
 
 /**
  * What a bank ledger move asks of the bank rows (crm#1701): a move can put a
@@ -32,6 +33,6 @@ export interface LedgerMoveTwins {
     supabase: SupabaseClient,
     companyId: string,
     plan: LedgerMoveTwinsPlan,
-    record: { actorUserId: string; correlationId: string },
+    record: { actor: ProcessingHistoryActor; correlationId: string },
   ): Promise<number>
 }
