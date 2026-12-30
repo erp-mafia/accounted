@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 /** Why source_voucher_number can be null, for the field and the endpoint docs. */
 export const NO_SOURCE_VOUCHER =
-  'is null when the verifikat has none: it was booked in Accounted (also a storno or rättelse of an imported one), the import added it itself (the opening balance or an adjustment), its file gave it no number or one its series had already used that year, or it was imported before 2026-04-21, when the number was not kept yet.'
+  'is null when the verifikat has none: it was booked in Accounted (also a storno or rättelse of an imported one), the import added it itself (the opening balance or an adjustment), its file gave it no number or one its series had already used that year, it is a later part of a voucher its import split by month, or it was imported before 2026-04-21, when the number was not kept yet.'
 
 /**
  * The series and number a verifikat had in the system it was imported from

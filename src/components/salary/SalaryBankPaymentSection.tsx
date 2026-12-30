@@ -125,7 +125,7 @@ export function hasPaymentToMakeAgain({
 export interface SalariesNotPaidOut {
   /** To pay again: the payment ended without paying. */
   unpaid: PaymentOrder[]
-  /** To cancel under Betalningar first: the bank holds them unsigned, in a signing that stopped. */
+  /** The bank holds them unsigned, in a signing that stopped: they go back to be signed by themselves, or are cancelled under Betalningar first. */
   stopped: PaymentOrder[]
 }
 

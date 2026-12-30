@@ -35,8 +35,9 @@ beforeEach(() => {
  * System seeds mirror supabase/migrations/20260519100000_skattekonto_rules.sql
  * plus the follow-up corrections 20260817120100 (EF preliminärskatt 2012 ->
  * 2013), 20260819200100 (requires_employer on the 'avdragen skatt' rule),
- * 20261018132300 (the rot/rut kvittning rule ahead of utbetalning) and
- * 20261027190100 (the penalty rule ahead of the tax rules, with 'förs.avgift').
+ * 20261018132300 (the rot/rut kvittning rule ahead of utbetalning),
+ * 20261027190100 (the penalty rule ahead of the tax rules, with 'förs.avgift')
+ * and 20261120002600 (slutlig skatt).
  * Kept in lockstep, in the database's priority order, so the resolver behaves
  * identically against mock and real DB.
  */
@@ -88,6 +89,12 @@ const SEED_RULES = [
     amount_min: null, amount_max: null, company_type: 'all',
     counter_account: '2650', counter_account_ef: null,
     label: 'Redovisningskonto för moms', active: true, requires_employer: false,
+  },
+  {
+    id: 'sys-10', priority: 20, pattern: 'slutlig skatt',
+    amount_min: null, amount_max: null, company_type: 'all',
+    counter_account: '2512', counter_account_ef: '2013',
+    label: 'Slutlig skatt', active: true, requires_employer: false,
   },
   {
     id: 'sys-8', priority: 30, pattern: 'kostnadsränta',
@@ -1141,6 +1148,198 @@ describe('guessCounterAccount: preliminärskatt follows the account the company 
   })
 })
 
+// The seed books "Slutlig skatt" on 2512, to clear the year's tax the bokslut
+// booked there. A company whose bokslut books it on 2510 (D 8910 / K 2510, as
+// many other systems do) then got 2512 in debit and 2510 left in credit by
+// the same tax, right only in sum. The seed's 2512 now gives way to 2510 when
+// the books say the year's tax sits there, and only there.
+describe("guessCounterAccount: slutlig skatt clears the account the year's tax was booked on", () => {
+  // Debit minus credit on 2512 on the event date: nothing there unless a test says so.
+  beforeEach(() => sumAccountBalanceMock.mockResolvedValue(0))
+
+  const verifikat = (
+    entryDate: string,
+    description: string,
+    lines: Array<[account: string, debit: number, credit: number]>,
+    extra: Partial<{ id: string; source_type: string; reverses_id: string }> = {},
+  ) => ({
+    id: extra.id ?? `je-${entryDate}-${lines.map(([account]) => account).join('-')}`,
+    voucher_series: 'A',
+    voucher_number: 1,
+    entry_date: entryDate,
+    description,
+    status: 'posted',
+    source_type: extra.source_type ?? 'import',
+    source_id: null,
+    reverses_id: extra.reverses_id ?? null,
+    correction_of_id: null,
+    lines: lines.map(([account_number, debit_amount, credit_amount], i) => ({
+      id: `line-${entryDate}-${account_number}-${i}`,
+      account_number,
+      debit_amount,
+      credit_amount,
+    })),
+  })
+  const yearTax = (entryDate: string, account: string, amount = 40000, taxAccount = '8910') =>
+    verifikat(entryDate, 'Årets skattekostnad', [
+      [taxAccount, amount, 0],
+      [account, 0, amount],
+    ])
+  const guess = (supabase: unknown, date = '2026-03-12', entityType: 'aktiebolag' | 'enskild_firma' = 'aktiebolag') =>
+    guessCounterAccount(supabase as SupabaseClient, 'company-1', 'Slutlig skatt', entityType, -45000, false, date)
+  const guessWith = async (entries: unknown[], date?: string) => {
+    const { supabase, enqueue } = makeSupabase()
+    enqueue({ data: SEED_RULES })
+    enqueue({ data: entries }) // get_entries_with_account_lines
+    return (await guess(supabase, date))?.account
+  }
+
+  it("clears 2510 when the bokslut booked the year's tax there (regression)", async () => {
+    const { supabase, enqueue } = makeSupabase()
+    enqueue({ data: SEED_RULES })
+    enqueue({ data: [yearTax('2024-12-31', '2510'), yearTax('2025-12-31', '2510', 30000)] })
+
+    expect(await guess(supabase)).toEqual({ account: '2510', label: 'Slutlig skatt' })
+  })
+
+  it("keeps 2512 when the bokslut booked the year's tax there, or nothing says where", async () => {
+    expect(await guessWith([yearTax('2024-12-31', '2512')])).toBe('2512')
+    expect(await guessWith([])).toBe('2512')
+    // Preliminärskatt and an earlier slutlig skatt on 2510 are not the year's tax.
+    expect(
+      await guessWith([
+        verifikat('2025-03-12', 'Slutlig skatt', [
+          ['2510', 40000, 0],
+          ['1630', 0, 40000],
+        ]),
+        verifikat('2025-11-12', 'Debiterad preliminärskatt', [
+          ['2510', 1571, 0],
+          ['1630', 0, 1571],
+        ]),
+      ]),
+    ).toBe('2512')
+  })
+
+  // The row does not say which year it closes: books that use both accounts give no single answer.
+  it('keeps 2512 when the year\'s tax was booked on both accounts in the lookback', async () => {
+    expect(await guessWith([yearTax('2024-12-31', '2510'), yearTax('2025-12-31', '2512')])).toBe('2512')
+    expect(await guessWith([yearTax('2024-12-31', '2512'), yearTax('2025-12-31', '2510')])).toBe('2512')
+    // One year split over both, and one netted against the F-skatt in the same verifikat.
+    for (const lines of [
+      [['8910', 40000, 0], ['2510', 0, 10000], ['2512', 0, 30000]],
+      [['8910', 40000, 0], ['2512', 0, 40000], ['2512', 45000, 0], ['2518', 0, 45000]],
+    ] as Array<Array<[string, number, number]>>) {
+      expect(await guessWith([verifikat('2024-12-31', 'Årets skattekostnad', lines), yearTax('2025-12-31', '2510')])).toBe('2512')
+    }
+  })
+
+  // An ingående balans or an omföring puts tax on 2512 without debiting 8910.
+  it('keeps 2512 while 2512 itself holds a tax to clear, or its balance cannot be read', async () => {
+    const onlyOn2510 = [yearTax('2025-12-31', '2510')]
+    sumAccountBalanceMock.mockResolvedValue(-40000)
+    expect(await guessWith(onlyOn2510)).toBe('2512')
+    sumAccountBalanceMock.mockResolvedValue(null)
+    expect(await guessWith(onlyOn2510)).toBe('2512')
+    // Left in debit by an earlier charge that cleared the wrong account.
+    sumAccountBalanceMock.mockResolvedValue(38000)
+    expect(await guessWith(onlyOn2510)).toBe('2510')
+  })
+
+  it("reads an underkonto of 8910 as the year's tax, and not the tax of an earlier year", async () => {
+    expect(await guessWith([yearTax('2024-12-31', '2510', 40000, '8911')])).toBe('2510')
+    expect(await guessWith([yearTax('2024-12-31', '2510', 40000, '8920')])).toBe('2512')
+  })
+
+  it('passes over a tax booking that was cancelled, and one that lowers the tax', async () => {
+    // Booked on 2510, taken back by a storno, and booked again on 2512.
+    expect(
+      await guessWith([
+        { ...yearTax('2024-12-31', '2510'), id: 'je-wrong' },
+        verifikat(
+          '2024-12-31',
+          'Storno',
+          [
+            ['8910', 0, 40000],
+            ['2510', 40000, 0],
+          ],
+          { id: 'je-storno', source_type: 'storno', reverses_id: 'je-wrong' },
+        ),
+        yearTax('2024-12-31', '2512'),
+      ]),
+    ).toBe('2512')
+    expect(
+      await guessWith([
+        verifikat('2024-12-30', 'Justerad skatt', [
+          ['2512', 500, 0],
+          ['8910', 0, 500],
+        ]),
+        yearTax('2024-12-31', '2510'),
+      ]),
+    ).toBe('2510')
+  })
+
+  it('keeps 2512 when the read fails or the database has no such call', async () => {
+    for (const failure of [
+      { error: { message: 'timeout' } },
+      { error: { code: 'PGRST202', message: 'Could not find the function' } },
+    ]) {
+      const { supabase, enqueue } = makeSupabase()
+      enqueue({ data: SEED_RULES })
+      enqueue(failure)
+
+      expect((await guess(supabase))?.account).toBe('2512')
+    }
+  })
+
+  it("keeps a company's own rule and an enskild firma's 2013: nothing is read", async () => {
+    const seed = SEED_RULES.find((r) => r.pattern === 'slutlig skatt')!
+    const own = makeSupabase()
+    own.enqueue({ data: [{ ...seed, id: 'own-1', company_id: 'company-1', priority: 5 }, ...SEED_RULES] })
+    own.enqueue({ data: [yearTax('2024-12-31', '2510')] })
+    expect((await guess(own.supabase))?.account).toBe('2512')
+    expect(own.supabase.rpc).not.toHaveBeenCalled()
+
+    const ef = makeSupabase()
+    ef.enqueue({ data: SEED_RULES })
+    ef.enqueue({ data: [yearTax('2024-12-31', '2510')] })
+    expect((await guess(ef.supabase, '2026-03-12', 'enskild_firma'))?.account).toBe('2013')
+    expect(ef.supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('shows both rows of the slutskattebesked on 2510 in the list', async () => {
+    const { supabase } = createTableMockSupabase({
+      skattekonto_rules: { data: SEED_RULES },
+      company_settings: { data: { entity_type: 'aktiebolag', employer_registered: true } },
+      'rpc:get_entries_with_account_lines': {
+        data: [
+          yearTax('2024-12-31', '2510'),
+          verifikat('2025-03-12', 'Debiterad preliminärskatt', [
+            ['2510', 1571, 0],
+            ['1630', 0, 1571],
+          ]),
+        ],
+      },
+    })
+
+    const rows = await attachBookingSuggestions(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      [
+        ['Slutlig skatt', -45000],
+        ['Tillgodoförd debiterad preliminärskatt', 45000],
+      ].map(([transaktionstext, belopp]) => ({
+        transaktionstext: transaktionstext as string,
+        belopp_skatteverket: belopp as number,
+        journal_entry_id: null,
+        status: 'booked',
+        transaktionsdatum: '2026-03-12',
+      })),
+    )
+
+    expect(rows.map((r) => r.booking_suggestion?.account)).toEqual(['2510', '2510'])
+  })
+})
+
 // One resolver behind every door (resolveCounterAccount): the single-event
 // guess and the list's suggestion must name the same account for the same
 // event, rules and company, including the employer gate, the primary-SEK
@@ -1159,6 +1358,8 @@ describe('one counter-account resolver: guess and suggestion agree', () => {
     { name: 'interest income', text: 'Intäktsränta', belopp: 12, entityType: 'aktiebolag', expected: '8314' },
     { name: 'EF preliminärskatt', text: 'Debiterad preliminärskatt', belopp: -900, entityType: 'enskild_firma', expected: '2013' },
     { name: 'AB preliminärskatt', text: 'Debiterad preliminärskatt', belopp: -900, entityType: 'aktiebolag', expected: '2518' },
+    { name: 'AB slutlig skatt', text: 'Slutlig skatt', belopp: -45000, entityType: 'aktiebolag', expected: '2512' },
+    { name: 'EF slutlig skatt', text: 'Slutlig skatt', belopp: -45000, entityType: 'enskild_firma', expected: '2013' },
     { name: 'EF A-skatt without employer (gated)', text: 'Avdragen skatt', belopp: -500, entityType: 'enskild_firma', expected: null },
     { name: 'EF A-skatt as employer', text: 'Avdragen skatt', belopp: -500, entityType: 'enskild_firma', employer: true, expected: '2710' },
     { name: 'payout to the primary SEK account', text: 'Utbetalning', belopp: 3000, entityType: 'aktiebolag', expected: '1931' },

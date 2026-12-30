@@ -331,8 +331,8 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     // before a webshop order's VAT number goes on a customer. Code only.
     uses: ['deadlines', 'parties', 'payments', 'transactions', 'vat', 'webshop'],
     libFolders: ['invoices', 'customers', 'articles', 'sales-orders', 'customer-loss'],
-    operationPrefixes: ['invoices', 'peppol', 'customers', 'articles', 'recurring-invoice-schedules'],
-    v1Segments: ['invoices', 'customers', 'articles', 'peppol', 'setoffs', 'recurring-invoice-schedules'],
+    operationPrefixes: ['invoices', 'invoice-designs', 'peppol', 'customers', 'articles', 'recurring-invoice-schedules'],
+    v1Segments: ['invoices', 'invoice-designs', 'customers', 'articles', 'peppol', 'setoffs', 'recurring-invoice-schedules'],
     jurisdictions: SE,
   },
   {

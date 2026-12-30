@@ -39,10 +39,12 @@ import {
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import {
   CreateInvoiceItemSchema,
+  InvoiceDesignIdSchema,
   InvoiceQrModeSchema,
   InvoiceVatOverrideShape,
   OwnDeductionAmountSchema,
 } from '@/lib/api/schemas'
+import { isCompanyInvoiceDesign } from '@/lib/invoices/invoice-designs'
 import { storedVatOverride, type InvoiceVatTreatmentOverride } from '@/lib/invoices/invoice-vat-override'
 import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
 import { buildInvoiceWriteData, type InvoiceWriteItemInput } from '@/lib/invoices/build-invoice-write'
@@ -96,6 +98,7 @@ const V1PatchDraftInvoiceSchema = z.object({
   // The one payment QR code this invoice prints, overriding the company's
   // invoice_qr_mode; null = back to the company default.
   qr_mode: InvoiceQrModeSchema.nullable().optional(),
+  invoice_design_id: InvoiceDesignIdSchema.optional(),
   // Per-invoice VAT treatment (#2906), same fields and rules as POST
   // /invoices. A pair: sending either replaces both; omitting both keeps the
   // draft's. Changing it re-decides the VAT of the current lines (rebuilt
@@ -456,6 +459,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       'delivery_address',
       'default_dimensions',
       'qr_mode',
+      'invoice_design_id',
     ] as const) {
       if (body[key] !== undefined) updateData[key] = body[key]
     }
@@ -494,6 +498,9 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
         requestId: ctx.requestId,
         details: { resource: 'invoice' },
       })
+    }
+    if (!(await isCompanyInvoiceDesign(ctx.supabase, ctx.companyId!, body.invoice_design_id))) {
+      return v1ErrorResponseFromCode('INVOICE_DESIGN_NOT_FOUND', ctx.log, { requestId: ctx.requestId })
     }
     // Payee choice (null = back to the per-currency default): validated
     // against the company's payee accounts for the invoice's own currency.
