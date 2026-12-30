@@ -21047,6 +21047,8 @@
     "status_on_salary_run": "Paid with the salary {date}",
     "status_in_bank_payment": "To be paid through the bank {date}",
     "status_bank_paid_unbooked": "Paid through the bank {date}, not booked",
+    "status_verifikat_reversed": "Its verifikat is reversed, remove the claim",
+    "status_verifikat_missing": "No verifikat, remove the claim",
     "release_action": "Release",
     "release_title": "Release the claims from the bank payment?",
     "release_help": "The bank has paid {count, plural, one {# claim} other {# claims}} to {name} ({date}), but the debit has not been booked against them. Once released, you record the payout yourself, for example from the bank row. Release only after checking the payment in the bank.",

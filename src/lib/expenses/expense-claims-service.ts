@@ -42,7 +42,7 @@ import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import type { StandingClaimEntry } from '@/lib/operations/standing-claim-entry'
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import type { PayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
-import { readLiveBankPaymentsForClaims, withExpenseClaimPayoutState, type ExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
+import { CLAIM_VERIFIKAT_EMBED, readLiveBankPaymentsForClaims, withExpenseClaimPayoutState, type ExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { roundOre, sumOre } from '@/lib/money'
@@ -884,7 +884,7 @@ export async function listExpenseClaims(
   const claims = await fetchAllRows<ExpenseClaimRow>(({ from, to }) => {
     let query = supabase
       .from('expense_claims')
-      .select('*, document:document_attachments(id, file_name), batch:expense_payout_batches(id, payout_date, journal_entry_id)')
+      .select(`*, document:document_attachments(id, file_name), batch:expense_payout_batches(id, payout_date, journal_entry_id), ${CLAIM_VERIFIKAT_EMBED}`)
       .eq('company_id', companyId)
       .order('expense_date', { ascending: false })
       .order('created_at', { ascending: false })

@@ -45,7 +45,8 @@ import { bankRowRefusalCode, decideBankRowRebooking, type GatedBankRow } from '@
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import {
   bankPaymentLetsBankRowPay,
-  claimVerifikatReversed,
+  CLAIM_VERIFIKAT_EMBED,
+  readClaimsWithoutDebt,
   readLiveBankPaymentsForClaims,
   readPayslipLinesForClaims,
   withExpenseClaimPayoutState,
@@ -598,7 +599,7 @@ export interface ExpensePayoutInput {
 
 /**
  * Read-only mirror of create_expense_payout_batch's checks, in its order:
- * each claim registered, its own verifikat not reversed, not on a payslip, one
+ * each claim registered, its own verifikat posted, not on a payslip, one
  * claimant, all found; the transfer (bank-line mode) equal to the total; an
  * open, unlocked year; the accounts active in the chart.
  */
@@ -616,7 +617,7 @@ async function previewPayout(
 
   const { data: claimRows, error } = await supabase
     .from('expense_claims')
-    .select('id, status, employee_id, claimant_name, liability_account, amount_sek, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
+    .select(`id, status, employee_id, claimant_name, liability_account, amount_sek, journal_entry_id, ${CLAIM_VERIFIKAT_EMBED}`)
     .eq('company_id', companyId)
     .in('id', claimIds)
   if (error) return failed(error)
@@ -631,8 +632,9 @@ async function previewPayout(
 
   const notOpen = claims.find((c) => c.status !== 'registered')
   if (notOpen) return { ok: false, code: 'EXPENSE_PAYOUT_ALREADY_PAID', details: { claim_id: notOpen.id } }
-  const reversed = claims.find(claimVerifikatReversed)
-  if (reversed) return { ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND', details: { claim_id: reversed.id } }
+  const withoutDebt = await readClaimsWithoutDebt(supabase, companyId, claims)
+  const notOwed = claims.find((c) => withoutDebt.has(c.id))
+  if (notOwed) return { ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND', details: { claim_id: notOwed.id } }
 
   const payslipLines = await readPayslipLinesForClaims(supabase, companyId, claimIds)
   const onPayslip = claimIds.find((id) => payslipLines.has(id))

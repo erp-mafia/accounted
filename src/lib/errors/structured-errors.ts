@@ -3033,8 +3033,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   EXPENSE_PAYOUT_CLAIMS_NOT_FOUND: {
     httpStatus: 404,
-    message_sv: 'Något av utläggen hittades inte, eller så är verifikationen som bokför det återförd. Är den återförd finns inget att betala: ta bort utlägget under Utlägg.',
-    message_en: 'One or more of the expense claims were not found, or the entry that books it is reversed. If it is reversed, nothing is owed: remove the claim under Expenses.',
+    message_sv: 'Något av utläggen hittades inte, eller så är verifikationen som bokför det återförd eller borttagen. Då finns ingen bokförd skuld att betala: ta bort utlägget under Utlägg.',
+    message_en: 'One or more of the expense claims were not found, or the entry that books it is reversed or gone. Then no debt is booked for it: remove the claim under Expenses.',
   },
   EXPENSE_PAYOUT_ALREADY_PAID: {
     httpStatus: 409,

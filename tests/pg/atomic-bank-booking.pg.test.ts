@@ -150,7 +150,7 @@ describe('atomic bank booking source and settlement', () => {
     await client.query('SAVEPOINT invalid_account')
     await expect(book(mode, client, '1930')).rejects.toMatchObject({ code: 'PT409', message: 'BANK_BOOKING_SETTLEMENT_CHANGED' })
     await client.query('ROLLBACK TO SAVEPOINT invalid_account')
-    expect((await client.query('SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1', [owner.companyId])).rows[0].n).toBe(0)
+    expect((await client.query("SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1 AND source_type <> 'expense_claim'", [owner.companyId])).rows[0].n).toBe(0)
     expect((await client.query('SELECT count(*)::int AS n FROM voucher_sequences WHERE company_id = $1', [owner.companyId])).rows[0].n).toBe(0)
     expect((await client.query('SELECT status, payout_batch_id FROM expense_claims WHERE id = $1', [claimId])).rows[0]).toEqual({ status: 'registered', payout_batch_id: null })
     expect((await client.query('SELECT journal_entry_id FROM transactions WHERE id = $1', [txId])).rows[0].journal_entry_id).toBeNull()
@@ -332,7 +332,7 @@ describe('atomic bank booking and promotion races', () => {
       } else {
         await expect(pending).rejects.toMatchObject({ code: 'PT409' })
         await other.query('ROLLBACK')
-        expect((await client.query('SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1', [owner.companyId])).rows[0].n).toBe(0)
+        expect((await client.query("SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1 AND source_type <> 'expense_claim'", [owner.companyId])).rows[0].n).toBe(0)
       }
       expect((await client.query('SELECT cash_account_id FROM transactions WHERE id = $1', [txId])).rows[0].cash_account_id).toBe(keeperId)
     } finally {

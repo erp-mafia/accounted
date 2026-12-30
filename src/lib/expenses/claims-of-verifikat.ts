@@ -3,17 +3,17 @@
  * supplier invoice somebody paid with their own money reads beside "Betald
  * privat" (lib/supplier-invoices/payment-facts.ts).
  *
- * Owed as every payout list asks it: registered, on no payslip and in no bank
+ * Owed as every payout list asks it: registered and booked, on no payslip and in no bank
  * payment (lib/salary/expense-claim-payout-state.ts), and a debt to a person
  * at all (groupExpenseClaimsByPerson leaves out an enskild firma owner's egen
  * insättning).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
-import { withExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
+import { CLAIM_VERIFIKAT_EMBED, withExpenseClaimPayoutState, type WithClaimVerifikat } from '@/lib/salary/expense-claim-payout-state'
 import { groupExpenseClaimsByPerson, type ExpenseClaimRowForGrouping } from './expense-payout-candidates'
 
-type ClaimRow = ExpenseClaimRowForGrouping & { status: string; journal_entry_id: string | null }
+type ClaimRow = ExpenseClaimRowForGrouping & WithClaimVerifikat & { status: string; journal_entry_id: string | null }
 
 /** By verifikat id, who the claim it registered is still owed to. Throws on a failed read. */
 export async function owedClaimsByVerifikat(
@@ -26,7 +26,7 @@ export async function owedClaimsByVerifikat(
   const { data, error } = await readInSlices<ClaimRow>(journalEntryIds, (ids) =>
     supabase
       .from('expense_claims')
-      .select('id, status, employee_id, claimant_name, liability_account, amount_sek, expense_date, journal_entry_id')
+      .select(`id, status, employee_id, claimant_name, liability_account, amount_sek, expense_date, journal_entry_id, ${CLAIM_VERIFIKAT_EMBED}`)
       .eq('company_id', companyId)
       .eq('status', 'registered')
       .in('journal_entry_id', ids),
