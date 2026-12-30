@@ -30,6 +30,7 @@ import { useProposalTitle } from '@/components/pending-operations/proposal-title
 import { headlineAmount, periodStatusOf } from '@/components/pending-operations/review-model'
 import { signingUrlOf } from '@/components/pending-operations/SigningStep'
 import { afterCommitAnswer, bulkSendPartialToast } from '@/components/pending-operations/approval-outcome'
+import { opensPaymentSigning, paymentsToSignOf } from '@/components/pending-operations/payments-to-sign'
 import { operationLabel, singleActionWarning } from '@/components/pending-operations/vocabulary'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import { useAttribution } from '@/lib/attribution/use-attribution'
@@ -83,7 +84,8 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
   const locked = period !== null && period.status !== 'open'
   const batchType = op ? dailyBatchTypeOf(op.operation_type) : null
 
-  async function approve() {
+  // `approveOnly`: Godkänn utan att signera, for bank payments somebody else signs.
+  async function approve({ approveOnly = false }: { approveOnly?: boolean } = {}) {
     if (!op) return
     ctx.setApproving(op.id, true)
     ctx.setApprovalFailure(op.id, null)
@@ -114,11 +116,13 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
         return
       }
       // The row leaving the list is the confirmation. A batch send that left drafts unsent says
-      // which; a filing that still needs a BankID signature opens the signing dialog.
+      // which; a filing or a bank payment that still needs a BankID signature opens its signing.
       const partial = bulkSendPartialToast(op, json.data, t)
       if (partial) toast(partial)
       const signingUrl = signingUrlOf(json.data)
       if (signingUrl) ctx.promptSigning({ title: titleOf(op), url: signingUrl })
+      const payments = paymentsToSignOf(op.operation_type, json.data)
+      if (payments) ctx.signPayments({ title: titleOf(op), ...payments, approveOnly })
       await ctx.handled('proposal')
     } catch {
       ctx.setApprovalFailure(op.id, { kind: 'network', message: tInbox('approve_no_answer') })
@@ -163,12 +167,14 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
     if (await reject({ rejection_category: 'other', rejection_reason: tInbox('do_it_myself_reason') })) router.push(ownWork)
   }
 
+  // The approval of bank payments goes on to their BankID: the button says both.
+  const signs = op !== null && opensPaymentSigning(op.operation_type)
   const primary: ReviewPrimary | null = op
     ? batchType
       ? { label: tInbox('review_batch'), onClick: () => router.push(`/pending?${BATCH_REVIEW_QUERY}=${batchType}`) }
       : {
           // Named for what it does: the amount it approves, where it has one.
-          label: amountLabel ? tInbox('approve_amount', { amount: amountLabel }) : t('approve'),
+          label: signs ? t('approve_and_sign') : amountLabel ? tInbox('approve_amount', { amount: amountLabel }) : t('approve'),
           onClick: () => void approve(),
           disabled: busy || locked,
           title: locked ? t('period_locked_short') : undefined,
@@ -255,6 +261,11 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
         )}
         {!rejecting && (
           <StageLinks>
+            {signs && ctx.canWrite && (
+              <StageLink onClick={() => void approve({ approveOnly: true })} disabled={busy || locked || gate.blocked}>
+                {t('approve_without_signing')}
+              </StageLink>
+            )}
             {ownWork && ctx.canWrite && (
               <StageLink onClick={() => void doItMyself()} disabled={busy}>
                 {tInbox('do_it_myself')}

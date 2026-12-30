@@ -60,7 +60,8 @@ describe('readSkattekontoPaymentsTowards', () => {
 
     const found = await readSkattekontoPaymentsTowards(supabase as unknown as SupabaseClient, 'company-1', '2026-12-14')
 
-    expect(found.map((o) => o.id)).toEqual(['order-executed-2026-12-11', 'order-accepted-2026-12-14'])
+    expect(found.payments.map((o) => o.id)).toEqual(['order-executed-2026-12-11', 'order-accepted-2026-12-14'])
+    expect(found.waiting.map((o) => o.id)).toEqual(['order-draft-2026-12-11'])
     // The signing is read with the order, as Hem's cover rule reads it.
     expect(findCalls('payment_orders', 'select')).toEqual([
       [expect.stringContaining('signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)')],
@@ -77,11 +78,14 @@ describe('readSkattekontoPaymentsTowards', () => {
     ])
   })
 
-  it('answers nothing for a draft or an approved order nobody claimed for signing', async () => {
+  it('tells a draft or an approved order nobody claimed for signing apart: it waits for a person', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: [order('draft', '2026-12-11', null), order('approved', '2026-12-11', null)] })
+    enqueue({ data: [order('approved', '2026-12-14', null), order('draft', '2026-12-11', null)] })
 
-    expect(await readSkattekontoPaymentsTowards(supabase as unknown as SupabaseClient, 'company-1', '2026-12-14')).toEqual([])
+    const { payments, waiting } = await readSkattekontoPaymentsTowards(supabase as unknown as SupabaseClient, 'company-1', '2026-12-14')
+
+    expect(payments).toEqual([])
+    expect(waiting.map((o) => o.id)).toEqual(['order-draft-2026-12-11', 'order-approved-2026-12-14'])
   })
 
   it('keeps an order that reached the bank unsigned: it is shown, though it pays nothing', async () => {
@@ -90,8 +94,9 @@ describe('readSkattekontoPaymentsTowards', () => {
 
     const found = await readSkattekontoPaymentsTowards(supabase as unknown as SupabaseClient, 'company-1', '2026-12-14')
 
-    expect(found.map((o) => o.status)).toEqual(['submitted'])
-    expect(isSkattekontoPaymentSigned(found[0], NOW)).toBe(false)
+    expect(found.payments.map((o) => o.status)).toEqual(['submitted'])
+    expect(found.waiting).toEqual([])
+    expect(isSkattekontoPaymentSigned(found.payments[0], NOW)).toBe(false)
   })
 })
 

@@ -6,6 +6,7 @@ import type { NextStepRow } from '@/lib/worklist/next-step-list'
 import type { NextStepRowsRead } from '@/components/bookkeeping/use-next-step-rows'
 import type { FocusActions } from '@/components/inkorg/use-focus-actions'
 import type { SigningPrompt } from '@/components/pending-operations/approval-outcome'
+import type { PaymentSigningRequest } from '@/components/payments/payment-signing-step'
 import type { ApprovalFailure, ApprovalResults } from '@/components/pending-operations/approval-results'
 import type { RowActions } from './use-row-actions'
 
@@ -34,6 +35,8 @@ export interface StageContext {
   skip: () => void
   /** A filing approved that is filed only once it is signed with BankID: the page's signing dialog, which outlives the row. */
   promptSigning: (prompt: SigningPrompt) => void
+  /** Bank payments approved, to sign with BankID right after: the page's dialog, for the same reason. */
+  signPayments: (request: PaymentSigningRequest) => void
   /** Why approvals did not go through, per proposal, which the list says under the row. */
   approvalResults: ApprovalResults
   /** A proposal's approval was refused, or (null) is asked again: the page holds it, as the stage is gone once the person steps on. */

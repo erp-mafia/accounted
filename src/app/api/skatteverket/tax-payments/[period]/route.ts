@@ -47,6 +47,14 @@ import { resolveSkattekontoDueDate } from '@/lib/payments/orders/skattekonto-sou
  * beside the button it keeps. null when there is none, when the period is
  * marked paid or may not be paid, and when the payments cannot be read: it
  * only informs, so a failed read never takes the panel down.
+ *
+ * `waiting_payment` is the declaration's own payment prepared on those days
+ * and not signed yet (a draft, or approved): the panel offers to sign it
+ * instead of making the payment again. Its amount is the declaration's, or
+ * the sum of everything declared due that day with it, as for
+ * `pays_declaration`; an unsigned payment of any other amount is another
+ * declaration's, and Betala via banken adds this one to it. null when there
+ * is none, and once a payment pays the declaration.
  */
 export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
   'tax_payment.status',
@@ -113,28 +121,49 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
     signed: boolean
     pays_declaration: boolean
   } | null = null
+  let waitingPayment: {
+    payment_order_id: string
+    status: string
+    amount: number
+    requested_execution_date: string
+  } | null = null
   if (!payment.tax_paid_at && !periodConflict && paymentDueDate) {
     try {
-      const orders = await readSkattekontoPaymentsTowards(supabase, companyId, paymentDueDate)
-      if (orders.length > 0) {
-        const amountOf = (order: { amount: number | string }) => roundOre(Number(order.amount))
-        const declared = roundOre(Number(payment.total_tax) + Number(payment.total_avgifter))
-        const nowMs = Date.now()
-        let paying = orders.find((order) => skattekontoPaymentPaysDeclaration(order, declared, nowMs))
-        // A larger signed payment pays it only as the sum of everything
-        // declared due that day with this AGI in it (Betala allt som
-        // förfaller, or the AGI added to the day's open moms payment); any
-        // other amount may be another declaration's alone.
-        if (!paying && orders.some((order) => isSkattekontoPaymentSigned(order, nowMs) && amountOf(order) > declared)) {
-          try {
-            const day = await resolveSkattekontoDueDate(supabase, companyId, paymentDueDate, todayIsoStockholm())
-            if (day.ok && day.combined.components.some((part) => part.source === 'agi' && part.period === period)) {
-              paying = orders.find((order) => skattekontoPaymentPaysDeclaration(order, day.combined.total, nowMs))
-            }
-          } catch (error) {
-            log.warn('skattekonto due day read failed', { error })
+      const { payments: orders, waiting } = await readSkattekontoPaymentsTowards(supabase, companyId, paymentDueDate)
+      const amountOf = (order: { amount: number | string }) => roundOre(Number(order.amount))
+      const declared = roundOre(Number(payment.total_tax) + Number(payment.total_avgifter))
+      const nowMs = Date.now()
+      const waitingFor = (amount: number) => (amount > 0 ? waiting.find((order) => amountOf(order) === amount) : undefined)
+      let paying = orders.find((order) => skattekontoPaymentPaysDeclaration(order, declared, nowMs))
+      let toSign = waitingFor(declared)
+      // A larger payment pays it only as the sum of everything declared due
+      // that day with this AGI in it (Betala allt som förfaller, or the AGI
+      // added to the day's open moms payment); any other amount may be
+      // another declaration's alone.
+      const larger = (order: { amount: number | string }) => amountOf(order) > declared
+      if (
+        !paying &&
+        (orders.some((order) => isSkattekontoPaymentSigned(order, nowMs) && larger(order)) || (!toSign && waiting.some(larger)))
+      ) {
+        try {
+          const day = await resolveSkattekontoDueDate(supabase, companyId, paymentDueDate, todayIsoStockholm())
+          if (day.ok && day.combined.components.some((part) => part.source === 'agi' && part.period === period)) {
+            paying = orders.find((order) => skattekontoPaymentPaysDeclaration(order, day.combined.total, nowMs))
+            toSign ??= waitingFor(roundOre(day.combined.total))
           }
+        } catch (error) {
+          log.warn('skattekonto due day read failed', { error })
         }
+      }
+      if (toSign && !paying) {
+        waitingPayment = {
+          payment_order_id: toSign.id,
+          status: toSign.status,
+          amount: amountOf(toSign),
+          requested_execution_date: toSign.requested_execution_date,
+        }
+      }
+      if (orders.length > 0) {
         // Nothing pays it: the declaration's own payment left unsigned is the
         // one to sign again, not another declaration's payment of the days.
         const shown = paying ?? orders.find((order) => amountOf(order) === declared) ?? orders[0]
@@ -156,7 +185,7 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
   }
 
   return NextResponse.json({
-    data: { ...payment, payment_due_date: paymentDueDate, period_conflict: periodConflict, bank_payment: bankPayment },
+    data: { ...payment, payment_due_date: paymentDueDate, period_conflict: periodConflict, bank_payment: bankPayment, waiting_payment: waitingPayment },
   })
   },
 )

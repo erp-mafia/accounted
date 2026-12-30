@@ -17,6 +17,8 @@ interface ApprovePaymentOrdersDialogProps {
   onApproved: () => void
   /** Godkänn och be någon annan signera: called with the approved orders when the person chose that. */
   onRequestSignature?: (orders: PaymentOrder[]) => void
+  /** The approved orders are signed right after (usePaymentSigning): the button and its consequence say so. */
+  thenSign?: boolean
 }
 
 /** What a confirmation names: the invoice an account was stated on, or the order itself when no invoice is behind it. */
@@ -33,7 +35,7 @@ function confirmKey(order: Pick<PaymentOrder, 'id' | 'supplier_invoice_id'>): st
  * and each invoice's document beside the payment: beside it for one order,
  * behind a document icon per row for several.
  */
-export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, onRequestSignature }: ApprovePaymentOrdersDialogProps) {
+export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, onRequestSignature, thenSign = false }: ApprovePaymentOrdersDialogProps) {
   const t = useTranslations('bank_payments')
   const locale = useLocale() as ErrorLocale
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set())
@@ -157,7 +159,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
           {failure ? (
             <DialogFailure>{failure}</DialogFailure>
           ) : (
-            <DialogConsequence>{t('approve_consequence', { count: orders.length })}</DialogConsequence>
+            <DialogConsequence>{thenSign ? t('confirm_and_sign_consequence') : t('approve_consequence', { count: orders.length })}</DialogConsequence>
           )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('cancel')}
@@ -166,7 +168,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
             <RequestSigningLinkButton label="approve_and_request" onClick={() => approve('request')} loading={busy && then === 'request'} disabled={busy || !allConfirmed} />
           )}
           <Button onClick={() => approve()} loading={busy && then === 'close'} disabled={busy || !allConfirmed}>
-            {t('approve', { count: orders.length })}
+            {thenSign ? t('approve_and_sign') : t('approve', { count: orders.length })}
           </Button>
         </DialogFooter>
       </DialogContent>

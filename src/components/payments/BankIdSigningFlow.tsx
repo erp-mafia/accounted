@@ -342,7 +342,7 @@ function resumedView(batchId: string): SigningView {
  *            confirming after the BankID reads as such (not as waiting for a
  *            signature) and is read again for a few minutes
  * The flow never approves anything: it only signs orders that are already
- * approved (Godkänn and Signera are never one button).
+ * approved. A button that does both approves them first, then opens the flow.
  */
 export function BankIdSigningFlow({
   orders,

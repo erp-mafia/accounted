@@ -11,7 +11,8 @@ import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { paymentOrderNotes } from '@/components/payments/payment-order-status'
 import { PaymentOrderStatusMark } from '@/components/payments/PaymentOrderStatusMark'
-import { fetchPaymentsAvailability, listPaymentOrders, type PaymentOrder } from '@/components/payments/payments-client'
+import { listPaymentOrders, type PaymentOrder } from '@/components/payments/payments-client'
+import { useBankPaymentsAvailable } from '@/components/payments/use-bank-payments-available'
 import { effectiveNetPayout, type EffectiveNetInput } from '@/lib/salary/payment/effective-net'
 import type { PaymentFileAccountView } from '@/lib/salary/payment/payment-account'
 import { formatCurrency } from '@/lib/utils'
@@ -62,25 +63,9 @@ export function useSalaryBankPayments(
     unsettled: earlierUnsettled = false,
   }: { toPay?: readonly string[]; settled?: readonly string[]; unsettled?: boolean } = {},
 ): SalaryBankPayments {
-  const [available, setAvailable] = useState<boolean | null>(null)
+  const available = useBankPaymentsAvailable(enabled)
   const [orders, setOrders] = useState<PaymentOrder[] | null>(null)
   const [generation, setGeneration] = useState(0)
-
-  useEffect(() => {
-    if (!enabled) return
-    let cancelled = false
-    fetchPaymentsAvailability()
-      .then((data) => {
-        if (!cancelled) setAvailable(data.available)
-      })
-      .catch(() => {
-        // Without an answer Betala via banken stays away; the payment file still stands.
-        if (!cancelled) setAvailable(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [enabled])
 
   useEffect(() => {
     if (!enabled) return

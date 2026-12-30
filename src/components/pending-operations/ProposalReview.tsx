@@ -517,6 +517,12 @@ export interface ReviewPrimary {
    * start, so neither button moves under the pointer when the label changes.
    */
   reserveLabel?: string
+  /**
+   * A quieter way to the same yes, beside the primary: Godkänn utan att
+   * signera, where the primary opens the BankID of the payments it approves
+   * and somebody else may be the one who signs.
+   */
+  aside?: { label: string; onClick: () => void }
 }
 
 /**
@@ -594,7 +600,7 @@ export function useIrreversiblePrimary(op: PendingOperation | null, primary: Rev
   }
 }
 
-/** Avvisa and the one filled primary, in that order. An armed primary is the red one: what it does cannot be undone. */
+/** Avvisa, the primary's quieter way when it has one, and the one filled primary, in that order. An armed primary is the red one: what it does cannot be undone. */
 export function ReviewActionButtons({
   primary,
   blocked,
@@ -629,6 +635,11 @@ export function ReviewActionButtons({
       >
         {t('reject')}
       </Button>
+      {primary.aside && (
+        <Button variant="ghost" onClick={primary.aside.onClick} disabled={!canWrite || primary.disabled || blocked} title={lockedTitle ?? primary.title}>
+          {primary.aside.label}
+        </Button>
+      )}
       <Button
         variant={armed ? 'destructive' : 'default'}
         onClick={primary.onClick}
@@ -1301,7 +1312,7 @@ export function ReviewWalk({
                   </p>
                 )
               )}
-              <span className="ml-auto flex items-center justify-end gap-2 max-md:w-full max-md:[&>*]:flex-1">
+              <span className="ml-auto flex flex-wrap items-center justify-end gap-2 max-md:w-full max-md:[&>*]:flex-1">
                 <ReviewActionButtons
                   primary={shownPrimary ?? primary}
                   blocked={blocked}

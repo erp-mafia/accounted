@@ -123,6 +123,8 @@ import { describeRetrievedSkills } from '@/lib/agent-skills/retrieved-skills'
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import { originLabel } from '@/components/pending-operations/origin-label'
 import { afterCommitAnswer, bulkSendPartialToast, SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
+import { opensPaymentSigning, paymentsToSignOf } from '@/components/pending-operations/payments-to-sign'
+import { usePaymentSigning } from '@/components/payments/use-payment-signing'
 import { proposalReviewHref } from '@/lib/worklist/decision-inbox-address'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import { closedByRefusalReason, readApprovalRefusal, type ApprovalRefusal } from '@/lib/pending-operations/approval-refusal'
@@ -465,6 +467,10 @@ export default function PendingOperationsPage() {
   // An approved Skatteverket filing is locked there, not filed: its BankID
   // signing link opens in a dialog right after the approval (crm#1478).
   const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
+  // The bank payments of an approved proposal, signed here right after (use-payment-signing.tsx).
+  const { signPayments, dialog: paymentSigningDialog } = usePaymentSigning()
+  // The proposals approved without signing (Godkänn utan att signera): kept while a refusal is answered and the same approval sent again.
+  const approvedOnly = useRef(new Set<string>())
   // An approval refused for something the person fixes around the proposal:
   // the proposal is still pending. The row says what to fix (by refusal
   // code) until the approval goes through; a create_voucher refused for its
@@ -867,9 +873,12 @@ export default function PendingOperationsPage() {
       // opened top-right, over the next row's Godkänn and Avvisa, and a
       // pointer resting there paused its timer, so approving rows in a row
       // meant closing a toast before each click (crm#1618). A filing that
-      // still needs a BankID signature opens its signing step instead.
+      // still needs a BankID signature opens its signing step instead, and
+      // so do bank payments.
       const signingUrl = signingUrlOf(json.data)
       if (signingUrl) setSigningPrompt({ title: proposalTitle(op), url: signingUrl })
+      const payments = paymentsToSignOf(op.operation_type, json.data)
+      if (payments) signPayments({ title: proposalTitle(op), ...payments, approveOnly: approvedOnly.current.has(op.id) })
       setApprovalResults((prev) => clearFailure(prev, op.id))
       dropFromList(op.id)
       recordWalkDecision(op, true)
@@ -1239,13 +1248,14 @@ export default function PendingOperationsPage() {
     const batchType = dailyBatchTypeOf(op.operation_type)
     const period = periodStatusOf(op)
     const locked = period != null && period.status !== 'open'
+    // After a request that got no answer, the same approval is a retry.
+    const retry = failureOf(approvalResults, op.id, waitingIds)?.kind === 'network'
     return {
-      // After a request that got no answer, the same approval is a retry.
       label: batchType
         ? t(DAILY_BATCH_REVIEW_LABEL_KEY[batchType])
-        : failureOf(approvalResults, op.id, waitingIds)?.kind === 'network'
+        : retry
           ? tCommon('retry')
-          : t('approve'),
+          : t(opensPaymentSigning(op.operation_type) ? 'approve_and_sign' : 'approve'),
       disabled: locked,
       title: locked ? t('period_locked_short') : undefined,
       // A proposal that cannot be undone gets here on the second press of the
@@ -1255,9 +1265,19 @@ export default function PendingOperationsPage() {
           setDetailOpId(null)
           setBatchReview({ id: op.id, type: batchType })
         } else {
+          if (!retry) approvedOnly.current.delete(op.id)
           void queueApproval(op)
         }
       },
+      aside: opensPaymentSigning(op.operation_type)
+        ? {
+            label: t('approve_without_signing'),
+            onClick: () => {
+              approvedOnly.current.add(op.id)
+              void queueApproval(op)
+            },
+          }
+        : undefined,
     }
   }
   const detailGate = useReviewGate(detailOp, consequenceOf(detailOp))
@@ -1716,7 +1736,9 @@ export default function PendingOperationsPage() {
               // the agent's reason as one muted line when it gave one. The
               // kicker (type, origin, retrieved instructions) and the consent
               // sentence live in the slide-over the row opens.
-              const approveLabel = batchType ? t(DAILY_BATCH_REVIEW_LABEL_KEY[batchType]) : t('approve')
+              const approveLabel = batchType
+                ? t(DAILY_BATCH_REVIEW_LABEL_KEY[batchType])
+                : t(opensPaymentSigning(op.operation_type) ? 'approve_and_sign' : 'approve')
               const approveLockedReason =
                 lockedTitle ??
                 (periodLocked
@@ -1881,6 +1903,7 @@ export default function PendingOperationsPage() {
                           } else {
                             // Everything else, a booking included: the row's
                             // button is the approval.
+                            approvedOnly.current.delete(op.id)
                             void queueApproval(op)
                           }
                         }}
@@ -2078,6 +2101,7 @@ export default function PendingOperationsPage() {
 
       {/* After approving a Skatteverket filing: signed with BankID before it is filed (approval-outcome.tsx). */}
       <SigningPromptDialog prompt={signingPrompt} onClose={() => setSigningPrompt(null)} />
+      {paymentSigningDialog}
 
       {/* A possible duplicate stopped an approval: the proposal waits while
           the person matches the bank row to the verifikat that is already

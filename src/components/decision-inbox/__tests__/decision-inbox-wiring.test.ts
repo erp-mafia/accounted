@@ -150,6 +150,16 @@ describe('the writes', () => {
     expect(PAGE).toContain('<SigningPromptDialog prompt={signingPrompt} onClose={() => setSigningPrompt(null)} />')
   })
 
+  it('approved bank payments go on to their BankID on the page, which outlives the row', () => {
+    expect(STAGES.proposal).toContain('const payments = paymentsToSignOf(op.operation_type, json.data)')
+    expect(STAGES.proposal).toContain('if (payments) ctx.signPayments({ title: titleOf(op), ...payments, approveOnly })')
+    expect(STAGES.proposal).toContain("signs ? t('approve_and_sign')")
+    // Where one approves and another signs, the approval alone is still one press.
+    expect(STAGES.proposal).toContain('onClick={() => void approve({ approveOnly: true })}')
+    expect(PAGE).toContain('const { signPayments, dialog: paymentSigningDialog } = usePaymentSigning()')
+    expect(PAGE).toContain('{paymentSigningDialog}')
+  })
+
   it('an answered question leaves the list at once, with Ångra in its toast', () => {
     expect(STAGES.question).toContain("void handled('question')")
     expect(STAGES.question).not.toContain('setTimeout')
