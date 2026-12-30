@@ -39,7 +39,8 @@
  * same way, with its own match method and link basis in place of a person's,
  * and one refusal more: a verifikat that would move a ruta of a
  * momsdeklaration already filed, the sale's or the payment's, is left for a
- * person (MATCH_INVOICE_UNATTENDED_FILED_VAT_PERIOD).
+ * person (MATCH_INVOICE_UNATTENDED_FILED_VAT_PERIOD). So is one whose
+ * duplicate check could not be read (BANK_ROW_READ_FAILED).
  */
 import { dbError } from '@/lib/errors/db-error'
 import { bankBookingContext } from '@/lib/bookkeeping/bank-booking-context'
@@ -310,13 +311,20 @@ export async function bookCustomerBankMatch(
   // guessed id cannot wave the guard away. A failed detection continues
   // without force and refuses with it: an override that cannot be re-verified
   // is not honoured.
+  let duplicateUnread = false
   const duplicate = await guardDuplicatePaymentVoucher(
     supabase,
     companyId,
     transaction,
     { force: args.force === true, expected_journal_entry_id: args.expectedJournalEntryId },
-    { onDetectError: (err) => log.warn('customer bank match: duplicate detection failed', err as Error) },
+    {
+      onDetectError: (err) => {
+        duplicateUnread = true
+        log.warn('customer bank match: duplicate detection failed', err as Error)
+      },
+    },
   )
+  if (duplicateUnread && args.unattended) return { ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'duplicate_check' } }
   if (duplicate.status === 'blocked') {
     return { ok: false, code: 'MATCH_INVOICE_POSSIBLE_DUPLICATE', details: { candidate: duplicate.candidate } }
   }

@@ -440,6 +440,19 @@ describe('bookCustomerBankMatch: a match nobody confirmed (crm#2226)', () => {
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('is left for a person when the duplicate check cannot be read; a person\'s own match books', async () => {
+    mockDetect.mockRejectedValue(new Error('statement timeout'))
+
+    expect(await book(world().supabase, { unattended })).toMatchObject({
+      ok: false,
+      code: 'BANK_ROW_READ_FAILED',
+      details: { read: 'duplicate_check' },
+    })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+
+    expect(await book(world().supabase)).toMatchObject({ ok: true, journalEntryId: PAYMENT_JE })
+  })
+
   it('keeps every refusal a person\'s match has: an excess of a krona or more is not booked', async () => {
     const { supabase } = world({ row: { amount: 1600 } })
 

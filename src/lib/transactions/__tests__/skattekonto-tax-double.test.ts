@@ -235,10 +235,10 @@ describe('detectSkattekontoTaxDouble', () => {
     expect(findCalls('journal_entries', 'select')).toEqual([])
   })
 
-  it('stays silent when the read fails', async () => {
+  it('throws when the read fails', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ error: { message: 'boom' } })
-    expect(await detectSkattekontoTaxDouble(supabase as never, COMPANY, target)).toBeNull()
+    await expect(detectSkattekontoTaxDouble(supabase as never, COMPANY, target)).rejects.toThrow('boom')
   })
 
   it('tells the agent to book on the skattekonto account, and keeps allow_duplicate as the way past', () => {
