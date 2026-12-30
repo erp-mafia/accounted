@@ -23,6 +23,7 @@ vi.mock('@/lib/invoices/duplicate-payment-candidates', () => ({
   findDuplicatePaymentCandidatesForInvoice: vi.fn(async () => []),
 }))
 
+import { priceOperation } from '@/lib/pending-operations/unattended-limit'
 import { tools } from '../server'
 
 const markPaid = tools.find((t) => t.name === 'gnubok_mark_invoice_as_paid')!
@@ -59,9 +60,9 @@ const COMPANY_CASH_ACCOUNTS = [
   { ledger_account: '1940', enabled: false },
 ]
 
-function setup(cashAccounts: unknown) {
+function setup(cashAccounts: unknown, invoice: Record<string, unknown> = INVOICE) {
   return createTableMockSupabase({
-    invoices: { data: INVOICE },
+    invoices: { data: invoice },
     invoice_items: { data: [] },
     company_settings: {
       data: { accounting_method: 'accrual', entity_type: 'aktiebolag', bookkeeping_locked_through: null },
@@ -147,6 +148,32 @@ describe('gnubok_mark_invoice_as_paid: payment_account', () => {
       ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
       expect(findCall('invoices', 'select')).toBeUndefined()
     }
+  })
+})
+
+describe('gnubok_mark_invoice_as_paid: what a key with a limit is held to', () => {
+  it('is the kronor the payment books, for an invoice in another currency', async () => {
+    const { supabase, findCall } = setup(COMPANY_CASH_ACCOUNTS, {
+      ...INVOICE,
+      currency: 'EUR',
+      exchange_rate: 11.5,
+      total: 9000,
+      total_sek: 103500,
+      subtotal: 9000,
+      subtotal_sek: 103500,
+      vat_amount: 0,
+      vat_amount_sek: 0,
+      remaining_amount: 9000,
+    })
+
+    await markPaid.execute(
+      { invoice_id: INVOICE_ID, payment_date: '2026-09-15', payment_account: '1931' },
+      'company-1', 'user-1', supabase as never, ACTOR,
+    )
+
+    const inserted = findCall('pending_operations', 'insert')?.[0] as { operation_type: string; preview_data: Record<string, unknown> }
+    expect(inserted.preview_data).toMatchObject({ total: 9000, currency: 'EUR' })
+    expect(priceOperation(inserted.operation_type, inserted.preview_data)).toBe(103500)
   })
 })
 
