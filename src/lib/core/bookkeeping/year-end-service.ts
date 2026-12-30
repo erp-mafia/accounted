@@ -1033,7 +1033,7 @@ export async function previewYearEndClosing(
     throw dbError(periodError, 'year-end preview: fiscal period')
   }
 
-  let currencyRevaluation = null
+  let currencyRevaluation: YearEndPreview['currencyRevaluation'] = null
   if (periodData) {
     const revalPreview = await previewCurrencyRevaluation(
       supabase,

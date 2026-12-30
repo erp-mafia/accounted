@@ -21663,6 +21663,7 @@
     "preview_transferred_to": "Årets resultat förs över till {account} {name}",
     "preview_bolagsskatt_missing": "Året visar vinst och skatten på det som är bokfört blir mer än 0 kr, men ingen bolagsskatt (konto 8910) är bokförd. Bokför bolagsskatten, eller de dispositioner som sänker den, i dispositionssteget. Varningen hindrar inte att du verkställer.",
     "preview_to_dispositions": "Till dispositionssteget",
+    "preview_missing_rates": "Riksbankens kurs per {date} saknas för {currencies}. Det som ska räknas om till den kursen är inte med här, och bokslutet kan inte verkställas förrän kursen finns.",
     "preview_revaluation_title": "Omräkning av utländsk valuta (ÅRL 4:13)",
     "preview_revaluation_hint": "Fordringar och skulder i utländsk valuta som var öppna på balansdagen, och avstämda valutakonton, räknas om till balansdagens kurs. Raderna nedan bokförs när du verkställer bokslutet, så kontrollera dem innan du går vidare.",
     "preview_fx_gain": "Kursvinst",
