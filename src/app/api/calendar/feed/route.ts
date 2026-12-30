@@ -175,13 +175,16 @@ export const PUT = withRouteContext(
 export const DELETE = withRouteContext(
   'calendar_feed.rotate_token',
   async (_request, ctx) => {
-    const { supabase, companyId } = ctx
+    const { supabase, companyId, user } = ctx
 
-    // Generate a new token by updating with a new UUID
+    // Generate a new token by updating with a new UUID. The link works for as
+    // long as the person it belongs to is a member, so the new one belongs to
+    // the person who made it: the first one's creator may have left.
     const feedToken = crypto.randomUUID()
     const { data: feed, error } = await supabase
       .from('calendar_feeds')
       .update({
+        user_id: user.id,
         feed_token: feedToken,
         access_count: 0,
         last_accessed_at: null,
