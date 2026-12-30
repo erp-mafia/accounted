@@ -4,12 +4,15 @@
  */
 export const MEAL_PATTERN = /restaurang|lunch|middag|dinner|café|fika/i
 
+/** A "hotell" nobody travels to: a web host, an office, a store for the winter tyres. */
+const NOT_LODGING = /(?:webb?|kontors|däck)hotell?/gi
+
 /**
  * Get category suggestions based on description
  */
 export function suggestCategory(description: string): string | null {
   const categoryPatterns: { pattern: RegExp; category: string }[] = [
-    { pattern: /spotify|netflix|adobe|software|app store/i, category: 'expense_software' },
+    { pattern: /spotify|netflix|adobe|software|app store|webb?hotel/i, category: 'expense_software' },
     { pattern: /kamera|camera|ljud|mikrofon|ring light|studio/i, category: 'expense_equipment' },
     { pattern: /flyg|tåg|hotel|taxi|uber/i, category: 'expense_travel' },
     { pattern: /facebook ads|google ads|instagram|marknadsföring|marketing/i, category: 'expense_marketing' },
@@ -22,7 +25,8 @@ export function suggestCategory(description: string): string | null {
   ]
 
   for (const { pattern, category } of categoryPatterns) {
-    if (pattern.test(description)) {
+    const text = category === 'expense_travel' ? description.replace(NOT_LODGING, '') : description
+    if (pattern.test(text)) {
       return category
     }
   }
