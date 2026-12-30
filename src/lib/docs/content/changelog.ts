@@ -37,7 +37,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Bank feed: the link to the firmatecknare is mailed once a day (2026-12)
 
-- **Changed: \`POST /bank-feed/invites\` mails one link in 24 hours per sender, address and bank, and at most 10 per company, 30 per sender and 3 per recipient** (2026-12-30). Past that the link is still made and answered: \`email_sent\` is \`false\` and \`meta.warnings\` has \`BANK_LINK_ALREADY_MAILED\` or \`BANK_LINK_MAIL_LIMITED\`. The API version date is unchanged.
+- **Changed: \`POST /bank-feed/invites\` mails one link in 24 hours per sender, address and bank, and at most 10 per company, 30 per sender and 3 per recipient** (2026-12-30). Past that the link is still made and answered: \`email_sent\` is \`false\` and \`meta.warnings\` has \`BANK_LINK_ALREADY_MAILED\` or \`BANK_LINK_MAIL_LIMITED\`. \`BANK_LINK_MAIL_UNKNOWN\` says the mail service gave no clear answer. The API version date is unchanged.
 
 ### SIE import: a file behind the company lock date is refused before anything starts (2026-12)
 

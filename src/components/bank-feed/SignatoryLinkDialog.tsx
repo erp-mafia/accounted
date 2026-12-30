@@ -36,7 +36,7 @@ interface IssuedLink {
   url: string
   expires_at: string
   email_sent: boolean
-  /** Why the mail was held back, when a limit did it. */
+  /** Why the mail did not go out, or may not have, when it is not a plain refusal. */
   warnings: Array<{ message_sv: string; message_en: string }>
 }
 
@@ -96,8 +96,8 @@ function SignatoryLinkDialogInner({ options, onClose }: { options: SignatoryLink
       })
       setIssued(link)
       if (trimmedEmail && !link.email_sent) {
-        const heldBack = link.warnings[0]
-        setError(heldBack ? heldBack[locale === 'en' ? 'message_en' : 'message_sv'] : t('mail_not_sent'))
+        const warning = link.warnings[0]
+        setError(warning ? warning[locale === 'en' ? 'message_en' : 'message_sv'] : t('mail_not_sent'))
       }
     } catch (err) {
       const body = err instanceof OpenPaymentsClientError ? err.body : null

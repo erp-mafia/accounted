@@ -195,7 +195,7 @@ describe('POST /api/bank/open-payments/invites', () => {
       mail.sendEmail.mockResolvedValueOnce(REFUSED)
       expect(await send()).toEqual({ sent: false, warning: null })
       mail.sendEmail.mockResolvedValueOnce(NO_ANSWER)
-      expect(await send()).toEqual({ sent: false, warning: null })
+      expect(await send()).toEqual({ sent: false, warning: 'BANK_LINK_MAIL_UNKNOWN' })
       expect(await send()).toEqual({ sent: false, warning: 'BANK_LINK_ALREADY_MAILED' })
       expect(mail.sendEmail).toHaveBeenCalledTimes(2)
     })

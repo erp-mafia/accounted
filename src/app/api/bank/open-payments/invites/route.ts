@@ -23,7 +23,7 @@ const InviteSchema = z.object({
  * admins only (requireAdmin, and the table's RLS policy says the same). With
  * recipient_email the link is mailed; the URL comes back either way so the
  * sender can pass it on by other means. Answers { url, expires_at, email_sent },
- * and beside it `warnings` when a limit held the mail back.
+ * and beside it `warnings` when a limit held the mail back or its fate is unknown.
  */
 export const POST = withRouteContext(
   'bank_feed.invite',
