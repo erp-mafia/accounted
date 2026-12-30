@@ -18,6 +18,7 @@ import type { PaymentOrderCancelledBy, PaymentOrderSigningFailure } from '@/lib/
 // A warning on a payment in to the skattekonto: the shape the route answers with, one definition.
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
 import type { PaidSign, ShownPaidSign } from '@/lib/payments/orders/looks-paid'
+import type { SkattekontoAmountPaid } from '@/lib/payments/orders/skattekonto-looks-paid'
 import type { PaymentPacksView, ScheduledPacks } from '@/lib/stripe/payment-packs'
 import type { OpenSupplierCredit } from '@/lib/supplier-invoices/open-credits'
 
@@ -646,6 +647,8 @@ export interface SkattekontoPaymentPreview {
   payee: { type: 'bankgiro'; label: string; name: string }
   reference: { type: 'ocr'; value: string }
   warnings: SkattekontoPaymentWarning[]
+  /** What a bank row says is paid already: the payment's amount, or another it holds or pays towards. Absent when none is, and from servers before it. */
+  looks_paid?: SkattekontoAmountPaid[]
   /** Always 0 since crm#1485: a same-day order nobody signed is added to (merges_into), never replaced. */
   replaces_drafts: number
   /** The same day's order nobody signed yet that this amount is added to: its amount now and the total after. */

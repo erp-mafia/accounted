@@ -229,6 +229,22 @@ describe('prepareSkattekontoPaymentOrder with source due_date', () => {
     })
   })
 
+  it('names the one declaration that a bank row with the same OCR number says was paid on its own', async () => {
+    db.setTable('transactions', (calls: Chain) => {
+      const amounts = calls.find((c) => c.method === 'in' && c.args[0] === 'amount')?.args[1] as number[]
+      const row = {
+        id: 'tx-1', date: '2026-11-06', value_date: '2026-11-06', amount: -30568, currency: 'SEK', cash_account_id: 'acct-1', description: 'Bg-bet. via internet',
+        original_description: null, reference: '1655446688087', counterparty_iban: null, journal_entry_id: null, potential_journal_entry_id: null, is_ignored: false, transaction_voucher_links: [],
+      }
+      return { data: amounts.includes(row.amount) ? [row] : [] }
+    })
+
+    expect(await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: DAY, today: '2026-11-09', dryRun: true })).toMatchObject({
+      ok: true,
+      preview: { amount: 107972, looks_paid: [{ amount: 30568, signs: [{ code: 'same_ocr_bank_row', date: '2026-11-06' }] }] },
+    })
+  })
+
   it('names the declaration whose own payment waits unsigned for another day', async () => {
     // The AGI was prepared on its own for the due date and never signed; the day's payment would pay it again.
     db.setTable(

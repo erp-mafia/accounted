@@ -14,6 +14,7 @@ import {
   resetPaymentInitiationProviders,
   type PaymentInitiationProvider,
 } from '@/lib/payments/initiation/provider'
+import { generateSkattekontoOcr } from '@/lib/skatteverket/skattekonto-ocr'
 import type { OperationContext } from '@/lib/operations/types'
 
 const mock = vi.hoisted(() => ({ supabase: null as unknown }))
@@ -422,6 +423,19 @@ describe('payment-orders.prepare with skattekonto', () => {
     const [args] = db.findCall('rpc:create_skattekonto_payment_order', 'rpc') as [Record<string, unknown>]
     expect(args).toMatchObject({ p_amount: 77404, p_cash_account_id: ACCOUNT })
     expect(db.findCall('rpc:create_payment_orders', 'rpc')).toBeUndefined()
+  })
+
+  it('answers what a bank row says is paid already beside the draft it creates', async () => {
+    db.setTable('transactions', {
+      data: [{
+        id: 'tx-1', date: '2026-11-06', value_date: '2026-11-06', amount: -30568, currency: 'SEK', cash_account_id: ACCOUNT, description: null, original_description: null,
+        reference: generateSkattekontoOcr('5566778899', 'aktiebolag'), counterparty_iban: null, journal_entry_id: null, potential_journal_entry_id: null, is_ignored: false, transaction_voucher_links: [],
+      }],
+    })
+    const result = await run(paymentOrdersPrepare, { cash_account_id: ACCOUNT, skattekonto: { source: 'agi', year: 2026, month: 10 } })
+    if (!result.ok || result.dryRun) throw new Error('unexpected')
+    expect(result.data.skattekonto).toMatchObject({ looks_paid: [{ amount: 30568, signs: [{ code: 'same_ocr_bank_row', date: '2026-11-06' }] }] })
+    expect(paymentOrdersPrepare.output.safeParse(result.data).success).toBe(true)
   })
 
   it('takes skattekonto.source due_date with a real day, and answers what the payment consists of (crm#1260)', async () => {

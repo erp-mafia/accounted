@@ -282,6 +282,16 @@ export function possibleDuplicateOf(paid: SkattekontoPaymentLike): SkattekontoPa
   }
 }
 
+/**
+ * From when a payment made on `madeOn` and named from no declaration is
+ * compared with earlier ones: the first day of the month before. A payment
+ * made in a month pays that month's declaration or the month before's (an AGI
+ * is paid from its own month on, paid_from).
+ */
+export function duplicatesSince(madeOn: string): string {
+  return addMonthsIso(`${madeOn.slice(0, 7)}-01`, -1)
+}
+
 /** A skattekonto order about to be signed, as the duplicate check reads it. */
 export interface SkattekontoOrderToSign {
   id: string
@@ -294,10 +304,8 @@ export interface SkattekontoOrderToSign {
  * to be signed (Betalningar, Hem's Signera row, a signing link): the check a
  * new payment gets (the same read, in payingFirst order) for each order's own
  * amount, so a payment is named the same way when it is made and when it is
- * signed. An order does not record the declaration it pays, and one made in
- * a month pays that month's declaration or the month before's (an AGI is paid
- * from its own month on, paid_from), so the payments named are those made
- * from the first day of the month before the order's own. Only the order
+ * signed. An order does not record the declaration it pays, so the payments
+ * named are those made since duplicatesSince its own day. Only the order
  * itself is left out: another of the same amount signed in the same BankID is
  * the double payment itself, and is named. One read for all the orders, from
  * the earliest of their days, whatever their number.
@@ -309,7 +317,7 @@ export async function skattekontoOrdersDuplicates(
 ): Promise<Map<string, SkattekontoPaymentWarning[]>> {
   const named = new Map<string, SkattekontoPaymentWarning[]>()
   if (orders.length === 0) return named
-  const sinceOf = (order: SkattekontoOrderToSign) => addMonthsIso(`${todayIsoStockholm(new Date(order.created_at)).slice(0, 7)}-01`, -1)
+  const sinceOf = (order: SkattekontoOrderToSign) => duplicatesSince(todayIsoStockholm(new Date(order.created_at)))
   const rows = await readSkattekontoPaymentsSince(supabase, companyId, orders.map(sinceOf).sort()[0]!)
   for (const order of orders) {
     const amount = roundOre(Number(order.amount))
