@@ -5,6 +5,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { StatusGlyph } from '@/components/ui/status-glyph'
 import type { HemBlockId } from '@/lib/hem/blocks'
 import { bankCurvePaths, type BankCurve, type ResultBars } from '@/lib/hem/charts'
+import type { MonthPreparer } from '@/lib/hem/month'
 import { cn, formatWholeKr } from '@/lib/utils'
 
 /**
@@ -15,7 +16,7 @@ import { cn, formatWholeKr } from '@/lib/utils'
  */
 
 /** Two columns where the block list is wide enough: the figure, then its chart. */
-export const BLOCK_SPLIT_CLASS = 'grid gap-x-11 gap-y-4 @2xl:grid-cols-[minmax(0,260px)_minmax(0,1fr)]'
+export const BLOCK_SPLIT_CLASS = 'grid grid-cols-1 gap-x-11 gap-y-4 @2xl:grid-cols-[minmax(0,260px)_minmax(0,1fr)]'
 
 /** The logo beside a title; the white ground keeps a dark mark readable in dark mode. */
 function BlockLogo({ src }: { src: string }) {
@@ -34,11 +35,11 @@ export function BlockTitle({ children, href, logos = [] }: { children: ReactNode
   )
 }
 
-export function BlockFigure({ amount }: { amount: number }) {
+export function BlockFigure({ amount, unit = 'kr' }: { amount: number; unit?: string }) {
   return (
     <p data-ph-mask="" className="mt-1.5 whitespace-nowrap font-display text-3xl tabular-nums tracking-[-0.02em] text-strong">
       {formatWholeKr(amount)}
-      <span className="ml-1.5 font-sans text-[13px] tracking-normal text-muted-foreground">kr</span>
+      <span className="ml-1.5 font-sans text-[13px] tracking-normal text-muted-foreground">{unit}</span>
     </p>
   )
 }
@@ -81,6 +82,44 @@ export function OverdueShare({ total, overdue, label }: { total: number; overdue
 }
 
 const share = (value: number) => `${(value * 100).toFixed(2)}%`
+
+/** The agents' part is the darkest: it is what the bar is read for. */
+const PREPARER_CLASS: Record<MonthPreparer, string> = {
+  agent: 'bg-strong',
+  person: 'bg-foreground/30',
+  automatic: 'bg-foreground/15',
+  imported: 'bg-foreground/5 outline-1 -outline-offset-1 outline-foreground/30',
+}
+
+/** Who prepared a verifikat, as the bar beside the list shows it; the words are for a pointer and a screen reader. */
+export function PreparerDot({ by, label }: { by: MonthPreparer; label?: string }) {
+  return (
+    <span title={label} className="flex shrink-0">
+      <span className={cn('h-2 w-2 rounded-full', PREPARER_CLASS[by])} aria-hidden />
+      {label && <span className="sr-only">{label}</span>}
+    </span>
+  )
+}
+
+/** Who prepared the month's verifikat: one bar in shares, and each part in words. */
+export function PreparedShares({ parts }: { parts: Array<{ by: MonthPreparer; count: number; label: string }> }) {
+  const total = parts.reduce((sum, part) => sum + part.count, 0)
+  return (
+    <>
+      <div className="mt-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
+        {parts.map((part) => <div key={part.by} className={PREPARER_CLASS[part.by]} style={{ width: share(part.count / total) }} />)}
+      </div>
+      <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-foreground">
+        {parts.map((part) => (
+          <li key={part.by} className="flex items-center gap-1.5">
+            <PreparerDot by={part.by} />
+            {part.label}
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
 /** A date nearer the left edge than this would stand on "I dag". */
 const DATE_FROM = 0.14
 /** A strip starts no later than this, so a payment on the last day has one too. */
@@ -234,6 +273,11 @@ export function HemBlockSkeleton({ id }: { id: HemBlockId }) {
         <div className={BLOCK_SPLIT_CLASS}>
           {figure}
           <Skeleton className="h-[136px] w-full" />
+        </div>
+      ) : id === 'month' ? (
+        <div className={BLOCK_SPLIT_CLASS}>
+          {figure}
+          <div className="space-y-4">{[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-5 w-full" />)}</div>
         </div>
       ) : id === 'deadlines' || id === 'costs' ? (
         <div className="space-y-4">
