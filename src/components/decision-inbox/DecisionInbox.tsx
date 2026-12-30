@@ -214,7 +214,7 @@ function DecisionInboxInner({
       skattekonto: [toBook.refreshSkattekonto],
       supplier_invoice: [read.refreshSupplierInvoices, toBook.refreshBankRows],
       question: [read.refreshQuestions, read.refreshProposals],
-      proposal: [read.refreshProposals, toBook.refreshBankRows, toBook.refreshDocuments, read.refreshSupplierInvoices],
+      proposal: [read.refreshProposals, toBook.refreshBankRows, toBook.refreshDocuments, toBook.refreshSkattekonto, read.refreshSupplierInvoices],
       task: [toBook.refreshDocuments],
     }
     await Promise.all(reads[kind].map((readAgain) => readAgain()))

@@ -268,6 +268,14 @@ describe('one affär, one row', () => {
     expect(row).toMatchObject({ date: '2026-12-09', figure: { kind: 'bank', amount: -349 } })
   })
 
+  it.each(['create_voucher', 'create_expense_claim', 'create_supplier_invoice_from_inbox', 'update_supplier_invoice', 'create_self_billed_invoice', 'link_document_to_voucher', 'delete_document'])(
+    '%s takes in the document it names by its file',
+    (operationType) => {
+      const list = buildNextStepList(sources({ items: [receipt('item-1', 'file-1')], proposals: [proposal('op-1', operationType, { document_id: 'file-1' })] }))
+      expect(list.groups.map((g) => [g.group, g.rows.map((r) => r.key)])).toEqual([['godkann', ['op:op-1']]])
+    },
+  )
+
   it('a proposal that would put a receipt on a bank row takes both in: the row is not asked for its receipt meanwhile', () => {
     const list = buildNextStepList(
       sources({
@@ -299,6 +307,7 @@ describe('one affär, one row', () => {
     ['reconciliation_match', { account_key: 'skattekonto', pairs: [{ external_ids: ['skv-1'], journal_entry_ids: ['je-1'] }] }],
     ['reconciliation_residual', { external_ids: ['tx-1'] }],
     ['book_skattekonto_row', { transaction_id: 'skv-1' }],
+    ['book_skattekonto_rows', { ids: ['skv-1'], voucher_series: 'A' }],
     ['ignore_transaction', { skattekonto_transaction_id: 'skv-1', ignored: true }],
   ])('%s takes the row it names in: %j', (operationType, params) => {
     const event = { id: 'skv-1', date: '2026-12-12', text: 'Intäktsränta', amount: 12 }

@@ -67,6 +67,7 @@ export function proposalRowIds(params: Params): string[] {
     ...idsIn(params.tx_ids),
     ...idsIn(params.skattekonto_transaction_id),
     ...idsIn(params.external_ids),
+    ...idsIn(params.ids),
     ...eachIn(params.matches, 'transaction_id'),
     ...eachIn(params.pairs, 'external_ids'),
   ]
@@ -88,6 +89,7 @@ const HANDLED_DOCUMENTS: Record<string, (params: Record<string, unknown>) => str
   create_expense_claim: oneDocument,
   create_supplier_invoice_from_inbox: oneDocument,
   update_supplier_invoice: oneDocument,
+  create_self_billed_invoice: oneDocument,
   link_document_to_voucher: oneDocument,
   delete_document: oneDocument,
   link_documents_to_vouchers: (params) => eachIn(params.links, 'document_id'),
