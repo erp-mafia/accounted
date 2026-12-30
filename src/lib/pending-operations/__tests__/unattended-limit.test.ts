@@ -158,6 +158,21 @@ describe('priceOperation', () => {
     expect(priceOperation('match_ready_supplier_payments', { payments: [row(-10, 'left_out')] })).toBeNull()
   })
 
+  it('counts the registration a ready supplier payment books first when it is the larger verifikat', () => {
+    const pair = (amount: number, registration?: number | null) => ({
+      amount,
+      currency: 'SEK',
+      outcome: 'match',
+      ...(registration === undefined ? {} : { registration_total_sek: registration }),
+    })
+    const price = (...payments: unknown[]) => priceOperation('match_ready_supplier_payments', { payments })
+    // Omvänd betalningsskyldighet: 80 000 paid, 100 000 registered. The other pair is booked already.
+    expect(price(pair(-80000, 100000), pair(-500))).toBe(100500)
+    // The payment is the larger one, or as large.
+    expect(price(pair(-1250, 1250), pair(-500, 499.6))).toBe(1750)
+    expect(price(pair(-1250, 1250), pair(-500, null))).toBe(Number.POSITIVE_INFINITY)
+  })
+
   it('prices a bulk link of rows in another currency over any ceiling, since tx_sum is not kronor', () => {
     expect(
       priceOperation('bulk_book_transactions', { mode: 'link_existing', tx_sum: 125, currency: 'USD' }),

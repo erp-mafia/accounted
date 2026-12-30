@@ -8,11 +8,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { createLogger } from '@/lib/logger'
 
-vi.mock('@/lib/invoices/book-supplier-bank-match', () => ({ bookSupplierBankMatch: vi.fn() }))
+vi.mock('@/lib/invoices/book-supplier-bank-match', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/book-supplier-bank-match')>()),
+  bookSupplierBankMatch: vi.fn(),
+}))
 vi.mock('@/lib/payments/orders/signed-payment', () => ({ checkBankHeldPayments: vi.fn() }))
+vi.mock('@/lib/supplier-invoices/book-service', () => ({ bookSupplierInvoice: vi.fn() }))
 
 import { bookSupplierBankMatch } from '@/lib/invoices/book-supplier-bank-match'
 import { checkBankHeldPayments } from '@/lib/payments/orders/signed-payment'
+import { priceOperation } from '@/lib/pending-operations/unattended-limit'
+import { bookSupplierInvoice } from '@/lib/supplier-invoices/book-service'
 import { supplierInvoicesMatchReadyPayments } from '@/lib/operations/supplier-ready-payments'
 import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { READY_SUPPLIER_PAYMENTS_MAX, matchReadySupplierPayments } from '../ready-supplier-payments'
@@ -120,6 +126,44 @@ beforeEach(() => {
   }))
   let n = 0
   vi.mocked(bookSupplierBankMatch).mockImplementation(async () => ({ ok: true, journalEntryId: uuid(900 + ++n), warnings: [] }) as never)
+})
+
+describe('matchReadySupplierPayments: the registrations the approval books first', () => {
+  const rows = [bankRow(TX.exact, '2026-11-03', -80000, SI.exact), bankRow(TX.short, '2026-11-04', -500, SI.short)]
+  const supplierInvoices = [owed(SI.exact, 80000), owed(SI.short, 500)]
+  const dryRun = async (settings: Record<string, unknown> | null, error?: unknown) => {
+    const { ctx, setTable } = setup({ rows, supplierInvoices })
+    setTable('company_settings', { data: settings, error: error ?? null } as never)
+    const outcome = await matchReadySupplierPayments(ctx, {}, { dryRun: true })
+    if (!outcome.ok || !outcome.dryRun) throw new Error('expected a dry run')
+    const preview = outcome.preview as { payments: Array<Record<string, unknown>> }
+    return {
+      totals: preview.payments.map((p) => ('registration_total_sek' in p ? p.registration_total_sek : 'none')),
+      price: priceOperation('match_ready_supplier_payments', preview),
+    }
+  }
+  const deferring = { accounting_method: 'accrual', defer_invoice_booking: true }
+
+  it('states what each registration debits, moms under omvänd betalningsskyldighet included, and prices it', async () => {
+    vi.mocked(bookSupplierInvoice).mockImplementation(async (_ctx, id) =>
+      (id === SI.exact
+        ? { ok: true, dryRun: true, preview: { journal_entry: { lines: [], total_debit: 100000 } } }
+        : { ok: false, code: 'SI_BOOK_ALREADY_BOOKED' }) as never)
+    expect(await dryRun(deferring)).toEqual({ totals: [100000, 'none'], price: 100500 })
+    expect(vi.mocked(bookSupplierInvoice).mock.calls.every(([, , options]) => options?.dryRun === true)).toBe(true)
+  })
+
+  it('leaves the price unknown when a registration cannot be worked out', async () => {
+    // The pair that is refused is named, so it can be left out.
+    vi.mocked(bookSupplierInvoice).mockResolvedValue({ ok: false, code: 'PERIOD_LOCKED' } as never)
+    expect(await dryRun(deferring)).toEqual({ totals: [null, 'none'], price: Number.POSITIVE_INFINITY })
+    expect(await dryRun(null, { message: 'timeout' })).toEqual({ totals: [null, null], price: Number.POSITIVE_INFINITY })
+  })
+
+  it('says nothing of registrations for a company that books at registration', async () => {
+    expect(await dryRun({ accounting_method: 'accrual', defer_invoice_booking: false })).toEqual({ totals: ['none', 'none'], price: 80500 })
+    expect(bookSupplierInvoice).not.toHaveBeenCalled()
+  })
 })
 
 describe('matchReadySupplierPayments: dry run', () => {
