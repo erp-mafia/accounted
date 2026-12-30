@@ -117,7 +117,7 @@ export const PendingOperationView = z.object({
   preview: z
     .record(z.string(), z.unknown())
     .describe(
-      'What approving it will do, as the approver sees it. Of a proposal on worked hours or absence, a key without payroll:read gets only the dates of the registered days it writes over (overwritten_dates), and neither the note of an absence nor what an employee wrote.',
+      'What approving it will do, as the approver sees it. A key without payroll:read gets less of a proposal on worked hours or absence: the registered days that change as dates alone (overwritten_dates), and neither employee_note nor the note of an absence.',
     ),
   result: z
     .record(z.string(), z.unknown())

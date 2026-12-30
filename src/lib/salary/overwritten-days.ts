@@ -27,8 +27,8 @@ export const readsPayrollCalendar = (keyScopes: readonly string[] | undefined): 
  * when there is none. A dry run names every registered day that is written,
  * also one that stays the same: to name only those that change would tell the
  * hours, since such a key could try until a date was no longer named. A
- * stored proposal names those that change; its hours are not that key's to
- * choose.
+ * proposal stored by a caller who may read names those that change: its hours
+ * were not that key's to choose.
  */
 export const overwrittenDates = (dates: string[]): { overwritten_dates?: string[] } =>
   dates.length > 0 ? { overwritten_dates: dates } : {}
@@ -95,10 +95,12 @@ interface StoredDays {
 /**
  * The preview of a stored proposal as the caller may read it. One staged in
  * the app, or by a key with payroll:read, holds all that its approver has to
- * see; a key that lists proposals and may not read payroll gets the dates
- * that it writes over, and not what they hold, what an employee wrote or the
- * note of the day or the absence. Every door that answers a stored preview to a key goes
- * through this: the MCP list and the v1 view (lib/pending-operations/view.ts).
+ * see; a key that lists proposals and may not read payroll gets the
+ * registered days that change as dates alone, and neither the employee's
+ * message nor the note of an absence. The hours and notes that set_worked_days
+ * itself writes stay in its days. Every door that answers a stored preview to
+ * a key goes through this: the MCP list and the v1 view
+ * (lib/pending-operations/view.ts).
  */
 export function storedPreviewFor(
   keyScopes: readonly string[] | undefined,
