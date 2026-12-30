@@ -1008,6 +1008,40 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
+  // Drafted while the invoice was open or paid; a payment was linked or
+  // reversed since. Nothing is issued, booked or emailed: the draft stays.
+  it('refuses to send a credit-note draft whose invoice is part paid by now', async () => {
+    enqueue({
+      data: makeInvoice({
+        id: 'credit-1',
+        invoice_number: 'KR-F-2024001',
+        status: 'draft',
+        credited_invoice_id: 'inv-1',
+        total: -12500,
+        customer,
+        items: invoice.items,
+      }),
+      error: null,
+    })
+    enqueue({ data: company, error: null })
+    enqueue({
+      data: { id: 'inv-1', invoice_number: 'F-2024001', status: 'partially_paid', journal_entry_id: null, paid_at: null, paid_amount: 5000, total: 12500 },
+      error: null,
+    })
+
+    const response = await POST(
+      createMockRequest('/api/invoices/credit-1/send', { method: 'POST' }),
+      createMockRouteParams({ id: 'credit-1' }),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('INVOICE_CREDIT_NOT_SENT')
+    expect(body.error.message).toContain('delbetald')
+    expect(mockIssueCreditNote).not.toHaveBeenCalled()
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
   it('retries delivery for an already-issued credit note after provider failure', async () => {
     const creditNote = makeInvoice({
       id: 'credit-1',

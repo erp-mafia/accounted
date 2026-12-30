@@ -27,6 +27,7 @@ import { refreshDraftRate } from '@/lib/invoices/refresh-draft-rate'
 import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
+  creditDraftRefusal,
   creditIssueFailureCode,
   issueCreditNote,
   type CreditNoteOriginalInvoice,
@@ -332,6 +333,19 @@ export const POST = withRouteContext(
       // (issue #1820).
       originalInvoiceNumber =
         original.invoice_number ?? original.external_invoice_number ?? undefined
+      const refused = creditDraftRefusal(
+        originalInvoice,
+        invoice as CreditNote,
+        ((company as Record<string, unknown>).accounting_method || 'accrual') as AccountingMethod,
+      )
+      if (refused) {
+        return errorResponseFromCode(refused.code, opLog, {
+          requestId,
+          details: refused.details,
+          messageSv: refused.messageSv,
+          messageEn: refused.messageEn,
+        })
+      }
       // The original can have been paid, or a payment reversed, while the
       // draft lay unsent: the PDF below prints what the verifikat books.
       try {
