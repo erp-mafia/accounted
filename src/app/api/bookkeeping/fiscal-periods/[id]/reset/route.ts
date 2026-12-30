@@ -7,6 +7,8 @@ import {
   getFiscalYearResetEligibility,
   resetFiscalYear,
 } from '@/lib/core/bookkeeping/fiscal-year-reset'
+import { countClaimsBookedInYear, countClaimsPaidOutInYear } from '@/lib/expenses/claims-of-verifikat'
+import type { FiscalYearResetPreview } from '@/types'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -33,8 +35,9 @@ function knownCode(code: string): string {
  * Owner/admin-only, fail-closed eligibility preview for the fiscal-year
  * reset: which guards block it, and what a reset would delete (voucher
  * count) and detach (document links; the documents themselves are never
- * deleted, BFL 7 kap). The execution RPC rechecks every condition, so this
- * response is informational only.
+ * deleted, BFL 7 kap), how many utlägg it leaves without a verifikat, and how
+ * many it makes unpaid though the money is sent. The execution RPC rechecks every condition, so this response is informational
+ * only.
  */
 export const GET = withRouteContext<Params>(
   'period.reset.preview',
@@ -47,7 +50,19 @@ export const GET = withRouteContext<Params>(
       return errorResponseFromCode(knownCode(result.code), opLog, { requestId })
     }
 
-    return NextResponse.json({ data: result.eligibility })
+    let expenseClaims: number
+    let paidOutClaims: number
+    try {
+      expenseClaims = await countClaimsBookedInYear(supabase, companyId!, id)
+      paidOutClaims = await countClaimsPaidOutInYear(supabase, companyId!, id)
+    } catch (error) {
+      // Unread, the dialog would say that no utlägg is affected.
+      opLog.error('fiscal year reset preview: the claims booked or paid out in the year could not be counted', error as Error)
+      return errorResponseFromCode('FISCAL_YEAR_RESET_FAILED', opLog, { requestId })
+    }
+
+    const preview: FiscalYearResetPreview = { ...result.eligibility, expense_claims: expenseClaims, paid_out_claims: paidOutClaims }
+    return NextResponse.json({ data: preview })
   },
   { uuidParams: { id: 'FISCAL_YEAR_RESET_NOT_FOUND' } },
 )
