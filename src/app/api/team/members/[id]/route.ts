@@ -106,7 +106,7 @@ async function countTeamOwners(
  * Body `{ companyIds }`: limit a member or an admin to chosen client
  * companies, or give them every company again with null. An admin's choice is
  * an owner's to make, and an owner always has every company. The write is one
- * call to set_team_member_companies (migration 20261230135640), which moves only
+ * call to set_team_member_companies (migration 20261230161323), which moves only
  * team-sourced company_members rows. Pending invitations to the companies the
  * member loses are revoked first: their links would let them back in.
  */
