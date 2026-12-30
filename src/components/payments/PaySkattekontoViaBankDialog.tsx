@@ -20,6 +20,7 @@ import { BankPaymentDialogFrame, useBankPaymentDialog } from './bank-payment-dia
 import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
 import {
   approvePaymentOrders,
+  cancelUnsentPaymentOrder,
   PaymentsClientError,
   PLUSGIRO_ACCOUNT_REQUIRED,
   prepareSkattekontoPayment,
@@ -255,8 +256,9 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       await approvePaymentOrders({ orderIds: [made.id], confirmedPayeeInvoiceIds: [] })
     } catch (error) {
       // The day's next payment, from another account or in a dialog opened again, would be added to a draft left
-      // behind. One with somebody else's payment in it is not this dialog's to cancel.
-      if (Number(made.amount) <= asked) await cancelAll([made.id]).then(() => { paymentKey.current = '' }, () => {})
+      // behind. One with somebody else's payment in it, from before or added since, is not this dialog's to cancel.
+      const own = Number(made.amount)
+      if (own <= asked) await cancelUnsentPaymentOrder(made.id, own).then(() => { paymentKey.current = '' }, () => {})
       throw error
     }
   }

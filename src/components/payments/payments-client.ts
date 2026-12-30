@@ -886,11 +886,15 @@ export function cancelPaymentOrder(
   })
 }
 
-/** Cancel a payment only while the bank does not have it, for the same to be paid another way. One cancelled already is answered the same. */
-export function cancelUnsentPaymentOrder(orderId: string): Promise<{ cancelled: boolean; status: string; amount: number }> {
+/**
+ * Cancel a payment only while the bank does not have it, for the same to be
+ * paid another way. One cancelled already is answered the same. With an
+ * amount, only while it is to pay just that: somebody else may have added to it.
+ */
+export function cancelUnsentPaymentOrder(orderId: string, amount?: number): Promise<{ cancelled: boolean; status: string; amount: number }> {
   return send<{ cancelled: boolean; status: string; amount: number }>(`/api/payments/orders/${orderId}/cancel`, {
     method: 'POST',
-    body: JSON.stringify({ only_unsent: true }),
+    body: JSON.stringify({ only_unsent: amount === undefined ? true : { amount } }),
   })
 }
 

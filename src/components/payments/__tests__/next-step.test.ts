@@ -5,7 +5,7 @@ import sv from '@/messages/sv.json'
 import { PERMANENT_SIGNING_FAILURES } from '@/lib/payments/orders/failed-payment-reason'
 import { ordersLetGo } from '../BankIdSigningFlow'
 import { asksForVerification, cancelAll, clockLeft, isOpenBankId, madeAgainWith, makeWay, nextStepsAfter, nothingAtBank, OPEN_BANKID_ENDS_MS, payableByHand, previewOfMore, raisesLimitInSwedbank, stepsOffered, waitingText } from '../next-step'
-import type { SigningView, SkattekontoPaymentPreview } from '../payments-client'
+import { cancelUnsentPaymentOrder, type SigningView, type SkattekontoPaymentPreview } from '../payments-client'
 
 describe('the way on from a signing nobody signed', () => {
   it.each([
@@ -143,6 +143,12 @@ describe('the payments out of the way before the same is paid another way', () =
     expect(asked).toEqual(['o1', 'o2'].map((id) => [`/api/payments/orders/${id}/cancel`, { only_unsent: true }]))
   })
 
+  it('cancels one made here only while it is to pay just what was made', async () => {
+    const asked = answering()
+    await cancelUnsentPaymentOrder('o1', 11_000)
+    expect(asked).toEqual([['/api/payments/orders/o1/cancel', { only_unsent: { amount: 11_000 } }]])
+  })
+
   it('makes them drafts again, which the new ones replace', async () => {
     const asked = answering()
     await makeWay(['o1', 'o2'])
@@ -264,6 +270,12 @@ describe.each([
       const text = t('signing_waits_account', { count })
       for (const name of [messages.payments_page.title, messages.payments_page.section_to_sign, messages.payments_page.cancel_one]) expect(text).toContain(name)
     }
+  })
+
+  it('says it to the one on a signing link too, of the payments that are not signed: the bank may keep others', () => {
+    const texts = [1, 2].map((count) => t('signing_waits_account_link', { count }))
+    expect(new Set(texts).size).toBe(2)
+    for (const text of texts) expect(text).toMatch(locale === 'sv' ? /avbryta betalning.* som inte är signerad.* och betala från ett annat konto/ : /cancel the payment.* not signed and pay from another account/)
   })
 
   it('tells one other payment from several', () => {

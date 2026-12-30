@@ -38,6 +38,8 @@ export interface PayInBankInvoice {
   status?: string | null
   /** When somebody said that they pay it in the bank; null or absent when nobody has. */
   bank_entered_at?: string | null
+  /** The books hold a payment the invoice does not know of; null when that could not be read. */
+  payment_already_booked?: boolean | null
   total: number
   remaining_amount?: number | null
   currency?: string | null

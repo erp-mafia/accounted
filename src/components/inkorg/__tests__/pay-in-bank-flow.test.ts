@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { runPayInBank, type PayInBankDeps, type PayInBankStep } from '../pay-in-bank-flow'
 
 const ID = 'si-1'
-const invoice = { supplier_invoice_number: 'F-1', payment_reference: null, payee_bankgiro: '5050-1055', status: 'registered', total: 645, remaining_amount: 645, currency: 'SEK', due_date: '2099-01-20', supplier: { name: 'Exempel AB' } }
+const invoice = { supplier_invoice_number: 'F-1', payment_reference: null, payee_bankgiro: '5050-1055', status: 'registered', payment_already_booked: false, total: 645, remaining_amount: 645, currency: 'SEK', due_date: '2099-01-20', supplier: { name: 'Exempel AB' } }
 
 function deps(stage: { batch: unknown; payment_order: unknown; provider_handoff?: unknown } | undefined, over: { closed?: () => boolean; setTick?: (id: string) => Promise<boolean>; invoice?: object } = {}) {
   const reads: Record<string, unknown> = {
@@ -71,6 +71,14 @@ describe('runPayInBank', () => {
     expect(d.setTick).not.toHaveBeenCalled()
   })
 
+  it('says that the books hold a payment of it already, also of one somebody pays in the bank, and sets no tick', async () => {
+    for (const bank_entered_at of [null, '2026-12-29T10:00:00Z']) {
+      const d = deps(nothing, { invoice: { ...invoice, payment_already_booked: true, bank_entered_at } })
+      expect(await run(d)).toEqual([expect.objectContaining({ status: 'ready', covered: 'booked', tick: 'skipped' })])
+      expect(d.setTick).not.toHaveBeenCalled()
+    }
+  })
+
   it('names the payment provider that holds the invoice, as its hand-over gives it', async () => {
     const steps = await run(deps({ batch: null, payment_order: null, provider_handoff: { provider_name: 'Exempelbetal' } }))
     expect(steps[0]).toMatchObject({ covered: 'payment_provider', providerName: 'Exempelbetal', tick: 'skipped' })
@@ -87,8 +95,11 @@ describe('runPayInBank', () => {
     expect(steps[0]).toMatchObject({ status: 'ready', details: { account: account === null ? null : { kind: 'bank_account', value: account } } })
   })
 
-  it('fails without a tick when what pays the invoice could not be read', async () => {
-    const d = deps(undefined)
+  it.each([
+    ['the lifecycle', undefined, invoice],
+    ['the books', nothing, { ...invoice, payment_already_booked: null }],
+  ])('fails without a tick when what pays the invoice could not be read: %s', async (_name, stage, read) => {
+    const d = deps(stage, { invoice: read })
     expect(await run(d)).toEqual([{ status: 'failed', supplierInvoiceId: ID }])
     expect(d.setTick).not.toHaveBeenCalled()
   })

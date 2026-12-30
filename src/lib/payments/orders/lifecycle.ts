@@ -529,15 +529,21 @@ export async function cancelPaymentOrder(
     dryRun?: boolean
     /** Release here a payment the bank holds unsigned and will not cancel, when isReleasableUnsigned allows it. */
     releaseUnsigned?: boolean
-    /** Cancel it only while the bank does not have it, and answer what it was to pay (amount). */
-    onlyUnsent?: boolean
+    /**
+     * Cancel it only while the bank does not have it, and answer what it was
+     * to pay (amount). With an amount, only while it is to pay just that:
+     * somebody else may have added to it (a payment to the tax account).
+     */
+    onlyUnsent?: boolean | { amount: number }
   },
 ): Promise<OperationOutcome<{ cancelled: boolean; status: string; released_unsigned?: boolean; amount?: number }>> {
   const [order] = await loadOrders(ctx, [input.orderId])
   if (!order) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' }
   const writer = createServiceClient()
   const now = new Date().toISOString()
+  const ofAmount = typeof input.onlyUnsent === 'object' ? input.onlyUnsent.amount : null
 
+  // The order as it was cancelled, or null when it had moved on.
   // bank: what the bank answered of the payment the order had when it was read.
   // It ends the order only while that is still its payment: signed again
   // meanwhile it has another one, which can still be signed and paid.
@@ -563,7 +569,8 @@ export async function cancelPaymentOrder(
         .eq('id', order.id)
         .eq('company_id', ctx.companyId)
         .eq('status', from)
-      return (bank ? update.eq('provider_payment_id', order.provider_payment_id as string) : update).select('id')
+      const still = bank ? update.eq('provider_payment_id', order.provider_payment_id as string) : ofAmount === null ? update : update.eq('amount', ofAmount)
+      return still.select('id, amount')
     }
     let { data, error } = await attempt()
     // After the bank confirmed the cancel the order must follow: one more try.
@@ -577,7 +584,7 @@ export async function cancelPaymentOrder(
       }
       throw error
     }
-    const done = (data ?? []).length === 1
+    const done = data?.[0] ?? null
     if (done) {
       await logPaymentOrderEvents(writer, [
         {
@@ -626,17 +633,18 @@ export async function cancelPaymentOrder(
     }
   }
 
-  const unsent = input.onlyUnsent ? { amount: Number(order.amount) } : {}
   if (order.status === 'draft' || order.status === 'approved') {
     if (input.dryRun) {
       return { ok: true, dryRun: true, preview: { payment_order_id: order.id, status: order.status, at_bank: false, bank_asked: false } }
     }
     const done = await markCancelled(order.status, null)
-    return done ? { ok: true, data: { cancelled: true, status: 'cancelled', ...unsent } } : { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
+    if (!done) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
+    // What it was to pay when it was cancelled: somebody may have added to it since it was read.
+    return { ok: true, data: { cancelled: true, status: 'cancelled', ...(input.onlyUnsent ? { amount: Number(done.amount) } : {}) } }
   }
   if (input.onlyUnsent) {
     return order.status === 'cancelled'
-      ? { ok: true, data: { cancelled: true, status: 'cancelled', ...unsent } }
+      ? { ok: true, data: { cancelled: true, status: 'cancelled', amount: Number(order.amount) } }
       : { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { status: order.status } }
   }
   if (order.status === 'submitted' && !order.provider_payment_id) {

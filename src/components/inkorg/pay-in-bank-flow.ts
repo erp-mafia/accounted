@@ -8,8 +8,9 @@
  *   3. then set the "Jag betalar i banken" tick, the invoice page's own
  *      (POST bank-entered), unless the account waits for a person, nothing
  *      is left to pay, or the invoice is paid some way already (a bank
- *      payment, a payment provider, a payment file, or a person who has set
- *      the tick before): then nobody is told to pay it by hand.
+ *      payment, a payment provider, a payment file, a payment in the books,
+ *      or a person who has set the tick before): then nobody is told to pay
+ *      it by hand.
  *
  * Nothing is written once the dialog has closed.
  */
@@ -29,12 +30,13 @@ export interface PayInBankTarget {
 
 /**
  * What already pays the invoice: a bank payment order (signed or not), a
- * connected payment provider that holds it, a payment file, a person who has
- * said that they pay it in the bank, or nothing; in openPaymentMarker's order.
+ * connected payment provider that holds it, a payment file, a payment booked
+ * without being linked to it, a person who has said that they pay it in the
+ * bank, or nothing; in openPaymentMarker's order.
  * The person's word counts also past the due date: the invoice is on the
  * screen to be paid now, and two people may have it there.
  */
-export type PayInBankCovered = 'bank_order' | 'payment_provider' | 'payment_file' | 'by_hand' | null
+export type PayInBankCovered = 'bank_order' | 'payment_provider' | 'payment_file' | 'booked' | 'by_hand' | null
 
 /** Where the tick stands: being written, written, refused, or not asked for. */
 export type PayInBankTick = 'writing' | 'set' | 'not_set' | 'skipped'
@@ -93,7 +95,7 @@ export async function runPayInBank(target: PayInBankTarget, deps: PayInBankDeps,
     ])
     // What pays it could not be told: nothing is shown as safe to pay by hand.
     const stage = lifecycle.stages[id]
-    if (!stage) throw new Error('lifecycle not read')
+    if (!stage || invoice.payment_already_booked == null) throw new Error('what pays the invoice not read')
     if (deps.closed()) return
     const details = payInBankDetails(invoice, payee, bankAccountOf(invoice))
     const covered: PayInBankCovered = stage.payment_order
@@ -102,9 +104,11 @@ export async function runPayInBank(target: PayInBankTarget, deps: PayInBankDeps,
         ? 'payment_provider'
         : stage.batch
           ? 'payment_file'
-          : invoice.bank_entered_at
-            ? 'by_hand'
-            : null
+          : invoice.payment_already_booked
+            ? 'booked'
+            : invoice.bank_entered_at
+              ? 'by_hand'
+              : null
     const ticks = !details.held && !details.settled && covered === null
     const providerName = stage.provider_handoff?.provider_name ?? null
     const ready = { status: 'ready' as const, supplierInvoiceId: id, details, covered, providerName }

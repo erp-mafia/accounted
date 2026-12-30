@@ -814,7 +814,20 @@ describe('cancelling an order the bank may hold', () => {
     expect(findCall('payment_orders', 'update')).toBeUndefined()
   })
 
-  it.each([{ release_unsigned: 'yes' }, { only_unsent: 'yes' }])('answers 400 for %j: not a boolean', async (body) => {
+  it('cancels one that waits here only while it is to pay the amount named', async () => {
+    enqueue({ data: [draftOrder({ amount: 11000 })] })
+    enqueue({ data: [{ id: ORDER, amount: 11000 }] })
+
+    const { status, body } = await parseJsonResponse<{ data: { cancelled: boolean; status: string; amount: number } }>(
+      await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, { only_unsent: { amount: 11000 } }), params(ORDER)),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data).toEqual({ cancelled: true, status: 'cancelled', amount: 11000 })
+    expect(findCalls('payment_orders', 'eq')).toContainEqual(['amount', 11000])
+  })
+
+  it.each([{ release_unsigned: 'yes' }, { only_unsent: 'yes' }, { only_unsent: { amount: '11000' } }, { only_unsent: {} }])('answers 400 for %j', async (body) => {
     const response = await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, body), params(ORDER))
 
     expect(response.status).toBe(400)

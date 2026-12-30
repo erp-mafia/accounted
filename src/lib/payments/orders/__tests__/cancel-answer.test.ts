@@ -298,6 +298,27 @@ describe('a cancel of only what the bank does not have (onlyUnsent)', () => {
     expect(db.findCalls('payment_orders', 'eq')).toContainEqual(['status', status])
   })
 
+  // A payment to the tax account takes what somebody else pays the same day, also after it was read here.
+  const added = (order: PaymentOrderRow, amount: number) =>
+    db.setTable('payment_orders', (calls) => {
+      if (!calls.some(({ method }) => method === 'update')) return { data: [order] }
+      return { data: calls.some(({ method, args }) => method === 'eq' && args[0] === 'amount' && args[1] !== amount) ? [] : [{ id: order.id, amount }] }
+    })
+
+  it('answers what it was to pay when it was cancelled, not when it was read', async () => {
+    added(approvedOrder('o1', { status: 'draft', amount: 11_000 }), 16_000)
+    expect(await cancelPaymentOrder(ctx, { orderId: 'o1', onlyUnsent: true })).toEqual({ ok: true, data: { cancelled: true, status: 'cancelled', amount: 16_000 } })
+  })
+
+  it('leaves alone one that somebody has added to, when it is cancelled for what the caller made', async () => {
+    added(approvedOrder('o1', { status: 'draft', amount: 11_000 }), 16_000)
+    expect(await cancelPaymentOrder(ctx, { orderId: 'o1', onlyUnsent: { amount: 11_000 } })).toEqual({ ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' })
+    expect(db.findCall('payment_order_events', 'insert')).toBeUndefined()
+
+    added(approvedOrder('o1', { status: 'draft', amount: 11_000 }), 11_000)
+    expect(await cancelPaymentOrder(ctx, { orderId: 'o1', onlyUnsent: { amount: 11_000 } })).toEqual({ ok: true, data: { cancelled: true, status: 'cancelled', amount: 11_000 } })
+  })
+
   it('answers the same of one cancelled already: the answer to an earlier press may have been lost', async () => {
     expect(await ask(approvedOrder('o1', { status: 'cancelled', amount: 18_000 }))).toEqual({ ok: true, data: { cancelled: true, status: 'cancelled', amount: 18_000 } })
     expect(db.findCall('payment_orders', 'update')).toBeUndefined()
