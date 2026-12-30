@@ -81,6 +81,57 @@ export interface IssueCreditNoteResult {
   originalJournalEntryId?: string
 }
 
+interface CreditDraftRefusal {
+  code: 'INVOICE_CREDIT_NOT_SENT' | 'INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED'
+  details: Record<string, unknown>
+  messageSv: string
+  messageEn: string
+}
+
+/**
+ * Why a credit-note draft is not issued against its original as that stands
+ * now, or null: what a new credit is refused for (creditNoteRefusal,
+ * partialCreditOriginalRefusal) and the payments can bring about while the
+ * draft lies unsent.
+ *
+ * Part paid: one of its payments was reversed, or a voucher linked as one. A
+ * full credit would post the reversal of the whole sale and could not move
+ * the original to credited after it (markOriginalInvoiceCredited); and under
+ * kontantmetoden only the payments have booked the sale, so any credit takes
+ * back revenue and moms the books never had.
+ *
+ * Unpaid again under kontantmetoden, and a credit of some rows: nothing is
+ * booked, and the payment of the rest would book the whole sale.
+ *
+ * Both doors that issue a draft ask before it leaves draft. A credit note
+ * that is issued already is not asked: the repair finishes it.
+ */
+export function creditDraftRefusal(
+  original: CreditNoteOriginalInvoice,
+  creditNote: { status: string; total?: number | string | null },
+  accountingMethod: AccountingMethod,
+): CreditDraftRefusal | null {
+  if (creditNote.status !== 'draft') return null
+  const full = mirrorsOriginal(original, creditNote)
+  if (original.status === 'partially_paid') {
+    const onlyPaymentsBooked = accountingMethod === 'cash' && !original.journal_entry_id
+    if (!full && !onlyPaymentsBooked) return null
+    return {
+      code: 'INVOICE_CREDIT_NOT_SENT',
+      details: { current_status: original.status },
+      messageSv: 'Fakturan som ska krediteras är delbetald, och en delbetald faktura kan inte krediteras. Kreditfakturan är kvar som utkast och inget har bokförts.',
+      messageEn: 'The invoice to credit is paid in part, and an invoice paid in part cannot be credited. The credit note is still a draft and nothing was booked.',
+    }
+  }
+  if (full || creditNoteNeedsJournalEntry(accountingMethod, original)) return null
+  return {
+    code: 'INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED',
+    details: { reason: 'cash_method_unpaid' },
+    messageSv: 'Fakturan som ska krediteras är obetald, och med kontantmetoden bokförs den först när den betalas. Innan dess kan en del av den inte krediteras. Kreditfakturan är kvar som utkast och inget har bokförts.',
+    messageEn: 'The invoice to credit is unpaid, and under the cash method it is booked only when it is paid. Until then a part of it cannot be credited. The credit note is still a draft and nothing was booked.',
+  }
+}
+
 /** The codes an incomplete credit issue is answered with. */
 export type CreditIssueFailureCode =
   | 'INVOICE_CREDIT_REPAIR_REQUIRED'
