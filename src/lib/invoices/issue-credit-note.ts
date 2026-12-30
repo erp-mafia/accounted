@@ -127,8 +127,8 @@ export function creditDraftRefusal(
   return {
     code: 'INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED',
     details: { reason: 'cash_method_unpaid' },
-    messageSv: 'Fakturan som ska krediteras är obetald, och med kontantmetoden bokförs den först när den betalas. Då kan bara hela fakturan krediteras. Kreditfakturan är kvar som utkast och inget har bokförts.',
-    messageEn: 'The invoice to credit is unpaid, and under the cash method it is booked only when it is paid. Only the whole invoice can be credited then. The credit note is still a draft and nothing was booked.',
+    messageSv: 'Fakturan som ska krediteras är obetald, och med kontantmetoden bokförs den först när den betalas. Innan dess kan en del av den inte krediteras. Kreditfakturan är kvar som utkast och inget har bokförts.',
+    messageEn: 'The invoice to credit is unpaid, and under the cash method it is booked only when it is paid. Until then a part of it cannot be credited. The credit note is still a draft and nothing was booked.',
   }
 }
 
