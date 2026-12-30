@@ -363,7 +363,9 @@ export async function upsertWebshopOrders(
     for (const row of (existingData ?? []) as ExistingRow[]) {
       existingByExternalId.set(row.external_id, row)
       knownIds.set(row.external_id, row.id)
-      if (isFrozen(row)) bookedShipsNothing.set(row.external_id, row.ships_nothing === true)
+      if (isFrozen(row)) {
+        bookedShipsNothing.set(row.external_id, row.ships_nothing === true)
+      }
     }
 
     // Legacy feed overlap for this batch, one query.
