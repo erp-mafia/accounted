@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/slide-over'
 import { DocumentTextIcon } from '@/components/icons'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { downloadFile } from '@/lib/browser/download-file'
@@ -226,6 +227,8 @@ export default function PaymentFilesPage() {
     let skippedSettled = 0
     let skippedDuplicate = 0
     const failures: MarkPaidFailure[] = []
+    // What a registration a payment booked first left undone, by invoice.
+    const warnings: AnswerWarning[] = []
     try {
       for (const item of detail.items) {
         const invoice = item.invoice
@@ -247,6 +250,10 @@ export default function PaymentFilesPage() {
           })
           if (res.ok) {
             booked += 1
+            const answer = (await res.json().catch(() => null)) as { warnings?: AnswerWarning[] } | null
+            for (const w of answer?.warnings ?? []) {
+              warnings.push({ ...w, message: `${label}: ${w.message}`, message_en: `${label}: ${w.message_en ?? w.message}` })
+            }
             continue
           }
           const body = await res.json().catch(() => null)
@@ -279,10 +286,10 @@ export default function PaymentFilesPage() {
         skippedSettled > 0 ? t('mark_all_result_settled', { count: skippedSettled }) : null,
       ].filter((line): line is string => line !== null)
       // What was booked first, calmly; the ones that failed are listed in the sheet.
-      toast({
+      toast(outcomeToast({
         title: t('mark_all_result_title', { booked }),
         description: outcomes.length > 0 ? outcomes.join(' ') : undefined,
-      })
+      }, warnings, locale))
       if (failed > 0) setMarkAllFailures({ batchId: detail.id, items: failures })
       await fetchBatches()
       if (detailId) await openDetail(detailId)
