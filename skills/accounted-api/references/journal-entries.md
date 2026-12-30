@@ -1438,6 +1438,7 @@ Line rättelse (BFL 5 kap 5 §): removes the listed lines from a posted verifika
 - A verifikat linked to a bank transaction may only change its bank-account net to the linked bank amount; linked customer/supplier payments keep their 15xx/24xx net. The dry run refuses anything else as the commit does (409 JOURNAL_RATTELSE_REFUSED): correct it with a storno instead (POST /journal-entries/{id}/correct).
 - Striking and re-adding identical lines, currency facts included, answers 400 MEANINGLESS_CORRECTION.
 - A booked payroll run's entry returns 409 SALARY_RUN_CORRECTION_OWN_FLOW (error.details.salaryRunId): correct the run through its own correction (error.recovery_hint). Refused only while that correction can act: once another entry of the run lies in a locked or closed period, or on or before the company lock date, the lines are struck here.
+- A verifikat left deducting more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) is still corrected, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

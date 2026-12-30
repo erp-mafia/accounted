@@ -49,7 +49,7 @@ import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher
 import type { JournalEntry } from '@/types'
 import { postDraftEntry } from './draft-posting'
 import { defineOperation } from './types'
-import { datedAheadNote } from './preview-warnings-note'
+import { datedAheadNote, previewWarningsNote } from './preview-warnings-note'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 import { setEuSaleBuyer } from '@/lib/reports/eu-sale-buyer'
 
@@ -202,6 +202,7 @@ export const journalEntriesStrikeLines = defineOperation({
       'A verifikat linked to a bank transaction may only change its bank-account net to the linked bank amount; linked customer/supplier payments keep their 15xx/24xx net. The dry run refuses anything else as the commit does (409 JOURNAL_RATTELSE_REFUSED): correct it with a storno instead (POST /journal-entries/{id}/correct).',
       'Striking and re-adding identical lines, currency facts included, answers 400 MEANINGLESS_CORRECTION.',
       "A booked payroll run's entry returns 409 SALARY_RUN_CORRECTION_OWN_FLOW (error.details.salaryRunId): correct the run through its own correction (error.recovery_hint). Refused only while that correction can act: once another entry of the run lies in a locked or closed period, or on or before the company lock date, the lines are struck here.",
+      'A verifikat left deducting more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) is still corrected, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.',
     ],
     example: {
       request: {
@@ -264,7 +265,7 @@ export const journalEntriesStrikeLines = defineOperation({
     description:
       'Stage an inline rättelse: strike lines of a posted verifikat and add balanced replacement lines in the same verifikat, originals kept in the rättelse log (BFL 5 kap 5 §). Open, unlocked periods; kronor amounts, a foreign line adds its currency facts. Locked: gnubok_correct_entry.',
     keywords: ['rättelse', 'stryk rad', 'ändra verifikat', 'fel konto', 'rätta konto', 'radrättelse'],
-    stage: { pendingType: 'correct_entry_lines_inline', title: () => stagedTitle('correct_entry_lines_inline')`Rättelse av rader i verifikat` },
+    stage: { pendingType: 'correct_entry_lines_inline', title: () => stagedTitle('correct_entry_lines_inline')`Rättelse av rader i verifikat`, extras: (_input, preview) => previewWarningsNote(preview) },
   },
   run: async (ctx, { journal_entry_id, strike_line_ids, lines }, { dryRun }) => {
     const outcome = await strikeJournalEntryLines(
