@@ -188,5 +188,6 @@ export async function settleSingleSupplierPayment(
         ? { registration_journal_entry_ids: { [invoice.id]: booked.registrationJournalEntryId } }
         : {}),
     },
+    ...(booked.warnings.length > 0 ? { warnings: booked.warnings } : {}),
   }
 }

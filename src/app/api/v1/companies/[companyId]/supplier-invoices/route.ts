@@ -49,13 +49,12 @@ import {
 } from '@/lib/supplier-invoices/item-record'
 import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
-import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
-import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
 import { personbilVatAboveHalf, type PlausibilityLine, type VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import type { VoucherBlockWarningInput } from '@/lib/bookkeeping/voucher-block-warnings'
 import { scopeSatisfied } from '@/lib/auth/scope-catalog'
 import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-stages'
+import { rowsAsLines } from '@/lib/supplier-invoices/rows-as-lines'
 import { SETTLED_SUPPLIER_INVOICE_STATUSES } from '@/lib/supplier-invoices/stages'
 import { filterSupplierInvoicesByReportedStatus } from '@/lib/supplier-invoices/reported-status'
 import { PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
@@ -576,20 +575,6 @@ async function registrationAdvice(
     ...filed.filter((warning): warning is VoucherWarning => warning !== null).map(filedVatResponseWarning),
     ...(personbil ? [{ code: personbil.code, message_sv: personbil.message_sv, message_en: personbil.message_en }] : []),
   ]
-}
-
-/** What the rows book in the end, in kronor: each cost and its ingående moms. None under reverse charge or another country's registration. */
-function rowsAsLines(
-  invoice: { currency?: string | null; exchange_rate?: number | null; reverse_charge?: boolean | null; vat_registration_id?: string | null },
-  items: ReadonlyArray<{ account_number: string; line_total: number; vat_amount: number }>,
-): PlausibilityLine[] {
-  const rate = isKronorCurrency(invoice.currency) ? 1 : Number(invoice.exchange_rate) || 0
-  if (invoice.reverse_charge || invoice.vat_registration_id || rate <= 0) return []
-  const inputVatAccount = resolveAccountRole(PINNED_JURISDICTION, 'input_vat')
-  return items.flatMap((item) => [
-    { account_number: item.account_number, debit_amount: sekOfForeign(Number(item.line_total) || 0, rate), credit_amount: 0 },
-    { account_number: inputVatAccount, debit_amount: sekOfForeign(Number(item.vat_amount) || 0, rate), credit_amount: 0 },
-  ])
 }
 
 // Swedish VAT rates per ML 2 kap 1 § + Skatteverket's 2026 satser. Allow

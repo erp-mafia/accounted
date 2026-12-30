@@ -49,6 +49,7 @@ import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { cashPartialBlockReason } from '@/lib/bookkeeping/booking-mode'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+import { isValidExchangeRate } from '@/lib/utils'
 import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { AccountsNotInChartError, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { invoicePaymentBusinessEvent, type InvoicePaymentPostingContext } from '@/lib/bookkeeping/invoice-business-events'
@@ -86,6 +87,7 @@ import { linkBasisColumns, linkBasisColumnsFor, type LinkBasisInput } from '@/li
 import { roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { postingPort } from '@/lib/posting/port'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
@@ -151,6 +153,7 @@ export interface BookedCustomerBankMatch {
   category: string | null
   /** The sale verifikat this match booked first (defer_invoice_booking), else null. */
   saleJournalEntryId: string | null
+  /** What that sale left undone, and a duplicate check that could not be made. */
   saleWarnings: OperationWarning[]
   overpayment: { account: string; amount: number } | null
   fee: { account: string; amount: number } | null
@@ -536,8 +539,12 @@ export async function bookCustomerBankMatch(
     // invoice paid with the öre left on 1510. Kronor on both sides only: a
     // foreign bank row's gap is a kursdifferens, not öresavrundning.
     const checksEditedRows = !!customLines && isFullyPaid && !fx.required && isKronorCurrency(invoice.currency)
+    // Without a rate on the invoice only its verifikat says what it is worth
+    // in kronor (buildInvoicePaymentClearingLines): a person sees that figure
+    // before it is booked, a match nobody confirms is refused as before.
+    const onlyLedgerValues = !isKronorCurrency(invoice.currency) && !isValidExchangeRate(invoice.exchange_rate)
     const carriedSek =
-      useCashEntry || (customLines && !checksEditedRows)
+      useCashEntry || (customLines && !checksEditedRows) || (args.unattended && onlyLedgerValues)
         ? null
         : salePlan.required
           ? salePlan.receivableSek
@@ -960,7 +967,7 @@ export async function bookCustomerBankMatch(
     remainingAmount: newRemaining,
     category: transaction.category ?? null,
     saleJournalEntryId: sale.bookedHere ? sale.journalEntryId : null,
-    saleWarnings: sale.warnings,
+    saleWarnings: duplicateUnread ? [...sale.warnings, DUPLICATE_CHECK_FAILED_WARNING] : sale.warnings,
     overpayment: matchPlan.overpayment,
     fee: matchPlan.fee,
   }

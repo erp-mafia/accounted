@@ -547,6 +547,19 @@ describe('POST /api/transactions/[id]/book', () => {
     expect(mockCreateJournalEntry).toHaveBeenCalled()
   })
 
+  it('books when the duplicate check cannot be made, and says so beside the booking', async () => {
+    mockDetectDup.mockRejectedValue(new Error('statement timeout'))
+    enqueue({ data: makeTransaction({ id: 'tx-1', journal_entry_id: null }), error: null })
+    mockCreateJournalEntry.mockResolvedValue(makeJournalEntry({ id: 'je-new' }))
+    enqueue({ data: [{ id: 'tx-1' }], error: null }) // transactions update
+
+    const request = createMockRequest('/api/transactions/tx-1/book', { method: 'POST', body: validBody })
+    const { status, body } = await parseJsonResponse<Record<string, unknown>>(await POST(request, createMockRouteParams({ id: 'tx-1' })))
+
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ journal_entry_id: 'je-new', warnings: [{ code: 'DUPLICATE_CHECK_FAILED' }] })
+  })
+
   it('answers a named database refusal at commit with its own code and message, not the generic conflict', async () => {
     enqueue({ data: makeTransaction({ id: 'tx-1', journal_entry_id: null }), error: null })
     mockCreateJournalEntry.mockRejectedValue(

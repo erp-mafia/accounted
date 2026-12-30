@@ -80,7 +80,7 @@ import { getActor } from '@/lib/bookkeeping/actor-context'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
-import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { ofPerson, type LoginPerson, type ResolvedExpenseReporter } from '@/lib/salary/employee-logins'
 import { withEmployeeNames } from '@/lib/salary/employee-names'
 import { withExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
@@ -1251,8 +1251,14 @@ export interface DecidedEmployeeExpenseReport {
 
 type DecisionFailure = Extract<OperationOutcome<never>, { ok: false }>
 
-/** The decision made, or the refusal in the shape every door answers (sessionFailureResponse). */
-export type EmployeeExpenseDecisionOutcome = { ok: true; data: DecidedEmployeeExpenseReport } | DecisionFailure
+/**
+ * The decision made, with what the approver should know about the claim it
+ * registered (createExpenseClaim's warnings), or the refusal in the shape
+ * every door answers (sessionFailureResponse).
+ */
+export type EmployeeExpenseDecisionOutcome =
+  | { ok: true; data: DecidedEmployeeExpenseReport; warnings?: OperationWarning[] }
+  | DecisionFailure
 
 /**
  * Approve or reject a waiting report.
@@ -1412,8 +1418,10 @@ export async function decideEmployeeExpenseReport(
       inCalendar: async () => ((await claimIsRegistered(service, ctx.companyId, report.id)) ? 'registered' : 'missing'),
     })
     if (outcome !== 'approve') return refusalAfterRelease(registered, released)
+    return approve()
   }
-  return approve()
+  const approved = await approve()
+  return approved.ok && registered.warnings?.length ? { ...approved, warnings: registered.warnings } : approved
 }
 
 /**
@@ -1512,7 +1520,7 @@ async function registerClaim(
   stillOnTime: () => boolean,
   /** One press on a proposed booking: the approver did not see the form. */
   withoutReview: boolean,
-): Promise<{ ok: true } | DecisionFailure> {
+): Promise<{ ok: true; warnings?: OperationWarning[] } | DecisionFailure> {
   if (!stillOnTime()) return { ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_APPROVAL_TIMED_OUT' }
   try {
     const register = () =>
@@ -1529,7 +1537,7 @@ async function registerClaim(
     // the report is released, and the form is where it is approved.
     const actor = withoutReview ? getActor() : undefined
     const outcome = await (actor ? runWithActor({ ...actor, withoutReview: true }, register) : register())
-    if (outcome.ok) return { ok: true }
+    if (outcome.ok) return { ok: true, warnings: outcome.dryRun ? undefined : outcome.warnings }
     // The registration stopped itself at the same clock, right before it posted.
     if (outcome.code === 'EXPENSE_CLAIM_SAVE_FAILED' && !stillOnTime()) {
       return { ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_APPROVAL_TIMED_OUT' }

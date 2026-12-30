@@ -1321,6 +1321,15 @@ describe('decideEmployeeExpenseReport', () => {
     expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
   })
 
+  it('answers what the approver should know about the claim it registered, beside the approval', async () => {
+    const warning = { code: 'PERSONBIL_VAT_ABOVE_HALF', message_sv: 'Högst hälften', message_en: 'At most half' }
+    reads()
+    service.enqueue({ data: claimed })
+    vi.mocked(createExpenseClaim).mockResolvedValueOnce({ ok: true, data: { id: CLAIM_ID }, warnings: [warning] } as never)
+    service.enqueue({ data: approvedRow })
+    expect(await decide(approval)).toEqual({ ...approved, warnings: [warning] })
+  })
+
   it('takes the employee and the receipt from the report, whatever the request says about either', async () => {
     reads()
     service.enqueue({ data: claimed })
