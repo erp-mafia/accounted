@@ -1988,7 +1988,7 @@ describe('generateINK2Declaration: uppräkning on återförda periodiseringsfond
     expect(result.ink2r['7420']).toBe(0)
     expect(result.ink2s['7673']).toBe(0)
     expect(sruOf(result).blanketterSru).not.toContain('#UPPGIFT 7673')
-    expect(plain(result.warnings)).toContainEqual(expect.stringContaining('60000 kr har bytt fondkonto'))
+    expect(plain(result.warnings)).toContainEqual(expect.stringContaining('har minskat med 60000 kr'))
   })
 
   it('leaves 4.6d to the user when the fond year cannot be told, and says so', async () => {

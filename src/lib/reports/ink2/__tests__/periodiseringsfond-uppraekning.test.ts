@@ -183,14 +183,14 @@ describe('movedBetweenFonder: a fond that changed account is not declared as åt
     expect(moved.amount).toBe(0)
     expect(moved.reversed).toBe(0)
     expect(moved.warnings).toEqual([
-      expect.stringMatching(/100000 kr har bytt fondkonto.*bara en flytt mellan fondkonton ska punkt 4\.6d vara tom/),
+      expect.stringMatching(/har minskat med 100000 kr i år medan andra fondkonton har ökat.*bara en flytt mellan fondkonton ska punkt 4\.6d vara tom/),
     ])
   })
 
   it('declares nothing for a fond moved from an account that names no year', () => {
     const moved = compute([{ accountNumber: '2110', opening: 50_000, closing: 0 }, { accountNumber: '2120', opening: 0, closing: 50_000 }], [])
     expect(moved.amount).toBe(0)
-    expect(moved.warnings).toEqual([expect.stringContaining('50000 kr har bytt fondkonto')])
+    expect(moved.warnings).toEqual([expect.stringContaining('har minskat med 50000 kr')])
   })
 
   it('does not call it a move when an återföring can be booked net with an avsättning on another account', () => {
@@ -198,7 +198,7 @@ describe('movedBetweenFonder: a fond that changed account is not declared as åt
     const either = compute([fromOlder, { accountNumber: '2124', opening: 0, closing: 80_000 }], [result('8810', -20_000)])
     expect(either.amount).toBe(0)
     expect(either.warnings).toEqual([
-      expect.stringMatching(/80000 kr har bytt fondkonto.*går det inte att avgöra hur mycket som har återförts.*SRU-filen saknar punkt 4\.6d/),
+      expect.stringMatching(/har minskat med 80000 kr.*går det inte att avgöra hur mycket som har återförts.*SRU-filen saknar punkt 4\.6d/),
     ])
   })
 
@@ -214,6 +214,20 @@ describe('movedBetweenFonder: a fond that changed account is not declared as åt
     expect(both.amount).toBe(1_600)
     expect(both.reversed).toBe(40_000)
     expect(both.warnings).toEqual([])
+  })
+
+  it('still says that a younger fond was taken before the oldest, beside a move', () => {
+    const outOfOrder = compute(
+      [
+        { accountNumber: '2120', opening: 100_000, closing: 100_000 },
+        { accountNumber: '2121', opening: 100_000, closing: 0 },
+        { accountNumber: '2122', opening: 50_000, closing: 0 },
+        { accountNumber: '2123', opening: 0, closing: 50_000 },
+      ],
+      [result('8819', -100_000)],
+    )
+    expect(outOfOrder.amount).toBe(4_000)
+    expect(outOfOrder.warnings).toEqual([expect.stringContaining('äldsta fonden först')])
   })
 
   it('says nothing about a move between fonder that have no uppräkning', () => {

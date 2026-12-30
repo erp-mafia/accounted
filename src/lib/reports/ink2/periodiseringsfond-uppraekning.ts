@@ -230,17 +230,17 @@ export function computePeriodiseringsfondUppraekning(
 
   const restReturned = uppraekningOfReturned(input, sumOre([fallen, -moved]))
   const settled = [allReturned, restReturned].every((reading) => reading.reversed === 0 || reading.rows.length > 0)
-  // The same amount either way. The order of the booking is not judged: part of it can be the move.
-  if (settled && allReturned.amount === restReturned.amount) return { ...restReturned, warnings: [] }
+  // The same amount either way.
+  if (settled && allReturned.amount === restReturned.amount) return restReturned
 
-  const seen = `Periodiseringsfonder på ${truncateToWholeKronor(moved)} kr har bytt fondkonto i år utan att resultatet visar någon återföring av dem.`
+  const seen = `Konton för periodiseringsfonder har minskat med ${truncateToWholeKronor(moved)} kr i år medan andra fondkonton har ökat, och resultatet visar ingen återföring av beloppet.`
   return {
     amount: 0,
     reversed: restReturned.reversed,
     rows: [],
     warnings: [
       restReturned.reversed === 0
-        ? `${seen} Är det bara en flytt mellan fondkonton ska punkt 4.6d vara tom. Är det en återföring som är bokförd netto mot årets avsättning ska punkt 4.6d fyllas i. ${LEFT_OUT}`
+        ? `${seen} Är det bara en flytt mellan fondkonton ska punkt 4.6d vara tom. Är det en återföring som är bokförd netto mot årets avsättning ska punkt 4.6d fyllas i. I så fall: ${LEFT_OUT}`
         : `${seen} Därför går det inte att avgöra hur mycket som har återförts. ${LEFT_OUT}`,
     ],
   }
@@ -307,7 +307,8 @@ function uppraekningOfReturned(input: UppraekningInput, reversedTotal: number): 
   const bookedOutOfOrder = rows.some((row) => {
     const fund = dated.find((f) => f.accountNumber === row.accountNumber)
     const bookedReversal = fund ? fell(fund) : 0
-    return Math.abs(bookedReversal - row.reversed) >= 0.005
+    // Less was taken off it than falls on it. What was taken off a younger one besides can be a move.
+    return row.reversed - bookedReversal >= 0.005
   })
   if (bookedOutOfOrder) {
     warnings.push(
