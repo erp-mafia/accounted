@@ -354,6 +354,14 @@ export default function MatchAllocationDialog({
   // The payment looks booked from another copy of its bank row
   // (TRANSACTION_BOOK_POSSIBLE_DUPLICATE): asked over the split, which stays as it is.
   const [bookedDuplicate, setBookedDuplicate] = useState<{ candidate: BookedDuplicateCandidate; cashAccountId: string | null } | null>(null)
+  // The row the dialog is open on, null once it is closed (settledElsewhere).
+  const openRow = useRef<string | null>(null)
+  useEffect(() => {
+    openRow.current = open ? transaction?.id ?? null : null
+    return () => {
+      openRow.current = null
+    }
+  }, [open, transaction?.id])
   const [linking, setLinking] = useState(false)
   // Paste a list of invoice numbers (#75): hundreds picked in one go.
   const [pasteOpen, setPasteOpen] = useState(false)
@@ -1148,11 +1156,16 @@ export default function MatchAllocationDialog({
     }
   }
 
-  /** The row was linked or ignored from the duplicate question: nothing is left to split. */
+  /**
+   * The row was linked or ignored from the duplicate question: nothing is left
+   * to split. The question can be closed while its answer is on the way, and
+   * another split opened: a late answer is told and leaves that split be.
+   */
   function settledElsewhere(title: string, description: string) {
-    setBookedDuplicate(null)
     toast({ title, description, variant: 'success' })
     onSuccess()
+    if (!transaction || openRow.current !== transaction.id) return
+    setBookedDuplicate(null)
     onOpenChange(false)
   }
 

@@ -277,12 +277,18 @@ describe('the agent and the approver', () => {
     account_number: null, currency: null, amount_in_currency: null, amount_verified: true, unverified_reason: null,
   }
 
-  it('the refusal names the verifikat, the ways on and the word past it', () => {
-    const refusal = stage.refusal!({ code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', details: { candidate, transaction_id: ROW } }, {} as never, [])!
-    expect(refusal.message).toContain('A153 (2026-11-14)')
-    expect(refusal.message).toContain('gnubok_link_transaction_to_journal_entry')
-    expect(refusal.message).toContain('gnubok_ignore_transaction')
-    expect(refusal.message).toContain(`expected_duplicate_journal_entry_id ${ENTRY}`)
+  it('the refusal names the verifikat, the way on that works and the word past it', () => {
+    const refused = (over: Row = {}) =>
+      stage.refusal!({ code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', details: { candidate: { ...candidate, ...over }, transaction_id: ROW } }, {} as never, [])!.message
+    const link = `link the row to that verifikat (gnubok_link_transaction_to_journal_entry, journal_entry_id ${ENTRY})`
+    // The booked row holds the verifikat's bank leg: a copy of it cannot be linked there.
+    expect(refused()).toContain('looks already booked by verifikat A153 (2026-11-14)')
+    expect(refused()).toContain('If this row is a copy of the bank row that verifikat is booked from, ignore it (gnubok_ignore_transaction).')
+    expect(refused()).not.toContain(link)
+    expect(refused()).toContain(`expected_duplicate_journal_entry_id ${ENTRY}`)
+    // No bank row of its own, or a samlingsverifikat with a part left: the row is linked there.
+    expect(refused({ transaction_id: null })).toContain(`If it is the same payment, ${link}`)
+    expect(refused({ covering: { unlinked: 5000 } })).toContain(`If it is the same payment, ${link}`)
   })
 
   it('the card says which verifikat is booked past', () => {

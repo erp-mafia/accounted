@@ -268,4 +268,15 @@ describe('bookSupplierBankMatch and a verifikat its caller has already asked abo
     expect(await match(inTheBooks(), plain, { answeredDuplicateId: 'je-hand' })).toMatchObject({ ok: true })
     expect(createJournalEntry).toHaveBeenCalledTimes(1)
   })
+
+  it('still asks about another one when the person has answered for the first', async () => {
+    const second = { ...HAND, id: 'je-second', voucher_number: 32 }
+    const { supabase } = world({ data: [] }, [HAND, second], [LEG, { ...LEG, id: 'line-second', journal_entry_id: 'je-second', journal_entry: second }])
+    expect(await match(supabase, plain, { answeredDuplicateId: 'je-hand' })).toMatchObject({
+      ok: false,
+      code: 'MATCH_SI_POSSIBLE_DUPLICATE',
+      details: { candidate: { journal_entry_id: 'je-second' } },
+    })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
 })
