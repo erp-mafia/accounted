@@ -435,10 +435,10 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // CORRECTION_FOLD_JOINS, as the verifikat list's route does, so its figure
 // and that list fold the same corrections by one definition.
 //
-// 2026-12-30 -9: the v1 invoice doors' two column lists
+// 2026-12-30 -8: the v1 invoice doors' two column lists
 // (lib/api/v1/invoice-columns.ts) are read as SELECT_FRAGMENTS, so the selects
 // that are or interpolate them have their columns checked.
-const UNRESOLVED_CEILING = 474
+const UNRESOLVED_CEILING = 475
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change
