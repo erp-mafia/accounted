@@ -435,7 +435,7 @@ describe('salary.worked-hours-reports', () => {
     const total = { salary_run_id: RUN_ID, hours_worked: '160.00', employee: { salary_type: 'hourly' } }
     const failure = expectFailure((await decide('approve', REPORT, [], [draft], [total])).outcome)
     expect(failure.code).toBe('EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL')
-    expect(failure.details).toEqual({ salary_run_id: RUN_ID, hours_worked: 160 })
+    expect(failure.details).toEqual({ salary_run_id: RUN_ID })
     expect(expectPreview((await decide('reject', REPORT, [], [draft], [total])).outcome)).toMatchObject({ days_to_register: 0 })
   })
 
