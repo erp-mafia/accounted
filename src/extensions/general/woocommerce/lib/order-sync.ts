@@ -455,9 +455,6 @@ function addressCountry(value: unknown): string | null {
  * is WooCommerce's own pickup method: the classic checkout copies the billing
  * address into the shipping fields, so that address is not where the goods
  * go. Refund rows take their order's.
- *
- * WooCommerce does not say per line whether it ships, so ships_nothing is
- * not stored and a rule's goods account books these orders.
  */
 export function orderCountryOf(
   order: Pick<WooOrder, 'billing' | 'shipping' | 'shipping_lines'>,
@@ -481,6 +478,32 @@ const PICKUP_METHOD_IDS: readonly string[] = ['legacy_local_pickup', 'local_pick
 
 function isPickupMethod(methodId: unknown): boolean {
   return typeof methodId === 'string' && PICKUP_METHOD_IDS.includes(methodId.trim().toLowerCase())
+}
+
+/**
+ * Whether nothing on the order ships, stored as webshop_orders.ships_nothing
+ * on the order and its refunds. WooCommerce does not say it per line, but
+ * needs_processing is false only when every product is virtual and
+ * downloadable. The rest of the check keeps out what WooCommerce, or a
+ * plugin, answers the same for: goods in a store whose plugin completes every
+ * order by itself, when they have a shipping line, a deleted product, which
+ * older versions skip, and an order of fees only. Every other order stays
+ * unknown and books as goods: a virtual product with nothing to download
+ * needs processing too.
+ *
+ * LIMITATION: such a plugin in a store with shipping turned off, whose goods
+ * have no shipping line, reads as nothing shipped. And it is the product as it
+ * is today: one made downloadable after the sale counts as that on an order
+ * not booked yet.
+ */
+export function shipsNothing(order: Pick<WooOrder, 'needs_processing' | 'line_items' | 'shipping_lines'>): boolean {
+  const lines = order.line_items ?? []
+  return (
+    order.needs_processing === false &&
+    (order.shipping_lines ?? []).length === 0 &&
+    lines.length > 0 &&
+    lines.every((line) => typeof line.sku === 'string')
+  )
 }
 
 /** Sum of refund totals (positive) reported inline on the order. */
@@ -544,6 +567,7 @@ export function mapOrderToWebshopRow(
       customer_orgnr: extractOrgnr(order),
       customer_country: orderCountryOf(order),
       customer_country_taxed: true,
+      ships_nothing: shipsNothing(order),
       // For the customer Skapa faktura creates from the order. Refund rows
       // never become an invoice and carry none.
       customer_address_country: addressCountry(order.billing?.country),
@@ -603,6 +627,7 @@ export function mapRefundToWebshopRow(
       customer_orgnr: extractOrgnr(order),
       customer_country: orderCountryOf(order),
       customer_country_taxed: true,
+      ships_nothing: shipsNothing(order),
       payment_method: order.payment_method || null,
       payment_method_title: order.payment_method_title || null,
       gateway_reference: null,
