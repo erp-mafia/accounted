@@ -15946,6 +15946,7 @@
     "badge_delivery_note": "Delivery note",
     "badge_self_billed": "Self-billing",
     "badge_unbooked": "Not booked",
+    "credit_open_at_import": "{amount} open at import",
     "status_draft": "Draft",
     "status_unsent": "Not sent",
     "status_sent": "Sent",
