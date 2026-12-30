@@ -19,7 +19,7 @@ import { class9AsTheYear, class9KeepRefusalSentence, class9MovementsOf, class9Of
   usesClass9, type Class9Movements } from './sie-class9'
 import { closedPeriodRefusal, prepareSIEVouchers } from './sie-import'
 import { formatVoucherRef, getEffectiveOpeningBalances, OPENING_BALANCE_DESCRIPTION_RE } from './sie-parser'
-import { appendOpeningBalanceDifferences, booksMatchFilePreviousYearWithResult, FILE_OPENING_OFF_CAUSES } from './sie-continuity'
+import { appendOpeningBalanceDifferences, booksMatchFilePreviousYearWithResult, FILE_OPENING_OFF_CAUSES, openingBalanceLackBooked } from './sie-continuity'
 import { monthVouchersOf, outsideYearRefusal, voucherMonthsOf } from './sie-voucher-months'
 import type { SIEPreparedEntry, SIEPreparedLine } from './sie-job-contract'
 import type { AccountMapping, OpeningBalanceDifference, ParsedSIEFile, SIEVoucher, SIEVoucherMonthsAsBooked } from './types'
@@ -63,8 +63,9 @@ const log = createLogger('sie-append')
  *
  * Refused as a whole besides: an #IB that differs from what the year opens
  * on (only a warning when the books open on the file's own #UB -1, see
- * booksMatchFilePreviousYearWithResult; never asked when the file holds
- * nothing new), a new voucher that does not balance to the öre (no 1 kr öresutjämning,
+ * booksMatchFilePreviousYearWithResult, or hold what the #IB lacks to balance
+ * where the year's import books it, see openingBalanceLackBooked; never asked
+ * when the file holds nothing new), a new voucher that does not balance to the öre (no 1 kr öresutjämning,
  * a top-up must match its source) or uses an unmapped account, and a new
  * voucher dated outside the file's year, in a closed or locked year or behind
  * the company lock date.
@@ -651,6 +652,11 @@ function openingBalanceWarning(differences: OpeningBalanceDifference[], resultAc
     (differences.some(d => d.account !== resultAccount) ? ` ${FILE_OPENING_OFF_CAUSES}` : '')
 }
 
+function unbalancedOpeningWarning(lack: number, resultAccount: string): string {
+  return `Filens ingående balans: ${Math.abs(lack)} saknas för att den ska gå jämnt ut, och är bokfört på ${resultAccount}. ` +
+    'På alla andra konton stämmer den med bokföringens. Påfyllnaden lägger bara till verifikationerna och ändrar inte ingående balansen.'
+}
+
 export function lockDateRefusal(lockedThrough: string, first: string): SIEAppendRefusal {
   return {
     code: 'SIE_IMPORT_PERIOD_LOCKED',
@@ -969,10 +975,11 @@ export async function planSIEAppend(
     const differences = await appendOpeningBalanceDifferences(supabase, companyId,
       { periodId: period.id, start: period.period_start }, parsed, mappings)
     if (differences.length) {
-      if (!booksMatchFilePreviousYearWithResult(differences, { opening, closing: parsed.closingBalances }, mappings, resultAccount)) {
-        return { ...plan, refusal: openingBalanceRefusal(differences) }
-      }
-      plan.warnings.push(openingBalanceWarning(differences, resultAccount))
+      const matchesPreviousYear = booksMatchFilePreviousYearWithResult(differences,
+        { opening, closing: parsed.closingBalances }, mappings, resultAccount)
+      const lack = matchesPreviousYear ? null : openingBalanceLackBooked(differences, opening, mappings, resultAccount)
+      if (!matchesPreviousYear && lack === null) return { ...plan, refusal: openingBalanceRefusal(differences) }
+      plan.warnings.push(lack === null ? openingBalanceWarning(differences, resultAccount) : unbalancedOpeningWarning(lack, resultAccount))
     }
   }
   if (invalid.length) return { ...plan, refusal: appendInvalidRefusal(invalid) }
