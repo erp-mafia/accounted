@@ -18,9 +18,11 @@
 --    read and written everything until each was found and edited. For the
 --    five roles that exist the answer is the same as before.
 -- 3. The same turn, from a list of who is left out to a list of who is let
---    in, in the definer functions with a membership check of their own. Five
---    of them left out a viewer only: the two setoffs, the Peppol staging and
---    the dry runs of the two fiscal period functions.
+--    in, in the definer functions with a membership check of their own. Six
+--    of them left out a viewer only: the two setoffs, the Peppol staging, the
+--    dry runs of the two fiscal period functions and the new version of a
+--    document. The last was already refused to an invoicer by the write
+--    trigger on document_attachments; the function now says so itself.
 -- 4. Five definer functions a session can call asked only for a membership
 --    row (or for one that is not a viewer's). They keep the roles they
 --    served and do not serve this one.
@@ -2731,6 +2733,100 @@ BEGIN
   END IF;
 
   RETURN jsonb_build_object('ok', true, 'period', to_jsonb(v_period));
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.create_document_version(p_user_id uuid, p_original_doc_id uuid, p_storage_path text, p_file_name text, p_file_size_bytes bigint, p_mime_type text, p_sha256_hash text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+DECLARE
+  v_caller uuid := auth.uid();
+  v_current document_attachments%ROWTYPE;
+  v_new_id uuid;
+  v_root_id uuid;
+  v_next_version integer;
+  v_caller_role text;
+BEGIN
+  IF v_caller IS NULL THEN
+    RAISE EXCEPTION 'Authentication required to create document version';
+  END IF;
+  IF p_user_id IS DISTINCT FROM v_caller THEN
+    RAISE EXCEPTION 'p_user_id does not match authenticated user';
+  END IF;
+
+  SELECT * INTO v_current
+  FROM public.document_attachments
+  WHERE id = p_original_doc_id
+    AND is_current_version = true
+  FOR UPDATE;
+
+  IF v_current IS NULL THEN
+    RAISE EXCEPTION 'Document % not found or is not the current version', p_original_doc_id;
+  END IF;
+
+  SELECT cm.role INTO v_caller_role
+  FROM public.company_members cm
+  WHERE cm.company_id = v_current.company_id
+    AND cm.user_id = v_caller;
+
+  IF v_caller_role IS NULL THEN
+    INSERT INTO public.audit_log (user_id, company_id, action, table_name, record_id, description)
+    VALUES (v_caller, v_current.company_id, 'SECURITY_EVENT', 'document_attachments', p_original_doc_id,
+      'Blocked cross-company create_document_version attempt');
+    RAISE EXCEPTION 'User is not a member of the document''s company';
+  END IF;
+
+  -- Only roles that write supersede: same rule as every document write.
+  IF v_caller_role NOT IN ('owner', 'admin', 'member') THEN
+    RAISE EXCEPTION 'read-only role cannot create document versions' USING ERRCODE = '42501';
+  END IF;
+
+  -- The new object must live in this company's folder (or the caller's own
+  -- legacy user folder): a foreign key would re-anchor another tenant's file.
+  IF p_storage_path IS NULL
+     OR NOT (
+       p_storage_path LIKE 'documents/' || v_current.company_id::text || '/%'
+       OR p_storage_path LIKE 'documents/' || v_caller::text || '/%'
+     ) THEN
+    RAISE EXCEPTION 'storage_path must be under the document''s company folder' USING ERRCODE = '42501';
+  END IF;
+
+  v_root_id := COALESCE(v_current.original_id, v_current.id);
+  v_next_version := v_current.version + 1;
+
+  PERFORM set_config('gnubok.allow_supersede', 'true', true);
+
+  INSERT INTO public.document_attachments (
+    user_id, company_id, storage_path, file_name, file_size_bytes,
+    mime_type, sha256_hash, version, original_id, is_current_version,
+    uploaded_by, upload_source, digitization_date,
+    journal_entry_id, journal_entry_line_id, prev_version_hash,
+    link_basis, link_evidence
+  ) VALUES (
+    p_user_id, v_current.company_id, p_storage_path, p_file_name,
+    p_file_size_bytes, p_mime_type, p_sha256_hash, v_next_version,
+    v_root_id, true, p_user_id, v_current.upload_source, now(),
+    v_current.journal_entry_id, v_current.journal_entry_line_id,
+    v_current.sha256_hash,
+    v_current.link_basis, v_current.link_evidence
+  )
+  RETURNING id INTO v_new_id;
+
+  UPDATE public.document_attachments
+  SET is_current_version = false,
+      superseded_by_id = v_new_id
+  WHERE id = p_original_doc_id;
+
+  INSERT INTO public.audit_log (user_id, company_id, action, table_name, record_id, actor_id, description)
+  VALUES (
+    v_caller, v_current.company_id, 'UPDATE', 'document_attachments', p_original_doc_id, v_caller,
+    'Document superseded: v' || v_current.version || ' (' || v_current.sha256_hash || ') -> v' || v_next_version || ' (' || p_sha256_hash || '); new id=' || v_new_id
+  );
+
+  RETURN v_new_id;
 END;
 $function$;
 

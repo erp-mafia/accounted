@@ -29,6 +29,7 @@ interface Seed {
   invoiceId: string
   customerInvoiceId: string
   supplierId: string
+  documentId: string
 }
 
 let seed: Seed
@@ -127,6 +128,10 @@ const viewerRefusedParams = () => [seed.companyId, seed.fiscalPeriodId]
 const STAGE_PEPPOL_SQL = `SELECT public.stage_peppol_delivery($1, $2, '0007', '5560000000', 'c', 'p', 'f.xml', '<Invoice/>', repeat('a', 64))`
 const stagePeppolParams = () => [seed.companyId, randomUUID()]
 
+/** A new version of the company's document, in the caller's own name. */
+const NEW_VERSION_SQL = `SELECT public.create_document_version($1, $2, $3, 'v2.pdf', 11, 'application/pdf', repeat('b', 64)) AS id`
+const newVersionParams = (user: string) => [user, seed.documentId, `documents/${seed.companyId}/${user}/2.pdf`]
+
 beforeAll(async () => {
   const { userId: owner, companyId, fiscalPeriodId } = await seedCompany()
   const pool = getPool()
@@ -191,7 +196,7 @@ beforeAll(async () => {
     [companyId],
   )
 
-  seed = { companyId, fiscalPeriodId, owner, ...people, invoiceId: '', customerInvoiceId, supplierId: supplier.rows[0].id }
+  seed = { companyId, fiscalPeriodId, owner, ...people, invoiceId: '', customerInvoiceId, supplierId: supplier.rows[0].id, documentId }
   seed.invoiceId = await registeredInvoice()
   await policy([people.attester])
 })
@@ -293,6 +298,8 @@ describe('attester role: writes and definer functions', () => {
     })
     const staging = await withUserContext(seed.attester, (client) => refusal(client, STAGE_PEPPOL_SQL, stagePeppolParams()))
     expect(staging).toMatch(/not authorized to stage/)
+    const version = await withUserContext(seed.attester, (client) => refusal(client, NEW_VERSION_SQL, newVersionParams(seed.attester)))
+    expect(version).toMatch(/read-only role cannot create document versions/)
   })
 
   it('is refused by the customer merges, the review commit, the spend link and the daily batch, past which a member gets', async () => {
@@ -406,6 +413,14 @@ describe('attester role: writes and definer functions', () => {
           AND (p.prosrc ~* 'role\\s*(<>|!=)\\s*''(invoicer|attester)''' OR p.prosrc ~* 'role\\s+NOT\\s+IN\\s*\\((?![^)]*''owner'')[^)]*''(invoicer|attester)''')`,
     )
     expect(rows).toEqual([])
+    // The same list with only a viewer on it, in a function a session can call.
+    const viewerOnly = await getPool().query(
+      `SELECT p.proname FROM pg_proc p
+        WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'f'
+          AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+          AND (p.prosrc ~* 'role\\s*(<>|!=)\\s*''viewer''' OR p.prosrc ~* 'role\\s*=\\s*''viewer''\\s*(OR[^;]*)?THEN\\s+(RAISE|RETURN)')`,
+    )
+    expect(viewerOnly.rows).toEqual([])
     const policies = await getPool().query(
       `SELECT tablename, policyname FROM pg_policies
         WHERE coalesce(qual, '') || coalesce(with_check, '') ~ '<> ''(invoicer|attester)'''`,
@@ -493,6 +508,16 @@ describe('the roles that existed before', () => {
     }
     const { rows } = await withUserContext(seed.viewer, (client) => client.query(VIEWER_REFUSED_SQL, viewerRefusedParams()))
     expect(Object.values(rows[0])).toEqual(['SETOFF_FORBIDDEN', 'SETOFF_FORBIDDEN', 'FORBIDDEN', 'FORBIDDEN'])
+  })
+
+  it('make a new version of a document, or are refused it, as before', async () => {
+    for (const user of [seed.owner, seed.member]) {
+      const { rows } = await withUserContext(user, (client) => client.query(NEW_VERSION_SQL, newVersionParams(user)))
+      expect(rows[0].id).toBeTruthy()
+    }
+    for (const user of [seed.viewer, seed.invoicer]) {
+      await expect(withUserContext(user, (client) => client.query(NEW_VERSION_SQL, newVersionParams(user)))).rejects.toMatchObject({ code: '42501' })
+    }
   })
 
   it('keep the number series and the delivery history they had', async () => {
