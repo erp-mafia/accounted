@@ -78,20 +78,29 @@ export function proposeBeneficialOwners(summary: HoldingsSummary, parties: Reado
   return { as_of: asOf, owners, indirect, conclusion }
 }
 
-/** Everyone the aktiebok names with more than 25 %: the persons and the companies to look behind. */
-function namedHolders(proposal: BoProposal): string {
-  return [...proposal.owners, ...proposal.indirect].map((c) => c.party_id).sort().join()
+/** What share_classes_note_change enters in the aktiebok when the votes per share of a class change (pinned in bolaget-registers.pg.test.ts). */
+const VOTES_CHANGED_NOTE = 'röstvärdet ändrat'
+
+/** Every holder with their share of the votes. */
+function votesByHolder(summary: HoldingsSummary): string {
+  return summary.holders.map((h) => `${h.party_id} ${h.votes_pct}`).sort().join()
 }
 
 /**
- * Whether the aktiebok names other holders above 25 % than it did when the
- * assessment was made: the entries made by then, as of the day assessed.
+ * Whether the votes in the aktiebok are divided otherwise than when the
+ * assessment was made: the entries made by then, as of the day assessed. Every
+ * holder counts, not only those above 25 %: a relative or a company with less
+ * can be what an assessment rests on. A class keeps only its votes per share
+ * of today, so a change to them is read from its note.
  */
-function holdersChangedSince(assessment: Pick<BoAssessment, 'assessed_on' | 'created_at'>, register: ShareRegisterData, proposal: BoProposal): boolean {
+function votesChangedSince(assessment: Pick<BoAssessment, 'assessed_on' | 'created_at'>, register: ShareRegisterData): boolean {
   const madeAt = Date.parse(assessment.created_at)
   const known = register.events.filter((e) => Date.parse(e.created_at) <= madeAt)
   const then = summarizeHoldings(replayShareRegister(known, assessment.assessed_on, { notes: 'collect' }).ranges, register.classes)
-  return namedHolders(proposeBeneficialOwners(then, register.parties, assessment.assessed_on)) !== namedHolders(proposal)
+  return (
+    votesByHolder(then) !== votesByHolder(register.summary) ||
+    register.events.some((e) => e.kind === 'anteckning' && e.event_date <= register.as_of && Date.parse(e.created_at) > madeAt && (e.note ?? '').includes(VOTES_CHANGED_NOTE))
+  )
 }
 
 export interface BoAssessment {
@@ -118,7 +127,8 @@ export interface BoView {
   /**
    * A new assessment is due: a proposed person is not confirmed, or a person
    * confirmed on other grounds than their own shares (through a company, with
-   * relatives, by agreement) was confirmed before the holders above 25 % changed.
+   * relatives, by agreement) was assessed before the votes in the aktiebok
+   * were divided as they are now.
    */
   differs: boolean
   /** The aktiebok holds no shares yet: there are no owners to conclude "no verklig huvudman" from. */
@@ -192,12 +202,14 @@ export async function loadBeneficialOwnerView(ctx: OperationContext, asOf: strin
   const proposed = new Set(proposal.owners.map((o) => o.party_id))
   const current = new Set(confirmed.map((c) => c.party_id))
   // The aktiebok cannot name a person who controls the company through another
-  // company, so confirming one is no difference: it stands until the holders change.
+  // company, so confirming one is no difference. It stands while the latest
+  // assessment names the person and the votes are divided as they were then.
   const latest = assessments.find((a) => a.assessed_on <= register.as_of)
-  const beyondProposal = [...current].some((id) => !proposed.has(id))
+  const beyondProposal = [...current].filter((id) => !proposed.has(id))
   const differs =
     [...proposed].some((id) => !current.has(id)) ||
-    (beyondProposal && (!latest || holdersChangedSince(latest, register, proposal))) ||
+    beyondProposal.some((id) => !latest?.owners.some((o) => o.party_id === id)) ||
+    (beyondProposal.length > 0 && latest !== undefined && votesChangedSince(latest, register)) ||
     (assessments.length === 0 && register.summary.total_shares > 0)
   return { proposal, confirmed, assessments: await withFiled(ctx, assessments), differs, register_empty: register.summary.total_shares <= 0, filing_url: BENEFICIAL_OWNER_FILING_URL }
 }
