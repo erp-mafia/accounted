@@ -428,6 +428,9 @@ describe('diagnoseOpeningBalanceContinuity', () => {
     expect(mock.findCalls('journal_entries', 'eq')).toEqual(expect.arrayContaining([
       ['import_batch_id', 'import-old'], ['source_type', 'opening_balance'],
     ]))
+    // A job reads with the service role, where nothing but the filter keeps a read within the company.
+    const reads = supabase.from.mock.calls.filter(([table]: unknown[]) => table === 'journal_entries')
+    expect(mock.findCalls('journal_entries', 'eq').filter(([column]) => column === 'company_id')).toHaveLength(reads.length)
   })
 })
 
