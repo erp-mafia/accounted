@@ -644,7 +644,7 @@ const SkattekontoPrepared = z.object({
         .describe(
           'late: the day is on or after the due date (Skatteverket charges kostnadsränta); date_moved: the day asked for was no banking ' +
             'day; not_filed: the declaration is not on record as filed; possible_duplicate: a bank payment to the skattekonto of the ' +
-            'same amount was made since the period, one warning per payment, executed or not gone out yet (status, ' +
+            'same amount was made since the period (for an amount without a source, since the month before), one warning per payment, executed or not gone out yet (status, ' +
             'requested_execution_date, pays_declaration); same_due_date_parts: other declarations (parts) are due the same day (due), ' +
             'total for all: pay them as one with suggested_source.',
         ),
@@ -667,6 +667,13 @@ const SkattekontoPrepared = z.object({
       suggested_source: z.object({ source: z.literal('due_date'), due_date: z.string() }).optional(),
     }),
   ),
+  looks_paid: z
+    .array(z.object({ amount: z.number(), signs: z.array(z.object({ code: z.literal('same_ocr_bank_row'), date: z.string() })) }))
+    .optional()
+    .describe(
+      'The amounts that a bank transaction of exactly the same amount with the same OCR number says are paid already, and its date: the payment\'s, one declaration\'s in it, ' +
+        'the whole next charge, or the same day\'s unsigned order it is added to. Absent when none is.',
+    ),
   replaced_draft_ids: z.array(z.string().uuid()),
   merged_into: z
     .object({ payment_order_id: z.string(), status: z.string(), amount: z.number(), total: z.number() })
@@ -690,7 +697,7 @@ async function prepareSkattekonto(
     dryRun,
   })
   if (!outcome.ok || outcome.dryRun) return outcome
-  const { order, warnings, replaced_draft_ids, merged_into, source, combined, balance } = outcome.data
+  const { order, warnings, looks_paid, replaced_draft_ids, merged_into, source, combined, balance } = outcome.data
   return {
     ok: true as const,
     created: true,
@@ -712,6 +719,7 @@ async function prepareSkattekonto(
         combined: combined ?? null,
         balance,
         warnings,
+        ...(looks_paid ? { looks_paid } : {}),
         replaced_draft_ids,
         ...(merged_into ? { merged_into } : {}),
       },
@@ -773,7 +781,8 @@ export const paymentOrdersPrepare = defineOperation({
       'One open payment to Skatteverket per execution_date: an unsigned one takes the amount as an addition (skattekonto.merged_into); a signed one refuses SKATTEKONTO_PAYMENT_ALREADY_IN_PAYMENT, pick another day. VAT and AGI due the same day: source due_date. Paying one alone warns same_due_date_parts.',
       'source due_date never nets: a declaration asking for nothing (a refund in ruta 49, already paid) is left out and listed in skattekonto.combined.excluded.',
       'SKATTEKONTO_PAYMENT_NOTHING_DUE: the declaration asks for no payment (details.reason refund, zero, already_paid, period_not_ended; for due_date also no_declaration, nothing_payable) or nothing is due on the skattekonto; skattekonto.amount pays in anyway.',
-      'skattekonto.warnings not_filed: the declaration is not on record as filed; possible_duplicate: a bank payment to the skattekonto of the same amount was made since the period, one warning per payment: executed or signed (pays_declaration true), or waiting for a person to approve or sign it (pays_declaration false), with its status and requested_execution_date. Tell the person before they sign: one not signed is signed or cancelled on the Betalningar page instead of paying again. When a possible_duplicate has the payment_order_id of merged_into, this amount was added to a payment that already held the same amount, so it now holds it twice: tell the person, who cancels it there unless both are meant. An addition of another amount (moms and AGI due the same day) is no duplicate.',
+      'skattekonto.warnings not_filed: the declaration is not on record as filed; possible_duplicate: a bank payment to the skattekonto of the same amount was made since the period (for an amount without a source, since the month before), one warning per payment: executed or signed (pays_declaration true), or waiting for a person to approve or sign it (pays_declaration false), with its status and requested_execution_date. Tell the person before they sign: one not signed is signed or cancelled on the Betalningar page instead of paying again. When a possible_duplicate has the payment_order_id of merged_into, this amount was added to a payment that already held the same amount, so it now holds it twice: tell the person, who cancels it there unless both are meant. An addition of another amount (moms and AGI due the same day) is no duplicate.',
+      'skattekonto.looks_paid (looks_paid on a dry run): the tax may have been paid in the online bank already. Nothing is refused: ask the person before they sign.',
     ],
     example: {
       request: { supplier_invoice_ids: [EXAMPLE_INVOICE_ID], cash_account_id: EXAMPLE_ACCOUNT_ID },
