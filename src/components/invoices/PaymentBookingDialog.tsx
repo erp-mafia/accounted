@@ -75,7 +75,7 @@ interface PaymentBookingDialogProps {
   onOpenChange: (open: boolean) => void
   invoice: InvoiceWithRelations
   /** The payment is booked, with what it could not finish (the sale it booked first, for one). */
-  onSuccess: (warnings: AnswerWarning[] | undefined) => void
+  onSuccess: (warnings?: AnswerWarning[]) => void
   /** The payment was on the invoice already, and the page does not show it yet. */
   onAlreadyRecorded: () => void
 }
