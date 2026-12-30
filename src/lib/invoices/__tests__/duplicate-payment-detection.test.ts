@@ -333,8 +333,6 @@ describe('detectDuplicatePaymentVoucher', () => {
       enqueue({ data: [firstRow], error: null }) // transactions linking it: the twin rule keeps it
       enqueue({ data: [], error: null }) // invoice_payments
       enqueue({ data: [], error: null }) // transaction_voucher_links
-      // Re-scan without E8: nothing else in the window.
-      enqueue({ data: [], error: null })
 
       const result = await detectDuplicatePaymentVoucher(supabase as never, outflow, { skipClaimed: true })
 
@@ -349,18 +347,35 @@ describe('detectDuplicatePaymentVoucher', () => {
       enqueue({ data: [], error: null }) // invoice_payments
       enqueue({ data: [], error: null }) // transaction_voucher_links
       // Claim reads: supplier_invoice_payments names it.
-      enqueue({ data: [{ id: 'sip-1' }], error: null })
+      enqueue({ data: [{ entry_id: 'je-e8' }], error: null })
       enqueue({ data: [], error: null })
       enqueue({ data: [], error: null })
       enqueue({ data: [], error: null })
-      enqueue({ data: [], error: null }) // re-scan: nothing else
 
       const result = await detectDuplicatePaymentVoucher(supabase as never, outflow, { skipClaimed: true })
 
       expect(result).toBeNull()
       expect(findCalls('supplier_invoice_payments', 'select')).toHaveLength(1)
-      // One scan, then one without E8.
-      expect(findCalls('journal_entries', 'select')).toHaveLength(2)
+      // One scan, however many vouchers are claimed.
+      expect(findCalls('journal_entries', 'select')).toHaveLength(1)
+    })
+
+    it('finds the hand booking behind a week of equal payments that other invoices claim', async () => {
+      const claimed = Array.from({ length: 12 }, (_, i) => `je-claimed-${String(i).padStart(2, '0')}`)
+      enqueueLines([
+        ...claimed.map((je_id) => makeLineRow({ je_id, account: '1930', debit: 0, credit: 1500, date: '2026-04-21' })),
+        makeLineRow({ je_id: 'je-hand', account: '1930', debit: 0, credit: 1500, date: '2026-04-19', voucher_label: 'A31' }),
+      ])
+      enqueue({ data: [], error: null }) // transactions
+      enqueue({ data: [], error: null }) // invoice_payments
+      enqueue({ data: [], error: null }) // transaction_voucher_links
+      // Claim reads: supplier_invoice_payments names every one but the hand booking.
+      enqueue({ data: claimed.map((entry_id) => ({ entry_id })), error: null })
+      for (let i = 0; i < 3; i++) enqueue({ data: [], error: null })
+
+      const result = await detectDuplicatePaymentVoucher(supabase as never, outflow, { skipClaimed: true })
+
+      expect(result).toMatchObject({ journal_entry_id: 'je-hand', voucher_label: 'A31', amount: 1500 })
     })
 
     it('still names a hand booking that no invoice and no bank row claims, the case it exists for', async () => {
@@ -387,9 +402,7 @@ describe('detectDuplicatePaymentVoucher', () => {
       enqueue({ data: null, error: { message: 'boom' } })
       for (let i = 0; i < 3; i++) enqueue({ data: [], error: null })
 
-      await expect(detectDuplicatePaymentVoucher(supabase as never, outflow, { skipClaimed: true })).rejects.toThrow(
-        'voucher claim lookup failed',
-      )
+      await expect(detectDuplicatePaymentVoucher(supabase as never, outflow, { skipClaimed: true })).rejects.toThrow('boom')
     })
   })
 

@@ -49,18 +49,32 @@ type SiblingAnchors = {
   supplierPayments?: { transaction_id: string | null; journal_entry_id: string | null }[]
 }
 
+/**
+ * The bank rows as PostgREST answers them: the amount range, the page and the
+ * limit asked for hold, and rows come in id order. Dates are left to the
+ * detector, which checks its window itself.
+ */
 function txChain(data: TxRow[]) {
   const c: Record<string, unknown> = {}
+  let rows = data
+  const amounts = (keep: (amount: number) => boolean) => (column: string, value: unknown) => {
+    if (column === 'amount') rows = rows.filter((r) => keep(Number(r.amount) - Number(value)))
+    return c
+  }
   c.select = () => c
   c.eq = () => c
   c.not = () => c
   c.neq = () => c
-  c.gte = () => c
-  c.lte = () => c
+  c.gte = amounts((over) => over >= 0)
+  c.lte = amounts((over) => over <= 0)
   // The balance check's read of the rows of a day (balancesTellApart).
   c.in = () => c
-  c.order = () => c
-  c.limit = () => Promise.resolve({ data, error: null })
+  c.order = () => {
+    rows = [...rows].sort((a, b) => a.id.localeCompare(b.id))
+    return c
+  }
+  c.limit = (count: number) => Promise.resolve({ data: rows.slice(0, count), error: null })
+  c.range = (from: number, to: number) => Promise.resolve({ data: rows.slice(from, to + 1), error: null })
   return c
 }
 function jeChain(data: JeRow | null) {
@@ -123,6 +137,40 @@ const sibling = (over: Partial<TxRow> = {}): TxRow => ({
 })
 
 describe('detectBookedDuplicateTransaction', () => {
+  describe('a week with many bank rows', () => {
+    const target = { id: 'self', date: '2025-12-19', amount: -1616, currency: 'SEK', cash_account_id: null }
+    // Sorted before the twin, so a read cut short never reaches it.
+    const others = (count: number, over: Partial<TxRow>) =>
+      Array.from({ length: count }, (_, i) => sibling({ id: `other-${String(i).padStart(5, '0')}`, ...over }))
+
+    it('finds the twin behind 600 rows of other amounts', async () => {
+      const supabase = makeSupabase([...others(600, { amount: -99 }), sibling({ id: 'twin' })])
+      expect(await detectBookedDuplicateTransaction(supabase, COMPANY, target)).toMatchObject({ transaction_id: 'twin' })
+    })
+
+    it('finds the twin behind more rows of the same amount than one answer holds', async () => {
+      const supabase = makeSupabase([...others(1200, { is_booked: false, journal_entry_id: null }), sibling({ id: 'twin' })])
+      expect(await detectBookedDuplicateTransaction(supabase, COMPANY, target)).toMatchObject({ transaction_id: 'twin' })
+    })
+
+    it.each([
+      ['a numeric string', '-1616.00', -1616],
+      ['a stored amount with more than two decimals', -1616.004, -1616],
+      ['a target with more than two decimals', -1616, -1616.004],
+      ['half an öre, rounded as the comparison rounds it', 1616.005, 1616.01],
+      ['a negative half öre', -1616.005, -1616],
+      ['one öre', 0.01, 0.01],
+    ])('still compares %s to the öre', async (_, stored, asked) => {
+      const supabase = makeSupabase([sibling({ id: 'twin', amount: stored })])
+      expect(await detectBookedDuplicateTransaction(supabase, COMPANY, { ...target, amount: asked })).toMatchObject({ transaction_id: 'twin' })
+    })
+
+    it('never takes the opposite direction or the next öre', async () => {
+      const supabase = makeSupabase([sibling({ id: 'in', amount: 1616 }), sibling({ id: 'near', amount: -1616.01 })])
+      expect(await detectBookedDuplicateTransaction(supabase, COMPANY, target)).toBeNull()
+    })
+  })
+
   it('returns null when no same-date booked sibling exists', async () => {
     const supabase = makeSupabase([])
     const result = await detectBookedDuplicateTransaction(supabase, COMPANY, {

@@ -28,11 +28,14 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
-import { detectLedgerDuplicateVoucher, resolveTransactionAmountSek } from '@/lib/transactions/booking-duplicate-detection'
+import { rankLedgerDuplicateVouchers, resolveTransactionAmountSek } from '@/lib/transactions/booking-duplicate-detection'
 import { findExactCoveringSet } from '@/lib/reconciliation/covering-set'
 import { roundOre } from '@/lib/money'
 import { isMissingRpcSignature } from '@/lib/bookkeeping/actor-rpc'
 import { dbError } from '@/lib/errors/db-error'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
+import { chunk } from '@/lib/utils'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('invoices/duplicate-payment-detection')
@@ -112,9 +115,6 @@ interface DetectArgs {
   cashAccountId?: string | null
 }
 
-/** Most vouchers the supplier reading skips as claimed before it stops looking. */
-const CLAIMED_SKIP_LIMIT = 5
-
 export interface DetectOptions {
   /**
    * The supplier match's reading (accounted#58). A voucher that is already
@@ -134,8 +134,9 @@ export interface DetectOptions {
  *
  * The question is the booking guard's ("does a voucher already book this bank
  * movement?"), so the answer is the booking guard's ledger detector
- * (detectLedgerDuplicateVoucher in lib/transactions/booking-duplicate-
- * detection.ts), adapted to this door's candidate shape. Its rules:
+ * (rankLedgerDuplicateVouchers in lib/transactions/booking-duplicate-
+ * detection.ts, whose first detectLedgerDuplicateVoucher names), adapted to
+ * this door's candidate shape. Its rules:
  *  - posted entries within ±7 days of transaction.date, storno and correction
  *    entries excluded;
  *  - a leg on the row's own settlement account (`bankAccountNumber`, else
@@ -179,18 +180,20 @@ export async function detectDuplicatePaymentVoucher(
     cash_account_id: args.cashAccountId ?? null,
     settlement_account: bankAccountNumber,
   }
-  let candidate = await detectLedgerDuplicateVoucher(supabase, companyId, target)
-  const skipped: string[] = []
-  while (
-    candidate &&
-    opts?.skipClaimed &&
-    (candidate.transaction_id !== null || (await isClaimedVoucher(supabase, companyId, candidate.journal_entry_id)))
-  ) {
-    if (skipped.length >= CLAIMED_SKIP_LIMIT) return null
-    skipped.push(candidate.journal_entry_id)
-    candidate = await detectLedgerDuplicateVoucher(supabase, companyId, target, { excludeJournalEntryIds: skipped })
+  const { candidates, unread } = await rankLedgerDuplicateVouchers(supabase, companyId, target)
+  // Every candidate is judged, however many come before the one nobody claims:
+  // a week of equal payments is all claimed vouchers, and stopping among them
+  // would read as "no duplicate".
+  const unlinked = opts?.skipClaimed ? candidates.filter((c) => c.transaction_id === null) : candidates
+  const claimed = opts?.skipClaimed
+    ? await claimedVouchers(supabase, companyId, unlinked.map((c) => c.journal_entry_id))
+    : new Set<string>()
+  const candidate = unlinked.find((c) => !claimed.has(c.journal_entry_id))
+  if (!candidate) {
+    // A read that can have hidden a voucher: "none" was not established.
+    if (unread.length > 0) throw unread[0]
+    return null
   }
-  if (!candidate) return null
 
   return {
     journal_entry_id: candidate.journal_entry_id,
@@ -214,40 +217,62 @@ export async function detectDuplicatePaymentVoucher(
 }
 
 /**
- * Whether a verifikat is already claimed as an invoice's booking: the payment
- * (supplier_invoice_payments, supplier_invoices.payment_journal_entry_id) or
- * registration verifikat of a supplier invoice, or a customer invoice payment.
- * Throws when a read fails, so the caller's detection-failure path runs.
+ * The verifikat among `journalEntryIds` already claimed as an invoice's
+ * booking: the payment (supplier_invoice_payments,
+ * supplier_invoices.payment_journal_entry_id) or registration verifikat of a
+ * supplier invoice, or a customer invoice payment. In slices, each paged: a
+ * batch verifikat carries one payment row per invoice. Throws when a read
+ * fails, so the caller's detection-failure path runs.
  */
-async function isClaimedVoucher(supabase: SupabaseClient, companyId: string, journalEntryId: string): Promise<boolean> {
-  const reads = await Promise.all([
-    supabase
-      .from('supplier_invoice_payments')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('journal_entry_id', journalEntryId)
-      .limit(1),
-    supabase
-      .from('supplier_invoices')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('payment_journal_entry_id', journalEntryId)
-      .limit(1),
-    supabase
-      .from('supplier_invoices')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('registration_journal_entry_id', journalEntryId)
-      .limit(1),
-    supabase
-      .from('invoice_payments')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('journal_entry_id', journalEntryId)
-      .limit(1),
-  ])
-  if (reads.some((read) => read.error)) throw new Error('duplicate-payment check: voucher claim lookup failed')
-  return reads.some((read) => Array.isArray(read.data) && read.data.length > 0)
+async function claimedVouchers(
+  supabase: SupabaseClient,
+  companyId: string,
+  journalEntryIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  type Claim = { entry_id: string | null }
+  const claimed = new Set<string>()
+  for (const ids of chunk([...new Set(journalEntryIds)], ID_READ_CHUNK)) {
+    const reads = await Promise.all([
+      fetchAllRows<Claim>(({ from, to }) =>
+        supabase
+          .from('supplier_invoice_payments')
+          .select('entry_id:journal_entry_id')
+          .eq('company_id', companyId)
+          .in('journal_entry_id', ids)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllRows<Claim>(({ from, to }) =>
+        supabase
+          .from('supplier_invoices')
+          .select('entry_id:payment_journal_entry_id')
+          .eq('company_id', companyId)
+          .in('payment_journal_entry_id', ids)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllRows<Claim>(({ from, to }) =>
+        supabase
+          .from('supplier_invoices')
+          .select('entry_id:registration_journal_entry_id')
+          .eq('company_id', companyId)
+          .in('registration_journal_entry_id', ids)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllRows<Claim>(({ from, to }) =>
+        supabase
+          .from('invoice_payments')
+          .select('entry_id:journal_entry_id')
+          .eq('company_id', companyId)
+          .in('journal_entry_id', ids)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+    ])
+    for (const claim of reads.flat()) if (claim.entry_id) claimed.add(claim.entry_id)
+  }
+  return claimed
 }
 
 // ============================================================
