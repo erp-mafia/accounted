@@ -40,18 +40,49 @@
 -- No row changes: every owner and admin has all_companies = true today, so
 -- every rule answers as before until an owner limits an admin.
 --
+-- Row level security reads team_members on nearly every request, so a lock on
+-- it that waits behind a long transaction would hold up all of them. Every
+-- table changed here is locked before the first change, and each try waits half
+-- a second at most (precedent 20261230151021).
+--
 -- pg-test: tests/pg/byra-admin-chosen-clients.pg.test.ts
 
 -- =============================================================================
 -- 1. Only owners always have every company
 -- =============================================================================
 
-ALTER TABLE public.team_members
-  DROP CONSTRAINT team_members_managers_all_companies;
+DO $$
+BEGIN
+  PERFORM set_config('lock_timeout', '500ms', true);
+  FOR attempt IN 1..20 LOOP
+    BEGIN
+      LOCK TABLE
+        public.team_members,
+        public.team_invitations,
+        public.company_invitations,
+        public.byra_client_kyc,
+        public.client_connect_identities,
+        public.byra_client_register_checks,
+        public.company_skills,
+        public.brand_signup_allowlist
+        IN ACCESS EXCLUSIVE MODE;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF attempt = 20 THEN
+        RAISE;
+      END IF;
+      PERFORM pg_sleep(1);
+    END;
+  END LOOP;
 
-ALTER TABLE public.team_members
-  ADD CONSTRAINT team_members_owners_all_companies
-  CHECK (all_companies OR role <> 'owner');
+  ALTER TABLE public.team_members
+    DROP CONSTRAINT team_members_managers_all_companies;
+
+  ALTER TABLE public.team_members
+    ADD CONSTRAINT team_members_owners_all_companies
+    CHECK (all_companies OR role <> 'owner');
+END;
+$$;
 
 COMMENT ON COLUMN public.team_members.all_companies IS
   'true: the person reaches every client company of the team, including new '
