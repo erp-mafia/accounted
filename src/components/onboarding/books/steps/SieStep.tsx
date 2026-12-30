@@ -17,7 +17,8 @@ import { resolveOnboardingMappings } from '@/lib/onboarding-books/mappings'
 import { obsAccountsOf } from '@/lib/import/sie-preview-mappings'
 import { voucherMonthsOfAll } from '@/lib/import/sie-batch'
 import { hasSIEFileExtension, lacksFileExtension, SIE_FILE_EXTENSIONS_EN, SIE_FILE_EXTENSIONS_SV } from '@/lib/import/sie-file-extensions'
-import type { AccountMapping, ImportPreview, SIEAccount, SIEHeader } from '@/lib/import/types'
+import type { AccountMapping, ImportPreview, ImportResult, SIEAccount, SIEHeader } from '@/lib/import/types'
+import { importRemarks } from '@/lib/onboarding-books/import-remarks'
 import { InkText } from '@/components/onboarding/journey/ink'
 import { rowMonthsStop, rowMonthsText } from '@/components/import/row-months-text'
 import type { TheaterApi } from '../engines/theater-engine'
@@ -370,7 +371,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
               setTick(writtenSoFar + written)
               apiRef.current?.setFeedCap(Math.min(toWrite, writtenSoFar + written))
             })
-          : (res.ok ? data.result : data?.error?.details?.result)) as { success?: boolean; journalEntriesCreated?: number; openingBalanceEntryId?: string | null; errors?: string[] } | undefined
+          : (res.ok ? data.result : data?.error?.details?.result)) as Partial<ImportResult> | undefined
         // A company switch in another tab stopped the import before it
         // started: the tab guard checks which company is active.
         if (!res.ok) noteActiveCompanyChanged(data?.error?.code)
@@ -380,6 +381,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
         setWritten(writtenSoFar)
         if (result.openingBalanceEntryId) setOpeningWritten((count) => count + 1)
         setTick(writtenSoFar)
+        dispatch({ type: 'IMPORT_REMARKS', remarks: importRemarks(result) })
         for (const a of p.accounts) importedAccounts.push(a.number)
         void invalidateReferenceData(['ref:accounts', 'ref:fiscal-periods'])
       }

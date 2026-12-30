@@ -10,6 +10,7 @@
  */
 
 import { takesNewConnections } from '@/lib/providers/catalog'
+import { addImportRemarks, type ImportRemark } from './import-remarks'
 
 export type BooksStep = 'source' | 'sie' | 'provider' | 'resume' | 'insight' | 'bank' | 'ai' | 'docs' | 'skv' | 'look' | 'done'
 export type BooksStation = 0 | 1 | 2 | 3 | 4 | 5 | 6
@@ -49,6 +50,8 @@ export interface BooksState {
   imported: boolean
   /** Account numbers the import brought in: the momskod check reads these. */
   importedAccounts: string[]
+  /** What the imports of this act found that needs a look (import-remarks.ts). Absent in a draft from before it was kept. */
+  importRemarks?: ImportRemark[]
   /**
    * The old system has more fiscal years than one run may fetch, and this
    * many are still there after the latest one (fiscalYearsLeft): the last
@@ -85,6 +88,8 @@ export type BooksAction =
   | { type: 'PICK_FRESH'; flags: BooksFlags }
   | { type: 'BACK_TO_SOURCE' }
   | { type: 'IMPORTED'; accounts?: string[]; yearsLeft?: BooksState['yearsLeft'] }
+  /** One year or file is in: what its import found. */
+  | { type: 'IMPORT_REMARKS'; remarks: ImportRemark[] }
   | { type: 'SET_WORKING'; working: boolean }
   | { type: 'TO_INSIGHT' }
   | { type: 'AFTER_BOOKS'; flags: BooksFlags }
@@ -277,6 +282,7 @@ export function booksReducer(state: BooksState, action: BooksAction): BooksState
         ...restored,
         imported: state.imported || restored.imported,
         importedAccounts: Array.from(new Set([...state.importedAccounts, ...restored.importedAccounts])),
+        importRemarks: addImportRemarks(state.importRemarks, restored.importRemarks ?? []),
         working: false,
         // Completed work is read from findings; never replay a fetch animation.
         bankPhase: restored.bankPhase === 'authed' ? 'authed' : 'pick',
@@ -309,6 +315,8 @@ export function booksReducer(state: BooksState, action: BooksAction): BooksState
         // The latest import's word: one that names none (a SIE file) may have brought them.
         yearsLeft: action.yearsLeft ?? null,
       }
+    case 'IMPORT_REMARKS':
+      return action.remarks.length === 0 ? state : { ...state, importRemarks: addImportRemarks(state.importRemarks, action.remarks) }
     case 'SET_WORKING':
       return state.working === action.working ? state : { ...state, working: action.working }
     case 'TO_INSIGHT':

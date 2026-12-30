@@ -10,6 +10,7 @@ import { failureEndsPolling } from '@/lib/http/failed-request'
 import type { ProviderPreviewCounts } from '@/lib/providers/preview-counts'
 import type { TheaterModel } from '@/lib/import/theater-model'
 import type { SIEAccount } from '@/lib/import/types'
+import { importRemarks, type ImportRemark } from '@/lib/onboarding-books/import-remarks'
 import type { ProviderFileStatus } from '@/lib/onboarding-books/provider-years'
 import { migrationRefusals, type MigrationResource, type ProviderMigrationStatus } from '@/lib/providers/migration-contract'
 
@@ -177,6 +178,8 @@ export interface SieImportOutcome {
   journalEntriesCreated: number
   errors: string[]
   warnings: string[]
+  /** What the import found that needs a look. Absent when it was refused before it ran. */
+  remarks?: ImportRemark[]
 }
 
 /** The file goes by the path /sie-data archived it under, never as content. */
@@ -204,6 +207,7 @@ export async function providerImportSie(file: Pick<ProviderFileStatus, 'storageP
       journalEntriesCreated: result.journalEntriesCreated ?? 0,
       errors: result.errors ?? [],
       warnings: result.warnings ?? [],
+      remarks: importRemarks(result),
     }
   }
   return json as SieImportOutcome
