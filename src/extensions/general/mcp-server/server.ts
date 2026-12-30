@@ -166,6 +166,7 @@ import {
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
+import { overwrittenAbsenceFor, storedPreviewFor } from '@/lib/salary/overwritten-days'
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { UnusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
@@ -453,6 +454,7 @@ import {
 import { fetchRetagLockFacts, retagBlockOf } from '@/lib/dimensions/retag-lock'
 import { createCustomer, updateCustomer } from '@/lib/customers/customer-commands'
 import { UpdateInvoiceParamsSchema } from '@/lib/pending-operations/schemas/update-invoice'
+import { invoiceDesignName } from '@/lib/invoices/invoice-designs'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
 import { isRegisteredFromBooks } from '@/lib/bookkeeping/registered-from-books'
 import { registrationVoucherLabel } from '@/lib/invoices/register-booked-rules'
@@ -6399,7 +6401,8 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   'gnubok_load_skill',
   // Its already-explained refusal names the link tool this key can call.
   'gnubok_match_batch_allocate',
-  // Says whether this key can approve, so the widget can hide its buttons.
+  // Says whether this key can approve, so the widget can hide its buttons, and
+  // what a payroll proposal writes over only with payroll:read (storedPreviewFor).
   'gnubok_list_pending_operations',
   // Names employees and their pay only for a key with payroll:read.
   'gnubok_propose_accruals',
@@ -6423,6 +6426,12 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // Names an unmatched underlag by its file name only for a key with
   // documents:read.
   'gnubok_connect_migration',
+  // Answer what the registered days they write over hold, and what the
+  // employee wrote, only to a key with payroll:read (readsPayrollCalendar).
+  'gnubok_set_worked_days',
+  'gnubok_register_absence',
+  'gnubok_decide_absence_request',
+  'gnubok_decide_worked_hours_report',
 ])
 
 /** May this call name documents by their file name? As mayNameBankRows for the in-app chat. */
@@ -12696,6 +12705,7 @@ export const tools: McpTool[] = [
         notes: { type: 'string' },
         payment_link_url: { type: 'string', description: 'https pay link in email and PDF' },
         qr_mode: { type: 'string', enum: [...INVOICE_QR_MODES], description: 'PDF payment QR' },
+        invoice_design_id: { type: 'string', description: 'gnubok_list_invoice_designs' },
         // The invoice's own VAT treatment, as on POST /v1 invoices: the
         // shared builder judges it (resolveInvoiceVatRules) and refuses what
         // the customer and the destination do not support.
@@ -12904,6 +12914,7 @@ export const tools: McpTool[] = [
         notes: (args.notes as string) || null,
         payment_link_url: paymentLinkUrl,
         ...(qrMode ? { qr_mode: qrMode } : {}),
+        ...(args.invoice_design_id ? { invoice_design_id: args.invoice_design_id } : {}),
         // Only when sent: absent lets the customer decide, as on POST /v1.
         ...(args.vat_treatment !== undefined ? { vat_treatment: args.vat_treatment } : {}),
         ...(args.delivery_country !== undefined ? { delivery_country: args.delivery_country } : {}),
@@ -12928,6 +12939,8 @@ export const tools: McpTool[] = [
       const { invoiceFields, items: builtItems } = staged.build
       // Who shares the deduction and what each one gets, numbers masked.
       const sharedBy = shownDeductionBuyers(invoiceFields, builtItems)
+      // The look it prints in, by name: the builder has refused another company's.
+      const designName = await invoiceDesignName(supabase, companyId, args.invoice_design_id as string | undefined)
       // Why the treatment is what it is (#2749, #2558): the builder's
       // explanation, staged structured (preview.vat_warnings, for the approval
       // card and the agent) and folded into the tool message as a WARNING
@@ -12977,6 +12990,7 @@ export const tools: McpTool[] = [
             : {}),
           // Sold under a VAT registration abroad: the number it prints.
           ...carriedRegistration(invoiceFields),
+          ...(designName ? { invoice_design_name: designName } : {}),
           invoice_date: invoiceDate,
           due_date: dueDate,
           document_type: documentType,
@@ -19979,7 +19993,7 @@ export const tools: McpTool[] = [
     keywords: ['ränta', 'intäktsränta', 'kostnadsränta', 'skattetillägg', 'förseningsavgift', 'avgift', 'preliminärskatt', 'slutlig skatt', 'interest', 'tax account', '8314', '8423', '6992'],
     title: 'Book Skattekonto Row',
     description:
-      'Book one settled skattekonto row: 1630 against the rule-matched account (intäktsränta 8314, kostnadsränta 8423, skattetillägg 6992, prelskatt 2518/2510, slutlig skatt 2512, moms 2650). Refuses rows booked/ignored/upcoming/rule-less or already ledgered. Stages; dry_run previews.',
+      'Book one settled skattekonto row: 1630 against the matched account (intäktsränta 8314, kostnadsränta 8423, skattetillägg 6992, prelskatt 2518/2510, slutlig skatt 2512/2510, moms 2650). Refuses booked/ignored/upcoming/rule-less or already ledgered rows. Stages; dry_run previews.',
     catalogVisibility: 'search',
     inputSchema: {
       type: 'object',
@@ -20179,7 +20193,7 @@ export const tools: McpTool[] = [
     keywords: ['ränta', 'intäktsränta', 'kostnadsränta', 'skattetillägg', 'förseningsavgift', 'avgift', 'preliminärskatt', 'slutlig skatt', 'interest', 'tax account', '8314', '8423', '6992'],
     title: 'Book Skattekonto Rows (Batch)',
     description:
-      'Book up to 200 settled skattekonto rows as verifikat (1630 + matched account: ränta 8314/8423, skattetillägg 6992, prelskatt 2518/2510, slutlig skatt 2512, moms 2650). Booked, ignored, upcoming, rule-less or already-ledgered rows are skipped, listed. Stages; dry_run previews.',
+      'Book up to 200 settled skattekonto rows (1630 + matched account: ränta 8314/8423, skattetillägg 6992, prelskatt 2518/2510, slutlig skatt 2512/2510, moms 2650). Booked, ignored, upcoming, rule-less or already-ledgered rows are skipped, listed. Stages; dry_run previews.',
     catalogVisibility: 'search',
     inputSchema: {
       type: 'object',
@@ -21673,7 +21687,11 @@ export const tools: McpTool[] = [
       // ordering, and none of them could be approved (feedback seq 299742).
       // A caller-supplied exchange_rate_override is trusted verbatim, same as
       // the v1 route and the web form.
+      // A rate standing in for a day that has none of its own yet is shown but
+      // not kept: the approval books the rate it is given, and may come once
+      // the day has one.
       let exchangeRate: number | null = null
+      let rateStandsInFrom: string | null = null
       let exchangeRateSource: 'riksbanken' | 'supplied' | 'not_applicable' | 'lookup_failed' =
         currency === 'SEK' ? 'not_applicable' : 'lookup_failed'
       const rateOverride = args.exchange_rate_override
@@ -21695,6 +21713,7 @@ export const tools: McpTool[] = [
         if (fx.ok && fx.rate.exchangeRate !== null) {
           exchangeRate = fx.rate.exchangeRate
           exchangeRateSource = fx.rate.source === 'supplied' ? 'supplied' : 'riksbanken'
+          if (fx.rate.provisional) rateStandsInFrom = fx.rate.exchangeRateDate
         } else if (typeof rateOverride === 'number') {
           throw badArgument('exchange_rate_override', `exchange_rate_override ${rateOverride} was refused as implausible; check the rate on the invoice`)
         }
@@ -22335,7 +22354,7 @@ export const tools: McpTool[] = [
         due_date: dueDate,
         ...(deliveryDate ? { delivery_date: deliveryDate } : {}),
         currency,
-        exchange_rate: exchangeRate,
+        exchange_rate: rateStandsInFrom ? null : exchangeRate,
         vat_treatment: vatTreatment,
         ...(reverseChargeKind.kind ? { reverse_charge_kind: reverseChargeKind.kind } : {}),
         ...(registration?.header ?? {}),
@@ -22382,11 +22401,12 @@ export const tools: McpTool[] = [
       // posts the registration: under kontantmetoden or a deferred booking the
       // pair is booked with the payment or the later booking. The base is
       // taken over the lines as the approval stores them, each rounded to öre
-      // (convertLineTotal). Without a rate there is no SEK base yet: the
-      // approval fetches the rate again and books the pair at that rate.
+      // (convertLineTotal). Without a rate staged there is no SEK base yet:
+      // the approval fetches the rate and books the pair at that rate.
       const slpFlagged = bookingMoment === 'issue'
         && lineItems.some((li) => li.apply_slp === true && isSlpPensionAccount(li.account_number))
-      const slpBase = slpFlagged && exchangeRateSource !== 'lookup_failed'
+      const rateReadAtApproval = exchangeRateSource === 'lookup_failed' || rateStandsInFrom !== null
+      const slpBase = slpFlagged && !rateReadAtApproval
         ? slpBaseSek(lineItems.map((li) => ({ ...li, line_total: roundOre(li.line_total) })), currency, exchangeRate)
         : 0
       const [slpDebit, slpCredit] = generateSlpLines(slpBase)
@@ -22469,7 +22489,13 @@ export const tools: McpTool[] = [
                 `No ${currency}/SEK rate for ${invoiceDate ?? 'the invoice date'} (Riksbanken unreachable or no observation). ` +
                 'Approval fetches the rate again and refuses if there is still none; to fix the rate now, re-stage with exchange_rate_override (SEK per 1 ' + currency + ') taken from the invoice.',
             }
-          : {}),
+          : rateStandsInFrom
+            ? {
+                exchange_rate_hint:
+                  `Riksbanken has no ${currency}/SEK rate for ${invoiceDate} yet: ${exchangeRate} is the rate of ${rateStandsInFrom}. `
+                  + 'Approval reads the rate again and books that one, so the amounts in SEK can differ from these.',
+              }
+            : {}),
         vat_treatment: vatTreatment,
         // The kind the registration books, by the rule every line builder
         // reads (supplierInvoiceReverseChargeKind), on every reverse-charge
@@ -22534,7 +22560,7 @@ export const tools: McpTool[] = [
                 note: `Särskild löneskatt på pensionskostnader: the lines flagged apply_slp (base ${roundOre(slpBase)} SEK) also book ${slpDebit.debit_amount} SEK on approval, debit ${slpDebit.account_number} and credit ${slpCredit.account_number}. The pair nets to zero, so 2440 stays the invoice total.`,
               },
             }
-          : slpFlagged && exchangeRateSource === 'lookup_failed'
+          : slpFlagged && rateReadAtApproval
             ? {
                 slp: {
                   base: null,
@@ -22544,7 +22570,7 @@ export const tools: McpTool[] = [
                   debit_account: SLP_DEBIT_ACCOUNT,
                   credit_account: SLP_CREDIT_ACCOUNT,
                   booked_on_accounts: [SLP_DEBIT_ACCOUNT, SLP_CREDIT_ACCOUNT],
-                  note: `Särskild löneskatt på pensionskostnader: the lines flagged apply_slp also book ${SLP_RATE * 100} % of their SEK value on approval, debit ${SLP_DEBIT_ACCOUNT} and credit ${SLP_CREDIT_ACCOUNT}, at the ${currency}/SEK rate the approval fetches (none was found now). The pair nets to zero, so 2440 stays the invoice total.`,
+                  note: `Särskild löneskatt på pensionskostnader: the lines flagged apply_slp also book ${SLP_RATE * 100} % of their SEK value on approval, debit ${SLP_DEBIT_ACCOUNT} and credit ${SLP_CREDIT_ACCOUNT}, at the ${currency}/SEK rate the approval fetches. The pair nets to zero, so 2440 stays the invoice total.`,
                 },
               }
             : {}),
@@ -25695,7 +25721,7 @@ export const tools: McpTool[] = [
 
       // Preflight in dry-run: verifies the employee and expands the range so
       // the approver sees exactly which days would be written.
-      const { upsertAbsenceRange } = await import('@/lib/salary/absence')
+      const { listAbsenceDays, upsertAbsenceRange } = await import('@/lib/salary/absence')
       const preflight = await upsertAbsenceRange(supabase, {
         companyId,
         employeeId: employee_id,
@@ -25731,6 +25757,9 @@ export const tools: McpTool[] = [
           'Alla dagar är lördag eller söndag, och helger hoppas över.',
         )
       }
+
+      const registered = await listAbsenceDays(supabase, { companyId, employeeId: employee_id, from, to, absenceType: absence_type })
+      if (!registered.ok) throw serviceRefusal('Cannot register absence', registered)
 
       // read-error-ignored: the employee's name only labels the title; it falls back to the employee id
       const { data: emp } = await supabase
@@ -25768,6 +25797,7 @@ export const tools: McpTool[] = [
           to,
           day_count: preflight.data.count,
           hours_per_day: preflight.data.hours_per_day,
+          notes: notes ?? null,
           dates_sample: preflight.data.days.slice(0, 10).map((d) => (d as { absence_date: string }).absence_date),
           // The late days among them and the run that deducts them.
           late_days: preflight.data.days
@@ -25776,6 +25806,12 @@ export const tools: McpTool[] = [
           carried_to_run_id: carried_to_run_id ?? null,
           // Saturdays and Sundays of the range that are not registered.
           ...(skippedWeekend.length > 0 ? { skipped_weekend_dates: skippedWeekend } : {}),
+          // The registered days of the same type that get other hours or lose their note.
+          ...overwrittenAbsenceFor(args.__keyScopes as ApiKeyScope[] | undefined, registered.data, {
+            dates: preflight.data.days.map((d) => d.absence_date),
+            hours: preflight.data.hours_per_day,
+            notes,
+          }),
         },
         actor,
         next: {
@@ -29217,22 +29253,23 @@ export const tools: McpTool[] = [
     name: 'gnubok_update_invoice',
     keywords: ['ändra faktura', 'kundfaktura', 'faktura'],
     title: 'Update Draft Invoice',
-    description: 'Stage an edit to a DRAFT invoice (no verifikat, not self-billed, not a credit note; else gnubok_credit_invoice): header and/or items (FULL REPLACE: read them first with gnubok_get_invoice via gnubok_call_tool).',
+    description: 'Stage edits to a DRAFT invoice (no verifikat, not self-billed or a credit note; else gnubok_credit_invoice): header and/or items (FULL REPLACE: first gnubok_get_invoice via gnubok_call_tool).',
     outputSchema: STAGED_OPERATION_SCHEMA,
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        invoice_id: { type: 'string', description: 'Draft invoice UUID (gnubok_list_invoices).' },
+        invoice_id: { type: 'string', description: 'gnubok_list_invoices' },
         notes: { type: 'string' },
         invoice_date: { type: 'string', description: 'YYYY-MM-DD' },
-        due_date: { type: 'string', description: 'YYYY-MM-DD' },
-        delivery_date: { type: ['string', 'null'], description: 'YYYY-MM-DD; null clears.' },
+        due_date: { type: 'string' },
+        delivery_date: { type: ['string', 'null'], description: 'null clears.' },
         your_reference: { type: 'string' },
         our_reference: { type: 'string' },
         invoice_marking: { type: 'string', description: 'As on gnubok_create_invoice' },
         delivery_address: { type: ['object', 'null'], description: 'As on gnubok_create_invoice; null clears.' },
-        qr_mode: { type: ['string', 'null'], enum: [...INVOICE_QR_MODES, null], description: 'null = company default' },
+        qr_mode: { type: ['string', 'null'], enum: [...INVOICE_QR_MODES, null], description: 'null = default' },
+        invoice_design_id: { type: ['string', 'null'], description: 'null = standard' },
         deduction_buyers: {
           type: 'array',
           items: { type: 'object' },
@@ -29253,16 +29290,16 @@ export const tools: McpTool[] = [
               vat_rate: { type: 'number', description: '0-100' },
               article_id: {
                 type: 'string',
-                description: 'Article UUID (gnubok_list_articles); fills what the line omits, vat_rate if VAT rules allow.',
+                description: 'gnubok_list_articles; fills what the line omits, vat_rate if VAT rules allow.',
               },
               line_type: {
                 type: 'string',
                 enum: ['product', 'text'],
-                description: 'text = free-text row: no amounts, never books.',
+                description: 'text = no amounts, never books',
               },
               revenue_account: {
                 type: ['string', 'null'],
-                description: 'BAS class 1-3 posting override; null books by VAT treatment.',
+                description: 'Class 1-3 posting override; null = by VAT',
               },
               deduction_type: { type: ['string', 'null'], description: 'rot, rut or gron_teknik' },
               labor_hours: { type: ['number', 'null'] },
@@ -29286,7 +29323,7 @@ export const tools: McpTool[] = [
         default_dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
-          description: 'As on gnubok_create_invoice; replaces the bag, {} clears.',
+          description: 'As on gnubok_create_invoice; replaces all, {} clears.',
         },
         dry_run: STAGING_ARGS_PROPERTIES.dry_run,
         idempotency_key: STAGING_ARGS_PROPERTIES.idempotency_key,
@@ -29328,7 +29365,7 @@ export const tools: McpTool[] = [
       }
 
       const headerChanges: Record<string, unknown> = {}
-      for (const key of ['notes', 'invoice_date', 'due_date', 'delivery_date', 'your_reference', 'our_reference', 'invoice_marking']) {
+      for (const key of ['notes', 'invoice_date', 'due_date', 'delivery_date', 'your_reference', 'our_reference', 'invoice_marking', 'invoice_design_id']) {
         if (args[key] !== undefined) headerChanges[key] = args[key]
       }
       if (args.delivery_address !== undefined) headerChanges.delivery_address = parseDeliveryAddressArg(args.delivery_address)
@@ -29377,6 +29414,13 @@ export const tools: McpTool[] = [
           `${invoice.is_self_billed ? ', self-billed' : ''}${invoice.credited_invoice_id ? ', credit note' : ''}). ` +
           `Sent, paid, or booked invoices are immutable: use gnubok_credit_invoice instead.`
         )
+      }
+
+      // A design the company does not have is refused here, while the agent
+      // can still correct it, not when a person approves.
+      const designName = await invoiceDesignName(supabase, companyId, args.invoice_design_id as string | null | undefined)
+      if (designName === undefined) {
+        throw codedRefusal('INVOICE_DESIGN_NOT_FOUND', 'The company has no such invoice design. List them with gnubok_list_invoice_designs, or send null for the standard look.')
       }
 
       const currency = ((invoice.currency as string) || 'SEK') as Currency
@@ -29710,6 +29754,7 @@ export const tools: McpTool[] = [
           ...(isQuote ? { document_type: 'quote', quote_status: invoice.quote_status ?? null } : {}),
           currency,
           changes: shownChanges,
+          ...(args.invoice_design_id !== undefined ? { invoice_design_name: designName } : {}),
           ...(editedBuyers.length > 0 ? { deduction_buyers: editedBuyers } : {}),
           ...(editedDeduction !== undefined ? { deduction_total: editedDeduction } : {}),
           ...(stagedItems
@@ -29973,7 +30018,7 @@ export const tools: McpTool[] = [
       }
 
       const { parseSIEFile, validateSIEFile } = await import('@/lib/import/sie-parser')
-      const { getMappingStats } = await import('@/lib/import/account-mapper')
+      const { getMappingStats, mappingsToMap } = await import('@/lib/import/account-mapper')
       const { suggestSIEMappings, remappedSIEAccounts, remappedSIEAccountsText } = await import('@/lib/import/sie-preview-mappings')
       const { scanSieForCp1252Artifacts, formatSieArtifactWarning } = await import('@/lib/import/sie-artifact-scan')
       const { generateImportPreview, checkDuplicateImport, checkDuplicatePeriodImport, loadMappings } = await import('@/lib/import/sie-import')
@@ -30145,9 +30190,27 @@ export const tools: McpTool[] = [
       const { class9OffZeroNoticeOf } = await import('@/lib/import/sie-class9')
       const class9Text = appendPlan ? null : class9OffZeroNoticeOf(parsed, mappings)
       const class9Texts = class9Text ? [class9Text] : []
+      // Rows dated in another month than their voucher: where they belong is
+      // the user's to say. Of an append, the vouchers it adds.
+      const { voucherMonthsOf, voucherMonthsTold } = await import('@/lib/import/sie-voucher-months')
+      const fileMonths = appendPlan ? null : voucherMonthsOf(parsed, { mapped: mappingsToMap(mappings) })
+      const voucherMonths = appendPlan?.voucherMonths ?? (fileMonths ? { ...fileMonths, byMonth: false } : null)
+      const monthsTold = voucherMonths ? voucherMonthsTold(voucherMonths, appendPlan !== null) : []
+      const inParts = voucherMonths?.byMonth ? voucherMonths.added : 0
+      const monthsChoice = voucherMonths?.movable
+        ? ` Vouchers with rows dated in another month than the voucher itself: ${voucherMonths.vouchers}. ` +
+          (voucherMonths.byMonth
+            ? "Their rows are booked in the month they are dated, one verifikat per month, as the year's last import of such rows from the same program did; split_vouchers_by_month=false books them on the voucher's date."
+            : "They are booked on the voucher's date by default; split_vouchers_by_month=true books the rows in the month they are dated, as one verifikat per month.") +
+          ' By month is right when the old system\'s reports count the rows in those months, and wrong when the row date only says when it was registered: ask the user.' +
+          (voucherMonths.outside > 0
+            ? ` ${voucherMonths.outside} of them are dated outside the fiscal year and only their rows are in it: with split_vouchers_by_month=false the file is refused.`
+            : '')
+        : ''
       const { withoutTargetWarnings } = await import('@/lib/import/sie-job-preview')
       const leftOutTexts = appendPlan ? [] : withoutTargetWarnings(parsed, mappings)
-      const allWarnings = [...validation.warnings, ...encodingWarnings, ...bookedIbTexts, ...continuityTexts, ...remapTexts, ...class9Texts, ...leftOutTexts]
+      const allWarnings = [...validation.warnings, ...encodingWarnings, ...bookedIbTexts, ...continuityTexts, ...remapTexts, ...class9Texts,
+        ...leftOutTexts, ...monthsTold.map(({ text }) => text)]
       const verdict = !validation.valid
         ? 'invalid'
         : duplicate
@@ -30181,6 +30244,7 @@ export const tools: McpTool[] = [
       for (const w of remapTexts) notices.push({ code: 'sie_account_remapped', severity: 'action', text: w })
       for (const w of class9Texts) notices.push({ code: 'sie_class9_off_zero', severity: 'notice', text: w })
       for (const w of leftOutTexts) notices.push({ code: 'sie_voucher_without_target', severity: 'notice', text: w })
+      for (const { text, notice } of monthsTold) notices.push({ code: notice.code, severity: notice.severity === 'action' ? 'action' : 'notice', text })
       for (const w of validation.warnings) notices.push({ code: 'legacy', severity: 'notice', text: w })
 
       const fileCompanyHint =
@@ -30222,11 +30286,11 @@ export const tools: McpTool[] = [
               ? (appendPlan?.refusal === null
                   ? `This fiscal year is already imported. ${voucherOnlyOverImport ? 'The file holds only vouchers: never replace or undo the year for it. ' : ''}` +
                     `To add only the vouchers the books do not hold, call gnubok_import_sie with this file, the returned mappings and on_existing_year='append': ` +
-                    `${appendPlan.counts.toAdd} would be added, ${appendPlan.counts.present} are already booked` +
+                    `${appendPlan.counts.toAdd - inParts} would be added${inParts ? ` as ${appendPlan.counts.toAdd} verifikat` : ''}, ${appendPlan.counts.present} are already booked` +
                     (appendPlan.counts.possibleDuplicates > 0
                       ? `, ${appendPlan.counts.possibleDuplicates} look like duplicates of booked entries (append.vouchers, verdict possible_duplicate) and are skipped; ask the user, and only on their word use on_existing_year='append_with_duplicates'`
                       : '') +
-                    '. Summarize append.vouchers and append.warnings for the user first.'
+                    `. Summarize append.vouchers, append.warnings and validation.warnings for the user first.${monthsChoice}`
                   : appendPlan?.refusal
                     ? `This fiscal year is already imported, and adding the file's new vouchers would be refused: ${appendPlan.refusal.message} Tell the user; do not undo or replace the year unless they decide the file replaces it.`
                     : 'This file or fiscal year has import history. Read gnubok_sie_import_status for the import before proposing replacement. Legacy imports need outcome review; do not retry or undo them automatically.')
@@ -30240,6 +30304,7 @@ export const tools: McpTool[] = [
                     (bookedIb
                       ? ` This fiscal year already has a posted ingående balans (verifikation ${bookedIb.voucher}): pass import_opening_balances=false, which imports the vouchers on top of it; with true the import is refused. If the file's IB is the correct one, correct the posted IB first (gnubok_correct_opening_balances), then import with import_opening_balances=false.`
                       : '') +
+                    monthsChoice +
                     // #63: a provider export carries its whole chart.
                     (unusedAccounts.length > 0
                       ? ` ${unusedAccounts.length} of the ${mappings.length} mapped accounts are BAS accounts with no balance and no voucher line in the file. By default they are created too; only_used_accounts=true leaves them out of the chart (the file's own non-BAS accounts are still created, the archived file keeps everything). Ask the user which they want.`
@@ -30258,22 +30323,23 @@ export const tools: McpTool[] = [
       additionalProperties: false,
       properties: {
         file_content: { type: 'string', description: 'Full SIE file contents (small files only)' },
-        file_content_base64: { type: 'string', description: 'Exact file bytes base64-encoded; alternative to file_content (preserves CP437 åäö)' },
-        upload_id: { type: 'string', description: 'From gnubok_create_sie_upload after PUTting the bytes; the only safe path for large files' },
-        sha256: { type: 'string', description: 'Hex sha256 of the raw file bytes; verified on upload_id/base64 paths' },
+        file_content_base64: { type: 'string', description: 'Exact file bytes base64-encoded (preserves CP437 åäö)' },
+        upload_id: { type: 'string', description: 'From gnubok_create_sie_upload after PUTting the bytes' },
+        sha256: { type: 'string', description: 'Hex sha256 of the raw bytes; verified with upload_id/base64' },
         filename: { type: 'string', description: 'Original filename' },
         mappings: {
           type: 'array',
-          description: 'Account mappings: { sourceAccount, sourceName, targetAccount, targetName, confidence, matchType, isOverride }',
+          description: '{ sourceAccount, sourceName, targetAccount, targetName, confidence, matchType, isOverride }',
           items: { type: 'object' },
         },
         create_fiscal_period: { type: 'boolean' },
         import_opening_balances: { type: 'boolean', description: 'Default true. false when gnubok_sie_preflight finds a posted IB' },
         import_transactions: { type: 'boolean' },
-        voucher_series: { type: 'string', description: 'Series for imported vouchers without one in the file; vouchers with a series keep it' },
-        opening_balance_series: { type: 'string', description: 'Series for the IB voucher; default avoids series used by the file' },
+        voucher_series: { type: 'string', description: 'Series for vouchers without one in the file; those with a series keep it' },
+        opening_balance_series: { type: 'string', description: 'Series for the IB voucher; default avoids the file\'s own' },
         update_account_names: { type: 'boolean', description: 'Use the file\'s #KONTO names for created and existing accounts (default true); false keeps BAS names' },
         only_used_accounts: { type: 'boolean' },
+        split_vouchers_by_month: { type: 'boolean', description: 'Book rows in the month they are dated; ask the user' },
         confirm_org_number_mismatch: { type: 'boolean' },
         on_existing_year: { type: 'string', enum: ['append', 'append_with_duplicates'], description:'Imported year: add only new vouchers' },
         series_map: { type: 'object', description: 'Append: {"K":"A"} books series K in A' },
@@ -30376,7 +30442,18 @@ export const tools: McpTool[] = [
       // import), voucher dates inside the fiscal year, amounts and limits.
       // submitSIEJob runs it again at approval on the same content.
       await resolveSIEFiscalYear(supabase, companyId, parsed)
-      const jobOptions = { filename, ...flags, ...(voucherSeries ? { voucherSeries } : {}) }
+      // Rows dated in another month than their voucher are booked there only on
+      // a literal true. An append does without one as the year's last import of
+      // the same program did, and stages the answer its preview shows.
+      const { voucherMonthsOf, voucherMonthsTold } = await import('@/lib/import/sie-voucher-months')
+      const { appendBooksByMonth, planSIEAppend } = await import('@/lib/import/sie-append')
+      const mappedSources = new Set(
+        mappingsParse.data.filter((m) => m.targetAccount.length > 0).map((m) => m.sourceAccount),
+      )
+      const fileMonths = voucherMonthsOf(parsed, { mapped: mappedSources })
+      const monthsAsked = typeof args.split_vouchers_by_month === 'boolean' ? args.split_vouchers_by_month : undefined
+      const byMonth = append ? await appendBooksByMonth(supabase, companyId, parsed, monthsAsked) : monthsAsked === true
+      const jobOptions = { filename, ...flags, ...(voucherSeries ? { voucherSeries } : {}), ...(byMonth ? { splitVouchersByMonth: true } : {}) }
       const sealedOptions = append ? appendJobOptions(jobOptions, parsed) : jobOptions
       validateSIEJobInput(fileContent, parsed, mappingsParse.data, sealedOptions)
       // The append's verdicts, as submitSIEJob reads them at approval: a
@@ -30384,10 +30461,10 @@ export const tools: McpTool[] = [
       // The series the preview shows are the ones the job books.
       let appendPlan: SIEAppendPlan | null = null
       if (append) {
-        const { planSIEAppend } = await import('@/lib/import/sie-append')
         const { sieAppendRefusalError } = await import('@/lib/import/sie-jobs')
         appendPlan = await planSIEAppend(supabase, companyId, parsed, mappingsParse.data, {
           includePossibleDuplicates: onExistingYear === 'append_with_duplicates',
+          splitVouchersByMonth: byMonth,
           ...(sealedOptions.voucherSeries ? { voucherSeries: sealedOptions.voucherSeries } : {}),
           ...(seriesMap ? { seriesMap } : {}),
         })
@@ -30397,9 +30474,6 @@ export const tools: McpTool[] = [
       const sourceAccountsInFile = new Set<string>()
       for (const v of parsed.vouchers) for (const l of v.lines) sourceAccountsInFile.add(l.account)
       if (flags.importOpeningBalances) for (const b of ibCurrent) sourceAccountsInFile.add(b.account)
-      const mappedSources = new Set(
-        mappingsParse.data.filter((m) => m.targetAccount.length > 0).map((m) => m.sourceAccount),
-      )
       const coveredAccounts = [...sourceAccountsInFile].filter((a) => mappedSources.has(a))
       const accountsMapped = { covered: coveredAccounts.length, total: sourceAccountsInFile.size }
       // #63: what the approver signs off on, by the rule submitSIEJob applies.
@@ -30415,8 +30489,11 @@ export const tools: McpTool[] = [
       // its warnings, which the card has no row for (preview.append).
       const { class9OffZeroNoticeOf } = await import('@/lib/import/sie-class9')
       const class9Text = append || !flags.importTransactions ? null : class9OffZeroNoticeOf(parsed, mappingsParse.data)
+      const voucherMonths = append ? appendPlan?.voucherMonths : fileMonths && flags.importTransactions ? { ...fileMonths, byMonth } : null
+      const inParts = voucherMonths?.byMonth ? voucherMonths.added : 0
       const { withoutTargetWarnings } = await import('@/lib/import/sie-job-preview')
       const complianceNote = [...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []), ...(class9Text ? [class9Text] : []),
+        ...(voucherMonths ? voucherMonthsTold(voucherMonths, append).map(({ text }) => text) : []),
         ...(append || !flags.importTransactions ? [] : withoutTargetWarnings(parsed, mappingsParse.data)),
         ...(appendPlan?.warnings ?? [])].join(' ')
 
@@ -30469,6 +30546,7 @@ export const tools: McpTool[] = [
           update_account_names: flags.updateAccountNames,
           // #63: absent unless asked for, so the job keeps the file's chart.
           ...(onlyUsedAccounts ? { only_used_accounts: true } : {}),
+          ...(byMonth || (append && fileMonths) ? { split_vouchers_by_month: byMonth } : {}),
           // Confirms only the mismatch seen here; absent when there was none.
           ...(orgCheck.mismatch ? { confirm_org_number_mismatch: true } : {}),
           ...(append ? { on_existing_year: 'append', include_possible_duplicates: onExistingYear === 'append_with_duplicates',
@@ -30497,7 +30575,7 @@ export const tools: McpTool[] = [
           ...(appendPlan ? { append: sieAppendSummary(appendPlan) } : {}),
           ...(remapped.length > 0 ? { remapped_accounts: remapped } : {}),
           will: appendPlan
-            ? `add ${appendPlan.counts.toAdd} new vouchers to the imported year as their own batch; ${appendPlan.counts.present} already booked are skipped`
+            ? `add ${appendPlan.counts.toAdd - inParts} new vouchers to the imported year as their own batch${inParts ? `, as ${appendPlan.counts.toAdd} verifikat` : ''}; ${appendPlan.counts.present} already booked are skipped`
             : importWill,
         },
         ...(complianceNote ? { complianceNote } : {}),
@@ -32462,6 +32540,10 @@ export const tools: McpTool[] = [
         const approvedBy = approval ? approverAttribution(approval, approverId ? personNames.get(approverId) : null) : null
         return {
           ...row,
+          // What a payroll proposal writes over: only a key with payroll:read is told what it holds.
+          ...(row.preview_data
+            ? { preview_data: storedPreviewFor(keyScopes, String(row.operation_type), row.preview_data as Record<string, unknown>) }
+            : {}),
           result_data: withoutApprover(row.result_data as Record<string, unknown> | null),
           proposed_by: formatActorAttribution({
             actorType: row.actor_type as string | null,

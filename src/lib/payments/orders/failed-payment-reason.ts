@@ -51,6 +51,59 @@ export const PERMANENT_SIGNING_FAILURES: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * Codes with which a bank stops a signing without saying why. The reason, when
+ * there is one, is on the payments' own status, which Open Payments says to
+ * read then: it comes once the bank has closed the payment (REASON_WAIT_MS,
+ * release.ts).
+ */
+const UNEXPLAINED_STOPS: ReadonlySet<string> = new Set(['SCA_FAILED', 'RAW', 'UNEXPECTED_ERROR', 'PAYMENT_FAILED', 'BASKET_PAYMENTS_PARTIALLY_REJECTED'])
+
+/** The bank stopped the signing without a reason, and may give one on its payments. */
+export function isUnexplainedStop(code: string | null | undefined): boolean {
+  return Boolean(code) && UNEXPLAINED_STOPS.has(code!)
+}
+
+/** How a BankID reads that its person ended: cancelled in BankID, or left until it ran out. */
+export const BANKID_ENDED_BY_PERSON: ReadonlySet<string> = new Set([
+  'AUTHENTICATION_SESSION_EXPIRED',
+  'AUTHENTICATION_SESSION_PSU_CANCELLED',
+  'SIGNING_SESSION_EXPIRED',
+  'SIGNING_SESSION_PSU_CANCELLED',
+  'PAYMENT_PSU_CANCELLED',
+])
+
+/** A BankID that is over: it failed, ran out, or was cancelled by the person. */
+const BANKID_OVER: ReadonlySet<string> = new Set(['SCA_FAILED', ...BANKID_ENDED_BY_PERSON])
+
+/** Refusals that meet whoever asks the bank: a login, an agreement or a check of the customer is missing. */
+const REFUSES_WHOEVER_ASKS: ReadonlySet<string> = new Set([
+  'PSU_CREDENTIALS_INVALID',
+  'BANK_AGREEMENT_MISSING',
+  'PAYMENT_PRODUCT_AGREEMENT_MISSING',
+  'KYC_INVALID',
+  'TPP_KYC_INVALID',
+])
+
+/**
+ * Whether the bank's code for a failed BankID says how it ended, so that
+ * nobody signed with it. The payments service reports a status question the
+ * bank refuses as a failed BankID too, and the one it asked about may be
+ * signed all the same. So a code counts that says the BankID is over, and,
+ * asked while the person signs (attended), one that refuses the person, the
+ * account or the amount. Never one that meets whoever asks, and no refusal
+ * of the status sync's question, which is asked without the person.
+ */
+export function saysBankIdEnded(code: unknown, { attended }: { attended: boolean }): boolean {
+  if (typeof code !== 'string') return false
+  return BANKID_OVER.has(code) || (attended && PERMANENT_SIGNING_FAILURES.has(code) && !REFUSES_WHOEVER_ASKS.has(code))
+}
+
+/** The code is about the signing, not about what is in one of its payments: how its BankID ended, who signs, the account or its limit. */
+export function isAboutSigning(code: string): boolean {
+  return isUnexplainedStop(code) || BANKID_OVER.has(code) || PERMANENT_SIGNING_FAILURES.has(code)
+}
+
+/**
  * Whether a code names a refusal, of the signing or of the payment. It is one
  * whatever HTTP status it came under: a bank gives the day's limit under 429,
  * the status of a rate limit, which passes by itself.

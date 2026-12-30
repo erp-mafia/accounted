@@ -92,6 +92,7 @@ import {
 } from '@/lib/supplier-invoices/lifecycle'
 import { autoDebitBlock } from '@/lib/supplier-invoices/auto-debit'
 import { DetailPager } from '@/components/common/DetailPager'
+import { outcomeToast } from '@/components/common/outcome-toast'
 import { SupplierPaymentDialog } from '@/components/supplier-invoices/SupplierPaymentDialog'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { supplierInvoiceBankAppQr } from '@/lib/payments/bank-app-qr'
@@ -669,7 +670,7 @@ export default function SupplierInvoiceDetailPage() {
       if (!res.ok) {
         toast({ title: t('credit_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       } else {
-        toast({ title: t('credit_success_title') })
+        toast(outcomeToast({ title: t('credit_success_title') }, result.warnings, locale))
         await fetchInvoice()
       }
     } catch (err) {

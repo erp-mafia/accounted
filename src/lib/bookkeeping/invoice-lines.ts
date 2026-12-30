@@ -1329,8 +1329,14 @@ export function buildInvoiceCashLines(
 export interface InvoiceCashInstallment {
   /** paid_amount before this payment. */
   priorPaid: number
-  /** This payment. */
+  /** This payment, as it counts toward the invoice. */
   amount: number
+  /**
+   * The kronor that arrived, when they are the last payment and off `amount`
+   * by öresavrundning: the payment account takes them and 3740 the öre,
+   * without moms, as on the whole payment.
+   */
+  received?: number
 }
 
 export type InvoiceCashPartialRefusal =
@@ -1471,6 +1477,7 @@ export function buildInvoiceCashPartialLines(
   }
   const settles = equalOre(paidAfterRaw, total)
   const paidAfter = settles ? total : paidAfterRaw
+  const oreGap = settles && installment.received !== undefined ? oreSettlementResidual(amount, installment.received) : 0
 
   const tag = invoiceTag(invoice)
   const defaultDimensions = coerceDimensionsBag(invoice.default_dimensions)
@@ -1493,7 +1500,7 @@ export function buildInvoiceCashPartialLines(
   const lines: CreateJournalEntryLineInput[] = [
     {
       account_number: settlementAccountNumber,
-      debit_amount: roundOre(paidAfter - priorPaid),
+      debit_amount: roundOre(paidAfter - priorPaid - oreGap),
       credit_amount: 0,
       line_description: description,
       dimensions: defaultDimensions,
@@ -1504,6 +1511,10 @@ export function buildInvoiceCashPartialLines(
     if (share === 0) return
     lines.push({ ...line, ...creditNatural(share) })
   })
+  // Last: in a samlingsverifikat the öre row follows the rows that name the
+  // invoice, which is how it is told to be this invoice's (paymentOre,
+  // ledger-carried-sek.ts).
+  if (oreGap !== 0) lines.push({ ...oreRoundingLine(oreGap, 'customer'), dimensions: defaultDimensions })
 
   const recognisedBefore: Record<string, number> = {}
   recognition.forEach((line, i) => {

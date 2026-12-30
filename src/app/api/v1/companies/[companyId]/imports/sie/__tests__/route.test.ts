@@ -205,6 +205,19 @@ describe('POST /imports/sie', () => {
     expect(submitSIEJobMock).not.toHaveBeenCalled()
   })
 
+  it('passes splitVouchersByMonth through, leaves it undefined by default and refuses a non-boolean', async () => {
+    await callRoute({ splitVouchersByMonth: true })
+    expect(submitSIEJobMock.mock.calls[0][5]).toMatchObject({ splitVouchersByMonth: true })
+
+    submitSIEJobMock.mockClear()
+    await callRoute()
+    expect((submitSIEJobMock.mock.calls[0][5] as Record<string, unknown>).splitVouchersByMonth).toBeUndefined()
+
+    submitSIEJobMock.mockClear()
+    expect((await callRoute({ splitVouchersByMonth: 'yes' })).status).toBe(400)
+    expect(submitSIEJobMock).not.toHaveBeenCalled()
+  })
+
   it('passes the approved opening balance differences through, none by default, and refuses a bare yes', async () => {
     const approved = [{ account: '2350', difference: -400 }, { account: '2390', difference: 400 }]
     await callRoute({ bookOpeningBalanceDifference: approved })

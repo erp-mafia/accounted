@@ -11,7 +11,7 @@ import {
   generateInvoiceEmailText,
   generateInvoiceEmailSubject,
 } from '@/lib/email/invoice-templates'
-import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
+import { resolveInvoiceEmailLook } from '@/lib/email/invoice-email-look'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import {
   archiveIssuedInvoicePdf,
@@ -27,6 +27,7 @@ import { refreshDraftRate } from '@/lib/invoices/refresh-draft-rate'
 import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
+  creditDraftRefusal,
   creditIssueFailureCode,
   issueCreditNote,
   type CreditNoteOriginalInvoice,
@@ -310,6 +311,7 @@ export const POST = withRouteContext(
 
     const items = (invoice.items as InvoiceItem[]).sort((a, b) => a.sort_order - b.sort_order)
 
+    const accountingMethod = ((company as Record<string, unknown>).accounting_method || 'accrual') as AccountingMethod
     let originalInvoice: CreditNoteOriginalInvoice | undefined
     let originalInvoiceNumber: string | undefined
     if (invoice.credited_invoice_id) {
@@ -332,6 +334,15 @@ export const POST = withRouteContext(
       // (issue #1820).
       originalInvoiceNumber =
         original.invoice_number ?? original.external_invoice_number ?? undefined
+      const refused = creditDraftRefusal(originalInvoice, invoice as CreditNote, accountingMethod)
+      if (refused) {
+        return errorResponseFromCode(refused.code, opLog, {
+          requestId,
+          details: refused.details,
+          messageSv: refused.messageSv,
+          messageEn: refused.messageEn,
+        })
+      }
       // The original can have been paid, or a payment reversed, while the
       // draft lay unsent: the PDF below prints what the verifikat books.
       try {
@@ -440,12 +451,11 @@ export const POST = withRouteContext(
     const emailData = {
       invoice: renderableInvoice,
       customer,
-      company: company as CompanySettings,
+      ...(await resolveInvoiceEmailLook(company as CompanySettings, { supabase, companyId, invoice })),
       replyTo,
       // This send's own subject and message, if the user edited them; not
       // stored on the invoice (the delivery history keeps the sent email).
       overrides: { subject: bodyResult.data.email_subject, body: bodyResult.data.email_body },
-      logo: await resolveInvoiceEmailLogo(company as CompanySettings),
     }
 
     const filename = invoicePdfFilename({
@@ -507,7 +517,7 @@ export const POST = withRouteContext(
         creditNote: invoice as CreditNote,
         originalInvoice,
         entityType: await resolveCompanyEntityType(supabase, companyId!, (company as CompanySettings).entity_type),
-        accountingMethod: ((company as Record<string, unknown>).accounting_method || 'accrual') as AccountingMethod,
+        accountingMethod,
         deferInvoiceBooking: !!(company as CompanySettings).defer_invoice_booking,
         log: opLog,
       })

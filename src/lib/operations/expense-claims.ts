@@ -26,7 +26,7 @@ import {
 } from '@/lib/expenses/expense-claim-actions'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { linkExpensePayout, type ExpensePayoutLinkResult } from '@/lib/expenses/expense-payout-link'
-import { friskvardSentences, type FriskvardAllowanceAfter } from '@/lib/expenses/friskvard-allowance'
+import { previewWarningsNote } from './preview-warnings-note'
 import { defineOperation } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
@@ -49,6 +49,11 @@ const ExpenseClaimOut = z.object({
     .describe('Who is owed: 2893 AB owner, 2018 EF owner (egen insättning), 2890 förening member, 2820 employee. Follows the verifikat: when a correction moves the whole debt to another 28xx account, the claim names that account and the payout debits it.'),
   document_id: z.string().uuid().nullable(),
   status: z.enum(['registered', 'paid']),
+  awaits_payout: z
+    .boolean()
+    .describe(
+      'Whether the claim waits for a payout of its own: registered, booked, on no payslip and in no bank payment. false on a registered claim with neither salary_run_id nor payment_order_id: its verifikat is reversed or gone, so nothing is owed on it, a payout is refused, and what is left is to remove the claim.',
+    ),
   journal_entry_id: z.string().uuid().nullable().describe('The verifikat that booked the claim.'),
   payout_batch_id: z.string().uuid().nullable().describe('The payout that repaid it, once paid.'),
   salary_run_id: z
@@ -56,7 +61,7 @@ const ExpenseClaimOut = z.object({
     .uuid()
     .nullable()
     .describe(
-      'The salary run whose payslip repays the claim, while its status is registered: it is paid with that salary, and a separate payout is refused. null: a registered claim still waits for a payout.',
+      'The salary run whose payslip repays the claim, while its status is registered: it is paid with that salary, and a separate payout is refused. null: on no payslip.',
     ),
   payment_order_id: z
     .string()
@@ -85,6 +90,7 @@ const EXAMPLE_CLAIM = {
   liability_account: '2893',
   document_id: null,
   status: 'registered',
+  awaits_payout: true,
   journal_entry_id: '9c1e…',
   payout_batch_id: null,
   salary_run_id: null,
@@ -107,7 +113,7 @@ export const expenseClaimsList = defineOperation({
     doNotUseFor:
       'Supplier invoices (GET /supplier-invoices) or salary (the payroll endpoints).',
     pitfalls: [
-      'A registered claim waits for a payout only while salary_run_id and payment_order_id are both null. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment\'s debit with the payment\'s other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT).',
+      'A registered claim waits for a payout only while awaits_payout is true. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment\'s debit with the payment\'s other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT). One in neither has a reversed or missing verifikat: nothing is owed on it (404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND).',
       'amount_sek is gross incl. VAT: the amount owed, not the cost.',
       'A claim on 2018 (enskild firma owner) is an egen insättning, not a debt; it is listed but is not normally paid back.',
       'The page is in data.expense_claims with data.next_cursor; a cursor that no longer decodes starts from the first page.',
@@ -131,7 +137,7 @@ export const expenseClaimsList = defineOperation({
     name: 'gnubok_list_expense_claims',
     title: 'List Expense Claims',
     description:
-      'List utlägg (private purchases the company owes an owner or employee for), newest first, with status registered (owed) or paid, amounts in SEK and the liability account. A claim with salary_run_id is repaid with that salary. Filter by status or employee_id; paginate with cursor.',
+      'List utlägg (private purchases by an owner or employee), newest first, with status registered or paid, SEK amounts and the liability account. Pay out only where awaits_payout is true; salary_run_id is repaid with that salary. Filter by status or employee_id; paginate with cursor.',
     keywords: ['utlägg', 'utläggsregister', 'privat betalt', 'skuld till ägare', 'skuld till anställd', 'kvitto privat kort'],
   },
   run: (ctx, input) => listExpenseClaimsPage(ctx, input),
@@ -193,6 +199,7 @@ export const expenseClaimsCreate = defineOperation({
       'A date in a locked period or behind the company lock date returns 400 PERIOD_LOCKED; no open fiscal year returns EXPENSE_CLAIM_NO_FISCAL_PERIOD.',
       'expense_account is a STRING in class 4-8 ("5410"), never a number.',
       'A dry run answers the would-be verifikat in preview.verifikat.lines (account_number, debit_amount, credit_amount) and refuses what the commit refuses: a line account that is deactivated or not in BAS 2026 returns 400 ACCOUNTS_NOT_IN_CHART. A BAS account merely missing from the chart passes; the commit adds it.',
+      'Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still booked, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.',
       'On 7699 with employee_id, the preview\'s friskvard_allowance says what the employee\'s claims on 7699 with a receipt date in the year use of the tax-free friskvårdsbidrag (limit_sek, used_before_sek, used_after_sek, over_limit). Over the limit the preview and the answer carry the warning FRISKVARD_LIMIT_EXCEEDED: the claim is booked all the same, but if it is paid out as friskvårdsbidrag the whole amount for the year is taxable, not only the part above. Say the figures to the person. Not counted: purchases on the company\'s own card, and other proposals still waiting for approval, so add those when you stage several. The figures are left out when the year\'s limit is not loaded or they cannot be read, and they are part of what a preview token pins: another claim on 7699 registered in between answers PREVIEW_STALE with the new figures.',
     ],
     example: {
@@ -238,14 +245,8 @@ export const expenseClaimsCreate = defineOperation({
       title: (input) => stagedTitle('create_expense_claim')`Utlägg: ${String(input.description)}`,
       // An employee's friskvård (7699): what they have used of the year is a
       // fact on the card (preview.friskvard_allowance); over the limit it is
-      // a warning.
-      extras: (_input, preview) => {
-        const allowance = preview.friskvard_allowance as FriskvardAllowanceAfter | undefined
-        if (!allowance?.over_limit) return {}
-        return {
-          complianceNote: friskvardSentences(allowance, String(preview.claimant_name), String(preview.expense_date)).sv,
-        }
-      },
+      // a warning, as is too much moms deducted on a personbil.
+      extras: (_input, preview) => previewWarningsNote(preview),
     },
   },
   run: async (ctx, input, { dryRun }) => {

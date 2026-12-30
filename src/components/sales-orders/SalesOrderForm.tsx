@@ -1,6 +1,7 @@
 'use client'
 
 import { Fragment, useEffect, useMemo, useState } from 'react'
+import { InvoiceDesignField } from '@/components/invoices/InvoiceDesignField'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { HashtagIcon, PlusIcon, TrashIcon } from '@/components/icons'
@@ -204,6 +205,7 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
   const [currencyChosen, setCurrencyChosen] = useState(mode === 'edit')
   const [yourReference, setYourReference] = useState<string>(initial?.your_reference ?? '')
   const [ourReference, setOurReference] = useState<string>(initial?.our_reference ?? '')
+  const [designId, setDesignId] = useState<string | null>(initial?.invoice_design_id ?? null)
   // The order's own Märkning. Left empty, each invoice from the order takes
   // the customer card's when it is created.
   const [invoiceMarking, setInvoiceMarking] = useState<string>(initial?.invoice_marking ?? '')
@@ -485,6 +487,7 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
       your_reference: yourReference.trim() || null,
       our_reference: ourReference.trim() || null,
       invoice_marking: invoiceMarking.trim() || null,
+      invoice_design_id: designId,
       notes: notes.trim() || null,
       items,
     }
@@ -619,6 +622,7 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
               maxLength={200}
             />
           </div>
+          <InvoiceDesignField value={designId} onChange={setDesignId} />
           <div className="space-y-2 sm:col-span-2 lg:col-span-3">
             <Label htmlFor="so-notes" optional>{t('notes_label')}</Label>
             <Textarea

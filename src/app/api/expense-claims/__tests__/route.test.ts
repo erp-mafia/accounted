@@ -63,7 +63,7 @@ describe('/api/expense-claims', () => {
     withAttestMock.mockImplementation(async (_s: unknown, _c: unknown, _u: unknown, claims: object[]) =>
       claims.map((claim) => ({ ...claim, attest: null })),
     )
-    registerMock.mockResolvedValue({ ok: true, claim: { id: 'claim-1' } })
+    registerMock.mockResolvedValue({ ok: true, claim: { id: 'claim-1' }, lines: [] })
   })
 
   it('GET returns 401 when unauthenticated', async () => {

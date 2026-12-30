@@ -25,8 +25,8 @@ import { listVatFilings } from '@/lib/vat/filing-record-store'
 import { appendOpeningBalanceDifferences } from '../sie-continuity'
 import { parseSIEFile } from '../sie-parser'
 import {
-  appendConflictRefusal, appendVoucherImbalance, invalidSkippedVouchers, planSIEAppend,
-  selectSIEAppendEntries, type SIEAppendVerdict, type SIEAppendVerdictRow,
+  appendBooksByMonth, appendConflictRefusal, appendVoucherImbalance, invalidSkippedVouchers, planSIEAppend,
+  prepareSIEAppendParts, selectSIEAppendEntries, type SIEAppendOptions, type SIEAppendVerdict, type SIEAppendVerdictRow,
 } from '../sie-append'
 import type { SIEPreparedEntry } from '../sie-job-contract'
 import { appendJobOptions } from '../sie-jobs'
@@ -68,10 +68,13 @@ interface YearImport {
 interface Books {
   period?: Record<string, unknown> | null
   base?: string | null
+  /** What the year's imports did with rows dated in another month than their voucher, the last import first. */
+  rowMonths?: Array<{ program: string; by_month: boolean }>
   /** The year's own import first, then its appends. */
   imports?: YearImport[]
   /** The year holds an import from before import jobs (job_state NULL). */
   legacyImport?: boolean
+  /** By sourceId; a voucher asked about part by part, by the part's day. */
   verdicts?: Record<string, SIEAppendVerdict>
   series?: string[]
   lockedThrough?: string | null
@@ -108,6 +111,7 @@ function books(config: Books = {}): SupabaseClient {
         mappingsRead.push(id)
         return { data: { mappings: imports.find((row) => row.id === id)?.rows ?? null } }
       }
+      if (columns.startsWith('program:')) return { data: config.rowMonths ?? [] }
       return { data: config.base === null ? null : { id: config.base ?? 'base-import' } }
     },
     chart_of_accounts: { data: ACCOUNTS.map((n) => ({ id: `acc-${n}`, account_number: n })) },
@@ -118,7 +122,7 @@ function books(config: Books = {}): SupabaseClient {
       planRequests.push(args)
       return {
         data: (args.p_entries as SIEPreparedEntry[]).map((entry) => {
-          const verdict = config.verdicts?.[entry.sourceId] ?? 'new'
+          const verdict = config.verdicts?.[entry.sourceOrdinal < 0 ? entry.date : entry.sourceId] ?? 'new'
           return { sourceOrdinal: entry.sourceOrdinal, verdict, entryId: verdict === 'new' ? null : `entry-${entry.sourceId}`,
             voucher: verdict === 'new' ? null : entry.sourceId }
         }),
@@ -434,6 +438,156 @@ describe('the series of an append (crm#1751)', () => {
     expect(appendJobOptions({ ...base, voucherSeries: 'B' }, file())).not.toHaveProperty('voucherSeries')
     expect(appendJobOptions({ ...base, voucherSeries: 'N' }, parseSIEFile(sie(A2, K1)))).not.toHaveProperty('voucherSeries')
     expect(appendJobOptions(base, file())).not.toHaveProperty('voucherSeries')
+  })
+})
+
+describe('rows dated in another month than their voucher (sie-voucher-months.ts)', () => {
+  const row = (account: string, amount: string, date: string) => `#TRANS ${account} {} ${amount} ${date}`
+  const MAY_AND_JUNE = ['#VER A 1 20260531 "Hyra"', '{', row('1930', '100.00', '20260531'), row('3001', '-100.00', '20260531'),
+    row('1930', '300.00', '20260610'), row('3001', '-300.00', '20260610'), '}']
+  const file = () => parseSIEFile(sie(MAY_AND_JUNE, A2))
+  const plan = (config: Books, options: SIEAppendOptions = {}) => planSIEAppend(books(config), 'company-1', file(), mappings, options)
+  const BY_MONTH = { splitVouchersByMonth: true }
+  const rows = ({ vouchers }: Awaited<ReturnType<typeof plan>>) => vouchers.map((v) => [v.sourceId, v.date, v.amount, v.description])
+  /** What the books were asked about: the source's number, the day, and whether it is a part. */
+  const asked = () => planRequests.flatMap((r) => r.p_entries as SIEPreparedEntry[])
+    .map((e) => [`${e.sourceSeries ?? ''}${e.sourceNumber ?? ''}`, e.date, e.sourceOrdinal < 0])
+  const WHOLE = [['A1', '2026-05-31', 400, 'Hyra'], ['A2', '2026-03-05', 200, 'Faktura 2']]
+  const MONTHS = [['A1', '2026-05-31', 100, 'Hyra (del 1 av 2)'], ['A1', '2026-06-10', 300, 'Hyra (A1 i filen, daterad 2026-05-31, del 2 av 2)'], WHOLE[1]]
+
+  it('are booked in their own month when chosen, and a voucher over two months is two verifikat', async () => {
+    const chosen = await plan({}, BY_MONTH)
+    expect(chosen.refusal).toBeNull()
+    expect(rows(chosen)).toEqual(MONTHS)
+    expect(new Set(chosen.vouchers.map((v) => v.sourceOrdinal)).size).toBe(3)
+    // Vouchers are counted as the file has them, and what is added as it is booked.
+    expect(chosen.counts).toEqual({ total: 2, present: 0, conflicts: 0, possibleDuplicates: 0, new: 2, toAdd: 3 })
+    expect(chosen.series).toEqual([{ source: 'A', target: 'A', exists: true, vouchers: 3 }])
+    expect(chosen.voucherRows).toBe(3)
+    expect(chosen.voucherMonths).toMatchObject({ byMonth: true, vouchers: 1, split: 1, added: 1 })
+  })
+
+  it('are booked on the voucher\'s date otherwise, and the plan says there are such rows', async () => {
+    const without = await plan({})
+    expect(rows(without)).toEqual(WHOLE)
+    expect(without.voucherMonths).toMatchObject({ byMonth: false, vouchers: 1, movable: 1 })
+    expect(without.warnings).toEqual([])
+    // Nothing in the year is booked by month: the books are asked as they always were.
+    expect(asked()).toEqual([['A1', '2026-05-31', false], ['A2', '2026-03-05', false]])
+  })
+
+  it.each([
+    ['the year\'s last import of the program', [{ program: 'Fortnox', by_month: true }, { program: 'Fortnox', by_month: false }], undefined, true],
+    ['the last one, not an earlier one', [{ program: 'Fortnox', by_month: false }, { program: 'Fortnox', by_month: true }], undefined, false],
+    ['no other program\'s import', [{ program: 'Lonesystem', by_month: true }], undefined, false],
+    ['the answer given now, before the year\'s', [{ program: 'Fortnox', by_month: true }], false, false],
+    ['the answer given now, in a year without one', [], true, true],
+  ])('follow %s', async (_whose, rowMonths, splitVouchersByMonth, byMonth) => {
+    const found = await plan({ rowMonths }, { splitVouchersByMonth })
+    expect(rows(found)).toEqual(byMonth ? MONTHS : WHOLE)
+    expect(found.voucherMonths?.byMonth).toBe(byMonth)
+    expect(await appendBooksByMonth(books({ rowMonths }), 'company-1', file(), splitVouchersByMonth)).toBe(byMonth)
+  })
+
+  it('ask nothing of the year when the file has none', async () => {
+    const supabase = books({ rowMonths: [{ program: 'Fortnox', by_month: true }] })
+    expect(await appendBooksByMonth(supabase, 'company-1', parseSIEFile(sie(A2)), true)).toBe(false)
+    expect((await planSIEAppend(supabase, 'company-1', parseSIEFile(sie(A2)), mappings, BY_MONTH)).voucherMonths).toBeUndefined()
+    expect(asked()).toEqual([['A2', '2026-03-05', false]])
+  })
+
+  // The year has one import by month: whatever is chosen now, the books may hold the voucher whole or in parts.
+  const EITHER: Books = { rowMonths: [{ program: 'Fortnox', by_month: true }] }
+  it.each<[string, Books['verdicts'], Partial<Awaited<ReturnType<typeof plan>>['counts']>]>([
+    ['is there when the books hold it whole', { A1: 'present', '2026-05-31': 'conflict' }, { present: 1, conflicts: 0, new: 1 }],
+    ['is there when the books hold its first part, whatever its others look like', { A1: 'conflict', '2026-05-31': 'present', '2026-06-10': 'new' }, { present: 1, conflicts: 0, new: 1 }],
+    ['has changed when neither is as the file has it', { A1: 'conflict', '2026-05-31': 'conflict', '2026-06-10': 'possible_duplicate' }, { present: 0, conflicts: 1, new: 1 }],
+    ['looks booked when the whole of it does', { A1: 'possible_duplicate' }, { possibleDuplicates: 1, new: 1 }],
+    ['looks booked when every part of it does', { '2026-05-31': 'possible_duplicate', '2026-06-10': 'possible_duplicate' }, { possibleDuplicates: 1, new: 1 }],
+    ['is new when only one of its parts looks booked', { '2026-06-10': 'possible_duplicate' }, { possibleDuplicates: 0, new: 2 }],
+  ])('is one voucher to the books, and %s', async (_what, verdicts, counts) => {
+    for (const splitVouchersByMonth of [true, false]) {
+      planRequests = []
+      const found = await plan({ ...EITHER, verdicts }, { splitVouchersByMonth })
+      expect(found.counts).toMatchObject({ total: 2, ...counts })
+      expect(asked()).toEqual([['A1', '2026-05-31', false], ['A1', '2026-05-31', true], ['A', '2026-06-10', true], ['A2', '2026-03-05', false]])
+    }
+  })
+
+  it('come in with all of a possible duplicate or not at all, listed once until then', async () => {
+    const typedByHand: Books = { verdicts: { '2026-05-31': 'possible_duplicate', '2026-06-10': 'possible_duplicate' } }
+    const held = await plan(typedByHand, BY_MONTH)
+    expect(held.vouchers.map((v) => [v.sourceId, v.verdict, v.amount])).toEqual([['A1', 'possible_duplicate', 400], ['A2', 'new', 200]])
+    expect(held.counts.toAdd).toBe(1)
+    // What is told is told of what is added.
+    expect(held.voucherMonths).toBeUndefined()
+    const included = await plan(typedByHand, { ...BY_MONTH, includePossibleDuplicates: true })
+    expect(rows(included)).toEqual(MONTHS)
+    expect(included.counts).toMatchObject({ possibleDuplicates: 1, toAdd: 3 })
+  })
+
+  it('name a changed voucher once, and hold the append to the days it books on', async () => {
+    const changed = await plan({ ...EITHER, verdicts: { A1: 'conflict', '2026-05-31': 'conflict' } })
+    expect(changed.refusal?.details).toEqual({ conflicts: [{ sourceId: 'A1', voucher: 'A1' }] })
+    vi.mocked(listVatFilings).mockResolvedValue([{ tax_period: '2026-06', period_start: '2026-06-01', period_end: '2026-06-30' }] as never)
+    expect((await plan({}, BY_MONTH)).warnings).toEqual([expect.stringContaining('Momsdeklarationen för 2026-06 är redan inlämnad, och 1 av')])
+    expect((await plan({})).warnings).toEqual([])
+  })
+
+  it('bring a voucher dated in another year in when they are chosen, and refuse it when it is new and they are not', async () => {
+    const from2025 = [MAY_AND_JUNE[0].replace('20260531', '20251231'), ...MAY_AND_JUNE.slice(1)]
+    const lastYear = parseSIEFile(sie(from2025, A2))
+    const added = (config: Books, options: SIEAppendOptions = {}) => planSIEAppend(books(config), 'company-1', lastYear, mappings, options)
+    expect((await added({})).refusal).toEqual({ code: 'VALIDATION_ERROR', details: { rows_in_year: true },
+      message: 'SIE-verifikation A1 (2025-12-31) ligger utanför räkenskapsåret, men raderna är daterade i det. ' +
+        'Den kommer med om du väljer att bokföra raderna i den månad de är daterade.' })
+    expect((await added({}, BY_MONTH)).refusal).toBeNull()
+    // Booked already, whichever way, it refuses nothing by its date.
+    for (const verdicts of [{ A1: 'present' }, { A1: 'conflict', '2026-05-31': 'present' }] as Array<Books['verdicts']>) {
+      const held = await added({ ...EITHER, verdicts }, { splitVouchersByMonth: false })
+      expect([held.refusal, held.counts.present, held.counts.toAdd]).toEqual([null, 1, 1])
+    }
+    // Without rows in the year there is nothing to choose.
+    const old = ver('A', '9', '20251231', 'Gammal', [['1930', '1.00'], ['3001', '-1.00']])
+    expect((await planSIEAppend(books(), 'company-1', parseSIEFile(sie(old)), mappings, BY_MONTH)).refusal)
+      .toEqual({ code: 'VALIDATION_ERROR', details: {}, message: 'SIE-verifikation A9 (2025-12-31) ligger utanför räkenskapsåret.' })
+  })
+
+  it('say which booked verifikat a voucher without a number of its own is partly like, when it is added', async () => {
+    const like: Books = { ...EITHER, verdicts: { '2026-06-10': 'possible_duplicate' } }
+    const warned = async (config: Books, ...vouchers: string[][]) => (await planSIEAppend(books(config), 'company-1', parseSIEFile(sie(...vouchers)), mappings)).warnings
+    const unnumbered = ['#VER "" "" 20260531 "Hyra"', ...MAY_AND_JUNE.slice(1)]
+    expect(await warned(like, unnumbered, A2)).toEqual([
+      '1 verifikation utan eget nummer är med i sin helhet, fast en del av den ser ut att redan vara bokförd: #1 (#3). Jämför dem, så att inget bokförs dubbelt.'])
+    // Its number tells whether a voucher is booked, so a month like another's says nothing.
+    expect(await warned(like, MAY_AND_JUNE, A2)).toEqual([])
+    expect(await warned({ ...EITHER, verdicts: {} }, unnumbered, A2)).toEqual([])
+    const eleven = Array.from({ length: 11 }, () => unnumbered)
+    expect((await warned(like, ...eleven))[0]).toMatch(/^11 verifikationer utan eget nummer .* en del av dem .*: #1 \(#12\), #2 \(#13\), .*#10 \(#21\) och 1 till\. /)
+  })
+
+  it('give every part a place of its own after the file\'s vouchers, added or not, and never lose one', () => {
+    const parsed = parseSIEFile(sie(MAY_AND_JUNE, A2, MAY_AND_JUNE.map((line) => line.replace('A 1', 'A 3'))))
+    const accountMap = new Map(ACCOUNTS.map((n) => [n, n]))
+    const prepare = (vouchers: typeof parsed.vouchers, startOrdinal: number) =>
+      prepareSIEVouchers({ ...parsed, vouchers }, accountMap, 'B', 'job-1', { startOrdinal, accountIds: new Map() }).preparedEntries
+    const wholes = prepare(parsed.vouchers, 10)
+    const at = { mapped: accountMap, startOrdinal: 10, partOrdinal: 40 }
+    const { parts, further } = prepareSIEAppendParts(parsed, wholes, at, prepare)
+    expect([...parts].map(([ordinal, entries]) => [ordinal, entries.map((e) => e.sourceOrdinal)])).toEqual([[10, [10, 40]], [12, [12, 41]]])
+    expect(further).toBe(2)
+    // One that is left out as a whole is left out here, and its parts keep their places.
+    const left = prepareSIEAppendParts(parsed, wholes.slice(1), at, prepare)
+    expect([...left.parts].map(([ordinal, entries]) => [ordinal, entries.map((e) => e.sourceOrdinal)])).toEqual([[12, [12, 41]]])
+    expect(left.further).toBe(2)
+    expect(() => prepareSIEAppendParts(parsed, wholes, at, (vouchers, start) => prepare(vouchers, start).filter((e) => e.sourceOrdinal !== 40)))
+      .toThrow('SIE voucher A1 cannot be prepared by month')
+  })
+
+  it('are sealed as they were chosen', () => {
+    const base = { filename: 'f.se', createFiscalPeriod: true, importOpeningBalances: true, importTransactions: true }
+    expect(appendJobOptions({ ...base, splitVouchersByMonth: true }, file()).splitVouchersByMonth).toBe(true)
+    expect(appendJobOptions(base, file())).not.toHaveProperty('splitVouchersByMonth')
   })
 })
 

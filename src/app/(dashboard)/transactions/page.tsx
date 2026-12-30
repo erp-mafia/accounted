@@ -54,6 +54,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import TransactionStatusBar from '@/components/transactions/TransactionStatusBar'
 import BankSyncStatusChip from '@/components/transactions/BankSyncStatusChip'
 import { ContextPicker, type ContextPickerItem } from '@/components/common/ContextPicker'
+import { outcomeToast } from '@/components/common/outcome-toast'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useBankLedgerSuggestionNotice } from '@/components/transactions/BankLedgerSuggestionNotice'
@@ -2793,11 +2794,12 @@ export default function TransactionsPage() {
           setTransactions((prev) => prev.map(unbooked))
           setSelectedTransaction((prev) => (prev ? unbooked(prev) : prev))
         }
-        toast({
+        // A registration the match booked first stands, and what it left undone is said here too.
+        toast(outcomeToast({
           title: isSupplier ? 'Matchningen mot leverantörsfakturan misslyckades' : 'Matchningen mot fakturan misslyckades',
           description: getErrorMessage(result, { context: 'transaction' }),
           variant: 'destructive',
-        })
+        }, result.warnings, errorLocale))
         setIsConfirmingMatch(false)
         return
       }
@@ -2808,7 +2810,7 @@ export default function TransactionsPage() {
             selectedTransaction.potential_supplier_invoice!.arrival_number,
           )} markerad som betald`
         : `Faktura ${invoiceNumberOf(selectedTransaction.potential_invoice!) ?? ''} markerad som betald`
-      toast({ title: isSupplier ? 'Leverantörsfaktura matchad' : 'Faktura matchad', description: label })
+      toast(outcomeToast({ title: isSupplier ? 'Leverantörsfaktura matchad' : 'Faktura matchad', description: label }, result.warnings, errorLocale))
       setMatchDialogOpen(false)
       setMatchAlreadyBooked(null)
       setMatchOtherPayment(null)

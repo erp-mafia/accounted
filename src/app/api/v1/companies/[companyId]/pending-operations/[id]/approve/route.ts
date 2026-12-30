@@ -177,13 +177,13 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       case 'not_pending':
         return v1ErrorResponseFromCode('PENDING_OPERATION_NOT_PENDING', ctx.log, {
           requestId: ctx.requestId,
-          details: { pending_operation: toPendingOperationView(outcome.operation) },
+          details: { pending_operation: toPendingOperationView(outcome.operation, ctx.scopes) },
         })
       case 'web_only':
         // A rule for automatic booking answers its own code, pointing the person to Att göra.
         return v1ErrorResponseFromCode(webOnlyRefusalCode(outcome.operation.operation_type), ctx.log, {
           requestId: ctx.requestId,
-          details: { pending_operation: toPendingOperationView(outcome.operation) },
+          details: { pending_operation: toPendingOperationView(outcome.operation, ctx.scopes) },
         })
       case 'confirmation_required':
         return v1ErrorResponseFromCode('PENDING_OPERATION_CONFIRMATION_REQUIRED', ctx.log, {
@@ -191,11 +191,11 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           details: {
             field: 'confirmed',
             risk_level: outcome.operation.risk_level,
-            pending_operation: toPendingOperationView(outcome.operation),
+            pending_operation: toPendingOperationView(outcome.operation, ctx.scopes),
           },
         })
       case 'committed':
-        return ok(toPendingOperationView(outcome.operation), { requestId: ctx.requestId })
+        return ok(toPendingOperationView(outcome.operation, ctx.scopes), { requestId: ctx.requestId })
       case 'failed': {
         const { result } = outcome
         const registered = result.code !== undefined && hasErrorEntry(result.code)
@@ -211,7 +211,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
             ...(result.account_numbers ? { account_numbers: result.account_numbers } : {}),
             ...(result.unattended_limit ? result.unattended_limit : {}),
             ...(result.data ? { data: result.data } : {}),
-            pending_operation: toPendingOperationView(outcome.operation),
+            pending_operation: toPendingOperationView(outcome.operation, ctx.scopes),
           },
         })
       }

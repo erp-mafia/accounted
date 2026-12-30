@@ -88,7 +88,14 @@ export function AnnualReportChangePreview({ data, detail = false }: { data: Reco
         numeric={typeof (row.after ?? row.before) === 'number'}
         textLength={label.length + values.length > ONE_LINE ? STACKED_TEXT + 1 : undefined}
       >
-        {content(row)}
+        {row.not_printed ? (
+          <>
+            {content(row)}
+            <span className="mt-1 block text-xs text-muted-foreground">{t('not_printed')}</span>
+          </>
+        ) : (
+          content(row)
+        )}
       </Fact>
     )
   }

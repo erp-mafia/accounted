@@ -124,6 +124,7 @@ export async function convertToSalesOrder(
       // The buyer's Märkning travels with the agreement: the invoices the
       // order produces carry it (create-invoice-from-order.ts).
       invoice_marking: source.invoice_marking ?? null,
+      invoice_design_id: source.invoice_design_id ?? null,
       notes: source.notes ?? null,
       default_dimensions: source.default_dimensions ?? {},
       items,

@@ -284,9 +284,7 @@ describe('previewVacationYearClose: beredning math', () => {
 describe('commitVacationYearClose', () => {
   function queueCommitAfterPreview(linkError: { code: string; message: string } | null = null) {
     mock.enqueue({ data: { id: 'fp-2025' } }) // fiscal period for adjustment
-    mock.enqueue({ data: { id: 'closure-1' } }) // closure insert
-    mock.enqueue({ data: null }) // ledger close update
-    mock.enqueue({ data: null }) // next-year upsert
+    mock.enqueue({ data: 'closure-1' }) // close_vacation_year: closure, closed year, next year
     mock.enqueue({ data: null, error: linkError }) // closure update with entry id
   }
 
@@ -299,8 +297,82 @@ describe('commitVacationYearClose', () => {
     const result = await commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
 
     expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
-    expect(mock.findCall('vacation_year_closures', 'insert')).toBeUndefined()
+    expect(mock.supabase.rpc).not.toHaveBeenCalled()
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
+  // Written one by one, a failure after the closure row left the year closed
+  // for good without the new year's saved days or the adjustment.
+  it('writes the closure and both years\' balances in one call, and books nothing when it fails', async () => {
+    queuePreview({
+      ledger: [
+        {
+          id: 'vb-1',
+          employee_id: EMPLOYEE_ID,
+          vacation_year_start: '2025-01-01',
+          entitled_days: 25,
+          accrued_days: 0,
+          taken_days: 15,
+          saved_days: { '2024': 3 },
+          forced_payout_days: 0,
+          status: 'open',
+        },
+      ],
+    })
+    mock.enqueue({ data: { id: 'fp-2025' } }) // fiscal period for adjustment
+    mock.enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    mock.enqueue({ data: null }) // the closure is not there: nothing landed
+    mockSync.mockClear()
+
+    const result = await commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(mock.supabase.rpc).toHaveBeenCalledTimes(1)
+    expect(mock.supabase.rpc).toHaveBeenCalledWith('close_vacation_year', expect.objectContaining({
+      p_company_id: COMPANY_ID,
+      p_vacation_year_start: '2025-01-01',
+      p_next_year_start: '2026-01-01',
+      p_user_id: 'user-1',
+      p_next_balances: [{ employee_id: EMPLOYEE_ID, entitled_days: 25, saved_days: { '2024': 3, '2025': 5 }, forced_payout_days: 0 }],
+    }))
+    expect(mock.findCall('vacation_year_closures', 'insert')).toBeUndefined()
+    expect(mock.findCall('employee_vacation_balances', 'update')).toBeUndefined()
+    expect(mock.findCall('employee_vacation_balances', 'upsert')).toBeUndefined()
+    // The preview's sync alone: nothing follows a close that was not written.
+    expect(mockSync).toHaveBeenCalledTimes(1)
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('books nothing when the answer was lost and the closure cannot be looked for', async () => {
+    queuePreview()
+    mock.enqueue({ data: { id: 'fp-2025' } }) // fiscal period for adjustment
+    mock.enqueue({ data: null, error: { code: '', message: 'TypeError: fetch failed' } })
+    mock.enqueue({ data: null, error: { code: '', message: 'TypeError: fetch failed' } })
+
+    const result = await commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
+  // The next attempt would meet a closed year and never book the adjustment.
+  it('goes on with the adjustment when the close landed but its answer was lost', async () => {
+    queuePreview()
+    mock.enqueue({ data: { id: 'fp-2025' } }) // fiscal period for adjustment
+    mock.enqueue({ data: null, error: { code: '', message: 'TypeError: fetch failed' } })
+    mock.enqueue({ data: { id: 'closure-1' } }) // looked for by its id: it is there
+    mock.enqueue({ data: null }) // closure update with entry id
+    mockCreateJournalEntry.mockResolvedValue({ id: 'je-adjust-1' })
+
+    const result = await commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
+
+    const [, args] = mock.supabase.rpc.mock.calls[0]
+    // By its id, before the entry is linked to it: another close of the year is not ours.
+    const onClosures = mock.calls.filter((c) => c.table === 'vacation_year_closures')
+    const byId = onClosures.findIndex((c) => c.method === 'eq' && c.args[0] === 'id' && c.args[1] === args.p_closure_id)
+    expect(byId).toBeGreaterThan(-1)
+    expect(byId).toBeLessThan(onClosures.findIndex((c) => c.method === 'update'))
+    expect(result).toMatchObject({ ok: true, data: { closure_id: args.p_closure_id, adjustment_entry_id: 'je-adjust-1' } })
   })
 
   it('closes the year, rolls balances, and books the drift adjustment', async () => {
@@ -328,7 +400,7 @@ describe('commitVacationYearClose', () => {
 
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.data.closure_id).toBe('closure-1')
+    expect(result.data.closure_id).toBe(mock.supabase.rpc.mock.calls[0][1].p_closure_id)
     expect(result.data.adjustment_entry_id).toBe('je-adjust-1')
 
     // The adjustment entry goes through the bookkeeping engine with balanced
@@ -382,7 +454,7 @@ describe('commitVacationYearClose', () => {
 
     const result = await commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
 
-    expect(result).toMatchObject({ ok: false, code: 'VACATION_CLOSE_ADJUSTMENT_FAILED', details: { closure_id: 'closure-1' } })
+    expect(result).toMatchObject({ ok: false, code: 'VACATION_CLOSE_ADJUSTMENT_FAILED', details: { closure_id: mock.supabase.rpc.mock.calls[0][1].p_closure_id } })
   })
 
   // Plan 1: the drift's cost side splits per category, pro rata by each
@@ -475,7 +547,7 @@ describe('commitVacationYearClose', () => {
         },
       ],
     })
-    mock.enqueue({ data: null, error: { code: '23505', message: 'duplicate' } }) // closure insert races
+    mock.enqueue({ data: null, error: { code: '23505', message: 'duplicate' } }) // close_vacation_year races
 
     const result = await commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', {
       bookAdjustment: false,

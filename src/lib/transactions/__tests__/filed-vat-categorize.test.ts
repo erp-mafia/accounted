@@ -22,7 +22,7 @@ const core = vi.hoisted(() => ({ categorizeTransaction: vi.fn() }))
 vi.mock('../categorize-core', () => core)
 
 import { createTableMockSupabase } from '@/tests/helpers'
-import { filedPeriodCategorizeWarning, transactionsInFiledVatPeriods } from '../filed-vat-categorize'
+import { filedPeriodCategorizeWarning, filedPeriodOfCategorize, transactionsInFiledVatPeriods } from '../filed-vat-categorize'
 
 const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn() } as unknown as Logger
 const BOOKING = { is_business: true, category: 'expense_software' } as never
@@ -170,6 +170,31 @@ describe('filedPeriodCategorizeWarning', () => {
     expect(await ask(db({ date: '2026-09-27' }).client)).toBeNull()
 
     expect(log.warn).toHaveBeenCalledTimes(4)
+  })
+})
+
+describe('filedPeriodOfCategorize: for a caller that must not book when it cannot be read', () => {
+  const askStrict = (client: SupabaseClient) => filedPeriodOfCategorize(client, 'user-1', 'c-1', 'tx-1', BOOKING, { onBooked: 'refuse', log })
+
+  it('throws when the row, the filing record, the dry run or the check itself cannot be read', async () => {
+    await expect(askStrict(db(null, { message: 'transactions unreadable' }).client)).rejects.toThrow('transactions unreadable')
+
+    filed.fail = true
+    await expect(askStrict(db({ date: '2026-09-27' }).client)).rejects.toThrow('deadlines unreadable')
+    filed.fail = false
+
+    core.categorizeTransaction.mockResolvedValueOnce({ ok: false, code: 'TRANSIENT_ERROR', cause: { message: 'timeout' } })
+    await expect(askStrict(db({ date: '2026-09-27' }).client)).rejects.toThrow()
+
+    leaf.filedPeriodVoucherWarning.mockRejectedValueOnce(new Error('voucher VAT impact unavailable'))
+    await expect(askStrict(db({ date: '2026-09-27' }).client)).rejects.toThrow('voucher VAT impact unavailable')
+  })
+
+  it('says when a row in a filed period gave no lines to judge, and answers like the other when it did', async () => {
+    core.categorizeTransaction.mockResolvedValueOnce({ ok: false, code: 'PERIOD_LOCKED' })
+    expect(await askStrict(db({ date: '2026-09-27' }).client)).toBe('no_lines')
+    expect(await askStrict(db({ date: '2026-09-27' }).client)).toBe(WARNING)
+    expect(await askStrict(db({ date: '2026-10-05' }).client)).toBeNull()
   })
 })
 

@@ -3,7 +3,7 @@
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { createClient } from '@/lib/supabase/client'
 import { useCompany } from '@/contexts/CompanyContext'
 import {
@@ -32,8 +32,9 @@ import {
   POPOVER_SURFACE_CLASS,
 } from '@/components/ui/popover-surface'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { OtherPaymentQuestion } from './OtherPaymentQuestion'
 import { readOtherPayment, type OtherPayment } from './other-payment'
 import { formatAmount, formatCurrency, formatDate, cn, isValidExchangeRate, chunk } from '@/lib/utils'
@@ -309,6 +310,7 @@ export default function MatchAllocationDialog({
   const { toast } = useToast()
   const { company } = useCompany()
   const supabase = useMemo(() => createClient(), [])
+  const locale = useLocale() as ErrorLocale
   const t = useTranslations('tx_match_allocation')
   const tPicker = useTranslations('tx_invoice_picker')
 
@@ -1102,11 +1104,12 @@ export default function MatchAllocationDialog({
         return
       }
 
-      toast({
+      const answer = (await response.json().catch(() => null)) as { warnings?: AnswerWarning[] } | null
+      toast(outcomeToast({
         title: t('success_title'),
         description: t('success_description', { count: allocations.length }),
         variant: 'success',
-      })
+      }, answer?.warnings, locale))
       onSuccess()
       onOpenChange(false)
     } catch (err) {

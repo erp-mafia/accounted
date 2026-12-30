@@ -68,7 +68,7 @@ import {
   generateInvoiceEmailText,
   generateInvoiceEmailSubject,
 } from '@/lib/email/invoice-templates'
-import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
+import { resolveInvoiceEmailLook } from '@/lib/email/invoice-email-look'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import {
   reserveInvoiceDelivery,
@@ -687,6 +687,7 @@ export async function executeRecurringSchedule(
       // dimension tags a manually created invoice would (PR7 propagation
       // in lib/bookkeeping/invoice-entries.ts reads these columns).
       default_dimensions: schedule.default_dimensions ?? {},
+      invoice_design_id: schedule.invoice_design_id ?? null,
       document_type: 'invoice',
     })
     .select()
@@ -1306,9 +1307,8 @@ async function sendInvoiceFromSchedule(
   const emailData = {
     invoice: renderableInvoice,
     customer: invoice.customer,
-    company,
+    ...(await resolveInvoiceEmailLook(company, { supabase, companyId, invoice })),
     replyTo,
-    logo: await resolveInvoiceEmailLogo(company),
   }
   const filename = invoicePdfFilename({
     companyName: company.company_name,

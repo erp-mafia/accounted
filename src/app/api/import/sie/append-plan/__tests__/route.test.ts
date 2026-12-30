@@ -118,6 +118,13 @@ describe('POST /api/import/sie/append-plan', () => {
     expect(options).toEqual({ includePossibleDuplicates: true, voucherSeries: 'N', seriesMap: { K: 'A' } })
   })
 
+  it.each([{ splitVouchersByMonth: true }, { splitVouchersByMonth: false }, {}])('plans with the answer given for rows dated in another month: %j', async (options) => {
+    const response = await POST(request({
+      file: new File([SIE], 'append.se'), mappings: JSON.stringify(MAPPINGS), options: JSON.stringify(options) }), emptyParams)
+    expect(response.status).toBe(200)
+    expect(vi.mocked(planSIEAppend).mock.calls[0][4]).toEqual(options)
+  })
+
   it('suggests the mappings the import would use when none are sent', async () => {
     enqueue({ data: [] }) // stored mappings
     const response = await POST(request({ file: new File([SIE], 'append.se') }), emptyParams)

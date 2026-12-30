@@ -27,6 +27,8 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
+import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
+import { personbilVatAboveHalf } from '@/lib/bookkeeping/voucher-plausibility'
 import {
   countsAsFriskvard,
   friskvardAfter,
@@ -45,7 +47,7 @@ import { bankRowRefusalCode, decideBankRowRebooking, type GatedBankRow } from '@
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import {
   bankPaymentLetsBankRowPay,
-  claimVerifikatReversed,
+  readClaimsWithoutDebt,
   readLiveBankPaymentsForClaims,
   readPayslipLinesForClaims,
   withExpenseClaimPayoutState,
@@ -98,6 +100,8 @@ export interface ExpenseClaimPublic {
   liability_account: string
   document_id: string | null
   status: 'registered' | 'paid'
+  /** Whether it waits for a payout of its own (lib/salary/expense-claim-payout-state.ts). */
+  awaits_payout: boolean
   journal_entry_id: string | null
   payout_batch_id: string | null
   /** The salary run that repays the claim, while it is registered and on a payslip. */
@@ -129,6 +133,8 @@ export function toPublicClaim(
     liability_account: row.liability_account ?? '',
     document_id: row.document_id ?? null,
     status: row.status === 'paid' ? 'paid' : 'registered',
+    // A claim just registered is read without its state: booked, and planned nowhere yet.
+    awaits_payout: row.awaits_payout ?? row.status !== 'paid',
     journal_entry_id: row.journal_entry_id ?? null,
     payout_batch_id: row.payout_batch_id ?? null,
     salary_run_id: row.salary_run?.salary_run_id ?? null,
@@ -156,7 +162,7 @@ export async function listExpenseClaimsPage(
   const decoded = decodeDefaultCursor(filters.cursor)
   let query = ctx.supabase
     .from('expense_claims')
-    .select('id, employee_id, claimant_name, description, expense_date, amount_sek, vat_sek, currency, amount_in_currency, exchange_rate, expense_account, liability_account, document_id, status, journal_entry_id, payout_batch_id, created_at')
+    .select('id, employee_id, claimant_name, description, expense_date, amount_sek, vat_sek, currency, amount_in_currency, exchange_rate, expense_account, liability_account, document_id, status, journal_entry_id, payout_batch_id, created_at, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
     .eq('company_id', ctx.companyId)
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
@@ -191,7 +197,7 @@ export async function getExpenseClaim(
 ): Promise<OperationOutcome<ExpenseClaimPublic>> {
   const { data, error } = await ctx.supabase
     .from('expense_claims')
-    .select('id, employee_id, claimant_name, description, expense_date, amount_sek, vat_sek, currency, amount_in_currency, exchange_rate, expense_account, liability_account, document_id, status, journal_entry_id, payout_batch_id, created_at')
+    .select('id, employee_id, claimant_name, description, expense_date, amount_sek, vat_sek, currency, amount_in_currency, exchange_rate, expense_account, liability_account, document_id, status, journal_entry_id, payout_batch_id, created_at, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
     .eq('id', claimId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
@@ -344,6 +350,21 @@ async function friskvardOf(
 }
 
 /**
+ * What the claim is registered with all the same: friskvård over the limit,
+ * and more than half the moms on leasing or hiring a personbil deducted
+ * (lib/bookkeeping/voucher-plausibility.ts), as a verifikat booked by hand is
+ * asked about.
+ */
+function claimWarnings(
+  friskvard: { warnings: OperationWarning[] } | null,
+  lines: Parameters<typeof personbilVatAboveHalf>[0],
+): { warnings?: OperationWarning[] } {
+  const personbil = personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+  const warnings = [...(friskvard?.warnings ?? []), ...(personbil ? [personbil] : [])]
+  return warnings.length > 0 ? { warnings } : {}
+}
+
+/**
  * Register a claim and post its verifikat. On success answers the claim row
  * as stored (the dashboard reads it raw; the operation maps it).
  */
@@ -423,7 +444,7 @@ export async function createExpenseClaim(
             total_credit: totalCredit,
           },
           ...(friskvard ? { friskvard_allowance: friskvard.allowance } : {}),
-          ...(friskvard?.warnings.length ? { warnings: friskvard.warnings } : {}),
+          ...claimWarnings(friskvard, plan.lines),
         },
       }
     }
@@ -441,7 +462,7 @@ export async function createExpenseClaim(
       },
       0,
     )
-    return { ok: true, data: claim, created: true, ...(friskvard?.warnings.length ? { warnings: friskvard.warnings } : {}) }
+    return { ok: true, data: claim, created: true, ...claimWarnings(friskvard, result.lines) }
   } catch (err) {
     if (err instanceof BookingReviewRequiredError) return { ok: false, code: 'BOOKING_REVIEW_REQUIRED' }
     ctx.log.error('failed to register expense claim', err as Error)
@@ -541,6 +562,17 @@ export async function removeExpenseClaim(
   try {
     if (options.dryRun) return await previewDeletion(ctx, claimId)
     const result = await deleteExpenseClaim(ctx.supabase, ctx.companyId, ctx.userId, claimId)
+    if (!result.ok && result.code === 'PAID_MEANWHILE') {
+      return {
+        ok: false,
+        code: 'EXPENSE_CLAIM_ALREADY_PAID',
+        details: { reversal_entry_id: result.reversal_entry_id },
+        messageSv:
+          'Utlägget betalades ut samtidigt som det togs bort. Utläggets verifikat är återfört, men utbetalningen står kvar. Ångra utbetalningen och ta sedan bort utlägget.',
+        messageEn:
+          'The expense claim was paid out while it was being removed. Its entry is reversed, but the payout stands. Undo the payout, then remove the claim.',
+      }
+    }
     if (!result.ok) {
       const code = DELETE_CODES[result.code] ?? 'EXPENSE_CLAIM_DELETE_FAILED'
       if (code === 'EXPENSE_CLAIM_DELETE_FAILED') {
@@ -598,7 +630,7 @@ export interface ExpensePayoutInput {
 
 /**
  * Read-only mirror of create_expense_payout_batch's checks, in its order:
- * each claim registered, its own verifikat not reversed, not on a payslip, one
+ * each claim registered, its own verifikat posted, not on a payslip, one
  * claimant, all found; the transfer (bank-line mode) equal to the total; an
  * open, unlocked year; the accounts active in the chart.
  */
@@ -616,7 +648,7 @@ async function previewPayout(
 
   const { data: claimRows, error } = await supabase
     .from('expense_claims')
-    .select('id, status, employee_id, claimant_name, liability_account, amount_sek, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
+    .select('id, status, employee_id, claimant_name, liability_account, amount_sek, journal_entry_id, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
     .eq('company_id', companyId)
     .in('id', claimIds)
   if (error) return failed(error)
@@ -631,8 +663,9 @@ async function previewPayout(
 
   const notOpen = claims.find((c) => c.status !== 'registered')
   if (notOpen) return { ok: false, code: 'EXPENSE_PAYOUT_ALREADY_PAID', details: { claim_id: notOpen.id } }
-  const reversed = claims.find(claimVerifikatReversed)
-  if (reversed) return { ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND', details: { claim_id: reversed.id } }
+  const withoutDebt = await readClaimsWithoutDebt(supabase, companyId, claims)
+  const notOwed = claims.find((c) => withoutDebt.has(c.id))
+  if (notOwed) return { ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND', details: { claim_id: notOwed.id } }
 
   const payslipLines = await readPayslipLinesForClaims(supabase, companyId, claimIds)
   const onPayslip = claimIds.find((id) => payslipLines.has(id))

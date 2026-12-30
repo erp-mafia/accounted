@@ -80,36 +80,28 @@ async function readInChunks(
  * supplier_invoice_payments) is deliberately not resolved here: those flows
  * consume inbox items through their own supplier-invoice lifecycle
  * (created_supplier_invoice_id), not through this one.
+ * A read that fails is logged and its rows are absent, as if unbooked. A caller
+ * that acts on "not booked" asks bookedJournalEntryIdsOf instead.
  */
 export async function resolveBookedJournalEntryIds(
   supabase: SupabaseClient,
   companyId: string,
   txIds: string[],
 ): Promise<Map<string, string>> {
-  const map = new Map<string, string>()
-  if (txIds.length === 0) return map
+  return loggedIfPartial(companyId, await readBookedEntryIds(supabase, companyId, txIds))
+}
 
-  const { data: txs, error: txError } = await readInChunks(txIds, (part) =>
-    supabase.from('transactions').select('id, journal_entry_id').in('id', part).eq('company_id', companyId),
-  )
-  if (txError) {
-    log.error('Failed to resolve transactions for booked-entry lookup', {
-      company_id: companyId,
-      error: txError.message,
-    })
-    return map
-  }
-  const unbooked: string[] = []
-  for (const tx of (txs ?? []) as Array<{ id: string; journal_entry_id: string | null }>) {
-    if (tx.journal_entry_id) map.set(tx.id, tx.journal_entry_id)
-    else unbooked.push(tx.id)
-  }
-  if (unbooked.length === 0) return map
+/** Which of the two readers a shared check reads with: the caller's choice, the logging one unless it says otherwise. */
+export type BookedEntryIdsReader = typeof resolveBookedJournalEntryIds
 
-  const voucherLinked = await resolveVoucherLinkedEntryIds(supabase, companyId, unbooked)
-  for (const [txId, journalEntryId] of voucherLinked) {
-    if (!map.has(txId)) map.set(txId, journalEntryId)
-  }
+/** The same map, for a caller that must not take an unread row for an unbooked one: a failed read throws. */
+export async function bookedJournalEntryIdsOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  txIds: string[],
+): Promise<Map<string, string>> {
+  const { map, failed } = await readBookedEntryIds(supabase, companyId, txIds)
+  if (failed) throw new Error(`${failed.what}: ${failed.message}`)
   return map
 }
 
@@ -123,8 +115,47 @@ export async function resolveVoucherLinkedEntryIds(
   companyId: string,
   txIds: string[],
 ): Promise<Map<string, string>> {
+  return loggedIfPartial(companyId, await readVoucherLinkedEntryIds(supabase, companyId, txIds))
+}
+
+/** What the reads gave, and the one that failed when the map is only partial. */
+interface EntryIdsRead {
+  map: Map<string, string>
+  failed: { what: string; message: string } | null
+}
+
+function loggedIfPartial(companyId: string, { map, failed }: EntryIdsRead): Map<string, string> {
+  if (failed) log.error(failed.what, { company_id: companyId, error: failed.message })
+  return map
+}
+
+async function readBookedEntryIds(supabase: SupabaseClient, companyId: string, txIds: string[]): Promise<EntryIdsRead> {
   const map = new Map<string, string>()
-  if (txIds.length === 0) return map
+  if (txIds.length === 0) return { map, failed: null }
+
+  const { data: txs, error: txError } = await readInChunks(txIds, (part) =>
+    supabase.from('transactions').select('id, journal_entry_id').in('id', part).eq('company_id', companyId),
+  )
+  if (txError) {
+    return { map, failed: { what: 'Failed to resolve transactions for booked-entry lookup', message: txError.message } }
+  }
+  const unbooked: string[] = []
+  for (const tx of (txs ?? []) as Array<{ id: string; journal_entry_id: string | null }>) {
+    if (tx.journal_entry_id) map.set(tx.id, tx.journal_entry_id)
+    else unbooked.push(tx.id)
+  }
+  if (unbooked.length === 0) return { map, failed: null }
+
+  const voucherLinked = await readVoucherLinkedEntryIds(supabase, companyId, unbooked)
+  for (const [txId, journalEntryId] of voucherLinked.map) {
+    if (!map.has(txId)) map.set(txId, journalEntryId)
+  }
+  return { map, failed: voucherLinked.failed }
+}
+
+async function readVoucherLinkedEntryIds(supabase: SupabaseClient, companyId: string, txIds: string[]): Promise<EntryIdsRead> {
+  const map = new Map<string, string>()
+  if (txIds.length === 0) return { map, failed: null }
   // A row split over several verifikat resolves to the first link the table
   // answers, with no order asked for: the underlag already on a split row went
   // onto that verifikat, and another one here would read it as another
@@ -144,11 +175,7 @@ export async function resolveVoucherLinkedEntryIds(
       return answer
     })
     if (linkError) {
-      log.error('Failed to resolve voucher links for booked-entry lookup', {
-        company_id: companyId,
-        error: linkError.message,
-      })
-      return map
+      return { map, failed: { what: 'Failed to resolve voucher links for booked-entry lookup', message: linkError.message } }
     }
     for (const link of links as Array<{ transaction_id: string; journal_entry_id: string }>) {
       if (!map.has(link.transaction_id)) map.set(link.transaction_id, link.journal_entry_id)
@@ -158,7 +185,7 @@ export async function resolveVoucherLinkedEntryIds(
     if (!full || left.length === unresolved.length) break
     unresolved = left
   }
-  return map
+  return { map, failed: null }
 }
 
 /**

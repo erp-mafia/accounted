@@ -1189,8 +1189,13 @@ export function parseSIEFile(content: string): ParsedSIEFile {
             dimensions.push({
               sieDimNo: dimNo,
               name: registryName(issues, lineNum, tag, `dimension ${dimNo}`, name, REGISTRY_NAME_MAX.dimension),
-              parentSieDimNo: parent,
+              // A dimension cannot be under itself: the registry refuses that row, and with it the whole import.
+              ...(parent !== dimNo ? { parentSieDimNo: parent } : {}),
             })
+            if (parent === dimNo) {
+              addIssue(issues, 'warning', lineNum,
+                `Dimension ${dimNo} står som underdimension till sig själv och läses in som en vanlig dimension. Koder och belopp påverkas inte.`, tag)
+            }
           } else {
             addIssue(issues, 'warning', lineNum, 'Ogiltig underdimension: nummer eller överdimension kunde inte tolkas', tag)
           }
@@ -1510,18 +1515,26 @@ export function hasOpeningBalanceVoucherCandidate(parsed: ParsedSIEFile): boolea
   const fyStart = parsed.stats.fiscalYearStart
   if (!fyStart) return false
 
-  return parsed.vouchers.some(
-    (v) => formatLocalDate(v.date) === fyStart.slice(0, 10) && isOpeningBalanceVoucherShape(v)
-  )
+  return parsed.vouchers.some((v) => isOpeningBalanceVoucherOn(fyStart, v))
+}
+
+const isOpeningBalanceVoucherOn = (fyStart: string, v: SIEVoucher) =>
+  formatLocalDate(v.date) === fyStart.slice(0, 10) && isOpeningBalanceVoucherShape(v)
+
+/** Whether the voucher is what the year opens on: such a candidate, in a file without #IB for the year (getEffectiveOpeningBalances). */
+export function opensTheYear(v: SIEVoucher, { stats, openingBalances }: Pick<ParsedSIEFile, 'stats' | 'openingBalances'>): boolean {
+  return !!stats.fiscalYearStart && isOpeningBalanceVoucherOn(stats.fiscalYearStart, v) && !openingBalances.some((b) => b.yearIndex === 0)
 }
 
 /**
  * The candidate's shape whatever its date: only balance-sheet accounts, IB
  * wording and no share-capital mention. A merged view of several years keeps
- * just these vouchers for the check above (#4545).
+ * just these vouchers for the check above (#4545). One month of a voucher
+ * (sie-voucher-months.ts) is no candidate: the voucher was not.
  */
 export function isOpeningBalanceVoucherShape(v: SIEVoucher): boolean {
   return (
+    !v.byMonth &&
     v.lines.length > 0 &&
     v.lines.every((l) => isBalanceSheetAccount(l.account)) &&
     OPENING_BALANCE_DESCRIPTION_RE.test(v.description || '') &&

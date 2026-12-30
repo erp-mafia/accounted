@@ -36,6 +36,7 @@ import { SupplierPayeeList, stagedOrderPayees, stagedSupplierPayees } from '@/co
 import { PersonApprovalPayeeList, stagedPersonApproval } from '@/components/payments/PersonApprovalPayeeList'
 import { ProposalDocument } from './ProposalDocument'
 import { proposalDocumentRef } from './proposal-document'
+import { compactDays, compactText } from './compact'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { formatPeriodMonth } from '@/components/bookkeeping/AccrualPeriodControl'
@@ -691,7 +692,7 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
   const changes = (data.changes && typeof data.changes === 'object' ? (data.changes as Record<string, unknown>) : {})
   const headerEntries = Object.entries(changes).filter(
     // The deduction shows below as the amount the invoice gets.
-    ([key, value]) => key !== 'items' && key !== 'default_dimensions' && key !== 'deduction_amount' && value !== undefined,
+    ([key, value]) => key !== 'items' && key !== 'default_dimensions' && key !== 'deduction_amount' && key !== 'invoice_design_id' && value !== undefined,
   )
   const hasDimensionChange = 'default_dimensions' in changes
   const dimensionBag = changes.default_dimensions as Record<string, string> | undefined
@@ -712,6 +713,11 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
             {value === null ? t('preview_value_cleared') : renderValue(value, (count) => t('preview_value_rows', { count }))}
           </Fact>
         ))}
+        {'invoice_design_id' in changes && (
+          <Fact label={t('preview_field.invoice_design_name')}>
+            {String(data.invoice_design_name ?? t('preview_invoice_design_standard'))}
+          </Fact>
+        )}
         {hasDimensionChange && (
           <Fact label={t('preview_dimensions')} mono>
             {dimensionBag && Object.keys(dimensionBag).length > 0
@@ -1059,9 +1065,45 @@ function newAccrualFacts(data: Record<string, unknown>): Record<string, unknown>
 // Employees named on a payslip card outside the review panel; more are counted.
 const PAYSLIP_NAMES_COMPACT = 10
 
-// The order a salary run's facts are read in: which run, who, then from the
-// gross pay to the net pay. The database returns a stored preview's keys in an
-// order of its own. What is not named here (warnings, a voucher series) follows.
+// The facts in the order they are read in. The database returns a stored
+// preview's keys in an order of its own. What is not named in the order follows.
+function inOrder(order: readonly string[], facts: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries([...new Set([...order, ...Object.keys(facts)])].map((key) => [key, facts[key]]))
+}
+
+// Absence, registered for an employee or reported by them: the decision,
+// whose, what and when, then what the two say to each other.
+const ABSENCE_FACT_ORDER = [
+  'decision',
+  'employee_name',
+  'absence_type',
+  'date_from',
+  'date_to',
+  'hours_per_day',
+  'day_count',
+  'days_to_register',
+  'notes',
+  'late_days',
+  'overwritten_days',
+  'employee_note',
+  'decision_note',
+]
+
+// Each registered day the absence writes over (overwrittenAbsence) reads as
+// one text: its date, its hours and its note, or its date alone when the key
+// that proposed the absence may not read them. Outside the review panel the
+// list stops after a week, as the one of worked days does.
+function AbsencePreview({ data, detail }: { data: Record<string, unknown>; detail: boolean }) {
+  const t = useTranslations('pending')
+  const { overwritten_days: overwritten, overwritten_dates: dates, ...facts } = data
+  const days = (Array.isArray(overwritten) ? overwritten : []).filter(isPlainObject)
+  const note = ({ notes }: Record<string, unknown>) => (typeof notes === 'string' && !detail ? compactText(notes) : notes)
+  const written = days.map((day) => [day.absence_date, t('preview_hours', { hours: Number(day.hours) }), note(day)].filter(Boolean).join(' · '))
+  const lines = compactDays([...written, ...(Array.isArray(dates) ? dates : [])], detail, (count) => t('preview_entries_more', { count }))
+  return <GenericPreview data={inOrder(ABSENCE_FACT_ORDER, { ...facts, ...(lines.length > 0 && { overwritten_days: lines }) })} detail={detail} />
+}
+
+// A salary run: which run, who, then from the gross pay to the net pay.
 const SALARY_RUN_FACT_ORDER = [
   'salary_period',
   'pay_day',
@@ -1092,7 +1134,7 @@ function salaryRunFacts(data: Record<string, unknown>, detail: boolean): Record<
   const facts: Record<string, unknown> = { ...rest, salary_period: month, pay_day: payment_date, salary_tax: total_tax }
   if (detail || names.length <= PAYSLIP_NAMES_COMPACT) facts.payslip_employees = names
   else facts.employee_count = names.length
-  return Object.fromEntries([...new Set([...SALARY_RUN_FACT_ORDER, ...Object.keys(facts)])].map((key) => [key, facts[key]]))
+  return inOrder(SALARY_RUN_FACT_ORDER, facts)
 }
 
 // Keys a staging tool adds about the change itself, beside the record it
@@ -1120,9 +1162,8 @@ function isStructuredValue(value: unknown): boolean {
 
 // A changed text longer than this (an invoice footer, a late-fee text) shows
 // before and after on lines of their own, and outside the review panel is
-// cut at COMPACT_TEXT.
+// cut (compactText).
 const LONG_TEXT = 80
-const COMPACT_TEXT = 160
 
 function isLongText(value: unknown): value is string {
   return typeof value === 'string' && (value.length > LONG_TEXT || value.includes('\n'))
@@ -1134,7 +1175,11 @@ const ENTRY_LIST_COMPACT = 3
 
 // Free text a person wrote: a value shaped like a uuid is still their text,
 // not a database handle, and the approver sees it like any other.
-const FREE_TEXT_FIELDS = new Set(['voucher_description', 'decision_note'])
+const FREE_TEXT_FIELDS = new Set(['voucher_description', 'employee_note', 'decision_note'])
+
+// Whom and when a proposal is about, and nothing of what it does: a card that
+// states no more says so as well.
+const CONTEXT_FIELDS = new Set(['employee_name', 'date_from', 'date_to'])
 
 function isHandle(key: string, value: unknown): boolean {
   return !FREE_TEXT_FIELDS.has(key) && isUuid(value)
@@ -1205,7 +1250,7 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
   // is cut outside the review panel, where the whole text is a click away.
   const changeValue = (field: string, value: unknown, scope: Record<string, unknown>): ReactNode => {
     if (!stated(field, value)) return '-'
-    if (!detail && isLongText(value) && value.length > COMPACT_TEXT) return `${value.slice(0, COMPACT_TEXT).trimEnd()}…`
+    if (!detail && isLongText(value)) return compactText(value)
     return fact(field, value, scope)
   }
   const changeRow = (field: string) => {
@@ -1246,10 +1291,13 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
       </Fact>
     )
   }
-  if (entryPreviews.length + entryLists.length + konteringEntries.length + facts.length + groups.length + changeFields.length === 0) {
-    // An empty box under the title reads as "nothing to review". Say so.
-    return <p className="text-sm text-muted-foreground">{t('preview_generic_none')}</p>
-  }
+  // An empty box under the title reads as "nothing to review", and so does one
+  // that only names whom it is about. Say so.
+  const statesWhat =
+    entryPreviews.length + entryLists.length + konteringEntries.length + groups.length + changeFields.length > 0 ||
+    facts.some(([key]) => !CONTEXT_FIELDS.has(key))
+  const nothingStated = !statesWhat && <p className="text-sm text-muted-foreground">{t('preview_generic_none')}</p>
+  if (nothingStated && facts.length === 0) return nothingStated
   return (
     <div className="space-y-3">
       {entryPreviews.map(([key, value]) => (
@@ -1296,6 +1344,7 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
           )}
         </FactList>
       )}
+      {nothingStated}
     </div>
   )
 }
@@ -1346,7 +1395,7 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
   const before = String(current.currency ?? 'SEK')
   const after = String(proposed.currency ?? before)
   const { items, one_off_items: oneOff, ...fields } = changes
-  for (const field of ['customer_name', 'next_run_date']) {
+  for (const field of ['customer_name', 'next_run_date', 'invoice_design_name']) {
     if (field in current && field in proposed && proposed[field] !== current[field]) fields[field] = proposed[field]
   }
   const stated = (field: string, value: unknown) => (isPlainObject(value) ? value : factValueText(recurringScheduleValue(field, value), t))
@@ -1686,6 +1735,9 @@ export function OperationPreview({
         return <GenericPreview data={accrualReplanAsChanges(op.preview_data)} detail={detail} />
       case 'create_accrual_schedule':
         return <GenericPreview data={newAccrualFacts(op.preview_data)} detail={detail} />
+      case 'register_absence':
+      case 'decide_absence_request':
+        return <AbsencePreview data={op.preview_data} detail={detail} />
       case 'create_salary_run':
       case 'approve_salary_run':
       case 'book_salary_run':

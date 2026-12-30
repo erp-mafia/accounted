@@ -444,6 +444,8 @@ describe('gnubok_register_absence', () => {
     enqueue({ data: { id: 'emp-1' } }) // service assertEmployee (dry-run preflight)
     enqueue({ data: [] }) // register lock lookup: no locking runs
     enqueue({ data: [] }) // register lock: nothing registered on the days
+    enqueue({ data: { id: 'emp-1' } }) // assertEmployee of the registered days
+    enqueue({ data: [] }) // no absence of the type on the days
     enqueue({ data: { first_name: 'Anna', last_name: 'Andersson' } }) // name for title/preview
     enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
     enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
@@ -471,6 +473,8 @@ describe('gnubok_register_absence', () => {
     enqueue({ data: { id: 'emp-1' } }) // service assertEmployee (dry-run preflight)
     enqueue({ data: [] }) // register lock lookup: no locking runs
     enqueue({ data: [] }) // register lock: nothing registered on the days
+    enqueue({ data: { id: 'emp-1' } }) // assertEmployee of the registered days
+    enqueue({ data: [] }) // no absence of the type on the days
     enqueue({ data: { first_name: 'Anna', last_name: 'Andersson' } }) // name for title/preview
     enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
     enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
@@ -518,6 +522,8 @@ describe('gnubok_register_absence', () => {
     enqueue({ data: [] }) // nothing registered on the days
     enqueue({ data: [{ salary_run_id: draft.id, salary_type: 'monthly' }, { salary_run_id: booked.id, salary_type: 'monthly' }] }) // on November; the period paid the employee monthly
     enqueue({ data: { salary_calculation_policy: {} } })
+    enqueue({ data: { id: 'emp-1' } }) // assertEmployee of the registered days
+    enqueue({ data: [] }) // no absence of the type on the days
     enqueue({ data: { first_name: 'Anna', last_name: 'Andersson' } }) // name for title/preview
     enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
     enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
@@ -535,11 +541,59 @@ describe('gnubok_register_absence', () => {
     })
   })
 
+  it('names the registered days that it writes over, and stages nothing when they cannot be read', async () => {
+    const register = async (registered: { data?: unknown; error?: unknown }, scopes: { __keyScopes?: string[] } = {}) => {
+      const mock = createQueuedMockSupabase()
+      mock.enqueue({ data: { id: 'emp-1' } }) // service assertEmployee (dry-run preflight)
+      mock.enqueue({ data: [] }) // register lock lookup: no locking runs
+      mock.enqueue({ data: [] }) // register lock: nothing registered on the days
+      mock.enqueue({ data: { id: 'emp-1' } }) // assertEmployee of the registered days
+      mock.enqueue(registered)
+      mock.enqueue({ data: { first_name: 'Anna', last_name: 'Andersson' } }) // name for title/preview
+      mock.enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
+      mock.enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
+      mock.enqueue({ data: { id: 'op-2' }, error: null }) // pending_operations insert
+      const answer = registerAbsence.execute(
+        { employee_id: 'emp-1', from: '2026-03-06', to: '2026-03-09', absence_type: 'sick', notes: 'Feber', ...scopes },
+        'company-1', 'user-1', mock.supabase as never, { type: 'user' },
+      ) as Promise<{ preview: Record<string, unknown> }>
+      return { mock, answer }
+    }
+
+    // Friday and Monday are registered as whole days; Saturday the 7th is left alone.
+    const rows = [
+      { absence_date: '2026-03-06', absence_type: 'sick', hours: '2.00', notes: 'Tandläkare' },
+      { absence_date: '2026-03-07', absence_type: 'sick', hours: '2.00', notes: null },
+      { absence_date: '2026-03-09', absence_type: 'sick', hours: '8.00', notes: 'Feber' },
+    ]
+    const over = await register({ data: rows })
+    expect((await over.answer).preview).toMatchObject({ notes: 'Feber', overwritten_days: [{ absence_date: '2026-03-06', hours: 2, notes: 'Tandläkare' }] })
+    // Two reads of the register, for the lock and for what goes: both of this company, employee and type.
+    const filters = over.mock.findCalls('salary_absence_days', 'eq').map((filter) => filter.join('='))
+    expect(filters.sort()).toEqual(['absence_type=sick', 'absence_type=sick', 'company_id=company-1', 'company_id=company-1', 'employee_id=emp-1', 'employee_id=emp-1'])
+    expect((await (await register({ data: rows.slice(1) })).answer).preview).not.toHaveProperty('overwritten_days')
+
+    // A key that writes payroll and does not read it is told the dates that are registered and nothing they hold, in the answer and in what is stored.
+    const held = await register({ data: rows }, { __keyScopes: ['payroll:write'] })
+    expect((await held.answer).preview).toMatchObject({ day_count: 2, overwritten_dates: ['2026-03-06', '2026-03-09'] })
+    const stored = held.mock.findCall('pending_operations', 'insert')
+    for (const said of [await held.answer, stored]) expect(JSON.stringify(said)).not.toMatch(/overwritten_days|Tandläkare/)
+    expect(JSON.stringify(stored)).toContain('overwritten_dates')
+    const told = await register({ data: rows }, { __keyScopes: ['payroll:write', 'payroll:read'] })
+    expect((await told.answer).preview).toEqual((await (await register({ data: rows })).answer).preview)
+
+    const unread = await register({ data: null, error: { message: 'timeout' } })
+    await expect(unread.answer).rejects.toThrow()
+    expect(unread.mock.findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
   it('states one scheduled day of the employee when the call states no hours, and leaves the commit to resolve it', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'emp-1', hours_per_week: 40, workdays_per_week: 4 } }) // service assertEmployee
     enqueue({ data: [] }) // register lock lookup: no locking runs
     enqueue({ data: [] }) // register lock: nothing registered on the days
+    enqueue({ data: { id: 'emp-1' } }) // assertEmployee of the registered days
+    enqueue({ data: [] }) // no absence of the type on the days
     enqueue({ data: { first_name: 'Anna', last_name: 'Andersson' } }) // name for title/preview
     enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
     enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods

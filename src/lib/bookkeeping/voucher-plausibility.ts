@@ -76,6 +76,9 @@ export const VOUCHER_WARNING_CODES = [
   // confirmed POSSIBLE_DUPLICATE_VOUCHER (same date, text and amounts) is not
   // an answer to it.
   'INVOICE_ALREADY_BOOKED',
+  // The paying account stands on both sides and nothing else is booked
+  // (lib/operations/inbox-paying-account.ts).
+  'PAYING_ACCOUNT_BOTH_SIDES',
 ] as const
 
 export type VoucherWarningCode = (typeof VOUCHER_WARNING_CODES)[number]

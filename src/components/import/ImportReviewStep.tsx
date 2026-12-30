@@ -36,6 +36,7 @@ import ImportTheater from '@/components/import/ImportTheater'
 import { OpeningBalanceDifferencesTable } from '@/components/import/OpeningBalanceDifferencesTable'
 import { OpeningDifferenceQuestion, type OpeningDifferenceChoice } from '@/components/import/OpeningDifferenceQuestion'
 import { OpeningDifferenceReason } from '@/components/import/OpeningDifferenceReason'
+import { RowMonthsChoice } from '@/components/import/RowMonthsChoice'
 import {
   defaultImportOpeningBalancesOn,
   defaultOpeningBalanceSeries,
@@ -72,6 +73,8 @@ interface ImportReviewStepProps {
   /** The preview's comparison of the opening balance with the books is this import's. Not an append's, which
    *  leaves the opening balance alone, nor while it is read again: then no difference is told or asked about. */
   comparisonHolds?: boolean
+  /** The vouchers are added to a year that is imported: the plan above this step asks about their rows (SIEExistingYearChoice). */
+  appending?: boolean
 }
 
 export interface ImportExecuteOptions {
@@ -80,6 +83,8 @@ export interface ImportExecuteOptions {
   /** The differences from the file's #IB the user chose to have booked, as they were on screen. */
   bookOpeningBalanceDifference?: ApprovedOpeningDifference[]
   importTransactions: boolean
+  /** Rows dated in another month than their voucher are booked there (sie-voucher-months.ts). */
+  splitVouchersByMonth?: boolean
   updateAccountNames: boolean
   voucherSeries: string
   /** Series for the Ingående balanser voucher. Defaults to one the file's
@@ -103,6 +108,7 @@ export default function ImportReviewStep({
   blocked = false,
   replacingImportId = null,
   comparisonHolds = true,
+  appending = false,
 }: ImportReviewStepProps) {
   const { canWrite } = useCanWrite()
   const { company } = useCompany()
@@ -115,7 +121,7 @@ export default function ImportReviewStep({
   const tCommon = useTranslations('common')
   const tNotice = useTranslations('import_notices')
   // importOpeningBalances is derived below: its default follows the mode.
-  const [options, setOptions] = useState<Omit<ImportExecuteOptions, 'importOpeningBalances'>>({
+  const [options, setOptions] = useState<Omit<ImportExecuteOptions, 'importOpeningBalances' | 'splitVouchersByMonth'>>({
     createFiscalPeriod: true,
     importTransactions: true,
     updateAccountNames: true,
@@ -137,6 +143,7 @@ export default function ImportReviewStep({
   // given to: a comparison read again asks again.
   const [differenceAnswer, setDifferenceAnswer] =
     useState<{ to: OpeningBalanceContinuity; choice: OpeningDifferenceChoice } | null>(null)
+  const [rowsByMonth, setRowsByMonth] = useState(false)
   // Another organisation's file starts only after an explicit yes.
   const orgMismatch = preview.orgNumberMismatch === true
   const [orgConfirmed, setOrgConfirmed] = useState(false)
@@ -251,6 +258,7 @@ export default function ImportReviewStep({
       importOpeningBalances,
       ...(asked && differenceChoice === 'book'
         ? { bookOpeningBalanceDifference: asked.differences.map(({ account, difference }) => ({ account, difference })) } : {}),
+      ...(rowMonths?.movable && rowsByMonth ? { splitVouchersByMonth: true } : {}),
     }
     onExecute(orgMismatch ? { ...executeOptions, confirmOrgNumberMismatch: orgConfirmed } : executeOptions)
   }
@@ -273,6 +281,7 @@ export default function ImportReviewStep({
   const mappedCount = mappings.filter((m) => m.targetAccount).length
   const hasOpeningBalances = preview.openingBalanceTotal > 0
   const hasTransactions = preview.voucherCount > 0
+  const rowMonths = !appending && options.importTransactions ? preview.voucherMonths : null
   // A year that opens on last year's closing balance books none of the
   // file's opening balance, but for the difference when asked to.
   const continuity = preview.openingBalanceContinuity
@@ -539,6 +548,8 @@ export default function ImportReviewStep({
               disabled={!hasTransactions}
             />
           </div>
+
+          {rowMonths && <RowMonthsChoice months={rowMonths} byMonth={rowsByMonth} onChange={setRowsByMonth} />}
 
           {/* Account names from file */}
           <div className="flex items-start justify-between">

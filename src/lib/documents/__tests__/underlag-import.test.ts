@@ -60,21 +60,46 @@ function makeSupabase(opts: {
   periods?: FiscalPeriodRow[]
   /** Total migrated entries in the company, regardless of the number filter. */
   sourceRefCount?: number
+  /** The imports that booked the rows in the month they are dated. */
+  byMonthImports?: string[]
+  /** Every change of a text, the oldest first: whose, from and to. */
+  changedTexts?: Array<[id: string, from: string, to: string]>
+  /** Filled with what each read of the verifikat without a number brought home. */
+  partsRead?: string[][]
 }): SupabaseClient {
   const periods = opts.periods ?? PERIODS
 
   const from = (table: string) => {
     let filteredByNumber = false
+    let withoutNumber = false
     let columns = ''
     let afterSeries = ''
     let onlyWithDigit = false
+    /** What a read of the verifikat without a number asks for: only its own text says whose part one is. */
+    const asked: Array<(row: VoucherRow) => boolean> = []
+    const asSelected = (row: VoucherRow) =>
+      Object.fromEntries(columns.split(', ').map((column) => [column, row[column as keyof VoucherRow]]))
+    /** The verifikat asked for by id, or null. */
+    let byId: unknown[] | null = null
+    /** The changes asked for: by the text before them, or whose they are. */
+    let changesOf: (change: [id: string, from: string, to: string]) => boolean = () => false
 
     const result = () => {
       if (table === 'fiscal_periods') return { data: periods, error: null, count: periods.length }
+      if (table === 'sie_imports') return { data: (opts.byMonthImports ?? []).map((id) => ({ id })), error: null }
+      if (table === 'journal_entry_rattelse_log') {
+        return { data: (opts.changedTexts ?? []).filter(changesOf).map(([id, from]) => ({ journal_entry_id: id, old_description: from })), error: null }
+      }
+      if (byId) return { data: opts.vouchers.filter((voucher) => byId!.includes(voucher.id)).map(asSelected), error: null }
       if (columns === 'source_voucher_series') {
         const next = opts.vouchers.map((voucher) => voucher.source_voucher_series ?? '')
           .filter((series) => series > afterSeries && (!onlyWithDigit || /[0-9]/.test(series))).sort()[0]
         return { data: next ? [{ source_voucher_series: next }] : [], error: null }
+      }
+      if (withoutNumber) {
+        const parts = opts.vouchers.filter((voucher) => voucher.source_voucher_number === null && asked.every((keeps) => keeps(voucher)))
+        opts.partsRead?.push(parts.map(({ id }) => id))
+        return { data: parts.map(asSelected), error: null }
       }
       // Only the number-filtered read returns the voucher rows; the bare
       // count read answers "does this ledger have ANY source refs at all".
@@ -89,20 +114,29 @@ function makeSupabase(opts: {
     for (const method of ['eq', 'not', 'order', 'limit', 'maybeSingle', 'single']) {
       chain[method] = () => chain
     }
+    chain.is = (column: string) => {
+      withoutNumber ||= column === 'source_voucher_number'
+      return chain
+    }
     chain.select = (selected: string) => {
       columns = selected
       return chain
     }
-    chain.filter = () => {
-      onlyWithDigit = true
+    chain.filter = (column: string, _operator: string, pattern: string) => {
+      if (column === 'description') asked.push((row) => new RegExp(pattern).test(row.description ?? ''))
+      else if (column === 'old_description') changesOf = ([, before]) => new RegExp(pattern).test(before)
+      else onlyWithDigit = true
       return chain
     }
     chain.gt = (_column: string, value: string) => {
       afterSeries = value
       return chain
     }
-    chain.in = (column: string) => {
+    chain.in = (column: string, values: unknown[]) => {
       filteredByNumber ||= column === 'source_voucher_number'
+      if (column === 'id') byId = values
+      if (column === 'journal_entry_id') changesOf = ([id]) => values.includes(id)
+      asked.push((row) => values.includes(row[column as keyof VoucherRow]))
       return chain
     }
     chain.range = () => Promise.resolve(result())
@@ -331,6 +365,161 @@ describe('buildUnderlagPlan', () => {
     expect(reads.mock.calls.length).toBeLessThan(MAX_YEAR_SERIES + 10)
   })
 
+  describe('a voucher the import booked as one verifikat per month', () => {
+    const BATCH = 'import-1'
+    const first = makeVoucher({ id: 'je-1', description: 'Hyra (del 1 av 3)', import_batch_id: BATCH, status: 'posted' })
+    /** Another part of it: no number of the file's, and named by its text. */
+    const part = (id: string, ref: string, of: string, overrides: Partial<VoucherRow> = {}) => makeVoucher({
+      id, entry_date: '2024-04-01', voucher_number: 90, source_voucher_number: null,
+      description: `Hyra (${ref} i filen, daterad 2024-03-14, del ${of})`, import_batch_id: BATCH, status: 'posted', ...overrides,
+    })
+    const second = part('je-2', 'A31', '2 av 3')
+    const third = part('je-3', 'A31', '3 av 3', { entry_date: '2024-05-01', voucher_number: 91 })
+    let changedTexts: Array<[id: string, from: string, to: string]> = []
+    beforeEach(() => { changedTexts = [] })
+    /** A verifikat whose text a person has changed, once or more. */
+    const reworded = (voucher: VoucherRow, ...texts: string[]) => texts.reduce((now, text) => {
+      changedTexts.push([now.id, now.description!, text])
+      return { ...now, description: text }
+    }, voucher)
+
+    /** What the preview says of each file: per verifikat it could go on, the other parts and how many it did not find. */
+    async function shown(vouchers: VoucherRow[], ...files: string[]) {
+      const supabase = makeSupabase({ vouchers, byMonthImports: [BATCH, 'import-3'], changedTexts })
+      const plan = await buildUnderlagPlan(supabase, 'company-1', files, PERIOD_OPEN)
+      return plan.rows.map((row) => row.candidates.map((candidate) =>
+        [candidate.journal_entry_id, candidate.other_parts?.map((other) => other.journal_entry_id) ?? [], candidate.parts_not_found ?? 0]))
+    }
+
+    it('names every other part the file goes on', async () => {
+      const plan = await buildUnderlagPlan(makeSupabase({ vouchers: [first, third, second], byMonthImports: [BATCH] }), 'company-1', ['A31_x.pdf'], PERIOD_OPEN)
+
+      expect(plan.rows[0]).toMatchObject({ status: 'matched', journal_entry_id: 'je-1' })
+      expect(plan.rows[0].candidates.map((candidate) => candidate.other_parts)).toEqual([[
+        { journal_entry_id: 'je-2', voucher_label: 'A90', entry_date: '2024-04-01' },
+        { journal_entry_id: 'je-3', voucher_label: 'A91', entry_date: '2024-05-01' },
+      ]])
+      expect(plan.rows[0].candidates[0]).not.toHaveProperty('parts_not_found')
+    })
+
+    it('finds them whatever has been done to the others: a storno, a new text or a new date', async () => {
+      const reversed = { ...second, status: 'reversed' }
+      expect(await shown([first, reversed, third], 'A31.pdf')).toEqual([[['je-1', ['je-2', 'je-3'], 0]]])
+      const reworded = { ...first, description: 'Lokalhyra', entry_date: '2024-03-01', status: 'reversed' }
+      expect(await shown([reworded, second, third], 'A31.pdf')).toEqual([[['je-1', ['je-2', 'je-3'], 0]]])
+    })
+
+    it('finds one by the text the import gave it, whatever a person has written since', async () => {
+      const all = [reworded(first, 'Lokalhyra mars'), reworded(second, 'Lokalhyra april', 'Hyra (A32 i filen, daterad 2024-03-14, del 2 av 2)', 'April'),
+        reworded(third, third.description!)]
+      expect(await shown(all, 'A31.pdf')).toEqual([[['je-1', ['je-2', 'je-3'], 0]]])
+      // The same in a folder, where the other vouchers are asked for too.
+      const another = { ...first, id: 'another', description: 'Hyra (del 1 av 2)', source_voucher_number: 32 }
+      expect(await shown([...all, another], 'A32.pdf')).toEqual([[['another', [], 0]]])
+      expect(await shown([...all, another], 'A31.pdf', 'A32.pdf')).toEqual([[['je-1', ['je-2', 'je-3'], 0]], [['another', [], 0]]])
+    })
+
+    it('takes none that a person has written the note on, nor counts it', async () => {
+      const note = 'Hyra (A31 i filen, daterad 2024-03-14, del 2 av 2)'
+      const own = part('without-a-number', 'A31', '2 av 2', { description: 'Hyra' })
+      for (const now of [reworded(own, note), reworded({ ...own, id: 'moved-between', description: 'Hyra (A7 i filen, daterad 2024-01-31, del 2 av 2)' }, note)])
+        expect(await shown([first, now], 'A31.pdf')).toEqual([[['je-1', [], 0]]])
+    })
+
+    it('counts a part that is gone, or that two say they are, and takes no other in its place', async () => {
+      expect(await shown([first, third], 'A31.pdf')).toEqual([[['je-1', ['je-3'], 1]]])
+      // One of the two is wrong, and a link can never be moved.
+      expect(await shown([first, second, { ...second, id: 'the-same-again' }, third], 'A31.pdf')).toEqual([[['je-1', ['je-3'], 1]]])
+    })
+
+    it('takes no part of another voucher, series or import', async () => {
+      const others = [
+        part('of-another-voucher', 'A32', '2 av 3'),
+        part('of-a-longer-series', 'BA31', '2 av 3', { source_voucher_series: 'BA' }),
+        part('said-by-another-series', 'A31', '2 av 3', { source_voucher_series: 'B' }),
+        part('of-a-repeated-number', 'A31', '2 av 3', { description: 'Hyra (A31 i filen, numret upprepas, daterad 2024-03-14, del 2 av 3)' }),
+        part('of-another-import', 'A31', '2 av 3', { import_batch_id: 'import-2' }),
+        part('of-another-year', 'A31', '2 av 3', { fiscal_period_id: PERIOD_LOCKED }),
+        part('a-draft', 'A31', '2 av 3', { status: 'draft' }),
+        // In a file exported from here the parts are vouchers with numbers of their own.
+        part('with-its-own-number', 'A31', '2 av 3', { source_voucher_number: 90 }),
+      ]
+      expect(await shown([first, ...others], 'A31.pdf')).toEqual([[['je-1', [], 0]]])
+      expect(await shown([first, ...others.map((other) => reworded(other, 'Lokalhyra'))], 'A31.pdf')).toEqual([[['je-1', [], 0]]])
+    })
+
+    it('keeps the parts of TR1 and of TR11 apart, one file or a folder of them', async () => {
+      const numbered = (id: string, series: string, number: number) =>
+        ({ ...first, id, description: 'Hyra (del 1 av 2)', source_voucher_series: series, source_voucher_number: number })
+      const vouchers = [
+        numbered('tr1', 'TR1', 11), part('of-tr1', 'TR1-11', '2 av 2', { source_voucher_series: 'TR1' }),
+        numbered('tr11', 'TR11', 1), part('of-tr11', 'TR11-1', '2 av 2', { source_voucher_series: 'TR11' }),
+        numbered('b', 'B_', 205), part('of-b', 'B_205', '2 av 2', { source_voucher_series: 'B_' }),
+      ]
+      expect(await shown(vouchers, 'TR1-11.pdf')).toEqual([[['tr1', ['of-tr1'], 0]]])
+      expect(await shown(vouchers, 'TR1-11.pdf', 'TR11-1.pdf')).toEqual([[['tr1', ['of-tr1'], 0]], [['tr11', ['of-tr11'], 0]]])
+    })
+
+    it('keeps the parts of one number apart by series, and by the import when the year was imported again', async () => {
+      const inTwo = { ...first, description: 'Hyra (del 1 av 2)' }
+      const series = [inTwo, part('of-a', 'A31', '2 av 2'),
+        { ...inTwo, id: 'b', source_voucher_series: 'B' }, part('of-b', 'B31', '2 av 2', { source_voucher_series: 'B' })]
+      expect(await shown(series, 'A31.pdf', 'B31.pdf')).toEqual([[['je-1', ['of-a'], 0]], [['b', ['of-b'], 0]]])
+      const again = [{ ...inTwo, status: 'reversed' }, part('undone', 'A31', '2 av 2', { status: 'reversed' }),
+        { ...inTwo, id: 'standing', import_batch_id: 'import-3' }, part('of-standing', 'A31', '2 av 2', { import_batch_id: 'import-3' })]
+      expect(await shown(again, 'A31.pdf')).toEqual([[['je-1', ['undone'], 0], ['standing', ['of-standing'], 0]]])
+    })
+
+    it.each([['by month', [BATCH]], ['on the vouchers\' dates', []]])(
+      'counts nothing missing of a voucher whose text in the old program was that it is one of two: a year booked %s', async (_case, byMonthImports) => {
+        const supabase = makeSupabase({ vouchers: [{ ...first, description: 'Hyra (del 1 av 2)' }], byMonthImports })
+        const plan = await buildUnderlagPlan(supabase, 'company-1', ['A31.pdf'], PERIOD_OPEN)
+        expect(plan.rows[0].candidates[0]).not.toHaveProperty('parts_not_found')
+      })
+
+    it('reads the parts of the vouchers it asks for only, and finds those of a folder of any size', async () => {
+      const split = Array.from({ length: 120 }, (_, index) => [
+        { ...first, id: `first-${index}`, description: 'Hyra (del 1 av 2)', source_voucher_number: index + 1 },
+        part(`second-${index}`, `A${index + 1}`, '2 av 2'),
+      ])
+      const planned = async (count: number) => {
+        const partsRead: string[][] = []
+        const plan = await buildUnderlagPlan(makeSupabase({ vouchers: split.flat(), byMonthImports: [BATCH], partsRead }), 'company-1',
+          split.slice(0, count).map((_, index) => `A${index + 1}.pdf`), PERIOD_OPEN)
+        return { partsRead, found: plan.rows.map((row) => row.candidates[0].other_parts?.map((other) => other.journal_entry_id)) }
+      }
+      expect(await planned(2)).toEqual({ partsRead: [['second-0', 'second-1']], found: [['second-0'], ['second-1']] })
+      const folder = await planned(120)
+      expect(folder.found).toEqual(split.map(([, second]) => [second.id]))
+      expect(folder.partsRead.map((ids) => ids.length)).toEqual([50, 50, 20])
+    })
+
+    it('names the parts of a whole year in the order of their months', async () => {
+      const year = Array.from({ length: 11 }, (_, index) => part(`je-${index + 2}`, 'A31', `${index + 2} av 12`))
+      const shuffled = [...year].reverse()
+      expect(await shown([{ ...first, description: 'Hyra (del 1 av 12)' }, ...shuffled], 'A31.pdf'))
+        .toEqual([[['je-1', year.map(({ id }) => id), 0]]])
+    })
+
+    it('reads nothing more of the books for a year that was not booked by month, nor for a file that found no voucher', async () => {
+      const reads = async (byMonthImports: string[], file: string, vouchers = [first, second, third]) => {
+        const supabase = makeSupabase({ vouchers, byMonthImports })
+        const from = vi.spyOn(supabase, 'from')
+        await buildUnderlagPlan(supabase, 'company-1', [file], PERIOD_OPEN)
+        return from.mock.calls.map(([table]) => table)
+      }
+      const plan = ['journal_entries', 'journal_entries', 'fiscal_periods']
+      expect(await reads([], 'A31.pdf')).toEqual([...plan, 'sie_imports'])
+      const ofParts = ['sie_imports', 'journal_entries', 'journal_entry_rattelse_log']
+      expect(await reads([BATCH], 'A31.pdf', [first])).toEqual([...plan, ...ofParts])
+      // And what a person has done to the parts that were found.
+      expect(await reads([BATCH], 'A31.pdf')).toEqual([...plan, ...ofParts, 'journal_entry_rattelse_log'])
+      // Moved by something that is no SIE import: there is no import to ask.
+      expect(await reads([BATCH], 'A31.pdf', [makeVoucher({ id: 'je-1' })])).toEqual(plan)
+      expect(await reads([BATCH], 'A99.pdf')).not.toContain('sie_imports')
+    })
+  })
+
   it('counts a mixed batch correctly', async () => {
     const supabase = makeSupabase({ vouchers: [makeVoucher({ id: 'je-1' })] })
 
@@ -378,6 +567,14 @@ describe('planPermitsAttach', () => {
     await expect(
       planPermitsAttach(supabase, 'company-1', 'A31.pdf', 'je-1', PERIOD_OPEN, true),
     ).resolves.toBe(true)
+  })
+
+  it('leaves the other parts of the voucher to the route, which asks for them once', async () => {
+    const supabase = makeSupabase({ vouchers: [makeVoucher({ id: 'je-1', import_batch_id: 'import-1' })], byMonthImports: ['import-1'] })
+    const from = vi.spyOn(supabase, 'from')
+
+    await expect(planPermitsAttach(supabase, 'company-1', 'A31.pdf', 'je-1', PERIOD_OPEN, false)).resolves.toBe(true)
+    expect(from).not.toHaveBeenCalledWith('sie_imports')
   })
 
   // Fortnox names a supplier invoice's file after the invoice's own running
@@ -530,22 +727,30 @@ describe('underlagHeldElsewhere', () => {
     const from = (table: string) => {
       // Null: the read did not say which links it wants, so it gets struck ones too.
       let struck: boolean | null = null
+      let columns = ''
       const result = () => {
         if (table === 'document_attachments') {
           const copies = opts.copies.filter((copy) => struck === null || Boolean(copy.link_struck_at) === struck)
           return opts.copiesError ? { data: null, error: opts.copiesError } : { data: copies, error: null }
         }
-        return opts.entriesError ? { data: null, error: opts.entriesError } : { data: opts.entries ?? [], error: null }
+        if (table === 'sie_imports') return { data: [{ id: 'import-1' }], error: null }
+        if (table === 'journal_entry_rattelse_log') return { data: [], error: null }
+        const asSelected = (row: Record<string, unknown>) => Object.fromEntries(columns.split(', ').map((column) => [column, row[column]]))
+        return opts.entriesError ? { data: null, error: opts.entriesError } : { data: (opts.entries ?? []).map(asSelected), error: null }
       }
       const chain: Record<string, unknown> = {}
-      for (const method of ['eq', 'in', 'not', 'is']) {
+      for (const method of ['eq', 'in', 'not', 'is', 'filter']) {
         chain[method] = (...args: unknown[]) => {
           filters.push({ table, method, args })
           if (args[0] === 'link_struck_at') struck = method === 'not'
           return chain
         }
       }
-      for (const method of ['select', 'order', 'limit']) chain[method] = () => chain
+      for (const method of ['order', 'limit']) chain[method] = () => chain
+      chain.select = (selected: string) => {
+        columns = selected
+        return chain
+      }
       chain.range = () => Promise.resolve(result())
       chain.then = (onFulfilled: (value: unknown) => unknown) => Promise.resolve(result()).then(onFulfilled)
       return chain
@@ -727,6 +932,35 @@ describe('underlagHeldElsewhere', () => {
     })
 
     await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toBeNull()
+  })
+
+  it('counts no verifikat of the target\'s own voucher as elsewhere', async () => {
+    const copies = [{ id: 'doc', journal_entry_id: 'je-part', link_evidence: null }]
+    const entries = [entry('je-part', { source_voucher_series: null, source_voucher_number: null })]
+
+    await expect(underlagHeldElsewhere(makeHolderSupabase({ copies, entries }).supabase, 'company-1', HASH, TARGET,
+      { filename: 'A31_x.pdf', sameVoucher: ['je-part'] })).resolves.toBeNull()
+    await expect(underlagHeldElsewhere(makeHolderSupabase({ copies, entries }).supabase, 'company-1', HASH, TARGET,
+      { filename: 'A31_x.pdf' })).resolves.toMatchObject({ journal_entry_id: 'je-part' })
+  })
+
+  it('judges a copy on another part by the one that carries the number: the export lists the file under both vouchers', async () => {
+    const booked = { import_batch_id: 'import-1', status: 'posted' }
+    const entries = [
+      entry('je-first', { ...booked, description: 'Hyra (del 1 av 2)' }),
+      entry('je-part', { ...booked, source_voucher_number: null, description: 'Hyra (A57 i filen, daterad 2024-04-02, del 2 av 2)' }),
+    ]
+    const copies = entries.map(({ id }) => ({ id: `doc-${id}`, journal_entry_id: id, link_evidence: byImport('A57_x.pdf') as Record<string, unknown> }))
+
+    await expect(underlagHeldElsewhere(makeHolderSupabase({ copies, entries }).supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' }))
+      .resolves.toBeNull()
+    // Placed there by a person, the file is that voucher's: refused, and named by the part with the number.
+    await expect(underlagHeldElsewhere(makeHolderSupabase({ copies: copies.map((copy) => ({ ...copy, link_evidence: null })), entries }).supabase,
+      'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toMatchObject({ journal_entry_id: 'je-first' })
+    // The same when it is only the later part a person placed it on.
+    const [first, part] = copies
+    await expect(underlagHeldElsewhere(makeHolderSupabase({ copies: [first, { ...part, link_evidence: null }], entries }).supabase,
+      'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toMatchObject({ journal_entry_id: 'je-part' })
   })
 
   it('names a copy a person placed, or one with no recorded basis', async () => {

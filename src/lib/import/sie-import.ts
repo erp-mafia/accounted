@@ -59,6 +59,7 @@ import { fiscalYearName } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { checkPeriodDuration, isFirstFiscalPeriod } from '@/lib/bookkeeping/validate-period-duration'
 import { fiscalYearLockedToCalendar, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
+import { sourceNote } from '@/lib/documents/source-note'
 import { userFacing } from '@/lib/errors/user-facing'
 import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
@@ -68,7 +69,7 @@ const log = createLogger('sie-import')
 /**
  * Format a date to ISO date string (YYYY-MM-DD)
  */
-function formatDate(date: Date): string {
+export function formatDate(date: Date): string {
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
@@ -974,6 +975,8 @@ export function prepareSIEVouchers(
       line_description: string | null
       dimensions?: Record<string, string>
     }[]
+    /** SIEPreparedEntry.otherParts. */
+    otherParts?: string
     // Source-system correction history (#BTRANS struck / #RTRANS added, see
     // SIEVoucherCorrections). Persisted by the RPC as a journal_entry_rattelse_log
     // row with source='sie_import'; never booked as lines.
@@ -1151,7 +1154,8 @@ export function prepareSIEVouchers(
       continue
     }
 
-    if (lines.length === 1) {
+    const incomplete = incompleteVoucherReason(lines.map((line) => line.debit_amount - line.credit_amount))
+    if (incomplete === 'single_line') {
       results.skippedDetails.push({
         voucherId,
         date: voucherDate,
@@ -1168,7 +1172,7 @@ export function prepareSIEVouchers(
     // Validate balance, Fix 2: Tiered rounding with öresutjämning (ORE_ROUNDING_ACCOUNT, BAS 3740)
     const { totalDebit, totalCredit, difference } = lineBalance(lines)
     const balanceDiff = Math.abs(difference)
-    if (balanceDiff > 1.00) {
+    if (incomplete === 'unbalanced') {
       // More than 1 SEK off: incomplete voucher in source system, skip
       results.skippedDetails.push({
         voucherId,
@@ -1199,6 +1203,7 @@ export function prepareSIEVouchers(
     const voucherDateStr = formatDate(voucher.date)
     const isLikelyOpeningBalance =
       !hasCurrentYearIb &&
+      !voucher.byMonth &&
       !!fyStart && fyStart.slice(0, 10) === voucherDateStr &&
       lines.length > 0 &&
       lines.every((l) => isBalanceSheetAccount(l.account_number)) &&
@@ -1226,6 +1231,8 @@ export function prepareSIEVouchers(
     const pending = pendingGaps[resolvedSeries]
     const held = pending && pending.count <= MAX_HELD_NUMBERS ? pending : undefined
     delete pendingGaps[resolvedSeries]
+    // An entry without the file's number or date names them in its text.
+    const note = sourceNote(voucher, voucherDateStr)
 
     preparedVouchers.push({
       sourceId: voucherId,
@@ -1233,13 +1240,11 @@ export function prepareSIEVouchers(
       series: resolvedSeries,
       ...(held ? { numberGap: { count: held.count, explanation: numberGapExplanation(held) } } : {}),
       date: voucherDateStr,
-      // A repeat carries no source number, so its text names the source voucher.
-      description: voucher.numberRepeated
-        ? `${voucher.description || 'Import'} (${sourceSeries ?? ''}${voucher.number} i filen, numret upprepas)`
-        : voucher.description || `Import: ${voucherId}`,
+      description: (voucher.description || (voucher.numberRepeated ? 'Import' : `Import: ${voucherId}`)) + (note ? ` (${note})` : ''),
       sourceSeries,
       sourceNumber,
       sourceType: isLikelyOpeningBalance ? 'opening_balance' : 'import',
+      ...(voucher.byMonth?.otherParts ? { otherParts: voucher.byMonth.otherParts } : {}),
       lines,
       ...(corrections ? { corrections } : {}),
     })
@@ -1257,6 +1262,7 @@ export function prepareSIEVouchers(
     sourceType: voucher.sourceType,
     ...(voucher.numberGap ? { numberGap: voucher.numberGap } : {}),
     ...(voucher.corrections ? { corrections: voucher.corrections } : {}),
+    ...(voucher.otherParts ? { otherParts: voucher.otherParts } : {}),
     lines: voucher.lines.map((line, lineIndex) => ({
       account_number: line.account_number,
       account_id: options.accountIds.get(line.account_number) || null,
@@ -1275,6 +1281,16 @@ export function prepareSIEVouchers(
   results.lastSourceNumbers = lastNumbers
 
   return results
+}
+
+/**
+ * Why the import skips a voucher whose every account has a target, by what its
+ * rows book (debit positive), or null when it books it: a single row, or more
+ * than a krona off balance. Up to that, an öresutjämning evens it out.
+ */
+export function incompleteVoucherReason(amounts: readonly number[]): 'single_line' | 'unbalanced' | null {
+  if (amounts.length === 1) return 'single_line'
+  return Math.abs(sumOre(amounts)) > 1 ? 'unbalanced' : null
 }
 
 /** How many held vouchers a gap explanation names before it summarises the rest. */

@@ -2105,12 +2105,14 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     empty: ['employees', 'salary_runs', 'salary_run_employees', 'salary_line_items', 'journal_entries', 'journal_entry_lines', 'employee_opening_balances', 'employee_vacation_balances', 'vacation_year_closures', 'vacation_liability_remeasurements', 'salary_absence_days'],
   },
   // Absence an employee reported through their own login, still waiting:
-  // the preview reads it and counts the weekdays approval would write.
+  // the preview reads it, asks the payroll calendar whether a run has read the
+  // days, and counts the weekdays approval would write.
   gnubok_decide_absence_request: {
     args: { decision: 'approve' },
     rows: {
       employee_absence_requests: { date_from: '2026-03-02', date_to: '2026-03-04', absence_type: 'vacation', status: 'pending' },
       employees: { first_name: 'Anna', last_name: 'Andersson' },
+      salary_runs: MARCH_DRAFT,
     },
   },
   // Hours an employee reported for one day, still waiting.
@@ -2119,6 +2121,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     rows: {
       employee_worked_hours_reports: { work_date: '2026-03-02', hours: 7.5, status: 'pending' },
       employees: { first_name: 'Omar', last_name: 'Haddad' },
+      salary_runs: MARCH_DRAFT,
     },
   },
   // A hand-entered bonus line on a draft run's payslip, given a new amount.
