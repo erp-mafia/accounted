@@ -10,6 +10,7 @@ import { DOC_TYPES, DOC_TYPE_DESCRIPTIONS, isDocType, type DocType } from './tax
 import { captureArkivEvent } from '@/lib/arkiv/events'
 import { markCompanyGraphStale } from '@/lib/arkiv/graph/snapshot'
 import { isPeriodLockRefusal } from '@/lib/documents/locked-period'
+import { isIssuedCustomerInvoiceCopy } from '@/lib/documents/issued-invoice-copy'
 import { CLASSIFY_RULES } from './rules'
 import { queueHoldsDocument, type HeldJobRow } from '@/lib/documents/jobs/hold'
 
@@ -290,7 +291,7 @@ export async function classifyDocument(supabase: SupabaseClient, documentId: str
   }
 
   const admission: 'admitted' | 'held' = classification.relevance === 'relevant' ? 'admitted' : 'held'
-  const signals = await authenticitySignals(supabase, row, classification, list, contentSha256)
+  let signals = await authenticitySignals(supabase, row, classification, list, contentSha256)
   // The inbox already read this as something the company pays: the model has the direction wrong.
   const inboxKind = classification.doc_type === 'customer_invoice' ? kindFromInbox(row.extracted_data) : null
   if (inboxKind) {
@@ -305,6 +306,20 @@ export async function classifyDocument(supabase: SupabaseClient, documentId: str
       signals.push('verifikat_kind')
     }
   }
+  // The archived copy of an invoice the company issued: the invoice that holds it says what it is, over every guess.
+  // A credit note the company issued is one too: the type credit_note is a supplier's (taxonomy.ts), a purchase.
+  if (classification.doc_type !== 'customer_invoice') {
+    let issued = false
+    try {
+      issued = await isIssuedCustomerInvoiceCopy(supabase, row.company_id, row.id)
+    } catch (err) {
+      return { status: 'error', reason: `issued invoice lookup failed: ${err instanceof Error ? err.message : String(err)}` }
+    }
+    if (issued) {
+      classification = { ...classification, doc_type: 'customer_invoice' }
+      signals = typeDecidedBy(signals, 'issued_copy')
+    }
+  }
   return persistClassification(supabase, row, classification, { model, promptSha256: sha256(system + '\n' + prompt), decidedBy: 'model', admission, signals, contentSha256 })
 }
 
@@ -313,7 +328,12 @@ export async function classifyDocument(supabase: SupabaseClient, documentId: str
  * a scan without a text layer is normal for a photographed receipt, a
  * duplicate is often the same invoice sent twice, a bundle needs splitting.
  */
-export type AuthenticitySignal = 'no_text_layer' | 'duplicate_content' | 'multi_document' | 'inbox_kind' | 'verifikat_kind'
+export type AuthenticitySignal = 'no_text_layer' | 'duplicate_content' | 'multi_document' | 'inbox_kind' | 'verifikat_kind' | 'issued_copy'
+
+/** The signals when `decider` has the last word on the type: the inbox reading or the verifikat it overrules is not named beside it. */
+function typeDecidedBy(signals: readonly AuthenticitySignal[], decider: AuthenticitySignal): AuthenticitySignal[] {
+  return [...new Set([...signals.filter((s) => s !== 'inbox_kind' && s !== 'verifikat_kind'), decider])]
+}
 
 async function authenticitySignals(
   supabase: SupabaseClient,
