@@ -642,6 +642,13 @@ import {
   transactionAlreadyStagedRefusal,
 } from '@/lib/pending-operations/transaction-claims'
 import { supersedeIdenticalProposals } from '@/lib/pending-operations/identical-proposal'
+import {
+  skippedBookingDuplicateNote,
+  skippedBulkDuplicateNote,
+  skippedPaymentDuplicateNote,
+  skippedRefundDuplicateNote,
+} from '@/lib/pending-operations/skipped-duplicate-note'
+import { detectSkippedDuplicates, type BulkBookDuplicateTx } from '@/lib/transactions/bulk-book'
 import { generateBalanceSheet } from '@/lib/reports/balance-sheet'
 import { withSIEExternalReport } from '@/lib/import/sie-period-read'
 import type { UnexplainedBriefing } from '@/lib/unexplained'
@@ -11378,7 +11385,9 @@ export const tools: McpTool[] = [
       // A row dated after today books a verifikat dated after today: the
       // approver reads the warning the dashboard's categorize door asks.
       const datedAheadNote = voucherDatedAheadWarning(tx.date)?.message_sv
-      const complianceNote = [foreignSellerVatNote, currencyLegsNote, personbilVatNote, datedAheadNote, attachNote]
+      // allow_duplicate goes past the duplicate warning: what it was about.
+      const skippedDuplicate = preview.skipped_duplicate_check && skippedBookingDuplicateNote(preview.skipped_duplicate_check, tx.currency)
+      const complianceNote = [skippedDuplicate, foreignSellerVatNote, currencyLegsNote, personbilVatNote, datedAheadNote, attachNote]
         .filter((note): note is string => !!note)
         .join(' ')
 
@@ -14152,6 +14161,7 @@ export const tools: McpTool[] = [
             tool: 'gnubok_get_ar_ledger',
           },
           dateForPeriodCheck: paymentDate,
+          ...(refund.skippedGuard ? { complianceNote: skippedRefundDuplicateNote(refund.skippedGuard) } : {}),
         })
       }
 
@@ -14165,15 +14175,18 @@ export const tools: McpTool[] = [
       // instead of booking a parallel payment voucher (the orphan that later
       // double-counts the receipt). The commit executor re-checks as the hard
       // gate. Mirrors the web mark-paid route's guard.
-      if (args.allow_duplicate !== true && invoice.customer?.name) {
+      let skippedCheckNote: string | undefined
+      // Without a customer name there is no payer to look for: only the note says so.
+      if (invoice.customer?.name || args.allow_duplicate === true) {
         const remainingAmount =
           (invoice as { remaining_amount?: number }).remaining_amount ?? invoice.total
-        const candidates = await findDuplicatePaymentCandidatesForInvoice(supabase, {
+        const readCandidates = (throwWhenIncomplete?: true) => findDuplicatePaymentCandidatesForInvoice(supabase, {
+          throwWhenIncomplete,
           companyId,
           invoice: {
             invoice_number: invoice.invoice_number,
             invoice_date: invoice.invoice_date ?? null,
-            customer_name: invoice.customer.name,
+            customer_name: invoice.customer?.name ?? null,
             currency: invoice.currency ?? null,
             total: invoice.total ?? null,
             total_sek: invoice.total_sek ?? null,
@@ -14184,6 +14197,14 @@ export const tools: McpTool[] = [
           paymentAmount: remainingAmount,
           paymentDate,
         })
+        // The caller goes past the warning: nothing is refused, and the
+        // person who approves reads what it was about.
+        if (args.allow_duplicate === true) {
+          skippedCheckNote = skippedPaymentDuplicateNote(
+            await readCandidates(true).then((found) => ({ found, unread: false }), () => ({ found: [], unread: true })),
+          )
+        }
+        const candidates = args.allow_duplicate === true ? [] : await readCandidates()
         if (candidates.length > 0) {
           // Reason-aware wording: a row that is already a verifikat must not
           // be "matched" (that books the money twice). When that verifikat is
@@ -14286,6 +14307,7 @@ export const tools: McpTool[] = [
           tool: 'gnubok_get_ar_ledger',
         },
         dateForPeriodCheck: paymentDate,
+        ...(skippedCheckNote ? { complianceNote: skippedCheckNote } : {}),
       })
     },
   },
@@ -18392,10 +18414,15 @@ export const tools: McpTool[] = [
       const txIds = bookable.map((it) => it.matched_transaction_id as string)
       const { data: txs, error: txsError } = await supabase
         .from('transactions')
-        .select('id, date, amount, currency, amount_sek, exchange_rate')
+        .select('id, date, amount, currency, amount_sek, exchange_rate, cash_account_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after')
         .in('id', txIds)
         .eq('company_id', companyId)
       if (txsError) throw dbError(txsError)
+      // allow_duplicate goes past the per-row check at approval: the person
+      // who approves reads what it found here.
+      const skippedNote = args.allow_duplicate === true
+        ? skippedBulkDuplicateNote(await detectSkippedDuplicates(supabase, companyId, (txs ?? []) as BulkBookDuplicateTx[]), txIds.length)
+        : undefined
       const txDates = (txs ?? []).map((t) => t.date as string).filter(Boolean).sort()
       const earliestDate = txDates[0]
       const totalSek = (txs ?? []).reduce((s, t) => {
@@ -18452,6 +18479,7 @@ export const tools: McpTool[] = [
           tool: 'gnubok_list_inbox_items',
         },
         ...earliestDate ? { dateForPeriodCheck: earliestDate } : {},
+        ...(skippedNote ? { complianceNote: skippedNote } : {}),
       })
     },
   },

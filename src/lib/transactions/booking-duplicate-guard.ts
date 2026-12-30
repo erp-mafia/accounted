@@ -222,8 +222,12 @@ async function appendDismissalRecord(
 }
 
 export type SkattekontoTaxGuardResult =
-  /** verdict: null when the half found nothing and nothing was bypassed; detection_failed when it could not be read. */
-  | { ok: true; verdict: DuplicateVerdict | null }
+  /**
+   * verdict: null when the half found nothing and nothing was bypassed;
+   * detection_failed when it could not be read. skipped: on a dry run, the
+   * candidate allow_duplicate goes past, for the approval card.
+   */
+  | { ok: true; verdict: DuplicateVerdict | null; skipped?: SkattekontoTaxDoubleCandidate }
   | Extract<BookingDuplicateGuardResult, { ok: false }>
 
 /**
@@ -287,7 +291,7 @@ export async function runSkattekontoTaxGuard(
   }
   if (!candidate) return { ok: true, verdict: unread ? { kind: 'detection_failed' } : null }
   if (override.allow_duplicate === true) {
-    if (!recordDismissal) return { ok: true, verdict: null }
+    if (!recordDismissal) return { ok: true, verdict: null, skipped: candidate }
     await appendDismissalRecord(companyId, userId, target, candidate, 'allow_duplicate', log)
     return { ok: true, verdict: { kind: 'allowed', journal_entry_id: candidate.journal_entry_id, transaction_id: null } }
   }

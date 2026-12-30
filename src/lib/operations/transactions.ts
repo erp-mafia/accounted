@@ -41,6 +41,7 @@ import {
   type AlreadyExplainedDetails,
 } from '@/lib/invoices/already-explained-guard'
 import { defineOperation } from './types'
+import { skippedBulkDuplicateNote } from '@/lib/pending-operations/skipped-duplicate-note'
 import { datedAheadNote, previewWarningsNote } from './preview-warnings-note'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
@@ -993,7 +994,12 @@ export const transactionsBulkBook = defineOperation({
         // the moms on leasing or hiring a personbil: the approver reads what
         // the dashboard asks. A link posts nothing.
         const notes = p.mode === 'create_new' ? [datedAheadNote(p.tx_date), previewWarningsNote(p)] : []
-        const complianceNote = notes.flatMap((note) => note.complianceNote ?? []).join(' ')
+        // Either way, force goes past the duplicate warning: what it was about.
+        const skipped = p.skipped_duplicate_check as Parameters<typeof skippedBulkDuplicateNote>[0] | undefined
+        const complianceNote = [
+          ...(skipped ? [skippedBulkDuplicateNote(skipped, Number(p.tx_count))] : []),
+          ...notes.flatMap((note) => note.complianceNote ?? []),
+        ].join(' ')
         return {
           next: {
             description:
@@ -1138,13 +1144,16 @@ export const transactionsBulkBook = defineOperation({
       },
     },
   },
+  // What the skipped check found moves when other rows are booked or a read
+  // fails; the booking is the same (./preview-token.ts).
+  volatilePreviewKeys: ['skipped_duplicate_check'],
   // More than half the moms on leasing or hiring a personbil: the dashboard
   // asks first, an agent or an integration reads it in the answer. Asked
   // before the booking: a template's lines come from a dry run of its own,
   // which reads the rows unbooked.
   run: async (ctx, input, { dryRun }) => {
     const booking = dryRun ? null : await personbilVatBulkBookWarning(ctx, input)
-    const outcome = await bulkBookTransactions(ctx, input, { dryRun, via: 'api_force' })
+    const outcome = await bulkBookTransactions(ctx, input, { dryRun, via: 'api_force', nameSkippedDuplicates: true })
     if (!outcome.ok) return outcome
     const warning = outcome.dryRun ? personbilVatPreviewWarning(outcome.preview) : booking
     if (!warning) return outcome

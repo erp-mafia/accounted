@@ -99,6 +99,7 @@ import { learnFromBankLink } from '@/lib/transactions/link-learning'
 import {
   detectBookingDuplicate,
   type BookedDuplicateCandidate,
+  type BookingDuplicateExclusions,
 } from '@/lib/transactions/booking-duplicate-detection'
 import { bookingTargetOf } from '@/lib/transactions/booking-target'
 import { dbError } from '@/lib/errors/db-error'
@@ -112,6 +113,7 @@ import { eventBus } from '@/lib/events/bus'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { roundOre } from '@/lib/money'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import { ledgerLineAmountIn, type LedgerLineAmount } from '@/lib/bookkeeping/ledger-line-amount'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { formatCurrency } from '@/lib/utils'
@@ -187,8 +189,12 @@ type Failure = Extract<OperationOutcome<never>, { ok: false }>
 export async function bulkBookTransactions(
   ctx: OperationContext,
   body: BulkBookInput,
-  /** via: which door honoured a force override, for behandlingshistorik. */
-  options: { dryRun?: boolean; via?: string } = {},
+  /**
+   * via: which door honoured a force override, for behandlingshistorik.
+   * nameSkippedDuplicates: a forced dry run a person will read also says what
+   * the duplicate check it goes past finds (skipped_duplicate_check).
+   */
+  options: { dryRun?: boolean; via?: string; nameSkippedDuplicates?: boolean } = {},
 ): Promise<OperationOutcome<BulkBookResult>> {
   const { supabase, companyId, userId, log } = ctx
   const opLog = log.child({ txCount: body.tx_ids.length })
@@ -652,7 +658,19 @@ export async function bulkBookTransactions(
               ...(addedOnApproval.length > 0 ? { will_activate_accounts: addedOnApproval } : {}),
             }
           : {}),
-        ...(body.force ? { duplicate_guard: 'bypassed (force=true)' } : {}),
+        ...(body.force
+          ? {
+              duplicate_guard: 'bypassed (force=true)',
+              ...(options.nameSkippedDuplicates
+                ? {
+                    skipped_duplicate_check: await detectSkippedDuplicates(supabase, companyId, txTyped, {
+                      excludeTransactionIds: body.tx_ids,
+                      excludeJournalEntryIds: body.existing_journal_entry_id ? [body.existing_journal_entry_id] : [],
+                    }),
+                  }
+                : {}),
+            }
+          : {}),
         note: 'The RPC re-checks date, direction, balance, period locks and not-already-booked at commit.',
       },
     }
@@ -1265,6 +1283,27 @@ export type BulkBookDuplicateGuardResult =
       code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE'
       details: { candidate: BookedDuplicateCandidate; transaction_id: string }
     }
+
+/**
+ * What the duplicate check would have named for these rows, for the approval
+ * card of a proposal that goes past it. Reads only; a row that could not be
+ * read is said in `unread`.
+ */
+export async function detectSkippedDuplicates(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: BulkBookDuplicateTx[],
+  exclusions?: BookingDuplicateExclusions,
+): Promise<{ found: BookedDuplicateCandidate[]; unread: boolean }> {
+  let unread = false
+  const candidates = await mapWithConcurrency(rows, 5, (row) =>
+    detectBookingDuplicate(supabase, companyId, bookingTargetOf(row), exclusions).catch(() => {
+      unread = true
+      return null
+    }),
+  )
+  return { found: candidates.filter((candidate): candidate is BookedDuplicateCandidate => candidate !== null), unread }
+}
 
 /**
  * The booking-time duplicate guard every bulk-book door runs before

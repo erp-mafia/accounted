@@ -144,6 +144,8 @@ export type RefundCreditNoteResult =
       paidAmount: number
       /** Set when this refund settles the credit note in full. */
       refundedAt: string | null
+      /** A dry run with `force`: what the already-booked guard it skips would have named, for the approval card. */
+      skippedGuard?: { found: BookedRefundCandidate[]; unread: boolean }
     }
   | Extract<CreditNoteRefundPlan, { ok: false }>
   | { ok: false; code: 'CREDIT_NOTE_REFUND_LIKELY_BOOKED'; details: { candidates: BookedRefundCandidate[]; amount: number } }
@@ -430,7 +432,10 @@ export async function refundCreditNote(
   }
 
   if (dryRun) {
-    return { ok: true, dryRun: true, amount, owedAfter, lines, journalEntryId: null, paidAmount, refundedAt }
+    const skippedGuard = force
+      ? await bookedAlready().then((found) => ({ found, unread: false }), () => ({ found: [], unread: true }))
+      : undefined
+    return { ok: true, dryRun: true, amount, owedAfter, lines, journalEntryId: null, paidAmount, refundedAt, ...(skippedGuard ? { skippedGuard } : {}) }
   }
 
   const input: CreateJournalEntryInput = {
