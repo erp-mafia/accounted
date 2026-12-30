@@ -51,6 +51,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Changed: \`POST /imports/sie\` answers \`409 SIE_IMPORT_PERIOD_LOCKED\` when the file's first voucher, or its opening balance, is dated on or before the company lock date** (2026-12-29), and so does its dry run, which only warned. \`details\` has \`locked_through\` and \`first_voucher_date\` or \`opening_balance_date\`. The import used to start and stop half way, holding the fiscal year until the user unlocked and resumed it. An append already answered this, and a file or year that is already imported keeps its own answer.
 
+### Annual report: own note texts are saved note by note (2026-12)
+
+- **Changed: \`note_overrides\` in \`POST /fiscal-periods/{id}/arsredovisning/narrative\` merges into the stored texts** (2026-12-30). Only the notes sent change; send a note as \`null\` to go back to the generated text. The object used to be replaced as a whole, so a save of one note's text removed the other's.
+
 ### Invoices: several designs in one company (2026-12)
 
 - **New: \`invoice_design_id\` on invoices, quotes and recurring invoice schedules** (2026-12-29). A company that runs two businesses under one organisation number can give each its own look: logo, colours, font, layout, header and footer line. \`POST /invoices\` and \`PATCH /invoices/{id}\` take it, and the reads return it. \`null\`, the default, is the standard look in the company settings, so existing invoices print as before. A design the company does not have answers \`404 INVOICE_DESIGN_NOT_FOUND\`. Credit notes, conversions and the invoices a schedule creates keep the design of what they come from.
