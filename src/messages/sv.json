@@ -23510,6 +23510,8 @@
     "signal_inbox_kind_help": "Inkorgen tolkade dokumentet som en leverantörsfaktura eller ett kvitto innan Arkiv hade valt typ. Därför räknas bolaget som mottagare, inte utställare.",
     "signal_verifikat_kind": "Typ enligt verifikatet",
     "signal_verifikat_kind_help": "Dokumentet är bokfört, och verifikatet visar åt vilket håll pengarna gick: en leverantörsskuld eller en kostnad är ett inköp, en kundfordran eller en intäkt en försäljning. Det avgör om fakturan är en leverantörs- eller kundfaktura.",
+    "signal_issued_copy": "Typ enligt kundfakturan",
+    "signal_issued_copy_help": "Filen är den arkiverade kopian av en faktura som bolaget har ställt ut. Därför räknas den som kundfaktura.",
     "signal_duplicate_content": "Samma innehåll som ett annat dokument",
     "signal_duplicate_content_help": "Ett annat dokument i arkivet har samma text.",
     "signal_multi_document": "Flera dokument i en fil",
