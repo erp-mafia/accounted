@@ -12,6 +12,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { NavGateContext } from '@/lib/navigation/nav-gates'
 import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
 import { isDecisionInboxEnabled } from '@/lib/env/att-gora-list-switch'
+import { isHemOverviewEnabled } from '@/lib/env/hem-overview-switch'
 
 /**
  * The per-company page rollouts the menu reads, resolved in one place: the
@@ -24,7 +25,7 @@ import { isDecisionInboxEnabled } from '@/lib/env/att-gora-list-switch'
  * stays in the block that owns its page; this composition layer only
  * gathers them.
  */
-export type NavRollouts = Pick<NavGateContext, 'arkivEnabled' | 'arkivBrainEnabled' | 'agentsEnabled' | 'inkorgV2Enabled' | 'bookingScreenEnabled' | 'autogiroEnabled' | 'signingEnabled' | 'bolagetEnabled' | 'bolagetMoneyEnabled' | 'commitmentsEnabled' | 'companyQuestionsEnabled' | 'decisionInboxEnabled' | 'agentPictureEnabled' | 'assistantChatEnabled'>
+export type NavRollouts = Pick<NavGateContext, 'arkivEnabled' | 'arkivBrainEnabled' | 'agentsEnabled' | 'inkorgV2Enabled' | 'bookingScreenEnabled' | 'autogiroEnabled' | 'signingEnabled' | 'bolagetEnabled' | 'bolagetMoneyEnabled' | 'commitmentsEnabled' | 'companyQuestionsEnabled' | 'decisionInboxEnabled' | 'hemOverviewEnabled' | 'agentPictureEnabled' | 'assistantChatEnabled'>
 
 /**
  * `bolagetRegisters`: the company row's `bolaget_registers_enabled` (a
@@ -56,6 +57,8 @@ export function navRollouts(companyId: string | null | undefined, company: { bol
     companyQuestionsEnabled: isCompanyQuestionsEnabled(companyId),
     // The decision inbox (ATT_GORA_LIST_COMPANY_IDS with the booking screen): Hem, Inkorg and Gjort under Att göra.
     decisionInboxEnabled: isDecisionInboxEnabled(companyId),
+    // Hem as an overview (HEM_OVERVIEW_COMPANY_IDS): no number on its row.
+    hemOverviewEnabled: isHemOverviewEnabled(companyId),
     // The agent picture (AGENT_PICTURE_COMPANY_IDS): the Agenter area's rows.
     agentPictureEnabled: isAgentPictureEnabled(companyId),
     // The Chatt row (ASSISTANT_CHAT_ENABLED): there until the chat is gone for

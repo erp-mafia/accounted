@@ -131,6 +131,66 @@ describe('checkPriorCashRecognition', () => {
     expect(findCalls('journal_entries', 'in')).toEqual([['id', ['je-1']]])
   })
 
+  describe('an installment a deposit paid', () => {
+    // The samlingsverifikat holds other sales on the same accounts, so the record on the payment row counts.
+    const record = (entry = 'je-1', net: Record<string, number> = { '3001': 400, '2611': 100 }) => ({ journal_entry_id: entry, net_credit: net })
+    const run = (cash_installment: unknown, corrections: { data?: unknown; error?: unknown } = { data: [] }) => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: [{ amount: 500, journal_entry_id: 'je-1', cash_installment }] })
+      enqueue({ data: [{ id: 'je-1', status: 'posted' }] })
+      enqueue(corrections as never)
+      return { result: check(supabase), findCalls }
+    }
+
+    it('is read off its record, and the lines of the shared verifikat are not', async () => {
+      const { result, findCalls } = run(record())
+      await expect(result).resolves.toEqual({ ok: true })
+      expect(findCalls('journal_entry_lines', 'select')).toHaveLength(0)
+      expect(findCalls('journal_entry_rattelse_log', 'eq')).toEqual([['company_id', 'company-1'], ['rattelse_type', 'lines']])
+    })
+
+    it('refuses a record of other shares', async () => {
+      await expect(run(record('je-1', { '3001': 450, '2611': 50 })).result).resolves.toMatchObject({ ok: false, reason: 'prior_payments_not_pro_rata' })
+    })
+
+    it('refuses a record without shares', async () => {
+      await expect(run({ journal_entry_id: 'je-1' }).result).resolves.toMatchObject({ ok: false, reason: 'prior_payments_not_pro_rata' })
+    })
+
+    it('refuses once a rättelse has changed the verifikat or moved the payment to another', async () => {
+      await expect(run(record(), { data: [{ journal_entry_id: 'je-1' }] }).result).resolves.toEqual({
+        ok: false,
+        reason: 'prior_payments_untraceable',
+        details: { corrected_journal_entry_id: 'je-1' },
+      })
+      await expect(run(record('je-0')).result).resolves.toMatchObject({ ok: false, reason: 'prior_payments_untraceable' })
+    })
+
+    it('refuses when the corrections cannot be read', async () => {
+      await expect(run(record(), { data: null, error: { message: 'boom' } }).result).resolves.toEqual({ ok: false, reason: 'prior_payments_unreadable' })
+    })
+
+    it('adds up with an installment that has a verifikat of its own', async () => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({
+        data: [
+          { amount: 200, journal_entry_id: 'je-1', cash_installment: record('je-1', { '3001': 160, '2611': 40 }) },
+          { amount: 300, journal_entry_id: 'je-2', cash_installment: null },
+        ],
+      })
+      enqueue({ data: [{ id: 'je-1', status: 'posted' }, { id: 'je-2', status: 'posted' }] })
+      enqueue({ data: [] })
+      enqueue({
+        data: [
+          { journal_entry_id: 'je-2', account_number: '3001', debit_amount: 0, credit_amount: 240 },
+          { journal_entry_id: 'je-2', account_number: '2611', debit_amount: 0, credit_amount: 60 },
+        ],
+      })
+      await expect(check(supabase)).resolves.toEqual({ ok: true })
+      expect(findCalls('journal_entry_lines', 'in')).toEqual([['journal_entry_id', ['je-2']]])
+    })
+  })
+
   it('refuses a ledger that recognised the whole invoice on the first installment', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [{ amount: 500, journal_entry_id: 'je-1' }] })

@@ -100,6 +100,8 @@ const HAND_ROLLED_GATES: Readonly<Record<string, Gate>> = {
   'POST /api/extensions/ext/skatteverket/agi/lasUpp': 'write',
   'DELETE /api/extensions/ext/skatteverket/system-connection': 'write',
   'POST /api/extensions/ext/skatteverket/system-connection/deeplink': 'write',
+  'POST /api/extensions/ext/skatteverket/system-connection/deeplink/mail': 'write',
+  'POST /api/extensions/ext/skatteverket/system-connection/deeplink/mail/preview': 'write',
   'POST /api/extensions/ext/skatteverket/system-connection/verify': 'write',
 }
 

@@ -82,7 +82,7 @@ describe('GET /api/customers/[id]/personal-number', () => {
     requireWriteMock.mockResolvedValue({
       ok: false,
       response: NextResponse.json(
-        { error: 'Du har endast läsbehörighet i detta företag.' },
+        { error: 'Du har bara läsbehörighet i det här företaget.' },
         { status: 403 },
       ),
     })

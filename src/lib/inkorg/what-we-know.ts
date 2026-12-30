@@ -18,7 +18,7 @@
  * Then the missing pieces (missingPieces, the bundle's own) that the page
  * does not already ask about, so a gap shows once: never the approval (the
  * item's own answers are that question), never the document where the view
- * or the question is about it (Saknar underlag, "Ingen fil kom fram",
+ * or the question is about it (Saknar underlag, "Ingen läsbar fil kom fram",
  * "Underlaget saknas på verifikatet"), never the bank row under "Vem
  * betalade?" or the payment under "Hur betalas fakturan?". The bundle an AI
  * reads keeps every piece.

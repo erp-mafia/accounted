@@ -9,7 +9,7 @@ import { UUID_RE } from '@/lib/invariants/uuid'
 /**
  * PATCH /api/cash-accounts/[id]
  *
- * Three independent concerns on one of the company's bank accounts:
+ * Four independent concerns on one of the company's bank accounts:
  *   - voucher_series: the verifikationsserie override (any writer role).
  *   - payee fields + invoice_payee + name: what customer invoices print
  *     (owner/admin only, same gate as the payment instructions on
@@ -18,6 +18,7 @@ import { UUID_RE } from '@/lib/invariants/uuid'
  *     bank connection holds out of the Konton overview and the booking flows
  *     once the company stops using it. Never a connection-held account
  *     (409); never the primary or one with unbooked transactions (400).
+ *   - card_last4 (owner/admin only): the cards that pay from the account.
  * Ledger account and primary flag have their own guarded flows. The rules
  * live in lib/cash-accounts/manage.ts, shared with the v1 operation
  * cash-accounts.update and gnubok_update_cash_account.

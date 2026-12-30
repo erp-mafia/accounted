@@ -343,6 +343,57 @@ describe('upsertWebshopOrders', () => {
     expect(result.frozenFlagged).toBe(1)
   })
 
+  describe('a Shopify refund read once with and once without its VAT split', () => {
+    const split = { total: -106, total_tax: -6, vat_breakdown: [{ rate: 6, net: 100, tax: 6 }] }
+    const unread = { total: -106, total_tax: -14.23, vat_breakdown: [] }
+    const refund = (overrides: Partial<WebshopOrderUpsert>) =>
+      makeUpsert({ platform: 'shopify', row_type: 'refund', ...overrides })
+
+    it.each([
+      ['its lines could not be read again', split, unread],
+      ['its lines are read after a person booked it', unread, split],
+    ])('is not flagged once booked: %s', async (_name, stored, incoming) => {
+      mock.enqueueMany([
+        { data: [existingRow({ journal_entry_id: 'je-1', ...stored, total_sek: -106 })] },
+        { data: [] },
+      ])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [refund(incoming)])
+
+      expect(result).toMatchObject({ frozenFlagged: 0, unchanged: 1 })
+      expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
+    })
+
+    it.each([
+      ['another amount was paid back', refund({ ...unread, total: -53 })],
+      ['a WooCommerce refund lost its split', refund({ ...unread, platform: 'woocommerce' })],
+      ['a Shopify order lost its split', refund({ ...unread, row_type: 'order' })],
+    ])('is still flagged once booked: %s', async (_name, incoming) => {
+      mock.enqueueMany([
+        { data: [existingRow({ journal_entry_id: 'je-1', ...split, total_sek: -106 })] },
+        { data: [] },
+        { data: null }, // safe-field update
+      ])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [incoming])
+
+      expect(result.frozenFlagged).toBe(1)
+    })
+
+    it('loses its split until it is read again while it is not booked', async () => {
+      mock.enqueueMany([
+        { data: [existingRow({ ...split, total_sek: -106 })] },
+        { data: [] },
+        { data: null }, // full refresh
+      ])
+
+      await upsertWebshopOrders(supabase(), COMPANY, USER, [refund(unread)])
+
+      const update = mock.findCall('webshop_orders', 'update')![0] as Record<string, unknown>
+      expect(update).toMatchObject({ vat_breakdown: [], total_tax: -14.23 })
+    })
+  })
+
   it('refreshes an unbooked Shopify row whose net for a rate moved', async () => {
     mock.enqueueMany([
       {
@@ -508,6 +559,26 @@ describe('upsertWebshopOrders', () => {
 
       expect(result).toMatchObject({ updated: 0, unchanged: 1 })
       expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
+    })
+
+    it('gives a refund the answer its order was booked with, and an open order\'s refund the store\'s own', async () => {
+      const refund = (ships_nothing: boolean) => makeUpsert({
+        row_type: 'refund', external_id: 'refund-1', parent_external_id: 'order-1', total: -125, total_tax: -25, ships_nothing,
+      })
+      const stored = async (parent: Record<string, unknown>, incoming: boolean) => {
+        mock = createQueuedMockSupabase()
+        mock.enqueueMany([
+          { data: [existingRow({ id: 'o-1', external_id: 'order-1', ...parent })] },
+          { data: [] },
+          { data: [{ id: 'r-1', external_id: 'refund-1' }] },
+        ])
+        await upsertWebshopOrders(supabase(), COMPANY, USER, [refund(incoming)])
+        return (mock.findCall('webshop_orders', 'insert')![0] as Record<string, unknown>[])[0].ships_nothing
+      }
+      // Booked as goods before the store's answer was read, and as services before the product was deleted.
+      expect(await stored({ journal_entry_id: 'je-1', ships_nothing: false }, true)).toBe(false)
+      expect(await stored({ journal_entry_id: 'je-1', ships_nothing: true }, false)).toBe(true)
+      expect(await stored({ ships_nothing: false }, true)).toBe(true)
     })
   })
 

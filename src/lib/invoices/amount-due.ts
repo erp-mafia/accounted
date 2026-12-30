@@ -11,11 +11,11 @@
  *
  * Pure and isomorphic (no fs, no crypto): the invoice editor can import it.
  */
-import { roundOre } from '@/lib/money'
+import { equalOre, roundOre } from '@/lib/money'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
-import { invoiceCustomerOutstanding } from '@/lib/bookkeeping/customer-share'
-import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
+import { partlyCredited } from '@/lib/bookkeeping/invoice-open-amount'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
+import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
 import type { CompanySettings, Invoice } from '@/types'
 
 /** The invoice header fields that decide whether it is a payment request. */
@@ -50,27 +50,6 @@ export type AmountDueInvoice = PayableInvoiceShape &
     paid_amount?: number | null
     remaining_amount?: number | null
   }
-
-/**
- * Whether a partial credit lowered what an issued invoice asks for: its
- * remaining_amount (the open amount, invoice-open-amount.ts) is below what
- * the payments alone leave of the customer's share. Payments never do that
- * on an invoice that is not partly paid, and öresavrundning moves "Att
- * betala", not remaining_amount. Only issued invoices: a draft's
- * remaining_amount is written when it is created and not when it is edited,
- * and nothing can credit a draft.
- */
-function partlyCredited(invoice: AmountDueInvoice): boolean {
-  if (!isOwedInvoiceStatus(invoice.status)) return false
-  if (typeof invoice.remaining_amount !== 'number') return false
-  const total = Number(invoice.total)
-  if (!Number.isFinite(total)) return false
-  const leftByPayments = invoiceCustomerOutstanding(
-    { total, deduction_total: invoice.deduction_total, deduction_reclaimed_total: invoice.deduction_reclaimed_total },
-    invoice.paid_amount ?? 0,
-  )
-  return roundOre(leftByPayments - invoice.remaining_amount) > 0
-}
 
 /**
  * The remainder of a partly paid invoice. `remaining_amount` is the ledger's
@@ -108,4 +87,28 @@ export function invoiceAmountDue(
   const { toPay } = getAmountToPay(invoice, company)
   if (invoice.status === 'partially_paid' || partlyCredited(invoice)) return partlyPaidRemainder(invoice, toPay)
   return Math.max(0, roundOre(toPay))
+}
+
+/**
+ * What an issued invoice asks to be paid of its open amount: invoiceAmountDue
+ * when only öresavrundning separates the two (1 481 of 1 480,72), else the
+ * open amount. A payment of either figure settles the invoice in full
+ * (oreSettlementResidual), which is what makes them two readings of one debt.
+ * No company setting is read: an issued invoice carries its own choice.
+ */
+export function openAmountAsked(invoice: AmountDueInvoice): number {
+  const open = roundOre(Number(invoice.remaining_amount ?? invoice.total ?? 0))
+  const asked = invoiceAmountDue(invoice, null)
+  return oreSettlementResidual(open, asked) !== 0 ? asked : open
+}
+
+/**
+ * The amount an incoming bank amount is held against when it may pay this
+ * invoice: what the invoice asks for when the bank amount is exactly that,
+ * else its open amount to the öre. The invoice matchers ask here, so a
+ * customer who pays "Att betala" is an exact hit and not a near one.
+ */
+export function amountHeldAgainst(invoice: AmountDueInvoice, bankAmount: number): number {
+  const asked = openAmountAsked(invoice)
+  return equalOre(asked, Math.abs(bankAmount)) ? asked : roundOre(Number(invoice.remaining_amount ?? invoice.total ?? 0))
 }

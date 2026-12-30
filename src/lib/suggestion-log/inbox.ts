@@ -16,6 +16,7 @@ import {
 import type { BankLineFinal } from './classify'
 import type { DecisionCheck } from './checks'
 import { inboxInputHash, withProgramVersion } from './provenance'
+import { insertDecisionRows } from './write'
 
 /**
  * Writes suggestion_log rows for decisions on inbox items (underlag).
@@ -37,7 +38,8 @@ import { inboxInputHash, withProgramVersion } from './provenance'
  *      approved operation, and the reading's score is the model's own), so
  *      policy_version and confidence_band stay null.
  *
- * Neither step can fail the booking: errors are logged and dropped.
+ * The rows are written as the server (./write.ts). Neither step can fail the
+ * booking: errors are logged and dropped.
  *
  * A deleted item is recorded against its document only: the row's
  * inbox_item_id would cascade it away with the item it describes. That row
@@ -192,7 +194,6 @@ export interface InboxBooking {
 }
 
 export async function recordInboxDecision(
-  supabase: SupabaseClient,
   snapshot: InboxSnapshot,
   booking: InboxBooking | null,
   userId: string | null,
@@ -228,7 +229,7 @@ export async function recordInboxDecision(
     const insert = (documentId: string | null) =>
       writeWithRemovedItem(booking ? null : (removedItem ?? null), (removed) =>
         writeWithTraceId((traceId) => writeWithAgentReason(committingAgentReason(), (agentReason) =>
-        supabase.from('suggestion_log').insert({
+        insertDecisionRows({
           company_id: snapshot.companyId,
           kind: 'inbox_item',
           inbox_item_id: booking ? snapshot.inboxItemId : null,

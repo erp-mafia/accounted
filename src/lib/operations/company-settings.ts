@@ -41,7 +41,7 @@ import {
 import { defineOperation, type OperationContext, type OperationOutcome, type OperationWarning } from './types'
 import { filedVatPeriodsReopenedBy } from '@/lib/vat/filed-periods-reopened'
 import { parseEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
-import { INVOICE_LAYOUTS, INVOICE_QR_MODES } from '@/types'
+import { INVOICE_LAYOUTS, INVOICE_LOGO_SIZES, INVOICE_QR_MODES } from '@/types'
 import { maskPersonnummer } from '@/lib/salary/personnummer-format'
 import { vacationYearAgreementWarnings } from '@/lib/salary/vacation-year'
 import { REGISTER_NOTES_PREVIEW_KEY } from '@/lib/company/registered-office-warning'
@@ -120,6 +120,7 @@ export const GENERAL_SETTINGS_FIELDS = [
   'invoice_header_text',
   'invoice_footer_text',
   'invoice_layout',
+  'invoice_logo_size',
   'send_invoice_reminders',
   'reminder_days_level_1',
   'reminder_days_level_2',
@@ -256,6 +257,10 @@ const SettingsResource = z.object({
     .enum(INVOICE_LAYOUTS)
     .nullable()
     .describe('The invoice PDF layout: standard, letter or centered. Null on a database without the column yet, which renders as standard.'),
+  invoice_logo_size: z
+    .enum(INVOICE_LOGO_SIZES)
+    .nullable()
+    .describe('Size of the company logo on the invoice PDF: small, standard or large. Null on a database without the column yet, which prints it as standard.'),
   ...Object.fromEntries(
     [
       'company_name', 'address_line1', 'address_line2', 'postal_code', 'city', 'registered_office', 'country', 'phone', 'email',
@@ -586,7 +591,7 @@ export const settingsUpdateTaxProfile = defineOperation({
       'aktiekapital and antal_aktier are set or cleared together.',
       'accounting_method=cash turns defer_invoice_booking off (deferred booking is accrual only).',
       'defer_invoice_booking=true: sent customer invoices and registered supplier invoices get no verifikat until they are booked with POST /invoices/{id}/book (or /invoices/bulk-book) and POST /supplier-invoices/{id}/book.',
-      'accounting_method never changes while an open invoice has no verifikat of its own (409 ACCOUNTING_METHOD_CHANGE_OPEN_INVOICES). Otherwise it changes freely only while the current fiscal year has no posted verifikat; later it is a correction of a wrong setting: send accounting_method_correction_reason (else 409 ACCOUNTING_METHOD_CHANGE_MID_YEAR). The method governs the whole year (BFL 5 kap 2 §); a real move to bokslutsmetoden needs Skatteverket first (ML 7 kap 17 §).',
+      'accounting_method never changes while an open invoice has no verifikat of its own (409 ACCOUNTING_METHOD_CHANGE_OPEN_INVOICES). From cash to accrual it also waits for what only kontantmetoden can book: the cut-off of an ended year that is still open (409 ACCOUNTING_METHOD_CHANGE_CUTOFF_PENDING) and the payout of a paid ROT/RUT invoice (409 ACCOUNTING_METHOD_CHANGE_ROT_RUT_PENDING). Otherwise it changes freely only while the current fiscal year has no posted verifikat; later it is a correction of a wrong setting: send accounting_method_correction_reason (else 409 ACCOUNTING_METHOD_CHANGE_MID_YEAR). The method governs the whole year (BFL 5 kap 2 §); a real move to bokslutsmetoden needs Skatteverket first (ML 7 kap 17 §).',
     ],
     example: {
       request: { vat_registered: true, vat_number: 'SE556677889901', moms_period: 'quarterly' },
@@ -617,6 +622,8 @@ export const settingsUpdateTaxProfile = defineOperation({
     'SETTINGS_PS_REQUIRES_VAT_AND_EU_TRADE',
     'ACCOUNTING_METHOD_CHANGE_MID_YEAR',
     'ACCOUNTING_METHOD_CHANGE_OPEN_INVOICES',
+    'ACCOUNTING_METHOD_CHANGE_CUTOFF_PENDING',
+    'ACCOUNTING_METHOD_CHANGE_ROT_RUT_PENDING',
   ],
   http: { method: 'PATCH', path: `${SETTINGS_PATH}/tax-profile` },
   mcp: {

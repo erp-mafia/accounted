@@ -35,6 +35,9 @@
  *     lib/supplier-invoices/create.ts: a foreign supplier defaults to it,
  *     vat_treatment follows the flag, every line carries rate 0 and the
  *     payable is the net (omvänd skattskyldighet, ML 16 kap 6-16 §§);
+ *   - a purchase reported under a VAT registration in another country
+ *     (vat_registration_id) takes that registration's rates and accounts and
+ *     none of the Swedish VAT rules (lib/supplier-invoices/vat-registration.ts);
  *   - a non-SEK invoice gets Riksbanken's rate for the invoice date unless a
  *     rate is given, and is refused when none can be had (never a NULL rate);
  *   - a company that is not VAT-registered books each line's VAT as part of
@@ -51,14 +54,16 @@
  *     this and an attach of its document to a registered invoice
  *     (lib/supplier-invoices/attach-underlag.ts) or a second conversion at
  *     the same instant, one wins and the other is refused as already
- *     converted, its invoice taken out again;
+ *     converted, its invoice taken out again. An invoice that stays without
+ *     its item, or without its rows, is named as one to delete, never to book
+ *     (lib/supplier-invoices/kept-invoice.ts);
  *   - a company that books on issue gets the registration verifikat through
  *     the engine at once; if that fails the invoice is removed again and the
  *     item given back, so it is never marked converted against an unbooked
  *     invoice. When a verifikat was posted all the same it is stornoed, the
- *     invoice stays as reversed and the item is given back. The invoice keeps
- *     the item when the storno fails, and when the books cannot be read, which
- *     the answer says (SI_CREATE_KEPT_UNBOOKED);
+ *     invoice stays as reversed and the item is given back. When the storno
+ *     or the delete fails or the books cannot be read, the invoice keeps the
+ *     item and the answer names it (SI_CREATE_KEPT_UNBOOKED);
  *   - a duplicate supplier invoice number answers the existing invoice.
  *
  * A dry run resolves the item, the supplier, the rules and the rate, and
@@ -73,6 +78,7 @@ import { resolveSupplierInvoiceDueDate } from '@/lib/supplier-invoices/due-date'
 import type { z } from 'zod'
 import type { CoreEvent } from '@/lib/events/types'
 import { eventBus } from '@/lib/events'
+import { removeCopiesOfBooked } from '@/lib/operations/inbox-copy'
 import { backfillSupplierPaymentDetails, inboxStatedPaymentDetails } from '@/lib/supplier-invoices/payment-details-backfill'
 import { assessRegisteredPayee, payeeAlertWarning } from '@/lib/payments/payee-registration'
 import { isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
@@ -80,7 +86,12 @@ import {
   resolveSupplierInvoiceExchangeRate,
   supplierInvoiceSekAmounts,
 } from '@/lib/currency/supplier-invoice-rate'
-import { defaultVatRateForTreatment, normalizeVatRateToDecimal, treatmentDeductsInputVat } from '@/lib/vat/supplier-invoice-line-checks'
+import {
+  defaultVatRateForTreatment,
+  normalizeVatRateToDecimal,
+  normalizeVatRateToFraction,
+  treatmentDeductsInputVat,
+} from '@/lib/vat/supplier-invoice-line-checks'
 import { allocateDocumentVat } from '@/lib/vat/document-vat'
 import { rateForStoredRowVat, reverseChargeDeductionShareOf } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { isValidBalanceAccount, suggestExpenseBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
@@ -92,6 +103,7 @@ import { foldSellerVatIntoCost, sellerVatAsCostNote, sellerVatIsCost } from '@/l
 import { createSupplierInvoiceRegistrationEntry } from '@/lib/bookkeeping/supplier-invoice-entries'
 import {
   ACCRUAL_RELEASE_FAILED_WARNING,
+  ACCRUAL_SCHEDULE_FAILED_WARNING,
   createSchedulesForSupplierInvoice,
 } from '@/lib/bookkeeping/accruals/from-invoices'
 import { assertAccruedCostLinesBookable } from '@/lib/bookkeeping/accruals/accrued-cost-guard'
@@ -109,11 +121,14 @@ import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
 import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
+import { payableRowAccountRefusal } from '@/lib/supplier-invoices/payable-row-account'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { invoiceDefaultDimensions } from '@/lib/suppliers/default-dimensions'
 import { rejectSupersededInboxConversions } from '@/lib/pending-operations/supersede'
+import { resolveRegistrationPurchase } from '@/lib/supplier-invoices/vat-registration'
 import {
+  hardDeleteSupplierInvoice,
   previewRegistrationVerifikat,
   resolveSupplierInvoiceReverseCharge,
   resolveSupplierInvoiceReverseChargeKind,
@@ -121,10 +136,11 @@ import {
   reverseChargeDeductionRefusal,
   reverseChargeLineRateRefusal,
   supplierInvoicePayableTotal,
-  copyUnderlagForKeptInvoice,
+  keptInvoiceFailure,
   undoFailedRegistration,
   type ComputedSupplierInvoiceItem,
 } from '@/lib/supplier-invoices/create'
+import { keptInvoiceAnswer, type KeptInvoice } from '@/lib/supplier-invoices/kept-invoice'
 import { loadEntryLines, recordInboxDecision, snapshotInboxExtraction } from '@/lib/suggestion-log/inbox'
 import { passed, warned } from '@/lib/suggestion-log/checks'
 import { resultAccounts } from '@/lib/suggestion-log/inbox-classify'
@@ -282,8 +298,16 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
   // explicit reverse_charge flag is on the other doors, so the flag follows it.
   // An op without one gets the supplier's default.
   const treatment = typeof params.vat_treatment === 'string' && params.vat_treatment ? params.vat_treatment : undefined
+  // Reported under a VAT registration in another country: the lines carry
+  // that country's rates, and the conversion asks the registration again, so
+  // a rate or an account it has lost since is refused at the approval.
+  const registrationId = typeof params.vat_registration_id === 'string' && params.vat_registration_id ? params.vat_registration_id : null
+  if (!registrationId && treatment === 'foreign_registration') {
+    return { ok: false, code: 'SI_CREATE_INVALID_INPUT', error: 'vat_treatment foreign_registration needs a vat_registration_id' }
+  }
   const reverseCharge = treatment === 'reverse_charge'
-  const noSellerVat = reverseCharge || !treatmentDeductsInputVat(treatment)
+  const noSellerVat = !registrationId && (reverseCharge || !treatmentDeductsInputVat(treatment))
+  const stagedRateOf = registrationId ? normalizeVatRateToFraction : normalizeVatRateToDecimal
 
   const items = rawItems.map((item, index) => {
     const lineTotal = finite(item.line_total) ?? 0
@@ -301,12 +325,14 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
       account_number: item.account_number as string,
       // Percent-shaped rates (25) are snapped to the statutory set: rows staged
       // before issue #310 carry them, and one books 2500 % VAT downstream.
-      vat_rate: noSellerVat || typeof item.vat_rate !== 'number' ? 0 : normalizeVatRateToDecimal(item.vat_rate),
+      vat_rate: noSellerVat || typeof item.vat_rate !== 'number' ? 0 : stagedRateOf(item.vat_rate),
       vat_amount: noSellerVat ? 0 : (finite(item.vat_amount) ?? 0),
       // Staged by the v1 door only, when its caller sent one (stagedConversionParams).
       ...(typeof item.vat_code === 'string' && item.vat_code ? { vat_code: item.vat_code } : {}),
-      ...(reverseCharge && [0.06, 0.12, 0.25].includes(reverseChargeRate) ? { reverse_charge_rate: reverseChargeRate } : {}),
-      ...(reverseCharge && deductionShare !== null && deductionShare >= 0 && deductionShare < 1
+      ...((registrationId ? reverseChargeRate > 0 && reverseChargeRate < 1 : reverseCharge && [0.06, 0.12, 0.25].includes(reverseChargeRate))
+        ? { reverse_charge_rate: reverseChargeRate }
+        : {}),
+      ...((reverseCharge || registrationId) && deductionShare !== null && deductionShare >= 0 && deductionShare < 1
         ? { reverse_charge_deduction_share: deductionShare }
         : {}),
       apply_slp: item.apply_slp === true,
@@ -333,13 +359,19 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
       supplier_invoice_number: supplierInvoiceNumber,
       invoice_date: invoiceDate,
       due_date: dueDate,
-      // Staged by the v1 door only (stagedConversionParams); the MCP tool sets none.
       ...(typeof params.delivery_date === 'string' && isIsoDateShaped(params.delivery_date)
         ? { delivery_date: params.delivery_date }
         : {}),
       currency: ((params.currency as string) || 'SEK') as ConvertInboxItemInput['currency'],
       exchange_rate: stagedRate === null ? undefined : (stagedRate as number),
-      ...(treatment ? { vat_treatment: treatment as ConvertInboxItemInput['vat_treatment'], reverse_charge: reverseCharge } : {}),
+      ...(registrationId
+        ? {
+            vat_registration_id: registrationId,
+            registration_purchase: params.registration_purchase as ConvertInboxItemInput['registration_purchase'],
+          }
+        : treatment
+          ? { vat_treatment: treatment as ConvertInboxItemInput['vat_treatment'], reverse_charge: reverseCharge }
+          : {}),
       reverse_charge_kind: kind === null ? undefined : (kind as ConvertInboxItemInput['reverse_charge_kind']),
       payment_reference: typeof params.payment_reference === 'string' ? params.payment_reference.trim() || undefined : undefined,
       // Null is no notes staged: the item's channel context goes in, as on every door.
@@ -387,6 +419,9 @@ export function stagedConversionParams(
     currency: preview.currency,
     exchange_rate: typeof input.exchange_rate === 'number' ? input.exchange_rate : null,
     vat_treatment: preview.vat_treatment,
+    ...(preview.vat_registration_id
+      ? { vat_registration_id: preview.vat_registration_id, registration_purchase: preview.registration_purchase }
+      : {}),
     ...(preview.reverse_charge_kind ? { reverse_charge_kind: preview.reverse_charge_kind } : {}),
     ...(paymentReference ? { payment_reference: paymentReference } : {}),
     // As the dry run resolved them: '' for none, so the approval does not
@@ -545,9 +580,14 @@ export async function convertInboxItemToSupplierInvoice(
     body,
   )
   const reverseChargeKind = resolveSupplierInvoiceReverseChargeKind(
-    supplier.supplier_type as string | null, reverseCharge, body.reverse_charge_kind,
+    // Beside a VAT registration abroad the kind is refused as the
+    // contradiction it is (resolveRegistrationPurchase below).
+    supplier.supplier_type as string | null, reverseCharge, body.vat_registration_id ? null : body.reverse_charge_kind,
   )
   if (!reverseChargeKind.ok) return reverseChargeKind
+
+  const payableAccount = payableRowAccountRefusal(body.items)
+  if (payableAccount) return payableAccount
 
   // Särskild löneskatt (SLP): the 7533/2514 pair is only lawful on 741x
   // pension premiums and cannot be combined with periodisering on the row.
@@ -650,19 +690,33 @@ export async function convertInboxItemToSupplierInvoice(
       apply_slp: line.apply_slp === true,
     }
   })
-  // Reverse charge: the seller charged no Swedish moms, so no line may carry a rate.
-  const reverseChargeRefusal = reverseChargeLineRateRefusal(reverseCharge, pricedItems)
-  if (reverseChargeRefusal) return reverseChargeRefusal
-  // Nor may a line sit on an account that declares the purchase in a box of
-  // its own: the basis pair would declare it twice.
-  const reverseChargeChart = reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : null
-  const accountRefusal = reverseChargeAccountRefusal(reverseCharge, pricedItems, reverseChargeChart)
-  if (accountRefusal) return accountRefusal
-  // A share of the self-assessed moms only where the registration books it.
-  const deductionRefusal = reverseChargeDeductionRefusal(reverseCharge, pricedItems, reverseChargeChart, body.currency ?? 'SEK')
-  if (deductionRefusal) return deductionRefusal
-  for (const item of pricedItems) {
-    item.reverse_charge_deduction_share = reverseCharge ? reverseChargeDeductionShareOf(item) : null
+  // Under a VAT registration in another country the rates and accounts are
+  // the registration's, and none of the Swedish VAT rules apply.
+  const registration = await resolveRegistrationPurchase(
+    supabase,
+    companyId,
+    body,
+    body.items.map((line, index) => ({ ...line, line_total: pricedItems[index].line_total })),
+    method.accountingMethod,
+  )
+  if (registration && !registration.ok) return registration
+  if (registration) {
+    registration.rows.forEach((row, index) => Object.assign(pricedItems[index], row))
+  } else {
+    // Reverse charge: the seller charged no Swedish moms, so no line may carry a rate.
+    const reverseChargeRefusal = reverseChargeLineRateRefusal(reverseCharge, pricedItems)
+    if (reverseChargeRefusal) return reverseChargeRefusal
+    // Nor may a line sit on an account that declares the purchase in a box of
+    // its own: the basis pair would declare it twice.
+    const reverseChargeChart = reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : null
+    const accountRefusal = reverseChargeAccountRefusal(reverseCharge, pricedItems, reverseChargeChart)
+    if (accountRefusal) return accountRefusal
+    // A share of the self-assessed moms only where the registration books it.
+    const deductionRefusal = reverseChargeDeductionRefusal(reverseCharge, pricedItems, reverseChargeChart, body.currency ?? 'SEK')
+    if (deductionRefusal) return deductionRefusal
+    for (const item of pricedItems) {
+      item.reverse_charge_deduction_share = reverseCharge ? reverseChargeDeductionShareOf(item) : null
+    }
   }
 
   // VAT per rate as the document has it, the same rule as createSupplierInvoice:
@@ -687,8 +741,9 @@ export async function convertInboxItemToSupplierInvoice(
   // with the seller's rate, and a company with no avdragsrätt owes the
   // seller the VAT as part of the cost. The editor folds it before it
   // submits; any other caller is folded here, so a line never books 2641 the
-  // company can never reclaim (lib/bookkeeping/vat-registration.ts).
-  const sellerVatFold = sellerVatIsCost(settings?.vat_registered, reverseCharge)
+  // company can never reclaim (lib/bookkeeping/vat-registration.ts). Another
+  // country's VAT is deducted by that country's registration instead.
+  const sellerVatFold = !registration && sellerVatIsCost(settings?.vat_registered, reverseCharge)
     ? foldSellerVatIntoCost(pricedItems)
     : null
   const costItems = sellerVatFold ? sellerVatFold.lines : pricedItems
@@ -715,6 +770,8 @@ export async function convertInboxItemToSupplierInvoice(
       entityTypeHint: (settings as { entity_type?: unknown } | null)?.entity_type,
       lines: body.items.map((line, index) =>
         line.apply_slp ||
+        // Part of its VAT is a cost now, so its cost is not spread.
+        costItems[index].reverse_charge_deduction_share != null ||
         line.accrual_period_start !== undefined ||
         line.accrual_period_end !== undefined ||
         line.accrual_balance_account !== undefined
@@ -800,7 +857,7 @@ export async function convertInboxItemToSupplierInvoice(
   // so a total the approver saw that they do not reach stops here, before an
   // ankomstnummer is drawn. Where nothing is deductible, or the company has no
   // avdragsrätt, the lines are the payable by rule and nothing can disagree.
-  const payableIsTheLines = reverseCharge || !!sellerVatFold || !treatmentDeductsInputVat(vatTreatment)
+  const payableIsTheLines = reverseCharge || !!sellerVatFold || (!registration && !treatmentDeductsInputVat(vatTreatment))
   if (options.approvedTotal !== undefined && !payableIsTheLines) {
     const gap = supplierInvoiceTotalsGap(options.approvedTotal, items)
     if (exceedsSupplierInvoiceTotalsTolerance(gap, items.length)) {
@@ -833,6 +890,7 @@ export async function convertInboxItemToSupplierInvoice(
     vat_treatment: vatTreatment,
     reverse_charge: reverseCharge,
     reverse_charge_kind: reverseChargeKind.kind,
+    ...(registration?.header ?? {}),
     payment_reference: body.payment_reference || null,
     subtotal: roundOre(subtotal),
     subtotal_sek: subtotalSek,
@@ -855,7 +913,7 @@ export async function convertInboxItemToSupplierInvoice(
     // The registration verifikat as the commit posts it: the same builder
     // over the same row and lines, its accounts judged as the engine judges
     // them. The ankomstnummer, drawn at the commit, only names its text.
-    const registration = options.withVerifikat
+    const planned = options.withVerifikat
       ? await previewRegistrationVerifikat(ctx, {
           header: { ...invoiceRow, id: '', arrival_number: null, is_self_billed: false } as unknown as SupplierInvoice,
           items,
@@ -872,7 +930,7 @@ export async function convertInboxItemToSupplierInvoice(
           inboxItemId,
         })
       : null
-    if (registration && !registration.ok) return registration
+    if (planned && !planned.ok) return planned
     return {
       ok: true,
       dryRun: true,
@@ -889,6 +947,7 @@ export async function convertInboxItemToSupplierInvoice(
         vat_treatment: vatTreatment,
         reverse_charge: reverseCharge,
         reverse_charge_kind: reverseChargeKind.kind,
+        ...(registration ? { ...registration.header, vat_registration_number: registration.vatNumber } : {}),
         subtotal: roundOre(subtotal),
         vat_amount: roundOre(totalVat),
         total,
@@ -909,7 +968,7 @@ export async function convertInboxItemToSupplierInvoice(
           : {}),
         would_create_registration_journal_entry: booksOnRegistration,
         ...(statedPeriod ? { stated_period: statedPeriod } : {}),
-        ...(registration ? { verifikat: registration.verifikat } : {}),
+        ...(planned ? { verifikat: planned.verifikat } : {}),
         // Registered again after a credit: the invoice that held the item,
         // and whether the new registration gets its own copy of the document.
         ...(release.supplier_invoice_id || release.copy_from_document_id
@@ -984,7 +1043,8 @@ export async function convertInboxItemToSupplierInvoice(
   // (ON DELETE CASCADE), and the item is never marked converted against it.
   // An item this conversion claimed (below) gets back what it named before
   // (nothing, or the credited invoice it is registered again from), only
-  // while it still names this invoice.
+  // while it still names this invoice, or nothing once that is deleted
+  // (ON DELETE SET NULL).
   let itemClaimed = false
   const giveItemBack = async () => {
     if (!itemClaimed) return
@@ -993,16 +1053,25 @@ export async function convertInboxItemToSupplierInvoice(
       .update({ created_supplier_invoice_id: release.supplier_invoice_id })
       .eq('id', inboxItemId)
       .eq('company_id', companyId)
-      .eq('created_supplier_invoice_id', invoice.id)
+      .or(`created_supplier_invoice_id.eq.${invoice.id},created_supplier_invoice_id.is.null`)
     if (giveBackError) {
       log.warn('inbox convert: item not given back after a failed registration', { inboxItemId, supplierInvoiceId: invoice.id, error: giveBackError.message })
     }
   }
-  const removeInvoice = async () => {
+  // False when the invoice is still there. Its item is given back only once
+  // it is gone: let go of before, the same underlag could be registered a
+  // second time while this invoice stands.
+  const removeInvoice = async (): Promise<boolean> => {
+    if (!(await hardDeleteSupplierInvoice(supabase, companyId, invoice.id as string, log, 'inbox_convert'))) return false
     await giveItemBack()
-    const { error } = await supabase.from('supplier_invoices').delete().eq('id', invoice.id).eq('company_id', companyId)
-    if (error) log.error('inbox convert: invoice left behind after a failed registration', error, { supplierInvoiceId: invoice.id })
+    return true
   }
+  // The invoice as the answer names it, should it have to stay.
+  const leftBehind: KeptInvoice = { id: invoice.id as string, number: invoice.supplier_invoice_number as string | null }
+  // Nothing is booked: the invoice goes and the failure is the answer, or it
+  // could not be deleted and is named.
+  const takenOut = async (failure: Failure, kept = leftBehind): Promise<Failure> =>
+    (await removeInvoice()) ? failure : (await keptInvoiceFailure(ctx, 'standing', kept, release.copy_from_document_id)) ?? failure
 
   // A share is named only when one is stored (create.ts says why).
   const itemInserts = items.map(({ reverse_charge_deduction_share: share, ...line }) => ({
@@ -1014,10 +1083,7 @@ export async function convertInboxItemToSupplierInvoice(
     .from('supplier_invoice_items')
     .insert(itemInserts)
     .select('id, sort_order')
-  if (itemsError) {
-    await removeInvoice()
-    return failed(itemsError)
-  }
+  if (itemsError) return takenOut(failed(itemsError), { ...leftBehind, withoutRows: true })
 
   // The item names its invoice before a verifikat is posted or a document
   // copied for it, and only while its pointer still holds what was read: no
@@ -1028,24 +1094,36 @@ export async function convertInboxItemToSupplierInvoice(
   // takes its invoice out again and is refused as already converted. The
   // other columns that reading checks were never this door's to refuse on: a
   // conversion that posts nothing registers an item a verifikat books.
-  const claimBase = supabase
+  const claimItem = () => supabase
     .from('invoice_inbox_items')
     .update({ created_supplier_invoice_id: invoice.id })
     .eq('id', inboxItemId)
     .eq('company_id', companyId)
   const { data: claimed, error: claimError } = await (
     release.supplier_invoice_id
-      ? claimBase.eq('created_supplier_invoice_id', release.supplier_invoice_id)
-      : claimBase.is('created_supplier_invoice_id', null)
+      ? claimItem().eq('created_supplier_invoice_id', release.supplier_invoice_id)
+      : claimItem().is('created_supplier_invoice_id', null)
   ).select('id')
   if (claimError) {
     // It may have landed: the give-back is keyed on this invoice.
     itemClaimed = true
-    await removeInvoice()
-    return failed(claimError)
+    if (await removeInvoice()) return failed(claimError)
+    // The invoice stays, so the item is asked for once more: left open beside
+    // it, the same underlag could be registered a second time. Only from what
+    // was read, or from this invoice (its first claim landed and the answer
+    // was lost): another invoice that took the item since then keeps it.
+    const read = release.supplier_invoice_id ? `eq.${release.supplier_invoice_id}` : 'is.null'
+    const { data: reclaimed, error: reclaimError } = await claimItem()
+      .or(`created_supplier_invoice_id.${read},created_supplier_invoice_id.eq.${invoice.id}`)
+      .select('id')
+    if (!reclaimError && (reclaimed as unknown[] | null)?.length) {
+      return (await keptInvoiceFailure(ctx, 'standing', leftBehind, release.copy_from_document_id)) ?? failed(claimError)
+    }
+    log.error('inbox convert: the invoice left behind did not get its item', reclaimError ?? claimError, { inboxItemId, supplierInvoiceId: invoice.id })
+    return keptInvoiceAnswer({ ...leftBehind, withoutItem: true })
   }
   if (!claimed || (claimed as unknown[]).length === 0) {
-    await removeInvoice()
+    const removed = await removeInvoice()
     // read-error-ignored: only names the invoice that took the item in the refusal; the refusal stands either way
     const { data: holder } = await supabase
       .from('invoice_inbox_items')
@@ -1055,12 +1133,16 @@ export async function convertInboxItemToSupplierInvoice(
       .maybeSingle()
     const takenBy = (holder as { created_supplier_invoice_id?: string | null } | null)?.created_supplier_invoice_id ?? null
     log.warn('inbox convert: another door took the item first; its invoice is taken out again', { inboxItemId, supplierInvoiceId: invoice.id, takenBy })
+    // "Already converted" is read as done (the approval of a staged conversion): only when nothing stays.
+    if (!removed) return keptInvoiceAnswer({ ...leftBehind, withoutItem: true })
     return { ok: false, code: 'INBOX_ITEM_ALREADY_CONVERTED', details: { supplier_invoice_id: takenBy } }
   }
   itemClaimed = true
 
   let registrationJournalEntryId: string | null = null
-  // A periodisering month that could not be posted after the registration.
+  // A periodisering that could not be created after the registration, and a
+  // month of one that could not be posted.
+  let scheduleFailed = false
   let releaseFailed = false
   // The released underlag got no copy: the invoice keeps the original, and
   // the person is told (the verifikat is posted and stands).
@@ -1136,6 +1218,7 @@ export async function convertInboxItemToSupplierInvoice(
               journalEntry.id,
             )
             if (scheduleResult.failed > 0) {
+              scheduleFailed = true
               log.error('accrual schedule creation failed on inbox convert', {
                 supplierInvoiceId: invoice.id,
                 failed: scheduleResult.failed,
@@ -1155,12 +1238,11 @@ export async function convertInboxItemToSupplierInvoice(
         // null means no fiscal period covers invoice_date (every other
         // failure throws). Roll back so the item is never marked converted
         // against an unbooked invoice (an orphan understating 2440/2641).
-        await removeInvoice()
-        return {
+        return await takenOut({
           ok: false,
           code: 'SI_CREATE_NO_FISCAL_PERIOD',
           details: { invoiceDate: (invoice as SupplierInvoice).invoice_date },
-        }
+        })
       }
     } catch (err) {
       // The engine threw. A refusal (period lock, unbalanced entry, ...) posted
@@ -1175,13 +1257,11 @@ export async function convertInboxItemToSupplierInvoice(
         { remove: removeInvoice },
       )
       if (undone === 'reversed') await giveItemBack()
-      if (release.copy_from_document_id && (undone === 'unread' || undone === 'standing')) {
-        await copyUnderlagForKeptInvoice(ctx, release.copy_from_document_id, invoice.id as string)
-      }
-      if (undone === 'unread') {
+      const kept = await keptInvoiceFailure(ctx, undone, leftBehind, release.copy_from_document_id)
+      if (kept) {
         // The item keeps naming the invoice: converted again it would be registered twice.
         log.error('inbox convert: registration failed and could not be undone; the invoice is kept', err as Error, { inboxItemId, supplierInvoiceId: invoice.id })
-        return { ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: invoice.id } }
+        return kept
       }
       if (isBookkeepingError(err)) return { ok: false, code: 'SI_CREATE_FAILED', error: err }
       return {
@@ -1220,7 +1300,7 @@ export async function convertInboxItemToSupplierInvoice(
     await backfillSupplierPaymentDetails(supabase, companyId, supplier.id as string, scannedSupplier)
   }
 
-  await recordInboxDecision(supabase, extractionSnapshot, {
+  await recordInboxDecision(extractionSnapshot, {
     supplier_invoice_id: invoice.id as string,
     journal_entry_id: registrationJournalEntryId,
     fields: {
@@ -1246,6 +1326,9 @@ export async function convertInboxItemToSupplierInvoice(
         ? [passed('payee_alert')]
         : []),
   ])
+
+  // Registered now: an open copy of the item, read before it was, leaves the Inkorg too (./inbox-copy.ts). Never throws.
+  await removeCopiesOfBooked(supabase, companyId, inboxItemId)
 
   // After every write: the detectors behind these count this registration too.
   try {
@@ -1280,11 +1363,12 @@ export async function convertInboxItemToSupplierInvoice(
       inbox_item_id: inboxItemId,
       ...(statedPeriod ? { stated_period: statedPeriod } : {}),
     },
-    ...(payeeAssessment.alert || lineWarning || releaseFailed || copyFailed
+    ...(payeeAssessment.alert || lineWarning || scheduleFailed || releaseFailed || copyFailed
       ? {
           warnings: [
             ...(payeeAssessment.alert ? [payeeAlertWarning(payeeAssessment.alert)] : []),
             ...(lineWarning ? [lineWarning] : []),
+            ...(scheduleFailed ? [{ ...ACCRUAL_SCHEDULE_FAILED_WARNING }] : []),
             ...(releaseFailed ? [{ ...ACCRUAL_RELEASE_FAILED_WARNING }] : []),
             ...(copyFailed ? [{ ...RELEASED_UNDERLAG_COPY_FAILED_WARNING }] : []),
           ],

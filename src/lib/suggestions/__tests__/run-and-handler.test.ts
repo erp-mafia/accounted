@@ -135,7 +135,7 @@ describe('the event consumer', () => {
     expect(mock.findCall('rpc:stage_company_suggestion', 'rpc')).toBeUndefined()
   })
 
-  it('stages "Slå på Kassa och webbshop?" when a till is connected while the package is off', async () => {
+  it('stages "Slå på Kassa och webbutik?" when a till is connected while the package is off', async () => {
     const mock = stagedOnce()
     mocks.loadCompanyCapabilities.mockResolvedValue(capabilities('on', 'off'))
     registerSuggestionDetectorHandler()

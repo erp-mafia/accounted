@@ -2,7 +2,7 @@
  * Module-level store for on-demand bank sync state, shared by every
  * `useBankSync()` instance via `useSyncExternalStore`.
  *
- * Several surfaces trigger syncs independently: the "Synka bank nu" row in
+ * Several surfaces trigger syncs independently: the "Synka banken nu" row in
  * the Importera split button (TransactionStatusBar) and the collections bank
  * check (BankCheckResult). With hook-local state, a sync started from one
  * surface left the other enabled and spinner-less, so a second concurrent

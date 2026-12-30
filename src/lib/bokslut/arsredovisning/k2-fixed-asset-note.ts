@@ -362,6 +362,18 @@ const ROW_LABELS_OF_POST: Readonly<Record<string, Readonly<Record<string, string
   ByggnaderMark: { 'revaluation.nedskrivningar': 'Årets nedskrivningar av uppskrivet belopp' },
 }
 
+/** A stated row by its name in the post's note, after what it changes (three rows are Omräkningsdifferenser). */
+export function fixedAssetStatedRowLabel(post: string, row: string): string {
+  const split = isK2KoncessionerSplitRow(row)
+  const [blockKey, name] = (split ? row.slice('k2.'.length) : row).split('.')
+  const block = BLOCKS.find(({ key }) => key === blockKey)
+  if (!block) return row
+  if (name === 'ingaende') return block.opening
+  const label = ROW_LABELS_OF_POST[post]?.[row] ?? block.rows.find((def) => def.row === name)?.label ?? name
+  const changed = block.opening.replace('Ingående ', '')
+  return `${changed}, ${label.toLowerCase()}${split ? ' från åren enligt K2' : ''}`
+}
+
 export const FIXED_ASSET_CARRYING_LABEL = 'Redovisat värde'
 
 /** Whether the post's note has these rows: the K2 posts unless a K3 note passes its own. */

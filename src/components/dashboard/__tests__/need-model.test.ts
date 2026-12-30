@@ -15,6 +15,7 @@ import {
   headlineOf,
   isUrgentRow,
   nextIsoDay,
+  overviewRows,
   type NeedRowFacts,
 } from '../need-model'
 
@@ -125,6 +126,23 @@ describe('firstRows: the rows that fall due soonest', () => {
     const rows = [row('a', { due: TODAY }), row('b', { due: TODAY })]
     expect(firstRows(rows, TODAY, 1).map((r) => r.key)).toEqual(['a'])
     expect(firstRows(rows, TODAY, 0)).toEqual([])
+  })
+})
+
+describe('overviewRows: Hem as an overview', () => {
+  const urgent = (key: string) => row(key, { due: TODAY })
+
+  it('shows what is urgent, and leaves to the Inkorg what the Inkorg lists', () => {
+    const rows = [row('to-book'), row('company-questions'), urgent('attested-to-pay'), row('missing-underlag'), row('expiring-banks')]
+    const { urgent: first, other } = overviewRows(rows, TODAY)
+    expect(first.map((r) => r.key)).toEqual(['attested-to-pay'])
+    expect(other.map((r) => r.key)).toEqual(['missing-underlag', 'expiring-banks'])
+  })
+
+  it('keeps an urgent row past the limit within reach', () => {
+    const { urgent: first, other } = overviewRows(['a', 'b', 'c', 'd'].map(urgent), TODAY)
+    expect(first).toHaveLength(3)
+    expect([...first, ...other].map((r) => r.key).sort()).toEqual(['a', 'b', 'c', 'd'])
   })
 })
 

@@ -878,7 +878,7 @@ describe('a dividend paid with transfers that were rounded', () => {
 
   it('several: the step asks whether they pay it, and says that KU31 and K10 are held back by the others once one is linked, as they are', async () => {
     const refused = await open({ ledger: [decision(), ...thirds], register: [register()] }).payNew('d')
-    expect(refused).toMatchObject({ ok: false, messageSv: expect.stringMatching(/ser ut att.*Kontrollera om de betalar den här utdelningen.*de andra ändå spärra KU31 och K10/) })
+    expect(refused).toMatchObject({ ok: false, messageSv: expect.stringMatching(/ser ut att.*Kontrollera om .*betalar den här utdelningen.*de andra ändå spärra KU31 och K10/) })
     expect(refused).not.toMatchObject({ messageSv: expect.stringContaining('räcker det med ett') })
     const linked = open({ ledger: [decision(), ...thirds], register: [register({ status: 'paid', payout: 't1' })] })
     expect(await linked.ku31()).toEqual(['t2', 't3'])

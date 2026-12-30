@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import en from '@/messages/en.json'
+import sv from '@/messages/sv.json'
 import type { AccountMapping, SIEVoucher } from '../types'
 
 const helpers = vi.hoisted(() => ({
   populateTemplatesFromSieVouchers: vi.fn(),
   suggestPartiesForCompany: vi.fn(),
   findUntransferredResults: vi.fn(),
+  readFirstYearStartDifference: vi.fn(),
 }))
 
 vi.mock('@/lib/bookkeeping/counterparty-templates', () => ({
@@ -14,7 +17,17 @@ vi.mock('@/lib/bookkeeping/counterparty-templates', () => ({
 vi.mock('@/lib/parties/suggest', () => ({ suggestPartiesForCompany: helpers.suggestPartiesForCompany }))
 vi.mock('@/lib/reports/imbalance-diagnosis', () => ({ findUntransferredResults: helpers.findUntransferredResults }))
 
-import { diagnoseUntransferredResults, learnFromCompletedSIEImport, vouchersForLearning } from '../sie-import-learning'
+vi.mock('@/lib/company/first-year-start', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/first-year-start')>()),
+  readFirstYearStartDifference: helpers.readFirstYearStartDifference,
+}))
+
+import {
+  diagnoseFirstYearStart,
+  diagnoseUntransferredResults,
+  learnFromCompletedSIEImport,
+  vouchersForLearning,
+} from '../sie-import-learning'
 
 const supabase = {} as SupabaseClient
 
@@ -50,6 +63,35 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
+describe('diagnoseFirstYearStart', () => {
+  it.each([
+    ['registration', 'sie_first_year_starts_before_registration'],
+    ['annual_report', 'sie_first_year_start_unlike_annual_report'],
+  ] as const)('says a start unlike the register (%s) as text and as a notice in both languages', async (source, code) => {
+    helpers.readFirstYearStartDifference.mockResolvedValue({ recorded: '2025-01-01', registered: '2025-03-17', source })
+
+    const found = await diagnoseFirstYearStart(supabase, 'company-1', 'period-1')
+
+    expect(helpers.readFirstYearStartDifference).toHaveBeenCalledWith(supabase, 'company-1', 'period-1')
+    expect(found.warnings).toEqual([expect.stringContaining('2025-03-17')])
+    expect(found.notices).toEqual([
+      { code, severity: 'action', params: { recorded: '2025-01-01', registered: '2025-03-17' } },
+    ])
+    for (const messages of [sv, en]) {
+      const text = (messages.import_notices as Record<string, string>)[code]
+      expect(text).toContain('{recorded}')
+      expect(text).toContain('{registered}')
+    }
+  })
+
+  it('says nothing when the register agrees, and a failed read costs only the notice', async () => {
+    helpers.readFirstYearStartDifference.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('timeout'))
+
+    expect(await diagnoseFirstYearStart(supabase, 'company-1', 'period-1')).toEqual({ warnings: [], notices: [] })
+    expect(await diagnoseFirstYearStart(supabase, 'company-1', 'period-1')).toEqual({ warnings: [], notices: [] })
+  })
+})
+
 describe('diagnoseUntransferredResults', () => {
   it('turns each untransferred year into a Swedish warning and a structured notice', async () => {
     helpers.findUntransferredResults.mockResolvedValue([
@@ -65,6 +107,27 @@ describe('diagnoseUntransferredResults', () => {
     expect(diagnosis.notices).toEqual([
       { code: 'sie_untransferred_result', severity: 'notice', params: { period: 'Räkenskapsår 2024', amount: expect.any(String) } },
     ])
+  })
+
+  it('says of a year closed without its class 9 that the amount is there, not that the result is not transferred', async () => {
+    helpers.findUntransferredResults.mockResolvedValue([
+      { fiscal_period_id: 'p-2023', period_name: 'Räkenskapsår 2023', pl_net: -250, class_9_only: true },
+      { fiscal_period_id: 'p-2024', period_name: 'Räkenskapsår 2024', pl_net: 97 },
+    ])
+
+    const { results, warnings, notices } = await diagnoseUntransferredResults(supabase, 'company-1', '2025-01-01')
+
+    // The result step's own row says "inte omfört": only the year that lacks it.
+    expect(results.map((year) => year.period_name)).toEqual(['Räkenskapsår 2024'])
+    expect(warnings.map((text) => text.replace(/\s/g, ' '))).toEqual([
+      expect.stringContaining('Resultatet för Räkenskapsår 2024 (97,00 kr) har inte förts om'),
+      // Debit-positive, as the import of that year named it.
+      'Klass 9 har saldot 250,00 kr i Räkenskapsår 2023, som inte ingår i årets resultat. Året efter öppnar med beloppet i eget kapital.',
+    ])
+    expect(notices.map(({ code, params }) => [code, params?.period])).toEqual([
+      ['sie_untransferred_result', 'Räkenskapsår 2024'], ['sie_class9_outside_result', 'Räkenskapsår 2023'],
+    ])
+    for (const messages of [sv, en]) for (const { code } of notices) expect(messages.import_notices).toHaveProperty(code)
   })
 
   it('checks every earlier year when the import has no year start', async () => {

@@ -83,7 +83,7 @@ describe('generateInk3Underlag: the register names another legal form', () => {
     const text =
       'Registret anger företagsformen aktiebolag för organisationsnumret, men företaget är upplagt som ideell förening i Accounted. ' +
       'Deklarationen här följer reglerna för ideell förening, inte för aktiebolag, så deklarationen kan inte skickas till Skatteverket. ' +
-      'Kontakta support om företagsformen behöver ändras.'
+      'Kontakta supporten om företagsformen behöver ändras.'
     expect(underlag.warnings[0]).toBe(text)
     expect(underlag.blockers[0]).toBe(text)
   })

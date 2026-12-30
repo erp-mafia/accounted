@@ -41,7 +41,7 @@ export function InvoicePaymentLinkSettings({ settings, onUpdate }: InvoicePaymen
   }, [onUpdate, saveSettings, t])
 
   return (
-    <SettingsGroup label={t('heading')}>
+    <SettingsGroup>
       <SettingsRow label={t('enable_label')} help={t('enable_help')}>
         <SettingsRowEnd>
           <Switch

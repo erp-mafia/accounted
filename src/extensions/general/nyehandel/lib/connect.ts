@@ -75,7 +75,7 @@ export const NOT_SAVED = refusal(
 export const NOT_CONFIGURED = refusal(
   503,
   'NOT_CONFIGURED',
-  'Nyehandel-integrationen är inte konfigurerad på den här installationen.',
+  'Kopplingen till Nyehandel är inte inställd i den här installationen.',
   'The Nyehandel integration is not configured on this installation.',
 )
 

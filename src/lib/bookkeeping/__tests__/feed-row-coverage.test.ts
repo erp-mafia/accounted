@@ -256,7 +256,7 @@ describe('coveredDayReason', () => {
 describe('coveredDayMessage', () => {
   it('speaks of the one row at the single-row door', () => {
     const message = coveredDayMessage([MIGRATED], 1)
-    expect(message.sv).toContain('Det gäller den här raden. Länka den till verifikatet som innehåller den eller ignorera den')
+    expect(message.sv).toContain('Det gäller den här raden. Koppla den till verifikatet som innehåller den eller ignorera den')
     expect(message.en).toContain('That holds for this row.')
   })
 

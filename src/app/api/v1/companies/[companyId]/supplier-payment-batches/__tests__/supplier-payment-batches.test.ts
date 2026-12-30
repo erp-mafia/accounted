@@ -167,6 +167,14 @@ function invoiceRow(overrides: Record<string, unknown> = {}) {
   }
 }
 
+/** The invoice with an open bank transaction of exactly its amount, matched to nothing (lib/payments/orders/supplier-looks-paid.ts). */
+const PAID_ALREADY = {
+  supplier_invoices: { data: [invoiceRow({ supplier_id: 'sup-1', invoice_date: '2026-08-01', total: 737.5, payments: [] })], error: null },
+  transactions: { data: [{ id: 'tx-1', date: '2026-08-12', amount: -737.5, currency: 'SEK', description: 'INTERNET BET 1', is_ignored: false }], error: null },
+  open_bank_rows: { data: [{ id: 'tx-1' }], error: null },
+}
+const LOOKS_PAID = [{ code: 'unmatched_bank_row', transaction_id: 'tx-1', date: '2026-08-12', text: 'INTERNET BET 1' }]
+
 function batchRow(overrides: Record<string, unknown> = {}) {
   return {
     id: BATCH_ID,
@@ -279,6 +287,15 @@ describe('POST /supplier-payment-batches/preview', () => {
     expect(body.data.excluded).toEqual([{ supplier_invoice_id: INVOICE_B, reason: 'not_found' }])
     expect(body.data).toMatchObject({ total_amount: 737.5, currency: 'SEK', debtor_ok: true, debtor_missing: null })
     expect(wrote(client)).toBe(false)
+  })
+
+  it('names the open bank transaction an invoice looks paid by already, and leaves the invoice in', async () => {
+    mockServiceClient.mockReturnValue(
+      makeClient({ company_members: OWNER, supplier_payment_batch_items: { data: [], error: null }, companies: COMPANY, company_settings: SETTINGS, ...PAID_ALREADY }),
+    )
+    const body = await (await post({ supplier_invoice_ids: [INVOICE_A] })).json()
+    expect(body.data.eligible).toEqual([expect.objectContaining({ supplier_invoice_id: INVOICE_A, warnings: [], looks_paid: LOOKS_PAID })])
+    expect(body.data).toMatchObject({ excluded: [], debtor_ok: true })
   })
 
   it('reports incomplete company bank details as debtor_missing', async () => {
@@ -458,6 +475,18 @@ describe('POST /supplier-payment-batches', () => {
     expect(body.data.preview.msg_id).toBeUndefined()
     expect(routeRpcCalls(client.rpc)).toEqual([])
     expect(wrote(client)).toBe(false)
+  })
+
+  it('says in the dry run which bank transaction an invoice looks paid by already, and creates the batch all the same', async () => {
+    mockServiceClient.mockReturnValue(eligibleClient(PAID_ALREADY))
+    const dryRun = await (await post({ items: [{ supplier_invoice_id: INVOICE_A }] }, '?dry_run=true')).json()
+    expect(dryRun.data.preview.items).toEqual([expect.objectContaining({ supplier_invoice_id: INVOICE_A, looks_paid: LOOKS_PAID })])
+    // A part of the invoice is not the amount that left.
+    const part = await (await post({ items: [{ supplier_invoice_id: INVOICE_A, amount: 500 }] }, '?dry_run=true')).json()
+    expect(part.data.preview.items[0].looks_paid).toEqual([])
+
+    mockServiceClient.mockReturnValue(eligibleClient(PAID_ALREADY))
+    expect((await post({ items: [{ supplier_invoice_id: INVOICE_A }] })).status).toBe(201)
   })
 
   it('400 SI_BATCH_INELIGIBLE_INVOICE with the reason per invoice, writing nothing', async () => {

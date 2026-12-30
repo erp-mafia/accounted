@@ -1,8 +1,9 @@
 import type { Skill } from './types'
 
 /**
- * Accounted's own analyses: three examples of what an analysis is, each a
- * different kind (an overview, a forecast, a list to act on). Each asks the
+ * Accounted's own analyses: examples of what an analysis is, each a different
+ * kind (an overview, a forecast, a list to act on), and the one that builds
+ * the page a person describes (Hem's "Bygg en egen sida"). Each asks the
  * AI to build a dashboard as an artifact where the client shows artifacts,
  * with charts drawn as plain SVG: in testing, generated charts that loaded a
  * charting library drew empty or wrong, the SVG ones did not.
@@ -113,10 +114,42 @@ Vad bolaget betalar varje månad för prenumerationer och återkommande leverant
 ${DASHBOARD_RULES}
 `
 
+const egenSida = `# Egen sida
+
+En sida som användaren själv har beskrivit, byggd på bolagets siffror i Accounted. Användaren öppnar den om och om igen, så den ska visa läget när den öppnas, inte läget när den byggdes.
+
+## Så byggs den
+- Beskrivningen finns i användarens meddelande. Bygg det den säger. Fråga bara om det inte går att förstå vad sidan ska visa.
+- Bygg sidan som en egen artifact, inte som ett svar i chatten. Låter din klient en artifact anropa anslutna verktyg: låt sidan hämta siffrorna från Accounted själv varje gång den öppnas, med bolagets company_id, och visa tydligt om en hämtning misslyckas. Går det inte: skriv överst vilken dag siffrorna hämtades, och säg att användaren uppdaterar sidan genom att be dig.
+- Flikar bara när beskrivningen rymmer flera ämnen. Annars en sida.
+- Sidan är privat. Publicera eller dela den aldrig.
+
+## Så visas den
+- Det viktigaste överst: en eller några få siffror som svarar på varför sidan öppnas. Detaljerna under.
+- Lite text. Rubriker och siffror i stället för meningar, hela kronor, svenska datum.
+- Saknas underlag för en del i Accounted: skriv det på den delens plats i stället för att gissa.
+- Fungerar på en telefon.
+
+## Så blir den klar
+- Berätta i en mening vad sidan visar.
+- Be användaren kopiera länken till sidan och klistra in den i Accounted, på Hem under Bygg en egen sida.
+
+## Tools
+- \`gnubok_get_kpi_report\`, \`gnubok_get_income_statement\` och \`gnubok_get_balance_sheet\` för resultat och ställning, \`gnubok_list_fiscal_periods\` för räkenskapsåren.
+- \`gnubok_get_cash_forecast\` för kassan framåt. Den räknar prognosen: räkna inte om den.
+- \`gnubok_list_invoices\`, \`gnubok_get_ar_ledger\` och \`gnubok_list_supplier_invoices\` för kunder och leverantörer.
+- \`gnubok_list_deadlines\` för frister, \`gnubok_get_reconciliation_status\` för om bank och skattekonto stämmer med bokföringen.
+- \`gnubok_get_general_ledger\` för innehav (konto 13xx) och utdelningar i ett holdingbolag.
+- Ett verktyg som inte finns i tools/list nås via \`gnubok_call_tool\`; hitta fler med \`gnubok_search_tools\`.
+
+${DASHBOARD_RULES}
+`
+
 const base = { tier: 'workflow' as const, source: 'accounted' as const, itemKind: 'analysis' as const, version: 1 }
 
 export const analysisSkills: Skill[] = [
   { ...base, slug: 'analys-manadsoversikt', name: 'Månadsöversikt', summary: 'Intäkter, kostnader och resultat månad för månad, med nyckeltal mot året innan, som en dashboard.', tags: ['analysis', 'dashboard', 'resultat'], body: manadsoversikt },
   { ...base, slug: 'analys-kassaprognos', name: 'Kassaprognos 30 dagar', summary: 'Saldot på företagskontot dag för dag de kommande 30 dagarna, med en varning om det blir för lite.', tags: ['analysis', 'dashboard', 'likviditet'], body: kassaprognos },
-  { ...base, slug: 'analys-kostnadskoll', name: 'Kostnadskoll', summary: 'Prenumerationer och återkommande kostnader: vad de kostar per år, vad som ökat och vad som är värt att se över.', tags: ['analysis', 'dashboard', 'kostnader'], body: kostnadskoll },
+  { ...base, slug: 'analys-kostnadskoll', name: 'Kostnadskoll', summary: 'Prenumerationer och återkommande kostnader: vad de kostar per år, vad som har ökat och vad som är värt att se över.', tags: ['analysis', 'dashboard', 'kostnader'], body: kostnadskoll },
+  { ...base, slug: 'analys-egen-sida', name: 'Egen sida', summary: 'En sida du själv beskriver, med bolagets siffror från Accounted. Länka den på Hem när den är klar.', tags: ['analysis', 'dashboard', 'egen'], body: egenSida },
 ]

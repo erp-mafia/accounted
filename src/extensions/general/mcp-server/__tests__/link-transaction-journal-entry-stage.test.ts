@@ -112,7 +112,7 @@ describe('gnubok_link_transaction_to_journal_entry: staged from the operation', 
     const inserted = findCall('pending_operations', 'insert')?.[0] as Record<string, unknown>
     expect(inserted).toMatchObject({
       operation_type: 'link_transaction_journal_entry',
-      title: 'Länka Kund AB → verifikat A-12',
+      title: 'Koppla Kund AB → verifikat A-12',
       params: { transaction_id: TX_ID, journal_entry_id: JE_ID },
     })
     // The later of the row's date and the verifikat's: a locked September
@@ -144,7 +144,7 @@ describe('gnubok_link_transaction_to_journal_entry: staged from the operation', 
     })
     expect(result.next?.tool).toBe('gnubok_get_ar_ledger')
     const inserted = findCall('pending_operations', 'insert')?.[0] as Record<string, unknown>
-    expect(inserted.title).toBe('Länka Kund AB → verifikat A-12 + faktura 1042')
+    expect(inserted.title).toBe('Koppla Kund AB → verifikat A-12 + faktura 1042')
   })
 
   it('refuses a row already in a samlingsverifikat, which the hand-written tool staged', async () => {

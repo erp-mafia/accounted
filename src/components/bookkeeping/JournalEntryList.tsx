@@ -1016,6 +1016,10 @@ export default function JournalEntryList({
   // be in flight; only the newest request may write state, or a slow earlier
   // response would overwrite the current sort's rows after they rendered.
   const fetchGenRef = useRef(0)
+  // Leaving the list ends its load too: "Alla" asks for none of its later chunks.
+  useEffect(() => () => {
+    fetchGenRef.current += 1
+  }, [])
 
   // `preserveSelection` marks a parent-driven background refresh (the
   // refreshToken contract: refresh in place, don't disturb the user's
@@ -1057,7 +1061,8 @@ export default function JournalEntryList({
     // One request per page. "Alla" collects the whole scope in chunks of the
     // most rows one response may carry: a single large request came back cut
     // at 1,000 rows while the count promised every verifikat. A failed chunk
-    // fails the load, so a partial list never renders as all of them.
+    // fails the load, so a partial list never renders as all of them. A load
+    // that is no longer the current one asks for no more chunks.
     // The rows' underlag counts ride along (include_counts) instead of a
     // second request to /api/documents/counts; a chunk that came back without
     // them sends the load to that route as before.
@@ -1102,7 +1107,7 @@ export default function JournalEntryList({
 
     try {
       const { data: loadedEntries, count: total } = showingAll
-        ? await collectPages(fetchChunk, { want: Number.POSITIVE_INFINITY })
+        ? await collectPages(fetchChunk, { want: Number.POSITIVE_INFINITY, stillWanted: isCurrent })
         : await fetchChunk(page * pageSize, pageSize)
       if (!isCurrent()) return
       // A page past the end (an address from before verifikat went away, or

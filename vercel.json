@@ -189,6 +189,10 @@
       "schedule": "45 5 * * *"
     },
     {
+      "path": "/api/extensions/invoice-inbox/recheck/cron",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/extensions/arcim-migration/worker/cron",
       "schedule": "* * * * *"
     },

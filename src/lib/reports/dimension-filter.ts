@@ -145,7 +145,7 @@ export function dimensionFilterFileSuffix(dimensions?: DimensionSelection): stri
 export function dimensionFilterDisclosure(dimensions?: DimensionSelection): string | null {
   if (!dimensions || Object.keys(dimensions).length === 0) return null
   const parts = selectionEntries(dimensions).map(([dimNo, codes]) => `dimension ${dimNo}: ${codes.join(' eller ')}`)
-  return `Filtrerad (${parts.join(', ')}), ej fullständig rapport`
+  return `Filtrerad (${parts.join(', ')}), inte en fullständig rapport`
 }
 
 export interface DimensionFilterPartialView {
@@ -184,7 +184,7 @@ export interface DimensionFilterPartialView {
  * the bank line that paid them does not).
  */
 export function dimensionFilterPartialView(
-  dimensions: Record<string, string>,
+  dimensions: DimensionSelection,
   options: { scopedOpeningBalances?: boolean; balanceCheck?: boolean } = {},
 ): DimensionFilterPartialView {
   return {

@@ -477,7 +477,7 @@ describe('resolveCapabilities: packages', () => {
     expect(packageOf(result, 'bookkeeping')).toMatchObject({ name_sv: 'Bokföring', switchable: false })
     expect(packageOf(result, 'pos-and-webshop')).toMatchObject({
       name: 'Point of sale and webshop',
-      name_sv: 'Kassa och webbshop',
+      name_sv: 'Kassa och webbutik',
       switchable: true,
       modules: ['pos', 'webshop'],
     })

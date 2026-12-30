@@ -44,6 +44,7 @@ import { buildCanonicalAnnualReport } from './model'
 import { cancelSigningForSupersededVersions, slotCoveredByBankIdSigning } from './bankid-signing'
 import { getAnnualReportCapabilities } from './capabilities'
 import { getAnnualReportProfile, upsertAnnualReportProfile } from './profile-service'
+import { complianceChangeRows, narrativeChangeRows } from './change-preview'
 import { getNarrative, saveMergedNarrative, upsertNarrative, type NarrativeOverrides, type NarrativeRow } from './narrative-service'
 import { isFixedAssetRevaluationRow, isK2KoncessionerSplitRow, K2_FIXED_ASSET_NOTE_POSTS, mergeFixedAssetNoteRows, type FixedAssetNoteRowsPatch } from './k2-fixed-asset-note'
 import {
@@ -54,7 +55,10 @@ import {
   type StatedEquityPost,
 } from './balance-file-equity'
 import { EQUITY_POST_LABELS } from './equity-specification'
+import { normalizeNoteOverrides } from './note-overrides'
 import { mergeComparisonFigures, type ComparisonFiguresPatch } from './comparison-figures'
+import { overviewYearsRefusal } from './flerarsoversikt-years'
+import { mergeStatedOverviewYears, normalizeStatedOverviewYears, type StatedOverviewYearsPatch } from './stated-overview-year'
 import { normalizeDisclosureAnswers } from './disclosures'
 import { equityMovementLabel, k3MatrixRefuses, type EquityMovementKind } from './equity-kinds'
 import {
@@ -97,15 +101,19 @@ function failed(error: unknown): Failure {
   return { ok: false, code: 'UNKNOWN_ERROR', error }
 }
 
-async function periodBelongsToCompany(ctx: OperationContext, fiscalPeriodId: string): Promise<boolean> {
+/** The räkenskapsår of the company with this id, or null. */
+async function companyPeriod(
+  ctx: OperationContext,
+  fiscalPeriodId: string,
+): Promise<{ name: string; period_start: string; period_end: string } | null> {
   const { data, error } = await ctx.supabase
     .from('fiscal_periods')
-    .select('id')
+    .select('name, period_start, period_end')
     .eq('id', fiscalPeriodId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
   if (error) throw new Error(`Failed to load fiscal period: ${error.message}`)
-  return Boolean(data)
+  return data
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -158,15 +166,21 @@ function withAnswerFields(
 /** What a save writes: the fields it sends, its keyed fields merged into the stored ones. */
 function withMergedKeyedFields(stored: NarrativeRow | null, input: NarrativeUpdateInput): Partial<NarrativeOverrides> {
   const {
+    note_overrides,
     disclosure_answers,
     disclosure_answer_fields,
     equity_movement_overrides,
     fixed_asset_note_rows,
     previous_year_equity_movements,
     comparison_figures,
+    flerarsoversikt_years,
     ...rest
   } = input
   const out: Partial<NarrativeOverrides> = { ...(rest as Partial<NarrativeOverrides>) }
+  // Note by note: a text sent replaces that note's text; null or a blank one removes it.
+  if (note_overrides !== undefined) {
+    out.note_overrides = normalizeNoteOverrides({ ...stored?.note_overrides, ...note_overrides })
+  }
   // Whole answers first (the one-page view, v1, MCP), then the fields the nine steps change.
   const storedAnswers = stored?.disclosure_answers as Record<string, unknown> | undefined
   const wholeAnswers = mergeKeyed(storedAnswers, disclosure_answers as Record<string, unknown> | undefined)
@@ -197,6 +211,10 @@ function withMergedKeyedFields(stored: NarrativeRow | null, input: NarrativeUpda
   if (comparison_figures !== undefined) {
     out.comparison_figures = mergeComparisonFigures(stored?.comparison_figures, comparison_figures as ComparisonFiguresPatch)
   }
+  // Year by year: a year sent replaces that year; null removes a year or all of them.
+  if (flerarsoversikt_years !== undefined) {
+    out.flerarsoversikt_years = mergeStatedOverviewYears(stored?.flerarsoversikt_years, flerarsoversikt_years)
+  }
   return out
 }
 
@@ -214,12 +232,14 @@ function saveNarrative(
 ): Promise<NarrativeRow | null> {
   const { supabase, companyId, userId } = ctx
   if (
-    input.disclosure_answers === undefined
+    input.note_overrides === undefined
+    && input.disclosure_answers === undefined
     && input.disclosure_answer_fields === undefined
     && input.equity_movement_overrides === undefined
     && input.fixed_asset_note_rows === undefined
     && input.previous_year_equity_movements === undefined
     && input.comparison_figures === undefined
+    && input.flerarsoversikt_years === undefined
   ) {
     return upsertNarrative(supabase, companyId, userId, fiscalPeriodId, withMergedKeyedFields(null, input))
   }
@@ -406,6 +426,40 @@ async function comparisonFiguresRefusal(
   return null
 }
 
+/**
+ * Why a save of stated years for the flerårsöversikt is refused, or null when
+ * it can be made (flerarsoversikt-years.ts): the years sent, judged together
+ * with the stored ones they are merged into. Removing a year is never refused.
+ */
+async function statedOverviewYearsRefusal(
+  ctx: OperationContext,
+  fiscalPeriodId: string,
+  patch: NonNullable<StatedOverviewYearsPatch>,
+): Promise<Failure | null> {
+  const sent = Object.keys(patch).filter((periodEnd) => patch[periodEnd] !== null)
+  if (sent.length === 0) return null
+  const stored = await getNarrative(ctx.supabase, ctx.companyId, fiscalPeriodId)
+  const model = await buildCanonicalAnnualReport(ctx.supabase, ctx.companyId, fiscalPeriodId, {
+    stage: 'draft',
+    includeIxbrl: false,
+  })
+  const refusal = overviewYearsRefusal({
+    report: model.report.fiscal_period,
+    k3: model.report.accounting_framework === 'k3',
+    recorded: model.overview_years?.recorded ?? [],
+    stated: normalizeStatedOverviewYears(mergeStatedOverviewYears(stored?.flerarsoversikt_years, patch)),
+    sent,
+  })
+  if (!refusal) return null
+  return {
+    ok: false,
+    code: 'VALIDATION_ERROR',
+    details: { field: 'flerarsoversikt_years', rule: refusal.rule, ...refusal.details },
+    messageSv: refusal.messageSv,
+    messageEn: refusal.messageEn,
+  }
+}
+
 export async function updateArsredovisningNarrative(
   ctx: OperationContext,
   fiscalPeriodId: string,
@@ -413,7 +467,8 @@ export async function updateArsredovisningNarrative(
   { dryRun }: { dryRun: boolean },
 ): Promise<OperationOutcome<NarrativeRow>> {
   try {
-    if (!(await periodBelongsToCompany(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
+    const fiscalYear = await companyPeriod(ctx, fiscalPeriodId)
+    if (!fiscalYear) return PERIOD_NOT_FOUND
     // Only 'registrerad' freezes the text. 'avslutad' (case closed WITHOUT
     // registration, e.g. withdrawn or rejected) stays editable: a refiling
     // needs amendable narrative text.
@@ -478,7 +533,17 @@ export async function updateArsredovisningNarrative(
       if (refusal) return refusal
     }
 
+    // The years of the flerårsöversikt that are not in the books. Removing them states nothing.
+    if (input.flerarsoversikt_years) {
+      const refusal = await statedOverviewYearsRefusal(ctx, fiscalPeriodId, input.flerarsoversikt_years)
+      if (refusal) return refusal
+    }
+
     if (dryRun) {
+      const [stored, reported] = await Promise.all([
+        getNarrative(ctx.supabase, ctx.companyId, fiscalPeriodId),
+        input.note_overrides ? getFiscalPeriodFramework(ctx.supabase, ctx.companyId, fiscalPeriodId) : undefined,
+      ])
       return {
         ok: true,
         dryRun: true,
@@ -486,6 +551,8 @@ export async function updateArsredovisningNarrative(
           fiscal_period_id: fiscalPeriodId,
           fields: Object.keys(input),
           changes: input,
+          fiscal_year: fiscalYear,
+          change_rows: await narrativeChangeRows(ctx.supabase, ctx.companyId, stored, withMergedKeyedFields(stored, input), reported),
           clears_narrative_confirmation: true,
         },
       }
@@ -525,6 +592,8 @@ export function complianceResponseData(model: CanonicalAnnualReport) {
     },
     // K2: the comparison column post by post (comparison-figures.ts), as GET .../arsredovisning answers it.
     comparison_figures: model.comparison_figures ?? null,
+    // The years of the flerårsöversikt that are not in the books (flerarsoversikt-years.ts), likewise.
+    overview_years: model.overview_years ?? null,
   }
 }
 
@@ -537,10 +606,14 @@ export async function updateArsredovisningCompliance(
   { dryRun }: { dryRun: boolean },
 ): Promise<OperationOutcome<ComplianceResponse>> {
   try {
-    if (!(await periodBelongsToCompany(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
+    const fiscalYear = await companyPeriod(ctx, fiscalPeriodId)
+    if (!fiscalYear) return PERIOD_NOT_FOUND
     const { narrative_confirmed, k2_assessment_confirmed, signer_roster_confirmed, ...profileFields } = input
 
     if (dryRun) {
+      const stored = await getAnnualReportProfile(ctx.supabase, ctx.companyId, fiscalPeriodId)
+      const clears =
+        profileFields.is_parent_company === false ? (['parent_group_size', 'prepares_consolidated_accounts'] as const) : []
       return {
         ok: true,
         dryRun: true,
@@ -548,9 +621,9 @@ export async function updateArsredovisningCompliance(
           fiscal_period_id: fiscalPeriodId,
           fields: Object.keys(input),
           changes: input,
-          ...(profileFields.is_parent_company === false
-            ? { clears: ['parent_group_size', 'prepares_consolidated_accounts'] }
-            : {}),
+          fiscal_year: fiscalYear,
+          change_rows: complianceChangeRows(stored, input, clears),
+          ...(clears.length > 0 ? { clears } : {}),
         },
       }
     }
@@ -593,7 +666,7 @@ export async function createArsredovisningVersion(
   { dryRun, expectedContentHash }: VersionCreateOptions,
 ): Promise<OperationOutcome<AnnualReportVersionSummary>> {
   try {
-    if (!(await periodBelongsToCompany(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
+    if (!(await companyPeriod(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
     const finalize = input.action === 'finalize'
     const signer = input.certificate_signer
     const build = () =>
@@ -712,7 +785,7 @@ export async function listArsredovisningSignatories(
   fiscalPeriodId: string,
 ): Promise<OperationOutcome<SignatureRequest[]>> {
   try {
-    if (!(await periodBelongsToCompany(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
+    if (!(await companyPeriod(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
     return { ok: true, data: await listSignatureRequests(ctx.supabase, ctx.companyId, fiscalPeriodId) }
   } catch (error) {
     return failed(error)
@@ -726,7 +799,7 @@ export async function addArsredovisningSignatory(
   { dryRun }: { dryRun: boolean },
 ): Promise<OperationOutcome<SignatureRequest>> {
   try {
-    if (!(await periodBelongsToCompany(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
+    if (!(await companyPeriod(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
     // Already on the roster the doors show, bound by the last lock or not:
     // the next lock binds that person once.
     const roster = await listSignatureRequests(ctx.supabase, ctx.companyId, fiscalPeriodId)

@@ -6,10 +6,10 @@
  * of a fully signed report still says it is unsigned.
  */
 export const NO_SIGNERS_WARNING =
-  'Inga underskrifter är registrerade: årsredovisningen måste skrivas under av styrelsen (och ev. VD) innan inlämning (kontrollera-kod 1107/1201).'
+  'Inga underskrifter är registrerade: årsredovisningen måste skrivas under av styrelsen (och eventuell vd) innan inlämning (kontrollera-kod 1107/1201).'
 export const NOT_ALL_SIGNED_WARNING = 'Alla underskriftsförfrågningar är inte signerade ännu.'
 export const AGM_DATE_MISSING_WARNING =
-  'Datum för årsstämma saknas: fastställelseintyget kan inte fyllas i (kontrollera-kod 1103).'
+  'Datum för årsstämman saknas: fastställelseintyget kan inte fyllas i (kontrollera-kod 1103).'
 export const AGM_DECISION_MISSING_WARNING =
   'Årsstämmans beslut om resultatdisposition saknas i fastställelseintyget.'
 

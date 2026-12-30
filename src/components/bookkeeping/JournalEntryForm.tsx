@@ -70,6 +70,7 @@ import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { balancingProposalSide } from '@/lib/bookkeeping/kontering-amount-entry'
 import { buildVoucherSeriesOptions, formatVoucher, resolveDefaultSeriesForSource } from '@/lib/bookkeeping/voucher-series-resolver'
 import { bookedEntryOf, type BookedEntry } from '@/lib/bookkeeping/booking-answer'
+import { outcomeToast } from '@/components/common/outcome-toast'
 import { resolveFxLineSlot } from '@/lib/bookkeeping/fx-line-slot'
 import {
   isBlankVoucherRow,
@@ -1673,10 +1674,10 @@ export default function JournalEntryForm({
           variant: 'destructive',
         })
       } else {
-        toast({
+        toast(outcomeToast({
           title: t('toast_created_title'),
           description: t('toast_created_description', { voucher }),
-        })
+        }, booked.warnings, locale === 'en' ? 'en' : 'sv'))
       }
       setPreviousMonth(lastPostedMonth(company?.id))
       setShowReview(false)
@@ -2288,8 +2289,7 @@ export default function JournalEntryForm({
           return (
             <>
               {/* The momskod menu shows on some rows only: first, so the
-                  dimension button and the bin stay in line on every row.
-                  It says "Moms" unless the dimension button needs the room. */}
+                  dimension button and the bin stay in line on every row. */}
               {vatGroup && (vatGroup.rule.mode !== 'none' || sale) && (
                 <LineVatCodeMenu
                   rule={vatGroup.rule}
@@ -2301,7 +2301,6 @@ export default function JournalEntryForm({
                     kind: sale ? 'sale' : 'purchase',
                     accountRate: sale ? saleVatRateOfAccount(line.account_number, chartRow) : null,
                   }}
-                  compact={dimensionsEnabled}
                 />
               )}
               {dimensionsEnabled && (

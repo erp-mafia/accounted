@@ -30,7 +30,8 @@ vi.mock('@/components/ui/button', async (importOriginal) => {
   return { ...actual, Button }
 })
 
-import { PreviewStep, optionsAfterPreview, refusalOffer, sieErrorRemedy, type SieErrorRemedy } from '../ArcimMigrationWorkspace'
+import { PreviewStep, optionsAfterPreview, refusalOffer } from '../ArcimMigrationWorkspace'
+import { sieErrorRemedy, type SieErrorRemedy } from '@/lib/providers/sie-fetch-remedy'
 
 const IntlProvider = NextIntlClientProvider as (
   props: Omit<ComponentProps<typeof NextIntlClientProvider>, 'children'>,
@@ -164,6 +165,15 @@ describe('PreviewStep, a SIE fetch that failed (crm#1118)', () => {
     expect(continueDisabled(html)).toBe(true)
   })
 
+  it('ends with the sentence the provider refused with, when it sent one', () => {
+    const refused = { code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission' } as const
+    const html = render(preview({ sieError: { ...refused, providerMessage: 'Saknar behörighet för räkenskapsår.' } }))
+
+    expect(html).toContain(text('ext_arcim_refused_user_right'))
+    expect(html).toContain('Fortnox svarade: Saknar behörighet för räkenskapsår.')
+    expect(render(preview({ sieError: refused }))).not.toContain('svarade')
+  })
+
   it('does not call a failure without a class temporary', () => {
     const html = render(preview({ sieError: { code: 'PROVIDER_SIE_FETCH_FAILED' } }))
 
@@ -189,11 +199,11 @@ describe('PreviewStep, a SIE fetch that failed (crm#1118)', () => {
 
   it('leaves the cause to the error block when a reload of the preview failed', () => {
     const html = render(preview({ sieError: { code: 'PROVIDER_RATE_LIMITED' } }), 'sv', {
-      error: 'Anslutningen till leverantören har gått ut. Återanslut för att fortsätta.',
+      error: 'Anslutningen till leverantören har gått ut. Anslut igen för att fortsätta.',
       authExpired: true,
     })
 
-    expect(html).toContain('Kunde inte hämta bokföringsdata')
+    expect(html).toContain('Kunde inte hämta bokföringen')
     expect(html).not.toContain(text('ext_arcim_sie_error_rate_limited'))
   })
 })
@@ -260,7 +270,7 @@ describe('a read the provider refused', () => {
   const offered = (code: string) => {
     const { reconnect, fileToo } = refusalOffer(code)
     const html = render(preview(), 'sv', { error: 'Nej', authExpired: reconnect, reconnectMayNotHelp: fileToo })
-    return { reconnect: actionButtons().some((b) => labelOf(b) === 'Återanslut Fortnox'), file: html.includes('manuellt via en SIE-fil') }
+    return { reconnect: actionButtons().some((b) => labelOf(b) === 'Koppla Fortnox igen'), file: html.includes('från en SIE-fil') }
   }
 
   it('is answered with signing in again, with the SIE file beside it where that may not be enough', () => {

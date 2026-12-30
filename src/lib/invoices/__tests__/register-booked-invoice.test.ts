@@ -580,6 +580,8 @@ describe('registerBookedInvoice', () => {
       vat_amount_sek: 2500,
       total: 12500,
       total_sek: 12500,
+      // Issued elsewhere: it asks for its exact total, whatever the company's setting is.
+      ore_rounding: false,
       vat_rate: 25,
       vat_treatment: 'standard_25',
       moms_ruta: '05',
@@ -1084,6 +1086,7 @@ describe('a foreign-currency invoice', () => {
       vat_amount_sek: 0,
       total: 1000,
       total_sek: 11482.5,
+      ore_rounding: false,
       vat_rate: 0,
       vat_treatment: 'reverse_charge',
       moms_ruta: '39',

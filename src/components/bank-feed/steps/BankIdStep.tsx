@@ -118,7 +118,7 @@ export function BankIdStep({
         autoComplete="off"
         value={state.personalNumber}
         onChange={(e) => dispatch({ type: 'personal_number_set', value: e.target.value })}
-        placeholder="ÅÅÅÅMMDDNNNN"
+        placeholder={t('personal_number_placeholder')}
         aria-invalid={personalNumberInvalid || undefined}
         aria-describedby="bank-connect-pn-hint"
         className="w-[200px] tabular-nums"

@@ -17,8 +17,9 @@
  *   - the reversing verifikat (Dr 2440, Cr cost and 2641) is posted through
  *     the engine on the credit note's date whenever the original reached the
  *     ledger, and the document becomes its underlag (BFL 5 kap 6 §); a
- *     deferring company's original that has no verifikat yet is booked first
- *     by the Bokför step, on its own date (accounted#58); an
+ *     deferring company's original that has no verifikat yet, and any whose
+ *     registration was reversed, is booked first by the Bokför step, on its
+ *     own date (accounted#58); an
  *     original whose rows do not add up to its payable (or that has no rows
  *     at all) is refused instead (SI_CREDIT_ROWS_MISMATCH), on a dry run too
  *     and before an ankomstnummer is drawn or anything is written;
@@ -76,6 +77,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { insertWithArrivalNumber } from './arrival-number'
 import { bookSupplierInvoice } from './book-service'
+import { registrationWasReversed } from './standing-registration'
 import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import { creditNoteSelfBillingSnapshot, type SelfBillingSnapshot } from './self-billing/snapshot'
 import { archiveSelfBillingDocument, SELF_BILL_DOCUMENT_ARCHIVE_FAILED_WARNING } from './self-billing/archive'
@@ -127,6 +129,7 @@ const ORIGINAL_COLUMNS = `
   currency, exchange_rate,
   subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek,
   vat_treatment, reverse_charge, reverse_charge_kind, remaining_amount,
+  vat_registration_id, registration_purchase,
   registration_journal_entry_id, payment_journal_entry_id, paid_at, paid_amount,
   is_credit_note, credited_invoice_id, arrival_number, default_dimensions,
   is_self_billed, self_billing_agreement_ref, self_billing_snapshot,
@@ -233,6 +236,10 @@ function creditItemsFor(creditNoteId: string, items: SupplierInvoiceItem[]) {
     ...(item.reverse_charge_deduction_share != null
       ? { reverse_charge_deduction_share: item.reverse_charge_deduction_share }
       : {}),
+    // The accounts the original booked another country's VAT on, whatever the
+    // registration says today.
+    ...(item.vat_account ? { vat_account: item.vat_account } : {}),
+    ...(item.self_assessed_vat_account ? { self_assessed_vat_account: item.self_assessed_vat_account } : {}),
     // Display parity: the journal reversal reads the ORIGINAL items, so the
     // 7533/2514 swap and the dimension cells are right either way.
     apply_slp: item.apply_slp ?? false,
@@ -485,12 +492,6 @@ export async function creditSupplierInvoice(
   // reached the ledger. A paid original was booked by its payment verifikat
   // (expense + 2641), and leaving that un-reversed overstates both.
   const postsEntry = supplierCreditNoteNeedsJournalEntry(accountingMethod, original)
-  // accounted#58: a deferring company's original that was never booked is
-  // booked first, on its own date, by the Bokför step.
-  let booksOriginalFirst = supplierCreditBooksOriginalFirst(
-    settingsRead.data as { accounting_method?: string | null; defer_invoice_booking?: boolean | null },
-    original,
-  )
   const supplierType = supplier?.supplier_type || 'swedish_business'
   const payableSek = originalPayableSek(original)
 
@@ -510,6 +511,21 @@ export async function creditSupplierInvoice(
       // The lines could not be built at all (a foreign invoice without a
       // rate, momskoder that could not be read), so the verifikat could not
       // be either: the credit stops here, as on any failed read above.
+      return failed(err)
+    }
+  }
+
+  // accounted#58: a deferring company's original that was never booked is
+  // booked first, on its own date, by the Bokför step. So is one whose
+  // registration a storno took out of the books, whatever the company does:
+  // the credit's verifikat would take the purchase out a second time. Asked
+  // only where the answer can matter.
+  const settings = settingsRead.data as { accounting_method?: string | null; defer_invoice_booking?: boolean | null }
+  let booksOriginalFirst = supplierCreditBooksOriginalFirst(settings, original)
+  if (!booksOriginalFirst && supplierCreditBooksOriginalFirst(settings, original, true)) {
+    try {
+      booksOriginalFirst = await registrationWasReversed(supabase, companyId, original.id)
+    } catch (err) {
       return failed(err)
     }
   }

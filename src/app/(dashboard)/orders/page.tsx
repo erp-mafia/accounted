@@ -25,6 +25,7 @@ import { ContextPicker } from '@/components/common/ContextPicker'
 import { TH_CLASS, TD_CLASS, RowSelectCheckbox, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
+import { BUTTON_LABEL_CLASS } from '@/components/transactions/list-widths'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getCountryName } from '@/lib/vat/country-codes'
@@ -39,7 +40,7 @@ import {
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import type { WebshopOrder, WebshopStoreSettings } from '@/types'
 
-/** What "Anslut webshop" connects, by its logos: the shop platforms whose extension is on. */
+/** What "Anslut webbutik" connects, by its logos: the shop platforms whose extension is on. */
 const SHOP_LOGOS = [
   { extension: 'shopify', src: '/logos/shopify-logo.svg', height: 24 },
   { extension: 'woocommerce', src: '/logos/woocommerce-logo.svg', height: 24 },
@@ -67,7 +68,7 @@ type OrderListRow = WebshopOrder & { booking_released?: boolean }
 /**
  * Where a row's verifikat leaves it. A storno releases the order from the
  * verifikat it names (booking_released, isWebshopBookingReleased): it is not
- * booked and books again with Bokför, while Skapa faktura, Skapa
+ * booked and books again with Granska och bokför, while Skapa faktura, Skapa
  * kontantfaktura, the mark and the void (isVoidable) stay closed as long as it
  * names one, since deleting the storno posts that verifikat again.
  */
@@ -79,13 +80,13 @@ function bookingOf(order: OrderListRow): { booked: boolean; namesVerifikat: bool
 }
 
 /**
- * A row can join the booking sweep exactly when its single-row Bokför button
- * would render: unbooked, uninvoiced, not marked as booked outside the
+ * A row can join the booking sweep exactly when its own Granska och bokför
+ * button would render: unbooked, uninvoiced, not marked as booked outside the
  * integration, and either a refund or a paid order. Legacy-overlap rows stay
  * selectable on purpose: the server guard decides and the per-order failure
  * report explains (no dead-end soft guard). An order the store cancelled
  * without a refund is left out: the sweep refuses it, and its row offers
- * Markera som makulerad instead (Bokför sits in its menu). A hidden row
+ * Markera som makulerad instead (booking it sits in its menu). A hidden row
  * (Dölj) books nothing until it is shown again.
  */
 function isBulkBookable(order: OrderListRow, canWrite: boolean): boolean {
@@ -488,7 +489,7 @@ export default function OrdersPage() {
               scroller reaches exactly the panel padding. The scroller clips
               whatever hangs outside the table, so the selection checkbox
               has a column of its own (transactions-page pattern). */}
-          <div className="-mx-4 overflow-x-auto px-2 md:-mx-6 md:px-4">
+          <div className="@container -mx-4 overflow-x-auto px-2 md:-mx-6 md:px-4">
           <table className="w-full border-collapse text-[13px]">
             <thead>
               <tr>
@@ -695,7 +696,7 @@ function OrderRow({
   // being marked as booked.
   const hideable = canWrite && isHideable(order)
   // The store cancelled the order and refunded nothing: Markera som
-  // makulerad holds the button, and Bokför and Skapa faktura move to the
+  // makulerad holds the button, and booking it and Skapa faktura move to the
   // menu (the status says Avbruten, so booking it is the exception).
   const voidable = canWrite && !hidden && isVoidable(order)
   const primary =
@@ -709,7 +710,7 @@ function OrderRow({
             ? 'invoice'
             : null
   // Whatever does not hold the button is offered in the menu: Skapa faktura
-  // on a paid order (Bokför holds it), both on a voidable one.
+  // on a paid order (booking holds it), both on a voidable one.
   const bookViaMenu = bookable && primary !== 'book'
   const invoiceViaMenu = invoiceable && primary !== 'invoice'
   // Skapa kontantfaktura (crm#2322): only for an order the customer has paid
@@ -794,12 +795,12 @@ function OrderRow({
       <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
         <OrderStatus order={order} t={t} />
       </td>
-      {/* One action per row: Bokför when the money event is bookable, else
-          Skapa faktura for unpaid invoice-flow orders. Two buttons side by
+      {/* One action per row: Granska och bokför when the money event is bookable,
+          else Skapa faktura for unpaid invoice-flow orders. Two buttons side by
           side pushed the table past the panel width and the overflow clip
           swallowed single-button cells. A paid order can still go the
           invoice route (a kontantfaktura for the customer, a kundfaktura
-          settled by the same money), so when Bokför takes the button slot,
+          settled by the same money), so when booking takes the button slot,
           Skapa faktura moves into the overflow menu instead of vanishing. */}
       <td className={cn(TD_CLASS, 'whitespace-nowrap text-right')}>
         <div className="flex items-center justify-end gap-1">
@@ -816,7 +817,9 @@ function OrderRow({
             </Button>
           ) : primary === 'book' ? (
             <Button variant="outline" className={HOVER_REVEAL_CLASS} onClick={onBook}>
-              {t('action_book')}
+              {/* It opens the verifikat to look through, so never a bare Bokför. */}
+              <span className={BUTTON_LABEL_CLASS.normal.short}>{t('action_review')}</span>
+              <span className={BUTTON_LABEL_CLASS.normal.whole}>{t('action_review_and_book')}</span>
             </Button>
           ) : primary === 'invoice' ? (
             <Button variant="outline" className={HOVER_REVEAL_CLASS} onClick={onInvoice}>
@@ -839,7 +842,7 @@ function OrderRow({
               <DropdownMenuContent align="end">
                 {bookViaMenu && (
                   <DropdownMenuItem onSelect={onBook}>
-                    {t('action_book')}
+                    {t('action_review_and_book')}
                   </DropdownMenuItem>
                 )}
                 {invoiceViaMenu && (

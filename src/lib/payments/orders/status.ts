@@ -165,13 +165,18 @@ export const SIGNING_FINISHED_BATCH_STATUSES: ReadonlySet<string> = new Set(['si
  */
 export const BANK_ENDED_PROVIDER_STATUSES = ['CANC', 'RJCT'] as const
 
+/** Whether the bank has ended the payment, by its status there. */
+export function isEndedByBank(providerStatus: string | null): boolean {
+  return (BANK_ENDED_PROVIDER_STATUSES as readonly (string | null)[]).includes(providerStatus)
+}
+
 /**
  * The payment was cancelled here while the bank has not said that it ended it
  * (one it held unsigned and would not cancel, lifecycle.ts): it may have gone
  * out all the same.
  */
 export function isCancelledWithoutTheBank(order: { status: PaymentOrderStatus | string; provider_payment_id: string | null; provider_status: string | null }): boolean {
-  return order.status === 'cancelled' && Boolean(order.provider_payment_id) && !(BANK_ENDED_PROVIDER_STATUSES as readonly (string | null)[]).includes(order.provider_status)
+  return order.status === 'cancelled' && Boolean(order.provider_payment_id) && !isEndedByBank(order.provider_status)
 }
 
 /**
@@ -260,12 +265,14 @@ export function isSignableAgain(
  * the cancel the stop asked for, so the order kept its payment id
  * (stopSigningOrders and endFailedSigning, release.ts); or the bank takes no
  * more BankID on it, and nothing was asked of it (endUnrepeatableSigning,
- * signing.ts). Nothing moves it on
- * by itself: a stopped signing is not offered again (isSignableAgain), the
- * bank pays nothing unsigned, and the status sync cancels it only once its
- * invoice closes. So it is not on its way and never reads as such: a person
- * cancels it (Avbryt), and a payment the bank will not cancel is let go here
- * (isReleasableUnsigned, lifecycle.ts).
+ * signing.ts). A stopped signing is not offered again (isSignableAgain) and
+ * the bank pays nothing unsigned, so it is not on its way and never reads as
+ * such. The order goes back to approved by itself once the bank has ended the
+ * payment, or holds it and nobody can have signed it (followPayment,
+ * release.ts), and is cancelled once its invoice closes. Until then, and for
+ * one that stopped too long ago for that, a person cancels it (Avbryt), and a
+ * payment the bank will not cancel is let go here (isReleasableUnsigned,
+ * lifecycle.ts).
  */
 export function isKeptInStoppedSigning(
   order: { status: PaymentOrderStatus | string; provider_payment_id?: string | null; outcome_unknown_at?: string | null; batch_id?: string | null },

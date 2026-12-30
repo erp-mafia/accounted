@@ -169,10 +169,32 @@ describe('sie_append_plan: one verdict per file voucher', () => {
     ])
   })
 
+  it('knows a ten-digit source number again, up to the largest the column holds', async () => {
+    const job = (await startAppend('c'.repeat(64))).rows[0]
+    const numbers = [2026000001, 2026000002, 2147483647]
+    const booked = (ordinal: number, sourceNumber: number, amount: number) =>
+      entry({ ordinal, batch: job.id, sourceSeries: 'A', sourceNumber, date: '2026-03-09', amount })
+    await runJob(job.id, numbers.map((number, i) => booked(i, number, 500 + i)),
+      { ...inputManifest('append'), source_program: 'Fortnox' }, 'Fortnox')
+    // The writer refuses a changed one, so the plan must not call it new.
+    expect(await plan('Fortnox', [
+      booked(0, numbers[0], 500), booked(1, numbers[1], 777), booked(2, numbers[2], 778), booked(3, 2026000003, 779),
+      // More than the column holds is no source number, and no error.
+      booked(4, 2147483648, 780),
+    ])).toEqual([[0, 'present', 'A4'], [1, 'conflict', 'A5'], [2, 'conflict', 'A6'], [3, 'new', null], [4, 'new', null]])
+  })
+
   it('matches a source number only within the same program', async () => {
     expect(await plan('Pleo', [
       entry({ ordinal: 0, batch: preview, sourceSeries: 'A', sourceNumber: 2, date: '2026-03-20', amount: 999 }),
     ])).toEqual([[0, 'new', null]])
+  })
+
+  // An append leaves out a voucher that moves no balance on an account without a target, and asks for it without lines
+  // (changedLeftOutVouchers): booked, it has changed since.
+  it('answers a voucher asked for without lines: a conflict when its number is booked, else new', async () => {
+    const bare = (ordinal: number, sourceNumber: number | null) => ({ ...entry({ ordinal, batch: preview, sourceSeries: 'A', sourceNumber }), lines: [] })
+    expect(await plan('Fortnox', [bare(0, 1), bare(1, 3), bare(2, null)])).toEqual([[0, 'conflict', 'A1'], [1, 'new', null], [2, 'new', null]])
   })
 
   it('refuses a caller that is not a member of the company', async () => {

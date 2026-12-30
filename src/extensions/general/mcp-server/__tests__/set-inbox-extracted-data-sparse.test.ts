@@ -13,6 +13,7 @@ vi.mock('@/lib/documents/reading-correction', async (importOriginal) => {
 })
 
 import { tools } from '../server'
+import { toToolError } from '../tool-result'
 
 const tool = tools.find((t) => t.name === 'gnubok_set_inbox_extracted_data')!
 
@@ -73,6 +74,30 @@ describe('gnubok_set_inbox_extracted_data: a reading without the keys the docume
     const { result, findCall } = run(stored, sparse)
 
     await expect(result).rejects.toThrow(/extracted_data\.supplier\.bankgiro: left out, but the stored reading has a value/)
+    expect(findCall('invoice_inbox_items', 'update')).toBeUndefined()
+  })
+
+  it('names every key left out in the answer the agent reads, not only the three its text spells out', async () => {
+    const line = { description: 'Papper', quantity: 1, unitPrice: 10, lineTotal: 10, vatRate: 25, accountSuggestion: null }
+    const lines = Array.from({ length: 12 }, (_, index) => ({ ...line, articleNumber: `A-${index}` }))
+    const stored = {
+      supplier: { name: 'Exempel Papper AB', orgNumber: null, vatNumber: null, address: null, bankgiro: null, plusgiro: null, iban: 'SE4550000000058398257466' },
+      invoice: { invoiceNumber: null, invoiceDate: '2026-11-30', dueDate: null, paymentReference: null, currency: 'SEK', purchaseOrderNumber: 'PO-1042' },
+      lineItems: lines,
+      totals: { subtotal: null, vatAmount: null, total: 150 },
+      vatBreakdown: [],
+    }
+    // What was enough before the reading had article numbers.
+    const reading = { ...sparse, totals: { total: 150 }, lineItems: lines.map(({ articleNumber: _new, ...rest }) => rest) }
+    const { result, findCall } = run(stored, reading)
+    const refused = await result.then(() => null, (error: unknown) => toToolError(error).error as unknown as { code: string; message_en: string; details?: { left_out?: string[] } })
+
+    expect(refused?.code).toBe('VALIDATION_ERROR')
+    expect(refused?.details?.left_out).toEqual([
+      'extracted_data.supplier.iban',
+      'extracted_data.invoice.purchaseOrderNumber',
+      ...lines.map((_, index) => `extracted_data.lineItems.${index}.articleNumber`),
+    ])
     expect(findCall('invoice_inbox_items', 'update')).toBeUndefined()
   })
 

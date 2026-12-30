@@ -107,7 +107,7 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
   {
     file: 'invoices.md',
     title: 'Invoices (AR)',
-    members: ['invoices', 'recurring-invoice-schedules', 'collections', 'setoffs'],
+    members: ['invoices', 'invoice-designs', 'recurring-invoice-schedules', 'collections', 'setoffs'],
     blurb:
       'Accounts receivable invoices: draft -> send -> paid/credited; the F-series number is ' +
       'assigned at send, not create. Supplier bills you receive are a different resource: see ' +
@@ -125,7 +125,8 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
     members: ['customers', 'articles'],
     blurb:
       'The customer register (bulk-create supported, archive via DELETE) and the article ' +
-      'register used for invoice line linkage (list and create).',
+      'register used for invoice line linkage (find by number, EAN or text, read what changed, ' +
+      'create and change, bulk-create and bulk-update supported).',
   },
   {
     file: 'suppliers.md',

@@ -1,7 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
 import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
-import { fileOpeningBalanceByAccount, storedOpeningBalances } from '@/lib/import/sie-continuity'
+import {
+  fileOpeningBalanceByAccount,
+  standingOpeningDifference,
+  storedOpeningBalances,
+  type StandingOpeningDifference,
+} from '@/lib/import/sie-continuity'
 import type { AccountMapping } from '@/lib/import/types'
 import type { OpeningBalanceLine } from './execute-helpers'
 
@@ -19,29 +24,42 @@ import type { OpeningBalanceLine } from './execute-helpers'
 export interface SIEFileOpeningBalance {
   importId: string
   filename: string
+  /** The file's #IB, less what `bookedDifference` already booked of it. */
   lines: OpeningBalanceLine[]
   totalDebit: number
   totalCredit: number
+  /** The standing verifikat that took the year from last year's closing balance to this #IB (sie-opening-difference.ts). */
+  bookedDifference?: { voucher: string; date: string }
 }
 
 interface ImportRow {
   id: string
   filename: string | null
   manifest: unknown
+  fiscal_year_start?: string | null
 }
 
 /**
  * Maps the stored balances through the import's own approved mappings, the
  * way buildSplitOpeningLines does: an account without a target is skipped,
- * several source accounts on one target are summed.
+ * several source accounts on one target are summed. What `standing` moved is
+ * in the books already, so the IB is the file's #IB without it: with the
+ * whole #IB those balances would count twice.
  */
-export function toSIEFileOpeningBalance(row: ImportRow): SIEFileOpeningBalance | null {
+export function toSIEFileOpeningBalance(
+  row: ImportRow,
+  standing: StandingOpeningDifference | null = null,
+): SIEFileOpeningBalance | null {
   const manifest = (row.manifest ?? {}) as {
     effectiveOpeningBalances?: unknown
     input?: { mappings?: unknown }
   }
   const mappings = Array.isArray(manifest.input?.mappings) ? (manifest.input.mappings as AccountMapping[]) : []
   const byAccount = fileOpeningBalanceByAccount(storedOpeningBalances(manifest.effectiveOpeningBalances), mappings)
+  for (const line of standing?.lines ?? []) {
+    const booked = Number(line.debit_amount) - Number(line.credit_amount)
+    byAccount.set(line.account_number, roundOre((byAccount.get(line.account_number) ?? 0) - booked))
+  }
 
   const lines: OpeningBalanceLine[] = [...byAccount]
     .filter(([, amount]) => amount !== 0)
@@ -59,6 +77,7 @@ export function toSIEFileOpeningBalance(row: ImportRow): SIEFileOpeningBalance |
     lines,
     totalDebit: roundOre(lines.reduce((sum, line) => sum + line.debit_amount, 0)),
     totalCredit: roundOre(lines.reduce((sum, line) => sum + line.credit_amount, 0)),
+    ...(standing ? { bookedDifference: { voucher: standing.voucher, date: standing.date } } : {}),
   }
 }
 
@@ -110,7 +129,7 @@ export async function readSIEFileOpeningBalance(
 ): Promise<SIEFileOpeningBalance | null> {
   const { data, error } = await supabase
     .from('sie_imports')
-    .select('id, filename, manifest')
+    .select('id, filename, manifest, fiscal_year_start')
     .eq('company_id', companyId)
     .eq('fiscal_period_id', fiscalPeriodId)
     .eq('job_kind', 'import')
@@ -120,5 +139,7 @@ export async function readSIEFileOpeningBalance(
     .limit(1)
   if (error) throw error
   const row = (data as ImportRow[] | null)?.[0]
-  return row ? toSIEFileOpeningBalance(row) : null
+  if (!row) return null
+  const standing = row.fiscal_year_start ? await standingOpeningDifference(supabase, companyId, row.fiscal_year_start) : null
+  return toSIEFileOpeningBalance(row, standing)
 }

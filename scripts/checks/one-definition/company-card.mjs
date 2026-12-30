@@ -1,6 +1,6 @@
 export default {
   rule: 'company-card',
-  says: "Which card numbers are the company's own (a registered company card, or one the company's own bank rows print as a card) and the shapes a bank prints a card number in are read in one place; a purchase paid with such a card asks which bank row paid it, never who paid.",
+  says: "Which card numbers are the company's own (one registered on an account, or one the company's own bank rows print as a card) and the shapes a bank prints a card number in are read in one place; a purchase paid with such a card asks which bank row paid it, never who paid.",
   home: 'src/lib/documents/bank-match/known-cards.ts: readKnownCards (the shapes: card-token.ts cardTokensIn; the purchase: lib/inkorg/card-payment.ts)',
   why: "Receipts paid with the company's card asked 'Vem betalade?' while the company's own bank rows printed that card, and a second reading of the card token would call a card the company's where the matcher does not, or the other way round (2026-12).",
   match: [

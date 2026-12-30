@@ -295,6 +295,12 @@ describe('cashProRataUnsupportedReason', () => {
     expect(cashProRataUnsupportedReason({ currency: 'EUR' })).toBe('foreign_currency')
   })
 
+  it('refuses an invoice with a periodiserad row', () => {
+    const item = { deduction_type: null, accrual_period_start: '2026-10-01', accrual_period_end: '2027-03-31' }
+    expect(cashProRataUnsupportedReason({ currency: 'SEK', items: [{}, item] })).toBe('accrual')
+    expect(cashProRataUnsupportedReason({ currency: 'SEK', items: [{ ...item, accrual_period_start: null, accrual_period_end: null }] })).toBeNull()
+  })
+
   it('refuses a deduction on the header or on any item', () => {
     expect(cashProRataUnsupportedReason({ currency: 'SEK', deduction_total: 7500 })).toBe('tax_deduction')
     expect(
@@ -501,6 +507,15 @@ describe('supplierCreditBooksOriginalFirst (accounted#58)', () => {
     expect(supplierCreditBooksOriginalFirst({ accounting_method: 'accrual', defer_invoice_booking: false }, unbooked)).toBe(false)
     expect(supplierCreditBooksOriginalFirst({ accounting_method: 'accrual' }, unbooked)).toBe(false)
     expect(supplierCreditBooksOriginalFirst(null, unbooked)).toBe(false)
+  })
+
+  it('books first there too once a storno took its own registration out of the books', () => {
+    expect(supplierCreditBooksOriginalFirst({ accounting_method: 'accrual' }, unbooked, true)).toBe(true)
+    // Booked again, or paid: the ledger holds it.
+    expect(supplierCreditBooksOriginalFirst({ accounting_method: 'accrual' }, { ...unbooked, registration_journal_entry_id: 'je-2' }, true)).toBe(false)
+    expect(supplierCreditBooksOriginalFirst({ accounting_method: 'accrual' }, { ...unbooked, paid_amount: 100 }, true)).toBe(false)
+    // Under kontantmetoden the credit of an unpaid original posts nothing.
+    expect(supplierCreditBooksOriginalFirst({ accounting_method: 'cash' }, unbooked, true)).toBe(false)
   })
 
   it('never books first under kontantmetoden, defer flag or not', () => {

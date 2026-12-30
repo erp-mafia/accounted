@@ -38,6 +38,12 @@ vi.mock('@/lib/customers/protect-personal-number', async () => {
   return { ...actual, logCustomerPersonalNumberReveal: vi.fn() }
 })
 
+const mockFetchExchangeRate = vi.fn()
+vi.mock('@/lib/currency/riksbanken', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/riksbanken')>()),
+  fetchExchangeRate: (...args: unknown[]) => mockFetchExchangeRate(...args),
+}))
+
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { encryptPersonnummer } from '@/lib/salary/personnummer'
@@ -582,6 +588,74 @@ describe('PATCH /api/v1/companies/:companyId/invoices/:id', () => {
     expect(body.meta.warnings).toBeUndefined()
     // No items were touched.
     expect(captures.filter((c) => c.table === 'invoice_items')).toEqual([])
+  })
+
+  describe('a foreign draft saved without its items', () => {
+    // Dated Christmas Eve, which has no rate, so at the 23rd's. The 21st has its own.
+    const EURO_DRAFT = {
+      ...DRAFT_INVOICE,
+      currency: 'EUR',
+      invoice_date: '2026-12-24',
+      exchange_rate: 11.2235,
+      exchange_rate_date: '2026-12-23',
+      subtotal_sek: 112235,
+      vat_amount_sek: 28058.75,
+      total_sek: 140293.75,
+    }
+    const ofThe21st = { exchange_rate: 11.2465, exchange_rate_date: '2026-12-21', subtotal_sek: 112465, vat_amount_sek: 28116.25, total_sek: 140581.25 }
+
+    async function save(body: Record<string, unknown>, found: Record<string, unknown> | null, opts: { dryRun?: boolean } = {}) {
+      mockFetchExchangeRate.mockResolvedValueOnce(found)
+      const captures: Capture[] = []
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase(
+          {
+            company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+            invoices: [
+              { data: EURO_DRAFT, error: null }, // pre-flight
+              { data: { ...EURO_DRAFT, ...body }, error: null }, // update
+              { data: [{ id: INVOICE_ID }], error: null }, // the rate
+            ],
+          },
+          captures,
+        ),
+      )
+      const res = await patchInvoice(makePatchRequest(body, opts), detailParams(COMPANY_ID, INVOICE_ID))
+      expect(res.status).toBe(200)
+      return { body: await res.json(), written: captures.filter((c) => c.table === 'invoices').map((c) => c.payload) }
+    }
+
+    const moved = { invoice_date: '2026-12-21' }
+    const itsRate = { currency: 'EUR', rate: 11.2465, date: '2026-12-21' }
+
+    it('takes the rate of the day it was moved to', async () => {
+      const { body, written } = await save(moved, itsRate)
+
+      expect((mockFetchExchangeRate.mock.calls[0]![1] as Date).toISOString().slice(0, 10)).toBe('2026-12-21')
+      expect(written).toEqual([expect.objectContaining({ invoice_date: '2026-12-21' }), ofThe21st])
+      expect(body.data).toMatchObject(ofThe21st)
+    })
+
+    it('loses the rate of its old day when none can be read for the new one', async () => {
+      const none = { exchange_rate: null, exchange_rate_date: null, subtotal_sek: null, vat_amount_sek: null, total_sek: null }
+
+      expect((await save(moved, null)).written[1]).toEqual(none)
+      expect((await save(moved, null, { dryRun: true })).body.data.preview).toMatchObject(none)
+    })
+
+    it('keeps its rate when only a note changed and none can be read', async () => {
+      const { body, written } = await save({ notes: 'Tack' }, null)
+
+      expect(written).toHaveLength(1)
+      expect(body.data).toMatchObject({ exchange_rate: 11.2235, exchange_rate_date: '2026-12-23' })
+    })
+
+    it('previews it in a dry run, which stores nothing', async () => {
+      const { body, written } = await save(moved, itsRate, { dryRun: true })
+
+      expect(body.data.preview).toMatchObject({ invoice_date: '2026-12-21', ...ofThe21st })
+      expect(written).toEqual([])
+    })
   })
 
   it('sets and clears the invoice QR mode as a header field', async () => {
@@ -1272,5 +1346,159 @@ describe('PATCH /api/v1/companies/:companyId/invoices/:id: per-invoice VAT treat
       vat_rate: number
     }>
     expect(itemInsert[0].vat_rate).toBe(0)
+  })
+})
+
+describe('/api/v1/companies/:companyId/invoices/:id: buyers who share the skattereduktion', () => {
+  const buyer = (id: string, name: string, number: string, share_bp: number) => ({
+    id,
+    name,
+    personnummer_encrypted: encryptPersonnummer(number),
+    personnummer_last4: number.slice(-4),
+    share_bp,
+  })
+  const BUYERS = [
+    buyer('11111111-1111-4111-8111-111111111111', 'Kim', '199001012385', 6000),
+    buyer('22222222-2222-4222-8222-222222222222', 'Alex', '199604102393', 4000),
+  ]
+  const shown = [
+    expect.objectContaining({ name: 'Kim', personnummer_last4: '2385', share_percent: 60 }),
+    expect.objectContaining({ name: 'Alex', personnummer_last4: '2393', share_percent: 40 }),
+  ]
+  const member = { data: { company_id: COMPANY_ID, role: 'owner' }, error: null }
+
+  it('GET answers them with their kronor, and leaves the field out for one buyer', async () => {
+    mockValidate.mockResolvedValue({
+      userId: USER_ID,
+      companyId: COMPANY_ID,
+      apiKeyId: 'ak_1',
+      apiKeyName: 'CI key',
+      scopes: ['invoices:read'],
+      mode: 'live',
+    })
+    const row = { ...DRAFT_INVOICE, deduction_total: 3750, deduction_personnummer_last4: null, ore_rounding: false }
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase({
+        company_members: member,
+        invoices: [{ data: row, error: null }, { data: { deduction_buyers: BUYERS }, error: null }],
+        invoice_items: {
+          data: [{ line_type: 'product', deduction_type: 'rot', work_type: 'BYGG', line_total: 10000, vat_amount: 2500, deduction_amount: 3750 }],
+          error: null,
+        },
+      }),
+    )
+    const res = await getInvoice(makeGetRequest(), detailParams(COMPANY_ID, INVOICE_ID))
+    const text = await res.text()
+    expect(res.status).toBe(200)
+    expect(JSON.parse(text).data.deduction_buyers).toEqual(shown)
+    expect(JSON.parse(text).data.deduction_buyers.map((b: { amount: number }) => b.amount)).toEqual([2250, 1500])
+    expect(text).not.toContain('encrypted')
+
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase({
+        company_members: member,
+        invoices: { data: { ...row, deduction_personnummer_last4: '2385' }, error: null },
+      }),
+    )
+    const single = await getInvoice(makeGetRequest(), detailParams(COMPANY_ID, INVOICE_ID))
+    expect((await single.json()).data).not.toHaveProperty('deduction_buyers')
+  })
+
+  it('PATCH keeps them when the lines change, split on the new lines', async () => {
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase({
+        company_members: member,
+        invoices: [
+          { data: DRAFT_INVOICE, error: null },
+          { data: { ...INTERNAL_COLUMNS, deduction_total: 3750 }, error: null },
+          { data: { deduction_buyers: BUYERS }, error: null },
+        ],
+        customers: { data: { id: CUSTOMER_ID, customer_type: 'individual', country: 'SE', personal_number: null }, error: null },
+        company_settings: { data: { vat_registered: true }, error: null },
+      }),
+    )
+    const res = await patchInvoice(
+      makePatchRequest(
+        {
+          items: [
+            { description: 'Takarbete', quantity: 5, unit: 'tim', unit_price: 1000, vat_rate: 25, deduction_type: 'rot', labor_hours: 5, work_type: 'BYGG', housing_designation: 'Almgren 1:23' },
+          ],
+        },
+        { dryRun: true },
+      ),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+    const text = await res.text()
+    expect(res.status).toBe(200)
+    const { preview } = JSON.parse(text).data
+    expect(preview.deduction_buyers).toEqual(shown)
+    expect(preview.deduction_buyers.map((b: { amount: number }) => b.amount)).toEqual([1125, 750])
+    expect(text).not.toContain('encrypted')
+  })
+})
+
+describe('/api/v1/companies/:companyId/invoices/:id: a lower ROT than the lines give', () => {
+  const ROW = {
+    line_type: 'product',
+    description: 'Takarbete',
+    quantity: 10,
+    unit: 'tim',
+    unit_price: 1000,
+    line_total: 10000,
+    vat_rate: 25,
+    vat_amount: 2500,
+    deduction_type: 'rot',
+    deduction_amount: 1200,
+    labor_hours: 10,
+    work_type: 'BYGG',
+    housing_designation: 'Almgren 1:23',
+  }
+  const { line_type: _type, line_total: _net, vat_amount: _vat, deduction_amount: _own, ...ITEM } = ROW
+
+  /** Dry-runs `body` on a draft whose one ROT line carries 1 200 kr of its 3 750. */
+  async function patchDraft(body: unknown) {
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        invoices: [
+          { data: DRAFT_INVOICE, error: null },
+          {
+            data: {
+              ...INTERNAL_COLUMNS,
+              deduction_total: 1200,
+              deduction_personnummer_encrypted: encryptPersonnummer('199001012385'),
+              deduction_personnummer_last4: '2385',
+            },
+            error: null,
+          },
+          { data: { deduction_own_amount: 1200 }, error: null },
+        ],
+        invoice_items: { data: [ROW], error: null },
+        customers: { data: { id: CUSTOMER_ID, customer_type: 'individual', country: 'SE', personal_number: null }, error: null },
+        company_settings: { data: { vat_registered: true }, error: null },
+      }),
+    )
+    const res = await patchInvoice(makePatchRequest(body, { dryRun: true }), detailParams(COMPANY_ID, INVOICE_ID))
+    return { status: res.status, body: await res.json() }
+  }
+
+  it('is set on its own: the draft keeps its lines', async () => {
+    const { status, body } = await patchDraft({ deduction_amount: 900 })
+    expect(status).toBe(200)
+    expect(body.data.preview).toMatchObject({ deduction_total: 900, total: 12500 })
+  })
+
+  it('is kept when only the lines change, and null is the full deduction', async () => {
+    const kept = await patchDraft({ items: [{ ...ITEM, quantity: 5 }] })
+    expect(kept.body.data.preview).toMatchObject({ deduction_total: 1200, total: 6250 })
+    const full = await patchDraft({ deduction_amount: null })
+    expect(full.body.data.preview.deduction_total).toBe(3750)
+  })
+
+  it('returns 400 when the new lines give less, and for an amount that is not whole kronor', async () => {
+    const { status, body } = await patchDraft({ items: [{ ...ITEM, quantity: 1 }] })
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('INVOICE_CREATE_ROT_RUT_VALIDATION')
+    expect((await patchDraft({ deduction_amount: 0 })).body.error.code).toBe('VALIDATION_ERROR')
   })
 })

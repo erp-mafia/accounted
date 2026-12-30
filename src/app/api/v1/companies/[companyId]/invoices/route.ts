@@ -25,7 +25,7 @@ import {
   parseUpdatedSince,
   UpdatedSinceQueryShape,
 } from '@/lib/api/v1/pagination'
-import { parseExpand, expandQueryShape } from '@/lib/api/v1/expand'
+import { defineExpand, parseExpand } from '@/lib/api/v1/expand'
 import { registerEndpoint, listEnvelope, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1, type ApiV1Context } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1InvoicerRouteRefusal, v1ValidationError } from '@/lib/api/v1/errors'
@@ -33,8 +33,14 @@ import { readV1JsonBody } from '@/lib/api/v1/body'
 import { CreateInvoiceSchema, SelfBilledExternalInvoiceNumberSchema } from '@/lib/api/schemas'
 import { scopeSatisfied } from '@/lib/auth/scope-catalog'
 import { roleAllowsApiInput } from '@/lib/auth/invoicer-role'
-import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS } from '@/lib/api/v1/invoice-columns'
+import {
+  DeductionBuyersResponse,
+  INVOICE_FULL_COLUMNS,
+  INVOICE_ITEM_FULL_COLUMNS,
+  InvoiceItemSchema,
+} from '@/lib/api/v1/invoice-columns'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
+import { apiDeductionBuyers, withoutSealedNumbers } from '@/lib/invoices/deduction-buyers-stored'
 import { yourReferenceForNewInvoice } from '@/lib/customers/invoice-reference'
 import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { invoiceMarkingForNewInvoice } from '@/lib/customers/invoice-marking'
@@ -168,10 +174,6 @@ const InvoiceSummary = z.object({
   updated_at: z.string(),
 })
 
-const InvoicesListResponse = listEnvelope(InvoiceSummary)
-
-const ALLOWED_EXPAND = ['customer', 'items'] as const
-
 // Explicit projection: excludes user_id, company_id, and SEK-conversion
 // fields not in the summary schema. Schema migrations adding columns must
 // update this list before the field becomes visible on the public API.
@@ -190,10 +192,43 @@ const INVOICE_SUMMARY_COLUMNS =
 const CUSTOMER_NAME_ONLY_COLUMNS = 'id, name'
 const CUSTOMER_LIST_CONTEXT_COLUMNS = 'id, name, customer_type, email, country, archived_at'
 
+const CustomerInList = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  customer_type: z.string().describe('individual, swedish_business, eu_business or non_eu_business.'),
+  email: z.string().nullable(),
+  country: z.string().nullable(),
+  archived_at: z.string().nullable().describe('Null while the customer is active.'),
+})
+
 // Invoice items projection: excludes invoice_id (redundant) and internal
 // linkage fields not in the documented response shape.
 const INVOICE_ITEM_COLUMNS =
   'id, sort_order, description, quantity, unit, unit_price, line_total, vat_rate, vat_amount, created_at'
+
+const InvoiceItemInList = InvoiceItemSchema.pick({
+  id: true,
+  sort_order: true,
+  description: true,
+  quantity: true,
+  unit: true,
+  unit_price: true,
+  line_total: true,
+  vat_rate: true,
+  vat_amount: true,
+  created_at: true,
+})
+
+const EXPAND = defineExpand({
+  customer: CustomerInList.describe(
+    'The main fields of the customer card as it is now: GET /customers/{id} has all of it. Left out when the invoice has no customer card.',
+  ),
+  items: z
+    .array(InvoiceItemInList)
+    .describe('The rows of the invoice, in no set order: sort by sort_order. GET /invoices/{id}?expand=items has more fields per row.'),
+})
+
+const InvoicesListResponse = listEnvelope(InvoiceSummary.extend(EXPAND.response))
 
 // List filters. Currency is strict ISO-4217 (3 uppercase letters): accepting
 // arbitrary 3-8 char strings would pass through to the DB filter without
@@ -235,7 +270,7 @@ const ListFilters = z.object({
 const ListQuery = ListFilters.extend({
   ...PaginationQueryShape,
   ...UpdatedSinceQueryShape,
-  ...expandQueryShape(ALLOWED_EXPAND),
+  ...EXPAND.query,
 })
 
 registerEndpoint({
@@ -244,7 +279,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/invoices',
   summary: 'List invoices for a company.',
   description:
-    'Cursor-paginated invoice list ordered by created_at DESC, id ASC (newest-registered first; the `invoice_date` column is the business date and is filterable via ?date_from / ?date_to but is not the sort key). Includes the customer name inline; pass ?expand=customer for the full customer record, ?expand=items for line items.',
+    'Cursor-paginated invoice list ordered by created_at DESC, id ASC (newest-registered first; the `invoice_date` column is the business date and is filterable via ?date_from / ?date_to but is not the sort key). Includes the customer name inline; pass ?expand=customer for the main fields of the customer card, ?expand=items for line items.',
   useWhen:
     'You need to enumerate invoices for a company: for AR reporting, payment matching, or building an invoice dashboard.',
   doNotUseFor:
@@ -315,7 +350,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
     if (!since.ok) return v1ValidationError(ctx, since.error)
 
     // Validate ?expand against the allowlist; reject unknown values clearly.
-    const expandResult = parseExpand(url, ALLOWED_EXPAND)
+    const expandResult = parseExpand(url, EXPAND.keys)
     if (!expandResult.ok) {
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,
@@ -344,14 +379,15 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
 
     // Build the select clause. customer is always joined for the inline
     // customer_name; ?expand=customer upgrades it from a name-only shape to
-    // the full record. ?expand=items pulls line items.
+    // the contact summary. ?expand=items pulls line items.
     const customerSelect = expand.has('customer')
       ? `customer:customers(${CUSTOMER_LIST_CONTEXT_COLUMNS})`
       : `customer:customers(${CUSTOMER_NAME_ONLY_COLUMNS})`
     const itemsSelect = expand.has('items') ? `, items:invoice_items(${INVOICE_ITEM_COLUMNS})` : ''
-    // credited_invoice_id is read by the overdue rule, and with ore_rounding
-    // and deduction_total by amount_to_pay; none of the three is returned.
-    const selectClause = `${INVOICE_SUMMARY_COLUMNS}, credited_invoice_id, ore_rounding, deduction_total, ${customerSelect}${itemsSelect}`
+    // credited_invoice_id is read by the overdue rule, and with ore_rounding,
+    // credited_ore_rounding and deduction_total by amount_to_pay; none of the
+    // four is returned.
+    const selectClause = `${INVOICE_SUMMARY_COLUMNS}, credited_invoice_id, ore_rounding, credited_ore_rounding, deduction_total, ${customerSelect}${itemsSelect}`
 
     // Sort by (created_at DESC, id ASC). created_at is the stable cursor
     // anchor: it's a real timestamp (passes ISO-8601 validation in
@@ -530,6 +566,7 @@ const InvoiceCreated = z.object({
   amount_to_pay: z.number(),
   ore_rounding_amount: z.number(),
   remaining_amount: z.number(),
+  deduction_buyers: DeductionBuyersResponse.optional(),
   created_at: z.string(),
 })
 
@@ -539,7 +576,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/invoices',
   summary: 'Create a draft invoice, proforma, or delivery note.',
   description:
-    'Creates an invoice in draft status. The F-series invoice_number is allocated atomically on the first send action (PR-B-2b). Per-item VAT rates are validated against the customer\'s allowed rates (mixed-rate invoices supported). Non-SEK invoices are converted to SEK at the Riksbanken exchange rate fetched at create time. An invoice can state its own VAT treatment (vat_treatment, delivery_country for goods shipped abroad: export ruta 36, intra-EU supply ruta 35; reverse_charge_domestic for construction services, ruta 41; outside_scope for a räntefaktura\'s dröjsmålsränta, no ruta) instead of the customer\'s, validated against the legal preconditions, or be made under the company\'s VAT registration in another country (vat_registration_id). Supports skattereduktion lines (items[].deduction_type = "rot"|"rut"|"gron_teknik" with invoice-level deduction_personnummer + deduction_housing_designation, or deduction_apartment_number + deduction_brf_org_number for bostadsrätt), article linkage (items[].article_id + optional revenue_account override from the artikelregister), and project/cost-centre tagging (default_dimensions / items[].dimensions). Idempotent (mandatory Idempotency-Key). Dry-runnable: the preview returns the validated would-be invoice + items with computed totals; no journal entry is involved at draft stage (posting happens on :send). Set is_self_billed=true (with external_invoice_number + received_date) to instead register a received self-billing invoice (mottagen självfaktura, ML 17 kap 15§): a sale booked immediately with the counterparty\'s number, not a draft.',
+    'Creates an invoice in draft status. The F-series invoice_number is allocated atomically on the first send action (PR-B-2b). Per-item VAT rates are validated against the customer\'s allowed rates (mixed-rate invoices supported). Non-SEK invoices are converted to SEK at the Riksbanken exchange rate fetched at create time and read again when :send issues the invoice. An invoice can state its own VAT treatment (vat_treatment, delivery_country for goods shipped abroad: export ruta 36, intra-EU supply ruta 35; reverse_charge_domestic for construction services, ruta 41; outside_scope for a räntefaktura\'s dröjsmålsränta, no ruta) instead of the customer\'s, validated against the legal preconditions, or be made under the company\'s VAT registration in another country (vat_registration_id). Supports skattereduktion lines (items[].deduction_type = "rot"|"rut"|"gron_teknik" with invoice-level deduction_personnummer + deduction_housing_designation, or deduction_apartment_number + deduction_brf_org_number for bostadsrätt), article linkage (items[].article_id + optional revenue_account override from the artikelregister), and project/cost-centre tagging (default_dimensions / items[].dimensions). Idempotent (mandatory Idempotency-Key). Dry-runnable: the preview returns the validated would-be invoice + items with computed totals; no journal entry is involved at draft stage (posting happens on :send). Set is_self_billed=true (with external_invoice_number + received_date) to instead register a received self-billing invoice (mottagen självfaktura, ML 17 kap 15§): a sale booked immediately with the counterparty\'s number, not a draft.',
   useWhen:
     'You need to issue a new invoice, proforma, or delivery note. Use dry-run first to confirm VAT calculations and currency conversion before committing.',
   doNotUseFor:
@@ -547,7 +584,7 @@ registerEndpoint({
   pitfalls: [
     'Idempotency-Key is mandatory; calls without it return 400.',
     'For mixed-rate invoices, set vat_rate per item explicitly. Items where vat_rate is omitted use the customer\'s default rate from getVatRules(), except for a customer with services_supplied_abroad: there only a service line takes the 0 % default, and a line of a goods article (type vara) or a ROT, RUT or grön teknik line takes the domestic 25 %.',
-    'Non-SEK currencies require an active Riksbanken exchange-rate fetch. Failure is non-fatal: the invoice is created with null SEK fields and the agent can recompute later.',
+    'Non-SEK currencies take Riksbanken\'s rate for the delivery date, else the invoice date. A day up to a week ahead takes the latest known rate. When there is none the invoice is still created, with null SEK fields, and :send and :mark-sent read one. :mark-sent keeps a rate the draft holds, since the customer may already have the invoice.',
     'invoice_number is null on creation. The number is allocated atomically when the invoice transitions out of draft. Counting on a specific number at create time is a bug.',
     'document_type=\'delivery_note\' produces no VAT and a different number sequence (D-series). Most use cases want the default document_type=\'invoice\'.',
     'document_type=\'quote\' (offert) requires valid_until (YYYY-MM-DD, the expiry; due_date mirrors it). A quote is numbered OF-nnn from its own series at create, starts as quote_status=\'open\', never posts a journal entry, never emits invoice.created and cannot be sent-and-booked or paid: record the customer decision with POST /invoices/{id}/quote-status and convert an accepted quote to an invoice in the dashboard.',
@@ -555,7 +592,9 @@ registerEndpoint({
     'A self-billed sale books VAT per rate as the customer\'s document does: on the summed base of each rate, or the figure in vat_breakdown (percent rates, [{ vat_rate: 25, vat_amount: 1967.2 }]) when it lies within half an öre per line of that; else 400 VAT_BREAKDOWN_MISMATCH. vat_breakdown without is_self_billed returns 400 VALIDATION_ERROR.',
     'A key whose membership in the company has the Invoicing role (invoicer) cannot register a self-billed sale: is_self_billed returns 403 FORBIDDEN (details.code INVOICER_ROUTE_NOT_ALLOWED) before anything is read, as in the dashboard.',
     'Project/cost-center tagging: pass default_dimensions ({"6":"P001"} = project, {"1":"KS01"} = kostnadsställe) for the whole invoice and/or items[].dimensions per line (per-line wins per key). Tags are stored on the draft and applied to the journal entry lines when the invoice is sent. When the company has the dimension registry enabled, unknown or archived codes are rejected at :send with 400 DIMENSION_VALIDATION_FAILED — list valid codes via GET /dimensions.',
-    'ROT/RUT: set items[].deduction_type ("rot"|"rut") on labor lines plus labor_hours and work_type (Skatteverket arbetstypskod). The invoice must carry a personnummer AND housing info: deduction_housing_designation (fastighetsbeteckning) for småhus, or deduction_apartment_number + deduction_brf_org_number for bostadsrätt. Without deduction_personnummer, the personnummer on the customer card is used when the customer is an individual and the card holds a valid one; the response shows its last four digits (deduction_personnummer_last4) as for one you send, and the invoice PDF prints it as on every ROT/RUT invoice (birth date shown, last four digits hidden). deduction_amount is computed server-side and cannot be set by the caller; the response exposes deduction_total and remaining_amount = total - deduction_total (Skatteverket pays the rest via 1513). Validation failures return 400 INVOICE_CREATE_ROT_RUT_VALIDATION, as does a deduction line on a quote, proforma or delivery note (a skattereduktion exists on an invoice only).',
+    'ROT/RUT: set items[].deduction_type ("rot"|"rut") on labor lines plus labor_hours and work_type (Skatteverket arbetstypskod). The invoice must carry a personnummer AND housing info: deduction_housing_designation (fastighetsbeteckning) for småhus, or deduction_apartment_number + deduction_brf_org_number for bostadsrätt. Without deduction_personnummer, the personnummer on the customer card is used when the customer is an individual and the card holds a valid one; the response shows its last four digits (deduction_personnummer_last4) as for one you send, and the invoice PDF prints it as on every ROT/RUT invoice (birth date shown, last four digits hidden). The deduction is computed server-side: each line gets the full 30 % (ROT) or 50 % (RUT) unless you send deduction_amount (see below); the response exposes deduction_total and remaining_amount = total - deduction_total (Skatteverket pays the rest via 1513). Validation failures return 400 INVOICE_CREATE_ROT_RUT_VALIDATION, as does a deduction line on a quote, proforma or delivery note (a skattereduktion exists on an invoice only).',
+    'A lower ROT or RUT than the lines give: send the invoice-level deduction_amount in whole kronor, e.g. 12000 when the buyer has only that much of the year\'s ceiling left. The lines, the prices and the VAT stay as they are, the customer pays the rest, and the begäran om utbetalning asks for that amount. It is spread over the deduction lines in proportion (items[].deduction_amount in the response), never higher than they give together. SEK invoices whose deduction lines are all ROT or all RUT only, not grön teknik; anything else returns 400 INVOICE_CREATE_ROT_RUT_VALIDATION. Omit it, or send null, for the full deduction.',
+    'Several buyers who share the skattereduktion (ROT, RUT or grön teknik): send deduction_buyers, two to ten of { name, personnummer, share_percent }, in place of deduction_personnummer. share_percent has at most two decimals and totals 100; leave it out on every buyer to share equally. A buyer with the customer\'s name may leave out personnummer when the customer card has it. SEK invoices only. The invoice prints each buyer with their part in whole kronor, and the begäran om utbetalning has one ärende per buyer. The response shows deduction_buyers with id, name, personnummer_last4, share_percent and amount. A buyer who would get 0 kr, shares that do not total 100 and a repeated personnummer return 400 INVOICE_CREATE_ROT_RUT_VALIDATION.',
     'Grön teknik: items[].deduction_type "gron_teknik" on the labor AND material lines of the installation, work_type INSTALLATION_SOLCELLER (15 %), INSTALLATION_LAGRING or INSTALLATION_LADDPUNKT (50 %) of the line total incl. VAT. Put labor and material on lines of their own (the invoice must show the cost of labor and of material); travel, freight, machinery, projektering and rented material stay on lines without a deduction. At a fixed price (totalentreprenad) Skatteverket counts labor and material as 97 % of the price: flag a line with 97 % of it and leave 3 % on an unflagged line. Selling material only gives no reduction. labor_hours (the hours actually worked, also at a fixed price) are required on at least one line per installation type, not on every line. Personnummer and housing info are required as for ROT. The yearly ceiling is 50 000 kr per person, separate from ROT/RUT (a warning, never an error). A grön teknik line cannot share an invoice with ROT/RUT lines (400 INVOICE_CREATE_ROT_RUT_VALIDATION). The payout file comes from POST /api/rot-rut/payout-file with deduction_type gron_teknik, uploaded in Skatteverket\'s e-tjänst for grön teknik.',
     'Articles: pass items[].article_id (from the artikelregister, GET /articles) to link a line to a catalog article; price/description are still taken from the request body (the API never auto-fills from the article: send the values you want on the invoice). items[].revenue_account is the legacy wire name for an optional BAS class 1-3 posting-account override and is validated against the chart of accounts.',
     'Per-invoice VAT treatment (vat_treatment + delivery_country): the customer decides by default; an invoice can state its own supply instead. delivery_country is the ISO code of the country the GOODS are transported to, and setting it makes the invoice a supply of goods. vat_treatment export + delivery_country outside the EU (e.g. a Swedish buyer, goods shipped to NO) = export of goods: 0 %, revenue 3105, moms_ruta 36, notice "Export, undantagen från skatteplikt, ML 10 kap. 64 §". vat_treatment reverse_charge + delivery_country in another EU member state = intra-EU supply of goods: 0 %, revenue 3108, moms_ruta 35, periodisk sammanställning, notice citing Article 138 / ML 10 kap. 42 §; it needs the customer\'s vat_number to be its VIES-validated number from a member state other than Sweden (a Swedish buyer qualifies when its card carries its number from that state; its SE number does not, and a per-invoice buyer VAT number is not supported yet). vat_treatment standard = Swedish VAT at the line rates, always allowed (e.g. no export evidence, or a consumer in another member state under the distance-sales threshold). Without delivery_country, export / reverse_charge are the services treatments (3305 ruta 40, notice "Tjänst tillhandahållen utomlands, ej svensk moms, ML 6 kap. 33 §" / 3308 ruta 39) and only accepted where the customer already gets them. delivery_country alone implies the treatment (SE = standard, EU = reverse_charge, elsewhere = export). Use XI for Northern Ireland. A goods treatment allows only 0 % on its priced lines (omit vat_rate); invoice a Swedish-VAT supply separately. Refusals are 400 INVOICE_VAT_TREATMENT_DELIVERY_COUNTRY_REQUIRED, _DELIVERY_COUNTRY_MISMATCH, _BUYER_VAT_NUMBER_REQUIRED (details.reason) and _NOT_VAT_REGISTERED: the invoice never gets 0 % without the facts. The dry run returns vat_treatment, moms_ruta, reverse_charge_text, vat_treatment_override and delivery_country: check them before sending. vat_treatment reverse_charge_domestic = omvänd betalningsskyldighet for construction services (ML 16 kap. 13 §: the buyer is a construction business and the supply a construction service, which only the seller can state): 0 %, revenue 3231, moms_ruta 41, notice "Omvänd betalningsskyldighet, byggtjänster, ML 16 kap. 13 §", the buyer\'s VAT number printed. It needs customer_type swedish_business and a Swedish vat_number (SE + 12 digits) on the customer, takes no delivery_country and allows only 0 % lines; refusals are 400 INVOICE_VAT_TREATMENT_DOMESTIC_BUYER_REQUIRED (details.reason: private_person, not_swedish_business, missing, not_swedish_vat_number) and _DELIVERY_COUNTRY_MISMATCH. vat_treatment outside_scope = no Swedish VAT and no ruta, for an amount that is not a supply: today the dröjsmålsränta of a räntefaktura (compensation for a late payment, ML 8 kap. 2-3 §§). Every priced line is 0 % with revenue_account on an interest-income account (825x, 826x, 831x or 836x, e.g. 8313), no delivery_country, notice "Utanför svensk mervärdesskatt: ingen omsättning i Sverige"; refusals are 400 INVOICE_VAT_TREATMENT_OUTSIDE_SCOPE_LINE (details.rows) and _DELIVERY_COUNTRY_MISMATCH. The Dröjsmålsränta page in the app makes such drafts from GET /invoices/late-payment-interest and marks the charged invoices; a draft made here does not.',
@@ -645,6 +684,19 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
           issues: [{
             field: 'vat_registration_id',
             message: 'A received self-billing invoice cannot be registered under a VAT registration in another country. Nothing was booked.',
+          }],
+        },
+      })
+    }
+
+    // A received self-billing invoice carries no skattereduktion.
+    if (input.is_self_billed && input.deduction_amount != null) {
+      return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
+        requestId: ctx.requestId,
+        details: {
+          issues: [{
+            field: 'deduction_amount',
+            message: 'deduction_amount is not accepted with is_self_billed: true. Nothing was booked.',
           }],
         },
       })
@@ -767,7 +819,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     // so dropping a column from this string no longer compiles.
     const { data: customer, error: customerErr } = await ctx.supabase
       .from('customers')
-      .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad, invoice_reference, invoice_marking')
+      .select('id, name, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad, invoice_reference, invoice_marking')
       .eq('company_id', ctx.companyId!)
       .eq('id', input.customer_id)
       .maybeSingle()
@@ -854,7 +906,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     if (ctx.dryRun) {
       // Never echo the encrypted personnummer blob in a preview; last4 is
       // the display-safe representation the response columns expose too.
-      const { deduction_personnummer_encrypted: _omit, ...previewFields } = invoiceFields
+      const previewFields = withoutSealedNumbers(invoiceFields, itemRows)
       return dryRunPreview(
         {
           // Would-be invoice row.
@@ -1012,7 +1064,13 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     const [response] = await withAmountToPay(ctx.supabase, ctx.companyId!, [
       (complete ?? invoice) as unknown as AmountToPayRow,
     ])
-    return created(response, { requestId: ctx.requestId, warnings: build.warnings })
+    // The response columns never name the stored buyers: they are shown from
+    // what was just written, without the sealed numbers.
+    const buyers = apiDeductionBuyers(invoiceFields, itemRows)
+    return created(buyers ? { ...response, deduction_buyers: buyers } : response, {
+      requestId: ctx.requestId,
+      warnings: build.warnings,
+    })
   },
   { requireIdempotencyKey: true },
 )

@@ -996,7 +996,7 @@ describe('currency-revaluation', () => {
       )
 
       expect(refused).toBeInstanceOf(CurrencyRevaluationAlreadyExistsError)
-      expect(getErrorMessage(refused)).toBe('En valutaomvärdering finns redan för denna period.')
+      expect(getErrorMessage(refused)).toBe('En valutaomvärdering finns redan för den här perioden.')
     })
 
     it('passes any other refusal of the posting on as it came', async () => {

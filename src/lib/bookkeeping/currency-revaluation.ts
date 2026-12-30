@@ -32,6 +32,7 @@ import {
   CurrencyRevaluationAlreadyExistsError,
   EntryAlreadyReversedError,
   MonthlyRevaluationHalfStandsError,
+  RevaluationDayNotOverError,
 } from '@/lib/bookkeeping/errors'
 import { voucherStornoBusinessEvent } from '@/lib/bookkeeping/ledger-business-events'
 import type {
@@ -45,7 +46,7 @@ import type {
   JournalEntry,
 } from '@/types'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
-import { todayIsoStockholm } from '@/lib/dates/iso'
+import { addDaysIso, hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
 
 export const FX_CLOSING_RATE_UNAVAILABLE = 'FX_CLOSING_RATE_UNAVAILABLE' as const
 
@@ -98,7 +99,10 @@ export interface CurrencyRevaluationPreviewWithExclusions extends CurrencyRevalu
    */
   unconvertedFx: UnconvertedFxItem[]
   unconvertedFxCount: number
-  /** Currencies with no Riksbanken observation for the closing date. */
+  /**
+   * Currencies with no Riksbanken rate of the closing date: none at all, or
+   * only an earlier day's while the closing date's own is still to come.
+   */
   missingClosingRates: MissingClosingRate[]
   /**
    * Foreign-currency cash accounts holding a balance that the valuation
@@ -449,7 +453,8 @@ export async function previewCurrencyRevaluation(
   const missingClosingRates: MissingClosingRate[] = []
   for (let i = 0; i < currencyList.length; i++) {
     const observed = fetched[i]
-    if (observed && Number.isFinite(observed.rate) && observed.rate > 0) {
+    // A provisional rate is another day's, never the closing date's.
+    if (observed && !observed.provisional && Number.isFinite(observed.rate) && observed.rate > 0) {
       rateMap.set(currencyList[i], observed.rate)
     } else {
       missingClosingRates.push({ currency: currencyList[i], date: closingDate })
@@ -1010,6 +1015,20 @@ async function monthEndRepairResultEffect(
 }
 
 /**
+ * A revaluation is booked only once the day it values is over in Sweden: the
+ * open items and the balances of the valutakonton are the day's closing ones
+ * (ÅRL 4 kap. 13 §), and until then a payment or an invoice changes them. The
+ * rate says nothing about that: the one 31 December takes is out on 30
+ * December. Asked by every door that books or stages one; the preview
+ * (previewCurrencyRevaluation) posts nothing and is not held to it.
+ */
+export function assertRevaluationDayOver(closingDate: string): void {
+  if (!hasEnded(closingDate, todayIsoStockholm())) {
+    throw new RevaluationDayNotOverError(closingDate, addDaysIso(closingDate, 1))
+  }
+}
+
+/**
  * Execute currency revaluation for a fiscal period.
  * Creates a journal entry with source_type 'currency_revaluation'.
  *
@@ -1045,6 +1064,7 @@ async function monthEndRepairResultEffect(
  * drawn and its draft cancelled.
  * Throws ClosingRateUnavailableError if any required balansdagen rate is
  * missing: this entry must never be computed from an estimated rate.
+ * Throws RevaluationDayNotOverError while the day valued is not over.
  */
 export async function executeCurrencyRevaluation(
   supabase: SupabaseClient,
@@ -1053,6 +1073,7 @@ export async function executeCurrencyRevaluation(
   fiscalPeriodId: string,
   userId?: string
 ): Promise<CurrencyRevaluationResultWithExclusions | null> {
+  assertRevaluationDayOver(closingDate)
   let preview: CurrencyRevaluationPreviewWithExclusions | undefined
   for (let attempt = 1; ; attempt += 1) {
     // Idempotency check: prevent double revaluation. The återföring of the

@@ -236,6 +236,31 @@ describe('splitSkattekontoRow', () => {
     expect(r).toMatchObject({ ok: false, code: 'LINK_RACE' })
     expect(unlinkMock).toHaveBeenCalledWith(supabase, COMPANY, ROW)
   })
+
+  const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+
+  it('a settlement that failed is thrown with its code once the row link is rolled back', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueFacts(enqueue)
+    enqueue({ error: timeout })
+    openLedger({ [A77]: 37, [A76]: -8 })
+
+    await expect(splitSkattekontoRow(supabase as never, COMPANY, USER, ROW, [A77, A76])).rejects.toMatchObject({ code: '57014' })
+    expect(unlinkMock).toHaveBeenCalledWith(supabase, COMPANY, ROW)
+  })
+
+  // Sent again, the pair would answer that the row is linked already.
+  it('says that the row stays on its first verifikat when the rollback failed too', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueFacts(enqueue)
+    enqueue({ error: timeout })
+    openLedger({ [A77]: 37, [A76]: -8 })
+    unlinkMock.mockRejectedValueOnce(new Error('fetch failed'))
+
+    const r = await splitSkattekontoRow(supabase as never, COMPANY, USER, ROW, [A77, A76])
+
+    expect(r).toMatchObject({ ok: false, code: 'ALREADY_LINKED', message: expect.stringContaining('Koppla från den') })
+  })
 })
 
 describe('releaseSkattekontoSettlementOf / undoSkattekontoSettlement', () => {

@@ -56,7 +56,8 @@ describe('POST /api/import/sie/append-plan', () => {
     vi.clearAllMocks()
     reset()
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase })
-    vi.mocked(planSIEAppend).mockResolvedValue(PLAN as never)
+    // The mappings a plan books by stay on the server: the wizard has its own.
+    vi.mocked(planSIEAppend).mockResolvedValue({ ...PLAN, mappings: MAPPINGS } as never)
   })
 
   it('returns 401 when unauthenticated', async () => {
@@ -115,6 +116,13 @@ describe('POST /api/import/sie/append-plan', () => {
     expect(mappings.map((m) => m.targetAccount)).toEqual(['1930', '3001'])
     // The series for a voucher without one reaches the plan as it reaches the job (crm#1751).
     expect(options).toEqual({ includePossibleDuplicates: true, voucherSeries: 'N', seriesMap: { K: 'A' } })
+  })
+
+  it.each([{ splitVouchersByMonth: true }, { splitVouchersByMonth: false }, {}])('plans with the answer given for rows dated in another month: %j', async (options) => {
+    const response = await POST(request({
+      file: new File([SIE], 'append.se'), mappings: JSON.stringify(MAPPINGS), options: JSON.stringify(options) }), emptyParams)
+    expect(response.status).toBe(200)
+    expect(vi.mocked(planSIEAppend).mock.calls[0][4]).toEqual(options)
   })
 
   it('suggests the mappings the import would use when none are sent', async () => {

@@ -174,8 +174,12 @@ import {
   deleteDocument,
   detectFileMagic,
   isArchivedForOwnJournalEntry,
+  resolveStoredMimeType,
+  validateDocumentMagicBytes,
   ALLOWED_DOCUMENT_TYPES,
 } from '@/lib/core/documents/document-service'
+import { receivedFileType } from '@/lib/core/documents/file-type'
+import { declaredDocumentType, extensionForType, typeFromFileName } from '@/lib/documents/upload-types'
 import {
   buildCopyIndexes,
   fetchFiscalPeriods,
@@ -561,13 +565,6 @@ function unreachableFrom(
   }
 }
 
-const EXTENSION_BY_TYPE: Record<string, string> = {
-  'application/pdf': 'pdf',
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-}
-
 /** Remove path/control characters while retaining a readable archive name. */
 function sanitizeProviderFileName(fileName: string): string {
   return (
@@ -587,9 +584,32 @@ function fiscalYearLabel(period: { period_start: string; period_end: string }): 
   return startYear === endYear ? startYear : `${startYear}/${endYear}`
 }
 
-function normalizedContentType(contentType: string | null): string | null {
-  const normalized = contentType?.split(';', 1)[0]?.trim().toLowerCase()
-  return normalized || null
+/**
+ * The type a file from the old system is archived under: what its content
+ * shows, else what it is called, of the types the archive takes and only when
+ * the content is of that type. Undefined for any other file, which the archive
+ * then stores as the container it is, or without a type. Only one that the old
+ * system calls a PDF or a picture and whose content shows nothing known keeps
+ * what it is called: the archive refuses it, and a later run asks for it again.
+ */
+function archivedTypeFor(attachment: ProviderAttachment, contentType: string | null, bytes: ArrayBuffer): string | undefined {
+  const holds = (type: string | null): type is string =>
+    type !== null && ALLOWED_DOCUMENT_TYPES.includes(type) && validateDocumentMagicBytes(bytes, type) === null
+
+  const label = attachment.declaredContentType ?? contentType
+  const received = receivedFileType(bytes, declaredDocumentType({ name: attachment.fileName, type: label }))
+  if (holds(received)) return received
+  // An Office file is also called a ZIP archive, or another Office type than
+  // it is: its name then says which one, and the container has to agree. Not
+  // for CSV, which is text without a signature: nothing would confirm the name.
+  const named = typeFromFileName(attachment.fileName)
+  if (named !== 'text/csv' && holds(named)) return named
+  // An error page can be answered in the place of a receipt. Stored, it would
+  // stand on the verifikat for good and the receipt never be fetched.
+  const called = receivedFileType(bytes, label)
+  const isPdfOrPicture = called === 'application/pdf' || called.startsWith('image/')
+  const showsNothing = resolveStoredMimeType(bytes, undefined) === null
+  return isPdfOrPicture && showsNothing && ALLOWED_DOCUMENT_TYPES.includes(called) ? called : undefined
 }
 
 /** Keep a provider filename when available, otherwise synthesize one. */
@@ -598,14 +618,14 @@ function fileNameFor(
   ref: NonNullable<ProviderAttachment['ref']>,
   contentType: string | null,
 ): string {
-  const ext = (contentType && EXTENSION_BY_TYPE[contentType]) || 'bin'
+  const ext = (contentType && extensionForType(contentType)) || '.bin'
   const providerName = attachment.fileName?.trim()
-  if (!providerName) return `${ref.series}${ref.number}.${ext}`
+  if (!providerName) return `${ref.series}${ref.number}${ext}`
 
   const sanitized = sanitizeProviderFileName(providerName)
   return !attachment.fileNameIsBaseName && /\.[A-Za-z0-9]+$/.test(sanitized)
     ? sanitized
-    : `${sanitized}.${ext}`
+    : `${sanitized}${ext}`
 }
 
 /**
@@ -2168,21 +2188,9 @@ export async function importProviderDocuments(
         return
       }
 
-      // Trust the bytes over provider metadata: APIs occasionally declare the
-      // wrong content type (a JPEG stored as image/png), which
-      // would fail magic validation. Sniff the real format first and fall
-      // back to the declared type only when no signature is recognised; if
-      // neither yields an allowed type, store without a declared type so
-      // uploadDocument skips magic validation rather than rejecting.
-      const declaredType = normalizedContentType(
-        attachment.declaredContentType ?? contentType,
-      )
-      const sniffedType = detectFileMagic(new Uint8Array(bytes))
-      const effectiveType =
-        sniffedType ??
-        (declaredType && ALLOWED_DOCUMENT_TYPES.includes(declaredType)
-          ? declaredType
-          : undefined)
+      // No file at all: an answer without content would stay on the verifikat for good.
+      if (bytes.byteLength === 0) throw new Error('PROVIDER_FILE_EMPTY')
+      const type = archivedTypeFor(attachment, contentType, bytes)
 
       // An SIE import in this company may hold the verifikat's year for a
       // moment, or the storage or the database be away for one
@@ -2195,9 +2203,9 @@ export async function importProviderDocuments(
           userId,
           companyId,
           {
-            name: fileNameFor(attachment, target, effectiveType ?? declaredType),
+            name: fileNameFor(attachment, target, resolveStoredMimeType(bytes, type)),
             buffer: bytes,
-            type: effectiveType,
+            type,
           },
           {
             upload_source: 'api',

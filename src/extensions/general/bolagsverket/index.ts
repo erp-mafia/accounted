@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { validatePersonnummer } from '@/lib/salary/personnummer-format'
 import type { Extension, ExtensionContext } from '@/lib/extensions/types'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { filingReleaseEnabled } from '@/lib/env/bolagsverket-filing-release'
 import { dbError } from '@/lib/errors/db-error'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createLogger } from '@/lib/logger'
@@ -11,6 +12,7 @@ import {
   BolagsverketApiError,
   configFromEnv,
   isBolagsverketEnvironment,
+  isFirewallRejection,
   bolagsverketErrorDetail,
 } from './lib/client'
 import { BolagsverketSubmissionError, MAX_HANDLING_BYTES } from './lib/submission-error'
@@ -85,11 +87,6 @@ type FilingContext = Pick<ExtensionContext, 'supabase' | 'companyId' | 'userId' 
 function environmentCeiling(): BolagsverketEnvironment {
   const raw = process.env.BOLAGSVERKET_ENV
   return isBolagsverketEnvironment(raw) ? raw : 'test'
-}
-
-/** Whether connected filing is released on this installation; also gates the validator alarm (arelle-validator/cron). */
-export function filingReleaseEnabled(): boolean {
-  return process.env.BOLAGSVERKET_FILING_ENABLED === 'true'
 }
 
 /**
@@ -203,6 +200,9 @@ function describeError(err: unknown): {
     return { code: err.code, reason: err.message, details: err.details }
   }
   if (err instanceof BolagsverketApiError) {
+    if (isFirewallRejection(err.body)) {
+      return { code: 'BOLAGSVERKET_CALL_BLOCKED', reason: err.message }
+    }
     return {
       code: 'BOLAGSVERKET_API_ERROR',
       reason: err.message,
@@ -215,6 +215,11 @@ function describeError(err: unknown): {
 }
 
 function apiErrorResponse(err: unknown, ctx: ExtensionContext): NextResponse {
+  // The envelope carries the message alone. What Bolagsverket answered, a
+  // firewall page's support ID included, is only in the log.
+  if (err instanceof BolagsverketApiError) {
+    ctx.log.warn('a call to Bolagsverket failed', { companyId: ctx.companyId, ...bolagsverketErrorDetail(err) })
+  }
   const { code, reason, status, details } = describeError(err)
   return errorResponseFromCode(code, ctx.log, {
     requestId: ctx.requestId,
@@ -431,7 +436,7 @@ const filingServices: BolagsverketFilingServices = {
       const result = await submitParsedArsredovisning(ctx, parsed.data)
       return { ok: true, data: publicSubmitResult(result) }
     } catch (err) {
-      servicesLog.error('bolagsverket submission failed', err)
+      servicesLog.error('bolagsverket submission failed', err, { companyId, ...bolagsverketErrorDetail(err) })
       return filingFailure(describeError(err))
     }
   },

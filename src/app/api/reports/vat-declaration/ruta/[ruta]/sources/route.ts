@@ -2,6 +2,8 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { NextResponse } from 'next/server'
 import {
   ACCOUNT_RUTA,
+  fetchAssetSalesOfPeriod,
+  fetchCustomerAdvancesOfPeriod,
   resolvePeriodDates,
   VAT_ACCOUNTS,
   VAT_SETTLEMENT_NET_ACCOUNTS,
@@ -188,6 +190,31 @@ export const GET = withRouteContext<{ params: Promise<{ ruta: string }> }>(
     debit: roundOre(Number(row.debit_amount) || 0),
     credit: roundOre(Number(row.credit_amount) || 0),
   }))
+
+  // A sold anläggningstillgång is in ruta 05 without an account of its own:
+  // the figure adds the underlag of its moms (fetchAssetSalesOfPeriod). The
+  // first page lists every sale of the period, in date order with its lines,
+  // also one dated after its last line: the panel reads that page only, and
+  // no account shows the amount. The later pages hold ledger lines alone. An
+  // advance from a customer is listed the same way (fetchCustomerAdvancesOfPeriod):
+  // its price waits on 242x, which no ruta reads by number.
+  if (rutaKey === 'ruta05' && !cursor) {
+    const assetSales = await fetchAssetSalesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts)
+    const { ofPeriod: advances } = await fetchCustomerAdvancesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts, assetSales)
+    for (const sale of [...assetSales, ...advances]) {
+      if (sale.underlag === 0) continue
+      lines.push({
+        journal_entry_id: sale.id,
+        voucher_number: sale.voucher_number,
+        voucher_series: sale.voucher_series || 'A',
+        date: sale.entry_date,
+        description: sale.description || '',
+        debit: Math.max(0, -sale.underlag),
+        credit: Math.max(0, sale.underlag),
+      })
+    }
+    lines.sort((a, b) => a.date.localeCompare(b.date) || a.voucher_number - b.voucher_number)
+  }
 
   let next_cursor: string | null = null
   if ((rows?.length ?? 0) > PAGE_LIMIT && pageRows.length > 0) {

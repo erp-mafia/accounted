@@ -50,7 +50,7 @@ vi.mock('@/lib/documents/inbox-extraction/extract-invoice-fields', async (import
   return { ...actual, extractInvoiceFields: mocks.extractInvoiceFields }
 })
 
-import { refuseBrokenPdf } from '../broken-pdf'
+import { refuseNoUnderlag } from '../document-upload-type'
 import { tools } from '../server'
 import { uploadCompanyNote } from '../tool-reach'
 import { toToolError } from '../tool-result'
@@ -297,7 +297,7 @@ describe('MCP model-free document upload tools', () => {
       // The inbox item created right after owns extraction; the
       // document-extraction extension must yield on the uploaded event.
       // Same bytes again land on the existing document (dedupeByContent).
-      { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseBrokenPdf },
+      { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseNoUnderlag },
     )
     expect(inboxInsert.insert).toHaveBeenCalledWith(
       expect.objectContaining({ id: uploadId, document_id: uploadId }),
@@ -354,7 +354,7 @@ describe('MCP model-free document upload tools', () => {
         'application/pdf',
         undefined,
         // 'none': the document-extraction extension stands down as well.
-        { extractionOwner: 'none', dedupeByContent: true, checkBytes: refuseBrokenPdf },
+        { extractionOwner: 'none', dedupeByContent: true, checkBytes: refuseNoUnderlag },
       )
       expect(inboxInserts).toEqual([])
       expect(mocks.extractInvoiceFields).not.toHaveBeenCalled()
@@ -456,7 +456,7 @@ describe('MCP model-free document upload tools', () => {
         'invoice.pdf',
         'application/pdf',
         undefined,
-        { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseBrokenPdf },
+        { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseNoUnderlag },
       )
       expect(result).toMatchObject({ document_id: uploadId, inbox_item_id: uploadId })
       expect(result).not.toHaveProperty('archive_only')
@@ -497,7 +497,7 @@ describe('MCP model-free document upload tools', () => {
       'invoice.pdf',
       'application/pdf',
       undefined,
-      { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseBrokenPdf },
+      { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseNoUnderlag },
     )
     expect(result).toMatchObject({ document_id: uploadId, inbox_item_id: uploadId })
     const schema = findTool('gnubok_complete_document_upload').inputSchema as { required: string[] }
@@ -730,6 +730,24 @@ describe('MCP model-free document upload tools', () => {
     expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({ source: 'upload', channel_context: { intake_source: 'mcp' } }))
     expect(result).toMatchObject({ document_id: uploadId, inbox_item_id: 'inbox-new', status: 'received' })
     expect(result).not.toHaveProperty('deduplicated')
+  })
+
+  it('the legacy inline upload archives and reads a photo called a PDF as the photo it is', async () => {
+    const photo = Buffer.from(receiptImage('jpeg'))
+    mocks.uploadDocument.mockResolvedValueOnce(makeDocumentAttachment({ id: uploadId, file_name: 'kvitto.pdf', mime_type: 'image/jpeg' }))
+    const insert = makeQueryBuilder({ data: { id: 'inbox-new', status: 'received' }, error: null })
+    const empty = makeQueryBuilder({ data: null, error: null })
+    const from = vi.fn((table: string) => (table === 'invoice_inbox_items' ? insert : empty))
+
+    await findTool('gnubok_upload_document').execute(
+      { file_name: 'kvitto.pdf', mime_type: 'application/pdf', file_content_base64: photo.toString('base64') },
+      companyId,
+      userId,
+      { from } as never,
+    )
+
+    expect(mocks.uploadDocument.mock.calls[0][3]).toMatchObject({ name: 'kvitto.pdf', type: 'image/jpeg' })
+    expect(mocks.extractInvoiceFields.mock.calls.map(([input]) => input.mimeType)).toEqual(['image/jpeg'])
   })
 
   it('the legacy inline upload refuses a PDF cut off on the way, archiving nothing', async () => {

@@ -18,6 +18,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { InvoiceExtractionResult } from '@/types'
 import { getAiService, readAiConfig, extractJsonObject } from '@/lib/ai'
 import { isLegalPersonOrgNumber, isValidOrgNumber, orgNumberKey, sameOrgNumber } from '@/lib/invariants/org-number'
+import { statedReference } from '@/lib/invariants/reference-number'
 import { personFieldPaths } from '@/lib/documents/person-corrections'
 import { ownSalesReading } from '@/lib/documents/inbox-kind'
 import { addressedToCompany, buyerNamedAsAnotherCompany } from '@/lib/inkorg/private-purchase'
@@ -130,6 +131,10 @@ const MerchantCategory = z
   .catch(null)
 const Legibility = z.enum(['good', 'partial', 'unreadable']).nullable().catch(null)
 
+// The buyer's order number and an article number as printed. What only says
+// that there is none ("-", "N/A", 0) is null (statedReference).
+const StatedNumber = z.string().nullable().transform(statedReference)
+
 export const ExtractionSchema = z.object({
   // All optional: raw model outputs cached before these fields existed must
   // still validate (same convention as servicePeriodStart/End below). These
@@ -193,6 +198,8 @@ export const ExtractionSchema = z.object({
     // the inbox finds the invoice to credit (issue #2980). A reference, not
     // an amount: .catch(null) so a malformed value never fails the parse.
     creditedInvoiceNumber: z.string().nullable().catch(null).optional(),
+    // The buyer's own purchase order number (BT-13), the same way.
+    purchaseOrderNumber: StatedNumber.catch(null).optional(),
   }),
   lineItems: z.array(
     z.object({
@@ -205,6 +212,9 @@ export const ExtractionSchema = z.object({
       // for reference; the strict Swedish allowlist applies later when the
       // user converts to a supplier invoice.
       vatRate: z.number().min(0).max(100).nullable(),
+      // The seller's article number (BT-155): an identifier, never an amount,
+      // so a malformed one never fails the parse. Optional like the above.
+      articleNumber: StatedNumber.catch(null).optional(),
       // accountSuggestion is forcibly null at parse time: we never
       // delegate BAS account assignment to an unvalidated AI output.
       // .transform coerces a hallucinated string to null without
@@ -446,10 +456,10 @@ export async function fetchOwnCompanyIdentity(
   }
 }
 
-/** The keys of an object schema that must be present but may be null. */
-function nullableKeysOf(schema: { shape: Record<string, z.core.$ZodType> }): string[] {
+/** The keys of an object schema that may be null: the ones that must be present, or the optional ones too. */
+function nullableKeysOf(schema: { shape: Record<string, z.core.$ZodType> }, which: 'required' | 'all' = 'required'): string[] {
   return Object.entries(schema.shape)
-    .filter(([, field]) => !z.safeParse(field, undefined).success && z.safeParse(field, null).success)
+    .filter(([, field]) => z.safeParse(field, null).success && (which === 'all' || !z.safeParse(field, undefined).success))
     .map(([key]) => key)
 }
 
@@ -485,10 +495,14 @@ function missingAsNull<Shape extends z.ZodRawShape>(schema: z.ZodObject<Shape>) 
   }, schema)
 }
 
-/** The parts of a reading the agent's door may leave keys out of, beside the lines. */
+/**
+ * The parts of a reading the agent's door may leave keys out of, beside the
+ * lines. An order number sent as a number is refused by name, as an article
+ * number is: the model's reading drops it, which here would be without a word.
+ */
 const AGENT_READING_PARTS = {
   supplier: ExtractionSchema.shape.supplier,
-  invoice: ExtractionSchema.shape.invoice,
+  invoice: ExtractionSchema.shape.invoice.extend({ purchaseOrderNumber: StatedNumber.optional() }),
   totals: ExtractionSchema.shape.totals,
 } as const
 
@@ -497,10 +511,12 @@ const AGENT_READING_PARTS = {
 // account; the regex enforces the class-4-7 range required for cost accounts.
 const AGENT_LINE_ITEM = z.object({
   description: z.string(),
+  itemDescription: z.string().nullable().optional(),
   quantity: z.number(),
   unitPrice: z.number().nullable(),
   lineTotal: z.number(),
   vatRate: z.number().min(0).max(100).nullable(),
+  articleNumber: StatedNumber.optional(),
   accountSuggestion: z.string().regex(/^[4-7]\d{3}$/).nullable(),
 })
 
@@ -513,11 +529,21 @@ export const AgentExtractionSchema = ExtractionSchema.omit({ lineItems: true }).
 })
 
 /**
+ * Whether a stored value says no more than null does, so that nothing is lost
+ * with it: an empty text, and a rounding or a prepayment of zero. A VAT, a
+ * rate or a price of zero says that there is none, which null does not.
+ */
+const ZERO_IS_NONE = new Set(['totals.roundingAmount', 'totals.prepaidAmount'])
+function saysNothing(path: string, value: unknown): boolean {
+  return value === null || value === undefined || value === '' || (value === 0 && ZERO_IS_NONE.has(path))
+}
+
+/**
  * The keys an agent's reading leaves out while the item's stored reading has
  * a value for them, as paths (`supplier.bankgiro`, `lineItems.0.unitPrice`).
- * The agent's reading replaces the stored one whole, so such a key would read
- * as null and wipe what an earlier reading found (a bankgiro, an OCR
- * reference, a due date, an account an agent chose for a line):
+ * The agent's reading replaces the stored one whole, so such a key would be
+ * lost, and with it what an earlier reading found (a bankgiro, an IBAN, an OCR
+ * reference, a due date, an order number, an account an agent chose for a line):
  * gnubok_set_inbox_extracted_data refuses it by name instead, and a key the
  * stored reading has no value for may be left out. Lines are compared place
  * by place when the agent sends as many as are stored; a different number is
@@ -532,16 +558,16 @@ export function agentReadingWipes(reading: unknown, stored: unknown): string[] {
     if (!isPlainObject(sent) || !isPlainObject(kept)) return
     for (const key of keys) {
       const at = `${path}.${key}`
-      if (sent[key] === undefined && kept[key] !== null && kept[key] !== undefined && !personHeld.has(at)) wipes.push(at)
+      if (sent[key] === undefined && !saysNothing(at, kept[key]) && !personHeld.has(at)) wipes.push(at)
     }
   }
   for (const [part, schema] of Object.entries(AGENT_READING_PARTS)) {
-    compare(part, reading[part], stored[part], nullableKeysOf(schema))
+    compare(part, reading[part], stored[part], nullableKeysOf(schema, 'all'))
   }
   const sentLines = reading.lineItems
   const keptLines = stored.lineItems
   if (Array.isArray(sentLines) && Array.isArray(keptLines) && sentLines.length === keptLines.length) {
-    const lineKeys = nullableKeysOf(AGENT_LINE_ITEM)
+    const lineKeys = nullableKeysOf(AGENT_LINE_ITEM, 'all')
     sentLines.forEach((line, index) => compare(`lineItems.${index}`, line, keptLines[index], lineKeys))
   }
   return wipes
@@ -580,7 +606,8 @@ Return ONLY a single JSON object that matches this schema exactly. No prose, no 
     "currency": string,                // ISO 4217 (SEK, USD, EUR, ...). Default "SEK" only if truly indeterminate.
     "servicePeriodStart": string | null, // YYYY-MM-DD, or --MM-DD / --MM when printed without its year: start of the service/coverage window the invoice charges for
     "servicePeriodEnd": string | null,   // the same, for the end of that window
-    "creditedInvoiceNumber": string | null // credit notes only: the number of the invoice it credits
+    "creditedInvoiceNumber": string | null, // credit notes only: the number of the invoice it credits
+    "purchaseOrderNumber": string | null // the BUYER's own order number, see the purchaseOrderNumber rule
   },
   "lineItems": [
     {
@@ -589,6 +616,7 @@ Return ONLY a single JSON object that matches this schema exactly. No prose, no 
       "unitPrice": number | null,       // excluding VAT, like lineTotal
       "lineTotal": number,              // the line amount EXCLUDING VAT (see the lineItems rule)
       "vatRate": number | null,         // percent integer: 25, 12, 6, or 0. Same convention as vatBreakdown.rate.
+      "articleNumber": string | null,   // the seller's number for the article, see the articleNumber rule
       "accountSuggestion": null         // always null: leave Swedish BAS suggestion to the user
     }
   ],
@@ -630,7 +658,9 @@ Rules:
 - dueDate: ${DUE_DATE_RULE}
 - Ambiguous numeric dates: ${AMBIGUOUS_DATE_RULE}
 - creditedInvoiceNumber: only on a credit note, the number of the original invoice it refers to ("Krediterar faktura 10234", "Avser faktura", "Original invoice"), exactly as printed. null on every other document and when no invoice number is referenced. invoiceNumber stays the credit note's own number.
-- Identifiers (invoiceNumber, paymentReference/OCR, creditedInvoiceNumber, order numbers): copy them exactly as printed, character for character. When one wraps onto the next line, join the parts and KEEP a hyphen printed at the end of the first line: inside an identifier a line-end hyphen is part of the number, never word hyphenation ("INV-123-202604-" then "0001" on the next line is "INV-123-202604-0001").
+- purchaseOrderNumber: the number of the BUYER's purchase order that the document bills, only when the document says that the number is the buyer's: "Ert ordernummer", "Er order", "Er beställning", "Inköpsorder", "Your order", "Purchase order", "PO number", "Customer PO", or a reference that says so itself ("Er referens: PO 4711" gives "PO 4711"). The seller's own order number is never it: "Vårt ordernummer", "Kundordernr", "Our order", "Sales order", nor an "Ordernummer" / "Order number" with nothing that says whose it is. Nor is a customer, delivery note, project or OCR number. On a webshop's receipt or order confirmation the number of the order is the shop's own, also when it says "Ditt ordernummer" / "Your order number": never the purchaseOrderNumber, but the invoiceNumber when the document has no other. null when the document has none, and when it bills several of the buyer's orders. invoiceNumber is read the same with this field as without it.
+- articleNumber: the SELLER's number for the article on that line ("Artikelnr", "Art.nr", "Produktnr", "Item no", "SKU", "Part no"), when the document labels it or gives it a column of its own. When a line has both an article number and an EAN/GTIN, the article number; when it has only an EAN/GTIN, that. Never the number of the line itself ("Pos", "Rad"), an account, a serial or a batch number. null when the line has none.
+- Identifiers (invoiceNumber, paymentReference/OCR, creditedInvoiceNumber, order numbers, articleNumber): copy them exactly as printed, character for character. When one wraps onto the next line, join the parts and KEEP a hyphen printed at the end of the first line: inside an identifier a line-end hyphen is part of the number, never word hyphenation ("INV-123-202604-" then "0001" on the next line is "INV-123-202604-0001").
 - Credit note amounts: give totals and lineItems with the sign printed on the document (negative when printed negative).
 - servicePeriodStart/servicePeriodEnd: ${SERVICE_PERIOD_RULE}
 - Bankgiro/Plusgiro: only set when the document is for a Swedish supplier on a Swedish bank rail. Do not invent.
@@ -669,6 +699,7 @@ export function emptyResult(): InvoiceExtractionResult {
       servicePeriodStart: null,
       servicePeriodEnd: null,
       creditedInvoiceNumber: null,
+      purchaseOrderNumber: null,
     },
     lineItems: [],
     totals: { subtotal: null, vatAmount: null, total: null, roundingAmount: null },
@@ -789,6 +820,7 @@ function toDocumentInput(input: ExtractionInput): AiDocumentInput {
 // .catch()/.transform() have no JSON-schema equivalent and the conversion
 // would drift silently. Permissive on purpose (types + nullability only):
 // Zod stays the validator, this just keeps the model inside the shape.
+// answer-shape.test.ts holds it to every key the answer is read with.
 const nullable = (type: string) => ({ type: [type, 'null'] })
 const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
@@ -814,8 +846,16 @@ const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
         address: nullable('string'),
         bankgiro: nullable('string'),
         plusgiro: nullable('string'),
+        iban: nullable('string'),
+        bic: nullable('string'),
       },
-      required: ['name', 'orgNumber', 'vatNumber', 'address', 'bankgiro', 'plusgiro'],
+      required: ['name', 'orgNumber', 'vatNumber', 'address', 'bankgiro', 'plusgiro', 'iban', 'bic'],
+    },
+    buyer: {
+      type: ['object', 'null'],
+      additionalProperties: false,
+      properties: { name: nullable('string'), orgNumber: nullable('string'), vatNumber: nullable('string') },
+      required: ['name', 'orgNumber', 'vatNumber'],
     },
     invoice: {
       type: 'object',
@@ -829,6 +869,7 @@ const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
         servicePeriodStart: nullable('string'),
         servicePeriodEnd: nullable('string'),
         creditedInvoiceNumber: nullable('string'),
+        purchaseOrderNumber: nullable('string'),
       },
       required: [
         'invoiceNumber',
@@ -839,6 +880,7 @@ const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
         'servicePeriodStart',
         'servicePeriodEnd',
         'creditedInvoiceNumber',
+        'purchaseOrderNumber',
       ],
     },
     lineItems: {
@@ -852,9 +894,10 @@ const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
           unitPrice: nullable('number'),
           lineTotal: { type: 'number' },
           vatRate: nullable('number'),
+          articleNumber: nullable('string'),
           accountSuggestion: { type: 'null' },
         },
-        required: ['description', 'quantity', 'unitPrice', 'lineTotal', 'vatRate', 'accountSuggestion'],
+        required: ['description', 'quantity', 'unitPrice', 'lineTotal', 'vatRate', 'articleNumber', 'accountSuggestion'],
       },
     },
     totals: {
@@ -896,6 +939,7 @@ const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
     'purchaseTime',
     'payment',
     'supplier',
+    'buyer',
     'invoice',
     'lineItems',
     'totals',

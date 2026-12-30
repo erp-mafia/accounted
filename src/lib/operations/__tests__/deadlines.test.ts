@@ -69,12 +69,12 @@ describe('deadlines.complete: contract', () => {
     const title = deadlinesComplete.mcp!.stage!.title
     const preview = { title: 'Skicka underlag till revisorn' }
     expect(title({ deadline_id: DEADLINE_ID, is_completed: true }, preview).text).toBe(
-      'Bocka av deadline: Skicka underlag till revisorn',
+      'Klarmarkera deadline: Skicka underlag till revisorn',
     )
     expect(title({ deadline_id: DEADLINE_ID, is_completed: false }, preview).text).toBe(
       'Sätt tillbaka deadline: Skicka underlag till revisorn',
     )
-    expect(title({ deadline_id: DEADLINE_ID, is_completed: true }).text).toBe('Bocka av deadline')
+    expect(title({ deadline_id: DEADLINE_ID, is_completed: true }).text).toBe('Klarmarkera deadline')
   })
 
   it('needs a uuid and an explicit boolean state, and no other field (validation, 400)', () => {

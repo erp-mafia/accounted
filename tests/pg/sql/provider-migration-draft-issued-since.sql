@@ -1,11 +1,12 @@
 -- Every fixture and mutation is rolled back. Run only against an already
--- migrated test database (migration 20261217070914 or later).
+-- migrated test database (migration 20261229041723 or later).
 --
 -- A sales invoice an earlier import stored as a draft, and that the provider
 -- says went out, is found again by a later register job (adopted on its
 -- number, or by its source map). The job keeps the stored header and gives it
--- the status and the payment columns the import writes for a new row: sent,
--- paid, part paid, or credited for a credit note, paired by the import or not.
+-- the status, the payment columns and the öresavrundning the import writes for
+-- a new row: sent, paid, part paid, or credited for a credit note, paired by
+-- the import or not, and none of them asks for whole kronor.
 -- A draft the provider still calls a draft or has voided, one that is no longer
 -- the provider's invoice (number, dates, customer, VAT), and one with a deduction or
 -- a payment here is left exactly as it is, one condition at a time. A later
@@ -55,7 +56,7 @@ BEGIN
     party_name text NOT NULL DEFAULT 'Kund AB', warnings jsonb NOT NULL DEFAULT '{}') ON COMMIT DROP;
   INSERT INTO fixture(label,source,mapped,overrides,settlement,expected) VALUES
     ('paid','6001',false,'{}','{"status":"paid","paid_amount":1250,"remaining_amount":0}','paid'),
-    ('sent','6002',true,'{}','{"status":"sent","paid_amount":0,"remaining_amount":1250}','sent'),
+    ('sent','6002',true,'{"ore_rounding":true}','{"status":"sent","paid_amount":0,"remaining_amount":1250}','sent'),
     ('part paid','6003',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
     ('credit note','6004',true,credit,credit||'{"status":"credited","paid_amount":0}','credited'),
     ('credited original','6005',true,'{}','{"status":"paid","paid_amount":1250,"remaining_amount":0}','paid'),
@@ -71,6 +72,7 @@ BEGIN
     ('part paid by another account','6015',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
     ('part paid by another record','6016',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
     ('part paid, from an open one','6012',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
+    ('overdue','6019',true,'{}','{"status":"overdue","paid_amount":0,"remaining_amount":1250}','overdue'),
     ('sent, its VAT not readable','6018',true,'{}','{"status":"sent","paid_amount":0,"remaining_amount":1250,"vat_amount":0}','sent'),
     ('another VAT in the same total','6117',true,'{}','{"status":"sent","paid_amount":0,"remaining_amount":1250,"subtotal":1116.07,"vat_amount":133.93}','draft'),
     ('still a draft','6101',true,'{}','{"status":"draft","paid_amount":0,"remaining_amount":1250}','draft'),
@@ -128,7 +130,8 @@ BEGIN
     PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object(
       'id',(SELECT id FROM migration_job_chunks WHERE job_id=j.id AND source_id=probe.source),
       'party_source_id',probe.party_source,'party',jsonb_build_object('name',probe.party_name,'org_number',probe.party_org),
-      'row',base||probe.settlement||jsonb_build_object('invoice_number',probe.source),'items','[]'::jsonb,
+      'row',base||probe.settlement||jsonb_build_object('invoice_number',probe.source,
+        'ore_rounding',CASE WHEN probe.settlement->>'status'<>'draft' THEN false END),'items','[]'::jsonb,
       'warnings',probe.warnings,'link',jsonb_build_object('kind','customer','invoiceDate','2026-08-14','totalSek',1250))));
   END LOOP;
 
@@ -144,12 +147,14 @@ BEGIN
   ASSERT wrong IS NULL,wrong;
 
   -- An issued one took the provider's amounts and nothing else: the header and
-  -- the pairing stay, and the Autogiro number is gone (ore_rounding is frozen
-  -- when an invoice is issued, as on every other way to issue one).
+  -- the pairing stay, and the Autogiro number is gone. It asks for its exact
+  -- total, as the provider's document does, and not for whole kronor by the
+  -- company's setting or by the choice the draft had here (6002).
   SELECT string_agg(f.label,', ') INTO wrong FROM fixture f JOIN invoices i ON i.id=f.id
     WHERE f.source<'6100' AND (i.paid_amount IS DISTINCT FROM (f.settlement->>'paid_amount')::numeric
       OR i.remaining_amount IS DISTINCT FROM (f.settlement->>'remaining_amount')::numeric OR i.paid_at IS NOT NULL
       OR i.autogiro_payer_number IS NOT NULL OR i.journal_entry_id IS NOT NULL
+      OR i.ore_rounding IS DISTINCT FROM false
       OR to_jsonb(i)-ARRAY['updated_at','status','paid_amount','remaining_amount','autogiro_payer_number','ore_rounding']
         <>(before->f.id::text)-ARRAY['status','paid_amount','remaining_amount','autogiro_payer_number','ore_rounding']);
   ASSERT wrong IS NULL,'issued with something else changed: '||wrong;
@@ -209,7 +214,7 @@ BEGIN
     ('6116','{"status":"paid","paid_amount":1250,"remaining_amount":0}','["draft",0,1250,false]')
   ) v(source,settlement,expected) JOIN fixture f USING(source);
   INSERT INTO later VALUES('6201','{"status":"paid","paid_amount":1250,"remaining_amount":0}','["partially_paid",400,850,false]',
-    insert_provider_migration_row('invoices',stored||'{"invoice_number":"6201","status":"partially_paid","paid_amount":400,"remaining_amount":850}'));
+    insert_provider_migration_row('invoices',stored||'{"invoice_number":"6201","status":"partially_paid","paid_amount":400,"remaining_amount":850,"ore_rounding":false}'));
   UPDATE later SET party_org='5560000021' WHERE source='6014';
   UPDATE later SET party_org=NULL,party_name='Kund i Norr AB' WHERE source='6101';
   UPDATE later SET party_source='cust-4',party_org=NULL,party_name='Tredje Kund AB' WHERE source='6116';
@@ -232,6 +237,10 @@ BEGIN
       COALESCE((c.receipt->>'paymentStateFromProvider')::boolean,false)) AS state) got
     WHERE c.state IS DISTINCT FROM 'imported' OR got.state IS DISTINCT FROM l.expected;
   ASSERT wrong IS NULL,'the later job left an invoice wrong: '||wrong;
+  -- A new row stored as issued keeps the choice it came with. A record that
+  -- brings none (6101) leaves the draft its own: empty, it takes the setting.
+  ASSERT (SELECT i.ore_rounding IS FALSE FROM invoices i JOIN later l USING(id) WHERE l.source='6201'),'a new issued row asks for whole kronor';
+  ASSERT (SELECT i.ore_rounding IS TRUE FROM invoices i JOIN later l USING(id) WHERE l.source='6101'),'a record without a choice was given one';
   ASSERT (SELECT count(*) FROM journal_entries WHERE company_id=company)=entries_before,'a verifikat was written';
   ASSERT (SELECT count(*) FROM invoice_payments WHERE company_id=company)=payments_before,'a payment row was written';
 END $$;

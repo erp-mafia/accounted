@@ -552,7 +552,9 @@ export async function linkTransactionToJournalEntry(
   const paidAt = invoice && isFullyPaid ? paidAtFromDate(transaction.date) : null
 
   if (invoice && invoiceId) {
-    const { data: updatedRows, error: updateInvError } = await supabase
+    // Only while the invoice is open and has left what the plan read: another
+    // payment in between leaves it open, and the sums here would write over it.
+    let invoiceUpdate = supabase
       .from('invoices')
       .update({
         status: newStatus,
@@ -563,7 +565,10 @@ export async function linkTransactionToJournalEntry(
       .eq('id', invoiceId)
       .eq('company_id', companyId)
       .in('status', [...MATCHABLE_INVOICE_STATUSES])
-      .select('id')
+    if (typeof invoice.remaining_amount === 'number') {
+      invoiceUpdate = invoiceUpdate.eq('remaining_amount', invoice.remaining_amount)
+    }
+    const { data: updatedRows, error: updateInvError } = await invoiceUpdate.select('id')
 
     if (updateInvError) {
       await rollbackTxLink('invoice update errored')
@@ -618,6 +623,8 @@ export async function linkTransactionToJournalEntry(
         })
         .eq('id', invoiceId)
         .eq('company_id', companyId)
+        // Only what this call wrote: a payment made since then stands.
+        .eq('paid_amount', newPaidAmount)
       if (invRevertErr) {
         log.warn('failed to revert invoice status after payment insert failed', {
           companyId,

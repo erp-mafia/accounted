@@ -344,7 +344,7 @@ describe('triggerConnectionSync', () => {
   })
 
   it('retries an errored connection and recovers it to active on success', async () => {
-    state.connection = connection({ status: 'error', error_message: 'Banksynkningen misslyckades.' })
+    state.connection = connection({ status: 'error', error_message: 'Hämtningen från banken misslyckades.' })
     const result = await run()
     expect(result.ok).toBe(true)
     expect(mocks.rpc).toHaveBeenCalledWith('persist_bank_sync_result', expect.anything())

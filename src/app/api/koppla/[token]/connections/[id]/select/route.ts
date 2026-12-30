@@ -21,7 +21,7 @@ const SelectSchema = z.object({
       z.object({
         uid: z.string().min(1),
         enabled: z.boolean(),
-        /** As on the session route: 19xx, or the card ledger a company card already books on. */
+        /** 19xx, or the card ledger a company card already books on: a signatory's link makes no account a card (the service refuses it). */
         ledger_account: z.string().regex(CASH_OR_CARD_LEDGER_PATTERN).nullish(),
       }),
     )

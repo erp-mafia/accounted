@@ -295,7 +295,7 @@ export function buildWintSieFile(options: BuildWintSieOptions): string {
       .slice(0, 50)
       .join(', ');
     lines.push(`#PROSA ${quote(
-      `${deleted.length} verifikat exkluderade (raderade i källsystemet WINT): ${numbers}${deleted.length > 50 ? ', ...' : ''}`,
+      `${deleted.length} verifikat exkluderade (raderade i WINT): ${numbers}${deleted.length > 50 ? ', ...' : ''}`,
     )}`);
   }
 

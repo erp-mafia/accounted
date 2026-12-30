@@ -200,7 +200,7 @@ describe('grants exit check: suggested, accepted by the person in the app, enfor
       detector: 'grant-candidate',
       operation_type: 'create_grant',
       title: 'Godkänn Spotify AB automatiskt nästa gång, upp till 200 kr?',
-      reason: expect.stringMatching(/^Samma motpart bokad på samma sätt 5 gånger \(konto 5420, moms 25 %\)\./),
+      reason: expect.stringMatching(/^Samma motpart bokförd på samma sätt 5 gånger \(konto 5420, moms 25 %\)\./),
     })
     const suggestion = await pendingOperation(open[0].pending_operation_id)
     expect(suggestion).toMatchObject({ actor_type: 'system', risk_level: 'high', status: 'pending' })

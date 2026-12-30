@@ -115,8 +115,8 @@ export const OBLIGATION_LABELS: Readonly<Record<ObligationCode, { sv: string; en
   active_assets: { sv: 'inventarier som fortfarande skrivs av', en: 'fixed assets still being depreciated' },
   active_pos_connection: { sv: 'ett kopplat kassasystem', en: 'a connected point-of-sale system' },
   unbooked_pos_days: { sv: 'kassadagar som inte är bokförda', en: 'point-of-sale days not yet booked' },
-  active_webshop_connection: { sv: 'en kopplad webbshop', en: 'a connected webshop' },
-  unbooked_webshop_orders: { sv: 'webbshopsordrar som inte är bokförda', en: 'webshop orders not yet booked' },
+  active_webshop_connection: { sv: 'en kopplad webbutik', en: 'a connected webshop' },
+  unbooked_webshop_orders: { sv: 'ordrar från webbutiken som inte är bokförda', en: 'webshop orders not yet booked' },
 })
 
 export function isObligationCode(code: string): code is ObligationCode {
@@ -362,7 +362,7 @@ const PROBES: Readonly<Record<ObligationCode, Probe>> = {
   unmatched_salary_payments: unmatchedSalaryPayments,
   // Inventarier: depreciation still to post.
   active_assets: activeAssets,
-  // Kassa och webbshop: connections still reading sales in, days and orders not booked.
+  // Kassa och webbutik: connections still reading sales in, days and orders not booked.
   active_pos_connection: (ctx) =>
     exists('active_pos_connection', ctx, 'pos_connections', (q) => q.neq('status', 'disconnected')),
   unbooked_pos_days: (ctx) =>

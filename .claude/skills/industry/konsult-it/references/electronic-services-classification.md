@@ -62,7 +62,7 @@ Alla tjänster (inkl. elektroniska) beskattas där **köparen** är etablerad (M
 
 ## OSS-tröskeln
 
-**Beräkning.** Tröskeln **10 000 EUR / 99 680 SEK** gäller den **sammanlagda** unionsinterna distansförsäljningen av varor + TBE-tjänster B2C (ML 6 kap 62-63§§). Räknas kalenderårsvis.
+**Beräkning.** Tröskeln **10 000 EUR / 99 680 SEK** gäller **sammanlagt** TBE-tjänster + unionsintern distansförsäljning av varor som skickas från Sverige, B2C (ML 6 kap 62-63§§). Räknas kalenderårsvis.
 
 **Övergång.** När tröskeln passeras under året → svensk moms upp till tröskeln, OSS-moms (köparlandets sats) från och med fakturan som passerar.
 

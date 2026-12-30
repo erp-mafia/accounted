@@ -58,6 +58,7 @@ vi.mock('@/lib/customers/protect-personal-number', async () => {
   return { ...actual, logCustomerPersonalNumberReveal: vi.fn() }
 })
 
+import { createTableMockSupabase } from '@/tests/helpers'
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { decryptPersonnummer, encryptPersonnummer } from '@/lib/salary/personnummer'
@@ -1532,6 +1533,76 @@ describe('POST /api/v1/companies/:companyId/invoices', () => {
     expect(body.error.code).toBe('INVOICE_CREATE_ROT_RUT_VALIDATION')
   })
 
+  describe('deduction_buyers', () => {
+    const buyers = [
+      { name: 'Kim', personnummer: VALID_PNR, share_percent: 60 },
+      { name: 'Alex', personnummer: '199604102393', share_percent: 40 },
+    ]
+    const post = (deduction_buyers: unknown, query = '') => {
+      withInvoiceWriteScope()
+      const { supabase, findCalls } = createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        customers: { data: SWEDISH_BUSINESS_CUSTOMER, error: null },
+        invoices: { data: { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', status: 'draft', currency: 'SEK', total: 12500, remaining_amount: 8750, ore_rounding: false }, error: null },
+      })
+      mockServiceClient.mockReturnValue(supabase)
+      const response = createInvoice(
+        makePostInvoice(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices${query}`, {
+          customer_id: CUSTOMER_ID,
+          invoice_date: '2026-12-12',
+          due_date: '2026-12-31',
+          currency: 'SEK',
+          deduction_buyers,
+          deduction_housing_designation: 'Almgren 1:23',
+          items: [
+            { description: 'Takarbete', quantity: 10, unit: 'tim', unit_price: 1000, deduction_type: 'rot', labor_hours: 10, work_type: 'BYGG' },
+          ],
+        }),
+        companyParams(COMPANY_ID),
+      )
+      return { response, findCalls }
+    }
+    const shown = [
+      expect.objectContaining({ name: 'Kim', personnummer_last4: '2388', share_percent: 60, amount: 2250 }),
+      expect.objectContaining({ name: 'Alex', personnummer_last4: '2393', share_percent: 40, amount: 1500 }),
+    ]
+
+    it('stores the sealed list and answers each buyer with their kronor', async () => {
+      const { response, findCalls } = post(buyers)
+      const res = await response
+      expect(res.status).toBe(201)
+      const text = await res.text()
+      expect(JSON.parse(text).data.deduction_buyers).toEqual(shown)
+      expect(text).not.toMatch(/encrypted|199604102393/)
+      const stored = findCalls('invoices', 'insert')[0][0] as Record<string, unknown>
+      expect(stored).toMatchObject({ deduction_total: 3750, deduction_personnummer_encrypted: null, deduction_personnummer_last4: null })
+      expect(stored.deduction_buyers).toHaveLength(2)
+      expect(JSON.stringify(stored)).not.toContain('199604102393')
+    })
+
+    it('shows the same on a dry run, and stores nothing', async () => {
+      const { response, findCalls } = post(buyers, '?dry_run=true')
+      const text = await (await response).text()
+      expect(JSON.parse(text).data.preview.deduction_buyers).toEqual(shown)
+      expect(text).not.toContain('encrypted')
+      expect(findCalls('invoices', 'insert')).toEqual([])
+    })
+
+    it.each([
+      ['shares that are not 100', [buyers[0], { ...buyers[1], share_percent: 50 }], 'INVOICE_CREATE_ROT_RUT_VALIDATION'],
+      ['the same person twice', [{ ...buyers[0], share_percent: undefined }, { name: 'Kim J', personnummer: VALID_PNR }], 'INVOICE_CREATE_ROT_RUT_VALIDATION'],
+      ['a share with three decimals', [{ ...buyers[0], share_percent: 60.001 }, buyers[1]], 'VALIDATION_ERROR'],
+      ['a field the list does not have', [{ ...buyers[0], share: 60 }, buyers[1]], 'VALIDATION_ERROR'],
+      ['eleven buyers', Array(11).fill({ name: 'Kim', personnummer: VALID_PNR }), 'VALIDATION_ERROR'],
+    ])('answers 400 for %s', async (_what, list, code) => {
+      const { response, findCalls } = post(list)
+      const res = await response
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.code).toBe(code)
+      expect(findCalls('invoices', 'insert')).toEqual([])
+    })
+  })
+
   it('dry-run preview computes deduction_total and never echoes the encrypted personnummer', async () => {
     withInvoiceWriteScope()
     mockServiceClient.mockReturnValue(
@@ -1571,6 +1642,61 @@ describe('POST /api/v1/companies/:companyId/invoices', () => {
     expect(body.data.preview.deduction_personnummer_last4).toBe('2388')
     expect(body.data.preview.deduction_personnummer_encrypted).toBeUndefined()
     expect(body.data.preview.items[0].deduction_amount).toBe(1250)
+  })
+
+  it.each([
+    ['takes a lower RUT than the lines give', 400, 200, 400],
+    ['takes null as the full deduction', null, 200, 1250],
+    ['refuses more than the lines give', 1251, 400, 'INVOICE_CREATE_ROT_RUT_VALIDATION'],
+    ['refuses öre', 400.5, 400, 'VALIDATION_ERROR'],
+  ])('deduction_amount: %s', async (_what, deduction_amount, status, expected) => {
+    withInvoiceWriteScope()
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        customers: { data: SWEDISH_BUSINESS_CUSTOMER, error: null },
+      }),
+    )
+    const res = await createInvoice(
+      makePostInvoice(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices?dry_run=true`, {
+        customer_id: CUSTOMER_ID,
+        invoice_date: '2026-05-12',
+        due_date: '2026-06-11',
+        currency: 'SEK',
+        deduction_personnummer: VALID_PNR,
+        deduction_amount,
+        items: [{ description: 'Städning', quantity: 4, unit: 'tim', unit_price: 500, deduction_type: 'rut', labor_hours: 4, work_type: 'STAD' }],
+      }),
+      companyParams(COMPANY_ID),
+    )
+    const body = await res.json()
+    expect(res.status).toBe(status)
+    expect(status === 200 ? body.data.preview.deduction_total : body.error.code).toBe(expected)
+  })
+
+  it('refuses deduction_amount on a received self-billing invoice instead of leaving it out', async () => {
+    withInvoiceWriteScope()
+    const { supabase, findCalls } = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+    })
+    mockServiceClient.mockReturnValue(supabase)
+    const res = await createInvoice(
+      makePostInvoice(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices`, {
+        customer_id: CUSTOMER_ID,
+        invoice_date: '2026-05-12',
+        due_date: '2026-06-11',
+        currency: 'SEK',
+        is_self_billed: true,
+        external_invoice_number: 'SF-1',
+        received_date: '2026-05-12',
+        deduction_amount: 400,
+        items: [{ description: 'Provision', quantity: 1, unit: 'st', unit_price: 1000 }],
+      }),
+      companyParams(COMPANY_ID),
+    )
+    expect(res.status).toBe(400)
+    expect(JSON.stringify(await res.json())).toContain('deduction_amount')
+    expect(findCalls('invoices', 'insert')).toEqual([])
   })
 
   // ── ROT/RUT personnummer from the customer card ─────────────────

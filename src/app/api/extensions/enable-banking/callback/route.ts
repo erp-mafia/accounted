@@ -649,7 +649,7 @@ async function persistBankSession(
       continue
     }
     if (normalizedIban && crossCompany.deselectedIbans.has(normalizedIban)) {
-      // The user already said "Synkas ej" to this account on another
+      // The user already said "Hämtas inte" to this account on another
       // connection row: a fresh row must not resurrect it pre-checked. The
       // flag makes the picker say so; an unexplained unchecked box reads as
       // a glitch and a silent one hides a sync gap.

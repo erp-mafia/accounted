@@ -15,6 +15,7 @@ import { updateDraftJournalEntry } from '@/lib/core/bookkeeping/journal-entry-ed
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
 import { withAllLines } from '@/lib/bookkeeping/entry-lines'
+import { planAgainAfterStornoDeleted } from '@/lib/bookkeeping/accruals/supplier-invoice-plans'
 import { reanchorOrphanedSupplierInvoiceDocuments } from '@/lib/core/documents/supplier-invoice-underlag'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { dbError } from '@/lib/errors/db-error'
@@ -23,6 +24,7 @@ import { conflictCode } from '@/lib/errors/structured-errors'
 import {
   SIE_DELETE_BLOCK_CODE,
   SPEND_ITEM_DELETE_BLOCK_CODE,
+  keptStornoCodeOf,
   readSieDeleteBlock,
   sieDeleteBlockFromDbError,
   spendItemDeleteBlockOf,
@@ -187,6 +189,15 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
         details: { entry_id: id },
       })
     }
+    // A storno that stays (keptStornoCodeOf): a payout of utlägg, a payment
+    // or an avskrivning whose register has moved on since.
+    const keptStorno = error.code === 'PT409' ? keptStornoCodeOf(conflictCode(error.message)) : null
+    if (keptStorno) {
+      return errorResponseFromCode(keptStorno, log, {
+        requestId,
+        details: { entry_id: id },
+      })
+    }
     // A card expense's verifikat (spend_item_entry_delete_refusal): the one
     // it is linked to, corrected by storno, or a storno that released it,
     // which stays. Refused by its registered name, answered as a 409.
@@ -215,6 +226,18 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
       await syncInvoiceStatusFromPaymentEntry(supabase, companyId, customerPaymentEntry, paymentLinks)
     } catch (syncError) {
       logger.warn('payment status sync failed after delete', { entryId: id, error: syncError })
+    }
+  }
+
+  // A deleted storno posted a supplier invoice's registration again: the
+  // periodiseringar the storno ended are planned again with it.
+  if (entryBefore?.status === 'posted' && entryBefore.reverses_id) {
+    const planned = await planAgainAfterStornoDeleted(supabase, companyId, user.id, entryBefore.reverses_id)
+    if (planned.failed > 0 || (planned.releasesFailed ?? 0) > 0) {
+      logger.error('periodisering not fully planned again after a storno was deleted', new Error('accrual plan not restored'), {
+        entryId: id,
+        ...planned,
+      })
     }
   }
 

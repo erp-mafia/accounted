@@ -46,6 +46,7 @@ import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-key
 import { contentDispositionFilename } from '@/lib/api/content-disposition'
 import { GET as pdf } from '../route'
 import { createTableMockSupabase } from '@/tests/helpers'
+import { rowAsSelected } from '@/tests/row-as-selected'
 import { InvoicePDF } from '@/lib/invoices/pdf-template'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
@@ -129,7 +130,7 @@ describe('GET /api/v1/companies/:companyId/invoices/:id/pdf', () => {
   it('reads the invoice\'s dimensions and prints its project when the company turned that on', async () => {
     const tables = createTableMockSupabase({
       company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-      invoices: { data: { ...SENT_INVOICE, default_dimensions: { '6': 'P-100' } }, error: null },
+      invoices: (chain) => ({ data: rowAsSelected(chain, { ...SENT_INVOICE, default_dimensions: { '6': 'P-100' } }) }),
       company_settings: { data: { ...COMPANY_SETTINGS, invoice_show_project: true }, error: null },
       dimensions: { data: { id: 'dim-6' }, error: null },
       dimension_values: { data: { name: 'Villa Ekbacken' }, error: null },
@@ -142,8 +143,6 @@ describe('GET /api/v1/companies/:companyId/invoices/:id/pdf', () => {
     )
 
     expect(res.status).toBe(200)
-    const invoiceSelect = tables.calls.find((call) => call.table === 'invoices' && call.method === 'select')
-    expect(String(invoiceSelect?.args[0])).toContain('default_dimensions')
     const renders = vi.mocked(InvoicePDF).mock.calls
     expect(renders[renders.length - 1][0].project).toEqual({ code: 'P-100', name: 'Villa Ekbacken' })
   })

@@ -31,7 +31,7 @@ const log = createLogger('api/events')
 
 /**
  * Scope that gates this endpoint. Declared in lib/auth/api-keys.ts as
- * "Polla händelseloggen (event_log) som webhook-fallback": the scope existed
+ * "Läsa händelseloggen (event_log), till exempel när webhooks inte fungerar": the scope existed
  * from day one but was never enforced here, so a key holding only
  * DEFAULT_SCOPES (the six read scopes a legacy null-scope key falls back to,
  * none of which is events:read) could still drain the whole event log.

@@ -293,7 +293,7 @@ export function AGIPanel(props: AGIPanelProps) {
           next.connected && !next.expired && next.canRefresh !== false && !next.needsReconsent
         if (isHealthy) {
           setError(prev =>
-            prev && /sessionen har gått ut|logga in med bankid igen/i.test(prev)
+            prev && /(sessionen|anslutningen till skatteverket) har gått ut|logga in med bankid igen/i.test(prev)
               ? null
               : prev,
           )
@@ -363,7 +363,7 @@ export function AGIPanel(props: AGIPanelProps) {
     }
   }, isSkvPopupOrigin)
 
-  // Drop a stale "AGI-XML saknas" error once the run's AGI is (re)generated.
+  // Drop a stale "AGI-filen saknas" error once the run's AGI is (re)generated.
   // That error is set when "Skicka in underlag" runs before the XML exists; if
   // the file is then generated out-of-band (MCP, the download button, another
   // tab) the parent refreshes `agiGeneratedAt` and this clears the now-wrong
@@ -372,7 +372,7 @@ export function AGIPanel(props: AGIPanelProps) {
   useEffect(() => {
     if (!agiGeneratedAt) return
     setError(prev =>
-      prev && /agi-xml saknas|inte genererats/i.test(prev) ? null : prev,
+      prev && /agi-filen saknas|inte skapats/i.test(prev) ? null : prev,
     )
   }, [agiGeneratedAt])
 
@@ -1330,7 +1330,7 @@ export function AGIPanel(props: AGIPanelProps) {
           // flow. Surface a reconnect button right next to the error so they
           // don't have to hunt for it in settings.
           const sessionExpired =
-            /sessionen har gått ut|logga in med bankid igen/i.test(error) ||
+            /(sessionen|anslutningen till skatteverket) har gått ut|logga in med bankid igen/i.test(error) ||
             sessionExpiredStatus
           return (
             <div className="text-sm text-destructive">

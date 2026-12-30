@@ -448,8 +448,8 @@ export function PeriodiskSammanstallningView() {
             // be owed a row, and the cards above name the verifikat.
             <EmptyState
               icon={DocumentTextIcon}
-              title="Inga EU-försäljningar i perioden"
-              description="Inga EU-försäljningar med omvänd skattskyldighet under denna period. Periodisk sammanställning behöver inte lämnas in."
+              title="Ingen EU-försäljning i perioden"
+              description="Ingen försäljning med omvänd skattskyldighet till andra EU-länder under perioden. Ingen periodisk sammanställning behöver lämnas in."
             >
               <a
                 href="https://www.skatteverket.se/foretag/skatterochavdrag/moms/periodisksammanstallning.html"

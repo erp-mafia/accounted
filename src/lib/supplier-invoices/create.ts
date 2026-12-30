@@ -38,6 +38,7 @@ import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { ownerFallbackName, resolveExpenseLiabilityAccount } from '@/lib/expenses/payer'
 import {
   ACCRUAL_RELEASE_FAILED_WARNING,
+  ACCRUAL_SCHEDULE_FAILED_WARNING,
   createSchedulesForSupplierInvoice,
 } from '@/lib/bookkeeping/accruals/from-invoices'
 import { assertAccruedCostLinesBookable } from '@/lib/bookkeeping/accruals/accrued-cost-guard'
@@ -69,6 +70,7 @@ import {
 } from '@/lib/vat/supplier-invoice-line-checks'
 import { allocateDocumentVat, type DocumentRateVat } from '@/lib/vat/document-vat'
 import {
+  groupExpenseBuckets,
   rateForStoredRowVat,
   reverseChargeDeductionRowConflict,
   reverseChargeDeductionShareOf,
@@ -81,8 +83,11 @@ import {
   copyReleasedUnderlag,
   documentForRegistration,
 } from '@/lib/supplier-invoices/released-underlag'
+import { keptInvoiceAnswer, type KeptInvoice } from '@/lib/supplier-invoices/kept-invoice'
+import { payableRowAccountRefusal } from '@/lib/supplier-invoices/payable-row-account'
 import { parseEntityType } from '@/lib/company/entity-type'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { extractBookkeepingDetails } from '@/lib/errors/get-structured-error'
 import type { SiCreateInvalidInputReason } from '@/lib/errors/structured-errors'
 import { INBOX_ITEM_DOCUMENT_HOLD, itemStage, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import {
@@ -116,6 +121,8 @@ import {
   SELF_BILL_DOCUMENT_ARCHIVE_FAILED_WARNING,
 } from '@/lib/supplier-invoices/self-billing/archive'
 import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
+import { resolveRegistrationPurchase } from '@/lib/supplier-invoices/vat-registration'
+import type { RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
 
 export type CreateSupplierInvoiceInput = z.infer<typeof CreateSupplierInvoiceSchema>
 
@@ -153,6 +160,10 @@ export interface ComputedSupplierInvoiceItem {
   accrual_balance_account: string | null
   dimensions: Record<string, string>
   apply_slp: boolean
+  /** Only under a VAT registration in another country: its account for the VAT deducted, null on a row without VAT. */
+  vat_account?: string | null
+  /** Only under a VAT registration in another country: its account for the VAT the company itself owes. */
+  self_assessed_vat_account?: string | null
 }
 
 export interface CreateSupplierInvoiceFailure {
@@ -160,6 +171,10 @@ export interface CreateSupplierInvoiceFailure {
   /** A code from lib/errors/structured-errors.ts. */
   code: string
   details?: Record<string, unknown>
+  /** Set when the refusal names the row, the account or the country; the registry's sentence otherwise. */
+  messageSv?: string
+  /** The English of `messageSv`. */
+  messageEn?: string
   /** Set when a BookkeepingError should reach the caller verbatim. */
   error?: unknown
 }
@@ -182,6 +197,9 @@ export interface CreateSupplierInvoicePreview {
   vat_treatment: string
   reverse_charge: boolean
   reverse_charge_kind: SupplierInvoiceReverseChargeKind | null
+  /** Set when the purchase is reported under a VAT registration in another country. */
+  vat_registration_id?: string
+  registration_purchase?: RegistrationPurchase
   subtotal: number
   subtotal_sek: number | null
   vat_amount: number
@@ -275,12 +293,16 @@ function invalid(reason: SiCreateInvalidInputReason, extra: Record<string, unkno
  * swedish-vat skill 2.1-2.3) and so does a stated treatment of
  * reverse_charge, and `vat_treatment` is forced to follow the resolved flag
  * so the two can never disagree (the engine books on one, the momsdeklaration
- * reads the other).
+ * reads the other). A purchase reported under a VAT registration in another
+ * country (vat_registration_id) is never a Swedish reverse charge, whoever
+ * sold: its own kind says who owes that country's VAT
+ * (resolveRegistrationPurchase).
  */
 export function resolveSupplierInvoiceReverseCharge(
   supplierType: string | null | undefined,
-  body: { reverse_charge?: boolean; vat_treatment?: string },
+  body: { reverse_charge?: boolean; vat_treatment?: string; vat_registration_id?: string | null },
 ): { reverseCharge: boolean; vatTreatment: string } {
+  if (body.vat_registration_id) return { reverseCharge: false, vatTreatment: 'foreign_registration' }
   const foreignSupplier = supplierType === 'eu_business' || supplierType === 'non_eu_business'
   const reverseCharge = body.reverse_charge ?? (foreignSupplier || body.vat_treatment === 'reverse_charge')
   return { reverseCharge, vatTreatment: reverseCharge ? 'reverse_charge' : (body.vat_treatment ?? 'standard_25') }
@@ -487,6 +509,9 @@ export async function createSupplierInvoice(
     if (paidPrivately) return registerOnlyRefusal('paid_privately')
   }
 
+  const payableAccount = payableRowAccountRefusal(body.items)
+  if (payableAccount) return payableAccount
+
   // Särskild löneskatt (SLP): the 7533/2514 pair is only lawful on pension
   // premiums, so the flag is rejected on any non-741x account, and rejected
   // together with periodisering on the same row (the pair is computed on
@@ -508,6 +533,9 @@ export async function createSupplierInvoice(
   // underlag, an inbox item or a private payment before any of them is read
   // (the treatment rules follow once the supplier is known).
   if (body.is_self_billed) {
+    if (body.vat_registration_id) {
+      return { ok: false, code: 'SI_VAT_REGISTRATION_SELF_BILLED', details: { vat_registration_id: body.vat_registration_id } }
+    }
     const early = selfBillingUnsupportedReason(body, false, 'standard_25')
     if (early) return { ok: false, code: 'SI_SELF_BILL_UNSUPPORTED', details: { reason: early } }
   }
@@ -587,7 +615,9 @@ export async function createSupplierInvoice(
   // flag (resolveSupplierInvoiceReverseCharge).
   const { reverseCharge, vatTreatment } = resolveSupplierInvoiceReverseCharge(supplier.supplier_type, body)
   const reverseChargeKind = resolveSupplierInvoiceReverseChargeKind(
-    supplier.supplier_type, reverseCharge, body.reverse_charge_kind,
+    // Beside a VAT registration abroad the kind is refused as the
+    // contradiction it is (resolveRegistrationPurchase below).
+    supplier.supplier_type, reverseCharge, body.vat_registration_id ? null : body.reverse_charge_kind,
   )
   if (!reverseChargeKind.ok) return reverseChargeKind
 
@@ -653,9 +683,11 @@ export async function createSupplierInvoice(
   // 2641 the company can never reclaim. Reverse charge stays allowed:
   // self-assessment is a separate obligation from deduction. The inbox paths
   // fold the underlag's moms into the cost under the same rule
-  // (sellerVatIsCost); a caller registering by hand sends the gross.
+  // (sellerVatIsCost); a caller registering by hand sends the gross. Another
+  // country's VAT is deducted by that country's registration instead.
   const vatRegistered = companySettings?.vat_registered !== false
   if (
+    !body.vat_registration_id &&
     sellerVatIsCost(companySettings?.vat_registered, reverseCharge) &&
     body.items.some((item) => (item.vat_rate ?? 0) > 0 || (item.vat_amount ?? 0) > 0)
   ) {
@@ -710,21 +742,36 @@ export async function createSupplierInvoice(
     }
   })
 
-  const reverseChargeRefusal = reverseChargeLineRateRefusal(reverseCharge, items)
-  if (reverseChargeRefusal) return reverseChargeRefusal
-  const reverseChargeChart = reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : null
-  const accountRefusal = reverseChargeAccountRefusal(reverseCharge, items, reverseChargeChart)
-  if (accountRefusal) return accountRefusal
-  const deductionRefusal = reverseChargeDeductionRefusal(reverseCharge, items, reverseChargeChart, body.currency ?? 'SEK')
-  if (deductionRefusal) return deductionRefusal
-  for (const item of items) {
-    item.reverse_charge_deduction_share = reverseCharge ? reverseChargeDeductionShareOf(item) : null
+  // Reported under a VAT registration in another country: the registration's
+  // rates and accounts, frozen on the rows, and none of the Swedish VAT rules
+  // in the branch below.
+  const registration = await resolveRegistrationPurchase(
+    supabase,
+    companyId,
+    body,
+    body.items.map((item, index) => ({ ...item, line_total: items[index].line_total })),
+    method.accountingMethod,
+  )
+  if (registration && !registration.ok) return registration
+  if (registration) {
+    registration.rows.forEach((row, index) => Object.assign(items[index], row))
+  } else {
+    const reverseChargeRefusal = reverseChargeLineRateRefusal(reverseCharge, items)
+    if (reverseChargeRefusal) return reverseChargeRefusal
+    const reverseChargeChart = reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : null
+    const accountRefusal = reverseChargeAccountRefusal(reverseCharge, items, reverseChargeChart)
+    if (accountRefusal) return accountRefusal
+    const deductionRefusal = reverseChargeDeductionRefusal(reverseCharge, items, reverseChargeChart, body.currency ?? 'SEK')
+    if (deductionRefusal) return deductionRefusal
+    for (const item of items) {
+      item.reverse_charge_deduction_share = reverseCharge ? reverseChargeDeductionShareOf(item) : null
+    }
   }
 
   // Exempt (ML 10 kap) and export purchases carry no Swedish moms, so there
   // is no debiterad ingående moms to deduct: a line claiming a rate or an
   // amount contradicts the treatment (#2553).
-  if (!treatmentDeductsInputVat(vatTreatment)) {
+  if (!registration && !treatmentDeductsInputVat(vatTreatment)) {
     const offending = items.findIndex((it) => it.vat_rate !== 0 || it.vat_amount !== 0)
     if (offending !== -1) {
       return {
@@ -792,9 +839,9 @@ export async function createSupplierInvoice(
   // (faktureringsmetoden, or an EU goods acquisition under kontantmetoden:
   // supplierInvoiceBooksOnRegistration), dated by
   // supplierInvoiceRegistrationDate, or a person paid (the utlägg verifikat,
-  // dated invoice_date). Answer a locked date with a structured PERIOD_LOCKED
-  // instead of the trigger's generic error. The triggers stay authoritative;
-  // this is for the caller.
+  // dated by privatePurchaseDate). Answer a locked date with a structured
+  // PERIOD_LOCKED instead of the trigger's generic error. The triggers stay
+  // authoritative; this is for the caller.
   const booksOnRegistration = supplierInvoiceBooksOnRegistration(
     companySettings,
     { reverse_charge: reverseCharge, reverse_charge_kind: reverseChargeKind.kind },
@@ -806,12 +853,13 @@ export async function createSupplierInvoice(
       delivery_date: body.delivery_date || null,
       reverse_charge: reverseCharge,
       reverse_charge_kind: reverseChargeKind.kind,
+      registration_purchase: registration?.purchase,
     },
     supplier.supplier_type as string | null,
   )
   if (options.registerOnly && booksOnRegistration) return registerOnlyRefusal('posts_verifikat')
   if (booksOnRegistration || paidPrivately) {
-    const lockVerdict = await checkPeriodLock(supabase, companyId, paidPrivately ? body.invoice_date : registrationDate)
+    const lockVerdict = await checkPeriodLock(supabase, companyId, paidPrivately && !registration ? body.invoice_date : registrationDate)
     if (lockVerdict.locked) {
       return {
         ok: false,
@@ -862,6 +910,15 @@ export async function createSupplierInvoice(
       if (employeeError) return { ok: false, code: 'SI_CREATE_FAILED', error: employeeError, details: { step: 'employee' } }
       if (!employee) return { ok: false, code: 'EMPLOYEE_NOT_FOUND' }
     }
+    // For the same reason: the utlägg credits this account itself, so the
+    // claims writer refuses another row on it (planExpenseClaim). Netted as
+    // the verifikat's rows are, where an empty row, or two that cancel out,
+    // book nothing.
+    const account = resolveExpenseLiabilityAccount(entityType, body.employee_id ? 'employee' : 'owner')
+    const rows = groupExpenseBuckets(items, (item) => item.account_number, (item) => item.line_total, defaultDimensions)
+    if (rows.some((row) => row.account === account && roundOre(row.amount) !== 0)) {
+      return privatelyPaidClaimFailure({ ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account }, body.invoice_date)
+    }
   }
 
   // Resolve the exchange rate BEFORE the arrival-number sequence is touched:
@@ -887,6 +944,9 @@ export async function createSupplierInvoice(
   } = supplierInvoiceSekAmounts(fx.rate, { subtotal, vatAmount, total })
   // A line on a balance sheet account a purchase rarely lands on (2893, 1930).
   const lineWarning = balanceAccountLineWarning(items)
+  // Named in the preview only on an invoice that has one, so an ordinary one
+  // is answered exactly as before.
+  const registrationColumns = registration?.header ?? {}
 
   if (dryRun) {
     // The verifikat the commit would post, from the commit's own builders,
@@ -907,6 +967,7 @@ export async function createSupplierInvoice(
         vat_treatment: vatTreatment,
         reverse_charge: reverseCharge,
         reverse_charge_kind: reverseChargeKind.kind,
+        ...registrationColumns,
         default_dimensions: defaultDimensions,
         total,
       } as unknown as SupplierInvoice,
@@ -943,6 +1004,7 @@ export async function createSupplierInvoice(
         vat_treatment: vatTreatment,
         reverse_charge: reverseCharge,
         reverse_charge_kind: reverseChargeKind.kind,
+        ...registrationColumns,
         subtotal,
         subtotal_sek: subtotalSek,
         vat_amount: vatAmount,
@@ -996,7 +1058,7 @@ export async function createSupplierInvoice(
   // Only an invoice someone will pay: a privately paid one is settled here.
   if (payeeAssessment.alert && !paidPrivately) warnings.push(payeeAlertWarning(payeeAssessment.alert))
   if (lineWarning) warnings.push(lineWarning)
-  if (!reverseCharge && items.some((i) => /^607\d$/.test(i.account_number) && i.vat_amount > 0)) {
+  if (!reverseCharge && !registration && items.some((i) => /^607\d$/.test(i.account_number) && i.vat_amount > 0)) {
     warnings.push({
       code: 'REPRESENTATION_VAT_CAP',
       message_sv:
@@ -1042,6 +1104,8 @@ export async function createSupplierInvoice(
       vat_treatment: vatTreatment,
       reverse_charge: reverseCharge,
       reverse_charge_kind: reverseChargeKind.kind,
+      vat_registration_id: registration?.header.vat_registration_id ?? null,
+      registration_purchase: registration?.purchase ?? null,
       payment_reference: body.payment_reference || null,
       // What the document itself says to pay to, validated. Kept on the
       // invoice even when the supplier card already has a different giro:
@@ -1091,6 +1155,21 @@ export async function createSupplierInvoice(
   }
 
   const invoiceId = invoice.id as string
+  // The invoice as the answer names it, should it have to stay.
+  const leftBehind: KeptInvoice = { id: invoiceId, number: invoice.supplier_invoice_number as string | null, selfBilled, paidPrivately }
+  // Nothing is booked: the invoice goes and the failure is the answer, or it
+  // could not be deleted and is named.
+  const takenOut = async (reason: string, failure: CreateSupplierInvoiceFailure, kept = leftBehind): Promise<CreateSupplierInvoiceFailure> => {
+    if (await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, reason)) return failure
+    // An utlägg's own refusal (its accounts, its fiscal year, a claim that is kept) keeps its code and sentence, and
+    // names the invoice in details only. SI_CREATE_FAILED says that there is no invoice: the kept answer replaces it.
+    if (paidPrivately) {
+      const { code, details } = failure.error ? extractBookkeepingDetails(failure.error) : failure
+      const answer = code === 'SI_CREATE_FAILED' ? keptInvoiceAnswer(kept) : { ...failure, error: undefined, code }
+      return { ...answer, details: { ...(details as Record<string, unknown> | undefined), supplier_invoice_id: invoiceId } }
+    }
+    return (await keptInvoiceFailure(ctx, 'standing', kept, copyUnderlag ? documentId : null)) ?? failure
+  }
   // A row that deducts all of its moms leaves reverse_charge_deduction_share
   // out (the column's NULL): an insert names the column only when a share
   // is stored, so a release whose migration is still on its way registers
@@ -1106,12 +1185,11 @@ export async function createSupplierInvoice(
     .select('id, sort_order')
   if (itemsError) {
     // Nothing is booked yet: remove the parent instead of leaving an orphan.
-    await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, 'items_insert')
-    return {
+    return takenOut('items_insert', {
       ok: false,
       code: 'SI_CREATE_FAILED',
       details: { reason: getUserErrorMessage(itemsError), step: 'items_insert' },
-    }
+    }, { ...leftBehind, withoutRows: true })
   }
 
   let registrationJournalEntryId: string | null = null
@@ -1142,7 +1220,7 @@ export async function createSupplierInvoice(
             supplier.name as string,
             `(ankomstnr ${invoice.arrival_number})`,
           ),
-          expenseDate: invoice.invoice_date as string,
+          expenseDate: privatePurchaseDate(invoice as SupplierInvoice),
           currency: fx.rate.currency,
           exchangeRate: fx.rate.exchangeRate,
           reverseCharge,
@@ -1155,14 +1233,13 @@ export async function createSupplierInvoice(
     } catch (err) {
       // The claims service removes its own claim row before rethrowing; the
       // invoice row is ours to remove.
-      await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, 'expense_claim')
-      if (isBookkeepingError(err)) return { ok: false, code: 'SI_CREATE_FAILED', error: err }
+      if (isBookkeepingError(err)) return takenOut('expense_claim', { ok: false, code: 'SI_CREATE_FAILED', error: err })
       log.error('failed to book privately paid supplier invoice as utlägg', err as Error, { invoiceId })
-      return {
+      return takenOut('expense_claim', {
         ok: false,
         code: 'SI_CREATE_FAILED',
         details: { reason: err instanceof Error ? getUserErrorMessage(err) : 'unknown', step: 'expense_claim' },
-      }
+      })
     }
 
     if (!('claim' in claimResult)) {
@@ -1174,16 +1251,15 @@ export async function createSupplierInvoice(
         })
         return {
           ok: false,
-          code: 'SI_CREATE_FAILED',
-          details: { reason: claimResult.detail ?? claimResult.code, step: 'expense_claim_link' },
+          code: 'EXPENSE_CLAIM_LINK_FAILED',
+          details: { reason: claimResult.detail ?? claimResult.code, step: 'expense_claim_link', supplier_invoice_id: invoiceId },
         }
       }
-      await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, 'expense_claim')
       const failure = privatelyPaidClaimFailure(claimResult, body.invoice_date)
       if (failure.code === 'SI_CREATE_FAILED') {
         log.error('expense claim registration failed', new Error(claimResult.detail ?? claimResult.code), { invoiceId })
       }
-      return failure
+      return takenOut('expense_claim', failure)
     }
 
     const claim = claimResult.claim
@@ -1262,18 +1338,15 @@ export async function createSupplierInvoice(
         // Returned null ONLY when no fiscal period covers invoice_date, before
         // anything was posted. A row without its registration verifikat
         // would understate 2440 and 2641, so remove it.
-        await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, 'no_fiscal_period')
-        return { ok: false, code: 'SI_CREATE_NO_FISCAL_PERIOD', details: { invoice_date: body.invoice_date } }
+        return await takenOut('no_fiscal_period', { ok: false, code: 'SI_CREATE_NO_FISCAL_PERIOD', details: { invoice_date: body.invoice_date } })
       }
       entryId = journalEntry.id
     } catch (err) {
       const undone = await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry')
-      if (documentId && copyUnderlag && (undone === 'unread' || undone === 'standing')) {
-        await copyUnderlagForKeptInvoice(ctx, documentId, invoiceId)
-      }
-      if (undone === 'unread') {
+      const kept = await keptInvoiceFailure(ctx, undone, leftBehind, copyUnderlag ? documentId : null)
+      if (kept) {
         log.error('registration failed and could not be undone; the invoice is kept', err as Error, { invoiceId })
-        return { ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: invoiceId } }
+        return kept
       }
       if (isBookkeepingError(err)) return { ok: false, code: 'SI_CREATE_FAILED', error: err }
       log.error('failed to create registration journal entry', err as Error, { invoiceId })
@@ -1284,21 +1357,29 @@ export async function createSupplierInvoice(
       }
     }
 
-    const { error: linkError } = await supabase
+    // On the dates it was booked by only: with one of them edited meanwhile
+    // the invoice and its verifikat would be on different days.
+    const link = supabase
       .from('supplier_invoices')
       .update({ registration_journal_entry_id: entryId })
       .eq('id', invoiceId)
       .eq('company_id', companyId)
-    if (linkError) {
+      .eq('invoice_date', invoice.invoice_date as string)
+    const { data: linked, error: linkError } = await (invoice.delivery_date
+      ? link.eq('delivery_date', invoice.delivery_date as string)
+      : link.is('delivery_date', null)
+    ).select('id')
+    if (linkError || linked?.length === 0) {
       // The verifikat is posted but the invoice does not point at it. Storno
       // it and retire the row, so the books never carry a registration the
       // invoice cannot see.
-      log.error('registration entry posted but the invoice could not be linked', linkError, {
+      log.error('registration entry posted but the invoice could not be linked', linkError ?? undefined, {
         invoiceId,
         journalEntryId: entryId,
       })
-      await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry_link', { knownEntryId: entryId })
-      return { ok: false, code: 'SI_CREATE_FAILED', details: { step: 'registration_journal_entry_link' } }
+      const undone = await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry_link', { knownEntryId: entryId })
+      return await keptInvoiceFailure(ctx, undone, leftBehind, copyUnderlag ? documentId : null)
+        ?? { ok: false, code: 'SI_CREATE_FAILED', details: { step: 'registration_journal_entry_link' } }
     }
     registrationJournalEntryId = entryId
 
@@ -1318,17 +1399,7 @@ export async function createSupplierInvoice(
         itemsWithIds as unknown as SupplierInvoiceItem[],
         entryId,
       )
-      if (scheduleResult.failed > 0) {
-        warnings.push({
-          code: 'ACCRUAL_SCHEDULE_FAILED',
-          message_sv:
-            'Fakturan bokfördes, men en eller flera periodiseringar kunde inte ' +
-            'skapas. Kontrollera under Bokföring → Periodiseringar.',
-          message_en:
-            'The invoice was booked, but one or more accrual schedules could not ' +
-            'be created. Check Bookkeeping → Accruals.',
-        })
-      }
+      if (scheduleResult.failed > 0) warnings.push({ ...ACCRUAL_SCHEDULE_FAILED_WARNING })
       if ((scheduleResult.releasesFailed ?? 0) > 0) warnings.push({ ...ACCRUAL_RELEASE_FAILED_WARNING })
     }
   }
@@ -1365,8 +1436,8 @@ export async function createSupplierInvoice(
       })
       warnings.push({
         code: 'DOCUMENT_LINK_FAILED',
-        message_sv: 'Fakturan registrerades, men underlaget kunde inte kopplas till verifikationen.',
-        message_en: 'The invoice was registered, but the document could not be linked to the voucher.',
+        message_sv: 'Fakturan registrerades, men underlaget saknas på verifikatet. Öppna verifikatet och bifoga underlaget där.',
+        message_en: 'The invoice was registered, but the document is missing from the verifikat. Open the verifikat and attach the document there.',
       })
     }
   }
@@ -1431,7 +1502,7 @@ export async function createSupplierInvoice(
       ...(payeeWarning ? [warned('payee_alert', payeeWarning.code)] : payeeAssessment.alert || payeeAssessment.backfill ? [passed('payee_alert')] : []),
       ...(warnings.some((w) => w.code === 'REPRESENTATION_VAT_CAP') ? [warned('representation_vat_cap', 'REPRESENTATION_VAT_CAP')] : []),
     ]
-    await recordInboxDecision(supabase, extractionSnapshot, {
+    await recordInboxDecision(extractionSnapshot, {
       supplier_invoice_id: invoiceId,
       journal_entry_id: primaryJournalEntryId,
       fields: {
@@ -1515,6 +1586,14 @@ async function privatelyPaidClaimInput(
   }
 }
 
+/**
+ * The date of the utlägg verifikat of a purchase a person paid: the invoice
+ * date, except under a VAT registration in another country, whose return
+ * takes it on the day its VAT is reported.
+ */
+const privatePurchaseDate = (invoice: SupplierInvoice): string =>
+  invoice.vat_registration_id ? supplierInvoiceRegistrationDate(invoice, null) : invoice.invoice_date
+
 /** The claims writer's refusal as this service answers it, on the commit and in a dry run. */
 function privatelyPaidClaimFailure(
   failure: RegisterExpenseClaimFailure,
@@ -1530,6 +1609,9 @@ function privatelyPaidClaimFailure(
   }
   // An earlier utlägg of the item stands unlinked: named, so it is linked or reversed rather than booked again.
   if (failure.code === 'VOUCHER_POSTED_NOT_LINKED') return { ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: failure.details }
+  if (failure.code === 'LINE_ON_LIABILITY_ACCOUNT') {
+    return { ok: false, code: 'EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT', details: { account: failure.account } }
+  }
   // The claim is kept, and says itself how it is finished. Its verifikat names the claim, never this invoice.
   if (failure.code === 'KEPT_UNREAD') return { ok: false, code: 'EXPENSE_CLAIM_KEPT_UNREAD', details: { expense_claim_id: failure.claimId } }
   if (failure.code === 'INVALID_LINES') {
@@ -1584,7 +1666,7 @@ export async function previewRegistrationVerifikat(
         entityType: args.entityType,
         body: args.body,
         description: buildSupplierDescription('Faktura', args.header.supplier_invoice_number, args.supplierName),
-        expenseDate: args.header.invoice_date,
+        expenseDate: privatePurchaseDate(args.header),
         currency: args.header.currency,
         exchangeRate: args.exchangeRate,
         reverseCharge: args.header.reverse_charge === true,
@@ -1697,46 +1779,63 @@ async function duplicateOrInsertFailure(
 }
 
 /**
- * The own copy of a released underlag for an invoice that undoFailedRegistration
- * kept. The original stays on the credited verifikat, so without the copy
- * neither Bokför nor the nightly sweep has a document to put on the new one.
- * Best effort: the registration has failed already, and the answer is about that.
+ * The answer for an invoice that undoFailedRegistration left in the register,
+ * booked or not (keptInvoiceAnswer); null when it is gone or reversed.
+ *
+ * A released underlag stays on the credited verifikat, so the kept invoice
+ * gets a copy of its own: without it neither Bokför nor the nightly sweep has
+ * a document to put on the new verifikat. One without rows is never booked,
+ * and gets none. Best effort, the answer is about the registration.
  */
-export async function copyUnderlagForKeptInvoice(
+export async function keptInvoiceFailure(
   ctx: CreateSupplierInvoiceContext,
-  sourceDocumentId: string,
-  supplierInvoiceId: string,
-): Promise<void> {
-  try {
-    await copyReleasedUnderlag(ctx.supabase, ctx.companyId, ctx.userId, { sourceDocumentId, supplierInvoiceId, journalEntryId: null })
-  } catch (err) {
-    ctx.log.warn('kept supplier invoice got no copy of its released underlag', {
-      documentId: sourceDocumentId,
-      invoiceId: supplierInvoiceId,
-      error: err instanceof Error ? err.message : String(err),
-    })
+  undone: Awaited<ReturnType<typeof undoFailedRegistration>>,
+  kept: KeptInvoice,
+  releasedDocumentId: string | null | undefined,
+) {
+  if (undone !== 'unread' && undone !== 'standing') return null
+  if (releasedDocumentId && !kept.withoutRows) {
+    try {
+      await copyReleasedUnderlag(ctx.supabase, ctx.companyId, ctx.userId, {
+        sourceDocumentId: releasedDocumentId, supplierInvoiceId: kept.id, journalEntryId: null,
+      })
+    } catch (err) {
+      ctx.log.warn('kept supplier invoice got no copy of its released underlag', {
+        documentId: releasedDocumentId,
+        invoiceId: kept.id,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
   }
+  return keptInvoiceAnswer(kept)
 }
 
-/** Remove an invoice that never reached the books (no verifikat exists). */
-async function hardDeleteSupplierInvoice(
+/**
+ * Remove an invoice that never reached the books (no verifikat exists). False
+ * when it is still there: the delete was refused, or it took no row, which row
+ * security answers without an error once the person has made another company
+ * active in another tab.
+ */
+export async function hardDeleteSupplierInvoice(
   supabase: SupabaseClient,
   companyId: string,
   invoiceId: string,
   log: Logger,
   reason: string,
-): Promise<void> {
+): Promise<boolean> {
   // Its rows go with it (ON DELETE CASCADE): a refused delete keeps them.
-  const { error } = await supabase
+  const { data: deleted, error } = await supabase
     .from('supplier_invoices')
     .delete()
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-  if (error) {
-    log.error('supplier invoice rollback failed, orphan row', error, { invoiceId, rollbackReason: reason })
-  } else {
-    log.warn('supplier invoice rolled back (nothing was booked)', { invoiceId, rollbackReason: reason })
+    .select('id')
+  if (error || deleted?.length === 0) {
+    log.error('supplier invoice rollback failed, orphan row', error ?? undefined, { invoiceId, rollbackReason: reason })
+    return false
   }
+  log.warn('supplier invoice rolled back (nothing was booked)', { invoiceId, rollbackReason: reason })
+  return true
 }
 
 /**
@@ -1750,7 +1849,8 @@ async function hardDeleteSupplierInvoice(
  * `reversed` invoice). The answer says what became of the invoice: 'unread'
  * when the books could not be asked, so it is kept as it was written and the
  * caller says so, and 'standing' when the storno failed, or the invoice could
- * not be marked after it, so it is kept for whoever reconciles the two.
+ * not be marked after it, so it is kept for whoever reconciles the two, or
+ * when an unbooked invoice could not be deleted.
  */
 export async function undoFailedRegistration(
   ctx: CreateSupplierInvoiceContext,
@@ -1760,8 +1860,8 @@ export async function undoFailedRegistration(
   reason: string,
   options: {
     knownEntryId?: string
-    /** How the caller takes the unbooked invoice out again, when more than its row is undone. */
-    remove?: () => Promise<void>
+    /** How the caller takes the unbooked invoice out again, when more than its row is undone. False when it is still there. */
+    remove?: () => Promise<boolean>
   } = {},
 ): Promise<'removed' | 'reversed' | 'standing' | 'unread'> {
   const { supabase, companyId, userId, log } = ctx
@@ -1791,9 +1891,8 @@ export async function undoFailedRegistration(
   }
 
   if (!entryId) {
-    if (options.remove) await options.remove()
-    else await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, reason)
-    return 'removed'
+    const removed = await (options.remove?.() ?? hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, reason))
+    return removed ? 'removed' : 'standing'
   }
 
   try {
@@ -1828,13 +1927,15 @@ export async function undoFailedRegistration(
     }
     log.warn('storno of the registration entry landed although it threw', { invoiceId, journalEntryId: entryId })
   }
-  const { error } = await supabase
+  // No row marked is an invoice that stands (hardDeleteSupplierInvoice says when).
+  const { data: marked, error } = await supabase
     .from('supplier_invoices')
     .update({ status: 'reversed', reversed_at: new Date().toISOString() })
     .eq('id', invoiceId)
     .eq('company_id', companyId)
-  if (error) {
-    log.error('supplier invoice soft-rollback failed, manual reconciliation required', error, {
+    .select('id')
+  if (error || marked?.length === 0) {
+    log.error('supplier invoice soft-rollback failed, manual reconciliation required', error ?? undefined, {
       invoiceId,
       rollbackReason: reason,
     })

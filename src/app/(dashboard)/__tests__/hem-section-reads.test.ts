@@ -24,7 +24,7 @@ vi.mock('react', async (importOriginal) => ({
 }))
 
 const SERVICE_CLIENT = vi.hoisted(() => ({ role: 'service' }))
-const request = vi.hoisted(() => ({ supabase: null as unknown, role: 'owner', settings: {} as Record<string, unknown> }))
+const request = vi.hoisted(() => ({ supabase: null as unknown, role: 'owner', settings: {} as Record<string, unknown> | null }))
 const reads = vi.hoisted(() => ({
   readAiConnection: vi.fn(),
   readFirstTaskClient: vi.fn(),
@@ -35,6 +35,9 @@ const reads = vi.hoisted(() => ({
   questionsEnabled: vi.fn(() => false),
   nextStepEnabled: vi.fn(() => false),
   decisionInboxEnabled: vi.fn(() => false),
+  overviewEnabled: vi.fn(() => false),
+  hemBlockNodes: vi.fn((ids: readonly string[]) => Object.fromEntries(ids.map((id) => [id, `block ${id}`]))),
+  startHemBlockReads: vi.fn(),
   loadAiClientsBoundTo: vi.fn(),
   readAgentPreparation: vi.fn(),
   countPreparedBankRows: vi.fn(),
@@ -54,6 +57,8 @@ vi.mock('@/lib/onboarding/ai-clients.server', () => ({
 }))
 vi.mock('@/lib/env/hem-next-step-switch', () => ({ isHemNextStepEnabled: reads.nextStepEnabled }))
 vi.mock('@/lib/env/att-gora-list-switch', () => ({ isDecisionInboxEnabled: reads.decisionInboxEnabled }))
+vi.mock('@/lib/env/hem-overview-switch', () => ({ isHemOverviewEnabled: reads.overviewEnabled }))
+vi.mock('../hem-blocks', () => ({ hemBlockNodes: reads.hemBlockNodes, startHemBlockReads: reads.startHemBlockReads }))
 vi.mock('@/lib/worklist/agent-preparation', () => ({
   readAgentPreparation: reads.readAgentPreparation,
   countPreparedBankRows: reads.countPreparedBankRows,
@@ -122,6 +127,7 @@ beforeEach(() => {
   reads.questionsEnabled.mockReturnValue(false)
   reads.nextStepEnabled.mockReturnValue(false)
   reads.decisionInboxEnabled.mockReturnValue(false)
+  reads.overviewEnabled.mockReturnValue(false)
   reads.readMoveReceipt.mockResolvedValue(null)
 })
 
@@ -194,6 +200,110 @@ describe('what Hem reads reaches what shows it', () => {
 
     request.settings = { agent_questions_decided_at: '2026-12-01T08:00:00Z' }
     expect((await panes()).props.afterHeadline).toBe('Kom igång')
+  })
+
+  it('hands Hem as an overview the blocks and pages this person chose in this company, and where their Claude starts', async () => {
+    const page = { title: 'Hela bolaget', url: 'https://claude.ai/artifact/abc' }
+    reads.overviewEnabled.mockReturnValue(true)
+    reads.loadAiClientsBoundTo.mockResolvedValue(['claude'])
+    db.setTable('user_preferences', {
+      data: {
+        ui_state: {
+          hem_blocks: { 'company-1': { order: ['tax_account', 'bank'], on: ['tax_account'] }, 'company-2': { order: ['costs'], on: ['costs'] } },
+          hem_pages: { 'company-1': [page], 'company-2': [{ title: 'Annan', url: 'https://claude.ai/artifact/def' }] },
+        },
+      },
+    })
+
+    expect((await panes()).props.overview).toMatchObject({ pages: [page], claude: 'here', blocks: { tax_account: 'block tax_account' }, hasDrafts: false })
+    expect(reads.loadAiClientsBoundTo).toHaveBeenCalledWith(SERVICE_CLIENT, 'user-1', 'company-1')
+    // Only what is shown is read.
+    expect(reads.startHemBlockReads.mock.calls[0][0]).toEqual(['tax_account'])
+    expect(reads.hemBlockNodes.mock.calls[0][0]).toEqual(['tax_account'])
+  })
+
+  it.each([
+    { bound: [], clients: ['claude'], claude: 'elsewhere' },
+    { bound: ['chatgpt'], clients: ['chatgpt'], claude: 'none' },
+  ])('says a Claude that starts in another company, or none, apart ($claude)', async ({ bound, clients, claude }) => {
+    reads.overviewEnabled.mockReturnValue(true)
+    reads.loadAiClientsBoundTo.mockResolvedValue(bound)
+    reads.readAiConnection.mockResolvedValue({ connected: true, clients })
+
+    expect((await panes()).props.overview).toMatchObject({ claude })
+  })
+
+  it('shows the default when the choices could not be read, and says so, so nothing is stored over them', async () => {
+    reads.overviewEnabled.mockReturnValue(true)
+    db.setTable('user_preferences', { data: null, error: { message: 'timeout', code: '57014' } })
+    expect((await panes()).props.overview).toMatchObject({ unread: true, pages: [], choice: { on: ['month', 'bank', 'result', 'deadlines', 'tax_account'] } })
+  })
+
+  describe('what the overview offers a company with nothing connected', () => {
+    const overview = async (setupOpen: boolean) => {
+      reads.overviewEnabled.mockReturnValue(true)
+      reads.loadAiClientsBoundTo.mockResolvedValue([])
+      // Nothing booked, imported or connected.
+      request.supabase = createRowsMockSupabase(withImportedEntries({ journal_entries: [], sie_imports: [], transactions: [], bank_connections: [], skatteverket_tokens: [], user_preferences: [] })).supabase
+      const { sections } = await freshRequest()
+      const { props } = (await sections.HemPanesSection({ companyId: 'company-1', userId: 'user-1', now: new Date('2026-12-11T08:00:00Z'), setupOpen })) as ReactElement<{ overview: Record<string, unknown> }>
+      const [[ids, { offers }]] = reads.hemBlockNodes.mock.calls as unknown as [[string[], { offers: unknown }]]
+      return { overview: props.overview, ids, offers }
+    }
+    const NOTHING = { bank: null, books: null, skatteverket: null }
+
+    it('has each empty block connect what fills it once Kom igång is closed', async () => {
+      request.settings = { initial_setup_path: 'bank', initial_setup_completed_at: '2026-11-01T08:00:00Z' }
+      const { overview: shown, ids, offers } = await overview(false)
+      expect(ids).toEqual(['month', 'bank', 'result', 'deadlines', 'tax_account'])
+      expect(offers).toEqual({ bank: { state: { kind: 'none' } }, books: { setupCompleted: true }, skatteverket: { ombudEnabled: false, ombudWaiting: false } })
+      expect(shown).toMatchObject({ waiting: [], connects: { bank: true, tax_account: true } })
+    })
+
+    it('does not ask a new business for old books', async () => {
+      request.settings = { initial_setup_path: 'fresh', initial_setup_dismissed_at: '2026-11-01T08:00:00Z' }
+      expect((await overview(false)).offers).toMatchObject({ books: null, bank: { state: { kind: 'none' } } })
+    })
+
+    it('does not ask for old books when the answer about them could not be read', async () => {
+      request.settings = null
+      expect((await overview(false)).offers).toMatchObject({ books: null })
+    })
+
+    it('holds the empty blocks back while Kom igång is open: its steps connect the same things', async () => {
+      const { overview: shown, ids, offers } = await overview(true)
+      expect(ids).toEqual(['deadlines'])
+      expect(offers).toEqual(NOTHING)
+      expect(shown).toMatchObject({ waiting: ['month', 'bank', 'result', 'tax_account'], connects: { bank: false, tax_account: false } })
+    })
+
+    it.each([true, false])('offers a read-only member nothing, and shows the blocks as they are (Kom igång open: %s)', async (setupOpen) => {
+      request.role = 'viewer'
+      const { overview: shown, ids, offers } = await overview(setupOpen)
+      expect(ids).toHaveLength(5)
+      expect(offers).toEqual(NOTHING)
+      expect(shown).toMatchObject({ waiting: [], connects: { bank: false, tax_account: false } })
+    })
+  })
+
+  it('offers no bank or Skatteverket when they are connected, or when the bank could not be read', async () => {
+    reads.overviewEnabled.mockReturnValue(true)
+    db.setTable('skatteverket_tokens', { count: 1 })
+    db.setTable('bank_connections', { data: null, error: { message: 'timeout', code: '57014' } })
+    expect((await panes()).props.overview).toMatchObject({ connects: { bank: false, tax_account: false } })
+  })
+
+  it('does not wait for the next deadline, which it has as a block', async () => {
+    reads.overviewEnabled.mockReturnValue(true)
+    await panes()
+    expect(db.findCalls('deadlines', 'select')).toHaveLength(0)
+  })
+
+  it('is the list as before where the overview is off, and in Börja', async () => {
+    expect((await panes()).props.overview).toBeNull()
+    reads.overviewEnabled.mockReturnValue(true)
+    expect((await panes('borja')).props.overview).toBeNull()
+    expect(reads.startHemBlockReads).not.toHaveBeenCalled()
   })
 
   it('shows the receipt of a move after Kom igång, on Hem alone, by when this person closed the last one', async () => {

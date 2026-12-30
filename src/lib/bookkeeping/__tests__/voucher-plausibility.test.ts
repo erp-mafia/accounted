@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { VOUCHERS } from '@/tests/fixtures/vat-registration-company'
 import { booksPurchase, checkVoucherPlausibility, movesOnlyBetweenOwnAccounts, personbilVatAboveHalf, type PlausibilityLine } from '../voucher-plausibility'
 import { isPersonbilLeaseOrHireAccount } from '../personbil-accounts'
 
@@ -93,6 +94,12 @@ describe('checkVoucherPlausibility', () => {
   it('passes an ordinary purchase and an ordinary sale', () => {
     expect(codes([D('5410', 800), D('2641', 200), C('1930', 1000)])).toEqual([])
     expect(codes([D('1510', 1250), C('3001', 1000), C('2611', 250)])).toEqual([])
+  })
+
+  // Dutch VAT at 21 and 9 %, on accounts no Swedish rate is known for.
+  it.each(VOUCHERS.filter((voucher) => voucher.abroad))('says nothing about VAT under a registration in another country: $text', ({ lines }) => {
+    const typed = lines.map(({ account, debit = 0, credit = 0 }) => ({ account_number: account, debit_amount: debit, credit_amount: credit }))
+    expect(checkVoucherPlausibility(typed)).toEqual([])
   })
 })
 

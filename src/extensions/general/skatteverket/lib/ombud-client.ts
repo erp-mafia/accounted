@@ -61,6 +61,11 @@ export const OMBUD_COMPANY_GUIDE_URL =
 /** Deep links from /djuplank/utseombud are valid this long (service description 4.1.1). */
 export const OMBUD_DEEP_LINK_VALIDITY_WEEKS = 3
 
+/** The last day a deep link made now opens (yyyy-mm-dd), counted from the Swedish calendar day. */
+export function ombudDeepLinkLastDay(now: Date = new Date()): string {
+  return addDaysIso(todayIsoStockholm(now), OMBUD_DEEP_LINK_VALIDITY_WEEKS * 7)
+}
+
 export function getOmbudApiBaseUrl(): string {
   const override = process.env.SKATTEVERKET_OMBUD_API_BASE_URL
   if (override) return override.replace(/\/+$/, '')
@@ -339,9 +344,7 @@ export async function createUtseOmbudDeepLink(
     log.warn('deep link rejected', { issues: parsed.error.issues.map((i) => i.message) })
     throw new OmbudApiError('Djuplänken från Ombudshantering kunde inte tolkas.', 'OBR_BAD_RESPONSE')
   }
-  // Shown to the user as a date: counted from the Swedish calendar day.
-  const expiresOn = addDaysIso(todayIsoStockholm(now), OMBUD_DEEP_LINK_VALIDITY_WEEKS * 7)
-  return { djuplank: parsed.data.djuplank, roller, expiresOn }
+  return { djuplank: parsed.data.djuplank, roller, expiresOn: ombudDeepLinkLastDay(now) }
 }
 
 // ── Pure helpers over behörighetsposter ──────────────────────────────

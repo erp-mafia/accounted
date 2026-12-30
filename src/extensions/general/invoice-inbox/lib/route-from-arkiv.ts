@@ -187,7 +187,7 @@ export async function routeClassifiedDocument(
     // supplier invoice or a credit note, and queueing it put the company's sales in Underlag as purchases to book. A
     // person's type in Dokument still queues it, as for an archive-only upload.
     if (input.decidedBy !== 'human' && (await isIssuedInvoiceCopy(supabase, input.companyId, input.documentId))) return 'left'
-    // Its inbox item was taken out (a person's "Ta bort ur Inkorgen", or the inflow sorter's for a copy of a booked
+    // Its inbox item was taken out (a person's "Ta bort från Inkorgen", or the inflow sorter's for a copy of a booked
     // purchase or a private purchase): the model's type that lands after it never files it again, which undid the
     // removal seconds after it was made. Senast borttagna puts it back, and so does a person's type in Dokument.
     const takenOut = await wasTakenOutOfInbox(supabase, input.companyId, input.documentId)

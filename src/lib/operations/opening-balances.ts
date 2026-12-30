@@ -57,7 +57,7 @@ const IbLine = z
       ctx.addIssue({ code: 'custom', message: 'Give amount or debit_amount/credit_amount.' })
     }
     if ((line.debit_amount ?? 0) > 0 && (line.credit_amount ?? 0) > 0) {
-      ctx.addIssue({ code: 'custom', message: 'En verifikationsrad kan inte ha både debet och kredit nollskilda.' })
+      ctx.addIssue({ code: 'custom', message: 'En verifikationsrad kan inte ha belopp i både debet och kredit.' })
     }
   })
 

@@ -32,7 +32,7 @@ async function loadMaps(): Promise<Loaded> {
  * Koder från andra system: the pay codes each sender's files carry and the
  * pay type each means, kept by the file import the first time a code arrived
  * (lib/salary/pay-import). One row per sender and code: its pay type can be
- * changed, or "Läses inte in", or the row removed, after which the next file
+ * changed, or "Importeras inte", or the row removed, after which the next file
  * with the code asks again. Hidden while there is none: a company without a
  * time system never sees it.
  */

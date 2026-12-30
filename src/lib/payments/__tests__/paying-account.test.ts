@@ -212,7 +212,7 @@ describe('resolvePayingAccount', () => {
       expect(fromName).toMatchObject({ ok: true, account: { bic: 'ELLFSESS', bic_derived: true } })
       if (!fromName.ok) return
       expect(derivedBicWarningSv(fromName.account)).toBe(
-        'BIC (ELLFSESS) för Företagskonto (1930) härleddes från kontots IBAN, clearingnummer eller banknamn. Spara BIC under Inställningar → Fakturor, Bankkonton för kundfakturor om banken avvisar filen.',
+        'BIC (ELLFSESS) för Företagskonto (1930) räknades fram från kontots IBAN, clearingnummer eller banknamn. Spara BIC under Inställningar → Fakturor, Bankkonton för kundfakturor om banken avvisar filen.',
       )
     })
 

@@ -16,6 +16,7 @@ import type {
 } from '@/types'
 import type { GeneralLedgerReport } from './general-ledger'
 import type { KontoplanExportRow } from './kontoplan-export'
+import { INTERNAL_ACCOUNTING_LABEL, RESULT_WITH_INTERNAL_ACCOUNTING_LABEL } from './internal-accounting'
 
 export interface TrialBalanceLike {
   rows: TrialBalanceRow[]
@@ -95,6 +96,10 @@ export function incomeStatementToCsv(report: IncomeStatementReport): string {
   sectionRows(report.financial_sections, rows)
   rows.push(['Summa finansiella poster', '', '', report.total_financial])
   rows.push(['Årets resultat', '', '', report.net_result])
+  if (report.internal_accounting) {
+    rows.push([INTERNAL_ACCOUNTING_LABEL, '', '', report.internal_accounting.amount])
+    rows.push([RESULT_WITH_INTERNAL_ACCOUNTING_LABEL, '', '', report.internal_accounting.result])
+  }
   return csv(rows)
 }
 

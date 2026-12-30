@@ -84,7 +84,7 @@ type CorrectionRun = ChainRun & { payment_date?: string | null; period_year: num
  * agi_declarations states in which the period's declaration is at
  * Skatteverket: awaiting signature in Mina sidor, or filed with a receipt.
  */
-const AGI_AT_SKATTEVERKET_STATUSES: readonly string[] = ['pending_signature', ...AGI_RECEIPT_STATUSES]
+export const AGI_AT_SKATTEVERKET_STATUSES: readonly string[] = ['pending_signature', ...AGI_RECEIPT_STATUSES]
 
 /**
  * Whether the period a correction run declares already has its first

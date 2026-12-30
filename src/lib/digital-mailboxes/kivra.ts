@@ -15,6 +15,8 @@
  * arrivals.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+import { leavesTypeOpen, receivedFileType } from '@/lib/core/documents/file-type'
+import { INBOX_UPLOAD_TYPES, declaredDocumentType, extensionForType } from '@/lib/documents/upload-types'
 import { formatAmountInput } from '@/lib/money'
 import {
   DigitalMailboxApiError,
@@ -51,9 +53,6 @@ export const KIVRA_BASE_URLS = {
   sandbox: 'https://sender.sandbox-api.kivra.com',
   production: 'https://sender.api.kivra.com',
 } as const
-
-/** File parts the Inkorg can file. Text and HTML letters have no file to archive. */
-const FILABLE_PART_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png'])
 
 /**
  * Kivra refuses a content body over 1 MB, base64 included. Checked before
@@ -230,8 +229,9 @@ export class KivraPartnerClient implements MailboxReceiver {
     const parts = meta.parts ?? []
     for (let index = 0; index < parts.length; index++) {
       const part = parts[index]!
-      const contentType = (part.content_type ?? '').toLowerCase()
-      if (!FILABLE_PART_TYPES.has(contentType)) continue
+      const called = declaredDocumentType({ name: part.name, type: part.content_type })
+      // Not fetched: a letter's own text and HTML, which are no file to archive, and a file of a type the Inkorg does not take.
+      if (!INBOX_UPLOAD_TYPES.includes(called) && !leavesTypeOpen(called)) continue
       const download = await withToken(this.tokens, (token) =>
         providerDownload(PROVIDER, `${base}?part=${index + 1}`, bearer(token), `content part ${index + 1}`),
       )
@@ -241,8 +241,9 @@ export class KivraPartnerClient implements MailboxReceiver {
           throw new DigitalMailboxApiError(PROVIDER, 'rejected', `content part ${index + 1} failed its sha256 check`)
         }
       }
+      const contentType = receivedFileType(download.bytes, called)
       files.push({
-        name: part.name?.trim() || `kivra-${ref}-${index + 1}.${contentType === 'application/pdf' ? 'pdf' : contentType.split('/')[1]}`,
+        name: part.name?.trim() || `kivra-${ref}-${index + 1}${extensionForType(contentType) ?? ''}`,
         contentType,
         bytes: download.bytes,
       })

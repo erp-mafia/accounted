@@ -651,6 +651,7 @@ export default function JournalEntryAttachments({
               documentId={inViewer.id}
               mime={inViewer.mime_type}
               fileName={inViewer.file_name}
+              showName={false}
               className="rounded-lg bg-control shadow-raised"
             />
           ) : (

@@ -185,7 +185,7 @@ describe('gnubok_backfill_feed (crm#1385)', () => {
     vi.mocked(runFeedBackfill).mockResolvedValueOnce({
       ok: false,
       status: 409,
-      error: 'En synkronisering pågår redan. Försök igen om en stund.',
+      error: 'En hämtning pågår redan. Försök igen om en stund.',
       reason: 'locked',
     })
     const { supabase } = createQueuedMockSupabase()

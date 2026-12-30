@@ -6,6 +6,7 @@ import { getEarliestFiscalPeriodStart } from '@/lib/core/bookkeeping/period-serv
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { roundOre } from '@/lib/money'
 import { dbError } from '@/lib/errors/db-error'
+import { toError } from '@/lib/errors/to-error'
 import {
   SKATTEKONTO_ACCOUNT_DEFAULT,
   resolveSkattekontoAccount,
@@ -33,8 +34,14 @@ import {
   findAvgifterLiabilityAccount,
   findAvgifterLiabilityAccounts,
 } from '@/lib/salary/agi/avgifter-liability-account'
-import { sameTaxEventAccounts } from '@/lib/transactions/skattekonto-tax-accounts'
-import { findTaxEventAccounts, taxEventSide, type TaxEvent, type TaxEventAccounts } from './tax-event-account'
+import { FINAL_TAX_SEED_ACCOUNT, sameTaxEventAccounts } from '@/lib/transactions/skattekonto-tax-accounts'
+import {
+  findTaxEventAccounts,
+  findYearTaxLiabilityAccount,
+  taxEventSide,
+  type TaxEvent,
+  type TaxEventAccounts,
+} from './tax-event-account'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { buildRotRutPayoutLines, type RotRutPayoutLeg } from '@/lib/bookkeeping/rot-rut-entries'
@@ -74,6 +81,7 @@ import type {
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { thrownRefusal } from '@/lib/pending-operations/thrown-refusal'
 import { mappingVersion } from '@/lib/posting/mapping-version'
 import { postingPort } from '@/lib/posting/port'
 import type { BusinessEventDraft } from '@/lib/posting/types'
@@ -178,8 +186,8 @@ type LedgerBalanceReader = (
 
 /**
  * An account's balance on the event date (today without one): the 1650
- * receivable a VAT refund clears, the 2852 anstånd an ended anstånd clears.
- * Floored at the latest ingående balans like every other balance reader: an
+ * receivable a VAT refund clears, the 2852 anstånd an ended anstånd clears,
+ * the tax on 2512 a slutlig skatt clears. Floored at the latest ingående balans like every other balance reader: an
  * IB restates the earlier years whose detail stays in the ledger, so an
  * unfloored sum counts them twice and would keep "finding" a receivable that
  * a refund already cleared.
@@ -472,6 +480,48 @@ async function resolveTaxEventCounterAccount(
   return { ...match, account }
 }
 
+/** The one account the company's bokslut books the year's tax on, before an event date (null: unknown), memoized per date. */
+type YearTaxLiabilityReader = (eventDate: string | undefined) => Promise<string | null>
+
+function readYearTaxLiabilityAccount(supabase: SupabaseClient, companyId: string): YearTaxLiabilityReader {
+  const byDate = new Map<string, Promise<string | null>>()
+  return (eventDate) => {
+    const date = eventDate ?? todayIsoStockholm()
+    let pending = byDate.get(date)
+    if (!pending) {
+      pending = findYearTaxLiabilityAccount(supabase, companyId, date)
+      byDate.set(date, pending)
+    }
+    return pending
+  }
+}
+
+/**
+ * The counter-account for a "Slutlig skatt" event. The seed rule clears the
+ * year's tax on 2512; a company whose bokslut books it on 2510 then got 2512
+ * in debit and 2510 left in credit by the same tax, right only in sum. So the
+ * seed's 2512 gives way to the account the bokslut books it on
+ * (findYearTaxLiabilityAccount), but only while 2512 itself holds no tax to
+ * clear on the event date: a credit there (an ingående balans, a tax moved to
+ * it) is what the charge is for. Everything else keeps the rule's account: a
+ * company's own rule, an enskild firma's 2013, no year's tax in the lookback
+ * or one on both accounts, and a failed read of the verifikat.
+ */
+async function resolveFinalTaxCounterAccount(
+  match: CounterAccountMatch,
+  seedRule: boolean,
+  eventDate: string | undefined,
+  readAccount: YearTaxLiabilityReader,
+  readBalance: LedgerBalanceReader,
+): Promise<CounterAccountMatch> {
+  if (!seedRule || match.account !== FINAL_TAX_SEED_ACCOUNT) return match
+  const account = await readAccount(eventDate)
+  if (!account || account === match.account) return match
+  const balance = await readBalance(FINAL_TAX_SEED_ACCOUNT, eventDate)
+  if (balance === null || balance < 0) return match
+  return { ...match, account }
+}
+
 /** The receivable a rot/rut payout clears (1513 in the SE pack), the kvittning seed rule's account. */
 const ROT_RUT_RECEIVABLE = resolveAccountRole(PINNED_JURISDICTION, 'rot_rut_receivable')
 
@@ -761,6 +811,7 @@ export async function guessCounterAccount(
       resolvePrimarySek: () => resolvePrimaryBankAccount(supabase, companyId, log),
       readAvgifterLiability: readAvgifterLiabilityAccount(supabase, companyId),
       readTaxEventAccount: readTaxEventAccount(supabase, companyId),
+      readYearTaxLiability: readYearTaxLiabilityAccount(supabase, companyId),
       readRotRutSetOff: readRotRutSetOff(supabase, companyId),
     },
     { transaktionstext, belopp, transaktionsdatum: eventDate },
@@ -791,6 +842,9 @@ export interface SkattekontoRuleContext {
   /** Which of 2518 and 2510 the company books its preliminärskatt on, per
    *  event date, memoized: read only when the seed rule for it matches. */
   readTaxEventAccount: TaxEventAccountReader
+  /** The account the bokslut books the year's tax on, per event date,
+   *  memoized: read only when the seed "Slutlig skatt" rule matches. */
+  readYearTaxLiability: YearTaxLiabilityReader
   /** The payout a rot/rut set-off pays under kontantmetoden: read only when
    *  the seed kvittning rule matches (readRotRutSetOff). */
   readRotRutSetOff: RotRutSetOffReader
@@ -813,6 +867,7 @@ export async function loadRuleContext(
       resolvePrimarySek: async () => resolveAccountRole(PINNED_JURISDICTION, 'bank'),
       readAvgifterLiability: Object.assign(async () => null, { prime: async () => undefined }),
       readTaxEventAccount: Object.assign(async () => ({ charge: null, credit: null }), { prime: async () => undefined }),
+      readYearTaxLiability: async () => null,
       readRotRutSetOff: async () => null,
     }
   }
@@ -850,6 +905,7 @@ export async function loadRuleContext(
     },
     readAvgifterLiability: readAvgifterLiabilityAccount(supabase, companyId),
     readTaxEventAccount: readTaxEventAccount(supabase, companyId),
+    readYearTaxLiability: readYearTaxLiabilityAccount(supabase, companyId),
     readRotRutSetOff: readRotRutSetOff(supabase, companyId),
   }
 }
@@ -865,11 +921,12 @@ export async function loadRuleContext(
  * the account the company's liability sits on
  * (resolveAvgifterLiabilityCounterAccount), moves a seed-rule preliminärskatt
  * onto the account the company books it on (resolveTaxEventCounterAccount),
- * and books a seed-rule rot/rut
+ * moves a seed-rule slutlig skatt onto the account the bokslut books the
+ * year's tax on (resolveFinalTaxCounterAccount), and books a seed-rule rot/rut
  * set-off under kontantmetoden as its begäran's payout
  * (resolveRotRutSetOffCounterAccount). A text no rule matches may be an
- * ended anstånd (resolveDeferralEnded). A caller only chooses how the 1650
- * and 2852 balances are read: fresh per row when booking, what the page's
+ * ended anstånd (resolveDeferralEnded). A caller only chooses how the 1650,
+ * 2512 and 2852 balances are read: fresh per row when booking, what the page's
  * earlier suggestions leave when suggesting.
  */
 async function resolveCounterAccount(
@@ -915,7 +972,14 @@ async function resolveCounterAccount(
     event.transaktionsdatum,
     ctx.readTaxEventAccount,
   )
-  const match = await resolveRotRutSetOffCounterAccount(taxEventMatch, outcome.seedRule, event, ctx.readRotRutSetOff)
+  const finalTaxMatch = await resolveFinalTaxCounterAccount(
+    taxEventMatch,
+    outcome.seedRule,
+    event.transaktionsdatum,
+    ctx.readYearTaxLiability,
+    readBalance,
+  )
+  const match = await resolveRotRutSetOffCounterAccount(finalTaxMatch, outcome.seedRule, event, ctx.readRotRutSetOff)
   // The payout cannot be split per invoice: no account is better than a guess.
   if (match === 'refuse') return { kind: 'none' }
   return { ...outcome, match }
@@ -985,7 +1049,7 @@ export async function attachBookingSuggestions<
     ...[...taxEventDates.values()].map(({ event, dates }) => ctx.readTaxEventAccount.prime(dates, event)),
   ])
   // One read per account and event date for the whole page (1650 for a VAT
-  // refund, 2852 for an ended anstånd). A suggestion posts nothing, so what
+  // refund, 2512 for a slutlig skatt, 2852 for an ended anstånd). A suggestion posts nothing, so what
   // the earlier suggestions move on the account is added in row order (the
   // order the batch commits them): two refunds against one receivable, or two
   // ended anstånd against one 2852 balance, must not both be shown clearing it.
@@ -2079,6 +2143,18 @@ async function readBatchContext(supabase: SupabaseClient, companyId: string, ids
 }
 
 /**
+ * What the person reads for a row that failed with anything but a refusal of
+ * this file: the sentence the registry has for the error (an account that is
+ * not active in the chart, by number), else what our own code said of it.
+ * The engine's errors are English and a failed query carries the database's
+ * words: those are for the log, which has them from here alone.
+ */
+function rowFailure(err: unknown, companyId: string, transactionId: string): string {
+  log.error('skattekonto row not booked', toError(err), { companyId, transactionId })
+  return thrownRefusal(err).error
+}
+
+/**
  * Book several skattekonto rows in one server-side pass: draft + commit per
  * row so a successful row lands as a posted verifikat immediately (no orphan
  * drafts for the user to chase). Rules/entity_type are fetched once for the
@@ -2160,8 +2236,7 @@ export async function bokforSkattekontoTransactionsBatch(
           id,
           ok: false,
           error_code: 'UNKNOWN',
-          error_message:
-            err instanceof Error ? err.message : 'Transaktionen kunde inte bokföras.',
+          error_message: rowFailure(err, companyId, id),
         })
       }
       continue
@@ -2190,10 +2265,7 @@ export async function bokforSkattekontoTransactionsBatch(
         ok: false,
         journal_entry_id: entry.id,
         error_code: 'COMMIT_FAILED',
-        error_message:
-          err instanceof Error
-            ? err.message
-            : 'Utkastet skapades men kunde inte bokföras.',
+        error_message: rowFailure(err, companyId, id),
       })
       continue
     }

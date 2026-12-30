@@ -1,5 +1,7 @@
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
+import { invoiceMailCompany } from '@/lib/email/invoice-email-look'
 import { dbError } from '@/lib/errors/db-error'
+import { noMailDomains, noMailDomainsMeanwhile, noMailWarnings } from '@/lib/email/no-mail-domains'
 import { getEmailService } from '@/lib/email/service'
 import { sendOutcome } from '@/lib/email/send-outcome'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
@@ -9,12 +11,13 @@ import {
   generatePaymentConfirmationEmailText,
 } from '@/lib/email/invoice-templates'
 import { paymentConfirmationPdfFilename } from '@/lib/invoices/pdf-filename'
+import { withPaymentOre } from '@/lib/invoices/paid-by-customer'
 import { isPaymentConfirmationEligible } from '@/lib/invoices/payment-confirmation'
 import {
   EMAIL_PATTERN,
   exceedsInvoiceEmailRecipientLimit,
   invoiceEmailRecipientCount,
-  resolveInvoiceEmailRecipients,
+  fixedInvoiceEmailRecipients,
   resolveInvoiceReplyTo,
 } from '@/lib/invoices/email-recipients'
 import {
@@ -32,6 +35,8 @@ export interface PaymentConfirmationSent {
   sent_to: string
   message_id: string | null
   recipient_counts: { to: number; cc: number }
+  /** What the sender should look at; never a reason it was not sent. */
+  warnings?: Array<{ code: string; message: string }>
 }
 
 /**
@@ -121,13 +126,7 @@ export async function sendInvoicePaymentConfirmation(
   // Same fixed routing as the invoice send (company/customer CC and BCC,
   // the company's own copy). No per-request recipients: this is a
   // one-click resend of a document the customer already has a right to.
-  const recipients = resolveInvoiceEmailRecipients({
-    to: customer.email,
-    configuredCc: company.invoice_email_cc_addresses,
-    configuredBcc: company.invoice_email_bcc_addresses,
-    customerCc: customer.invoice_email_cc_addresses,
-    customerBcc: customer.invoice_email_bcc_addresses,
-  })
+  const recipients = fixedInvoiceEmailRecipients(company, customer)
   if (recipients.to.length === 0) {
     return { ok: false, code: 'INVOICE_SEND_NO_CUSTOMER_EMAIL', details: { customerId: customer.id } }
   }
@@ -140,6 +139,8 @@ export async function sendInvoicePaymentConfirmation(
   }
 
   const recipientCounts = { to: recipients.to.length, cc: recipients.cc.length }
+  // Never a blind copy: the answer reaches people who do not see them.
+  const namedRecipients = [...recipients.to, ...recipients.cc]
   if (options.dryRun) {
     return {
       ok: true,
@@ -150,11 +151,16 @@ export async function sendInvoicePaymentConfirmation(
         sent_to: customer.email,
         recipient_counts: recipientCounts,
         attachment: paymentConfirmationPdfFilename(invoice.invoice_number),
+        ...noMailWarnings(await noMailDomains(namedRecipients), 'payment confirmation'),
       },
     }
   }
 
+  const knownNoMail = noMailDomainsMeanwhile(namedRecipients)
+
   const items = (invoice.items as InvoiceItem[]).sort((a, b) => a.sort_order - b.sort_order)
+  // What the customer paid, read once: the mail and the attached PDF state it.
+  const paidInvoice = await withPaymentOre(supabase, companyId, invoice as Invoice)
 
   let pdfBuffer: Buffer
   try {
@@ -164,7 +170,7 @@ export async function sendInvoicePaymentConfirmation(
       await renderInvoicePdfBuffer({
         supabase,
         companyId,
-        invoice: invoice as Invoice,
+        invoice: paidInvoice,
         customer,
         items,
         company: company as CompanySettings,
@@ -178,9 +184,9 @@ export async function sendInvoicePaymentConfirmation(
 
   const replyTo = resolveInvoiceReplyTo(company as CompanySettings, options.senderEmail)
   const emailData = {
-    invoice: invoice as Invoice,
+    invoice: paidInvoice,
     customer,
-    company: company as CompanySettings,
+    company: await invoiceMailCompany(company as CompanySettings, { supabase, companyId, invoice: paidInvoice }),
     replyTo,
   }
 
@@ -235,6 +241,7 @@ export async function sendInvoicePaymentConfirmation(
       sent_to: customer.email,
       message_id: result.messageId ?? null,
       recipient_counts: recipientCounts,
+      ...noMailWarnings(knownNoMail(), 'payment confirmation'),
     },
   }
 }

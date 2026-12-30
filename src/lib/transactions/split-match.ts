@@ -1,5 +1,5 @@
 import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
-import { isZeroOre, roundOre, sumOre } from '@/lib/money'
+import { equalOre, isZeroOre, roundOre, sumOre } from '@/lib/money'
 import type { BatchAllocationPrefill } from './parts-read'
 
 /**
@@ -30,6 +30,8 @@ export interface PickedInvoice {
   id: string
   /** What the invoice still owes, in the bank row's currency. */
   remaining: number
+  /** What it asks to be paid of that (openAmountAsked): whole kronor under öresavrundning. Defaults to `remaining`. */
+  asked?: number
   /** ISO due date; the oldest is paid first. */
   dueDate: string | null
 }
@@ -64,6 +66,32 @@ export interface PickedAllocationPlan {
   partiallyPaidId: string | null
 }
 
+/**
+ * Whether the row pays each of these invoices what it asks for: the asked
+ * amounts (PickedInvoice.asked) add up to it and the open amounts do not. Read
+ * for all of them together, never per invoice: a payer may as well send the
+ * exact öre, or round the sum of them, and those splits stay on the open
+ * amounts.
+ */
+export function paysAskedAmounts(
+  rowAmount: number,
+  invoices: ReadonlyArray<Pick<PickedInvoice, 'remaining' | 'asked'>>,
+): boolean {
+  const row = Math.abs(rowAmount)
+  return (
+    equalOre(sumOre(invoices.map((invoice) => invoice.asked ?? invoice.remaining)), row) &&
+    !equalOre(sumOre(invoices.map((invoice) => invoice.remaining)), row)
+  )
+}
+
+/**
+ * Whether a split row still holds an amount that was filled in for it (what
+ * the invoice owes, or what it asks for) and not one a person typed.
+ */
+export function isFilledInAmount(amount: number, invoice: Pick<PickedInvoice, 'remaining' | 'asked'>): boolean {
+  return equalOre(amount, invoice.remaining) || equalOre(amount, invoice.asked ?? invoice.remaining)
+}
+
 function allocationOf(invoice: PickedInvoice, amount: number): BatchAllocationPrefill {
   return invoice.kind === 'customer_invoice'
     ? { kind: 'customer_invoice', invoice_id: invoice.id, amount }
@@ -81,15 +109,17 @@ function allocationOf(invoice: PickedInvoice, amount: number): BatchAllocationPr
  */
 export function planPickedAllocations(rowAmount: number, picked: readonly PickedInvoice[]): PickedAllocationPlan {
   const rowAbs = roundOre(Math.abs(rowAmount))
+  const asAsked = paysAskedAmounts(rowAbs, picked)
+  const owed = (invoice: PickedInvoice) => (asAsked ? (invoice.asked ?? invoice.remaining) : invoice.remaining)
   const ordered = [...picked].sort((a, b) => {
     const da = a.dueDate ?? '9999-12-31'
     const db = b.dueDate ?? '9999-12-31'
     if (da !== db) return da < db ? -1 : 1
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })
-  const pickedTotal = sumOre(ordered.map((invoice) => invoice.remaining))
+  const pickedTotal = sumOre(ordered.map(owed))
   const difference = roundOre(rowAbs - pickedTotal)
-  const asOwed = ordered.map((invoice) => allocationOf(invoice, roundOre(invoice.remaining)))
+  const asOwed = ordered.map((invoice) => allocationOf(invoice, roundOre(owed(invoice))))
   const plan = (outcome: PickedAllocationOutcome, allocations = asOwed, partiallyPaidId: string | null = null) => ({
     allocations,
     pickedTotal,
@@ -102,7 +132,7 @@ export function planPickedAllocations(rowAmount: number, picked: readonly Picked
   if (isZeroOre(difference)) return plan('exact')
 
   const last = ordered[ordered.length - 1]
-  const lastAmount = roundOre(last.remaining + difference)
+  const lastAmount = roundOre(owed(last) + difference)
   if (oreSettlementResidual(pickedTotal, rowAbs) !== 0 && lastAmount > 0) {
     // The RPC settles an invoice in full when its allocation is under 1 kr
     // off what it owes and books the residual on 3740, so the öre goes on the

@@ -6,6 +6,7 @@ import {
   generateByraPayRequestEmailSubject,
   generateByraPayRequestEmailText,
 } from '@/lib/email/byra-pay-request-templates'
+import { mailName } from '@/lib/email/mail-name'
 import { getEmailService } from '@/lib/email/service'
 import type { Logger } from '@/lib/logger'
 import { formatDateLong } from '@/lib/utils'
@@ -57,9 +58,9 @@ export async function sendByraPayRequestMail(
   const requester = p?.full_name?.trim() || p?.email?.trim() || byraName
 
   const data = {
-    companyName,
-    byraName,
-    requester,
+    companyName: mailName(companyName),
+    byraName: mailName(byraName),
+    requester: mailName(requester),
     testEndLabel: testEndsAt ? formatDateLong(testEndsAt) : null,
     firstChargeLabel: testEndsAt && chargeFrom ? formatDateLong(chargeFrom) : null,
     billingUrl: `${baseUrl}/settings/billing`,

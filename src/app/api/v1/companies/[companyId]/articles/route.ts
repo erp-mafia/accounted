@@ -1,115 +1,104 @@
 /**
  * /api/v1/companies/{companyId}/articles: the artikelregister.
  *
- * GET  (#895): exposes the article catalog so API callers can link invoice
- *      items via items[].article_id and copy the article's price, VAT rate,
- *      revenue-account override, and ROT/RUT arbetstypskod (housework_type)
- *      onto the line. The register is small, so this is a plain (non-cursor)
- *      list with an include_inactive toggle, mirroring the internal
- *      /api/articles GET.
- * POST: creates one article through the write path of the dashboard and of
- *      an approved gnubok_create_article (lib/articles/article-commands.ts).
- *      Idempotent (mandatory Idempotency-Key) and dry-runnable.
+ * GET : the whole register by name, or the part the caller asks for
+ *       (article_number, ean, search, updated_since). It comes in pages only
+ *       when the caller sends limit or cursor: callers older than the pages
+ *       read everything in one answer, and still do.
+ * POST: creates one article. Idempotent (mandatory Idempotency-Key) and
+ *       dry-runnable.
  *
- * Editing an article has no v1 endpoint yet (the dashboard and the MCP tool
- * gnubok_update_article do).
+ * One article is read and changed at ./[id], many at ./bulk-create and
+ * ./bulk-update. What they all answer: lib/articles/article-record.ts.
  */
 import { z } from 'zod'
 import { ok } from '@/lib/api/v1/response'
+import {
+  PaginationQueryShape,
+  parsePaginationParams,
+  parseUpdatedSince,
+  UpdatedSinceQueryShape,
+} from '@/lib/api/v1/pagination'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { readV1JsonBody } from '@/lib/api/v1/body'
 import { CreateArticleSchema } from '@/lib/api/schemas'
-import { createArticle } from '@/lib/articles/article-commands'
+import {
+  ARTICLE_RECORD_EXAMPLE,
+  ArticleRecordSchema,
+  createArticleRecord,
+  listAllArticles,
+  listArticlePage,
+} from '@/lib/articles/article-record'
 import { v1OutcomeResponse } from '@/lib/operations/v1'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
-const ArticleShape = z.object({
-  id: z.string().uuid(),
-  article_number: z.string().nullable(),
-  name: z.string(),
-  name_en: z.string().nullable(),
-  type: z.enum(['vara', 'tjanst']),
-  unit: z.string(),
-  price_excl_vat: z.number(),
-  currency: z.string(),
-  vat_rate: z.number(),
-  revenue_account: z.string().nullable(),
-  cost_price: z.number().nullable(),
-  ean: z.string().nullable(),
-  housework_type: z.string().nullable(),
-  notes: z.string().nullable(),
-  active: z.boolean(),
-  created_at: z.string(),
-  updated_at: z.string(),
+const ListFilters = z.object({
+  article_number: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe('Only the article with exactly this number. Upper and lower case are told apart.'),
+  ean: z.string().trim().min(1).max(32).optional().describe('Only articles with exactly this EAN.'),
+  search: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe('Case-insensitive match anywhere in the name, the article number or the EAN, 1-200 characters.'),
 })
 
-// Explicit projection: excludes user_id, company_id (internal scoping).
-const ARTICLE_COLUMNS =
-  'id, article_number, name, name_en, type, unit, price_excl_vat, currency, vat_rate, revenue_account, cost_price, ean, housework_type, notes, active, created_at, updated_at'
-
-// Documents the parameter the handler reads (it validates true/false itself).
-const ListQuery = z.object({
+const ListQuery = ListFilters.extend({
+  // The handler validates true/false itself.
   include_inactive: z
     .enum(['true', 'false'])
     .optional()
     .describe('true also returns inactive articles. Default: active only.'),
+  ...UpdatedSinceQueryShape,
+  ...PaginationQueryShape,
+  // The shared text says that a call without limit gets a page.
+  limit: PaginationQueryShape.limit.describe(
+    'Page size, 1-100. Larger values are clamped to 100. Without limit and cursor every article that matches comes in one answer.',
+  ),
 })
 
 registerEndpoint({
   operation: 'articles.list',
   method: 'GET',
   path: '/api/v1/companies/:companyId/articles',
-  summary: 'List the article register (artikelregister).',
+  summary: 'List the article register (artikelregister), or find articles in it.',
   description:
-    'Returns the company\'s articles ordered by name. Pass ?include_inactive=true to include soft-deactivated articles. Use the returned id as items[].article_id when creating invoices; housework_type carries the ROT/RUT arbetstypskod for service articles, or a grön teknik installation type (INSTALLATION_SOLCELLER, INSTALLATION_LAGRING, INSTALLATION_LADDPUNKT, also on goods), and revenue_account the optional BAS class-3 override.',
+    'Returns the company\'s articles. Without parameters: every active article, ordered by name, in one answer. article_number, ean and search find articles, updated_since returns the ones changed since a time, and include_inactive=true adds the inactive ones; everything you send must match. Send limit (or cursor) to read the register in pages: the answer then has at most limit articles, and meta.next_cursor when there are more. Use the returned id as items[].article_id when creating invoices; housework_type carries the ROT/RUT arbetstypskod for service articles, or a grön teknik installation type (INSTALLATION_SOLCELLER, INSTALLATION_LAGRING, INSTALLATION_LADDPUNKT, also on goods), and revenue_account the optional BAS class-3 override.',
   useWhen:
-    'You need the article catalog before composing invoice lines: to resolve an article_id, read its price/VAT defaults, or find ROT/RUT-tagged service articles (housework_type set).',
+    'You need an article before composing invoice lines (its article_id, its price and VAT defaults, whether it is a ROT/RUT service), want to look one up by its number or EAN, or keep another system\'s articles in step with this register.',
   doNotUseFor:
-    'Creating an article (POST …/articles) or editing one (in the app, or over MCP). Invoice line creation itself (POST …/invoices with items[].article_id).',
+    'Reading one article whose id you have (GET …/articles/{id}). Creating articles (POST …/articles or …/articles/bulk-create) or changing them (PATCH …/articles/{id} or POST …/articles/bulk-update). Invoice line creation itself (POST …/invoices with items[].article_id).',
   pitfalls: [
     'Linking article_id does NOT auto-fill the invoice line: send description, unit_price, vat_rate etc. explicitly on the item (copy them from this response).',
     'price_excl_vat always excludes VAT.',
     'price_excl_vat is denominated in the article\'s own currency, which is NOT always SEK. Check currency before copying the price onto an invoice line: the invoice carries a single currency for all its lines and there is no FX conversion here.',
     'housework_type is an arbetstypskod hint (e.g. BYGG, STAD, INSTALLATION_SOLCELLER); the invoice line still needs deduction_type + labor_hours + work_type set explicitly for ROT/RUT and grön teknik.',
     'Inactive articles (active=false) are hidden by default but remain linkable for historical reads.',
+    'That holds for every filter too: an inactive article is found by its number, and deactivating one shows in ?updated_since, only with include_inactive=true. Send it when you keep a copy of the register.',
+    'Pages come in the order the articles were created, or oldest change first with updated_since; only the whole register in one answer is ordered by name.',
+    'An article that was deleted in the app (possible only while no invoice line uses it) leaves the register and is not in ?updated_since. Read the whole register now and then to find such articles.',
   ],
   example: {
     response: {
-      data: {
-        articles: [
-          {
-            id: '0e9c…',
-            article_number: 'A-0001',
-            name: 'Takarbete',
-            name_en: null,
-            type: 'tjanst',
-            unit: 'tim',
-            price_excl_vat: 850,
-            currency: 'SEK',
-            vat_rate: 25,
-            revenue_account: null,
-            cost_price: null,
-            ean: null,
-            housework_type: 'BYGG',
-            notes: null,
-            active: true,
-            created_at: '2026-05-01T09:14:33Z',
-            updated_at: '2026-05-01T09:14:33Z',
-          },
-        ],
-      },
+      data: { articles: [ARTICLE_RECORD_EXAMPLE] },
       meta: { request_id: 'req_…', api_version: '2026-05-12' },
     },
   },
-  scope: 'invoices:read',
+  scope: 'articles:read',
   risk: 'low',
   idempotent: true,
   reversible: false,
   dryRunSupported: false,
   request: { query: ListQuery },
-  response: { success: dataEnvelope(z.object({ articles: z.array(ArticleShape) })) },
+  response: { success: dataEnvelope(z.object({ articles: z.array(ArticleRecordSchema) })) },
 })
 
 export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
@@ -123,25 +112,25 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
         details: { field: 'include_inactive', message: 'Expected true or false.' },
       })
     }
-    const includeInactive = includeInactiveRaw === 'true'
+    const since = parseUpdatedSince(url)
+    if (!since.ok) return v1ValidationError(ctx, since.error)
+    const wanted = ListFilters.safeParse({
+      article_number: url.searchParams.get('article_number') ?? undefined,
+      ean: url.searchParams.get('ean') ?? undefined,
+      search: url.searchParams.get('search') ?? undefined,
+    })
+    if (!wanted.success) return v1ValidationError(ctx, wanted.error)
 
+    const { article_number: articleNumber, ean, search } = wanted.data
+    const filters = { articleNumber, ean, search, includeInactive: includeInactiveRaw === 'true' }
     try {
-      // Imported product catalogs can exceed PostgREST's silent 1000-row cap:
-      // paginate internally, same as the dashboard route. Secondary order on
-      // id gives the stable total order .range() paging requires.
-      const articles = await fetchAllRows(({ from, to }) => {
-        let query = ctx.supabase
-          .from('articles')
-          .select(ARTICLE_COLUMNS)
-          .eq('company_id', ctx.companyId!)
-        if (!includeInactive) query = query.eq('active', true)
-        return query
-          .order('name', { ascending: true })
-          .order('id', { ascending: true })
-          .range(from, to)
-      })
-
-      return ok({ articles }, { requestId: ctx.requestId })
+      if (!url.searchParams.has('limit') && !url.searchParams.has('cursor')) {
+        const articles = await listAllArticles(ctx.supabase, ctx.companyId!, filters, since.value)
+        return ok({ articles }, { requestId: ctx.requestId })
+      }
+      const page = { ...parsePaginationParams(url), updatedSince: since.value }
+      const { articles, nextCursor } = await listArticlePage(ctx.supabase, ctx.companyId!, filters, page)
+      return ok({ articles }, { requestId: ctx.requestId, nextCursor })
     } catch (err) {
       return v1ErrorResponse(err, ctx.log, { requestId: ctx.requestId })
     }
@@ -151,13 +140,6 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
 // ──────────────────────────────────────────────────────────────────
 // POST: create an article
 // ──────────────────────────────────────────────────────────────────
-
-const ARTICLE_KEYS = ARTICLE_COLUMNS.split(', ')
-
-/** A row of the create command cut to what the list answers. A field it lacks (a dry run has no id or timestamps) is null. */
-function toArticle(row: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(ARTICLE_KEYS.map((key) => [key, row[key] ?? null]))
-}
 
 registerEndpoint({
   operation: 'articles.create',
@@ -169,10 +151,10 @@ registerEndpoint({
   useWhen:
     'A connected system sells something that is not in the article register yet and needs an article_id to put on invoice lines.',
   doNotUseFor:
-    'Changing or deactivating an article (in the app, or over MCP). Putting an article on an invoice (POST …/invoices with items[].article_id).',
+    'Creating many at once (POST …/articles/bulk-create). Changing or deactivating an article (PATCH …/articles/{id}). Putting an article on an invoice (POST …/invoices with items[].article_id).',
   pitfalls: [
     'Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.',
-    'Read the register first (GET …/articles?include_inactive=true, scope invoices:read): two articles may share a name, only article_number is unique. A number already taken answers 409 ARTICLE_DUPLICATE_NUMBER on the create; the dry run does not check it.',
+    'Look for the article first (GET …/articles?article_number=…&include_inactive=true): two articles may share a name, only article_number is unique. A number already taken answers 409 ARTICLE_DUPLICATE_NUMBER on the create; the dry run does not check it.',
     'price_excl_vat always excludes VAT, and is in the article\'s own currency.',
     'revenue_account is optional: without it the account follows the VAT treatment of the invoice. An account of class 1-3 that is not active in the chart answers 400 ACCOUNTS_NOT_IN_CHART; a number of class 1-3 that is neither in the chart nor in BAS answers 400 ARTICLE_REVENUE_ACCOUNT_INVALID; anything that is not a four-digit account of class 1-3 is a 400 VALIDATION_ERROR.',
     'housework_type takes a ROT/RUT arbetstypskod (e.g. BYGG, STAD), a grön teknik installation type, or bare ROT or RUT; any other value is a 400.',
@@ -188,21 +170,11 @@ registerEndpoint({
     },
     response: {
       data: {
-        id: '0e9c…',
+        ...ARTICLE_RECORD_EXAMPLE,
         article_number: '2',
         name: 'Hemstädning',
-        name_en: null,
-        type: 'tjanst',
-        unit: 'tim',
         price_excl_vat: 400,
-        currency: 'SEK',
-        vat_rate: 25,
-        revenue_account: null,
-        cost_price: null,
-        ean: null,
         housework_type: 'STAD',
-        notes: null,
-        active: true,
         created_at: '2026-05-12T16:00:00Z',
         updated_at: '2026-05-12T16:00:00Z',
       },
@@ -215,7 +187,7 @@ registerEndpoint({
   reversible: false,
   dryRunSupported: true,
   request: { body: CreateArticleSchema },
-  response: { success: dataEnvelope(ArticleShape) },
+  response: { success: dataEnvelope(ArticleRecordSchema) },
 })
 
 export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
@@ -227,17 +199,12 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     const parsed = CreateArticleSchema.safeParse(raw.body)
     if (!parsed.success) return v1ValidationError(ctx, parsed.error)
 
-    const outcome = await createArticle(
+    const outcome = await createArticleRecord(
       { supabase: ctx.supabase, companyId: ctx.companyId!, userId: ctx.userId, log: ctx.log },
       parsed.data,
       { dryRun: ctx.dryRun },
     )
-    if (!outcome.ok) return v1OutcomeResponse(outcome, ctx)
-    if (outcome.dryRun) {
-      // active is the column's default: the command leaves it to the database.
-      return v1OutcomeResponse({ ...outcome, preview: toArticle({ ...outcome.preview, active: true }) }, ctx)
-    }
-    return v1OutcomeResponse({ ...outcome, data: toArticle({ ...outcome.data }) }, ctx)
+    return v1OutcomeResponse(outcome, ctx)
   },
   { requireIdempotencyKey: true },
 )

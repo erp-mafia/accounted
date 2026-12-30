@@ -61,6 +61,7 @@ export interface PackageDoors {
  */
 export const SESSION_SEGMENT_PACKAGES: Readonly<Record<string, SwitchablePackageId | null>> = Object.freeze({
   invoices: 'customer-invoices',
+  'invoice-designs': 'customer-invoices',
   customers: 'customer-invoices',
   articles: 'customer-invoices',
   'sales-orders': 'customer-invoices',
@@ -270,6 +271,11 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/articles',
     'DELETE /api/articles/:id',
     'PATCH /api/articles/:id',
+    // The looks invoices print in: a register, and sent invoices keep using it.
+    'POST /api/invoice-designs',
+    'PATCH /api/invoice-designs/:id',
+    'POST /api/invoice-designs/:id/logo',
+    'DELETE /api/invoice-designs/:id/logo',
     // Collections: booking what the provider collected and paid out, and its
     // rebook, all for cases already open on existing invoices.
     'POST /api/collections/payments/:id/book',
@@ -347,6 +353,9 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/sales-orders/:id/deliver',
     'POST /api/sales-orders/:id/transition',
     'POST /api/v1/companies/:companyId/articles',
+    'PATCH /api/v1/companies/:companyId/articles/:id',
+    'POST /api/v1/companies/:companyId/articles/bulk-create',
+    'POST /api/v1/companies/:companyId/articles/bulk-update',
     'POST /api/v1/companies/:companyId/customers',
     'DELETE /api/v1/companies/:companyId/customers/:id',
     'PATCH /api/v1/companies/:companyId/customers/:id',
@@ -497,6 +506,7 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'op:supplier-invoices.change-supplier',
     'op:supplier-invoices.delete',
     'op:supplier-invoices.mark-bank-entered',
+    'op:supplier-invoices.mark-paid',
     'op:supplier-invoices.match-ready-payments',
     'op:supplier-invoices.reject',
     'op:supplier-invoices.self-billing-drafts.delete',
@@ -630,6 +640,8 @@ const EXPENSES: PackageDoors = {
     // Ending such a login.
     'DELETE /api/expense-claims/submitters/:id',
     'POST /api/expense-claims/payouts',
+    'POST /api/expense-claims/payouts/link',
+    'POST /api/expense-claims/payouts/:id/unlink',
     'POST /api/expense-claims/suggest-template',
     'POST /api/mileage/book',
     'POST /api/mileage/salary-push',
@@ -637,6 +649,7 @@ const EXPENSES: PackageDoors = {
     'PATCH /api/mileage/trips/:id',
     'op:expense-claims.delete',
     'op:expense-claims.record-payout',
+    'op:expense-claims.link-payout',
     'op:mileage-trips.book',
     'mcp:gnubok_book_mileage_period',
   ],

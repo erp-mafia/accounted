@@ -21,6 +21,7 @@ import { PaymentAccountPicker } from './PaymentAccountPicker'
 import { BankAppQrDisclosure } from './BankAppQr'
 import type { BankAppQr } from '@/lib/payments/bank-app-qr'
 import { DocumentCheckLine, InvoiceDocumentButton, InvoiceDocumentSheet, PaymentBesideDocument, paymentFromPreviewLine } from './InvoiceDocumentPreview'
+import { LooksPaidLines } from './LooksPaidLines'
 import { earliestExecutionDateIso, latestExecutionDateIso } from '@/lib/payments/bank-days'
 import {
   approvePaymentOrders,
@@ -48,8 +49,9 @@ import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
  *   preview: one screen. The account to pay from (the primary bank account,
  *            shown as a choice only when there are several), the payment date (per
  *            invoice unless the person changes it), one line per invoice with
- *            the payee it goes to, and what cannot be paid and why. Nothing is
- *            written: the lines are the server's dry run.
+ *            the payee it goes to, what looks paid already, and what cannot
+ *            be paid and why. Nothing is written: the lines are the server's
+ *            dry run.
  *   confirm: when an invoice states another account than the supplier
  *            card: the person confirms each such payee before signing. Also,
  *            with the Bankgiro Lookup switched on (OPENPAYMENTS_BANKGIRO_LOOKUP
@@ -375,6 +377,10 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
               {preview && lines.length > 0 && (
                 <OpenSupplierCreditNotice credits={preview.open_credits} onLeave={() => close(false)} disabled={busy} />
               )}
+              {/* Signera nu goes straight to the BankID: what looks paid already is said here, before it. */}
+              <LooksPaidLines
+                payments={lines.map((line) => ({ id: line.supplier_invoice_id, payee_name: line.supplier_name, amount: line.amount, currency: line.currency, looks_paid: line.looks_paid }))}
+              />
 
               {previewing && !preview ? (
                 <div className="space-y-3">

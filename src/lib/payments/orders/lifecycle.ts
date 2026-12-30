@@ -236,11 +236,9 @@ export interface StagedOrderPin {
   requested_execution_date: string | null
   /**
    * The banking day the preview showed: bankDayFor(requested_execution_date)
-   * on the day it was staged. The approval moves a draft to the banking day
-   * of the day it is approved, so one approved a banking day later would pay
-   * on another day than the one shown (a skattekonto payment possibly after
-   * its due date). A pin without it, staged before the day was pinned, is not
-   * checked on the day.
+   * on the day it was staged. Checked for a skattekonto payment only
+   * (changedSinceStaged). A pin without it, staged before the day was pinned,
+   * is not checked on the day.
    */
   execution_date?: string | null
   supplier_invoice_id?: string | null
@@ -249,15 +247,22 @@ export interface StagedOrderPin {
   payee_account?: string | null
 }
 
-type PinnedFields = Pick<PaymentOrderRow, 'id' | 'amount' | 'currency' | 'cash_account_id' | 'requested_execution_date' | 'supplier_invoice_id' | 'payee_name'> &
+type PinnedFields = Pick<PaymentOrderRow, 'id' | 'purpose' | 'amount' | 'currency' | 'cash_account_id' | 'requested_execution_date' | 'supplier_invoice_id' | 'payee_name'> &
   PayeeAccountFields
 
 /**
  * The orders their pin no longer describes: another amount, currency, paying
- * account or day, another invoice or payee where the pin names them, a
- * banking day if approved `today` other than the one the preview showed where
- * the pin carries it, or no pin. The commit (approvePaymentOrders) and the
- * BankID link that decides a staged approval both ask this.
+ * account or day, another invoice or payee where the pin names them, or no
+ * pin. The commit (approvePaymentOrders) and the BankID link that decides a
+ * staged approval both ask this.
+ *
+ * Time that passed is no change: the bank takes a payment from the next
+ * banking day, so a payment for tomorrow that is approved tomorrow gets the
+ * day after, as one approved under Betalningar does. The card and the BankID
+ * text show the day as it is now. Refused, every approval left overnight had
+ * to be proposed again, for the same later day. A skattekonto payment is the
+ * exception: the later day may be past its due date, so it is refused when
+ * approving it `today` gives another banking day than the preview showed.
  */
 export function changedSinceStaged<T extends PinnedFields>(
   orders: readonly T[],
@@ -273,7 +278,9 @@ export function changedSinceStaged<T extends PinnedFields>(
       o.currency !== pin.currency ||
       (o.cash_account_id ?? null) !== pin.cash_account_id ||
       (o.requested_execution_date ?? null) !== pin.requested_execution_date ||
-      (pin.execution_date !== undefined && bankDayFor(o.requested_execution_date, today) !== pin.execution_date) ||
+      (o.purpose === 'skattekonto' &&
+        pin.execution_date !== undefined &&
+        bankDayFor(o.requested_execution_date, today) !== pin.execution_date) ||
       (pin.supplier_invoice_id !== undefined && (o.supplier_invoice_id ?? null) !== pin.supplier_invoice_id) ||
       (pin.payee_name !== undefined && (o.payee_name ?? null) !== pin.payee_name) ||
       (pin.payee_account !== undefined && payeeAccountShown(o) !== pin.payee_account)
@@ -300,9 +307,9 @@ export async function approvePaymentOrders(
      * Each order as the approver of a staged proposal saw it: an order whose
      * amount, currency, paying account or day changed since (a skattekonto
      * order grows in place when another due amount joins its day), its
-     * invoice or payee where the pin names them, or that would get another
-     * banking day than the one shown (approved a banking day later than
-     * staged), is refused before anything is written.
+     * invoice or payee where the pin names them, or a skattekonto order that
+     * would get another banking day than the one shown (approved a banking
+     * day later than staged), is refused before anything is written.
      */
     expected?: ReadonlyArray<StagedOrderPin>
     /**
@@ -381,7 +388,7 @@ export async function approvePaymentOrders(
   // A draft may still carry a day the bank cannot pay on (a weekend, a holiday,
   // a day that has passed since it was prepared): it moves to the next banking
   // day here, while the instruction can still change, and the event says so.
-  // A staged approval only moves it to the day its approver was shown (above).
+  // A staged approval of a skattekonto payment only moves it to the day its approver was shown (above).
   const moves: Array<{ order: PaymentOrderRow; to: string }> = []
   for (const o of orders) {
     const to = bankDayFor(o.requested_execution_date, today)
@@ -624,13 +631,18 @@ export async function cancelPaymentOrder(
   // The PSU-ID the payment was created with leads (several banks require it on a cancel).
   const party = await buildPartyContext(ctx, order, { personalNumber: null, ipAddress: input.signer?.ipAddress ?? null, userAgent: input.signer?.userAgent ?? null }, { batchId: order.batch_id, unattended: !input.signer })
   if (!party.ok) return party.outcome
-  await logPaymentOrderEvents(writer, [
-    { company_id: ctx.companyId, payment_order_id: order.id, event_type: 'cancel_requested', from_status: order.status, actor_user_id: ctx.userId },
-  ], ctx.log)
+  const requested = { company_id: ctx.companyId, payment_order_id: order.id, event_type: 'cancel_requested' as const, from_status: order.status, actor_user_id: ctx.userId }
+  // A request that cannot be recorded stops no cancel. It is written once more
+  // when the bank has answered: what ends the payment later goes by it (release.ts).
+  const recorded = await logPaymentOrderEvents(writer, [requested], ctx.log)
+  const recordAfterAll = async () => {
+    if (!recorded) await logPaymentOrderEvents(writer, [requested], ctx.log)
+  }
   let answer: PaymentCancelResult
   try {
     answer = await provider.cancelPayment(party.ctx, order.provider_payment_id, order.provider_payment_product ?? 'domestic')
   } catch (error) {
+    await recordAfterAll()
     const failure = providerFailure(error)
     ctx.log.warn('bank payment cancel failed', { orderId: order.id, code: failure.details.provider_code })
     // The bank could not be reached, or its answer was lost: nothing more is known now.
@@ -680,6 +692,7 @@ export async function cancelPaymentOrder(
       details: { payment_order_id: order.id, provider_status: state?.providerStatus ?? null, provider_code: providerCode },
     }
   }
+  await recordAfterAll()
   if (answer.outcome !== 'cancelled') {
     await logPaymentOrderEvents(writer, [
       {

@@ -17,6 +17,12 @@ import { CASH_ACCOUNT_BUSY_RETRY } from '@/lib/bookkeeping/cash-account-busy'
 const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
 const mockLinkOther = vi.fn()
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+const bookedInvoiceWarningsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceWarningsMock(...args),
+}))
 // The other accounts' rows a booking links (its own reads) are covered in
 // lib/reconciliation, not by this file's queued client.
 vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
@@ -414,6 +420,53 @@ describe('POST /api/transactions/[id]/book', () => {
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('asks for confirmation before booking a row on its own bank account on both sides, before any draft', async () => {
+    enqueue({ data: makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null }), error: null })
+    const lines = [
+      { account_number: '1930', debit_amount: 500, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 500 },
+    ]
+
+    const request = createMockRequest('/api/transactions/tx-1/book', { method: 'POST', body: { ...validBody, lines } })
+    const response = await POST(request, createMockRouteParams({ id: 'tx-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: { warnings: unknown[] } } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+    expect(body.error.details.warnings).toEqual([expect.objectContaining({ code: 'PAYING_ACCOUNT_BOTH_SIDES', details: { account: '1930' } })])
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('asks for confirmation before booking a row whose underlag is booked already, naming the verifikat', async () => {
+    enqueue({ data: makeTransaction({ id: 'tx-1', amount: -625, journal_entry_id: null }), error: null })
+    const BOOKED = {
+      code: 'INVOICE_ALREADY_BOOKED',
+      message_sv: 'Fakturanummer 1042 från Exempel AB är redan bokfört på verifikat A123. Är det en kopia ska den inte bokföras igen.',
+      message_en: 'Invoice number 1042 from Exempel AB is already booked on voucher A123. If this is a copy, do not book it again.',
+      details: { journal_entry_id: 'je-123', voucher: 'A123', matched_on: 'number' },
+    }
+    bookedInvoiceWarningsMock.mockResolvedValueOnce([BOOKED])
+    const lines = [
+      { account_number: '5410', debit_amount: 625, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 625 },
+    ]
+
+    const request = createMockRequest('/api/transactions/tx-1/book', { method: 'POST', body: { ...validBody, lines } })
+    const response = await POST(request, createMockRouteParams({ id: 'tx-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: { warnings: unknown[] } } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+    expect(body.error.details.warnings).toEqual([BOOKED])
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      { transactionIds: ['tx-1'], lines: [expect.objectContaining(lines[0]), expect.objectContaining(lines[1])], dismissedEntryId: null },
+      expect.anything(),
+    )
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('asks for confirmation before booking a row that changes the moms of a filed period, before any draft', async () => {
     enqueue({ data: makeTransaction({ id: 'tx-1', amount: -625, journal_entry_id: null }), error: null })
     mockBlockWarn.mockResolvedValue({
@@ -494,6 +547,19 @@ describe('POST /api/transactions/[id]/book', () => {
     expect(mockCreateJournalEntry).toHaveBeenCalled()
   })
 
+  it('books when the duplicate check cannot be made, and says so beside the booking', async () => {
+    mockDetectDup.mockRejectedValue(new Error('statement timeout'))
+    enqueue({ data: makeTransaction({ id: 'tx-1', journal_entry_id: null }), error: null })
+    mockCreateJournalEntry.mockResolvedValue(makeJournalEntry({ id: 'je-new' }))
+    enqueue({ data: [{ id: 'tx-1' }], error: null }) // transactions update
+
+    const request = createMockRequest('/api/transactions/tx-1/book', { method: 'POST', body: validBody })
+    const { status, body } = await parseJsonResponse<Record<string, unknown>>(await POST(request, createMockRouteParams({ id: 'tx-1' })))
+
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ journal_entry_id: 'je-new', warnings: [{ code: 'DUPLICATE_CHECK_FAILED' }] })
+  })
+
   it('answers a named database refusal at commit with its own code and message, not the generic conflict', async () => {
     enqueue({ data: makeTransaction({ id: 'tx-1', journal_entry_id: null }), error: null })
     mockCreateJournalEntry.mockRejectedValue(
@@ -551,7 +617,7 @@ describe('POST /api/transactions/[id]/book', () => {
 
     expect(response.status).toBe(200)
     expect(mockCreateJournalEntry.mock.calls[0][5]).toBe('bank-proposals.1+a38016f12abc')
-    expect(vi.mocked(recordDecisions).mock.calls[0][2][0].checks).toEqual([
+    expect(vi.mocked(recordDecisions).mock.calls[0][1][0].checks).toEqual([
       { id: 'already_booked', result: 'pass', detail: null },
       { id: 'duplicate', result: 'pass', detail: null },
       { id: 'counter_legs', result: 'pass', detail: null },
@@ -1008,7 +1074,7 @@ describe('POST /api/transactions/[id]/book', () => {
     expect(status).toBe(500)
     expect(body.error).toMatchObject({
       code: 'INTERNAL_ERROR',
-      message: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta support om det fortsätter.',
+      message: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta supporten om det fortsätter.',
     })
     expect(mockReverseOrphanedJournalEntry).toHaveBeenCalledWith(
       expect.anything(),
@@ -1327,6 +1393,8 @@ describe('POST /api/transactions/[id]/book', () => {
         }),
       }),
     )
+    // The person went past that verifikat here: the row's invoice is not asked about on it again.
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.objectContaining({ dismissedEntryId: 'je-existing' }), expect.anything())
   })
 
   it('returns 409 when a ledger-only voucher (no sibling transaction) already books this movement', async () => {

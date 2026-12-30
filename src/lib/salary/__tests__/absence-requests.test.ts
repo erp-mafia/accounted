@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
+  checkRequestedDays,
   createAbsenceRequest,
   decideAbsenceRequest,
   decisionRefusalCode,
@@ -260,7 +261,7 @@ describe('decideAbsenceRequest', () => {
 
   it('approving claims first, registers the days on the member session, then approves that claim', async () => {
     service.enqueue({ data: claimed })
-    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [] } })
+    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [], skipped_weekend_dates: [] } })
     service.enqueue({ data: { ...claimed, status: 'approved' } })
     const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
     expect(result).toEqual({ ok: true, data: { id: REQUEST_ID, status: 'approved', days_registered: 2 } })
@@ -285,7 +286,7 @@ describe('decideAbsenceRequest', () => {
     try {
       now.mockReturnValue(1_000)
       service.enqueue({ data: claimed })
-      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [] } })
+      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [], skipped_weekend_dates: [] } })
       service.enqueue({ data: { ...claimed, status: 'approved' } })
       await decideAbsenceRequest(client, serviceClient, args('approve'))
       const stillOnTime = vi.mocked(upsertAbsenceRange).mock.calls[0][1].stillOnTime!
@@ -451,7 +452,7 @@ describe('decideAbsenceRequest', () => {
 
     it('registers the days and approves as any claim when its write goes through', async () => {
       service.enqueue({ data: takenOver })
-      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [] } })
+      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [], skipped_weekend_dates: [] } })
       service.enqueue({ data: { ...takenOver, status: 'approved' } })
       const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
       expect(result).toEqual({ ok: true, data: { id: REQUEST_ID, status: 'approved', days_registered: 2 } })
@@ -525,7 +526,7 @@ describe('decideAbsenceRequest', () => {
 
   it('answers EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS when the claim lapsed and another approver took it', async () => {
     service.enqueue({ data: claimed })
-    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [] } })
+    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [], skipped_weekend_dates: [] } })
     service.enqueue({ data: null, error: { message: 'EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS: the claim is no longer this one' } })
     const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
     expect(result).toEqual({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS' })
@@ -539,6 +540,74 @@ describe('decideAbsenceRequest', () => {
     })
     service.enqueue({ data: null, error: { message: 'FORBIDDEN: no write access to company x' } })
     expect(await decideAbsenceRequest(client, serviceClient, args('reject'))).toEqual({ ok: false, code: 'FORBIDDEN' })
+  })
+})
+
+describe('checkRequestedDays', () => {
+  const EMPLOYEE_ROW = { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 }
+  const LOCKED = { ok: false as const, code: 'SALARY_REGISTER_DATES_LOCKED_BY_RUN', details: { salary_run_id: 'run-1' } }
+  const day = (absence_date: string, hours = 8) => ({ absence_date, absence_type: 'sick', hours, notes: null })
+  const WRITTEN = { ok: true, data: { kept: false } }
+  const KEPT = { ok: true, data: { kept: true } }
+  const ask = (request: Record<string, unknown> = {}) => checkRequestedDays(client, COMPANY_ID, { ...row, ...request } as never)
+  /** A write the calendar refuses, and the days the request is then compared with. */
+  const refusedOver = (rows: unknown[]) => {
+    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce(LOCKED)
+    mock.enqueue({ data: EMPLOYEE_ROW })
+    mock.enqueue({ data: rows })
+  }
+
+  it("asks the approval's own write, which writes nothing here, whether the calendar takes the days", async () => {
+    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [], skipped_weekend_dates: [] } })
+    expect(await ask()).toEqual(WRITTEN)
+    expect(upsertAbsenceRange).toHaveBeenCalledTimes(1)
+    expect(upsertAbsenceRange).toHaveBeenCalledWith(client, {
+      companyId: COMPANY_ID,
+      employeeId: EMPLOYEE_ID,
+      from: '2026-12-07',
+      to: '2026-12-08',
+      absenceType: 'sick',
+      hoursPerDay: undefined,
+      notes: 'Feber',
+      dryRun: true,
+    })
+  })
+
+  it('answers what the calendar refuses, with the run it names', async () => {
+    for (const days of [[], [day('2026-12-07')], [day('2026-12-07'), day('2026-12-08', 4)]]) {
+      refusedOver(days)
+      expect(await ask({ hours_per_day: 8 })).toEqual(LOCKED)
+      expect(upsertAbsenceRange).toHaveBeenLastCalledWith(client, expect.objectContaining({ hoursPerDay: 8, dryRun: true }))
+    }
+  })
+
+  it('says of locked days that are all registered as they are reported that the calendar keeps them: such a request is approved', async () => {
+    refusedOver([day('2026-12-07'), day('2026-12-08')])
+    expect(await ask({ hours_per_day: 8 })).toEqual(KEPT)
+  })
+
+  it('takes a lock that could not be read for no answer', async () => {
+    for (const status of ['pending', 'approving']) {
+      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR' })
+      expect(await ask({ hours_per_day: 8, status })).toEqual({ ok: false, code: 'INTERNAL_ERROR' })
+    }
+    expect(mock.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('refuses a request without hours whatever the days hold: the database sends it back to wait', async () => {
+    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce(LOCKED)
+    expect(await ask()).toEqual(LOCKED)
+    expect(mock.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('never refuses an approval that has stalled: until it is approved again it cannot be rejected', async () => {
+    // Without hours, the employee's schedule is read before the days are compared.
+    mock.enqueue({ data: EMPLOYEE_ROW })
+    refusedOver([day('2026-12-07')])
+    expect(await ask({ status: 'approving' })).toEqual(WRITTEN)
+    mock.enqueue({ data: EMPLOYEE_ROW })
+    refusedOver([day('2026-12-07'), day('2026-12-08')])
+    expect(await ask({ status: 'approving' })).toEqual(KEPT)
   })
 })
 

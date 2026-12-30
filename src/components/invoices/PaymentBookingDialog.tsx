@@ -240,6 +240,7 @@ export default function PaymentBookingDialog({
             items: invoice.items,
             default_dimensions: invoice.default_dimensions,
             ore_rounding: invoice.ore_rounding,
+            is_self_billed: invoice.is_self_billed,
             deduction_total: invoice.deduction_total,
             deduction_reclaimed_total: invoice.deduction_reclaimed_total,
             // #1717: lets the proposal clear the actual remaining on a

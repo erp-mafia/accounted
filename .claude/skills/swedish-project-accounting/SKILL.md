@@ -37,7 +37,7 @@ Establish the framework (K2 or K3) first, then read the file for the area before
 
 | Situation | Why | What to do |
 |---|---|---|
-| Moms on a WIP entry | 1620 is pure periodisering with NO moms; moms behind 2450 is reported at invoicing | Track moms reporting independently from revenue recognition, per project |
+| Moms on a WIP entry | 1620 is pure periodisering with NO moms; moms behind 2450 is reported at invoicing for byggtjänster (ML 7 kap. 24 §; with bokslutsmetoden when paid, at the latest at year-end, 16 §), for other services when the förskott or a conto is paid (14 § 3) | Track moms reporting independently from revenue recognition, per project |
 | K2 or K3 | It decides the available methods, and K2 punkt 10.4 forbids capitalizing egenupparbetade immateriella tillgångar | Ask, or check the last årsredovisning |
 | Färdigställandegrad | Revenue follows directly from it, in both directions | Ask for the cost-to-complete estimate; flag completion % diverging >20% from time-elapsed or budget-consumed |
 | Netting two projects' balances | Gross reporting per project is required (Srf U 14, ÅRL kvittningsförbud) | Show 1620 and 2450 per project, never net them |

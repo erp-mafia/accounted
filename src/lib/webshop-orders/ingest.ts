@@ -192,6 +192,20 @@ function senderStatesEveryFigure(incoming: Pick<WebshopOrderUpsert, 'platform'>)
 }
 
 /**
+ * Whether one of two readings of a Shopify refund has no VAT split: its lines
+ * could not be read, or did not tell it (the sync's refundPartsBreakdown). Its
+ * total_tax is then an estimate, so neither figure says that the store changed
+ * the refund. What was paid back is still compared.
+ */
+function refundVatUnread(existing: ExistingRow, incoming: WebshopOrderUpsert): boolean {
+  return (
+    incoming.platform === 'shopify' &&
+    incoming.row_type === 'refund' &&
+    (existing.vat_breakdown.length === 0) !== (incoming.vat_breakdown.length === 0)
+  )
+}
+
+/**
  * `frozen`: a booked row compares its dates with isUtcDayOfSameInstant, so a
  * row booked on the UTC day is not flagged as changed in the store after
  * booking. Its verifikat keeps the date it was booked with. Not for a row
@@ -199,14 +213,17 @@ function senderStatesEveryFigure(incoming: Pick<WebshopOrderUpsert, 'platform'>)
  * the Swedish day, so a date one day later is a changed date (a sale moved
  * from 31 December to 1 January is another VAT period and another year). A
  * Shopify row's VAT buckets are compared without their nets
- * (sameVatBreakdown).
+ * (sameVatBreakdown), and a Shopify refund's VAT not at all when one of the
+ * two readings has no split (refundVatUnread).
  */
 function financialsDiffer(
   existing: ExistingRow,
   incoming: WebshopOrderUpsert,
   { frozen = false }: { frozen?: boolean } = {},
 ): boolean {
+  const vatUnread = frozen && refundVatUnread(existing, incoming)
   for (const field of FINANCIAL_FIELDS) {
+    if (vatUnread && field === 'total_tax') continue
     const before = existing[field] ?? null
     const after = incoming[field] ?? null
     if (before === after) continue
@@ -220,6 +237,7 @@ function financialsDiffer(
     }
     return true
   }
+  if (vatUnread) return false
   return !sameVatBreakdown(existing.vat_breakdown, incoming.vat_breakdown, {
     ignoreNet: frozen && incoming.platform === 'shopify',
   })
@@ -318,6 +336,10 @@ export async function upsertWebshopOrders(
   const fxCache = new Map<string, number | null>()
   // external_id -> row id, for refund parenting across chunks.
   const knownIds = new Map<string, string>()
+  // external_id -> ships_nothing of the booked, invoiced or marked orders. A
+  // refund takes the answer its order was booked with, whatever the store
+  // says today, so that both land on the same accounts.
+  const bookedShipsNothing = new Map<string, boolean>()
 
   for (const batch of [...chunk(orderRows, CHUNK_SIZE), ...chunk(refundRows, CHUNK_SIZE)]) {
     const externalIds = batch.map((r) => r.external_id)
@@ -341,6 +363,9 @@ export async function upsertWebshopOrders(
     for (const row of (existingData ?? []) as ExistingRow[]) {
       existingByExternalId.set(row.external_id, row)
       knownIds.set(row.external_id, row.id)
+      if (isFrozen(row)) {
+        bookedShipsNothing.set(row.external_id, row.ships_nothing === true)
+      }
     }
 
     // Legacy feed overlap for this batch, one query.
@@ -368,6 +393,9 @@ export async function upsertWebshopOrders(
       const parentOrderId = incoming.parent_external_id
         ? (knownIds.get(incoming.parent_external_id) ?? null)
         : null
+      const shipsNothing =
+        (incoming.parent_external_id ? bookedShipsNothing.get(incoming.parent_external_id) : undefined) ??
+        incoming.ships_nothing === true
 
       if (!existing) {
         if (dryRun) {
@@ -414,7 +442,7 @@ export async function upsertWebshopOrders(
           customer_postal_code: incoming.customer_postal_code ?? null,
           customer_city: incoming.customer_city ?? null,
           customer_vat_number: incoming.customer_vat_number ?? null,
-          ships_nothing: incoming.ships_nothing === true,
+          ships_nothing: shipsNothing,
           ships_everything: incoming.ships_everything === true,
           payment_method: incoming.payment_method,
           payment_method_title: incoming.payment_method_title,
@@ -546,7 +574,7 @@ export async function upsertWebshopOrders(
         customer_postal_code: incoming.customer_postal_code ?? null,
         customer_city: incoming.customer_city ?? null,
         customer_vat_number: incoming.customer_vat_number ?? null,
-        ships_nothing: incoming.ships_nothing === true,
+        ships_nothing: shipsNothing,
         ships_everything: incoming.ships_everything === true,
         payment_method: incoming.payment_method,
         payment_method_title: incoming.payment_method_title,
@@ -593,7 +621,7 @@ export async function upsertWebshopOrders(
         (existing.customer_postal_code ?? null) === (incoming.customer_postal_code ?? null) &&
         (existing.customer_city ?? null) === (incoming.customer_city ?? null) &&
         (existing.customer_vat_number ?? null) === (incoming.customer_vat_number ?? null) &&
-        (existing.ships_nothing ?? false) === (incoming.ships_nothing === true) &&
+        (existing.ships_nothing ?? false) === shipsNothing &&
         (existing.ships_everything ?? false) === (incoming.ships_everything === true) &&
         sameLineItems(existing.line_items, incoming.line_items)
       if (unchanged) {

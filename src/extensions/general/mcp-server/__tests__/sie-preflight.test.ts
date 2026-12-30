@@ -8,12 +8,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The append planner reads the books (sie-append.test.ts covers it); here
 // only what the preflight does with its answer.
-const appendPlan = vi.hoisted(() => ({
+const appendPlan: { mappings?: unknown[]; [key: string]: unknown } = vi.hoisted(() => ({
   fiscalPeriodId: 'period-1', baseImportId: 'imp-2', fiscalYear: null,
   counts: { total: 1, present: 0, conflicts: 0, possibleDuplicates: 0, new: 1, toAdd: 1 },
   vouchers: [], vouchersTruncated: false, series: [], yearSeries: [], warnings: [], refusal: null as null | { code: string; message: string },
 }))
-vi.mock('@/lib/import/sie-append', () => ({ planSIEAppend: vi.fn(async () => appendPlan) }))
+vi.mock('@/lib/import/sie-append', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/import/sie-append')>()), planSIEAppend: vi.fn(async () => appendPlan),
+}))
 
 import { tools } from '../server'
 
@@ -66,6 +68,8 @@ type MockConfig = {
   bookedIbEntry?: Record<string, unknown> | null
   /** sie_import_admission_refusal's answer: the import's own admission rule (crm#1272). */
   admission?: Record<string, unknown> | null
+  /** The lines of the verifikat duplicatePeriod booked for the difference from its file's #IB. */
+  bookedDifference?: Array<{ id: string; journal_entry_id: string; account_number: string; debit_amount: number; credit_amount: number }>
 }
 
 const rpcCalls: Array<[string, unknown]> = []
@@ -75,6 +79,7 @@ function mockSupabase(config: MockConfig = {}) {
     const called: string[] = []
     // PostgREST's max-rows: a read answers at most 1,000 rows, `.range()` picks the window.
     let window: [number, number] = [0, 999]
+    let leftOut: unknown = null
     const chain: Record<string | symbol, unknown> = new Proxy(
       {},
       {
@@ -85,6 +90,7 @@ function mockSupabase(config: MockConfig = {}) {
                 resolve({
                   data: {
                     org_number: 'companyOrg' in config ? config.companyOrg : '5560000001',
+                    entity_type: 'aktiebolag',
                   },
                   error: null,
                 })
@@ -95,10 +101,12 @@ function mockSupabase(config: MockConfig = {}) {
                   resolve({ data: config.duplicateFile ?? null, error: null })
                 } else {
                   resolve({
-                    data: config.duplicatePeriod ? [config.duplicatePeriod] : [],
+                    data: config.duplicatePeriod && config.duplicatePeriod.id !== leftOut ? [config.duplicatePeriod] : [],
                     error: null,
                   })
                 }
+              } else if (table === 'journal_entry_lines') {
+                resolve({ data: config.bookedDifference ?? [], error: null })
               } else if (table === 'sie_account_mappings') {
                 resolve({ data: (config.storedMappings ?? []).slice(window[0], Math.min(window[1], window[0] + 999) + 1), error: null })
               } else if (table === 'journal_entries' && called.includes('maybeSingle')) {
@@ -124,6 +132,7 @@ function mockSupabase(config: MockConfig = {}) {
           return (...args: unknown[]) => {
             called.push(String(prop))
             if (prop === 'range') window = [Number(args[0]), Number(args[1])]
+            if (prop === 'neq' && args[0] === 'id') leftOut = args[1]
             return chain
           }
         },
@@ -187,6 +196,81 @@ describe('gnubok_sie_preflight', () => {
       const mappings = result.mappings as Array<Record<string, unknown>>
       expect(mappings.find((m) => m.sourceAccount === '9999')).toMatchObject({ targetAccount: '2999', targetName: 'OBS-konto' })
     }
+  })
+
+  it('names what is left on class 9 when a person chose to keep it there, and not on 2999', async () => {
+    const internal = VALID_SIE.replace('#KONTO 3001 "Försäljning"', '#KONTO 3001 "Försäljning"\n#KONTO 9010 "Maskintid"') +
+      `\n#VER A 2 ${YEAR}0120 "Maskintid"\n{\n#TRANS 9010 {} 500.00\n#TRANS 1930 {} -500.00\n}`
+    const chosen = [{ source_account: '9010', source_name: 'Maskintid', target_account: '9010', confidence: 1, match_type: 'manual' }]
+    const named = async (storedMappings: unknown[]) => {
+      const { validation } = await run({ file_content: internal }, { storedMappings }) as
+        { validation: { warnings: string[]; notices: Array<Record<string, unknown>> } }
+      return [validation.warnings, validation.notices.filter((notice) => notice.code === 'sie_class9_off_zero')] as const
+    }
+    const [warnings, notices] = await named(chosen)
+    expect(warnings).toContainEqual(expect.stringMatching(/^Klass 9 är inte noll för räkenskapsåret: .* saldot 500,00\skr/))
+    expect(notices).toEqual([expect.objectContaining({ severity: 'notice', text: expect.stringContaining('Klass 9') })])
+    expect((await named([]))[1]).toEqual([])
+  })
+
+  it('names the vouchers with rows dated in another month, and leaves to the user where they belong', async () => {
+    const twoMonths = `\n#VER A 2 ${YEAR}0120 "Januari och februari"\n{\n#TRANS 1930 {} 100.00\n#TRANS 3001 {} -100.00\n` +
+      `#TRANS 1930 {} 50.00 ${YEAR}0201\n#TRANS 3001 {} -50.00 ${YEAR}0201\n}`
+    const read = async (file: string) => {
+      const { validation, instructions } = await run({ file_content: file }) as unknown as
+        { validation: { warnings: string[]; notices: Array<Record<string, unknown>> }; instructions: string }
+      return { warnings: validation.warnings, notices: validation.notices.filter((notice) => notice.code === 'sie_rows_on_voucher_date'), instructions }
+    }
+    const found = await read(VALID_SIE + twoMonths)
+    expect(found.warnings).toContain('1 verifikation har rader daterade i en annan månad än verifikationen (A2). De bokförs på verifikationens datum.')
+    expect(found.notices).toEqual([expect.objectContaining({ severity: 'notice', text: expect.stringContaining('A2') })])
+    expect(found.instructions).toMatch(/dated in another month than the voucher itself: 1\..*split_vouchers_by_month=true.*ask the user/)
+    const none = await read(VALID_SIE)
+    expect(none.notices).toEqual([])
+    expect(none.instructions).not.toContain('split_vouchers_by_month')
+  })
+
+  it('says first that a voucher dated in another year is refused unless its rows are booked in their month', async () => {
+    const lastYear = `\n#VER A 2 ${YEAR - 1}1231 "Hyra"\n{\n#TRANS 1930 {} 50.00 ${YEAR}0201\n#TRANS 3001 {} -50.00 ${YEAR}0201\n}`
+    const { validation, instructions } = await run({ file_content: VALID_SIE + lastYear }) as unknown as
+      { validation: { notices: Array<Record<string, unknown>> }; instructions: string }
+    expect(validation.notices.filter(({ code }) => String(code).startsWith('sie_rows'))).toEqual([
+      expect.objectContaining({ code: 'sie_rows_only_by_month', severity: 'action', text: expect.stringContaining('Filen kan bara importeras om du väljer') })])
+    expect(instructions).toContain('with split_vouchers_by_month=false the file is refused')
+  })
+
+  it('asks the same of an append, about the vouchers it adds and from what the year\'s import did', async () => {
+    const period = { duplicatePeriod: { id: 'imp-2', fiscal_year_start: `${YEAR}-01-01`, fiscal_year_end: `${YEAR}-12-31` } }
+    const months = { vouchers: 2, movable: 2, split: 2, added: 2, kept: 0, outside: 0, keptVouchers: [], examples: [] }
+    const { counts } = appendPlan
+    try {
+      const read = async (byMonth: boolean) => {
+        appendPlan.voucherMonths = { ...months, byMonth }
+        return await run({ file_content: VALID_SIE }, period) as unknown as { validation: { warnings: string[] }; instructions: string }
+      }
+      const asBefore = await read(true)
+      // Vouchers of the file, and the verifikat they become.
+      appendPlan.counts = { ...(counts as object), toAdd: 5 }
+      expect((await read(true)).instructions).toContain('3 would be added as 5 verifikat, ')
+      expect(asBefore.validation.warnings).toContain('2 verifikationer delas upp i en per månad, och varje del får nästa lediga nummer i serien.')
+      expect(asBefore.instructions).toMatch(/voucher itself: 2\. Their rows are booked in the month they are dated.*split_vouchers_by_month=false books them on the voucher's date.*ask the user/)
+      expect((await read(false)).instructions).toMatch(/voucher itself: 2\. They are booked on the voucher's date by default; split_vouchers_by_month=true/)
+    } finally {
+      delete appendPlan.voucherMonths
+      appendPlan.counts = counts
+    }
+  })
+
+  it('names a verifikat the import leaves out, and not one that would refuse it', async () => {
+    const withSystem = (...rows: string[]) => `${VALID_SIE}\n#VER A 2 ${YEAR}0120 "System"\n{\n${rows.join('\n')}\n}`
+    const said = async (file: string) => ((await run({ file_content: file })).validation as { warnings: string[]; notices: Array<{ code: string }> })
+    const { warnings, notices } = await said(withSystem('#TRANS 0099 {} 50.00', '#TRANS 0099 {} -50.00'))
+    expect(warnings).toContain('Verifikation A2 bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.')
+    expect(notices).toContainEqual(expect.objectContaining({ code: 'sie_voucher_without_target', severity: 'notice' }))
+    // Its rows are then not said to be booked on its date, in whatever month they are.
+    const dated = await said(withSystem(`#TRANS 0099 {} 50.00 ${YEAR}0201`, `#TRANS 0099 {} -50.00 ${YEAR}0201`))
+    expect(dated.notices.map(({ code }) => code).filter((code) => /^sie_(rows|voucher)/.test(code))).toEqual(['sie_voucher_without_target'])
+    expect((await said(withSystem('#TRANS 0099 {} 50.00', '#TRANS 1930 {} -50.00'))).warnings.join()).not.toContain('bokförs inte')
   })
 
   // #58 (1000-row cap): the stored mappings were read unpaged, so a remembered
@@ -301,6 +385,20 @@ describe('gnubok_sie_preflight', () => {
     expect(result.instructions).toContain('never replace or undo the year')
   })
 
+  it('names a moved account from the plan, which books class 9 where the year has it', async () => {
+    const internal = VALID_SIE.replace('#KONTO 3001', '#KONTO 9010 "Maskintid"\n#KONTO 3001').replace('#TRANS 1930', '#TRANS 9010')
+    const period = { duplicatePeriod: { id: 'imp-2', fiscal_year_start: `${YEAR}-01-01`, fiscal_year_end: `${YEAR}-12-31` } }
+    const moved = async () => ((await run({ file_content: internal }, period)).validation as { warnings: string[] }).warnings
+      .filter((text) => text.includes('9010 → 2999'))
+    expect(await moved()).toHaveLength(1)
+    appendPlan.mappings = ['9010', '3001'].map((account) => ({ sourceAccount: account, targetAccount: account }))
+    try {
+      expect(await moved()).toEqual([])
+    } finally {
+      delete appendPlan.mappings
+    }
+  })
+
   it('says why an append would be refused instead of offering it', async () => {
     appendPlan.refusal = { code: 'SIE_IMPORT_APPEND_CONFLICT', message: '1 av filens verifikationer har samma nummer: A1.' }
     try {
@@ -344,6 +442,31 @@ describe('gnubok_sie_preflight', () => {
     ])
     const notices = (result.validation as { notices: Array<{ code: string; severity: string; text: string }> }).notices
     expect(notices).toContainEqual(expect.objectContaining({ code: 'sie_ib_continuity', severity: 'action', text: expect.stringContaining('1930') }))
+  })
+
+  it('says nothing of a difference the year\'s import has booked: an append finds it in the books', async () => {
+    const imported: MockConfig = {
+      priorActivity: true,
+      carried: [
+        { account_number: '1930', debit: 4000, credit: 0 },
+        { account_number: '2099', debit: 0, credit: 4000 },
+      ],
+      duplicatePeriod: { id: 'imp-2', fiscal_year_start: `${YEAR}-01-01`, fiscal_year_end: `${YEAR}-12-31`, entry_id: 'entry-1' },
+    }
+    const said = async (config: MockConfig) => {
+      const result = await run({ file_content: WITH_IB }, config)
+      return {
+        append: Boolean(result.append),
+        differences: (result.opening_balance_continuity as { differences: unknown[] }).differences.length,
+        told: (result.validation as { notices: Array<{ code: string }> }).notices.some(({ code }) => code === 'sie_ib_continuity'),
+      }
+    }
+    expect(await said(imported)).toEqual({ append: true, differences: 2, told: true })
+    const bookedDifference = [
+      { id: 'line-1', journal_entry_id: 'entry-1', account_number: '1930', debit_amount: 1000, credit_amount: 0 },
+      { id: 'line-2', journal_entry_id: 'entry-1', account_number: '2099', debit_amount: 0, credit_amount: 1000 },
+    ]
+    expect(await said({ ...imported, bookedDifference })).toEqual({ append: true, differences: 0, told: false })
   })
 
   it('stays ok when the file agrees with the books', async () => {

@@ -47,6 +47,7 @@ import { isBolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
 import {
   computePeriodiseringsfondUppraekning,
   hasFondReversal,
+  movedBetweenFonder,
   loadTaxYearSpans,
   NO_UPPRAEKNING,
   type PeriodiseringsfondUppraekning,
@@ -173,6 +174,12 @@ export function fondUppraekning(
     funds,
     periodStart: state.periodStart,
     fiscalYears: state.taxYears,
+    moved: movedBetweenFonder({
+      funds,
+      resultRows: state.result.rows ?? [],
+      fiscalYear: state.fiscalYear,
+      pendingReturns: sumOre([...pendingReturns.values()]),
+    }),
   })
 }
 

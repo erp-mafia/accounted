@@ -141,6 +141,23 @@ describe('pickSkattekontoTaxTwin', () => {
     expect(pickSkattekontoTaxTwin('2026-11-12', [{ account_number: '2650', net: 1779 }], on2510)).toBeNull()
   })
 
+  it('finds a slutlig skatt on 2510 for a bank line on 2512, and the other way round', () => {
+    const final = entry('je-slutlig', '2026-03-12')
+    const on2510 = lines(final, [['2510', 45000, 0], ['1630', 0, 45000]])
+    expect(pickSkattekontoTaxTwin('2026-03-12', [{ account_number: '2512', net: 45000 }], on2510)?.entry.id).toBe('je-slutlig')
+    const on2512 = lines(final, [['2512', 45000, 0], ['1630', 0, 45000]])
+    expect(pickSkattekontoTaxTwin('2026-03-12', [{ account_number: '2510', net: 45000 }], on2512)?.entry.id).toBe('je-slutlig')
+
+    // One verifikat that clears the month's F-skatt and the slutlig skatt holds each amount.
+    const both = lines(final, [['2510', 5000, 0], ['2512', 45000, 0], ['1630', 0, 50000]])
+    for (const probe of [{ account_number: '2510', net: 5000 }, { account_number: '2512', net: 45000 }]) {
+      expect(pickSkattekontoTaxTwin('2026-03-12', [probe], both)?.entry.id).toBe('je-slutlig')
+    }
+    // The credited preliminärskatt of the same amount on 2510 does not undo it.
+    const credit = lines(entry('je-credit', '2026-03-12'), [['1630', 45000, 0], ['2510', 0, 45000]])
+    expect(pickSkattekontoTaxTwin('2026-03-12', [{ account_number: '2512', net: 45000 }], [...on2512, ...credit])?.entry.id).toBe('je-slutlig')
+  })
+
   it('picks the nearest date, then the lowest id', () => {
     const early = entry('je-b', '2026-07-01')
     const near = entry('je-c', '2026-07-12')
@@ -218,10 +235,10 @@ describe('detectSkattekontoTaxDouble', () => {
     expect(findCalls('journal_entries', 'select')).toEqual([])
   })
 
-  it('stays silent when the read fails', async () => {
+  it('throws when the read fails', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ error: { message: 'boom' } })
-    expect(await detectSkattekontoTaxDouble(supabase as never, COMPANY, target)).toBeNull()
+    await expect(detectSkattekontoTaxDouble(supabase as never, COMPANY, target)).rejects.toThrow('boom')
   })
 
   it('tells the agent to book on the skattekonto account, and keeps allow_duplicate as the way past', () => {

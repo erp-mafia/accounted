@@ -37,7 +37,7 @@ describe('a refused Kivra connect', () => {
     expect(dialog.indexOf('<BankIdAuth mode="link"')).toBeGreaterThan(said)
   })
 
-  it('keeps "Kolla igen" on a waiting row: only the button that connects gives way to BankID', () => {
+  it('keeps "Kontrollera igen" on a waiting row: only the button that connects gives way to BankID', () => {
     const waiting = dialog.slice(dialog.indexOf("if (view.receive === 'pending') {\n    return (\n      <Row door=\"kivra\""))
     const given = waiting.slice(waiting.indexOf('{bankIdFirst ? null : ('), waiting.indexOf('        )}\n'))
     expect(given).toContain("t('kivra_open')")

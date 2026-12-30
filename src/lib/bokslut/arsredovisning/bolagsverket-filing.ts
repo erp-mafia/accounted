@@ -78,7 +78,7 @@ type Failure = Extract<OperationOutcome<never>, { ok: false }>
 const DISABLED: Failure = {
   ok: false,
   code: 'EXTENSION_DISABLED',
-  messageSv: 'Bolagsverket-integrationen är inte aktiverad i denna miljö.',
+  messageSv: 'Kopplingen till Bolagsverket är inte aktiverad i den här installationen.',
   messageEn: 'The Bolagsverket integration is not enabled on this installation.',
   details: { extension: 'bolagsverket' },
 }

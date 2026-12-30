@@ -842,7 +842,7 @@ describe('ensureFiscalPeriod validation', () => {
           '2025-01-01',
           '2026-12-31',
         ),
-      ).rejects.toThrow(/exportera om från källsystemet med ett räkenskapsår per fil/)
+      ).rejects.toThrow(/exportera om från det gamla programmet med ett räkenskapsår per fil/)
     })
 
     it('refuses before deleting an empty seeded period, leaving the company untouched', async () => {
@@ -1335,7 +1335,7 @@ describe('IB derivation from #UB -1 (issue #675)', () => {
       const preview = generateImportPreview(parsed, [makeMapping('1930', '1930')])
 
       const infoMessages = preview.issues.filter((i) => i.severity === 'info')
-      expect(infoMessages.map((i) => i.message).join(' ')).toMatch(/härleds från föregående års utgående balans/i)
+      expect(infoMessages.map((i) => i.message).join(' ')).toMatch(/hämtas från föregående års utgående balans/i)
       expect(parsed.issues).toHaveLength(0)
     })
 

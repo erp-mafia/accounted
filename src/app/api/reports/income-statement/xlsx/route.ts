@@ -154,7 +154,7 @@ export const GET = withRouteContext('report.income_statement.xlsx', async (reque
     return fileResponse(new Uint8Array(buffer), { filename: filename, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera resultaträkning' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa resultaträkningen' },
       { status: 500 }
     )
   }

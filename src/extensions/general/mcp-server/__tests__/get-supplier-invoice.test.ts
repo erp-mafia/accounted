@@ -110,6 +110,28 @@ describe('gnubok_get_supplier_invoice: registration', () => {
 })
 
 describe('gnubok_get_supplier_invoice: execute', () => {
+  it('shows the VAT registration abroad an invoice is reported under and the accounts its VAT is on', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({
+      data: supplierInvoiceRow({
+        vat_treatment: 'foreign_registration', reverse_charge: false, vat_registration_id: 'reg-nl', registration_purchase: 'eu_acquisition',
+        items: [{
+          id: 'item-1', sort_order: 1, description: 'Pallar', quantity: 1, unit: 'st', unit_price: 1000, line_total: 1000, account_number: '4010',
+          vat_code: null, vat_rate: 0, vat_amount: 0, reverse_charge_rate: 0.21, vat_account: '2682', self_assessed_vat_account: '2681', dimensions: null,
+        }],
+      }),
+    })
+    enqueue({ data: journalEntryRows })
+
+    const result = await run(supabase)
+
+    const [columns] = findCalls('supplier_invoices', 'select')[0] as [string]
+    expect(columns).toMatch(/\bvat_registration_id, registration_purchase\b/)
+    expect(columns).toMatch(/\bvat_account, self_assessed_vat_account\b/)
+    expect(result).toMatchObject({ vat_registration_id: 'reg-nl', registration_purchase: 'eu_acquisition' })
+    expect(result.items).toMatchObject([{ reverse_charge_rate: 0.21, vat_account: '2682', self_assessed_vat_account: '2681' }])
+  })
+
   it('returns the header, lines in display order and payments in date order with their verifikat', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: supplierInvoiceRow() })
@@ -128,6 +150,7 @@ describe('gnubok_get_supplier_invoice: execute', () => {
       remaining_amount: 0,
       auto_debit: false,
       document_id: 'doc-1',
+      underlag_document_id: 'doc-1',
       item_count: 2,
       registration_voucher: { journal_entry_id: REGISTRATION_JE, voucher: 'D24', entry_date: '2026-09-02', status: 'posted' },
       payment_voucher: { journal_entry_id: PAYMENT_JE_2, voucher: 'E9', entry_date: '2026-09-30', status: 'posted' },
@@ -185,6 +208,26 @@ describe('gnubok_get_supplier_invoice: execute', () => {
     expect(findCalls('journal_entries', 'eq')).toContainEqual(['company_id', COMPANY_ID])
     const [[, ids]] = findCalls('journal_entries', 'in') as [[string, string[]]]
     expect([...ids].sort()).toEqual([REGISTRATION_JE, PAYMENT_JE_1, PAYMENT_JE_2].sort())
+  })
+
+  it('names the file on the registration verifikat as the underlag of an invoice with none of its own', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: supplierInvoiceRow({ document_id: null }) })
+    enqueue({ data: journalEntryRows })
+    enqueue({ data: [{ id: 'doc-reg', journal_entry_id: REGISTRATION_JE, is_current_version: true, created_at: '2026-09-02T08:00:00Z' }] })
+
+    expect(await run(supabase)).toMatchObject({ document_id: null, underlag_document_id: 'doc-reg' })
+    expect(findCalls('document_attachments', 'eq')).toContainEqual(['company_id', COMPANY_ID])
+    expect(findCalls('document_attachments', 'in')).toEqual([['journal_entry_id', [REGISTRATION_JE]]])
+  })
+
+  it('fails the call when the underlag cannot be read, never reporting it as missing', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: supplierInvoiceRow({ document_id: null }) })
+    enqueue({ data: journalEntryRows })
+    enqueue({ data: null, error: { message: 'connection reset' } })
+
+    await expect(run(supabase)).rejects.toThrow()
   })
 
   it('selects one literal column list, never the payee account columns', async () => {

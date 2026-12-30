@@ -402,7 +402,7 @@ export async function readCapabilityAxes(
 
 /** Bilingual paywall copy, shared by every transport (HTTP route, MCP tool, commit executor). */
 export const CAPABILITY_BLOCKED_MESSAGE_SV =
-  'Den här funktionen kräver en betald prenumeration. Uppgradera för att fortsätta använda externa tjänster.'
+  'Den här funktionen kräver en betald prenumeration. Uppgradera för att fortsätta använda den.'
 export const CAPABILITY_BLOCKED_MESSAGE_EN =
   'This feature requires a paid subscription. Upgrade to keep using external services.'
 

@@ -189,7 +189,7 @@ export const deadlinesComplete = defineOperation({
       pendingType: 'complete_deadline',
       title: (input, preview) => {
         const name = typeof preview?.title === 'string' ? `: ${preview.title}` : ''
-        return input.is_completed === false ? stagedTitle('reopen_deadline')`Sätt tillbaka deadline${name}` : stagedTitle('complete_deadline')`Bocka av deadline${name}`
+        return input.is_completed === false ? stagedTitle('reopen_deadline')`Sätt tillbaka deadline${name}` : stagedTitle('complete_deadline')`Klarmarkera deadline${name}`
       },
     },
   },

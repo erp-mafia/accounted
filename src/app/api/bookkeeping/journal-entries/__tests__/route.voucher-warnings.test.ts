@@ -71,6 +71,29 @@ describe('POST /api/bookkeeping/journal-entries: booking-time voucher warnings',
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('asks before a voucher with the paying account on both sides, and posts it once confirmed', async () => {
+    const lines = [
+      { account_number: '1930', debit_amount: 500, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 500 },
+    ]
+    const send = (acknowledged_warnings?: string[]) =>
+      POST(
+        createMockRequest('/api/bookkeeping/journal-entries', {
+          method: 'POST',
+          body: { ...DISCOUNT_AS_VAT, lines, ...(acknowledged_warnings ? { acknowledged_warnings } : {}) },
+        }),
+        emptyParams,
+      )
+
+    const { status, body } = await parseJsonResponse<{ error: { details: { warnings: Array<{ code: string }> } } }>(await send())
+    expect(status).toBe(409)
+    expect(body.error.details.warnings.map((w) => w.code)).toEqual(['PAYING_ACCOUNT_BOTH_SIDES'])
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+
+    mockCreateJournalEntry.mockResolvedValue(makeJournalEntry({ id: 'je-1' }))
+    expect((await send(['PAYING_ACCOUNT_BOTH_SIDES'])).status).toBe(200)
+  })
+
   it('posts once the person confirmed the warnings, and records that they did', async () => {
     const entry = makeJournalEntry({ id: 'je-1' })
     mockCreateJournalEntry.mockResolvedValue(entry)

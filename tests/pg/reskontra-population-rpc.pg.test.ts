@@ -30,6 +30,7 @@ import { fetchInvoiceRegisterCoverage, hasPreRegisterArInPeriod } from '@/lib/re
 import { aggregateTopSuppliers, fetchPaymentDaysInRange, fetchTopSupplierInvoices } from '@/lib/reports/kpi'
 import {
   createReskontraClient,
+  creditedInvoiceRead,
   portArLedgerInvoices,
   portKpiSupplierInvoices,
   portPaidInvoiceDays,
@@ -40,9 +41,13 @@ import {
 
 type Seeded = Awaited<ReturnType<typeof seedCompany>>
 
-/** supabase.rpc over the real functions, as the user, under RLS. */
-function sqlClient(userId: string): SupabaseClient {
+/**
+ * supabase.rpc over the real functions, as the user, under RLS. The ledger's
+ * one table read, the invoice each credit note credits, answers from `tables`.
+ */
+function sqlClient(userId: string, tables: ReskontraTables = {}): SupabaseClient {
   return {
+    from: () => creditedInvoiceRead(tables.invoices ?? [], undefined),
     rpc: async (name: string, args: Record<string, unknown> = {}) => {
       try {
         const data = await withUserContext(userId, async (client) => {
@@ -65,6 +70,7 @@ function sqlClient(userId: string): SupabaseClient {
 function portClient(tables: ReskontraTables): SupabaseClient {
   const ports = reskontraRpcPorts(tables)
   return {
+    from: () => creditedInvoiceRead(tables.invoices ?? [], undefined),
     rpc: async (name: string, args: Record<string, unknown> = {}) => ({ data: ports[name](args), error: null }),
   } as unknown as SupabaseClient
 }
@@ -343,7 +349,7 @@ describe('get_ar_ledger_invoices: the kundreskontra reads the same as its plain 
     const { s } = await seedReceivables()
     const tables = await loadTables(s.companyId)
     for (const asOf of [undefined, '2026-01-31', '2026-03-02', '2026-06-30', '2026-07-12', '2026-09-30']) {
-      const viaSql = await generateARLedger(sqlClient(s.userId), s.companyId, asOf, { strict: true })
+      const viaSql = await generateARLedger(sqlClient(s.userId, tables), s.companyId, asOf, { strict: true })
       const viaPort = await generateARLedger(portClient(tables), s.companyId, asOf, { strict: true })
       expect({ asOf, ledger: viaSql }).toEqual({ asOf, ledger: viaPort })
     }
@@ -368,7 +374,7 @@ describe('get_ar_ledger_invoices: the kundreskontra reads the same as its plain 
     expect(rows.find((r) => r.id === id(5))?.payment_amounts).toEqual([33.333, 33.333, 33.333])
 
     // In the report B (met first) comes before A at the same 1 000.
-    const ledger = await generateARLedger(sqlClient(s.userId), s.companyId, '2026-06-30', { strict: true })
+    const ledger = await generateARLedger(sqlClient(s.userId, await loadTables(s.companyId)), s.companyId, '2026-06-30', { strict: true })
     const tied = ledger.entries.filter((e) => e.customer_id === custA || e.customer_id === custB)
     expect(tied.map((e) => [e.customer_id, e.total_outstanding])).toEqual([[custB, 1000], [custA, 1000]])
   })

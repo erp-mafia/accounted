@@ -36,6 +36,11 @@
  * other tie is ambiguous and left for the person: a wrong split would
  * suggest the wrong customer's invoices.
  *
+ * A deposit left without a row by all that is then offered the rows that say
+ * bankgiro as their reference only (BY_REFERENCE). They come last, so they
+ * never change which row another deposit gets, and a row that could as well
+ * be another of the deposits left goes to neither.
+ *
  * The bank's own notification (camt.054, lib/import/camt054/parser.ts)
  * brings the same thing by the same road: each booked credit entry is a
  * deposit with its payments. An entry is the booking itself, on the account
@@ -60,16 +65,18 @@ import { loadInvoiceMatchPool } from '@/lib/invoices/invoice-matching'
 import { createLogger } from '@/lib/logger'
 import { logMatchEvent } from '@/lib/invoices/match-log'
 import { amountToOre } from '@/lib/transactions/external-id'
-import { giroKey, readGiroCounterparty, type GiroRegister, type GiroRow } from '@/lib/transactions/giro-counterparty'
+import { BARE_DEPOSIT_PHRASE, giroKey, readGiroCounterparty, type GiroRegister, type GiroRow } from '@/lib/transactions/giro-counterparty'
 import { loadGiroRegister } from '@/lib/transactions/giro-register'
 import { applyTransactionSplit } from '@/lib/transactions/parts-apply'
 import { isFileAccount, type FileAccountCandidate } from '@/lib/cash-accounts/file-account'
 import type { BankFileAccountIdentity } from '@/lib/import/bank-file/types'
-import type { BankTransactionPartInput, Transaction } from '@/types'
+import type { BankTransactionPart, BankTransactionPartInput, Transaction } from '@/types'
 import type { BgMaxDeposit, BgMaxPayment } from './parser'
 
 /** How far a bank's booking date may sit from Bankgirot's payment date (a weekend, a late booking). */
 export const DATE_WINDOW_DAYS = 3
+
+type StoredPart = Pick<BankTransactionPart, 'provider_part_id' | 'amount' | 'reference' | 'counterparty_name'>
 
 /** The stored row fields the attachment reads. */
 export type DepositRow = GiroRow &
@@ -86,7 +93,10 @@ export type DepositRow = GiroRow &
     | 'potential_invoice_id'
     | 'potential_journal_entry_id'
     | 'potential_match_method'
-  >
+  > & {
+    /** The payments the row already carries, from an earlier specification or from the bank. */
+    parts?: ReadonlyArray<StoredPart> | null
+  }
 
 /**
  * A deposit as the attachment reads it. A BG Max deposit is one. So is a
@@ -105,10 +115,13 @@ export type AttachableDeposit = Omit<BgMaxDeposit, 'bankgiro' | 'bank_account'> 
   value_date?: string | null
   /** The bank account the source says the deposit was booked on. */
   account?: BankFileAccountIdentity | null
+  /** True for a deposit we expect from our own debits: no file says that it arrived. */
+  expected?: boolean
 }
 
 export type DepositMatch =
-  | { status: 'matched'; row: DepositRow }
+  /** `unconfirmed`: found by its reference and without the payment's OCR in its text, so a person confirms what it pays. */
+  | { status: 'matched'; row: DepositRow; unconfirmed?: true }
   | { status: 'no_row' }
   | { status: 'ambiguous'; candidates: number }
 
@@ -198,8 +211,7 @@ interface Candidate {
 function candidatesFor(
   deposit: AttachableDeposit,
   rows: readonly DepositRow[],
-  register: GiroRegister,
-  accountIds: ReadonlySet<string> | null,
+  evidenceOf: (row: DepositRow) => Evidence | null,
 ): Candidate[] {
   const ore = amountToOre(deposit.amount)
   const out: Candidate[] = []
@@ -210,7 +222,7 @@ function candidatesFor(
     if (!Number.isFinite(distance)) continue
     const dated = deposit.booked ? distance === 0 || row.date === deposit.value_date : distance <= DATE_WINDOW_DAYS
     if (!dated) continue
-    const evidence = depositEvidence(row, deposit, register, accountIds)
+    const evidence = evidenceOf(row)
     if (!evidence) continue
     out.push({ row, rank: [serialOnRow(row, deposit.serial) ? 0 : 1, distance, EVIDENCE_RANK[evidence]] })
   }
@@ -241,6 +253,112 @@ function agreement(row: DepositRow, deposit: AttachableDeposit): number {
     if (payer.length >= 4 && text.includes(payer)) score = 1
   }
   return score
+}
+
+/**
+ * Swedbank and the savings banks through Open Payments: the deposit phrase is
+ * the row's reference, and its text is the payer's message or name, or only
+ * the bank's own id. The whole phrase, never the wording: a reference can
+ * also be the payer's own words.
+ */
+function saysBankgiroAsReference(row: DepositRow): boolean {
+  return BARE_DEPOSIT_PHRASE.test((row.reference ?? '').trim())
+}
+
+/** Swedbank's own id for a row, which is all its text says when it names no payer. */
+const BANK_ID_ONLY = /^SWED\d{6}[0-9A-Z]*$/
+
+function namesNoPayer(row: DepositRow): boolean {
+  return !row.merchant_name && BANK_ID_ONLY.test(bankText(row))
+}
+
+const plain = (value: string | null | undefined): string => (value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+
+/** The numbers in a text, without the zeros a bank pads them with. */
+const numbersIn = (value: string | null | undefined): string[] => ((value ?? '').match(/\d+/g) ?? []).map((n) => n.replace(/^0+(?=\d)/, ''))
+
+/** The numbers a payment gives as references of their own. Digits inside a free text ("Hyra 2026") are none. */
+function referenceNumbers(payment: BgMaxPayment): string[] {
+  return [payment.reference, ...payment.extra_references]
+    .filter((r) => /^\d+$/.test((r ?? '').trim()))
+    .flatMap(numbersIn)
+    .filter((n) => n.length >= MIN_REFERENCE_DIGITS)
+}
+
+/** Whether the payment's own reference stands in the row's text; the bank's id is not the payer's text. */
+function carriesReference(row: DepositRow, payment: BgMaxPayment): boolean {
+  const numbers = namesNoPayer(row) ? [] : numbersIn(bankText(row))
+  return referenceNumbers(payment).some((n) => numbers.includes(n))
+}
+
+/** Two names of one payer: one may be missing, or carry more than the other (a file may add a department). */
+function namesAgree(a: string | null | undefined, b: string | null | undefined): boolean {
+  const [one, other] = [plain(a), plain(b)]
+  return !one || !other || `${one} `.startsWith(`${other} `) || `${other} `.startsWith(`${one} `)
+}
+
+/**
+ * The row names its payer, so it is a deposit of one payment: this one, when
+ * every number in the text is one the payment carries, and either its
+ * reference stands there and the names agree, or the payer is the same and
+ * the day too.
+ */
+function namesItsPayment(row: DepositRow, deposit: AttachableDeposit): boolean {
+  const [payment, ...others] = deposit.payments
+  if (!payment || others.length > 0 || namesNoPayer(row)) return false
+  const known = new Set([payment.reference, ...payment.extra_references, payment.message, payment.payer_name].flatMap(numbersIn))
+  if (numbersIn(bankText(row)).some((n) => !known.has(n))) return false
+  if (carriesReference(row, payment)) return namesAgree(payment.payer_name, row.merchant_name)
+  const payer = plain(payment.payer_name)
+  return row.date === deposit.date && payer !== '' && payer === (plain(row.merchant_name) || plain(bankText(row)))
+}
+
+/**
+ * The same payment: by Bankgirot's serial number where both have one, else by
+ * amount, reference number and payer (a camt.054 notification has ids of its own).
+ */
+function isStoredPayment(part: StoredPart, payment: BgMaxPayment): boolean {
+  if (payment.bgc_serial && /^\d{12}$/.test(part.provider_part_id ?? '')) return payment.bgc_serial === part.provider_part_id
+  return (
+    amountToOre(payment.amount) === amountToOre(part.amount) &&
+    payment.reference === part.reference &&
+    /^\d+$/.test(payment.reference ?? '') &&
+    namesAgree(payment.payer_name, part.counterparty_name)
+  )
+}
+
+/** Nobody has booked, linked or ignored the row. */
+function isUndecided(row: DepositRow): boolean {
+  return !row.journal_entry_id && !row.invoice_id && !row.supplier_invoice_id && !row.is_ignored
+}
+
+/** The row got this deposit's payments from an earlier upload. */
+function carriesItsPayments(row: DepositRow, deposit: AttachableDeposit): boolean {
+  return (row.parts ?? []).some((part) => deposit.payments.some((payment) => isStoredPayment(part, payment)))
+}
+
+/** The row already carries payments, and none of them is this deposit's: it is another deposit. */
+function carriesOtherPayments(row: DepositRow, deposit: AttachableDeposit): boolean {
+  return Boolean(row.parts?.length) && !carriesItsPayments(row, deposit)
+}
+
+/**
+ * What makes a row that says bankgiro as its reference a deposit's, the
+ * strongest first. With equal rents or fees the row of the day before is
+ * another payer's, so a row with only the bank's id is taken on the payment
+ * date alone.
+ */
+const BY_REFERENCE: ReadonlyArray<(row: DepositRow, deposit: AttachableDeposit) => boolean> = [
+  namesItsPayment,
+  carriesItsPayments,
+  (row, deposit) => namesNoPayer(row) && row.date === deposit.date,
+]
+
+/** Whether a row with only the bank's id could be this deposit too, booked on its payment date or some days late. */
+function couldBeBookedLate(row: DepositRow, deposit: AttachableDeposit): boolean {
+  if (!namesNoPayer(row) || amountToOre(row.amount) !== amountToOre(deposit.amount) || carriesOtherPayments(row, deposit)) return false
+  const late = dayDiff(deposit.date, row.date)
+  return late >= 0 && late <= DATE_WINDOW_DAYS
 }
 
 /** What a row says of itself, for telling rows apart. */
@@ -285,13 +403,9 @@ function pairTier(
 }
 
 /**
- * The bank row of each deposit, in the deposits' order. Deposits that look
- * the same (date, value date, amount, bankgiro, serial and account) share
- * their candidate rows and are paired with them by pairTier. The deposit
- * whose closest row is closest claims first, and between equals the one with
- * the fewest rows to choose from, so a deposit whose own row has not synced
- * never takes a neighbour's row the neighbour fits better, and a deposit
- * with one possible row is not left without it by one that has two.
+ * The bank row of each deposit, in the deposits' order: by what the rows say
+ * in their text or by their account, then, for the deposits left without a
+ * row, by their reference.
  * `accounts` holds, per deposit, the cash accounts that are the account its
  * source names (depositAccounts); absent for a source that names none.
  */
@@ -301,12 +415,76 @@ export function matchDepositsToRows(
   register: GiroRegister,
   accounts?: ReadonlyArray<ReadonlySet<string> | null>,
 ): DepositMatch[] {
+  const results = pairDeposits(
+    deposits,
+    deposits.map((deposit, index) => candidatesFor(deposit, rows, (row) => depositEvidence(row, deposit, register, accounts?.[index] ?? null))),
+    accounts,
+  )
+  const phraseRows = rows.filter((row) => saysBankgiroAsReference(row) && !readGiroCounterparty(row, register))
+  for (const isIts of phraseRows.length > 0 ? BY_REFERENCE : []) {
+    // Not for a source that names the account (a row on that account is evidence
+    // already), nor for our own debits (nothing says that they were paid).
+    const left = deposits.map((_, index) => index).filter((i) => results[i]!.status === 'no_row' && !deposits[i]!.account && !deposits[i]!.expected)
+    const taken = new Set(results.flatMap((r) => (r.status === 'matched' ? [r.row.id] : [])))
+    // Payments of a deposit whose own row, with its OCR, is here by now were on
+    // the wrong one: that row is free, unless a person has already decided it.
+    const isMoved = (row: DepositRow) =>
+      isUndecided(row) && results.some((r, i) => r.status === 'matched' && !r.unconfirmed && carriesItsPayments(row, deposits[i]!))
+    const free = phraseRows.filter((row) => !taken.has(row.id)).map((row) => (row.parts?.length && isMoved(row) ? { ...row, parts: null } : row))
+    const waiting = left.map((index) => deposits[index]!)
+    const offered = waiting.map((deposit) =>
+      candidatesFor(deposit, free, (row) => (!carriesOtherPayments(row, deposit) && isIts(row, deposit) ? 'worded' : null)),
+    )
+    const matches = pairDeposits(waiting, offered)
+    // Without a row, or one of more equal deposits than there are rows to tell apart.
+    const lacksRow = matches.map((match, i) => {
+      if (match.status !== 'ambiguous') return match.status === 'no_row'
+      const alike = waiting.filter((d, k) => matches[k]!.status === 'ambiguous' && d.date === waiting[i]!.date && amountToOre(d.amount) === amountToOre(waiting[i]!.amount))
+      return alike.length > match.candidates
+    })
+    // A row that could as well be a deposit still without one does not say
+    // which of them it is, and a row is missing: it goes to neither, and the
+    // file uploaded again after the next sync settles it.
+    const isShared = (row: DepositRow, rank: Rank) =>
+      waiting.some(
+        (deposit, other) =>
+          (lacksRow[other] && couldBeBookedLate(row, deposit)) ||
+          (matches[other]!.status !== 'matched' && offered[other]!.some((c) => c.row.id === row.id && compareRank(c.rank, rank) <= 0)),
+      )
+    left.forEach((index, position) => {
+      const match = matches[position]!
+      if (match.status !== 'matched') {
+        results[index] = match
+        return
+      }
+      if (isShared(match.row, offered[position]!.find((c) => c.row.id === match.row.id)!.rank)) return
+      const [payment, ...others] = deposits[index]!.payments
+      const confirmed = payment !== undefined && others.length === 0 && carriesReference(match.row, payment)
+      results[index] = confirmed ? match : { ...match, unconfirmed: true }
+    })
+  }
+  return results
+}
+
+/**
+ * Pairs deposits with their candidate rows. Deposits that look the same
+ * (date, value date, amount, bankgiro, serial, account and candidate rows)
+ * are paired with those rows by pairTier. The deposit whose closest row is
+ * closest claims first, and between equals the one with the fewest rows to
+ * choose from, so a deposit whose own row has not synced never takes a
+ * neighbour's row the neighbour fits better, and a deposit with one possible
+ * row is not left without it by one that has two.
+ */
+function pairDeposits(
+  deposits: readonly AttachableDeposit[],
+  candidates: ReadonlyArray<readonly Candidate[]>,
+  accounts?: ReadonlyArray<ReadonlySet<string> | null>,
+): DepositMatch[] {
   const results: DepositMatch[] = deposits.map(() => ({ status: 'no_row' }))
-  const candidates = deposits.map((deposit, index) => candidatesFor(deposit, rows, register, accounts?.[index] ?? null))
   const groups = new Map<string, number[]>()
   deposits.forEach((d, index) => {
     const account = [...(accounts?.[index] ?? [])].sort().join(',')
-    const key = `${d.date}|${d.value_date ?? ''}|${amountToOre(d.amount)}|${d.currency}|${giroKey(d.bankgiro)}|${d.serial ?? ''}|${account}`
+    const key = `${d.date}|${d.value_date ?? ''}|${amountToOre(d.amount)}|${d.currency}|${giroKey(d.bankgiro)}|${d.serial ?? ''}|${account}|${candidates[index]!.map((c) => c.row.id).join(',')}`
     groups.set(key, [...(groups.get(key) ?? []), index])
   })
   const pending = [...groups.values()]
@@ -423,7 +601,7 @@ async function loadDepositRows(supabase: SupabaseClient, companyId: string, depo
           .from('transactions')
           // One literal, so the schema guard (tests/schema/no-phantom-columns) can read it.
           .select(
-            'id, date, amount, currency, cash_account_id, description, original_description, merchant_name, counterparty_account, reference, journal_entry_id, invoice_id, supplier_invoice_id, is_ignored, potential_invoice_id, potential_journal_entry_id, potential_match_method',
+            'id, date, amount, currency, cash_account_id, description, original_description, merchant_name, counterparty_account, reference, journal_entry_id, invoice_id, supplier_invoice_id, is_ignored, potential_invoice_id, potential_journal_entry_id, potential_match_method, parts:bank_transaction_parts(provider_part_id, amount, reference, counterparty_name)',
           )
           .eq('company_id', companyId)
           .gt('amount', 0)
@@ -484,7 +662,8 @@ export async function attachBgMaxDeposits(supabase: SupabaseClient, input: Attac
 
   const pool = apply && matches.some((m) => m.status === 'matched') ? await loadInvoiceMatchPool(supabase, companyId) : null
   // A payment that names its invoice by OCR books on upload where the company
-  // asked for it (lib/invoices/customer-payment-auto-book.ts).
+  // asked for it (lib/invoices/customer-payment-auto-book.ts), except on an
+  // unconfirmed row: that one is suggested.
   const autoBook = pool ? await readCustomerPaymentAutoBook(supabase, companyId) : false
   const bookCtx = { supabase, companyId, userId, log: createLogger('import/deposit-specification', { companyId }) }
   // An invoice is offered to one payment of the file, never two.
@@ -509,8 +688,9 @@ export async function attachBgMaxDeposits(supabase: SupabaseClient, input: Attac
     if (match.status !== 'matched' || !apply) continue
 
     const row = match.row
+    const mayBook = autoBook && !match.unconfirmed
     const parts = deposit.payments.map((p) => paymentToPart(p, deposit.currency))
-    const open = !row.journal_entry_id && !row.invoice_id && !row.supplier_invoice_id && !row.is_ignored
+    const open = isUndecided(row)
     const { suggestions, complete } = await applyTransactionSplit(supabase, {
       companyId,
       userId,
@@ -525,7 +705,7 @@ export async function attachBgMaxDeposits(supabase: SupabaseClient, input: Attac
       }
     }
     if (complete) {
-      const allocations = autoBook && pool && suggestions ? exactReferenceSplitAllocations(parts, suggestions, pool.invoices) : null
+      const allocations = mayBook && pool && suggestions ? exactReferenceSplitAllocations(parts, suggestions, pool.invoices) : null
       if (allocations && (await autoBookSplitDeposit(bookCtx, row, allocations)).ok) bookedRows++
       else readyRows++
       continue
@@ -536,7 +716,7 @@ export async function attachBgMaxDeposits(supabase: SupabaseClient, input: Attac
     // or voucher suggestion the row already carries stands.
     const only = suggestions?.length === 1 ? suggestions[0] : null
     if (!only?.suggested_invoice_id || amountToOre(parts[0]!.amount) !== amountToOre(row.amount)) continue
-    if (autoBook && pool && open && invoiceNamedExactly(parts[0]!.reference, parts[0]!.currency, pool.invoices)?.id === only.suggested_invoice_id) {
+    if (mayBook && pool && open && invoiceNamedExactly(parts[0]!.reference, parts[0]!.currency, pool.invoices)?.id === only.suggested_invoice_id) {
       const booked = await autoBookCustomerPayment(bookCtx, row, { id: only.suggested_invoice_id })
       if (booked.ok) {
         bookedRows++

@@ -167,7 +167,7 @@ describe('nyehandel_connections: going live', () => {
 })
 
 describe('what counts a connected store', () => {
-  it('package_open_obligations keeps Kassa och webbshop in use until it is disconnected', async () => {
+  it('package_open_obligations keeps Kassa och webbutik in use until it is disconnected', async () => {
     const { userId, companyId } = await seedCompany()
     const open = async () => {
       const { rows } = await getPool().query<{ open: string[] }>(

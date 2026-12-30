@@ -67,7 +67,7 @@ describe('sameBankWarning', () => {
     for (const isReconnect of [false, true]) {
       const warning = sameBankWarning({ ...base, bankName: 'SEB', isReconnect })
       expect(warning?.title).toBe('Du har redan 1 anslutning till SEB')
-      expect(warning?.description).toContain('slutar de andra att synka')
+      expect(warning?.description).toContain('slutar hämtningen för de andra')
       expect(warning?.confirmLabel).toBe('Fortsätt ändå')
     }
   })

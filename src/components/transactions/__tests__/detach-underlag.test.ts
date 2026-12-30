@@ -21,7 +21,7 @@ const readMessages = (locale: 'sv' | 'en', namespace: string) =>
   ]
 
 const ROUTE_409_MESSAGE =
-  'Bilagan är kopplad till en bokförd verifikation och kan inte tas bort. Storno verifikationen först.'
+  'Bilagan är kopplad till en bokförd verifikation och kan inte tas bort. Återför verifikationen med storno först.'
 
 describe('canDetachDocument', () => {
   const base = { isBooked: false, canWrite: true, documentId: 'doc-1', hasHandler: true }

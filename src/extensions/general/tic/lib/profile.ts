@@ -115,6 +115,9 @@ export async function buildCompanyProfile(
   // dedicated call: doc.documents has a different shape
   // (`companyDocumentType` vs `type`) so direct substitution
   // would silently drop annualReport detection.
+  // The list keeps the registry's order, and financials.periodEnd below its
+  // Unix seconds: the closed-year reopen gate (fiscal_year_reopen_snapshot)
+  // reads both to tell an old report without dates from the year's own.
   // Whether the list below is complete: a failed or empty-handed documents
   // call leaves it empty, which must not read as "nothing registered".
   const financialReportsComplete =

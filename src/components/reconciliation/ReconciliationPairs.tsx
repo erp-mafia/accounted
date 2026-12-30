@@ -248,9 +248,10 @@ export function PairRow({
       </Button>
     )
   } else if (can('book') && isSkv) {
+    // Opens the row's dialog; as on a bank row, nothing is booked on this click.
     primary = (
       <Button variant="outline" onClick={onBook} disabled={anyBusy}>
-        {t('row_book')}
+        {t('row_review_and_book')}
       </Button>
     )
   } else if (can('book') && openHref) {

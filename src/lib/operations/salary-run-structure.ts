@@ -36,6 +36,7 @@ import { isTextRow, normalizeTextRow, TEXT_ROW_MAX_LENGTH } from '@/lib/salary/t
 import { addEmployeeToRun, removeEmployeeFromRun } from '@/lib/salary/run-employees'
 import { defineOperation, type OperationOutcome } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
+import { thrownReason } from '@/lib/pending-operations/thrown-refusal'
 
 const SALARY_RUN_ID = z.string().uuid().describe('The salary run (salary_run_id from gnubok_list_salary_runs).')
 const EMPLOYEE_ID = z
@@ -710,12 +711,6 @@ const SalaryRunCorrected = z.object({
     .describe('Problems after the correction run was created, e.g. an employee not copied: add them with gnubok_add_salary_run_employee.'),
 })
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message
-  const message = (error as { message?: unknown } | null)?.message
-  return typeof message === 'string' ? message : 'unknown error'
-}
-
 /**
  * The correction's failures. A precondition refusal passes its code through.
  * A failure after the first storno is a partial commit: those storno
@@ -739,7 +734,7 @@ function correctionFailure(salaryRunId: string, result: CorrectSalaryRunFailure)
           ok: false,
           code: 'UNKNOWN_ERROR',
           error: new PartialCommitError(
-            `The salary run's verifikat are reversed and the run is marked corrected, but the correction run was not created: ${errorMessage(result.error)}. Stage gnubok_correct_salary_run again to create it; nothing is reversed twice.`,
+            `The salary run's verifikat are reversed and the run is marked corrected, but the correction run was not created: ${thrownReason(result.error)}. Stage gnubok_correct_salary_run again to create it; nothing is reversed twice.`,
             { corrected_salary_run_id: salaryRunId },
             result.error,
           ),
@@ -756,7 +751,7 @@ function correctionFailure(salaryRunId: string, result: CorrectSalaryRunFailure)
         ok: false,
         code: 'UNKNOWN_ERROR',
         error: new PartialCommitError(
-          `The salary run correction stopped after reversing ${reversed.length} of ${total} verifikat: ${errorMessage(result.error)}. The run is still booked. Fix the cause and stage gnubok_correct_salary_run again: it skips the verifikat already reversed.`,
+          `The salary run correction stopped after reversing ${reversed.length} of ${total} verifikat: ${thrownReason(result.error)}. The run is still booked. Fix the cause and stage gnubok_correct_salary_run again: it skips the verifikat already reversed.`,
           Object.fromEntries(reversed.map((entryId, i) => [`reversed_journal_entry_id_${i + 1}`, entryId])),
           result.error,
         ),
@@ -839,7 +834,7 @@ export const salaryRunsCorrect = defineOperation({
     ],
     stage: {
       pendingType: 'correct_salary_run',
-      title: () => stagedTitle('correct_salary_run')`Rätta bokförd lönekörning (storno och ny korrigeringskörning)`,
+      title: () => stagedTitle('correct_salary_run')`Rätta bokförd lönekörning (storno och ny rättelsekörning)`,
     },
   },
   run: async (ctx, { salary_run_id }, { dryRun }) => {

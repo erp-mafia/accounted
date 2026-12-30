@@ -26,8 +26,15 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
 
-    const { invoice } = outcome.data
-    return NextResponse.json({ data: invoice, invoice_id: invoice.id, success: true })
+    const { invoice, customer, customerVatNumberFilled } = outcome.data
+    return NextResponse.json({
+      data: invoice,
+      invoice_id: invoice.id,
+      customer_vat_number_filled: customerVatNumberFilled,
+      // Whether the card has a number now, so that the dialog can say when none was put there.
+      customer_has_vat_number: Boolean(customer.vat_number?.trim()),
+      success: true,
+    })
   },
   { requireWrite: true },
 )

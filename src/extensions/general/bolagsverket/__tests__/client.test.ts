@@ -6,6 +6,8 @@ vi.mock('node:https', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:https')>()),
   request: (...args: unknown[]) => mockRequest(...args),
 }))
+const mockWarn = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/logger', () => ({ createLogger: () => ({ info: vi.fn(), warn: mockWarn, error: vi.fn() }) }))
 
 import {
   BolagsverketClient,
@@ -15,6 +17,7 @@ import {
   configFromEnv,
   extractFelkod,
   isBolagsverketEnvironment,
+  isFirewallRejection,
 } from '../lib/client'
 
 describe('configFromEnv', () => {
@@ -134,6 +137,91 @@ describe('handelseprenumeration request', () => {
     expect({ upstreamStatus, felkod }).toEqual({ upstreamStatus: 400, felkod: '9004' })
     expect(upstreamBody).not.toContain('s3cret-value')
     expect(upstreamBody).toContain('[redacted]')
+  })
+})
+
+describe("the page Bolagsverket's web firewall answers with", () => {
+  const PAGE =
+    '<html><head><title>Request Rejected</title></head><body>The requested URL was rejected. Please consult with your administrator.<br><br>Your support ID is: 1234567890<br><br></body></html>'
+
+  /** Answers each request with the next body, as HTTP 200. */
+  function answeringInTurn(...bodies: string[]) {
+    mockWarn.mockClear()
+    mockRequest.mockReset().mockImplementation((_options: unknown, onResponse: (res: EventEmitter) => void) =>
+      Object.assign(new EventEmitter(), {
+        write: () => true,
+        end: () =>
+          queueMicrotask(() => {
+            const res = Object.assign(new EventEmitter(), { statusCode: 200 })
+            onResponse(res)
+            res.emit('data', Buffer.from(bodies.shift() ?? '', 'utf8'))
+            res.emit('end')
+          }),
+      }),
+    )
+  }
+
+  /** The call's outcome, with the wait before the second try passed over. */
+  async function settled<T>(call: () => Promise<T>): Promise<T | BolagsverketApiError> {
+    vi.useFakeTimers()
+    try {
+      const outcome = call().catch((err: BolagsverketApiError) => err)
+      await vi.runAllTimersAsync()
+      return await outcome
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+
+  const client = new BolagsverketClient({ environment: 'test' })
+  const file = Buffer.from('<html/>').toString('base64')
+  const upload = () =>
+    client.lamnaIn('token', { undertecknare: 'avsandare', epostadresser: ['a@example.com'], fileBase64: file, typ: 'arsredovisning_komplett' })
+
+  it('is told apart from the service\'s own answers', () => {
+    expect(isFirewallRejection(PAGE)).toBe(true)
+    expect(isFirewallRejection('<html><body>Your support ID is: 42</body></html>')).toBe(true)
+    expect(isFirewallRejection('{"text":"Request Rejected"}')).toBe(false)
+    expect(isFirewallRejection('<html><body>Service unavailable</body></html>')).toBe(false)
+    expect(isFirewallRejection('')).toBe(false)
+  })
+
+  it.each<[string, () => Promise<unknown>, string]>([
+    ['a read', () => client.getGrunduppgifter('5560001111'), '{"namn":"Bolaget AB"}'],
+    ['a token', () => client.createInlamningToken('avsandare', '5560001111'), '{"token":"t","avtalstext":"x","avtalstextAndrad":"2017-12-06"}'],
+    ['the control', () => client.kontrollera('token', file, 'arsredovisning_komplett'), '{"orgnr":"5560001111","utfall":[]}'],
+    ['the händelser', () => client.hamtaHandelser({ url: 'https://app.test/hook', orgnr: ['5560001111'] }), '{"meddelanden":[]}'],
+  ])('sends %s once more and returns the answer', async (_call, call, answer) => {
+    answeringInTurn(PAGE, answer)
+    expect(await settled(call)).toEqual(JSON.parse(answer))
+    expect(mockRequest).toHaveBeenCalledTimes(2)
+    expect(mockWarn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('firewall'),
+      expect.objectContaining({ upstreamBody: expect.stringContaining('Your support ID is: 1234567890') }),
+    )
+  })
+
+  it('says the firewall stopped the call when the second try meets it too, and keeps the support ID for the log', async () => {
+    answeringInTurn(PAGE, PAGE)
+    const err = await settled(() => client.getGrunduppgifter('5560001111'))
+    expect(err).toBeInstanceOf(BolagsverketApiError)
+    expect((err as BolagsverketApiError).message).toMatch(/brandvägg stoppade anropet/)
+    expect(bolagsverketErrorDetail(err).upstreamBody).toContain('Your support ID is: 1234567890')
+    expect(mockRequest).toHaveBeenCalledTimes(2)
+  })
+
+  it('never sends the upload twice: the document may have arrived', async () => {
+    answeringInTurn(PAGE, '{"idnummer":"1","url":"https://example.com"}')
+    const err = await settled(upload)
+    expect(err).toBeInstanceOf(BolagsverketApiError)
+    expect((err as BolagsverketApiError).message).not.toMatch(/försök igen/)
+    expect(mockRequest).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the client on every request', async () => {
+    answeringInTurn('{}')
+    await settled(() => client.getGrunduppgifter('5560001111'))
+    expect(mockRequest.mock.calls[0][0]).toMatchObject({ headers: { 'User-Agent': 'Accounted' } })
   })
 })
 

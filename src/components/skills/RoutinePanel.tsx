@@ -7,24 +7,19 @@ import { Button } from '@/components/ui/button'
 import { AI_CLIENTS, type AiClient } from '@/lib/onboarding/ai-clients'
 import {
   COWORK_WEB, coworkLink, routinePrompt, routineSummary, routineTime, ROUTINE_DAYS,
-  type RoutineCadence, type RoutineChoice, type RoutineDay, type RoutineSent, type RoutineTarget, type RoutineTranslate,
+  type RoutineCadence, type RoutineChoice, type RoutineDay, type RoutineSent, type RoutineTarget,
 } from '@/lib/agent-skills/routine'
 import type { ItemKind } from './hues'
 import { Field, SubView } from './AgentDetail'
 import { CopyIcon } from './CopyIcon'
 import { trackInstructions } from './track'
 import { useClaudeTarget } from './claude-target'
+import { useRoutineTranslate } from './use-routine-translate'
 import styles from './skills.module.css'
 
 const CLAUDE_DOWNLOAD = 'https://claude.com/download'
 const DEFAULT_CHOICE: RoutineChoice = { cadence: 'weekly', day: 'mon', time: '07:00' }
 const CADENCE_OPTIONS = ['daily', 'weekdays', 'weekly'] as const
-
-/** The page's translator in the shape routine.ts takes, so the request is written in one place. */
-export function useRoutineTranslate(): RoutineTranslate {
-  const t = useTranslations('skills_registry')
-  return (key, values) => t(key, values)
-}
 
 /**
  * Sends the routine request to Claude from the user's click. On the web the

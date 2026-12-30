@@ -13,6 +13,7 @@ import {
   listCalendarMonths,
   maxIsoDate,
 } from '@/lib/bookkeeping/accruals/compute'
+import { computeLineDeductions } from '@/lib/bookkeeping/rot-rut-rules'
 import { roundOre } from '@/lib/money'
 import {
   buildCreditNoteFields,
@@ -73,6 +74,8 @@ export interface DraftVoucherInput {
    * shows that row; absent, no rounding is previewed.
    */
   oreRounding?: boolean
+  /** The invoice's own ROT or RUT amount, when it is below what the lines give. */
+  ownDeduction?: number | null
 }
 
 /**
@@ -95,9 +98,10 @@ export function proposeDraftSendLines(input: DraftVoucherInput): FormLine[] {
  * The kontantfaktura's one verifikat (crm#1281), shown by the editor's
  * "Redan betald" confirm before anything exists: the payment account debit
  * against revenue and output VAT, from buildInvoiceCashLines, the generator
- * the payment at issue books with. [] under the same conditions as
- * proposeDraftSendLines. `options.deferDeductionShare` as the payment passes
- * it: true for a kontantmetod company (a ROT/RUT invoice's two steps).
+ * the payment at issue books with, the form's öresavrundning on 3740 as there.
+ * [] under the same conditions as proposeDraftSendLines.
+ * `options.deferDeductionShare` as the payment passes it: true for a
+ * kontantmetod company (a ROT/RUT invoice's two steps).
  */
 export function proposeDraftCashLines(
   input: DraftVoucherInput,
@@ -106,7 +110,10 @@ export function proposeDraftCashLines(
 ): Array<{ account_number: string; debit_amount: number; credit_amount: number }> {
   const invoice = draftInvoice(input)
   if (!invoice) return []
-  return buildInvoiceCashLines(invoice, input.entityType, undefined, settlementAccountNumber, undefined, undefined, options)
+  return buildInvoiceCashLines(invoice, input.entityType, undefined, settlementAccountNumber, undefined, undefined, {
+    ...options,
+    ...(typeof input.oreRounding === 'boolean' ? { oreRounding: { company: null } } : {}),
+  })
     .lines.filter((line) => roundOre(line.debit_amount) !== 0 || roundOre(line.credit_amount) !== 0)
     .map((line) => ({
       account_number: line.account_number,
@@ -182,6 +189,14 @@ function draftInvoice(input: DraftVoucherInput) {
   })
   const priced = items.filter((item) => item.line_type !== 'text')
   if (priced.length === 0) return null
+  // The amount per line as the write path stores it, which is what books.
+  const deductions = computeLineDeductions(
+    items.map((item) => ({ ...item, work_type: item.work_type })),
+    { currency: input.currency, ownAmount: input.ownDeduction },
+  )
+  items.forEach((item, index) => {
+    if (item.deduction_type) item.deduction_amount = deductions[index]
+  })
   const subtotal = roundOre(priced.reduce((sum, item) => sum + item.line_total, 0))
   const vatAmount = roundOre(priced.reduce((sum, item) => sum + item.vat_amount, 0))
   return {
@@ -214,15 +229,16 @@ export function proposeCreditNoteSendLines(
     entityType: EntityType
     today: string
     /**
-     * The öresavrundning the original's issue verifikat booked, or will book
-     * when the credit books it first (creditPreviewIssueOre): the full credit
-     * mirrors exactly that. 0 or absent: the exact amounts.
+     * The öresavrundning a full credit mirrors: what the original's issue
+     * verifikat booked, or will book when the credit books it first
+     * (creditPreviewIssueOre). For a partial credit and for the whole of a
+     * paid invoice the öre it takes back (creditedOreRounding,
+     * readPaidInvoiceOreRounding). 0 or absent: the exact amounts.
      */
     issueOre?: number
     /**
      * A partial credit (partial-credit.ts): its rows for their quantities,
-     * under its own number. It reverses its exact amounts, so issueOre is
-     * not read.
+     * under its own number.
      */
     partial?: { plan: Extract<PartialCreditPlan, { ok: true }>; invoiceNumber: string }
   },
@@ -237,7 +253,7 @@ export function proposeCreditNoteSendLines(
     ? partialCreditNoteItems('credit-preview', partial.plan)
     : original.items.map((item) => buildCreditNoteItem('credit-preview', item))
   const items = rows.map((row, index) => ({ ...row, id: `credit-${index}` }) as InvoiceItem)
-  const issueOre = partial ? 0 : options.issueOre
+  const { issueOre } = options
   try {
     return proposeSendLines({
       invoice: {

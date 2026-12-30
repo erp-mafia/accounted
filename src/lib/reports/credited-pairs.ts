@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { documentCurrency } from '@/lib/bookkeeping/ledger-line-amount'
+import { dbError } from '@/lib/errors/db-error'
 import { roundOre } from '@/lib/money'
 import { chunk } from '@/lib/utils'
 
@@ -31,13 +32,15 @@ export interface CreditedPairRow {
 /**
  * The invoice each credit note credits (invoices.credited_invoice_id), keyed
  * by credit note id. The population read does not carry the link. A failed
- * read answers what it has: the rows are then listed unpaired, as before,
- * and the ledger's figures are the same either way.
+ * read answers what it has: the rows are then listed unpaired, as before, and
+ * the ledger's figures are the same but for the öre of an invoice whose rest
+ * was paid after a partial credit (creditOffWithoutOre). `strict` throws.
  */
 export async function fetchCreditedInvoiceIds(
   supabase: SupabaseClient,
   companyId: string,
   creditNoteIds: readonly string[],
+  options?: { strict?: boolean },
 ): Promise<Map<string, string>> {
   const credited = new Map<string, string>()
   try {
@@ -47,13 +50,13 @@ export async function fetchCreditedInvoiceIds(
         .select('id, credited_invoice_id')
         .eq('company_id', companyId)
         .in('id', ids)
-      if (error) return credited
+      if (error) throw dbError(error, 'credited invoices')
       for (const row of (data ?? []) as { id: string; credited_invoice_id: string | null }[]) {
         if (row.credited_invoice_id) credited.set(row.id, row.credited_invoice_id)
       }
     }
-  } catch {
-    // A thrown read degrades the same way as a failed one.
+  } catch (error) {
+    if (options?.strict) throw error
   }
   return credited
 }

@@ -115,8 +115,8 @@ describe('POST /api/bookkeeping/fiscal-periods/:id/prior-result-omforing', () =>
   it.each([
     ['PRIOR_RESULT_PREVIOUS_YEAR_OPEN', /Stäng det året först/, /Close that year first/],
     ['PRIOR_RESULT_COMPANY_LOCK_DATE', /låsdatum täcker räkenskapsårets första dag/, /lock date covers the first day/],
-    ['PRIOR_RESULT_PARTLY_MOVED', /Bokför resten för hand/, /Post the rest by hand/],
-    ['PRIOR_RESULT_NOTHING_TO_MOVE', /redan bokförd/, /already posted/],
+    ['PRIOR_RESULT_PARTLY_MOVED', /Bokför resten för hand/, /Book the rest by hand/],
+    ['PRIOR_RESULT_NOTHING_TO_MOVE', /redan bokförd/, /already booked/],
   ])('answers %s with its reason in each language, staging nothing', async (code, sv, en) => {
     prepareMock.mockResolvedValue({ ok: false, code })
     const res = await call(PERIOD)

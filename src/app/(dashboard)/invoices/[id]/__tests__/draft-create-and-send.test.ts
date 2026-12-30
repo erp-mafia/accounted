@@ -75,7 +75,12 @@ describe('the unnumbered draft page: one confirm creates and sends', () => {
 
   it('hands the send dialog the create and the read-again', () => {
     expect(PAGE).toContain('createsInvoice={sendCreatesInvoice}')
-    expect(PAGE).toContain('onInvoiceChanged={() => void fetchInvoice()}')
+    // The function itself: the dialog waits for the invoice at the rate its send takes.
+    expect(PAGE).toContain('onInvoiceChanged={fetchInvoice}')
+  })
+
+  it('has the send dialog ask for the rate of a draft only: one issued meanwhile keeps the rate the customer was sent', () => {
+    expect(DIALOG).toContain('/refresh-exchange-rate?draft=true')
   })
 })
 

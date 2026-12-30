@@ -23,7 +23,12 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { sourceRefText } from '@/lib/documents/filename-voucher-ref'
+import { furtherPartOf, furtherPartsPattern } from '@/lib/documents/source-note'
+import { dbError } from '@/lib/errors/db-error'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices, type SlicedRead } from '@/lib/supabase/read-in-slices'
+import { chunk } from '@/lib/utils'
 
 /** A voucher as written in the source system. */
 export interface SourceVoucherRef {
@@ -58,7 +63,13 @@ export interface VoucherRow {
   description?: string | null
   voucher_series?: string | null
   voucher_number?: number | null
+  /** The SIE import that booked it. */
+  import_batch_id?: string | null
 }
+
+/** Every column of VoucherRow: one list, since a voucher's parts are not found without all of them (fetchOtherParts). */
+const VOUCHER_COLUMNS =
+  'id, fiscal_period_id, entry_date, description, voucher_series, voucher_number, source_voucher_series, source_voucher_number, status, import_batch_id'
 
 export interface FiscalPeriodRow {
   id: string
@@ -92,7 +103,7 @@ export function periodIdForDate(periods: FiscalPeriodRow[], date: string): strin
  * series uppercase in practice but the spec does not require it, and a filename
  * is whatever the user's export tool produced: `a31.pdf` must still find `A31`.
  */
-function normalizeSeries(series: string): string {
+export function normalizeSeries(series: string): string {
   return series.trim().toUpperCase()
 }
 
@@ -264,12 +275,11 @@ export function candidatesForNumber(index: VoucherIndex, number: number): Vouche
   return index.byNumber.get(number) ?? []
 }
 
-// Both selects are written out inline at their call site rather than hoisted
-// into a shared constant. tests/schema/no-phantom-columns.test.ts resolves
-// column lists by scanning the AST for string literals passed to .select();
-// a constant is opaque to it, and hiding this query surface would drop all
-// eight journal_entries columns out of the phantom-column net on the one code
-// path that writes irreversible räkenskapsinformation links.
+// Every select here is a literal or a constant of this file. Those are what
+// tests/schema/no-phantom-columns.test.ts reads; a column list imported from
+// another file is opaque to it, and this is the one code path that writes
+// irreversible räkenskapsinformation links. A verifikat read elsewhere for
+// them comes from vouchersById.
 
 /**
  * Statuses the fetchers read. Posted is the normal case. Reversed stays in
@@ -339,9 +349,7 @@ export async function fetchVouchersForNumbers(
     const chunkRows = await fetchAllRows<VoucherRow>(({ from, to }) => {
       let query = supabase
         .from('journal_entries')
-        .select(
-          'id, fiscal_period_id, entry_date, description, voucher_series, voucher_number, source_voucher_series, source_voucher_number, status',
-        )
+        .select(VOUCHER_COLUMNS)
         .eq('company_id', companyId)
         .in('source_voucher_number', chunk)
         .in('status', ATTACHABLE_STATUSES)
@@ -351,6 +359,134 @@ export async function fetchVouchersForNumbers(
     rows.push(...chunkRows)
   }
   return rows
+}
+
+/** The verifikat with these ids in the company, whatever their status. */
+export function vouchersById(supabase: SupabaseClient, companyId: string, ids: readonly string[]): Promise<SlicedRead<VoucherRow>> {
+  return readInSlices<VoucherRow>(ids, (slice) =>
+    supabase.from('journal_entries').select(VOUCHER_COLUMNS).eq('company_id', companyId).in('id', slice))
+}
+
+/** The text that each of these verifikat had before anybody changed it, by id. None for one whose text and date nobody has changed. */
+async function textsBeforeChanges(supabase: SupabaseClient, companyId: string, ids: readonly string[]): Promise<Map<string, string>> {
+  const changes = await readInSlices<{ journal_entry_id: string; old_description: string | null }>(ids, async (slice) => ({
+    data: await fetchAllRows(({ from, to }) =>
+      supabase
+        .from('journal_entry_rattelse_log')
+        .select('journal_entry_id, old_description')
+        .eq('company_id', companyId)
+        .eq('rattelse_type', 'metadata')
+        .in('journal_entry_id', slice)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    error: null,
+  }))
+  if (changes.error) throw dbError(changes.error, 'parts of a voucher: change log lookup failed')
+  const texts = new Map<string, string>()
+  for (const { journal_entry_id: id, old_description: text } of changes.data) if (!texts.has(id)) texts.set(id, text ?? '')
+  return texts
+}
+
+/** Vouchers per read of fetchOtherParts, whose names and imports are in the URL. */
+const PARTS_QUERY_CHUNK = 50
+
+/** A voucher's verifikat beside the one that carries its number (fetchOtherParts). */
+export interface OtherParts {
+  /** In the order of their months. */
+  parts: VoucherRow[]
+  /** How many more the import booked: gone, or not told apart by their text. */
+  notFound: number
+}
+
+/**
+ * The other verifikat a source voucher was booked as, by the id of the one that
+ * carries its number. An SIE import that books the rows in the month they are
+ * dated (sie-voucher-months.ts) makes one verifikat per month of a voucher:
+ * the first keeps the number, and the others name the voucher in their text.
+ * A file named after the voucher is the underlag of them all.
+ *
+ * Each is found by the text the import gave it (furtherPartOf), in the same
+ * import and series. What a person has written since neither hides one nor
+ * makes one: a changed verifikat's first text is in the log of the changes
+ * (journal_entry_rattelse_log). When two say they are the same part neither is
+ * taken, and it is counted instead: a link to the wrong verifikat can never be
+ * moved.
+ *
+ * A voucher of an import that booked nothing by month costs one small read.
+ */
+export async function fetchOtherParts(
+  supabase: SupabaseClient,
+  companyId: string,
+  vouchers: readonly VoucherRow[],
+): Promise<Map<string, OtherParts>> {
+  const found = new Map<string, OtherParts>()
+  const numbered = vouchers.filter((voucher) => voucher.import_batch_id && voucher.source_voucher_number != null)
+  const imports = await readInSlices<{ id: string }>([...new Set(numbered.map((voucher) => voucher.import_batch_id!))], (ids) =>
+    supabase.from('sie_imports').select('id').eq('company_id', companyId).in('id', ids)
+      .eq('migration_documentation->voucherMonths->>byMonth', 'true'))
+  if (imports.error) throw dbError(imports.error, 'parts of a voucher: import lookup failed')
+  const byMonth = new Set(imports.data.map(({ id }) => id))
+  const firsts = numbered.filter((voucher) => byMonth.has(voucher.import_batch_id!))
+
+  // By their names: what is read follows from what is asked for, however many vouchers the import split.
+  for (const asked of chunk(firsts, PARTS_QUERY_CHUNK)) {
+    const years = [...new Set(asked.map((voucher) => voucher.fiscal_period_id))]
+    const pattern = furtherPartsPattern(asked.map((voucher) =>
+      ({ series: voucher.source_voucher_series, number: Number(voucher.source_voucher_number) })))
+    const [saying, onceSaying] = await Promise.all([
+      fetchAllRows<VoucherRow>(({ from, to }) =>
+        supabase
+          .from('journal_entries')
+          .select(VOUCHER_COLUMNS)
+          .eq('company_id', companyId)
+          .in('fiscal_period_id', years)
+          .in('import_batch_id', [...new Set(asked.map((voucher) => voucher.import_batch_id!))])
+          .is('source_voucher_number', null)
+          .in('status', ATTACHABLE_STATUSES)
+          .filter('description', 'match', pattern)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllRows<{ journal_entry_id: string }>(({ from, to }) =>
+        supabase
+          .from('journal_entry_rattelse_log')
+          .select('journal_entry_id')
+          .eq('company_id', companyId)
+          .filter('old_description', 'match', pattern)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+    ])
+    const seen = new Set(saying.map(({ id }) => id))
+    const others = [...new Set(onceSaying.map((change) => change.journal_entry_id))].filter((id) => !seen.has(id))
+    const [reworded, given] = await Promise.all([
+      vouchersById(supabase, companyId, others),
+      textsBeforeChanges(supabase, companyId, [...seen, ...others]),
+    ])
+    if (reworded.error) throw dbError(reworded.error, 'parts of a voucher: reworded verifikat lookup failed')
+    const unnumbered = [...saying, ...reworded.data.filter((row) => row.source_voucher_number === null &&
+      years.includes(row.fiscal_period_id) && ATTACHABLE_STATUSES.includes(row.status ?? ''))]
+
+    const voucherKey = (row: VoucherRow, number: number) => JSON.stringify([row.import_batch_id, row.source_voucher_series ?? '', number])
+    const partsOf = new Map<string, Array<{ row: VoucherRow; part: number; parts: number }>>()
+    for (const row of unnumbered) {
+      const said = furtherPartOf(given.get(row.id) ?? row.description ?? '', row.source_voucher_series ?? '')
+      if (!said) continue
+      const key = voucherKey(row, said.number)
+      partsOf.set(key, [...(partsOf.get(key) ?? []), { row, ...said }])
+    }
+    for (const first of asked) {
+      const said = partsOf.get(voucherKey(first, Number(first.source_voucher_number))) ?? []
+      // What two verifikat say they are, neither is taken for.
+      const parts = said.filter(({ part }) => said.filter((other) => other.part === part).length === 1).sort((a, b) => a.part - b.part)
+      const booked = Math.max(1, ...said.map((one) => one.parts))
+      const notFound = booked - 1 - parts.length
+      if (parts.length > 0 || notFound > 0) found.set(first.id, { parts: parts.map(({ row }) => row), notFound })
+    }
+  }
+  return found
 }
 
 /**
@@ -374,6 +510,55 @@ export async function hasSourceRefVouchers(
   return (count ?? 0) > 0
 }
 
+/**
+ * How many series fetchYearSeriesIfAnyHasDigit steps through. A real year has a
+ * few dozen at most; a file that names a series per verifikat has thousands,
+ * and a request must not read them one by one.
+ */
+export const MAX_YEAR_SERIES = 200
+
+/**
+ * Every source series of a fiscal year, upper-cased, when at least one of them
+ * has a digit in its name; an empty set otherwise. A filename can only be read
+ * against such a series when it is known (parseVoucherRefsFromFileName).
+ *
+ * Steps from one series to the next instead of reading the year's verifikat:
+ * one small read for a year without such a series, and one per series for a
+ * year with one, however many thousand verifikat it holds. Null when the year
+ * has more than MAX_YEAR_SERIES: nothing can then be told from its series.
+ */
+export async function fetchYearSeriesIfAnyHasDigit(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+): Promise<Set<string> | null> {
+  const nextSeries = async (after: string | null, onlyWithDigit: boolean): Promise<string | null> => {
+    let query = supabase
+      .from('journal_entries')
+      .select('source_voucher_series')
+      .eq('company_id', companyId)
+      .eq('fiscal_period_id', fiscalPeriodId)
+      .in('status', ATTACHABLE_STATUSES)
+      .not('source_voucher_number', 'is', null)
+      .not('source_voucher_series', 'is', null)
+    if (onlyWithDigit) query = query.filter('source_voucher_series', 'match', '[0-9]')
+    if (after !== null) query = query.gt('source_voucher_series', after)
+    const { data, error } = await query.order('source_voucher_series', { ascending: true }).limit(1)
+    if (error) throw dbError(error, 'Failed to read the source series of the year')
+    return (data?.[0] as Pick<VoucherRow, 'source_voucher_series'> | undefined)?.source_voucher_series ?? null
+  }
+
+  const series = new Set<string>()
+  if ((await nextSeries(null, true)) === null) return series
+  let next = await nextSeries(null, false)
+  for (let step = 0; next !== null; step++) {
+    if (step === MAX_YEAR_SERIES) return null
+    series.add(normalizeSeries(next))
+    next = await nextSeries(next, false)
+  }
+  return series
+}
+
 export async function fetchFiscalPeriods(
   supabase: SupabaseClient,
   companyId: string,
@@ -388,10 +573,13 @@ export async function fetchFiscalPeriods(
   )
 }
 
-/** Our own label for a verifikat (`A47`), as opposed to the source label. */
+/**
+ * Our own label for a verifikat (`A47`), as opposed to the source label. Written
+ * the same way, so the two differ only when the verifikat was renumbered.
+ */
 export function voucherLabel(entry: Pick<VoucherRow, 'voucher_series' | 'voucher_number'>): string | null {
   return entry.voucher_series && entry.voucher_number != null
-    ? `${entry.voucher_series}${entry.voucher_number}`
+    ? sourceRefText(entry.voucher_series, entry.voucher_number)
     : null
 }
 
@@ -400,6 +588,6 @@ export function sourceVoucherLabel(
   entry: Pick<VoucherRow, 'source_voucher_series' | 'source_voucher_number'>,
 ): string | null {
   return entry.source_voucher_series && entry.source_voucher_number != null
-    ? `${entry.source_voucher_series}${entry.source_voucher_number}`
+    ? sourceRefText(entry.source_voucher_series, entry.source_voucher_number)
     : null
 }

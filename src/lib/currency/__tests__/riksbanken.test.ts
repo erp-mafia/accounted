@@ -315,6 +315,7 @@ describe('fetchExchangeRate', () => {
         currency: 'USD',
         rate: 10.5,
         date: '2025-05-02',
+        provisional: true,
       })
       // Eight days after: that observation is not this date's rate.
       expect(await fetchExchangeRate('USD', new Date('2025-05-10'))).toBeNull()
@@ -331,6 +332,47 @@ describe('fetchExchangeRate', () => {
       // And the empty answer is remembered, so the next row does not ask again.
       expect(await fetchExchangeRate('USD', new Date('2025-06-10'))).toBeNull()
       expect(fetchSpy).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // ── The day's rate, or another day's until it comes ─────────────────────
+
+  describe('an earlier day\'s rate says whether the date\'s own may still come', () => {
+    const provisional = async (date: string, client?: never) =>
+      (await fetchExchangeRate('EUR', new Date(date), client))!.provisional ?? false
+
+    it('is provisional for a date ahead, and for a bank day before its rate is out', async () => {
+      stubRiksbanken({ publishedThrough: '2026-12-28', holidays: ['2026-12-31', '2027-01-01'] })
+
+      expect(await provisional('2026-12-28')).toBe(false)
+      expect(await provisional('2026-12-29')).toBe(true)
+      expect(await provisional('2026-12-31')).toBe(true)
+    })
+
+    it('is the date\'s rate when no bank day is left: a weekend, a holiday and New Year\'s Eve', async () => {
+      stubRiksbanken({ publishedThrough: '2026-12-30', holidays: ['2026-12-31', '2027-01-01'] })
+
+      expect(await fetchExchangeRate('EUR', new Date('2026-12-31'))).toMatchObject({ date: '2026-12-30' })
+      for (const date of ['2026-12-27', '2026-12-31', '2027-01-01', '2027-01-03']) expect(await provisional(date), date).toBe(false)
+    })
+
+    it('is the date\'s rate when Riksbanken passed a bank day over and went on', async () => {
+      const passedOver = { holidays: ['2026-02-04'] }
+      stubRiksbanken({ ...passedOver, publishedThrough: '2026-02-03' })
+      expect(await provisional('2026-02-04')).toBe(true)
+
+      resetExchangeRateStateForTests()
+      stubRiksbanken({ ...passedOver, publishedThrough: '2026-02-05' })
+      expect(await fetchExchangeRate('EUR', new Date('2026-02-04'))).toMatchObject({ date: '2026-02-03' })
+      expect(await provisional('2026-02-04')).toBe(false)
+    })
+
+    it('is provisional out of the cache during an outage, unless it is the last bank day\'s', async () => {
+      vi.spyOn(global, 'fetch').mockRejectedValue(new Error('Network error'))
+      const cached = (day: string) => userSessionClient({ latest: { rate: 11.38, observation_date: day } }).client
+
+      expect(await provisional('2026-12-31', cached('2026-12-28'))).toBe(true)
+      expect(await provisional('2026-12-31', cached('2026-12-30'))).toBe(false)
     })
   })
 
@@ -460,7 +502,7 @@ describe('fetchExchangeRate', () => {
       const result = await fetchExchangeRate('EUR', new Date('2025-01-15'), session.client)
 
       // An honest, dated observation: not a hardcoded 11.5.
-      expect(result).toEqual({ currency: 'EUR', rate: 11.38, date: '2025-01-10' })
+      expect(result).toEqual({ currency: 'EUR', rate: 11.38, date: '2025-01-10', provisional: true })
       // Bounded like a live answer: an observation more than seven days
       // before the date is another period's rate and must not be booked.
       expect(session.filters).toContainEqual(['lte', 'rate_date', '2025-01-15'])

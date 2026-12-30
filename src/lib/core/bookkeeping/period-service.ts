@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { actingAuditActor } from '@/lib/bookkeeping/acting-actor'
 import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
 import { dbError } from '@/lib/errors/db-error'
@@ -184,8 +185,8 @@ export async function lockPeriod(
       .join(', ')
     throw userFacing(
       new Error(
-        `Kan inte låsa period: ${blockingCount} banktransaktion(er) i perioden saknar bokföring ` +
-          `(${breakdown}). Alla affärstransaktioner måste vara bokförda innan perioden låses. ` +
+        `Perioden kan inte låsas: ${blockingCount} ${blockingCount === 1 ? 'banktransaktion' : 'banktransaktioner'} i perioden saknar bokföring ` +
+          `(${breakdown}). Alla affärshändelser måste vara bokförda innan perioden låses. ` +
           `Gå till Transaktioner, bokför dem eller markera dem som privata eller ignorerade, och lås perioden därefter.`
       ),
       'PERIOD_HAS_UNBOOKED_TRANSACTIONS',
@@ -250,11 +251,14 @@ interface PeriodDecisionRow {
  */
 async function recordPeriodDecision(row: PeriodDecisionRow): Promise<void> {
   const context = { companyId: row.company_id, fiscalPeriodId: row.record_id }
+  const who = actingAuditActor(row.user_id)
   try {
     const { error } = await createServiceClientNoCookies()
       .from('audit_log')
       .insert({
-        user_id: row.user_id,
+        user_id: who.user_id,
+        actor_type: who.actor_type,
+        actor_label: who.actor_label,
         company_id: row.company_id,
         action: 'UPDATE',
         table_name: 'fiscal_periods',
@@ -569,8 +573,8 @@ export async function assertPeriodExternallyClosable(
       .join(', ')
     throw userFacing(
       new Error(
-        `Kan inte klarmarkera period: ${blockingCount} banktransaktion(er) i perioden saknar bokföring ` +
-          `(${breakdown}). Alla affärstransaktioner måste vara bokförda innan perioden stängs. ` +
+        `Perioden kan inte klarmarkeras: ${blockingCount} ${blockingCount === 1 ? 'banktransaktion' : 'banktransaktioner'} i perioden saknar bokföring ` +
+          `(${breakdown}). Alla affärshändelser måste vara bokförda innan perioden stängs. ` +
           `Gå till Transaktioner, bokför dem eller markera dem som privata eller ignorerade, och klarmarkera därefter.`
       ),
       'PERIOD_HAS_UNBOOKED_TRANSACTIONS',

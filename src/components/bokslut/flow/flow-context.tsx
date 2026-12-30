@@ -10,6 +10,7 @@ import type {
   AnnualReportVersionSummary,
 } from '@/lib/bokslut/arsredovisning/compliance-types'
 import type { ComparisonFiguresState } from '@/lib/bokslut/arsredovisning/comparison-figures'
+import type { OverviewYearsState } from '@/lib/bokslut/arsredovisning/flerarsoversikt-years'
 import type { FlowStepIssues } from '@/lib/bokslut/arsredovisning/flow/issues'
 import type { FlowStepState, FlowTaxFacts } from '@/lib/bokslut/arsredovisning/flow/state'
 import type { AnnualReportFlowStepKey, ApprovableStepKey } from '@/lib/bokslut/arsredovisning/flow/steps'
@@ -25,6 +26,8 @@ export interface FlowCompliance {
   capabilities: AnnualReportCapabilities
   /** K2: the comparison column post by post (comparison-figures.ts); null when none can be stated. */
   comparison_figures?: ComparisonFiguresState | null
+  /** The years of the flerårsöversikt that are not in the books (flerarsoversikt-years.ts). */
+  overview_years?: OverviewYearsState | null
 }
 
 /**

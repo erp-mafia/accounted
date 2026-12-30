@@ -153,11 +153,11 @@ describe('the kind of sale an invoice under a registration states', () => {
     expect(resolve(french, states('reverse_charge', 'MC'))).toMatchObject({ ok: true, sale: { purpose: 'sales_eu' } })
   })
 
-  it('goods from Great Britain to Northern Ireland are no export: the United Kingdom has one VAT', () => {
+  it.each(['XI', 'IM'])('goods from Great Britain to %s are no export: one VAT holds in both', (country) => {
     const GB = { ...NL, country: 'GB', vat_number: 'GB123456782', currency: 'GBP' }
-    expect(resolve(german, states('export', 'XI'), GB)).toMatchObject({ ok: false, details: { required: 'outside_registration_country' } })
+    expect(resolve(german, states('export', country), GB)).toMatchObject({ ok: false, details: { required: 'outside_registration_country' } })
     expect(resolve(german, states('export', 'DE'), GB)).toMatchObject({ ok: true, sale: { purpose: 'sales_export' } })
-    expect(resolve(german, states('standard', 'XI'), GB)).toMatchObject({ ok: true, sale: { purpose: 'sales_local' } })
+    expect(resolve(german, states('standard', country), GB)).toMatchObject({ ok: true, sale: { purpose: 'sales_local' } })
   })
 
   it.each([

@@ -39,7 +39,7 @@ interface FailureLike {
 const OUTAGE_CODE = /^(?:PGRST00[0-3]|(?:08|53|57|58)[0-9A-Z]{3}|40001|40003|40P01|25006)$/
 
 /** An SQLSTATE or a PostgREST code. Every one has a digit; a network code of five letters (EPIPE) has none. */
-const DATABASE_CODE = /^(?:PGRST\d+|(?=.*\d)[0-9A-Z]{5})$/
+export const DATABASE_CODE = /^(?:PGRST\d+|(?=.*\d)[0-9A-Z]{5})$/
 
 /** The status the service answered. Storage often answers 400 and names the real one, as text, in statusCode. */
 function answeredStatus(failure: FailureLike): number | null {

@@ -15,7 +15,7 @@ import { isUuid } from '@/lib/invariants/uuid'
 const RENDERS_OWN_DOCUMENT = new Set(['attach_document_to_transaction', 'link_document_to_voucher'])
 
 /** The supplier invoice's own document is the underlag; the staged operation carries only the invoice id. */
-const SUPPLIER_INVOICE_TYPES = new Set(['link_supplier_invoice_voucher', 'approve_supplier_invoice'])
+const SUPPLIER_INVOICE_TYPES = new Set(['link_supplier_invoice_voucher', 'approve_supplier_invoice', 'mark_supplier_invoice_paid'])
 
 /** Once resolved, the file these point at may be gone. */
 const REMOVES_DOCUMENT = new Set(['delete_document', 'delete_inbox_item'])

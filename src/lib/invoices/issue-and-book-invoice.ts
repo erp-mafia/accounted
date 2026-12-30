@@ -20,11 +20,13 @@ import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { recordManualInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
 import { invoiceLinesAsRead } from '@/lib/invoices/invoice-as-read'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
+import { withPaymentOre } from '@/lib/invoices/paid-by-customer'
 import { standingSaleOf } from '@/lib/invoices/book-invoice-deferred'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { issuable, type IssueRefusal } from '@/lib/invoices/issuable'
+import { refreshDraftRate } from '@/lib/invoices/refresh-draft-rate'
 import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { renewPaymentLinkOfEarlierTry } from '@/lib/extensions/payment-links'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
@@ -181,8 +183,20 @@ export interface IssueAndBookOptions {
    * accounts (INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED,
    * paidAtIssueAccountRefusal). The dashboard and v1 mark-sent and the MCP
    * mark_invoice_sent approval all pass it here.
+   *
+   * `oreRoundingShown`: an approver was shown the verifikat rounded to whole
+   * kronor, or with its öre, and it is booked so whatever the company has set
+   * since. A draft without a choice of its own is issued with that one, so the
+   * invoice prints what its verifikat books. One that says no to rounding is
+   * booked at the exact total it prints.
    */
-  paidAtIssue?: { settlementAccountNumber: string } | null
+  paidAtIssue?: { settlementAccountNumber: string; oreRoundingShown?: boolean } | null
+  /**
+   * v1 mark-sent and the agent's: the invoice is marked sent after it was
+   * delivered outside Accounted, so a rate it holds stays (refreshDraftRate).
+   * The other doors issue first and make the customer's document after.
+   */
+  alreadyDelivered?: boolean
 }
 
 /**
@@ -222,7 +236,11 @@ export async function archiveIssuedInvoicePdf(args: {
     const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
       supabase,
       companyId,
-      invoice: renderableInvoice,
+      invoice: await withPaymentOre(supabase, companyId, renderableInvoice).catch((err) => {
+        // Nothing archives it later: better kept with the reskontra's figure than not kept.
+        log.error('archived invoice PDF states paid_amount: the öre paid could not be read', err as Error)
+        return { ...renderableInvoice, payment_ore: 0 }
+      }),
       customer: invoice.customer as Customer,
       items,
       company: settings,
@@ -410,6 +428,11 @@ export async function markInvoiceSentAndBook(
     return { ok: false, errorCode: 'INVOICE_MARK_SENT_STATUS_FAILED' }
   }
 
+  // The öresavrundning an approver was shown, written with the status below
+  // when the draft has no choice of its own.
+  const oreRoundingShown = opts.paidAtIssue?.oreRoundingShown
+  const writesShown = oreRoundingShown !== undefined && invoice.ore_rounding === null
+
   // Compare-and-set prevents two concurrent requests from posting two journal
   // entries for the same draft. It compares the header too, for what is
   // changed without the lines and up to the moment of the write: what the
@@ -421,7 +444,7 @@ export async function markInvoiceSentAndBook(
   // match() skips undefined: a value the caller did not read refuses nothing.
   let draftAsRead = supabase
     .from('invoices')
-    .update({ status: 'sent' })
+    .update({ status: 'sent', ore_rounding: writesShown ? oreRoundingShown : undefined }) // undefined is not sent
     .eq('id', id)
     .eq('company_id', companyId)
     .eq('status', 'draft')
@@ -480,7 +503,9 @@ export async function markInvoiceSentAndBook(
   // cash entry below, never a registration entry on 1510.
   const paidAtIssue = opts.paidAtIssue ?? null
   if (paidAtIssue) {
-    return settleAtIssue(opts, paidAtIssue.settlementAccountNumber, entityType)
+    // The archived PDF renders from this row.
+    if (writesShown) invoice.ore_rounding = oreRoundingShown
+    return settleAtIssue(opts, paidAtIssue, entityType, writesShown)
   }
 
   let journalEntryId: string | null = null
@@ -567,7 +592,7 @@ export async function markInvoiceSentAndBook(
             })
             partialFailures.push({
               step: 'accrual_schedules',
-              reason: `${accrual.failed} periodisering(ar) kunde inte skapas`,
+              reason: `${accrual.failed} ${accrual.failed === 1 ? 'periodisering' : 'periodiseringar'} kunde inte skapas`,
             })
           }
           // An upplupen intäkt (17xx) posts all its months now: one that
@@ -651,15 +676,17 @@ export async function markInvoiceSentAndBook(
  * Fail closed like the registration path: when the payment is refused (a
  * locked or missing period, an account outside the chart) the settlement has
  * already cancelled anything it posted, nothing is booked, and the invoice
- * goes back to draft so nobody delivers a receipt the ledger does not have.
+ * goes back to draft, without the öresavrundning the issue wrote on it
+ * (`choiceWritten`), so nobody delivers a receipt the ledger does not have.
  * A verifikat that stands all the same keeps the invoice issued
  * (VOUCHER_POSTED_NOT_LINKED). On success the in-memory row reads paid, so the
  * archived PDF is the receipt the customer gets (BETALD with the date).
  */
 async function settleAtIssue(
   opts: IssueAndBookOptions,
-  settlementAccountNumber: string,
+  { settlementAccountNumber, oreRoundingShown }: NonNullable<IssueAndBookOptions['paidAtIssue']>,
   entityType: EntityType,
+  choiceWritten: boolean,
 ): Promise<MarkSentAndBookResult> {
   const { supabase, companyId, userId, invoice, settings, log } = opts
   const remaining = invoice.remaining_amount ?? roundOre(invoice.total - (invoice.paid_amount ?? 0))
@@ -668,7 +695,7 @@ async function settleAtIssue(
   // invoice that stays issued is never called a draft, and one whose
   // verifikat stands says so: booked again, its sale and moms count twice.
   const refused = async (refusal: Extract<MarkSentAndBookResult, { ok: false }>): Promise<MarkSentAndBookResult> => {
-    const left = await putBackUnbookedDraft(supabase, companyId, invoice.id, log)
+    const left = await putBackUnbookedDraft(supabase, companyId, invoice.id, log, choiceWritten)
     // Paid by another request meanwhile: the verifikat that stands is its own.
     if (left.state === 'booked' && refusal.errorCode !== 'INVOICE_PAID_RACE') {
       return { ok: false, errorCode: 'VOUCHER_POSTED_NOT_LINKED', details: { journal_entry_id: left.journalEntryId, voucher: left.voucher, invoice_id: invoice.id } }
@@ -693,6 +720,7 @@ async function settleAtIssue(
       settlementAccountNumber,
       paymentSource: 'manual',
       recognizeSaleAtPayment: true,
+      oreRoundingShown,
       ...(voucherSeries ? { voucherSeries } : {}),
     })
   } catch (err) {
@@ -768,12 +796,16 @@ export async function restoreUnbookedDraft(
   return (await putBackUnbookedDraft(supabase, companyId, invoiceId, log)).state === 'draft'
 }
 
-/** restoreUnbookedDraft with why a draft was not put back: a verifikat stands, or the invoice is issued and nothing more is known. */
+/**
+ * restoreUnbookedDraft with why a draft was not put back: a verifikat stands, or the invoice is issued and nothing more is known.
+ * `clearRounding`: the issue wrote the draft's öresavrundning, which had no choice of its own.
+ */
 async function putBackUnbookedDraft(
   supabase: SupabaseClient,
   companyId: string,
   invoiceId: string,
   log: Logger,
+  clearRounding = false,
 ): Promise<{ state: 'draft' | 'issued' } | { state: 'booked'; journalEntryId: string; voucher: string }> {
   try {
     const service = createServiceClient()
@@ -791,8 +823,8 @@ async function putBackUnbookedDraft(
       log.error('an unlinked verifikat stands for the invoice: left issued', undefined, { invoiceId, journalEntryId: posted[0]!.id })
       return { state: 'booked', journalEntryId: posted[0]!.id as string, voucher: formatVoucher(posted[0]!) }
     }
-    if (await setBackToDraft(supabase, companyId, invoiceId, log)) return { state: 'draft' }
-    const restored = await setBackToDraft(service, companyId, invoiceId, log)
+    if (await setBackToDraft(supabase, companyId, invoiceId, log, clearRounding)) return { state: 'draft' }
+    const restored = await setBackToDraft(service, companyId, invoiceId, log, clearRounding)
     if (restored) log.warn('restored the draft of an unbooked invoice its own session no longer reached', { invoiceId })
     return { state: restored ? 'draft' : 'issued' }
   } catch (err) {
@@ -806,10 +838,11 @@ async function setBackToDraft(
   companyId: string,
   invoiceId: string,
   log: Logger,
+  clearRounding: boolean,
 ): Promise<boolean> {
   const { data, error } = await supabase
     .from('invoices')
-    .update({ status: 'draft' })
+    .update({ status: 'draft', ore_rounding: clearRounding ? null : undefined }) // undefined is not sent
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .eq('status', 'sent')
@@ -857,6 +890,12 @@ export async function issueAndBookInvoice(
     if (accountRefusal) {
       return { ok: false, errorCode: 'INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED', details: accountRefusal }
     }
+  }
+
+  // The rate the invoice is issued at (no-op in kronor). Custom lines are in
+  // kronor at the rate the draft holds, so they keep it.
+  if (!opts.customLines) {
+    await refreshDraftRate(supabase, companyId, invoice, { alreadyDelivered: opts.alreadyDelivered })
   }
 
   // An invoice that chose a bank account freezes that account's payee now,

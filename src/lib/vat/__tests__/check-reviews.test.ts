@@ -170,6 +170,35 @@ describe('VAT_ACCOUNT_WITHOUT_RUTA review', () => {
   })
 })
 
+describe('SALES_OUTPUT_VAT_SHORTFALL review', () => {
+  it('lapses when another verifikat is the one that books the price of a sold asset again', () => {
+    const decl = declaration({ ruta05: 1008000, ruta10: 251000 })
+    const [check] = runVatDeclarationChecks(decl.rutor, undefined, { assetSalesBookedTwice: [{ voucher: 'A3', amount: 4000 }] })
+    expect(check.code).toBe('SALES_OUTPUT_VAT_SHORTFALL')
+    const naming = (...vouchers: string[]) =>
+      vatCheckFingerprint(check, { declaration: { ...decl, assetSalesBookedTwice: vouchers.map((voucher) => ({ voucher, amount: 4000 })) }, gaps: [] })
+    expect(naming('A3')).toBe(naming('A3'))
+    expect(naming('A9')).not.toBe(naming('A3'))
+    // A review made when no such verifikat was named stands as it was.
+    expect(naming()).toBe(vatCheckFingerprint(check, { declaration: decl, gaps: [] }))
+  })
+})
+
+describe('ADVANCE_PAID_EARLIER review', () => {
+  it('lapses when the price used of advances paid earlier changes, or the payment it is from', () => {
+    const decl = declaration({ ruta05: 100000, ruta10: 25000 })
+    const paidIn = (amount: number, voucher = 'A1', paid = '2026-04-29') => [{ voucher, paid, amount }]
+    const [check] = runVatDeclarationChecks(decl.rutor, undefined, { advancesPaidEarlier: paidIn(8000) })
+    expect(check).toMatchObject({ code: 'ADVANCE_PAID_EARLIER', status: 'WARNING', rutor: ['ruta05'] })
+    const of = (advancesPaidEarlier: ReturnType<typeof paidIn>) => vatCheckFingerprint(check, { declaration: { ...decl, advancesPaidEarlier }, gaps: [] })
+    expect(of(paidIn(8000))).toBe(of(paidIn(8000)))
+    expect(of(paidIn(9000))).not.toBe(of(paidIn(8000)))
+    expect(of(paidIn(8000, 'A2'))).not.toBe(of(paidIn(8000)))
+    // Voucher numbers start over each year.
+    expect(of(paidIn(8000, 'A1', '2025-04-29'))).not.toBe(of(paidIn(8000)))
+  })
+})
+
 describe('applyVatCheckReviews', () => {
   it('quiets the reviewed advisory for the period and keeps every other finding as it was', () => {
     const decl = declaration({}, 100)

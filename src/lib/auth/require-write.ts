@@ -12,11 +12,11 @@ export type ReadOnlyReason = 'ROLE_READ_ONLY' | 'CONNECTION_READ_ONLY'
 
 const READ_ONLY_MESSAGES: Record<ReadOnlyReason, { messageSv: string; messageEn: string }> = {
   ROLE_READ_ONLY: {
-    messageSv: 'Du har endast läsbehörighet i detta företag.',
+    messageSv: 'Du har bara läsbehörighet i det här företaget.',
     messageEn: 'You only have read access in this company.',
   },
   CONNECTION_READ_ONLY: {
-    messageSv: 'Den här anslutningen har endast läsbehörighet i detta företag.',
+    messageSv: 'Den här anslutningen har bara läsbehörighet i det här företaget.',
     messageEn: 'This connection only has read access in this company.',
   },
 }
@@ -105,7 +105,7 @@ export async function requireWritePermission(
     return {
       ok: false,
       response: NextResponse.json(
-        { error: 'Inget aktivt företag.' },
+        { error: 'Inget företag är valt.' },
         { status: 403 },
       ),
     }
@@ -192,7 +192,7 @@ export async function getCompanyRole(
     return {
       ok: false,
       response: NextResponse.json(
-        { error: 'Inget aktivt företag.' },
+        { error: 'Inget företag är valt.' },
         { status: 403 },
       ),
     }
@@ -204,7 +204,7 @@ export async function getCompanyRole(
     return {
       ok: false,
       response: NextResponse.json(
-        { error: 'Du har ingen roll i detta företag.' },
+        { error: 'Du har ingen roll i det här företaget.' },
         { status: 403 },
       ),
     }

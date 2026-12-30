@@ -110,7 +110,8 @@ vi.mock('@/lib/bokslut/assets/component-service', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bokslut/assets/component-service')>()),
   replaceAssetComponent: vi.fn(),
 }))
-vi.mock('@/lib/bokslut/assets/depreciation-engine', () => ({
+vi.mock('@/lib/bokslut/assets/depreciation-engine', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bokslut/assets/depreciation-engine')>()),
   commitAnnualPostings: vi.fn(),
 }))
 
@@ -181,9 +182,10 @@ import { unlockPeriod } from '@/lib/core/bookkeeping/period-service'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { parseSIEFile } from '@/lib/import/sie-parser'
 import { jobDatabaseError, requestSIEJobAction, submitSIEJob } from '@/lib/import/sie-jobs'
-import { commitAnnualPostings } from '@/lib/bokslut/assets/depreciation-engine'
+import { commitAnnualPostings, DepreciationPartlyPostedError } from '@/lib/bokslut/assets/depreciation-engine'
 import { postValueAdjustment } from '@/lib/bokslut/assets/value-adjustment-service'
 import { replaceAssetComponent } from '@/lib/bokslut/assets/component-service'
+import { AccountsNotInChartError, BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { fiscalPeriodNotFound } from '@/lib/bookkeeping/fiscal-period-row'
 import { createSupplierCreditNoteEntry } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { categorizeMatchedTransaction } from '@/lib/transactions/categorize-core'
@@ -734,6 +736,10 @@ describe('commitPendingOperation: invoice send payment account guard', () => {
       }),
       error: null,
     })
+    if (currency === 'EUR') {
+      enqueue({ data: [], error: null }) // no verifikat stands for it
+      enqueue({ data: [{ id: 'invoice-1' }], error: null }) // the rate, on the draft
+    }
     enqueue({
       data: {
         company_name: 'Test AB',
@@ -908,7 +914,7 @@ describe('commitPendingOperation: the fiscal year is gone', () => {
       status: 'rejected',
       http_status: 404,
       code: 'PERIOD_NOT_FOUND',
-      error: 'Räkenskapsperioden kunde inte hittas.',
+      error: 'Räkenskapsåret hittades inte.',
     })
   })
 })
@@ -959,8 +965,59 @@ describe('commitPendingOperation: post_annual_depreciation', () => {
     expect(commitAnnualPostings).not.toHaveBeenCalled()
   })
 
+  it('ends as half done, and names the verifikat posted before an asset failed', async () => {
+    vi.mocked(commitAnnualPostings).mockRejectedValueOnce(
+      new DepreciationPartlyPostedError(
+        [{ assetId: 'asset-1', entry: { id: 'je-1', voucher_series: 'A', voucher_number: 7 } as never, scheduleId: 'sch-1' }],
+        { id: 'asset-2', name: 'Truck' },
+        new BookkeepingDatabaseError('commit_asset_depreciation', 'canceling statement due to statement timeout', '57014'),
+      ),
+    )
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // failed_partial update
+    const op = makePendingOp({ operation_type: 'post_annual_depreciation', params: { fiscal_period_id: 'fp-1' } })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result).toMatchObject({
+      code: 'partial_commit',
+      operation_status: 'failed_partial',
+      data: { posted_ids: { 'depreciation_asset-1': 'je-1' } },
+    })
+    expect(result.error).toMatch(/^Redan bokfört: A7\. Det ska inte bokföras igen\. .*Truck/)
+    expect(result.data?.message_en).toMatch(/^Already posted: A7\. Do not book them again\. .*Truck/)
+    expect(JSON.stringify(result)).not.toContain('canceling statement')
+    expect(findCalls('pending_operations', 'update').at(-1)?.[0]).toMatchObject({
+      status: 'failed_partial',
+      result_data: { error: result.error, posted_ids: { 'depreciation_asset-1': 'je-1' } },
+    })
+  })
+
+  // Approved again it skips every asset that is posted, so nothing is booked twice.
+  it('waits for the accounts to be activated also when some assets are posted', async () => {
+    vi.mocked(commitAnnualPostings).mockRejectedValueOnce(
+      new DepreciationPartlyPostedError(
+        [{ assetId: 'asset-1', entry: { id: 'je-1', voucher_series: 'A', voucher_number: 7 } as never, scheduleId: 'sch-1' }],
+        { id: 'asset-2', name: 'Truck' },
+        new AccountsNotInChartError(['7834']),
+      ),
+    )
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // back to pending
+    const op = makePendingOp({ operation_type: 'post_annual_depreciation', params: { fiscal_period_id: 'fp-1' } })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result).toMatchObject({ code: 'ACCOUNTS_NOT_IN_CHART', account_numbers: ['7834'], operation_status: 'pending' })
+    expect(result.error).toMatch(/^Redan bokfört: A7\. .*Truck: .*7834/)
+  })
+
   it('surfaces engine errors (e.g. locked period) as a failed commit', async () => {
-    vi.mocked(commitAnnualPostings).mockRejectedValueOnce(new Error('Period is locked or closed'))
+    vi.mocked(commitAnnualPostings).mockRejectedValueOnce(
+      new BookkeepingDatabaseError('commit_asset_depreciation', 'Cannot write to locked/closed fiscal period "2026" (is_closed=f, locked_at=<NULL>)', 'P0001'),
+    )
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
     enqueue({ data: null, error: null }) // reject update
@@ -972,7 +1029,9 @@ describe('commitPendingOperation: post_annual_depreciation', () => {
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
     expect(result.status).toBe('failed')
-    expect(result.error).toMatch(/locked or closed/)
+    expect(result.code).toBe('PERIOD_LOCKED')
+    expect(result.error).toMatch(/^Perioden är låst/)
+    expect(JSON.stringify(result)).not.toContain('is_closed')
   })
 })
 
@@ -1103,10 +1162,13 @@ describe('commitPendingOperation: import_sie', () => {
   })
 
   // #63: only a literal true reaches the job; submitSIEJob drops the
-  // unused definitions' mappings.
-  it.each([[true, true], ['true', undefined], [undefined, undefined]])(
-    'passes only_used_accounts %j to submitSIEJob as onlyUsedAccounts %j',
-    async (param, expected) => {
+  // unused definitions' mappings. So with rows in the month they are dated,
+  // where a no is an answer too: an append without one does as the year did.
+  it.each([...[['only_used_accounts', 'onlyUsedAccounts'], ['split_vouchers_by_month', 'splitVouchersByMonth']].flatMap(([param, option]) =>
+    [[param, true, option, true], [param, 'true', option, undefined], [param, undefined, option, undefined]] as const),
+    ['split_vouchers_by_month', false, 'splitVouchersByMonth', false] as const])(
+    'passes %s %j to submitSIEJob as %s %j',
+    async (name, param, option, expected) => {
       vi.mocked(submitSIEJob).mockResolvedValueOnce({id:'imp-1',fiscal_period_id:'fp-1',job_state:'queued'} as never)
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
@@ -1118,13 +1180,13 @@ describe('commitPendingOperation: import_sie', () => {
           file_content: '#FLAGGA 0\n',
           filename: 'test.sie',
           mappings: [],
-          ...(param === undefined ? {} : { only_used_accounts: param }),
+          ...(param === undefined ? {} : { [name]: param }),
         },
       })
 
       await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
-      expect(vi.mocked(submitSIEJob).mock.calls.at(-1)?.[5].onlyUsedAccounts).toBe(expected)
+      expect((vi.mocked(submitSIEJob).mock.calls.at(-1)?.[5] as unknown as Record<string, unknown>)[option]).toBe(expected)
     },
   )
 
@@ -1222,7 +1284,8 @@ describe('commitPendingOperation: import_sie', () => {
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
     expect(result.status).toBe('failed')
-    expect(result.error).toMatch(/duplicate import/)
+    expect(result.error).toMatch(/^Ett oväntat fel uppstod/)
+    expect(result.data?.message_en).toBe('duplicate import')
   })
 
   // crm#1272: the approval answered the database's English ("Existing SIE
@@ -1296,7 +1359,7 @@ describe('commitPendingOperation: import_sie', () => {
         operation_status: 'pending',
         data: { remediation: { tool: 'gnubok_sie_import_status' } },
       })
-      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar än\./)
+      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar ännu\./)
     })
 
     it('closes it at any other door, still with the code instead of a server error', async () => {
@@ -1449,7 +1512,7 @@ describe('commitPendingOperation: credit_supplier_invoice', () => {
     ]
     const original = {
       // The header its rows add up to: the credit is refused otherwise.
-      ...makeSupplierInvoice({ id: 'supplier-invoice-1', status: 'registered', subtotal: 1000, vat_amount: 250, total: 1250 }),
+      ...makeSupplierInvoice({ id: 'supplier-invoice-1', status: 'registered', registration_journal_entry_id: 'je-registration', subtotal: 1000, vat_amount: 250, total: 1250 }),
       supplier: { name: 'Office Depot AB', supplier_type: 'swedish_business' },
       items: originalItems,
     }
@@ -1508,7 +1571,7 @@ describe('commitPendingOperation: credit_supplier_invoice', () => {
 
   it('books the credit on the staged credit_date (crm#1733)', async () => {
     const original = {
-      ...makeSupplierInvoice({ id: 'supplier-invoice-1', status: 'registered', subtotal: 1000, vat_amount: 250, total: 1250 }),
+      ...makeSupplierInvoice({ id: 'supplier-invoice-1', status: 'registered', registration_journal_entry_id: 'je-registration', subtotal: 1000, vat_amount: 250, total: 1250 }),
       supplier: { name: 'Office Depot AB', supplier_type: 'swedish_business' },
       items: [
         {

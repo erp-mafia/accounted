@@ -35,6 +35,12 @@ describe('receiptReaderFor', () => {
     })
   })
 
+  it('reads a photo its phone called a PDF as the photo it is', async () => {
+    extractMock.mockResolvedValueOnce({ data: read, rawText: '{}' })
+    await receiptReaderFor(client, 'company-1')({ name: 'kvitto.pdf', type: 'application/pdf', buffer: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer })
+    expect(extractMock.mock.calls.map(([input]) => input.mimeType)).toEqual(['image/jpeg'])
+  })
+
   it('answers nothing for a reading that was not made, or failed', async () => {
     extractMock.mockResolvedValueOnce({ data: read, rawText: null, skipped: 'unsupported_media' })
     expect(await receiptReaderFor(client, 'company-1')(receipt)).toBeNull()

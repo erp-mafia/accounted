@@ -6,8 +6,8 @@
  *
  * The production services run here as they do behind the dashboard
  * (deleteInboxItem, listRemovedInboxItems, restoreInboxItem), each on a
- * signed-in member's own client, so RLS, the constraints and the keys decide
- * what they decide in production:
+ * signed-in member's own client, with the decision row written by the server's,
+ * so RLS, the constraints and the keys decide what they decide in production:
  *
  *   1. the item comes back as it was: reading, mail fields, door, arrival
  *      time (so usage counts it in the month it always belonged to);
@@ -37,6 +37,12 @@ import { createPgRest, type PgRest } from './postgrest-over-pg'
 
 vi.mock('@/lib/operations/inbox-bank-match', () => ({ proposeBankMatchForInboxItem: vi.fn(async () => undefined) }))
 
+/** The decision row is written with the server's own client (lib/suggestion-log/write.ts). */
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/api-keys')>()),
+  createServiceClientNoCookies: () => clientOver(createPgRest({ role: 'service_role' })),
+}))
+
 /** supabase-js resolves a WebSocket constructor eagerly; nothing here subscribes. */
 class UnusedRealtimeTransport {
   constructor() {
@@ -48,7 +54,10 @@ const shims: PgRest[] = []
 
 /** A supabase-js client acting as a signed-in member, through RLS: what PostgREST gives a browser session. */
 function memberClient(userId: string): SupabaseClient {
-  const rest = createPgRest({ role: 'authenticated', userId })
+  return clientOver(createPgRest({ role: 'authenticated', userId }))
+}
+
+function clientOver(rest: PgRest): SupabaseClient {
   shims.push(rest)
   return createClient('http://pg-real.invalid', 'pg-real-anon', {
     global: { fetch: rest.fetch },

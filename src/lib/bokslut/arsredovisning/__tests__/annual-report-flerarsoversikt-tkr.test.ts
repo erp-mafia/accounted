@@ -75,8 +75,12 @@ describe('a year that states its flerårsöversikt in tkr', () => {
   it('states the same tkr figures in the iXBRL document and in the PDF', async () => {
     const model = await build(true)
     if (!model.ixbrl) throw new Error('the model carries no iXBRL input')
-    const rows = model.report.forvaltningsberattelse.flerarsoversikt
-    // The books hold three years with figures worth rounding.
+    // The books hold three years, every one with figures (null is a year that could not be read), worth rounding.
+    const rows = model.report.forvaltningsberattelse.flerarsoversikt.map((row) => ({
+      ...row,
+      net_revenue: row.net_revenue!,
+      result_after_financial: row.result_after_financial!,
+    }))
     expect(rows.map((row) => row.year)).toEqual(['2023', '2024', '2025'])
     expect(rows.some((row) => row.net_revenue % 1000 !== 0 || row.result_after_financial % 1000 !== 0)).toBe(true)
 

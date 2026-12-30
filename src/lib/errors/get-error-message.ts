@@ -99,15 +99,15 @@ function matchForeignKeyRefusal(code: string, message: string, locale: ErrorLoca
 // Postgres error codes -> localized messages
 const POSTGRES_ERROR_MAP: Record<string, Bilingual> = {
   '23505': { sv: 'En post med samma uppgifter finns redan.', en: 'A record with the same details already exists.' },
-  '23503': { sv: 'Posten kan inte ändras eftersom den refereras av annan data.', en: 'This record cannot be changed because other data refers to it.' },
+  '23503': { sv: 'Posten kan inte ändras eftersom andra uppgifter hör till den.', en: 'This record cannot be changed because other data refers to it.' },
   '23502': { sv: 'Ett obligatoriskt fält saknas.', en: 'A required field is missing.' },
   '42501': { sv: 'Du har inte behörighet att göra det här i företaget. Be en ägare eller administratör om behörighet.', en: 'You do not have permission to do this in the company. Ask an owner or administrator for access.' },
   '42P01': { sv: 'Resursen kunde inte hittas.', en: 'The resource could not be found.' },
-  '23514': { sv: 'Värdet uppfyller inte de tillåtna kraven.', en: 'The value does not meet the allowed constraints.' },
+  '23514': { sv: 'Värdet är inte tillåtet.', en: 'The value does not meet the allowed constraints.' },
   '40001': { sv: 'En annan ändring pågick samtidigt. Försök igen.', en: 'A concurrent change was in progress. Please try again.' },
   'PT409': { sv: 'En konflikt uppstod. Ladda om sidan och försök igen.', en: 'A conflict occurred. Reload the page and try again.' },
   '40P01': { sv: 'En konflikt uppstod. Försök igen.', en: 'A conflict occurred. Please try again.' },
-  '22P02': { sv: 'Ogiltigt värde angavs.', en: 'Invalid value supplied.' },
+  '22P02': { sv: 'Värdet är ogiltigt.', en: 'Invalid value supplied.' },
   '22003': { sv: 'Värdet är utanför tillåtet intervall.', en: 'Value is out of allowed range.' },
 }
 
@@ -133,9 +133,9 @@ const HTTP_STATUS_MAP: Record<number, Bilingual> = {
   // plain-text body: the status is the only thing a caller has to go on.
   413: { sv: 'Filen är för stor för att skickas. Försök igen med en mindre fil.', en: 'The file is too large to send. Try again with a smaller file.' },
   415: { sv: 'Filtypen stöds inte.', en: 'That file type is not supported.' },
-  422: { sv: 'Uppgifterna kunde inte bearbetas. Kontrollera fälten och försök igen.', en: 'The data could not be processed. Check the fields and try again.' },
+  422: { sv: 'Uppgifterna kunde inte tas emot. Kontrollera fälten och försök igen.', en: 'The data could not be processed. Check the fields and try again.' },
   429: { sv: 'För många förfrågningar. Vänta en stund och försök igen.', en: 'Too many requests. Wait a moment and try again.' },
-  500: { sv: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta support om det fortsätter.', en: 'An unexpected error occurred. Try again in a moment, and contact support if it keeps happening.' },
+  500: { sv: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta supporten om det fortsätter.', en: 'An unexpected error occurred. Try again in a moment, and contact support if it keeps happening.' },
   502: { sv: 'Servern är tillfälligt otillgänglig. Försök igen om en stund.', en: 'The server is temporarily unavailable. Please try again shortly.' },
   503: { sv: 'Tjänsten är tillfälligt otillgänglig. Försök igen om en stund.', en: 'The service is temporarily unavailable. Please try again shortly.' },
   // 408 and 504 are answered by the browser or the hosting platform (a
@@ -154,7 +154,7 @@ const CONTEXT_FALLBACKS: Record<ErrorContext, Bilingual> = {
   article: { sv: 'Kunde inte hantera artikeln. Försök igen.', en: 'Could not process the article. Please try again.' },
   supplier: { sv: 'Kunde inte hantera leverantören. Försök igen.', en: 'Could not process the supplier. Please try again.' },
   transaction: { sv: 'Kunde inte hantera transaktionen. Försök igen.', en: 'Could not process the transaction. Please try again.' },
-  journal_entry: { sv: 'Kunde inte hantera verifikationen. Försök igen.', en: 'Could not process the journal entry. Please try again.' },
+  journal_entry: { sv: 'Kunde inte hantera verifikationen. Försök igen.', en: 'Could not process the voucher. Please try again.' },
   settings: { sv: 'Kunde inte spara inställningarna. Försök igen.', en: 'Could not save settings. Please try again.' },
   auth: { sv: 'Ett fel uppstod vid inloggningen. Försök igen.', en: 'An error occurred while signing in. Please try again.' },
   salary: { sv: 'Kunde inte hantera löneuppgifterna. Försök igen.', en: 'Could not process the payroll data. Please try again.' },
@@ -164,7 +164,7 @@ const CONTEXT_FALLBACKS: Record<ErrorContext, Bilingual> = {
 // names the way out when trying again does not help (the dashboard error
 // boundary says the same).
 const GENERIC_FALLBACK: Bilingual = {
-  sv: 'Något gick fel. Försök igen, och kontakta support om det fortsätter.',
+  sv: 'Något gick fel. Försök igen, och kontakta supporten om det fortsätter.',
   en: 'Something went wrong. Try again, and contact support if it keeps happening.',
 }
 
@@ -287,7 +287,7 @@ const ERROR_PATTERN_MAP: [RegExp, string | null][] = [
     // GoTrue could not send its own mail (admin invite, confirmation,
     // recovery): almost always missing SMTP configuration on self-hosted.
     /error sending (invite|confirmation|recovery|magic link|email change) email/i,
-    'E-postmeddelandet kunde inte skickas av autentiseringstjänsten. Kontrollera installationens SMTP-inställningar och försök igen.',
+    'Inloggningstjänsten kunde inte skicka mejlet. Kontrollera installationens SMTP-inställningar och försök igen.',
   ],
 ]
 
@@ -308,7 +308,7 @@ function tryMatchKnownError(message: string): string | null {
       if (translation !== null) return translation
       // Extract the Swedish part from the message
       const match = message.match(/Bokföringen är låst t\.o\.m\. [^.]+\./)
-      return match ? match[0] : 'Bokföringen är låst för denna period.'
+      return match ? match[0] : 'Bokföringen är låst för perioden.'
     }
   }
   return null
@@ -356,11 +356,17 @@ const FINANCE_LEASE_NAMED_REFUSALS: ReadonlySet<string> = new Set([
   'FINANCE_LEASE_ACCOUNT_VAT',
 ])
 
-/** A VAT registration's refusals, each written where it is refused with the account or the country named. */
+/** A VAT registration's refusals, each written where it is refused with the account, the row or the country named. */
 const VAT_REGISTRATION_NAMED_REFUSALS: ReadonlySet<string> = new Set([
   'VAT_REGISTRATION_EXISTS',
   'ACCOUNT_IN_VAT_REGISTRATION',
   'ACCOUNT_HAS_VAT_CODE',
+  'SI_VAT_REGISTRATION_NOT_ACTIVE',
+  'SI_VAT_REGISTRATION_PURCHASE',
+  'SI_VAT_REGISTRATION_RATE',
+  'SI_VAT_REGISTRATION_ROW_VAT',
+  'SI_VAT_REGISTRATION_ACCOUNT_MISSING',
+  'SI_VAT_REGISTRATION_SWEDISH_ACCOUNT',
 ])
 
 /**
@@ -410,9 +416,14 @@ function sentEnglish(message_en: unknown, options: GetErrorMessageOptions): stri
   return typeof message_en === 'string' && message_en.trim() ? message_en : fallbackMessage(options)
 }
 
-/** A message that opens with a registered code ("CODE" or "CODE: detail"). */
+/** The code a message opens with ("CODE" or "CODE: detail"), as our database functions raise some refusals. */
+export function openingCode(message: string): string | undefined {
+  return /^([A-Z][A-Z0-9_]*)(?::|$)/.exec(message)?.[1]
+}
+
+/** A message that opens with a registered code. */
 function registeredCodeMessage(message: string, options: GetErrorMessageOptions): string | null {
-  const code = /^([A-Z][A-Z0-9_]*)(?::|$)/.exec(message)?.[1]
+  const code = openingCode(message)
   if (awaitingRegistryText(code)) return fallbackMessage(options)
   const entry = code ? getErrorEntry(code) : undefined
   return entry ? pick({ sv: entry.message_sv, en: entry.message_en }, options.locale ?? 'sv') : null
@@ -573,7 +584,7 @@ function hasSwedishWords(text: string): boolean {
  * the rejected value verbatim (22P02: invalid input syntax for type uuid:
  * "Företag"), so quoted text does not count either.
  */
-function isSwedishDatabaseMessage(text: string): boolean {
+export function isSwedishDatabaseMessage(text: string): boolean {
   if (TECHNICAL_LEAK_PATTERNS.some((p) => p.test(text))) return false
   return hasSwedishWords(text.replace(/"[^"]*"/g, ''))
 }
@@ -640,11 +651,12 @@ function firstThreeReasons(reasons: string[], locale: ErrorLocale): string {
 
 /**
  * The reader's sentence of each issue that carries one in both languages (the
- * Peppol rules an invoice breaks, peppolIssueDetails). Null when none does: any
- * other issue has a field and a message, and is read with its field.
+ * Peppol rules an invoice breaks, peppolIssueDetails), or of each warning a
+ * person confirms before a booking. Null when none does: any other issue has a
+ * field and a message, and is read with its field.
  */
-function bilingualIssueReasons(details: unknown, locale: ErrorLocale): string | null {
-  const issues = (details as { issues?: unknown } | null | undefined)?.issues
+function bilingualIssueReasons(details: unknown, locale: ErrorLocale, list: 'issues' | 'warnings' = 'issues'): string | null {
+  const issues = (details as Record<typeof list, unknown> | null | undefined)?.[list]
   if (!Array.isArray(issues)) return null
   const reasons = issues.flatMap((issue: unknown) => {
     const { message_sv: sv, message_en: en } = (issue ?? {}) as { message_sv?: unknown; message_en?: unknown }
@@ -780,6 +792,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
               error: {
                 code: obj.code,
                 message: obj.message,
+                message_en: (obj as { messageEn?: unknown }).messageEn,
                 account_numbers: (obj as { accountNumbers?: unknown }).accountNumbers,
                 details: { ...obj },
               },
@@ -852,11 +865,11 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
               const message = /^accounts\.\d+\.number$/.test(field)
                 ? locale === 'en'
                   ? 'The account could not be created. Select a target account with exactly four digits in the account mapping step.'
-                  : 'Kontot kunde inte skapas. Välj ett målkonto med exakt fyra siffror i kontomappningen.'
+                  : 'Kontot kunde inte skapas. Välj ett målkonto med exakt fyra siffror i kontokopplingen.'
                 : field.endsWith('targetAccount')
                 ? locale === 'en'
                   ? 'The target account must have exactly four digits. Select an account in the account mapping step.'
-                  : 'Målkontot måste ha exakt fyra siffror. Välj ett konto i kontomappningen.'
+                  : 'Målkontot måste ha exakt fyra siffror. Välj ett konto i kontokopplingen.'
                 : locale === 'en' ? 'The account number must contain four digits.' : ACCOUNT_NUMBER_MESSAGE
               return [label ? `${label}: ${message}` : message]
             }
@@ -898,19 +911,43 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
         if (agi) return locale === 'en' ? agi.message_en : agi.message_sv
       }
 
+      // Where no dialog shows the warnings of a voucher to confirm (one row of
+      // a selection of bank rows), they are the reason: what they say, never
+      // only that there are some.
+      if (structured.code === 'VOUCHER_NEEDS_CONFIRMATION') {
+        const warnings = bilingualIssueReasons(structured.details, locale, 'warnings')
+        if (warnings) return warnings
+      }
+
       // A match on a booked bank row: name the verifikat that books it, in
       // the UI's locale (accounted#58).
       const booked = typeof structured.code === 'string' ? bankRowAlreadyBookedMessages(structured.code, structured.details) : null
       if (booked) return locale === 'en' ? booked.message_en : booked.message_sv
 
-      // A verifikat that stands unlinked, or the payment already on the
-      // invoice: the sentence is about that verifikat, so it names which,
-      // unless the route already did.
-      if (structured.code === 'VOUCHER_POSTED_NOT_LINKED' || structured.code === 'PAYMENT_ALREADY_RECORDED') {
-        const voucher = (structured.details as { voucher?: unknown } | undefined)?.voucher
-        const sentence = locale === 'en' ? structured.message_en : structured.message
+      // A verifikat that stands unlinked, one that was posted before something
+      // after it failed, or the payment already on the invoice: the sentence
+      // is about that verifikat, so it names which, unless the route already
+      // did.
+      if (
+        structured.code === 'VOUCHER_POSTED_NOT_LINKED' ||
+        structured.code === 'VOUCHER_POSTED_THEN_FAILED' ||
+        structured.code === 'MILEAGE_STAMP_FAILED' ||
+        structured.code === 'PAYMENT_ALREADY_RECORDED'
+      ) {
+        // postedVoucher: the engine's error itself, spread into details above.
+        const named = structured.details as { voucher?: unknown; postedVoucher?: unknown } | undefined
+        const voucher = named?.voucher ?? named?.postedVoucher
+        // The engine's error has its own English as the message: the sentence
+        // is the registry's, or the server's until the registry is here.
+        const entry = structured.code === 'VOUCHER_POSTED_THEN_FAILED' ? getErrorEntry(structured.code) : undefined
+        const sentence =
+          locale === 'en' ? (entry?.message_en ?? structured.message_en) : (entry?.message_sv ?? structured.message)
         if (typeof voucher === 'string' && typeof sentence === 'string' && !sentence.includes(voucher)) {
-          return locale === 'en' ? `${sentence} The voucher is ${voucher}.` : `${sentence} Verifikationen är ${voucher}.`
+          // A rättelse can leave two: its storno and the corrected one.
+          const several = voucher.includes(', ')
+          return locale === 'en'
+            ? `${sentence} The voucher${several ? 's are' : ' is'} ${voucher}.`
+            : `${sentence} Verifikation${several ? 'erna' : 'en'} är ${voucher}.`
         }
       }
 
@@ -960,7 +997,11 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // account picker to open again, as the registry's says), and a salary to
       // an account the bank would not pay (it names the employees and what to
       // correct), and an invoice that cannot be linked to a verifikat (it
-      // says what stands in the way). A conflict says which one it is; the
+      // says what stands in the way), and an invoice a failed registration
+      // left behind (it says what can be done with that one, where the
+      // registry's says to book it), and depreciation that stopped halfway
+      // (it names the verifikat posted by then), and a currency revaluation
+      // asked for too early (it names the first day it can be run). A conflict says which one it is; the
       // registry's English for it is the one word.
       if (
         locale === 'en' &&
@@ -983,6 +1024,9 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'BANK_CONFIGURATION_CHANGED' ||
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
+          structured.code === 'SI_CREATE_KEPT_UNBOOKED' ||
+          structured.code === 'VOUCHER_POSTED_THEN_FAILED' ||
+          structured.code === 'FX_REVALUATION_DAY_NOT_OVER' ||
           structured.code === 'CONFLICT' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&
@@ -1014,15 +1058,15 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // (#3312), so this fires only for a target someone chose in a mapping:
       // point back at that choice, never at a page outside the user's flow.
       // The English registry text is returned above unchanged. Class 9 chosen
-      // for a year that cannot keep it says why (sie-class9.ts).
+      // where it cannot be kept says why (sie-class9.ts).
       if (structured.code === 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS') {
-        const { account_numbers: accounts, class_9: class9, appending } =
-          (structured.details ?? {}) as { account_numbers?: unknown; class_9?: Class9KeepRefusal; appending?: boolean }
+        const { account_numbers: accounts, class_9: class9 } =
+          (structured.details ?? {}) as { account_numbers?: unknown; class_9?: Class9KeepRefusal }
         if (Array.isArray(accounts) && accounts.length > 0) {
-          if (class9) return class9KeepRefusalSentence(accounts as string[], class9, appending)
+          if (class9) return class9KeepRefusalSentence(accounts as string[], class9)
           const list = (accounts as string[]).join(', ')
           const subject = accounts.length === 1 ? `Målkonto ${list} ligger` : `Målkontona ${list} ligger`
-          return `${subject} utanför 1000-8999 och kan inte ta emot belopp i balans- och resultatrapporterna. Välj ett konto i 1000-8999 i kontomappningen och försök igen (observationskonton i klass 9 hör hemma på 2999 OBS-konto).`
+          return `${subject} utanför 1000-8999 och kan inte ta emot belopp i balans- och resultatrapporterna. Välj ett konto i 1000-8999 i kontokopplingen och försök igen (observationskonton i klass 9 hör hemma på 2999 OBS-konto).`
         }
       }
 
@@ -1044,15 +1088,15 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       }
 
       if (structured.code === 'JOURNAL_LINE_NEGATIVE_AMOUNT') {
-        return 'En verifikationsrad har ett negativt belopp. Boka beloppet på motsatt sida i stället.'
+        return 'En verifikationsrad har ett negativt belopp. Bokför beloppet på motsatt sida i stället.'
       }
 
       if (structured.code === 'JOURNAL_LINE_BOTH_SIDES_NONZERO') {
-        return 'En verifikationsrad kan inte ha både debet och kredit nollskilda.'
+        return 'En verifikationsrad kan inte ha belopp i både debet och kredit.'
       }
 
       if (structured.code === 'FISCAL_PERIOD_NOT_FOUND') {
-        return 'Räkenskapsperioden kunde inte hittas.'
+        return 'Räkenskapsåret hittades inte.'
       }
 
       if (structured.code === 'ENTRY_DATE_OUTSIDE_FISCAL_PERIOD') {
@@ -1064,7 +1108,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       }
 
       if (structured.code === 'CANNOT_REVERSE_NON_POSTED') {
-        return 'Endast bokförda verifikationer kan stornas.'
+        return 'Bara bokförda verifikationer kan återföras (storno).'
       }
 
       if (structured.code === 'CANNOT_CORRECT_NON_POSTED') {
@@ -1072,11 +1116,11 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       }
 
       if (structured.code === 'ENTRY_ALREADY_REVERSED') {
-        return 'Verifikationen har redan stornats. Ladda om sidan och försök igen.'
+        return 'Verifikationen är redan återförd (storno). Ladda om sidan och försök igen.'
       }
 
       if (structured.code === 'CURRENCY_REVALUATION_ALREADY_EXISTS') {
-        return 'En valutaomvärdering finns redan för denna period.'
+        return 'En valutaomvärdering finns redan för den här perioden.'
       }
 
       if (structured.code === 'FX_CLOSING_RATE_UNAVAILABLE') {
@@ -1151,8 +1195,8 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       if (structured.code === 'OB_COMPANY_LOCK_DATE') {
         const details = structured.details as { lockDate?: string } | undefined
         return details?.lockDate
-          ? `Bokföringen är låst t.o.m. ${details.lockDate} och ingående balanser kan inte korrigeras. Ta bort eller flytta låsdatumet under Inställningar → Bokföring och försök igen.`
-          : 'Bokföringen är låst av företagets låsdatum och ingående balanser kan inte korrigeras. Ta bort eller flytta låsdatumet under Inställningar → Bokföring och försök igen.'
+          ? `Bokföringen är låst t.o.m. ${details.lockDate} och ingående balanser kan inte rättas. Ta bort eller flytta låsdatumet under Inställningar → Bokföring och försök igen.`
+          : 'Bokföringen är låst av företagets låsdatum och ingående balanser kan inte rättas. Ta bort eller flytta låsdatumet under Inställningar → Bokföring och försök igen.'
       }
 
       if (structured.code === 'MEANINGLESS_CORRECTION') {
@@ -1167,9 +1211,9 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           return 'Rättelsen ändrar bara valuta, men en rads valuta är ofullständig. En rad vars original är i utländsk valuta bokförs i kronor om valutan saknas, och en rad i utländsk valuta behöver belopp i valuta och kurs. Ange valuta, belopp i valuta och kurs på raden, eller SEK om den ska bokföras i kronor.'
         }
         if (details?.reason === 'negates_original') {
-          return 'Rättelsen är originalet med debet och kredit omkastade. Stornon nollställer redan originalet, så rättelsen skulle vända beloppen en gång till. Vill du bara ta bort verifikationen: använd Återför (storno). En rättelse innehåller de rader som borde ha bokförts, och omkastade sidor är bara rätt om originalet hade debet och kredit omkastade.'
+          return 'Rättelsen är originalet med debet och kredit omkastade. Stornon nollställer redan originalet, så rättelsen skulle kasta om beloppen en gång till. Vill du bara ta bort verifikationen: använd Återför (storno). En rättelse innehåller de rader som borde ha bokförts, och omkastade sidor är bara rätt om originalet hade debet och kredit omkastade.'
         }
-        return 'Rättelsen saknar ekonomisk innebörd: varje konto netto till noll. En rättelse måste beskriva en faktisk affärshändelse (BFL 5 kap. 5 §).'
+        return 'Rättelsen ändrar ingenting: varje konto går jämnt ut. En rättelse måste beskriva en faktisk affärshändelse (BFL 5 kap. 5 §).'
       }
 
       if (structured.code === 'CORRECTION_CHAIN_TOO_DEEP') {
@@ -1183,7 +1227,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
         const rootPart = details?.chainRootVoucher
           ? ` (ursprungsverifikat ${details.chainRootVoucher})`
           : ''
-        return `${depthPart}${rootPart}. Räkna ut nettoeffekten av hela kedjan och gör EN rättelse i stället, eller skicka allow_deep_chain=true för att rätta ändå.`
+        return `${depthPart}${rootPart}. Räkna ut vad hela kedjan blir tillsammans och gör en enda rättelse i stället, eller skicka allow_deep_chain=true för att rätta ändå.`
       }
 
       if (structured.code === 'BOOKKEEPING_DATABASE_ERROR' || structured.code === 'PERIOD_LOCKED') {
@@ -1306,10 +1350,10 @@ const BANK_CONNECTION_ERROR_MAP: Record<string, string> = {
   temporarily_unavailable:
     'Bankens anslutningstjänst är tillfälligt otillgänglig. Försök igen om en stund.',
   invalid_request:
-    'Banken avvisade anslutningsförfrågan som ogiltig. Försök igen, och kontakta supporten om felet kvarstår.',
+    'Banken godtog inte anslutningen. Försök igen, och kontakta supporten om felet kvarstår.',
   // Internal callback tokens (not from the bank) that were previously shown raw.
   invalid_state:
-    'Anslutningsförsöket kunde inte matchas mot ett pågående försök. Det kan hända om försöket tog för lång tid eller om ett nytt försök startades under tiden. Starta bankkopplingen på nytt.',
+    'Anslutningen hör inte ihop med något pågående försök. Det kan hända om försöket tog för lång tid eller om ett nytt försök startades under tiden. Starta bankkopplingen på nytt.',
   missing_parameters:
     'Banken skickade ett ofullständigt svar tillbaka. Starta bankkopplingen på nytt.',
   invalid_code_format:
@@ -1334,7 +1378,7 @@ const BANK_CONNECTION_ACCOUNT_ACCESS_MESSAGE =
   'Banken har inte gett den här inloggningen tillgång till kontoinformation. Be banken aktivera åtkomst via öppna API:er (open banking) för kontot och försök sedan igen.'
 
 const BANK_CONNECTION_SESSION_EXPIRED_MESSAGE =
-  'Bankens inloggningssession hann gå ut innan anslutningen slutfördes. Starta bankkopplingen på nytt och slutför alla steg hos banken direkt.'
+  'Inloggningen hos banken hann gå ut innan anslutningen slutfördes. Starta bankkopplingen på nytt och slutför alla steg hos banken direkt.'
 
 const BANK_CONNECTION_FALLBACK_MESSAGE =
   'Banken avvisade anslutningen. Försök igen, och kontakta supporten om felet kvarstår.'

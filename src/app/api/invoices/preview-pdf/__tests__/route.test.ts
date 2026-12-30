@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextResponse } from 'next/server'
 import {
   createMockRequest,
@@ -97,6 +97,9 @@ describe('POST /api/invoices/preview-pdf', () => {
     requireAuthMock.mockResolvedValue({ user, supabase: mockSupabase, error: null })
     renderToBufferMock.mockResolvedValue(Buffer.from('pdf-bytes'))
     fetchExchangeRateMock.mockResolvedValue(null)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('returns 401 when the caller is not authenticated', async () => {
@@ -562,6 +565,19 @@ describe('POST /api/invoices/preview-pdf', () => {
       })
     })
 
+    it("asks for today's rate for a draft dated a few days ahead, like the write path", async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-28T08:00:00Z') })
+      enqueue({ data: { ...company, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466' } } }, error: null })
+      enqueue({ data: customer, error: null })
+      fetchExchangeRateMock.mockResolvedValue({ currency: 'EUR', rate: 11.2235, date: '2026-12-23' })
+
+      const response = await previewRequest({ ...validBody, currency: 'EUR', invoice_date: '2026-12-31', due_date: '2027-01-30' })
+
+      expect(response.status).toBe(200)
+      expect((fetchExchangeRateMock.mock.calls[0]![1] as Date).toISOString().slice(0, 10)).toBe('2026-12-28')
+      expect(lastRenderProps().invoice).toMatchObject({ exchange_rate: 11.2235, exchange_rate_date: '2026-12-23' })
+    })
+
     it('renders a foreign-currency draft without SEK amounts when no rate can be fetched', async () => {
       enqueue({ data: { ...company, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466' } } }, error: null })
       enqueue({ data: customer, error: null })
@@ -640,6 +656,16 @@ describe('POST /api/invoices/preview-pdf', () => {
       ])
       expect(response.headers.get('X-Invoice-Missing')).toBeNull()
       expect(contentDispositionFilename(response.headers.get('Content-Disposition'))).toContain('Kreditfaktura nr KR-1043')
+    })
+
+    it('previews one of an invoice with a deduction and no personnummer, without looking its buyers up on the preview', async () => {
+      enqueue({ data: company, error: null })
+      enqueue({ data: { ...original, deduction_total: 3750, deduction_personnummer_encrypted: null, deduction_personnummer_last4: null, items: originalItems }, error: null })
+      enqueue({ data: customer, error: null })
+      // Postgres' answer to a lookup of id 'preview' in a uuid column.
+      enqueue({ data: null, error: { code: '22P02', message: 'invalid input syntax for type uuid' } })
+
+      expect((await previewRequest({ credited_invoice_id: ORIGINAL_ID })).status).toBe(200)
     })
 
     it('prints the default reason when none is given', async () => {
@@ -847,6 +873,29 @@ describe('POST /api/invoices/preview-pdf', () => {
         housing_designation: 'Stockholm Kvarteret 1:2',
       })
       expect(items[1]).toMatchObject({ deduction_type: null, deduction_amount: 0, housing_designation: null })
+    })
+
+    it('carries the buyers who share the deduction as typed, masked, in place of the one number', async () => {
+      enqueue({ data: company, error: null })
+      enqueue({ data: customer, error: null })
+
+      const { deduction_personnummer: _single, ...shared } = rutBody
+      const response = await previewRequest({
+        ...shared,
+        deduction_buyers: [
+          { name: 'Kim', personnummer: '19900101-2385', share_percent: 60 },
+          { name: '', personnummer: '1996', share_percent: 40 },
+        ],
+      })
+
+      expect(response.status).toBe(200)
+      const { invoice } = lastRenderProps()
+      expect(invoice.deduction_buyer_rows).toEqual([
+        expect.objectContaining({ name: 'Kim', personnummer_masked: '19900101-XXXX', amount: 750 }),
+        expect.objectContaining({ name: '', personnummer_masked: null, amount: 500 }),
+      ])
+      expect(invoice.deduction_personnummer_masked ?? null).toBeNull()
+      expect(JSON.stringify(invoice)).not.toContain('2385')
     })
 
     it('carries the bostadsrätt fields from the claim card onto the deduction rows', async () => {

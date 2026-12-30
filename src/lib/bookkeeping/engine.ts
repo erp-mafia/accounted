@@ -53,7 +53,7 @@ import {
   type BookkeepingOperation,
 } from '@/lib/bookkeeping/errors'
 import {
-  correctedOriginalOf,
+  correctedChainOf,
   correctionChainDepth,
   CORRECTION_CHAIN_GUARD_DEPTH,
 } from '@/lib/core/bookkeeping/correction-chain'
@@ -1589,6 +1589,8 @@ export async function commitAssetDisposal(
       `disposal voucher is committed but could not be reloaded: ${
         lastFetchError?.message ?? 'posted entry not found'
       }`,
+      undefined,
+      entryId,
     )
   }
 
@@ -1784,6 +1786,8 @@ export async function commitAssetDepreciation(
       `depreciation voucher is committed but could not be reloaded: ${
         lastFetchError?.message ?? 'posted entry not found'
       }`,
+      undefined,
+      draft.id,
     )
   }
 
@@ -1942,6 +1946,8 @@ async function reloadCommittedSqlEntry(
       throw new BookkeepingDatabaseError(
         context.fetchOperation,
         `${context.what} voucher is committed but could not be reloaded: ${lastFetchError?.message ?? 'posted entry not found'}`,
+        undefined,
+        entryId,
       )
     }
     completeEntry = context.standIn
@@ -2980,7 +2986,11 @@ async function announceRpcPostedEntry(
 
 export interface MatchBatchAllocationInput {
   transactionId: string
-  /** The allocations exactly as match_batch_allocate takes them. */
+  /**
+   * The allocations exactly as match_batch_allocate takes them. One installment
+   * of an unbooked kontantmetoden invoice carries cash_paid_before (migration
+   * 20261229155351); a database without it refuses the allocation.
+   */
   allocations: unknown[]
   /**
    * The payment service's fees on the row (payoutFeeLines,
@@ -3252,6 +3262,90 @@ export async function commitSupplierInvoiceVoucherLink(
     )
   }
   return { data, error: null }
+}
+
+/** Set-off links: the credit first, then each invoice; amounts above zero. */
+export type SupplierCreditSetoffLinks = ReadonlyArray<{ supplierInvoiceId: string; amount: number }>
+
+export type SupplierCreditSetoffCommit =
+  | { outcome: 'posted'; entry: JournalEntry }
+  /** One of the invoices could not be settled any more: nothing is posted. */
+  | { outcome: 'refused'; code: string; supplierInvoiceId: string; details?: Record<string, unknown> }
+
+/**
+ * Commit a supplier credit set-off draft: the verifikat AND what it settles,
+ * the credit and every invoice, in one database transaction
+ * (commit_supplier_credit_setoff, which delegates numbering to
+ * commit_journal_entry and each settlement to
+ * link_supplier_invoice_to_voucher). A refused link is an answer: the draft,
+ * which has no number, is cancelled. Any other error throws, the draft
+ * cancelled too, unless the database posted it and only the answer was lost.
+ */
+export async function commitSupplierCreditSetoff(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  draft: JournalEntry,
+  links: SupplierCreditSetoffLinks,
+): Promise<SupplierCreditSetoffCommit> {
+  const fn = 'commit_supplier_credit_setoff'
+  const actor = getActor()
+  const context = { operation: fn, fetchOperation: 'fetch_supplier_credit_setoff_entry', what: 'supplier credit set-off' } as const
+
+  const overCeiling = await entryUnattendedCeilingRefusal(supabase, { companyId, entryId: draft.id }, actor)
+  if (overCeiling) {
+    await cancelRefusedSqlDraft(supabase, companyId, draft.id, fn)
+    throw overCeiling
+  }
+
+  const { data, error } = await supabase.rpc(fn, {
+    p_company_id: companyId,
+    p_user_id: userId,
+    p_entry_id: draft.id,
+    p_links: links.map((link) => ({ supplier_invoice_id: link.supplierInvoiceId, amount: link.amount })),
+    p_commit_method: defaultCommitMethod(actor),
+    p_actor_type: actor?.type ?? null,
+    p_actor_label: actor?.label ?? null,
+  })
+
+  if (error) {
+    // As commitAccrualDraft: the cancel takes only a draft, and waits for a
+    // commit still running, so what it leaves posted was posted.
+    await cancelRefusedSqlDraft(supabase, companyId, draft.id, fn)
+    const booked = await entryPostedDespiteError(supabase, companyId, userId, draft, error, context)
+    if (booked) return { outcome: 'posted', entry: booked }
+    logWriteFailure(`${fn} RPC failed`, error, {
+      operation: fn,
+      companyId,
+      userId,
+      entityType: 'supplier_invoice',
+      entityId: links[0]?.supplierInvoiceId,
+      journalEntryId: draft.id,
+      pgCode: error.code,
+    })
+    throw new BookkeepingDatabaseError(fn, error.message, error.code)
+  }
+
+  const result = data as
+    | { ok: true; voucher_number: number }
+    | { ok: false; code: string; supplier_invoice_id: string; details?: Record<string, unknown> | null }
+    | null
+  if (!result) throw new BookkeepingDatabaseError(fn, 'RPC returned no answer for a set-off draft')
+  if (!result.ok) {
+    await cancelRefusedSqlDraft(supabase, companyId, draft.id, fn)
+    return {
+      outcome: 'refused',
+      code: result.code,
+      supplierInvoiceId: result.supplier_invoice_id,
+      ...(result.details ? { details: result.details } : {}),
+    }
+  }
+
+  const entry = await reloadCommittedSqlEntry(supabase, companyId, userId, draft.id, {
+    ...context,
+    standIn: { ...draft, status: 'posted', voucher_number: result.voucher_number },
+  })
+  return { outcome: 'posted', entry }
 }
 
 export interface CounterpartySetoffInput {
@@ -3704,17 +3798,21 @@ export async function prepareReversal(
   // A correction (correctEntry) is booked as source_type 'correction' with no
   // source_id, while the records the verifikat it corrects booked now name it
   // (correction-payment-relink.ts). The storno rules follow it back to that
-  // verifikat (correctedOriginalOf, over correction_of_id): the collected
+  // verifikat (correctedChainOf, over correction_of_id): the collected
   // payment refusal below and the reversal hooks marked followsCorrection
   // apply as for its source type, to the records that name the correction.
   // One read per correction generation; a storno of anything else reads
   // nothing here. A chain that ends before its root (a parent not found,
   // MAX_CHAIN_WALK) runs no hook, as before; a failed read refuses the storno
-  // before anything is written.
-  const correctedRoot =
+  // before anything is written. A correction moved out of a locked stretch
+  // left the records on the verifikat behind the lock: recordsEntryId is the
+  // one they name.
+  const correctedChain =
     original.source_type === 'correction' && original.correction_of_id
-      ? await correctedOriginalOf(supabase, companyId, original)
+      ? await correctedChainOf(supabase, companyId, original)
       : null
+  const correctedRoot = correctedChain?.original
+  const recordsEntryId = correctedChain?.recordsEntryId ?? entryId
   const correctedOriginal: ReversalHookContext['correctedOriginal'] =
     correctedRoot?.source_type
       ? {
@@ -3732,14 +3830,14 @@ export async function prepareReversal(
   // payment row: the invoice would stay paid against a reopened receivable,
   // and the provider's payout would still clear the reversed capital.
   // Checked before any voucher number is drawn. A correction of a payment
-  // verifikat carries its payment rows, so it is checked by its own id.
+  // verifikat is checked by the verifikat its payment rows name.
   let collectionsRebook = false
   if (isPaymentSourceType(correctedOriginal?.source_type ?? original.source_type)) {
     const { data: collected, error: collectedError } = await supabase
       .from('invoice_payments')
       .select('id')
       .eq('company_id', companyId)
-      .eq('journal_entry_id', entryId)
+      .eq('journal_entry_id', recordsEntryId)
       .eq('source', 'collections')
       .limit(1)
     if (collectedError) {
@@ -3845,6 +3943,7 @@ export async function prepareReversal(
     userId,
     entry: original as JournalEntry,
     ...(correctedOriginal ? { correctedOriginal } : {}),
+    recordsEntryId,
     // The rebook removes the collections payment row itself, inside its window.
     ...(collectionsRebook ? { leaveCollectedPaymentRows: true } : {}),
     // Korrigera lönekörning reverses all of the run's verifikat together.
@@ -4059,6 +4158,11 @@ export async function reverseEntry(
   }
 
   await releaseBankRowsOfReversedEntry(supabase, companyId, entryId)
+  // A correction moved out of a locked stretch left the bank row on the
+  // verifikat it corrects, whose own storno stands: nothing books the row now.
+  if (reversalHookContext.recordsEntryId !== entryId) {
+    await releaseBankRowsOfReversedEntry(supabase, companyId, reversalHookContext.recordsEntryId)
+  }
 
   // Same hazard one table over: a period whose opening_balance_entry_id still
   // points at the entry we just reversed. getOpeningBalances() reads the linked

@@ -635,6 +635,9 @@ const LEDGER_SCAN_SANCTIONED = new Set([
   // Sums named momsredovisning verifikat and opening-balance vouchers, one by
   // one, to tie each to the period it settles; no closing verifikat is read.
   'lib/reports/vat-settlement-match.ts',
+  // Lists the lines of one named IB verifikat; which of them count is
+  // getOpeningBalances' answer, and no closing verifikat is read.
+  'lib/reports/restated-opening-lines.ts',
   'lib/reports/vat-declaration.ts',
   'lib/reports/periodisk-sammanstallning.ts',
   'lib/reports/salary-journal.ts',

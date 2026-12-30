@@ -384,7 +384,7 @@ describe('bookingWhy detail rows', () => {
     )
     const rows = rowMap(bookingWhy(data({ receipts: [r] }), opts()))
     expect(rows.changes).toBe('Leverantör, belopp, something_new')
-    expect(rows.proposal).toBe('Läst ur underlaget · konto 6110')
+    expect(rows.proposal).toBe('Hämtat från underlaget · konto 6110')
     // The model's own score never reaches the view.
     expect(Object.values(rows).join(' ')).not.toMatch(/97|0\.97/)
   })
@@ -439,7 +439,7 @@ describe('bookingWhy detail rows', () => {
       ],
     }
     const rows = rowMap(bookingWhy(data({ receipts: [r] }), opts()))
-    expect(rows.proposal).toBe('Tidigare bokningar · konto 6110 · regelversion bank-proposals.2')
+    expect(rows.proposal).toBe('Tidigare bokföringar · konto 6110 · regelversion bank-proposals.2')
     expect(rows.grounds).toBe('Stark · så har motparten bokförts förut')
     expect(rows.checks).toBe('inte redan bokförd, dubbletter (varning), öppen period, brand_new_check (underkänd)')
     expect(rows.policy).toBe('Fick bokföras utan granskning · direct-booking.1')
@@ -596,7 +596,7 @@ describe('bookingWhy: the rule and the request', () => {
     const vouchers = Array.from({ length: 10 }, (_, i) => `A${i + 13}`)
     const view = bookingWhy(data({ receipts: [r], same_request: { vouchers, total: 12 } }), opts())
     expect(view.rows.at(-1)?.id).toBe('same_request')
-    expect(rowMap(view).same_request).toBe('Bokade också 12 andra verifikat')
+    expect(rowMap(view).same_request).toBe('Bokförde också 12 andra verifikat')
     expect(rowItems(view, 'same_request')).toEqual([...vouchers, 'och 2 till'])
     const one = bookingWhy(data({ receipts: [r], same_request: { vouchers: ['A13'], total: 1 } }), opts('en'))
     expect(rowMap(one).same_request).toBe('Also posted 1 other voucher')
@@ -605,7 +605,7 @@ describe('bookingWhy: the rule and the request', () => {
 
   it('shows the request on a verifikat without a receipt, and nothing when it committed nothing else', () => {
     expect(rowMap(bookingWhy(data({ same_request: { vouchers: ['A13', 'A14'], total: 2 } }), opts())).same_request).toBe(
-      'Bokade också 2 andra verifikat',
+      'Bokförde också 2 andra verifikat',
     )
     expect(rowMap(bookingWhy(data({ same_request: { vouchers: [], total: 0 } }), opts())).same_request).toBeUndefined()
     expect(rowMap(bookingWhy(data({ same_request: null }), opts())).same_request).toBeUndefined()

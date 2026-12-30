@@ -236,7 +236,8 @@ describe('linkMigratedRegistrationVouchers', () => {
 
     expect(result.reports[0]).toMatchObject({ outcome: 'linked', reason: 'registration voucher linked; the draft is marked sent' })
     const [update] = updateCalls('invoices')
-    expect(update.args[0]).toEqual({ journal_entry_id: 'je-2', status: 'sent' })
+    // It asks for the exact total the source's document states, not for whole kronor.
+    expect(update.args[0]).toEqual({ journal_entry_id: 'je-2', status: 'sent', ore_rounding: false })
     expect(updateChain('invoices')).toEqual(expect.arrayContaining([
       ['eq', ['id', 'inv-1']],
       ['eq', ['company_id', COMPANY]],
@@ -891,7 +892,9 @@ describe('foreign-currency invoices at the source rate (crm#1039)', () => {
 
     expect(result.reports[0]).toMatchObject({ outcome: 'linked',
       reason: 'registration voucher linked at the source rate; the draft is marked sent' })
-    expect(updateCalls('invoices')[0].args[0]).toMatchObject({ journal_entry_id: 'je-eur', status: 'sent', exchange_rate: 11.2345 })
+    expect(updateCalls('invoices')[0].args[0]).toMatchObject({
+      journal_entry_id: 'je-eur', status: 'sent', ore_rounding: false, exchange_rate: 11.2345,
+    })
     expect(updateChain('invoices')).toEqual(expect.arrayContaining([
       ['is', ['journal_entry_id', null]],
       ['eq', ['status', 'draft']],

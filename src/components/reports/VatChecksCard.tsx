@@ -318,11 +318,11 @@ export function VatChecksCard({
     setRemovedIds((prev) => new Set(prev).add(gap.entryId))
     const correctedId = result.correctedId
     toast({
-      title: `Verifikat ${formatVoucher({ voucher_series: gap.voucherSeries, voucher_number: gap.voucherNumber })} korrigerad`,
-      description: 'Storno + nytt verifikat skapat.',
+      title: t('vat_basis_fix_one_title', { voucher: formatVoucher({ voucher_series: gap.voucherSeries, voucher_number: gap.voucherNumber }) }),
+      description: t('vat_basis_fix_one_created'),
       action: correctedId ? (
-        <ToastAction altText="Visa verifikat" asChild>
-          <Link href={`/bookkeeping/${correctedId}`}>Visa verifikat</Link>
+        <ToastAction altText={t('vat_basis_show_voucher')} asChild>
+          <Link href={`/bookkeeping/${correctedId}`}>{t('vat_basis_show_voucher')}</Link>
         </ToastAction>
       ) : undefined,
     })

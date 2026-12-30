@@ -176,6 +176,12 @@ describe('approvalConsequence: what approving a high-risk operation does', () =>
     }
   })
 
+  it('says that a tillskott in the ledger already changes the register and books nothing', () => {
+    expect(approvalConsequence('create_shareholder_contribution', 'high', { already_booked: true })).toBe('changes')
+    expect(approvalConsequence('create_shareholder_contribution', 'high', { already_booked: false })).toBe('books')
+    expect(approvalConsequence('create_shareholder_contribution', 'high')).toBe('books')
+  })
+
   it('treats a high-risk row of a type not high in the table as final', () => {
     // A schedule that emails every run is high by its params only.
     expect(getRiskLevel('create_recurring_schedule', { auto_send: true })).toBe('high')

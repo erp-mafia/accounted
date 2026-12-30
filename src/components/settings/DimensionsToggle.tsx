@@ -7,14 +7,10 @@ import { ArrowTopRightOnSquareIcon } from '@/components/icons'
 import { Switch } from '@/components/ui/switch'
 import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
-import {
-  SettingsRow,
-  SettingsRowEnd,
-} from '@/components/settings/SettingsRows'
+import { SettingsRow } from '@/components/settings/SettingsRows'
 import { useSettings } from '@/components/settings/useSettings'
 import { useSaveSettings } from '@/components/settings/use-save-settings'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import { cn } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 
 /**
@@ -104,30 +100,22 @@ export function DimensionsToggle() {
   const locked = isSaving || !canWrite
 
   return (
-    <SettingsRow label={t('settings_heading')} help={t('settings_toggle_help')}>
+    <SettingsRow label={t('settings_heading')} htmlFor="dimensions-enabled" help={t('settings_toggle_help')}>
+      {enabled && (
+        <Link
+          href="/dimensions"
+          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ArrowTopRightOnSquareIcon className="h-3.5 w-3.5" />
+          {t('settings_open_register')}
+        </Link>
+      )}
       <Switch
         id="dimensions-enabled"
         checked={enabled}
         onCheckedChange={(next) => void handleChange(next)}
         disabled={locked}
       />
-      <label
-        htmlFor="dimensions-enabled"
-        className={cn('text-sm', locked ? 'text-muted-foreground' : 'cursor-pointer')}
-      >
-        {t('settings_toggle_label')}
-      </label>
-      {enabled && (
-        <SettingsRowEnd>
-          <Link
-            href="/dimensions"
-            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowTopRightOnSquareIcon className="h-3.5 w-3.5" />
-            {t('settings_open_register')}
-          </Link>
-        </SettingsRowEnd>
-      )}
       <RowFailure className="basis-full">{failure}</RowFailure>
     </SettingsRow>
   )

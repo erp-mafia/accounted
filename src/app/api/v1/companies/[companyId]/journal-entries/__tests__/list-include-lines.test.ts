@@ -34,6 +34,7 @@ const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const PERIOD_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const ENTRY_A = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1'
 const ENTRY_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2'
+const ENTRY_C = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3'
 const MEMBER = { data: { company_id: COMPANY_ID, user_id: 'user-1', role: 'owner' }, error: null }
 
 function line(n: number, overrides: Record<string, unknown> = {}) {
@@ -93,8 +94,9 @@ function get(query = '', { auth = true } = {}): Promise<Response> {
   return listEntries(new Request(`${URL_BASE}${query}`, { headers }), companyParams)
 }
 
-const entrySelect = (client: Mock) =>
-  String(client.calls.find((c) => c.table === 'journal_entries' && c.method === 'select')?.args[0])
+/** What each query asks of the entries, in order. */
+const entrySelects = (client: Mock) =>
+  client.calls.filter((c) => c.table === 'journal_entries' && c.method === 'select').map((c) => String(c.args[0]))
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -129,7 +131,7 @@ describe('GET /journal-entries?include=lines', () => {
     const res = await get(`?fiscal_period_id=${PERIOD_ID}`)
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(entrySelect(client)).not.toContain('journal_entry_lines')
+    expect(entrySelects(client)).toEqual([expect.not.stringContaining('journal_entry_lines')])
     expect(body.data[0]).not.toHaveProperty('lines')
   })
 
@@ -151,8 +153,7 @@ describe('GET /journal-entries?include=lines', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
 
-    const select = entrySelect(client)
-    const embedded = select.match(/lines:journal_entry_lines\(([^)]*)\)/)?.[1].split(',').map((c) => c.trim())
+    const embedded = entrySelects(client).at(-1)!.match(/lines:journal_entry_lines\(([^)]*)\)/)?.[1].split(',').map((c) => c.trim())
     expect(embedded).toEqual(
       expect.arrayContaining(['id', 'account_number', 'debit_amount', 'credit_amount', 'line_description', 'currency', 'amount_in_currency', 'exchange_rate', 'tax_code', 'dimensions', 'cost_center', 'project', 'sort_order']),
     )
@@ -167,6 +168,70 @@ describe('GET /journal-entries?include=lines', () => {
     expect(calls).toContainEqual(expect.objectContaining({ method: 'eq', args: ['company_id', COMPANY_ID] }))
     expect(calls).toContainEqual(expect.objectContaining({ method: 'eq', args: ['fiscal_period_id', PERIOD_ID] }))
     expect(calls).toContainEqual(expect.objectContaining({ method: 'eq', args: ['status', 'posted'] }))
+  })
+
+  it('cuts the page first and reads the lines of its entries only, not of every entry the filters match', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      journal_entries: [
+        { data: [entry(ENTRY_B, '2026-05-13T10:00:00Z'), entry(ENTRY_A, '2026-05-13T10:00:00Z'), entry(ENTRY_C, '2026-05-12T10:00:00Z')], error: null },
+        // Asked for by id they come in any order; the page keeps its own.
+        { data: [entry(ENTRY_A, '2026-05-13T10:00:00Z', { lines: [line(1)] }), entry(ENTRY_B, '2026-05-13T10:00:00Z', { lines: [line(0)] })], error: null },
+      ],
+    })
+    const body = await (await get(`?include=lines&limit=2&fiscal_period_id=${PERIOD_ID}`)).json()
+    expect(body.data.map((e: { id: string; lines: Array<{ sort_order: number }> }) => [e.id, e.lines.map((l) => l.sort_order)]))
+      .toEqual([[ENTRY_B, [0]], [ENTRY_A, [1]]])
+
+    expect(entrySelects(client)).toEqual([expect.not.stringContaining('journal_entry_lines'), expect.stringContaining('lines:journal_entry_lines(')])
+    const calls = client.calls.filter((c) => c.table === 'journal_entries')
+    expect(calls.filter((c) => c.method === 'in').map((c) => c.args)).toEqual([['id', [ENTRY_B, ENTRY_A]]])
+  })
+
+  it('leaves out an entry that has changed so that it no longer matches when its lines are read', async () => {
+    const page = [entry(ENTRY_A, '2026-05-13T10:00:00Z'), entry(ENTRY_B, '2026-05-13T09:00:00Z'), entry(ENTRY_C, '2026-05-12T10:00:00Z')]
+    const client = makeClient({
+      company_members: MEMBER,
+      // The second read finds one of the page's two.
+      journal_entries: [{ data: page, error: null }, { data: [entry(ENTRY_A, '2026-05-13T10:00:00Z', { lines: [line(0)] })], error: null }],
+    })
+    const query = `limit=2&fiscal_period_id=${PERIOD_ID}&date_from=2026-05-01&date_to=2026-05-31&source_voucher_series=A&source_voucher_number=7`
+    const body = await (await get(`?include=lines&${query}`)).json()
+    expect(body.data.map((e: { id: string }) => e.id)).toEqual([ENTRY_A])
+
+    // Both reads ask for the same: the company and every filter.
+    const filters = client.calls.filter((c) => c.table === 'journal_entries' && ['eq', 'neq', 'gte', 'lte'].includes(c.method))
+      .map((c) => [c.method, ...c.args])
+    expect(filters.slice(0, filters.length / 2)).toEqual([['eq', 'company_id', COMPANY_ID], ['eq', 'fiscal_period_id', PERIOD_ID],
+      ['neq', 'status', 'cancelled'], ['gte', 'entry_date', '2026-05-01'], ['lte', 'entry_date', '2026-05-31'],
+      ['eq', 'source_voucher_series', 'A'], ['eq', 'source_voucher_number', 7]])
+    expect(filters.slice(filters.length / 2)).toEqual(filters.slice(0, filters.length / 2))
+
+    // The next page starts after the first read's last entry, so none is missed.
+    makeClient({ company_members: MEMBER, journal_entries: { data: page, error: null } })
+    expect(body.meta.next_cursor).toBeTruthy()
+    expect(body.meta.next_cursor).toBe((await (await get(`?${query}`)).json()).meta.next_cursor)
+  })
+
+  it('answers no entries without asking for their lines', async () => {
+    const client = makeClient({ company_members: MEMBER, journal_entries: { data: [], error: null } })
+    const res = await get('?include=lines')
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toEqual([])
+    expect(entrySelects(client)).toHaveLength(1)
+  })
+
+  it('answers an error when the entries cannot be read with their lines', async () => {
+    makeClient({
+      company_members: MEMBER,
+      journal_entries: [
+        { data: [entry(ENTRY_A, '2026-05-13T10:00:00Z')], error: null },
+        { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+      ],
+    })
+    const res = await get('?include=lines')
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    expect((await res.json()).data).toBeUndefined()
   })
 
   it('pages with the same cursor as without include', async () => {

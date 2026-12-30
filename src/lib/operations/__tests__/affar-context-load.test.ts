@@ -19,6 +19,7 @@ vi.mock('@/lib/documents/inbox-item-actions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/documents/inbox-item-actions')>()),
   resolveInboxBookedState: vi.fn(),
 }))
+vi.mock('../inbox-purchase-on-entry', () => ({ readPurchaseOnEntry: vi.fn() }))
 vi.mock('@/lib/inkorg/same-file', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/inkorg/same-file')>()),
   readSameFileOnEntry: vi.fn(),
@@ -60,6 +61,7 @@ import { readRecentRefusals, type RecentRefusal } from '@/lib/pending-operations
 import { readInboxBankMatch, type BankMatch } from '@/lib/documents/inbox-bank-match'
 import { resolveInboxBookedState } from '@/lib/documents/inbox-item-actions'
 import { readSameFileOnEntry } from '@/lib/inkorg/same-file'
+import { readPurchaseOnEntry } from '../inbox-purchase-on-entry'
 import { getCompanyEntitlements } from '@/lib/entitlements/has-capability'
 import { readBankLegHolders } from '@/lib/transactions/voucher-bank-leg'
 import { listExpenseClaimsAwaitingPayout } from '@/lib/salary/expense-claim-payout-state'
@@ -268,6 +270,7 @@ beforeEach(() => {
   vi.mocked(readInboxBankMatch).mockResolvedValue(bankMatch())
   vi.mocked(resolveInboxBookedState).mockImplementation(async (_s, _c, rows) => new Map(rows.map((r) => [r.id, { journalEntryId: null, underlag: null }])))
   vi.mocked(readSameFileOnEntry).mockResolvedValue(null)
+  vi.mocked(readPurchaseOnEntry).mockResolvedValue(null)
   vi.mocked(getCompanyEntitlements).mockResolvedValue({ capabilities: [] } as unknown as Awaited<ReturnType<typeof getCompanyEntitlements>>)
   vi.mocked(readBankLegHolders).mockResolvedValue({ ok: true, holders: new Map() } as Awaited<ReturnType<typeof readBankLegHolders>>)
   vi.mocked(listExpenseClaimsAwaitingPayout).mockResolvedValue([])
@@ -474,9 +477,27 @@ describe('loadAffarContext', () => {
       expect(ctx!.state).toMatchObject({ inkorg: { question: 'same_file_booked', actions: ['not_underlag', 'open_booked_entry'] } })
     })
 
+    it('names the verifikat the purchase looks booked on, and is unknown when that cannot be read', async () => {
+      vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+      const open = { invoice_inbox_items: { data: itemRow({ bank_match_transaction_id: null }) } }
+      vi.mocked(readPurchaseOnEntry).mockResolvedValue({ journal_entry_id: 'je-hand', voucher: 'A212', date: '2026-11-25', basis: 'number', text: 'Kvitto 0815', amount_agrees: true, has_underlag: false, attach: 'ok' })
+      let ctx = await load(db(open).client, { inboxItemId: ITEM })
+      expect(ctx!.state).toMatchObject({
+        inkorg: {
+          question: 'purchase_on_entry',
+          actions: ['attach_to_entry', 'open_booked_entry', 'other_purchase'],
+          looks_booked_on: { journal_entry_id: 'je-hand', voucher: 'A212' },
+        },
+      })
+
+      vi.mocked(readPurchaseOnEntry).mockRejectedValue(new Error('timeout'))
+      ctx = await load(db(open).client, { inboxItemId: ITEM })
+      expect(ctx!.state).toMatchObject({ inkorg: null, undecided: [{ part: 'inkorg', reason: 'read_failed' }] })
+    })
+
     it('offers the company card no bank feed brings rows in for, first when the receipt was paid with it', async () => {
       vi.mocked(readInboxBankMatch).mockResolvedValue(null)
-      vi.mocked(readInkorgPaymentAccounts).mockResolvedValue([{ id: 'card', name: 'Företagskort', ledger_account: '1931', kind: 'card', card_last4: ['3667'] }])
+      vi.mocked(readInkorgPaymentAccounts).mockResolvedValue([{ id: 'card', name: 'Företagskort', ledger_account: '1931', kind: 'card', card_last4: ['3667'], own_cards_only: true }])
       const ctx = await load(db({ invoice_inbox_items: { data: itemRow({ bank_match_transaction_id: null }) } }).client, { inboxItemId: ITEM })
       expect(ctx!.state).toMatchObject({ inkorg: { question: 'who_paid', actions: ['paid_from_account', 'match_purchase', 'expense'] } })
     })

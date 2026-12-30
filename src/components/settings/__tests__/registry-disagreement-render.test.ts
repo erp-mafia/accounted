@@ -73,7 +73,7 @@ describe('EditorStatusLine: registry_vat_registered', () => {
   it('says the document charges no VAT and links an administrator to Moms och skatt', () => {
     const html = render(true, 'sv')
     expect(visibleText(html).join(' ')).toContain(
-      'Enligt bolagsuppgifterna är företaget momsregistrerat, men inställningarna säger nej, så ingen moms tas ut.',
+      'Enligt bolagsuppgifterna är företaget momsregistrerat, men inte enligt inställningarna, så ingen moms tas ut.',
     )
     expect(html).toContain('href="/settings/tax"')
     expect(visibleText(render(true, 'en')).join(' ')).toContain('so no VAT is charged.')

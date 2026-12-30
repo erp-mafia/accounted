@@ -266,7 +266,10 @@ export function buildInventory(spec) {
 /** Known agent-oriented x- extensions, rendered as a compact annotation. */
 function extensionBadges(op) {
   const badges = []
-  if (op['x-required-scope']) badges.push(`scope:${op['x-required-scope']}`)
+  // Several accepted scopes: any one of them opens the operation.
+  const accepted = op['x-accepted-scopes']
+  const scopes = Array.isArray(accepted) ? accepted : op['x-required-scope'] ? [op['x-required-scope']] : []
+  if (scopes.length > 0) badges.push(`scope:${scopes.join('|')}`)
   if (op['x-action-risk']) badges.push(`risk:${op['x-action-risk']}`)
   if (op['x-idempotent']) badges.push('idempotent')
   if (op['x-dry-run-supported']) badges.push('dry-run')

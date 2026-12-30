@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import MunicipalityCombobox from './MunicipalityCombobox'
+import { asksForeignSocialInsurance } from '@/lib/salary/foreign-social-insurance'
 import { needsTaxTable } from '@/lib/salary/tax-table-rule'
 import { deriveTaxColumn, taxColumnAgeLimit, taxColumnOptions } from '@/lib/salary/tax-column'
 import { stockholmYearMonth } from '@/lib/dates/iso'
@@ -18,6 +19,9 @@ export interface EmployeeTaxValue {
   is_sidoinkomst: boolean
   /** Idrottsersättning (lib/salary/sports-compensation.ts): no skatteavdrag, no avgifter, no tax table. */
   sports_compensation: boolean
+  /** First and last day of an A1 certificate (lib/salary/foreign-social-insurance.ts); both null without one. */
+  foreign_social_insurance_from: string | null
+  foreign_social_insurance_to: string | null
   tax_table_number: number | null
   tax_column: number
   tax_municipality: string
@@ -94,6 +98,11 @@ export default function EmployeeTaxCard({
   const [sports, setSports] = useState(initial?.sports_compensation ?? false)
   // Also where it is already set, so it can always be unticked.
   const showSports = offersSportsCompensation === true || initial?.sports_compensation === true
+  const [certificate, setCertificate] = useState(initial?.foreign_social_insurance_to != null)
+  const [certificateFrom, setCertificateFrom] = useState(initial?.foreign_social_insurance_from ?? '')
+  const [certificateTo, setCertificateTo] = useState(initial?.foreign_social_insurance_to ?? '')
+  const showCertificate = asksForeignSocialInsurance({ f_skatt_status: fSkatt, sports_compensation: sports })
+  const hasCertificate = showCertificate && certificate
   const [municipality, setMunicipality] = useState(initial?.tax_municipality ?? '')
   const [tableNumber, setTableNumber] = useState<number | null>(initial?.tax_table_number ?? null)
   const [rate, setRate] = useState<number | null>(null)
@@ -178,6 +187,8 @@ export default function EmployeeTaxCard({
       f_skatt_status: fSkatt,
       is_sidoinkomst: sido,
       sports_compensation: sports,
+      foreign_social_insurance_from: hasCertificate ? certificateFrom || null : null,
+      foreign_social_insurance_to: hasCertificate ? certificateTo || null : null,
       tax_table_number: requiresTable ? tableNumber : null,
       tax_column: effectiveColumn,
       tax_municipality: municipality.trim(),
@@ -193,6 +204,9 @@ export default function EmployeeTaxCard({
     fSkatt,
     sido,
     sports,
+    hasCertificate,
+    certificateFrom,
+    certificateTo,
     tableNumber,
     effectiveColumn,
     municipality,
@@ -255,6 +269,58 @@ export default function EmployeeTaxCard({
               <Label htmlFor="sports_compensation">{t('tax_sports_label')}</Label>
               <p className="text-xs text-muted-foreground">{t('tax_sports_hint')}</p>
             </div>
+          </div>
+        )}
+
+        {showCertificate && (
+          <div className="space-y-3">
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                id="foreign_social_insurance"
+                checked={certificate}
+                onCheckedChange={(checked) => setCertificate(checked === true)}
+                disabled={disabled}
+              />
+              <InfoTooltip content={t('tax_a1_tooltip')}>
+                {t('tax_a1_label')}
+              </InfoTooltip>
+            </label>
+            {certificate && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="foreign_social_insurance_from">
+                      {t('tax_a1_from')}
+                      <RequiredMark />
+                    </Label>
+                    <Input
+                      id="foreign_social_insurance_from"
+                      type="date"
+                      value={certificateFrom}
+                      onChange={(e) => setCertificateFrom(e.target.value)}
+                      required
+                      disabled={disabled}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="foreign_social_insurance_to">
+                      {t('tax_a1_to')}
+                      <RequiredMark />
+                    </Label>
+                    <Input
+                      id="foreign_social_insurance_to"
+                      type="date"
+                      value={certificateTo}
+                      min={certificateFrom || undefined}
+                      onChange={(e) => setCertificateTo(e.target.value)}
+                      required
+                      disabled={disabled}
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">{t('tax_a1_dates_hint')}</p>
+              </div>
+            )}
           </div>
         )}
 

@@ -699,6 +699,7 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     '/api/settings/peppol': BOOK_RECORD,
     '/api/settings/logo': SETTINGS,
     '/api/settings/invoice-font': SETTINGS,
+    '/api/invoice-designs': SETTINGS,
     // A member asks for a package switch; an owner or admin approves it (enable_package).
     '/api/packages': staging(BOOK_RECORD),
     '/api/billing': READER_HOUSE,

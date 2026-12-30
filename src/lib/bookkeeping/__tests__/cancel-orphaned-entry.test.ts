@@ -173,7 +173,7 @@ describe('reverseOrphanedJournalEntry', () => {
       'company-1',
       'user-1',
       'je-1',
-      'Manuell avstämning krävs.',
+      'Stäm av den för hand.',
     )
 
     expect(reverseEntryMock).toHaveBeenCalledWith(
@@ -201,7 +201,7 @@ describe('reverseOrphanedJournalEntry', () => {
       'company-1',
       'user-1',
       'je-1',
-      'Manuell avstämning krävs.',
+      'Stäm av den för hand.',
     )
 
     expect(inserts['voucher_gap_explanations']).toEqual([
@@ -212,7 +212,7 @@ describe('reverseOrphanedJournalEntry', () => {
         voucher_series: 'B',
         gap_start: 67,
         gap_end: 67,
-        explanation: 'Manuell avstämning krävs.',
+        explanation: 'Stäm av den för hand.',
       },
     ])
   })
@@ -228,7 +228,7 @@ describe('reverseOrphanedJournalEntry', () => {
       'company-1',
       'user-1',
       'je-1',
-      'Manuell avstämning krävs.',
+      'Stäm av den för hand.',
     )
 
     expect(inserts['voucher_gap_explanations']).toBeUndefined()

@@ -1,9 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateTrialBalance } from './trial-balance'
 import type { DimensionSelection } from './dimension-filter'
-import { roundOre } from '@/lib/money'
+import { isZeroOre, roundOre } from '@/lib/money'
 import { isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import type { IncomeStatementReport, IncomeStatementSection, TrialBalanceRow } from '@/types'
+import { internalAccountingNet } from './internal-accounting'
 import {
   AKTIVERAT_ARBETE_RANGES,
   INCOME_STATEMENT_DEFINITIONS,
@@ -194,6 +195,10 @@ export function buildIncomeStatementFromRows(
         .reduce((sum, row) => sum + row.amount, 0),
     )
 
+  const netResult = roundOre(totalRevenue - totalExpenses + totalFinancial)
+  const internal = internalAccountingNet(rows, (r) =>
+    periodMovements ? r.period_credit - r.period_debit : r.closing_credit - r.closing_debit)
+
   return {
     revenue_sections: revenueSections.filter((s) => s.rows.length > 0),
     total_revenue: roundOre(totalRevenue),
@@ -201,7 +206,8 @@ export function buildIncomeStatementFromRows(
     total_expenses: roundOre(totalExpenses),
     financial_sections: financialSections.filter((s) => s.rows.length > 0),
     total_financial: roundOre(totalFinancial),
-    net_result: roundOre(totalRevenue - totalExpenses + totalFinancial),
+    net_result: netResult,
+    ...(isZeroOre(internal) ? {} : { internal_accounting: { amount: internal, result: roundOre(netResult + internal) } }),
     nettoomsattning: sumRanges(NETTOOMSATTNING_RANGES),
     aktiverat_arbete: sumRanges(AKTIVERAT_ARBETE_RANGES),
     ovriga_rorelseintakter: sumRanges(OVRIGA_RORELSEINTAKTER_RANGES),

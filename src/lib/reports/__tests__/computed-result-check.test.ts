@@ -175,13 +175,15 @@ describe('Beräknat resultat on both reports', () => {
     expect(balans.beraknat_resultat).toBe(5900)
   })
 
-  it('differs by what is booked outside classes 1-8, which the resultatrapport does not list', async () => {
-    useLedger([
-      ...OPEN_YEAR,
-      { date: '2026-04-01', account: '9010', debit: 300 },
-      { date: '2026-04-01', account: '1930', credit: 300 },
-    ])
-    const { balans, resultat } = await bothReports({ toDate: '2026-06-30' })
-    expect(compareComputedResult(balans.beraknat_resultat, resultat)).toEqual({ agrees: false, difference: -300 })
-  })
+  it.each([['9010', { agrees: true }], ['0910', { agrees: false, difference: -300 }]])(
+    'counts class 9, which the resultatrapport gives a line, and not class 0 (%s)', async (account, expected) => {
+      useLedger([
+        ...OPEN_YEAR,
+        { date: '2026-04-01', account, debit: 300 },
+        { date: '2026-04-01', account: '1930', credit: 300 },
+      ])
+      const { balans, resultat } = await bothReports({ toDate: '2026-06-30' })
+      expect(balans.beraknat_resultat).toBe(5600)
+      expect(compareComputedResult(balans.beraknat_resultat, resultat)).toEqual(expected)
+    })
 })

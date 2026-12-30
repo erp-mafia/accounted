@@ -74,12 +74,16 @@ export const FALLBACK_CONFIDENCE_FACTOR = 0.85
  * + CREATE OR REPLACE of the SQL mirror + a backfill/merge migration over
  * categorization_templates, with tests/pg/ledger-usage-stats-rpc.pg.test.ts
  * extended in the same commit.
+ *
+ * å, ä, ö and é are letters of the word around a suffix, as in the mirror's
+ * \y. A plain \b knows a-z only and cut "ek" out of "ekängen" until
+ * 20261228113000, which repaired the keys saved that way.
  */
 export function normalizeMerchantName(name: string): string {
   return name
     .toLowerCase()
     .replace(/[^\w\såäöé]/g, '') // Remove special chars except Swedish letters
-    .replace(/\b(ab|hb|kb|ek|för|stiftelse)\b/g, '') // Remove company suffixes
+    .replace(/(?<![\wåäöé])(ab|hb|kb|ek|för|stiftelse)(?![\wåäöé])/g, '') // Remove company suffixes
     .replace(/\s+/g, ' ')
     .trim()
 }

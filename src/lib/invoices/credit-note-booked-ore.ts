@@ -1,17 +1,17 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { hasOreToRound } from '@/lib/bookkeeping/invoice-rounding'
-import { creditNoteBookedOre, type CreditNoteVoucherLine } from '@/lib/invoices/credit-note-refund-plan'
-import { dbError } from '@/lib/errors/db-error'
+import { readLiveVoucherLines } from '@/lib/bookkeeping/live-voucher-lines'
+import { creditNoteBookedOre } from '@/lib/invoices/credit-note-refund-plan'
 
 /**
  * The öresavrundning a kreditfaktura's own verifikat booked
- * (creditNoteBookedOre), read off the verifikat as the ledger holds it now:
- * followed through a storno to its correction (live_journal_entry), struck
- * lines gone after an inline rättelse. The refund door and its dialog ask
- * here, so both pay back the same figure.
+ * (creditNoteBookedOre), read off the verifikat as the ledger holds it now
+ * (readLiveVoucherLines). The refund door and its dialog ask here, so both
+ * pay back the same figure.
  *
- * Only a kronor credit note with öre in its total can have booked an
- * öresavrundning; any other costs no read. A verifikat that is not live
+ * Only a kronor credit note with öre in its total, or one that takes back its
+ * original's (credited_ore_rounding), can have booked an öresavrundning; any
+ * other costs no read. A verifikat that is not live
  * (reversed with no single correction) answers 0: the refund then pays back
  * the credit note's own figure, as it always did. Throws on a read error.
  * Browser-safe: the dialog reads with the browser client.
@@ -23,28 +23,10 @@ export async function readCreditNoteBookedOre(
     total: number | string | null
     currency?: string | null
     journal_entry_id?: string | null
+    credited_ore_rounding?: number | null
   },
 ): Promise<number> {
   if (!creditNote.journal_entry_id || !hasOreToRound(creditNote)) return 0
-  const total = Number(creditNote.total)
-
-  const { data: live, error } = await supabase.rpc('live_journal_entry', {
-    p_company_id: companyId,
-    p_entry_id: creditNote.journal_entry_id,
-  })
-  if (error) throw dbError(error, 'credit note verifikat')
-  const liveRow = (Array.isArray(live) ? live[0] : live) as { entry_id?: string | null } | null | undefined
-  const entryId = liveRow?.entry_id
-  if (!entryId) return 0
-
-  const { data: entry, error: entryError } = await supabase
-    .from('journal_entries')
-    .select('id, status, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
-    .eq('company_id', companyId)
-    .eq('id', entryId)
-    .maybeSingle()
-  if (entryError) throw dbError(entryError, 'credit note verifikat lines')
-  const row = entry as { status?: string; lines?: CreditNoteVoucherLine[] | null } | null
-  if (!row || row.status !== 'posted') return 0
-  return creditNoteBookedOre(total, row.lines ?? [])
+  const lines = await readLiveVoucherLines(supabase, companyId, creditNote.journal_entry_id, 'credit note verifikat')
+  return lines ? creditNoteBookedOre(Number(creditNote.total), lines) : 0
 }

@@ -112,7 +112,7 @@ describe('buildWintSieFile', () => {
     // BFL 5 kap 6-7 §: the gap in the number series must be accounted for in
     // the file, not silently inherited.
     expect(content).toContain('#PROSA');
-    expect(content).toContain('1 verifikat exkluderade (raderade i källsystemet WINT): A-3');
+    expect(content).toContain('1 verifikat exkluderade (raderade i WINT): A-3');
     // No #PROSA when nothing was deleted
     expect(buildWintSieFile(BASE_OPTIONS)).not.toContain('#PROSA');
   });

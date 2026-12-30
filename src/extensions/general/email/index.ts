@@ -136,7 +136,7 @@ async function guardSendingDomainRoute(
     return NextResponse.json({ error: 'Behörighet saknas.' }, { status: 403 })
   }
   if (await isSandboxCompany(ctx.supabase, ctx.companyId)) {
-    return NextResponse.json({ error: 'Egen avsändardomän är inte tillgänglig i sandlådan.' }, { status: 403 })
+    return NextResponse.json({ error: 'Egen avsändardomän är inte tillgänglig i testmiljön.' }, { status: 403 })
   }
   return null
 }
@@ -333,7 +333,7 @@ export const emailExtension: Extension = {
         const service = createServiceClientNoCookies()
         const detail = await detailWithUnmatchedRecipients(service, report)
 
-        // The invoice delivery or the reminder that carries the message id
+        // The invoice delivery, the reminder or the payslip that carries the message id
         // (lib/email/delivery-reports.ts, provider-neutral).
         let applied: AppliedDeliveryReport
         try {

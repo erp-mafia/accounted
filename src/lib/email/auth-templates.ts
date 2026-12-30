@@ -55,20 +55,20 @@ const CONTENT: Record<AuthEmailActionType, AuthEmailContent> = {
     heading: 'Du har blivit inbjuden',
     body: (appName) =>
       `Du har blivit inbjuden till ${appName}. Klicka på knappen nedan för att skapa ditt konto.`,
-    cta: 'Acceptera inbjudan',
+    cta: 'Tacka ja till inbjudan',
   },
   email_change: {
     subject: 'Bekräfta din nya e-postadress',
     heading: 'Bekräfta din nya e-postadress',
     body: (appName) =>
-      `Klicka på knappen nedan för att bekräfta din nya e-postadress hos ${appName}. Av säkerhetsskäl skickas två mail, ett till din nya adress och ett till din nuvarande. Bytet slutförs först när du klickat på länken i båda.`,
+      `Klicka på knappen nedan för att bekräfta din nya e-postadress hos ${appName}. Av säkerhetsskäl skickas två mejl, ett till din nya adress och ett till din nuvarande. Bytet slutförs först när du har klickat på länken i båda.`,
     cta: 'Bekräfta ny e-postadress',
   },
   email_change_current: {
     subject: 'Godkänn ändrad e-postadress',
     heading: 'Godkänn ändrad e-postadress',
     body: (appName) =>
-      `En ändring av e-postadressen för ditt konto hos ${appName} har begärts. Klicka på knappen nedan för att godkänna ändringen från din nuvarande adress. Av säkerhetsskäl skickas två mail, ett till din nuvarande adress och ett till din nya. Bytet slutförs först när du klickat på länken i båda.`,
+      `En ändring av e-postadressen för ditt konto hos ${appName} har begärts. Klicka på knappen nedan för att godkänna ändringen från din nuvarande adress. Av säkerhetsskäl skickas två mejl, ett till din nuvarande adress och ett till din nya. Bytet slutförs först när du har klickat på länken i båda.`,
     cta: 'Godkänn ändringen',
   },
   reauthentication: {
@@ -103,7 +103,7 @@ const FALLBACK_CONTENT: AuthEmailContent = {
   cta: 'Fortsätt',
 }
 
-const IGNORE_NOTE = 'Om du inte begärde detta kan du bortse från det här meddelandet.'
+const IGNORE_NOTE = 'Om det inte var du som bad om det kan du bortse från det här meddelandet.'
 
 export interface AuthEmailInput {
   actionType: string

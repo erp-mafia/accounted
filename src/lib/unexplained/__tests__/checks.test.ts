@@ -15,7 +15,7 @@ import { buildVatSettlementProposal } from '@/lib/reports/vat-settlement'
 import { getSkattekontoReconciliationStatus } from '@/lib/reconciliation/skattekonto-reconciliation'
 import { countUnbookedBankTransactions } from '@/lib/transactions/unbooked'
 import { explainUnexplained, getUnexplainedCheck, listUnexplained, REGISTERED_CHECK_IDS } from '../registry'
-import { overdueCutoff, bookingDeadline } from '../checks/unbooked-bank'
+import { overdueCutoff } from '../checks/unbooked-bank'
 import { lateSettlementLookupEnd } from '@/lib/reports/vat-settlement-match'
 import type { CheckId, CheckStatus } from '../types'
 import {
@@ -455,8 +455,6 @@ describe('unbooked_bank_lines_overdue counts the unbooked rows past the BFNAR 20
     expect(overdueCutoff('2026-10-16')).toBe('2026-07-31')
     expect(overdueCutoff('2026-10-21')).toBe('2026-08-31')
     expect(overdueCutoff('2026-10-20')).toBe('2026-07-31')
-    expect(bookingDeadline('2026-06-29')).toBe('2026-08-19')
-    expect(bookingDeadline('2026-02-10')).toBe('2026-04-19')
   })
 
   it('ok with no overdue rows, unexplained with one, equal to the unbooked count', async () => {

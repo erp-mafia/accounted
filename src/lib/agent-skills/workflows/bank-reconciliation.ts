@@ -113,7 +113,7 @@ ledger after reconciliation:
 
 - **Never delete a bank transaction**, even if it looks wrong. The PSD2 feed is the source of truth. If the bank made a mistake, the bank reverses it via a new transaction.
 - **Never edit a posted entry to "make it match"**: use \`gnubok_correct_entry\` or \`gnubok_reverse_journal_entry\`. BFL 5 kap 5 § forbids in-place edits.
-- **Reconcile BEFORE locking the period.** Lock-period sealed-off audit can't be re-opened cheaply (it requires \`gnubok_unlock_period\` + storno + relock).
+- **Reconcile BEFORE locking the period.** After the lock a correction is dated in the first open period, so a difference in the locked period stays in its figures.
 - **A foreign-currency bank account is reconciled in its own currency.** A difference on it is real, never an exchange-rate effect that a revaluation clears: work it like any other. \`gnubok_run_currency_revaluation\` values open customer and supplier invoices in foreign currency (1510/2440 against 3960/7960) at the closing rate, and the kronor of every foreign-currency bank account that is avstämd through that date (19xx against 8331/8336). It moves nothing in the account's currency, so it never clears a difference against the bank, and an account that is not avstämd is left at its kronor: reconcile it first. It does not revalue a loan in foreign currency.
 
 ## Common errors

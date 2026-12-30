@@ -31,7 +31,7 @@ import { updateSalaryPayType } from '../pay-types'
 import { createPayslipLine, deletePayslipLine, updatePayslipLine } from '../payslip-lines'
 import { runSalaryCalculation } from '../run-calculation'
 import { addEmployeeToRun, removeEmployeeFromRun, setRunEmployeeSalary } from '../run-employees'
-import { revertSalaryRunToDraft } from '../run-status-recall'
+import { revertSalaryRunToDraft, unapproveSalaryRun } from '../run-status-recall'
 import { buildSalaryRunEntryLines, salaryRunDataFromRows, type SalaryRosterRow } from '../salary-entries'
 import { createShiftPremiumRule, deleteShiftPremiumRule, updateShiftPremiumRule } from '../shift-premium-rules'
 import { clearTaxTableCache } from '../tax-tables'
@@ -91,7 +91,7 @@ function seed() {
     employee_benefits: [{ id: 'benefit-1', company_id: C, employee_id: 'anna', ...BENEFIT_INPUT, valid_to: null, metadata: {}, is_active: true }],
     employee_recurring_lines: [{ id: 'recurring-1', company_id: C, employee_id: 'anna', ...RECURRING_INPUT, account_number: null, benefit_type: null, valid_to: null, metadata: {}, is_active: true }],
     employee_opening_balances: [],
-    expense_claims: [{ id: 'claim-1', company_id: C, employee_id: 'anna', status: 'registered', description: 'Tåg', expense_date: '2026-09-02', amount_sek: 420, liability_account: '2820' }],
+    expense_claims: [{ id: 'claim-1', company_id: C, employee_id: 'anna', status: 'registered', description: 'Tåg', expense_date: '2026-09-02', amount_sek: 420, liability_account: '2820', journal_entry_id: 'je-claim' }],
     shift_premium_rules: [{ id: 'rule-1', company_id: C, ...RULE_INPUT }],
     salary_pay_types: [
       { id: 'pt-ob1', company_id: C, code: 'OB1', name: 'OB kväll', item_type: 'other', account_number: null, default_unit_price: 38.5, is_active: true },
@@ -1048,6 +1048,68 @@ describe('a run in review', () => {
       expect(await calculate()).toMatchObject({ ok: true })
       expect(stateOf(db, RUN)).toBe('current')
     })
+  })
+})
+
+// An approved run keeps what it was approved with, so a write that lands while
+// it is approved clears nothing on it. Recalled, it used to read current all
+// the same, and was approved again and paid out with the old figures.
+describe('a run whose approval is recalled', () => {
+  beforeEach(() => {
+    clearTaxTableCache()
+    vi.stubGlobal('fetch', vi.fn(skatteverketFetch))
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('is calculated again before it can be approved: F-skatt from after the approval is counted', async () => {
+    const db = oneEmployeeDraft()
+    const calculate = calculateIn(db)
+    const args = { companyId: C, userId: 'u', salaryRunId: RUN, log: createLogger('test') }
+    const approve = () => approveReviewedSalaryRun(db.supabase, args, { fromDraft: true, force: true })
+    const payslip = () => db.rows('salary_run_employees')[0]!
+
+    expect(await calculate()).toMatchObject({ ok: true })
+    expect(await approve()).toMatchObject({ ok: true })
+    const approved = payslip()
+    expect(Number(approved.tax_withheld)).toBeGreaterThan(0)
+    expect(approved.avgifter_amount).toBe(12568)
+
+    // The approved run keeps what it was approved with.
+    expect(await updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { f_skatt_status: 'f_skatt' } })).toMatchObject({ ok: true })
+    expect(stateOf(db, RUN)).toBe('current')
+    expect(payslip()).toEqual(approved)
+
+    const ctx = { supabase: db.supabase, companyId: C, userId: 'u', log: createLogger('test') }
+    expect(await unapproveSalaryRun(ctx, RUN)).toMatchObject({ ok: true })
+    expect(stateOf(db, RUN)).toBe('stale')
+    expect(await approve()).toMatchObject({
+      ok: false,
+      code: 'SALARY_APPROVE_BLOCKED',
+      verdict: { blocking: ['anna Testsson: Beräkning saknas, kör beräkning först'] },
+    })
+
+    expect(await revertSalaryRunToDraft(ctx, RUN)).toMatchObject({ ok: true })
+    expect(await calculate()).toMatchObject({ ok: true })
+    expect(await approve()).toMatchObject({ ok: true })
+    expect(payslip()).toMatchObject({ gross_salary: 40000, tax_withheld: 0, net_salary: 40000, avgifter_amount: 0 })
+  })
+
+  it('leaves the other runs as they are', async () => {
+    const db = fresh()
+    const ctx = { supabase: db.supabase, companyId: C, userId: 'u', log: createLogger('test') }
+    expect(await unapproveSalaryRun(ctx, APPROVED)).toMatchObject({ ok: true })
+    expect(stateOf(db, APPROVED)).toBe('stale')
+    expect(stateOf(db, RUN)).toBe('current')
+  })
+
+  it('keeps its calculation when the recall is refused', async () => {
+    const db = createPayrollFakeDb({
+      ...seed(),
+      agi_declarations: [{ id: 'agi-1', company_id: C, salary_run_id: APPROVED, salary_run_ids: null, status: 'submitted' }],
+    })
+    const ctx = { supabase: db.supabase, companyId: C, userId: 'u', log: createLogger('test') }
+    expect(await unapproveSalaryRun(ctx, APPROVED)).toMatchObject({ ok: false, code: 'SALARY_RUN_UNAPPROVE_AGI_FILED' })
+    expect(stateOf(db, APPROVED)).toBe('current')
   })
 })
 

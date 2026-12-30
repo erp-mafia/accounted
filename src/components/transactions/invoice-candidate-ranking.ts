@@ -221,12 +221,14 @@ const BASIS_RANK: Record<ProximityBasis, number> = {
 export function rankInvoicesByAmountProximity<T extends RankableInvoice>(
   invoices: T[],
   target: ProximityTarget,
+  /** The amount an invoice is ranked by, when it is not simply what is open. */
+  amountOf: (invoice: T) => number = (invoice) => invoice.remaining_amount ?? invoice.total,
 ): RankedInvoice<T>[] {
   return invoices
     .map((invoice) => ({
       invoice,
       proximity: compareAmountProximity(target, {
-        amount: invoice.remaining_amount ?? invoice.total,
+        amount: amountOf(invoice),
         currency: invoice.currency,
         exchangeRate: invoice.exchange_rate,
       }),

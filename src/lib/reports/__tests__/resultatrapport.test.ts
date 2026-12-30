@@ -888,6 +888,39 @@ describe('shiftDateOneYearBack', () => {
   })
 })
 
+describe('class 9, internredovisning', () => {
+  const PERIODS = [
+    { data: { period_start: '2026-01-01', period_end: '2026-12-31', previous_period_id: 'period-0' } },
+    { data: { id: 'period-0', period_start: '2025-01-01', period_end: '2025-12-31' } },
+  ]
+  const internal = (account_number: string, debit: number, credit = 0) =>
+    makeRow({ account_number, account_class: 9, closing_debit: debit, closing_credit: credit })
+  async function report(current: TrialBalanceRow[], prior: TrialBalanceRow[]) {
+    const q = createQueuedMockSupabase()
+    for (const answer of PERIODS) q.enqueue(answer)
+    mockTrialBalance.mockResolvedValueOnce(tb(current)).mockResolvedValueOnce(tb(prior))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return generateResultatrapport(q.supabase as any, 'company-1', 'period-1')
+  }
+  const sales = (credit: number) => makeRow({ account_number: '3001', closing_credit: credit })
+
+  it('is given beside the result for both years, and is no group', async () => {
+    // Last year was closed with class 9 in the source system: 8999 holds 250 more than classes 3-8.
+    const result = await report(
+      [sales(500), internal('9010', 40)],
+      [sales(3000), makeRow({ account_number: '8999', account_class: 8, closing_debit: 3250 }), internal('9090', 0, 250)],
+    )
+    expect(result.groups.map((g) => g.class)).toEqual([3, 8])
+    expect([result.net_result_current, result.net_result_prior]).toEqual([500, -250])
+    expect(result.internal_accounting).toEqual({ current: -40, prior: 250, result_current: 460, result_prior: 0 })
+  })
+
+  it('is not mentioned when it nets to zero in both years', async () => {
+    const pair = [internal('9010', 40), internal('9091', 0, 40)]
+    expect(await report([sales(500), ...pair], [sales(3000), ...pair])).not.toHaveProperty('internal_accounting')
+  })
+})
+
 describe('closed fiscal year', () => {
   it('excludes year-end closing entries on every trial-balance pass', async () => {
     // Regression: the resultatavslut posts the mirror image of each P&L

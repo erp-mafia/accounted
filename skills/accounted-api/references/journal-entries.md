@@ -12,9 +12,9 @@ are in SKILL.md and are not repeated per endpoint.
 **List journal entries (verifikationer).**
 `scope:reports:read · risk:low · idempotent`
 
-Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (newest-booked first; the `entry_date` column is the verifikationsdatum and is filterable via ?date_from / ?date_to but is not the sort key). Filters: fiscal_period_id, status, date_from, date_to. Excludes status=cancelled by default; pass status=cancelled to inspect storno-cancelled drafts. ?include=lines returns each entry with its lines, so a whole period reads page by page instead of one GET /{id} per verifikat.
+Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (newest-booked first; the `entry_date` column is the verifikationsdatum and is filterable via ?date_from / ?date_to but is not the sort key). Filters: fiscal_period_id, status, date_from, date_to, source_voucher_series, source_voucher_number. Excludes status=cancelled by default; pass status=cancelled to inspect storno-cancelled drafts. source_voucher_series and source_voucher_number are the series and number an imported entry had in the system it came from; voucher_series and voucher_number are its own here. ?include=lines returns each entry with its lines, so a whole period reads page by page instead of one GET /{id} per verifikat.
 
-**Use when:** You need to walk the verifikationsserie for a period (audit, SIE export, gap detection) or list recent activity for a UI. With ?include=lines: every verifikat of a period with its lines, such as an audit or a sync of a full year.
+**Use when:** You need to walk the verifikationsserie for a period (audit, SIE export, gap detection) or list recent activity for a UI. With ?include=lines: every verifikat of a period with its lines, such as an audit or a sync of a full year. After a move from another system: the original series and number of every verifikat beside its id, to check the move or link its documents.
 **Do not use for:** Reading a single verifikation with its decision receipts and links (use GET /{id}). Reading lines without the header (no separate endpoint: they ride in /{id}, or here with ?include=lines).
 
 **Pitfalls:**
@@ -22,6 +22,9 @@ Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (new
 - voucher_number=0 indicates a draft that has not been committed. Posted entries always have voucher_number > 0.
 - Ordering is by created_at (when the verifikat was booked), not entry_date. A backdated verifikat appears where it was booked: filter on ?date_from / ?date_to when you need entry_date ranges, and walk the whole cursor chain when you need a full period.
 - Cursor pagination: pass ?cursor=<next_cursor> from the previous response. A stale or tampered cursor is ignored and the first page is returned again.
+- To match a moved year on its original numbers, wait until its import has completed, then walk ?fiscal_period_id=<id>&limit=100 to the last page and read source_voucher_series and source_voucher_number beside id, or add both as filters to look one up in that year. Numbers restart every fiscal year, so the key is fiscal_period_id, series and number together. Compare entry_date too before you act on a match: a file can use one number for two verifikat of the same year. Never match on voucher_number: that is the number here, often the same but not always.
+- Leave status out when you match on original numbers. A number with a posted row is that verifikat. One with only a reversed row was imported and has since been corrected, reversed or undone here: the reversed row is the imported verifikat, and its storno and rättelse carry no original number. With both, the reversed row is from an import that was undone. A number with no row is not in the books: the import leaves out a verifikat with no amounts (its finished operation counts what it left out in result.details.skippedVouchers), and an append one it takes for a duplicate.
+- source_voucher_number is null when the verifikat has none: it was booked in Accounted (also a storno or rättelse of an imported one), the import added it itself (the opening balance or an adjustment), its file gave it no number or one its series had already used that year, it is a later part of a voucher its import split by month, or it was imported before 2026-04-21, when the number was not kept yet. When a file used a number twice in one series, the first verifikat has it, and the description of the other ends with it ("A5 i filen, numret upprepas"). When the import split a voucher by month, the first part has the number, and the description of the others ends with it ("A5 i filen, daterad 2026-05-31, del 2 av 2"). source_voucher_series is null too when the file gave no series.
 - include takes only `lines`; any other value is 400 VALIDATION_ERROR. Without it the entries carry no `lines` key at all, which is not the same as an entry with no lines. The lines carry no decision_receipts or links: those stay on GET /{id}.
 - With include=lines, limit counts entries, not lines. On the hosted service the platform refuses a response over its size limit before it reaches you (a plain-text error, no error envelope): when a page of entries with many lines fails that way, ask for the same cursor again with a smaller limit.
 
@@ -29,9 +32,11 @@ Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (new
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
 | `fiscal_period_id` | query | `string` | no | Only entries in this fiscal period (id from GET /fiscal-periods). |
-| `status` | query | `"draft" \| "posted" \| "cancelled"` | no | draft, posted or cancelled. Default: every status except cancelled. |
+| `status` | query | `"draft" \| "posted" \| "reversed" \| "cancelled"` | no | draft, posted, reversed or cancelled. Default: every status except cancelled. |
 | `date_from` | query | `string` | no | YYYY-MM-DD. Entries whose entry_date (verifikationsdatum) is on or after this date. |
 | `date_to` | query | `string` | no | YYYY-MM-DD. Entries whose entry_date is on or before this date. |
+| `source_voucher_series` | query | `string` | no | Only entries whose original series is exactly this, as the imported file writes it (case-sensitive). |
+| `source_voucher_number` | query | `number` | no | Only entries with this original number. Numbers restart every fiscal year: combine with fiscal_period_id and source_voucher_series. |
 | `include` | query | `"lines"` | no | lines: each entry carries its lines (account, amounts, text, currency, tax code, dimensions), the same rows GET /{id} returns. Default: the header only. |
 | `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
 | `limit` | query | `number` | no | Page size, 1-100 (default 50). Larger values are clamped to 100. |
@@ -39,7 +44,7 @@ Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (new
 Response `200`:
 ```ts
 {
-  data: { id: string, handle?: string, fiscal_period_id: string, voucher_series: string, voucher_number: number, entry_date: string, description: string, status: "draft" | "posted" | "cancelled", source_type: string, created_at: string, lines?: { id: string, account_number: string, debit_amount: number, credit_amount: number, line_description: string | null, currency: string | null, amount_in_currency: number | null, exchange_rate: number | null, tax_code: string | null, dimensions: Record<string, string>, cost_center: string | null, project: string | null, sort_order: number }[] }[],
+  data: { id: string, handle?: string, fiscal_period_id: string, voucher_series: string, voucher_number: number, entry_date: string, description: string, status: "draft" | "posted" | "reversed" | "cancelled", source_type: string, created_at: string, source_voucher_series: string | null, source_voucher_number: number | null, lines?: { id: string, account_number: string, debit_amount: number, credit_amount: number, line_description: string | null, currency: string | null, amount_in_currency: number | null, exchange_rate: number | null, tax_code: string | null, dimensions: Record<string, string>, cost_center: string | null, project: string | null, sort_order: number }[] }[],
   meta: {
     request_id: string,
     api_version: string,
@@ -65,7 +70,22 @@ Example response `200`:
       "description": "Levfaktura 2026-1234, Office Depot AB (ankomstnr 42)",
       "status": "posted",
       "source_type": "supplier_invoice_registered",
+      "source_voucher_series": null,
+      "source_voucher_number": null,
       "created_at": "2026-05-13T15:00:00Z"
+    },
+    {
+      "id": "7d21…",
+      "fiscal_period_id": "5b0c…",
+      "voucher_series": "A",
+      "voucher_number": 47,
+      "entry_date": "2025-03-04",
+      "description": "Hyra mars",
+      "status": "posted",
+      "source_type": "import",
+      "source_voucher_series": "A",
+      "source_voucher_number": 31,
+      "created_at": "2026-05-11T09:20:00Z"
     }
   ],
   "meta": {
@@ -153,7 +173,7 @@ Response `200`:
     voucher_number: number,
     entry_date: string,
     description: string,
-    status: "draft" | "posted" | "cancelled",
+    status: "draft" | "posted" | "reversed" | "cancelled",
     source_type: string,
     created_at: string,
     notes: string | null,
@@ -226,7 +246,7 @@ Response `200`:
     voucher_number: number,
     entry_date: string,
     description: string,
-    status: "draft" | "posted" | "cancelled",
+    status: "draft" | "posted" | "reversed" | "cancelled",
     source_type: string,
     source_id: string | null,
     notes: string | null,
@@ -236,6 +256,8 @@ Response `200`:
     lines: { id: string, account_number: string, debit_amount: number, credit_amount: number, line_description: string | null, currency: string | null, amount_in_currency: number | null, exchange_rate: number | null, tax_code: string | null, dimensions: Record<string, string>, cost_center: string | null, project: string | null, sort_order: number }[],
     created_at: string,
     updated_at: string,
+    source_voucher_series: string | null,
+    source_voucher_number: number | null,
     decision_receipts: { receipt_id: string, subject_kind: "bank_line" | "inbox_item" | "operation", decided_at: string, outcome: "accepted" | "changed" | "manual" | "dismissed", decided_by: { actor_type: "user" | "api_key" | "mcp_oauth" | "cron" | "system" | "agent_chat" | "service_account", user_id: string | null, label: string | null, commit_method: string | null }, proposed_by: { pending_operation_id: string, operation_type: string, actor_type: string, actor_id: string | null, label: string | null, user_id?: string | null, risk_level: string | null, model: string | null, prompt_hash: string | null, staged_at: string, approved_at: string | null } | null, candidates: { source: "assistant" | "rule" | "catalog" | "counterparty_template" | "recent" | "precedent" | "extraction" | "pending_operation", source_id: string, rank: number, accounts: string[], vat_treatment: string | null, confidence: number | null, model: string | null, prompt_sha256: string | null, matches_final: boolean, contested: boolean, agreement: number | null, from_candidate: boolean | null, reasoning_sha256: string | null }[], chosen: { source: "assistant" | "rule" | "catalog" | "counterparty_template" | "recent" | "precedent" | "extraction" | "pending_operation", source_id: string, rank: number, accounts: string[], vat_treatment: string | null, confidence: number | null, model: string | null, prompt_sha256: string | null, matches_final: boolean, contested: boolean, agreement: number | null, from_candidate: boolean | null, reasoning_sha256: string | null } | null, booked: { journal_entry_id: string | null, voucher: string | null, entry_status: string | null, account: string | null, vat_treatment: string | null, supplier_invoice_id: string | null, changed_fields: string[] } | null, evidence: { transaction_id: string | null, inbox_item_id: string | null, document_ids: string[] }, confidence: { value: number | null, basis: "backing" | "model_reported" | null }, rule_version: string | null, policy_version: string | null, input_hash: string | null, checks: { id: string, result: "pass" | "warn" | "fail", detail: string | null }[] | null, confidence_band: "direct" | "review" | null, agent_reason: string | null, review_shown: boolean | null }[] | null,
     links: { kind: "bank_transaction" | "document" | "invoice_payment" | "supplier_invoice_payment" | "ledger_settlement", transaction_id: string | null, via: "pointer" | "voucher_link" | null, document_id: string | null, invoice_id: string | null, invoice_payment_id: string | null, supplier_invoice_id: string | null, supplier_invoice_payment_id: string | null, settlement_id: string | null, basis: "user_confirmed" | "user_created" | "rule_ocr_reference" | "rule_amount_date" | "rule_counterparty" | "agent_proposed_user_approved" | "agent_autonomous_within_grant" | "client_asserted" | "import_carried_over" | "system_derived" | null, evidence: { rule_id?: string, reference?: string, score?: number, receipt_id?: string, pending_operation_id?: string, source_system?: string } | null }[] | null
   },
@@ -632,6 +654,7 @@ Atomically advances the voucher series and flips the draft to posted. The vouche
 - Idempotency-Key is mandatory.
 - Posted entries cannot be edited. Plan the lines carefully or call /correct after commit if you need to change them.
 - Voucher numbers are sequential within (fiscal_period_id, voucher_series). A commit failure (e.g. period locked between draft creation and commit) does not advance the sequence.
+- Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still posted, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF. Show the user its text, which says when all the VAT may be deducted. Reverse charge is not judged.
 - If the key has an unattended commit limit, an entry above it returns 403 UNATTENDED_COMMIT_LIMIT_EXCEEDED and stays a draft for a human to commit. Do not split it into smaller entries: one affärshändelse is one verifikat (BFL 5 kap. 6 §).
 - A manual draft that needs a person's confirmation (VAT above 25 % of what it applies to, VAT on the wrong kind of account, one-sided reverse charge, a revenue account debited in a purchase, a duplicate of a posted verifikat or of booked bank money, or lines that change a momsdeklaration already filed) returns 409 VOUCHER_NEEDS_CONFIRMATION with error.details.warnings and stays a draft. Show the warnings to a person; commit again with acknowledged_warnings only if they confirm.
 - A draft a partner connection wrote is also compared with what others already booked: a posted verifikat with the same amount on the same bank or card account (19xx, 248x, 2890, 2894, 2896, 2899) within 3 days gives POSSIBLE_DUPLICATE_VOUCHER, whatever its text. details.journal_entry_id names it. Leave the draft for the person, who meets the same warning in the app.
@@ -647,7 +670,7 @@ Atomically advances the voucher series and flips the draft to posted. The vouche
 Request body:
 ```ts
 {
-  acknowledged_warnings?: ("INPUT_VAT_ABOVE_RATE" | "OUTPUT_VAT_ABOVE_RATE" | "INPUT_VAT_ON_OUTPUT_ACCOUNT" | "REVERSE_CHARGE_ONE_SIDED" | "REVENUE_DEBITED_IN_PURCHASE" | "POSSIBLE_DUPLICATE_VOUCHER" | "BANK_MOVEMENT_ALREADY_BOOKED" | "VAT_PERIOD_ALREADY_FILED" | "VAT_OF_MOVED_CORRECTION" | "OPEN_INVOICE_COVERS_POSTING" | "REVERSE_CHARGE_BASIS_TWICE" | "FOREIGN_SELLER_REVERSE_CHARGE" | "PERSONBIL_VAT_ABOVE_HALF" | "VOUCHER_DATED_AHEAD")[]
+  acknowledged_warnings?: ("INPUT_VAT_ABOVE_RATE" | "OUTPUT_VAT_ABOVE_RATE" | "INPUT_VAT_ON_OUTPUT_ACCOUNT" | "REVERSE_CHARGE_ONE_SIDED" | "REVENUE_DEBITED_IN_PURCHASE" | "POSSIBLE_DUPLICATE_VOUCHER" | "BANK_MOVEMENT_ALREADY_BOOKED" | "VAT_PERIOD_ALREADY_FILED" | "VAT_OF_MOVED_CORRECTION" | "OPEN_INVOICE_COVERS_POSTING" | "REVERSE_CHARGE_BASIS_TWICE" | "FOREIGN_SELLER_REVERSE_CHARGE" | "PERSONBIL_VAT_ABOVE_HALF" | "VOUCHER_DATED_AHEAD" | "INVOICE_ALREADY_BOOKED" | "PAYING_ACCOUNT_BOTH_SIDES")[]
 }
 ```
 
@@ -722,6 +745,7 @@ Per Bokföringslagen 5 kap 5 §, posted entries cannot be modified. This endpoin
 - Lines that are the original with debit and credit swapped return MEANINGLESS_CORRECTION (400, details.reason negates_original): the storno already reverses the original. To only cancel an entry use /reverse; pass sides_swapped=true only when the original itself was booked with the sides swapped.
 - Lines crediting import VAT (2615/2625/2635, boxes 60-62) need the taxable amount in box 50 (4545-4547) in the same lines, else 400 IMPORT_VAT_WITHOUT_BASE; reverse charge books its output VAT on 2614/2624/2634.
 - Lines with a 45xx/4598 basis pair beside an account that reports boxes 20-24 itself (a cost account with a reverse-charge momskod, or a basis account booked as the cost) count the purchase twice: warnings[] carries REVERSE_CHARGE_BASIS_TWICE. The correction still posts; remove the pair unless it is meant.
+- Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) still post, and warnings[] carries PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. Reverse charge is not judged.
 - The answer carries owned_by when an invoice, credit note, supplier invoice, periodisering, asset or payroll run owns the verifikat (else null): the change is posted, but that object does not follow it, so prefer owned_by.tool (e.g. accounted_credit_supplier_invoice) or owned_by.action_href. Nothing is refused.
 - An opening balance the year names, a booked payroll run's entry, a depreciation from the asset register or the entry a booked K3 transition was posted with, in an open year, returns 409 OPENING_BALANCE_CORRECTION_OWN_FLOW, SALARY_RUN_CORRECTION_OWN_FLOW, DEPRECIATION_CORRECTION_OWN_FLOW or K3_TRANSITION_CORRECTION_OWN_FLOW: correct it through that register's own flow (error.recovery_hint; the K3 transition's entry is reversed and the transition posted again). Refused only while that flow can act: a payroll run's or a K3 transition's entry in a locked or closed year is corrected here, moved as above.
 - An entry linked to a bank transaction keeps its amount on that transaction's bank ledger account (the account the bank says the money moved on): lines that move it to another bank account (19xx or a cash account ledger) return 409 CORRECTION_BANK_ACCOUNT_CHANGED (details.bank_account, details.moved_to). If the transaction does not belong to the entry, reverse the entry instead.
@@ -1411,9 +1435,10 @@ Line rättelse (BFL 5 kap 5 §): removes the listed lines from a posted verifika
 - The resulting verifikat must balance (sum debit = sum credit > 0): 400 JOURNAL_ENTRY_NOT_BALANCED otherwise. Amounts are SEK with at most two decimals; account numbers are 4-digit strings.
 - strike_line_ids must be ids of this verifikat's lines (GET /journal-entries/{id}); a line with a linked underlag cannot be struck (409 JOURNAL_RATTELSE_REFUSED).
 - A line in a foreign currency needs currency (three letters), amount_in_currency and exchange_rate, both above zero; a line with no currency, or SEK, is kronor and stores neither. Striking a foreign-currency line needs currency on every added line (its code, or SEK to put it in kronor): 409 JOURNAL_RATTELSE_REFUSED otherwise.
-- A verifikat linked to a bank transaction may only change its bank-account net to the linked bank amount; linked customer/supplier payments keep their 15xx/24xx net. The dry run flags bank_anchor_check; the commit is authoritative.
+- A verifikat linked to a bank transaction may only change its bank-account net to the linked bank amount; linked customer/supplier payments keep their 15xx/24xx net. The dry run refuses anything else as the commit does (409 JOURNAL_RATTELSE_REFUSED): correct it with a storno instead (POST /journal-entries/{id}/correct).
 - Striking and re-adding identical lines, currency facts included, answers 400 MEANINGLESS_CORRECTION.
 - A booked payroll run's entry returns 409 SALARY_RUN_CORRECTION_OWN_FLOW (error.details.salaryRunId): correct the run through its own correction (error.recovery_hint). Refused only while that correction can act: once another entry of the run lies in a locked or closed period, or on or before the company lock date, the lines are struck here.
+- A verifikat left deducting more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) is still corrected, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

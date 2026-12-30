@@ -1,6 +1,8 @@
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
+import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
   fetchKpiAggregates,
+  fetchKpiLedger,
   buildOpeningBalances,
   buildTrialBalanceRows,
   type KpiAggregates,
@@ -60,7 +62,7 @@ describe('fetchKpiAggregates', () => {
 })
 
 describe('buildOpeningBalances', () => {
-  it('OB-entry path (priorRows null): additive accumulation with Number coercion', () => {
+  it('sums the linked IB entry\'s rows per account', () => {
     const agg = emptyAgg({
       ob: [
         { account_number: '1930', debit: 5000, credit: 0 },
@@ -71,31 +73,85 @@ describe('buildOpeningBalances', () => {
       ],
     })
 
-    const balances = buildOpeningBalances(agg, null)
+    const balances = buildOpeningBalances(agg)
     expect(balances.get('1930')).toEqual({ debit: 5250.5, credit: 0 })
     expect(balances.get('2010')).toEqual({ debit: 0, credit: 5250.5 })
     expect(balances.size).toBe(2)
   })
 
-  it('fallback path: uses priorRows with Number()||0 coercion, ignoring the ob section', () => {
-    const agg = emptyAgg({
-      ob: [{ account_number: '9999', debit: 1, credit: 1 }],
-    })
-    // compute_prior_opening_balances returns numerics that may arrive as
-    // strings through PostgREST: mirrors opening-balances.ts lines 77-86.
-    const balances = buildOpeningBalances(agg, [
-      { account_number: '1930', debit: '1500.25', credit: '0' },
-      { account_number: '2440', debit: 'not-a-number', credit: 300 },
-    ])
+  it('is empty without rows', () => {
+    expect(buildOpeningBalances(emptyAgg()).size).toBe(0)
+  })
+})
 
-    expect(balances.get('1930')).toEqual({ debit: 1500.25, credit: 0 })
-    expect(balances.get('2440')).toEqual({ debit: 0, credit: 300 })
-    expect(balances.has('9999')).toBe(false)
+// The year as the trial balance reads it: over a real database, with the
+// trial balance as judge, in tests/tool-pg/kpi-unlinked-opening-balance.tool.test.ts.
+describe('fetchKpiLedger', () => {
+  const YEAR = { id: 'period-1', period_start: '2026-01-01', opening_balance_entry_id: null }
+  const { supabase, enqueue, reset } = createQueuedMockSupabase()
+  const ibLine = (account: string, debit: number, credit: number) => ({
+    id: `line-${account}`,
+    journal_entry_id: 'ib-1',
+    account_number: account,
+    debit_amount: debit,
+    credit_amount: credit,
+    dimensions: {},
+  })
+  const PRIOR = [
+    { account_number: '1930', debit: '5000.5', credit: '0' },
+    { account_number: '2081', debit: 0, credit: 5000.5 },
+  ]
+  const PRIOR_BALANCES = { '1930': { debit: 5000.5, credit: 0 }, '2081': { debit: 0, credit: 5000.5 } }
+  const aggregatesFor = (obEntryId: string | null) => ({
+    p_company_id: 'company-1',
+    p_fiscal_period_id: 'period-1',
+    p_ob_entry_id: obEntryId,
   })
 
-  it('empty inputs produce an empty map in both shapes', () => {
-    expect(buildOpeningBalances(emptyAgg(), null).size).toBe(0)
-    expect(buildOpeningBalances(emptyAgg(), []).size).toBe(0)
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+  })
+
+  it('opens a year that points at its IB verifikat on that one, in a single read', async () => {
+    enqueue({ data: { ob: [{ account_number: '1930', debit: 5000, credit: 0 }] } }) // rpc get_kpi_report_aggregates
+
+    const { openingBalances } = await fetchKpiLedger(supabase as never, 'company-1', { ...YEAR, opening_balance_entry_id: 'ib-1' })
+
+    expect(Object.fromEntries(openingBalances)).toEqual({ '1930': { debit: 5000, credit: 0 } })
+    expect(supabase.rpc.mock.calls).toEqual([['get_kpi_report_aggregates', aggregatesFor('ib-1')]])
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('leaves an IB verifikat the year does not point at out of the movements, and opens on the earlier years', async () => {
+    enqueue({ data: [{ id: 'ib-1' }] }) // journal_entries
+    enqueue({ data: [ibLine('1930', 5000.5, 0), ibLine('1910', 100, 0), ibLine('2081', 0, 5100.5)] }) // journal_entry_lines
+    enqueue({ data: PRIOR }) // rpc compute_prior_opening_balances
+    enqueue({ data: { ob: [{ account_number: '1930', debit: 5000.5, credit: 0 }] } }) // rpc get_kpi_report_aggregates
+
+    const { openingBalances } = await fetchKpiLedger(supabase as never, 'company-1', YEAR)
+
+    expect(supabase.rpc).toHaveBeenCalledWith('get_kpi_report_aggregates', aggregatesFor('ib-1'))
+    // 1930 and 2081 are restated and count once; 1910 is only in the verifikat.
+    expect(Object.fromEntries(openingBalances)).toEqual({ ...PRIOR_BALANCES, '1910': { debit: 100, credit: 0 } })
+  })
+
+  it('opens a year without an IB verifikat on the earlier years', async () => {
+    enqueue({ data: [] }) // journal_entries
+    enqueue({ data: PRIOR }) // rpc compute_prior_opening_balances
+    enqueue({ data: {} }) // rpc get_kpi_report_aggregates
+
+    const { openingBalances } = await fetchKpiLedger(supabase as never, 'company-1', YEAR)
+
+    expect(supabase.rpc).toHaveBeenCalledWith('get_kpi_report_aggregates', aggregatesFor(null))
+    expect(Object.fromEntries(openingBalances)).toEqual(PRIOR_BALANCES)
+  })
+
+  it('throws when the earlier years cannot be read, rather than open at zero', async () => {
+    enqueue({ data: [] }) // journal_entries
+    enqueue({ error: { message: 'statement timeout' } }) // rpc compute_prior_opening_balances
+
+    await expect(fetchKpiLedger(supabase as never, 'company-1', YEAR)).rejects.toThrow('statement timeout')
   })
 })
 
@@ -259,7 +315,7 @@ describe('buildTrialBalanceRows: parity with the copy it replaced', () => {
       { account_number: '3001', debit: 0, credit: 800.05 },
       { account_number: '6071', debit: 199.99, credit: 0 },
     ]
-    const opening = buildOpeningBalances(agg, null)
+    const opening = buildOpeningBalances(agg)
     expect(buildTrialBalanceRows(opening, periodSums, accountMap)).toEqual(
       legacyRows(opening, periodSums, accountMap),
     )

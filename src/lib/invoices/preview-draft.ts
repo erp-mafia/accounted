@@ -14,6 +14,8 @@ import type {
 import { carriedRegistration, statesOwnVat, type InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
 import { registrationInvoiceRefusal } from '@/lib/invoices/registration-vat-rules'
 import { deriveInvoiceVatHeader, resolveInvoiceVatRules } from '@/lib/invoices/vat-rules'
+import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
+import { isCompanyInvoiceDesign } from '@/lib/invoices/invoice-designs'
 import { fetchVatRegistration } from '@/lib/vat/vat-registrations'
 import { smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
@@ -42,16 +44,19 @@ import {
   partialCreditNoteNumber,
   partialCreditOriginalRefusal,
   planPartialCredit,
+  readCreditedOreRounding,
   readEarlierCreditNotes,
+  readPaidInvoiceOreRounding,
   unfinishedPartialCredit,
   type EarlierCreditNote,
 } from '@/lib/invoices/partial-credit'
-import { creditBooksOriginalFirst, creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
+import { creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
-import { expandPersonnummerTo12, maskPersonnummer, validatePersonnummer } from '@/lib/salary/personnummer'
-import { revealStoredCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
+import { expandPersonnummerTo12, maskPersonnummer } from '@/lib/salary/personnummer'
+import { customerCardPersonnummer } from '@/lib/invoices/deduction-personnummer'
+import { typedDeductionBuyers } from '@/lib/invoices/deduction-buyers-stored'
 import { createLogger } from '@/lib/logger'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 
@@ -171,15 +176,8 @@ function resolvePreviewPersonnummerMasked(typed: string | null, customer: Custom
     const expanded = expandPersonnummerTo12(typed)
     return expanded ? maskPersonnummer(expanded) : null
   }
-  if (customer.customer_type !== 'individual') return null
-  try {
-    const revealed = revealStoredCustomerPersonalNumber(customer.personal_number)
-    const expanded = revealed ? expandPersonnummerTo12(revealed) : null
-    if (expanded && validatePersonnummer(expanded).valid) return maskPersonnummer(expanded)
-  } catch {
-    // Undecryptable customer value: same as absent.
-  }
-  return null
+  const onCard = customerCardPersonnummer(customer)
+  return onCard ? maskPersonnummer(onCard) : null
 }
 
 /** The link the write path would store: https only, else none. */
@@ -335,7 +333,7 @@ async function buildCreditNotePreview(params: {
   const nowIso = new Date().toISOString()
   // The credit page sends its reason as the note.
   const reason = optionalTrimmed(input.notes)
-  let fields = buildCreditNoteFields(original, { originalReference, reason, today: params.today })
+  let fields: ReturnType<typeof buildCreditNoteFields> & { credited_ore_rounding?: number } = buildCreditNoteFields(original, { originalReference, reason, today: params.today })
   let invoiceNumber = creditNoteNumber(originalReference)
   let creditRows = [...(original.items ?? [])]
     .sort((a, b) => a.sort_order - b.sort_order)
@@ -345,7 +343,8 @@ async function buildCreditNotePreview(params: {
     // A partial credit: the chosen rows for their quantities, planned against
     // the credit notes the original already has and numbered after them, as
     // POST /api/invoices with lines writes it (partial-credit.ts). It prints
-    // its exact amounts (ore_rounding false).
+    // its exact amounts (ore_rounding false), and the original's
+    // öresavrundning when it takes the last of it (readCreditedOreRounding).
     const accountingMethod = company.accounting_method === 'cash' ? 'cash' : 'accrual'
     const journalEntryRequired = creditNoteNeedsJournalEntry(accountingMethod, original)
     let earlier: EarlierCreditNote[]
@@ -373,19 +372,37 @@ async function buildCreditNotePreview(params: {
       const refusal = partialCreditOriginalRefusal(original, { journalEntryRequired })
       if (refusal) return { ok: false, code: refusal.code, details: refusal.details }
       try {
-        const ledgerRefusal = await partialCreditLedgerRefusal(supabase, companyId, original, {
-          booksOriginalFirst: creditBooksOriginalFirst(company, original),
-        })
+        const ledgerRefusal = await partialCreditLedgerRefusal(supabase, companyId, original)
         if (ledgerRefusal) return { ok: false, code: ledgerRefusal.code, details: ledgerRefusal.details }
       } catch {
         return { ok: false, code: 'UNKNOWN_ERROR' }
       }
     }
-    const plan = planPartialCredit(original, partialLines, unfinished ? earlier.filter((note) => note.id !== unfinished.id) : earlier)
+    const others = unfinished ? earlier.filter((note) => note.id !== unfinished.id) : earlier
+    const plan = planPartialCredit(original, partialLines, others)
     if (!plan.ok) return { ok: false, code: plan.code, details: plan.details }
-    fields = partialCreditNoteFields(original, plan, { originalReference, reason, today: params.today })
+    let oreRounding: number | null
+    try {
+      // One already sent keeps what it was printed with.
+      oreRounding =
+        unfinished && unfinished.status !== 'draft'
+          ? (unfinished.credited_ore_rounding ?? null)
+          : await readCreditedOreRounding(supabase, companyId, original, plan.total, others, company)
+    } catch {
+      return { ok: false, code: 'UNKNOWN_ERROR' }
+    }
+    fields = partialCreditNoteFields(original, plan, { originalReference, reason, today: params.today, oreRounding })
     invoiceNumber = unfinished?.invoice_number ?? partialCreditNoteNumber(originalReference, earlier.length + 1)
     creditRows = partialCreditNoteItems('preview', plan).sort((a, b) => a.sort_order - b.sort_order)
+  } else {
+    // All of a paid invoice says what it takes back of its öresavrundning,
+    // as the draft is written (createCreditNoteDraft).
+    try {
+      const oreRounding = await readPaidInvoiceOreRounding(supabase, companyId, original)
+      if (oreRounding !== null) fields = { ...fields, credited_ore_rounding: oreRounding }
+    } catch {
+      return { ok: false, code: 'UNKNOWN_ERROR' }
+    }
   }
   const items = creditRows.map((row, index) => ({
     ...row,
@@ -394,6 +411,8 @@ async function buildCreditNotePreview(params: {
   })) as InvoiceItem[]
 
   const invoice = {
+    // Named, null included: the preview has no stored row to look the buyers up on.
+    deduction_buyers: null,
     ...fields,
     id: 'preview',
     user_id: params.userId,
@@ -404,7 +423,6 @@ async function buildCreditNotePreview(params: {
     paid_at: null,
     paid_amount: null,
     qr_mode: null,
-    ore_rounding: partialLines ? false : null,
     payment_link_url: null,
     valid_until: null,
     created_at: nowIso,
@@ -446,6 +464,9 @@ async function buildDraftPreview(params: {
   const payeeChoice = await resolveInvoicePayeeChoice(supabase, companyId, currency, input.payment_cash_account_id)
   if (!payeeChoice.ok) return { ok: false, code: payeeChoice.code, details: payeeChoice.details }
   const payee = payeeChoice.fields.payment_details
+  if (!(await isCompanyInvoiceDesign(supabase, companyId, input.invoice_design_id))) {
+    return { ok: false, code: 'INVOICE_DESIGN_NOT_FOUND' }
+  }
 
   const customerResult = await loadPreviewCustomer(supabase, companyId, input.customer_id)
   if (!customerResult.ok) return customerResult
@@ -521,7 +542,7 @@ async function buildDraftPreview(params: {
                 vat_rate: zeroVat ? 0 : (item.vat_rate ?? vatRules.rate),
               },
         ),
-        { currency },
+        { currency, ownAmount: input.deduction_amount },
       )
     : []
 
@@ -622,7 +643,8 @@ async function buildDraftPreview(params: {
   let exchangeRate: { rate: number; date: string } | null = null
   if (currency !== 'SEK') {
     try {
-      const rateData = await fetchExchangeRate(currency, new Date(input.delivery_date ?? invoiceDate), supabase)
+      const rateDay = invoiceRateDay({ invoice_date: invoiceDate, delivery_date: input.delivery_date })
+      const rateData = await fetchExchangeRate(currency, new Date(rateDay), supabase)
       if (rateData) exchangeRate = { rate: rateData.rate, date: rateData.date }
     } catch (err) {
       log.warn('preview exchange rate unavailable; rendering without SEK amounts', {
@@ -636,6 +658,15 @@ async function buildDraftPreview(params: {
     if (currency === 'SEK') return amount
     return exchangeRate ? sekOfForeign(amount, exchangeRate.rate) : null
   }
+
+  const buyerRows = deductionTotal > 0
+    ? typedDeductionBuyers(
+        input.deduction_buyers,
+        { deduction_total: deductionTotal },
+        items,
+        { name: customer?.name ?? null, masked: resolvePreviewPersonnummerMasked(null, customer) },
+      )
+    : null
 
   const invoice = {
     id: 'preview',
@@ -678,6 +709,7 @@ async function buildDraftPreview(params: {
     payment_cash_account_id: payeeChoice.fields.payment_cash_account_id,
     payment_details: payee,
     qr_mode: input.qr_mode,
+    invoice_design_id: input.invoice_design_id ?? null,
     // Per-invoice öresavrundning; null inherits the company setting.
     ore_rounding: input.ore_rounding ?? null,
     credited_invoice_id: null,
@@ -687,9 +719,10 @@ async function buildDraftPreview(params: {
     paid_amount: null,
     deduction_total: deductionTotal,
     // A preview has no stored ciphertext: the template prints this instead.
-    deduction_personnummer_masked: deductionTotal > 0
+    deduction_personnummer_masked: deductionTotal > 0 && !buyerRows
       ? resolvePreviewPersonnummerMasked(optionalTrimmed(input.deduction_personnummer), customer)
       : null,
+    deduction_buyer_rows: buyerRows,
     created_at: nowIso,
     updated_at: nowIso,
   } as InvoicePdfInvoice

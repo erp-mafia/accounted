@@ -1110,7 +1110,7 @@ async function uploadHandling(deps: ServiceDeps, args: UploadHandlingArgs): Prom
       log.error('Bolagsverket upload outcome is unknown: retry blocked', {
         submissionId,
         companyId: args.companyId,
-        error: message,
+        ...bolagsverketErrorDetail(err),
       })
       return {
         outcome: 'state_unknown',

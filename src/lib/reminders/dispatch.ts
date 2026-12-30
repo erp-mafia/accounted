@@ -1,10 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { invoiceMailCompany } from '@/lib/email/invoice-email-look'
 import { addDaysIso, daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { getBaseUrlForCompany, getSenderForCompany } from '@/lib/email/brand-sender'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import { loadArchivedInvoicePdf } from '@/lib/invoices/archived-invoice-pdf'
 import { remindersActiveFor, REMINDERS_SENDING_ENABLED } from '@/lib/invoices/reminders-enabled'
-import { resolveInvoiceEmailRecipients, resolveInvoiceReplyTo } from '@/lib/invoices/email-recipients'
+import { fixedInvoiceEmailRecipients, resolveInvoiceReplyTo } from '@/lib/invoices/email-recipients'
 import { createLogger, type Logger } from '@/lib/logger'
 import { checkReminderBank } from './bank'
 import { ReminderChannelError, type ReminderChannel, type ReminderMessage } from './channel'
@@ -158,13 +159,7 @@ export async function dispatchReminder(deps: DispatchReminderDeps, input: Dispat
   const replyTo = resolveInvoiceReplyTo(ctx.company)
 
   // 5. Reserve the row: the one place a second send of this level is refused.
-  const recipients = resolveInvoiceEmailRecipients({
-    to: recipient,
-    configuredCc: ctx.company.invoice_email_cc_addresses,
-    configuredBcc: ctx.company.invoice_email_bcc_addresses,
-    customerCc: customer.invoice_email_cc_addresses,
-    customerBcc: customer.invoice_email_bcc_addresses,
-  })
+  const recipients = fixedInvoiceEmailRecipients(ctx.company, { ...customer, email: recipient })
   const reminder = await reserveAttempt(db, input, level, {
     user_id: input.actorUserId,
     email_to: recipients.to.join(', '),
@@ -181,7 +176,7 @@ export async function dispatchReminder(deps: DispatchReminderDeps, input: Dispat
       level,
       invoice: ctx.invoice,
       customer,
-      company: ctx.company,
+      company: await invoiceMailCompany(ctx.company, { supabase: db, companyId: input.companyId, invoice: ctx.invoice }),
       amount: ctx.amount,
       remaining: ctx.facts.remaining,
       payBy: addDaysIso(today, FINAL_REMINDER_PAY_WITHIN_DAYS),

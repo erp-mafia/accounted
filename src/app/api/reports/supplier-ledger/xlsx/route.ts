@@ -80,7 +80,7 @@ export const GET = withRouteContext('report.supplier_ledger.xlsx', async (reques
     return fileResponse(new Uint8Array(buffer), { filename: filename, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera leverantörsreskontra' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa leverantörsreskontran' },
       { status: 500 }
     )
   }

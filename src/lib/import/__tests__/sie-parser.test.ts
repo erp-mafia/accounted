@@ -478,6 +478,14 @@ describe('parseSIEFile', () => {
       ])
     })
 
+    it('reads an #UNDERDIM under itself as a plain dimension and says so: the registry refuses a dimension that is its own parent', () => {
+      const { dimensions, issues } = parseSIEFile(['#FLAGGA 0', '#SIETYP 4', '#RAR 0 20240101 20241231', '#UNDERDIM 20 "Team" 20'].join('\n'))
+      expect(dimensions).toEqual([{ sieDimNo: 20, name: 'Team' }])
+      expect(issues.filter((issue) => issue.tag === 'UNDERDIM')).toEqual([expect.objectContaining({
+        severity: 'warning', message: 'Dimension 20 står som underdimension till sig själv och läses in som en vanlig dimension. Koder och belopp påverkas inte.',
+      })])
+    })
+
     it('parses quoted VER fields (series, number, date)', () => {
       const result = parseSIEFile(SIE_QUOTED_FIELDS)
       expect(result.vouchers).toHaveLength(1)
@@ -1556,9 +1564,9 @@ describe('getEffectiveOpeningBalances: derive IB from #UB -1 (issue #675)', () =
   // crm#1294: an import that leaves the IB out derives none, so it says nothing about one.
   it('warns about the derived IB only when the import brings the IB', () => {
     const parsed = parseSIEFile(SIE_NO_IB0)
-    expect(validateSIEFile(parsed).warnings.join(' ')).toContain('härleds från föregående års utgående balans')
-    expect(validateSIEFile(parsed, { importOpeningBalances: true }).warnings.join(' ')).toContain('härleds')
-    expect(validateSIEFile(parsed, { importOpeningBalances: false }).warnings.join(' ')).not.toContain('härleds')
+    expect(validateSIEFile(parsed).warnings.join(' ')).toContain('hämtas från föregående års utgående balans')
+    expect(validateSIEFile(parsed, { importOpeningBalances: true }).warnings.join(' ')).toContain('hämtas från')
+    expect(validateSIEFile(parsed, { importOpeningBalances: false }).warnings.join(' ')).not.toContain('hämtas från')
   })
 
   it('never uses #IB -1 (previous year IB) as the derivation source', () => {
@@ -1695,7 +1703,7 @@ describe('getEffectiveOpeningBalances: derive IB from #UB -1 (issue #675)', () =
       const validation = validateSIEFile(parsed)
 
       expect(validation.valid).toBe(true)
-      expect(validation.warnings.join(' ')).toMatch(/härleds från föregående års utgående balans/i)
+      expect(validation.warnings.join(' ')).toMatch(/hämtas från föregående års utgående balans/i)
     })
 
     it('runs the imbalance check on the derived set (unallocated prior-year result)', () => {
@@ -1720,7 +1728,7 @@ describe('getEffectiveOpeningBalances: derive IB from #UB -1 (issue #675)', () =
       const parsed = parseSIEFile(content)
       const validation = validateSIEFile(parsed)
 
-      expect(validation.warnings.join(' ')).not.toMatch(/härleds från föregående års utgående balans/i)
+      expect(validation.warnings.join(' ')).not.toMatch(/hämtas från föregående års utgående balans/i)
     })
   })
 })

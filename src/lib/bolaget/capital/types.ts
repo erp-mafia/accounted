@@ -33,8 +33,7 @@ export type DividendStatus = (typeof DIVIDEND_STATUSES)[number]
 export const DIVIDEND_SOURCE_ACCOUNTS = ['2098', '2091'] as const
 export type DividendSourceAccount = (typeof DIVIDEND_SOURCE_ACCOUNTS)[number]
 
-/** Outtagen vinstutdelning: the liability from decision to payout. */
-export const DIVIDEND_LIABILITY_ACCOUNT = '2898'
+export { DIVIDEND_LIABILITY_ACCOUNT } from '@/lib/bookkeeping/result-account-ranges'
 
 /** Aktiekapital, Ej registrerat aktiekapital, Fri överkursfond, Bunden överkursfond, Erhållna aktieägartillskott (BAS 2026). */
 export const SHARE_CAPITAL_ACCOUNT = '2081'

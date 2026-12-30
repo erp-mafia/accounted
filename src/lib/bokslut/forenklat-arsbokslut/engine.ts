@@ -360,7 +360,7 @@ export function computeForenklatArsbokslut(input: K1EngineInput): K1Computation 
       message:
         `${avsattningar.length === 1 ? 'Konto' : 'Kontona'} ${nameAccounts(avsattningar)} är ` +
         `${avsattningar.length === 1 ? 'en avsättning' : 'avsättningar'}. En förening som upprättar förenklat årsbokslut ` +
-        'får inte göra avsättningar (BFNAR 2010:1 punkt 6.68): boka om beloppet innan årsbokslutet upprättas.',
+        'får inte göra avsättningar (BFNAR 2010:1 punkt 6.68): bokför om beloppet innan årsbokslutet upprättas.',
     })
   }
 
@@ -370,7 +370,7 @@ export function computeForenklatArsbokslut(input: K1EngineInput): K1Computation 
       code: 'ACCOUNT_OUTSIDE_LAYOUT',
       message:
         `${outside.length === 1 ? 'Konto' : 'Kontona'} ${nameAccounts(outside)} hör till eget kapital i en annan ` +
-        'företagsform och har ingen post i en ideell förenings förenklade årsbokslut. Boka om saldot till ' +
+        'företagsform och har ingen post i en ideell förenings förenklade årsbokslut. Bokför om saldot till ' +
         'föreningens egna kapital (2060-2079).',
     })
   }

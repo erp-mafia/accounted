@@ -64,7 +64,7 @@ So the 6 % window is exactly **1 April 2026 to 31 December 2027**. On 1 January 
 
 **Ask the user** before the turn of a year inside this window: whether their kassaregister, menu prices and article register are already parameterised for a 6 % → 12 % switch on 2028-01-01, and whether prices are set inclusive or exclusive of VAT (an inclusive price keeps the guest price and cuts the margin; an exclusive price raises the guest price).
 
-The rate follows the *beskattningsgrundande händelse*, not the payment. A 2027 gift card redeemed in 2028 is taxed at the 2028 rate (see §9).
+The rate follows the *beskattningsgrundande händelse*. For a flerfunktionsvoucher that is the redemption, not the payment: a 2027 gift card redeemed in 2028 is taxed at the 2028 rate (see §8). For ordered food that is paid in advance it is the payment (**ML 7 kap. 7 §**): a take-away order paid in December 2027 keeps 6 % even if it is handed over in 2028.
 
 **Osäkert:** ML 9 kap. 5 § and 9 kap. 19 § name only *spritdrycker, vin och starköl* as the 25 % exception. Cider and other *andra jästa alkoholdrycker* over 3,5 volymprocent are a separate category in alkohollagen 1 kap. and are not named in either VAT provision, and Skatteverket's public page describes the 25 % group as "spritdrycker, vin och öl med högre alkoholhalt än folköl". Skatteverket's rättslig vägledning blocks automated fetching, so this could not be resolved from a primary source. Ask the user how cider is coded in their till today, and get the position confirmed with Skatteverket before changing it.
 

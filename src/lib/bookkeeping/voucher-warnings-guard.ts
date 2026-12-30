@@ -1,7 +1,8 @@
 /**
  * The confirm-before-posting guard for typed verifikat: the plausibility
  * checks (voucher-plausibility.ts, with more input VAT than leasing or
- * hiring a personbil allows), a date after today (voucher-dated-ahead.ts),
+ * hiring a personbil allows), the paying account on both sides
+ * (lib/operations/inbox-paying-account.ts), a date after today (voucher-dated-ahead.ts),
  * the duplicate checks (voucher-duplicate-check.ts) and the blocks' own
  * warnings (voucher-block-warnings.ts: the moms of a period already
  * declared) as one answer every typed door gives the same way.
@@ -19,8 +20,10 @@
  * a booking; the pure checks cannot fail.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
 import type { Logger } from '@/lib/logger'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
+import { onPayingAccountWarning } from '@/lib/operations/inbox-paying-account'
 import { VOUCHER_BLOCK_WARNINGS } from '@/lib/composition/voucher-block-warnings'
 import { isPersonbilLeaseOrHireAccount } from './personbil-accounts'
 import { checkVoucherPlausibility, personbilVatAboveHalf, type PlausibilityLine, type VoucherWarning } from './voucher-plausibility'
@@ -35,7 +38,7 @@ export interface VoucherWarningsGuardInput {
    * The verifikat a rättelse replaces (its date and lines as posted), so a
    * block judges the pair the rättelse posts and not the new lines alone.
    */
-  replaces?: { entry_date: string; lines: readonly PlausibilityLine[] } | null
+  replaces?: { id?: string; entry_date: string; lines: readonly PlausibilityLine[] } | null
   /** The verifikat being corrected is an ingående balans. */
   opening_balance?: boolean
 }
@@ -52,11 +55,11 @@ export interface VoucherWarningsGuardOptions {
   excludeJournalEntryId?: string
   /**
    * The advice for a person at the voucher (default true): a date after
-   * today, and more input VAT than leasing or hiring a personbil allows. The
+   * today, the paying account on both sides, and more input VAT than leasing or hiring a personbil allows. The
    * v1 commit passes false: an integration posts on the date and the VAT its
    * own system gives the entry (a salary on its payday, a car hire firm's
    * full deduction), with no person there to confirm it, so either warning
-   * would stop it outright.
+   * would stop it outright. It says the latter in its answer instead.
    */
   personAdvice?: boolean
   /**
@@ -81,6 +84,8 @@ export async function runVoucherWarningsGuard(
   if (options.personAdvice !== false) {
     const personbil = personbilVatAboveHalf(input.lines, isPersonbilLeaseOrHireAccount)
     if (personbil) warnings.push(personbil)
+    const onPayingAccount = onPayingAccountWarning(input.lines)
+    if (onPayingAccount) warnings.push(onPayingAccount)
     // A rättelse sent without its own date posts on its original's.
     const datedAhead = voucherDatedAheadWarning(input.entry_date || input.replaces?.entry_date || '', {
       replacesEntryDate: input.replaces?.entry_date ?? null,
@@ -108,8 +113,11 @@ export async function runVoucherWarningsGuard(
       log.warn(`voucher block warning ${block.id} failed (continuing)`, err as Error)
     }
   }
-  warnings.push(...(options.extra ?? []))
-  return confirmVoucherWarnings(warnings, options.acknowledged)
+  // One verifikat is named once: that the invoice is on it already says more than the same date, text and amounts.
+  const extra = options.extra ?? []
+  const named = new Set<unknown>(extra.flatMap((w) => (w.code === 'INVOICE_ALREADY_BOOKED' ? (w.details.journal_entry_id ?? []) : [])))
+  const own = warnings.filter((w) => w.code !== 'POSSIBLE_DUPLICATE_VOUCHER' || !named.has(w.details.journal_entry_id))
+  return confirmVoucherWarnings([...own, ...extra], options.acknowledged)
 }
 
 /**
@@ -167,7 +175,7 @@ export async function recordVoucherWarningsAcknowledged(params: {
           .map((w) => w.details.transaction_id)
           .filter((id): id is string => typeof id === 'string'),
       },
-      actor: { type: 'user', id: userId },
+      actor: actingHistoryActor(userId),
       occurredAt: new Date(),
     })
   } catch (err) {

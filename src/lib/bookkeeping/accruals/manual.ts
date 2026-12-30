@@ -561,7 +561,7 @@ export async function cancelManualSchedule(
       ? [{
           code: 'ACCRUAL_CANCEL_INCOMPLETE',
           message_sv: `${result.failedReversals} bokförda månader kunde inte vändas, så periodiseringen är fortfarande aktiv. Se felet på månaderna och försök igen.`,
-          message_en: `${result.failedReversals} posted months could not be reversed, so the schedule is still active. See the error on the months and try again.`,
+          message_en: `${result.failedReversals} booked months could not be reversed, so the schedule is still active. See the error on the months and try again.`,
         }]
       : []
     return {

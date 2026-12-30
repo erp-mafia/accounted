@@ -62,7 +62,7 @@ curl -X PATCH "https://app.accounted.se/api/v1/companies/$COMPANY_ID/salary/sett
 | \`partial_month\` | \`workdays\`: månadslön × arbetsdagar i anställning / arbetsdagar i månaden | \`annual_calendar_days\`: (månadslön × 12 / 365, rounded to öre) × kalenderdagar i anställning; a whole month pays the whole salary | Base salary the month an employment starts or ends. Needed for every Fortnox customer with mid-month starters or leavers. |
 | \`sick_rate\` | \`daily_divisor\`: månadslön / 21 per day (schedule divisor for part-time weeks), weighted by hours | \`annual_hourly\`: timlön = månadslön × 12 / (52 × veckoarbetstid); sjukavdrag per timme = timlön, sjuklön = 80 % of it | Sick days 1-14. The karensavdrag (20 % of an average week's sjuklön) is the same under both. |
 | \`short_leave_rate\` | \`daily_divisor\`: månadslön / 21 per day (schedule divisor for part-time weeks), weighted by hours | \`annual_hourly\`: per absent hour at timlön = månadslön × 12 / (52 × veckoarbetstid), the timlön of \`sick_rate\` | VAB, and tjänstledighet utan lön and föräldraledighet wherever they are deducted per working day (under \`calendar_after_five_workdays\`, episodes of at most five working days). Compare one payslip from the previous system before switching. |
-| \`long_leave\` | \`workdays\`: one daily rate per absent day | \`calendar_after_five_workdays\`: up to five working days per working day; longer episodes per calendar day at månadslön × 12 / 365, weekends included; a full calendar month deducts exactly the monthly salary; sick day 15+ always per calendar day | Föräldraledighet, tjänstledighet utan lön and sjukfrånvaro from day 15. Five-day schedules only: \`:calculate\` refuses an employee with another \`workdays_per_week\` while this is on, except on a run created with \`external_pay_lines\`, which prices no leave. |
+| \`long_leave\` | \`workdays\`: one daily rate per absent day | \`calendar_after_five_workdays\`: up to five working days per working day; longer episodes per calendar day at månadslön × 12 / 365, weekends included; a full calendar month deducts exactly the monthly salary; sick day 15+ always per calendar day | Föräldraledighet, tjänstledighet utan lön and sjukfrånvaro from day 15. Five-day schedules only: for an employee with another \`workdays_per_week\`, \`:calculate\` refuses leave that may have to be deducted per calendar day (more than five registered days of one leave type in the period and the 31 days either side of it, any such day below two workdays a week, or sick day 15+) and calculates everything else as usual. A run created with \`external_pay_lines\` prices no leave and refuses none. |
 | \`leave_context\` | \`all_registered\`: days registered after the deviation period's end count toward the five-day threshold | \`through_deviation_end\`: only days up to the period's end count, so a later registration never reprices a settled month | Only under \`calendar_after_five_workdays\`. Choose \`through_deviation_end\` when the customer registers leave month by month. |
 | \`net_rounding\` | \`up\`: whole-krona öresavrundning always rounds up | \`nearest\`: to the nearest krona; a negative difference books as a 3740 credit | Only when \`salary_net_rounding\` is on. |
 | \`one_off_tax_rounding\` | \`truncate\`: engångsskatt = belopp × procent, öretal bortfaller (SFF 2011:1261 22 kap. 1 §) | \`nearest\`: round to the nearest krona | Engångsskatt on lines with \`one_off_tax_percent\` (step 5). Keep the statutory default unless you are reproducing another system's history. |
@@ -150,13 +150,16 @@ curl -X PUT "https://app.accounted.se/api/v1/companies/$COMPANY_ID/employees/$EM
 
 Karensavdrag, sjuklön dag 2-14, day 15+ (Försäkringskassan), återinsjuknande and högriskskydd are derived from the dates; nothing to configure.
 
-**Worked days** for hourly staff, and for OB/shift premiums on anyone:
+**Worked days** for hourly staff, and for OB/shift premiums on anyone. A day with a break, or with two shifts, lists each shift in \`shifts\`: the time between them is not worked and gets no OB.
 
 \`\`\`bash
 curl -X PUT "https://app.accounted.se/api/v1/companies/$COMPANY_ID/employees/$EMPLOYEE_ID/worked-days" \\
   -H "Authorization: Bearer gnubok_sk_..." -H "Content-Type: application/json" \\
   -d '{ "days": [
-    { "work_date": "2026-08-03", "hours": 8, "start_time": "07:00", "end_time": "15:30" },
+    { "work_date": "2026-08-03", "hours": 8, "shifts": [
+      { "start_time": "07:00", "end_time": "11:30" },
+      { "start_time": "12:00", "end_time": "15:30" }
+    ] },
     { "work_date": "2026-08-04", "hours": 6.5, "start_time": "16:00", "end_time": "22:30" }
   ] }'
 \`\`\`

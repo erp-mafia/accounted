@@ -17,10 +17,12 @@ import { fetchRemovedItems, restoreRemovedItem } from './removed-items-client'
 /** The line Senast borttagna shows for an item the system took out, by its reason. */
 const REMOVED_BECAUSE_TEXT = {
   copy_of_booked: 'removed_when_copy',
+  copy_of_open: 'removed_when_copy_open',
   private_purchase: 'removed_when_private',
   not_a_document: 'removed_when_not_document',
   filed_in_other_company: 'removed_when_other_company',
   not_the_companys: 'removed_when_not_companys',
+  invoice_settled: 'removed_when_settled',
 } as const satisfies Record<NonNullable<RemovedInboxItem['removed_because']>, string>
 
 /**

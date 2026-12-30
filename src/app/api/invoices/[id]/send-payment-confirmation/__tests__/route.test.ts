@@ -218,7 +218,7 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
     expect(sent.replyTo).toBe('owner@test.se')
     expect(sent.cc).toEqual([])
     expect(sent.bcc).toEqual([])
-    expect(sent.html).toContain('Svara direkt på detta mejl')
+    expect(sent.html).toContain('Svara direkt på det här mejlet')
   })
 
   it('emails the paid re-render as a betalningsbekräftelse without touching the invoice', async () => {
@@ -269,6 +269,39 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
     // Its place in the month's free emails, claimed just before the send.
     expect(claimFreeEmails).toHaveBeenCalledWith('company-1')
     expect(releaseFreeEmails).not.toHaveBeenCalled()
+  })
+
+  it('states what the customer paid in the mail and on the PDF, read once', async () => {
+    // Asked for 688 kr and paid 688 kr: the payment took 687,50 kr off the
+    // invoice, and its verifikat has the other 0,50 on 3740.
+    enqueue({ data: { ...paidInvoice, total: 687.5, paid_amount: 687.5 }, error: null })
+    enqueue({ data: company, error: null })
+    const payment = { id: 'pay-1', invoice_id: paidInvoice.id, amount: 687.5, currency: 'SEK', journal_entry_id: 'je-1' }
+    enqueue({ data: [payment], error: null })
+    enqueue({ data: [payment], error: null })
+    enqueue({ data: [{ entry_id: 'je-1' }], error: null })
+    enqueue({
+      data: {
+        status: 'posted',
+        lines: [
+          { account_number: '1930', debit_amount: 688, credit_amount: 0 },
+          { account_number: '1510', debit_amount: 0, credit_amount: 687.5 },
+          { account_number: '3740', debit_amount: 0, credit_amount: 0.5 },
+        ],
+      },
+      error: null,
+    })
+
+    expect((await parseJsonResponse(await post())).status).toBe(200)
+
+    const sent = mockSendEmail.mock.calls[0][0] as { html: string; text: string }
+    expect(sent.text).toContain('Betalt belopp: 688,00 SEK')
+    expect(sent.html).toContain('688,00 SEK')
+    expect(sent.html).not.toContain('687,50')
+    expect(InvoicePDF).toHaveBeenCalledWith(
+      expect.objectContaining({ invoice: expect.objectContaining({ paid_amount: 687.5, payment_ore: 0.5 }) }),
+    )
+    expect(mockSupabase.rpc).toHaveBeenCalledTimes(1)
   })
 
   it('answers 409 when the month is full at the moment of sending, before the provider is called', async () => {

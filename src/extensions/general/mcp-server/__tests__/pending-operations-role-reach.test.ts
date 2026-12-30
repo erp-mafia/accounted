@@ -15,6 +15,7 @@
  * service role would.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { eventBus } from '@/lib/events/bus'
 import { createRowsMockSupabase } from '@/tests/helpers'
 
@@ -191,7 +192,14 @@ describe('gnubok_approve_pending_operation with batch_id leaves out a company th
     expect(answer).toMatchObject({ status: 'batch', committed: 1, skipped: 0, failed: 1 })
     expect(answer.results).toEqual([
       expect.objectContaining({ operation_id: OP.home, company_id: HOME, status: 'committed' }),
-      expect.objectContaining({ operation_id: OP.viewed, company_id: VIEWED, status: 'failed', error: expect.stringMatching(/read-only \(viewer\)/) }),
+      expect.objectContaining({
+        operation_id: OP.viewed,
+        company_id: VIEWED,
+        status: 'failed',
+        error: getErrorEntry('FORBIDDEN')!.message_sv,
+        error_code: 'FORBIDDEN',
+        message_en: expect.stringMatching(/read-only \(viewer\)/),
+      }),
     ])
     for (const trace of INVOICING_TRACES) expect(text).not.toContain(trace)
     expect(findCalls('pending_operations', 'in')).toEqual([['company_id', [HOME, VIEWED]]])

@@ -59,7 +59,7 @@ describe('package map', () => {
       Utlägg: { switchable: true, modules: ['expenses'] },
       Lön: { switchable: true, modules: ['payroll'] },
       Inventarier: { switchable: true, modules: ['assets'] },
-      'Kassa och webbshop': { switchable: true, modules: ['pos', 'webshop'] },
+      'Kassa och webbutik': { switchable: true, modules: ['pos', 'webshop'] },
     })
     expect([...NON_PACKAGE_MODULES].sort()).toEqual(['agent', 'byra', 'platform'])
   })

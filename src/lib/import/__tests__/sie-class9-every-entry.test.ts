@@ -20,7 +20,7 @@ import { suggestMappings, isSystemAccount, type MappableAccount } from '../accou
 import { suggestSIEMappings } from '../sie-preview-mappings'
 import { parseSIEFile } from '../sie-parser'
 import { mergeParsedSIEFiles } from '../sie-merge'
-import { SIEJobValidationError, validateSIEJobInput } from '../sie-jobs'
+import { validateSIEJobInput } from '../sie-jobs'
 import { prepareSIEVouchers } from '../sie-import'
 import type { AccountMapping, SIEAccountMappingRecord } from '../types'
 
@@ -103,14 +103,9 @@ const STATES = [
 ] as const
 
 describe('#3312: the class 9 decision on every entry', () => {
-  it('reproduces the refusal: suggestMappings alone hands the job a 9xxx target', () => {
+  it('is needed: suggestMappings alone gives a class 9 nobody chose', () => {
     const merged = mergeParsedSIEFiles([parseSIEFile(FY2025), parseSIEFile(FY2026)])
-    const before = suggestMappings(merged.accounts, providerTargets([]), STORED_SELF_MAPS)
-    expect(target(before, '9999')).toBe('9999')
-    let thrown: unknown
-    try { validateSIEJobInput(FY2026, parseSIEFile(FY2026), SIEJobMappingsSchema.parse(before), OPTIONS) } catch (err) { thrown = err }
-    expect(thrown).toBeInstanceOf(SIEJobValidationError)
-    expect((thrown as SIEJobValidationError).code).toBe('SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS')
+    expect(target(suggestMappings(merged.accounts, providerTargets([]), STORED_SELF_MAPS), '9999')).toBe('9999')
   })
 
   it.each(STATES)('the provider fetch sends class 9 amounts to 2999 with %s', (_label, chart, stored) => {

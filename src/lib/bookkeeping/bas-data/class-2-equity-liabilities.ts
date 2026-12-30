@@ -2668,7 +2668,7 @@ export const CLASS_2_ACCOUNTS: BASReferenceAccount[] = [
     account_group: '28',
     account_type: 'liability',
     normal_balance: 'credit',
-    description: 'Beslutad men ännu ej utbetald aktieutdelning.',
+    description: 'Beslutad men ännu inte utbetald aktieutdelning.',
     sru_code: '7369',
     k2_excluded: false,
   },
@@ -3000,4 +3000,22 @@ export const CLASS_2_ACCOUNTS: BASReferenceAccount[] = [
  */
 export function isBASEquityGroupAccount(accountNumber: string): boolean {
   return accountNumber.startsWith('20')
+}
+
+/**
+ * The part of the equity an account belongs to: its account group (201x,
+ * 209x), and in 208x, bundet eget kapital, its BAS account (2081), because
+ * aktiekapital, uppskrivningsfond and reservfond are items of their own in
+ * the balance sheet.
+ */
+export function basEquityPart(accountNumber: string): string {
+  return accountNumber.slice(0, accountNumber.startsWith('208') ? 4 : 3)
+}
+
+/**
+ * Whether an account is a debt that payments are drawn on: a kontokredit
+ * (2330, 2480), or the avräkning with Skatteverket on the skattekonto (285x).
+ */
+export function isBASRunningCredit(accountNumber: string): boolean {
+  return ['233', '248', '285'].includes(accountNumber.slice(0, 3))
 }

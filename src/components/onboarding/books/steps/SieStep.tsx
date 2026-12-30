@@ -15,9 +15,12 @@ import { takesNewConnections } from '@/lib/providers/catalog'
 import { defaultOpeningBalanceSeries } from '@/lib/import/opening-balance-defaults'
 import { resolveOnboardingMappings } from '@/lib/onboarding-books/mappings'
 import { obsAccountsOf } from '@/lib/import/sie-preview-mappings'
+import { voucherMonthsOfAll } from '@/lib/import/sie-batch'
 import { hasSIEFileExtension, lacksFileExtension, SIE_FILE_EXTENSIONS_EN, SIE_FILE_EXTENSIONS_SV } from '@/lib/import/sie-file-extensions'
-import type { AccountMapping, ImportPreview, SIEAccount, SIEHeader } from '@/lib/import/types'
+import type { AccountMapping, ImportPreview, ImportResult, SIEAccount, SIEHeader } from '@/lib/import/types'
+import { importRemarks } from '@/lib/onboarding-books/import-remarks'
 import { InkText } from '@/components/onboarding/journey/ink'
+import { rowMonthsStop, rowMonthsText } from '@/components/import/row-months-text'
 import type { TheaterApi } from '../engines/theater-engine'
 import { Theater, type TheaterLine, type TheaterModelInput } from '../ui/Theater'
 import { Facts, Wait } from '../ui/Verdicts'
@@ -81,6 +84,7 @@ function yearsOf(files: FileEntry[]): string[] {
 export function SieStep({ ctx }: { ctx: BooksCtx }) {
   const t = useTranslations('books')
   const tNotice = useTranslations('import_notices')
+  const tImport = useTranslations('import')
   const tExport = useTranslations('import.sie_upload')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const { state, dispatch, flags, loadFindings } = ctx
@@ -91,6 +95,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
   const [optsOpen, setOptsOpen] = useState(false)
   const [ibOn, setIbOn] = useState<boolean | null>(null)
   const [namesOn, setNamesOn] = useState(true)
+  const [byMonthOn, setByMonthOn] = useState(false)
   // Files whose #ORGNR is not the company's that the user said yes to. By
   // id, so a file added after the yes needs its own.
   const [orgConfirmedIds, setOrgConfirmedIds] = useState<string[]>([])
@@ -225,6 +230,10 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
   const hasIb = ready.some((f) => (f.parsed?.preview.openingBalanceTotal ?? 0) > 0)
   const ib = ibOn ?? hasIb
   const ibAmount = ready.reduce((s, f) => s + (f.parsed?.preview.openingBalanceTotal ?? 0), 0)
+  // Rows dated in another month than their verifikat, and whether they are booked there: a choice when some of them can be.
+  const rowMonths = useMemo(() => voucherMonthsOfAll(ready.map((f) => f.parsed!.preview)), [ready])
+  const byMonth = byMonthOn && !!rowMonths?.movable
+  const toWrite = totalVouchers + (byMonth ? rowMonths!.added : 0)
 
   const facts = useMemo(() => {
     if (ready.length === 0) return []
@@ -235,6 +244,12 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
     if (unmapped.length > 0) list.push({ text: t('fact_accounts_new', { count: totalAccounts, created: unmapped.length }) })
     if (obsAccounts.length > 0) list.push({ text: t('fact_obs_to_2999', { accounts: obsAccounts.join(', ') }) })
     if (unresolved.length > 0) list.push({ text: t('accounts_outside_bas', { count: unresolved.length, accounts: unresolved.join(', ') }), warn: true })
+    if (rowMonths) {
+      const stop = rowMonthsStop(tImport, rowMonths, byMonth)
+      const text = rowMonthsText(tImport, rowMonths, byMonth)
+      if (stop) list.push({ text: stop, warn: true })
+      if (text) list.push({ text })
+    }
     const fileOrgs = new Set<string>()
     for (const f of orgMismatched) {
       const fileOrg = f.parsed!.preview.orgNumber ?? '?'
@@ -243,13 +258,13 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
       list.push({ text: tNotice('sie_org_mismatch', { fileOrg, companyOrg: f.parsed!.preview.companyOrgNumber ?? '?' }), warn: true })
     }
     return list
-  }, [ready.length, company, totalAccounts, unmapped.length, obsAccounts, unresolved, orgMismatched, t, tNotice])
+  }, [ready.length, company, totalAccounts, unmapped.length, obsAccounts, unresolved, rowMonths, byMonth, orgMismatched, t, tNotice, tImport])
 
   /* ── import ──────────────────────────────────────────────────────── */
   const lines: TheaterLine[] = [
     { title: t('th_read', { company: company ?? '' }), sub: t('fact_years', { count: nYears }), tone: 'ok' },
     { title: t('th_map'), sub: unmapped.length ? t('th_map_sub_new', { count: totalAccounts, created: created || unmapped.length }) : t('th_map_sub_known', { count: totalAccounts }) },
-    { title: t('th_write'), sub: jobPhase === 'preparing' ? t('th_write_preparing', { total: totalVouchers.toLocaleString('sv-SE') }) : jobPhase === 'checking' ? t('th_write_checking') : t('progress_written', { count: tick.toLocaleString('sv-SE') }) },
+    { title: t('th_write'), sub: jobPhase === 'preparing' ? t('th_write_preparing', { total: toWrite.toLocaleString('sv-SE') }) : jobPhase === 'checking' ? t('th_write_checking') : t('progress_written', { count: tick.toLocaleString('sv-SE') }) },
     { title: t('th_parties'), sub: model ? t('th_parties_sub', { count: model.counterparties.length }) : '' },
     { title: t('th_balance'), sub: importError ?? t('th_balance_sub'), tone: importError ? 'err' : 'ok' },
   ]
@@ -312,7 +327,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
       setShown(3)
       // Runs for as long as the job does; the count is held at what the
       // worker has actually written (setFeedCap), see ProviderStep.
-      apiRef.current?.feedVouchers(15 * 60_000, Math.max(1, totalVouchers))
+      apiRef.current?.feedVouchers(15 * 60_000, Math.max(1, toWrite))
       apiRef.current?.setFeedCap(0)
       setJobPhase('preparing')
       let writtenSoFar = 0
@@ -336,6 +351,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
           importOpeningBalances: ib,
           importTransactions: true,
           updateAccountNames: namesOn,
+          ...(byMonth ? { splitVouchersByMonth: true } : {}),
           voucherSeries,
           openingBalanceSeries: defaultOpeningBalanceSeries([...(p.preview.voucherSeriesInFile ?? []), voucherSeries]),
           markImportedNoDocRequired: true,
@@ -353,9 +369,9 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
               setJobPhase(phase)
               setPrepared(job.prepared_through ?? 0)
               setTick(writtenSoFar + written)
-              apiRef.current?.setFeedCap(Math.min(totalVouchers, writtenSoFar + written))
+              apiRef.current?.setFeedCap(Math.min(toWrite, writtenSoFar + written))
             })
-          : (res.ok ? data.result : data?.error?.details?.result)) as { success?: boolean; journalEntriesCreated?: number; openingBalanceEntryId?: string | null; errors?: string[] } | undefined
+          : (res.ok ? data.result : data?.error?.details?.result)) as Partial<ImportResult> | undefined
         // A company switch in another tab stopped the import before it
         // started: the tab guard checks which company is active.
         if (!res.ok) noteActiveCompanyChanged(data?.error?.code)
@@ -365,6 +381,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
         setWritten(writtenSoFar)
         if (result.openingBalanceEntryId) setOpeningWritten((count) => count + 1)
         setTick(writtenSoFar)
+        dispatch({ type: 'IMPORT_REMARKS', remarks: importRemarks(result) })
         for (const a of p.accounts) importedAccounts.push(a.number)
         void invalidateReferenceData(['ref:accounts', 'ref:fiscal-periods'])
       }
@@ -582,6 +599,14 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
                     off={!namesOn}
                     control={<Switch on={namesOn} onToggle={() => setNamesOn((v) => !v)} label={t('opt_names')} />}
                   />
+                  {rowMonths?.movable ? (
+                    <OptRow
+                      name={tImport('rows_by_month')}
+                      desc={tImport('rows_by_month_help_when')}
+                      off={!byMonth}
+                      control={<Switch on={byMonth} onToggle={() => setByMonthOn((v) => !v)} label={tImport('rows_by_month')} />}
+                    />
+                  ) : null}
                 </OptRows>
               ) : null}
               {orgMismatched.length > 0 ? (
@@ -600,7 +625,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
           <div className="jny-qactions">
             {files.length > 0 ? (
               <>
-                <Button variant="ghost" className="text-muted-foreground" onClick={() => { setFiles([]); setOptsOpen(false) }}>{t('sie_other_file')}</Button>
+                <Button variant="ghost" className="text-muted-foreground" onClick={() => { setFiles([]); setByMonthOn(false); setOptsOpen(false) }}>{t('sie_other_file')}</Button>
                 <Button variant="ghost" className="text-muted-foreground" onClick={() => inputRef.current?.click()}>{t('sie_add_file')}</Button>
               </>
             ) : flags.hasBanking && !ctx.findings?.bank.connected ? (
@@ -625,7 +650,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
             phase: importError ? 'failed' : phase === 'imported' ? 'complete' : jobPhase ?? 'checking',
             written: tick,
             opening: openingWritten,
-            total: totalVouchers,
+            total: toWrite,
             prepared,
             file: { current: fileIdx + 1, total: ordered.length },
           }}
@@ -670,7 +695,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
           ) : null}
           {importError ? (
             <>
-              <Button variant="ghost" className="text-muted-foreground" onClick={() => { setPhase('drop'); setFiles([]); setModel(null); setShown(0); setTick(0); setImportError(null) }}>{t('sie_other_file')}</Button>
+              <Button variant="ghost" className="text-muted-foreground" onClick={() => { setPhase('drop'); setFiles([]); setByMonthOn(false); setModel(null); setShown(0); setTick(0); setImportError(null) }}>{t('sie_other_file')}</Button>
               {written > 0 ? (
                 <Button size="lg" onClick={() => { dispatch({ type: 'IMPORTED' }); dispatch({ type: 'TO_INSIGHT' }) }}>{t('to_insight')}</Button>
               ) : null}

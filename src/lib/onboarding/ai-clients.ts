@@ -12,10 +12,11 @@ import { claudeConnectorLink, sideDoorServerUrl, type SideDoor } from '@/lib/onb
  */
 export type AiClient = 'claude' | 'chatgpt' | 'grok'
 
-export const AI_CLIENTS: { id: AiClient; name: string; logo: string; home: string }[] = [
-  { id: 'claude', name: 'Claude', logo: '/logos/claude.webp', home: 'https://claude.ai/customize/connectors' },
-  { id: 'chatgpt', name: 'ChatGPT', logo: '/logos/chatgpt.webp', home: 'https://chatgpt.com/#settings/Connectors' },
-  { id: 'grok', name: 'Grok', logo: '/logos/grok.webp', home: 'https://grok.com/connectors' },
+/** `mono`: the logo is one black shape, so it is turned white on a dark ground (AiClientLogo). */
+export const AI_CLIENTS: { id: AiClient; name: string; logo: string; mono: boolean; home: string }[] = [
+  { id: 'claude', name: 'Claude', logo: '/logos/claude.webp', mono: false, home: 'https://claude.ai/customize/connectors' },
+  { id: 'chatgpt', name: 'ChatGPT', logo: '/logos/chatgpt.webp', mono: true, home: 'https://chatgpt.com/#settings/Connectors' },
+  { id: 'grok', name: 'Grok', logo: '/logos/grok.webp', mono: true, home: 'https://grok.com/connectors' },
 ]
 
 const AI_CLIENT_IDS = new Set<string>(AI_CLIENTS.map((c) => c.id))

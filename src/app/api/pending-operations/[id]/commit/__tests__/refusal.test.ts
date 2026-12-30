@@ -7,7 +7,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createMockRequest, createMockRouteParams, parseJsonResponse, createQueuedMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
 import type { CommitResult } from '@/lib/pending-operations/commit'
+import { BookedSalaryRunStornoError } from '@/lib/bookkeeping/errors'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { thrownRefusal } from '@/lib/pending-operations/thrown-refusal'
 
 const { supabase: mockSupabase, enqueue, reset } = createQueuedMockSupabase()
 
@@ -172,13 +174,42 @@ describe('POST /api/pending-operations/:id/commit: a refused approval', () => {
   it('answers the registry\'s English and next step for a refusal that brings none', async () => {
     const { body } = await approve('attach_document_to_transaction', {
       status: 'failed',
-      error: 'Bokföringen är låst för denna period.',
+      error: 'Bokföringen är låst för perioden.',
       http_status: 400,
       code: 'PERIOD_LOCKED',
       operation_status: 'rejected',
     })
     const registry = getErrorEntry('PERIOD_LOCKED')!
     expect(body.error).toMatchObject({ code: 'PERIOD_LOCKED', message_en: registry.message_en, remediation: registry.remediation })
+  })
+
+  // The dispatcher answers a thrown error with thrownRefusal.
+  it.each([
+    ['an error the registry knows', new BookedSalaryRunStornoError('run-1'), 409, getErrorEntry('SALARY_RUN_STORNO_BOOKED')!.message_sv],
+    ['the database\'s own words', new Error('permission denied for table peppol_access'), 500, 'Ett oväntat fel uppstod.'],
+  ])('says why an operation threw: %s', async (_case, thrown, httpStatus, sentence) => {
+    const { error, errorCode, data } = thrownRefusal(thrown)
+    const { status, body } = await approve('reverse_journal_entry', {
+      status: 'failed',
+      error,
+      http_status: httpStatus,
+      ...(errorCode ? { code: errorCode } : {}),
+      data,
+      operation_status: 'rejected',
+    })
+    expect(status).toBe(httpStatus)
+    expect(typeof body.error === 'string' ? body.error : body.error.message).toContain(sentence)
+    expect(JSON.stringify(body)).not.toMatch(/permission denied|Några uppgifter stämmer inte/)
+    if (errorCode) {
+      expect(body.error).toMatchObject({
+        code: errorCode,
+        message_en: thrown.message,
+        remediation: getErrorEntry(errorCode)!.remediation,
+        details: { salaryRunId: 'run-1', operation_status: 'rejected' },
+      })
+    } else {
+      expect(body.operation_status).toBe('rejected')
+    }
   })
 
   it('answers the registry sentence for the code when the executor sentence is only a raw code', async () => {

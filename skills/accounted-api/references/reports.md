@@ -100,7 +100,7 @@ Returns the company's budgets, oldest first: each is one named version of a fisc
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
-| `fiscal_period_id` | query | `string` | no | The fiscal year (fiscal_period_id). |
+| `fiscal_period_id` | query | `string` | no | Only the budgets of this fiscal year. The fiscal year (fiscal_period_id). |
 | `include_archived` | query | `boolean \| "true" \| "false"` | no | Also list archived budgets. Default false. |
 
 Response `200`:
@@ -240,7 +240,7 @@ Returns the budget and its lines, ordered by account and month, paged (limit, of
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
 | `id` | path | `string` | yes |  |
-| `account_number` | query | `string` | no | A resultatkonto, 3000-8999, as a STRING of 4 digits, never a number. |
+| `account_number` | query | `string` | no | Only the lines of this account. A resultatkonto, 3000-8999, as a STRING of 4 digits, never a number. |
 | `limit` | query | `number` | no | Lines per page, 1-1000 (default 1000). |
 | `offset` | query | `number` | no | Lines to skip (default 0). |
 
@@ -1918,10 +1918,10 @@ For every resultatkonto with a budget or a booked amount in the window: budget, 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
-| `budget_id` | query | `string` | no | The budget (budget_id from the budget list). |
-| `fiscal_period_id` | query | `string` | no | The fiscal year (fiscal_period_id). |
-| `from_month` | query | `string` | no | A month as YYYY-MM, inside the budget's fiscal year. |
-| `to_month` | query | `string` | no | A month as YYYY-MM, inside the budget's fiscal year. |
+| `budget_id` | query | `string` | no | The budget to compare. Default: the default budget of fiscal_period_id. The budget (budget_id from the budget list). |
+| `fiscal_period_id` | query | `string` | no | The fiscal year, when no budget_id is sent. The fiscal year (fiscal_period_id). |
+| `from_month` | query | `string` | no | First month (YYYY-MM). Default: the year's first month. A month as YYYY-MM, inside the budget's fiscal year. |
+| `to_month` | query | `string` | no | Last month (YYYY-MM), whole months only. Default: the year's last month. A month as YYYY-MM, inside the budget's fiscal year. |
 | `dim_no` | query | `string` | no | SIE dimension number to filter on (with dim_code). |
 | `dim_code` | query | `string` | no | The dimension value code to filter on (with dim_no). |
 
@@ -2483,7 +2483,7 @@ Response `200` (`application/pdf`).
 **General ledger (huvudbok) for a fiscal period.**
 `scope:reports:read · risk:low · idempotent`
 
-Returns every posted journal line in the period grouped by account, with opening / running / closing balances. Supports optional `account_from` and `account_to` query parameters to limit the report to an account range (e.g. ?account_from=3000&account_to=3999 for revenue-only), `from_date` and `to_date` to limit it to a date window inside the period, and `dim_no` + `dim_code` to keep only the lines tagged with one dimension value (the answer then carries `dimension_filter` and `partial_view`).
+Returns every posted journal line in the period grouped by account, with opening / running / closing balances. Supports optional `account_from` and `account_to` query parameters to limit the report to an account range (e.g. ?account_from=3000&account_to=3999 for revenue-only), `from_date` and `to_date` to limit it to a date window inside the period, and `dim_no` + `dim_code` to keep only the lines tagged with one dimension value, or with any of several when `dim_code` is repeated (the answer then carries `dimension_filter` and `partial_view`).
 
 **Use when:** You're reconciling a specific account or range (bank account drilldown, revenue audit, expense investigation) and need every voucher-line that hit the account.
 **Do not use for:** Period totals only (use /reports/trial-balance). Specific transaction lookup (use /journal-entries/{id}).
@@ -2493,6 +2493,7 @@ Returns every posted journal line in the period grouped by account, with opening
 - Account ranges are inclusive on both bounds. `account_from=3000` includes 3000; `account_to=3999` includes 3999.
 - Lines with `status != 'posted'` (drafts, reversed) are excluded.
 - With `dim_no` + `dim_code` (always together) the opening_balance is scoped to the filter too: the IB lines tagged with that value (`partial_view.opening_balances` is `dimension_scoped`, and `partial_view.opening_balances_included` is true). A project (dimension 6) opens at its carried balance; a dimension that resets annually (e.g. kostnadsställe, dimension 1) opens at 0, and so do the VAT accounts (26xx), whose IB is never split per project. Running and closing balances are that IB plus the tagged lines' movements.
+- With several `dim_code` the balances and totals are those values' together and every line is listed once. `dimension_filter` then holds a list, `{"1": ["KS01", "KS02"]}`; for one value it is a string, `{"1": "KS01"}`.
 - With `from_date`, the lines before it roll into each account's opening_balance, so the running balance at the window start equals the full-period ledger's. `period` in the answer is the window, not the fiscal year. The window must lie inside the fiscal period: a range spanning two räkenskapsår is two calls.
 - A query parameter it does not document (e.g. from, a misspelled from_date) is not applied: the answer names it in the X-Ignored-Query-Params header. A dimension filter is always applied or refused, never ignored.
 
@@ -2505,7 +2506,7 @@ Returns every posted journal line in the period grouped by account, with opening
 | `from_date` | query | `string` | no | YYYY-MM-DD, inside the fiscal period. Omit with to_date for the whole period. |
 | `to_date` | query | `string` | no | YYYY-MM-DD, inside the fiscal period and not before from_date. |
 | `dim_no` | query | `string` | no | SIE dimension number to filter on: "1" kostnadsställe, "6" projekt, 20+ custom. Send with dim_code. |
-| `dim_code` | query | `string` | no | The dimension value code, e.g. "P001". Send with dim_no. |
+| `dim_code` | query | `string \| string[]` | no | The dimension value code, e.g. "P001". Send with dim_no. Repeat it for several values together: dim_code=P001&dim_code=P002, at most 10. |
 
 Response `200`:
 ```ts
@@ -2554,7 +2555,7 @@ Returns the period's revenue and expenses grouped by BAS class with subtotals (g
 - Every figure is before bokslut: year-end entries (skatt, bokslutsdispositioner, year-end avskrivningar, kontantmetod cut-off) are excluded, so once they are booked the figures differ from the filed årsredovisning. `definitions.basis` says so in the response.
 - `period_id` is required; `from_date`/`to_date` are optional and must lie within that fiscal period.
 - Unknown query parameters are rejected with VALIDATION_ERROR, not silently ignored.
-- Net result on the income statement equals the period's equity-line delta on the balance sheet: they're derived from the same posted entries.
+- Net result on the income statement equals the period's equity-line delta on the balance sheet: they're derived from the same posted entries. When class 9 (internal accounting) is not zero the answer also has `internal_accounting`, and its `result` is then the figure that equals that delta.
 - With `dim_no` + `dim_code` (always together) the figures cover only lines tagged with that value, `partial_view.complete` is false: never present them as the company's result. Statutory reports (balance sheet, VAT, INK2, NE, SIE) refuse the pair with 400.
 
 | Parameter | In | Type | Required | Notes |
@@ -3259,7 +3260,7 @@ The enskild firma's NE-bilaga as SRU files, ISO 8859-1 encoded and zipped, byte-
 - Do not send these files through Skatteverket's e-tjänst Filöverföring: a filöverförd bilaga counts as filed even before Inkomstdeklaration 1 is signed, and this blankettblock lacks R15-R28 and R44-R48, so the NE on file would lack the result that goes to Inkomstdeklaration 1. A correction must then be a complete blankettblock; single field codes are not accepted.
 - Unzip and import BLANKETTER.SRU alone (Skatteverket's steps call it blanketter.sru); do not re-encode it to UTF-8. INFO.SRU is the envelope Filöverföring asks for; it is left out of the zip when the company details lack a postnummer or postort it can carry.
 - Only for enskild firma: another legal form answers 400 TAX_DECL_NE_WRONG_LEGAL_FORM.
-- A declaration with sruBlockers (an account without a ruta, R11 not the booked result, a booked periodiseringsfond or skatt, the register naming the firm as an aktiebolag, an ekonomisk förening or an ideell förening, which file INK2 or INK3) answers 422 TAX_DECL_NE_SRU_BLOCKED with the reason in details.reason: correct the books (or, when the register names another legal form, have support correct the company form), do not retry.
+- A declaration with sruBlockers (an account without a ruta, a balance on BAS class 9, R11 not the booked result, a booked periodiseringsfond or skatt, the register naming the firm as an aktiebolag, an ekonomisk förening or an ideell förening, which file INK2 or INK3) answers 422 TAX_DECL_NE_SRU_BLOCKED with the reason in details.reason: correct the books (or, when the register names another legal form, have support correct the company form), do not retry.
 - A register form Accounted does not book for yet (handelsbolag, kommanditbolag, stiftelse, samfällighetsförening) does not refuse the file on its own: the first warning names it. A firm whose number is no personnummer is refused anyway, with 422 FILING_IDENTITY_REFUSED.
 
 | Parameter | In | Type | Required | Notes |
@@ -4144,6 +4145,178 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/reports/vat-registration`
+
+**What a VAT registration in another country has to declare for a period: sales, purchases, VAT and EU sales per buyer.**
+`scope:reports:read · risk:low · idempotent`
+
+Adds up what is booked on the registration's accounts in a month, quarter or calendar year. sales: base and VAT per kind and rate. purchases: base, the VAT the company itself owes and the VAT it deducts. totals: output VAT, input VAT and what is left to pay (negative: to get back). eu_sales: goods sent to other EU countries per buyer VAT number, for the country's own EU sales list. Each amount is in the return's currency and, as *_sek, as booked. For the Netherlands and France return_form gives the same figures on the lines of their return, in whole euro, as an aid: nothing is filed, and notes says what a person must decide. settlements are verifikat that only clear the VAT; they count in no figure. One with known_by_amount true has nothing on the settlement account: check that it is the payment or the refund of a return, and not VAT that a supplier or Customs gave back or a customer got back. unplaced is VAT the books do not explain, also in no figure. tie_out sets the figures against the ledger's own balances. Read-only. None of this is in the Swedish momsdeklaration or periodisk sammanställning.
+
+**Use when:** Before the company files its VAT return in another country, or to check what is booked under that country's VAT number.
+**Do not use for:** The Swedish momsdeklaration (GET /reports/vat-declaration) or sales to consumers declared through OSS (GET /webshop-orders/oss-underlag).
+
+**Pitfalls:**
+- Nothing is filed: the figures are typed into the country's own service by a person.
+- A verifikat counts in the period of its own date. A credit note, or the storno of an earlier period's sale, lowers the period it is dated in; credited_base and credited_vat say by how much. A rättelse in a period that is still open is dated in it: if that period is filed already, compare its figures with what was filed.
+- An amount is translated at the rate on the verifikat. One booked in another currency takes the rate the ECB last published on its document's day, and a credit note or a correction the rate of what it takes back, unless the correction moved it to another day; exchange says how many took a published one. A country outside the EU can want another rate than the ECB's.
+- return_form is null for every other country, and while an exchange rate is missing. The French lines listed are the ones the figures fill. Not worked out: line 22 (credit carried from the last return), the lines that follow from the total (26 and 27 after 25, 28 and 32 after TD), the Dutch boxes 1c, 1d and 3c, and the company's own goods moved to or from another EU country.
+- Read warnings before the figures: each names its verifikat or invoices. An invoice not booked yet is in no figure. nil_return is true when the registration held in the period, there is nothing to declare and no invoice of the period is missing; many countries still want a return, and a French one carries the credit of the last to line 22.
+- Book what is paid to or received from the country's tax authority against the registration's settlement account. VAT moved straight against the bank, a supplier or another account is read as that payment only when it is what a filed period left, or several in a row, within 5 percent or 25 kronor. Off one VAT account alone it is not, while the others hold VAT of that period, unless it is the period's net. That is not asked of several periods in a row, nor of VAT older than the last filing period: check every settlement with known_by_amount true. Otherwise input VAT, and VAT the company itself owes, counts in the period when it is only added, such as a Customs charge, or moved to a cost, an asset or another VAT account. Taken off against the bank, a tax account or a supplier it is unplaced and in no figure, as output VAT without a sale always is. How often the return is filed is assumed: as often as period_type says, and at least every month for France and every quarter for other countries. France lets a company with under EUR 4,000 of VAT a year file every quarter, which the report does not know.
+- tie_out.ok false means the figures do not match the ledger: do not file from them.
+- yearly is the calendar year, not the räkenskapsår.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `vat_registration_id` | query | `string` | yes | The registration id (vat_registration_id from the registration list). |
+| `period_type` | query | `"monthly" \| "quarterly" \| "yearly"` | no | How often the country's return is filed. Left out: monthly for France, quarterly for every other country. |
+| `year` | query | `number` | yes | Calendar year. |
+| `period` | query | `number` | yes | 1-12 monthly, 1-4 quarterly, 1 yearly. |
+
+Response `200`:
+```ts
+{
+  data: {
+    registration: { vat_registration_id: string, country: string, vat_number: string, currency: string, valid_from: string | null, valid_to: string | null, archived: boolean },
+    period: { period_type: "monthly" | "quarterly" | "yearly", year: number, period: number, start: string, end: string },
+    sales: { kind: "local" | "reverse_charge" | "eu" | "export", rate: number | null, base: number | null, vat: number | null, base_sek: number, vat_sek: number, credited_base: number | null, credited_vat: number | null, accounts: string[], voucher_count: number }[],
+    purchases: { kind: "local_vat" | "local_reverse_charge" | "eu_acquisition" | "import" | "unknown", rate: number | null, base: number | null, base_sek: number | null, vat_owed: number | null, vat_owed_sek: number, vat_deductible: number | null, vat_deductible_sek: number, accounts: string[], voucher_count: number }[],
+    totals: { output_vat: number | null, input_vat: number | null, vat_to_pay: number | null, output_vat_sek: number, input_vat_sek: number, vat_to_pay_sek: number },
+    eu_sales: { buyer_vat_number: string | null, buyer_name: string | null, customer_id: string | null, amount: number | null, amount_sek: number, return_amount: number | null, return_credited: number | null, voucher_count: number, problem: "missing" | "malformed" | "not_other_eu_country" | null }[],
+    return_form: { form: "NL" | "FR", lines: { line: string, code: string | null, label_sv: string, label_en: string, base: number | null, vat: number | null }[], vat_to_pay: number, notes: { code: string, message_sv: string, message_en: string }[] } | null,
+    settlements: { journal_entry_id: string, voucher_series: string | null, voucher_number: number, entry_date: string, description: string, output_vat_sek: number, input_vat_sek: number, settled_sek: number, known_by_amount: boolean }[],
+    unplaced: { journal_entry_id: string, voucher_series: string | null, voucher_number: number, entry_date: string, description: string, reason: "vat_without_sale" | "vat_without_purchase" | "opening_balance", output_vat_sek: number, input_vat_sek: number }[],
+    exchange: { translated_vouchers: number, source: "ecb" | null, missing_vouchers: number },
+    tie_out: { rows: { purpose: "sales_local" | "sales_reverse_charge" | "sales_eu" | "sales_export" | "output_vat" | "output_vat_self" | "input_vat" | "input_vat_self" | "settlement", rate: number | null, accounts: string[], ledger_sek: number, figures_sek: number, settled_sek: number, unplaced_sek: number, other_sek: number, difference_sek: number }[], ok: boolean },
+    warnings: { code: string, message_sv: string, message_en: string, vouchers: { journal_entry_id: string, voucher_series: string | null, voucher_number: number, entry_date: string, description: string }[], documents: { invoice_id: string | null, supplier_invoice_id: string | null, number: string | null, date: string }[] }[],
+    nil_return: boolean
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "registration": {
+      "vat_registration_id": "6f1d…",
+      "country": "NL",
+      "vat_number": "NL123456789B01",
+      "currency": "EUR",
+      "valid_from": null,
+      "valid_to": null,
+      "archived": false
+    },
+    "period": {
+      "period_type": "quarterly",
+      "year": 2026,
+      "period": 3,
+      "start": "2026-07-01",
+      "end": "2026-09-30"
+    },
+    "sales": [
+      {
+        "kind": "local",
+        "rate": 21,
+        "base": 10000,
+        "vat": 2100,
+        "base_sek": 114523,
+        "vat_sek": 24049.83,
+        "credited_base": 0,
+        "credited_vat": 0,
+        "accounts": [
+          "3110",
+          "2680"
+        ],
+        "voucher_count": 1
+      }
+    ],
+    "purchases": [
+      {
+        "kind": "local_vat",
+        "rate": 21,
+        "base": 1000,
+        "base_sek": 11452.3,
+        "vat_owed": 0,
+        "vat_owed_sek": 0,
+        "vat_deductible": 210,
+        "vat_deductible_sek": 2404.98,
+        "accounts": [
+          "2682"
+        ],
+        "voucher_count": 1
+      }
+    ],
+    "totals": {
+      "output_vat": 2100,
+      "input_vat": 210,
+      "vat_to_pay": 1890,
+      "output_vat_sek": 24049.83,
+      "input_vat_sek": 2404.98,
+      "vat_to_pay_sek": 21644.85
+    },
+    "eu_sales": [],
+    "return_form": {
+      "form": "NL",
+      "lines": [
+        {
+          "line": "1a",
+          "code": null,
+          "label_sv": "Försäljning med 21 % moms",
+          "label_en": "Supplies and services at the high rate, 21%",
+          "base": 10000,
+          "vat": 2100
+        }
+      ],
+      "vat_to_pay": 1890,
+      "notes": []
+    },
+    "settlements": [],
+    "unplaced": [],
+    "exchange": {
+      "translated_vouchers": 0,
+      "source": null,
+      "missing_vouchers": 0
+    },
+    "tie_out": {
+      "rows": [
+        {
+          "purpose": "sales_local",
+          "rate": 21,
+          "accounts": [
+            "3110"
+          ],
+          "ledger_sek": 114523,
+          "figures_sek": 114523,
+          "settled_sek": 0,
+          "unplaced_sek": 0,
+          "other_sek": 0,
+          "difference_sek": 0
+        }
+      ],
+      "ok": true
+    },
+    "warnings": [],
+    "nil_return": false
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `GET /api/v1/companies/{companyId}/unexplained`
 
 **The unexplained queue: every expected-zero check run for the company, differences first.**
@@ -4800,7 +4973,7 @@ Example response `200`:
 **Change a VAT registration in another country, or what its accounts are for.**
 `scope:bookkeeping:write · risk:low · idempotent · dry-run · reversible`
 
-Sparse update of a registration: its number, currency, rates, dates, accounts, or archived. accounts places accounts already in the kontoplan (purpose, rate, is_default) and takes one out with purpose null; an account not listed stays as it is. create_accounts true adds an account for each purpose and rate still without one. A sales account that joins gets VAT code foreign_registration, so the Swedish return leaves it alone, and loses it when it leaves. archived true stops new documents from taking the registration, and its history stays; a registration is never deleted. Nothing booked changes. Idempotent. Dry-runnable.
+Sparse update of a registration: its number, currency, rates, dates, accounts, or archived. accounts places accounts already in the kontoplan (purpose, rate, is_default) and takes one out with purpose null; an account not listed stays as it is. create_accounts true adds an account for each purpose and rate still without one. A sales account that joins gets VAT code foreign_registration, so the Swedish return leaves it alone, and loses it when it leaves. The report follows the accounts: everything booked on one that joins comes along, also from when it belonged to another registration, and what is booked on one that leaves goes with it. archived true stops new documents from taking the registration, and its history stays; a registration is never deleted. Nothing booked changes. Idempotent. Dry-runnable.
 
 **Use when:** A rate is added, the number changed, the books already have accounts for the country (after a move from another system), or the company is no longer registered there.
 **Do not use for:** Another country: add a registration of its own (POST /vat/registrations).

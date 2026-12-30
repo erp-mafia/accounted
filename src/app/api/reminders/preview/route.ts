@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateQuery } from '@/lib/api/validate'
+import { getCompanyRole } from '@/lib/auth/require-write'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { ReminderInvoiceNotFoundError } from '@/lib/reminders/facts'
 import { NoInvoiceToPreviewError, renderReminderPreview } from '@/lib/reminders/preview'
@@ -18,14 +19,16 @@ const QuerySchema = z.object({
  * invoice it shows the company's most recent overdue (else issued) invoice.
  * The page shows the HTML in a sandboxed frame.
  */
-export const GET = withRouteContext('reminders.preview', async (request, { companyId, log, requestId }) => {
+export const GET = withRouteContext('reminders.preview', async (request, { supabase, user, companyId, role, log, requestId }) => {
   const query = validateQuery(request, QuerySchema, { log, operation: 'reminders.preview' })
   if (!query.success) return query.response
   try {
+    const resolved = await getCompanyRole(supabase, user.id, { companyId, role })
     const preview = await renderReminderPreview(createServiceClient(), companyId, {
       invoiceId: query.data.invoice_id,
       level: query.data.level ? (Number(query.data.level) as 1 | 2 | 3) : undefined,
       now: new Date(),
+      role: resolved.ok ? resolved.role : null,
     })
     return NextResponse.json({ data: preview })
   } catch (error) {

@@ -20,7 +20,7 @@ import { resolveInvoicePaymentSourceType } from '@/lib/bookkeeping/propose-payme
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { InvoiceForeignVatRateError, InvoiceVatRegistrationAccountError } from '@/lib/bookkeeping/invoice-accounts'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
-import { planInvoicePaymentForLines } from '@/lib/invoices/apply-invoice-payment'
+import { planInvoicePayment, planInvoicePaymentForLines } from '@/lib/invoices/apply-invoice-payment'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
 import {
   recordInvoiceDuplicateGuardBypass,
@@ -34,6 +34,7 @@ import {
   removeInvoicePaymentRow,
   type InvoicePaymentSource,
 } from '@/lib/invoices/invoice-payment-row'
+import { isPaidAsPrinted } from '@/lib/invoices/paid-as-printed'
 import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { emitInvoicePaidIfSettled } from '@/lib/invoices/paid-events'
 import { askSamePayment, type RecordedPayment, type SamePaymentRefusal } from '@/lib/invoices/same-payment'
@@ -144,6 +145,19 @@ export interface SettleInvoicePaymentParams {
   /** The payment's reference in the system it came from (invoice_payments.external_ref). */
   externalRef?: string | null
   /**
+   * Debt collection only: this payment is all that was left of the claim as
+   * the provider was given it, so the provider claims nothing more. Only then
+   * is a gap of less than a krona to the invoice öresavrundning.
+   */
+  settlesClaim?: boolean
+  /**
+   * Whether the person who approves a payment was shown it rounded to whole
+   * kronor: it is booked so, whatever the company has set since. Unset, an
+   * invoice that went out from Accounted is booked at the "Att betala" it
+   * prints now, any other at its exact total (isPaidAsPrinted).
+   */
+  oreRoundingShown?: boolean
+  /**
    * Who overrode the duplicate-payment guard on this full settlement: it goes
    * in the behandlingshistorik with the voucher (BFNAR 2013:2 p. 9.16).
    * Omitted when the guard ran, or never applied.
@@ -152,7 +166,8 @@ export interface SettleInvoicePaymentParams {
   /**
    * The payment of the same amount and date a person has seen on the invoice:
    * these customLines are another one (same-payment.ts). Only customLines are
-   * asked about: every other caller pays what is left.
+   * asked about: every other caller pays what is left, or names each payment
+   * by its externalRef (debt collection).
    */
   beside?: SeenPayment
   /**
@@ -211,6 +226,14 @@ export type SettleInvoicePaymentResult =
   | ({ ok: false } & SamePaymentRefusal)
 
 /**
+ * Whether a system reported the payment, with the amount it collected.
+ * Otherwise a person says that the invoice is paid.
+ */
+function isReportedPayment(paymentSource: InvoicePaymentSource | undefined): paymentSource is 'stripe' | 'collections' {
+  return paymentSource === 'stripe' || paymentSource === 'collections'
+}
+
+/**
  * Why a settled payment is linked to its invoice. "Markera som betald"
  * creates the payment voucher from a person's statement that the invoice is
  * paid; a payment sync (Stripe) or the collections provider's settlement
@@ -218,7 +241,7 @@ export type SettleInvoicePaymentResult =
  */
 function settlementLinkBasis(paymentSource: InvoicePaymentSource | undefined, externalRef: string | null | undefined): LinkBasisInput {
   const reference = externalRef ? { reference: externalRef.slice(0, 200) } : {}
-  if (paymentSource === 'stripe' || paymentSource === 'collections') {
+  if (isReportedPayment(paymentSource)) {
     return { basis: 'system_derived', evidence: { source_system: paymentSource, ...reference } }
   }
   return { basis: 'user_created', ...(externalRef ? { evidence: reference } : {}) }
@@ -353,13 +376,24 @@ export async function settleInvoicePayment(
       }
     }
   }
-  const payment = planInvoicePaymentForLines(
-    invoice,
-    paymentAmountInInvoiceCurrency,
-    customLines,
-    invoice.currency,
-    linesCarriedSek,
-  )
+  // What the collections provider collected is what reached the clearing
+  // account. A payment of all that is left of the claim it was given, which is
+  // the printed "Att betala", pays what is left of the invoice too, and 3740
+  // takes the öre; any other payment is a part payment at its own amount.
+  const collectedSek =
+    paymentSource === 'collections' && !customLines && isKronorCurrency(invoice.currency)
+      ? roundOre(paymentAmountInInvoiceCurrency)
+      : undefined
+  const payment =
+    collectedSek !== undefined
+      ? planInvoicePayment(invoice, collectedSek, { absorbOreRounding: params.settlesClaim === true })
+      : planInvoicePaymentForLines(
+          invoice,
+          paymentAmountInInvoiceCurrency,
+          customLines,
+          invoice.currency,
+          linesCarriedSek,
+        )
   if (!payment.ok) {
     return {
       ok: false,
@@ -433,7 +467,9 @@ export async function settleInvoicePayment(
     const installment = buildInvoiceCashPartialLines(
       invoice,
       entityType,
-      { priorPaid, amount: paymentAmountInInvoiceCurrency },
+      collectedSek !== undefined
+        ? { priorPaid, amount: roundOre(newPaidAmount - priorPaid), received: collectedSek }
+        : { priorPaid, amount: paymentAmountInInvoiceCurrency },
       invoice.customer?.name ?? undefined,
       settlementAccountNumber,
     )
@@ -472,6 +508,13 @@ export async function settleInvoicePayment(
     linkBasis: linkBasisColumnsFor(settlementLinkBasis(paymentSource, externalRef)),
     settledAmount: roundOre(newPaidAmount - (invoice.paid_amount ?? 0)),
   })
+
+  // Whether the payment account takes the "Att betala" Accounted prints: a
+  // person says that the invoice is paid, and it is issued with this payment
+  // or went out from here. Asked only when that is another amount.
+  const paysStatedAmount = isReportedPayment(paymentSource)
+    ? undefined
+    : async () => recognizeSaleAtPayment === true || isPaidAsPrinted(companyId, invoice.id)
 
   if (isRealInvoice) {
     // Edited rows must balance and the payment date needs an open period:
@@ -564,7 +607,13 @@ export async function settleInvoicePayment(
           posting,
           // Bokslutsmetoden's two steps for a ROT/RUT invoice; a kontantfaktura
           // under faktureringsmetoden reports the whole moms now.
-          { deferDeductionShare: accountingMethod === 'cash', voucherSeries: params.voucherSeries },
+          {
+            deferDeductionShare: accountingMethod === 'cash',
+            voucherSeries: params.voucherSeries,
+            paysStatedAmount,
+            oreRoundingShown: params.oreRoundingShown,
+            receivedSek: collectedSek,
+          },
         )
         journalEntryId = journalEntry?.id ?? null
       } else {
@@ -577,10 +626,13 @@ export async function settleInvoicePayment(
           paymentDate,
           exchangeRateDifference,
           invoice.customer?.name ?? undefined,
-          undefined,
+          // A part payment names its amount, so 1510 and the payment account
+          // move by what was paid; without one all that is outstanding is cleared.
+          newStatus === 'paid' ? undefined : paymentAmountInInvoiceCurrency,
           settlementAccountNumber,
           undefined,
           posting,
+          { paysStatedAmount, oreRoundingShown: params.oreRoundingShown, receivedSek: collectedSek },
         )
         journalEntryId = journalEntry?.id ?? null
       }

@@ -15,6 +15,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { invoiceAmountSek } from '@/lib/invoices/duplicate-guard-currency'
 import { bulkSendIds } from '@/lib/invoices/bulk-send'
+import { refreshDraftRate, type DraftRateFields } from '@/lib/invoices/refresh-draft-rate'
 import { sumOre } from '@/lib/money'
 
 export interface PricedDraft {
@@ -60,8 +61,9 @@ export interface BulkSendDispatchPrice {
  * A staged bulk send priced at dispatch, for a key's ceiling. Each draft is
  * sent by id at its total when it goes out, and an edit after staging can
  * raise that total, so the drafts are read again: the price is the higher of
- * their sum now and the staged one, never less strict than at staging. A
- * read that fails, like a draft without a SEK amount, leaves it unknown.
+ * their sum now and the staged one, never less strict than at staging. Its
+ * send reads a foreign draft's rate again, so the draft is priced at that rate.
+ * A read that fails, like a draft without a SEK amount, leaves it unknown.
  */
 export async function bulkSendPriceAtDispatch(
   supabase: SupabaseClient,
@@ -75,14 +77,15 @@ export async function bulkSendPriceAtDispatch(
 
   const { data, error } = await supabase
     .from('invoices')
-    .select('id, total, total_sek, currency, exchange_rate')
+    .select('id, status, document_type, credited_invoice_id, currency, invoice_date, delivery_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, exchange_rate, exchange_rate_date')
     .eq('company_id', companyId)
     .in('id', ids)
   if (error) return { totalSek: null, perDraft: new Map() }
 
-  const rows = (data ?? []) as Array<PricedDraft & { id: string }>
+  const rows = (data ?? []) as DraftRateFields[]
   const perDraft = new Map<string, number>()
   for (const row of rows) {
+    await refreshDraftRate(supabase, companyId, row, { persist: false })
     const amount = draftAmountSek(row)
     if (amount !== null) perDraft.set(row.id, amount)
   }

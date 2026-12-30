@@ -77,7 +77,7 @@ describe('gnubok_create_employee', () => {
     ['tax_municipality', { tax_municipality: undefined }, /^tax_municipality: Folkbokföringskommun bör anges/],
     ['monthly_salary', { monthly_salary: undefined }, /^monthly_salary: Månadslön krävs/],
     ['tax_table_number', { tax_table_number: 50 }, /^tax_table_number: Får vara högst 42\./],
-    ['hourly_rate', { salary_type: 'hourly', monthly_salary: undefined }, /^hourly_rate: Timlön krävs/],
+    ['hourly_rate', { salary_type: 'hourly', monthly_salary: undefined }, /^hourly_rate: Ange en timlön/],
   ])('names %s in both languages', async (field, patch, sv) => {
     const { supabase } = createQueuedMockSupabase()
     const error = await refusal('gnubok_create_employee', { ...VALID_EMPLOYEE, ...patch }, supabase)
@@ -391,7 +391,7 @@ describe('gnubok_generate_agi', () => {
 
     expect(error.code).toBe('AGI_GENERATE_NOT_BOOKABLE')
     expect(error.retryable).toBe(false)
-    expect(error.message_sv).toMatch(/^AGI kan endast genereras/)
+    expect(error.message_sv).toMatch(/^AGI kan bara skapas/)
     expect(error.message_en).toMatch(/must be past draft/)
     expect(error.remediation).toMatchObject({ tool: 'gnubok_book_salary_run', args: { salary_run_id: 'run-1' } })
   })
@@ -472,7 +472,7 @@ describe('gnubok_agi_submit', () => {
 
     expect(error.code).toBe('AGI_SUBMIT_NOT_GENERATED')
     expect(error.retryable).toBe(false)
-    expect(error.message_sv).toBe('AGI-underlaget saknas för lönekörningen. Generera AGI först och lämna sedan in.')
+    expect(error.message_sv).toBe('AGI-underlaget saknas för lönekörningen. Skapa AGI först och lämna sedan in.')
     expect(error.message_en).toMatch(/^No AGI underlag has been generated for salary run run-1/)
     expect(error.remediation).toMatchObject({ tool: 'gnubok_generate_agi', args: { salary_run_id: 'run-1' } })
   })

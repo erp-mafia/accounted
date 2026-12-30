@@ -36,6 +36,10 @@ vi.mock('@/lib/invoices/bulk-reconcile-supplier-vouchers', () => ({
   reconcileSupplierInvoiceVouchers: vi.fn(),
 }))
 
+vi.mock('@/lib/invoices/attach-migrated-supplier-payments', () => ({
+  attachMigratedSupplierPayments: vi.fn(),
+}))
+
 vi.mock('../lib/relink-registration-vouchers', () => ({
   relinkRegistrationVouchers: vi.fn(),
 }))
@@ -48,6 +52,7 @@ vi.mock('../lib/complete-bokio-supplier-invoices', () => ({ completeBokioSupplie
 import { completeBokioSupplierInvoices } from '../lib/complete-bokio-supplier-invoices'
 import { arcimMigrationExtension } from '../index'
 import { getConsent, ConsentNotFoundError } from '../lib/provider-client'
+import { attachMigratedSupplierPayments } from '@/lib/invoices/attach-migrated-supplier-payments'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { relinkRegistrationVouchers } from '../lib/relink-registration-vouchers'
 import { refreshMigratedSupplierPaymentState } from '../lib/refresh-migrated-payment-state'
@@ -59,6 +64,7 @@ type RouteHandler = (request: Request, ctx?: ExtensionContext) => Promise<Respon
 const handler = route.handler as RouteHandler
 
 const mReconcile = reconcileSupplierInvoiceVouchers as Mock
+const mPaidLinks = attachMigratedSupplierPayments as Mock
 const mRelink = relinkRegistrationVouchers as Mock
 const mRefresh = refreshMigratedSupplierPaymentState as Mock
 const mGetConsent = getConsent as Mock
@@ -72,6 +78,7 @@ const LINK_RESULT = {
     supplier: { needed: 0, hydrated: 0, failed: 0, skippedForBudget: 0 },
   },
 }
+const PAID_LINKS_RESULT = { scanned: 2, attached: 1, unmatched: 1, dismissed: 0, refused: {}, links: [] }
 const REFRESH_RESULT = {
   providerInvoices: 4, matched: 3, updated: 2, unchanged: 1, unmatched: 1, dryRun: false,
 }
@@ -97,22 +104,23 @@ describe('POST /reconcile', () => {
     mReconcile.mockResolvedValue(PAYMENT_RESULT)
     mRelink.mockResolvedValue(LINK_RESULT)
     mRefresh.mockResolvedValue(REFRESH_RESULT)
+    mPaidLinks.mockResolvedValue(PAID_LINKS_RESULT)
     mGetConsent.mockResolvedValue({ id: 'consent-1', status: 1, provider: 'fortnox' })
   })
 
-  it('without consentId runs the payment reconcile only and answers as before', async () => {
+  it('without consentId runs the passes over the books only: the payment reconcile and the paid invoices', async () => {
     const res = await handler(reconcileRequest({ dryRun: true }), buildCtx())
     const { status, body } = await parseJsonResponse<Record<string, unknown>>(res)
 
     expect(status).toBe(200)
-    expect(body).toEqual({ success: true, dryRun: true, result: PAYMENT_RESULT })
+    expect(body).toEqual({ success: true, dryRun: true, result: PAYMENT_RESULT, paidLinks: PAID_LINKS_RESULT })
     expect(mReconcile).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1', userId: 'user-1', dryRun: true }))
     expect(mGetConsent).not.toHaveBeenCalled()
     expect(mRelink).not.toHaveBeenCalled()
     expect(mRefresh).not.toHaveBeenCalled()
   })
 
-  it('with consentId validates the consent, runs all three passes and returns their counts', async () => {
+  it('with consentId validates the consent, runs all four passes and returns their counts', async () => {
     const res = await handler(reconcileRequest({ consentId: 'consent-1', dryRun: true }), buildCtx())
     const { status, body } = await parseJsonResponse<Record<string, unknown>>(res)
 
@@ -123,6 +131,7 @@ describe('POST /reconcile', () => {
       result: PAYMENT_RESULT,
       registrationLinks: LINK_RESULT,
       paymentRefresh: REFRESH_RESULT,
+      paidLinks: PAID_LINKS_RESULT,
     })
     expect(mGetConsent).toHaveBeenCalledWith('consent-1', 'company-1')
     expect(mRelink).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1', consentId: 'consent-1', dryRun: true }))
@@ -149,6 +158,27 @@ describe('POST /reconcile', () => {
       expect(paymentRefreshed).toBe(!dryRun)
       expect(registrationLinked).toBe(!dryRun)
     }
+  })
+
+  it('ties the paid invoices last, so a registration this run links is not a second verifikat', async () => {
+    const order: string[] = []
+    mRelink.mockImplementation(async () => { order.push('relink'); return LINK_RESULT })
+    mPaidLinks.mockImplementation(async () => { order.push('paid'); return PAID_LINKS_RESULT })
+    for (const dryRun of [true, false]) {
+      await handler(reconcileRequest({ consentId: 'consent-1', dryRun }), buildCtx())
+      expect(mPaidLinks).toHaveBeenLastCalledWith(expect.objectContaining({ companyId: 'company-1', userId: 'user-1', dryRun }))
+    }
+    expect(order).toEqual(['relink', 'paid', 'relink', 'paid'])
+  })
+
+  it.each([[undefined], ['consent-1']])('keeps the other results when the paid invoices cannot be read (consent %s)', async (consentId) => {
+    mPaidLinks.mockRejectedValue(new Error('statement timeout at 10.0.0.1'))
+    const res = await handler(reconcileRequest({ ...(consentId ? { consentId } : {}) }), buildCtx())
+    const { status, body } = await parseJsonResponse<Record<string, unknown>>(res)
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ success: true, result: PAYMENT_RESULT, paidLinksError: { code: 'PROVIDER_MIGRATE_FAILED' } })
+    expect(body).not.toHaveProperty('paidLinks')
+    expect(JSON.stringify(body)).not.toContain('10.0.0.1')
   })
 
   it('does not also refresh an invoice whose payment voucher the dry run already plans to link', async () => {
@@ -184,6 +214,7 @@ describe('POST /reconcile', () => {
       registrationLinks: null,
       registrationLinksError: { code: 'PROVIDER_CONSENT_NOT_FOUND' },
       paymentRefresh: REFRESH_RESULT,
+      paidLinks: PAID_LINKS_RESULT,
     })
   })
 
@@ -212,6 +243,7 @@ describe('POST /reconcile', () => {
       registrationLinksError: { code: 'PROVIDER_MIGRATE_FAILED' },
       paymentRefresh: null,
       paymentRefreshError: { code: 'PROVIDER_MIGRATE_FAILED' },
+      paidLinks: PAID_LINKS_RESULT,
     })
     expect(mRelink).not.toHaveBeenCalled()
     expect(JSON.stringify(body)).not.toContain('10.0.0.1')

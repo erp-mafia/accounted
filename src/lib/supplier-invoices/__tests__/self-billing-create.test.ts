@@ -179,6 +179,25 @@ describe('createSupplierInvoice: självfaktura', () => {
     expect(result.warnings.map((w) => w.code)).toContain('SELF_BILL_DOCUMENT_ARCHIVE_FAILED')
   })
 
+  it.each([
+    ['its rows were not written', () => db.setTable('supplier_invoice_items', { data: null, error: { message: 'connection reset' } }), /^Självfakturan SF-007 .*varken att bokföra eller ta bort.*kontakta supporten/],
+    ['its verifikat was not posted', () => mockRegistrationEntry.mockRejectedValue(new Error('engine boom')), /^Självfakturan SF-007 .*väljer du Bokför.*kontakta supporten/],
+  ])('never says to delete an invoice that stays when %s', async (_why, fail, says) => {
+    setUp()
+    db.setTable('supplier_invoices', (chain) =>
+      chain.some((c) => c.method === 'delete') ? { data: null, error: { message: 'connection reset' } } : { data: CREATED },
+    )
+    fail()
+    expect(await createSupplierInvoice(ctx(), body())).toMatchObject({
+      ok: false,
+      code: 'SI_CREATE_KEPT_UNBOOKED',
+      details: { supplier_invoice_id: 'invoice-1' },
+      messageSv: expect.stringMatching(says),
+      messageEn: expect.stringContaining('contact support'),
+    })
+    expect(mockArchive).not.toHaveBeenCalled()
+  })
+
   it('refuses without an agreement on the body or the supplier card', async () => {
     setUp({ self_billing_agreement_ref: null })
     const result = await createSupplierInvoice(ctx(), body(), { dryRun: true })

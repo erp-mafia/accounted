@@ -11,7 +11,7 @@ import {
   generateInvoiceEmailText,
   generateInvoiceEmailSubject,
 } from '@/lib/email/invoice-templates'
-import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
+import { resolveInvoiceEmailLook } from '@/lib/email/invoice-email-look'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import {
   archiveIssuedInvoicePdf,
@@ -23,13 +23,16 @@ import {
 } from '@/lib/invoices/issue-and-book-invoice'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ensure-invoice-number'
+import { refreshDraftRate } from '@/lib/invoices/refresh-draft-rate'
 import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
+  creditDraftRefusal,
   creditIssueFailureCode,
   issueCreditNote,
   type CreditNoteOriginalInvoice,
 } from '@/lib/invoices/issue-credit-note'
+import { withCurrentOreRounding } from '@/lib/invoices/partial-credit'
 import { applyPaymentLinkToInvoice } from '@/lib/extensions/payment-links'
 import {
   releaseInvoiceDelivery,
@@ -232,6 +235,10 @@ export const POST = withRouteContext(
       return errorResponseFromCode('INVOICE_SEND_COMPANY_SETTINGS_MISSING', opLog, { requestId })
     }
 
+    // The rate the invoice is issued at (no-op in kronor). Custom lines are in
+    // kronor at the rate the draft holds, so they keep it.
+    if (!customLines) await refreshDraftRate(supabase, companyId, invoice as Invoice)
+
     // Freeze the chosen bank account's payee at issue (no-op without a choice).
     const payeeSnapshot = await snapshotInvoicePayee(supabase, companyId, invoice as Invoice)
     if (!payeeSnapshot.ok) {
@@ -304,12 +311,13 @@ export const POST = withRouteContext(
 
     const items = (invoice.items as InvoiceItem[]).sort((a, b) => a.sort_order - b.sort_order)
 
+    const accountingMethod = ((company as Record<string, unknown>).accounting_method || 'accrual') as AccountingMethod
     let originalInvoice: CreditNoteOriginalInvoice | undefined
     let originalInvoiceNumber: string | undefined
     if (invoice.credited_invoice_id) {
       const { data: original, error: originalError } = await supabase
         .from('invoices')
-        .select('id, invoice_number, external_invoice_number, status, journal_entry_id, paid_at, paid_amount, total')
+        .select('id, invoice_number, external_invoice_number, status, journal_entry_id, paid_at, paid_amount, total, currency, deduction_total, ore_rounding, is_self_billed')
         .eq('id', invoice.credited_invoice_id)
         .eq('company_id', companyId)
         .maybeSingle()
@@ -326,6 +334,23 @@ export const POST = withRouteContext(
       // (issue #1820).
       originalInvoiceNumber =
         original.invoice_number ?? original.external_invoice_number ?? undefined
+      const refused = creditDraftRefusal(originalInvoice, invoice as CreditNote, accountingMethod)
+      if (refused) {
+        return errorResponseFromCode(refused.code, opLog, {
+          requestId,
+          details: refused.details,
+          messageSv: refused.messageSv,
+          messageEn: refused.messageEn,
+        })
+      }
+      // The original can have been paid, or a payment reversed, while the
+      // draft lay unsent: the PDF below prints what the verifikat books.
+      try {
+        const current = await withCurrentOreRounding(supabase, companyId, invoice as Invoice, original, company as CompanySettings)
+        ;(invoice as Invoice).credited_ore_rounding = current.credited_ore_rounding
+      } catch (err) {
+        return errorResponse(err, opLog, { requestId })
+      }
     }
 
     // Preflight render: validate the PDF pipeline BEFORE consuming an F-series
@@ -426,12 +451,11 @@ export const POST = withRouteContext(
     const emailData = {
       invoice: renderableInvoice,
       customer,
-      company: company as CompanySettings,
+      ...(await resolveInvoiceEmailLook(company as CompanySettings, { supabase, companyId, invoice })),
       replyTo,
       // This send's own subject and message, if the user edited them; not
       // stored on the invoice (the delivery history keeps the sent email).
       overrides: { subject: bodyResult.data.email_subject, body: bodyResult.data.email_body },
-      logo: await resolveInvoiceEmailLogo(company as CompanySettings),
     }
 
     const filename = invoicePdfFilename({
@@ -493,7 +517,7 @@ export const POST = withRouteContext(
         creditNote: invoice as CreditNote,
         originalInvoice,
         entityType: await resolveCompanyEntityType(supabase, companyId!, (company as CompanySettings).entity_type),
-        accountingMethod: ((company as Record<string, unknown>).accounting_method || 'accrual') as AccountingMethod,
+        accountingMethod,
         deferInvoiceBooking: !!(company as CompanySettings).defer_invoice_booking,
         log: opLog,
       })

@@ -22,6 +22,8 @@ import {
   type DimensionAliasInput,
   type LineDimensions,
 } from '@/lib/bookkeeping/dimension-bag'
+import { dbError } from '@/lib/errors/db-error'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 // The parts without Zod, for the modules a page's first load reaches.
 export { DIM_COST_CENTER, DIM_PROJECT, mergeDimensionBags, normalizeLineDimensions } from '@/lib/bookkeeping/dimension-bag'
@@ -120,14 +122,7 @@ export async function validateEntryDimensions(
   lines: DimensionAliasInput[]
 ): Promise<void> {
   // 1. Union of normalized dimension maps across all lines.
-  const union = new Map<string, Set<string>>()
-  for (const line of lines) {
-    for (const [dimNo, code] of Object.entries(normalizeLineDimensions(line))) {
-      const codes = union.get(dimNo) ?? new Set<string>()
-      codes.add(code)
-      union.set(dimNo, codes)
-    }
-  }
+  const union = usedDimensions(lines)
   if (union.size === 0) return
 
   // 2. Toggle gate: fetched once. Missing row/column or a query error means
@@ -141,6 +136,59 @@ export async function validateEntryDimensions(
   const enabled = (settings as { dimensions_enabled?: boolean } | null)?.dimensions_enabled
   if (settingsError || !enabled) return
 
+  // 3. What the registry says of them: nothing when it could not be read (fail-open, see above).
+  const { issues } = await registryIssues(supabase, companyId, union)
+  if (issues.length > 0) {
+    throw new DimensionValidationError(issues)
+  }
+}
+
+/**
+ * The tags on an archived dimension or value, whatever the company's toggle
+ * says. An SIE import registers every other code of its file and turns the
+ * toggle on before it books, so these are all validateEntryDimensions can
+ * refuse of its entries. Asked this way a dry run gets the same answer before
+ * anything is registered (prepareSIEOpeningBalance). An opening balance can
+ * have thousands of codes, so what is archived is read, not each code. Throws
+ * when the registry cannot be read: the job tries the step again, and a dry
+ * run fails.
+ */
+export async function archivedDimensionIssues(
+  supabase: SupabaseClient,
+  companyId: string,
+  lines: DimensionAliasInput[]
+): Promise<DimensionValidationIssue[]> {
+  const union = usedDimensions(lines)
+  if (union.size === 0) return []
+  const { issues, error } = await registryIssues(supabase, companyId, union, { archivedOnly: true })
+  if (error) throw dbError(error, 'Failed to read the dimension registry')
+  return issues.filter(({ reason }) => reason === 'archived_dimension' || reason === 'archived_value')
+}
+
+/** The normalized dimensions the lines carry: SIE dimension number to its codes. */
+function usedDimensions(lines: DimensionAliasInput[]): Map<string, Set<string>> {
+  const union = new Map<string, Set<string>>()
+  for (const line of lines) {
+    for (const [dimNo, code] of Object.entries(normalizeLineDimensions(line))) {
+      const codes = union.get(dimNo) ?? new Set<string>()
+      codes.add(code)
+      union.set(dimNo, codes)
+    }
+  }
+  return union
+}
+
+/**
+ * What the registry refuses of the used dimensions: nothing, and the error,
+ * when it could not be read. `archivedOnly` reads the archived values alone,
+ * so every other code comes back as unknown.
+ */
+async function registryIssues(
+  supabase: SupabaseClient,
+  companyId: string,
+  union: Map<string, Set<string>>,
+  { archivedOnly = false } = {}
+): Promise<{ issues: DimensionValidationIssue[]; error: { message: string } | null }> {
   // 3a. Registry rows for every referenced dimension number: one query. The
   //     name rides along so every message names the actual dimension.
   const { data: dimRows, error: dimError } = await supabase
@@ -149,7 +197,7 @@ export async function validateEntryDimensions(
     .eq('company_id', companyId)
     .in('sie_dim_no', [...union.keys()].map(Number))
 
-  if (dimError) return
+  if (dimError) return { issues: [], error: dimError }
 
   const dimIdByNo = new Map<string, string>()
   const nameByNo = new Map<string, string>()
@@ -193,14 +241,16 @@ export async function validateEntryDimensions(
   //     that cannot cause a false pass.
   if (knownDimIds.length > 0) {
     const allCodes = [...new Set([...union.values()].flatMap((codes) => [...codes]))]
-    const { data: valueRows, error: valueError } = await supabase
+    const values = () => supabase
       .from('dimension_values')
       .select('dimension_id, code, is_active')
       .eq('company_id', companyId)
       .in('dimension_id', knownDimIds)
-      .in('code', allCodes)
+    const { data: valueRows, error: valueError } = archivedOnly
+      ? { data: await fetchAllRows(({ from, to }) => values().eq('is_active', false).order('id').range(from, to)), error: null }
+      : await values().in('code', allCodes)
 
-    if (valueError) return
+    if (valueError) return { issues: [], error: valueError }
 
     // NUL-escape-separated composite key: a NUL can never occur in a Postgres
     // text value, so (dimension_id, code) pairs stay unambiguous for any code.
@@ -227,7 +277,5 @@ export async function validateEntryDimensions(
     }
   }
 
-  if (issues.length > 0) {
-    throw new DimensionValidationError(issues)
-  }
+  return { issues, error: null }
 }

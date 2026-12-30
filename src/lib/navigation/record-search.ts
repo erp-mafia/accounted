@@ -63,9 +63,10 @@ const LISTED_VOUCHER_STATUSES = ['posted', 'reversed']
 const VOUCHER_SELECT =
   'id, voucher_series, voucher_number, entry_date, description, source_type, lines:journal_entry_lines(account_number, debit_amount, credit_amount)'
 
-const INVOICE_SELECT = 'id, invoice_number, invoice_date, total, currency, ore_rounding, customer:customers(name)'
+const INVOICE_SELECT =
+  'id, invoice_number, invoice_date, total, currency, ore_rounding, credited_ore_rounding, customer:customers(name)'
 const INVOICE_BY_CUSTOMER_SELECT =
-  'id, invoice_number, invoice_date, total, currency, ore_rounding, customer:customers!inner(name)'
+  'id, invoice_number, invoice_date, total, currency, ore_rounding, credited_ore_rounding, customer:customers!inner(name)'
 
 const SUPPLIER_INVOICE_SELECT =
   'id, supplier_invoice_number, fortnox_number, arrival_number, payment_reference, invoice_date, total, currency, ore_rounding, supplier:suppliers(name)'
@@ -89,6 +90,7 @@ interface InvoiceRow {
   total: number | string
   currency: string | null
   ore_rounding: boolean | null
+  credited_ore_rounding: number | null
   customer: { name: string | null } | null
 }
 
@@ -247,7 +249,7 @@ async function searchInvoices(
   ])
   return found.map((invoice) => {
     const shown = getDisplayTotal(
-      { total: Number(invoice.total), currency: invoice.currency ?? 'SEK', ore_rounding: invoice.ore_rounding },
+      { ...invoice, total: Number(invoice.total), currency: invoice.currency ?? 'SEK' },
       company,
     )
     return {

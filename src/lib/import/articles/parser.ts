@@ -258,7 +258,7 @@ export async function parseArticlesFile(
     notices.push(makeNotice('articles_housework_dropped', 'notice', { count: droppedHouseworkCount }))
   }
   if (droppedGoodsHouseworkCount > 0) {
-    warnings.push(`${droppedGoodsHouseworkCount} ${droppedGoodsHouseworkCount === 1 ? 'vara' : 'varor'} hade ett ROT/RUT-värde som ignorerades: ROT och RUT gäller bara arbetskostnad. Är artikeln arbete, ändra typen till tjänst och sätt arbetstyp.`)
+    warnings.push(`${droppedGoodsHouseworkCount} ${droppedGoodsHouseworkCount === 1 ? 'vara' : 'varor'} hade ett ROT/RUT-värde som hoppades över: ROT och RUT gäller bara arbetskostnad. Är artikeln arbete, ändra typen till tjänst och sätt arbetstyp.`)
     notices.push(makeNotice('articles_housework_on_goods_dropped', 'notice', { count: droppedGoodsHouseworkCount }))
   }
   if (droppedCurrencyCount > 0) {
@@ -266,10 +266,10 @@ export async function parseArticlesFile(
     notices.push(makeNotice('articles_currency_dropped', 'notice', { count: droppedCurrencyCount }))
   }
   if (rows.length === 0) {
-    warnings.push('Inga giltiga artiklar hittades. Kontrollera att namn-/benämningskolumnen är korrekt mappad.')
+    warnings.push('Inga giltiga artiklar hittades. Kontrollera att rätt kolumn är vald för namn eller benämning.')
     notices.push(
       makeNotice('legacy', 'notice', {
-        text: 'Inga giltiga artiklar hittades. Kontrollera att namn-/benämningskolumnen är korrekt mappad.',
+        text: 'Inga giltiga artiklar hittades. Kontrollera att rätt kolumn är vald för namn eller benämning.',
       })
     )
   }

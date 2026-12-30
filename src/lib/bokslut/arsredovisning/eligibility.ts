@@ -912,7 +912,7 @@ export function evaluateAnnualReportEligibility(
         ? issue(
             'AR-DIGITAL-FRAMEWORK',
             k3IxbrlEnabledFor(input.entityType, profile.company_id)
-              ? 'Accounted lämnar ännu inte in K3-årsredovisningar digitalt. iXBRL-dokumentet går att förhandsgranska och ladda ned, men direktinlämningen av K3 är inte öppnad.'
+              ? 'Accounted lämnar ännu inte in K3-årsredovisningar digitalt. iXBRL-dokumentet går att förhandsgranska och ladda ner, men direktinlämningen av K3 är inte öppnad.'
               : 'Accounted lämnar ännu inte in K3-årsredovisningar digitalt, och inget iXBRL-dokument skapas för K3-årsredovisningar än.',
             'Lämna in årsredovisningen till Bolagsverket på papper.',
           )

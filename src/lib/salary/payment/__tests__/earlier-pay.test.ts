@@ -665,6 +665,11 @@ describe('correctedSalariesToSettle', () => {
     const orders = [order('o-a', 'Anna', 'rejected')]
     for (const events of [[], [saidOf('emp-Bertil', 0, 'run-2')]]) expect(await settle(orders, { events, others: 'without a payment' })).toEqual(await settle(orders))
     expect((await settle(orders)).asked).toEqual(['run-2:emp-Anna'])
+    // Said to have got all of it: a payment of the correction to them that ended leaves nothing to pay.
+    expect(await settle(orders, { events: [saidOf('emp-Bertil', 31500, 'run-2')], others: 'without a payment' })).toEqual({
+      ...(await settle(orders)),
+      asked: ['run-2:emp-Anna', 'run-2:emp-Bertil'],
+    })
   })
 
   it('leaves out one with nothing left to pay, and keeps one with something left until it is paid', async () => {

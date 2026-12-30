@@ -106,7 +106,7 @@ export default function MoveTransactionCashAccountDialog({
                   className="h-4 w-4 shrink-0 accent-foreground"
                 />
                 <span className="min-w-0 flex-1 truncate">
-                  {account.name || `Bankkonto ${account.currency}`}
+                  {account.name || t('move_account_unnamed', { currency: account.currency })}
                 </span>
                 {isCurrent && (
                   <span className="shrink-0 text-xs text-muted-foreground">

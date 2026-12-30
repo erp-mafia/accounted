@@ -53,7 +53,7 @@ import {
 } from '@/lib/core/documents/document-service'
 import { downloadDocumentObject } from '@/lib/core/documents/storage-key'
 import { dbError } from '@/lib/errors/db-error'
-import { isPeriodLocked } from '@/lib/documents/underlag-import'
+import { isPeriodLocked, keyAfterStrikes, sameBytesOnVoucher } from '@/lib/documents/underlag-import'
 import { fillTypeFromClassification } from '@/lib/documents/locked-period'
 import { DocumentAlreadyLinkedError, type DocumentLinkHolder } from '@/lib/documents/link-holder'
 import { SPENT_ENTRY_STATUSES } from '@/lib/documents/inbox-item-state'
@@ -158,6 +158,22 @@ function isLookupMiss(error: { code?: string | null } | null): boolean {
   return !error || error.code === 'PGRST116' || error.code === '22P02'
 }
 
+/** The verifikat holding a document, read only to name it in a refusal: null when it cannot be found. */
+export async function readLinkHolder(
+  supabase: SupabaseClient,
+  companyId: string,
+  holderId: string,
+): Promise<DocumentLinkHolder | null> {
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('status, voucher_series, voucher_number')
+    .eq('id', holderId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (!isLookupMiss(error)) throw dbError(error, 'document link: holder lookup failed')
+  return data ? { journal_entry_id: holderId, ...(data as Omit<DocumentLinkHolder, 'journal_entry_id'>) } : null
+}
+
 /**
  * Every rule a link must pass, without writing anything: what a dry run, a
  * staging and the commit all ask first. Throws on a database failure.
@@ -215,17 +231,7 @@ export async function checkDocumentLink(
     document.journal_entry_line_id !== lineId
   if (!options.asCopy && (heldElsewhere || lineChange)) {
     const holderId = document.journal_entry_id as string
-    // Read only to name the holder: the refusal does not depend on it.
-    const { data: holderRow, error: holderError } = await supabase
-      .from('journal_entries')
-      .select('status, voucher_series, voucher_number')
-      .eq('id', holderId)
-      .eq('company_id', companyId)
-      .maybeSingle()
-    if (!isLookupMiss(holderError)) throw dbError(holderError, 'document link: holder lookup failed')
-    const holder = holderRow
-      ? { journal_entry_id: holderId, ...(holderRow as Omit<DocumentLinkHolder, 'journal_entry_id'>) }
-      : null
+    const holder = await readLinkHolder(supabase, companyId, holderId)
     return {
       ok: false,
       code: 'DOC_LINK_ALREADY_LINKED',
@@ -362,34 +368,17 @@ export async function linkDocumentCopyToVoucher(
   const source = await readCopySource(supabase, companyId, input.document_id)
   if (!source) return { ok: false, code: 'NOT_FOUND', details: { resource: 'document' } }
 
-  const { data: present, error: presentError } = await supabase
-    .from('document_attachments')
-    .select('*')
-    .eq('company_id', companyId)
-    .eq('journal_entry_id', input.journal_entry_id)
-    .eq('sha256_hash', source.sha256_hash)
-    .eq('is_current_version', true)
-    .limit(50)
-  if (presentError) throw dbError(presentError, 'document copy: target lookup failed')
-  const sameBytes = (present ?? []) as Array<DocumentAttachment & { link_struck_at?: string | null }>
   // A row of these bytes whose link was struck there is not the verifikat's
-  // underlag (lib/documents/strike-link.ts): only an unstruck one is reused.
-  const already = sameBytes.find((row) => !row.link_struck_at)
-  if (already) return { ok: true, document: already, source_document_id: source.id, target: check.target, reused: true }
-  // The copy's id is derived from its key, so a key a struck row already took
-  // would answer with that row: after a strike the key names the struck rows,
-  // and a retry still converges on one new copy.
-  const struckIds = sameBytes.filter((row) => row.link_struck_at).map((row) => row.id).sort()
-  const idempotencyKey = struckIds.length > 0
-    ? `document-copy:${source.id}:${input.journal_entry_id}:after:${struckIds.join(',')}`
-    : `document-copy:${source.id}:${input.journal_entry_id}`
+  // underlag: only an unstruck one is reused, and the copy's key names the rest.
+  const { live, struckIds } = await sameBytesOnVoucher(supabase, companyId, input.journal_entry_id, source.sha256_hash)
+  if (live) return { ok: true, document: live, source_document_id: source.id, target: check.target, reused: true }
 
   const document = await storeCopy(supabase, companyId, userId, source, {
     journal_entry_id: input.journal_entry_id,
     // A copy onto the verifikat the caller named.
     linkBasis: options.linkBasis ?? linkBasisColumns('user_confirmed'),
     ...(input.journal_entry_line_id ? { journal_entry_line_id: input.journal_entry_line_id } : {}),
-    idempotency_key: idempotencyKey,
+    idempotency_key: keyAfterStrikes(`document-copy:${source.id}:${input.journal_entry_id}`, struckIds),
   })
   return { ok: true, document, source_document_id: source.id, target: check.target, reused: false }
 }

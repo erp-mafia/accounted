@@ -44,6 +44,10 @@
  * is worse than none. Before the migration has run the insert is refused
  * (23514) and nothing is sent.
  *
+ * The mail's button starts that BankID login itself, in the company the mail
+ * is about, and the login comes back to where the declaration is sent
+ * (connectLink), so there is no page to look for the login on first.
+ *
  * One mail per person, company and due date: moms and AGI due the same day
  * are one mail. Most deadlines share a day, so a run stops starting
  * companies when its time budget is spent and the next run (the cron runs
@@ -71,6 +75,7 @@ import { resolveMemberEmails } from '@/lib/notifications/member-email'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
+import { vatReturnToSignHref } from '@/lib/vat/period-selection'
 import {
   DECLARATION_REMINDER_TEMPLATE,
   declarationReminderHtml,
@@ -98,6 +103,22 @@ const DECLARATION_OF_DEADLINE: Record<string, ReminderDeclaration> = {
 const PAGE_OF: Record<ReminderDeclaration, string> = {
   vat: '/reports/vat-declaration',
   agi: '/salary',
+}
+
+/** Where the BankID login to Skatteverket starts, as the app's own connect buttons start it (index.ts). */
+const LOGIN = '/api/extensions/ext/skatteverket/authorize'
+
+/**
+ * The link that opens the company and starts the login, for a mail about
+ * these deadlines. The login comes back to the moms due, on the period and
+ * the step it is sent from, as the moms page's own connect button does. With
+ * only the AGI due it comes back to the connection's page, which says whether
+ * the login worked; the salary pages do not.
+ */
+function connectLink(companyId: string, due: DueDeadline[]): string {
+  const vat = due.find((d) => DECLARATION_OF_DEADLINE[d.tax_deadline_type] === 'vat')
+  const back = !vat ? '/settings/skatteverket' : vat.tax_period ? vatReturnToSignHref(vat.tax_period) : PAGE_OF.vat
+  return openCompanyHref(companyId, `${LOGIN}?return_to=${encodeURIComponent(back)}`)
 }
 
 export interface DeclarationReminderResult {
@@ -314,20 +335,27 @@ async function remindCompany(
 
     for (const [dueDate, deadlines] of byDueDate) {
       const won: string[] = []
-      const declarations = new Set<ReminderDeclaration>()
+      const told: DueDeadline[] = []
       for (const deadline of deadlines) {
         const reference = deadlineReference(companyId, deadline)
         const claim = await claimReminder(supabase, companyId, userId, reference, daysBetweenIso(today, dueDate))
         if (claim === 'won') {
           won.push(reference)
-          declarations.add(DECLARATION_OF_DEADLINE[deadline.tax_deadline_type])
+          told.push(deadline)
         } else if (claim === 'refused') {
           result.claimRefused += 1
         }
       }
       if (won.length === 0) continue
 
-      const data = { companyName, dueDate, declarations: [...declarations], links, appName: sender.brand?.appName }
+      const data = {
+        companyName,
+        dueDate,
+        declarations: [...new Set(told.map((d) => DECLARATION_OF_DEADLINE[d.tax_deadline_type]))],
+        links,
+        connectUrl: `${baseUrl}${connectLink(companyId, told)}`,
+        appName: sender.brand?.appName,
+      }
       let sent: Awaited<ReturnType<EmailService['sendEmail']>>
       try {
         sent = await email.sendEmail({

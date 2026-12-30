@@ -215,7 +215,7 @@ describe.each(['customer', 'supplier'] as const)('%s side', (side) => {
     const payment = await voucher(side, 361.55, 'payment')
     const id = await document(side, { registration, paid: 12.5 })
     await paymentRow(side, id, 12.5, payment)
-    expect(await carried(side, id)).toEqual({ ok: false, reason: 'no_liability_left' })
+    expect(await carried(side, id)).toEqual({ ok: false, reason: 'no_liability_left', ledger_sek: 0 })
   })
 
   it('a ledger past the limit from the document is a rättelse of the debt, not a rate', async () => {
@@ -313,6 +313,175 @@ describe('the customer ledger', () => {
     })
     const id = await document('customer', { registration, remaining: 31.12 })
     expect(await carried('customer', id)).toEqual({ ok: true, sek: 300 })
+  })
+})
+
+// 799,80 + 199,95 moms = 999,75, asked for as 1 000: its verifikat put 1 000
+// on 1510 and 0,25 on 3740. Three of its ten hours are 239,94 + 59,99 = 299,93.
+describe('a customer invoice credited in part', () => {
+  let customer: string
+
+  beforeEach(async () => {
+    customer = randomUUID()
+    await getPool().query(
+      `INSERT INTO public.customers (id, user_id, company_id, name, customer_type, country) VALUES ($1, $2, $3, 'Kund AB', 'swedish_business', 'SE')`,
+      [customer, company.userId, company.companyId],
+    )
+  })
+
+  async function insertInvoice(row: Record<string, unknown>): Promise<string> {
+    const id = randomUUID()
+    seq += 1
+    const values: Record<string, unknown> = {
+      id,
+      user_id: company.userId,
+      company_id: company.companyId,
+      customer_id: customer,
+      invoice_number: `F-${seq}`,
+      invoice_date: '2026-06-01',
+      due_date: '2026-07-01',
+      status: 'sent',
+      currency: 'SEK',
+      vat_treatment: 'standard_25',
+      vat_rate: 25,
+      ...row,
+    }
+    const columns = Object.keys(values)
+    await getPool().query(
+      `INSERT INTO public.invoices (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')})`,
+      Object.values(values),
+    )
+    return id
+  }
+
+  async function rounded(row: Record<string, unknown> = {}): Promise<string> {
+    return insertInvoice({
+      subtotal: 799.8,
+      vat_amount: 199.95,
+      total: 999.75,
+      paid_amount: 0,
+      remaining_amount: 699.82,
+      journal_entry_id: await voucher('customer', 1000, 'registration'),
+      ...row,
+    })
+  }
+
+  /** Three hours of `original` credited, 299,93 off 1510 in a verifikat of its own. */
+  async function creditThreeHours(original: string, row: Record<string, unknown> = {}): Promise<string> {
+    return insertInvoice({
+      subtotal: -239.94,
+      vat_amount: -59.99,
+      total: -299.93,
+      credited_invoice_id: original,
+      creation_complete: true,
+      journal_entry_id: 'journal_entry_id' in row ? null : await voucher('customer', 299.93, 'payment'),
+      ...row,
+    })
+  }
+
+  async function sekPayment(documentId: string, amount: number, journalEntryId: string) {
+    await getPool().query(
+      `INSERT INTO public.invoice_payments (user_id, company_id, invoice_id, payment_date, amount, currency, journal_entry_id)
+       VALUES ($1, $2, $3, '2026-06-05', $4, 'SEK', $5)`,
+      [company.userId, company.companyId, documentId, amount, journalEntryId],
+    )
+  }
+
+  it('carries what the credit note left of the rounded 1 000: 700,07, not 699,82', async () => {
+    const id = await rounded()
+    await creditThreeHours(id)
+    expect(await carried('customer', id)).toEqual({ ok: true, sek: 700.07 })
+  })
+
+  it('two credit notes and a part payment: what all three left', async () => {
+    // 1 000 - 299,93 - 299,93 - 200.
+    const id = await rounded({ status: 'partially_paid', paid_amount: 200, remaining_amount: 199.89 })
+    await creditThreeHours(id)
+    await creditThreeHours(id)
+    await sekPayment(id, 200, await voucher('customer', 200, 'payment'))
+    expect(await carried('customer', id)).toEqual({ ok: true, sek: 200.14 })
+  })
+
+  it('an invoice without öre carries its exact rest', async () => {
+    const id = await rounded({
+      subtotal: 800,
+      vat_amount: 200,
+      total: 1000,
+      remaining_amount: 700.07,
+    })
+    await creditThreeHours(id)
+    expect(await carried('customer', id)).toEqual({ ok: true, sek: 700.07 })
+  })
+
+  it('a credit note says what it carries itself, below zero', async () => {
+    const id = await rounded()
+    const note = await creditThreeHours(id)
+    expect(await carried('customer', note)).toEqual({ ok: false, reason: 'no_liability_left', ledger_sek: -299.93 })
+  })
+
+  it('a credit paid back to the customer takes nothing off the invoice', async () => {
+    // Paid and refunded, then the payment stornoed: the invoice is open in full.
+    const id = await rounded({ remaining_amount: 999.75 })
+    const note = await creditThreeHours(id, { paid_amount: -299.93 })
+    await sekPayment(note, -299.93, await voucher('customer', 299.93, 'registration'))
+    expect(await carried('customer', note)).toEqual({ ok: false, reason: 'no_liability_left', ledger_sek: 0 })
+    expect(await carried('customer', id)).toEqual({ ok: true, sek: 1000 })
+  })
+
+  it('a credit note the open amount does not count yet is not counted here either', async () => {
+    // Its verifikat stands and its last step, which lowers remaining_amount, has not run.
+    const id = await rounded({ remaining_amount: 999.75 })
+    await creditThreeHours(id)
+    expect(await carried('customer', id)).toEqual({ ok: true, sek: 1000 })
+  })
+
+  it('a draft and a cancelled credit note take nothing', async () => {
+    const id = await rounded({ remaining_amount: 999.75 })
+    await creditThreeHours(id, { status: 'draft', creation_complete: false, journal_entry_id: null })
+    await creditThreeHours(id, { status: 'cancelled', journal_entry_id: null })
+    expect(await carried('customer', id)).toEqual({ ok: true, sek: 1000 })
+  })
+
+  it('a credit note whose own verifikat cannot be read makes the invoice unreadable, not 299,93 too high', async () => {
+    const id = await rounded()
+    const entry = await voucher('customer', 299.93, 'payment')
+    await creditThreeHours(id, { journal_entry_id: entry })
+    await reverse(entry, null)
+    expect(await carried('customer', id)).toEqual({ ok: false, reason: 'registration_voucher_not_live' })
+
+    const unbooked = await rounded()
+    await creditThreeHours(unbooked, { journal_entry_id: null })
+    expect(await carried('customer', unbooked)).toEqual({ ok: false, reason: 'no_registration_voucher' })
+  })
+
+  it('the credit note that takes the öre back leaves the exact rest', async () => {
+    // Seven hours, 699,82 and the 0,25, credited; the three before it undone again.
+    const id = await rounded({ remaining_amount: 299.93 })
+    await insertInvoice({
+      subtotal: -559.86,
+      vat_amount: -139.96,
+      total: -699.82,
+      credited_ore_rounding: -0.25,
+      credited_invoice_id: id,
+      creation_complete: true,
+      journal_entry_id: await voucher('customer', 700.07, 'payment'),
+    })
+    expect(await carried('customer', id)).toEqual({ ok: true, sek: 299.93 })
+  })
+
+  it('one credit note of an invoice takes its öre back, and a cancelled one gives it up', async () => {
+    const [id, other] = [await rounded(), await rounded()]
+    const taking = { credited_ore_rounding: -0.25 }
+    await creditThreeHours(id, { ...taking, status: 'cancelled', journal_entry_id: null })
+    await creditThreeHours(id, taking)
+    await expect(creditThreeHours(id, taking)).rejects.toMatchObject({
+      code: '23505',
+      constraint: 'idx_invoices_credited_ore_rounding_once',
+    })
+    // Holding 0 (the invoice printed no rounding) is holding it.
+    await expect(creditThreeHours(id, { credited_ore_rounding: 0 })).rejects.toMatchObject({ code: '23505' })
+    await creditThreeHours(id)
+    await creditThreeHours(other, taking)
   })
 })
 

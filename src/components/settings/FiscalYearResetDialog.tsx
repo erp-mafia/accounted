@@ -20,7 +20,7 @@ import { Label } from '@/components/ui/label'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatDate } from '@/lib/utils'
-import type { FiscalYearResetBlocker, FiscalYearResetEligibility } from '@/types'
+import type { FiscalYearResetBlocker, FiscalYearResetPreview } from '@/types'
 
 interface FiscalYearResetDialogProps {
   periodId: string
@@ -54,7 +54,7 @@ export function FiscalYearResetDialog({
   const errorLocale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const loadFailedMessage = t('fy_reset_load_failed')
-  const [eligibility, setEligibility] = useState<FiscalYearResetEligibility | null>(null)
+  const [eligibility, setEligibility] = useState<FiscalYearResetPreview | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isResetting, setIsResetting] = useState(false)
@@ -81,7 +81,7 @@ export function FiscalYearResetDialog({
           }
           return
         }
-        if (!cancelled) setEligibility(body.data as FiscalYearResetEligibility)
+        if (!cancelled) setEligibility(body.data as FiscalYearResetPreview)
       } catch (error) {
         if (!cancelled) {
           setLoadError(getUserErrorMessage(error, { locale: errorLocale, fallback: loadFailedMessage }))
@@ -242,10 +242,30 @@ export function FiscalYearResetDialog({
                     {eligibility.counts.documents_to_detach}
                   </dd>
                 </div>
+                {eligibility.expense_claims > 0 ? (
+                  <div className="flex items-center justify-between py-2 text-sm">
+                    <dt className="text-muted-foreground">{t('fy_reset_summary_expense_claims')}</dt>
+                    <dd className="tabular-nums font-medium">{eligibility.expense_claims}</dd>
+                  </div>
+                ) : null}
+                {eligibility.paid_out_claims > 0 ? (
+                  <div className="flex items-center justify-between py-2 text-sm">
+                    <dt className="text-muted-foreground">{t('fy_reset_summary_paid_out_claims')}</dt>
+                    <dd className="tabular-nums font-medium">{eligibility.paid_out_claims}</dd>
+                  </div>
+                ) : null}
               </dl>
               <p className="mt-2 text-xs text-muted-foreground">
                 {t('fy_reset_documents_note')}
               </p>
+              {eligibility.expense_claims > 0 ? (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {t('fy_reset_expense_claims_note')}
+                </p>
+              ) : null}
+              {eligibility.paid_out_claims > 0 ? (
+                <p className="mt-2 text-xs text-attn">{t('fy_reset_paid_out_claims_note')}</p>
+              ) : null}
               {eligibility.next_period?.has_opening_balances ? (
                 <p className="mt-2 text-xs text-muted-foreground">
                   {t('fy_reset_next_year_ib_note', { name: eligibility.next_period.name })}

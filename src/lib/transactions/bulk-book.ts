@@ -60,9 +60,11 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { z } from 'zod'
+import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
 import type { BulkBookSchema } from '@/lib/api/schemas'
 import type { Logger } from '@/lib/logger'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import type { BookingTemplateAmountMode, BookingTemplateLibraryLine, Transaction } from '@/types'
 import { applyTemplate, isPerLineTemplate, libraryLinesForCompanySkattekonto, templateLineLabel } from '@/lib/bookkeeping/template-library'
 import { chartAccountNamesLoader } from '@/lib/bookkeeping/chart-vat-treatments'
@@ -135,6 +137,17 @@ interface RpcErr {
   ok: false
   code: string
   details?: Record<string, unknown>
+}
+
+/**
+ * The RPC's own names for a link target that is missing or not posted, under
+ * the codes this door publishes: the dry run answers the same two with them.
+ * A code the error registry does not have reaches the caller as an internal
+ * error that says nothing.
+ */
+const RPC_CODE_AS_PUBLISHED: Readonly<Record<string, string>> = {
+  BULK_BOOK_JE_NOT_FOUND: 'BULK_BOOK_VOUCHER_NOT_FOUND',
+  BULK_BOOK_JE_NOT_POSTED: 'BULK_BOOK_VOUCHER_NOT_POSTED',
 }
 
 interface ComputedLine {
@@ -698,7 +711,8 @@ export async function bulkBookTransactions(
 
   const result = data as RpcOk | RpcErr | null
   if (!result || !result.ok) {
-    const code = (result as RpcErr | null)?.code ?? 'BULK_BOOK_RPC_FAILED'
+    const rpcCode = (result as RpcErr | null)?.code ?? 'BULK_BOOK_RPC_FAILED'
+    const code = RPC_CODE_AS_PUBLISHED[rpcCode] ?? rpcCode
     const details = (result as RpcErr | null)?.details
     if (code === 'VOUCHER_BANK_LEG_CONSUMED' && details) {
       // Other rows already hold the verifikat's bank leg (GitHub #3507): the
@@ -725,7 +739,6 @@ export async function bulkBookTransactions(
     ...(newEntryPayload ? [passed('chart'), passed('dimension_policy'), passed('period_lock')] : []),
   ]
   await recordDecisions(
-    supabase,
     suggestionSnapshot,
     body.tx_ids.map((txId) => ({
       transactionId: txId,
@@ -816,6 +829,7 @@ export async function bulkBookTransactions(
       tx_sum: result.tx_sum,
       docs_linked: result.docs_linked,
     },
+    ...([...duplicate.verdicts.values()].some((verdict) => verdict.kind === 'detection_failed') ? { warnings: [DUPLICATE_CHECK_FAILED_WARNING] } : {}),
   }
 }
 
@@ -1356,7 +1370,7 @@ export async function runBulkBookDuplicateGuard(
           unverified_reason: dismissed.unverified_reason,
           via: opts.via,
         },
-        actor: { type: 'user', id: userId },
+        actor: actingHistoryActor(userId),
         occurredAt: new Date(),
       })
     } catch (err) {

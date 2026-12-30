@@ -452,6 +452,53 @@ describe('the reads that name the company to Bolagsverket, for a company without
   })
 })
 
+describe("a call Bolagsverket's firewall stopped", () => {
+  const blocked = new BolagsverketApiError(
+    'Bolagsverkets brandvägg stoppade anropet. Vänta en stund och försök igen.',
+    200,
+    '<html><head><title>Request Rejected</title></head><body>Your support ID is: 1234567890</body></html>',
+  )
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it('answers a read 502 BOLAGSVERKET_CALL_BLOCKED, with the support ID in the log and not in the answer', async () => {
+    vi.spyOn(BolagsverketClient.prototype, 'getGrunduppgifter').mockRejectedValue(blocked)
+    const { supabase } = createTableMockSupabase({
+      extension_data: { data: null, error: null },
+      company_settings: { data: { org_number: '5560001111' }, error: null },
+      companies: { data: { org_number: '5560001111' }, error: null },
+    })
+    const ctx = makeCtx(supabase)
+
+    const res = await route('GET', '/grunduppgifter').handler(new Request('http://localhost/api/extensions/ext/bolagsverket/grunduppgifter'), ctx)
+    const { status, body } = await parseJsonResponse<ErrorEnvelope>(res as Response)
+
+    expect(status).toBe(502)
+    expect(body.error.code).toBe('BOLAGSVERKET_CALL_BLOCKED')
+    expect(body.error.message).toBe(getErrorEntry('BOLAGSVERKET_CALL_BLOCKED')!.message_sv)
+    expect(JSON.stringify(body)).not.toContain('1234567890')
+    expect(ctx.log.warn).toHaveBeenCalledWith(
+      'a call to Bolagsverket failed',
+      expect.objectContaining({ companyId: 'company-1', upstreamStatus: 200, upstreamBody: expect.stringContaining('1234567890') }),
+    )
+  })
+
+  it('answers a filing it stopped before the upload the same way', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { role: 'owner' } }, // write role
+      { data: null }, // extension_data environment setting
+    ])
+    vi.mocked(submitArsredovisning).mockRejectedValue(blocked)
+
+    const res = await route('POST', '/submissions').handler(makePost('/submissions'), makeCtx(supabase))
+    const { status, body } = await parseJsonResponse<ErrorEnvelope>(res as Response)
+
+    expect(status).toBe(502)
+    expect(body.error.code).toBe('BOLAGSVERKET_CALL_BLOCKED')
+  })
+})
+
 describe('POST /poll-events: the status refresh follows the filing even when the subscription failed', () => {
   const HOOK = 'http://localhost:3000/api/extensions/ext/bolagsverket/webhook'
   const handelse = {

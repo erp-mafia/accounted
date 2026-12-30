@@ -202,7 +202,6 @@ export async function loadNavGateContext(
     quotesEnabled: settings?.quotes_enabled ?? true,
     hasWebshop: navFlags.hasWebshop,
     hasMileage: (settings?.mileage_enabled ?? false) || navFlags.hasMileageTrips,
-    hasExpenseClaims: navFlags.hasExpenseClaims,
     hasPosSales: navFlags.hasPosSales,
     hasSpend: navFlags.hasSpend,
     ...navRollouts(companyId),

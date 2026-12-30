@@ -25,7 +25,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       .single()
 
     if (error || !run) {
-      return NextResponse.json({ error: 'Lönekörning hittades inte' }, { status: 404 })
+      return NextResponse.json({ error: 'Lönekörningen hittades inte' }, { status: 404 })
     }
 
     // These six reads only depend on `run` (already fetched) + companyId, so
@@ -157,14 +157,21 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       // Of failed, the emails that may have arrived all the same.
       unconfirmed: 0,
       skipped: 0,
+      // Whose payslip did not reach them: refused at the send, or bounced after it.
+      not_reached: [] as string[],
       last_sent_at: deliveries?.[0]?.sent_at ?? null,
     }
+    const nameById = new Map<string, string>(
+      (employees || []).map((row) => [row.employee_id, [row.employee?.first_name, row.employee?.last_name].filter(Boolean).join(' ')]),
+    )
     for (const latest of latestByEmployee.values()) {
       if (isPayslipSentStatus(latest.status)) deliveriesSummary.sent++
       else if (latest.status === 'skipped') deliveriesSummary.skipped++
       else {
         deliveriesSummary.failed++
+        const name = nameById.get(latest.employee_id)
         if (isUnconfirmedPayslipDelivery(latest)) deliveriesSummary.unconfirmed++
+        else if (name) deliveriesSummary.not_reached.push(name)
       }
     }
 
@@ -244,10 +251,10 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (!result.ok) {
       switch (result.code) {
         case 'SALARY_RUN_NOT_FOUND':
-          return NextResponse.json({ error: 'Lönekörning hittades inte' }, { status: 404 })
+          return NextResponse.json({ error: 'Lönekörningen hittades inte' }, { status: 404 })
         case 'DB_ERROR':
-          // A delete the database refuses on purpose (late days carried to
-          // the run, a payment file kept for seven years): a 409 with the
+          // A delete the database refuses on purpose (late days carried to the
+          // run, a payment file, a bank payment or an AGI kept): a 409 with the
           // registry's code and sentence, as the v1 DELETE answers, not a 500.
           if (foreignKeyRefusal(result.error)) {
             return errorResponse(result.error, log, { requestId, details: { salary_run_id: id } })
@@ -256,7 +263,7 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
         default:
           // Not a draft, or it left draft (or got a verifikat) after the check.
           return NextResponse.json(
-            { error: 'Bara utkast kan raderas. En bokförd lönekörning måste vändas (storno).' },
+            { error: 'Bara utkast kan raderas. En bokförd lönekörning måste återföras (storno).' },
             { status: 400 }
           )
       }

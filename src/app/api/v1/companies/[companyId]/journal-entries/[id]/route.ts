@@ -16,6 +16,7 @@ import { ok } from '@/lib/api/v1/response'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode } from '@/lib/api/v1/errors'
+import { SourceVoucherShape } from '@/lib/api/v1/source-voucher'
 import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { cancelDraftJournalEntry } from '@/lib/core/bookkeeping/journal-entry-edits'
 import { v1OperationHandler, v1OutcomeResponse } from '@/lib/operations/v1'
@@ -55,7 +56,7 @@ const JournalEntryDetail = z.object({
   voucher_number: z.number().int(),
   entry_date: z.string(),
   description: z.string(),
-  status: z.enum(['draft', 'posted', 'cancelled']),
+  status: z.enum(['draft', 'posted', 'reversed', 'cancelled']),
   source_type: z.string(),
   source_id: z.string().nullable(),
   notes: z.string().nullable(),
@@ -68,6 +69,7 @@ const JournalEntryDetail = z.object({
 })
 
 const JournalEntryRead = JournalEntryDetail.extend({
+  ...SourceVoucherShape,
   decision_receipts: z
     .array(DecisionReceiptSchema)
     .nullable()
@@ -171,7 +173,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
 
     const { data, error } = await ctx.supabase
       .from('journal_entries')
-      .select(`${JE_DETAIL_COLUMNS}, lines:journal_entry_lines(${JE_LINE_COLUMNS})`)
+      .select(`${JE_DETAIL_COLUMNS}, source_voucher_series, source_voucher_number, lines:journal_entry_lines(${JE_LINE_COLUMNS})`)
       .eq('company_id', ctx.companyId!)
       .eq('id', idParse.data)
       .maybeSingle()

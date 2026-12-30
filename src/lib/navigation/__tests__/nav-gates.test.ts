@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import type { NavGateFlags } from '@/components/dashboard/nav-v2'
+import { NAV_V2_COMPANY, type NavGateFlags } from '@/components/dashboard/nav-v2'
 import { NAV_V3_AREAS, areaItems, resolveNavPlace } from '@/components/dashboard/nav-v3'
 import { gateNavTree, passesNavGates, type NavGateContext } from '../nav-gates'
 
@@ -15,7 +15,6 @@ function ctx(overrides: Partial<NavGateContext> = {}): NavGateContext {
     quotesEnabled: true,
     hasWebshop: true,
     hasMileage: true,
-    hasExpenseClaims: true,
     hasPosSales: true,
     hasSpend: true,
     arkivEnabled: true,
@@ -40,7 +39,6 @@ describe('passesNavGates', () => {
     ['requiresQuotes', item({ requiresQuotes: true }), { quotesEnabled: false }],
     ['requiresWebshop', item({ requiresWebshop: true }), { hasWebshop: false }],
     ['requiresMileage', item({ requiresMileage: true }), { hasMileage: false }],
-    ['requiresExpenses', item({ requiresExpenses: true }), { hasExpenseClaims: false }],
     ['requiresPosSales', item({ requiresPosSales: true }), { hasPosSales: false }],
     ['requiresSpend', item({ requiresSpend: true }), { hasSpend: false }],
     ['requiresArkiv', item({ requiresArkiv: true }), { arkivEnabled: false }],
@@ -60,10 +58,15 @@ describe('passesNavGates', () => {
     expect(passesNavGates(flags, ctx(off))).toBe(false)
   })
 
-  it('shows Utlägg to an association before its first claim: members are invited from that page', () => {
-    const expenses = item({ requiresExpenses: true })
-    expect(passesNavGates(expenses, ctx({ entityType: 'ideell_forening', hasExpenseClaims: false }))).toBe(true)
-    expect(passesNavGates(expenses, ctx({ entityType: 'enskild_firma', hasExpenseClaims: false }))).toBe(false)
+  it.each([
+    ['v2', NAV_V2_COMPANY.flatMap((section) => section.sub ?? [])],
+    ['v3', NAV_V3_AREAS.flatMap((area) => areaItems(area))],
+  ])('shows Utlägg while its package is on, before the first claim, and hides it when switched off (%s)', (_shell, rows) => {
+    const expenses = rows.find((row) => row.href === '/expenses')!
+    for (const entityType of ['aktiebolag', 'enskild_firma', 'ideell_forening'] as const) {
+      expect(passesNavGates(expenses, ctx({ entityType })), entityType).toBe(true)
+    }
+    expect(passesNavGates(expenses, ctx({ surface: { hidden: ['expenses'], notForLegalForm: [] } }))).toBe(false)
   })
 
   it('a list of forms shows for every form in it', () => {

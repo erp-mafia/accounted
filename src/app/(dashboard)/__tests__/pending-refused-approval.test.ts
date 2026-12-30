@@ -51,7 +51,7 @@ describe('/pending, a refused approval', () => {
 
   it('asks the person to fix a refusal that kept the proposal, after the closed check and before the plain failure', () => {
     const closedAt = page.indexOf('if (refusal?.closed) return closeRefusedRow(op, refusal)')
-    const fixAt = page.indexOf('if (refusal && askToFixRefusal(op, refusal)) return')
+    const fixAt = page.indexOf('if (refusal && askToFixRefusal(op, refusal, expectedDuplicateJournalEntryId)) return')
     const throwAt = page.indexOf('if (!res.ok) throw', fixAt)
     expect(fixAt).toBeGreaterThan(closedAt)
     expect(throwAt).toBeGreaterThan(fixAt)
@@ -61,7 +61,7 @@ describe('/pending, a refused approval', () => {
     // The row is neither dropped nor refetched away: the proposal is pending.
     expect(ask).not.toContain('dropFromList')
     // One warnings dialog at a time: a second refusal waits behind the first.
-    expect(ask).toContain('const prompt = { op, warnings: warnings as VoucherWarning[] }')
+    expect(ask).toContain('const prompt = { op, warnings: warnings as VoucherWarning[], expectedDuplicateJournalEntryId }')
     expect(ask).toContain('setVoucherConfirms((prev) => [...prev.filter((waiting) => waiting.op.id !== op.id), prompt])')
     expect(ask).toContain('setFixNotes(')
   })
@@ -70,18 +70,28 @@ describe('/pending, a refused approval', () => {
     const dialog = page.slice(page.indexOf('<VoucherWarningsDialog'), page.indexOf('{/* Bulk commit confirmation dialog */}'))
     expect(dialog).toContain('onCancel={closeVoucherConfirm}')
     // Through the same queue as every other approval.
-    expect(dialog).toContain('void queueApproval(op, undefined, warnings.map((warning) => warning.code))')
+    expect(dialog).toContain('void queueApproval(op, expectedDuplicateJournalEntryId, warnings.map((warning) => warning.code))')
     expect(page).toContain('...(acknowledgedWarnings ? { acknowledged_warnings: acknowledgedWarnings } : {}),')
     // The only callers that pass codes are the confirms of the four dialogs:
     // the voucher warnings, a salary run's pay that may already have left, and
     // for a filing with Bolagsverket its terms and the warnings of its kontroll.
+    // The bank row's duplicate dialog passes on the codes confirmed before it.
     // (The lookbehind leaves out the function's own declaration.)
     expect(page.match(/(?<!function )queueApproval\([^()]*,[^()]*,/g)).toEqual([
-      'queueApproval(op, undefined,',
+      'queueApproval(duplicatePrompt.op, duplicatePrompt.candidate.journal_entry_id,',
+      'queueApproval(op, expectedDuplicateJournalEntryId,',
       'queueApproval(op, undefined,',
       'queueApproval(prompt.op, undefined,',
       'queueApproval(prompt.op, undefined,',
     ])
+  })
+
+  it("keeps in each dialog what the person answered in the other, so a bank row's two questions never ask in turns", () => {
+    // The duplicate question, asked after the warnings were confirmed.
+    expect(page).toContain('setDuplicatePrompts((prev) => [...prev.filter((prompt) => prompt.op.id !== op.id), { op, candidate, acknowledgedWarnings }])')
+    expect(page).toContain('void queueApproval(duplicatePrompt.op, duplicatePrompt.candidate.journal_entry_id, duplicatePrompt.acknowledgedWarnings)')
+    // The warnings, asked after "Bokför ändå" there.
+    expect(page).toContain('const { op, warnings, expectedDuplicateJournalEntryId } = voucherConfirm')
   })
 
   it('asks the person filing with Bolagsverket, never the agent, to accept its terms and to read the warnings of its kontroll', () => {

@@ -179,14 +179,14 @@ export default function BankTransactionPicker({
                         {formatCurrency(tx.amount, tx.currency)}
                       </p>
                       {isExact ? (
-                        <p className="text-xs text-success">Belopp matchar</p>
+                        <p className="text-xs text-success">{t('picker_amount_matches')}</p>
                       ) : diff != null && targetAmount > 0 ? (
                         <p className="text-xs text-muted-foreground">
                           Diff {formatCurrency(diff, tx.currency)}
                         </p>
                       ) : !sameCurrency ? (
                         <p className="text-xs text-muted-foreground">
-                          Annan valuta
+                          {t('picker_other_currency')}
                         </p>
                       ) : null}
                     </div>

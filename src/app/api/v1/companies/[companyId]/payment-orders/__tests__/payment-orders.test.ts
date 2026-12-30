@@ -352,6 +352,24 @@ describe('POST /payment-orders (prepare)', () => {
     expect(c.calls.some((call) => call.table === 'rpc:create_payment_orders')).toBe(false)
   })
 
+  it('says in the dry run which open bank transaction an invoice looks paid by already, and prepares the payment all the same', async () => {
+    const paidAlready = {
+      cash_accounts: [{ data: ACCOUNT_ROW, error: null }, { data: [], error: null }],
+      supplier_invoices: { data: [{ ...INVOICE_ROW, invoice_date: '2026-09-28', total: 737.5, payments: [] }], error: null },
+      transactions: { data: [{ id: 'tx-1', date: '2026-10-08', amount: -737.5, currency: 'SEK', description: 'INTERNET BET 1', is_ignored: false }], error: null },
+      open_bank_rows: { data: [{ id: 'tx-1' }], error: null },
+      'rpc:create_payment_orders': { data: { ok: true, orders: [orderRow({ supplier_invoice: undefined })] }, error: null },
+    }
+    client(paidAlready)
+    const body = await (await post({ supplier_invoice_ids: [INVOICE_A], cash_account_id: ACCOUNT_ID }, '?dry_run=true')).json()
+    expect(body.data.preview.lines).toEqual([
+      expect.objectContaining({ supplier_invoice_id: INVOICE_A, looks_paid: [{ code: 'unmatched_bank_row', transaction_id: 'tx-1', date: '2026-10-08', text: 'INTERNET BET 1' }] }),
+    ])
+
+    client(paidAlready)
+    expect((await post({ supplier_invoice_ids: [INVOICE_A], cash_account_id: ACCOUNT_ID })).status).toBe(201)
+  })
+
   it('201 with the drafts, what was skipped, and where a person signs', async () => {
     client({ 'rpc:create_payment_orders': { data: { ok: true, orders: [orderRow({ supplier_invoice: undefined })] }, error: null } })
     const res = await post({ supplier_invoice_ids: [INVOICE_A, '22222222-2222-4222-8222-222222222222'], cash_account_id: ACCOUNT_ID })

@@ -735,7 +735,7 @@ export default function BankingSettingsPanel() {
               error: data.error,
               connectionId,
             })
-            throw new Error(getErrorMessage(data, { fallback: 'Disconnect failed' }))
+            throw new Error(getErrorMessage(data, { fallback: t('disconnect_failed') }))
           }
 
           toast(

@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
+  correctedChainOf,
   correctedOriginalOf,
   correctedVouchersOf,
   correctionChainDepth,
+  correctionsOf,
   CORRECTION_CHAIN_GUARD_DEPTH,
   liveEntryOf,
   MAX_CHAIN_WALK,
@@ -235,6 +237,84 @@ describe('correctedOriginalOf', () => {
     const supabase = makeClient()
     expect(await correctedOriginalOf(supabase as never, 'company-1', { id: 'start', correction_of_id: 'e0' })).toBeNull()
     expect(fetchedIds).toHaveLength(MAX_CHAIN_WALK)
+  })
+})
+
+describe('correctedChainOf', () => {
+  // Oldest last, as the walk reads them: the status each corrected verifikat
+  // has. 'posted' is one behind a lock, which the rättelse left as it was.
+  it.each([
+    ['an open month', ['reversed'], 'c'],
+    ['a locked month', ['posted'], 'v1'],
+    ['a locked month, then corrected again', ['reversed', 'posted'], 'v2'],
+    ['an open month, then corrected again behind a lock', ['posted', 'reversed'], 'v1'],
+    ['a locked month, twice', ['posted', 'posted'], 'v2'],
+    ['an open month, twice', ['reversed', 'reversed'], 'c'],
+  ])('names the verifikat the records are on: %s', async (_, statuses, holder) => {
+    results = statuses.map((status, i) => {
+      const last = i === statuses.length - 1
+      const answer = sourced(`v${i + 1}`, last ? {} : { correction_of_id: `v${i + 2}` }, {
+        source_type: last ? 'invoice_paid' : 'correction', source_id: last ? 'inv-1' : null,
+      })
+      return { ...answer, data: { ...answer.data, status } }
+    })
+    expect(await correctedChainOf(makeClient() as never, 'company-1', { id: 'c', correction_of_id: 'v1' })).toEqual({
+      original: { id: `v${statuses.length}`, source_type: 'invoice_paid', source_id: 'inv-1' },
+      recordsEntryId: holder,
+    })
+  })
+
+  it('answers null for a chain it cannot follow, and throws when a read fails', async () => {
+    results = [{ data: null, error: { message: 'no rows', code: 'PGRST116' } }]
+    expect(await correctedChainOf(makeClient() as never, 'company-1', { id: 'c', correction_of_id: 'gone' })).toBeNull()
+    results = [{ data: null, error: { message: 'timeout', code: '57014' } }]
+    await expect(correctedChainOf(makeClient() as never, 'company-1', { id: 'c', correction_of_id: 'v1' })).rejects.toThrow('timeout')
+  })
+})
+
+describe('correctionsOf', () => {
+  /** The books as [verifikat, the one it corrects], and every list of ids that was asked about. */
+  function books(...rows: Array<[id: string, corrects: string]>) {
+    const asked: string[][] = []
+    const chain: Record<string, unknown> = {}
+    for (const method of ['select', 'eq']) chain[method] = () => chain
+    let answer: unknown
+    chain.in = (column: string, values: string[]) => {
+      if (column === 'correction_of_id') {
+        asked.push(values)
+        answer = { data: rows.filter(([, corrects]) => values.includes(corrects)).map(([id, correction_of_id]) => ({ id, correction_of_id })), error: null }
+      }
+      return chain
+    }
+    chain.then = (resolve: (value: unknown) => unknown) => Promise.resolve(answer).then(resolve)
+    return { supabase: { from: () => chain } as never, asked }
+  }
+  const reversed = (id: string) => ({ id, status: 'reversed' })
+
+  it('answers each voucher with what corrects it, corrections of corrections included, one read per generation', async () => {
+    const { supabase, asked } = books(['b', 'a'], ['c', 'b'], ['y', 'x'], ['z', 'posted'])
+    expect([...await correctionsOf(supabase, 'company-1', [reversed('a'), { id: 'posted', status: 'posted' }, reversed('x'), reversed('alone')])])
+      .toEqual([['a', ['b', 'c']], ['x', ['y']]])
+    expect(asked).toEqual([['a', 'x', 'alone'], ['b', 'y'], ['c']])
+  })
+
+  it('reads nothing when none is reversed', async () => {
+    const { supabase, asked } = books(['b', 'a'])
+    expect((await correctionsOf(supabase, 'company-1', [{ id: 'a', status: 'posted' }, { id: 'c' }])).size).toBe(0)
+    expect(asked).toEqual([])
+  })
+
+  it('ends on a cycle, and follows a chain to its end however long it is', async () => {
+    expect([...await correctionsOf(books(['b', 'a'], ['a', 'b']).supabase, 'company-1', [reversed('a')])]).toEqual([['a', ['b']]])
+    const generations = MAX_CHAIN_WALK + 5
+    const long = books(...Array.from({ length: generations }, (_, i): [string, string] => [`e${i + 1}`, `e${i}`]))
+    expect((await correctionsOf(long.supabase, 'company-1', [reversed('e0')])).get('e0')).toHaveLength(generations)
+  })
+
+  it('throws when a read fails: the underlag of a correction is not taken as missing on a guess', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ error: { message: 'timeout', code: '57014' } })
+    await expect(correctionsOf(supabase as never, 'company-1', [reversed('a')])).rejects.toThrow('timeout')
   })
 })
 

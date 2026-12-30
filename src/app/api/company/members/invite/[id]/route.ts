@@ -90,7 +90,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (multiUserAccess.state === 'frozen') {
       return NextResponse.json(
         {
-          error: 'Bjud in fler personer med betald plan.',
+          error: 'Med en betald plan kan du bjuda in fler personer.',
           error_en: 'Invite more people with a paid plan.',
           capability_blocked: true,
           capability: CAPABILITY.multi_user,
@@ -221,7 +221,7 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
     const { invitation } = loaded
 
     if (invitation.status !== 'pending') {
-      return NextResponse.json({ error: 'Inbjudan är inte väntande.' }, { status: 400 })
+      return NextResponse.json({ error: 'Inbjudan väntar inte längre på svar.' }, { status: 400 })
     }
 
     // Revoke the invitation

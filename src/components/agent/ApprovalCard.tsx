@@ -30,6 +30,7 @@ import { useProposalTitle } from '@/components/pending-operations/proposal-title
 import { operationTypeFromToolName } from '@/lib/pending-operations/tool-name'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import { approvesInCard, PersonApprovalElsewhere } from './person-approval-elsewhere'
+import { RefusedInChat } from './refused-in-chat'
 import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
 
 // Inline approval card for an agent-staged pending_operation.
@@ -140,6 +141,7 @@ export default function ApprovalCard({
   const accountNames = useAccountNamesSource()
   const [state, setState] = useState<State>('pending')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [refusalCode, setRefusalCode] = useState<string | null>(null)
   const [confirmText, setConfirmText] = useState('')
   // Reject-with-reason form (mirrors the reject dialog in Att godkänna). Clicking "Avvisa"
   // opens it; the category is required, the note optional. The rejection is
@@ -180,6 +182,7 @@ export default function ApprovalCard({
   async function handleCommit() {
     setState('committing')
     setErrorMessage(null)
+    setRefusalCode(null)
     setAccountsToActivate(null)
     try {
       const res = await fetch(`/api/pending-operations/${operationId}/commit`, {
@@ -209,6 +212,7 @@ export default function ApprovalCard({
         // own Swedish reason.
         setState('error')
         setErrorMessage(getUserErrorMessage(body, { statusCode: res.status }))
+        setRefusalCode(structured?.code ?? null)
         return
       }
       // Best-effort deep-link to the created artifact in the success state.
@@ -254,6 +258,7 @@ export default function ApprovalCard({
     if (!rejectCategory) return
     setState('rejecting')
     setErrorMessage(null)
+    setRefusalCode(null)
     const categoryLabel = t(rejectionCategoryKey(rejectCategory))
     const reason = rejectReason.trim()
     const body = {
@@ -439,7 +444,7 @@ export default function ApprovalCard({
         </div>
       )}
 
-      {errorMessage && <p className="text-xs text-destructive">{errorMessage}</p>}
+      {errorMessage && <RefusedInChat message={errorMessage} code={refusalCode} operationId={operationId} />}
 
       {showRejectForm ? (
         <div className="space-y-2 rounded-lg px-3 py-2 bg-control shadow-raised">

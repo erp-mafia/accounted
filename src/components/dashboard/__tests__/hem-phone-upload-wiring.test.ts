@@ -49,7 +49,7 @@ describe('the button on Hem', () => {
   })
 
   it('leaves the bar to the view primary from md up, without a gap beside the upload on a phone', () => {
-    expect(page).toContain('<div id={HEM_ACTION_SLOT_ID} className="hidden items-center justify-end md:flex" />')
+    expect(page).toContain('<div id={HEM_ACTION_SLOT_ID} className="hidden items-center justify-end gap-2 md:flex" />')
     // The slot holds only the desktop primary; a phone-visible one there would now be hidden.
     const views = read('src/components/dashboard/att-gora-views.tsx')
     expect(views.match(/<TopBarAction>/g)).toHaveLength(1)

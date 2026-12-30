@@ -123,6 +123,18 @@ describe('month ends', () => {
 })
 
 describe('executeMonthlyCurrencyRevaluation', () => {
+  it('books nothing for a month end that is not over', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-30T17:00:00Z') })
+    try {
+      await expect(
+        executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1'),
+      ).rejects.toMatchObject({ code: 'FX_REVALUATION_DAY_NOT_OVER', firstDay: '2026-07-01' })
+      expect(draft).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('drafts the revaluation and its återföring of the next day, and posts both in one call', async () => {
     const result = await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1')
 

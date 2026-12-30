@@ -10,6 +10,7 @@ import { waitForSIEJob } from '@/lib/import/sie-job-client'
 import { Theater, type TheaterLine, type TheaterModelInput } from '../ui/Theater'
 import type { TheaterApi } from '../engines/theater-engine'
 import { jobProgress, type JobPhase } from '../lib/job-progress'
+import { importRemarks } from '@/lib/onboarding-books/import-remarks'
 import type { BooksCtx } from '../context'
 import { Button } from '@/components/ui/button'
 
@@ -79,6 +80,7 @@ export function ResumeStep({ ctx, importId }: { ctx: BooksCtx; importId: string 
         api.pulse()
         api.settle()
         void invalidateReferenceData(['ref:accounts', 'ref:fiscal-periods'])
+        dispatch({ type: 'IMPORT_REMARKS', remarks: importRemarks(result) })
         // The file's own account list is gone with the reload: every account
         // in the chart is a candidate for the momskod check instead.
         dispatch({ type: 'IMPORTED', accounts: accounts.map((a) => a.account_number) })

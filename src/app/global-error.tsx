@@ -78,9 +78,9 @@ export default function GlobalError({
                   href={`mailto:${SUPPORT_EMAIL}?subject=Oväntat fel`}
                   className="font-medium text-strong underline decoration-foreground/25 underline-offset-[3px] hover:decoration-foreground/60"
                 >
-                  kontakta support
+                  kontakta supporten
                 </a>{" "}
-                om problemet kvarstår.
+                om felet kvarstår.
               </p>
               <button
                 onClick={() => window.location.reload()}

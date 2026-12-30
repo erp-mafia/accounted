@@ -131,6 +131,14 @@ describe('placeMailboxDocument', () => {
     expect(generateStructured).not.toHaveBeenCalled()
   })
 
+  it('numberOnly: places on the buyer number, and asks no model where the number decides nothing', async () => {
+    const numbered = setup(item({}, { buyer: { name: 'Holdingbolaget AB', orgNumber: '559012-3450' } }))
+    expect(await placeMailboxDocument(numbered, RECEIVING, ITEM, log, { numberOnly: true })).toMatchObject({ kind: 'other_company', companyId: OTHER, basis: 'number' })
+    vi.mocked(readKnownCards).mockImplementation(async (_s, companyId) => new Set(companyId === OTHER ? ['4242'] : []))
+    expect(await placeMailboxDocument(setup(item()), RECEIVING, ITEM, log, { numberOnly: true })).toBeNull()
+    expect(generateStructured).not.toHaveBeenCalled()
+  })
+
   it('asks the model when nothing certain says, and places what it names as the other company there', async () => {
     vi.mocked(readKnownCards).mockImplementation(async (_s, companyId) => new Set(companyId === OTHER ? ['4242'] : []))
     vi.mocked(bookedSuppliers).mockImplementation(async (_s, companyId) => (companyId === OTHER ? ['Påhittade Annonser Ltd'] : []))

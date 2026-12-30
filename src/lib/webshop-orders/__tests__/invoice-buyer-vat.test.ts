@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { orderBuyerVatNumber, orderEuGoodsDestination, orderInvoiceDeliveryCountry } from '../invoice-buyer-vat'
+import { orderBuyerVatNumber, orderEuGoodsDestination, orderInvoiceDeliveryCountry, orderVatNumberForCard } from '../invoice-buyer-vat'
 import { EU_GOODS_SUPPLY_NOTICE, resolveInvoiceVatRules } from '@/lib/invoices/vat-rules'
 import { getRevenueAccount } from '@/lib/bookkeeping/invoice-accounts'
 import type { WebshopOrder } from '@/types'
@@ -72,6 +72,27 @@ describe('orderBuyerVatNumber', () => {
     expect(orderBuyerVatNumber(wooOrder({ ...swedishVat, total_tax: 0 }), 'eu_business', 'DE')).toBeNull()
     // No VAT on goods kept in Sweden.
     expect(orderBuyerVatNumber(wooOrder({ customer_country: 'SE' }), 'eu_business', 'DE')).toBeNull()
+  })
+})
+
+describe('orderVatNumberForCard', () => {
+  const order = (overrides: Partial<OrderFields> = {}) => ({
+    ...wooOrder(overrides), customer_company: 'Beispiel GmbH' as string | null, customer_address_country: 'DE' as string | null,
+  })
+
+  it("is the checkout's number for a company in the number's country, by the card or by the order", () => {
+    expect(orderVatNumberForCard(order())).toBe('DE123456789')
+    expect(orderVatNumberForCard(order(), 'DE')).toBe('DE123456789')
+    expect(orderVatNumberForCard(order(), 'AT')).toBeNull()
+    expect(orderVatNumberForCard({ ...order(), customer_address_country: 'AT' })).toBeNull()
+  })
+
+  it('is null without a company on the order, for goods that stay in Sweden, when nothing ships, and where the store charged Swedish VAT', () => {
+    expect(orderVatNumberForCard({ ...order(), customer_company: ' ' })).toBeNull()
+    expect(orderVatNumberForCard(order({ ...swedishVat, customer_country: 'SE' }))).toBeNull()
+    expect(orderVatNumberForCard({ ...order(), ships_nothing: true })).toBeNull()
+    expect(orderVatNumberForCard(order(swedishVat))).toBeNull()
+    expect(orderVatNumberForCard(order({ customer_vat_number: null }))).toBeNull()
   })
 })
 

@@ -21,7 +21,7 @@ type ReplyToSettings = {
  * The Reply-To for customer-facing invoice mail (invoice, reminder, payment
  * confirmation). The configured reply address wins, then the company email,
  * then the address of the user who triggered the send. Every email ends with
- * "Svara direkt på detta mejl"; the templates drop that line when this
+ * "Svara direkt på det här mejlet"; the templates drop that line when this
  * returns undefined (a cron send for a company with no address at all), so
  * the customer is never told to reply into the platform noreply sender.
  */
@@ -117,6 +117,61 @@ export function resolveInvoiceEmailRecipients(
   )
 
   return { to, cc, bcc }
+}
+
+/** The fixed copies of invoice email, as company_settings and the customer row hold them. */
+export interface InvoiceEmailCopies {
+  invoice_email_cc_addresses?: readonly string[] | null
+  invoice_email_bcc_addresses?: readonly string[] | null
+}
+
+/**
+ * Who an email about an invoice goes to when nothing is added for that one
+ * send: the customer, with the company's and the customer's fixed copies. The
+ * copy of an invoice, its payment confirmation and its reminder are sent to
+ * these, and the check of their domains (lib/email/recipient-domain.ts) asks
+ * about the same ones.
+ */
+export function fixedInvoiceEmailRecipients(
+  company: InvoiceEmailCopies | null | undefined,
+  customer: InvoiceEmailCopies & { email?: string | null },
+): ResolvedInvoiceEmailRecipients {
+  return resolveInvoiceEmailRecipients({
+    to: customer.email ?? '',
+    configuredCc: company?.invoice_email_cc_addresses,
+    configuredBcc: company?.invoice_email_bcc_addresses,
+    customerCc: customer.invoice_email_cc_addresses,
+    customerBcc: customer.invoice_email_bcc_addresses,
+  })
+}
+
+/** The recipients a person may be told about: a blind copy only the owner and administrators, who set them. */
+export function recipientsShownTo(role: string | null | undefined, recipients: ResolvedInvoiceEmailRecipients): string[] {
+  const seesBlindCopies = role === 'owner' || role === 'admin'
+  return [...recipients.to, ...recipients.cc, ...(seesBlindCopies ? recipients.bcc : [])]
+}
+
+/** The domains of `addresses` as they are written, lower case and each once; what is no address has none. */
+export function emailDomainsOf(addresses: readonly string[]): string[] {
+  const domains = new Set<string>()
+  for (const address of addresses) {
+    const trimmed = address.trim()
+    if (EMAIL_PATTERN.test(trimmed)) domains.add(trimmed.slice(trimmed.lastIndexOf('@') + 1).toLowerCase())
+  }
+  return [...domains]
+}
+
+/**
+ * The domains an email about an invoice goes to (fixedInvoiceEmailRecipients),
+ * as a person with `role` may see them: what a page that sends several asks
+ * the domain check about.
+ */
+export function mailDomainsShownTo(
+  role: string | null | undefined,
+  company: InvoiceEmailCopies | null | undefined,
+  customer: InvoiceEmailCopies & { email?: string | null },
+): string[] {
+  return emailDomainsOf(recipientsShownTo(role, fixedInvoiceEmailRecipients(company, customer)))
 }
 
 /**

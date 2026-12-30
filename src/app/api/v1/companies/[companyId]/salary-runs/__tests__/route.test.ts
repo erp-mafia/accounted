@@ -920,19 +920,37 @@ describe('DELETE /api/v1/companies/:companyId/salary-runs/:id', () => {
     expect(res.status).toBe(404)
   })
 
-  it('tells an API client why a draft with a payment file cannot be deleted, and what to do instead (#2831)', async () => {
+  it.each([
+    {
+      // Kept seven years.
+      held: 'a payment file',
+      constraint: 'salary_payment_files_salary_run_id_fkey',
+      table: 'salary_payment_files',
+      register: 'payment_file',
+      code: 'SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE',
+      en: /payment file was generated/,
+    },
+    {
+      // Cancelled when the run was taken back to draft, and kept.
+      held: 'a bank payment',
+      constraint: 'fk_payment_orders_salary_run',
+      table: 'payment_orders',
+      register: 'bank_payment',
+      code: 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT',
+      en: /bank payment was created/,
+    },
+  ])('tells an API client why a draft with $held cannot be deleted, and what to do instead (#2831)', async ({ constraint, table, register, code, en }) => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
         salary_runs: [
           { data: { id: RUN_ID, status: 'draft' }, error: null },
-          // The payment file (kept seven years) still points at the run.
+          // What the run is held by still points at it.
           {
             error: {
               code: '23503',
-              message:
-                'update or delete on table "salary_runs" violates foreign key constraint "salary_payment_files_salary_run_id_fkey" on table "salary_payment_files"',
-              details: `Key (id)=(${RUN_ID}) is still referenced from table "salary_payment_files".`,
+              message: `update or delete on table "salary_runs" violates foreign key constraint "${constraint}" on table "${table}"`,
+              details: `Key (id)=(${RUN_ID}) is still referenced from table "${table}".`,
               hint: null,
             },
             count: null,
@@ -951,11 +969,11 @@ describe('DELETE /api/v1/companies/:companyId/salary-runs/:id', () => {
 
     expect(res.status).toBe(409)
     const body = await res.json()
-    expect(body.error.code).toBe('SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE')
-    expect(body.error.message_en).toMatch(/payment file was generated/)
+    expect(body.error.code).toBe(code)
+    expect(body.error.message_en).toMatch(en)
     expect(body.error.message_en).not.toMatch(/violates foreign key/)
     expect(body.error.recovery_hint).toMatch(/Edit the draft run instead/)
-    expect(body.error.details).toMatchObject({ referenced_by: 'salary_payment_files', register: 'payment_file' })
+    expect(body.error.details).toMatchObject({ referenced_by: table, register })
   })
 
   it('refuses to delete a draft that already has journal-entry foreign keys set (BFL 5 kap)', async () => {

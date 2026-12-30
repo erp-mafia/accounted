@@ -40,14 +40,14 @@ const DISABLED: SkvActionFailure = {
   ok: false,
   code: 'EXTENSION_DISABLED',
   http_status: 503,
-  error: 'Skatteverket-integrationen är inte aktiverad i denna miljö.',
+  error: 'Kopplingen till Skatteverket är inte aktiverad i den här installationen.',
 }
 
 const CAPABILITY_BLOCKED: SkvActionFailure = {
   ok: false,
   code: 'SKATTEVERKET_CAPABILITY_BLOCKED',
   http_status: 403,
-  error: 'Den här funktionen kräver en betald prenumeration. Uppgradera för att fortsätta använda externa tjänster.',
+  error: 'Den här funktionen kräver en betald prenumeration. Uppgradera för att fortsätta använda den.',
 }
 
 function sandboxBlocked(): SkvActionFailure {
@@ -57,7 +57,7 @@ function sandboxBlocked(): SkvActionFailure {
 
 /** Same sentences the extension's read routes answer (readAuthFailureResponse in index.ts). */
 const NEEDS_RECONSENT_SV =
-  'Anslutningen mot Skatteverket har gått ut. Skatteverkets inloggning räcker i ungefär tio timmar, så detta är normalt. Anslut igen med BankID.'
+  'Anslutningen till Skatteverket har gått ut. Skatteverkets inloggning räcker i ungefär tio timmar, så det här är normalt. Anslut igen med BankID.'
 const NOT_CONNECTED_SV = 'Inte ansluten till Skatteverket.'
 
 async function gate(supabase: SupabaseClient, companyId: string): Promise<SkvActionFailure | null> {

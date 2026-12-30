@@ -74,6 +74,29 @@ function render(connectionStatus: ConnectionStatus | null, locale: 'sv' | 'en' =
 const fetchDocuments = sv.extensions.ext_arcim_documents_fetch_action
 const connectAnother = 'Anslut ytterligare system'
 
+// The line said that all 50 were on their verifikat; 46 were on their invoice only.
+describe('ProviderStep, a finished run whose invoice copies are on no verifikat', () => {
+  const run = {
+    provider: 'visma', startedAt: '2026-10-22T08:53:31Z', updatedAt: '2026-10-22T09:20:11Z',
+    complete: true, total: 50, scanned: 50, linked: 50, skipped: 0, unmatched: 0, failed: 0, locked: 0,
+    lockedPeriods: [], unmatchedSamples: [], unreachableSources: [], nextCursor: null, stalled: false,
+  }
+  const page = (invoiceOnly: number, locale?: 'en') =>
+    render({ ...status(true, [{ ...FORTNOX_CONSENT, provider: 'visma' }]), latestDocumentImport: { ...run, invoiceOnly } }, locale)
+      .replace(/<!-- -->/g, '')
+
+  it('counts only those on a verifikat, and says where the others are', () => {
+    expect(page(46)).toContain('4 av 50 finns på verifikaten.')
+    expect(page(46)).toMatch(/Kundfakturorna från [^<]*Visma[^<]* som PDF: 46 bara på fakturan\./)
+    expect(page(46, 'en')).toMatch(/The customer invoices from [^<]*Visma[^<]* as PDF: 46 on the invoice only\./)
+  })
+
+  it('says nothing of invoices when every copy is on its verifikat', () => {
+    expect(page(0)).toContain('50 av 50 finns på verifikaten.')
+    expect(page(0)).not.toContain('bara på fakturan')
+  })
+})
+
 describe('ProviderStep, a company without a completed ledger import (crm#1118)', () => {
   it('offers to continue the import, not to sync again', () => {
     const html = render(status(false))
@@ -733,5 +756,54 @@ describe('ProviderStep, a finished underlag run that left files out', () => {
   it('says the same in English', () => {
     const page = text(render({ ...status(true), latestDocumentImport: RUN }, 'en'))
     expect(page).toContain('Voucher C31, the year from 2022-09-01')
+  })
+})
+
+/**
+ * A company that moved with the unpaid supplier invoices only had no way to
+ * the paid ones but running the whole migration again, while the onboarding
+ * says they can be fetched later under Import och flytt. The Fortnox row
+ * fetches them now.
+ */
+describe('paid supplier invoices that never came with the move', () => {
+  const left = sv.extensions.ext_arcim_paid_supplier_invoices_left
+  const fetchThem = sv.extensions.ext_arcim_paid_supplier_invoices_fetch
+  const offered = (connectionStatus: ConnectionStatus) =>
+    renderToString(createElement(IntlProvider, { locale: 'sv', messages: sv, timeZone: 'Europe/Stockholm' }, createElement(ProviderStep, {
+      onSelect: () => {},
+      onResync: () => {},
+      onFetchDocuments: () => {},
+      onFetchPaidSupplierInvoices: async () => null,
+      onDisconnect: () => {},
+      connectionStatus,
+      isLoadingStatus: false,
+    })))
+
+  it('says where they are and offers to fetch them on the Fortnox row', () => {
+    const html = offered({ ...status(true), paidSupplierInvoicesToFetch: true })
+    expect(html).toContain(left)
+    expect(html).toContain(fetchThem)
+  })
+
+  it('offers nothing once they are in, before a ledger import, or for another system', () => {
+    for (const connectionStatus of [
+      { ...status(true), paidSupplierInvoicesToFetch: false },
+      status(true),
+      { ...status(false), paidSupplierInvoicesToFetch: true },
+      { ...status(true, [BOKIO_CONSENT]), paidSupplierInvoicesToFetch: true },
+    ]) expect(offered(connectionStatus)).not.toContain(fetchThem)
+  })
+
+  it('does not call the key unused beside the offer that needs it', () => {
+    const idle = status(true, [{ ...FORTNOX_CONSENT, keyUse: 'idle' }])
+    expect(offered(idle)).toContain(sv.extensions.ext_arcim_key_remove)
+    expect(offered({ ...idle, paidSupplierInvoicesToFetch: true })).not.toContain(sv.extensions.ext_arcim_key_remove)
+  })
+
+  it('starts the register job for the supplier invoices alone, the paid ones included', () => {
+    const source = readFileSync(resolve(__dirname, '../ArcimMigrationWorkspace.tsx'), 'utf8')
+    const start = source.slice(source.indexOf('const handleFetchPaidSupplierInvoices ='))
+    expect(start).toContain("JSON.stringify({ consentId: existingConsentId, resources: ['supplierInvoices'], allSupplierInvoices: true })")
+    expect(source).toContain('onFetchPaidSupplierInvoices={handleFetchPaidSupplierInvoices}')
   })
 })

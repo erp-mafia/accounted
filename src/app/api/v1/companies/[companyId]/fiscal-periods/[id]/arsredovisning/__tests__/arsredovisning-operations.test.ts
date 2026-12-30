@@ -368,6 +368,41 @@ describe('POST .../arsredovisning/narrative', () => {
     })
   })
 
+  it("merges the own note texts: a save of one note keeps the other's text, null removes one", async () => {
+    const stored = {
+      id: 'narr-1',
+      company_id: COMPANY_ID,
+      fiscal_period_id: PERIOD_ID,
+      note_overrides: { redovisningsprinciper: 'Egna principer.' },
+      updated_at: 'x',
+    }
+    const STORED = {
+      fiscal_periods: PERIOD,
+      arsredovisning_submissions: NONE,
+      arsredovisning_narratives: { data: stored, error: null },
+    }
+    for (const [sent, written] of [
+      [
+        { vasentliga_handelser_efter_balansdagen: 'Ny lokal.' },
+        { redovisningsprinciper: 'Egna principer.', vasentliga_handelser_efter_balansdagen: 'Ny lokal.' },
+      ],
+      [{ redovisningsprinciper: null }, {}],
+      [{ redovisningsprinciper: '  ' }, {}],
+    ]) {
+      const client = use(STORED)
+      expect((await post({ note_overrides: sent })).status).toBe(200)
+      const update = client.calls.find((c) => c.table === 'arsredovisning_narratives' && c.method === 'update')
+      expect((update?.args[0] as Record<string, unknown> | undefined)?.note_overrides).toEqual(written)
+    }
+
+    // The approval card lists what the save writes: the other note is not on it.
+    use({ ...STORED, fiscal_period_frameworks: { data: { framework: 'k3' }, error: null } })
+    const preview = await (await post({ note_overrides: { vasentliga_handelser_efter_balansdagen: 'Ny lokal.' } }, '?dry_run=true')).json()
+    expect(preview.data.preview.change_rows).toEqual([
+      { field: 'note_overrides', part: 'Väsentliga händelser efter balansdagen', before: null, after: 'Ny lokal.' },
+    ])
+  })
+
   it('409 CONFLICT when another save changed the narrative before every attempt; the confirmation stays', async () => {
     const stored = { id: 'narr-1', company_id: COMPANY_ID, fiscal_period_id: PERIOD_ID, disclosure_answers: {}, updated_at: 'x' }
     // Every read finds the row, every conditional write matches nothing.
@@ -834,6 +869,70 @@ describe('POST .../arsredovisning/narrative', () => {
       expect((await post({ comparison_figures: null })).status).toBe(200)
       expect(saved(cleared)).toEqual({})
       expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('the years of the flerårsöversikt typed in by hand', () => {
+    const YEAR_2024 = { period_start: '2024-01-01', net_revenue: 1_234_567, result_after_financial: -48_210, soliditet_pct: 41.5 }
+    const YEAR_2023 = { ...YEAR_2024, period_start: '2023-01-01' }
+    /** The row with the years stated before. */
+    const tables = (stated: Record<string, unknown> = {}) => ({
+      fiscal_periods: PERIOD,
+      arsredovisning_submissions: NONE,
+      arsredovisning_narratives: {
+        data: { id: 'narr-1', company_id: COMPANY_ID, fiscal_period_id: PERIOD_ID, flerarsoversikt_years: stated, updated_at: 'x' },
+        error: null,
+      },
+    })
+    const saved = (client: Client) =>
+      (client.calls.find((c) => c.table === 'arsredovisning_narratives' && c.method === 'update')?.args[0] as Record<string, unknown>)
+        .flerarsoversikt_years
+
+    beforeEach(() => {
+      vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({
+        ...MODEL,
+        report: { ...MODEL.report, fiscal_period: { id: PERIOD_ID, period_start: '2026-01-01', period_end: '2026-12-31' } },
+        overview_years: {
+          missing: [],
+          previous_year_missing: false,
+          unplaced: [],
+          recorded: [{ id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31', has_figures: true, first: false }],
+        },
+      } as never)
+    })
+
+    it('saves the next year missing, checked against the report, and leaves the years stated before', async () => {
+      const client = use(tables({ '2024-12-31': YEAR_2024 }))
+      const res = await post({ flerarsoversikt_years: { '2023-12-31': YEAR_2023 } })
+      expect(res.status).toBe(200)
+      expect(saved(client)).toEqual({ '2024-12-31': YEAR_2024, '2023-12-31': YEAR_2023 })
+      expect(buildCanonicalAnnualReport).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, PERIOD_ID, { stage: 'draft', includeIxbrl: false })
+    })
+
+    it('400 not_the_missing_year for a year in the books, with the dates of the year that can be stated', async () => {
+      const client = use(tables())
+      const res = await post({ flerarsoversikt_years: { '2025-12-31': { ...YEAR_2024, period_start: '2025-01-01' } } })
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details).toMatchObject({
+        field: 'flerarsoversikt_years',
+        rule: 'not_the_missing_year',
+        expected: { period_end: '2024-12-31' },
+      })
+      expect(wrote(client)).toBe(false)
+    })
+
+    it('removes a year without a check: removing states nothing', async () => {
+      const client = use(tables({ '2024-12-31': YEAR_2024, '2023-12-31': YEAR_2023 }))
+      expect((await post({ flerarsoversikt_years: { '2023-12-31': null } })).status).toBe(200)
+      expect(saved(client)).toEqual({ '2024-12-31': YEAR_2024 })
+      expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
+    })
+
+    it('a dry run answers the refusal too, and writes nothing when there is none', async () => {
+      const client = use(tables())
+      expect((await post({ flerarsoversikt_years: { '2023-12-31': YEAR_2023 } }, '?dry_run=true')).status).toBe(400)
+      expect((await post({ flerarsoversikt_years: { '2024-12-31': YEAR_2024 } }, '?dry_run=true')).status).toBe(200)
+      expect(wrote(client)).toBe(false)
     })
   })
 })

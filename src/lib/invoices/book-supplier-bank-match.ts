@@ -121,6 +121,8 @@ import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import type { ChartVatTreatments } from '@/lib/bookkeeping/vat-entries'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
+import type { OperationWarning } from '@/lib/operations/types'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 
 /**
  * The transactions row as the doors read it (`select('*')`): the fields the
@@ -209,6 +211,8 @@ export type BookSupplierBankMatchResult =
       paidAt: string | null
       /** The registration verifikat this match booked first (defer_invoice_booking), else null. */
       registrationJournalEntryId: string | null
+      /** What that registration left undone (a periodisering that could not be created), and a duplicate check that could not be made. */
+      warnings: OperationWarning[]
       /** The supplier_invoice_payments row this match wrote. */
       paymentRowId: string
     }
@@ -219,6 +223,8 @@ export type BookSupplierBankMatchResult =
       details?: Record<string, unknown>
       /** Set when the route answers through errorResponse(error) rather than the code. */
       error?: unknown
+      /** What a registration this match booked first left undone: it stands, and the next match no longer books it. */
+      warnings?: OperationWarning[]
     }
 
 /**
@@ -250,6 +256,8 @@ interface MatchProgress {
   reversed: { journalEntryId: string; voucher: string | null } | null
   /** The registration verifikat booked first (defer_invoice_booking). */
   registrationJournalEntryId: string | null
+  /** What that registration left undone. */
+  registrationWarnings: OperationWarning[]
   /** This match's payment verifikat, when it posted and its cancel failed. */
   standingPaymentEntryId: string | null
   /** The claimed row could not be released from the invoice again. */
@@ -263,9 +271,11 @@ export async function bookSupplierBankMatch(
   supabase: SupabaseClient,
   args: BookSupplierBankMatchArgs,
 ): Promise<BookSupplierBankMatchResult> {
-  const progress: MatchProgress = { reversed: null, registrationJournalEntryId: null, standingPaymentEntryId: null, rowNotReleased: false }
+  const progress: MatchProgress = { reversed: null, registrationJournalEntryId: null, registrationWarnings: [], standingPaymentEntryId: null, rowNotReleased: false }
   const result = await runSupplierBankMatch(supabase, args, progress)
-  return result.ok || !progress.reversed ? result : refusedAfterStorno(result, progress.reversed, progress)
+  if (result.ok) return result
+  const refusal = progress.reversed ? refusedAfterStorno(result, progress.reversed, progress) : result
+  return progress.registrationWarnings.length > 0 ? { ...refusal, warnings: progress.registrationWarnings } : refusal
 }
 
 /**
@@ -281,7 +291,7 @@ function refusedAfterStorno(
   refusal: Extract<BookSupplierBankMatchResult, { ok: false }>,
   reversed: NonNullable<MatchProgress['reversed']>,
   progress: MatchProgress,
-): BookSupplierBankMatchResult {
+): Extract<BookSupplierBankMatchResult, { ok: false }> {
   const thrown = refusal.error !== undefined ? classifyError(refusal.error) : null
   const thrownEntry = thrown && thrown.code !== 'UNKNOWN_ERROR' ? getErrorEntry(thrown.code) : undefined
   // As errorResponse words it: an error no code names keeps the match's own code.
@@ -405,9 +415,11 @@ async function runSupplierBankMatch(
   // registers an invoice, or is linked to any bank row, is that booking, so
   // two equal invoices paid the same week never flag each other. The row's
   // own categorization is its pointer, so the detector never names it. A
-  // failed detection lets the match through without force (as on the
-  // customer match) and refuses force, which needs a detected candidate.
+  // failed detection lets a person's match through without force (as on the
+  // customer match), leaves a match nobody confirmed for a person, and
+  // refuses force, which needs a detected candidate.
   let dismissedDuplicateId: string | null = null
+  let duplicateUnread = false
   try {
     const candidate = await detectDuplicatePaymentVoucher(supabase, {
       companyId,
@@ -445,6 +457,11 @@ async function runSupplierBankMatch(
       log.error('duplicate-payment-voucher detection failed under force=true', err as Error)
       return { ok: false, code: 'INTERNAL_ERROR', error: err }
     }
+    if (args.match.action === 'auto_matched') {
+      log.warn('duplicate-payment-voucher detection failed; left for a person', err as Error)
+      return { ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'duplicate_check' } }
+    }
+    duplicateUnread = true
     log.warn('duplicate-payment-voucher detection failed (continuing)', err as Error)
   }
 
@@ -650,6 +667,7 @@ async function runSupplierBankMatch(
   const registration = await bookRegistrationBeforeSettlement(opCtx, registrationPlan)
   if (!registration.ok) return registration
   if (registration.bookedHere) progress.registrationJournalEntryId = registration.journalEntryId
+  progress.registrationWarnings = registration.warnings
 
   // The row's own categorization, which the person asked to replace: reversed
   // last, once nothing above can refuse. The engine releases the row (its
@@ -872,6 +890,9 @@ async function runSupplierBankMatch(
     // supplier since it was read (Byt leverantör) is not settled by it.
     .eq('supplier_id', invoice.supplier_id)
     .in('status', [...MATCHABLE_SUPPLIER_INVOICE_STATUSES])
+    // And nothing was paid on it since: a part payment leaves the status
+    // matchable, and the sums of the plan would write over it.
+    .eq('paid_amount', invoice.paid_amount)
     .select('id')
 
   if (updateInvError) {
@@ -881,8 +902,8 @@ async function runSupplierBankMatch(
   }
 
   if (!updatedRows || updatedRows.length === 0) {
-    // CAS guard: the invoice was settled by a concurrent request between
-    // our read and write, or moved to another supplier. The payment voucher
+    // CAS guard: the invoice was paid, in full or in part, by a concurrent
+    // request between our read and write, or moved to another supplier. The payment voucher
     // we just posted belongs to no payment: release the row, cancel the
     // voucher and document the gap (mirrors mark-paid).
     const movedTo = await supplierMovedFrom(supabase, companyId, supplierInvoiceId, invoice.supplier_id)
@@ -902,7 +923,17 @@ async function runSupplierBankMatch(
       }
     }
     await unwind('Automatiskt makulerad: dubblettbokning förhindrad av samtidighetsskydd', { invoice: false })
-    return { ok: false, code: 'MATCH_SI_NOT_OPEN' }
+    // Paid in part: it still takes a payment, so the same match books it
+    // against what is left.
+    // read-error-ignored: only picks the wording, everything is undone already; an unread status gives the older answer.
+    const { data: now } = await supabase
+      .from('supplier_invoices')
+      .select('status')
+      .eq('id', supplierInvoiceId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    const stillOpen = typeof now?.status === 'string' && isMatchableSupplierInvoiceStatus(now.status)
+    return { ok: false, code: stillOpen ? 'MATCH_SI_INVOICE_CHANGED' : 'MATCH_SI_NOT_OPEN' }
   }
 
   // The row stores the debt settled, including any 3740 adjustment: actual cash
@@ -1019,6 +1050,7 @@ async function runSupplierBankMatch(
     settledInvoice,
     paidAt,
     registrationJournalEntryId: registration.bookedHere ? registration.journalEntryId : null,
+    warnings: duplicateUnread ? [...registration.warnings, DUPLICATE_CHECK_FAILED_WARNING] : registration.warnings,
     paymentRowId: recorded.id,
   }
 }

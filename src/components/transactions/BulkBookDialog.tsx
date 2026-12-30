@@ -3,7 +3,7 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAccounts, useBookingTemplates, useCashAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
 import { bankNetAccountTest } from '@/lib/bookkeeping/bank-leg'
 import type { CashAccount } from '@/types'
@@ -18,6 +18,7 @@ import {
   DialogFailure,
 } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { Button } from '@/components/ui/button'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
@@ -109,6 +110,7 @@ export default function BulkBookDialog({
 }: BulkBookDialogProps) {
   const { toast } = useToast()
   const t = useTranslations('tx_bulk_book')
+  const locale = useLocale() === 'en' ? 'en' : 'sv'
   const tVoucher = useTranslations('voucher_lines')
   const tCommon = useTranslations('common')
 
@@ -151,9 +153,9 @@ export default function BulkBookDialog({
   // row differently belongs on the transaction list, outside the batch.
   const [duplicateCandidate, setDuplicateCandidate] = useState<BookedDuplicateCandidate | null>(null)
   // The server's question before a samlingsverifikat that changes the
-  // underlag for a filed momsdeklaration, or is dated after today, with the
-  // answers the next send carries: those the refused send already had and
-  // this one.
+  // underlag for a filed momsdeklaration, is dated after today or deducts too
+  // much moms on a personbil, with the answers the next send carries: those
+  // the refused send already had and this one.
   const [warningsAsk, setWarningsAsk] = useState<{ warnings: VoucherWarning[]; answers: BulkBookAnswers } | null>(null)
   // The answers of the last send, so the duplicate guard's "Bokför ändå"
   // does not drop a warning already confirmed.
@@ -476,7 +478,8 @@ export default function BulkBookDialog({
         }
         const voucherWarnings = voucherWarningsOfRefusal(body)
         if (voucherWarnings) {
-          // The rows' date is after today: the same, with the codes shown.
+          // A date after today, or too much moms on a personbil: the same,
+          // with the codes shown.
           setWarningsAsk({ warnings: voucherWarnings, answers: { ...answers, acknowledgedWarnings: voucherWarnings.map((w) => w.code) } })
           return
         }
@@ -486,16 +489,17 @@ export default function BulkBookDialog({
       }
       const body = (await response.json()) as {
         data: { voucher_series: string | null; voucher_number: number | null }
+        warnings?: AnswerWarning[]
       }
       const voucherLabel =
         body.data.voucher_series && body.data.voucher_number != null
           ? formatVoucher(body.data)
           : t('unknown_voucher')
-      toast({
+      toast(outcomeToast({
         title: t('success_title'),
         description: t('success_description', { count: txCount, voucher: voucherLabel }),
         variant: 'success',
-      })
+      }, body.warnings, locale))
       onSuccess()
       onOpenChange(false)
     } catch (err) {

@@ -143,6 +143,16 @@ describe('settings operations: field split', () => {
     expect(field.description).toMatch(/WebP/)
   })
 
+  it('lets the API and MCP read and write the size of the logo on the invoice PDF', () => {
+    expect(keys(settingsUpdate.input)).toContain('invoice_logo_size')
+    expect(toSettingsResource('c1', { invoice_logo_size: 'large' } as never).invoice_logo_size).toBe('large')
+    // A row read before the column exists reports it as unset.
+    expect(toSettingsResource('c1', {} as never).invoice_logo_size).toBeNull()
+    const field = (settingsUpdate.input as unknown as z.ZodObject<z.ZodRawShape>).shape.invoice_logo_size as z.ZodType
+    for (const size of ['small', 'standard', 'large']) expect(field.safeParse(size).success, size).toBe(true)
+    for (const size of ['huge', 'Large', 120, null]) expect(field.safeParse(size).success, String(size)).toBe(false)
+  })
+
   it('lets the API and MCP read and write the first förfallodag of debiterad preliminärskatt, in the tax profile', () => {
     expect(keys(settingsUpdateTaxProfile.input)).toContain('preliminary_tax_first_due_date')
     expect(keys(settingsUpdate.input)).not.toContain('preliminary_tax_first_due_date')

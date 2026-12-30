@@ -98,7 +98,7 @@ describe('a report or export while an SIE import is unfinished', () => {
     expect(response.status).toBe(409)
     const {error}=await response.json()
     expect(error.code).toBe('SIE_IMPORT_UNFINISHED')
-    expect(error.message).toBe('En SIE-import för företaget är inte klar än. Vänta tills den är klar, eller öppna den under ' +
+    expect(error.message).toBe('En SIE-import för företaget är inte klar ännu. Vänta tills den är klar, eller öppna den under ' +
       'Bokföring > Importera/Exportera > Importhistorik och tryck Fortsätt eller Ångra import. Försök sedan igen.')
     expect(error.message_en).toMatch(/^An SIE import of the company is not finished yet\./)
   })

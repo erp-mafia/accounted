@@ -26,6 +26,15 @@ describe('initialState from the server', () => {
     expect(initialState(entry({ resumeImportId: 'job-1', station: 'skv' })).step).toBe('skv')
   })
 
+  it('a landing knows the books are in: Tillbaka from it opens them, never the question where they were', () => {
+    const back = (over: Partial<BooksEntry>, flags = ALL) => booksReducer({ ...initialState(entry(over)), bankPhase: 'pick' }, { type: 'GO_BACK', flags }).step
+    expect(back({ hasBooks: true, station: 'bank' })).toBe('insight')
+    expect(back({ hasBooks: true, selectAccounts: 'conn-1' })).toBe('insight')
+    expect(back({ hasBooks: true, station: 'skv' }, { ...ALL, hasBanking: false })).toBe('insight')
+    // No books yet: the question is the step behind.
+    expect(back({ station: 'bank' })).toBe('source')
+  })
+
   it('a provider round trip still lands on the provider step, books or not', () => {
     expect(initialState(entry({ hasBooks: true, landedFromProvider: true })).step).toBe('provider')
   })
@@ -104,6 +113,22 @@ describe('booksReducer', () => {
     expect(booksReducer(s0, { type: 'PICK_FRESH', flags: { ...ALL, hasBanking: false } }).step).toBe('skv')
     expect(booksReducer(s0, { type: 'PICK_FRESH', flags: NONE }).step).toBe('look')
     expect(stepAfterBooks(NONE)).toBe('look')
+  })
+
+  describe('a history longer than one run may fetch', () => {
+    const yearsLeft = { provider: 'fortnox', count: 4 }
+    const afterRun = () => booksReducer(booksReducer(initialState(entry()), { type: 'PICK_PROVIDER', provider: 'fortnox' }), { type: 'IMPORTED', accounts: ['3001'], yearsLeft })
+
+    it('the years still at the old system are known on the last step, also after a reload restores the draft', () => {
+      const done = booksReducer(booksReducer(afterRun(), { type: 'AFTER_BOOKS', flags: ALL }), { type: 'TO_DONE' })
+      expect(done).toMatchObject({ step: 'done', yearsLeft })
+      expect(booksReducer(initialState(entry({ hasBooks: true })), { type: 'RESTORE', state: done })).toMatchObject({ step: 'done', yearsLeft })
+    })
+
+    it('a later import has the last word: no years left, or a SIE file that may have brought them', () => {
+      expect(booksReducer(afterRun(), { type: 'IMPORTED', yearsLeft: null }).yearsLeft).toBeNull()
+      expect(booksReducer(afterRun(), { type: 'IMPORTED', accounts: ['3041'] }).yearsLeft).toBeNull()
+    })
   })
 
   it('IMPORTED collects the account numbers without duplicates', () => {

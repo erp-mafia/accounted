@@ -17,7 +17,7 @@ import type { ZettleConnection } from './types'
 const RATE_LIMIT_CONNECT = { maxRequests: 10, windowMs: 60_000 }
 
 const NOT_CONFIGURED_MESSAGE =
-  'Zettle-integrationen är inte konfigurerad på den här installationen.'
+  'Kopplingen till Zettle är inte inställd i den här installationen.'
 
 /**
  * Status, sync, backfill, the nightly toggle and disconnect: the shared feed

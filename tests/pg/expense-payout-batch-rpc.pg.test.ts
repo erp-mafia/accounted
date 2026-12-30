@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
 import type { PoolClient } from 'pg'
 import { getPool, getClient, withUserContext } from './setup'
-import { seedCompany, insertAuthUser, insertCompanyMember, insertCashAccount, insertTransaction } from './fixtures'
+import { bookExpenseClaims, seedCompany, insertAuthUser, insertCompanyMember, insertCashAccount, insertPostedJournalEntry, insertTransaction } from './fixtures'
 
 // pg-real coverage for 20260904171000_expense_payout_batch_rpc:
 // create_expense_payout_batch books one payout verifikat, links the batch
@@ -37,15 +37,25 @@ async function insertClaim(
   companyId: string,
   userId: string,
   amountSek: number,
-  overrides: Partial<{ claimantName: string; status: string; liability: string }> = {},
+  overrides: Partial<{ claimantName: string; status: string; liability: string; entryId: string; booked: boolean }> = {},
 ): Promise<string> {
   const id = randomUUID()
   await getPool().query(
     `INSERT INTO public.expense_claims
-       (id, company_id, user_id, claimant_name, description, expense_date, amount_sek, vat_sek, expense_account, liability_account, status)
-     VALUES ($1, $2, $3, $4, 'Kvitto', '2026-08-25', $5, 0, '5410', $7, $6)`,
-    [id, companyId, userId, overrides.claimantName ?? 'Ägare', amountSek, overrides.status ?? 'registered', overrides.liability ?? '2893'],
+       (id, company_id, user_id, claimant_name, description, expense_date, amount_sek, vat_sek, expense_account, liability_account, status, journal_entry_id)
+     VALUES ($1, $2, $3, $4, 'Kvitto', '2026-08-25', $5, 0, '5410', $7, $6, $8)`,
+    [
+      id,
+      companyId,
+      userId,
+      overrides.claimantName ?? 'Ägare',
+      amountSek,
+      overrides.status ?? 'registered',
+      overrides.liability ?? '2893',
+      overrides.entryId ?? null,
+    ],
   )
+  if (!overrides.entryId && overrides.booked !== false) await bookExpenseClaims([id])
   return id
 }
 
@@ -282,6 +292,69 @@ describe('create_expense_payout_batch', () => {
     })
 
     expect(await payoutState(companyId, [owner, other])).toMatchObject({ batches: 0, postedPayouts: 0 })
+  })
+
+  // A storno made before the verifikat page refused it left the claim
+  // registered, with the debt already taken back.
+  it('refuses a claim whose own verifikat is reversed, and names it: nothing is owed on it', async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    await seedChart(companyId, userId)
+    const booked = async (amount: number, voucherNumber: number) => {
+      const entryId = await insertPostedJournalEntry({
+        userId,
+        companyId,
+        fiscalPeriodId,
+        entryDate: '2026-08-25',
+        voucherNumber,
+        sourceType: 'expense_claim',
+        lines: [
+          { accountNumber: '5410', debitAmount: amount, creditAmount: 0 },
+          { accountNumber: '2893', debitAmount: 0, creditAmount: amount },
+        ],
+      })
+      return { entryId, claimId: await insertClaim(companyId, userId, amount, { entryId }) }
+    }
+    const stands = await booked(100, 901)
+    const reversed = await booked(250, 902)
+    await getPool().query(`UPDATE public.journal_entries SET status = 'reversed' WHERE id = $1`, [reversed.entryId])
+
+    for (const claimIds of [[reversed.claimId], [stands.claimId, reversed.claimId]]) {
+      expect(await asUser(userId, (c) => callRpc(c, companyId, claimIds))).toEqual({
+        ok: false,
+        code: 'CLAIMS_NOT_FOUND',
+        details: { claim_id: reversed.claimId },
+      })
+    }
+    expect(await payoutState(companyId, [stands.claimId, reversed.claimId])).toEqual({
+      batches: 0,
+      postedPayouts: 0,
+      claims: [
+        { status: 'registered', payout_batch_id: null },
+        { status: 'registered', payout_batch_id: null },
+      ],
+    })
+
+    expect(await asUser(userId, (c) => callRpc(c, companyId, [stands.claimId]))).toMatchObject({ ok: true, claim_count: 1 })
+  })
+
+  it('refuses a claim that has no verifikat, and pays one that was booked and only lost its link', async () => {
+    const { userId, companyId } = await seedCompany()
+    await seedChart(companyId, userId)
+    // What a fiscal year reset leaves: the verifikat deleted, the claim's link null.
+    const never = await insertClaim(companyId, userId, 250, { booked: false })
+    const unlinked = await insertClaim(companyId, userId, 100)
+    await getPool().query('UPDATE public.expense_claims SET journal_entry_id = NULL WHERE id = $1', [unlinked])
+
+    for (const claimIds of [[never], [unlinked, never]]) {
+      expect(await asUser(userId, (c) => callRpc(c, companyId, claimIds))).toEqual({
+        ok: false,
+        code: 'CLAIMS_NOT_FOUND',
+        details: { claim_id: never },
+      })
+    }
+    expect(await payoutState(companyId, [never, unlinked])).toMatchObject({ batches: 0, postedPayouts: 0 })
+
+    expect(await asUser(userId, (c) => callRpc(c, companyId, [unlinked]))).toMatchObject({ ok: true, claim_count: 1 })
   })
 
   it('books the payout FROM an unbooked bank outflow and links the row in the same transaction', async () => {

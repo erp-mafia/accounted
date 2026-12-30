@@ -3,6 +3,7 @@
 import { useTranslations } from 'next-intl'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { useVatRegistrations } from '@/lib/reference-data/hooks'
 import {
   ACCOUNT_VAT_BOX_CODES,
   basVatBox,
@@ -10,6 +11,7 @@ import {
   vatBoxLabel,
   type AccountVatBox,
 } from '@/lib/vat/account-vat-box'
+import { accountSuitsPurpose } from '@/lib/vat/vat-registration-rules'
 
 interface AccountVatBoxSelectProps {
   value: AccountVatBox | 'bas'
@@ -32,12 +34,15 @@ export function AccountVatBoxSelect({
 }: AccountVatBoxSelectProps) {
   const t = useTranslations('chart_of_accounts')
   const basBox = basVatBox(accountNumber)
-  const deviation = value === 'bas' ? vatBoxDeviationFromName(accountNumber, accountName) : null
+  // VAT under a registration in another country goes to no ruta, whatever the name says. Read only for a number that can be one's.
+  const { registrations } = useVatRegistrations({ enabled: accountSuitsPurpose(accountNumber, 'output_vat') })
+  const registered = registrations.some(({ accounts }) => accounts.some((account) => account.account_number === accountNumber))
+  const deviation = value === 'bas' && !registered ? vatBoxDeviationFromName(accountNumber, accountName) : null
 
   return (
     <div className="space-y-2">
       <Label>{t('vat_box_label')}</Label>
-      <Select value={value} onValueChange={(next) => onValueChange(next as AccountVatBox | 'bas')}>
+      <Select value={value} onValueChange={(next) => onValueChange(next as AccountVatBox | 'bas')} disabled={registered}>
         <SelectTrigger aria-label={t('vat_box_label')}>
           <SelectValue />
         </SelectTrigger>
@@ -55,9 +60,11 @@ export function AccountVatBoxSelect({
         </SelectContent>
       </Select>
       <p className="text-xs text-muted-foreground">
-        {deviation
-          ? t('vat_box_deviation', { box: deviation, label: vatBoxLabel(deviation) })
-          : t('vat_box_help')}
+        {registered
+          ? t('vat_treatment_foreign_registration_help')
+          : deviation
+            ? t('vat_box_deviation', { box: deviation, label: vatBoxLabel(deviation) })
+            : t('vat_box_help')}
       </p>
     </div>
   )

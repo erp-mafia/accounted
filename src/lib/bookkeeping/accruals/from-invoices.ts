@@ -4,7 +4,9 @@
  * schedule (+ synchronous catch-up posting for months that already began).
  *
  * Idempotent per line: lines already covered by a schedule are skipped, so
- * a retried call can never double-schedule.
+ * a retried call can never double-schedule. A supplier invoice's cancelled
+ * schedule covers nothing: it ended with a registration that was reversed or
+ * credited (supplier-invoice-plans.ts), and the line is planned anew.
  * Failures are logged and counted, never thrown: the origin entry is already
  * committed and must not be rolled back by a schedule hiccup; the caller
  * surfaces a warning instead.
@@ -55,8 +57,23 @@ export const ACCRUAL_RELEASE_FAILED_WARNING = {
     'Fakturan bokfördes, men en eller flera periodiseringsmånader kunde inte bokföras. ' +
     'De står kvar som väntande med orsaken under Bokföring → Periodiseringar: åtgärda den och välj Bokför förfallna.',
   message_en:
-    'The invoice was booked, but one or more accrual months (periodiseringar) could not be posted. ' +
+    'The invoice was booked, but one or more accrual months (periodiseringar) could not be booked. ' +
     'They stay pending with the reason under Bokföring > Periodiseringar: fix it and choose Bokför förfallna.',
+} as const
+
+/**
+ * The warning a registration door returns when a periodisering could not be
+ * created (ScheduleCreationResult.failed): the verifikat stands, with the cost
+ * on its interim account and nothing planned to release it.
+ */
+export const ACCRUAL_SCHEDULE_FAILED_WARNING = {
+  code: 'ACCRUAL_SCHEDULE_FAILED',
+  message_sv:
+    'Fakturan bokfördes, men en eller flera periodiseringar kunde inte ' +
+    'skapas. Kontrollera under Bokföring → Periodiseringar.',
+  message_en:
+    'The invoice was booked, but one or more accrual schedules could not ' +
+    'be created. Check Bookkeeping → Accruals.',
 } as const
 
 export async function createSchedulesForSupplierInvoice(
@@ -78,6 +95,7 @@ export async function createSchedulesForSupplierInvoice(
     .select('supplier_invoice_item_id')
     .eq('company_id', companyId)
     .eq('supplier_invoice_id', invoice.id)
+    .neq('status', 'cancelled')
   if (existingError) {
     log.error('failed to read existing accrual schedules for supplier invoice', existingError, {
       companyId,

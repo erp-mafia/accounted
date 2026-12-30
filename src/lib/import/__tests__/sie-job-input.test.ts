@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { SIEJobMappingsSchema } from '@/lib/api/schemas'
+import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { parseSIEFile } from '../sie-parser'
 import { suggestMappings } from '../account-mapper'
@@ -10,6 +10,12 @@ import { jobInput, prepareSIEJob } from '../sie-job-preparation'
 import type { SIEJob } from '../sie-job-contract'
 import { resolveSIEFiscalYear, submitSIEJob, validateSIEAccountingAmounts, validateSIEJobInput } from '../sie-jobs'
 import type { AccountMapping } from '../types'
+
+// The company lock date has its own test (sie-job-preview.test.ts).
+vi.mock('../sie-lock-date', async (load) => ({
+  ...(await load<typeof import('../sie-lock-date')>()),
+  sieLockDateRefusal: vi.fn(async () => null),
+}))
 
 const options = {filename:'ledger.si',createFiscalPeriod:false,importOpeningBalances:false,importTransactions:true}
 const mappings:AccountMapping[] = ['1930','3001'].map(number => ({sourceAccount:number,targetAccount:number,
@@ -22,8 +28,8 @@ describe('SIE durable input boundaries', () => {
   it('normalizes repeated identical source definitions before metadata upserts', () => {
     const parsed = parseSIEFile('#KONTO 1930 "Bank"\n#KONTO 1930 "Bank"\n#KONTO 3001 "Sales"\n' + content)
     const suggested = suggestMappings(parsed.accounts, BAS_REFERENCE)
-    expect(suggested.map(mapping => mapping.sourceAccount)).toEqual(['1930', '1930', '3001'])
-    expect(SIEJobMappingsSchema.parse(suggested).map(mapping => mapping.sourceAccount)).toEqual(['1930', '3001'])
+    expect(suggested.map(mapping => mapping.sourceAccount)).toEqual(['1930', '3001'])
+    expect(SIEJobMappingsSchema.parse([...suggested, suggested[0]]).map(mapping => mapping.sourceAccount)).toEqual(['1930', '3001'])
   })
 
   it('preserves an unused custom target through submission and worker input validation', async () => {
@@ -93,6 +99,27 @@ describe('SIE durable input boundaries', () => {
     for (const via of ['app', 'mcp', null] as const) expect(await submit(via)).not.toHaveProperty('mailedFile')
   })
 
+  describe('the approved difference from the file\'s #IB', () => {
+    const approved = [{ account: '2350', difference: -400 }, { account: '2390', difference: 400 }]
+
+    it('is the list that was shown, never a yes', () => {
+      const read = (bookOpeningBalanceDifference: unknown) => SIEJobOptionsSchema.safeParse({ bookOpeningBalanceDifference })
+      expect(read(approved).data?.bookOpeningBalanceDifference).toEqual(approved)
+      // The dry run's rows can be sent back as they are.
+      expect(read(approved.map((row) => ({ ...row, file: -600, books: -1000 }))).data?.bookOpeningBalanceDifference).toEqual(approved)
+      for (const other of [true, [], [{ account: '235', difference: 1 }], [{ account: '2350' }]]) expect(read(other).success).toBe(false)
+      expect(SIEJobOptionsSchema.parse({})).not.toHaveProperty('bookOpeningBalanceDifference')
+    })
+
+    it('is refused without the opening balances it belongs to', () => {
+      const source = '#RAR 0 20260101 20261231\n' + content
+      const submit = (importOpeningBalances: boolean) => validateSIEJobInput(source, parseSIEFile(source), mappings,
+        { ...options, importOpeningBalances, bookOpeningBalanceDifference: approved })
+      expect(() => submit(false)).toThrow('kan bara bokföras när ingående balanser importeras')
+      expect(() => submit(true)).not.toThrow()
+    })
+  })
+
   it('retains an empty target for accounts the import will treat as unmapped', () => {
     const unmapped = { ...mappings[0], targetAccount: '', targetName: '' }
     expect(SIEJobMappingsSchema.parse([unmapped])).toEqual([unmapped])
@@ -160,11 +187,12 @@ describe('SIE durable input boundaries', () => {
       .toThrow('SIE-verifikation LESSLIE3 (2025-01-02) ligger utanför räkenskapsåret.')
   })
 
-  it.each(['#IB 0', '#UB 0', '#RES 0'])('rejects amounts on a non-reportable target in %s', record => {
-    const source = '#RAR 0 20260101 20261231\n' + content + `\n${record} 9999 100`
-    const custom = [...mappings, { ...mappings[1], sourceAccount: '9999', targetAccount: '9999' }]
+  it.each([['#IB 0', '9999', '2999 OBS-konto'], ['#IB 0', '0999', '1000-8999'], ['#UB 0', '0999', '1000-8999'], ['#RES 0', '0999', '1000-8999'],
+  ])('rejects amounts on a non-reportable target in %s %s', (record, account, instead) => {
+    const source = '#RAR 0 20260101 20261231\n' + content + `\n${record} ${account} 100`
+    const custom = [...mappings, { ...mappings[1], sourceAccount: account, targetAccount: account }]
     expect(() => validateSIEJobInput(source, parseSIEFile(source), custom,
-      { ...options, importOpeningBalances: true })).toThrow('Välj 2999 OBS-konto')
+      { ...options, importOpeningBalances: true })).toThrow(instead)
   })
 
   it('rejects a non-reportable target for opening balances derived from prior-year UB', () => {
@@ -185,7 +213,7 @@ describe('SIE durable input boundaries', () => {
       `\n#VER A 2 20260202 "Internal"\n{\n#TRANS ${account} {} 100\n#TRANS ${account} {} -100\n}`
     const submit = () => validateSIEJobInput(source, parseSIEFile(source),
       [...mappings, { ...mappings[1], sourceAccount: account, targetAccount: account }], options)
-    // Class 9 may be kept in a year where it nets to zero (sie-class9.ts); class 0 never.
+    // Class 9 may be kept (sie-class9.ts); class 0 never.
     if (refused) expect(submit).toThrow('1000-8999')
     else expect(submit).not.toThrow()
   })
@@ -199,16 +227,16 @@ describe('SIE durable input boundaries', () => {
   })
 
   it.each(['new', 'snapshot', 'prepared'] as const)('rejects unsupported targets in %s worker preparation before it is sealed', async stage => {
-    const source = '#RAR 0 20260101 20261231\n' + content.replaceAll('3001', '9999')
+    const source = '#RAR 0 20260101 20261231\n' + content.replaceAll('3001', '0999')
     const parsed = parseSIEFile(source)
     const fileHash = createHash('sha256').update(source).digest('hex')
-    const custom = [mappings[0], { ...mappings[1], sourceAccount: '9999', targetAccount: '9999' }]
+    const custom = [mappings[0], { ...mappings[1], sourceAccount: '0999', targetAccount: '0999' }]
     const job = { company_id: 'company-1', file_hash: fileHash, file_storage_path: `company-1/sie-jobs/${fileHash}.se`,
       prepared_through: stage === 'prepared' ? 1 : 0,
       manifest: { input: { version: 1, sourceHash: fileHash, mappings: custom, options },
         snapshotComplete: stage !== 'new', metadataComplete: true, effectiveOpeningBalances: [],
         preparedGroups: stage === 'prepared' ? 1 : 0,
-        preparationTotals: { entries: 1, movements: stage === 'prepared' ? [['9999', -100]] : [], skippedSample: [],
+        preparationTotals: { entries: 1, movements: stage === 'prepared' ? [['0999', -100]] : [], skippedSample: [],
           skippedCounts: { empty: 0, unbalanced: 0, unmapped: 0, singleLine: 0, total: 0 } },
       } } as unknown as SIEJob
     const { supabase, enqueueMany } = createQueuedMockSupabase()
@@ -221,8 +249,7 @@ describe('SIE durable input boundaries', () => {
     await expect(prepareSIEJob(supabase as unknown as SupabaseClient, job, Infinity)).rejects.toMatchObject({
       code: 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
     })
-    // The whole year decides on class 9: a resumed job has staged its groups
-    // by then, and nothing is posted before the seal.
+    // A resumed job has staged its groups by then, and nothing is posted before the seal.
     expect(vi.mocked(supabase.rpc).mock.calls.map(([name]) => name)).not.toContain('seal_sie_import_preparation')
   })
 
@@ -240,13 +267,12 @@ describe('SIE durable input boundaries', () => {
 
   it.each([
     { targetAccount: '1940' },
-    { sourceName: 'Conflicting name' },
     { defaultVatTreatment: 'standard_25' as const, vatTreatmentReviewed: true },
   ])('refuses conflicting source mappings before storage or database access: %j', async changes => {
     vi.stubEnv('SIE_IMPORT_JOBS', 'true')
     const database = { from: vi.fn(), rpc: vi.fn(), storage: { from: vi.fn() } }
     await expect(submitSIEJob(database as unknown as SupabaseClient, 'company-1', 'user-1', content,
-      [...mappings, { ...mappings[0], ...changes }], options)).rejects.toThrow('kontomappning')
+      [...mappings, { ...mappings[0], ...changes }], options)).rejects.toThrow('kontokoppling')
     expect(database.from).not.toHaveBeenCalled()
     expect(database.rpc).not.toHaveBeenCalled()
     expect(database.storage.from).not.toHaveBeenCalled()

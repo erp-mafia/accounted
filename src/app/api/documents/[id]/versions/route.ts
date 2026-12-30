@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { readFormOr400 } from '@/lib/api/read-form'
 import { createNewVersion, validateDocumentFile } from '@/lib/core/documents/document-service'
+import { uploadedFileType } from '@/lib/documents/uploaded-file-type'
 import { readUploadedFile } from '@/lib/core/documents/staged-upload'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -32,7 +33,8 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       }
       const file = uploaded.file
 
-      const validationError = validateDocumentFile({ size: file.size, type: file.type })
+      const type = await uploadedFileType(file)
+      const validationError = validateDocumentFile({ size: file.size, type })
       if (validationError) {
         return NextResponse.json({ error: validationError }, { status: 400 })
       }
@@ -42,7 +44,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       const newVersion = await createNewVersion(supabase, user.id, id, {
         name: file.name,
         buffer,
-        type: file.type,
+        type,
       })
 
       return NextResponse.json({ data: newVersion })

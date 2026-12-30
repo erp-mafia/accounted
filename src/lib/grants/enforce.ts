@@ -49,12 +49,14 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { stagedAccountsToAdd } from '@/lib/bookkeeping/accounts-on-approval'
 import type { Logger } from '@/lib/logger'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
+import { bookedInvoicesOnCard } from '@/lib/pending-operations/booked-invoice-note'
 import { commitPendingOperation, type CommitResult } from '@/lib/pending-operations/commit'
 import type { PendingOperation } from '@/types'
 import { grantsEnabled } from './flag'
 import { SILENT_GRANT_REFUSALS } from './types'
 import { toError } from '@/lib/errors/to-error'
 import { stagedBookingReview } from '@/lib/pending-operations/staged-booking-review'
+import { thrownRefusal } from '@/lib/pending-operations/thrown-refusal'
 
 /** The credential that staged the operation, as the staging door validated it. */
 export interface GrantCredential {
@@ -182,6 +184,12 @@ export async function applyCompanyGrant(
     log.info('grant did not apply: the booking states a representation head count', { operationId })
     return { applied: false, reason: 'representation' }
   }
+  // An invoice the card says is booked already waits for a person: a rule
+  // names accounts, never whether the document is a copy.
+  if (bookedInvoicesOnCard(staged?.preview_data).length > 0) {
+    log.info('grant did not apply: the invoice is booked already', { operationId })
+    return { applied: false, reason: 'invoice_already_booked' }
+  }
 
   let claim: ClaimResult
   try {
@@ -269,7 +277,14 @@ export async function applyCompanyGrant(
     // staging already answered, so it is reported as a refused commit.
     log.error('commit under a grant threw', toError(err), { operationId })
     await release('commit_threw')
-    const failed: CommitResult = { status: 'failed', error: err instanceof Error ? err.message : String(err), http_status: 500 }
+    const refusal = thrownRefusal(err)
+    const failed: CommitResult = {
+      status: 'failed',
+      error: refusal.error,
+      http_status: refusal.status,
+      ...(refusal.errorCode ? { code: refusal.errorCode } : {}),
+      ...(refusal.data ? { data: refusal.data } : {}),
+    }
     return { applied: true, committed: false, grant, result: failed }
   }
 

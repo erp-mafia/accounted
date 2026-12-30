@@ -135,13 +135,16 @@ export function findUnflaggedForeignZeroVatRows(
  *   invoice has no Swedish moms on it (a non-EU seller's invoice, or a
  *   purchase whose moms is handled at customs). Nothing was debiterad
  *   ingaende moms, so nothing goes on 2641 either.
+ * - `foreign_registration`: the purchase is reported under the company's VAT
+ *   registration in another country. That country's moms is deducted there, on
+ *   the registration's own accounts (foreignRegistrationVat), never on 2641.
  *
  * `reverse_charge` is deliberately NOT in this set. It also carries no
  * debiterad moms, but it is routed by the invoice's `reverse_charge` boolean
  * into the fiktiv 2614/2645 pair, which is a different posting and already
  * correct; adding it here would only duplicate that gate.
  */
-const NO_INPUT_VAT_TREATMENTS: ReadonlySet<string> = new Set(['exempt', 'export'])
+const NO_INPUT_VAT_TREATMENTS: ReadonlySet<string> = new Set(['exempt', 'export', 'foreign_registration'])
 
 /**
  * False when the invoice's vat_treatment means no ingaende moms may be
@@ -170,6 +173,10 @@ export function defaultVatRateForTreatment(vatTreatment: string | null | undefin
     case 'reverse_charge':
     case 'export':
     case 'exempt':
+      return 0
+    case 'foreign_registration':
+      // No Swedish rate: the registration's own rates decide
+      // (resolveRegistrationPurchase in lib/supplier-invoices/vat-registration.ts).
       return 0
     default:
       // standard_25 and an unset treatment keep the historical default.

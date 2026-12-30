@@ -6,13 +6,13 @@ import { readKnownCards, STATEMENT_ROWS_PER_CARD } from '../known-cards'
 const COMPANY = 'company-1'
 
 describe('readKnownCards', () => {
-  it('a registered company card is known without a bank read', async () => {
+  it('a card registered on any account is known without a bank read', async () => {
     const { supabase, tables, findCalls } = createTableMockSupabase({
       cash_accounts: { data: [{ card_last4: ['6776', '1111'] }] },
     })
     expect([...(await readKnownCards(supabase as never, COMPANY, ['6776']))]).toEqual(['6776'])
     expect(tables()).not.toContain('transactions')
-    expect(findCalls('cash_accounts', 'eq')).toEqual([['company_id', COMPANY], ['kind', 'card']])
+    expect(findCalls('cash_accounts', 'eq')).toEqual([['company_id', COMPANY]])
   })
 
   it('a card the company\'s own bank rows print as a card token is known', async () => {

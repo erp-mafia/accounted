@@ -9,6 +9,12 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+const bookedInvoiceWarningsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceWarningsMock(...args),
+}))
 // The filed-momsperiod note (lib/pending-operations/filed-vat-note.ts) reads
 // the filing record at staging: none here, so the stubbed reads stay the
 // tool's own. The staged row it is asked with is kept: the note reads the
@@ -20,7 +26,7 @@ vi.mock('@/lib/pending-operations/filed-vat-note', () => ({
     return null
   },
 }))
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 
 // The booking-time voucher warnings have their own tests
 // (lib/bookkeeping/__tests__/voucher-*.test.ts); here they pass, so the
@@ -259,7 +265,7 @@ describe('gnubok_create_voucher: staging gates', () => {
       const error = await stageIn({ is_closed: false, locked_at: '2026-02-01T00:00:00Z' })
       expect(error).toMatchObject({
         code: 'PERIOD_LOCKED',
-        message_sv: 'Bokföringen är låst för denna period.',
+        message_sv: 'Bokföringen är låst för perioden.',
         message_en: 'Fiscal period "2025": Period is locked or closed; entries cannot be added.',
         remediation: { tool: 'gnubok_unlock_period' },
         retryable: false,
@@ -733,6 +739,69 @@ describe('gnubok_create_voucher: staging gates', () => {
     expect(inserted.params.acknowledged_warnings).toEqual(['INPUT_VAT_ABOVE_RATE'])
   })
 
+  describe('a typed payment of an open supplier invoice', () => {
+    const openInvoice = {
+      code: 'OPEN_INVOICE_COVERS_POSTING',
+      message_sv: 'x',
+      message_en: 'x',
+      details: { account_number: '2440', amount: 480, invoices: [{ kind: 'supplier', id: 'si-1' }] },
+    }
+
+    /** The owner's card paid the invoice: debit 2440, credit 2893, one verifikat. */
+    async function stagePayment(invoiceDocument: { document_id: string | null; document: unknown }) {
+      mockVoucherGuard.mockResolvedValue({ ok: true, acknowledged: [openInvoice] })
+      const { supabase } = createTableMockSupabase({
+        fiscal_periods: { data: { id: 'fp-1', is_closed: false, period_start: '2026-01-01', period_end: '2026-12-31', name: '2026' } },
+        chart_of_accounts: {
+          data: [
+            { account_number: '2440', account_name: 'Leverantörsskulder', is_active: true },
+            { account_number: '2893', account_name: 'Skulder till närstående personer', is_active: true },
+          ],
+        },
+        supplier_invoices: { data: [{ id: 'si-1', registration_journal_entry_id: 'je-registration', ...invoiceDocument }] },
+        pending_operations: { data: { id: 'op-staged' } },
+      })
+      return (await createVoucher.execute(
+        {
+          entry_date: '2026-05-12',
+          description: 'Betald med ägarens kort',
+          fiscal_period_id: 'fp-1',
+          lines: [
+            { account_number: '2440', debit_amount: 480 },
+            { account_number: '2893', credit_amount: 480 },
+          ],
+          acknowledged_warnings: ['OPEN_INVOICE_COVERS_POSTING'],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+      )) as { staged: boolean; message: string; next?: { tool?: string; args?: unknown }; preview: Record<string, unknown> }
+    }
+
+    it('says nothing of a missing underlag when the invoice holds its file, and names the link', async () => {
+      const result = await stagePayment({ document_id: 'doc-1', document: { journal_entry_id: 'je-registration' } })
+
+      expect(result.staged).toBe(true)
+      expect(result.preview.compliance_warning).toBeUndefined()
+      expect(result.message).not.toMatch(/WARNING:/)
+      // Nothing is attached to the verifikat itself: the invoice carries it.
+      expect(result.preview.document_attached).toBe(false)
+      expect(result.preview.underlag_on_invoices).toEqual({ kind: 'supplier', invoice_ids: ['si-1'] })
+      expect(result.next).toMatchObject({
+        tool: 'gnubok_link_supplier_invoice_to_voucher',
+        args: { supplier_invoice_id: 'si-1' },
+      })
+    })
+
+    it('keeps the warning when the invoice has no file either', async () => {
+      const result = await stagePayment({ document_id: null, document: null })
+
+      expect(result.preview.compliance_warning).toMatch(/BFL 5 kap 6§/)
+      expect(result.preview).not.toHaveProperty('underlag_on_invoices')
+      expect(result.next?.tool).toBe('gnubok_query_journal')
+    })
+  })
+
   it('exposes inbox_item_id as an optional input', () => {
     const schema = createVoucher.inputSchema as {
       properties: { inbox_item_id?: { type: string; description?: string } }
@@ -847,6 +916,46 @@ describe('gnubok_create_voucher: staging gates', () => {
     expect(options.extra?.[0].details).toMatchObject({ reason: 'no_reverse_charge', seller_country: 'DE' })
   })
 
+  it('hands the guard the verifikat the same invoice is booked on already', async () => {
+    const BOOKED = { code: 'INVOICE_ALREADY_BOOKED', message_sv: 'sv', message_en: 'en', details: { journal_entry_id: 'je-123', voucher: 'A123' } }
+    bookedInvoiceWarningsMock.mockResolvedValueOnce([BOOKED])
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'fp-1', is_closed: false, period_start: '2026-01-01', period_end: '2026-12-31', name: '2026' }, error: null })
+    enqueue({
+      data: [
+        { account_number: '5410', account_name: 'Förbrukningsinventarier', is_active: true },
+        { account_number: '1930', account_name: 'Företagskonto', is_active: true },
+      ],
+      error: null,
+    })
+    enqueue({
+      data: { id: 'inbox-1', document_id: 'doc-1', created_journal_entry_id: null, created_supplier_invoice_id: null, extracted_data: null },
+      error: null,
+    }) // invoice_inbox_items lookup
+    enqueue({ data: null, error: null }) // resolvePeriodStatusForDate layer 1
+    enqueue({ data: null, error: null }) // resolvePeriodStatusForDate layer 2
+    enqueue({ data: { id: 'op-1' }, error: null }) // pending_operations insert
+    const lines = [
+      { account_number: '5410', debit_amount: 1250, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 1250 },
+    ]
+
+    await createVoucher.execute(
+      { entry_date: '2026-05-12', description: 'Exempel AB', fiscal_period_id: 'fp-1', inbox_item_id: 'inbox-1', lines },
+      'company-1',
+      'user-1',
+      supabase as never,
+    )
+
+    expect((mockVoucherGuard.mock.calls[0][4] as { extra?: unknown[] }).extra).toEqual([BOOKED])
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      expect.objectContaining({ inboxItemId: 'inbox-1', lines: [expect.objectContaining(lines[0]), expect.objectContaining(lines[1])] }),
+      expect.anything(),
+    )
+  })
+
   describe('a foreign underlag (crm#1146, accounted#58 X4)', () => {
     function enqueueUpToInbox(enqueue: (r: { data?: unknown; error?: unknown }) => void) {
       enqueue({ data: { id: 'fp-1', is_closed: false, period_start: '2026-01-01', period_end: '2026-12-31', name: '2026' }, error: null })
@@ -901,6 +1010,43 @@ describe('gnubok_create_voucher: staging gates', () => {
       const result = (await stage(supabase, 1150.4)) as { staged: boolean }
       expect(result.staged).toBe(true)
     })
+  })
+
+  it('refuses an underlag booked on the account that paid it, before anything is staged', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'fp-1', is_closed: false, period_start: '2026-01-01', period_end: '2026-12-31', name: '2026' }, error: null })
+    enqueue({
+      data: [
+        { account_number: '2018', account_name: 'Egna insättningar', is_active: true },
+        { account_number: '2641', account_name: 'Debiterad ingående moms', is_active: true },
+      ],
+      error: null,
+    })
+    enqueue({
+      data: { id: 'inbox-own', document_id: 'doc-own', created_journal_entry_id: null, created_supplier_invoice_id: null, extracted_data: null },
+      error: null,
+    }) // invoice_inbox_items lookup
+
+    const refusal = await createVoucher
+      .execute(
+        {
+          entry_date: '2026-05-12',
+          description: 'Kvitto betalt privat',
+          fiscal_period_id: 'fp-1',
+          inbox_item_id: 'inbox-own',
+          lines: [
+            { account_number: '2018', debit_amount: 800, credit_amount: 0 },
+            { account_number: '2641', debit_amount: 200, credit_amount: 0 },
+            { account_number: '2018', debit_amount: 0, credit_amount: 1000 },
+          ],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+      )
+      .catch((err: unknown) => err)
+    expect(toToolError(refusal).error).toMatchObject({ code: 'INBOX_BOOK_ON_PAYING_ACCOUNT', details: { account: '2018' } })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
 
   it('inbox item without a stored document: no attach claim, inbox-variant warning', async () => {
@@ -1499,7 +1645,7 @@ describe('gnubok_correct_entry: the corrected entry\'s text', () => {
   })
 })
 
-// The year's opening balance is corrected with Korrigera ingående balanser
+// The year's opening balance is corrected with Rätta ingående balanser
 // while that flow can act (lib/core/bookkeeping/own-correction-flow.ts):
 // refused at staging, the rule correctEntry runs again at approval.
 describe('gnubok_correct_entry: the year\'s opening balance in an open year', () => {
@@ -1707,6 +1853,35 @@ describe('gnubok_correct_entry: a reverse-charge purchase counted twice', () => 
     expect(result.preview.warnings).toEqual([warning])
     expect(result.preview.compliance_warning).toEqual(warning)
     expect(result.message).toContain('WARNING: Rättelsen skulle räkna samma inköp två gånger')
+  })
+
+  it.each([
+    ['more than half', 250, true],
+    ['half', 125, false],
+  ])('a rättelse to the leasing of a personbil that deducts %s of its moms stages, and says so when it is more', async (_share, vat, warns) => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: original, error: null })
+    mock.enqueueMany(OPEN_STORNO_TARGET)
+    mock.enqueueMany(preparedCorrection(original))
+    mock.enqueue({ data: { bookkeeping_locked_through: null }, error: null })
+    mock.enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
+    mock.enqueue({ data: { id: 'op-correct-basis' }, error: null })
+    const result = (await correctEntry.execute(
+      {
+        entry_id: original.id,
+        lines: [
+          { account_number: '5615', debit_amount: 1250 - vat, credit_amount: 0 },
+          { account_number: '2641', debit_amount: vat, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 1250 },
+        ],
+      },
+      'company-1',
+      'user-1',
+      mock.supabase as never,
+    )) as { staged: boolean; preview: { compliance_warning?: string } }
+    expect(result.staged).toBe(true)
+    if (warns) expect(result.preview.compliance_warning).toContain('mer än hälften av momsen på leasing eller hyra av personbil på 5615')
+    else expect(result.preview.compliance_warning).toBeUndefined()
   })
 
   it('reads no kontoplan and warns of nothing for corrected lines without a basis pair', async () => {

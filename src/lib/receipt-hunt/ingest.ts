@@ -24,6 +24,9 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { uploadDocument } from '@/lib/core/documents/document-service'
+import { receivedFileType } from '@/lib/core/documents/file-type'
+import { UNREADABLE_FILE_ERROR } from '@/lib/documents/inbox-error-text'
+import { INBOX_UPLOAD_TYPES, declaredDocumentType, typeFromFileName } from '@/lib/documents/upload-types'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { getMailSearchService, type MailCandidate } from '@/lib/mail-search/service'
 import { matchSupplierId, supplierIdentityFrom } from '@/lib/suppliers/match-supplier'
@@ -33,45 +36,6 @@ import { storableText } from '@/lib/invariants/storable-text'
 import { sortInboxItem } from '@/lib/operations/inbox-sort'
 
 const log = createLogger('receipt-hunt-ingest')
-
-/**
- * What the bytes actually are, rather than what the mail claims.
- *
- * A mail's declared content type is untrusted metadata. Forwarded receipts
- * routinely arrive as `application/octet-stream` whatever they really are, and
- * uploadDocument validates the content against the type it is given, so
- * trusting the mail means every such receipt is rejected at the door. Measured
- * on a real mailbox: the first live fetch, an Elgiganten PDF, failed exactly
- * this way.
- *
- * Magic bytes first, then the filename, then whatever the mail said.
- */
-export function sniffMimeType(bytes: Buffer, declared: string, filename: string): string {
-  const head = bytes.subarray(0, 12)
-  if (head.subarray(0, 4).toString('latin1') === '%PDF') return 'application/pdf'
-  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'image/jpeg'
-  if (head.subarray(0, 8).toString('latin1') === '\x89PNG\r\n\x1a\n') return 'image/png'
-  if (head.subarray(0, 4).toString('latin1') === 'GIF8') return 'image/gif'
-  if (
-    head.subarray(0, 4).toString('latin1') === 'RIFF' &&
-    bytes.subarray(8, 12).toString('latin1') === 'WEBP'
-  ) {
-    return 'image/webp'
-  }
-
-  const ext = filename.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1]
-  const byExt: Record<string, string> = {
-    pdf: 'application/pdf',
-    jpg: 'image/jpeg',
-    jpeg: 'image/jpeg',
-    png: 'image/png',
-    gif: 'image/gif',
-    webp: 'image/webp',
-  }
-  if (ext && byExt[ext]) return byExt[ext]
-
-  return declared
-}
 
 /** Largest attachment worth pulling. Receipts are small; anything larger is a report. */
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
@@ -176,12 +140,12 @@ interface NotSavedAttachment {
 
 /**
  * What the Inkorg row of a file the hunt did not keep says: the mail doors'
- * own sentence for a file over the limit, and for one whose bytes are no
- * underlag, that it could not be read. Stored on the row and shown as written.
+ * own sentences for a file over the limit and for one whose bytes are no
+ * underlag.
  */
-export const HUNT_NOT_SAVED_TEXT: Readonly<Record<NotSavedAttachment['reason'], string>> = {
+const HUNT_NOT_SAVED_TEXT: Readonly<Record<NotSavedAttachment['reason'], string>> = {
   too_large: 'Bilagan är för stor',
-  unreadable: 'Bilagan kunde inte läsas, så den sparades inte',
+  unreadable: UNREADABLE_FILE_ERROR,
 }
 
 /**
@@ -311,7 +275,10 @@ export async function ingestMailCandidate(
     }
 
     try {
-
+      // Called the PDF or the picture its name says, before what the mail says:
+      // a login page sent as faktura.pdf is refused, never filed as the page it is.
+      const named = typeFromFileName(fileName)
+      const called = named && INBOX_UPLOAD_TYPES.includes(named) ? named : declaredDocumentType({ name: fileName, type: fetched.mimeType })
       const document = await uploadDocument(
         supabase,
         userId,
@@ -322,7 +289,7 @@ export async function ingestMailCandidate(
             fetched.bytes.byteOffset,
             fetched.bytes.byteOffset + fetched.bytes.byteLength,
           ) as ArrayBuffer,
-          type: sniffMimeType(fetched.bytes, fetched.mimeType, fileName),
+          type: receivedFileType(fetched.bytes, called),
         },
         { upload_source: 'mail_hunt', dedupeByContent: true },
       )

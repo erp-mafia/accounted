@@ -131,6 +131,33 @@ describe('KivraPartnerClient', () => {
     expect(calls.filter((c) => c.url.includes('?part=')).map((c) => c.url)).toEqual([`${BASE}/v3/partner/company/ck1/content/c1?part=1`])
   })
 
+  it('fetches a part whose type does not say which file it is, and gives it the type its bytes show', async () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10])
+    const parts: Record<string, string | Uint8Array<ArrayBuffer>> = { 1: '%PDF-1.4 faktura', 2: '%PDF-1.4 villkor', 3: jpeg, 6: jpeg }
+    responder = (url) => {
+      const part = /\?part=(\d+)/.exec(url)?.[1]
+      if (part) return new Response(parts[part])
+      return json({
+        key: 'c1',
+        parts: [
+          { content_type: 'image/pdf', name: 'faktura.pdf' },
+          { content_type: 'application/octet-stream' },
+          { content_type: 'Application/PDF; name=foto.pdf', name: 'foto.pdf' },
+          { content_type: 'text/plain', name: 'brev.txt' },
+          { content_type: 'application/zip', name: 'bilagor.zip' },
+          { content_type: 'image/jpg' },
+        ],
+      })
+    }
+    const { files } = await new KivraPartnerClient(BASE, CLIENT).getDocument({ accountRef: 'ck1', mailboxRef: null }, 'c1')
+    expect(files.map((file) => [file.name, file.contentType])).toEqual([
+      ['faktura.pdf', 'application/pdf'],
+      ['kivra-c1-2.pdf', 'application/pdf'],
+      ['foto.pdf', 'image/jpeg'],
+      ['kivra-c1-6.jpg', 'image/jpeg'],
+    ])
+  })
+
   it("keeps Kivra's own word for a letter, and calls any other content other", async () => {
     const kindOf = async (type: string | undefined) => {
       responder = () => json({ key: 'c1', ...(type ? { type } : {}), subject: 'Brev', parts: [] })

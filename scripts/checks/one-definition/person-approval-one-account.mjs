@@ -20,5 +20,6 @@ export default {
   sanctioned: ['lib/payments/orders/person-approval.ts'],
   allowed: {
     'lib/worklist/paid-twice.ts': 'Compares two orders to tell whether one was made in place of the other. Nothing is approved there.',
+    'lib/payments/orders/release.ts': 'Compares two orders to tell whether one may pay what the other was to pay. Nothing is approved there.',
   },
 }

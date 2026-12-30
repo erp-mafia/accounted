@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import { PaidExpenseClaimStornoError, RegisteredExpenseClaimStornoError } from '@/lib/bookkeeping/errors'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { assertExpenseClaimVerifikatReversible, reopenSupplierInvoicesPaidByClaimVerifikat } from '../claim-verifikat-reversal'
+import { assertExpenseClaimVerifikatReversible, assertRemovedClaimIsUnpaid, reopenSupplierInvoicesPaidByClaimVerifikat } from '../claim-verifikat-reversal'
 
 const COMPANY = 'company-1'
 
@@ -31,6 +31,15 @@ function payslipLine(runStatus: string) {
 }
 
 beforeEach(() => vi.clearAllMocks())
+
+describe("assertRemovedClaimIsUnpaid, for Ta bort's own storno", () => {
+  it('stops the storno of a claim paid out since Ta bort read it, and lets an unpaid one through', async () => {
+    const paid = createRowsMockSupabase({ expense_claims: [claim({ status: 'paid' })] })
+    await expect(assertRemovedClaimIsUnpaid(paid.supabase as never, COMPANY, 'je-claim')).rejects.toBeInstanceOf(PaidExpenseClaimStornoError)
+    const unpaid = createRowsMockSupabase({ expense_claims: [claim()] })
+    await expect(assertRemovedClaimIsUnpaid(unpaid.supabase as never, COMPANY, 'je-claim')).resolves.toBeUndefined()
+  })
+})
 
 describe('assertExpenseClaimVerifikatReversible', () => {
   it('refuses the verifikat of a registered claim on no payslip, naming Ta bort', async () => {

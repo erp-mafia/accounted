@@ -662,7 +662,7 @@ describe('POST /api/pending-operations/bulk-commit', () => {
 
   it('says which proposal to approve first also when its code has an underscore', async () => {
     enqueue({ data: [makeOp({ id: VALID_ID_1, operation_type: 'retag_line_dimensions' })] })
-    const sentence = 'Förslaget väntar kvar: godkänn först förslag 12 som skapar NORD_2 (Kostnadsställe), och sedan det här.'
+    const sentence = 'Förslaget väntar fortfarande: godkänn först förslag 12 som skapar NORD_2 (Kostnadsställe), och sedan det här.'
     mockCommit.mockResolvedValue({
       status: 'failed',
       error: sentence,
@@ -742,7 +742,7 @@ describe('POST /api/pending-operations/bulk-commit', () => {
     // fallbacks; skip/not-found strings are now Swedish at the source (#337).
     expect(body.data.results).toEqual([
       { id: VALID_ID_1, status: 'committed' },
-      { id: VALID_ID_2, status: 'failed', error: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta support om det fortsätter.' },
+      { id: VALID_ID_2, status: 'failed', error: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta supporten om det fortsätter.' },
       { id: VALID_ID_3, status: 'skipped', error: 'Redan hanterad (avvisad)' },
       { id: VALID_ID_4, status: 'rejected', error: 'Det gick inte att hitta. Det kan ha tagits bort: ladda om sidan.' },
       { id: VALID_ID_5, status: 'failed', error: 'Åtgärden kunde inte hittas.' },

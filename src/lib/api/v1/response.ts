@@ -38,7 +38,7 @@ export interface AuditBlock {
 }
 
 /**
- * A non-blocking, structured warning attached to a successful write: the
+ * A non-blocking, structured warning attached to a successful answer: the
  * request went through, but something about it deserves the caller's eye
  * (e.g. an EU customer whose VAT number is not VIES-validated got Swedish
  * VAT). Same shape as the invoice VAT warnings in lib/invoices/vat-rules.ts;
@@ -84,15 +84,30 @@ export function filedVatResponseWarning(warning: VoucherWarning): ResponseWarnin
   }
 }
 
+/**
+ * A question the dashboard asks a person before a booking (more than half the
+ * moms on leasing or hiring a personbil, lib/bookkeeping/voucher-plausibility.ts),
+ * as a v1 answer carries it: the booking goes through and says so.
+ */
+export function voucherResponseWarning(warning: VoucherWarning): ResponseWarning {
+  return {
+    code: warning.code,
+    message_sv: warning.message_sv,
+    message_en: warning.message_en,
+    details: warning.details,
+  }
+}
+
 export interface ResponseMeta {
   request_id: string
   api_version: string
   next_cursor?: string
   audit?: AuditBlock
   /**
-   * Non-blocking warnings about the write that succeeded. Present only when
-   * there is at least one, so reads and clean writes omit it; never a reason
-   * to treat the response as a failure.
+   * Non-blocking warnings about the request that succeeded: most often a
+   * write, or a read that lacks a part (supplier-invoices.get
+   * READING_NOT_FOUND). Present only when there is at least one; never a
+   * reason to treat the response as a failure.
    */
   warnings?: ResponseWarning[]
   /**
@@ -121,7 +136,7 @@ interface ResponseOptions {
   nextCursor?: string
   /** Names of `?expand=` keys whose data fetch failed (soft-degrade). */
   partialExpansions?: string[]
-  /** Non-blocking warnings about a write that succeeded (see ResponseMeta.warnings). */
+  /** Non-blocking warnings about a request that succeeded (see ResponseMeta.warnings). */
   warnings?: ResponseWarning[]
   /** Endpoint-specific register-coverage disclosure (see ResponseMeta.coverage). */
   coverage?: Record<string, unknown>

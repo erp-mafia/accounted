@@ -92,6 +92,24 @@ describe('addOpenExpenseClaimsToPayslip', () => {
     expect(result).toMatchObject({ ok: false, code: 'SALARY_RUN_NO_OPEN_EXPENSE_CLAIMS' })
   })
 
+  it('leaves out a claim whose verifikat is reversed: nothing is owed on it', async () => {
+    const row = { expense_date: '2026-06-01', amount_sek: 100, liability_account: '2820' }
+    enqueueMany([
+      { data: { id: RUN, status: 'draft' } },
+      { data: { id: 'sre-1', employee_id: EMPLOYEE } },
+      {
+        data: [
+          { ...row, id: 'c-b', description: 'Tåg', journal_entry_id: 'je-b', entry: { status: 'reversed' } },
+        ],
+      },
+      { data: [] }, // on no payslip elsewhere
+      { data: [] }, // in no bank payment
+    ])
+    const result = await addOpenExpenseClaimsToPayslip(sb, { companyId: COMPANY, salaryRunId: RUN, employeeId: EMPLOYEE })
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_NO_OPEN_EXPENSE_CLAIMS' })
+    expect(findCalls('salary_line_items', 'insert')).toEqual([])
+  })
+
   it('inserts one tax-free expense_reimbursement line per claim, linked, with the claim account and amount', async () => {
     enqueueMany([
       { data: { id: RUN, status: 'draft' } },

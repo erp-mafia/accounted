@@ -18,6 +18,12 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
+// What a kreditfaktura has used of its own credit is read in its own module,
+// tested in credit-note-voucher-use.test.ts; no voucher here is a credit note's.
+vi.mock('@/lib/invoices/credit-note-voucher-use', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/credit-note-voucher-use')>()),
+  creditNoteVoucherUses: vi.fn(async () => new Map()),
+}))
 vi.mock('@/lib/invoices/sale-first', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/invoices/sale-first')>()),
   planSaleBeforeSettlementById: vi.fn(async () => ({ ok: true, required: false })),
@@ -36,6 +42,7 @@ vi.mock('@/lib/reconciliation/bank-reconciliation', () => ({
 }))
 
 import { validateVoucherForInvoiceLink, linkInvoiceToVoucher, findMatchingVouchersForInvoice } from '../voucher-matching'
+import { creditNoteVoucherUses } from '../credit-note-voucher-use'
 import { makeInvoice, createQueuedMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
 
@@ -227,6 +234,38 @@ describe('validateVoucherForInvoiceLink: a verifikat that settles several invoic
       500,
     )
     expect(result).toEqual({ ok: false, code: 'LINK_VOUCHER_ALREADY_LINKED' })
+  })
+
+  it("a kreditfaktura's own verifikat is used by its refund and by the invoice it credits", async () => {
+    const used = (refunded: number, ownInvoice: number, currency = 'SEK') =>
+      vi.mocked(creditNoteVoucherUses).mockResolvedValueOnce(
+        new Map([['je-1', { invoiceId: 'note-1', amount: refunded + ownInvoice, currency, creditTotal: 1500, refunded, ownInvoice, exchangeRate: null, hasDeduction: false }]]),
+      )
+    const queue = [{ data: AR_CREDIT_ROW }, { data: voucher() }, { data: lossLines(1500) }, { data: [] }]
+
+    for (const [refunded, ownInvoice] of [[1500, 0], [0, 1500], [500, 1000]] as const) {
+      used(refunded, ownInvoice)
+      expect(await validate(sekInvoice(1500), queue)).toEqual({
+        ok: false,
+        code: 'LINK_VOUCHER_FULLY_ALLOCATED',
+        details: { ar_credit: 1500, already_linked: 0, refunded, own_invoice: ownInvoice },
+      })
+    }
+
+    used(200, 300)
+    expect(await validate(sekInvoice(1500), [...queue, { data: [] }])).toMatchObject({
+      ok: true,
+      paymentAmount: 1000,
+      remainingAfter: 500,
+      voucherRemainingAfter: 0,
+    })
+  })
+
+  it('refuses when the refund cannot be read: an unread refund is not free credit', async () => {
+    vi.mocked(creditNoteVoucherUses).mockRejectedValueOnce(new Error('timeout'))
+    expect(
+      await validate(sekInvoice(1500), [{ data: AR_CREDIT_ROW }, { data: voucher() }, { data: lossLines(1500) }, { data: [] }]),
+    ).toEqual({ ok: false, code: 'LINK_VOUCHER_DB_ERROR', details: { reason: 'timeout' } })
   })
 
   it('rows in another currency leave no readable capacity', async () => {

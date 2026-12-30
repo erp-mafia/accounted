@@ -583,8 +583,6 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
   )
   // "Vem betalade?" answered with a person: the utlägg confirm step.
   const [registerExpensePayer, setRegisterExpensePayer] = useState<ExpensePayer | null>(null)
-  // The layout computes the Utlägg nav gate (hasExpenseClaims) on the server;
-  // the first booked claim must re-run it or the row stays hidden until reload.
   const router = useRouter()
   // Bulk-book selected underlag (Modell B): the "Bokför valda" selection-bar
   // action. The dialog filters the selection to bookable items itself.
@@ -1175,7 +1173,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         reason: 'over inbox ceiling, refused client-side',
       })
       toast({
-        title: 'Uppladdning misslyckades',
+        title: 'Uppladdningen misslyckades',
         description: inboxTooLargeMessage(file.size),
         variant: 'destructive',
       })
@@ -1238,8 +1236,8 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         toast({
           title: 'Dokument uppladdat',
           description: pages
-            ? `Stort dokument (${pages} sidor): AI-tolkning skippad. Du kan koppla det till en transaktion eller skapa leverantörsfaktura manuellt.`
-            : 'AI-tolkning skippad. Du kan koppla dokumentet till en transaktion eller skapa leverantörsfaktura manuellt.',
+            ? `Stort dokument (${pages} sidor): AI-tolkningen hoppades över. Du kan koppla det till en transaktion eller skapa en leverantörsfaktura manuellt.`
+            : 'AI-tolkningen hoppades över. Du kan koppla dokumentet till en transaktion eller skapa en leverantörsfaktura manuellt.',
         })
       } else {
         toast({ title: 'Dokument uppladdat', description: file.name })
@@ -1266,7 +1264,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         reason,
       })
       toast({
-        title: 'Uppladdning misslyckades',
+        title: 'Uppladdningen misslyckades',
         description: reason,
         variant: 'destructive',
       })
@@ -1963,7 +1961,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
                 className="px-4"
                 tone="done"
                 icon={CheckIcon}
-                title={filter === 'todo' ? 'Inget att åtgärda; allt är bearbetat.' : 'Varje köp har sitt underlag.'}
+                title={filter === 'todo' ? 'Inget att åtgärda, allt är klart.' : 'Varje köp har sitt underlag.'}
               />
             ) : (
               <p className="px-4 py-3 text-[13px] text-muted-foreground">
@@ -2259,7 +2257,6 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         payer={registerExpensePayer}
         onSuccess={async () => {
           await Promise.all([fetchItems(), rereadSelected(selected.id)])
-          router.refresh()
         }}
       />
     )}
@@ -2639,7 +2636,7 @@ function InboxRow({
             <QuestionMarkCircleIcon className="h-3 w-3 text-attn shrink-0" aria-label={tArkiv('question_nub')} />
           )}
           {isErrored && (
-            <ExclamationTriangleIcon className="h-3 w-3 text-destructive shrink-0" aria-label="Fel vid bearbetning" />
+            <ExclamationTriangleIcon className="h-3 w-3 text-destructive shrink-0" aria-label={t('error_heading')} />
           )}
           {isLinkedToTransaction && (
             <LinkIcon className="h-3 w-3 text-success shrink-0" aria-label="Kopplad till transaktion" />
@@ -2805,7 +2802,7 @@ function EmptyPreview({
         title={onActivateInbox ? 'Aktivera din inkorgsadress' : 'Välj ett dokument från listan'}
         description={
           onActivateInbox
-            ? 'Ditt bolag får en unik e-postadress som leverantörer kan skicka fakturor till.'
+            ? 'Bolaget får en egen e-postadress som leverantörerna kan skicka fakturor till.'
             : 'Eller dra och släpp en fil var som helst på sidan för att ladda upp.'
         }
       >
@@ -3660,7 +3657,7 @@ function FieldsRail({
                 Öppna verifikat
               </Button>
             </Link>
-            {/* Who booked it, how and when: the verifikat's "Därför bokades den så" line. */}
+            {/* Who booked it, how and when: the verifikat's "Därför bokfördes den så" line. */}
             <BookingWhy journalEntryId={bookedEntryId} variant="inline" />
           </>
         ) : isLinkedToTransaction && item.matched_transaction_id ? (

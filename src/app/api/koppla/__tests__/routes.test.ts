@@ -334,6 +334,19 @@ describe('the signatory token routes act as the sender for the company the link 
     expect(service.selectBankFeedAccounts).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ accounts: [{ uid: 'A', enabled: true, ledgerAccount: '2899' }] }))
   })
 
+  it('neither the select nor the poll of a link may make an account a company card: nobody knows who opened it', async () => {
+    const token = freshToken()
+    db.setTable('bank_connect_invites', { data: invite() })
+    service.selectBankFeedAccounts.mockResolvedValue({ ok: true, data: { connection: { connection_id: ID }, sync: null, sync_pending: true } })
+    service.pollBankFeedConsent.mockResolvedValue({ ok: true, data: { connection_id: ID, state: 'pending', status: 'pending' } })
+    await select(post(`/api/koppla/${token}/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true, ledger_account: '2890' }], mayMakeCards: true }), idParams(token, ID))
+    await poll(post(`/api/koppla/${token}/connections/${ID}/poll`, { personal_number: '199001011234' }), idParams(token, ID))
+    for (const door of [service.selectBankFeedAccounts, service.pollBankFeedConsent]) {
+      for (const [, input] of door.mock.calls) expect(input.mayMakeCards).toBeUndefined()
+    }
+    expect(service.pollBankFeedConsent).toHaveBeenCalled()
+  })
+
   it('POST select lives on for the first import it answers before, as on the session route', () => {
     expect(selectMaxDuration).toBe(800)
   })

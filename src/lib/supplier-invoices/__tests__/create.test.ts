@@ -201,6 +201,55 @@ describe('createSupplierInvoice dry run', () => {
     expectNothingWritten()
   })
 
+  // The utlägg credits that account itself, so the row and the credit cancel.
+  // With another row beside it, moms included, the dry run passed and the
+  // engine refused the verifikat after the invoice had been written, with a
+  // sentence about debit and credit that did not say what to do.
+  describe.each([
+    ['an employee', 'aktiebolag', '660e8400-e29b-41d4-a716-446655440000', '2820'],
+    ['the owner of an aktiebolag', 'aktiebolag', undefined, '2893'],
+    ['the owner of an enskild firma', 'enskild_firma', undefined, '2018'],
+    ['a member of an ideell förening', 'ideell_forening', undefined, '2890'],
+  ])('a row on the account %s is credited on', (_who, entityType, employeeId, account) => {
+    const cost = { description: 'Material', amount: 1000, account_number: '4010', vat_rate: 0.25 }
+    const row = { description: 'Gymkort', amount: 360, account_number: account, vat_rate: 0 }
+
+    function register(items: object[], dryRun: boolean) {
+      setTable('company_settings', { data: { accounting_method: 'accrual', vat_registered: true } })
+      setTable('companies', { data: { entity_type: entityType } })
+      setTable('employees', { data: { id: employeeId, first_name: 'Sofie', last_name: 'Persson' } })
+      return createSupplierInvoice(
+        ctx(),
+        body({ paid_with_private_funds: true, employee_id: employeeId, items } as Partial<CreateSupplierInvoiceInput>),
+        { dryRun },
+      )
+    }
+
+    it.each([
+      ['alone', [row]],
+      ['with moms', [{ ...row, vat_rate: 0.06 }]],
+      ['beside a cost row', [cost, row]],
+      ['on two projects that cancel out', [cost, { ...row, dimensions: { '6': 'P001' } }, { ...row, amount: -360, dimensions: { '6': 'P002' } }]],
+    ])('is refused %s, with what to do, on a dry run and on the commit, and nothing is written', async (_how, items) => {
+      for (const dryRun of [true, false]) {
+        expect(await register(items, dryRun))
+          .toEqual({ ok: false, code: 'EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT', details: { account } })
+      }
+      expectNothingWritten()
+    })
+
+    it.each([
+      ['an empty row', [{ ...row, amount: 0 }]],
+      ['two rows that cancel out', [row, { ...row, amount: -360 }]],
+    ])('books nothing there for %s, and the rest as before', async (_how, rows) => {
+      const result = await register([cost, ...rows], true)
+
+      if (!result.ok || !result.dryRun) throw new Error(`expected a dry-run preview: ${JSON.stringify(result)}`)
+      expect((result.preview.verifikat?.lines ?? []).map((l) => [l.account_number, l.debit_amount, l.credit_amount]))
+        .toEqual([['4010', 1000, 0], ['2641', 250, 0], [account, 0, 1250]])
+    })
+  })
+
   describe('a failed read on the privately paid path stops before an ankomstnummer is drawn', () => {
     const timeout = { message: 'canceling statement due to statement timeout', code: '57014' }
 

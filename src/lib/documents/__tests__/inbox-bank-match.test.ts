@@ -97,10 +97,10 @@ describe('bankMatchSourceKey', () => {
 
 describe('bankMatchCheckKey and bankMatchRulesOf', () => {
   it('a check stores the reading\'s fingerprint and the rules in force', () => {
-    expect(BANK_MATCH_RULES_VERSION).toBe(3)
-    expect(bankMatchCheckKey(item())).toBe(`${bankMatchSourceKey(item())}-r3`)
+    expect(BANK_MATCH_RULES_VERSION).toBe(4)
+    expect(bankMatchCheckKey(item())).toBe(`${bankMatchSourceKey(item())}-r4`)
     expect(bankMatchCheckKey(item()).length).toBeLessThanOrEqual(64)
-    expect(bankMatchRulesOf(bankMatchCheckKey(item()))).toBe(3)
+    expect(bankMatchRulesOf(bankMatchCheckKey(item()))).toBe(4)
   })
 
   it('a key from before rules carried a version is rules 1; no key is none', () => {
@@ -139,7 +139,7 @@ describe('storedBankMatch', () => {
     ['with a basis outside the vocabulary', { bank_match_basis: 'user_confirmed' }],
     ['with a level outside the vocabulary', { bank_match_evidence_level: 'ditt_val' }],
     ['whose reading changed since', { bank_match_source_key: 'v1:00000000' }],
-    ['whose reading changed since, under the rules in force', { bank_match_source_key: 'v1:00000000-r3' }],
+    ['whose reading changed since, under the rules in force', { bank_match_source_key: 'v1:00000000-r4' }],
   ])('none for an item %s', (_label, overrides) => {
     expect(storedBankMatch(item(overrides as Partial<BankMatchItemRow>))).toBeNull()
   })
@@ -392,7 +392,7 @@ describe('storedNoMatchReason', () => {
   it.each([
     ['holding a proposal', { bank_match_transaction_id: 'tx-1' }],
     ['never checked', { bank_match_no_match_reason: null, bank_match_source_key: null }],
-    ['whose reading changed since', { bank_match_source_key: 'v1:00000000-r3' }],
+    ['whose reading changed since', { bank_match_source_key: 'v1:00000000-r4' }],
     ['with a reason outside the vocabulary', { bank_match_no_match_reason: 'nothing' }],
     ['booked', { created_journal_entry_id: 'je-1' }],
     ['paired with a bank row', { matched_transaction_id: 'tx-9' }],

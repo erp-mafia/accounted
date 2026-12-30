@@ -51,8 +51,8 @@ const receipt = (overrides: Record<string, unknown> = {}) =>
 function list(
   rows: unknown[],
   arrivals: TableMockResolver | { data: unknown; error?: unknown } = { data: [] },
-  supplierInvoices: Array<{ id: string; status: string; payment_journal_entry_id?: string | null }> = [],
-  journalEntries: Array<{ id: string; voucher_series: string; voucher_number: number; fiscal_period?: unknown }> = [],
+  supplierInvoices: Array<{ id: string; status: string; registration_journal_entry_id?: string | null; payment_journal_entry_id?: string | null }> = [],
+  journalEntries: Array<{ id: string; voucher_series: string; voucher_number: number; fiscal_period?: unknown; [column: string]: unknown }> = [],
 ) {
   return createTableMockSupabase({
     invoice_inbox_items: (calls) => (calls.some((c) => c.method === 'range') ? { data: rows } : { data: [] }),
@@ -191,7 +191,9 @@ describe('GET /items: the card number read off a receipt (crm#1534)', () => {
     expect(byId.misread.payment_card_known).toBe(false)
     expect(byId.none.payment_card_known).toBeNull()
     // The known cards' read; a purchase paid with a known card then reads the payment accounts (card-payment).
-    expect(findCalls('cash_accounts', 'eq').slice(0, 2)).toEqual([['company_id', 'company-1'], ['kind', 'card']])
+    expect(findCalls('cash_accounts', 'select')[0]).toEqual(['card_last4'])
+    expect(findCalls('cash_accounts', 'eq')[0]).toEqual(['company_id', 'company-1'])
+    expect(findCalls('cash_accounts', 'eq')).not.toContainEqual(['kind', 'card'])
   })
 
   it('a check that cannot be read shows every number as read, and the list still answers', async () => {
@@ -226,5 +228,31 @@ describe('GET /items: pages of one supplier invoice', () => {
     const registered = await read(list([page('p1'), page('p2', { created_supplier_invoice_id: 'si-1' }, 1250)]).supabase) as unknown as Record<string, { same_invoice: unknown }>
     expect(registered.p1.same_invoice).toEqual({ item_ids: ['p2'], handled_item_id: 'p2' })
     expect(registered.p2.same_invoice).toBeNull()
+  })
+
+  it('names the verifikat the copy is booked on already', async () => {
+    const { supabase } = list(
+      [page('copy', {}, 1250), page('booked', { created_supplier_invoice_id: 'si-1' }, 1250)],
+      { data: [] },
+      [{ id: 'si-1', status: 'registered', registration_journal_entry_id: 'je-1', payment_journal_entry_id: null }],
+      [{
+        id: 'je-1', status: 'posted', source_type: 'supplier_invoice_registered', entry_date: '2026-09-16', description: 'Bygg AB', voucher_series: 'B', voucher_number: 7,
+        lines: [{ account_number: '5410', debit_amount: 1250, credit_amount: 0 }, { account_number: '2440', debit_amount: 0, credit_amount: 1250 }],
+      }],
+    )
+    const byId = (await read(supabase)) as unknown as Record<string, { same_invoice: unknown; same_purchase: unknown }>
+    expect(byId.copy.same_invoice).toEqual({ item_ids: ['booked'], handled_item_id: 'booked', handled_voucher: 'B7' })
+    expect(byId.copy.same_purchase).toEqual({ item_id: 'booked', booked: true, basis: 'number', voucher: 'B7' })
+  })
+
+  it('names the verifikat of the receipt an invoice was booked through', async () => {
+    const { supabase } = list(
+      [invoice({ id: 'copy', resend_email_id: 'mail-y', document_id: 'doc-c' }), invoice(), receipt({ created_journal_entry_id: 'je-1' })],
+      { data: [] },
+      [],
+      [{ id: 'je-1', status: 'posted', source_type: 'manual', entry_date: '2026-10-04', description: 'X Corp.', voucher_series: 'A', voucher_number: 12, lines: [] }],
+    )
+    const byId = (await read(supabase)) as unknown as Record<string, { same_invoice: unknown }>
+    expect(byId.copy.same_invoice).toEqual({ item_ids: ['invoice'], handled_item_id: 'invoice', handled_voucher: 'A12' })
   })
 })

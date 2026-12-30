@@ -157,7 +157,7 @@ describe('POST /api/settings/logo', () => {
     const { status, body } = await parseJsonResponse<{ error: string }>(response)
 
     expect(status).toBe(400)
-    expect(body.error).toBe('Otillåten filtyp. Tillåtna: PNG, JPG, WebP.')
+    expect(body.error).toBe('Filtypen går inte att använda. Välj PNG, JPG eller WebP.')
     expect(logosBucket.upload).not.toHaveBeenCalled()
   })
 
@@ -166,7 +166,7 @@ describe('POST /api/settings/logo', () => {
     const { status, body } = await parseJsonResponse<{ error: string }>(response)
 
     expect(status).toBe(400)
-    expect(body.error).toContain('PNG, JPG, WebP')
+    expect(body.error).toContain('PNG, JPG eller WebP')
     expect(logosBucket.upload).not.toHaveBeenCalled()
   })
 

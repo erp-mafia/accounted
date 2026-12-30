@@ -275,7 +275,7 @@ describe('GET /reports/ink2 and /reports/ink2/sru', () => {
 
   it('422 TAX_DECL_INK2_SRU_BLOCKED when the form does not tie to the books, with the reason', async () => {
     useClient({ fiscal_periods: PERIOD, company_settings: AB })
-    const blocker = 'Konto 1395 (Övriga långfristiga fordringar) kunde inte mappas till ett SRU-fält.'
+    const blocker = 'Konto 1395 (Övriga långfristiga fordringar) kunde inte kopplas till ett SRU-fält.'
     m.ink2.mockResolvedValue({ ...ink2Declaration(), sruBlockers: [blocker] })
     const res = await get(getInk2Sru, `/reports/ink2/sru?period_id=${PERIOD_ID}`)
     expect(res.status).toBe(422)

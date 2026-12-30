@@ -723,7 +723,7 @@ describe('gnubok_create_skill tool', () => {
     const row = (insert.mock.calls[0] as unknown[])[0] as Record<string, string | null>
     expect(row).toMatchObject({ company_id: 'company-1', team_id: null, created_by: 'user-1', atom_id: null, kind: 'workflow', name: 'Månadens fakturor', draft: true })
     expect(row.body).toContain('1. Hämta fakturorna.\n2. Kolla momsen.')
-    expect(row.body).toContain('- Inget bokförs, skickas eller lämnas in utan att användaren godkänt det i Accounted.')
+    expect(row.body).toContain('- Inget bokförs, skickas eller lämnas in utan att användaren har godkänt det i Accounted.')
   })
 
   it('writes English headings when asked', async () => {

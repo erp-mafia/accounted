@@ -12,6 +12,8 @@
  *
  * Textual, with no XML dependency, through the shared readers (lib/xml).
  */
+import { addDaysIso } from '@/lib/dates/iso'
+import { isClockTime } from '@/lib/invariants/clock-time'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { roundOre } from '@/lib/money'
 import { extractElements, extractNestedText, extractTextContent, plainXml, stripNamespacePrefixes } from '@/lib/xml/read'
@@ -45,14 +47,24 @@ function day(value: string | null): string | null | 'invalid' {
   return isSaneDateString(date) ? date : 'invalid'
 }
 
-/** xs:time (or the time part of an xs:dateTime, as 1.x wrote it) as HH:MM:SS. */
+/** xs:time (or the time part of an xs:dateTime, as versions before 2.2 write it) as HH:MM:SS. */
 function clock(value: string | null): string | null | 'invalid' {
   if (value === null) return null
   const match = (value.includes('T') ? value.slice(value.indexOf('T') + 1) : value).match(/^(\d{2}):(\d{2})(?::(\d{2}))?/)
   if (!match) return 'invalid'
-  const [hh, mm, ss = '00'] = [match[1], match[2], match[3]]
-  if (Number(hh) > 24 || Number(mm) > 59 || Number(ss) > 59) return 'invalid'
-  return `${hh}:${mm}:${ss}`
+  const time = `${match[1]}:${match[2]}:${match[3] ?? '00'}`
+  return isClockTime(time) ? time : 'invalid'
+}
+
+/**
+ * Whether an xs:dateTime start is on the row's date or on the day after. Any
+ * other date in it says nothing: some programs fill a time out with 0001-01-01.
+ */
+function startsNextDay(start: string | null, date: string | null): boolean | null {
+  if (!start?.includes('T') || !date) return null
+  const startDate = start.slice(0, start.indexOf('T'))
+  if (startDate === date) return false
+  return startDate === addDaysIso(date, 1) ? true : null
 }
 
 /** The row's dimensions: <resenheter><resenhet dim="1" id="100"/></resenheter>. */
@@ -126,6 +138,7 @@ export function parsePaxml(source: string): ParsedPayFile {
       to: date === null ? to : null,
       startTime,
       endTime,
+      startsNextDay: startTime === null ? null : startsNextDay(text(element, 'starttid'), date),
       quantity,
       unitPrice,
       amount,

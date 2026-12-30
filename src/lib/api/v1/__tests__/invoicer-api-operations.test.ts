@@ -391,8 +391,12 @@ describe("the v1 endpoints the role's scopes reach", () => {
         // byra-invoicing.create-invoices asks for more than the role by itself:
         // an owner or admin of the byrå team who keeps the company's books
         // (lib/byra/time/invoicing/load.ts invoicingScope).
+        'articles.bulk-create',
+        'articles.bulk-update',
         'articles.create',
+        'articles.get',
         'articles.list',
+        'articles.update',
         'byra-invoicing.create-invoices',
         'customers.bulk-create',
         'customers.create',
@@ -400,6 +404,7 @@ describe("the v1 endpoints the role's scopes reach", () => {
         'customers.get',
         'customers.list',
         'customers.update',
+        'invoice-designs.list',
         'invoices.bulk-create',
         'invoices.create',
         'invoices.credit',

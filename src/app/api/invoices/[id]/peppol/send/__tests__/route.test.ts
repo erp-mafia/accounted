@@ -1285,12 +1285,12 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
     it.each([
       [
         'CONNECTOR_PEPPOL_SENDER_NOT_REGISTERED',
-        'Fakturan kunde inte skickas via Peppol ännu: Bolagets Peppol-id är inte registrerat hos operatören. Slå på mottagning under Inställningar > Källor > E-faktura via Peppol, eller kontakta support.',
+        'Fakturan kunde inte skickas via Peppol ännu: Bolagets Peppol-id är inte registrerat hos operatören. Slå på mottagning under Inställningar > Källor > E-faktura via Peppol, eller kontakta supporten.',
         "The invoice could not be sent via Peppol yet: The company's Peppol id is not registered with the access point. Switch on receiving under Settings > Sources > E-invoicing via Peppol, or contact support.",
       ],
       [
         'CONNECTOR_SCOPE_MISSING',
-        'Fakturan kunde inte skickas via Peppol ännu: Kopplingsnyckeln saknar Peppol-behörighet. Kontakta support.',
+        'Fakturan kunde inte skickas via Peppol ännu: Kopplingsnyckeln saknar Peppol-behörighet. Kontakta supporten.',
         'The invoice could not be sent via Peppol yet: The connector key lacks Peppol permission. Contact support.',
       ],
       [
@@ -1538,7 +1538,7 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
     const body = await response.json()
     expect(body.error.code).toBe('CONNECTOR_PEPPOL_RESEND_NOT_FAILED')
     expect(body.error.message).toBe(
-      'Peppol-operatören har inte rapporterat den tidigare leveransen som misslyckad, så fakturan skickas inte igen. Vänta på leveransstatusen eller kontakta support.',
+      'Peppol-operatören har inte rapporterat den tidigare leveransen som misslyckad, så fakturan skickas inte igen. Vänta på leveransstatusen eller kontakta supporten.',
     )
     expect(body.error.details).toMatchObject({
       reason: 'Access point status: processed',

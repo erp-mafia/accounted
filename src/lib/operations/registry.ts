@@ -140,6 +140,7 @@ import {
   supplierInvoicesChangeSupplier,
   supplierInvoicesDelete,
   supplierInvoicesMarkBankEntered,
+  supplierInvoicesMarkPaid,
   supplierInvoicesUncredit,
   supplierInvoicesUpdate,
   supplierInvoicesUpdateItemAccount,
@@ -159,6 +160,7 @@ import {
   expenseClaimsList,
   expenseClaimsRecordPayout,
   transactionsMatchExpensePayout,
+  expenseClaimsLinkPayout,
 } from './expense-claims'
 import { mileageTripsBook, mileageTripsCreate, mileageTripsList } from './mileage-trips'
 import {
@@ -274,9 +276,11 @@ import {
   vatFilingsUnmark,
 } from './vat-filings'
 import { vatCheckReviewsMark } from './vat-check-reviews'
+import { invoiceDesignsList } from './invoice-designs'
 import {
   vatRegistrationsCreate,
   vatRegistrationsList,
+  vatRegistrationsReport,
   vatRegistrationsUpdate,
 } from './vat-registrations'
 import { vatMomsredovisningMarksMark, vatMomsredovisningMarksWithdraw } from './vat-momsredovisning-marks'
@@ -510,6 +514,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   supplierInvoicesUpdateItemAccount,
   supplierInvoicesChangeSupplier,
   supplierInvoicesMarkBankEntered,
+  supplierInvoicesMarkPaid,
   // MCP only: Att bokföra's ready-made supplier payments, many under one approval
   supplierInvoicesMatchReadyPayments,
   // self-billing-drafts (#4105)
@@ -525,6 +530,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   expenseClaimsDelete,
   expenseClaimsRecordPayout,
   transactionsMatchExpensePayout,
+  expenseClaimsLinkPayout,
   // mileage-trips (körjournal; v1 only, the MCP tools are still hand-written)
   mileageTripsList,
   mileageTripsCreate,
@@ -640,8 +646,11 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // vat-settlement
   reportsVatSettlementProposal,
   vatBookSettlement,
+  // invoice-designs
+  invoiceDesignsList,
   // vat-registrations
   vatRegistrationsList,
+  vatRegistrationsReport,
   vatRegistrationsCreate,
   vatRegistrationsUpdate,
   // vat-filings (MCP only: the v1 doors are the hand-written filings route)

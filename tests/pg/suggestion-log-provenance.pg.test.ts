@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto'
 import type { Pool, PoolClient } from 'pg'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { getPool, withUserContext } from './setup'
+import { getPool, runAsServiceRole, withUserContext } from './setup'
 import { insertTransaction, seedCompany } from './fixtures'
 
 /**
@@ -88,10 +88,10 @@ describe('suggestion_log decision provenance', () => {
       })
   })
 
-  it('lets a member record the whole provenance in the insert and read it back', async () => {
+  it('takes the whole provenance in the insert the server makes, and a member reads it back', async () => {
     const operationId = randomUUID()
-    const row = await withUserContext(userId, async (client) => {
-      const id = await insertDecision(client, {
+    const id = await runAsServiceRole((client) =>
+      insertDecision(client, {
         companyId,
         transactionId,
         resolvedBy: userId,
@@ -101,15 +101,17 @@ describe('suggestion_log decision provenance', () => {
         checks: CHECKS,
         confidence_band: 'review',
         pending_operation_id: operationId,
-      })
-      return (
+      }),
+    )
+    const row = await withUserContext(userId, async (client) =>
+      (
         await client.query(
           `SELECT rule_version, policy_version, input_hash, checks, confidence_band, pending_operation_id
              FROM public.suggestion_log WHERE id = $1`,
           [id],
         )
-      ).rows[0]
-    })
+      ).rows[0],
+    )
     expect(row).toEqual({
       rule_version: 'bank-proposals.1+a38016f12abc',
       policy_version: POLICY,

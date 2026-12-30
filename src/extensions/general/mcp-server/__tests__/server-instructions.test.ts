@@ -68,6 +68,9 @@ describe('server instructions survive a client that cuts at 4096 characters', ()
     expect(head).toContain('nothing posts until commit')
     expect(head).toContain('confirmed=true on the APPROVE call')
     expect(head).toContain(o.canApprove ? 'APPROVAL IS A FIRST-CLASS AGENT ACTION' : 'APPROVAL ON THIS CONNECTION')
+    // A connection that cannot reject still takes its own proposal back; a client
+    // that cut the text after the head never learned it could.
+    expect(head.includes(`${p}stage_tool({tool: "${p}withdraw_pending_operation"`)).toBe(!o.canApprove)
     if (o.canApprove) {
       expect(head).toContain('WHO THE RECORD NAMES')
       expect(head.includes('open the widget instead of approving')).toBe(o.approvalView)

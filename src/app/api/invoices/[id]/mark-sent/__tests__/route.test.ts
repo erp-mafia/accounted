@@ -495,6 +495,42 @@ describe('POST /api/invoices/[id]/mark-sent: PDF archival', () => {
     expect(mockUploadDocument).not.toHaveBeenCalled()
   })
 
+  // Drafted while the invoice was open or paid; a payment was linked or
+  // reversed, or a customer loss booked, since. Nothing is issued or booked: the draft stays a draft.
+  it.each([
+    ['part paid', { status: 'partially_paid', journal_entry_id: null, paid_amount: 5000 }, 'delbetald'],
+    ['written off as a customer loss', { status: 'written_off', journal_entry_id: 'je-inv-1', paid_amount: 0 }, 'kundförlust'],
+  ])('refuses a credit-note draft whose invoice is %s by now', async (_state, original, reason) => {
+    enqueue({
+      data: makeInvoice({
+        id: 'credit-1',
+        invoice_number: 'KR-F-2026010',
+        status: 'draft',
+        credited_invoice_id: 'inv-1',
+        total: -12500,
+        customer,
+        items: invoice.items,
+      }),
+      error: null,
+    })
+    enqueue({ data: company, error: null })
+    enqueue({
+      data: { id: 'inv-1', invoice_number: 'F-2026010', paid_at: null, total: 12500, ...original },
+      error: null,
+    })
+
+    const response = await POST(
+      createMockRequest('/api/invoices/credit-1/mark-sent', { method: 'POST' }),
+      createMockRouteParams({ id: 'credit-1' }),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('INVOICE_CREDIT_NOT_SENT')
+    expect(body.error.message).toContain(reason)
+    expect(mockIssueCreditNote).not.toHaveBeenCalled()
+  })
+
   // A credit-note draft made on a day no fiscal year covers answered 500
   // INVOICE_CREDIT_ISSUE_INCOMPLETE, asking to try again. The issue step says
   // what is missing, for which date, and the door answers it in both languages.

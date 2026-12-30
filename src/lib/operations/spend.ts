@@ -18,6 +18,7 @@ import type { SpendConnectionView } from '@/lib/spend/service'
 import type { SpendItemSummaryRow } from '@/lib/spend/types'
 import { defineOperation } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
+import { previewWarningsNote } from './preview-warnings-note'
 
 // Loaded on first use: the services pull in the engine, the document store
 // and the Connect transport, which the registry's importers do not need.
@@ -351,6 +352,7 @@ export const spendItemsList = defineOperation({
     doNotUseFor: 'The coding, the receipts and the verifikat an expense books as (GET /spend/items/{itemId}).',
     pitfalls: [
       'rejected rows are back at the provider: the person fixes the coding there and exports again, which updates the row.',
+      'status=ready leaves out leasing or hire of a personbil (5615, 5820) that would deduct more than half its VAT: it has the status review with the reason personbil_vat, and with no other reason it books like a ready one, with a warning. One that arrived before this rule can still be listed as ready; booking it answers the warning all the same.',
       'changed_after_booking true: the provider now sends something else than what was booked; compare and correct with storno if needed.',
     ],
     example: { request: { status: 'ready' }, response: { data: { items: [EXAMPLE_ITEM], total: 1 }, meta: META } },
@@ -473,6 +475,7 @@ export const spendItemBook = defineOperation({
       'The deduction rests only on people the verifikat names: a head count above the attendees the provider sent and the card holder needs representation_participant_names for the rest, else 400 SPEND_ITEM_REPRESENTATION_NAMES_REQUIRED; a name that is an attendee\'s or the card holder\'s in any form ("Name (Company)", "Name, Company", another company) is not counted again. The names and the purpose go on the verifikat notes, uncut: when they do not fit its 2000 characters (names_fit false) it answers 409 SPEND_ITEM_REPRESENTATION_NAMES_TOO_LONG, and is booked as a journal entry with the list of participants attached, then linked to the expense.',
       'Representation the cap here does not decide answers 409 SPEND_ITEM_REPRESENTATION_VAT: a seller abroad or of no known country (foreign VAT is never deductible, ML 13 kap 4 §), reverse charge on a representation account, a refund, or a line coded with VAT that carries none. Book it as a journal entry and link that to the expense (POST /spend/items/{itemId}/link-voucher); do the same for representation that is not a meal (tickets, room hire, a hotel) or a lunch for staff only.',
       'Reverse charge answers 409 SPEND_ITEM_REVERSE_CHARGE_HELD while the receipt has not arrived, or when one expense mixes purchases and refunds under a reverse code: wait for the receipt, or book it as a journal entry and link that to the expense. For a company that is not VAT registered it answers 409 SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED: such a company deducts no input VAT, so a person books it as a journal entry and links that.',
+      'Leasing or hire of a personbil (5615, 5820) whose receipt VAT would be deducted by more than half (ML 13 kap. 22 §) waits in Kortköp with the reason personbil_vat, but is no refusal here: with no other reason it books without acknowledge_review, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF. Show the user its text, which says when all the VAT may be deducted. For half, book it as a journal entry instead and link that to the expense (POST /spend/items/{itemId}/link-voucher). Reverse charge is not judged.',
       'A private purchase or a cash withdrawal needs debit_account: the receivable (1685 from an owner in an AB), the eget uttag (2013 in an EF), or what the company decides.',
       'A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.',
     ],
@@ -555,9 +558,11 @@ export const spendItemBook = defineOperation({
         ...(typeof preview.raw_sha256 === 'string' ? { expected_raw_sha256: preview.raw_sha256 } : {}),
         ...(typeof preview.lines_sha256 === 'string' ? { expected_lines_sha256: preview.lines_sha256 } : {}),
       }),
+      // More than half the VAT on leasing or hiring a personbil: the approver reads what Kortköp asks.
+      extras: (_input, preview) => previewWarningsNote(preview),
     },
   },
-  run: async (ctx, input, { dryRun }) => (await booking()).bookSpendItem(ctx, input, { dryRun }),
+  run: async (ctx, input, { dryRun }) => (await booking()).bookSpendItem(ctx, input, { dryRun, personbilVatAsWarning: true }),
 })
 
 export const spendItemLinkVoucher = defineOperation({
@@ -571,7 +576,7 @@ export const spendItemLinkVoucher = defineOperation({
     description:
       'Links the expense to a posted verifikat the company booked itself (by hand, from the inbox, imported, or a rättelse of one of those), for an expense Kortköp does not book: representation whose VAT the cap here does not decide (SPEND_ITEM_REPRESENTATION_VAT: a seller abroad, reverse charge, a refund), whose participants do not fit on the verifikat (SPEND_ITEM_REPRESENTATION_NAMES_TOO_LONG), one meal on several receipts, or representation that is no meal, reverse charge waiting for its receipt (SPEND_ITEM_REVERSE_CHARGE_HELD) or for a company that is not VAT registered (SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED), or an expense whose verifikat a plain storno reversed. The expense then reads booked. No verifikat changes: the link is recorded on the expense with who and when, and the receipts that came with the expense become the verifikat\'s underlag (one the reversed verifikat holds is copied byte for byte and stays there too). Nothing here computes VAT: the verifikat books what the person decided. Refused when the verifikat is not posted, was not booked by hand, is linked to another expense, sits before the storno that released the expense, a receipt is another verifikat\'s underlag, the verifikat\'s period is locked, or no line carries the expense amount (unless confirm_amount_difference). Dry-runnable.',
     useWhen: 'An expense waits with SPEND_ITEM_REPRESENTATION_VAT, SPEND_ITEM_REPRESENTATION_NAMES_TOO_LONG, SPEND_ITEM_REVERSE_CHARGE_HELD or SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED and a person booked it as a journal entry, or its Kortköp verifikat was reversed with storno and a person booked it again.',
-    doNotUseFor: 'An expense Kortköp books itself (POST /spend/items/{itemId}/book), or one a rättelse corrected: the rättelse books it already.',
+    doNotUseFor: 'An expense Kortköp books itself (POST /spend/items/{itemId}/book), unless a person booked it by hand to deduct less VAT than Kortköp would (half on leasing or hire of a personbil), or one a rättelse corrected: the rättelse books it already.',
     pitfalls: [
       'Book the verifikat first (POST /journal-entries), then link it: the link never posts anything.',
       'After a storno, book the new verifikat after the storno, in the same series and fiscal year: one before it answers 409 SPEND_LINK_ENTRY_BEFORE_STORNO.',
@@ -674,7 +679,7 @@ export const spendItemsBook = defineOperation({
   docs: {
     summary: 'Book several ready spend expenses, each as its own verifikat.',
     description:
-      'Books up to 50 expenses whose status is ready, each as its own verifikat exactly as POST /spend/items/{itemId}/book would (never one verifikat for several expenses: each card purchase is its own affärshändelse with its own receipt). Expenses in review, rejected, no_entry or already booked are reported in failed with their code and never booked here. Each booking stands on its own: one that fails leaves the others booked. Dry-runnable: the preview carries every verifikat\'s total.',
+      'Books up to 50 expenses whose status is ready, or review for the reason personbil_vat alone, each as its own verifikat exactly as POST /spend/items/{itemId}/book would (never one verifikat for several expenses: each card purchase is its own affärshändelse with its own receipt). Expenses in review for any other reason, rejected, no_entry or already booked are reported in failed with their code and never booked here. One with personbil_vat books with the warning PERSONBIL_VAT_ABOVE_HALF in meta.warnings (once for all of them) and on its own row. Each booking stands on its own: one that fails leaves the others booked. Dry-runnable: the preview carries every verifikat\'s total.',
     useWhen: 'Booking a month of clean card expenses in one approval.',
     doNotUseFor: 'Expenses that need a person\'s look (book those one by one with acknowledge_review).',
     pitfalls: [
@@ -706,7 +711,7 @@ export const spendItemsBook = defineOperation({
     name: 'gnubok_book_spend_items',
     title: 'Book Card Expenses In Bulk',
     description:
-      'Stage booking up to 50 ready company card or spend platform expenses, each as its own verifikat with its receipts linked. Expenses that need review are skipped and reported. Approval books them.',
+      'Stage booking up to 50 ready company card or spend platform expenses, each as its own verifikat with its receipts linked. Expenses that need review are skipped and reported, except when personbil_vat is the only reason: it books with a warning. Approval books them.',
     keywords: ['bokför alla kortköp', 'bokför pleo', 'massbokföring', 'kortköp', 'företagskort', 'spend'],
     stage: {
       pendingType: 'book_spend_items',
@@ -726,10 +731,11 @@ export const spendItemsBook = defineOperation({
               ),
             }
           : input,
+      extras: (_input, preview) => previewWarningsNote(preview),
     },
   },
   run: async (ctx, input, { dryRun }) => {
-    const outcome = await (await booking()).bookSpendItems(ctx, input, { dryRun })
+    const outcome = await (await booking()).bookSpendItems(ctx, input, { dryRun, personbilVatAsWarning: true })
     if (!outcome.ok || outcome.dryRun) return outcome
     return {
       ok: true,

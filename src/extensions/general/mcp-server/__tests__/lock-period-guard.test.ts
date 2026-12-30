@@ -92,7 +92,7 @@ describe('gnubok_lock_period staging guard', () => {
       lockPeriod.execute(
         { fiscal_period_id: 'fp-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
       ),
-    ).rejects.toThrow(/Kan inte låsa period: 3 banktransaktion\(er\) i perioden saknar bokföring \(3 ej hanterade\)/)
+    ).rejects.toThrow(/Perioden kan inte låsas: 3 banktransaktioner i perioden saknar bokföring \(3 ej hanterade\)/)
 
     const fromCalls = (supabase.from as ReturnType<typeof vi.fn>).mock.calls
     expect(fromCalls.some((args) => args[0] === 'pending_operations')).toBe(false)
@@ -109,11 +109,10 @@ describe('gnubok_lock_period staging guard', () => {
       .then(() => null, (e: Error) => e)
 
     expect(err).toBeInstanceOf(Error)
-    // Route regex: "saknar bokföring"; inferCode regex:
-    // /Kan inte låsa period:.*affärstransaktion/ (same phrases the
-    // period-service message carries).
+    // "saknar bokföring" is what the refusal code is inferred from; the rest
+    // is the sentence period-service says for the same refusal.
     expect(err!.message).toMatch(/saknar bokföring/)
-    expect(err!.message).toMatch(/Kan inte låsa period:.*affärstransaktion/)
+    expect(err!.message).toMatch(/Perioden kan inte låsas:.*affärshändelser/)
   })
 
   it('refuses to stage over business-triaged rows with no verifikat anchor anywhere', async () => {
@@ -162,7 +161,7 @@ describe('gnubok_lock_period staging guard', () => {
     // Deliberately matches NEITHER remediation matcher: an unreachable DB
     // must not send an agent off booking transactions.
     expect(err!.message).not.toMatch(/saknar bokföring/)
-    expect(err!.message).not.toMatch(/Kan inte låsa period/)
+    expect(err!.message).not.toMatch(/Perioden kan inte låsas/)
 
     const fromCalls = (supabase.from as ReturnType<typeof vi.fn>).mock.calls
     expect(fromCalls.some((args) => args[0] === 'pending_operations')).toBe(false)

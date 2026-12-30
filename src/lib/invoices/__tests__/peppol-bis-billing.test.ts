@@ -955,7 +955,7 @@ describe('generatePeppolBisBillingInvoice', () => {
       const issue = result.issues.find(({ code }) => code === 'SUPPLIER_ENTITY_TYPE_UNSUPPORTED')
       expect(issue?.field).toBe('company.peppol_gln')
       expect(issue?.messageSv).toBe(
-        'Enskild firma har ägarens personnummer som organisationsnummer och skickar därför e-faktura med ett eget GLN-nummer som Peppol-id. Skicka firmans GLN till support, så kontrollerar vi att det är firmans och lägger in det.',
+        'Enskild firma har ägarens personnummer som organisationsnummer och skickar därför e-faktura med ett eget GLN-nummer som Peppol-id. Skicka firmans GLN till supporten, så kontrollerar vi att det är firmans och lägger in det.',
       )
       expect(issue?.messageEn).toMatch(/sends e-invoices with its own GLN as its Peppol id/)
       expect(`${issue?.messageSv} ${issue?.messageEn}`).not.toMatch(/aktiebolag|limited compan/i)
@@ -1166,6 +1166,25 @@ describe('embedded attachments (crm#1545)', () => {
     expect(xml).not.toContain('DocumentTypeCode')
     // The invoice number stays the document's first cbc:ID (the transport reads it from there).
     expect(/<cbc:ID>([^<]+)<\/cbc:ID>/.exec(xml)?.[1]).toBe('F-2026-42')
+  })
+
+  it('embeds a PDF called something else under a .pdf name, and names a refused file as the app lists it', () => {
+    const embedded = generatePeppolBisBillingInvoice({ ...makeValidInput(), attachments: [pdf('Tidrapport v.12'), pdf('kvitto.jpg')] })
+    expect(embedded.ok).toBe(true)
+    if (!embedded.ok) return
+    expect([...embedded.xml.matchAll(/<cbc:EmbeddedDocumentBinaryObject mimeCode="application\/pdf" filename="([^"]+)">/g)].map((m) => m[1])).toEqual([
+      'Tidrapport v.12.pdf',
+      'kvitto.pdf',
+    ])
+    expect(embedded.xml).toContain('<cbc:ID>Tidrapport v.12.pdf</cbc:ID>')
+
+    const refused = generatePeppolBisBillingInvoice({
+      ...makeValidInput(),
+      attachments: [{ filename: 'kvitto.pdf', contentType: 'image/jpeg', content: Buffer.from('jpeg') }],
+    })
+    expect(refused.ok).toBe(false)
+    if (refused.ok) return
+    expect(refused.issues[0]!.messageSv).toContain('kvitto.pdf är ingen PDF')
   })
 
   it('emits no AdditionalDocumentReference without attachments', () => {

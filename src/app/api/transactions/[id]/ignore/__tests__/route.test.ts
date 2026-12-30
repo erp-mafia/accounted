@@ -154,7 +154,7 @@ describe('POST /api/transactions/[id]/ignore', () => {
     const { status, body } = await parseJsonResponse(response)
 
     expect(status).toBe(500)
-    expect(body).toEqual({ error: 'Något gick fel. Försök igen, och kontakta support om det fortsätter.' })
+    expect(body).toEqual({ error: 'Något gick fel. Försök igen, och kontakta supporten om det fortsätter.' })
   })
 })
 
@@ -222,6 +222,6 @@ describe('DELETE /api/transactions/[id]/ignore', () => {
     const { status, body } = await parseJsonResponse(response)
 
     expect(status).toBe(500)
-    expect(body).toEqual({ error: 'Något gick fel. Försök igen, och kontakta support om det fortsätter.' })
+    expect(body).toEqual({ error: 'Något gick fel. Försök igen, och kontakta supporten om det fortsätter.' })
   })
 })

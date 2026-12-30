@@ -255,8 +255,9 @@ export function deductStagedLines<T extends StagedDeductionLine>(
  */
 export function reverseChargeDeductionRow(
   row: { amount: number; vat_rate?: number | null; reverse_charge_rate?: number | null },
+  ratesAbroad?: readonly number[] | null,
 ): LimitedDeductionRow {
-  return { amount: row.amount, vat_rate: reverseChargeRateOf(row) }
+  return { amount: row.amount, vat_rate: reverseChargeRateOf(row, ratesAbroad) }
 }
 
 export interface StagedReverseChargeDeduction<T> {

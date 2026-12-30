@@ -880,6 +880,22 @@ describe('tools/list payload size guard', () => {
     //     tool: shorter customer_id, document_type, valid_until, dates,
     //     dimensions, märkning, delivery address and pay link notes. Measured
     //     67 558. Ceiling unchanged.
+    //   * 2026-12-27: deduction_buyers on gnubok_create_invoice and
+    //     gnubok_update_invoice (several buyers who share the
+    //     skattereduktion), paid for on the update tool, whose line fields
+    //     each repeated the items note about passing lines back. Measured
+    //     67 553. Ceiling unchanged.
+    //   * 2026-12-27: the buyer's order number and the article numbers on
+    //     gnubok_set_inbox_extracted_data, paid for on the same tool: a bare
+    //     inbox_item_id and shorter notes. Measured 67 551. Ceiling unchanged.
+    //   * 2026-12-30: deduction_amount on gnubok_create_invoice and
+    //     gnubok_update_invoice (a lower ROT or RUT than the lines give), paid
+    //     for on the update tool, whose items note repeated the description's
+    //     way to read the lines. Measured 67 551. Ceiling unchanged.
+    //   * 2026-12-30: split_vouchers_by_month on gnubok_import_sie (rows booked
+    //     in the month they are dated), paid for on the same tool: shorter
+    //     notes on the file, the mappings and the series. Measured 67 551.
+    //     Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1174,6 +1190,19 @@ describe('tools/list payload size guard', () => {
     // 2026-12-25: vat_registration_id on gnubok_create_invoice, paid for on the
     // same tool (see the full catalog case). Measured 63 149. Ceiling
     // unchanged.
+    // 2026-12-27: deduction_buyers on the two invoice tools, paid for on the
+    // update tool (see the full catalog case). Measured 63 144. Ceiling
+    // unchanged.
+    // 2026-12-27: the order and article numbers on
+    // gnubok_set_inbox_extracted_data, paid for on the same tool (see the full
+    // catalog case). Measured 63 142. Ceiling unchanged.
+    // 2026-12-29: invoice_design_id on the two invoice tools, paid for on the
+    // update tool (shorter field and items descriptions). Ceiling unchanged.
+    // 2026-12-30: deduction_amount on the two invoice tools, paid for on the
+    // update tool (see the full catalog case). Measured 63 142. Ceiling
+    // unchanged.
+    // 2026-12-30: split_vouchers_by_month on gnubok_import_sie, paid for on the
+    // same tool (see the full catalog case). Measured 63 142. Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

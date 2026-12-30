@@ -30,7 +30,7 @@ exports[`buildAuthEmail > renders the branded recovery mail (snapshot) 1`] = `
       </div>
       <!-- Info -->
       <p style="margin: 0; color: #999; font-size: 13px;">
-        Om du inte begärde detta kan du bortse från det här meddelandet.
+        Om det inte var du som bad om det kan du bortse från det här meddelandet.
       </p>
     </div>
   </div>
@@ -45,7 +45,7 @@ Vi har tagit emot en begäran om att återställa lösenordet för ditt konto ho
 
 Återställ lösenord: https://app.siffra.se/auth/callback?token_hash=abc&type=recovery
 
-Om du inte begärde detta kan du bortse från det här meddelandet."
+Om det inte var du som bad om det kan du bortse från det här meddelandet."
 `;
 
 exports[`buildAuthEmail > renders the platform default without a brand 1`] = `
@@ -78,7 +78,7 @@ exports[`buildAuthEmail > renders the platform default without a brand 1`] = `
       </div>
       <!-- Info -->
       <p style="margin: 0; color: #999; font-size: 13px;">
-        Om du inte begärde detta kan du bortse från det här meddelandet.
+        Om det inte var du som bad om det kan du bortse från det här meddelandet.
       </p>
     </div>
   </div>
@@ -93,5 +93,5 @@ Vi har tagit emot en begäran om att återställa lösenordet för ditt konto ho
 
 Återställ lösenord: https://app.gnubok.se/auth/callback?token_hash=abc&type=recovery
 
-Om du inte begärde detta kan du bortse från det här meddelandet."
+Om det inte var du som bad om det kan du bortse från det här meddelandet."
 `;

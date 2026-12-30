@@ -124,6 +124,16 @@ describe('applyCompanyGrant', () => {
     expect(commitMock).not.toHaveBeenCalled()
   })
 
+  it('never asks the gate for an invoice the card says is booked already: a person says whether it is a copy', async () => {
+    const mock = db({ data: MATCH }, {
+      pending_operations: { data: { ...ROW, params: {}, preview_data: { already_booked_invoices: [{ journal_entry_id: 'je-1', voucher: 'A123' }] } } },
+    })
+    const outcome = await applyCompanyGrant(mock.supabase as never, { companyId: COMPANY, userId: USER, operationId: OP, credential, log })
+    expect(outcome).toEqual({ applied: false, reason: 'invoice_already_booked' })
+    expect(mock.findCall('rpc:claim_company_grant', 'rpc')).toBeUndefined()
+    expect(commitMock).not.toHaveBeenCalled()
+  })
+
   it('never asks the gate when the staged operation cannot be read: its blocks cannot be checked', async () => {
     const mock = db({ data: MATCH }, {
       pending_operations: { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
@@ -234,9 +244,17 @@ describe('applyCompanyGrant', () => {
 
   it('releases the claim and reports a refused commit when the commit throws', async () => {
     const mock = db({ data: MATCH })
-    commitMock.mockRejectedValue(new Error('connection reset'))
+    commitMock.mockRejectedValue(new Error('could not claim the proposal: deadlock detected'))
     const outcome = await applyCompanyGrant(mock.supabase as never, { companyId: COMPANY, userId: USER, operationId: OP, credential, log })
-    expect(outcome).toMatchObject({ applied: true, committed: false, result: { status: 'failed', error: 'connection reset' } })
+    expect(outcome).toMatchObject({
+      applied: true,
+      committed: false,
+      result: {
+        status: 'failed',
+        error: 'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta supporten om det fortsätter.',
+        data: { message_en: 'could not claim the proposal.' },
+      },
+    })
     expect(mock.findCall('rpc:release_company_grant_use', 'rpc')).toEqual([{ p_use_id: 'use-1', p_reason: 'commit_threw' }])
   })
 

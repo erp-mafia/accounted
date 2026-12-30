@@ -97,6 +97,73 @@ export function peppolInvoiceJson() {
   }
 }
 
+/**
+ * The same 1 250 kr for goods bought on an order: 1 000 screws at a price in
+ * fractions of an öre, 500 pens priced per hundred, and freight. One VAT rate,
+ * so one booked row.
+ */
+export function peppolGoodsInvoiceJson(orderNumber = 'PO-1042') {
+  const line = (id: number, name: string, quantity: number, price: number, amount: number, more: { item?: object; price?: object; line?: object } = {}) => ({
+    'cbc:ID': t(id),
+    'cbc:InvoicedQuantity': [{ _: String(quantity), $: { unitCode: 'C62' } }],
+    'cbc:LineExtensionAmount': sek(amount),
+    ...more.line,
+    'cac:Item': [{ ...item()[0], 'cbc:Name': t(name), ...more.item }],
+    'cac:Price': [{ 'cbc:PriceAmount': sek(price), ...more.price }],
+  })
+  const { Invoice } = peppolInvoiceJson()
+  return {
+    Invoice: [
+      {
+        ...Invoice[0],
+        'cac:OrderReference': [{ 'cbc:ID': t(orderNumber) }],
+        'cac:InvoiceLine': [
+          line(1, 'Skruv 4x40', 1000, 0.1234, 123.4, {
+            item: {
+              'cac:SellersItemIdentification': [{ 'cbc:ID': t('SKR-40') }],
+              'cac:StandardItemIdentification': [{ 'cbc:ID': [{ _: '09506000134352', $: { schemeID: '0160' } }] }],
+            },
+          }),
+          line(2, 'Bläckpenna', 500, 125, 625, {
+            line: { 'cac:OrderLineReference': [{ 'cbc:LineID': t('20') }] },
+            item: { 'cac:BuyersItemIdentification': [{ 'cbc:ID': t('VARA-7') }] },
+            price: { 'cbc:BaseQuantity': [{ _: '100', $: { unitCode: 'C62' } }] },
+          }),
+          line(3, 'Frakt', 1, 251.6, 251.6),
+        ],
+      },
+    ],
+  }
+}
+
+/**
+ * The same 1 250 kr from a phone operator: two lines with one name and one
+ * amount, which only the description (BT-154) tells apart, and one without a
+ * description.
+ */
+export function peppolPhoneInvoiceJson() {
+  const line = (id: number, name: string, amount: number, description?: string) => ({
+    'cbc:ID': t(id),
+    'cbc:InvoicedQuantity': [{ _: '1', $: { unitCode: 'C62' } }],
+    'cbc:LineExtensionAmount': sek(amount),
+    'cac:Item': [{ ...item()[0], 'cbc:Name': t(name), ...(description && { 'cbc:Description': t(description) }) }],
+    'cac:Price': [{ 'cbc:PriceAmount': sek(amount) }],
+  })
+  const { Invoice } = peppolInvoiceJson()
+  return {
+    Invoice: [
+      {
+        ...Invoice[0],
+        'cac:InvoiceLine': [
+          line(1, 'Månadsavgift', 400, 'Anknytning: 070-000 00 01'),
+          line(2, 'Månadsavgift', 400, 'Anknytning: 070-000 00 02'),
+          line(3, 'Växel', 200),
+        ],
+      },
+    ],
+  }
+}
+
 /** A Peppol credit note crediting INV-1001 in full. */
 export function peppolCreditNoteJson() {
   return {

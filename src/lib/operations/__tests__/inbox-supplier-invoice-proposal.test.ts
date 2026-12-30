@@ -272,6 +272,15 @@ describe('proposeSupplierInvoiceForInboxItem', () => {
     expect(execute.mock.calls.every(([args]) => (args as { dry_run?: boolean }).dry_run === true)).toBe(true)
   })
 
+  it.each([
+    ['points to a VAT registration in another country', { vat_registration_id: 'reg-nl', country: 'NL', registration_purchase: 'local_vat', note: 'n' }],
+    ['might, but the registrations could not be read', { vat_registration_id: null, country: null, registration_purchase: null, note: 'n' }],
+  ])('leaves a document that %s for a person: the proposal would be a Swedish purchase', async (_what, vat_registration_suggestion) => {
+    execute.mockResolvedValueOnce(dryRunAnswer({ vat_registration_suggestion }))
+    expect(await proposeSupplierInvoiceForInboxItem(COMPANY, ITEM, log)).toEqual({ proposed: false, reason: 'vat_registration' })
+    expect(execute).toHaveBeenCalledTimes(1)
+  })
+
   it('stages under kontantmetoden in a locked period: the registration posts nothing there', async () => {
     execute.mockResolvedValueOnce(dryRunAnswer({ will_post_journal_entry: false }, 'locked'))
     expect(await proposeSupplierInvoiceForInboxItem(COMPANY, ITEM, log)).toEqual({ proposed: true, operationId: 'op-1' })

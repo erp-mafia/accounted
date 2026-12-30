@@ -38,9 +38,11 @@
  *   tx.amount_sek    : pre-computed SEK at ingest for non-SEK tx
  *   invoice.currency : currency the invoice was issued in
  *   invoice.exchange_rate: the rate at which AR was originally booked on 1510.
- *                     REQUIRED whenever the invoice is foreign, regardless of
- *                     the bank tx currency: without it the SEK value of the
- *                     receivable was never established, so the kursvinst /
+ *                     Needed whenever the invoice is foreign, regardless of
+ *                     the bank tx currency, unless the kronor its verifikat
+ *                     holds on 1510 stand in for it (carried_sek,
+ *                     ledgerValueWithoutRate). Without either the SEK value of
+ *                     the receivable is unknown, so the kursvinst /
  *                     kursförlust on settlement is not computable and the
  *                     helper throws InvoiceBookingRateMissingError rather than
  *                     inventing a number. Never needed for a SEK invoice.
@@ -61,11 +63,13 @@
 import type { CreateJournalEntryLineInput } from '@/types'
 import { buildCurrencyMetadata, resolveSekAmount } from './currency-utils'
 import { coerceDimensionsBag } from './dimension-resolver'
+import { fxDeviationTooLarge } from './fx-settlement'
 import { clearedSek } from './ledger-carried-sek'
 import { bookedOreRounding, fxDifferenceLine, oreRoundingLine, oreSettlementResidual } from './ore-rounding'
 import { overpaymentAllowed, overpaymentExcess, overpaymentLine } from './overpayment'
 import { paymentFeeAllowed, paymentFeeLine, paymentFeeShortfall } from './payment-fee'
 import { equalOre, roundOre } from '@/lib/money'
+import { isValidExchangeRate } from '@/lib/utils'
 import { invoiceNumberOf } from './invoice-number'
 import { buildInvoiceDescription } from './invoice-lines'
 
@@ -77,12 +81,6 @@ import { buildInvoiceDescription } from './invoice-lines'
  * match_batch_allocate RPC, which refuses the same situation server-side.
  */
 export const MATCH_INVOICE_BOOKING_RATE_MISSING = 'MATCH_INVOICE_BOOKING_RATE_MISSING' as const
-
-/**
- * Upper bound mirrors the match_batch_allocate RPC (0 < rate < 100000): a rate
- * that far out is as unusable as NULL and must not silently value the AR leg.
- */
-const MAX_PLAUSIBLE_FX_RATE = 100000
 
 /**
  * Raised when a payment settles a foreign-currency invoice whose SEK value was
@@ -122,15 +120,36 @@ function requireInvoiceBookingRate(
   exchangeRate: number | null,
   invoiceCurrency: string,
 ): number {
-  if (
-    exchangeRate == null ||
-    !Number.isFinite(exchangeRate) ||
-    exchangeRate <= 0 ||
-    exchangeRate >= MAX_PLAUSIBLE_FX_RATE
-  ) {
+  if (!isValidExchangeRate(exchangeRate)) {
     throw new InvoiceBookingRateMissingError(invoiceCurrency, exchangeRate)
   }
   return exchangeRate
+}
+
+/**
+ * What `amount` of a foreign invoice without a usable rate clears: the kronor
+ * its verifikat holds on 1510. A booked invoice's rate is never written again,
+ * so a rättelse of the verifikat, or an import that linked it to a row without
+ * a rate, leaves the ledger as the only place that knows. Null when the ledger
+ * cannot say, or says no value of this debt: the foreign figure booked as
+ * kronor (1 000 EUR as 1 000 kr), or further from what the bank moved than a
+ * rate can explain (fxDeviationTooLarge). The gap would post as a kursdifferens.
+ * After a part payment at the real rate the foreign figure no longer stands to
+ * the öre (1 000 NOK as 1 000 kr less 384 for 400 NOK), so then the same limit
+ * tells it.
+ */
+function ledgerValueWithoutRate(
+  invoice: PaymentClearingInvoice,
+  amount: number,
+  remaining: number,
+  bankSek: number,
+): number | null {
+  const carried = invoice.carried_sek ?? null
+  if (carried === null) return null
+  const foreignFigureAsKronor = invoice.paid_amount ? !fxDeviationTooLarge(carried, remaining) : equalOre(carried, remaining)
+  if (foreignFigureAsKronor) return null
+  const cleared = clearedSek({ amount, remaining, carried, rate: 0 })
+  return fxDeviationTooLarge(bankSek, cleared) ? null : cleared
 }
 
 export interface PaymentClearingTx {
@@ -246,14 +265,13 @@ export interface PaymentClearingLines {
  *   settlement closes the invoice.
  *
  * # Foreign invoice with no booking rate
- *   Throws InvoiceBookingRateMissingError (code
- *   MATCH_INVOICE_BOOKING_RATE_MISSING). Every foreign-invoice path above
- *   (same-currency foreign and both cross-currency paths) values the AR leg
- *   at the invoice's booking rate; without it the SEK value of the receivable
- *   is unknown and the kursvinst/kursförlust is not a computable number. The
- *   caller must obtain the rate the invoice was booked at instead of posting
- *   a guess. Only a SEK invoice can never throw: it is settled entirely by
- *   the SEK branches and never consults invoice.exchange_rate.
+ *   The AR leg is what its verifikat holds on 1510 (ledgerValueWithoutRate).
+ *   When the ledger cannot say either, throws InvoiceBookingRateMissingError
+ *   (code MATCH_INVOICE_BOOKING_RATE_MISSING): the SEK value of the receivable
+ *   is then unknown and the kursvinst/kursförlust is not a computable number,
+ *   and the verifikat has to be put right instead of posting a guess. Only a
+ *   SEK invoice can never throw: it is settled entirely by the SEK branches and
+ *   never consults invoice.exchange_rate.
  *
  * # paymentAccount
  *   The bank-leg account (the debit line below): the cash account the
@@ -306,13 +324,19 @@ export function buildInvoicePaymentClearingLines(
   const pureSek = sameCurrency && invoice.currency === 'SEK'
   const remainingInInvoiceCurrency = invoice.remaining_amount ?? invoice.total - (invoice.paid_amount ?? 0)
   // What 1510 gives up for `amount` of the invoice's currency.
-  const arSekOf = (amount: number): number =>
-    clearedSek({
+  const arSekOf = (amount: number): number => {
+    const carried = invoice.carried_sek ?? null
+    if (!isValidExchangeRate(invoice.exchange_rate)) {
+      const booked = ledgerValueWithoutRate(invoice, amount, remainingInInvoiceCurrency, bankSek)
+      if (booked !== null) return booked
+    }
+    return clearedSek({
       amount,
       remaining: remainingInInvoiceCurrency,
-      carried: invoice.carried_sek ?? null,
+      carried,
       rate: requireInvoiceBookingRate(invoice.exchange_rate, invoice.currency),
     })
+  }
 
   let arSek: number
   // Units of the invoice's currency the AR leg clears, when the invoice is

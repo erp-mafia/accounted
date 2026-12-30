@@ -1421,10 +1421,32 @@ describe('gnubok_create_supplier_invoice_from_inbox: exchange rate resolution', 
       currency: 'USD',
       invoiceDate: '2026-04-24',
       suppliedRate: null,
+      staged: true,
     })
     expect(result.preview.exchange_rate).toBe(9.51731)
     expect(result.preview.exchange_rate_source).toBe('riksbanken')
     expect(result.preview.exchange_rate_hint).toBeUndefined()
+  })
+
+  it('shows a rate standing in for a day without its own yet, and leaves the day\'s to the approval', async () => {
+    mockResolveRate.mockResolvedValue({
+      ok: true,
+      rate: { currency: 'USD', rate: 9.51731, exchangeRate: 9.51731, exchangeRateDate: '2026-04-23', source: 'fetched', provisional: true },
+    })
+    const inserts: Array<Record<string, unknown>> = []
+    const supabase = makeMock({ inbox: usdInbox, inserts })
+    const result = (await tool().execute({ inbox_item_id: 'inbox-usd' }, 'company-1', 'user-1', supabase)) as {
+      preview: Record<string, unknown>
+    }
+
+    expect(result.preview.exchange_rate).toBe(9.51731)
+    expect(result.preview.exchange_rate_source).toBe('riksbanken')
+    expect(result.preview.exchange_rate_hint).toMatch(/2026-04-24 yet: 9\.51731 is the rate of 2026-04-23/)
+    // Kept on the operation, the approval would book the day before's rate.
+    const params = inserts[0]?.params as Record<string, unknown>
+    expect(params.exchange_rate).toBeNull()
+    const conversion = stagedConversion(params)
+    expect(conversion.ok && conversion.body.exchange_rate).toBeUndefined()
   })
 
   it('exchange_rate_override is passed as the supplied rate and echoed as source "supplied"', async () => {
@@ -1445,6 +1467,7 @@ describe('gnubok_create_supplier_invoice_from_inbox: exchange rate resolution', 
       currency: 'USD',
       invoiceDate: '2026-04-24',
       suppliedRate: 9.6,
+      staged: true,
     })
     expect(result.preview.exchange_rate).toBe(9.6)
     expect(result.preview.exchange_rate_source).toBe('supplied')
@@ -2313,6 +2336,27 @@ describe('gnubok_create_supplier_invoice_from_inbox: a line is never given a gue
     }
     expect(result.staged).toBe(false)
     expect(result.preview.unaccounted_lines.map((l) => l.line_number)).toEqual([2])
+  })
+
+  it('tells lines of one name apart by what the supplier wrote about each', async () => {
+    const line = { description: 'Månadsavgift', quantity: 1, unitPrice: 500, lineTotal: 500, vatRate: 25, accountSuggestion: null }
+    const supabase = makeMock({
+      inbox: inbox({
+        ...aiExtracted,
+        lineItems: [
+          { ...line, itemDescription: 'Anknytning: 070-000 00 01' },
+          { ...line, itemDescription: 'Anknytning: 070-000 00 02' },
+        ],
+      }),
+      supplierRecord: { id: 'supplier-nodefault', default_expense_account: null },
+    })
+    const result = (await tool().execute({ inbox_item_id: 'inbox-noacc' }, 'company-1', 'user-1', supabase)) as {
+      preview: { unaccounted_lines: Array<Record<string, unknown>> }
+    }
+    expect(result.preview.unaccounted_lines).toEqual([
+      { line_number: 1, description: 'Månadsavgift', item_description: 'Anknytning: 070-000 00 01', line_total: 500 },
+      { line_number: 2, description: 'Månadsavgift', item_description: 'Anknytning: 070-000 00 02', line_total: 500 },
+    ])
   })
 
   it('refuses an override that is not a four-digit account instead of staging it', async () => {

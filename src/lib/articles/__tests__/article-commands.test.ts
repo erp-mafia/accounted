@@ -144,6 +144,19 @@ describe('updateArticle', () => {
     expect(findCalls('articles', 'update')).toEqual([[{ price_excl_vat: 1000, notes: null }]])
   })
 
+  it.each([[false], [true]])('refuses an update of nothing and asks the database nothing (dry run: %s)', async (dryRun) => {
+    // The article is there: PostgREST answers no row to an update without columns, which read as ARTICLE_NOT_FOUND.
+    const { supabase, tables } = createTableMockSupabase({ articles: { data: null, error: { code: 'PGRST116', message: 'no rows' } } })
+    const outcome = await updateArticle(ctx(supabase), ARTICLE_ID, UpdateArticleSchema.parse({ colour: 'red' }), { dryRun })
+    expect(outcome).toEqual({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      messageSv: 'Ange minst ett fält att ändra.',
+      details: { field: 'body', message: 'At least one field must be supplied for update.' },
+    })
+    expect(tables()).toEqual([])
+  })
+
   it('answers ARTICLE_NOT_FOUND for an article outside the company', async () => {
     const { supabase } = createTableMockSupabase({ articles: { data: null, error: { code: 'PGRST116', message: 'no rows' } } })
     const outcome = await updateArticle(ctx(supabase), ARTICLE_ID, UpdateArticleSchema.parse({ name: 'X' }))

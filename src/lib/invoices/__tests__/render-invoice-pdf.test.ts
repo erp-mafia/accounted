@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import QRCode from 'qrcode'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase, makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
+import { encryptPersonnummer } from '@/lib/salary/personnummer'
 import type { CompanySettings, Currency, Invoice, InvoicePaymentAccount } from '@/types'
 
 const mocks = vi.hoisted(() => ({
@@ -379,5 +380,78 @@ describe('renderInvoiceDocument: the payment area stays on the summary page', ()
     )
     const result = await renderInvoiceDocument(props())
     expect(result).toEqual({ buffer: Buffer.from('pushed') })
+  })
+})
+
+describe('buyers who share the skattereduktion', () => {
+  const rot = { line_type: 'product', deduction_type: 'rot', work_type: 'BYGG', line_total: 10000, vat_amount: 2500, deduction_amount: 3750 }
+  const buyer = (name: string, number: string) => ({
+    id: name,
+    name,
+    personnummer_encrypted: encryptPersonnummer(number),
+    personnummer_last4: number.slice(-4),
+    share_bp: null,
+  })
+  const render = (invoice: Invoice) =>
+    renderInvoicePdfBuffer({ supabase: db, companyId: 'company-1', invoice, customer: makeCustomer(), items: [rot] as never, company: company() })
+
+  it('are read for an invoice whose caller did not select them, and reach the template masked', async () => {
+    queued.enqueue({ data: { deduction_buyers: [buyer('Kim', '199001012385'), buyer('Alex', '199604102393')] } })
+    const { deduction_buyers: _none, ...row } = sentInvoice({ deduction_total: 3750, deduction_personnummer_encrypted: null, deduction_personnummer_last4: null })
+    await render(row as Invoice)
+    const { invoice } = templateProps() as { invoice: { deduction_buyer_rows: unknown } }
+    expect(invoice.deduction_buyer_rows).toEqual([
+      expect.objectContaining({ name: 'Kim', personnummer_masked: '19900101-XXXX', amount: 1875 }),
+      expect.objectContaining({ name: 'Alex', personnummer_masked: '19960410-XXXX', amount: 1875 }),
+    ])
+  })
+
+  it('cost an invoice with one buyer no read and no row', async () => {
+    await render(sentInvoice({ deduction_total: 3750, deduction_personnummer_encrypted: 'sealed', deduction_personnummer_last4: '2385' }))
+    const { invoice } = templateProps() as { invoice: { deduction_buyer_rows?: unknown } }
+    expect(invoice.deduction_buyer_rows ?? null).toBeNull()
+    expect(queued.findCalls('invoices', 'select').flat().join()).not.toContain('deduction_buyers')
+  })
+})
+
+describe('what the customer paid', () => {
+  const paid = (overrides: Parameters<typeof makeInvoice>[0] = {}) =>
+    sentInvoice({ id: 'inv-1', status: 'paid', total: 687.5, paid_amount: 687.5, remaining_amount: 0, ...overrides })
+  const render = (invoice: Parameters<typeof renderInvoicePdfBuffer>[0]['invoice']) =>
+    renderInvoicePdfBuffer({ supabase: db, companyId: 'company-1', invoice, customer: makeCustomer(), items: [], company: company() })
+  const payment = { id: 'pay-1', invoice_id: 'inv-1', amount: 687.5, currency: 'SEK', journal_entry_id: 'je-1' }
+
+  it("reaches the page: the payment's öre are read from its verifikat", async () => {
+    queued.enqueueMany([
+      { data: [payment] },
+      { data: [payment] },
+      { data: [{ entry_id: 'je-1' }] },
+      {
+        data: {
+          status: 'posted',
+          lines: [
+            { account_number: '1930', debit_amount: 688, credit_amount: 0 },
+            { account_number: '3001', debit_amount: 0, credit_amount: 550 },
+            { account_number: '2611', debit_amount: 0, credit_amount: 137.5 },
+            { account_number: '3740', debit_amount: 0, credit_amount: 0.5 },
+          ],
+        },
+      },
+    ])
+    await render(paid())
+    expect(templateProps().invoice).toMatchObject({ paid_amount: 687.5, payment_ore: 0.5 })
+  })
+
+  it('costs a caller that has read it, and an unpaid invoice, no read', async () => {
+    await render({ ...paid(), payment_ore: 0.5 })
+    expect(templateProps().invoice).toMatchObject({ payment_ore: 0.5 })
+    await render(sentInvoice())
+    expect(queued.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('stops the render when it cannot be read, so no PDF states another amount', async () => {
+    queued.enqueue({ error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    await expect(render(paid())).rejects.toMatchObject({ code: '57014' })
+    expect(mocks.InvoicePDF).not.toHaveBeenCalled()
   })
 })

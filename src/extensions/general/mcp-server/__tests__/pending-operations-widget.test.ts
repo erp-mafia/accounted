@@ -5,6 +5,7 @@
  * only the widget plumbing.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { PROPOSALS_PLACE, PROPOSALS_PLACE_SV } from '@/lib/pending-operations/proposals-place'
 import { tools } from '../server'
 import { uiWidgets, findUiWidget } from '../widgets'
 
@@ -122,6 +123,20 @@ describe('Pending operations widget', () => {
       expect(widget.html).toContain(`'<div class="op-type">' + numberLabel(op) + esc(op.operation_type || '')`)
     })
 
+    it('says where to book anyway when a question is refused here, and nothing after any other refusal', () => {
+      const widget = findUiWidget('ui://pending-operations/app.html')!
+      const source = widget.html.match(/function whereToAnswer\(result\) \{[\s\S]*?\n {2}\}/)?.[0]
+      expect(source).toBeDefined()
+      const whereToAnswer = new Function(`${source}; return whereToAnswer`)() as (result: unknown) => string
+      const asked = { status: 'failed', error_code: 'VOUCHER_NEEDS_CONFIRMATION', operation_status: 'pending' }
+      expect(whereToAnswer(asked)).toBe(` Ska den bokföras ändå: godkänn förslaget i Accounted under ${PROPOSALS_PLACE_SV}.`)
+      // A typed verifikat's question closes its proposal: there is nothing left to approve there.
+      expect(whereToAnswer({ ...asked, operation_status: 'rejected' })).toBe('')
+      expect(whereToAnswer({ ...asked, error_code: 'PERIOD_LOCKED' })).toBe('')
+      expect(whereToAnswer({})).toBe('')
+      expect(widget.html).toContain(') + whereToAnswer(result);')
+    })
+
     it('the widget calls the approve and reject tools and sends confirmed=true from a click', () => {
       const widget = findUiWidget('ui://pending-operations/app.html')!
       expect(widget.html).toContain('gnubok_approve_pending_operation')
@@ -215,13 +230,13 @@ describe('Pending operations widget', () => {
       const html = findUiWidget('ui://pending-operations/app.html')!.html
       expect(html).toContain('canApprove = sc.can_approve !== false')
       expect(html).toContain(`if (!canApprove) return '<span class="status-note">I Accounted</span>'`)
-      expect(html).toContain('Att g\\u00f6ra \\u203a Att godk\\u00e4nna')
+      expect(html).toContain(`G\\u00f6r det i Accounted under ${PROPOSALS_PLACE_SV}.`)
     })
 
-    it('the instructions send the user to Att göra › Att godkänna instead of promising chat approval', async () => {
+    it('the instructions send the user to the proposals in the app instead of promising chat approval', async () => {
       const text = await instructions()
       expect(text).toContain('APPROVAL ON THIS CONNECTION')
-      expect(text).toContain('Att göra › Att godkänna')
+      expect(text).toContain(`tell the user it waits for them in Accounted under ${PROPOSALS_PLACE}, or at /pending`)
       expect(text).toContain('connect again with Godkänn ticked')
       expect(text).not.toContain('APPROVAL IS A FIRST-CLASS AGENT ACTION')
       expect(text).not.toContain('approves/rejects with a click')

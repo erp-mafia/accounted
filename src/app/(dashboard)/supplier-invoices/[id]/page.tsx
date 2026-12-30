@@ -1,14 +1,14 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
-import { useAccounts } from '@/lib/reference-data/hooks'
+import { useAccounts, useVatRegistrations } from '@/lib/reference-data/hooks'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DetailSection, DefRow } from '@/components/ui/detail-section'
-import { FocusDocumentPreview, useDocumentMeta } from '@/components/inkorg/FocusDocumentPreview'
+import { ReceivedInvoiceDocument } from '@/components/invoices/ReceivedInvoiceDocument'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import {
   DropdownMenu,
@@ -18,7 +18,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useToast } from '@/components/ui/use-toast'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import {
   ArrowPathIcon,
   ArrowUturnLeftIcon,
@@ -80,6 +80,8 @@ import {
   type SupplierInvoiceLadderStage,
 } from '@/lib/supplier-invoices/stages'
 import { formatCurrency } from '@/lib/utils'
+import { getCountryName } from '@/lib/vat/country-codes'
+import { rateInPercentText } from '@/lib/bookkeeping/registration-purchases'
 import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
 import {
   canApproveSupplierInvoice,
@@ -90,6 +92,7 @@ import {
 } from '@/lib/supplier-invoices/lifecycle'
 import { autoDebitBlock } from '@/lib/supplier-invoices/auto-debit'
 import { DetailPager } from '@/components/common/DetailPager'
+import { outcomeToast } from '@/components/common/outcome-toast'
 import { SupplierPaymentDialog } from '@/components/supplier-invoices/SupplierPaymentDialog'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { supplierInvoiceBankAppQr } from '@/lib/payments/bank-app-qr'
@@ -199,29 +202,6 @@ function InlineAccountCell({
 }
 
 /**
- * The supplier's document in the page, as the file itself (V7 Inköp: an
- * external document is shown, never redrawn), with the way to open it in
- * full size under it. The same preview the inbox uses.
- */
-function SupplierInvoiceDocument({ documentId, openLabel }: { documentId: string; openLabel: string }) {
-  const [generation, setGeneration] = useState(0)
-  const { meta, state } = useDocumentMeta(documentId, generation)
-  return (
-    <div className="overflow-hidden rounded-lg bg-control shadow-raised">
-      <FocusDocumentPreview
-        meta={meta}
-        state={state}
-        onRetry={() => setGeneration((n) => n + 1)}
-        className="h-[70vh] min-h-[420px]"
-      />
-      <div className="flex items-center justify-end border-t-hairline px-3 py-2">
-        <DocumentViewButton documentId={documentId} label={openLabel} />
-      </div>
-    </div>
-  )
-}
-
-/**
  * Every underlag on the invoice's registration verifikat, the invoice's own
  * file among them, in the verifikat page's list: a paper invoice photographed
  * page by page arrives as several documents, and the pages after the first
@@ -229,10 +209,19 @@ function SupplierInvoiceDocument({ documentId, openLabel }: { documentId: string
  * link through the same doors as on the verifikat page, and a link only adds:
  * a document on a verifikat stays (arkivering, BFL 7 kap). The parent keys
  * it by the verifikat, so the pager's next invoice starts from its own count.
+ * `onChanged`: a file was added, replaced or struck here, so the file the
+ * page shows above the list may be another one now.
  */
-function RegistrationUnderlag({ journalEntryId }: { journalEntryId: string }) {
+function RegistrationUnderlag({ journalEntryId, onChanged }: { journalEntryId: string; onChanged: () => void }) {
   const t = useTranslations('supplier_invoice_detail')
   const [count, setCount] = useState<number | null>(null)
+  // The list reads when it opens, then again after each change made in it.
+  const openedRef = useRef(false)
+  const handleRead = (next: number | null) => {
+    setCount(next)
+    if (openedRef.current) onChanged()
+    openedRef.current = true
+  }
   return (
     <DetailSection
       kicker={t('underlag_title')}
@@ -242,7 +231,7 @@ function RegistrationUnderlag({ journalEntryId }: { journalEntryId: string }) {
         ) : undefined
       }
     >
-      <JournalEntryAttachments journalEntryId={journalEntryId} onCountChange={setCount} variant="section" />
+      <JournalEntryAttachments journalEntryId={journalEntryId} onCountChange={handleRead} variant="section" />
     </DetailSection>
   )
 }
@@ -306,8 +295,9 @@ export default function SupplierInvoiceDetailPage() {
   }
   const { toast } = useToast()
   const t = useTranslations('supplier_invoice_detail')
-  const locale = useLocale()
+  const locale = useLocale() as ErrorLocale
   const tBankHeld = useTranslations('bank_held_payment')
+  const tEditor = useTranslations('supplier_invoice_editor')
   const tHandoff = useTranslations('provider_handoff')
   const tAttest = useTranslations('supplier_invoice_attest')
   const tCommon = useTranslations('common')
@@ -341,6 +331,8 @@ export default function SupplierInvoiceDetailPage() {
   // (lib/reference-data): one request per session at most, shared with
   // every other picker, instead of a deferred fetch per detail page.
   const { accounts } = useAccounts()
+  // Read only for an invoice under a VAT registration in another country.
+  const { registrations: vatRegistrations } = useVatRegistrations({ enabled: !!invoice?.vat_registration_id })
   // Which action is in flight, not just whether one is: the acting button
   // shows the spinner while the others only disable. A single boolean put
   // identical pending feedback (none) on every button at once.
@@ -428,7 +420,7 @@ export default function SupplierInvoiceDetailPage() {
             ? { kind: 'not_found' }
             : {
                 kind: 'failed',
-                description: getErrorMessage(body, { statusCode: res.status, context: 'supplier_invoice' }),
+                description: getErrorMessage(body, { statusCode: res.status, context: 'supplier_invoice', locale }),
               },
         )
       } else {
@@ -439,7 +431,7 @@ export default function SupplierInvoiceDetailPage() {
       return null
     } catch (err) {
       if (seq !== fetchSeqRef.current) return null
-      setLoadError({ kind: 'failed', description: getErrorMessage(err, { context: 'supplier_invoice' }) })
+      setLoadError({ kind: 'failed', description: getErrorMessage(err, { context: 'supplier_invoice', locale }) })
       return null
     } finally {
       // A stale request must not stop the newest one's skeleton early: only
@@ -461,7 +453,7 @@ export default function SupplierInvoiceDetailPage() {
       const res = await fetch(`/api/supplier-invoices/${params.id}/approve`, { method: 'POST' })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('approve_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('approve_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       } else {
         // Under the attest policy in mode 'all' an approval can be one of
         // several: the invoice is attested only when the last one lands.
@@ -476,7 +468,7 @@ export default function SupplierInvoiceDetailPage() {
         await Promise.all([fetchInvoice(), mutateAttest()])
       }
     } catch (err) {
-      toast({ title: t('approve_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('approve_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
@@ -495,7 +487,7 @@ export default function SupplierInvoiceDetailPage() {
       })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
         // A refusal usually means the row moved (paid meanwhile): re-read.
         await fetchInvoice()
       } else {
@@ -505,7 +497,7 @@ export default function SupplierInvoiceDetailPage() {
         )
       }
     } catch (err) {
-      toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
@@ -533,13 +525,13 @@ export default function SupplierInvoiceDetailPage() {
       })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: tHandoff('take_back_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: tHandoff('take_back_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       } else {
         const takenBack = (result?.data as { taken_back?: boolean } | undefined)?.taken_back === true
         toast({ title: takenBack ? tHandoff('taken_back_toast') : tHandoff('take_back_waiting_toast', { provider }) })
       }
     } catch (err) {
-      toast({ title: tHandoff('take_back_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: tHandoff('take_back_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       void mutateLifecycle()
       setProcessingAction(null)
@@ -559,13 +551,13 @@ export default function SupplierInvoiceDetailPage() {
       })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       }
       // A refusal can mean a payment the page had not read yet: read both
       // again, so the checkbox follows what the server found.
       await Promise.all([fetchInvoice(), mutateLifecycle()])
     } catch (err) {
-      toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
@@ -586,11 +578,11 @@ export default function SupplierInvoiceDetailPage() {
       })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('attach_underlag_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('attach_underlag_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       }
       await fetchInvoice()
     } catch (err) {
-      toast({ title: t('attach_underlag_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('attach_underlag_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
@@ -621,7 +613,7 @@ export default function SupplierInvoiceDetailPage() {
       const res = await fetch(`/api/supplier-invoices/${params.id}/book`, { method: 'POST' })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('book_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('book_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       } else if (Array.isArray(result.warnings) && result.warnings.length > 0) {
         // Booked, but a follow-up is needed (e.g. periodiseringar failed).
         toast({ title: t('booked_title'), description: t('booked_with_warnings_description'), variant: 'destructive' })
@@ -631,16 +623,19 @@ export default function SupplierInvoiceDetailPage() {
         await fetchInvoice()
       }
     } catch (err) {
-      toast({ title: t('book_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('book_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
   }
 
   async function handleCredit() {
-    // accounted#58: a deferring company's unbooked invoice is booked first,
-    // on its own date, then reversed by the credit.
-    const booksFirst = !!invoice && supplierCreditBooksOriginalFirst(companySettings, invoice)
+    // accounted#58: a deferring company's unbooked invoice, or one whose
+    // registration was reversed, is booked first, on its own date, then
+    // reversed by the credit.
+    const registrationReversed =
+      (invoice as (SupplierInvoice & { registration_reversed?: boolean }) | null)?.registration_reversed === true
+    const booksFirst = !!invoice && supplierCreditBooksOriginalFirst(companySettings, invoice, registrationReversed)
     // A payment the bank holds for the invoice (Betala via banken), said
     // before the confirm: a signed one still goes out, so the credit is
     // refused until it is cancelled; an unsigned one is cancelled at the bank.
@@ -673,13 +668,13 @@ export default function SupplierInvoiceDetailPage() {
       const res = await fetch(`/api/supplier-invoices/${params.id}/credit`, { method: 'POST' })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('credit_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('credit_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
       } else {
-        toast({ title: t('credit_success_title') })
+        toast(outcomeToast({ title: t('credit_success_title') }, result.warnings, locale))
         await fetchInvoice()
       }
     } catch (err) {
-      toast({ title: t('credit_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('credit_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
@@ -701,7 +696,7 @@ export default function SupplierInvoiceDetailPage() {
         const res = await fetch(`/api/supplier-invoices/${params.id}`, { method: 'DELETE' })
         const result = await res.json()
         if (!res.ok) {
-          toast({ title: t('delete_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+          toast({ title: t('delete_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
         } else {
           toast({ title: t('deleted_title') })
           router.push(listHref)
@@ -710,7 +705,7 @@ export default function SupplierInvoiceDetailPage() {
       } catch (err) {
         toast({
           title: t('delete_failed_title'),
-          description: getErrorMessage(err, { context: 'supplier_invoice' }),
+          description: getErrorMessage(err, { context: 'supplier_invoice', locale }),
           variant: 'destructive',
         })
       }
@@ -743,7 +738,7 @@ export default function SupplierInvoiceDetailPage() {
       if (!res.ok) {
         toast({
           title: t('unlink_voucher_failed_title'),
-          description: getErrorMessage(result, { context: 'supplier_invoice' }),
+          description: getErrorMessage(result, { context: 'supplier_invoice', locale }),
           variant: 'destructive',
         })
         // A refusal usually means the row moved since the page was read.
@@ -761,7 +756,7 @@ export default function SupplierInvoiceDetailPage() {
     } catch (err) {
       toast({
         title: t('unlink_voucher_failed_title'),
-        description: getErrorMessage(err, { context: 'supplier_invoice' }),
+        description: getErrorMessage(err, { context: 'supplier_invoice', locale }),
         variant: 'destructive',
       })
     } finally {
@@ -784,20 +779,22 @@ export default function SupplierInvoiceDetailPage() {
       if (!res.ok) {
         toast({
           title: t('uncredit_failed_title'),
-          description: getErrorMessage(result, { context: 'supplier_invoice' }),
+          description: getErrorMessage(result, { context: 'supplier_invoice', locale }),
           variant: 'destructive',
         })
       } else {
+        // Restored either way; a warning is a periodisering that did not start again in full.
+        const warned = Array.isArray(result.warnings) && result.warnings.length > 0
         toast({
           title: t('uncredit_success_title'),
-          description: t('uncredit_success_description'),
+          description: warned ? t('uncredit_with_warnings_description') : t('uncredit_success_description'),
         })
         await fetchInvoice()
       }
     } catch (err) {
       toast({
         title: t('uncredit_failed_title'),
-        description: getErrorMessage(err, { context: 'supplier_invoice' }),
+        description: getErrorMessage(err, { context: 'supplier_invoice', locale }),
         variant: 'destructive',
       })
     } finally {
@@ -899,16 +896,23 @@ export default function SupplierInvoiceDetailPage() {
       })
       const body = await res.json().catch(() => null)
       if (!res.ok || body?.error) {
-        toast({ title: t('line_account_change_failed'), description: getErrorMessage(body, { statusCode: res.status, context: 'supplier_invoice' }), variant: 'destructive' })
+        toast({ title: t('line_account_change_failed'), description: getErrorMessage(body, { statusCode: res.status, context: 'supplier_invoice', locale }), variant: 'destructive' })
         return
       }
-      toast({ title: t(body?.data?.corrected ? 'line_account_changed_corrected' : 'line_account_changed') })
+      toast(outcomeToast({ title: t(body?.data?.corrected ? 'line_account_changed_corrected' : 'line_account_changed') }, body?.warnings, locale))
       void fetchInvoice()
     } catch (err) {
-      toast({ title: t('line_account_change_failed'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('line_account_change_failed'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
     }
   }
   const items = (invoice.items || []) as SupplierInvoiceItem[]
+  const vatRegistration = vatRegistrations.find((each) => each.vat_registration_id === invoice.vat_registration_id)
+  // The registration's accounts the invoice's VAT is on, as frozen on its rows.
+  const registrationVatAccounts = [
+    ...new Set(items.flatMap((item) => [item.self_assessed_vat_account, item.vat_account])),
+  ].filter((account): account is string => !!account)
+  // Another country's rate can have decimals (5,5 %).
+  const vatPercent = (rate: number) => (invoice.vat_registration_id ? rateInPercentText(rate) : Math.round(rate * 100))
   const payments = (invoice.payments || []) as SupplierInvoicePayment[]
   const creditedOriginal =
     (invoice as SupplierInvoice & {
@@ -1115,6 +1119,11 @@ export default function SupplierInvoiceDetailPage() {
   const looksPaid = paymentState?.code === 'looks_paid' || paymentState?.code === 'looks_booked'
   const payVariant = canApprove || canSetOff || takesNoNewPayment(openPayment) || looksPaid ? 'outline' : 'default'
   const singlePayOption = payOptions.length === 1 ? payOptions[0] : null
+  // The invoice's own file, or the one on its registration verifikat
+  // (supplierInvoiceUnderlagDocument): an invoice moved in from another system
+  // has only the latter.
+  const underlagDocumentId =
+    invoice.document_id ?? (invoice as SupplierInvoice & { underlag_document_id?: string | null }).underlag_document_id ?? null
   // No underlag and no verifikat to hold one (kontantmetoden before payment,
   // a deferred booking, an invoice moved in without its file): "Bifoga
   // underlag" picks it in the inbox. A booked invoice adds pages through its
@@ -1184,8 +1193,8 @@ export default function SupplierInvoiceDetailPage() {
             className="shrink-0"
           />
           {/* The supplier's own document, reviewed in the browser (#1190). */}
-          {invoice.document_id && (
-            <DocumentViewButton documentId={invoice.document_id} label={t('view_document')} iconOnly />
+          {underlagDocumentId && (
+            <DocumentViewButton documentId={underlagDocumentId} label={t('view_document')} iconOnly />
           )}
           {/* A självfaktura is our document: rendered from the frozen parties (crm#1367). */}
           {invoice.is_self_billed && (
@@ -1431,9 +1440,10 @@ export default function SupplierInvoiceDetailPage() {
           do not stretch across the panel). One column below xl. */}
       <div className="grid gap-x-12 gap-y-8 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="min-w-0 space-y-8">
-          {/* The supplier's own document, shown as the file itself. */}
-          {invoice.document_id && (
-            <SupplierInvoiceDocument documentId={invoice.document_id} openLabel={t('view_document')} />
+          {/* The supplier's own document, shown as the file itself: also when
+              it sits on the registration verifikat alone. */}
+          {underlagDocumentId && (
+            <ReceivedInvoiceDocument documentId={underlagDocumentId} openLabel={t('view_document')} />
           )}
 
           {/* All of the invoice's underlag, the pages after the first among
@@ -1443,6 +1453,7 @@ export default function SupplierInvoiceDetailPage() {
             <RegistrationUnderlag
               key={invoice.registration_journal_entry_id}
               journalEntryId={invoice.registration_journal_entry_id}
+              onChanged={() => void fetchInvoice()}
             />
           )}
 
@@ -1480,7 +1491,7 @@ export default function SupplierInvoiceDetailPage() {
                       <td className={TD_CLASS}>
                         <InlineAccountCell item={item} editable={lineAccountEditable} entityType={(company?.entity_type ?? 'aktiebolag') as EntityType} accounts={accounts} label={t('line_account_edit')} onCommit={changeLineAccount} />
                       </td>
-                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{Math.round(item.vat_rate * 100)} %</td>
+                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{vatPercent(item.vat_rate)} %</td>
                       <td className={cn(TD_CLASS, 'text-right tabular-nums')}>
                         {formatRowAmount(item.line_total, invoice.currency)}
                       </td>
@@ -1504,7 +1515,7 @@ export default function SupplierInvoiceDetailPage() {
                     </p>
                     <p className="text-xs text-muted-foreground tabular-nums">
                       <AccountNumber number={item.account_number} />
-                      {' · '}{t('vat_inline', { rate: Math.round(item.vat_rate * 100) })}
+                      {' · '}{t('vat_inline', { rate: vatPercent(item.vat_rate) })}
                       {' · '}{t('vat_amount_inline', { amount: formatCurrency(item.vat_amount, invoice.currency) })}
                     </p>
                     {accrualInfo(item)}
@@ -1646,17 +1657,18 @@ export default function SupplierInvoiceDetailPage() {
             )}
             {showBankEntered && !lifecycle?.batch && !lifecycle?.provider_handoff && (!lifecycle?.payment_order || !!invoice.bank_entered_at) && (
               <DefRow label={t('bank_entered_label')}>
-                <label className={cn('inline-flex select-none items-center gap-2', canWrite && !isProcessing ? 'cursor-pointer' : 'cursor-default', processingAction === 'bank_entered' && 'opacity-50')}>
-                  <Checkbox
-                    checked={!!invoice.bank_entered_at}
-                    disabled={isProcessing || !canWrite}
-                    onCheckedChange={(value) => void handleBankEntered(value === true)}
-                    aria-label={t('bank_entered_aria')}
-                  />
-                  <span className="text-muted-foreground">
-                    {invoice.bank_entered_at ? formatDate(invoice.bank_entered_at) : t('bank_entered_hint')}
-                  </span>
-                </label>
+                <span className="inline-flex items-center gap-2">
+                  <label className={cn('inline-flex select-none items-center gap-2', canWrite && !isProcessing ? 'cursor-pointer' : 'cursor-default', processingAction === 'bank_entered' && 'opacity-50')}>
+                    <Checkbox
+                      checked={!!invoice.bank_entered_at}
+                      disabled={isProcessing || !canWrite}
+                      onCheckedChange={(value) => void handleBankEntered(value === true)}
+                      aria-label={t('bank_entered_aria')}
+                    />
+                    {invoice.bank_entered_at ? <span className="text-muted-foreground">{formatDate(invoice.bank_entered_at)}</span> : null}
+                  </label>
+                  <HelpPopover>{t('bank_entered_hint')}</HelpPopover>
+                </span>
               </DefRow>
             )}
             <DefRow label={t('paid_label')}>
@@ -1706,6 +1718,29 @@ export default function SupplierInvoiceDetailPage() {
           {/* Verifikat and underlag (sambandskrav): the booking this invoice
               produced, and the supplier's document it rests on. */}
           <DetailSection kicker={t('vouchers_title')}>
+            {/* In another country's VAT return: which one, why the VAT is
+                booked as it is below, and on which of its accounts. */}
+            {vatRegistration && (
+              <DefRow label={tEditor('vat_registration_label')}>
+                <span className="tabular-nums">
+                  {getCountryName(vatRegistration.country, locale === 'en' ? 'en' : 'sv')}, {vatRegistration.vat_number}
+                </span>
+              </DefRow>
+            )}
+            {invoice.registration_purchase && (
+              <DefRow label={tEditor('registration_purchase_label')}>
+                {tEditor(`registration_purchase_${invoice.registration_purchase}`)}
+              </DefRow>
+            )}
+            {registrationVatAccounts.length > 0 && (
+              <DefRow label={t('vat_accounts_label')}>
+                <span className="flex flex-wrap gap-x-3">
+                  {registrationVatAccounts.map((account) => (
+                    <AccountNumber key={account} number={account} />
+                  ))}
+                </span>
+              </DefRow>
+            )}
             <DefRow label={t('registration_voucher')}>
               {invoice.registration_journal_entry_id ? (
                 <Link href={`/bookkeeping/${invoice.registration_journal_entry_id}`} className="hover:underline">
@@ -1748,9 +1783,12 @@ export default function SupplierInvoiceDetailPage() {
                 </Link>
               </DefRow>
             )}
-            {invoice.document_id && (
+            {underlagDocumentId && (
               <DefRow label={t('document_title')}>
-                <span className="text-muted-foreground">{t('document_attached')}</span>
+                {/* A file on the verifikat is its underlag, not known to be the invoice itself. */}
+                <span className="text-muted-foreground">
+                  {invoice.document_id ? t('document_attached') : t('document_on_voucher')}
+                </span>
               </DefRow>
             )}
             {canAttachUnderlag && (

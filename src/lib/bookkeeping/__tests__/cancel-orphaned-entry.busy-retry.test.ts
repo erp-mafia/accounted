@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 const run = (supabase: unknown) =>
-  reverseOrphanedJournalEntry(supabase as never, 'company-1', 'user-1', 'je-1', 'Manuell avstämning krävs.')
+  reverseOrphanedJournalEntry(supabase as never, 'company-1', 'user-1', 'je-1', 'Stäm av den för hand.')
 
 describe('reverseOrphanedJournalEntry: busy bank-account lock', () => {
   it('tries the storno again when its lines insert was refused busy and the original still stands', async () => {
@@ -55,6 +55,32 @@ describe('reverseOrphanedJournalEntry: busy bank-account lock', () => {
     await run(supabase)
 
     expect(reverseEntryMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['a lost connection', 'TypeError: fetch failed', ''],
+    ['no connection in the pool', 'Timed out acquiring connection from connection pool.', 'PGRST003'],
+  ])('tries again after a compare-and-set met by %s when nothing reversed it', async (_what, message, code) => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { status: 'posted' } })
+    enqueue({ data: [] })
+    reverseEntryMock
+      .mockRejectedValueOnce(new BookkeepingDatabaseError('mark_original_reversed', message, code))
+      .mockResolvedValueOnce({ id: 'storno-1' })
+
+    expect(await run(supabase)).toBe('reversed')
+
+    expect(reverseEntryMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not try again after a refusal with a code of its own', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { status: 'posted' } })
+    reverseEntryMock.mockRejectedValue(new BookkeepingDatabaseError('mark_original_reversed', 'statement timeout', '57014'))
+
+    expect(await run(supabase)).toBe('stands')
+
+    expect(reverseEntryMock).toHaveBeenCalledTimes(1)
   })
 
   it('stops when the original was in fact reversed meanwhile', async () => {

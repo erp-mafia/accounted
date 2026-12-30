@@ -176,10 +176,12 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   book_invoice: 'warning_book_invoice',
   bulk_book_invoices: 'warning_bulk_book_invoices',
   book_supplier_invoice: 'warning_book_supplier_invoice',
+  mark_supplier_invoice_paid: 'warning_mark_supplier_invoice_paid',
   create_expense_claim: 'warning_create_expense_claim',
   delete_expense_claim: 'warning_delete_expense_claim',
   record_expense_payout: 'warning_record_expense_payout',
   match_expense_payout: 'warning_match_expense_payout',
+  link_expense_payout: 'warning_link_expense_payout',
   link_transaction_journal_entry: 'warning_link_transaction_journal_entry',
   match_batch_allocate: 'warning_match_batch_allocate',
   match_ready_supplier_payments: 'warning_match_ready_supplier_payments',
@@ -338,6 +340,10 @@ export function singleActionWarning(
   if (operationType === 'import_sie' && params?.on_existing_year) {
     return t('warning_import_sie_append')
   }
+  // A tillskott or repayment that is in the ledger already: nothing is booked.
+  if (operationType === 'create_shareholder_contribution' && params?.already_booked === true) {
+    return t('warning_create_shareholder_contribution_already_booked')
+  }
   const ledger = registerBookedLedgerOf(operationType, params)
   if (ledger) return t(REGISTER_BOOKED_SENTENCE_KEYS[ledger])
   // Payslips to a Kivra or Billo mailbox: the email link only for whoever it does not reach.
@@ -431,24 +437,6 @@ export function rowConsentSentence(
   return approvesInReview({ operation_type: op.operation_type, risk_level: op.risk_level }) || registration
     ? singleActionWarning(op.operation_type, op.params, t, op.preview_data)
     : ''
-}
-
-/**
- * The bulk confirmation's line for registrations of already-booked invoices
- * (crm#1094): with the row's sentence, what tells a bulk approver that the
- * registrations cannot be undone.
- */
-export function registerBookedInvoiceBulkLine(count: number): string {
-  return count === 1
-    ? 'En redan bokförd faktura registreras i kundreskontran (inget bokförs, kan inte ångras).'
-    : `${count} redan bokförda fakturor registreras i kundreskontran (inget bokförs, kan inte ångras).`
-}
-
-/** registerBookedInvoiceBulkLine for the leverantörsreskontra. */
-export function registerBookedSupplierInvoiceBulkLine(count: number): string {
-  return count === 1
-    ? 'En redan bokförd leverantörsfaktura registreras i leverantörsreskontran (inget bokförs, kan inte ångras).'
-    : `${count} redan bokförda leverantörsfakturor registreras i leverantörsreskontran (inget bokförs, kan inte ångras).`
 }
 
 // Structured rejection categories. One canonical list: /pending's reject

@@ -1,8 +1,9 @@
 import { z } from 'zod'
-import { CreateInvoiceItemSchema, InvoiceQrModeSchema } from '@/lib/api/schemas'
+import { CreateInvoiceItemSchema, InvoiceDesignIdSchema, InvoiceQrModeSchema, OwnDeductionAmountSchema } from '@/lib/api/schemas'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
 import { isoDateSchema } from '@/lib/invariants/zod'
+import { StagedDeductionBuyersSchema } from './deduction-buyers'
 
 /**
  * Staged update_invoice params: { invoice_id, changes }.
@@ -30,7 +31,12 @@ const InvoiceChangesSchema = z
     // The one payment QR code on the PDF; null = back to the company's
     // invoice_qr_mode.
     qr_mode: InvoiceQrModeSchema.nullable().optional(),
+    invoice_design_id: InvoiceDesignIdSchema.optional(),
     items: z.array(CreateInvoiceItemSchema).min(1, 'At least one item is required').optional(),
+    // The buyers who share the skattereduktion; omitted keeps the draft's.
+    deduction_buyers: StagedDeductionBuyersSchema.optional(),
+    // A lower ROT or RUT than the lines give; null = the full deduction again.
+    deduction_amount: OwnDeductionAmountSchema.nullable().optional(),
     // Replaces the whole bag; {} clears all tags.
     default_dimensions: DimensionsBagSchema.optional(),
   })
