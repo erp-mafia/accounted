@@ -1244,12 +1244,11 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                 )}
 
                 {/* Tax. The masked personnummer is enough input here: EmployeeTaxCard
-                    only reads the leading birthdate digits to suggest a tax column.
-                    A corrected one takes its place once it is valid. */}
+                    only reads the leading birthdate digits to suggest a tax column. */}
                 <section className="space-y-4 py-4">
                   <h3 className={SECTION_HEADER}>{t('tax_title')}</h3>
                   <EmployeeTaxCard
-                    personnummer={correctsPersonnummer && !personnummerInvalid ? personnummer : employee.personnummer_masked || ''}
+                    personnummer={employee.personnummer_masked || ''}
                     offersSportsCompensation={paysSportsCompensation(company?.entity_type)}
                     disabled={!canWrite}
                     onChange={setTax}

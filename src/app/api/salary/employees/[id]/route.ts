@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { UpdateEmployeeSchema } from '@/lib/api/schemas'
+import { loadExistingEmployeeIndex } from '@/lib/import/employees/existing'
 import { maskEmployeeForResponse } from '@/lib/salary/personnummer'
 import { sealPersonnummer, updateEmployee } from '@/lib/salary/employee-commands'
 import { softDeleteEmployee } from '@/lib/salary/employee-soft-delete'
@@ -55,11 +56,21 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
     //     AGI/KU filing, Skatteverket FK215, cannot be produced without it).
     //   • 12 digits → validated (format, date range, Luhn) and re-sealed,
     //     refreshing personnummer_last4 in the same update.
+    //   • the number of another of the company's employees → 409. The UNIQUE
+    //     on the column cannot see it (the ciphertext has a random IV), so
+    //     the register is compared decrypted.
+    //   • the number the employee already has → identity unchanged: a new seal
+    //     of it would read as a change and clear open runs' calculation.
     let identity
     if (pnrInput !== undefined) {
       const sealed = sealPersonnummer(pnrInput)
       if (!sealed.ok) return NextResponse.json({ error: sealed.message }, { status: 400 })
-      identity = sealed.identity
+      const { byPersonnummer } = await loadExistingEmployeeIndex(supabase, companyId!)
+      const holder = byPersonnummer.get(pnrInput.replace(/\D/g, ''))
+      if (holder && holder.employee_id !== id) {
+        return employeeCommandErrorResponse({ code: 'EMPLOYEE_DUPLICATE_PERSONNUMMER' })
+      }
+      if (!holder) identity = sealed.identity
     }
 
     // Merged-state rules, the EF-owner rule and the write are
