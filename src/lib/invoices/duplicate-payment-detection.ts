@@ -115,6 +115,13 @@ interface DetectArgs {
   cashAccountId?: string | null
 }
 
+/**
+ * Candidates the supplier reading asks about claims for: four reads per
+ * ID_READ_CHUNK, so one check's work is bounded. Past it the check throws
+ * that it could not be made, never "no duplicate".
+ */
+const CLAIM_CHECK_CEILING = 1000
+
 export interface DetectOptions {
   /**
    * The supplier match's reading (accounted#58). A voucher that is already
@@ -215,9 +222,9 @@ export async function detectDuplicatePaymentVoucher(
  * The first candidate no invoice claims as its booking: the payment
  * (supplier_invoice_payments, supplier_invoices.payment_journal_entry_id) or
  * registration verifikat of a supplier invoice, or a customer invoice
- * payment. Every candidate is judged, however many claimed ones come first: a
- * week of equal payments is all claimed verifikat, and stopping among them
- * would read as "no duplicate". Best first, a slice at a time, so a read that
+ * payment. Every candidate is judged, up to a ceiling that throws: a week of
+ * equal payments is all claimed verifikat, and stopping among them without a
+ * word would read as "no duplicate". Best first, a slice at a time, so a read that
  * fails further down never costs a candidate already found. Each read is
  * paged: a batch verifikat carries one payment row per invoice. Throws when a
  * read fails, so the caller's detection-failure path runs.
@@ -228,7 +235,7 @@ async function firstUnclaimed<T extends { journal_entry_id: string }>(
   candidates: readonly T[],
 ): Promise<T | undefined> {
   type Claim = { entry_id: string | null }
-  for (const slice of chunk([...candidates], ID_READ_CHUNK)) {
+  for (const slice of chunk(candidates.slice(0, CLAIM_CHECK_CEILING), ID_READ_CHUNK)) {
     const ids = [...new Set(slice.map((c) => c.journal_entry_id))]
     const reads = await Promise.all([
       fetchAllRows<Claim>(({ from, to }) =>
@@ -272,6 +279,7 @@ async function firstUnclaimed<T extends { journal_entry_id: string }>(
     const free = slice.find((c) => !claimed.has(c.journal_entry_id))
     if (free) return free
   }
+  if (candidates.length > CLAIM_CHECK_CEILING) throw new Error('duplicate-payment check: more claimed vouchers of one amount than one check reads')
   return undefined
 }
 

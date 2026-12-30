@@ -160,6 +160,14 @@ describe('detectBookedDuplicateTransaction', () => {
       expect(await detectBookedDuplicateTransaction(supabase, COMPANY, target)).toMatchObject({ transaction_id: 'twin' })
     })
 
+    it('says the check could not be made, never none, past the rows one check reads', async () => {
+      const open = others(5001, { is_booked: false, journal_entry_id: null })
+      await expect(detectBookedDuplicateTransaction(makeSupabase(open), COMPANY, target)).rejects.toThrow('more of one amount than one check reads')
+      // A twin among the rows read is still named.
+      const first = sibling({ id: 'a-twin' })
+      expect(await detectBookedDuplicateTransaction(makeSupabase([first, ...open]), COMPANY, target)).toMatchObject({ transaction_id: 'a-twin' })
+    })
+
     it.each([
       ['a numeric string', '-1616.00', -1616],
       ['a stored amount with more than two decimals', -1616.004, -1616],

@@ -394,7 +394,7 @@ describe('detectDuplicatePaymentVoucher', () => {
         },
       } as never
     }
-    const claimedVouchers = (count: number) => Array.from({ length: count }, (_, i) => `je-claimed-${String(i).padStart(3, '0')}`)
+    const claimedVouchers = (count: number) => Array.from({ length: count }, (_, i) => `je-claimed-${String(i).padStart(4, '0')}`)
 
     it.each([3, 12, 130])('finds the hand booking behind %i equal payments that other invoices claim', async (count) => {
       const result = await detectDuplicatePaymentVoucher(books(claimedVouchers(count), 'je-hand'), outflow, { skipClaimed: true })
@@ -405,6 +405,12 @@ describe('detectDuplicatePaymentVoucher', () => {
       const claimed = [...claimedVouchers(99), ...Array.from({ length: 30 }, (_, i) => `je-x-${String(i).padStart(3, '0')}`)]
       const result = await detectDuplicatePaymentVoucher(books(claimed, 'je-hand-same-day', 1), outflow, { skipClaimed: true })
       expect(result?.journal_entry_id).toBe('je-hand-same-day')
+    })
+
+    it('says the check could not be made, never none, past the vouchers one check reads', async () => {
+      await expect(
+        detectDuplicatePaymentVoucher(books(claimedVouchers(1100), 'je-hand'), outflow, { skipClaimed: true }),
+      ).rejects.toThrow('more claimed vouchers of one amount than one check reads')
     })
 
     it('never answers none when the claims of the rest cannot be read', async () => {

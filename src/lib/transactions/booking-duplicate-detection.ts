@@ -482,6 +482,14 @@ export interface BookingDuplicateExclusions {
 const SIBLING_DUPLICATE_DATE_WINDOW_DAYS = 3
 
 /**
+ * Bank rows of one amount read inside that window: far past what a company
+ * has, there so that one booking's work is bounded. A twin among the rows
+ * read is still named; without one, reaching this is a check that could not
+ * be made (the throw of a failed read), never "no duplicate".
+ */
+const SIBLING_READ_CEILING = 5000
+
+/**
  * Find an already-booked sibling transaction sharing (date-window, amount,
  * account). Returns the single best candidate, or null.
  *
@@ -548,9 +556,10 @@ export async function detectBookedDuplicateTransaction(
   const siblingHighDate = new Date(targetDateMs + siblingWindowMs).toISOString().split('T')[0]
 
   // Same company, date inside the sibling window, one öre around the target's
-  // amount, not the target row itself: every such row, page by page. The read
-  // used to stop at 500 rows of the week, whatever their amount, and a twin
-  // past them read as "no duplicate". The öre around the amount leaves the
+  // amount, not the target row itself: page by page, up to a ceiling that says
+  // it was reached (SIBLING_READ_CEILING). The read used to stop at 500 rows of
+  // the week, whatever their amount, and a twin past them read as "no
+  // duplicate". The öre around the amount leaves the
   // comparison itself to JS (toOre), which rounds a stored amount with more
   // than two decimals and collapses a numeric string from PostgREST
   // ("-1616.00") to the same öre as the number (-1616); currency and account
@@ -575,6 +584,12 @@ export async function detectBookedDuplicateTransaction(
     bank_file_import_id: string | null
     balance_after?: number | string | null
   }
+  // What could not be read, and can have hidden a sibling.
+  const unread: unknown[] = []
+  const noSibling = (): null => {
+    if (unread.length > 0) throw unread[0]
+    return null
+  }
   const rows = await fetchAllRows<Row>(({ from, to }) =>
     supabase
       .from('transactions')
@@ -587,8 +602,9 @@ export async function detectBookedDuplicateTransaction(
       .neq('id', target.id)
       .order('id', { ascending: true })
       .range(from, to),
+    { maxRows: SIBLING_READ_CEILING },
   )
-  if (rows.length === 0) return null
+  if (rows.length >= SIBLING_READ_CEILING) unread.push(new Error('booked sibling rows: more of one amount than one check reads'))
 
   const targetAccount = target.cash_account_id ?? null
   const sameMovement = rows.filter((r) => {
@@ -610,20 +626,15 @@ export async function detectBookedDuplicateTransaction(
     const rowMs = new Date(r.date).getTime()
     return Number.isFinite(rowMs) && Math.abs(rowMs - targetDateMs) <= siblingWindowMs
   })
-  if (sameMovement.length === 0) return null
+  if (sameMovement.length === 0) return noSibling()
   // Account guard, on one bank account: a reconnect's twin row is not another
   // account. Last, because it is the one test that may need a read.
   // Unread, two rows of one bank account read as two accounts: that hides a
   // sibling and never makes one.
-  const unread: unknown[] = []
   const physicalKeyById = await readPhysicalKeysStrict(supabase, companyId, [targetAccount, ...sameMovement.map((r) => r.cash_account_id)]).catch((err) => {
     unread.push(err)
     return new Map<string, string>()
   })
-  const noSibling = (): null => {
-    if (unread.length > 0) throw unread[0]
-    return null
-  }
   const onAccount = sameMovement.filter((r) => sameCashAccount(targetAccount, r.cash_account_id, physicalKeyById))
   // Balance guard, from any channel: a row the bank's own balances after the
   // two rows tell apart is another booking (balancesTellApart reads the rows
