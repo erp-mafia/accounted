@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { errorResponse } from '@/lib/errors/get-structured-error'
+import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { isCompanyInvoiceDesign } from '@/lib/invoices/invoice-designs'
 import { CreateRecurringScheduleSchema } from '@/lib/api/schemas'
 import {
   RECURRING_ARTICLE_INVALID_MESSAGE,
@@ -112,6 +113,10 @@ export const POST = withRouteContext(
         { error: RECURRING_ARTICLE_INVALID_MESSAGE, type: 'validation_error' },
         { status: 400 },
       )
+    }
+
+    if (!(await isCompanyInvoiceDesign(supabase, companyId, input.invoice_design_id))) {
+      return errorResponseFromCode('INVOICE_DESIGN_NOT_FOUND', log, { requestId })
     }
 
     // An explicit first run date fixes the month phase (yearly in February,

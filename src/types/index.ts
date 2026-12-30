@@ -567,6 +567,30 @@ export type InvoiceLayout = (typeof INVOICE_LAYOUTS)[number]
 export const INVOICE_LOGO_SIZES = ['small', 'standard', 'large'] as const
 export type InvoiceLogoSize = (typeof INVOICE_LOGO_SIZES)[number]
 
+/**
+ * A further look for the company's invoices and quotes, besides the standard
+ * one in company_settings (invoice_designs, lib/invoices/invoice-designs.ts).
+ */
+export interface InvoiceDesign {
+  id: string
+  company_id: string
+  name: string
+  /** null: the company's logo. */
+  logo_url: string | null
+  show_logo: boolean
+  logo_size: InvoiceLogoSize
+  primary_color: string
+  accent_color: string
+  /** 'Custom' is the font the company uploaded. */
+  font_family: InvoiceFontFamily
+  layout: InvoiceLayout
+  header_text: string | null
+  footer_text: string | null
+  archived_at: string | null
+  created_at: string
+  updated_at: string
+}
+
 export interface InvoicePaymentAccount {
   bank_name: string | null
   clearing_number: string | null
@@ -1693,6 +1717,8 @@ export interface SalesOrder {
    * customer card's (lib/customers/invoice-marking.ts).
    */
   invoice_marking: string | null
+  /** The look of the order confirmation and of the order's invoices; null is the standard one. */
+  invoice_design_id?: string | null
   notes: string | null
   default_dimensions: Record<string, string>
   confirmed_at: string | null
@@ -2174,6 +2200,9 @@ export interface Invoice {
   // Per-invoice QR code choice (migration 20261004004343); null inherits
   // company_settings.invoice_qr_mode. Optional in TS for pre-migration fixtures.
   qr_mode?: InvoiceQrMode | null
+  // The look the document prints in (invoice_designs); null is the standard
+  // one in company_settings.
+  invoice_design_id?: string | null
 
   // Notes
   notes: string | null
@@ -2513,6 +2542,8 @@ export interface RecurringInvoiceSchedule {
   // Dimension bag {sie_dim_no: code} copied onto every generated invoice's
   // default_dimensions at spawn time.
   default_dimensions?: Record<string, string>
+  // The look the generated invoices print in; null is the standard one.
+  invoice_design_id?: string | null
 
   auto_send: boolean
   status: RecurringInvoiceScheduleStatus

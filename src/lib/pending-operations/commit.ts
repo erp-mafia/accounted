@@ -249,7 +249,7 @@ import {
   generateInvoiceEmailText,
   generateInvoiceEmailSubject,
 } from '@/lib/email/invoice-templates'
-import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
+import { resolveInvoiceEmailLook } from '@/lib/email/invoice-email-look'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { resolveInvoicePayeeChoice, resolveInvoicePaymentAccount, snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
@@ -2786,6 +2786,7 @@ async function commitUpdateInvoice(
     ore_rounding: existing.ore_rounding ?? undefined,
     // Omitted = the builder leaves the column alone; null clears it.
     qr_mode: changes.qr_mode,
+    invoice_design_id: changes.invoice_design_id,
     deduction_housing_designation: firstDeduction?.housing_designation ?? undefined,
     deduction_apartment_number: firstDeduction?.apartment_number ?? undefined,
     deduction_brf_org_number: firstDeduction?.brf_org_number ?? undefined,
@@ -3313,9 +3314,8 @@ async function emailCustomerDocument(
   const emailData = {
     invoice: mail.invoice,
     customer: mail.customer,
-    company: mail.company,
+    ...(await resolveInvoiceEmailLook(mail.company, { supabase, companyId: mail.companyId, invoice: mail.invoice })),
     replyTo,
-    logo: await resolveInvoiceEmailLogo(mail.company),
   }
   return sendTrackedInvoiceEmail({
     supabase,
@@ -5649,6 +5649,10 @@ async function commitImportSie(
   const confirmOrgNumberMismatch = params.confirm_org_number_mismatch === true
   // Only a literal true leaves the file's unused #KONTO definitions out (#63).
   const onlyUsedAccounts = params.only_used_accounts === true
+  // Whether a voucher's rows are booked in the month they are dated
+  // (sie-voucher-months.ts). Without a yes or no on the operation an import
+  // does not, and an append does as the year's last import of the program did.
+  const splitVouchersByMonth = typeof params.split_vouchers_by_month === 'boolean' ? params.split_vouchers_by_month : undefined
   // Append the file's new vouchers to the year's import (issue #108): only
   // the literal value; the job plans again and refuses what changed since.
   let append = params.on_existing_year === 'append'
@@ -5670,6 +5674,7 @@ async function commitImportSie(
     job = await submitSIEJob(supabase,companyId,userId,fileContent,mappings,{
       filename,createFiscalPeriod,importOpeningBalances,importTransactions,voucherSeries,openingBalanceSeries,updateAccountNames,
       confirmOrgNumberMismatch,...(onlyUsedAccounts ? { onlyUsedAccounts } : {}),
+      ...(splitVouchersByMonth === undefined ? {} : { splitVouchersByMonth }),
       ...(append ? { onExistingPeriod: 'append' as const, ...(includePossibleDuplicates ? { includePossibleDuplicates } : {}),
         ...(seriesMap ? { seriesMap } : {}) } : {}),
     },mailed?.original,'sie_file',{source:'sie',via:door,fetchedBy:{type:'user',user_id:userId,label:`${door}-approval`}})

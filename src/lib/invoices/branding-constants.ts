@@ -39,6 +39,8 @@ export const DEFAULT_INVOICE_ACCENT_COLOR = '#666666'
 export const INVOICE_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/
 export const INVOICE_HEADER_TEXT_MAX_LENGTH = 200
 export const INVOICE_FOOTER_TEXT_MAX_LENGTH = 500
+/** What the company calls a design (invoice_designs.name). */
+export const INVOICE_DESIGN_NAME_MAX_LENGTH = 60
 
 /**
  * A colour typed in the settings as #RRGGBB, with or without the #, in the

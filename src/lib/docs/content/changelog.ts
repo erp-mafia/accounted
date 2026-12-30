@@ -35,9 +35,18 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Imports: the rows of a SIE file in the month they are dated (2026-12)
+
+- **New: \`options.splitVouchersByMonth\` on \`POST /imports/sie\`** (2026-12-30), \`false\` when left out. A row (\`#TRANS\`) can have a date of its own. Some systems count it in that month, also when its voucher is dated in another. Here it is booked on the voucher's date, as before, and \`validation.warnings\` now count the vouchers with such rows. With the option a voucher is booked as one verifikat per month: the first part keeps the number, and the others take the next free ones in the series, with \`source_voucher_number\` null and a description that names the voucher, its date and the part. One whose rows are all dated in one other month is booked there whole. The rows of a month that lies outside the fiscal year stay on the voucher's date, and of a voucher over several months so do those of a month that does not add up to zero by itself, or all of them when the voucher itself is off by an öre or more; a warning counts those vouchers and names the first ten. An append without the option does what the year's last import of such rows from the same program did with them; \`true\` or \`false\` decides for the vouchers it adds. \`append.counts.to_add\` in its dry run counts verifikat, so it can be more than \`total\`. Additive; the API version date is unchanged.
+
 ### SIE import: a file behind the company lock date is refused before anything starts (2026-12)
 
 - **Changed: \`POST /imports/sie\` answers \`409 SIE_IMPORT_PERIOD_LOCKED\` when the file's first voucher, or its opening balance, is dated on or before the company lock date** (2026-12-29), and so does its dry run, which only warned. \`details\` has \`locked_through\` and \`first_voucher_date\` or \`opening_balance_date\`. The import used to start and stop half way, holding the fiscal year until the user unlocked and resumed it. An append already answered this, and a file or year that is already imported keeps its own answer.
+
+### Invoices: several designs in one company (2026-12)
+
+- **New: \`invoice_design_id\` on invoices, quotes and recurring invoice schedules** (2026-12-29). A company that runs two businesses under one organisation number can give each its own look: logo, colours, font, layout, header and footer line. \`POST /invoices\` and \`PATCH /invoices/{id}\` take it, and the reads return it. \`null\`, the default, is the standard look in the company settings, so existing invoices print as before. A design the company does not have answers \`404 INVOICE_DESIGN_NOT_FOUND\`. Credit notes, conversions and the invoices a schedule creates keep the design of what they come from.
+- **New: \`GET /invoice-designs\`** lists them with their ids. Designs are added and changed in the app, under Inställningar > Fakturor. Additive; the API version date is unchanged.
 
 ### Invoices: the PDF prints what the app's own PDF prints (2026-12)
 

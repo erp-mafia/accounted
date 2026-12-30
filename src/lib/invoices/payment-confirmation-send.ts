@@ -1,4 +1,5 @@
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
+import { invoiceMailCompany } from '@/lib/email/invoice-email-look'
 import { dbError } from '@/lib/errors/db-error'
 import { noMailDomains, noMailDomainsMeanwhile, noMailWarnings } from '@/lib/email/no-mail-domains'
 import { getEmailService } from '@/lib/email/service'
@@ -185,7 +186,7 @@ export async function sendInvoicePaymentConfirmation(
   const emailData = {
     invoice: paidInvoice,
     customer,
-    company: company as CompanySettings,
+    company: await invoiceMailCompany(company as CompanySettings, { supabase, companyId, invoice: paidInvoice }),
     replyTo,
   }
 

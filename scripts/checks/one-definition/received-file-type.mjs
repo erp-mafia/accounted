@@ -21,7 +21,7 @@ export default {
   ],
   allowed: {
     'app/api/byra/brand/logo/route.ts': 'a logo is taken on its bytes alone, whatever it is called.',
-    'app/api/settings/logo/route.ts': 'a logo is taken on its bytes alone, whatever it is called.',
+    'lib/invoices/logo-upload.ts': 'a logo is taken on its bytes alone, whatever it is called.',
     'extensions/general/arcim-migration/lib/import-documents.ts': 'whether the old system answered with an invoice\'s PDF or with an error page. A file on a verifikat asks the home.',
     'extensions/general/invoice-inbox/lib/fetch-linked-document.ts': 'whether a link in a mail answered with a PDF or with a web page: nobody sent it as a file.',
     'lib/vendor-logos/image.ts': 'logos fetched from a supplier\'s site, in formats the archive does not take.',
