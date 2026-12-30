@@ -1686,16 +1686,16 @@ export function OperationPreview({
         return <BulkBookPreview data={op.preview_data} />
       case 'correct_entry':
         return <CorrectEntryPreview data={op.preview_data} />
+      case 'create_employee':
+        return <GenericPreview data={newEmployeeFacts(op.preview_data)} detail={detail} />
+      case 'update_employee':
+        return <GenericPreview data={changedEmployeeFacts(op.preview_data)} detail={detail} />
       case 'correct_entry_metadata':
         return <GenericPreview data={metadataCorrectionAsChanges(op.preview_data)} detail={detail} />
       case 'replan_accrual_schedule':
         return <GenericPreview data={accrualReplanAsChanges(op.preview_data)} detail={detail} />
       case 'create_accrual_schedule':
         return <GenericPreview data={newAccrualFacts(op.preview_data)} detail={detail} />
-      case 'create_employee':
-        return <GenericPreview data={newEmployeeFacts(op.preview_data)} detail={detail} />
-      case 'update_employee':
-        return <GenericPreview data={changedEmployeeFacts(op.preview_data)} detail={detail} />
       case 'create_salary_run':
       case 'approve_salary_run':
       case 'book_salary_run':
