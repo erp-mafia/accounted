@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### OSS underlag: orders booked in a later quarter (2026-12)
+
+- **Fix: \`GET /webshop-orders/oss-underlag\` names an order that is booked on the OSS accounts with a date in a later quarter under the new warning code \`booked_later_quarter\`** (2026-12-30). It was named under \`foreign_vat_not_oss\`, whose advice is to correct the voucher, or, at a rate that Sweden has too, not at all, so \`nil_return\` could be \`true\`. An order whose posted voucher is on the OSS accounts in an earlier quarter is no longer named. The API version date is unchanged.
+
 ### Imports: the rows of a SIE file in the month they are dated (2026-12)
 
 - **New: \`options.splitVouchersByMonth\` on \`POST /imports/sie\`** (2026-12-30), \`false\` when left out. A row (\`#TRANS\`) can have a date of its own. Some systems count it in that month, also when its voucher is dated in another. Here it is booked on the voucher's date, as before, and \`validation.warnings\` now count the vouchers with such rows. With the option a voucher is booked as one verifikat per month: the first part keeps the number, and the others take the next free ones in the series, with \`source_voucher_number\` null and a description that names the voucher, its date and the part. One whose rows are all dated in one other month is booked there whole. The rows of a month that lies outside the fiscal year stay on the voucher's date, and of a voucher over several months so do those of a month that does not add up to zero by itself, or all of them when the voucher itself is off by an öre or more; a warning counts those vouchers and names the first ten. An append without the option does what the year's last import of such rows from the same program did with them; \`true\` or \`false\` decides for the vouchers it adds. \`append.counts.to_add\` in its dry run counts verifikat, so it can be more than \`total\`. Additive; the API version date is unchanged.
