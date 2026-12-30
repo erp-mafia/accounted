@@ -27,7 +27,7 @@
  * see lib/bookkeeping/currency-utils.ts), never off the raw amount.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
+import { actingHistoryActor, skipRequestRecord } from '@/lib/bookkeeping/acting-actor'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { fiscalYearStartMonthFor } from '@/lib/company/fiscal-year'
 import { eventBus } from '@/lib/events'
@@ -2119,6 +2119,7 @@ async function recordAllowedDuplicate(
         amount_verified: dismissed.amount_verified,
         unverified_reason: dismissed.unverified_reason,
         via: 'allow_duplicate',
+        ...skipRequestRecord(),
       },
       actor: actingHistoryActor(userId),
       occurredAt: new Date(),

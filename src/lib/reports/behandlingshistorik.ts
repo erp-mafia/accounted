@@ -25,6 +25,7 @@ import {
   type SheetSpec,
 } from '@/lib/reports/xlsx-export'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import type { ProposalStager } from '@/lib/bookkeeping/actor-context'
 import type { BulkIgnoreReason, BulkIgnoreState } from '@/lib/transactions/bulk-ignore-record'
 
 /**
@@ -948,7 +949,7 @@ interface NormaliseContext {
   markedBy?: Map<string, RawActor>
   /** The two rows of each period decision, read as one event (pairPeriodDecisionRows). */
   periodDecisionTwins?: PeriodDecisionTwins
-  /** The people the details name, by user id: whom an agent proposed a bulk ignore for. */
+  /** The people the details name, by user id: whom an agent proposed a bulk ignore, or skipping a warning, for. */
   userLabels?: Map<string, string>
 }
 
@@ -2272,17 +2273,26 @@ function guardBypassedEvent(
       ? `${meta.invoiceLabel ?? (state.supplier_invoice_number ? 'Leverantörsfaktura' : 'Kundfaktura')} ${invoiceNumber}`
       : null
 
+  // The agent or key whose proposal asked for it, when the actor only approved.
+  const requestedBy = state.requested_by as ProposalStager | undefined
+  const ownAnswer = !requestedBy && (!row.actor_type || row.actor_type === 'user')
   const details: string[] = [
     `Kontroll: ${meta.check}${invoiceNumber ? ` ${invoiceNumber}` : ''}`,
-    // "Användaren" only for a person's own answer: for an agent the event names who acted.
+    // "Användaren" only for a person's own answer: for an agent the event names who acted,
+    // and a proposal that asked to skip the warning is said on its own line.
     state.reason === 'seen'
-      ? row.actor_type && row.actor_type !== 'user'
+      ? !ownAnswer
         ? 'Orsak: den betalningen hade visats och en till bokfördes'
         : 'Orsak: användaren hade sett den betalningen och bokförde en till'
-      : row.actor_type && row.actor_type !== 'user'
+      : !ownAnswer
         ? 'Orsak: betalningen bokfördes ändå (force)'
         : 'Orsak: användaren valde att bokföra ändå (force)',
   ]
+  if (requestedBy) {
+    const { actor_type, actor_label, user_id } = requestedBy
+    const who = formatActorLabel({ type: normaliseActorType(actor_type), user_id, actor_label }, ctx.userLabels ?? new Map())
+    details.push(`Varningen hoppades över på begäran av: ${who}`)
+  }
   const amount = num(state.payment_amount)
   if (amount !== null) {
     const account = str(state.payment_account)
@@ -4364,11 +4374,18 @@ export async function generateBehandlingshistorik(
   const periodDecisionTwins = pairPeriodDecisionRows(auditRows)
   const markedBy = await fetchMarkedBy(supabase, companyId, auditRows)
   const userLabels = new Map<string, string>()
-  const bulkProposerIds = [
-    ...new Set(auditRows.map((row) => (row.new_state as Partial<BulkIgnoreState> | null)?.proposed_by?.user_id).filter((id): id is string => !!id)),
+  const proposerIds = [
+    ...new Set(
+      auditRows
+        .flatMap((row) => {
+          const state = row.new_state as { proposed_by?: { user_id?: string }; requested_by?: { user_id?: string } } | null
+          return [state?.proposed_by?.user_id, state?.requested_by?.user_id]
+        })
+        .filter((id): id is string => !!id),
+    ),
   ]
-  if (options.resolveUserLabels && bulkProposerIds.length > 0) {
-    for (const [id, label] of await options.resolveUserLabels(bulkProposerIds)) userLabels.set(id, label)
+  if (options.resolveUserLabels && proposerIds.length > 0) {
+    for (const [id, label] of await options.resolveUserLabels(proposerIds)) userLabels.set(id, label)
   }
   const ctx: NormaliseContext = { rattelseMetadataAt, entryById, linkedEntryById, markedBy, periodDecisionTwins, userLabels }
   for (const row of auditRows) {

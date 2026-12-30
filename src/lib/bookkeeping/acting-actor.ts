@@ -11,7 +11,7 @@
  *
  * A person is named by id alone: their label on the approval door is an e-mail.
  */
-import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
+import { getActor, type CommitActor, type ProposalStager } from '@/lib/bookkeeping/actor-context'
 import { stringContainsPii } from '@/lib/processing-history/pii'
 import type { ProcessingHistoryActor, ProcessingHistoryActorType } from '@/types'
 
@@ -24,6 +24,19 @@ export function actingAuditActor(userId: string): {
   const actor = getActor()
   if (!actor || actor.type === 'user') return { user_id: userId, actor_type: 'user' }
   return { user_id: userId, actor_type: actor.type, ...(actor.label ? { actor_label: actor.label } : {}) }
+}
+
+/**
+ * Who asked for a duplicate warning to be skipped, for the record of the skip:
+ * the agent or key that staged the proposal, when the word to skip came with
+ * it. Empty when whoever acts chose it themselves. A label the history
+ * refuses is left out, as in actingHistoryActor.
+ */
+export function skipRequestRecord(): { requested_by?: ProposalStager } {
+  const asked = getActor()?.skipRequestedBy
+  if (!asked) return {}
+  const label = asked.actor_label && !stringContainsPii(asked.actor_label) ? asked.actor_label : null
+  return { requested_by: { ...asked, actor_label: label } }
 }
 
 /** The history's word for each kind of actor: a key signed in with OAuth is a key there too. */

@@ -488,6 +488,16 @@ describe('auditRowToEvent: bypassed guards (issue #2366)', () => {
     expect(auditRowToEvent(seen, ctxWithEntries([]))!.details).toContain('Orsak: den betalningen hade visats och en till bokfördes')
   })
 
+  it('names the agent whose proposal asked for it when a person approved', () => {
+    const requested_by = { pending_operation_id: 'op-1', user_id: 'user-2', actor_type: 'mcp_oauth', actor_label: 'Claude (Anthropic)' }
+    const ctx = { ...ctxWithEntries([]), userLabels: new Map([['user-2', 'Test Testsson']]) }
+    const ev = auditRowToEvent(bypassRow({ requested_by }), ctx)!
+    expect(ev.actor).toMatchObject({ type: 'user' })
+    expect(ev.details).toContain('Orsak: betalningen bokfördes ändå (force)')
+    expect(ev.details).toContain('Varningen hoppades över på begäran av: Claude åt Test Testsson')
+    expect(ev.details.join(' ')).not.toContain('användaren valde')
+  })
+
   it('labels a customer invoice the same way: every door records one row', () => {
     const ev = auditRowToEvent(
       bypassRow({
@@ -3357,6 +3367,33 @@ describe('generateBehandlingshistorik: Beslut och förslag', () => {
     const [event] = report!.events.filter((e) => e.code === 'bank_rows.ignored')
     expect(event.actor.label).toBe('anna@example.se')
     expect(event.details).toContain('Föreslaget av: Claude åt kim@example.se')
+  })
+
+  it('names the person an agent asked to skip a duplicate warning for, when somebody else approved it', async () => {
+    mockResults = {
+      fiscal_periods: [{ data: period }],
+      company_settings: [{ data: { company_name: 'T', org_number: null } }],
+    }
+    rpcResults = {
+      behandlingshistorik_sources: ledger({
+        audit: [auditRow({
+          action: 'GUARD_BYPASSED',
+          table_name: 'supplier_invoices',
+          record_id: 'si-1',
+          new_state: {
+            guard: 'supplier_invoice_duplicate_payment', reason: 'force', supplier_invoice_id: 'si-1', supplier_invoice_number: 'LF-7',
+            detector_failed: false, candidate_count: 0, candidates: [],
+            requested_by: { pending_operation_id: 'op-7', user_id: 'user-3', actor_type: 'mcp_oauth', actor_label: 'Claude' },
+          },
+        })],
+      }),
+    }
+    const resolve = vi.fn().mockResolvedValue(new Map([['user-1', 'anna@example.se'], ['user-3', 'kim@example.se']]))
+    const report = await generateBehandlingshistorik(makeClient(), 'company-1', { periodId: 'period-1' }, { resolveUserLabels: resolve })
+    expect(resolve.mock.calls.flatMap((c: unknown[]) => c[0] as string[])).toContain('user-3')
+    const event = report!.events.find((e) => e.details.some((d) => d.startsWith('Varningen hoppades över')))
+    expect(event?.actor.label).toBe('anna@example.se')
+    expect(event?.details).toContain('Varningen hoppades över på begäran av: Claude åt kim@example.se')
   })
 
   it('lists no decision when the year has none', async () => {
