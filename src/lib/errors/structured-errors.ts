@@ -8306,6 +8306,20 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     message_en:
       'The filename does not point at the selected verifikat. Reload the preview and try again.',
   },
+  UNDERLAG_PARTS_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikationen är inte bokförd i de delar som förhandsgranskningen visade. Ladda om förhandsgranskningen och försök igen.',
+    message_en:
+      'The verifikat is not booked in the parts the preview showed. Reload the preview and try again.',
+  },
+  UNDERLAG_PARTS_INCOMPLETE: {
+    httpStatus: 500,
+    message_sv:
+      'Filen kopplades till verifikationen, men inte till alla delar av den. Välj filen igen och koppla den: de delar som redan har den får den inte en gång till.',
+    message_en:
+      'The file was attached to the verifikat, but not to all its parts. Choose the file again and attach it: the parts that already have it do not get it twice.',
+  },
   UNDERLAG_PERIOD_MISMATCH: {
     httpStatus: 409,
     message_sv:
