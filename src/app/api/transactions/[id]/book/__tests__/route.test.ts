@@ -420,6 +420,23 @@ describe('POST /api/transactions/[id]/book', () => {
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('asks for confirmation before booking a row on its own bank account on both sides, before any draft', async () => {
+    enqueue({ data: makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null }), error: null })
+    const lines = [
+      { account_number: '1930', debit_amount: 500, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 500 },
+    ]
+
+    const request = createMockRequest('/api/transactions/tx-1/book', { method: 'POST', body: { ...validBody, lines } })
+    const response = await POST(request, createMockRouteParams({ id: 'tx-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: { warnings: unknown[] } } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+    expect(body.error.details.warnings).toEqual([expect.objectContaining({ code: 'PAYING_ACCOUNT_BOTH_SIDES', details: { account: '1930' } })])
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('asks for confirmation before booking a row whose underlag is booked already, naming the verifikat', async () => {
     enqueue({ data: makeTransaction({ id: 'tx-1', amount: -625, journal_entry_id: null }), error: null })
     const BOOKED = {
