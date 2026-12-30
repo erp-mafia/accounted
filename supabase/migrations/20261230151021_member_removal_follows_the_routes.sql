@@ -8,8 +8,13 @@
 --     member. Not the owner's row, not one's own, and not a row that came from
 --     the team, which goes when the person leaves the team;
 --   * a team (/api/team/members/[id]): in a byrå team an owner or an admin
---     removes a member, or leaves. Only an owner removes an owner, and never
---     the last one. A personal team has one owner and nobody to remove.
+--     removes a member, or an admin leaves. Only an owner removes an owner. A
+--     personal team has one owner and nobody to remove.
+--
+-- One case is the route's alone: an owner who leaves a team that has another
+-- owner. The route counts the owners first. A policy judges each row against
+-- the state before the statement, so it cannot count them. Here an owner's own
+-- row stays, and with it every statement leaves the team an owner.
 --
 -- Everything else that removes these rows runs as the owner of the tables or
 -- as the service role, which the policies do not apply to: the routes, the
@@ -24,27 +29,6 @@
 -- 20261213121740).
 --
 -- pg-test: tests/pg/member-removal-rule.pg.test.ts
-
--- SECURITY DEFINER: a policy on team_members cannot read team_members itself.
--- It answers for the caller's own team only.
-CREATE FUNCTION public.caller_may_remove_team_owner(p_team_id uuid, p_owner_user_id uuid)
-RETURNS boolean
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT public.caller_is_team_owner(p_team_id) AND EXISTS (
-    SELECT 1 FROM public.team_members tm
-    WHERE tm.team_id = p_team_id AND tm.role = 'owner' AND tm.user_id <> p_owner_user_id
-  );
-$$;
-
-COMMENT ON FUNCTION public.caller_may_remove_team_owner(uuid, uuid) IS
-  'True when the caller owns the team and it keeps an owner without this one. Read by team_members_delete.';
-
-REVOKE ALL ON FUNCTION public.caller_may_remove_team_owner(uuid, uuid) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.caller_may_remove_team_owner(uuid, uuid) TO authenticated, service_role;
 
 DO $$
 BEGIN
@@ -75,7 +59,7 @@ BEGIN
     USING (
       public.user_is_team_admin(team_id)
       AND EXISTS (SELECT 1 FROM public.teams t WHERE t.id = team_id AND t.kind = 'byra')
-      AND (role <> 'owner' OR public.caller_may_remove_team_owner(team_id, user_id))
+      AND (role <> 'owner' OR (public.caller_is_team_owner(team_id) AND user_id <> auth.uid()))
     );
 END;
 $$;

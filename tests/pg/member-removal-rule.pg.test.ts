@@ -6,7 +6,8 @@ import { insertAuthUser, insertCompany, insertCompanyMember, seedCompany } from 
 
 // Tests for the migration member_removal_follows_the_routes: a user's own
 // session removes the members that DELETE /api/company/members/[id] and
-// DELETE /api/team/members/[id] remove for the same person, and no others.
+// DELETE /api/team/members/[id] remove for the same person, and no others. An
+// owner who leaves a team that has another owner does it through the route.
 // The second half goes through every other path that removes these rows: the
 // policies must not stop one of them.
 
@@ -161,10 +162,10 @@ describe('a team member, from a user session', () => {
     expect(await teamRoles(t.teamId)).toEqual({ [t.people.boss]: 'owner' })
   })
 
-  it('an owner leaves a team that has another owner', async () => {
-    const t = await seedTeam({ boss: 'owner', partner: 'owner' })
-    expect(await removes(t.people.boss, FROM_TEAM, [t.teamId, t.people.boss])).toBe(1)
-    expect(await teamRoles(t.teamId)).toEqual({ [t.people.partner]: 'owner' })
+  it('one statement for the whole team leaves the owner who runs it', async () => {
+    const t = await seedTeam({ boss: 'owner', partner: 'owner', admin: 'admin', colleague: 'member' })
+    expect(await removes(t.people.boss, `DELETE FROM public.team_members WHERE team_id = $1`, [t.teamId])).toBe(3)
+    expect(await teamRoles(t.teamId)).toEqual({ [t.people.boss]: 'owner' })
   })
 
   it.each(['boss', 'admin'] as const)("the %s removes a member, who leaves the team's companies too", async (who) => {
@@ -187,15 +188,10 @@ describe('a team member, from a user session', () => {
     expect(Object.keys(await teamRoles(t.teamId))).toHaveLength(2)
   })
 
-  it('an owner of one team is told nothing about another', async () => {
+  it('an owner of one team removes nobody in another', async () => {
     const [mine, other] = [await seedTeam({ boss: 'owner' }), await seedTeam({ boss: 'owner', partner: 'owner' })]
-    const answer = await commitAs('authenticated', mine.people.boss, (c) =>
-      c.query<{ may: boolean }>(`SELECT public.caller_may_remove_team_owner($1, $2) AS may`, [
-        other.teamId,
-        other.people.partner,
-      ]),
-    )
-    expect(answer.rows).toEqual([{ may: false }])
+    expect(await removes(mine.people.boss, FROM_TEAM, [other.teamId, other.people.partner])).toBe(0)
+    expect(Object.keys(await teamRoles(other.teamId))).toHaveLength(2)
   })
 })
 
