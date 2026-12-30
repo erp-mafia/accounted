@@ -126,7 +126,9 @@ describe('GET /skattekonto/transaktioner: its reads', () => {
     const { status, body } = await list({ ...FIRST, ...SECOND, [read]: { error: { message: 'statement timeout' } } })
 
     expect(status).toBe(500)
-    expect(body.error).toContain('statement timeout')
+    // The page shows it as it is: the database's words are for the log.
+    expect(body.error).toMatch(/Kunde inte läsa skattekontots konto|Ett oväntat fel uppstod/)
+    expect(body.error).not.toContain('statement timeout')
     expect(body.data).toBeUndefined()
   })
 })
