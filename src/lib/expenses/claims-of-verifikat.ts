@@ -2,8 +2,9 @@
  * The utlägg behind verifikat: owedClaimsByVerifikat, the ones a verifikat
  * registered that the company still owes (what a supplier invoice somebody
  * paid with their own money reads beside "Betald privat",
- * lib/supplier-invoices/payment-facts.ts), and countClaimsBookedInYear, the
- * ones a reset of the fiscal year leaves without one.
+ * lib/supplier-invoices/payment-facts.ts), and what a reset of the fiscal year
+ * does to them: countClaimsBookedInYear, the ones it leaves without one, and
+ * countClaimsPaidOutInYear, the ones it makes unpaid.
  *
  * Owed as every payout list asks it: registered and booked, on no payslip and in no bank
  * payment (lib/salary/expense-claim-payout-state.ts), and a debt to a person
@@ -60,5 +61,30 @@ export async function countClaimsBookedInYear(
     .eq('entry.fiscal_period_id', fiscalPeriodId)
   if (error) throw new Error(`Failed to count the claims booked in the year: ${error.message}`)
   if (count === null) throw new Error('Failed to count the claims booked in the year: no count in the answer')
+  return count
+}
+
+/**
+ * How many utlägg a payout booked in the fiscal year paid, whichever year
+ * books the utlägg itself. A reset of the year deletes the payout's verifikat,
+ * and the claims are registered again (expense_payout_verifikat_deleted,
+ * migration 20261226230500) though the person has the money. A payout linked
+ * to a verifikat booked some other way, and one with the salary, keeps its
+ * claims paid and is not counted. Throws on a failed read.
+ */
+export async function countClaimsPaidOutInYear(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+): Promise<number> {
+  const { count, error } = await supabase
+    .from('expense_claims')
+    .select('id, payout:expense_payout_batches!inner(id, entry:journal_entries!inner(id))', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('payout.entry.fiscal_period_id', fiscalPeriodId)
+    .eq('payout.entry.source_type', 'expense_payout')
+    .eq('payout.entry.status', 'posted')
+  if (error) throw new Error(`Failed to count the claims paid out in the year: ${error.message}`)
+  if (count === null) throw new Error('Failed to count the claims paid out in the year: no count in the answer')
   return count
 }

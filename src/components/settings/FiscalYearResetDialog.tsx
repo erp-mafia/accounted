@@ -248,6 +248,12 @@ export function FiscalYearResetDialog({
                     <dd className="tabular-nums font-medium">{eligibility.expense_claims}</dd>
                   </div>
                 ) : null}
+                {eligibility.paid_out_claims > 0 ? (
+                  <div className="flex items-center justify-between py-2 text-sm">
+                    <dt className="text-muted-foreground">{t('fy_reset_summary_paid_out_claims')}</dt>
+                    <dd className="tabular-nums font-medium">{eligibility.paid_out_claims}</dd>
+                  </div>
+                ) : null}
               </dl>
               <p className="mt-2 text-xs text-muted-foreground">
                 {t('fy_reset_documents_note')}
@@ -256,6 +262,9 @@ export function FiscalYearResetDialog({
                 <p className="mt-2 text-xs text-muted-foreground">
                   {t('fy_reset_expense_claims_note')}
                 </p>
+              ) : null}
+              {eligibility.paid_out_claims > 0 ? (
+                <p className="mt-2 text-xs text-attn">{t('fy_reset_paid_out_claims_note')}</p>
               ) : null}
               {eligibility.next_period?.has_opening_balances ? (
                 <p className="mt-2 text-xs text-muted-foreground">

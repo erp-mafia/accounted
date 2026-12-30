@@ -86,6 +86,7 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/reset', () => {
   it('returns the eligibility preview, with the utlägg the reset leaves without a verifikat', async () => {
     getEligibilityMock.mockResolvedValue({ ok: true, eligibility: ELIGIBILITY })
     enqueue({ count: 3 })
+    enqueue({ count: 1 })
 
     const response = await GET(
       createMockRequest(`/api/bookkeeping/fiscal-periods/${PERIOD_1}/reset`),
@@ -94,26 +95,34 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/reset', () => {
     const { status, body } = await parseJsonResponse<{ data: typeof ELIGIBILITY }>(response)
 
     expect(status).toBe(200)
-    expect(body.data).toEqual({ ...ELIGIBILITY, expense_claims: 3 })
+    expect(body.data).toEqual({ ...ELIGIBILITY, expense_claims: 3, paid_out_claims: 1 })
     expect(getEligibilityMock).toHaveBeenCalledWith(supabase, 'company-1', PERIOD_1)
     expect(findCalls('expense_claims', 'eq')).toEqual([
       ['company_id', 'company-1'],
       ['entry.fiscal_period_id', PERIOD_1],
+      ['company_id', 'company-1'],
+      ['payout.entry.fiscal_period_id', PERIOD_1],
+      ['payout.entry.source_type', 'expense_payout'],
+      ['payout.entry.status', 'posted'],
     ])
   })
 
   it('answers an error, never that no utlägg is affected, when they cannot be counted', async () => {
     getEligibilityMock.mockResolvedValue({ ok: true, eligibility: ELIGIBILITY })
-    enqueue({ error: { message: 'canceling statement due to statement timeout' } })
+    const failed = { error: { message: 'canceling statement due to statement timeout' } }
+    for (const answers of [[failed], [{ count: 3 }, failed]]) {
+      reset()
+      requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase, error: null })
+      for (const answer of answers) enqueue(answer)
+      const response = await GET(
+        createMockRequest(`/api/bookkeeping/fiscal-periods/${PERIOD_1}/reset`),
+        routeParams(),
+      )
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
 
-    const response = await GET(
-      createMockRequest(`/api/bookkeeping/fiscal-periods/${PERIOD_1}/reset`),
-      routeParams(),
-    )
-    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
-
-    expect(status).toBe(500)
-    expect(body.error.code).toBe('FISCAL_YEAR_RESET_FAILED')
+      expect(status).toBe(500)
+      expect(body.error.code).toBe('FISCAL_YEAR_RESET_FAILED')
+    }
   })
 
   it('returns 404 when the period does not exist', async () => {

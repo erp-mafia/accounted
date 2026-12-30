@@ -1,14 +1,15 @@
 /**
  * A reset of the fiscal year deletes its verifikat and keeps its utlägg, over
  * a real PostgREST and Postgres. The dialog counts the utlägg before the
- * person confirms, and what it and the Utlägg page say to do afterwards works:
- * a claim is removed without a storno, and one that came back in the books
- * with a SIE file is linked to the verifikat that repaid it.
+ * person confirms, the ones a payout of the year paid among them: they are
+ * unpaid again. What it and the Utlägg page say to do afterwards works: a
+ * claim is removed without a storno, and one that came back in the books with
+ * a SIE file is linked to the verifikat that repaid it.
  */
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { countClaimsBookedInYear } from '@/lib/expenses/claims-of-verifikat'
+import { countClaimsBookedInYear, countClaimsPaidOutInYear } from '@/lib/expenses/claims-of-verifikat'
 import { createPayoutBatch, deleteExpenseClaim, registerExpenseClaim } from '@/lib/expenses/expense-claims-service'
 import { linkExpensePayout, listExpensePayoutLinkCandidates } from '@/lib/expenses/expense-payout-link'
 import { whenInitialized } from '@/lib/initialized'
@@ -84,6 +85,8 @@ describe('a reset of the fiscal year', () => {
 
     expect(await countClaimsBookedInYear(session, companyId, fiscalPeriodId)).toBe(3)
     expect(await countClaimsBookedInYear(session, companyId, otherYear)).toBe(0)
+    expect(await countClaimsPaidOutInYear(session, companyId, fiscalPeriodId)).toBe(1)
+    expect(await countClaimsPaidOutInYear(session, companyId, otherYear)).toBe(0)
 
     const reset = await session.rpc('reset_fiscal_year', { p_company_id: companyId, p_period_id: fiscalPeriodId, p_confirmed_name: '2026' })
     expect(reset.data).toMatchObject({ ok: true })
@@ -92,9 +95,9 @@ describe('a reset of the fiscal year', () => {
     expect(after).toEqual([
       { id: removed, status: 'registered', journal_entry_id: null },
       { id: repaid, status: 'registered', journal_entry_id: null },
-      { id: paid, status: 'paid', journal_entry_id: null },
+      { id: paid, status: 'registered', journal_entry_id: null },
     ])
-    expect((await withExpenseClaimPayoutState(session, companyId, after)).map((claim) => claim.without_debt)).toEqual([true, true, false])
+    expect((await withExpenseClaimPayoutState(session, companyId, after)).map((claim) => claim.without_debt)).toEqual([true, true, true])
 
     // Ta bort: nothing is booked for the claim, so nothing is reversed.
     expect(await deleteExpenseClaim(service, companyId, userId, removed)).toEqual({ ok: true, reversal_entry_id: null })

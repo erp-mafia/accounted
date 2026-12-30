@@ -1529,7 +1529,7 @@ export default function ExpenseClaimsPage() {
                       {!c.journal_entry_id && canWrite && (
                         <button
                           type="button"
-                          className={`${QUIET_LINK_CLASS} ml-2`}
+                          className={`${QUIET_LINK_CLASS} mt-1 block text-left`}
                           onClick={(e) => {
                             e.stopPropagation()
                             setLinkingClaims([c])
