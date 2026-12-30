@@ -302,9 +302,8 @@ export function ownNoteTexts(
 /**
  * The stored own texts in the narrative route's GET answer. `{ data: null }`
  * (no narrative stored yet) and a narrative without the map hold none. Null
- * for an answer that cannot be read (cut short, or another shape): the save
- * replaces the whole map, so a map that could not be read is never sent back
- * as an empty one, which would remove the other notes' own texts.
+ * for an answer that cannot be read (cut short, or another shape): a save is
+ * not built on texts that could not be read.
  */
 export function storedNoteOverrides(body: unknown): Record<string, string> | null {
   if (typeof body !== 'object' || body === null || !('data' in body)) return null
@@ -326,8 +325,7 @@ export function storedNoteOverrides(body: unknown): Record<string, string> | nul
 
 /**
  * The save of one note's own text: the stored own texts (the narrative
- * route's GET) with this one changed, since the route replaces the whole map
- * on a save. They are read as stored, not from the notes: a note's body holds
+ * route's GET) with this one changed. They are read as stored, not from the notes: a note's body holds
  * more than its own text, and a stored text can stand for a note the report
  * no longer keys (the legacy väsentliga händelser efter balansdagen text the
  * K3 questions read as their answer). A blank text (or null) goes back to

@@ -87,9 +87,9 @@ export function useNarrativeSave() {
   const save = useCallback((patch: NarrativePatch) => run(async () => patch), [run])
 
   /**
-   * One note's own text (K3); null goes back to the generated text. The route
-   * replaces the whole map of own texts, so the others are read as stored, in
-   * the queue after every earlier save, and sent back unchanged.
+   * One note's own text (K3); null goes back to the generated text. The others
+   * are read as stored, in the queue after every earlier save, and sent back
+   * unchanged.
    */
   const saveNoteText = useCallback(
     (key: string, text: string | null) =>
@@ -99,8 +99,7 @@ export function useNarrativeSave() {
         if (!response.ok) {
           throw new ReadRefused(body ? getErrorMessage(body, { locale, statusCode: response.status }) : undefined)
         }
-        // An answer that cannot be read stops the save: sent as no stored
-        // texts, it would remove every other note's own text.
+        // An answer that cannot be read stops the save.
         const stored = storedNoteOverrides(body)
         if (!stored) throw new ReadRefused(undefined)
         return noteTextPatch(stored, key, text)
