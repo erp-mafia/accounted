@@ -240,8 +240,9 @@ export default function DuplicateBookingDialog({
             ? t('dialog_duplicate_claims_no_answer')
             : `${t('dialog_duplicate_claims_failed')}: ${getErrorMessage(result, { context: 'transaction', statusCode: status, locale })}`,
         )
-        // No answer, or a server error: the same link can be tried again.
-        if (!lost && status < 500) setClaimsStep('refused')
+        // The verifikat cannot pay these claims. Any other failure (no answer, a
+        // session, a server error) leaves the same link to try again.
+        if (!lost && [400, 404, 409].includes(status)) setClaimsStep('refused')
         return
       }
       setClaimsStep('linked')
@@ -326,11 +327,13 @@ export default function DuplicateBookingDialog({
                   : askAboutRow
                     ? t('dialog_duplicate_claims_linked_row')
                     : t('dialog_duplicate_claims_row_left')
-                : !matchTransaction
-                  ? t('dialog_duplicate_claims')
-                  : askAboutRow
-                    ? t('dialog_duplicate_claims_then_row')
-                    : t('dialog_duplicate_claims_match')}
+                : claimsStep === 'refused'
+                  ? t('dialog_duplicate_claims_refused')
+                  : !matchTransaction
+                    ? t('dialog_duplicate_claims')
+                    : askAboutRow
+                      ? t('dialog_duplicate_claims_then_row')
+                      : t('dialog_duplicate_claims_match')}
             </p>
           )}
           {candidate && (

@@ -14820,6 +14820,7 @@
     "dialog_duplicate_claims_match": "Is it the same payment? Then the expense claims and the bank row are linked to the voucher and nothing new is booked.",
     "dialog_duplicate_claims_then_row": "Is it the same payment? Then the expense claims are linked to the voucher and nothing new is booked. After that you choose what happens to the bank row.",
     "dialog_duplicate_claims_linked_row": "The expense claims are linked to the voucher. If this bank row is a duplicate of the one already linked, ignore it. If the voucher books both, match it.",
+    "dialog_duplicate_claims_refused": "Is it the same payment all the same? Then cancel, so that it is not booked again. Link to voucher shows which vouchers can pay the expense claims.",
     "dialog_duplicate_claims_refused_row": "Is it the same payment all the same? Then settle the bank row here, so that it is not booked again. If the expense claims are still unpaid, deal with them under Expenses.",
     "dialog_duplicate_claims_row_left": "The expense claims are linked to the voucher, but the bank row has not been dealt with yet.",
     "dialog_duplicate_claims_link": "Link to voucher",
