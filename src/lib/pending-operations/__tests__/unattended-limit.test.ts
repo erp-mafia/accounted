@@ -164,6 +164,46 @@ describe('priceOperation', () => {
     ).toBe(Number.POSITIVE_INFINITY)
   })
 
+  it('prices a payment, a booking and an invoice in another currency in kronor', () => {
+    const eur = { currency: 'EUR', total: 9000 }
+    expect(priceOperation('mark_invoice_paid', { ...eur, journal_entry_preview: { total_debit: 103500 } })).toBe(103500)
+    expect(
+      priceOperation('categorize_transaction', {
+        currency: 'EUR',
+        amount: 9000,
+        lines: [
+          { account_number: '6540', debit_amount: 103500, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 103500 },
+        ],
+      }),
+    ).toBe(103500)
+    expect(priceOperation('create_supplier_invoice_from_inbox', { ...eur, exchange_rate: 11.5 })).toBe(103500)
+  })
+
+  it('prices an amount in another currency over any ceiling when the preview holds no kronor', () => {
+    const eur = { currency: 'EUR', total: 9000 }
+    for (const [type, preview] of [
+      ['mark_invoice_paid', { ...eur, journal_entry_preview: null }],
+      ['categorize_transaction', { currency: 'EUR', amount: 9000 }],
+      ['create_supplier_invoice_from_inbox', { ...eur, exchange_rate: null }],
+      ['link_transaction_journal_entry', { transaction_currency: 'EUR', transaction_amount: -9000 }],
+    ] as const) {
+      expect(priceOperation(type, preview), type).toBe(Number.POSITIVE_INFINITY)
+    }
+    expect(
+      exceedsUnattendedLimit({ actorType: 'api_key', limit: 10000, operationType: 'mark_invoice_paid', previewData: eur }),
+    ).toEqual({ exceeded: true, attempted: null, limit: 10000 })
+  })
+
+  it('prices the same types in kronor as before', () => {
+    const sek = { currency: 'SEK', total: 9000 }
+    // A part paid invoice: its total, not the payment's lines.
+    expect(priceOperation('mark_invoice_paid', { ...sek, journal_entry_preview: { total_debit: 500 } })).toBe(9000)
+    expect(priceOperation('categorize_transaction', { currency: 'SEK', amount: 9000, lines: [{ debit_amount: 7200 }] })).toBe(9000)
+    expect(priceOperation('create_supplier_invoice_from_inbox', { ...sek, exchange_rate: null })).toBe(9000)
+    expect(priceOperation('link_transaction_journal_entry', { transaction_currency: 'SEK', transaction_amount: -9000 })).toBe(9000)
+  })
+
   it('leaves genuinely unpriceable types unpriced rather than inventing a number', () => {
     // pair_count is a COUNT. Pricing reconciliation_match off it would compare
     // pairs against kronor, which is worse than not enforcing.

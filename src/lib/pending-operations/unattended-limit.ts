@@ -19,7 +19,7 @@
  * A rolling-window cumulative limit is the primitive that actually bounds
  * exposure; it is deliberately a separate change.
  */
-import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import { isLedgerCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { roundOre } from '@/lib/money'
 
@@ -39,6 +39,9 @@ import { roundOre } from '@/lib/money'
  *   link_supplier_invoice_voucher     payment_amount        55 rows
  *   match_batch_allocate              total_allocated       24 rows (a floor: batchAllocationPrice)
  *   mark_invoice_paid                 total                  3 rows
+ *
+ * A field stated in the currency of the invoice or the bank row is that
+ * type's price in kronor only: in another currency FOREIGN_PRICES decides.
  *
  * The staged preview already carries the amount the operation intends to post,
  * because that is the number a human is shown when approving it. An earlier
@@ -119,6 +122,32 @@ const PRICED_BY_PREVIEW: Readonly<Record<string, (record: Record<string, unknown
   bulk_book_transactions: bulkBookPrice,
   mark_supplier_invoice_paid: supplierInvoicePaidPrice,
   link_supplier_invoice_voucher: supplierVoucherLinkPrice,
+}
+
+/**
+ * The types above whose amount is in the currency of the invoice or the bank
+ * row (`currency` names the preview field that says which), with what their
+ * preview states in kronor when that is another currency: the verifikat it
+ * posts, or the total at the staged rate. A preview without one is over any
+ * ceiling, so a person approves it: 9 000 EUR is not 9 000 kr. A preview
+ * without a currency is read as kronor. (approve_supplier_invoice states its
+ * SEK total itself, and a Peppol invoice is always in kronor.)
+ */
+const FOREIGN_PRICES: Readonly<
+  Record<string, { currency: string; sek: (record: Record<string, unknown>) => number | null }>
+> = {
+  mark_invoice_paid: { currency: 'currency', sek: (record) => readAmount(record, 'journal_entry_preview.total_debit') },
+  categorize_transaction: { currency: 'currency', sek: (record) => linesDebitSide(record.lines) },
+  create_supplier_invoice_from_inbox: { currency: 'currency', sek: totalAtStagedRate },
+  // A link posts nothing: no kronor on the card, as on a bulk link (bulkBookPrice).
+  link_transaction_journal_entry: { currency: 'transaction_currency', sek: () => null },
+}
+
+/** A preview's total at the rate it was staged with, or null without a rate. */
+function totalAtStagedRate(record: Record<string, unknown>): number | null {
+  const total = readAmount(record, 'total')
+  const rate = readAmount(record, 'exchange_rate')
+  return total === null || !rate ? null : sekOfForeign(total, rate)
 }
 
 /**
@@ -278,17 +307,17 @@ function batchAllocationPrice(record: Record<string, unknown>): number | null {
 }
 
 /**
- * The debit side of a preview's lines ({ debit, credit } each) as the
- * verifikat stores them, or null when no line carries a readable debit.
+ * The debit side of a preview's lines ({ debit, credit } or { debit_amount,
+ * credit_amount } each) as the verifikat stores them, or null when no line
+ * carries a readable debit.
  */
 function linesDebitSide(lines: unknown): number | null {
   if (!Array.isArray(lines)) return null
   const { totalDebit } = lineBalance(
     lines
       .filter((line): line is Record<string, unknown> => line !== null && typeof line === 'object')
-      .map((line) => ({
-        debit_amount: typeof line.debit === 'number' || typeof line.debit === 'string' ? line.debit : 0,
-      })),
+      .map((line) => line.debit ?? line.debit_amount)
+      .map((debit) => ({ debit_amount: typeof debit === 'number' || typeof debit === 'string' ? debit : 0 })),
   )
   return Number.isFinite(totalDebit) && totalDebit > 0 ? totalDebit : null
 }
@@ -340,6 +369,9 @@ export function priceOperation(
 function ownPrice(operationType: string, record: Record<string, unknown>): number | null {
   const priceByPreview = PRICED_BY_PREVIEW[operationType]
   if (priceByPreview) return priceByPreview(record)
+  const foreign = FOREIGN_PRICES[operationType]
+  const currency = foreign && record[foreign.currency]
+  if (typeof currency === 'string' && !isLedgerCurrency(currency)) return foreign.sek(record) ?? UNKNOWN_PRICE
   for (const field of PRICEABLE_OPERATIONS[operationType] ?? []) {
     const amount = readAmount(record, field)
     if (amount !== null) return amount
