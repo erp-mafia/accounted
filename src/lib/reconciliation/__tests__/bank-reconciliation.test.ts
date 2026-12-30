@@ -69,6 +69,7 @@ import {
   runReconciliation,
   manualLink,
   linkTransactionToVouchers,
+  linkTransactionsToNetVoucher,
   unlinkReconciliation,
   isUnlinkableBankLink,
   getReconciliationStatus,
@@ -3844,6 +3845,281 @@ describe('linkTransactionToVouchers', () => {
     )
 
     expect(result).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+  })
+})
+
+// ============================================================
+// linkTransactionsToNetVoucher, and the unlink of what it linked
+// ============================================================
+
+describe('linkTransactionsToNetVoucher: bank rows both ways against a verifikat that books their net', () => {
+  const ENTRY = 'eeeeeeee-0000-4000-8000-000000000001'
+  const CASH = 'cccccccc-0000-4000-8000-000000000001'
+  const account = { cashAccountId: CASH, ledgerAccount: '1930', currency: 'SEK' }
+  const row = (n: number, amount: number, over: Record<string, unknown> = {}) => ({
+    ...makeTransaction({ id: `aaaaaaaa-0000-4000-8000-00000000000${n}`, amount, date: '2026-06-02', currency: 'SEK' }),
+    cash_account_id: CASH,
+    journal_entry_id: null,
+    is_ignored: false,
+    reconciliation_method: null,
+    is_business: null,
+    transaction_voucher_links: [],
+    ...over,
+  })
+  // The day's deposit and two refunds; the day report has 3 500 in debet on 1930.
+  const DAY = [row(1, 4000), row(2, -250), row(3, -250)]
+  const idsOf = (rows: Array<{ id: string }>) => rows.map((r) => r.id)
+  const line = (debit: number, credit: number) => ({ debit_amount: debit, credit_amount: credit, currency: null, amount_in_currency: null })
+  const posted = { id: ENTRY, status: 'posted', voucher_series: 'A', voucher_number: 7, source_type: 'manual' }
+
+  type Books = {
+    rows?: unknown[]
+    lines?: unknown[]
+    entry?: unknown
+    anchors?: unknown[]
+    pointers?: unknown[]
+    linkError?: unknown
+  }
+
+  /** What one link reads, by table; each answer can be swapped. */
+  function books(over: Books = {}) {
+    return createTableMockSupabase({
+      transactions: [{ data: over.rows ?? DAY }, { data: over.pointers ?? [] }],
+      journal_entry_lines: { data: over.lines ?? [line(3500, 0)] },
+      journal_entries: { data: over.entry === undefined ? posted : over.entry },
+      bank_row_anchors: { data: over.anchors ?? [] },
+      transaction_voucher_links: { data: [] },
+      'rpc:link_bank_net_group': { data: null, error: over.linkError },
+    })
+  }
+  const link = (
+    mock: ReturnType<typeof books>,
+    ids = idsOf(DAY),
+    options: Parameters<typeof linkTransactionsToNetVoucher>[6] = {},
+  ) => linkTransactionsToNetVoucher(mock.supabase as never, 'company-1', ids, ENTRY, 'user-1', account, options)
+  const expectNothingWritten = (mock: ReturnType<typeof books>) => {
+    expect(mock.payloads('rpc:link_bank_net_group', 'rpc')).toEqual([])
+    expect(mock.payloads('payment_match_log', 'insert')).toEqual([])
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eventBus.clear()
+  })
+
+  it('links the rows in one call, and logs and announces each', async () => {
+    const reconciled = vi.fn()
+    eventBus.on('transaction.reconciled', reconciled)
+    const mock = books()
+
+    expect(await link(mock, idsOf(DAY), { anchorUnderlag: true })).toEqual({ applies: true, success: true })
+
+    expect(mock.payloads('rpc:link_bank_net_group', 'rpc')).toEqual([
+      {
+        p_company_id: 'company-1',
+        p_user_id: 'user-1',
+        p_transaction_ids: idsOf(DAY),
+        p_journal_entry_id: ENTRY,
+        p_link_basis: 'user_confirmed',
+        p_link_evidence: null,
+      },
+    ])
+    // The links and the marks are the function's to write, never one without the other.
+    expect(mock.payloads('transaction_voucher_links', 'insert')).toEqual([])
+    expect(mock.payloads('transactions', 'update')).toEqual([])
+    expect(propagateUnderlag.mock.calls.map((c) => c.slice(1))).toEqual(DAY.map((r) => ['company-1', r.id, ENTRY]))
+    expect(mock.payloads('payment_match_log', 'insert')).toHaveLength(3)
+    expect(reconciled.mock.calls.map((c) => c[0].transaction.id).sort()).toEqual(idsOf(DAY))
+  })
+
+  it('checks the same and writes nothing in a dry run', async () => {
+    const mock = books()
+    expect(await link(mock, idsOf(DAY), { dryRun: true })).toEqual({ applies: true, success: true })
+    expectNothingWritten(mock)
+  })
+
+  it('leaves the underlag alone for a pair the caller did not name', async () => {
+    expect(await link(books())).toEqual({ applies: true, success: true })
+    expect(propagateUnderlag).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['rows one way', { rows: [row(1, 1500), row(2, 2000)] }],
+    ['a verifikat that books both ways', { lines: [line(4000, 0), line(0, 500)] }],
+    ['a verifikat with no line on the account', { lines: [] }],
+  ] as Array<[string, Books]>)('does not apply to %s, which link one by one', async (_name, over) => {
+    const mock = books(over)
+    expect(await link(mock)).toEqual({ applies: false })
+    expectNothingWritten(mock)
+  })
+
+  it('does not apply to one row, or to an id that is no id, and reads nothing for them', async () => {
+    const mock = books()
+    expect(await link(mock, [DAY[0].id, DAY[0].id])).toEqual({ applies: false })
+    expect(await link(mock, [DAY[0].id, 'not-an-id'])).toEqual({ applies: false })
+    expect(mock.tables()).toEqual([])
+  })
+
+  it.each([
+    ['a row that is missing', { rows: DAY.slice(0, 2) }, 'TRANSACTION_NOT_FOUND', DAY[2].id],
+    ['an ignored row', { rows: [DAY[0], DAY[1], row(3, -250, { is_ignored: true })] }, 'TRANSACTION_IGNORED', 'är ignorerad'],
+    [
+      'a row with a link',
+      { rows: [DAY[0], DAY[1], row(3, -250, { transaction_voucher_links: [{ journal_entry_id: 'x', role: 'bank_line' }] })] },
+      'TRANSACTION_ALREADY_LINKED',
+      'redan kopplad',
+    ],
+    [
+      'a row a payment booked',
+      { anchors: [{ transaction_id: DAY[2].id, journal_entry_id: 'x', via: 'payment' }] },
+      'TRANSACTION_ALREADY_LINKED',
+      'redan kopplad',
+    ],
+    ['a row on another bank account', { rows: [DAY[0], DAY[1], row(3, -250, { cash_account_id: 'other' })] }, 'TRANSACTION_OTHER_ACCOUNT', 'annat bankkonto än 1930'],
+    ['a row in another currency', { rows: [DAY[0], DAY[1], row(3, -250, { currency: 'EUR' })] }, 'TRANSACTION_OTHER_ACCOUNT', 'annat bankkonto än 1930'],
+    ['a row on no bank account', { rows: [DAY[0], DAY[1], row(3, -250, { cash_account_id: null })] }, 'BANK_ANCHOR_REFUSED', 'Flytta den till 1930'],
+    ['a sum that is not the net', { lines: [line(3400, 0)] }, 'BANK_ANCHOR_REFUSED', 'tillsammans 3500, men verifikat A7 bokför 3400 på 1930'],
+    ['a sum one öre off', { lines: [line(3500.01, 0)] }, 'BANK_ANCHOR_REFUSED', 'bokför 3500.01 på 1930'],
+    ['a verifikat of another company', { entry: null }, 'ENTRY_NOT_FOUND', 'kunde inte hittas'],
+    ['a draft', { entry: { ...posted, status: 'draft' } }, 'ENTRY_NOT_POSTED', 'inte bokförd'],
+    ['a reversed verifikat', { entry: { ...posted, status: 'reversed' } }, 'ENTRY_REVERSED', 'makulerat'],
+    ['an opening balance', { entry: { ...posted, source_type: 'opening_balance' } }, 'ENTRY_NOT_BANK_MOVEMENT', 'ingående balans'],
+    [
+      'a verifikat another row holds',
+      { pointers: [{ id: 'other', journal_entry_id: ENTRY, amount: 3500, currency: 'SEK', cash_account_id: CASH }] },
+      'VOUCHER_BANK_LEG_CONSUMED',
+      'koppla från de andra först',
+    ],
+  ] as Array<[string, Books, string, string]>)('refuses the whole group for %s, previewed as well', async (_name, over, code, text) => {
+    for (const dryRun of [true, false]) {
+      const mock = books(over)
+      expect(await link(mock, idsOf(DAY), { dryRun })).toEqual({
+        applies: true,
+        success: false,
+        code,
+        error: expect.stringContaining(text),
+      })
+      expectNothingWritten(mock)
+    }
+  })
+
+  it('refuses a verifikat that cannot be measured in the currency of the account', async () => {
+    const mock = books({ rows: DAY.map((r) => ({ ...r, currency: 'EUR' })) })
+    const result = await linkTransactionsToNetVoucher(
+      mock.supabase as never,
+      'company-1',
+      idsOf(DAY),
+      ENTRY,
+      'user-1',
+      { ...account, currency: 'EUR' },
+    )
+    expect(result).toMatchObject({ applies: true, success: false, code: 'NOT_SETTLED' })
+    expectNothingWritten(mock)
+  })
+
+  it.each([
+    ['the verifikat', { external_id: 'other', journal_entry_id: ENTRY }, 'VOUCHER_BANK_LEG_CONSUMED'],
+    ['one of the rows', { external_id: DAY[1].id, journal_entry_id: 'other' }, 'TRANSACTION_ALREADY_LINKED'],
+  ])('refuses the group when an earlier pair of the same dry run takes %s', async (_name, earlier, code) => {
+    expect(await link(books(), idsOf(DAY), { dryRun: true, earlier: [earlier] })).toMatchObject({ success: false, code })
+  })
+
+  it.each([
+    [{ code: 'PT409', message: 'BANK_ANCHOR_SETTLEMENT_CHANGED' }, 'BANK_ANCHOR_REFUSED'],
+    [{ code: '23505', message: 'BANK_ROW_ALREADY_LINKED' }, 'LINK_RACE'],
+    [{ code: '08006', message: 'connection failure' }, 'WRITE_FAILED'],
+  ])('logs and announces nothing when the database refuses the group (%o)', async (linkError, code) => {
+    const mock = books({ linkError })
+    expect(await link(mock, idsOf(DAY), { anchorUnderlag: true })).toMatchObject({ applies: true, success: false, code })
+    expect(mock.payloads('payment_match_log', 'insert')).toEqual([])
+    expect(propagateUnderlag).not.toHaveBeenCalled()
+  })
+
+  it.each(['transactions', 'journal_entry_lines', 'journal_entries', 'bank_row_anchors'])(
+    'throws when %s cannot be read, rather than answer for what it has not seen',
+    async (table) => {
+      const mock = books()
+      mock.setTable(table, { error: { code: '57014', message: 'canceling statement' } })
+      await expect(link(mock)).rejects.toThrow()
+      expectNothingWritten(mock)
+    },
+  )
+})
+
+describe('unlinkReconciliation: a row of a net group takes the group with it', () => {
+  const holder = (id: string, amount: number, cash = 'cash-1') => ({
+    transaction_id: id,
+    allocated_amount: amount,
+    transactions: { cash_account_id: cash },
+  })
+  const GROUP = [holder('tx-1', 4000), holder('tx-2', -250), holder('tx-3', -250)]
+
+  type Books = { links?: unknown[]; lines?: unknown[]; removed?: { data?: number; error?: unknown } }
+  function books(over: Books = {}) {
+    return createTableMockSupabase({
+      transactions: [
+        { data: { id: 'tx-2', journal_entry_id: null, reconciliation_method: 'manual' } },
+        { data: null, count: 1 },
+      ],
+      transaction_voucher_links: [
+        { data: [{ journal_entry_id: 'je-1' }] },
+        { data: over.links ?? GROUP },
+        { data: null },
+      ],
+      'rpc:unlink_bank_net_group': over.removed ?? { data: 3 },
+      cash_accounts: { data: { ledger_account: '1930' } },
+      journal_entry_lines: { data: over.lines ?? [{ debit_amount: 3500, credit_amount: 0 }] },
+    })
+  }
+  const unlink = (mock: ReturnType<typeof books>) =>
+    unlinkReconciliation(mock.supabase as never, 'company-1', 'tx-2', 'user-1')
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eventBus.clear()
+  })
+
+  it('lets go of the rows in one call and logs each', async () => {
+    const mock = books()
+    expect(await unlink(mock)).toEqual({
+      success: true,
+      previousJournalEntryIds: ['je-1'],
+      releasedTransactionIds: ['tx-1', 'tx-2', 'tx-3'],
+    })
+    expect(mock.payloads('rpc:unlink_bank_net_group', 'rpc')).toEqual([
+      { p_company_id: 'company-1', p_transaction_ids: ['tx-1', 'tx-2', 'tx-3'], p_journal_entry_id: 'je-1' },
+    ])
+    expect(mock.findCalls('transaction_voucher_links', 'delete')).toEqual([])
+    expect(mock.payloads('transactions', 'update')).toEqual([])
+    expect(mock.payloads('payment_match_log', 'insert')).toHaveLength(3)
+  })
+
+  it('leaves a row that holds the same verifikat on another bank account', async () => {
+    const mock = books({ links: [...GROUP, holder('tx-9', -100, 'cash-2')] })
+    expect(await unlink(mock)).toMatchObject({ releasedTransactionIds: ['tx-1', 'tx-2', 'tx-3'] })
+  })
+
+  it.each([
+    ['rows one way', { links: [holder('tx-1', 1000), holder('tx-2', 2500)] }],
+    [
+      'a verifikat that books both ways',
+      { lines: [{ debit_amount: 4000, credit_amount: 0 }, { debit_amount: 0, credit_amount: 500 }] },
+    ],
+  ] as Array<[string, Books]>)('takes only the row itself for %s', async (_name, over) => {
+    const mock = books(over)
+    const result = await unlink(mock)
+    expect(result.success).toBe(true)
+    expect(result).not.toHaveProperty('releasedTransactionIds')
+    expect(mock.payloads('rpc:unlink_bank_net_group', 'rpc')).toEqual([])
+  })
+
+  it.each([
+    [{ error: { code: 'PT409', message: 'BANK_ANCHOR_SETTLEMENT_CHANGED' } }, 'DB_ERROR'],
+    [{ data: 0 }, 'NOT_LINKED'],
+  ])('logs nothing when the links were not removed (%o)', async (removed, code) => {
+    const mock = books({ removed })
+    expect(await unlink(mock)).toMatchObject({ success: false, code })
+    expect(mock.payloads('payment_match_log', 'insert')).toEqual([])
   })
 })
 

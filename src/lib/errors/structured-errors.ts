@@ -16178,7 +16178,7 @@ const RECONCILIATION_LINK: Record<string, StructuredErrorEntry> = {
     message_sv:
       'Kopplingen nekades: en verifikation bokför inte beloppet på bankkontot åt samma håll som transaktionen (vid en delning: som sin del av den), eller så har transaktionens bankkonto ändrats. Kontrollera verifikationen och bankkontot innan du försöker igen.',
     message_en:
-      'The database refused the bank link: a voucher does not book the amount on the bank ledger in the direction of the transaction (in a 1:N split: of its own slice), or the bank account of the transaction changed. Check the vouchers and the bank account; retrying the same request will not succeed.',
+      'The database refused the bank link: a voucher does not book the amount on the bank ledger in the direction of the transaction (in a 1:N split: of its own slice; transactions both ways linked together: they do not sum to what the voucher books net), or the bank account of the transaction changed. Check the vouchers and the bank account; retrying the same request will not succeed.',
   },
   // Koppla bort on a row that has no link (a skattekonto row or a bank row).
   RECONCILIATION_NOT_LINKED: {

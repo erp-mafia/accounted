@@ -21,9 +21,13 @@ import {
   bankLegRoom,
   booksDirection,
   holdersOnAccount,
+  isNetGroup,
   readBankLegHolders,
+  rowsGoBothWays,
   type BankLegHolder,
 } from '@/lib/transactions/voucher-bank-leg'
+import { readBankRowAnchors } from '@/lib/transactions/bank-row-anchors'
+import { isUuid } from '@/lib/invariants/uuid'
 import {
   ledgerLineAmountIn,
   type LedgerLineAmount,
@@ -1561,9 +1565,10 @@ function refused(code: BankLinkRefusalCode, error: string): { success: false; er
  */
 const BANK_ANCHOR_REASON: Record<string, string> = {
   // 20261006121001: a verifikat does not book its amount (a slice: its own
-  // slice) on the bank ledger in that direction.
+  // slice) on the bank ledger in that direction. 20261230150000: rows both
+  // ways do not sum to what it books net.
   BANK_ANCHOR_SETTLEMENT_CHANGED:
-    'Kopplingen nekades: verifikationen bokför inte beloppet på bankkontot åt samma håll som transaktionen, eller vid en delning som sin del av den. Ett uttag ska stå i kredit på bankkontot och en insättning i debet.',
+    'Kopplingen nekades: verifikationen bokför inte beloppet på bankkontot åt samma håll som transaktionen, eller vid en delning som sin del av den. Ett uttag ska stå i kredit på bankkontot och en insättning i debet. Transaktioner åt båda hållen som bokförts netto måste tillsammans vara exakt det verifikationen bokför.',
   // 20261006121004: slices against the row's direction that do not add up to it.
   BANK_ANCHOR_SPLIT_UNBALANCED:
     'Kopplingen nekades: transaktionen fördelas på verifikationer i båda riktningar, och delarna blir inte tillsammans transaktionens belopp. Fördela hela beloppet, så att delarna summerar till transaktionen.',
@@ -1979,6 +1984,8 @@ export async function linkTransactionToVouchers(
     // Within an öre: a lone row may be linked with that much rounding.
     if (someHeld && Math.abs(netLeft) < BANK_LEG_ROOM_TOLERANCE) {
       if (Math.abs(room.bookedIn - room.heldIn) < BANK_LEG_ROOM_TOLERANCE) return fullyHeld()
+      // Rows both ways hold what it books net (linkTransactionsToNetVoucher).
+      if (isNetGroup(room, holders.map((h) => h.amount))) return fullyHeld()
       return refused(
         'OVER_ALLOCATED',
         `Verifikat ${label} är redan kopplat till andra transaktioner för hela sitt netto på ${accountNumber} (${net}). Hör fler transaktioner dit, koppla först dem som går åt andra hållet.`,
@@ -2131,6 +2138,206 @@ export async function linkTransactionToVouchers(
   return { success: true, allocations: resolved }
 }
 
+/** The bank account a net group is linked on. */
+export interface NetGroupAccount {
+  cashAccountId: string
+  ledgerAccount: string
+  currency: string
+}
+
+/** `applies: false`: the rows are no net group on the verifikat, so each is linked on its own (manualLink). */
+export type LinkNetGroupResult =
+  | { applies: false }
+  | { applies: true; success: true }
+  | { applies: true; success: false; error: string; code: BankLinkRefusalCode }
+
+const NOT_A_NET_GROUP: LinkNetGroupResult = { applies: false }
+
+/**
+ * Link SEVERAL bank rows, both ways, to ONE verifikat that books their net on
+ * the account (isNetGroup): the day's deposit and its refunds against a day
+ * report with one line at the difference. All of them or none.
+ *
+ * Storage is the one bulk_book_transactions uses for a samlingsverifikat:
+ * transactions.journal_entry_id stays NULL and each row has one bank_line
+ * link carrying its whole amount. The pointer cannot hold such a row: its
+ * guard judges the row alone.
+ *
+ * Invariants (all refused for the whole group, nothing written):
+ *   - every row is the company's, on this bank account and in its currency,
+ *     not ignored, and held by no verifikat;
+ *   - the verifikat is posted, a bank movement, and measurable in the
+ *     account's currency;
+ *   - no other row holds the verifikat on the account;
+ *   - the rows sum to exactly its net on the account.
+ *
+ * The links and the rows' marks are one transaction (link_bank_net_group),
+ * which the database accepts or refuses as a whole: a refusal, or a request
+ * that is cut short, leaves nothing to undo.
+ */
+export async function linkTransactionsToNetVoucher(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactionIds: string[],
+  journalEntryId: string,
+  userId: string,
+  account: NetGroupAccount,
+  options: {
+    dryRun?: boolean
+    /** Dry run: what earlier pairs of the same request would have linked by now. */
+    earlier?: ReadonlyArray<{ external_id: string; journal_entry_id: string }>
+    /** The caller chose the pair: each row's underlag goes onto the verifikat (manualLink). */
+    anchorUnderlag?: boolean
+  } = {},
+): Promise<LinkNetGroupResult> {
+  const ids = [...new Set(transactionIds)]
+  if (ids.length < 2 || ![journalEntryId, ...ids].every(isUuid)) return NOT_A_NET_GROUP
+  const earlier = options.earlier ?? []
+  const refuse = (code: BankLinkRefusalCode, error: string): LinkNetGroupResult => ({
+    applies: true,
+    success: false,
+    code,
+    error,
+  })
+
+  const { data: rowData, error: rowError } = await supabase
+    .from('transactions')
+    .select('*, transaction_voucher_links(journal_entry_id, role)')
+    .eq('company_id', companyId)
+    .in('id', ids)
+  if (rowError) throw dbError(rowError, 'Kunde inte läsa transaktionerna')
+  const rows = ((rowData ?? []) as Array<
+    Transaction & { transaction_voucher_links?: Array<{ journal_entry_id: string }> | null }
+  >).map(({ transaction_voucher_links: links, ...tx }) => ({ tx, hasLinks: (links ?? []).length > 0 }))
+  const amounts = rows.map((r) => roundOre(Number(r.tx.amount)))
+  if (!rowsGoBothWays(amounts)) return NOT_A_NET_GROUP
+
+  const { data: lines, error: linesError } = await supabase
+    .from('journal_entry_lines')
+    .select('debit_amount, credit_amount, currency, amount_in_currency')
+    .eq('journal_entry_id', journalEntryId)
+    .eq('account_number', account.ledgerAccount)
+  if (linesError) throw dbError(linesError, 'Kunde inte läsa verifikatets rader')
+  const booked = bankLegRoom((lines ?? []) as LedgerLineAmount[], [], account.currency)
+  if (!isNetGroup(booked, amounts)) return NOT_A_NET_GROUP
+
+  const { data: entry, error: entryError } = await supabase
+    .from('journal_entries')
+    .select('id, status, voucher_series, voucher_number, source_type')
+    .eq('company_id', companyId)
+    .eq('id', journalEntryId)
+    .maybeSingle()
+  if (entryError) throw dbError(entryError, 'Kunde inte läsa verifikatet')
+  if (!entry) return refuse('ENTRY_NOT_FOUND', `Verifikationen ${journalEntryId} kunde inte hittas.`)
+  const label = entry.voucher_number != null ? formatVoucher(entry) : journalEntryId.slice(0, 8)
+  if (entry.status === 'reversed') {
+    return refuse('ENTRY_REVERSED', `Verifikat ${label} är makulerat och kan inte kopplas.`)
+  }
+  if (entry.status !== 'posted') return refuse('ENTRY_NOT_POSTED', `Verifikat ${label} är inte bokförd ännu.`)
+  if (!isBankMovementEntry(entry)) {
+    return refuse('ENTRY_NOT_BANK_MOVEMENT', `Verifikat ${label} är en ingående balans eller en storno och kan inte kopplas.`)
+  }
+
+  // One row that cannot be linked stops the group: without it the rest are
+  // not what the verifikat books.
+  const anchors = await readBankRowAnchors(supabase, companyId, ids)
+  if (anchors.error) throw dbError(anchors.error, 'Kunde inte läsa transaktionernas kopplingar')
+  const booking = new Set(anchors.data.map((a) => a.transaction_id))
+  const together = 'Transaktionerna kopplas alla på en gång eller inte alls.'
+  for (const id of ids) {
+    const row = rows.find((r) => r.tx.id === id)
+    if (!row) return refuse('TRANSACTION_NOT_FOUND', `Transaktionen ${id} kunde inte hittas. ${together}`)
+    const name = `Transaktionen på ${roundOre(Number(row.tx.amount))} den ${row.tx.date}`
+    if (row.tx.is_ignored === true) {
+      return refuse('TRANSACTION_IGNORED', `${name} är ignorerad. Återställ den innan du kopplar. ${together}`)
+    }
+    if (row.hasLinks || booking.has(id) || earlier.some((a) => a.external_id === id)) {
+      return refuse(
+        'TRANSACTION_ALREADY_LINKED',
+        `${name} är redan kopplad till en verifikation. Koppla från den först. ${together}`,
+      )
+    }
+    if (!row.tx.cash_account_id) {
+      // The group is summed per bank account, by the database too, and a
+      // linked row cannot be given one afterwards.
+      return refuse(
+        'BANK_ANCHOR_REFUSED',
+        `${name} hör inte till något bankkonto. Flytta den till ${account.ledgerAccount} innan du kopplar. ${together}`,
+      )
+    }
+    if (row.tx.cash_account_id !== account.cashAccountId || (row.tx.currency || 'SEK') !== account.currency) {
+      return refuse('TRANSACTION_OTHER_ACCOUNT', `${name} hör till ett annat bankkonto än ${account.ledgerAccount}. ${together}`)
+    }
+  }
+
+  if (!booked.measurable) {
+    return refuse('NOT_SETTLED', `Verifikat ${label} saknar belopp i ${account.currency} på ${account.ledgerAccount}`)
+  }
+  const heldRead = await readBankLegHolders(supabase, companyId, [journalEntryId], ids)
+  if (!heldRead.ok) return refuse('WRITE_FAILED', 'Kunde inte läsa verifikatets befintliga kopplingar. Försök igen.')
+  const holders = holdersOnAccount(heldRead.holders.get(journalEntryId) ?? [], account)
+  if (holders.length > 0 || earlier.some((a) => a.journal_entry_id === journalEntryId)) {
+    return refuse(
+      'VOUCHER_BANK_LEG_CONSUMED',
+      `Verifikat ${label} är redan kopplat till andra transaktioner på ${account.ledgerAccount}. Hör de här transaktionerna också dit, koppla från de andra först och koppla sedan alla på en gång.`,
+    )
+  }
+  const net = roundOre(booked.bookedIn + booked.bookedOut)
+  const sum = roundOre(amounts.reduce((total, a) => total + a, 0))
+  if (sum !== net) {
+    return refuse(
+      'BANK_ANCHOR_REFUSED',
+      `De ${ids.length} transaktionerna är tillsammans ${sum}, men verifikat ${label} bokför ${net} på ${account.ledgerAccount}. Transaktioner åt båda hållen kan kopplas till ett verifikat som bokför dem netto bara när summan är exakt densamma. Kontrollera att alla transaktioner är med och att ingen är för mycket.`,
+    )
+  }
+  if (options.dryRun) return { applies: true, success: true }
+
+  const basis = linkBasisColumns('user_confirmed')
+  const { error: linkError } = await supabase.rpc('link_bank_net_group', {
+    p_company_id: companyId,
+    p_user_id: userId,
+    p_transaction_ids: ids,
+    p_journal_entry_id: journalEntryId,
+    p_link_basis: basis.link_basis,
+    p_link_evidence: basis.link_evidence,
+  })
+  if (linkError) {
+    // Somebody took one of the rows between the read and here.
+    if (linkError.code === '23505') {
+      return refuse('LINK_RACE', `En av transaktionerna är redan kopplad till en verifikation. ${together}`)
+    }
+    const guard = bankAnchorRefusal(linkError)
+    if (guard) return refuse(guard.code, guard.error)
+    log.warn('net group link refused', { companyId, journalEntryId, code: linkError.code, message: linkError.message })
+    return refuse('WRITE_FAILED', 'Kunde inte koppla transaktionerna. Försök igen.')
+  }
+
+  await mapWithConcurrency(rows, LINK_EVENT_CONCURRENCY, async ({ tx }) => {
+    if (options.anchorUnderlag) {
+      await propagateUnderlagForBookedTransaction(supabase, companyId, tx.id, journalEntryId)
+    }
+    // Behandlingshistorik (BFNAR 2013:2 kap 8): one match event per row.
+    await logMatchEvent(supabase, userId, tx.id, 'matched', {
+      matchMethod: 'manual',
+      newState: {
+        journal_entry_ids: [journalEntryId],
+        allocations: [{ journal_entry_id: journalEntryId, amount: roundOre(Number(tx.amount)) }],
+        linked_together_with: ids.filter((id) => id !== tx.id),
+        reconciliation_method: 'manual',
+      },
+    })
+    try {
+      await eventBus.emit({
+        type: 'transaction.reconciled',
+        payload: { transaction: tx, journalEntryId, method: 'manual' as ReconciliationMethod, userId, companyId },
+      })
+    } catch {
+      // Non-critical
+    }
+  })
+  return { applies: true, success: true }
+}
+
 /** Why unlinkReconciliation refused; the caller turns it into its door's answer. */
 export type UnlinkReconciliationCode = 'TRANSACTION_NOT_FOUND' | 'NOT_LINKED' | 'LINK_IS_BOOKING' | 'DB_ERROR'
 
@@ -2143,6 +2350,8 @@ export interface UnlinkReconciliationResult {
   cause?: { code?: string | null; message: string }
   /** Verifikat the row was anchored to before the unlink (pointer first, then junction rows). */
   previousJournalEntryIds?: string[]
+  /** The rows of its net group, itself included, when the unlink let go of one. */
+  releasedTransactionIds?: string[]
 }
 
 /**
@@ -2174,7 +2383,13 @@ export async function readUnlinkableBankRow(
   companyId: string,
   transactionId: string,
 ): Promise<
-  | { success: true; row: UnlinkableBankRow; previousJournalEntryIds: string[] }
+  | {
+      success: true
+      row: UnlinkableBankRow
+      previousJournalEntryIds: string[]
+      /** The rows of its net group, itself included; empty for a link of its own. */
+      netGroup: string[]
+    }
   | (UnlinkReconciliationResult & { success: false })
 > {
   // Fetch transaction
@@ -2225,12 +2440,111 @@ export async function readUnlinkableBankRow(
       error: 'Cannot unlink a categorization-created entry. Use storno to reverse it instead.',
     }
   }
-  return { success: true, row: tx as UnlinkableBankRow, previousJournalEntryIds }
+  let netGroup: string[] = []
+  if (!tx.journal_entry_id && previousJournalEntryIds.length === 1) {
+    try {
+      netGroup = await readNetGroup(supabase, companyId, transactionId, previousJournalEntryIds[0])
+    } catch (err) {
+      const cause = err instanceof Error ? err : new Error(String(err))
+      return { success: false, code: 'DB_ERROR', error: 'Failed to read the rows linked together', cause }
+    }
+  }
+  return { success: true, row: tx as UnlinkableBankRow, previousJournalEntryIds, netGroup }
+}
+
+/**
+ * The rows that hold a verifikat together with this one (isNetGroup), itself
+ * included. Empty when the row's link stands on its own.
+ */
+async function readNetGroup(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactionId: string,
+  journalEntryId: string,
+): Promise<string[]> {
+  type Row = { cash_account_id: string | null }
+  type LinkRow = { transaction_id: string; allocated_amount: number | string; transactions: Row | Row[] | null }
+  const links = await fetchAllRows<LinkRow>(({ from, to }) =>
+    supabase
+      .from('transaction_voucher_links')
+      .select('transaction_id, allocated_amount, transactions(cash_account_id)')
+      .eq('company_id', companyId)
+      .eq('journal_entry_id', journalEntryId)
+      .eq('role', 'bank_line')
+      .order('id')
+      .range(from, to),
+  )
+  const accountOf = (link: LinkRow) =>
+    (Array.isArray(link.transactions) ? link.transactions[0] : link.transactions)?.cash_account_id ?? null
+  const own = links.find((l) => l.transaction_id === transactionId)
+  const cashAccountId = own ? accountOf(own) : null
+  if (!cashAccountId) return []
+  const onAccount = links.filter((l) => accountOf(l) === cashAccountId)
+  const amounts = onAccount.map((l) => Number(l.allocated_amount))
+  // Nearly every verifikat has rows one way only: nothing more to read.
+  if (!rowsGoBothWays(amounts)) return []
+
+  const { data: account, error: accountError } = await supabase
+    .from('cash_accounts')
+    .select('ledger_account')
+    .eq('company_id', companyId)
+    .eq('id', cashAccountId)
+    .maybeSingle()
+  if (accountError) throw dbError(accountError)
+  const { data: lines, error: linesError } = await supabase
+    .from('journal_entry_lines')
+    .select('debit_amount, credit_amount')
+    .eq('journal_entry_id', journalEntryId)
+    .eq('account_number', account?.ledger_account ?? '')
+  if (linesError) throw dbError(linesError)
+  const booked = bankLegRoom((lines ?? []) as LedgerLineAmount[], [], 'SEK')
+  return isNetGroup(booked, amounts) ? onAccount.map((l) => l.transaction_id) : []
+}
+
+/**
+ * Let go of a whole net group (linkTransactionsToNetVoucher). One row less and
+ * the rest are no longer what the verifikat books, so the database refuses to
+ * remove one link alone (check_bank_net_group).
+ *
+ * The links and the rows' marks go in one transaction, as they came
+ * (unlink_bank_net_group).
+ */
+async function unlinkNetGroup(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactionIds: string[],
+  journalEntryId: string,
+  userId: string,
+): Promise<UnlinkReconciliationResult> {
+  const { data: removed, error } = await supabase.rpc('unlink_bank_net_group', {
+    p_company_id: companyId,
+    p_transaction_ids: transactionIds,
+    p_journal_entry_id: journalEntryId,
+  })
+  if (error) {
+    return { success: false, code: 'DB_ERROR', error: 'Failed to remove the transaction links', cause: error }
+  }
+  // Another unlink let go of them between the read and here.
+  if (removed === 0) {
+    return { success: false, code: 'NOT_LINKED', error: 'Transaction is not linked to any journal entry' }
+  }
+  await mapWithConcurrency(transactionIds, LINK_EVENT_CONCURRENCY, async (id) => {
+    await logMatchEvent(supabase, userId, id, 'unmatched', {
+      previousState: {
+        journal_entry_id: journalEntryId,
+        journal_entry_ids: [journalEntryId],
+        linked_together_with: transactionIds.filter((other) => other !== id),
+        reconciliation_method: 'manual',
+      },
+    })
+  })
+  return { success: true, previousJournalEntryIds: [journalEntryId], releasedTransactionIds: transactionIds }
 }
 
 /**
  * Remove a reconciliation link (isUnlinkableBankLink).
  * A row with no pointer but junction rows (a 1:N split) is unlinkable too.
+ * A row of a net group takes the whole group with it.
  */
 export async function unlinkReconciliation(
   supabase: SupabaseClient,
@@ -2240,7 +2554,10 @@ export async function unlinkReconciliation(
 ): Promise<UnlinkReconciliationResult> {
   const link = await readUnlinkableBankRow(supabase, companyId, transactionId)
   if (!link.success) return link
-  const { row, previousJournalEntryIds } = link
+  const { row, previousJournalEntryIds, netGroup } = link
+  if (netGroup.length > 1) {
+    return unlinkNetGroup(supabase, companyId, netGroup, previousJournalEntryIds[0], userId)
+  }
 
   // Cleared only while the row still holds the link that was read: of two
   // unlinks at once, one does it and the other finds nothing to unlink. So

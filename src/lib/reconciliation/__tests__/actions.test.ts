@@ -22,6 +22,8 @@ const unlinkMock = vi.fn()
 const setIgnoredMock = vi.fn()
 const manualLinkMock = vi.fn()
 const linkToVouchersMock = vi.fn()
+// Its own suite: bank-reconciliation.test.ts. No net group unless a test says so.
+const linkToNetVoucherMock = vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ applies: false }))
 const unlinkReconciliationMock = vi.fn()
 const readUnlinkableMock = vi.fn()
 const skvStatusMock = vi.fn()
@@ -45,6 +47,7 @@ vi.mock('@/lib/skatteverket/skattekonto-link', async (importOriginal) => {
 vi.mock('../bank-reconciliation', () => ({
   manualLink: (...args: unknown[]) => manualLinkMock(...args),
   linkTransactionToVouchers: (...args: unknown[]) => linkToVouchersMock(...args),
+  linkTransactionsToNetVoucher: (...args: unknown[]) => linkToNetVoucherMock(...args),
   unlinkReconciliation: (...args: unknown[]) => unlinkReconciliationMock(...args),
   readUnlinkableBankRow: (...args: unknown[]) => readUnlinkableMock(...args),
 }))
@@ -82,7 +85,7 @@ vi.mock('../skattekonto-split', () => ({
 import { dbError } from '@/lib/errors/db-error'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { SkattekontoLinkError } from '@/lib/skatteverket/skattekonto-link'
-import { matchPairs, reconciliationRefusalCode, setItemIgnored, unmatchLink, unmatchRefusal } from '../actions'
+import { matchPairs, reconciliationRefusalCode, setItemIgnored, unmatchLink, unmatchRefusal, unmatchedTogether } from '../actions'
 import { LINK_EVENT_CONCURRENCY } from '../limits'
 
 const COMPANY = 'company-1'
@@ -827,6 +830,116 @@ describe('matchPairs: verifikat with no outside row, settled against each other 
   })
 })
 
+describe('matchPairs: bank rows both ways against a verifikat that books their net', () => {
+  const pair = { external_ids: [R1, R2], journal_entry_ids: [E1] }
+  const ledger = { data: { ledger_account: '1930', currency: 'SEK' } }
+  const run = (supabase: unknown, pairs = [pair], options: Parameters<typeof matchPairs>[5] = {}) =>
+    matchPairs(supabase as never, COMPANY, USER, `bank:${CASH}`, { pairs }, options)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    manualLinkMock.mockReset()
+    linkToNetVoucherMock.mockReset()
+    emitMock.mockResolvedValue(undefined)
+  })
+
+  it('links them in one act and announces each row', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(ledger)
+    linkToNetVoucherMock.mockResolvedValueOnce({ applies: true, success: true })
+
+    const result = await run(supabase)
+
+    expect(linkToNetVoucherMock).toHaveBeenCalledWith(
+      supabase,
+      COMPANY,
+      [R1, R2],
+      E1,
+      USER,
+      { cashAccountId: CASH, ledgerAccount: '1930', currency: 'SEK' },
+      { dryRun: false, earlier: [], anchorUnderlag: true },
+    )
+    expect(result?.applied).toEqual([
+      { external_id: R1, journal_entry_id: E1 },
+      { external_id: R2, journal_entry_id: E1 },
+    ])
+    expect(result?.skipped).toEqual([])
+    expect(manualLinkMock).not.toHaveBeenCalled()
+    expect(emitMock.mock.calls.map((c) => c[0].payload.externalId)).toEqual([R1, R2])
+  })
+
+  it('skips the pair once when the group is refused, and links none of its rows on their own', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(ledger)
+    linkToNetVoucherMock.mockResolvedValueOnce({ applies: true, success: false, code: 'BANK_ANCHOR_REFUSED', error: 'Summan stämmer inte.' })
+
+    const result = await run(supabase)
+
+    expect(result?.applied).toEqual([])
+    expect(result?.skipped).toEqual([{ pair, code: 'BANK_ANCHOR_REFUSED', message: 'Summan stämmer inte.' }])
+    expect(manualLinkMock).not.toHaveBeenCalled()
+    expect(emitMock).not.toHaveBeenCalled()
+  })
+
+  it('a read that fails is a skip of the pair, not a failed request', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(ledger)
+    linkToNetVoucherMock.mockRejectedValueOnce(new Error('Kunde inte läsa transaktionerna'))
+    const result = await run(supabase)
+    expect(result?.applied).toEqual([])
+    expect(result?.skipped).toMatchObject([{ pair, code: 'UNKNOWN', message: 'Kunde inte läsa transaktionerna' }])
+    expect(manualLinkMock).not.toHaveBeenCalled()
+  })
+
+  it('links the rows one by one when they are no net group', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(ledger)
+    manualLinkMock.mockResolvedValue({ success: true })
+    const result = await run(supabase)
+    expect(manualLinkMock.mock.calls.map((c) => c[2])).toEqual([R1, R2])
+    expect(result?.applied).toHaveLength(2)
+  })
+
+  it("never asks for the residual's pair, whose rows are meant to exceed the verifikat", async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(ledger)
+    manualLinkMock.mockResolvedValue({ success: true })
+    await run(supabase, [pair], { bankLegOverrun: 25 })
+    expect(linkToNetVoucherMock).not.toHaveBeenCalled()
+  })
+
+  it('tells the group in a dry run what the earlier pairs of the request would have linked', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    const posted = { id: E1, status: 'posted', voucher_series: 'A', voucher_number: 1 }
+    const bankRow = (id: string, amount: number) => ({ id, journal_entry_id: null, is_ignored: false, transaction_voucher_links: [], amount })
+    enqueue({ data: [bankRow(R1, 4000), bankRow(R2, -500)] })
+    enqueue({ data: [posted] })
+    enqueue(ledger)
+    enqueue({ data: [{ debit_amount: 3500, credit_amount: 0, currency: null, amount_in_currency: null }] }) // E1 on 1930
+    enqueue({ data: [] }) // bank_line slices
+    enqueue({ data: [] }) // pointers
+    linkToNetVoucherMock.mockResolvedValueOnce({ applies: true, success: true })
+    linkToNetVoucherMock.mockResolvedValueOnce({ applies: true, success: false, code: 'VOUCHER_BANK_LEG_CONSUMED', error: 'Upptaget.' })
+
+    const result = await run(supabase, [pair, { ...pair }], { dryRun: true })
+
+    expect(linkToNetVoucherMock.mock.calls.map((c) => c[6])).toEqual([
+      { dryRun: true, earlier: [], anchorUnderlag: true },
+      {
+        dryRun: true,
+        earlier: [
+          { external_id: R1, journal_entry_id: E1 },
+          { external_id: R2, journal_entry_id: E1 },
+        ],
+        anchorUnderlag: true,
+      },
+    ])
+    expect(result?.applied).toHaveLength(2)
+    expect(result?.skipped.map((s) => s.code)).toEqual(['VOUCHER_BANK_LEG_CONSUMED'])
+    expect(emitMock).not.toHaveBeenCalled()
+  })
+})
+
 describe('matchPairs dry run: every pair is checked against the ledger before anything is staged', () => {
   const E3 = '66666666-6666-4666-8666-666666666666'
   const TYPO = 'ecb5d7ef-e0d1-4da6-ab18-5651c2c8ec9b' // one character off a real id (feedback seq 740266)
@@ -904,7 +1017,8 @@ describe('matchPairs dry run: every pair is checked against the ledger before an
     // The reported shape: eight Stripe rows on 1686 (two deposits, six fees
     // and a refund) against A2, which moves the balance over net: 639.31 in
     // debet on 1686, nothing in kredit. The approval linked 595 and the
-    // guard refused all six fee rows the preview had staged.
+    // guard refused all six fee rows the preview had staged. Sent one by one
+    // they still are: only the whole group in one pair may link (below).
     const fees = [-64.5, -10.73, -4.17, -3.74, -0.9, -0.65]
     const F = fees.map((_, i) => `aaaaaaa${i}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`)
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
@@ -920,10 +1034,11 @@ describe('matchPairs dry run: every pair is checked against the ledger before an
       COMPANY,
       USER,
       `bank:${CASH}`,
-      { pairs: [{ external_ids: [R1, R2, ...F], journal_entry_ids: [E1] }] },
+      { pairs: [R1, R2, ...F].map((id) => ({ external_ids: [id], journal_entry_ids: [E1] })) },
       { dryRun: true },
     )
 
+    expect(linkToNetVoucherMock).not.toHaveBeenCalled()
     expect(result?.applied).toEqual([{ external_id: R1, journal_entry_id: E1 }])
     expect(result?.skipped.map((s) => [s.pair.external_ids[0], s.code])).toEqual([
       [R2, 'VOUCHER_BANK_LEG_CONSUMED'],
@@ -1576,6 +1691,36 @@ describe('unmatchLink / setItemIgnored', () => {
       type: 'reconciliation.unmatched',
       payload: { externalId: R1, previousJournalEntryId: E1 },
     })
+  })
+
+  it('names and announces every row that was linked together with the one that is let go of', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { journal_entry_id: null } })
+    unlinkReconciliationMock.mockResolvedValue({
+      success: true,
+      previousJournalEntryIds: [E1],
+      releasedTransactionIds: [R1, R2],
+    })
+    const result = await unmatchLink(supabase as never, COMPANY, USER, `bank:${CASH}`, R2)
+    expect(result).toEqual({ external_id: R2, previous_journal_entry_id: E1, released_external_ids: [R1, R2] })
+    expect(emitMock.mock.calls.map((c) => [c[0].type, c[0].payload.externalId, c[0].payload.previousJournalEntryId])).toEqual([
+      ['reconciliation.unmatched', R1, E1],
+      ['reconciliation.unmatched', R2, E1],
+    ])
+  })
+
+  it('unmatchedTogether previews the same rows, and none for a link of its own or another kind of account', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    const ask = (key: string) => unmatchedTogether(supabase as never, COMPANY, key, R1)
+    readUnlinkableMock.mockResolvedValueOnce({ success: true, netGroup: [R1, R2] })
+    expect(await ask(`bank:${CASH}`)).toEqual([R1, R2])
+    readUnlinkableMock.mockResolvedValueOnce({ success: true, netGroup: [] })
+    expect(await ask(`bank:${CASH}`)).toEqual([])
+    readUnlinkableMock.mockResolvedValueOnce({ success: false, code: 'NOT_LINKED' })
+    expect(await ask(`bank:${CASH}`)).toEqual([])
+    readUnlinkableMock.mockClear()
+    expect(await ask('skattekonto')).toEqual([])
+    expect(readUnlinkableMock).not.toHaveBeenCalled()
   })
 
   it('undoes a ledger-only settlement when the id is no bank transaction of the company (crm#1074)', async () => {
