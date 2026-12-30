@@ -200,13 +200,14 @@ function registryReason(code: string): FortnoxTopupReason {
 /**
  * An error's own sentence when its author wrote it for the reader (an append
  * refusal names the vouchers), else the registry's for its code. English is
- * the registry's for the code, as an English reader of the same refusal gets
- * it at every other door; the generic VALIDATION_ERROR has none worth more
- * than the Swedish sentence itself.
+ * the author's too where the error carries it (messageEn, a changed voucher),
+ * else the registry's for the code; the generic VALIDATION_ERROR has none
+ * worth more than the Swedish sentence itself.
  */
 function errorReason(code: string, error: Error): FortnoxTopupReason {
   if (!userFacingCode(error)) return registryReason(code)
-  const english = code === 'VALIDATION_ERROR' ? undefined : getErrorEntry(code)?.message_en
+  const own = error instanceof SIEJobValidationError ? error.messageEn : undefined
+  const english = own ?? (code === 'VALIDATION_ERROR' ? undefined : getErrorEntry(code)?.message_en)
   return { code, message: error.message, ...(english ? { message_en: english } : {}) }
 }
 

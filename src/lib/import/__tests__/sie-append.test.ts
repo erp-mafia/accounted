@@ -700,6 +700,18 @@ describe('helpers', () => {
   it('names at most ten vouchers in a refusal', () => {
     const conflicts = Array.from({ length: 12 }, (_, i) => ({ sourceId: `A${i + 1}`, voucher: `A${i + 1}` }))
     expect(appendConflictRefusal(conflicts).message).toContain('A10 och 2 till')
+    expect(appendConflictRefusal(conflicts).messageEn).toContain("12 of the file's vouchers have the same numbers")
+    expect(appendConflictRefusal(conflicts).messageEn).toContain('A10 and 2 more.')
+  })
+
+  it('says in English what the Swedish says of a voucher the file has no amounts on', () => {
+    const one = { sourceId: 'A7', voucher: 'B12', emptied: true as const }
+    const { message, messageEn } = appendConflictRefusal([one])
+    expect(message).toContain('A7 (bokförd som B12)')
+    expect(messageEn).toBe('A booked voucher has no amounts in the file any more: A7 (booked as B12). ' +
+      'If it is cancelled in the old program, reverse it in the books too and try again.')
+    expect(appendConflictRefusal([one, { ...one, sourceId: 'A8' }, { sourceId: 'A9', voucher: 'A9' }]).messageEn).toMatch(
+      /^1 of the file's vouchers has .* A9\. .* 2 booked vouchers have no amounts .* If they are cancelled in the old program, reverse them in the books too and try again\.$/)
   })
 })
 
