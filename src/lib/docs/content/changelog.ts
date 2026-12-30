@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Bank feed: the link to the firmatecknare is mailed once a day (2026-12)
+
+- **Changed: \`POST /bank-feed/invites\` mails one link in 24 hours per sender, address and bank, and at most 10 per company, 30 per sender and 3 per recipient** (2026-12-30). Past that the link is still made and answered: \`email_sent\` is \`false\` and \`meta.warnings\` has \`BANK_LINK_ALREADY_MAILED\` or \`BANK_LINK_MAIL_LIMITED\`. The API version date is unchanged.
+
 ### SIE import: a file behind the company lock date is refused before anything starts (2026-12)
 
 - **Changed: \`POST /imports/sie\` answers \`409 SIE_IMPORT_PERIOD_LOCKED\` when the file's first voucher, or its opening balance, is dated on or before the company lock date** (2026-12-29), and so does its dry run, which only warned. \`details\` has \`locked_through\` and \`first_voucher_date\` or \`opening_balance_date\`. The import used to start and stop half way, holding the fiscal year until the user unlocked and resumed it. An append already answered this, and a file or year that is already imported keeps its own answer.

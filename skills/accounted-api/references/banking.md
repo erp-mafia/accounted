@@ -326,6 +326,7 @@ Creates a signed link, valid 7 days, that opens the Koppla banken flow for this 
 **Pitfalls:**
 - The URL carries the credential: hand it to the firmatecknare only.
 - replace_connection_id names the connection the new one takes over from (an Enable Banking row for a switch, an Open Payments row for a renewal).
+- The mail goes out once in 24 hours per sender, address and bank, and at most 10 times per company, 30 per sender and 3 per recipient. Past that the link is still made: email_sent is false and warnings carries BANK_LINK_ALREADY_MAILED or BANK_LINK_MAIL_LIMITED.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

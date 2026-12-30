@@ -47,10 +47,10 @@ const log = createLogger('idempotency')
  * `company_create` marks a write that has no company until it runs (creating
  * one): its key is claimed per (user, scope) and the row is stored under the
  * company the write created, see IdempotencyClaimTarget.companyId.
- * `ombud_link_mail` is one mail with the ombud link, whose key the server
- * makes itself (lib/email/send-ombud-link.ts).
+ * `ombud_link_mail` and `bank_link_mail` are one mail with such a link, whose
+ * key the server makes itself (lib/email/link-mail-limit.ts).
  */
-export type IdempotencyScope = 'mcp_tool' | 'api_route' | 'company_create' | 'ombud_link_mail'
+export type IdempotencyScope = 'mcp_tool' | 'api_route' | 'company_create' | 'ombud_link_mail' | 'bank_link_mail'
 
 /**
  * How long a claim holds its key before another request may take it over.
