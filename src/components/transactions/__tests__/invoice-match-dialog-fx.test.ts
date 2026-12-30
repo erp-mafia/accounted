@@ -5,7 +5,6 @@ import {
   MATCH_INVOICE_BOOKING_RATE_MISSING,
   isInvoiceBookingRateMissing,
   previewedFxGainSek,
-  type InvoiceBookingRateInput,
 } from '../invoice-match-fx'
 
 /**
@@ -33,154 +32,16 @@ import {
  * that the strings it renders exist in both locales.
  */
 
-const base: InvoiceBookingRateInput = {
-  transactionCurrency: 'SEK',
-  invoiceCurrency: 'EUR',
-  invoiceExchangeRate: 11.4967,
-  previewEntryType: 'clearing',
-  previewErrorCode: null,
-}
-
 describe('isInvoiceBookingRateMissing', () => {
-  describe('state 1: no FX effect, nothing to warn about', () => {
-    it('a pure SEK settlement is never a missing-rate case', () => {
-      expect(
-        isInvoiceBookingRateMissing({
-          ...base,
-          transactionCurrency: 'SEK',
-          invoiceCurrency: 'SEK',
-          invoiceExchangeRate: null,
-        }),
-      ).toBe(false)
-    })
-
-    it('a foreign invoice settled in its own currency needs no booking rate', () => {
-      expect(
-        isInvoiceBookingRateMissing({
-          ...base,
-          transactionCurrency: 'EUR',
-          invoiceCurrency: 'EUR',
-          invoiceExchangeRate: null,
-        }),
-      ).toBe(false)
-    })
-
-    it('a SEK invoice settled by a foreign bank transaction is bookable', () => {
-      // fx_conversion.required is true here (the currencies differ), but the
-      // line builder takes the !invoiceIsForeign branch, never reads
-      // invoice.exchange_rate and posts no 3960/7960 line. SEK invoices always
-      // have exchange_rate null, so keying off the rate alone would block
-      // every one of these perfectly bookable settlements.
-      expect(
-        isInvoiceBookingRateMissing({
-          ...base,
-          transactionCurrency: 'USD',
-          invoiceCurrency: 'SEK',
-          invoiceExchangeRate: null,
-        }),
-      ).toBe(false)
-    })
-
-    it('does not fire on the cash entry, which never values an AR leg', () => {
-      // Kontantmetoden + unbooked + fully paid posts revenue and VAT directly;
-      // 1510 is never touched, so no booking rate is consulted and the line
-      // builder cannot throw.
-      expect(
-        isInvoiceBookingRateMissing({
-          ...base,
-          invoiceExchangeRate: null,
-          previewEntryType: 'cash',
-        }),
-      ).toBe(false)
-    })
+  it('believes the refusal of the preview', () => {
+    expect(isInvoiceBookingRateMissing(MATCH_INVOICE_BOOKING_RATE_MISSING)).toBe(true)
   })
 
-  describe('state 2: foreign invoice with a booked rate', () => {
-    it('is bookable, so the dialog previews a real kursvinst/kursförlust', () => {
-      expect(isInvoiceBookingRateMissing(base)).toBe(false)
-    })
-
-    it('accepts rates across the whole valid band', () => {
-      for (const rate of [0.0001, 1, 11.4967, 99999.9999]) {
-        expect(isInvoiceBookingRateMissing({ ...base, invoiceExchangeRate: rate })).toBe(false)
-      }
-    })
-  })
-
-  describe('state 3: foreign invoice with no usable booked rate', () => {
-    it('reports the settlement as unbookable', () => {
-      expect(isInvoiceBookingRateMissing({ ...base, invoiceExchangeRate: null })).toBe(true)
-    })
-
-    it('treats an unusable stored rate the same as a missing one', () => {
-      // Mirrors requireInvoiceBookingRate / the match_batch_allocate RPC
-      // bound: 0 < rate < 100000. A rate outside it cannot value the 1510
-      // credit, so it must not be smuggled through as a number.
-      for (const rate of [0, -1, -11.4967, 100000, 1e9, Number.NaN, undefined, null]) {
-        expect(isInvoiceBookingRateMissing({ ...base, invoiceExchangeRate: rate })).toBe(true)
-      }
-    })
-
-    it('believes the server when the preview refused with the structured code', () => {
-      // The live path: the preview GET 400s, so there is no entry_type and no
-      // lines to reason about. The code alone must be enough.
-      expect(
-        isInvoiceBookingRateMissing({
-          transactionCurrency: 'SEK',
-          invoiceCurrency: 'EUR',
-          invoiceExchangeRate: null,
-          previewEntryType: null,
-          previewErrorCode: MATCH_INVOICE_BOOKING_RATE_MISSING,
-        }),
-      ).toBe(true)
-    })
-
-    it('believes the code even when the client-side fields look fine', () => {
-      // The server is authoritative: it built the lines with the same helper
-      // the POST commits with. A stale or partial invoice row on the client
-      // must never override a refusal that already happened.
-      expect(
-        isInvoiceBookingRateMissing({
-          ...base,
-          previewErrorCode: MATCH_INVOICE_BOOKING_RATE_MISSING,
-        }),
-      ).toBe(true)
-    })
-  })
-
-  describe('does not over-trigger', () => {
-    it('ignores an unrelated preview failure', () => {
-      expect(
-        isInvoiceBookingRateMissing({
-          ...base,
-          previewEntryType: null,
-          previewErrorCode: 'MATCH_INVOICE_TX_FX_RATE_MISSING',
-        }),
-      ).toBe(false)
-    })
-
-    it('stays quiet while the preview is still in flight', () => {
-      // Neither an entry type nor an error code yet: the dialog must not flash
-      // a refusal panel before the server has said anything.
-      expect(
-        isInvoiceBookingRateMissing({
-          ...base,
-          invoiceExchangeRate: null,
-          previewEntryType: null,
-          previewErrorCode: null,
-        }),
-      ).toBe(false)
-    })
-
-    it('does not guess when the invoice currency is unknown', () => {
-      expect(
-        isInvoiceBookingRateMissing({
-          ...base,
-          invoiceCurrency: null,
-          invoiceExchangeRate: null,
-        }),
-      ).toBe(false)
-    })
+  it('does not block a previewed settlement, a preview in flight or another refusal', () => {
+    // A booked invoice without a rate is previewed at the kronor its verifikat
+    // holds on 1510: no refusal, so nothing to warn about.
+    expect(isInvoiceBookingRateMissing(null)).toBe(false)
+    expect(isInvoiceBookingRateMissing('MATCH_INVOICE_TX_FX_RATE_MISSING')).toBe(false)
   })
 })
 

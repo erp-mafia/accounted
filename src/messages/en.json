@@ -8436,7 +8436,7 @@
     "fx_manual_rate_first": "Enter the rate to see the booking.",
     "fx_manual_rate_failed": "The booking could not be shown.",
     "fx_invoice_rate_missing_title": "The invoice has no exchange rate",
-    "fx_invoice_rate_missing_description": "The invoice is issued in {invoiceCurrency} but carries no booked exchange rate, so no exchange gain or loss can be computed and the payment cannot be booked. Add the invoice's exchange rate and try again.",
+    "fx_invoice_rate_missing_description": "The invoice is issued in {invoiceCurrency} but has no exchange rate, and no verifikat shows an amount in SEK on 1510 that fits the payment. So no exchange gain or loss can be computed and the payment cannot be booked. If the amount on 1510 is wrong: correct the verifikat and try again.",
     "fx_gain_note": "FX gain: {amount}",
     "fx_loss_note": "FX loss: {amount}",
     "booking_title": "Bookkeeping",

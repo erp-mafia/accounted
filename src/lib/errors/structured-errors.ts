@@ -1933,12 +1933,12 @@ const MATCH_INVOICE: Record<string, StructuredErrorEntry> = {
   MATCH_INVOICE_BOOKING_RATE_MISSING: {
     httpStatus: 400,
     message_sv:
-      'Fakturan är utställd i utländsk valuta men saknar växelkurs. Utan kursen går det inte att räkna fram kursvinst eller kursförlust. Komplettera fakturans växelkurs (exchange_rate) och försök igen.',
+      'Fakturan är i utländsk valuta men saknar växelkurs, så kursvinsten eller kursförlusten går inte att räkna ut. Kontrollera fakturans verifikat: är beloppet i kronor på 1510 fel, rätta verifikatet och matcha sedan bankhändelsen mot fakturan.',
     message_en:
-      'The foreign-currency invoice has no usable booking exchange rate on file (invoice.exchange_rate is missing, zero, or out of range), so the FX gain/loss (BAS 3960/7960) on settlement cannot be computed. Same guard as BATCH_FX_RATE_MISSING in match_batch_allocate.',
+      'The foreign-currency invoice has no usable exchange rate on file, so the exchange gain or loss cannot be computed. Check its verifikat: if the amount in SEK on 1510 is wrong, correct the verifikat and then match the bank transaction to the invoice.',
     remediation: {
       description:
-        'Set invoice.exchange_rate to the rate the receivable (1510) was booked at, then retry the match. On an invoice that is not yet booked, POST /api/invoices/{id}/refresh-exchange-rate fetches the taxable-event rate from Riksbanken and fills it in. On an already-booked invoice that endpoint refuses (INVOICE_FX_REFRESH_BOOKED): the SEK amounts are in a verifikat and only storno or inline rättelse may change them.',
+        'A booked invoice needs no rate to be matched to its bank transaction: the match clears the SEK its own verifikat holds on 1510. It still refuses when no verifikat is linked to the invoice, when 1510 holds the foreign figure as if it were SEK (once a part is paid: a figure within 10 % of it), and when 1510 is more than 10 % from what the bank moved. If the amount on 1510 is wrong, correct the verifikat (gnubok_correct_entry) and match again; if it is right, never change it: match with your own balanced `lines` (POST /transactions/{id}/match-invoice). On an invoice that is not yet booked, POST /api/invoices/{id}/refresh-exchange-rate fetches the taxable-event rate from Riksbanken and fills it in; it refuses a booked one (INVOICE_FX_REFRESH_BOOKED).',
     },
   },
   // The BANK ROW itself has no SEK value: transactions.currency is foreign and
