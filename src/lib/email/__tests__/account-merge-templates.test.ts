@@ -15,7 +15,8 @@ const data = {
 describe('account merge mail', () => {
   it('names both logins and the link, and states how long it works', () => {
     const text = generateAccountMergeEmailText(data)
-    expect(text).toContain('kim@byra.example')
+    // The hair space keeps a mail client from making a link of the address.
+    expect(text).toContain('kim@byra.\u200Aexample')
     expect(text).toContain('kim<script>@ny.example')
     expect(text).toContain(data.mergeUrl)
     expect(text).toContain(`${ACCOUNT_MERGE_LINK_TTL_HOURS} timmar`)
