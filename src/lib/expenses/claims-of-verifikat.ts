@@ -1,7 +1,9 @@
 /**
- * The utlägg a verifikat registered that the company still owes: what a
- * supplier invoice somebody paid with their own money reads beside "Betald
- * privat" (lib/supplier-invoices/payment-facts.ts).
+ * The utlägg behind verifikat: owedClaimsByVerifikat, the ones a verifikat
+ * registered that the company still owes (what a supplier invoice somebody
+ * paid with their own money reads beside "Betald privat",
+ * lib/supplier-invoices/payment-facts.ts), and countClaimsBookedInYear, the
+ * ones a reset of the fiscal year leaves without one.
  *
  * Owed as every payout list asks it: registered and booked, on no payslip and in no bank
  * payment (lib/salary/expense-claim-payout-state.ts), and a debt to a person
@@ -38,4 +40,25 @@ export async function owedClaimsByVerifikat(
     if (claim.awaits_payout && claim.journal_entry_id) owed.set(claim.journal_entry_id, { claimant_name: claim.claimant_name })
   }
   return owed
+}
+
+/**
+ * How many utlägg, paid or not, have their verifikat in the fiscal year: what
+ * a reset of the year takes out of the books while the claims stay in the
+ * register, without a verifikat. Throws on a failed read, so that the reset
+ * never says none.
+ */
+export async function countClaimsBookedInYear(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+): Promise<number> {
+  const { count, error } = await supabase
+    .from('expense_claims')
+    .select('id, entry:journal_entries!expense_claims_journal_entry_id_fkey!inner(id)', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('entry.fiscal_period_id', fiscalPeriodId)
+  if (error) throw new Error(`Failed to count the claims booked in the year: ${error.message}`)
+  if (count === null) throw new Error('Failed to count the claims booked in the year: no count in the answer')
+  return count
 }
