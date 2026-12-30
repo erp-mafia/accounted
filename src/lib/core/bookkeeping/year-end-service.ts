@@ -552,10 +552,10 @@ export async function validateYearEndReadiness(
   // year's by the closing entry, and the balance sheet's Årets resultat would
   // no longer match the income statement (PostHog PH 120). Only before the
   // close: once a closing entry exists, CLOSING_ENTRY_EXISTS already blocks.
-  // Fails open (logged): a lookup error must not block every close. The free
-  // pre-check on the trial balance keeps the form lookup off the common path:
-  // only a leftover on one of the forms' result accounts, or one that shows
-  // once this year's hand-closed result is taken off, is worth resolving.
+  // Fails closed, like the checks above. The free pre-check on the trial
+  // balance keeps the lookup off the common path, so a failed read stops only
+  // a year with a leftover on one of the forms' result accounts, or one that
+  // shows once this year's hand-closed result is taken off.
   const resultAccountCandidates = [...ARETS_RESULTAT_ACCOUNTS]
   let priorResultByHand = false
   if (
@@ -615,12 +615,16 @@ export async function validateYearEndReadiness(
         })
       }
     } catch (err) {
-      log.warn('year-end: prior-result check skipped', {
+      log.error('year-end readiness: prior-result check failed, blocking', err as Error, {
         operation: 'year_end.prior_result_check',
         companyId,
         entityType: 'fiscal_period',
         entityId: fiscalPeriodId,
-        message: err instanceof Error ? err.message : String(err),
+      })
+      blockers.push({
+        code: 'PRIOR_RESULT_CHECK_FAILED',
+        message:
+          'Kontrollen av om föregående års resultat ligger kvar på kontot för årets resultat kunde inte genomföras: försök igen',
       })
     }
   }

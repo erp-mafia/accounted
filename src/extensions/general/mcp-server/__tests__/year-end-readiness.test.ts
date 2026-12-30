@@ -115,6 +115,7 @@ describe('gnubok_year_end_readiness: registration', () => {
   it('maps an over-disposed prior result to the prior_result_left kind', () => {
     expect(YEAR_END_BLOCKER_KIND.PRIOR_RESULT_OVER_DISPOSED).toBe('prior_result_left')
     expect(YEAR_END_BLOCKER_KIND.PRIOR_RESULT_NOT_DISPOSED).toBe('prior_result_left')
+    expect(YEAR_END_BLOCKER_KIND.PRIOR_RESULT_CHECK_FAILED).toBe('prior_result_left')
   })
 
   it('maps a result partly gone in the next year to prior_result_left, with the tool that corrects it', async () => {
