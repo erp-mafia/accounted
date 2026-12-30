@@ -17,6 +17,7 @@ import {
 } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { resolveSupplierPaymentSek, supplierPaymentSekInputIssue } from '@/lib/bookkeeping/supplier-payment-amounts'
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
+import type { ChartVatTreatments } from '@/lib/bookkeeping/vat-entries'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
 import { anchorSupplierInvoiceDocument } from '@/lib/core/documents/supplier-invoice-underlag'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -148,6 +149,8 @@ export interface SupplierSettlementPlan {
   paymentAmount: number
   /** The account a generated verifikat credits: the named one, else the primary bank account. */
   paymentAccount: string
+  /** The momskoder the shown verifikat was built with, so the booking posts that one. Read when it books, when absent. */
+  chartVatTreatments?: ChartVatTreatments
   newPaidAmount: number
   newRemaining: number
   newStatus: 'paid' | 'partially_paid'
@@ -675,6 +678,7 @@ async function postPaymentVoucher(
       undefined, // bankTransaction: no bank line on this door
       undefined, // bankFeeSek
       posting,
+      plan.chartVatTreatments,
     )
     return entry?.id ?? null
   }

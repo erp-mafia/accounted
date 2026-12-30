@@ -118,6 +118,14 @@ function invoice(overrides: Record<string, unknown> = {}) {
   }
 }
 
+/** The invoice's row spread over a year on 1790: the registration books 1790, whatever cost account the months go to. */
+const ACCRUED = {
+  ...invoice().items[0],
+  accrual_period_start: '2026-05-01',
+  accrual_period_end: '2027-04-30',
+  accrual_balance_account: '1790',
+}
+
 function setup(
   row: Record<string, unknown> | null = invoice(),
   { method = 'accrual', chart = ['1930', '2440', '2641', '2893', '5410'] }: { method?: string; chart?: string[] } = {},
@@ -217,9 +225,9 @@ describe('the proposal', () => {
   it('says that the registration sets up a periodisering, which neither verifikat shows', async () => {
     const entry = { entry_date: '2026-05-01', lines: [{ account_number: '1710' }, { account_number: '2440' }] }
     mocks.planRegistration.mockResolvedValue({ ok: true, required: true, payableSek: 1250, entry, createsAccrualSchedules: true })
-    const { preview: shown } = await preview(OWNER_PAID, invoice({ registration_journal_entry_id: null }))
+    const { preview: shown } = await preview(OWNER_PAID, invoice({ registration_journal_entry_id: null, items: [ACCRUED] }))
     const { extras } = planStagedOperation(supplierInvoicesMarkPaid.mcp!.stage!, parse(OWNER_PAID), shown)
-    expect(extras.complianceNote).toMatch(/^Fakturan har en periodisering\. /)
+    expect(extras.complianceNote).toMatch(/^Fakturan periodiseras \(konto 5410, 2026-05-01 till 2027-04-30\)\. /)
   })
 
   it('pins the amount, the date and the account it shows, so the approval books that and nothing else', async () => {
@@ -308,6 +316,35 @@ describe('refused before anything is proposed', () => {
     // Searched for this payment, not for the whole invoice at its due date.
     expect(mocks.vouchers.mock.calls[0][2]).toMatchObject({ remaining_amount: 1250, due_date: '2026-05-12' })
     expect((await propose({ ...OWNER_PAID, amount: 500 })).outcome).toMatchObject({ ok: true, dryRun: true })
+  })
+
+  it('looks for that verifikat among all of them, also paid from skattekontot or by an employee', async () => {
+    await propose(OWNER_PAID)
+    expect(mocks.vouchers.mock.calls[0][3]).toMatchObject({ limit: Infinity, alsoPaidFrom: ['1630', '2012', '2820'], throwOnReadError: true })
+  })
+
+  it.each([true, false])('when those verifikat cannot be read, nothing is proposed or booked (dry run: %s)', async (dryRun) => {
+    mocks.vouchers.mockRejectedValue(new Error('timeout'))
+    const { ctx } = setup()
+    expect(await supplierInvoicesMarkPaid.run(ctx, parse(OWNER_PAID), { dryRun })).toMatchObject({
+      ok: false,
+      code: 'UNKNOWN_ERROR',
+      returnToPending: true,
+    })
+    expect(mocks.paymentEntry).not.toHaveBeenCalled()
+  })
+
+  it('a kursdifferens larger than the debt, which the engine would refuse after the registration is booked', async () => {
+    const entry = { entry_date: '2026-05-01', lines: [{ account_number: '5410' }, { account_number: '2440' }] }
+    mocks.planRegistration.mockResolvedValue({ ok: true, required: true, payableSek: 1000, entry })
+    const foreign = invoice({
+      registration_journal_entry_id: null, currency: 'EUR', exchange_rate: 10, subtotal: 100, subtotal_sek: 1000,
+      vat_amount: 0, vat_amount_sek: 0, total: 100, total_sek: 1000, remaining_amount: 100,
+    })
+    const chart = ['1930', '2440', '2893', '3960', '5410', '7960']
+    const stated = (exchange_rate_difference: number) => propose({ ...OWNER_PAID, exchange_rate_difference }, foreign, { chart })
+    expect((await stated(1001)).outcome).toMatchObject({ ok: false, code: 'JOURNAL_LINE_NEGATIVE_AMOUNT' })
+    expect((await stated(999)).outcome).toMatchObject({ ok: true, dryRun: true })
   })
 
   it('a part payment that a bank row may be, which the dialog does not ask about', async () => {
@@ -408,6 +445,34 @@ describe('the approval', () => {
     // Unchanged, the same proposal books.
     const same = setup(invoice(cash), { method, chart })
     expect(await supplierInvoicesMarkPaid.run(same.ctx, parse(params), { dryRun: false })).toMatchObject({ ok: true })
+  })
+
+  it.each([
+    ['cost account', { account_number: '6540' }],
+    ['months', { accrual_period_end: '2026-10-31' }],
+  ])('a periodisering with other %s since the proposal: refused, although the registration books the same rows', async (_name, changed) => {
+    const entry = { entry_date: '2026-05-01', lines: [{ account_number: '1790' }, { account_number: '2440' }] }
+    mocks.planRegistration.mockResolvedValue({ ok: true, required: true, payableSek: 1250, entry, createsAccrualSchedules: true })
+    const accrued = (row = {}) => invoice({ registration_journal_entry_id: null, items: [{ ...ACCRUED, ...row }] })
+    const input = parse(OWNER_PAID)
+    const chart = ['1790', '1930', '2440', '2893']
+    const { preview: shown } = await preview(input, accrued(), { chart })
+    const { params } = planStagedOperation(supplierInvoicesMarkPaid.mcp!.stage!, input, shown)
+
+    const approve = (row = {}) => supplierInvoicesMarkPaid.run(setup(accrued(row), { chart }).ctx, parse(params), { dryRun: false })
+    expect(await approve(changed)).toMatchObject({ ok: false, code: 'SI_PAID_PROPOSAL_CHANGED' })
+    expect(mocks.bookRegistration).not.toHaveBeenCalled()
+    expect(await approve()).toMatchObject({ ok: true })
+  })
+
+  it('books a reverse-charge cash entry with the momskoder the approved rows were built with', async () => {
+    const { ctx } = setup(invoice({ registration_journal_entry_id: null, reverse_charge: true, vat_amount: 0, vat_amount_sek: 0, total: 1000, total_sek: 1000, remaining_amount: 1000 }), {
+      method: 'cash',
+      chart: ['1930', '2440', '2614', '2641', '2645', '2647', '2893', '4400', '4425', '5410'],
+    })
+    expect(await supplierInvoicesMarkPaid.run(ctx, parse(OWNER_PAID), { dryRun: false })).toMatchObject({ ok: true })
+    const treatments = mocks.cashEntry.mock.calls[0].at(-1)
+    expect(treatments).toBeInstanceOf(Map)
   })
 
   it('a bank row that came in after a forced proposal was never answered: refused', async () => {

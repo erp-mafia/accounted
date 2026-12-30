@@ -1194,6 +1194,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       ...DEFERRED_BOOKING_ROWS,
       supplier_invoices: { ...DEFERRED_BOOKING_ROWS.supplier_invoices, registration_journal_entry_id: SOME_UUID, paid_amount: 0, remaining_amount: 125 },
       chart_of_accounts: { is_active: true },
+      'rpc:supplier_invoice_settlement_side': { settlement_side: 'ap_debit', account_prefix: '244', entry_side: 'debit' },
     },
     empty: ['journal_entries', 'supplier_invoice_payments', 'transactions', 'payment_orders'],
   },

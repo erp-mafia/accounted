@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { fiscalPeriodForPreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
+import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import { assertLinesWellFormed } from '@/lib/bookkeeping/engine'
 import { toEntryPreviewWithSeries } from '@/lib/bookkeeping/entry-preview'
-import { AccountsNotInChartError, BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
+import { AccountsNotInChartError, BookkeepingDatabaseError, isBookkeepingError, type JournalLineNegativeAmountError } from '@/lib/bookkeeping/errors'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { resolveExpenseLiabilityAccount } from '@/lib/expenses/payer'
 import { DUPLICATE_DATE_WINDOW_DAYS } from '@/lib/invoices/duplicate-payment-guard'
 import {
   bookSupplierSettlement,
@@ -20,6 +23,7 @@ import { findMatchingVouchersForSupplierInvoice, type SupplierVoucherCandidate }
 import { AMOUNT_TOLERANCE } from '@/lib/invoices/voucher-matching-shared'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { PartialCommitError } from '@/lib/pending-operations/errors'
+import { SKATTEKONTO_LEDGER_ACCOUNT_SET } from '@/lib/transactions/skattekonto-tax-accounts'
 
 /**
  * "Markera som betald" for a caller that is not looking at the dialog: the v1
@@ -78,6 +82,9 @@ export interface MarkSupplierInvoicePaidResult {
   registration_journal_entry_id: string | null
 }
 
+/** What a purchase can be paid from beside 19xx and the owner's private funds: skattekontot and an employee's utlägg. */
+const PAID_FROM_BESIDE_BANK = [...SKATTEKONTO_LEDGER_ACCOUNT_SET, resolveExpenseLiabilityAccount(null, 'employee')]
+
 /**
  * Posted verifikat that may already be this payment and are linked to no
  * invoice: the same amount off the debt (under kontantmetoden: out of the
@@ -94,10 +101,23 @@ async function vouchersOfSamePayment(
     supabase,
     companyId,
     payment as Parameters<typeof findMatchingVouchersForSupplierInvoice>[2],
-    { dateWindowDays: DUPLICATE_DATE_WINDOW_DAYS },
+    {
+      dateWindowDays: DUPLICATE_DATE_WINDOW_DAYS,
+      // Cut after the amount is compared, never before.
+      limit: Number.POSITIVE_INFINITY,
+      alsoPaidFrom: PAID_FROM_BESIDE_BANK,
+      // Unread is not the same as none: the payment would be booked again.
+      throwOnReadError: true,
+    },
   )
   return found.filter((voucher) => Math.abs(voucher.ap_debit_amount - plan.paymentAmount) <= AMOUNT_TOLERANCE)
 }
+
+const accrualItems = (plan: SupplierSettlementPlan) =>
+  (plan.invoice.items ?? []).filter(itemHasAccrual).sort((a, b) => ((a.id ?? '') < (b.id ?? '') ? -1 : 1))
+
+const sortedDimensions = (dimensions: Record<string, string> | null | undefined) =>
+  Object.entries(dimensions ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))
 
 /**
  * What the two verifikat do not show, in words for the person who approves:
@@ -123,12 +143,12 @@ function approverWarnings(plan: SupplierSettlementPlan, vouchers: SupplierVouche
     })
   }
   if (plan.registration.required && plan.registration.createsAccrualSchedules) {
+    const spread = (account: string, to: string) =>
+      accrualItems(plan).map((item) => `${account} ${item.account_number}, ${item.accrual_period_start} ${to} ${item.accrual_period_end}`).join('; ')
     warnings.push({
       code: 'SI_PAID_BOOKS_ACCRUALS',
-      message_sv:
-        'Fakturan har en periodisering. Den läggs upp när fakturan bokförs, och månader som redan har börjat bokförs med egna verifikat.',
-      message_en:
-        'The invoice has an accrual schedule. It is set up when the invoice is booked, and months that have already begun are booked with verifikat of their own.',
+      message_sv: `Fakturan periodiseras (${spread('konto', 'till')}). Periodiseringen läggs upp när fakturan bokförs, och månader som redan har börjat bokförs med egna verifikat.`,
+      message_en: `The invoice is accrued (${spread('account', 'to')}). The schedule is set up when the invoice is booked, and months that have already begun are booked with verifikat of their own.`,
     })
   }
   return warnings
@@ -158,7 +178,7 @@ function proposalFingerprint(
       l.debit_amount ?? 0,
       l.credit_amount ?? 0,
       l.line_description ?? null,
-      Object.entries(l.dimensions ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)),
+      sortedDimensions(l.dimensions),
     ]),
   ]
   const registration = plan.registration.required ? plan.registration : null
@@ -170,7 +190,16 @@ function proposalFingerprint(
     remaining_after: plan.newRemaining,
     registration: registration && [
       statedEntry(registration.entry.entry_date, registration.entry),
-      registration.createsAccrualSchedules,
+      // The registration books the interim account: where the months go, and when, is on the rows.
+      registration.createsAccrualSchedules &&
+        accrualItems(plan).map((item) => [
+          item.id ?? null,
+          item.account_number,
+          item.accrual_balance_account ?? null,
+          item.accrual_period_start,
+          item.accrual_period_end,
+          sortedDimensions(item.dimensions),
+        ]),
     ],
     payment: statedEntry(plan.paymentDate, rows),
     overridden: [...plan.overriddenBankRows.map((row) => row.id), ...vouchers.map((v) => v.journal_entry_id)].sort(),
@@ -248,7 +277,13 @@ export async function markSupplierInvoicePaid(
     }
   }
 
-  const vouchers = await vouchersOfSamePayment(ctx, plan)
+  let vouchers: SupplierVoucherCandidate[]
+  try {
+    vouchers = await vouchersOfSamePayment(ctx, plan)
+  } catch (error) {
+    ctx.log.error('supplier payment stopped: a verifikat of the same payment could not be ruled out', error as Error)
+    return { ok: false, code: 'UNKNOWN_ERROR', error, returnToPending: true }
+  }
   if (vouchers.length > 0 && !input.force) {
     return {
       ok: false,
@@ -269,8 +304,15 @@ export async function markSupplierInvoicePaid(
   const { rows } = built
 
   // What the engine refuses when it books, asked before anything is proposed
-  // and before the registration a deferring company books first: a date
-  // without a fiscal year, and an account the chart cannot take.
+  // and before the registration a deferring company books first: a row below
+  // zero (a kursdifferens larger than the debt), a date without a fiscal
+  // year, and an account the chart cannot take.
+  try {
+    assertLinesWellFormed(rows.lines)
+  } catch (error) {
+    if (!isBookkeepingError(error)) throw error
+    return { ok: false, code: (error as JournalLineNegativeAmountError).code, error }
+  }
   const fiscalPeriodId = await fiscalPeriodForPreview(supabase, companyId, plan.paymentDate)
   if (fiscalPeriodId === null) {
     return { ok: false, code: 'INVOICE_PAID_NO_FISCAL_PERIOD', details: { payment_date: plan.paymentDate } }
@@ -331,7 +373,7 @@ export async function markSupplierInvoicePaid(
     }
   }
 
-  const settled = await bookSupplierSettlement(ctx, plan, { user_id: userId, actor_type: 'user' })
+  const settled = await bookSupplierSettlement(ctx, { ...plan, chartVatTreatments: rows.chartVatTreatments }, { user_id: userId, actor_type: 'user' })
   if (!settled.ok) return failureAfterRegistration(settled)
   return {
     ok: true,

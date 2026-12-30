@@ -3,6 +3,7 @@ import {
   buildSupplierInvoiceCashLines,
   buildSupplierInvoicePaymentLines,
 } from '@/lib/bookkeeping/supplier-invoice-entries'
+import type { ChartVatTreatments } from '@/lib/bookkeeping/vat-entries'
 import type { SupplierSettlementPlan } from '@/lib/invoices/settle-supplier-payment'
 import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
@@ -24,6 +25,8 @@ export interface SupplierSettlementRows {
   clearingSek: number | null
   /** SEK credited to the payment account. */
   paidSek: number
+  /** The momskoder a reverse-charge cash entry was built with. */
+  chartVatTreatments?: ChartVatTreatments
 }
 
 export async function supplierSettlementRows(
@@ -42,6 +45,8 @@ export async function supplierSettlementRows(
     // öresavrundning shows the whole-krona payment and the 3740 residual the
     // booking gives it (#2852).
     try {
+      // As createSupplierInvoiceCashEntry reads them for the booking.
+      const chartVatTreatments = invoice.reverse_charge ? await fetchChartVatTreatments(supabase, companyId) : undefined
       const built = buildSupplierInvoiceCashLines(
         invoice,
         invoice.items ?? [],
@@ -51,8 +56,7 @@ export async function supplierSettlementRows(
           paymentAccount,
           // No bank row is known on these doors: the SEK the caller states.
           settledBankSek: plan.input.amountSek,
-          // As createSupplierInvoiceCashEntry reads them for the booking.
-          chartVatTreatments: invoice.reverse_charge ? await fetchChartVatTreatments(supabase, companyId) : undefined,
+          chartVatTreatments,
         },
       )
       return {
@@ -64,6 +68,7 @@ export async function supplierSettlementRows(
           lines: built.lines,
           clearingSek: null,
           paidSek: built.bankSek,
+          ...(chartVatTreatments ? { chartVatTreatments } : {}),
         },
       }
     } catch (err) {
