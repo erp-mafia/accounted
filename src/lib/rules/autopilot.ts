@@ -34,9 +34,10 @@
  * is a person's (filedPeriodOfCategorize). Nor is one that deducts more
  * than half the moms of a personbil's leasing or hire: whether the exceptions
  * hold is a person's to say too (personbilVatOfCategorize). Nor one whose
- * invoice or receipt is on a verifikat already (bookedInvoicesOf). A question
- * that cannot be answered, by a read that fails or a dry run that gives no
- * lines, leaves the line as well: nobody is there to notice.
+ * invoice or receipt is on a verifikat already (bookedInvoicesOf). One of
+ * these three questions that cannot be answered, by a read that fails or a
+ * dry run that gives no lines, leaves the line as well: nobody is there to
+ * notice. The booking's own duplicate guard books on when its reads fail.
  *
  * Undo is the bank line's own Ångra (a storno through the engine; the row
  * goes back to Att bokföra). A booking on the rule's accounts that is

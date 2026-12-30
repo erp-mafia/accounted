@@ -381,4 +381,23 @@ describe('bookedInvoiceWarnings: at a door', () => {
       await expect(bookedInvoicesOf(db.supabase, COMPANY, { inboxItemId: 'new', transactionIds: ['tx-1'], lines: purchaseLines(1250) })).rejects.toThrow('boom')
     }
   })
+
+  it('takes no copy for unbooked when the verifikat of its bank row cannot be read', async () => {
+    const onItsRow = {
+      'by its row alone': booked({ created_journal_entry_id: null, matched_transaction_id: 'tx-9' }),
+      'by its row again after a storno': booked({ created_journal_entry_id: 'je-reversed', matched_transaction_id: 'tx-9' }),
+    }
+    for (const [how, copy] of Object.entries(onItsRow)) {
+      const db = database({
+        invoice_inbox_items: [item('new'), copy],
+        transactions: [{ id: 'tx-9', journal_entry_id: null }],
+        transaction_voucher_links: [{ transaction_id: 'tx-9', journal_entry_id: 'je-1' }],
+        journal_entries: [A123],
+      })
+      const asked = { inboxItemId: 'new', lines: purchaseLines(1250) }
+      expect(await bookedInvoicesOf(db.supabase, COMPANY, asked), how).toHaveLength(1)
+      db.setTable('transaction_voucher_links', { data: null, error: { message: 'boom' } })
+      await expect(bookedInvoicesOf(db.supabase, COMPANY, asked), how).rejects.toThrow('boom')
+    }
+  })
 })

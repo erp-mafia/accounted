@@ -163,6 +163,7 @@ export async function resolveInboxBookedState(
   supabase: SupabaseClient,
   companyId: string,
   rows: InboxBookedStateRow[],
+  bookedEntryIds: typeof resolveBookedJournalEntryIds = resolveBookedJournalEntryIds,
 ): Promise<Map<string, InboxBookedState>> {
   const out = new Map<string, InboxBookedState>()
   const unresolved = rows.filter(
@@ -170,7 +171,7 @@ export async function resolveInboxBookedState(
   )
   const txIds = Array.from(new Set(unresolved.map((r) => r.matched_transaction_id as string)))
   const bookedByTx = txIds.length > 0
-    ? await resolveBookedJournalEntryIds(supabase, companyId, txIds)
+    ? await bookedEntryIds(supabase, companyId, txIds)
     : new Map<string, string>()
   const toAnchor = unresolved
     .filter((r) => bookedByTx.has(r.matched_transaction_id as string))

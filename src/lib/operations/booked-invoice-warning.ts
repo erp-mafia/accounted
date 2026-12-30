@@ -32,7 +32,9 @@
  * Handed to the confirm-before-posting guard with the door's other warnings
  * (lib/bookkeeping/voucher-warnings-guard.ts), or shown as a note on a
  * proposal. A warning, never a refusal. A read that fails answers none,
- * logged: it never stops a booking.
+ * logged: it never stops a booking somebody asked for. The rules' autopilot,
+ * which books unasked, reads bookedInvoicesOf: there a failed read throws and
+ * the line is left.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'

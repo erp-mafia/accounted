@@ -49,6 +49,7 @@ import { placedByAPerson } from '@/lib/intake/sorted-place'
 import { purchaseAgreement, purchaseFacts, type PurchaseFacts } from '@/lib/inkorg/pairs'
 import { readArrivalIds } from '@/lib/inkorg/pairs-read'
 import { createLogger, type Logger } from '@/lib/logger'
+import { bookedJournalEntryIdsOf } from '@/lib/transactions/inbox-underlag'
 
 const defaultLog = createLogger('inbox.copy')
 
@@ -166,7 +167,7 @@ export async function bookedTwinsOf(
   const rows = ((data ?? []) as unknown as Array<ItemRow & DocumentHoldRow>).map(withDocumentHold).reverse() as ItemRow[]
   if (rows.length === 0) return []
 
-  const booked = await resolveInboxBookedState(supabase, companyId, rows as unknown as Parameters<typeof resolveInboxBookedState>[2])
+  const booked = await resolveInboxBookedState(supabase, companyId, rows as unknown as Parameters<typeof resolveInboxBookedState>[2], bookedJournalEntryIdsOf)
   const candidates = rows
     .map((row) => ({ ...row, matched_transaction_journal_entry_id: booked.get(row.id)?.journalEntryId ?? null }))
     .filter((row) => itemStage(row) === 'booked')
