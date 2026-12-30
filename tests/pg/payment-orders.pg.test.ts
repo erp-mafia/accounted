@@ -322,6 +322,21 @@ describe('the payee of an order', () => {
     expect(await payeeCheck((await createOneOrder({ ...ctx, invoiceId: thirdInvoice })).id)).toBe('known')
   })
 
+  it('still calls it known when that payment was let go unsigned at the bank', async () => {
+    const ctx = await seedPayable()
+    const first = await createOneOrder(ctx)
+    await setStatus(first.id, 'approved', ', approved_by = user_id, approved_at = now()')
+    await setStatus(first.id, 'submitted', `, provider = 'open_payments', provider_payment_id = 'op-pay-left', submitted_at = now()`)
+    await getPool().query(
+      `INSERT INTO public.payment_order_events (company_id, payment_order_id, event_type, detail)
+       VALUES ($1, $2, 'left_unsigned', '{"provider_payment_id": "op-pay-left"}')`,
+      [ctx.companyId, first.id],
+    )
+    await setStatus(first.id, 'approved', ', provider_payment_id = NULL')
+    const secondInvoice = await insertSupplierInvoice({ companyId: ctx.companyId, userId: ctx.userId, supplierId: ctx.supplierId })
+    expect(await payeeCheck((await createOneOrder({ ...ctx, invoiceId: secondInvoice })).id)).toBe('known')
+  })
+
   it('never calls an account known from an order no person approved, whatever reached the bank', async () => {
     const ctx = await seedPayable()
     const first = await createOneOrder(ctx)
@@ -550,11 +565,12 @@ describe('payment order lifecycle', () => {
     expect(rows[0].status).toBe('cancelled')
   })
 
-  it('goes back to approved only when the bank holds nothing for the order', async () => {
+  it.each(['provider_cancelled', 'left_unsigned'])('goes back to approved only when the bank holds nothing for the order that can be signed (%s)', async (letGo) => {
+    const paymentId = `op-pay-9-${letGo}`
     const ctx = await seedPayable()
     const order = await createOneOrder(ctx)
     await setStatus(order.id, 'approved')
-    await setStatus(order.id, 'submitted', `, provider = 'open_payments', provider_payment_id = 'op-pay-9', submitted_at = now()`)
+    await setStatus(order.id, 'submitted', `, provider = 'open_payments', provider_payment_id = '${paymentId}', submitted_at = now()`)
 
     const release = () =>
       getPool().query(
@@ -564,18 +580,18 @@ describe('payment order lifecycle', () => {
     await expect(
       getPool().query(`UPDATE public.payment_orders SET status = 'approved' WHERE id = $1`, [order.id]),
     ).rejects.toThrow(/bank holds no payment/)
-    // Without the bank's confirmed cancel of exactly this payment the id stays.
+    // Without the record that exactly this payment was cancelled at the bank, or left there unsigned, the id stays.
     await expect(release()).rejects.toThrow(/cleared only after the bank confirmed its cancel/)
     await getPool().query(
       `INSERT INTO public.payment_order_events (company_id, payment_order_id, event_type, detail)
-       VALUES ($1, $2, 'provider_cancelled', '{"provider_payment_id": "op-pay-other"}')`,
-      [ctx.companyId, order.id],
+       VALUES ($1, $2, $3, '{"provider_payment_id": "op-pay-other"}')`,
+      [ctx.companyId, order.id, letGo],
     )
     await expect(release()).rejects.toThrow(/cleared only after the bank confirmed its cancel/)
     await getPool().query(
       `INSERT INTO public.payment_order_events (company_id, payment_order_id, event_type, detail)
-       VALUES ($1, $2, 'provider_cancelled', '{"provider_payment_id": "op-pay-9"}')`,
-      [ctx.companyId, order.id],
+       VALUES ($1, $2, $3, $4)`,
+      [ctx.companyId, order.id, letGo, JSON.stringify({ provider_payment_id: paymentId })],
     )
     await release()
     const { rows } = await getPool().query(`SELECT status, provider_payment_id, submitted_at FROM public.payment_orders WHERE id = $1`, [order.id])
@@ -1019,7 +1035,7 @@ describe('release_payment_order', () => {
     const { rows } = await getPool().query(`SELECT status, batch_id, provider_payment_id, provider_status FROM public.payment_orders WHERE id = $1`, [ctx.orderId])
     expect(rows[0]).toEqual({ status: 'approved', batch_id: null, provider_payment_id: null, provider_status: 'CANC' })
     const events = await eventsOf(ctx.orderId)
-    expect(events.find((e) => e.event_type === 'provider_cancelled')?.detail).toMatchObject({ provider_payment_id: 'op-pay-r1' })
+    expect(events.find((e) => e.event_type === 'provider_cancelled')?.detail).toEqual({ provider_payment_id: 'op-pay-r1', reason: 'SIGNING_STOPPED' })
     expect(events.find((e) => e.event_type === 'released')?.detail).toMatchObject({ reason: 'SIGNING_STOPPED', cancelled_payment_id: 'op-pay-r1' })
   })
 
@@ -1049,6 +1065,59 @@ describe('release_payment_order', () => {
     const events = await eventsOf(ctx.orderId)
     expect(events.map((e) => e.event_type)).toEqual(expect.arrayContaining(['provider_cancelled', 'released', 'cancelled']))
     expect(events.find((e) => e.event_type === 'cancelled')?.detail).toEqual({ reason: 'invoice_paid' })
+  })
+
+  /** Its signing as given, and its payment, which the bank did not cancel, still on the order. */
+  async function keptOrder(paymentId: string, signing = `status = 'failed'`) {
+    const ctx = await claimedOrder(paymentId)
+    await getPool().query(`UPDATE public.payment_order_batches SET ${signing} WHERE id = $1`, [ctx.batchId])
+    return ctx
+  }
+
+  it.each(['RCVD', 'PDNG'])('leaves a payment the bank holds unsigned (%s) there once its signing has stopped, and pays its invoice through a new one', async (providerStatus) => {
+    const paymentId = `op-pay-${providerStatus}`
+    const ctx = await keptOrder(paymentId)
+    const { rows: before } = await getPool().query(`SELECT end_to_end_id, amount::float8 AS amount, cash_account_id FROM public.payment_orders WHERE id = $1`, [ctx.orderId])
+    expect(await release(ctx, paymentId, 'SIGNING_SESSION_EXPIRED', { providerStatus })).toEqual({ ok: true, status: 'approved' })
+
+    const { rows } = await getPool().query(`SELECT status, batch_id, provider_payment_id, provider_status FROM public.payment_orders WHERE id = $1`, [ctx.orderId])
+    expect(rows[0]).toEqual({ status: 'approved', batch_id: null, provider_payment_id: null, provider_status: providerStatus })
+    // On record as left there, never as cancelled by the bank, with what its debit would carry.
+    const events = await eventsOf(ctx.orderId)
+    expect(events.some((e) => e.event_type === 'provider_cancelled')).toBe(false)
+    expect(events.find((e) => e.event_type === 'left_unsigned')?.detail).toEqual({
+      provider_payment_id: paymentId,
+      reason: 'SIGNING_SESSION_EXPIRED',
+      requested_execution_date: '2026-10-20',
+      ...before[0],
+    })
+    expect(events.find((e) => e.event_type === 'released')?.detail).toEqual({ reason: 'SIGNING_SESSION_EXPIRED', unsigned_payment_id: paymentId })
+
+    const again = await getPool().query(
+      `SELECT public.claim_payment_orders_for_signing($1, $2::uuid[], 'open_payments', $3) AS result`,
+      [ctx.companyId, [ctx.orderId], ctx.userId],
+    )
+    expect(again.rows[0].result.ok).toBe(true)
+  })
+
+  it.each([
+    ['has not stopped', `status = 'awaiting_signature'`, ''],
+    ['was signed', `status = 'failed', signed_at = now()`, ''],
+    ['stopped, though the bank has said that this payment is signed', `status = 'failed'`, `, signed_at = now()`],
+    ['stopped, though the payment still waits for its BankID', `status = 'failed'`, `, status = 'awaiting_signature'`, 'awaiting_signature'],
+  ])('lets no unsigned payment go whose signing %s', async (_when, signing, order, status = 'submitted') => {
+    const ctx = await keptOrder('op-pay-r5', signing)
+    await getPool().query(`UPDATE public.payment_orders SET provider_status = 'RCVD' ${order} WHERE id = $1`, [ctx.orderId])
+    expect(await release(ctx, 'op-pay-r5', 'SIGNING_STOPPED', { providerStatus: 'RCVD' })).toEqual({ ok: false, code: 'moved' })
+    const { rows } = await getPool().query(`SELECT status, provider_payment_id FROM public.payment_orders WHERE id = $1`, [ctx.orderId])
+    expect(rows[0]).toEqual({ status, provider_payment_id: 'op-pay-r5' })
+    expect((await eventsOf(ctx.orderId)).some((e) => e.event_type === 'left_unsigned')).toBe(false)
+  })
+
+  it('cancels an order left unsigned whose invoice no longer needs paying', async () => {
+    const ctx = await keptOrder('op-pay-r6')
+    await getPool().query(`UPDATE public.supplier_invoices SET status = 'paid', remaining_amount = 0 WHERE id = $1`, [ctx.invoiceId])
+    expect(await release(ctx, 'op-pay-r6', 'USER_CANCEL', { providerStatus: 'RCVD' })).toEqual({ ok: true, status: 'cancelled' })
   })
 
   it('refuses an order that moved on, and a create in flight without the bank answer', async () => {
