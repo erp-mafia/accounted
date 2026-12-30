@@ -11616,6 +11616,7 @@
     "review_voucher_in_sek_suffix": "(i SEK)",
     "review_books_at_payment": "Bokförs när fakturan betalas (kontantmetoden).",
     "review_books_on_book_step": "Bokförs när du väljer Bokför på fakturan.",
+    "review_rate_missing": "Växelkursen saknas, så verifikatet kan inte visas än. Kursen hämtas från Riksbanken när du bekräftar, eller så går du tillbaka och anger den själv.",
     "review_ore_rounding_note": "Öresavrundningen {delta} ingår i fakturabeloppet och bokförs på 3740.",
     "review_vat_inline": "{rate} % moms ({amount})",
     "review_payment_reference_inline": "Betalningsreferens: {reference}",

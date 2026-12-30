@@ -11616,6 +11616,7 @@
     "review_voucher_in_sek_suffix": "(in SEK)",
     "review_books_at_payment": "Booked when the invoice is paid (cash method).",
     "review_books_on_book_step": "Booked when you choose Book on the invoice.",
+    "review_rate_missing": "The exchange rate is missing, so the verifikat cannot be shown yet. The rate is fetched from Riksbanken when you confirm, or you can go back and enter it yourself.",
     "review_ore_rounding_note": "Rounding of {delta} is included in the invoice amount and booked to 3740.",
     "review_vat_inline": "{rate}% VAT ({amount})",
     "review_payment_reference_inline": "Payment reference: {reference}",
