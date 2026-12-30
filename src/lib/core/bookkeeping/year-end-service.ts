@@ -626,15 +626,18 @@ export async function validateYearEndReadiness(
   }
 
   // Check: at least some entries exist
-  // read-error-ignored: only adds the warning that the period has no posted verifikat; it blocks nothing
-  const { count: entryCount } = await supabase
+  const { count: entryCount, error: entryCountError } = await supabase
     .from('journal_entries')
     .select('id', { count: 'exact', head: true })
     .eq('company_id', companyId)
     .eq('fiscal_period_id', fiscalPeriodId)
     .eq('status', 'posted')
 
-  if ((entryCount ?? 0) === 0) {
+  if (entryCountError) {
+    // A count that failed is not a year without verifikat.
+    log.warn('year-end readiness: posted entry count failed', { companyId, fiscalPeriodId, error: entryCountError.message })
+    warnings.push('Kontrollen av om perioden har bokförda verifikationer kunde inte genomföras')
+  } else if ((entryCount ?? 0) === 0) {
     warnings.push('Inga bokförda verifikationer i perioden')
   }
 

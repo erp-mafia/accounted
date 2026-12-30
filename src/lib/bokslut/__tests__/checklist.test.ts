@@ -252,7 +252,7 @@ describe('buildBokslutChecklist', () => {
     enqueue({ data: PERIOD })
     enqueue({ data: [{ item_key: 'inventory_valued', state: 'done', note: null, done_by: USER, done_at: '2027-01-06T08:00:00Z', updated_by: USER, updated_at: '2027-01-06T08:00:00Z' }] })
     listAccountsMock.mockRejectedValue(new Error('down'))
-    readinessMock.mockResolvedValue({ draftCount: 0, unexplainedGaps: [{ series: 'A', from: 12, to: 12 }], trialBalanceBalanced: true })
+    readinessMock.mockResolvedValue({ draftCount: 0, unexplainedGaps: [{ series: 'A', from: 12, to: 12 }], trialBalanceBalanced: true, blockers: [] })
 
     const list = await buildBokslutChecklist(supabase as never, COMPANY, USER, 'fy-2026')
     expect(list?.period.id).toBe('fy-2026')
@@ -278,6 +278,27 @@ describe('buildBokslutChecklist', () => {
     vi.stubEnv('BOLAGET_COMPANY_IDS', COMPANY)
     expect((await build()).href).toBe('/bookkeeping/year-end/inventering')
     vi.unstubAllEnvs()
+  })
+
+  it('leaves the drafts and the gaps undone when their checks could not be made: the zero they answer is not a count', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: PERIOD })
+    enqueue({ data: [] })
+    listAccountsMock.mockResolvedValue([])
+    readinessMock.mockResolvedValue({
+      draftCount: 0,
+      unexplainedGaps: [],
+      trialBalanceBalanced: true,
+      blockers: [
+        { code: 'DRAFT_CHECK_FAILED', message: 'utkast' },
+        { code: 'VOUCHER_GAP_CHECK_FAILED', message: 'luckor' },
+      ],
+    })
+    const list = await buildBokslutChecklist(supabase as never, COMPANY, USER, 'fy-2026')
+    const stateOf = (key: string) => list?.items.find((i) => i.key === key)
+    expect(stateOf('no_drafts')).toMatchObject({ auto_state: null, effective_state: 'open' })
+    expect(stateOf('voucher_gaps_explained')).toMatchObject({ auto_state: null, effective_state: 'open' })
+    expect(stateOf('trial_balance_balanced')).toMatchObject({ effective_state: 'done' })
   })
 
   it('skips the readiness computation when told to, and returns null for a foreign period', async () => {
