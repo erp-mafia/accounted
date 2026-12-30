@@ -61,6 +61,8 @@ function makeClient(entries: Entry[], opening: Line[], periodStart = '2026-01-01
     }
     // The resultatavslut 'exclude-final' leaves out; these ledgers have none.
     if (name === 'result_closing_entry_ids') return { data: [], error: null }
+    // No earlier year points at an IB verifikat.
+    if (name === 'prior_opening_balance_years') return { data: [], error: null }
     throw new Error(`Unexpected RPC: ${name}`)
   })
   return { from, rpc } as unknown as Parameters<typeof generateKassaflodesanalys>[0]

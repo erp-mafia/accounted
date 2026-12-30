@@ -14,8 +14,9 @@ import { getClient, getPool } from './setup'
  * timeout (the same join, the same way, as before 20261207101500).
  *
  * What is held here is that no estimate can bring that plan back: the range is
- * read on its own, once, and never as a side of a join. Which join a small
- * test ledger gets is the planner's business. The amounts are held by
+ * read on its own, once, and never as a side of a join. So are the company's
+ * summaries, ledger_account_days (20261230070916). Which join a small test
+ * ledger gets is the planner's business. The amounts are held by
  * derived-ib-storno-pairs.pg.test.ts and prior-opening-balances-summaries.pg.test.ts.
  */
 
@@ -78,17 +79,17 @@ describe('compute_prior_opening_balances and the locator', () => {
   })
 
   /**
-   * Every scan of the locator in a plan: whether a join sits above it inside
-   * its own CTE, so that the join may run it again for every row of its other
+   * Every scan of a table in a plan: whether a join sits above it inside its
+   * own CTE, so that the join may run it again for every row of its other
    * side. A MATERIALIZED CTE runs at most once, however often its rows are read.
    */
-  function locatorScans(node: PlanNode, underJoin = false): Array<{ underJoin: boolean }> {
-    const own = node['Relation Name'] === 'ledger_account_entries' ? [{ underJoin }] : []
+  function scansOf(relation: string, node: PlanNode, underJoin = false): Array<{ underJoin: boolean }> {
+    const own = node['Relation Name'] === relation ? [{ underJoin }] : []
     const isJoin = node['Node Type'] === 'Nested Loop' || node['Node Type'].endsWith('Join')
     return [
       ...own,
       ...(node.Plans ?? []).flatMap((child) =>
-        locatorScans(child, child['Subplan Name']?.startsWith('CTE ') ? false : underJoin || isJoin),
+        scansOf(relation, child, child['Subplan Name']?.startsWith('CTE ') ? false : underJoin || isJoin),
       ),
     ]
   }
@@ -116,9 +117,11 @@ describe('compute_prior_opening_balances and the locator', () => {
     }
   }
 
-  it('never reads the locator as a side of a join, whatever join the planner picks', async () => {
+  it('never reads the locator or the summaries as a side of a join, whatever join the planner picks', async () => {
     const plans = await nestedPlans(userId, `SELECT * FROM public.compute_prior_opening_balances($1, '2026-01-01')`, [companyId])
-    expect(plans.flatMap(({ plan }) => locatorScans(plan))).toEqual([{ underJoin: false }])
+    for (const relation of ['ledger_account_entries', 'ledger_account_days']) {
+      expect(plans.flatMap(({ plan }) => scansOf(relation, plan)), relation).toEqual([{ underJoin: false }])
+    }
   })
 
   it('reads it once for a company at the threshold, and not at all below it', async () => {

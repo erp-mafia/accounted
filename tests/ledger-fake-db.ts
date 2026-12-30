@@ -352,7 +352,7 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
   /**
    * compute_prior_opening_balances, simplified: the class 1-2 net of every
    * posted or reversed line dated before the period. The production rule for
-   * picking the earliest IB entry only matters for books with several IB
+   * which IB entry it starts from only matters for books with several IB
    * entries per account; fixtures here have at most one.
    */
   function priorOpeningBalances(args: Record<string, unknown>) {
