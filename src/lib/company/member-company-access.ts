@@ -5,7 +5,7 @@ import { chunk } from '@/lib/utils'
 
 /**
  * Which client companies a person of a byrå team reaches (migrations
- * 20261028110000 and 20261229161500): every company of the team
+ * 20261028110000 and 20261230071257): every company of the team
  * (team_members.all_companies, the default), or only the chosen ones. An
  * owner always has every company. A member is limited by the people who run
  * the byrå, an admin by an owner.
