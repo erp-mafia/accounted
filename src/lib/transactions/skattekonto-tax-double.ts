@@ -58,7 +58,7 @@ import {
   SKATTEKONTO_TAX_ACCOUNTS,
   isCashAccount,
   isSkatteverketSideAccount,
-  sameTaxEventAccounts,
+  taxDuplicateGroups,
 } from '@/lib/transactions/skattekonto-tax-accounts'
 import {
   detectBookingDuplicate,
@@ -183,25 +183,25 @@ export function pickSkattekontoTaxTwin(
   const skattekontoOf = (s: Seen) => [...SKATTEKONTO_LEDGER_ACCOUNT_SET].find((a) => (s.net.get(a) ?? 0) !== 0) ?? null
   const viaSkattekonto = [...byEntry.values()].filter((s) => skattekontoOf(s) !== null)
 
-  // The probe's net on every account that holds the same event (2510 and
-  // 2518 for F-skatt, sameTaxEventAccounts), so a booking on one finds a
-  // verifikat on the other.
-  const netOnEvent = (s: Seen, account: string) =>
-    sameTaxEventAccounts(account).reduce((sum, a) => sum + (s.net.get(a) ?? 0), 0)
+  // The net on one group of accounts that can hold the probe's tax
+  // (taxDuplicateGroups: 2510 and 2518 together for F-skatt, 2510 or 2512 for
+  // a slutlig skatt), so a booking on one finds a verifikat on the other.
+  const netOnGroup = (s: Seen, group: readonly string[]) => group.reduce((sum, a) => sum + (s.net.get(a) ?? 0), 0)
   const day = (iso: string) => Date.parse(`${iso}T00:00:00Z`)
   const found: Array<{ seen: Seen; probe: BookingCounterLine; account: string }> = []
   for (const probe of probes) {
     const ore = toOre(probe.net)
     for (const s of viaSkattekonto) {
-      if (netOnEvent(s, probe.account_number) !== ore) continue
       const account = skattekontoOf(s)!
       const sk = s.net.get(account) ?? 0
-      // An annulment pair: another verifikat of the month undoes this one on
-      // both accounts, so neither books the tax.
-      const annulled = viaSkattekonto.some(
-        (o) => o !== s && netOnEvent(o, probe.account_number) === -ore && (o.net.get(account) ?? 0) === -sk,
+      const holds = taxDuplicateGroups(probe.account_number).some(
+        (group) =>
+          netOnGroup(s, group) === ore &&
+          // An annulment pair: another verifikat of the month undoes this one
+          // on both accounts, so neither books the tax.
+          !viaSkattekonto.some((o) => o !== s && netOnGroup(o, group) === -ore && (o.net.get(account) ?? 0) === -sk),
       )
-      if (!annulled) found.push({ seen: s, probe, account })
+      if (holds) found.push({ seen: s, probe, account })
     }
   }
   if (found.length === 0) return null
@@ -230,7 +230,7 @@ export async function detectSkattekontoTaxDouble(
     if (probes.length === 0) return null
     const month = calendarMonthOf(target.date)
     if (!month) return null
-    const accounts = [...new Set(probes.flatMap((p) => sameTaxEventAccounts(p.account_number))), ...SKATTEKONTO_LEDGER_ACCOUNT_SET]
+    const accounts = [...new Set(probes.flatMap((p) => taxDuplicateGroups(p.account_number).flat())), ...SKATTEKONTO_LEDGER_ACCOUNT_SET]
 
     const lines = await fetchEntryLines<MonthEntryLine>({
       supabase,

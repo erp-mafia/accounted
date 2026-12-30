@@ -1162,10 +1162,13 @@ describe('commitPendingOperation: import_sie', () => {
   })
 
   // #63: only a literal true reaches the job; submitSIEJob drops the
-  // unused definitions' mappings.
-  it.each([[true, true], ['true', undefined], [undefined, undefined]])(
-    'passes only_used_accounts %j to submitSIEJob as onlyUsedAccounts %j',
-    async (param, expected) => {
+  // unused definitions' mappings. So with rows in the month they are dated,
+  // where a no is an answer too: an append without one does as the year did.
+  it.each([...[['only_used_accounts', 'onlyUsedAccounts'], ['split_vouchers_by_month', 'splitVouchersByMonth']].flatMap(([param, option]) =>
+    [[param, true, option, true], [param, 'true', option, undefined], [param, undefined, option, undefined]] as const),
+    ['split_vouchers_by_month', false, 'splitVouchersByMonth', false] as const])(
+    'passes %s %j to submitSIEJob as %s %j',
+    async (name, param, option, expected) => {
       vi.mocked(submitSIEJob).mockResolvedValueOnce({id:'imp-1',fiscal_period_id:'fp-1',job_state:'queued'} as never)
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
@@ -1177,13 +1180,13 @@ describe('commitPendingOperation: import_sie', () => {
           file_content: '#FLAGGA 0\n',
           filename: 'test.sie',
           mappings: [],
-          ...(param === undefined ? {} : { only_used_accounts: param }),
+          ...(param === undefined ? {} : { [name]: param }),
         },
       })
 
       await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
-      expect(vi.mocked(submitSIEJob).mock.calls.at(-1)?.[5].onlyUsedAccounts).toBe(expected)
+      expect((vi.mocked(submitSIEJob).mock.calls.at(-1)?.[5] as unknown as Record<string, unknown>)[option]).toBe(expected)
     },
   )
 

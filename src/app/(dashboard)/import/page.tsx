@@ -826,6 +826,7 @@ function SIEImportWizard({
   const [appendOnly,setAppendOnly] = useState(false)
   const [includePossibleDuplicates,setIncludePossibleDuplicates] = useState(false)
   const [seriesMap,setSeriesMap] = useState<Record<string,string>>({})
+  const [rowsByMonth,setRowsByMonth] = useState<boolean | null>(null)
   const [appendPlan,setAppendPlan] = useState<SIEAppendPlan | null>(null)
   // The mapping the preview's comparison with the books was measured through (use-comparison-reread.ts).
   const [measuredThrough,setMeasuredThrough] = useState<AccountMapping[]>([])
@@ -973,7 +974,7 @@ function SIEImportWizard({
   const resetExistingYear = useCallback((mode: ExistingYearMode = 'append') => {
     setMappingOpened(false)
     setDuplicateImportId(null); setExistingYearMode(mode); setAppendOnly(false)
-    setIncludePossibleDuplicates(false); setSeriesMap({}); setAppendPlan(null)
+    setIncludePossibleDuplicates(false); setSeriesMap({}); setRowsByMonth(null); setAppendPlan(null)
   }, [])
 
   const handleFileSelect = useCallback(async (selectedFile: File, existingYear?: ExistingYearMode) => {
@@ -1356,6 +1357,7 @@ function SIEImportWizard({
         // An append books what its plan showed: series-less vouchers under B,
         // moved by the plan's series map, so the review step's series stays out (crm#1751).
         ...(mode === 'append' ? { voucherSeries: undefined, includePossibleDuplicates,
+          splitVouchersByMonth: rowsByMonth ?? appendPlan?.voucherMonths?.byMonth,
           ...(Object.keys(seriesMap).length ? { seriesMap } : {}) } : {}),
         ...(leavesOutUnused ? { onlyUsedAccounts: true } : {})}
       // Approved for the amounts on screen, this file's: never sent with the later files of a batch.
@@ -1392,7 +1394,7 @@ function SIEImportWizard({
       setIsLoading(false)
       setBatchSending(false)
     }
-  }, [file, batch, batchT, effectiveMappings, leavesOutUnused, storagePath, existingYearMode, includePossibleDuplicates, seriesMap, duplicateImportId, showJob, flowT, locale])
+  }, [file, batch, batchT, effectiveMappings, leavesOutUnused, storagePath, existingYearMode, includePossibleDuplicates, seriesMap, rowsByMonth, appendPlan, duplicateImportId, showJob, flowT, locale])
 
   // The next file of a batch, with the answers the review gave the first.
   // Read again first, now that the year before it is in the books, its
@@ -1534,7 +1536,8 @@ function SIEImportWizard({
         <SIEExistingYearChoice mode={existingYearMode} onModeChange={setExistingYearMode} appendOnly={appendOnly}
           storagePath={storagePath} filename={file?.name ?? null} mappings={effectiveMappings}
           includePossibleDuplicates={includePossibleDuplicates} onIncludePossibleDuplicatesChange={setIncludePossibleDuplicates}
-          seriesMap={seriesMap} onSeriesMapChange={setSeriesMap} onPlan={setAppendPlan} />
+          seriesMap={seriesMap} onSeriesMapChange={setSeriesMap}
+          rowsByMonth={rowsByMonth} onRowsByMonthChange={setRowsByMonth} onPlan={setAppendPlan} />
       )}
       {step === 'review' && comparison.stale && (comparison.failure === null
         ? <p className="text-[13px] text-muted-foreground">{comparisonT('ib_difference_rereading')}</p>
@@ -1545,6 +1548,7 @@ function SIEImportWizard({
           theaterModel={theaterModel} error={error}
           blocked={comparison.stale || (!comparisonHolds && (!appendPlan || appendPlan.refusal !== null))}
           comparisonHolds={comparisonHolds && !comparison.stale}
+          appending={duplicateImportId !== null && existingYearMode === 'append'}
           replacingImportId={duplicateImportId && existingYearMode === 'replace' ? duplicateImportId : null} />
       )}
       {step === 'result' && importResult && batch && batchResults.length > 1 && (

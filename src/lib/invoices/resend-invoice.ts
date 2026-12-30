@@ -9,7 +9,7 @@ import {
   generateInvoiceEmailSubject,
   generateInvoiceEmailText,
 } from '@/lib/email/invoice-templates'
-import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
+import { resolveInvoiceEmailLook } from '@/lib/email/invoice-email-look'
 import {
   EMAIL_PATTERN,
   exceedsInvoiceEmailRecipientLimit,
@@ -187,12 +187,11 @@ export async function resendInvoiceEmail(args: {
   const emailData = {
     invoice: invoice as Invoice,
     customer,
-    company: company as CompanySettings,
+    ...(await resolveInvoiceEmailLook(company as CompanySettings, { supabase, companyId, invoice: invoice as Invoice })),
     replyTo,
     // A fresh render names no send date: Accounted never saw the original go
     // out. The first email of an invoice is no copy at all.
     ...(firstEmail ? {} : { copyOf: { sentAt: pdf.archived?.sentAt ?? null } }),
-    logo: await resolveInvoiceEmailLogo(company as CompanySettings),
   }
 
   let result

@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 565 endpoints.
+  pagination, scopes), and all 566 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -229,7 +229,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 565 operations. Paths are shown without
+API version `2026-05-12`, 566 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -379,7 +379,7 @@ POST /companies/{companyId}/tax-loss-carryforwards : Save one fiscal year of the
 GET /companies/{companyId}/tax-loss-carryforwards/{id} : One fiscal year of the underskottsregister, checked against the year before it [scope:reports:read risk:low idempotent]
 ```
 
-### Invoices (AR) (40)
+### Invoices (AR) (41)
 
 Full detail: [references/invoices.md](references/invoices.md)
 
@@ -388,6 +388,7 @@ GET /companies/{companyId}/collections/candidates : List the overdue customer in
 POST /companies/{companyId}/collections/payments/{paymentId}/book : Book a payment a debtor made to the collections provider as a payment of the invoice [scope:invoices:write risk:high idempotent dry-run]
 GET /companies/{companyId}/collections/settlements : List the payments debtors made to the collections provider and the provider's payouts, with how far each is booked [scope:invoices:read risk:low idempotent reversible]
 POST /companies/{companyId}/collections/settlements/{settlementId}/book : Book a payout from the collections provider as one voucher, with the settlement PDF as its underlag [scope:bookkeeping:write risk:high idempotent dry-run]
+GET /companies/{companyId}/invoice-designs : List the looks the company's invoices and quotes can print in [scope:invoices:read risk:low idempotent]
 GET /companies/{companyId}/invoices : List invoices for a company [scope:invoices:read risk:low idempotent]
 POST /companies/{companyId}/invoices : Create a draft invoice, proforma, or delivery note [scope:invoices:draft|invoices:write risk:medium idempotent dry-run reversible]
 GET /companies/{companyId}/invoices/{id} : Retrieve a single invoice by id [scope:invoices:read risk:low idempotent]

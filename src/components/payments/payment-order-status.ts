@@ -230,6 +230,16 @@ export function signsAnew(view: { status: string; sign_anew?: readonly string[] 
 }
 
 /**
+ * A signing that stopped and that the server still follows at the bank
+ * (follow_up): it reads the payments the bank keeps, for the reason the bank
+ * did not give and until they can be signed anew. The flow asks again and
+ * shows no ending yet.
+ */
+export function followsStop(view: { status: string; follow_up?: boolean } | null): boolean {
+  return view?.status === 'failed' && view.follow_up === true
+}
+
+/**
  * A later answer of the same flow keeps what a signing start said about who
  * signs (account_holder_signs): the polls and a restart of payments already
  * at the bank do not repeat it, and the payments on screen are the same.
@@ -265,15 +275,23 @@ export function refusalAsksForNumber(code: string | null): boolean {
 }
 
 /**
- * The pauses between reads of a payment the bank is still confirming after
- * the BankID (follow_up): short at first, when the bank usually answers, then
- * longer, capped at 30 s. The server stops following a few minutes after the
- * signing (FOLLOW_BANK_CONFIRMATION_MS); the reads also run out here, so a
+ * The pauses between reads of a signing that is over while the bank still has
+ * more to say about its payments (follow_up): short at first, when the bank
+ * usually answers, then longer, capped at 30 s. The server stops following a
+ * few minutes after the signing (FOLLOW_BANK_CONFIRMATION_MS, or
+ * FOLLOW_STOP_MS for one that stopped); the reads also run out here, so a
  * screen left open never polls without end.
  */
 const FOLLOW_UP_DELAYS_MS: readonly number[] = [2_000, 3_000, 5_000, 10_000, 15_000]
 const FOLLOW_UP_MAX_DELAY_MS = 30_000
 export const FOLLOW_UP_MAX_READS = 20
+
+/**
+ * The longest a screen waits on a signing that stopped, whether its reads are
+ * answered or not: a little longer than the server follows one
+ * (FOLLOW_STOP_MS), whose answer else ends the wait.
+ */
+export const STOP_WAIT_MAX_MS = 180_000
 
 /** The pause before read number `attempt` (from 0), or null when the reads have run out. */
 export function followUpDelayMs(attempt: number): number | null {

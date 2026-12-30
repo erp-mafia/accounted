@@ -19,6 +19,7 @@ import {
   registrationInvoiceRefusal,
   registrationRowAccounts,
 } from '@/lib/invoices/registration-vat-rules'
+import { isCompanyInvoiceDesign } from '@/lib/invoices/invoice-designs'
 import { fetchVatRegistration, type VatRegistrationDto } from '@/lib/vat/vat-registrations'
 import { isOutsideScopeInvoiceTreatment, isZeroRatedInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { isInvoiceLinePostingAccount, isZeroVatOnlyPostingAccount } from '@/lib/invoices/posting-account'
@@ -190,6 +191,11 @@ export interface InvoiceWriteInput {
    * clears it back to the company's invoice_qr_mode.
    */
   qr_mode?: InvoiceQrMode | null
+  /**
+   * The look the document prints in (lib/invoices/invoice-designs.ts).
+   * Omitted leaves the column alone, like qr_mode; null is the standard look.
+   */
+  invoice_design_id?: string | null
   deduction_personnummer?: string
   /**
    * The buyers who share the deduction, in place of deduction_personnummer.
@@ -273,6 +279,8 @@ export type InvoiceWriteFields = {
   ore_rounding: boolean | null
   /** Present only when the input carried qr_mode (see InvoiceWriteInput.qr_mode). */
   qr_mode?: InvoiceQrMode | null
+  /** Present only when the input carried invoice_design_id. */
+  invoice_design_id?: string | null
   document_type: InvoiceDocumentType
   deduction_total: number
   deduction_personnummer_encrypted: string | null
@@ -445,6 +453,13 @@ export async function buildInvoiceWriteData(params: {
     } catch (registrationError) {
       return { ok: false, dbError: registrationError }
     }
+  }
+  try {
+    if (!(await isCompanyInvoiceDesign(supabase, companyId, input.invoice_design_id))) {
+      return { ok: false, code: 'INVOICE_DESIGN_NOT_FOUND' }
+    }
+  } catch (designError) {
+    return { ok: false, dbError: designError }
   }
   const resolved = resolveInvoiceVatRules(customer, vatOverride, registration)
   if (!resolved.ok) {
@@ -1156,6 +1171,7 @@ export async function buildInvoiceWriteData(params: {
     // executor) feeds the stored header back field by field, and an absent
     // key must not clear a draft's QR choice.
     ...(input.qr_mode !== undefined ? { qr_mode: input.qr_mode } : {}),
+    ...(input.invoice_design_id !== undefined ? { invoice_design_id: input.invoice_design_id } : {}),
     document_type: documentType,
     deduction_total: deductionTotal,
     deduction_personnummer_encrypted: deductionPersonnummerEncrypted,
