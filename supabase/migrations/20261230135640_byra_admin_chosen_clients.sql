@@ -32,6 +32,10 @@
 --   6. merge_user_accounts(): two logins of one person in one team keep the
 --      limit of the stronger role and only the clients it reaches, so a merge
 --      does not lift an admin's limit.
+--   7. What set_team_member_companies() goes by is not the person's own to
+--      write: a session cannot change where a membership came from
+--      (company_members.source), and an invitation written from a session is
+--      the caller's (invited_by).
 --
 -- No row changes: every owner and admin has all_companies = true today, so
 -- every rule answers as before until an owner limits an admin.
@@ -148,7 +152,9 @@ BEGIN
     AND a.team_role IS NOT NULL;
 
   -- Only team-sourced rows move. A membership someone added directly on a
-  -- company (source = 'direct', the company owner among them) stays.
+  -- company (source = 'direct', the company owner among them) stays. Archived
+  -- clients go when the limit is set: nobody chose them, and an admin of one
+  -- may still download its archive. A chosen client archived later stays.
   DELETE FROM public.company_members cm
   WHERE cm.user_id = v_member.user_id
     AND cm.source = 'team'
@@ -156,7 +162,7 @@ BEGIN
     AND cm.company_id IN (
       SELECT c.id FROM public.companies c
       WHERE c.team_id = v_member.team_id
-        AND c.archived_at IS NULL
+        AND (c.archived_at IS NULL OR v_member.all_companies)
     );
 
   INSERT INTO public.company_members (company_id, user_id, role, source)
@@ -882,5 +888,96 @@ BEGIN
   RETURN v_outcome || jsonb_build_object('from_user_id', v_from, 'from_email', v_req.from_email);
 END;
 $$;
+
+-- =============================================================================
+-- 7. Where a membership came from, and who sent an invitation
+-- =============================================================================
+
+-- As in 20260902093000, with source added to what never changes from a session.
+CREATE OR REPLACE FUNCTION public.enforce_company_member_role_transitions()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  caller_role text;
+BEGIN
+  -- Service role, SECURITY DEFINER cascades, and direct SQL have no auth context.
+  IF auth.uid() IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  -- Trigger-cascaded writes come from our own sync triggers
+  -- (team_member_sync_role_update), not from a direct user statement.
+  IF pg_trigger_depth() > 1 THEN
+    RETURN NEW;
+  END IF;
+
+  -- Who a membership row belongs to is never editable: re-pointing the owner
+  -- row's user_id was an admin -> owner takeover.
+  IF NEW.user_id IS DISTINCT FROM OLD.user_id
+     OR NEW.company_id IS DISTINCT FROM OLD.company_id THEN
+    RAISE EXCEPTION 'company_members: user_id and company_id are immutable'
+      USING ERRCODE = '42501';
+  END IF;
+
+  -- Nor where it came from: the team takes back the rows it gave, and only those.
+  IF NEW.source IS DISTINCT FROM OLD.source THEN
+    RAISE EXCEPTION 'company_members: source is immutable'
+      USING ERRCODE = '42501';
+  END IF;
+
+  -- Nothing to enforce if the role field isn't changing.
+  IF NEW.role IS NOT DISTINCT FROM OLD.role THEN
+    RETURN NEW;
+  END IF;
+
+  caller_role := public.user_role_in_company(OLD.company_id);
+
+  IF caller_role IS DISTINCT FROM 'owner' THEN
+    RAISE EXCEPTION
+      'Only owners can change member roles (your role: %)',
+      COALESCE(caller_role, 'none');
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+-- The routes write invitations on the service role and name the sender
+-- themselves; a SECURITY DEFINER function runs as its owner. Only a user's own
+-- statement is stamped. Revoking gives nobody anything, so it keeps the sender.
+CREATE FUNCTION public.invitation_sender_is_the_caller()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF current_user NOT IN ('anon', 'authenticated') THEN
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND NEW.status = 'revoked' THEN
+    NEW.invited_by := OLD.invited_by;
+  ELSE
+    NEW.invited_by := auth.uid();
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+COMMENT ON FUNCTION public.invitation_sender_is_the_caller() IS
+  'An invitation written from a user session is the caller''s: '
+  'set_team_member_companies() revokes by sender.';
+
+REVOKE ALL ON FUNCTION public.invitation_sender_is_the_caller() FROM PUBLIC, anon;
+
+CREATE TRIGGER company_invitations_sender_is_the_caller
+  BEFORE INSERT OR UPDATE ON public.company_invitations
+  FOR EACH ROW EXECUTE FUNCTION public.invitation_sender_is_the_caller();
+
+CREATE TRIGGER team_invitations_sender_is_the_caller
+  BEFORE INSERT OR UPDATE ON public.team_invitations
+  FOR EACH ROW EXECUTE FUNCTION public.invitation_sender_is_the_caller();
 
 NOTIFY pgrst, 'reload schema';

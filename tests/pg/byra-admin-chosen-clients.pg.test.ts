@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { getClient, getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
 import { insertAuthUser } from '@/tests/pg/fixtures'
 
-// Tests for 20261230071257_byra_admin_chosen_clients.sql: a byrå admin can be
+// Tests for 20261230135640_byra_admin_chosen_clients.sql: a byrå admin can be
 // limited to chosen client companies, by an owner alone.
 //
 //   1. the choice: chosen companies with the company role admin, no new
@@ -12,7 +12,9 @@ import { insertAuthUser } from '@/tests/pg/fixtures'
 //   3. a limited admin cannot lift the limit from their own session, and an
 //      admin who reaches everything cannot lift or set another admin's; the
 //      limit revokes invitations they sent beyond it and takes back the role
-//      the signup list promises their address
+//      the signup list promises their address. Nor can they prepare for it:
+//      where a membership came from and who sent an invitation are not theirs
+//      to write
 //   4. what spans the byrå's clients is closed to a limited admin: the whole
 //      team's hours, the records of former clients
 //   5. a limited admin reaches the clients they bring in
