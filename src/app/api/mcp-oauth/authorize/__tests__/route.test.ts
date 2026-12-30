@@ -998,6 +998,13 @@ describe('approve is never pre-ticked (issue #3408, product decision 2026-10-03,
     expect(html).not.toContain('kräver ändå ditt godkännande')
   })
 
+  it('a client that asks for documents alone is not said to post vouchers', async () => {
+    mocks.resolveRedirectUri.mockResolvedValue(LOCAL)
+    const html = await (await GET(new Request(buildAuthorizeUrl({ ...params, scope: 'documents:write' })))).text()
+    expect(html).toMatch(/<strong>Skriv:<\/strong> [^<]* kan göra ändringar direkt, utan att du godkänner dem först\./)
+    expect(html).not.toContain('bokföra verifikat')
+  })
+
   it.each([
     ['Claude', CLAUDE],
     ['ChatGPT', CHATGPT],

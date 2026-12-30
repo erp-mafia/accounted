@@ -559,13 +559,15 @@ export async function GET(request: Request) {
   // (PATCH /api/settings/api-keys/[id] excludes them by design), so the way
   // is to disconnect and connect again.
   const agentName = escapeHtml(client.shortName)
+  // The commit route takes bookkeeping:write, so the example stands only when that scope is on offer.
+  const postingExample = grantCeiling.has('bookkeeping:write') ? ', till exempel bokföra verifikat' : ''
   const levelLinesHtml = [
     `<li><strong>Läs:</strong> ${agentName} kan läsa och svara på frågor om bokföringen men ändrar inget.</li>`,
     !ceilingHasStaging
       ? ''
       : worksOverMcp(resolution)
         ? `<li><strong>Skriv:</strong> ${agentName} förbereder bokföring som förslag som du godkänner under ${PROPOSALS_PLACE_SV}. Enklare saker, som att ladda upp underlag, görs direkt.</li>`
-        : `<li><strong>Skriv:</strong> ${agentName} kan göra ändringar direkt, till exempel bokföra verifikat, utan att du godkänner dem först. Det som i stället läggs som förslag godkänner du under ${PROPOSALS_PLACE_SV}.</li>`,
+        : `<li><strong>Skriv:</strong> ${agentName} kan göra ändringar direkt${postingExample}, utan att du godkänner dem först. Det som i stället läggs som förslag godkänner du under ${PROPOSALS_PLACE_SV}.</li>`,
     approveOffered
       ? `<li class="warn-choice"><input type="checkbox" id="${scopeInputId('pending_operations:approve')}" name="scopes" value="pending_operations:approve" data-kind="write"><label for="${scopeInputId('pending_operations:approve')}"><strong>Godkänn:</strong> ${agentName} får godkänna sina egna förslag och då bokförs det utan din granskning.</label></li>`
       : '',
