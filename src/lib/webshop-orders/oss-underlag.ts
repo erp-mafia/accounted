@@ -364,7 +364,7 @@ export interface OssClassifyInput {
   correctedOrders?: readonly OssOrder[]
 }
 
-/** A verifikat taken back in its own quarter, whose rättelse stands on the OSS accounts in another. */
+/** A verifikat that does not count in its own quarter, whose rättelse stands on the OSS accounts in another. */
 export interface OssMove {
   /** The rättelse that stands now. */
   entryId: string
@@ -1456,8 +1456,9 @@ async function loadCorrectedIds(
  * Which of the verifikat a rättelse has moved to another quarter, by the same
  * reading as the classification: a verifikat counts in its quarter unless its
  * storno is dated there too, and then the rättelse stands for it. One whose
- * quarter was locked keeps its place (its storno is dated later), and so does
- * one corrected inside its quarter.
+ * quarter was locked keeps its place (its storno is dated later), unless it
+ * is off the OSS accounts and so never counted there. One corrected inside
+ * its quarter has not moved.
  */
 async function loadMoves(
   supabase: SupabaseClient,
@@ -1484,10 +1485,11 @@ async function loadMoves(
       }
     }
     const dates = await loadEntryDates(supabase, companyId, Array.from(stornoDates.keys()))
+    const onOss = await loadOssEntryDates(supabase, companyId, Array.from(stornoDates.keys()), accounts)
     const takenBack: string[] = []
     for (const [id, linked] of current) {
       const date = dates.get(id)
-      if (date && sameQuarter(date, stornoDates.get(id)!)) {
+      if (date && (!onOss.has(id) || sameQuarter(date, stornoDates.get(id)!))) {
         takenBack.push(id)
         if (id === linked) from.set(linked, date)
       } else if (id !== linked) {

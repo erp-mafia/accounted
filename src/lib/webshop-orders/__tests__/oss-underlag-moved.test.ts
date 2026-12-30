@@ -78,14 +78,15 @@ async function underlagOf(quarter: string, vouchers: Voucher[], orders: Row[] = 
   })
   const result = await generateOssUnderlag(supabase as never, 'company-1', year, number)
   return {
-    named: Object.fromEntries(result.warnings.filter((w) => w.order_numbers.length > 0).map((w) => [w.code, w.order_numbers])),
+    // One string, so that toMatchObject compares it whole.
+    named: result.warnings.filter((w) => w.order_numbers.length > 0).map((w) => `${w.code} ${w.order_numbers.join(' ')}`).join(', '),
     codes: result.warnings.map((w) => w.code),
     rows: result.rows.map((row) => [row.country, row.vat_sek]),
     nil: result.nil_return,
   }
 }
 
-const MOVED = { moved_by_correction: ['#1001'] }
+const MOVED = 'moved_by_correction #1001'
 
 describe('generateOssUnderlag: an order whose verifikat a rättelse has moved to another quarter', () => {
   // A new date: the storno stands on the original's date, the rättelse on its own.
@@ -130,17 +131,17 @@ describe('generateOssUnderlag: an order whose verifikat a rättelse has moved to
       expect(await underlagOf(quarter, toJanuary, [september])).toMatchObject({ named: MOVED, nil: false })
     }
     const undated = { ...ORDER, paid_date: null, order_date: '2026-09-29' }
-    expect(await underlagOf('2026-Q3', toJanuary, [undated])).toMatchObject({ named: {}, nil: true })
+    expect(await underlagOf('2026-Q3', toJanuary, [undated])).toMatchObject({ named: '', nil: true })
     expect(await underlagOf('2026-Q4', toJanuary, [undated])).toMatchObject({ named: MOVED, nil: false })
     expect(await underlagOf('2027-Q1', toJanuary, [undated])).toMatchObject({ named: MOVED, nil: false })
     // Held for booking by hand: paid, though it says no day.
-    expect((await underlagOf('2026-Q3', toJanuary, [{ ...undated, status: 'needs_review' }])).named).toEqual(MOVED)
+    expect((await underlagOf('2026-Q3', toJanuary, [{ ...undated, status: 'needs_review' }])).named).toBe(MOVED)
   })
 
   it('does not name it in a quarter it was only booked in by mistake', async () => {
     // Paid in January, booked in December, moved to January.
     const january = { ...ORDER, paid_date: '2027-01-04' }
-    expect(await underlagOf('2026-Q4', toJanuary, [january])).toMatchObject({ named: {}, nil: true })
+    expect(await underlagOf('2026-Q4', toJanuary, [january])).toMatchObject({ named: '', nil: true })
     expect(await underlagOf('2027-Q1', toJanuary, [january])).toMatchObject({ named: MOVED, nil: false })
   })
 
@@ -148,7 +149,7 @@ describe('generateOssUnderlag: an order whose verifikat a rättelse has moved to
     const swedish = { ...ORDER, id: 'o2', order_number: '#1002', customer_country: 'SE' }
     const free = { ...ORDER, id: 'o3', order_number: '#1003', vat_breakdown: [{ rate: 0, net: 100, tax: 0 }], total: 100, total_tax: 0 }
     for (const quarter of ['2026-Q4', '2027-Q1']) {
-      expect((await underlagOf(quarter, toJanuary, [ORDER, swedish, free])).named).toEqual(MOVED)
+      expect((await underlagOf(quarter, toJanuary, [ORDER, swedish, free])).named).toBe(MOVED)
     }
   })
 
@@ -156,9 +157,22 @@ describe('generateOssUnderlag: an order whose verifikat a rättelse has moved to
     const books = toJanuary.map((entry) => ({
       ...entry, lines: [...entry.lines, { account_number: '3110', debit_amount: 0, credit_amount: 0 }],
     }))
-    expect((await underlagOf('2027-Q1', books, [ORDER], ['3110'])).named).toEqual({})
-    expect((await underlagOf('2026-Q4', books, [ORDER], ['3110'])).named).toEqual({})
-    expect((await underlagOf('2026-Q4', books, [{ ...ORDER, customer_country: 'FR' }], ['3110'])).named).toEqual(MOVED)
+    expect((await underlagOf('2027-Q1', books, [ORDER], ['3110'])).named).toBe('')
+    expect((await underlagOf('2026-Q4', books, [ORDER], ['3110'])).named).toBe('')
+    expect((await underlagOf('2026-Q4', books, [{ ...ORDER, customer_country: 'FR' }], ['3110'])).named).toBe(MOVED)
+  })
+
+  it('names one booked off the OSS accounts in a locked quarter and corrected onto them in the next', async () => {
+    const ontoOss = [
+      voucher('first', '2026-12-20', {}, 1, ['3001', '2611']),
+      voucher('storno', '2027-01-04', { reverses_id: 'first' }, -1, ['3001', '2611']),
+      rattelse('second', '2027-01-04', 'first'),
+    ]
+    const danish = { ...ORDER, customer_country: 'DK', vat_breakdown: [{ rate: 25, net: 760, tax: 190 }], total: 950 }
+    for (const order of [ORDER, danish]) {
+      expect(await underlagOf('2026-Q4', ontoOss, [order])).toMatchObject({ named: MOVED, nil: false })
+      expect(await underlagOf('2027-Q1', ontoOss, [order])).toMatchObject({ named: MOVED, nil: false })
+    }
   })
 
   describe('a rättelse that moves nothing between quarters', () => {
@@ -167,10 +181,10 @@ describe('generateOssUnderlag: an order whose verifikat a rättelse has moved to
     const locked = [voucher('first', '2026-12-20'), storno('storno', '2027-01-04', 'first'), rattelse('second', '2027-01-04', 'first')]
 
     it('is counted, and not named, in the quarter that holds it', async () => {
-      expect(await underlagOf('2026-Q4', inside)).toMatchObject({ named: {}, rows: [['DE', 190]], nil: false })
+      expect(await underlagOf('2026-Q4', inside)).toMatchObject({ named: '', rows: [['DE', 190]], nil: false })
       expect(await underlagOf('2027-Q1', inside)).toMatchObject({ codes: [], nil: true })
-      expect(await underlagOf('2026-Q4', locked)).toMatchObject({ named: {}, rows: [['DE', 190]], nil: false })
-      expect((await underlagOf('2027-Q1', locked)).named).toEqual({})
+      expect(await underlagOf('2026-Q4', locked)).toMatchObject({ named: '', rows: [['DE', 190]], nil: false })
+      expect((await underlagOf('2027-Q1', locked)).named).toBe('')
     })
 
     it('is not called moved in the quarter the order was paid in either', async () => {
@@ -194,7 +208,7 @@ describe('generateOssUnderlag: an order whose verifikat a rättelse has moved to
         reversed('first', '2026-09-30'), storno('storno', '2026-09-30', 'first'),
         voucher('second', '2027-01-04', { correction_of_id: 'first' }, 1, ['3001', '2611']),
       ]
-      expect((await underlagOf('2026-Q4', offOss)).named).toEqual({ foreign_vat_not_oss: ['#1001'] })
+      expect((await underlagOf('2026-Q4', offOss)).named).toBe('foreign_vat_not_oss #1001')
     })
   })
 })
