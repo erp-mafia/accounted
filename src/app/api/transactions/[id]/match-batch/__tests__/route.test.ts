@@ -126,6 +126,7 @@ vi.mock('@/lib/auth/require-write', () => ({
 }))
 
 import { decideBankRowRebookingById } from '@/lib/transactions/is-booked'
+import { bookRegistrationsBeforeBatchSettlement } from '@/lib/supplier-invoices/registration-first'
 import { POST } from '../route'
 import { eventBus } from '@/lib/events/bus'
 import { ID_READ_CHUNK, MAX_BANK_ROW_SPLIT } from '@/lib/reconciliation/limits'
@@ -259,7 +260,7 @@ describe('POST /api/transactions/[id]/match-batch', () => {
     })
   })
 
-  it('retires suggestions only for the allocations that settled in full', async () => {
+  it('retires suggestions only for the allocations that settled in full, and says what a registration booked first left undone', async () => {
     enqueue({
       data: {
         ok: true,
@@ -298,6 +299,13 @@ describe('POST /api/transactions/[id]/match-batch', () => {
     enqueue({ data: { amount: 1000 }, error: null }) // settled SI's payment row (applied amount)
     enqueue({ data: { id: SI_PARTIAL_UUID, currency: 'SEK', status: 'partially_paid' }, error: null })
 
+    vi.mocked(bookRegistrationsBeforeBatchSettlement).mockResolvedValueOnce({
+      ok: true,
+      journalEntryIds: {},
+      postedJournalEntryIds: {},
+      warnings: [{ code: 'ACCRUAL_SCHEDULE_FAILED', message_sv: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }],
+    })
+
     const request = createMockRequest(`/api/transactions/${TX_UUID}/match-batch`, {
       method: 'POST',
       body: {
@@ -308,7 +316,9 @@ describe('POST /api/transactions/[id]/match-batch', () => {
       },
     })
     const response = await POST(request, createMockRouteParams({ id: TX_UUID }))
-    expect(response.status).toBe(200)
+    const { status, body } = await parseJsonResponse<{ warnings?: unknown }>(response)
+    expect(status).toBe(200)
+    expect(body.warnings).toEqual([{ code: 'ACCRUAL_SCHEDULE_FAILED', message: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }])
 
     // Only the fully settled one: a partially paid invoice is still matchable.
     expect(mockClearSuggestions).toHaveBeenCalledTimes(1)

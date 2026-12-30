@@ -11,8 +11,13 @@ export interface AnswerWarning {
 export interface OutcomeToast {
   title: string
   description?: ReactNode
-  variant?: 'destructive'
+  variant?: 'destructive' | 'success'
   duration?: number
+}
+
+/** The warnings in the server's words, in the reader's language. */
+export function warningTexts(warnings: readonly AnswerWarning[] | undefined, locale: 'sv' | 'en'): string[] {
+  return (warnings ?? []).map((warning) => (locale === 'en' ? warning.message_en ?? warning.message : warning.message))
 }
 
 /**
@@ -28,12 +33,12 @@ export interface OutcomeToast {
  * phone, so the text scrolls within the screen, by keyboard too.
  */
 export function outcomeToast(
-  outcome: { title: string; description?: string; variant?: 'destructive' },
+  outcome: { title: string; description?: string; variant?: 'destructive' | 'success' },
   warnings: readonly AnswerWarning[] | undefined,
   locale: 'sv' | 'en',
 ): OutcomeToast {
   if (!warnings?.length) return outcome
-  const texts = warnings.map((warning) => (locale === 'en' ? warning.message_en ?? warning.message : warning.message))
+  const texts = warningTexts(warnings, locale)
   const paragraphs = outcome.description ? [outcome.description, ...texts] : texts
   const failed = warnings.some((warning) => warning.code.endsWith('_FAILED'))
   return {
