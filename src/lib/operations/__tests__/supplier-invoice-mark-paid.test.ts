@@ -450,6 +450,7 @@ describe('the approval', () => {
   it.each([
     ['cost account', { account_number: '6540' }],
     ['months', { accrual_period_end: '2026-10-31' }],
+    ['amount', { line_total: 900 }],
   ])('a periodisering with other %s since the proposal: refused, although the registration books the same rows', async (_name, changed) => {
     const entry = { entry_date: '2026-05-01', lines: [{ account_number: '1790' }, { account_number: '2440' }] }
     mocks.planRegistration.mockResolvedValue({ ok: true, required: true, payableSek: 1250, entry, createsAccrualSchedules: true })

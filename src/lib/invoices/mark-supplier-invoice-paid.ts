@@ -190,7 +190,7 @@ function proposalFingerprint(
     remaining_after: plan.newRemaining,
     registration: registration && [
       statedEntry(registration.entry.entry_date, registration.entry),
-      // The registration books the interim account: where the months go, and when, is on the rows.
+      // The registration books the interim account: where the months go, when and how much, is on the rows.
       registration.createsAccrualSchedules &&
         accrualItems(plan).map((item) => [
           item.id ?? null,
@@ -198,6 +198,7 @@ function proposalFingerprint(
           item.accrual_balance_account ?? null,
           item.accrual_period_start,
           item.accrual_period_end,
+          item.line_total,
           sortedDimensions(item.dimensions),
         ]),
     ],
