@@ -931,6 +931,28 @@ describe('POST /api/transactions/[id]/categorize', () => {
     )
   })
 
+  it('says so beside the booking when the duplicate check could not be made', async () => {
+    mockDetectDup.mockRejectedValue(new Error('statement timeout'))
+    enqueue({ data: makeTransaction({ id: 'tx-1', amount: -500, merchant_name: 'GitHub', journal_entry_id: null }), error: null })
+    enqueue({ data: { entity_type: 'enskild_firma', fiscal_year_start_month: 1 }, error: null })
+    enqueue({ data: [], error: null }) // resolveSettlementAccount: no enabled cash accounts -> 1930
+    enqueue({ data: [{ id: 'period-1' }], error: null })
+    mockCreateTransactionJournalEntry.mockResolvedValue({ id: 'je-1' })
+    enqueue({ data: [{ id: 'tx-1' }], error: null })
+
+    const request = createMockRequest('/api/transactions/tx-1/categorize', {
+      method: 'POST',
+      body: { is_business: true, category: 'expense_software' },
+    })
+    const { status, body } = await parseJsonResponse<Record<string, unknown>>(await POST(request, createMockRouteParams({ id: 'tx-1' })))
+
+    expect(status).toBe(200)
+    expect(body).toMatchObject({
+      journal_entry_id: 'je-1',
+      warnings: [{ code: 'DUPLICATE_CHECK_FAILED', message: expect.stringContaining('redan var bokförd'), message_en: expect.any(String) }],
+    })
+  })
+
   it('records the decision with the suggestion it started from, the snapshot taken before booking', async () => {
     const tx = makeTransaction({ id: 'tx-1', amount: -500, merchant_name: 'GitHub', journal_entry_id: null })
     enqueue({ data: tx, error: null })

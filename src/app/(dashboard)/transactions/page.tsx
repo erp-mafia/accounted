@@ -54,7 +54,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import TransactionStatusBar from '@/components/transactions/TransactionStatusBar'
 import BankSyncStatusChip from '@/components/transactions/BankSyncStatusChip'
 import { ContextPicker, type ContextPickerItem } from '@/components/common/ContextPicker'
-import { outcomeToast } from '@/components/common/outcome-toast'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useBankLedgerSuggestionNotice } from '@/components/transactions/BankLedgerSuggestionNotice'
@@ -596,6 +596,8 @@ export default function TransactionsPage() {
   const filedVatAnswerRef = useRef<((confirmed: boolean) => void) | null>(null)
   // The same question for a selection, asked once after the pool settles
   // (as the duplicate guard does, #2488): each held row parks its retry.
+  // How many rows of the selection booked without the duplicate check (it could not be read).
+  const batchUncheckedRef = useRef(0)
   const batchFiledVatRef = useRef<Array<{ transactionId: string; warning: VoucherWarning; retry: () => Promise<BatchCategorizeOutcome> }>>([])
   const batchFiledVatAnswerRef = useRef<((confirmed: boolean) => void) | null>(null)
   const [batchFiledVatAsk, setBatchFiledVatAsk] = useState<{ warnings: VoucherWarning[]; count: number } | null>(null)
@@ -2076,8 +2078,9 @@ export default function TransactionsPage() {
     silent?: boolean
     /** What was booked and why, for a booking that skipped the review. */
     narration?: string
+    warnings?: AnswerWarning[]
   }) {
-    const { id, isBusiness, category, journalEntryId, journalEntryCreated, journalEntryError, silent, narration } = args
+    const { id, isBusiness, category, journalEntryId, journalEntryCreated, journalEntryError, silent, narration, warnings } = args
     // A completed Ångra must win over the delayed patch below. The undo has
     // already storno-reversed the verifikat server-side, so re-applying the
     // booked shape afterwards would show a journal_entry_id that no longer
@@ -2095,8 +2098,7 @@ export default function TransactionsPage() {
       // No per-row toast: fall through to the delayed state patch below.
     } else if (journalEntryCreated) {
       toast({
-        title: 'Bokförd',
-        description: narration,
+        ...outcomeToast({ title: 'Bokförd', description: narration }, warnings, errorLocale),
         action: (
           <ToastAction altText="Ångra kategorisering" onClick={async () => {
             try {
@@ -2575,7 +2577,9 @@ export default function TransactionsPage() {
         journalEntryError: result.journal_entry_error,
         silent,
         narration,
+        warnings: result.warnings,
       })
+      if (silent && result.warnings?.length) batchUncheckedRef.current += 1
 
       return { ok: true, journalEntryId: result.journal_entry_id || null }
     } catch {
@@ -2606,7 +2610,7 @@ export default function TransactionsPage() {
         return
       }
 
-      toast({ title: t('customer_invoice_matched_title'), description: t('customer_invoice_matched_description') })
+      toast(outcomeToast({ title: t('customer_invoice_matched_title'), description: t('customer_invoice_matched_description') }, result.warnings, errorLocale))
       setCiMatchSuggestion(null)
       setExitingIds((prev) => new Set(prev).add(transactionId))
       setTimeout(() => {
@@ -4344,6 +4348,7 @@ export default function TransactionsPage() {
     // fighting over the single-row modal slot.
     batchDuplicatesRef.current = []
     batchFiledVatRef.current = []
+    batchUncheckedRef.current = 0
     setBatchProgress({ done: 0, total: ids.length })
     let completed = 0
     const results = await mapWithConcurrency(ids, BATCH_CONCURRENCY, async (id) => {
@@ -4420,12 +4425,13 @@ export default function TransactionsPage() {
           {t('batch_undo_all')}
         </ToastAction>
       ) : undefined
+    const unchecked: AnswerWarning[] =
+      batchUncheckedRef.current > 0
+        ? [{ code: 'DUPLICATE_CHECK_FAILED', message: t('batch_categorize_duplicate_unchecked', { count: batchUncheckedRef.current }) }]
+        : []
     if (tally.failedCount === 0 && tally.deferredCount === 0 && tally.filedVatHeldCount === 0) {
-      toast({
-        title: t('batch_done_title'),
-        description: t('batch_categorize_done_description', { count: tally.successCount }),
-        action: undoAllAction,
-      })
+      const booked = t('batch_categorize_done_description', { count: tally.successCount })
+      toast({ ...outcomeToast({ title: t('batch_done_title'), description: booked }, unchecked, errorLocale), action: undoAllAction })
     } else {
       // Held-back rows are the user's own choice, not a failure: they get a
       // sentence of their own and only a real failure turns the toast
@@ -4451,9 +4457,11 @@ export default function TransactionsPage() {
           : []),
       ]
       toast({
-        title: t('batch_partial_title'),
-        description: details.length > 0 ? `${booked}. ${details.join(' ')}` : booked,
-        ...(tally.failedCount > 0 ? { variant: 'destructive' as const } : {}),
+        ...outcomeToast({
+          title: t('batch_partial_title'),
+          description: details.length > 0 ? `${booked}. ${details.join(' ')}` : booked,
+          ...(tally.failedCount > 0 ? { variant: 'destructive' as const } : {}),
+        }, unchecked, errorLocale),
         action: undoAllAction,
       })
     }

@@ -122,6 +122,7 @@ import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import type { ChartVatTreatments } from '@/lib/bookkeeping/vat-entries'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
 import type { OperationWarning } from '@/lib/operations/types'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 
 /**
  * The transactions row as the doors read it (`select('*')`): the fields the
@@ -210,7 +211,7 @@ export type BookSupplierBankMatchResult =
       paidAt: string | null
       /** The registration verifikat this match booked first (defer_invoice_booking), else null. */
       registrationJournalEntryId: string | null
-      /** What that registration left undone (a periodisering that could not be created). */
+      /** What that registration left undone (a periodisering that could not be created), and a duplicate check that could not be made. */
       warnings: OperationWarning[]
       /** The supplier_invoice_payments row this match wrote. */
       paymentRowId: string
@@ -418,6 +419,7 @@ async function runSupplierBankMatch(
   // customer match), leaves a match nobody confirmed for a person, and
   // refuses force, which needs a detected candidate.
   let dismissedDuplicateId: string | null = null
+  let duplicateUnread = false
   try {
     const candidate = await detectDuplicatePaymentVoucher(supabase, {
       companyId,
@@ -459,6 +461,7 @@ async function runSupplierBankMatch(
       log.warn('duplicate-payment-voucher detection failed; left for a person', err as Error)
       return { ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'duplicate_check' } }
     }
+    duplicateUnread = true
     log.warn('duplicate-payment-voucher detection failed (continuing)', err as Error)
   }
 
@@ -1047,7 +1050,7 @@ async function runSupplierBankMatch(
     settledInvoice,
     paidAt,
     registrationJournalEntryId: registration.bookedHere ? registration.journalEntryId : null,
-    warnings: registration.warnings,
+    warnings: duplicateUnread ? [...registration.warnings, DUPLICATE_CHECK_FAILED_WARNING] : registration.warnings,
     paymentRowId: recorded.id,
   }
 }
