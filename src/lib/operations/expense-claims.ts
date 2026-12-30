@@ -137,7 +137,7 @@ export const expenseClaimsList = defineOperation({
     name: 'gnubok_list_expense_claims',
     title: 'List Expense Claims',
     description:
-      'List utlägg (private purchases by an owner or employee), newest first, with status registered or paid, amounts in SEK and the liability account. Pay out only where awaits_payout is true; salary_run_id is repaid with that salary. Filter by status or employee_id; paginate with cursor.',
+      'List utlägg (private purchases by an owner or employee), newest first, with status registered or paid, SEK amounts and the liability account. Pay out only where awaits_payout is true; salary_run_id is repaid with that salary. Filter by status or employee_id; paginate with cursor.',
     keywords: ['utlägg', 'utläggsregister', 'privat betalt', 'skuld till ägare', 'skuld till anställd', 'kvitto privat kort'],
   },
   run: (ctx, input) => listExpenseClaimsPage(ctx, input),
