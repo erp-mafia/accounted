@@ -36,17 +36,19 @@ export interface OrderVatAbroad {
  *     order without a VAT split is asked about at 25 %, the rate its draft
  *     would get.
  *
- * An amount without VAT is never VAT abroad: an export or a sale to an EU
- * business is invoiced at 0 %. Nor does the store's rule decide for a buyer
- * who gave a VAT number: a sale to a business that is taxed on its own
- * purchases from other EU countries is no distance sale to report in OSS
- * (ML 2 kap. 7 §), and a business must get an invoice (ML 17 kap. 10 §), so
- * its draft is made and reviewed.
+ * The store's rule says nothing of an amount without VAT: an export or a sale
+ * to an EU business is invoiced at 0 %. Nor does it decide for a business
+ * buyer, one who gave a VAT number or a company name: a sale to a business
+ * that is taxed on its own purchases from other EU countries is no distance
+ * sale to report in OSS (ML 2 kap. 7 §), and a business must get an invoice
+ * (ML 17 kap. 10 §), so its draft is made and reviewed. A Shopify row holds
+ * neither; the invoice dialog asks, and the route is told by the customer
+ * the call names.
  */
 export function orderVatAbroad(
   order: RoutableOrder &
     Pick<WebshopOrder, 'vat_breakdown' | 'total' | 'total_tax' | 'line_items'> &
-    Partial<Pick<WebshopOrder, 'customer_vat_number'>>,
+    Partial<Pick<WebshopOrder, 'customer_vat_number' | 'customer_company'>>,
   settings: Pick<WebshopStoreSettings, 'country_account_rules'> | null | undefined,
 ): OrderVatAbroad | null {
   const split = bookingBreakdown(order)
@@ -59,7 +61,7 @@ export function orderVatAbroad(
     split.length > 0
       ? split
       : [{ rate: SWEDISH_RULE_RATES[0], net: order.total - order.total_tax, tax: order.total_tax }]
-  const rules = order.customer_vat_number
+  const rules = order.customer_vat_number || order.customer_company?.trim()
     ? []
     : routeOrderBuckets(order, asked, settings?.country_account_rules).buckets.flatMap(({ bucket, rule }) =>
         rule?.mode === 'accounts' && bucket.tax !== 0 ? [rule] : [],

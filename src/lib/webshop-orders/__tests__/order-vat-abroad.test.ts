@@ -89,10 +89,16 @@ describe('orderVatAbroad', () => {
     expect(orderVatAbroad(noSplit('SE'), OSS)).toBeNull()
   })
 
-  it('leaves a buyer with a VAT number an invoice, unless the rate itself is foreign', () => {
-    const business = { customer_vat_number: 'DK12345678' }
+  it.each([
+    ['a VAT number', { customer_vat_number: 'DK12345678' }],
+    ['a company name', { customer_company: 'Eksempel ApS' }],
+  ])('leaves a buyer with %s an invoice, unless the rate itself is foreign', (_what, business) => {
     expect(orderVatAbroad(order('DK', 25, business), OSS)).toBeNull()
     expect(orderVatAbroad(order('DE', 19, business), OSS)).toEqual({ country: 'DE', rates: [19], oss: false })
+  })
+
+  it('does not take an empty company name for a business', () => {
+    expect(orderVatAbroad(order('DK', 25, { customer_company: ' ' }), OSS)?.country).toBe('DK')
   })
 
   it('takes an order with one Swedish rate and one foreign rate as VAT abroad', () => {

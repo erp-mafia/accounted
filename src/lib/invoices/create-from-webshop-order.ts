@@ -269,28 +269,8 @@ export async function createInvoiceFromWebshopOrder(
     if (settingsError) return { ok: false, code: 'UNKNOWN_ERROR', error: settingsError }
     storeRules = data
   }
-  const vatAbroad = orderVatAbroad(order, storeRules)
-  if (vatAbroad) {
-    const { country, rates, oss } = vatAbroad
-    return { ok: false, code: 'WEBSHOP_ORDER_VAT_ABROAD', details: { country, vat_rates: rates, oss } }
-  }
-
-  // Resolve the customer: explicit id, else match by email within the
-  // company, else create from the billing snapshot (the one the user
-  // confirmed in the dialog, otherwise the order row's). The orgnr is
-  // best-effort scraped data and is deliberately NOT written to a customer
-  // the user did not review; the dialog shows it as a review hint.
+  // The customer the call names, read first: a business is invoiced.
   let customer: Customer | null = null
-  let customerCreated = false
-  let customerVatNumberFilled = false
-  // The seller's VAT registration, read at most once and only when a VAT
-  // number from the checkout could matter. Only a seller the settings say
-  // is registered gives a customer the number or states a destination: one
-  // outside the register, one whose registration is unknown and a settings
-  // read that failed all keep the draft and the card as before.
-  let vatRegistration: ReturnType<typeof readVatRegistration> | null = null
-  const sellerInVatRegister = async () =>
-    (await (vatRegistration ??= readVatRegistration(supabase, companyId))) === true
   if (customer_id) {
     const { data, error: customerError } = await supabase
       .from('customers')
@@ -301,7 +281,30 @@ export async function createInvoiceFromWebshopOrder(
     if (customerError) return { ok: false, code: 'UNKNOWN_ERROR', error: customerError }
     if (!data) return { ok: false, code: 'CUSTOMER_NOT_FOUND', details: { customerId: customer_id } }
     customer = data
-  } else {
+  }
+  const namedCompany = customer && customer.customer_type !== 'individual' ? customer.name : snapshot?.company
+  const vatAbroad = orderVatAbroad({ ...order, customer_company: namedCompany || order.customer_company }, storeRules)
+  if (vatAbroad) {
+    const { country, rates, oss } = vatAbroad
+    return { ok: false, code: 'WEBSHOP_ORDER_VAT_ABROAD', details: { country, vat_rates: rates, oss } }
+  }
+
+  // Resolve the customer: explicit id (above), else match by email within the
+  // company, else create from the billing snapshot (the one the user
+  // confirmed in the dialog, otherwise the order row's). The orgnr is
+  // best-effort scraped data and is deliberately NOT written to a customer
+  // the user did not review; the dialog shows it as a review hint.
+  let customerCreated = false
+  let customerVatNumberFilled = false
+  // The seller's VAT registration, read at most once and only when a VAT
+  // number from the checkout could matter. Only a seller the settings say
+  // is registered gives a customer the number or states a destination: one
+  // outside the register, one whose registration is unknown and a settings
+  // read that failed all keep the draft and the card as before.
+  let vatRegistration: ReturnType<typeof readVatRegistration> | null = null
+  const sellerInVatRegister = async () =>
+    (await (vatRegistration ??= readVatRegistration(supabase, companyId))) === true
+  if (!customer) {
     const billingCompany = snapshot ? snapshot.company : order.customer_company
     const billingName = snapshot ? snapshot.name : order.customer_name
     const billingEmail = snapshot ? snapshot.email : order.customer_email

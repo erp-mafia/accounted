@@ -226,9 +226,9 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/create-invoi
     for (const query of status === 422 ? ['', '?dry_run=true'] : ['']) {
       const client = makeClient({
         company_members: MEMBER,
-        webshop_orders: [{ data: order({ customer_country: 'DK' }), error: null }, { data: [{ id: ORDER_ID }], error: null }],
+        webshop_orders: [{ data: order({ customer_country: 'DK', customer_company: null }), error: null }, { data: [{ id: ORDER_ID }], error: null }],
         webshop_store_settings: { data: store, error: null },
-        customers: { data: CUSTOMER, error: null },
+        customers: { data: { ...CUSTOMER, customer_type: 'individual' }, error: null },
         invoices: { data: { id: INVOICE_ID, company_id: COMPANY_ID, status: 'draft', invoice_number: null, ...BUILD.invoiceFields }, error: null },
         invoice_items: { data: null, error: null },
       })

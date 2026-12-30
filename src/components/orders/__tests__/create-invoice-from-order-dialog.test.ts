@@ -21,6 +21,7 @@ vi.mock('next/navigation', () => {
 })
 vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast }) }))
 
+import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import CreateInvoiceFromOrderDialog from '../CreateInvoiceFromOrderDialog'
 import OrderVatAbroadDialog from '../OrderVatAbroadDialog'
@@ -95,7 +96,7 @@ it.each([
 
 const oss = { country_account_rules: [{ country: 'EU', vat_rate: null, mode: 'accounts', revenue_account: '3106', vat_account: '2670' }] } as unknown as WebshopStoreSettings
 const danish = {
-  ...german, customer_country: 'DK', customer_vat_number: null, is_paid: true, total: 125, total_tax: 25,
+  ...german, customer_country: 'DK', customer_vat_number: null, customer_company: null, customer_name: 'Test Person', is_paid: true, total: 125, total_tax: 25,
   vat_breakdown: [{ rate: 25, net: 100, tax: 25 }], line_items: [{ name: 'Produkt A', quantity: 1, total: 100, total_tax: 25, vat_rate: 25 }],
 } as unknown as WebshopOrder
 const at = (rate: number, over: object = {}) =>
@@ -132,6 +133,46 @@ it('gives an unpaid order no button: it books once it is paid', async () => {
   expect(texts).toContain('invoice_vat_abroad_unpaid')
   expect(texts).not.toContain('action_review_and_book')
   await page.unmount()
+})
+
+it('sends a held order to be booked by hand: it is paid, though stored as unpaid', async () => {
+  const page = (await instead({ ...danish, is_paid: false, status: 'needs_review' } as WebshopOrder, oss))!
+  const texts = drawn(page.current).map((el) => textOf(el))
+  expect(texts).toContain('invoice_vat_abroad_held')
+  expect(texts).not.toContain('invoice_vat_abroad_unpaid')
+  expect(texts).not.toContain('action_review_and_book')
+  await page.unmount()
+})
+
+it('goes on to the invoice of a business the order does not name, once the company is there', async () => {
+  let contact = { name: 'Test Person', company: null as string | null, email: null, withheld: [] }
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/customer')) return json(200, contact)
+    sent.push(JSON.parse(String(init?.body)))
+    return json(200, answer)
+  })
+  const shopify = { ...danish, platform: 'shopify', customer_name: null, customer_email: null } as WebshopOrder
+  const saidBusiness = async () => {
+    const page = await open(shopify, oss)
+    await page.act(() => (drawn(page.current).find((el) => el.type === OrderVatAbroadDialog)!.props as { onBusinessBuyer: () => void }).onBusinessBuyer())
+    return page
+  }
+  const nameless = await saidBusiness()
+  expect(drawn(nameless.current).find((el) => el.type === Button && textOf(el) === 'invoice_confirm')?.props.disabled).toBe(true)
+  await nameless.unmount()
+
+  contact = { ...contact, company: 'Eksempel ApS' }
+  const page = await saidBusiness()
+  await press(page, 'invoice_confirm')
+  expect(sent).toEqual([{ customer: { name: 'Test Person', company: 'Eksempel ApS', email: null } }])
+  await page.unmount()
+
+  // Not for a rate Sweden does not have, nor where the order names the buyer.
+  for (const order of [{ ...shopify, vat_breakdown: [{ rate: 25.5, net: 100, tax: 25.5 }], customer_country: 'FI' }, danish] as WebshopOrder[]) {
+    const other = await open(order, oss)
+    expect(drawn(other.current).find((el) => el.type === OrderVatAbroadDialog)!.props.onBusinessBuyer).toBeUndefined()
+    await other.unmount()
+  }
 })
 
 it('asks the store for no customer when there is no invoice to make', async () => {

@@ -15136,9 +15136,9 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_NOT_PAID: {
     httpStatus: 409,
     message_sv:
-      'Ordern är inte betald ännu. Obetalda ordrar bokförs när betalningen kommer, eller faktureras via Skapa faktura om momsen är svensk.',
+      'Ordern är inte betald ännu. Obetalda ordrar bokförs när betalningen kommer, eller faktureras via Skapa faktura om de inte har ett annat lands moms.',
     message_en:
-      'The order is not paid yet. Unpaid orders are booked when payment arrives, or invoiced via Create invoice when their VAT is Swedish.',
+      'The order is not paid yet. Unpaid orders are booked when payment arrives, or invoiced via Create invoice unless they have another country\'s VAT.',
   },
   WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN: {
     httpStatus: 409,
@@ -15208,9 +15208,9 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_INVOICE_MODE_METHOD: {
     httpStatus: 409,
     message_sv:
-      'Betalsättet är inställt på att faktureras i butikens inställningar. Bokför ordern enskilt, eller skapa en faktura från den om momsen är svensk.',
+      'Betalsättet är inställt på att faktureras i butikens inställningar. Bokför ordern enskilt, eller skapa en faktura från den om den inte har ett annat lands moms.',
     message_en:
-      'The payment method is marked as invoice flow in the store settings. Book the order individually, or create an invoice from it when its VAT is Swedish.',
+      'The payment method is marked as invoice flow in the store settings. Book the order individually, or create an invoice from it unless it has another country\'s VAT.',
   },
   WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD: {
     httpStatus: 409,
@@ -15229,9 +15229,9 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_VAT_ABROAD: {
     httpStatus: 422,
     message_sv:
-      'Momsen på ordern är inte svensk, så ordern kan inte bli en faktura. Bokför den från Ordrar i stället, med Granska och bokför när den är betald.',
+      'Ordern har ett annat lands moms, så den kan inte bli en faktura. Bokför den i stället, med Granska och bokför under Ordrar när den är betald, eller manuellt om det inte går där.',
     message_en:
-      'The VAT on the order is not Swedish, so the order cannot become an invoice. Book it from Orders instead, with Review and book once it is paid.',
+      'The order has another country\'s VAT, so it cannot become an invoice. Book it instead, with Review and book under Orders once it is paid, or manually if it cannot be booked there.',
   },
   WEBSHOP_ORDER_COUNTRY_UNKNOWN: {
     httpStatus: 422,

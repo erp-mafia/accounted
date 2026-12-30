@@ -1440,6 +1440,7 @@ describe("POST /api/webshop-orders/[id]/create-invoice: another country's VAT", 
       currency: 'EUR',
       vat_breakdown: [{ rate, net: 400, tax: 100 }],
       line_items: [{ name: 'Produkt A', quantity: 2, total: 400, total_tax: 100, vat_rate: rate }],
+      customer_company: null,
     })
   const nothingWritten = () => {
     expect(findCall('customers', 'insert')).toBeUndefined()
@@ -1459,6 +1460,36 @@ describe("POST /api/webshop-orders/[id]/create-invoice: another country's VAT", 
     expect(status).toBe(422)
     expect(body.error.code).toBe('WEBSHOP_ORDER_VAT_ABROAD')
     expect(body.error.details).toEqual({ country, vat_rates, oss: true })
+    nothingWritten()
+  })
+
+  const card = (customer_type: string) => ({ id: 'cust-1', email: 'kund@example.se', name: 'Eksempel', customer_type, default_payment_terms: 30 })
+  const CARD_ID = '3f1b8a52-6c1e-4a57-9d8e-0b7a4c2d1e90'
+  // A Shopify row says neither who bought nor whether it is a business: the call does.
+  it.each([
+    ['a company typed for the new customer', { customer: { name: null, company: 'Eksempel ApS', email: 'kund@example.se' } }],
+    ['a business in the customer register', { customer_id: CARD_ID }],
+  ])('makes the draft for %s, at a rate Sweden has too', async (_what, body) => {
+    enqueue({ data: abroad('DK', 25) })
+    enqueue({ data: ossStore })
+    enqueue({ data: card('eu_business') })
+
+    await postCreate(body)
+
+    expect(mockBuildInvoiceWriteData).toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a business, for a rate Sweden does not have', 'FI', 25.5, 'eu_business'],
+    ['a consumer in the customer register', 'DK', 25, 'individual'],
+  ])('still refuses %s', async (_what, country, rate, type) => {
+    enqueue({ data: abroad(country, rate) })
+    enqueue({ data: ossStore })
+    enqueue({ data: card(type) })
+
+    const { body } = await parseJsonResponse<{ error: { code: string } }>(await postCreate({ customer_id: CARD_ID }))
+
+    expect(body.error.code).toBe('WEBSHOP_ORDER_VAT_ABROAD')
     nothingWritten()
   })
 
