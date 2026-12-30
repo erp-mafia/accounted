@@ -58,6 +58,11 @@ export type MigrationUnderlagStatus =
       refused?: number
       /** What the provider answered about them, when it said something. It can say whom to ask there. */
       refused_answers?: { message: string; invoices: number }[]
+      /**
+       * Among `failed`: files the provider lists but has no content for.
+       * Fetching again does not bring them. Absent when there are none.
+       */
+      empty?: number
       locked: number
       /** Sources the provider did not let through, as "scope:reason". */
       left_out: string[]
@@ -87,6 +92,8 @@ export type MigrationUnderlagStatus =
  *   refused           the provider will not hand this customer invoice out
  *                     as PDF: asking again does not bring it (all of them are
  *                     counted in the run's `refused`)
+ *   empty             the provider has no content for this file: asking again
+ *                     does not bring it (counted in the run's `empty`)
  */
 export interface MigrationUnderlagFailedFile {
   kind: string
@@ -94,6 +101,7 @@ export interface MigrationUnderlagFailedFile {
   date: string
   journal_entry_id: string | null
   refused?: true
+  empty?: true
 }
 
 /**
@@ -146,6 +154,7 @@ function failedFiles(samples: unknown): MigrationUnderlagFailedFile[] | undefine
       date: typeof s.date === 'string' ? s.date : '',
       journal_entry_id: typeof s.journalEntryId === 'string' ? s.journalEntryId : null,
       ...(s.refused === true ? { refused: true as const } : {}),
+      ...(s.empty === true ? { empty: true as const } : {}),
     }))
 }
 
@@ -198,6 +207,7 @@ export async function migrationUnderlagStatus(
       unmatched: count(run.unmatched),
       failed: count(run.failed),
       ...refusedCopies(run),
+      ...(count(run.empty) > 0 ? { empty: count(run.empty) } : {}),
       locked: count(run.locked),
       left_out: unreachable
         .filter((entry): entry is { scope: string; reason: string } =>
