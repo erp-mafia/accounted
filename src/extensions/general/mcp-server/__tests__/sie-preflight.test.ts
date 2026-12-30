@@ -213,12 +213,63 @@ describe('gnubok_sie_preflight', () => {
     expect((await named([]))[1]).toEqual([])
   })
 
+  it('names the vouchers with rows dated in another month, and leaves to the user where they belong', async () => {
+    const twoMonths = `\n#VER A 2 ${YEAR}0120 "Januari och februari"\n{\n#TRANS 1930 {} 100.00\n#TRANS 3001 {} -100.00\n` +
+      `#TRANS 1930 {} 50.00 ${YEAR}0201\n#TRANS 3001 {} -50.00 ${YEAR}0201\n}`
+    const read = async (file: string) => {
+      const { validation, instructions } = await run({ file_content: file }) as unknown as
+        { validation: { warnings: string[]; notices: Array<Record<string, unknown>> }; instructions: string }
+      return { warnings: validation.warnings, notices: validation.notices.filter((notice) => notice.code === 'sie_rows_on_voucher_date'), instructions }
+    }
+    const found = await read(VALID_SIE + twoMonths)
+    expect(found.warnings).toContain('1 verifikation har rader daterade i en annan månad än verifikationen (A2). De bokförs på verifikationens datum.')
+    expect(found.notices).toEqual([expect.objectContaining({ severity: 'notice', text: expect.stringContaining('A2') })])
+    expect(found.instructions).toMatch(/dated in another month than the voucher itself: 1\..*split_vouchers_by_month=true.*ask the user/)
+    const none = await read(VALID_SIE)
+    expect(none.notices).toEqual([])
+    expect(none.instructions).not.toContain('split_vouchers_by_month')
+  })
+
+  it('says first that a voucher dated in another year is refused unless its rows are booked in their month', async () => {
+    const lastYear = `\n#VER A 2 ${YEAR - 1}1231 "Hyra"\n{\n#TRANS 1930 {} 50.00 ${YEAR}0201\n#TRANS 3001 {} -50.00 ${YEAR}0201\n}`
+    const { validation, instructions } = await run({ file_content: VALID_SIE + lastYear }) as unknown as
+      { validation: { notices: Array<Record<string, unknown>> }; instructions: string }
+    expect(validation.notices.filter(({ code }) => String(code).startsWith('sie_rows'))).toEqual([
+      expect.objectContaining({ code: 'sie_rows_only_by_month', severity: 'action', text: expect.stringContaining('Filen kan bara importeras om du väljer') })])
+    expect(instructions).toContain('with split_vouchers_by_month=false the file is refused')
+  })
+
+  it('asks the same of an append, about the vouchers it adds and from what the year\'s import did', async () => {
+    const period = { duplicatePeriod: { id: 'imp-2', fiscal_year_start: `${YEAR}-01-01`, fiscal_year_end: `${YEAR}-12-31` } }
+    const months = { vouchers: 2, movable: 2, split: 2, added: 2, kept: 0, outside: 0, keptVouchers: [], examples: [] }
+    const { counts } = appendPlan
+    try {
+      const read = async (byMonth: boolean) => {
+        appendPlan.voucherMonths = { ...months, byMonth }
+        return await run({ file_content: VALID_SIE }, period) as unknown as { validation: { warnings: string[] }; instructions: string }
+      }
+      const asBefore = await read(true)
+      // Vouchers of the file, and the verifikat they become.
+      appendPlan.counts = { ...(counts as object), toAdd: 5 }
+      expect((await read(true)).instructions).toContain('3 would be added as 5 verifikat, ')
+      expect(asBefore.validation.warnings).toContain('2 verifikationer delas upp i en per månad, och varje del får nästa lediga nummer i serien.')
+      expect(asBefore.instructions).toMatch(/voucher itself: 2\. Their rows are booked in the month they are dated.*split_vouchers_by_month=false books them on the voucher's date.*ask the user/)
+      expect((await read(false)).instructions).toMatch(/voucher itself: 2\. They are booked on the voucher's date by default; split_vouchers_by_month=true/)
+    } finally {
+      delete appendPlan.voucherMonths
+      appendPlan.counts = counts
+    }
+  })
+
   it('names a verifikat the import leaves out, and not one that would refuse it', async () => {
     const withSystem = (...rows: string[]) => `${VALID_SIE}\n#VER A 2 ${YEAR}0120 "System"\n{\n${rows.join('\n')}\n}`
     const said = async (file: string) => ((await run({ file_content: file })).validation as { warnings: string[]; notices: Array<{ code: string }> })
     const { warnings, notices } = await said(withSystem('#TRANS 0099 {} 50.00', '#TRANS 0099 {} -50.00'))
     expect(warnings).toContain('Verifikation A2 bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.')
     expect(notices).toContainEqual(expect.objectContaining({ code: 'sie_voucher_without_target', severity: 'notice' }))
+    // Its rows are then not said to be booked on its date, in whatever month they are.
+    const dated = await said(withSystem(`#TRANS 0099 {} 50.00 ${YEAR}0201`, `#TRANS 0099 {} -50.00 ${YEAR}0201`))
+    expect(dated.notices.map(({ code }) => code).filter((code) => /^sie_(rows|voucher)/.test(code))).toEqual(['sie_voucher_without_target'])
     expect((await said(withSystem('#TRANS 0099 {} 50.00', '#TRANS 1930 {} -50.00'))).warnings.join()).not.toContain('bokförs inte')
   })
 

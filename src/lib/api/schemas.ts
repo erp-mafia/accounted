@@ -191,6 +191,11 @@ export const SIEJobOptionsSchema = z.object({
   bookOpeningBalanceDifference: z.array(z.object({
     account: accountNumberSchema, difference: z.number(),
   })).min(1).max(10_000).optional(),
+  // Book the rows of a voucher in the month the file dates them, one verifikat
+  // per month (sie-voucher-months.ts); without it, on the voucher's date.
+  // Optional, not defaulted, as below: an append without it does as the year's
+  // last import of the same program did.
+  splitVouchersByMonth: z.boolean().optional(),
   updateAccountNames: z.boolean().default(true),
   markImportedNoDocRequired: z.boolean().default(false),
   // Create only the accounts the file uses (#63); unused #KONTO definitions

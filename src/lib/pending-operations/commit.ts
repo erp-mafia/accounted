@@ -5632,6 +5632,10 @@ async function commitImportSie(
   const confirmOrgNumberMismatch = params.confirm_org_number_mismatch === true
   // Only a literal true leaves the file's unused #KONTO definitions out (#63).
   const onlyUsedAccounts = params.only_used_accounts === true
+  // Whether a voucher's rows are booked in the month they are dated
+  // (sie-voucher-months.ts). Without a yes or no on the operation an import
+  // does not, and an append does as the year's last import of the program did.
+  const splitVouchersByMonth = typeof params.split_vouchers_by_month === 'boolean' ? params.split_vouchers_by_month : undefined
   // Append the file's new vouchers to the year's import (issue #108): only
   // the literal value; the job plans again and refuses what changed since.
   let append = params.on_existing_year === 'append'
@@ -5653,6 +5657,7 @@ async function commitImportSie(
     job = await submitSIEJob(supabase,companyId,userId,fileContent,mappings,{
       filename,createFiscalPeriod,importOpeningBalances,importTransactions,voucherSeries,openingBalanceSeries,updateAccountNames,
       confirmOrgNumberMismatch,...(onlyUsedAccounts ? { onlyUsedAccounts } : {}),
+      ...(splitVouchersByMonth === undefined ? {} : { splitVouchersByMonth }),
       ...(append ? { onExistingPeriod: 'append' as const, ...(includePossibleDuplicates ? { includePossibleDuplicates } : {}),
         ...(seriesMap ? { seriesMap } : {}) } : {}),
     },mailed?.original,'sie_file',{source:'sie',via:door,fetchedBy:{type:'user',user_id:userId,label:`${door}-approval`}})

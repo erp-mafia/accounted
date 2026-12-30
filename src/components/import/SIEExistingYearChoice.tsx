@@ -14,6 +14,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { AccountMapping } from '@/lib/import/types'
 import type { SIEAppendPlan, SIEAppendVerdict } from '@/lib/import/sie-append'
 import { MigrationRestartOffer } from '@/components/import/MigrationRestartOffer'
+import { RowMonthsChoice } from '@/components/import/RowMonthsChoice'
 
 export type ExistingYearMode = 'block' | 'replace' | 'append'
 
@@ -29,6 +30,9 @@ interface SIEExistingYearChoiceProps {
   onIncludePossibleDuplicatesChange: (include: boolean) => void
   seriesMap: Record<string, string>
   onSeriesMapChange: (map: Record<string, string>) => void
+  /** Whether rows are booked in the month they are dated. Null until answered: the plan then does as the year's last import. */
+  rowsByMonth: boolean | null
+  onRowsByMonthChange: (byMonth: boolean) => void
   /** The plan as last read, so the review step can hold back a refused append. */
   onPlan: (plan: SIEAppendPlan | null) => void
 }
@@ -48,7 +52,8 @@ const VERDICT_BADGE: Partial<Record<SIEAppendVerdict, 'warning' | 'destructive'>
  */
 export function SIEExistingYearChoice({
   mode, onModeChange, appendOnly, storagePath, filename, mappings,
-  includePossibleDuplicates, onIncludePossibleDuplicatesChange, seriesMap, onSeriesMapChange, onPlan,
+  includePossibleDuplicates, onIncludePossibleDuplicatesChange, seriesMap, onSeriesMapChange,
+  rowsByMonth, onRowsByMonthChange, onPlan,
 }: SIEExistingYearChoiceProps) {
   const t = useTranslations('import.sie_append')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
@@ -65,11 +70,14 @@ export function SIEExistingYearChoice({
     const controller = new AbortController()
     setLoading(true)
     setError(null)
+    // The plan on screen is of the earlier answers: nothing is imported by it.
+    onPlan(null)
     const form = new FormData()
     form.append('storagePath', storagePath)
     form.append('filename', filename)
     form.append('mappings', JSON.stringify(mappings))
-    form.append('options', JSON.stringify({ includePossibleDuplicates, seriesMap }))
+    form.append('options', JSON.stringify({ includePossibleDuplicates, seriesMap,
+      ...(rowsByMonth === null ? {} : { splitVouchersByMonth: rowsByMonth }) }))
     fetch('/api/import/sie/append-plan', { method: 'POST', body: form, signal: controller.signal })
       .then(async (res) => {
         const body = await res.json()
@@ -89,7 +97,7 @@ export function SIEExistingYearChoice({
     return () => controller.abort()
     // onPlan is the page's state setter; the plan depends on the inputs only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, storagePath, filename, mappings, includePossibleDuplicates, seriesMap, locale])
+  }, [mode, storagePath, filename, mappings, includePossibleDuplicates, seriesMap, rowsByMonth, locale])
 
   const newSeries = plan?.series.filter((series) => !series.exists) ?? []
   const rows = plan?.vouchers ?? []
@@ -170,6 +178,11 @@ export function SIEExistingYearChoice({
             </div>
           ))}
 
+          {plan.voucherMonths && (
+            <RowMonthsChoice months={plan.voucherMonths} byMonth={rowsByMonth ?? plan.voucherMonths.byMonth}
+              onChange={onRowsByMonthChange} appending />
+          )}
+
           {plan.warnings.length > 0 && (
             <ul className="space-y-1 text-xs text-attn">
               {plan.warnings.map((warning) => <li key={warning}>{warning}</li>)}
@@ -215,7 +228,7 @@ export function SIEExistingYearChoice({
             </Table>
           )}
           {(rows.length > SHOWN_ROWS || plan.vouchersTruncated) && (
-            <p className="text-xs text-muted-foreground">{t('more_rows', { count: plan.counts.total - plan.counts.present - Math.min(rows.length, SHOWN_ROWS) })}</p>
+            <p className="text-xs text-muted-foreground">{t('more_rows', { count: plan.voucherRows - Math.min(rows.length, SHOWN_ROWS) })}</p>
           )}
         </div>
       )}
