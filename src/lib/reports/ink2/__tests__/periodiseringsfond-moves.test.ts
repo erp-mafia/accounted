@@ -23,7 +23,7 @@ describe('loadFondMoves', () => {
     }
   }
   /** A verifikat's lines on the fond accounts and 881x, debit positive. `number` is its series and number. */
-  function verifikat(id: string, date: string, number: string, balances: Record<string, number>, reversesId: string | null = null) {
+  function verifikat(id: string, date: string, number: string, balances: Record<string, number>, reversesId: string | null = null, sourceType = 'manual') {
     return Object.entries(balances).map(([account_number, balance]) => ({
       account_number,
       debit_amount: Math.max(0, balance),
@@ -34,6 +34,7 @@ describe('loadFondMoves', () => {
         voucher_series: number[0],
         voucher_number: Number(number.slice(1)),
         reverses_id: reversesId,
+        source_type: sourceType,
       },
     }))
   }
@@ -52,8 +53,20 @@ describe('loadFondMoves', () => {
   it.each([
     ['on a later day', '2026-06-30', '2026-12-31'],
     ['on the same day', '2026-12-31', '2026-12-31'],
-  ])('reads a move when the återföring from the new account came after it, %s', async (_name, moved, back) => {
-    const found = await load(held2021, verifikat('return', back, 'A8', returned), verifikat('move', moved, 'A7', move))
+    // The app books its own bokslut in a series of its own.
+    ['on the same day in another series', '2026-12-31', '2026-12-31', 'I1'],
+  ])('reads a move when the återföring from the new account came after it, %s', async (_name, moved, back, number = 'A8') => {
+    const found = await load(held2021, verifikat('return', back, number, returned), verifikat('move', moved, 'A7', move))
+    expect(found).toEqual([{ from: '2121', to: '2120', amount: 60_000 }])
+  })
+
+  it('reads it beside the verifikat of the ingående balans', async () => {
+    const found = await load(
+      held2021,
+      verifikat('ib', '2026-01-01', 'A1', { '2121': -60_000 }, null, 'opening_balance'),
+      verifikat('move', '2026-06-30', 'A7', move),
+      verifikat('return', '2026-12-31', 'A8', returned),
+    )
     expect(found).toEqual([{ from: '2121', to: '2120', amount: 60_000 }])
   })
 
@@ -62,8 +75,7 @@ describe('loadFondMoves', () => {
     const found = await load(
       rows,
       verifikat('part', '2026-03-31', 'A1', { '2121': 40_000, '8819': -40_000 }),
-      verifikat('avsattning', '2026-04-30', 'A2', { '2121': -10_000, '8811': 10_000 }),
-      verifikat('move', '2026-06-30', 'A3', { '2121': 70_000, '2120': -70_000 }),
+      verifikat('move', '2026-06-30', 'A3', { '2121': 60_000, '2120': -60_000 }),
     )
     expect(found).toEqual([{ from: '2121', to: '2120', amount: 60_000 }])
   })
@@ -89,7 +101,8 @@ describe('loadFondMoves', () => {
       ['a renewal on this year\'s fond', [verifikat('renewal', '2026-12-31', 'A1', { '2120': 60_000, '2126': -60_000 })]],
       ['an återföring and an avsättning in one verifikat', [verifikat('both', '2026-06-30', 'A1', { '2120': 60_000, '8819': -60_000, '8811': 80_000, '2125': -80_000 })]],
       ['an återföring on the wrong fond put right', [verifikat('wrong', '2026-06-30', 'A1', wrongFond), verifikat('right', '2026-07-31', 'A2', putRight)]],
-      ['the same on one day in two series, which have no order', [verifikat('wrong', '2026-12-31', 'B5', wrongFond), verifikat('right', '2026-12-31', 'A9', putRight)]],
+      ['an avsättning on the wrong fond moved on', [verifikat('avsattning', '2026-06-29', 'A1', { '8811': 80_000, '2120': -80_000 }), verifikat('on', '2026-06-30', 'A2', { '2120': 80_000, '2125': -80_000 })]],
+      ['a move undone beside an avsättning', [verifikat('move', '2026-06-30', 'A1', putRight), verifikat('undone', '2026-07-31', 'A2', { '2121': 60_000, '2120': -60_000, '8811': 80_000, '2126': -80_000 })]],
       ['a verifikat with several fonder', [verifikat('mixed', '2026-06-30', 'A1', { '2120': 60_000, '2121': 60_000, '8819': -60_000, '2122': -60_000 })]],
       ['a move beside an avsättning', [verifikat('mixed', '2026-06-30', 'A1', { '2120': 60_000, '2130': -60_000, '8811': 80_000, '2125': -80_000 })]],
     ])('%s', async (_name, lines) => {

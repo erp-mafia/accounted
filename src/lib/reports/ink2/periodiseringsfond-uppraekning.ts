@@ -35,8 +35,10 @@ import type { FondMove } from './periodiseringsfond-moves'
  *     between two readings that give different rates (see taxYearStartFor).
  *   - Part of the fall can be a fond moved to another fond account
  *     (movedBetweenFonder), and the two readings give different amounts.
- *   - A verifikat moved a fond to another year's account before the
- *     återföring (loadFondMoves), and the two accounts give different amounts.
+ *
+ * A fond that a verifikat moved to another year's account and that was then
+ * återförd (loadFondMoves) is counted by its old account, with a warning when
+ * the new one gives another amount.
  *
  * A missing figure the declaration says must be entered by hand is better
  * than a wrong one in a tax return.
@@ -267,22 +269,23 @@ export function computePeriodiseringsfondUppraekning(
   if (onNew.moves.length === 0 || byBalances.reversed === 0 || byBalances.rows.length === 0) return byBalances
 
   // The percentage follows the beskattningsår the avdrag was made for. The
-  // company moved the fond, so the old account may name the wrong one.
+  // company moved the fond, so the old account may name the wrong one. That is
+  // the company's to answer: the amount stays, and the warning says what the
+  // new account gives.
   const byNewAccounts = uppraekningOfReturned({ ...input, funds: onNew.funds }, sumOre(onNew.funds.map(fell)))
   if (isSettled(byNewAccounts) && byNewAccounts.amount === byBalances.amount) return byBalances
 
   const seen = onNew.moves
     .map(({ from, to, amount }) => `${truncateToWholeKronor(amount)} kr från konto ${from} till konto ${to}`)
     .join(' och ')
-  const amounts = isSettled(byNewAccounts)
-    ? `: ${byBalances.amount} kr efter det gamla kontot och ${byNewAccounts.amount} kr efter det nya`
-    : ''
+  const other = isSettled(byNewAccounts)
+    ? `ett annat belopp, ${byNewAccounts.amount} kr`
+    : 'ett annat svar, som inte går att räkna ut av bokföringen'
   return {
-    amount: 0,
-    reversed: byBalances.reversed,
-    rows: [],
+    ...byBalances,
     warnings: [
-      `Periodiseringsfonder på ${byBalances.reversed} kr har återförts i år, och under året flyttades ${seen}. Uppräkningen beror på vilket beskattningsår avsättningen gjordes för, och kontona ger olika svar${amounts}. ${LEFT_OUT}`,
+      ...byBalances.warnings,
+      `Under året flyttades ${seen}, och periodiseringsfonder återfördes. Uppräkningen i punkt 4.6d beror på vilket beskattningsår avsättningen gjordes för. Den är räknad efter det gamla kontot: ${byBalances.amount} kr. Det nya kontot ger ${other}. Kontrollera vilket år som är rätt. Är det nya kontot rätt gäller inte beloppet i SRU-filen. ${fileInEtjanstInstead('rätt belopp i punkt 4.6d')}`,
     ],
   }
 }

@@ -121,7 +121,7 @@ describe('bokslutsdispositioner: the booked amount is the previewed amount', () 
     expect(fondUppraekning(moved).amount).toBe(0)
   })
 
-  it('leaves the uppräkning to the user when the fond proposed as återförd was moved this year', () => {
+  it('says that a fond proposed as återförd can have another uppräkning when it was moved this year', () => {
     // Set aside for 2020, booked on 2121, moved to 2120 and proposed as återförd from there.
     const returned = new Map([['2120', 60_000]])
     const moved = stateWith({
@@ -133,6 +133,6 @@ describe('bokslutsdispositioner: the booked amount is the previewed amount', () 
     })
     const uppraekning = fondUppraekning(moved, returned)
     expect(uppraekning.amount).toBe(0)
-    expect(uppraekning.warnings).toEqual([expect.stringContaining('0 kr efter det gamla kontot och 2400 kr efter det nya')])
+    expect(uppraekning.warnings).toEqual([expect.stringContaining('Det nya kontot ger ett annat belopp, 2400 kr.')])
   })
 })

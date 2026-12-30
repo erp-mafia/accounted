@@ -268,28 +268,27 @@ describe('movedBetweenFonder: a fond that changed account is not declared as åt
     const move = { from: '2121', to: '2120', amount: 100_000 }
 
     it.each([
-      ['to the 2020 account', toOlder, [move], '0 kr efter det gamla kontot och 4000 kr efter det nya'],
+      ['to the 2020 account', toOlder, [move], 0, 4_000],
       [
         'to the 2021 account',
         [fromOlder, { accountNumber: '2121', opening: 0, closing: 0 }],
         [{ from: '2120', to: '2121', amount: 100_000 }],
-        '4000 kr efter det gamla kontot och 0 kr efter det nya',
+        4_000, 0,
       ],
       // The bokslut leaves out an account that is empty at both ends.
-      ['to an account the caller did not list', [toOlder[0]], [move], '0 kr efter det gamla kontot och 4000 kr efter det nya'],
-    ])('leaves 4.6d to the user for a fond moved %s', (_name, funds, moves, amounts) => {
+      ['to an account the caller did not list', [toOlder[0]], [move], 0, 4_000],
+    ])('keeps the amount of the old account and says what the new one gives, for a fond moved %s', (_name, funds, moves, old, other) => {
       const computed = compute(funds, returned, moves)
-      expect(computed.amount).toBe(0)
-      expect(computed.reversed).toBe(100_000)
-      expect(computed.warnings).toEqual([expect.stringContaining(amounts)])
+      expect(computed).toMatchObject({ ...compute(funds, returned), warnings: expect.anything() })
+      expect(computed.amount).toBe(old)
+      expect(computed.warnings).toEqual([expect.stringContaining(`det gamla kontot: ${old} kr. Det nya kontot ger ett annat belopp, ${other} kr.`)])
       expect(computed.warnings[0]).toContain(`100000 kr från konto ${moves[0].from} till konto ${moves[0].to}`)
-      expect(computed.warnings[0]).toContain('SRU-filen saknar punkt 4.6d')
     })
 
-    it('leaves it to the user when only a part is återförd', () => {
+    it('says it also when only a part is återförd', () => {
       const part = compute([{ ...toOlder[0] }, { ...toOlder[1], closing: 40_000 }], [result('8819', -60_000)], [move])
       expect(part.amount).toBe(0)
-      expect(part.warnings).toEqual([expect.stringContaining('0 kr efter det gamla kontot och 2400 kr efter det nya')])
+      expect(part.warnings).toEqual([expect.stringContaining('det gamla kontot: 0 kr. Det nya kontot ger ett annat belopp, 2400 kr.')])
     })
 
     it('settles 4.6d when both accounts give the same', () => {

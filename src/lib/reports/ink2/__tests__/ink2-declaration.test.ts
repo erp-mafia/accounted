@@ -1997,7 +1997,7 @@ describe('generateINK2Declaration: uppräkning on återförda periodiseringsfond
     expect(plain(result.warnings)).toContainEqual(expect.stringContaining('har minskat med 60000 kr'))
   })
 
-  it('leaves 4.6d to the user for a fond moved this year and återförd from its new account', async () => {
+  it('says that a fond moved this year and återförd from its new account can have another uppräkning', async () => {
     // Set aside for 2020 but booked on 2121: moved to 2120, then återförd over 8819.
     const returned = [
       { ...row('2121', 'Periodiseringsfond 2021', 0), opening_credit: 60_000, period_debit: 60_000 },
@@ -2017,7 +2017,7 @@ describe('generateINK2Declaration: uppräkning on återförda periodiseringsfond
 
     expect(result.ink2s['7673']).toBe(0)
     expect(plain(result.warnings)).toContainEqual(
-      expect.stringMatching(/60000 kr från konto 2121 till konto 2120.*0 kr efter det gamla kontot och 2400 kr efter det nya.*SRU-filen saknar punkt 4\.6d/),
+      expect.stringMatching(/60000 kr från konto 2121 till konto 2120.*det gamla kontot: 0 kr\. Det nya kontot ger ett annat belopp, 2400 kr\./),
     )
   })
 
