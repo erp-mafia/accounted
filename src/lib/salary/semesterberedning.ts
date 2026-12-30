@@ -55,6 +55,7 @@
  * (company_id, vacation_year_start) makes replays a clean conflict.
  */
 
+import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre, sumOre } from '@/lib/money'
 import { dailyDivisor, degreeAdjustedMonthlySalary } from './work-schedule'
@@ -665,64 +666,44 @@ export async function commitVacationYearClose(
     adjustmentPeriodId = (period as { id: string }).id
   }
 
-  // 1. Closure row: the UNIQUE constraint is the replay anchor.
-  const { data: closure, error: closureErr } = await supabase
-    .from('vacation_year_closures')
-    .insert({
-      company_id: companyId,
-      vacation_year_start: closingYearStart,
-      closed_by: userId,
-      report: report as unknown as Record<string, unknown>,
-    })
-    .select('id')
-    .single()
-  if (closureErr) {
-    if (closureErr.code === '23505') {
+  // 1. The register: the closure row (its UNIQUE constraint is the replay
+  //    anchor), the year's balances closed, and the next year's rows with
+  //    entitlement, rolled saved days and forced payouts. One transaction: a
+  //    closure without the other two could never be closed again to write them.
+  //    taken_days starts at 0 there and is recomputed by the sync below.
+  const closureId = randomUUID()
+  const { error: closeError } = await supabase.rpc('close_vacation_year', {
+    p_closure_id: closureId,
+    p_company_id: companyId,
+    p_vacation_year_start: closingYearStart,
+    p_next_year_start: report.next_year_start,
+    p_user_id: userId,
+    p_report: report as unknown as Record<string, unknown>,
+    p_next_balances: report.rows.map((row) => ({
+      employee_id: row.employee_id,
+      entitled_days: row.next_year_entitled,
+      saved_days: row.saved_days_after,
+      forced_payout_days: row.expiring_days,
+    })),
+  })
+  if (closeError) {
+    if (closeError.code === '23505') {
       return {
         ok: false,
         code: 'VACATION_YEAR_ALREADY_CLOSED',
         details: { vacation_year_start: closingYearStart },
       }
     }
-    return { ok: false, code: 'INTERNAL_ERROR', details: { message: closureErr.message } }
-  }
-  const closureId = (closure as { id: string }).id
-
-  // 2. Close the year's ledger rows.
-  const { error: closeErr } = await supabase
-    .from('employee_vacation_balances')
-    .update({ status: 'closed' })
-    .eq('company_id', companyId)
-    .eq('vacation_year_start', closingYearStart)
-  if (closeErr) {
-    return { ok: false, code: 'INTERNAL_ERROR', details: { message: closeErr.message } }
-  }
-
-  // 3. Next-year rows: entitlement + rolled saved days + forced payouts.
-  //    Upsert MERGES over any lazy-seeded row; taken_days is recomputed by
-  //    the sync below, so seeding it 0 here is safe.
-  const nextRows = report.rows.map((row) => ({
-    company_id: companyId,
-    employee_id: row.employee_id,
-    vacation_year_start: report.next_year_start,
-    entitled_days: row.next_year_entitled,
-    accrued_days: 0,
-    taken_days: 0,
-    saved_days: row.saved_days_after,
-    forced_payout_days: row.expiring_days,
-    status: 'open',
-    // Unpaid days lapse, förskott was a cutover-only grant, and the new
-    // year's saved seed starts unconsumed.
-    unpaid_days: 0,
-    advance_days: 0,
-    saved_days_taken: {},
-  }))
-  if (nextRows.length > 0) {
-    const { error: nextErr } = await supabase
-      .from('employee_vacation_balances')
-      .upsert(nextRows, { onConflict: 'company_id,employee_id,vacation_year_start' })
-    if (nextErr) {
-      return { ok: false, code: 'INTERNAL_ERROR', details: { message: nextErr.message } }
+    // The answer can be lost after the close landed. Taken as a failure, the
+    // next attempt meets a closed year and the adjustment below is never booked.
+    const { data: landed, error: landedError } = await supabase
+      .from('vacation_year_closures')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('id', closureId)
+      .maybeSingle()
+    if (landedError || !landed) {
+      return { ok: false, code: 'INTERNAL_ERROR', details: { message: closeError.message } }
     }
   }
 
@@ -734,7 +715,7 @@ export async function commitVacationYearClose(
     report.rows.map((r) => r.employee_id),
   )
 
-  // 4. Drift adjustment verifikation (7090/7290 vs 2920 + 7519/2940).
+  // 2. Drift adjustment verifikation (7090/7290 vs 2920 + 7519/2940).
   let adjustmentEntryId: string | null = null
   if (adjustmentPeriodId) {
     const fiscalPeriodId = adjustmentPeriodId
