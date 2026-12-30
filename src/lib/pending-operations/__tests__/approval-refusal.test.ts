@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { leavesAccountsOutMessage } from '@/lib/import/opening-balance/existing'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { closedByRefusalReason, personRefusalText, readApprovalRefusal, refusalForPerson, stripAgentWording } from '../approval-refusal'
+import { closedByRefusalReason, halfDoneOutcome, personRefusalText, readApprovalRefusal, refusalForPerson, stripAgentWording } from '../approval-refusal'
 
 describe('stripAgentWording', () => {
   it('drops a tool name in brackets and keeps its sentence', () => {
@@ -103,5 +103,32 @@ describe('closedByRefusalReason', () => {
     expect(closedByRefusalReason({ status: 'rejected', rejection_category: 'expired', result_data: { auto_rejected: true, reason: 'expired' } })).toBeNull()
     expect(closedByRefusalReason({ status: 'rejected', rejection_category: 'failed', result_data: { error: 'duplicate key value violates unique constraint', threw: true } })).toBeNull()
     expect(closedByRefusalReason({ status: 'committed', rejection_category: null, result_data: {} })).toBeNull()
+  })
+})
+
+describe('halfDoneOutcome', () => {
+  it('gives the reason the person got and the verifikat that were posted, by no internal name', () => {
+    expect(
+      halfDoneOutcome({
+        status: 'failed_partial',
+        result_data: {
+          error: 'Redan bokfört: A12, A13. Det ska inte bokföras igen.',
+          posted_ids: {
+            depreciation_a1: 'je-1',
+            depreciation_a2: 'je-2',
+            journal_entry_id: 'je-2',
+            original_journal_entry_id: 'je-0',
+            document_id: 'doc-1',
+          },
+        },
+      }),
+    ).toEqual({ reason: 'Redan bokfört: A12, A13. Det ska inte bokföras igen.', postedEntryIds: ['je-1', 'je-2'] })
+  })
+
+  it('leaves out a reason written for an agent, and says nothing of another outcome', () => {
+    const stored = { error: 'The sale is booked, but the match stopped after it', posted_ids: { journal_entry_id: 'je-1' } }
+    expect(halfDoneOutcome({ status: 'failed_partial', result_data: stored })).toEqual({ reason: null, postedEntryIds: ['je-1'] })
+    expect(halfDoneOutcome({ status: 'rejected', result_data: stored })).toEqual({ reason: null, postedEntryIds: [] })
+    expect(halfDoneOutcome({ status: 'failed_partial', result_data: null })).toEqual({ reason: null, postedEntryIds: [] })
   })
 })

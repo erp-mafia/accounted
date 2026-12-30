@@ -34,7 +34,8 @@ import type { CategorizeInput } from './categorize-core'
  * the row is not dated in a filed period, the booking would post nothing or
  * be refused anyway (the booking itself then says why), or its lines move no
  * ruta of the filed period. A check that cannot be made is null too, logged:
- * it never stops a booking.
+ * it never stops a booking a person or an integration asked for. The
+ * autopilot asks with filedPeriodOfCategorize.
  *
  * `options` are the booking's own (the dry run must build the lines the
  * booking will post), plus what the text speaks of: a bank row by default.
@@ -47,24 +48,9 @@ export async function filedPeriodCategorizeWarning(
   booking: CategorizeInput,
   options: CategorizeBookingLinesOptions & { subject?: FiledPeriodWarningSubject },
 ): Promise<VoucherWarning | null> {
-  const { subject = 'bank_row', ...bookingOptions } = options
   try {
-    const { data: row, error } = await supabase
-      .from('transactions')
-      .select('date')
-      .eq('id', transactionId)
-      .eq('company_id', companyId)
-      .maybeSingle()
-    if (error) throw new Error(error.message)
-    const date = (row as { date?: unknown } | null)?.date
-    if (typeof date !== 'string') return null
-
-    const filed = await filedVatPeriodsOfDates(supabase, companyId, [date])
-    if (!filed.has(date)) return null
-
-    const lines = await categorizeBookingLines(supabase, userId, companyId, transactionId, booking, bookingOptions)
-    if (!lines) return null
-    return await filedPeriodVoucherWarning(supabase, companyId, { entry_date: date, lines }, subject)
+    const asked = await filedPeriodOfCategorize(supabase, userId, companyId, transactionId, booking, options)
+    return asked === 'no_lines' ? null : asked
   } catch (err) {
     options.log.warn('filed VAT period check failed before a category booking (continuing)', {
       transactionId,
@@ -72,6 +58,38 @@ export async function filedPeriodCategorizeWarning(
     })
     return null
   }
+}
+
+/**
+ * The same warning, for a caller that must not book when it cannot be read: a
+ * failed check throws, and a row dated in a filed period whose dry run gives
+ * no lines (refused, or nothing to post) is 'no_lines', not a no.
+ */
+export async function filedPeriodOfCategorize(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  transactionId: string,
+  booking: CategorizeInput,
+  options: CategorizeBookingLinesOptions & { subject?: FiledPeriodWarningSubject },
+): Promise<VoucherWarning | 'no_lines' | null> {
+  const { subject = 'bank_row', ...bookingOptions } = options
+  const { data: row, error } = await supabase
+    .from('transactions')
+    .select('date')
+    .eq('id', transactionId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  const date = (row as { date?: unknown } | null)?.date
+  if (typeof date !== 'string') return null
+
+  const filed = await filedVatPeriodsOfDates(supabase, companyId, [date])
+  if (!filed.has(date)) return null
+
+  const lines = await categorizeBookingLines(supabase, userId, companyId, transactionId, booking, bookingOptions)
+  if (!lines) return 'no_lines'
+  return filedPeriodVoucherWarning(supabase, companyId, { entry_date: date, lines }, subject)
 }
 
 /**

@@ -802,6 +802,16 @@ describe('correctEntry', () => {
     ])
   })
 
+  it('answers a retryable failure when nobody answered the CAS and both could be cancelled', async () => {
+    setupResults()
+    results.splice(8, 1, { data: null, error: { code: '', message: 'TypeError: fetch failed' } })
+
+    await expect(
+      correctEntry(makeClient() as never, 'company-1', 'user-1', 'orig-1', correctedLines),
+    ).rejects.toMatchObject({ code: 'BOOKKEEPING_DATABASE_ERROR', operation: 'mark_original_reversed' })
+    expect(vi.mocked(cancelOrphanedEntry)).toHaveBeenCalledTimes(2)
+  })
+
   it('treats an ambiguous CAS error that did land as a completed correction', async () => {
     setupResults()
     // 8: the CAS reports an error although the UPDATE committed; then the

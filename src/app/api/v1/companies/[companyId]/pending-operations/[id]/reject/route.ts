@@ -136,7 +136,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       selectPendingOperationView(ctx.supabase, options).eq('id', id).eq('company_id', ctx.companyId!).maybeSingle(),
     )
     if (error) return v1ErrorResponse(error, ctx.log, { requestId: ctx.requestId })
-    const view = data ? toPendingOperationView(data as unknown as PendingOperationViewRow) : null
+    const view = data ? toPendingOperationView(data as unknown as PendingOperationViewRow, ctx.scopes) : null
 
     if (outcome.outcome !== 'rejected') {
       // not_pending: resolved before this call. lost_race: an approval

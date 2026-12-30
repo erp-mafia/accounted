@@ -5592,9 +5592,11 @@ export interface WebshopOrder {
    */
   customer_vat_number: string | null
   /**
-   * Shopify, Nyehandel and api: true when the store reported that no line of the order
-   * needs shipping (digital products, services), on the order row and its
-   * refund rows. The country rules then book a sale abroad as services
+   * Shopify, WooCommerce, Nyehandel and api: true when the store reported that no
+   * line of the order needs shipping (digital products, services), on the
+   * order row and its refund rows; a refund of a booked order keeps the
+   * answer the order was booked with. WooCommerce reports it of downloadable
+   * products only. The country rules then book a sale abroad as services
    * (country-routing.ts). False when a line ships, when that is not known,
    * and for every other platform.
    */

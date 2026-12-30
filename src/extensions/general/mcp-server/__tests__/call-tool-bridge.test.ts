@@ -938,6 +938,31 @@ describe('dispatcher injects __keyScopes into gnubok_link_document_to_voucher', 
   })
 })
 
+// The payroll tools that write over registered days answer what those days
+// hold only to a key with payroll:read (lib/salary/overwritten-days.ts).
+// Without the scopes they take the caller for the in-app chat, so a key that
+// writes and does not read must arrive as one, called directly or through the
+// bridge.
+describe('dispatcher injects __keyScopes into the payroll tools that write over registered days', () => {
+  it.each(['gnubok_set_worked_days', 'gnubok_register_absence', 'gnubok_decide_absence_request', 'gnubok_decide_worked_hours_report'])('%s', async (name) => {
+    const key = { userId: 'user-1', companyId: '11111111-1111-4111-8111-111111111111', scopes: ['payroll:write'], apiKeyId: 'key-1', apiKeyName: 'Payroll writer', mode: 'live' }
+    const tool = tools.find((t) => t.name === name)!
+    const spy = vi.spyOn(tool, 'execute').mockResolvedValue({ stubbed: true })
+    try {
+      const required = Object.fromEntries(((tool.inputSchema as { required?: string[] }).required ?? []).map((field) => [field, '2026-03-02']))
+      // The bridge carries only what tools/list leaves out.
+      const calls = [mcpToolCall(name, required), ...(isDefaultCatalogTool(tool) ? [] : [mcpToolCall('gnubok_stage_tool', { tool: name, arguments: required })])]
+      for (const call of calls) {
+        vi.mocked(validateApiKey).mockResolvedValueOnce(key as never)
+        await handleMcpRequest(call)
+      }
+      expect(spy.mock.calls.map(([args]) => (args as Record<string, unknown>).__keyScopes)).toEqual(calls.map(() => ['payroll:write']))
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
 // tools/list advertises company_id on the bridge itself, so agents send it
 // next to `tool`. It used to be dropped there and the inner tool ran on the
 // key's default company (feedback seq 561118, 694132): another company's data,

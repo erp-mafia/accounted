@@ -4,14 +4,14 @@
  * is not asked of a payment, a part of the invoice or another document.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { bookedInvoiceWarnings } from '../booked-invoice-warning'
+import { bookedInvoicesOf, bookedInvoiceWarnings } from '../booked-invoice-warning'
 import { bookingLines, database, paymentLines, purchaseLines, verifikat, type Row } from './booked-tables'
 
 const COMPANY = 'co-1'
 const log = { warn: vi.fn() }
 
 /** An invented invoice of 1 250 kr, as an inbox item. */
-function item(id: string, overrides: Row = {}, read: { kind?: string; name?: string | null; invoice?: Row; totals?: Row } = {}): Row {
+function item(id: string, overrides: Row = {}, read: { kind?: string | null; name?: string | null; invoice?: Row; totals?: Row } = {}): Row {
   return {
     id,
     kind_hint: null,
@@ -27,7 +27,7 @@ function item(id: string, overrides: Row = {}, read: { kind?: string; name?: str
     routed_to_arkiv_at: null,
     document_hold: null,
     extracted_data: {
-      documentKind: read.kind ?? 'supplier_invoice',
+      documentKind: read.kind === undefined ? 'supplier_invoice' : read.kind,
       supplier: { name: read.name === undefined ? 'Exempel AB' : read.name },
       invoice: { invoiceNumber: '1042', invoiceDate: '2026-11-01', currency: 'SEK', ...read.invoice },
       totals: { total: 1250, ...read.totals },
@@ -68,6 +68,11 @@ describe('bookedInvoiceWarnings: names where the invoice is booked', () => {
     const receipt = { kind: 'receipt' }
     const numbered = database({ invoice_inbox_items: [item('new', {}, receipt), booked({}, receipt)], journal_entries: [A123] })
     expect((await ask(numbered))[0]?.message_sv).toContain('Kvittonummer 1042 från Exempel AB är redan bokfört på verifikat A123.')
+
+    // Read before documents had a type: nothing says it is a receipt.
+    const untyped = { kind: null }
+    const old = database({ invoice_inbox_items: [item('new', {}, untyped), booked({}, untyped)], journal_entries: [A123] })
+    expect((await ask(old))[0]?.message_sv).toContain('Fakturanummer 1042 från Exempel AB är redan bokfört på verifikat A123.')
 
     const noNumber = { kind: 'receipt', invoice: { invoiceNumber: null } }
     const bySubject = database({
@@ -377,6 +382,38 @@ describe('bookedInvoiceWarnings: at a door', () => {
       db.setTable(failing, { data: null, error: { message: 'boom' } })
       expect(await ask(db, { transactionIds: ['tx-1'] })).toEqual([])
       expect(log.warn).toHaveBeenCalledTimes(1)
+      // A caller that must not book on an unread answer gets the failure.
+      await expect(bookedInvoicesOf(db.supabase, COMPANY, { inboxItemId: 'new', transactionIds: ['tx-1'], lines: purchaseLines(1250) })).rejects.toThrow('boom')
     }
+  })
+
+  it('takes no copy for unbooked when the verifikat of its bank row cannot be read', async () => {
+    const onItsRow = {
+      'by its row alone': booked({ created_journal_entry_id: null, matched_transaction_id: 'tx-9' }),
+      'by its row again after a storno': booked({ created_journal_entry_id: 'je-reversed', matched_transaction_id: 'tx-9' }),
+    }
+    for (const [how, copy] of Object.entries(onItsRow)) {
+      const db = database({
+        invoice_inbox_items: [item('new'), copy],
+        transactions: [{ id: 'tx-9', journal_entry_id: null }],
+        transaction_voucher_links: [{ transaction_id: 'tx-9', journal_entry_id: 'je-1' }],
+        journal_entries: [A123],
+      })
+      const asked = { inboxItemId: 'new', lines: purchaseLines(1250) }
+      expect(await bookedInvoicesOf(db.supabase, COMPANY, asked), how).toHaveLength(1)
+      db.setTable('transaction_voucher_links', { data: null, error: { message: 'boom' } })
+      await expect(bookedInvoicesOf(db.supabase, COMPANY, asked), how).rejects.toThrow('boom')
+    }
+  })
+
+  it('still names the copy it could read to a person, when the bank row of another item cannot be read', async () => {
+    const db = database({
+      invoice_inbox_items: [item('new'), booked(), item('other', { matched_transaction_id: 'tx-9' }, { name: 'Annat AB', invoice: { invoiceNumber: '77' } })],
+      transactions: [{ id: 'tx-9', journal_entry_id: null }],
+      journal_entries: [A123],
+    })
+    db.setTable('transaction_voucher_links', { data: null, error: { message: 'boom' } })
+    expect((await ask(db))[0]?.details.voucher).toBe('A123')
+    await expect(bookedInvoicesOf(db.supabase, COMPANY, { inboxItemId: 'new', lines: purchaseLines(1250) })).rejects.toThrow('boom')
   })
 })

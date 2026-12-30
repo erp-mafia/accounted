@@ -476,6 +476,30 @@ describe('mapOrderToWebshopRow', () => {
     expect(mixed.customer_country).toBe('DE')
   })
 
+  it('stores that nothing ships on an order of digital products only, on its refund too', () => {
+    const digital = {
+      needs_processing: false,
+      shipping_lines: [],
+      billing: { first_name: 'A', country: 'DE' },
+      line_items: [{ id: 1, name: 'E-bok', quantity: 1, total: '100.00', total_tax: '0.00', taxes: [], sku: '' }],
+    }
+    const shipsNothing = (overrides: Partial<WooOrder>) =>
+      mapOrderToWebshopRow(connection, 's', makeOrder({ ...digital, ...overrides }))[0].ships_nothing
+    expect(shipsNothing({})).toBe(true)
+    expect(mapRefundToWebshopRow(connection, 's', makeOrder(digital), {
+      id: 80, amount: '10.00', reason: '', date_created_gmt: '2026-08-03T10:00:00',
+    })[0].ships_nothing).toBe(true)
+
+    // A line that is not a virtual, downloadable product, or a store that does not say (before WooCommerce 6.6).
+    expect(shipsNothing({ needs_processing: true })).toBe(false)
+    expect(shipsNothing({ needs_processing: undefined })).toBe(false)
+    // A plugin that completes every order by itself says the same of goods, which have a shipping line.
+    expect(shipsNothing({ shipping_lines: [{ method_id: 'free_shipping', total: '0.00', total_tax: '0.00' }] })).toBe(false)
+    // Older WooCommerce skips a deleted product (sku null) when it answers, and says the same of an order of fees only.
+    expect(shipsNothing({ line_items: [...digital.line_items, { ...digital.line_items[0], id: 2, sku: null }] })).toBe(false)
+    expect(shipsNothing({ line_items: [], fee_lines: [{ name: 'Avgift', total: '100.00', total_tax: '0.00' }] })).toBe(false)
+  })
+
   it('gives a refund row its order\'s country and reading', () => {
     const [refundRow] = mapRefundToWebshopRow(
       connection,

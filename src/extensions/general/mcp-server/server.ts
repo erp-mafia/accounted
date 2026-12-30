@@ -166,6 +166,7 @@ import {
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
+import { overwrittenAbsenceFor, storedPreviewFor } from '@/lib/salary/overwritten-days'
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { UnusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
@@ -6400,7 +6401,8 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   'gnubok_load_skill',
   // Its already-explained refusal names the link tool this key can call.
   'gnubok_match_batch_allocate',
-  // Says whether this key can approve, so the widget can hide its buttons.
+  // Says whether this key can approve, so the widget can hide its buttons, and
+  // what a payroll proposal writes over only with payroll:read (storedPreviewFor).
   'gnubok_list_pending_operations',
   // Names employees and their pay only for a key with payroll:read.
   'gnubok_propose_accruals',
@@ -6424,6 +6426,12 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // Names an unmatched underlag by its file name only for a key with
   // documents:read.
   'gnubok_connect_migration',
+  // Answer what the registered days they write over hold, and what the
+  // employee wrote, only to a key with payroll:read (readsPayrollCalendar).
+  'gnubok_set_worked_days',
+  'gnubok_register_absence',
+  'gnubok_decide_absence_request',
+  'gnubok_decide_worked_hours_report',
 ])
 
 /** May this call name documents by their file name? As mayNameBankRows for the in-app chat. */
@@ -21679,7 +21687,11 @@ export const tools: McpTool[] = [
       // ordering, and none of them could be approved (feedback seq 299742).
       // A caller-supplied exchange_rate_override is trusted verbatim, same as
       // the v1 route and the web form.
+      // A rate standing in for a day that has none of its own yet is shown but
+      // not kept: the approval books the rate it is given, and may come once
+      // the day has one.
       let exchangeRate: number | null = null
+      let rateStandsInFrom: string | null = null
       let exchangeRateSource: 'riksbanken' | 'supplied' | 'not_applicable' | 'lookup_failed' =
         currency === 'SEK' ? 'not_applicable' : 'lookup_failed'
       const rateOverride = args.exchange_rate_override
@@ -21701,6 +21713,7 @@ export const tools: McpTool[] = [
         if (fx.ok && fx.rate.exchangeRate !== null) {
           exchangeRate = fx.rate.exchangeRate
           exchangeRateSource = fx.rate.source === 'supplied' ? 'supplied' : 'riksbanken'
+          if (fx.rate.provisional) rateStandsInFrom = fx.rate.exchangeRateDate
         } else if (typeof rateOverride === 'number') {
           throw badArgument('exchange_rate_override', `exchange_rate_override ${rateOverride} was refused as implausible; check the rate on the invoice`)
         }
@@ -22341,7 +22354,7 @@ export const tools: McpTool[] = [
         due_date: dueDate,
         ...(deliveryDate ? { delivery_date: deliveryDate } : {}),
         currency,
-        exchange_rate: exchangeRate,
+        exchange_rate: rateStandsInFrom ? null : exchangeRate,
         vat_treatment: vatTreatment,
         ...(reverseChargeKind.kind ? { reverse_charge_kind: reverseChargeKind.kind } : {}),
         ...(registration?.header ?? {}),
@@ -22388,11 +22401,12 @@ export const tools: McpTool[] = [
       // posts the registration: under kontantmetoden or a deferred booking the
       // pair is booked with the payment or the later booking. The base is
       // taken over the lines as the approval stores them, each rounded to öre
-      // (convertLineTotal). Without a rate there is no SEK base yet: the
-      // approval fetches the rate again and books the pair at that rate.
+      // (convertLineTotal). Without a rate staged there is no SEK base yet:
+      // the approval fetches the rate and books the pair at that rate.
       const slpFlagged = bookingMoment === 'issue'
         && lineItems.some((li) => li.apply_slp === true && isSlpPensionAccount(li.account_number))
-      const slpBase = slpFlagged && exchangeRateSource !== 'lookup_failed'
+      const rateReadAtApproval = exchangeRateSource === 'lookup_failed' || rateStandsInFrom !== null
+      const slpBase = slpFlagged && !rateReadAtApproval
         ? slpBaseSek(lineItems.map((li) => ({ ...li, line_total: roundOre(li.line_total) })), currency, exchangeRate)
         : 0
       const [slpDebit, slpCredit] = generateSlpLines(slpBase)
@@ -22475,7 +22489,13 @@ export const tools: McpTool[] = [
                 `No ${currency}/SEK rate for ${invoiceDate ?? 'the invoice date'} (Riksbanken unreachable or no observation). ` +
                 'Approval fetches the rate again and refuses if there is still none; to fix the rate now, re-stage with exchange_rate_override (SEK per 1 ' + currency + ') taken from the invoice.',
             }
-          : {}),
+          : rateStandsInFrom
+            ? {
+                exchange_rate_hint:
+                  `Riksbanken has no ${currency}/SEK rate for ${invoiceDate} yet: ${exchangeRate} is the rate of ${rateStandsInFrom}. `
+                  + 'Approval reads the rate again and books that one, so the amounts in SEK can differ from these.',
+              }
+            : {}),
         vat_treatment: vatTreatment,
         // The kind the registration books, by the rule every line builder
         // reads (supplierInvoiceReverseChargeKind), on every reverse-charge
@@ -22540,7 +22560,7 @@ export const tools: McpTool[] = [
                 note: `Särskild löneskatt på pensionskostnader: the lines flagged apply_slp (base ${roundOre(slpBase)} SEK) also book ${slpDebit.debit_amount} SEK on approval, debit ${slpDebit.account_number} and credit ${slpCredit.account_number}. The pair nets to zero, so 2440 stays the invoice total.`,
               },
             }
-          : slpFlagged && exchangeRateSource === 'lookup_failed'
+          : slpFlagged && rateReadAtApproval
             ? {
                 slp: {
                   base: null,
@@ -22550,7 +22570,7 @@ export const tools: McpTool[] = [
                   debit_account: SLP_DEBIT_ACCOUNT,
                   credit_account: SLP_CREDIT_ACCOUNT,
                   booked_on_accounts: [SLP_DEBIT_ACCOUNT, SLP_CREDIT_ACCOUNT],
-                  note: `Särskild löneskatt på pensionskostnader: the lines flagged apply_slp also book ${SLP_RATE * 100} % of their SEK value on approval, debit ${SLP_DEBIT_ACCOUNT} and credit ${SLP_CREDIT_ACCOUNT}, at the ${currency}/SEK rate the approval fetches (none was found now). The pair nets to zero, so 2440 stays the invoice total.`,
+                  note: `Särskild löneskatt på pensionskostnader: the lines flagged apply_slp also book ${SLP_RATE * 100} % of their SEK value on approval, debit ${SLP_DEBIT_ACCOUNT} and credit ${SLP_CREDIT_ACCOUNT}, at the ${currency}/SEK rate the approval fetches. The pair nets to zero, so 2440 stays the invoice total.`,
                 },
               }
             : {}),
@@ -25701,7 +25721,7 @@ export const tools: McpTool[] = [
 
       // Preflight in dry-run: verifies the employee and expands the range so
       // the approver sees exactly which days would be written.
-      const { upsertAbsenceRange } = await import('@/lib/salary/absence')
+      const { listAbsenceDays, upsertAbsenceRange } = await import('@/lib/salary/absence')
       const preflight = await upsertAbsenceRange(supabase, {
         companyId,
         employeeId: employee_id,
@@ -25737,6 +25757,9 @@ export const tools: McpTool[] = [
           'Alla dagar är lördag eller söndag, och helger hoppas över.',
         )
       }
+
+      const registered = await listAbsenceDays(supabase, { companyId, employeeId: employee_id, from, to, absenceType: absence_type })
+      if (!registered.ok) throw serviceRefusal('Cannot register absence', registered)
 
       // read-error-ignored: the employee's name only labels the title; it falls back to the employee id
       const { data: emp } = await supabase
@@ -25774,6 +25797,7 @@ export const tools: McpTool[] = [
           to,
           day_count: preflight.data.count,
           hours_per_day: preflight.data.hours_per_day,
+          notes: notes ?? null,
           dates_sample: preflight.data.days.slice(0, 10).map((d) => (d as { absence_date: string }).absence_date),
           // The late days among them and the run that deducts them.
           late_days: preflight.data.days
@@ -25782,6 +25806,12 @@ export const tools: McpTool[] = [
           carried_to_run_id: carried_to_run_id ?? null,
           // Saturdays and Sundays of the range that are not registered.
           ...(skippedWeekend.length > 0 ? { skipped_weekend_dates: skippedWeekend } : {}),
+          // The registered days of the same type that get other hours or lose their note.
+          ...overwrittenAbsenceFor(args.__keyScopes as ApiKeyScope[] | undefined, registered.data, {
+            dates: preflight.data.days.map((d) => d.absence_date),
+            hours: preflight.data.hours_per_day,
+            notes,
+          }),
         },
         actor,
         next: {
@@ -32510,6 +32540,10 @@ export const tools: McpTool[] = [
         const approvedBy = approval ? approverAttribution(approval, approverId ? personNames.get(approverId) : null) : null
         return {
           ...row,
+          // What a payroll proposal writes over: only a key with payroll:read is told what it holds.
+          ...(row.preview_data
+            ? { preview_data: storedPreviewFor(keyScopes, String(row.operation_type), row.preview_data as Record<string, unknown>) }
+            : {}),
           result_data: withoutApprover(row.result_data as Record<string, unknown> | null),
           proposed_by: formatActorAttribution({
             actorType: row.actor_type as string | null,

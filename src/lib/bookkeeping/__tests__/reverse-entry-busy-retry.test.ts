@@ -273,12 +273,23 @@ describe('reverseEntry: a compare-and-set the database refused for another reaso
   it.each([
     ['a request that never got an answer', { code: '', message: 'TypeError: fetch failed' }],
     ["a gateway's page", { message: 'Supabase answered HTTP 504 without JSON: 504 Gateway Time-out' }],
-  ])('keeps "already reversed" for %s: the compare-and-set may have landed', async (_failure, error) => {
+  ])('answers a retryable failure for %s: a storno that could be cancelled proves that nothing was reversed', async (_failure, error) => {
     const { supabase, rpcCalls } = buildSupabase({ compareAndSets: [{ data: null, error }] })
 
-    await expect(undo(supabase)).rejects.toBeInstanceOf(EntryAlreadyReversedError)
+    const failure = await undo(supabase).catch((err: unknown) => err)
 
+    expect(failure).toMatchObject({ code: 'BOOKKEEPING_DATABASE_ERROR', operation: 'mark_original_reversed' })
     expect(rpcCalls('cancel_orphaned_entry')).toHaveLength(1)
+    expect(rpcCalls('release_reversed_entry_transactions')).toEqual([])
+  })
+
+  it('keeps "already reversed" when nobody answered and the storno is refused its cancel: the original points at it', async () => {
+    const { supabase } = buildSupabase({
+      compareAndSets: [{ data: null, error: { code: '', message: 'TypeError: fetch failed' } }],
+      cancels: [{ data: null, error: { code: '55000', message: 'cancel_orphaned_entry: journal entry storno-1 is referenced by another verifikat; use a storno instead' } }],
+    })
+
+    await expect(undo(supabase)).rejects.toBeInstanceOf(EntryAlreadyReversedError)
   })
 })
 

@@ -179,7 +179,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         if (staged) {
           const view = addHandles(
             {
-              ...toPendingOperationView(staged.row),
+              ...toPendingOperationView(staged.row, ctx.scopes),
               ...(staged.periodStatus ? { period_status: staged.periodStatus } : {}),
               staged_because: 'BOOKING_REVIEW_REQUIRED',
             },

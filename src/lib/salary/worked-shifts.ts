@@ -246,10 +246,15 @@ export function shiftsOfDay(day: DayTimes): WorkedShift[] {
   return day.start_time && day.end_time ? [{ start_time: day.start_time, end_time: day.end_time }] : []
 }
 
+/** The day's shifts to the minute, whether their times carry seconds or not. */
+export function shiftsToTheMinute(day: DayTimes): WorkedShift[] {
+  return shiftsOfDay(day).map((shift) => ({ start_time: shift.start_time.slice(0, 5), end_time: shift.end_time.slice(0, 5) }))
+}
+
 /** The day's shifts as a person reads them: '08:00-12:00, 13:00-17:00'; empty when its times are not known. */
 export function shiftsText(day: DayTimes): string {
-  return shiftsOfDay(day)
-    .map((shift) => `${shift.start_time.slice(0, 5)}-${shift.end_time.slice(0, 5)}`)
+  return shiftsToTheMinute(day)
+    .map((shift) => `${shift.start_time}-${shift.end_time}`)
     .join(', ')
 }
 

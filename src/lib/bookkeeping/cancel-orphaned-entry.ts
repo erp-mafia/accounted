@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { cancelOrphanedEntry } from '@/lib/bookkeeping/engine'
-import { EntryAlreadyReversedError, getUnusedVoucherAllocation } from '@/lib/bookkeeping/errors'
+import { BookkeepingDatabaseError, EntryAlreadyReversedError, getUnusedVoucherAllocation } from '@/lib/bookkeeping/errors'
 import { CASH_ACCOUNT_BUSY_RETRY, isCashAccountBusy, waitBeforeBusyRetry } from '@/lib/bookkeeping/cash-account-busy'
 import { voucherStornoBusinessEvent } from '@/lib/bookkeeping/ledger-business-events'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -98,11 +98,12 @@ export async function recordVoucherGapExplanation(
  * A storno refused by the busy bank-account lock (cash-account-busy.ts: its
  * lines insert, or the compare-and-set that marks the original reversed; the
  * engine tries each again itself and, when its waits run out, cancels its
- * own reversal and answers CASH_ACCOUNT_OPERATION_BUSY) changed nothing, so
- * it is tried again while the original still stands: posted, with no posted
- * storno pointing at it. Given up on the first refusal, the verifikat stayed
- * posted beside a bank row that still read as unbooked, and the row was then
- * booked a second time.
+ * own reversal and answers CASH_ACCOUNT_OPERATION_BUSY) changed nothing, nor
+ * did one whose compare-and-set got no answer (mark_original_reversed without
+ * an SQLSTATE), so it is tried again while the original still stands: posted, with
+ * no posted storno pointing at it. Given up on the first refusal, the
+ * verifikat stayed posted beside a bank row that still read as unbooked, and
+ * the row was then booked a second time.
  *
  * Never throws. Answers 'reversed' once the verifikat is out of the books (by
  * this storno, or by another one that came first) and 'stands' otherwise,
@@ -152,7 +153,14 @@ export async function reverseOrphanedJournalEntry(
       })
     }
 
-    const busyRefusal = isCashAccountBusy(reverseError) || reverseError instanceof EntryAlreadyReversedError
+    // Unanswered: no code, or PostgREST without a connection. What Postgres
+    // itself refused is not tried again: each attempt draws a number.
+    const busyRefusal =
+      isCashAccountBusy(reverseError) ||
+      reverseError instanceof EntryAlreadyReversedError ||
+      (reverseError instanceof BookkeepingDatabaseError &&
+        reverseError.operation === 'mark_original_reversed' &&
+        (!reverseError.pgCode || /^PGRST00[0-3]$/.test(reverseError.pgCode)))
     const delayMs = retryDelays[attempt]
     if (busyRefusal && delayMs !== undefined && (await orphanStillStands(supabase, companyId, journalEntryId))) {
       log.warn('storno of orphaned journal entry refused by a busy bank-account lock; retrying', {

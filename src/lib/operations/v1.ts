@@ -352,7 +352,7 @@ async function v1StageResponse(
   // pending_operation_id, as on the pending-operations endpoints.
   const staged202 = addHandles(
     {
-      ...toPendingOperationView(staged.row),
+      ...toPendingOperationView(staged.row, opCtx.keyScopes),
       ...(staged.periodStatus ? { period_status: staged.periodStatus } : {}),
       // The caller's own older proposals for the same bank rows this one replaced (crm#1264).
       ...(staged.supersededOperationIds ? { superseded_operation_ids: staged.supersededOperationIds } : {}),
