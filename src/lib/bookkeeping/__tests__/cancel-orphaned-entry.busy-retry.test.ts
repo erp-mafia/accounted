@@ -57,6 +57,29 @@ describe('reverseOrphanedJournalEntry: busy bank-account lock', () => {
     expect(reverseEntryMock).toHaveBeenCalledTimes(2)
   })
 
+  it('tries again after a compare-and-set nobody answered when nothing reversed it', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { status: 'posted' } })
+    enqueue({ data: [] })
+    reverseEntryMock
+      .mockRejectedValueOnce(new BookkeepingDatabaseError('mark_original_reversed', 'TypeError: fetch failed', ''))
+      .mockResolvedValueOnce({ id: 'storno-1' })
+
+    expect(await run(supabase)).toBe('reversed')
+
+    expect(reverseEntryMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not try again after a refusal with a code of its own', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { status: 'posted' } })
+    reverseEntryMock.mockRejectedValue(new BookkeepingDatabaseError('mark_original_reversed', 'statement timeout', '57014'))
+
+    expect(await run(supabase)).toBe('stands')
+
+    expect(reverseEntryMock).toHaveBeenCalledTimes(1)
+  })
+
   it('stops when the original was in fact reversed meanwhile', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { status: 'reversed' } })
