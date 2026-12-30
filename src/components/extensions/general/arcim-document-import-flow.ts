@@ -130,6 +130,8 @@ export interface ArcimDocumentImportResult {
   refused?: number
   /** What the provider answered about them. */
   refusedAnswers?: RefusedCopyAnswer[]
+  /** Among `failed`: uploads Bokio has no content for (failedApart). Absent from older servers. */
+  empty?: number
   /** Attachments in the provider's whole list (not just this call). */
   total: number
   /** The server stopped at its time budget; continue after nextCursor. */
@@ -219,6 +221,7 @@ export function mergeArcimDocumentImportResults(
     failedSamples: keptFailedSamples([...(accumulated.failedSamples ?? []), ...(next.failedSamples ?? [])]),
     refused: (accumulated.refused ?? 0) + (next.refused ?? 0),
     refusedAnswers: refusedCopyAnswers([...(accumulated.refusedAnswers ?? []), ...(next.refusedAnswers ?? [])]),
+    empty: (accumulated.empty ?? 0) + (next.empty ?? 0),
     total: next.total,
     partial: next.partial,
     nextCursor: next.nextCursor,
@@ -539,6 +542,7 @@ function keptRunTotals(run: DocumentImportRunStatus): ArcimDocumentImportResult 
     failedSamples: run.failedSamples ?? [],
     refused: run.refused ?? 0,
     refusedAnswers: run.refusedAnswers ?? [],
+    empty: run.empty ?? 0,
     total: run.total,
     partial: !run.complete,
     nextCursor: run.complete ? null : run.nextCursor,
@@ -884,27 +888,32 @@ function normalizeDocumentImportResult(
     failedSamples: Array.isArray(result.failedSamples) ? result.failedSamples.filter(isFailedSample) : [],
     refused: result.customerInvoicePdfs?.refused ?? 0,
     refusedAnswers: result.customerInvoicePdfs?.refusedAnswers ?? [],
+    empty: typeof result.empty === 'number' ? result.empty : 0,
   }
 }
 
 /**
- * What `failed` counts, told apart: files a new run can bring, and customer
- * invoices the provider will not hand out as PDF, which no new run brings.
+ * What `failed` counts, told apart: files a new run can bring, and the ones no
+ * new run brings: customer invoices the provider will not hand out as PDF, and
+ * uploads Bokio has no content for.
  * They used to be one number under "Försök igen", so a person was sent to
  * fetch the same invoices again, every one refused again.
  */
-export function failedApart({ failed, failedSamples = [], refused = 0, refusedAnswers = [] }: {
+export function failedApart({ failed, failedSamples = [], refused = 0, refusedAnswers = [], empty = 0 }: {
   failed: number
   failedSamples?: FailedUnderlagSample[]
   refused?: number
   refusedAnswers?: RefusedCopyAnswer[]
+  empty?: number
 }) {
   return {
-    failed: failed - refused,
-    failedSamples: failedSamples.filter((sample) => !sample.refused),
+    failed: failed - refused - empty,
+    failedSamples: failedSamples.filter((sample) => !sample.refused && !sample.empty),
     refused,
     refusedSamples: failedSamples.filter((sample) => sample.refused),
     refusedAnswers,
+    empty,
+    emptySamples: failedSamples.filter((sample) => sample.empty),
   }
 }
 

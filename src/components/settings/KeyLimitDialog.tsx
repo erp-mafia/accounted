@@ -2,6 +2,7 @@
 
 import { useTranslations, useLocale } from 'next-intl'
 import { useEffect, useId, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -17,6 +18,7 @@ import {
 } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import type { ApiKeyRow } from '@/components/settings/useApiKeys'
+import { needsSecondStep, secondStepUrl } from '@/lib/auth/second-step'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatAmountInput, parseAmountInput } from '@/lib/money'
 
@@ -76,6 +78,7 @@ export function KeyLimitDialog({
   const t = useTranslations('settings_api_keys')
   const errorLocale = useLocale() as ErrorLocale
   const { toast } = useToast()
+  const router = useRouter()
   const fieldId = useId()
   const [text, setText] = useState(() => limitInputText(keyLimitOf(keyRow)))
   const [isSaving, setIsSaving] = useState(false)
@@ -103,6 +106,13 @@ export function KeyLimitDialog({
       })
       const json = await res.json().catch(() => null)
       if (!res.ok) {
+        // The code from the authenticator app comes first. The dialog is
+        // closed when they come back, so the sentence goes with them.
+        if (needsSecondStep(json)) {
+          toast({ title: getErrorMessage(json, { locale: errorLocale }) })
+          router.push(secondStepUrl())
+          return
+        }
         // A 404 is the update policy refusing (the key's own company, where
         // it was made, needs an owner or admin, and that can differ from the
         // company that is open) or a key revoked since the list loaded.

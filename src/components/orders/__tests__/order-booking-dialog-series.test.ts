@@ -38,6 +38,10 @@ describe('OrderBookingDialog: the series and Kom ihåg konto', () => {
     )
   })
 
+  it('does not advise Skapa faktura for an order that cannot become an invoice', () => {
+    expect(dialog).toContain('if (resolved.invoiceMode && !isRefund && !orderVatAbroad(order, storeSettings)) {')
+  })
+
   it("saves the account through the helper that reads the store's settings first", () => {
     expect(dialog).toContain('await saveRememberedPaymentAccount(order, paymentAccount)')
     expect(dialog).not.toContain('payment_method_account_map')

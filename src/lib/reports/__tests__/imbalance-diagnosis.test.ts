@@ -127,6 +127,15 @@ describe('findUntransferredResults', () => {
     expect(mockTrialBalance).not.toHaveBeenCalled()
   })
 
+  it('throws when the years cannot be read, instead of finding none', async () => {
+    const q = createQueuedMockSupabase()
+    q.enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(findUntransferredResults(q.supabase as any, 'company-1')).rejects.toThrow('statement timeout')
+    expect(mockTrialBalance).not.toHaveBeenCalled()
+  })
+
   it('counts class 9 with the result, as a source system that closed the year with it did', async () => {
     const q = createQueuedMockSupabase()
     q.enqueue({ data: [PERIODS[0], PERIODS[1]] })

@@ -75,12 +75,66 @@ describe('detectVoucherDuplicates', () => {
       code: 'BANK_MOVEMENT_ALREADY_BOOKED',
       details: { transaction_id: 'tx-1', journal_entry_id: 'je-9', voucher: 'A12', account: '1930', amount: -2000 },
     })
-    // The rows are read booked or not, up to the limit; the anchors decide.
+    // The rows are read booked or not, page by page; the anchors decide.
     expect(findCalls('transactions', 'not')).toEqual([])
-    expect(findCalls('transactions', 'limit')).toEqual([[20]])
+    expect(findCalls('transactions', 'limit')).toEqual([])
+    expect(findCalls('transactions', 'range')).toEqual([[0, 999]])
     expect(findCalls('bank_row_anchors', 'select')).toEqual([['transaction_id, journal_entry_id']])
     expect(findCalls('bank_row_anchors', 'in')).toEqual([['transaction_id', ['tx-1']]])
     expect(findCalls('journal_entries', 'eq')).toContainEqual(['id', 'je-9'])
+  })
+
+  it('finds the booked row among many of the same amount, wherever it comes', async () => {
+    const rows = Array.from({ length: 250 }, (_, i) => ({ id: `tx-${i}`, date: '2026-08-28' }))
+    enqueue({ data: [] }) // same-day vouchers
+    enqueue({ data: [{ id: 'ca-1', ledger_account: '1930' }] }) // cash accounts
+    enqueue({ data: rows })
+    enqueue({ data: [] }) // rows 0 to 99: none booked
+    enqueue({ data: [{ transaction_id: 'tx-170', journal_entry_id: 'je-9' }] }) // rows 100 to 199
+    enqueue({ data: { id: 'je-9', voucher_series: 'A', voucher_number: 12 } })
+
+    const warnings = await detectVoucherDuplicates(db, 'company-1', REPOST)
+
+    // The mock answers every row whatever was asked for: no limit may cut the read short.
+    expect(findCalls('transactions', 'limit')).toEqual([])
+    expect(warnings).toMatchObject([{ code: 'BANK_MOVEMENT_ALREADY_BOOKED', details: { transaction_id: 'tx-170', voucher: 'A12' } }])
+    // The rows are asked about a slice at a time, up to the answer.
+    const asked = findCalls('bank_row_anchors', 'in') as Array<[string, string[]]>
+    expect(asked.flatMap(([, ids]) => ids)).toEqual(rows.slice(0, 200).map((row) => row.id))
+  })
+
+  it('fails, and never says "not booked", past the rows one check reads', async () => {
+    enqueue({ data: [] }) // same-day vouchers
+    enqueue({ data: [{ id: 'ca-1', ledger_account: '1930' }] }) // cash accounts
+    for (let page = 0; page < 5; page++) {
+      enqueue({ data: Array.from({ length: 1000 }, (_, i) => ({ id: `tx-${page}-${i}`, date: '2026-08-28' })) })
+    }
+    for (let slice = 0; slice < 50; slice++) enqueue({ data: [] }) // no anchors
+
+    await expect(detectVoucherDuplicates(db, 'company-1', REPOST)).rejects.toThrow('more of the same amounts than one check reads')
+  })
+
+  it('asks once for lines of one account and amount, and reads one share of rows for the whole voucher', async () => {
+    const line = (credit_amount: number) => ({ account_number: '1930', debit_amount: 0, credit_amount })
+    enqueue({ data: [] }) // same-day vouchers
+    enqueue({ data: [{ id: 'ca-1', ledger_account: '1930' }] }) // cash accounts
+    enqueue({ data: [{ id: 'tx-1', date: '2026-08-28' }] }) // rows of 100
+    enqueue({ data: [] }) // no anchors
+    for (let page = 0; page < 5; page++) {
+      enqueue({ data: Array.from({ length: 1000 }, (_, i) => ({ id: `tx-${page}-${i}`, date: '2026-08-28' })) }) // rows of 200
+    }
+    for (let slice = 0; slice < 50; slice++) enqueue({ data: [] }) // no anchors
+
+    const voucher = { ...REPOST, lines: [line(100), line(100), line(200), line(300)] }
+    await expect(detectVoucherDuplicates(db, 'company-1', voucher)).rejects.toThrow('more of the same amounts than one check reads')
+    // 100 once, then 200 up to the share that was left; 300 is never asked for.
+    expect(new Set((findCalls('transactions', 'eq') as Array<[string, unknown]>).filter(([column]) => column === 'amount').map(([, amount]) => amount))).toEqual(new Set([-100, -200]))
+  })
+
+  it('keeps the warning it has when the bank rows cannot be read', async () => {
+    enqueue({ data: [FIRST_RUN] }) // same-day vouchers
+    enqueue({ error: { message: 'boom' } }) // cash accounts
+    expect((await detectVoucherDuplicates(db, 'company-1', REPOST)).map((w) => w.code)).toEqual(['POSSIBLE_DUPLICATE_VOUCHER'])
   })
 
   it('leaves a bank row alone when no live verifikat anchors it', async () => {

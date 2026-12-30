@@ -26,7 +26,8 @@
  * new vouchers under an #IB the books do not explain, a new voucher behind the lock date, an unbalanced or
  * unmapped new voucher, no open year left, a connection Fortnox refuses or one
  * that is gone, a member who can no longer book. The top-up stops at once,
- * keeps why, and the connection says so until someone turns it on again.
+ * keeps why, and the connection says so until someone turns it on again
+ * (or, when Fortnox refused the connection, connects it again).
  * Anything else (Fortnox not answering, another import of the company
  * running, a run the platform ended) is tried again the next night, and the
  * third such night in a row stops it too. What a run added before it stopped
@@ -363,6 +364,34 @@ export async function readFortnoxTopup(
   const run = parseRun(await settings.get(FORTNOX_TOPUP_RUN_KEY))
   // Settled first: a run that ended in a stop turns the switch off.
   return fortnoxTopupView(setting, setting && run ? await settledRun(supabase, companyId, run, Date.now()) : null)
+}
+
+/**
+ * A top-up that stopped because Fortnox no longer accepted the connection
+ * said "Anslut igen för att fortsätta": connected again, it goes on, as the
+ * same member's choice, from the next night. Any other stop waits for the
+ * person, and so does one through another connection. Never throws: the
+ * connection is made either way, and the switch still says what it is.
+ */
+export async function resumeFortnoxTopupAfterReconnect(supabase: SupabaseClient, companyId: string, consentId: string): Promise<void> {
+  try {
+    const { data, error } = await supabase.from('extension_data').select('id,key,value,updated_at')
+      .eq('company_id', companyId).eq('extension_id', EXTENSION_ID).in('key', [FORTNOX_TOPUP_KEY, FORTNOX_TOPUP_RUN_KEY])
+    if (error) throw new Error(error.message)
+    const rows = (data ?? []) as Pick<ExtensionRow, 'id' | 'key' | 'value' | 'updated_at'>[]
+    const row = rows.find((each) => each.key === FORTNOX_TOPUP_KEY)
+    const setting = parseSetting(row?.value)
+    const view = fortnoxTopupView(setting, parseRun(rows.find((each) => each.key === FORTNOX_TOPUP_RUN_KEY)?.value))
+    if (!row || !setting || setting.consentId !== consentId ||
+      view?.lastRun?.outcome !== 'stopped' || view.lastRun.reason?.code !== 'PROVIDER_AUTH_EXPIRED') return
+    // Not over a choice made since the read.
+    const resumed = await supabase.from('extension_data').update({ value: { ...setting, changedAt: iso(Date.now()) } })
+      .eq('id', row.id).eq('updated_at', row.updated_at)
+    if (resumed.error) throw new Error(resumed.error.message)
+    log.info('fortnox top-up resumed after a reconnect', { companyId })
+  } catch (error) {
+    log.error('fortnox top-up not resumed after a reconnect', error as Error, { companyId })
+  }
 }
 
 /**

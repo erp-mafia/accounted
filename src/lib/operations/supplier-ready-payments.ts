@@ -57,6 +57,7 @@ export const supplierInvoicesMatchReadyPayments = defineOperation({
       'Only Accounted\'s own exact suggestions: a row left out says why in code (stale, amount_differs, shared, held_payment, unchecked, not_ready). Match those one by one.',
       'SUPPLIER_READY_PAYMENTS_NONE when no row is ready (details.payments says why for each).',
       'The approval selects again: a pinned pair whose row or invoice changed since staging is left out (changed or the new reason), the rest are booked.',
+      'Under defer_invoice_booking the staged preview states what the registration booked first debits (registration_total_sek). Null: it could not be worked out, on the first such pair or on every pair, and a key with an approval limit cannot approve the proposal. Reject it, then stage again, without that row if it stays null.',
       'payments lists the pairs and at most 100 rows left out; skipped_count counts every row not booked.',
     ],
     example: {
