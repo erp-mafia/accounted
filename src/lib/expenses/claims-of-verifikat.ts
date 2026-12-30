@@ -10,7 +10,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
-import { CLAIM_VERIFIKAT_EMBED, withExpenseClaimPayoutState, type WithClaimVerifikat } from '@/lib/salary/expense-claim-payout-state'
+import { withExpenseClaimPayoutState, type WithClaimVerifikat } from '@/lib/salary/expense-claim-payout-state'
 import { groupExpenseClaimsByPerson, type ExpenseClaimRowForGrouping } from './expense-payout-candidates'
 
 type ClaimRow = ExpenseClaimRowForGrouping & WithClaimVerifikat & { status: string; journal_entry_id: string | null }
@@ -26,7 +26,7 @@ export async function owedClaimsByVerifikat(
   const { data, error } = await readInSlices<ClaimRow>(journalEntryIds, (ids) =>
     supabase
       .from('expense_claims')
-      .select(`id, status, employee_id, claimant_name, liability_account, amount_sek, expense_date, journal_entry_id, ${CLAIM_VERIFIKAT_EMBED}`)
+      .select('id, status, employee_id, claimant_name, liability_account, amount_sek, expense_date, journal_entry_id, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
       .eq('company_id', companyId)
       .eq('status', 'registered')
       .in('journal_entry_id', ids),

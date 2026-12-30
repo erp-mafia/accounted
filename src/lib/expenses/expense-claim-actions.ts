@@ -45,7 +45,6 @@ import { bankRowRefusalCode, decideBankRowRebooking, type GatedBankRow } from '@
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import {
   bankPaymentLetsBankRowPay,
-  CLAIM_VERIFIKAT_EMBED,
   readClaimsWithoutDebt,
   readLiveBankPaymentsForClaims,
   readPayslipLinesForClaims,
@@ -99,6 +98,8 @@ export interface ExpenseClaimPublic {
   liability_account: string
   document_id: string | null
   status: 'registered' | 'paid'
+  /** Whether it waits for a payout of its own (lib/salary/expense-claim-payout-state.ts). */
+  awaits_payout: boolean
   journal_entry_id: string | null
   payout_batch_id: string | null
   /** The salary run that repays the claim, while it is registered and on a payslip. */
@@ -130,6 +131,8 @@ export function toPublicClaim(
     liability_account: row.liability_account ?? '',
     document_id: row.document_id ?? null,
     status: row.status === 'paid' ? 'paid' : 'registered',
+    // A claim just registered is read without its state: booked, and planned nowhere yet.
+    awaits_payout: row.awaits_payout ?? row.status !== 'paid',
     journal_entry_id: row.journal_entry_id ?? null,
     payout_batch_id: row.payout_batch_id ?? null,
     salary_run_id: row.salary_run?.salary_run_id ?? null,
@@ -157,7 +160,7 @@ export async function listExpenseClaimsPage(
   const decoded = decodeDefaultCursor(filters.cursor)
   let query = ctx.supabase
     .from('expense_claims')
-    .select('id, employee_id, claimant_name, description, expense_date, amount_sek, vat_sek, currency, amount_in_currency, exchange_rate, expense_account, liability_account, document_id, status, journal_entry_id, payout_batch_id, created_at')
+    .select('id, employee_id, claimant_name, description, expense_date, amount_sek, vat_sek, currency, amount_in_currency, exchange_rate, expense_account, liability_account, document_id, status, journal_entry_id, payout_batch_id, created_at, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
     .eq('company_id', ctx.companyId)
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
@@ -192,7 +195,7 @@ export async function getExpenseClaim(
 ): Promise<OperationOutcome<ExpenseClaimPublic>> {
   const { data, error } = await ctx.supabase
     .from('expense_claims')
-    .select('id, employee_id, claimant_name, description, expense_date, amount_sek, vat_sek, currency, amount_in_currency, exchange_rate, expense_account, liability_account, document_id, status, journal_entry_id, payout_batch_id, created_at')
+    .select('id, employee_id, claimant_name, description, expense_date, amount_sek, vat_sek, currency, amount_in_currency, exchange_rate, expense_account, liability_account, document_id, status, journal_entry_id, payout_batch_id, created_at, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
     .eq('id', claimId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
@@ -617,7 +620,7 @@ async function previewPayout(
 
   const { data: claimRows, error } = await supabase
     .from('expense_claims')
-    .select(`id, status, employee_id, claimant_name, liability_account, amount_sek, journal_entry_id, ${CLAIM_VERIFIKAT_EMBED}`)
+    .select('id, status, employee_id, claimant_name, liability_account, amount_sek, journal_entry_id, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
     .eq('company_id', companyId)
     .in('id', claimIds)
   if (error) return failed(error)

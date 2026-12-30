@@ -89,9 +89,6 @@ export interface WithClaimVerifikat {
   entry?: Embedded<{ status: string }>
 }
 
-/** The embed that reads a claim's own verifikat into WithClaimVerifikat's `entry`. */
-export const CLAIM_VERIFIKAT_EMBED = 'entry:journal_entries!expense_claims_journal_entry_id_fkey(status)'
-
 /**
  * The claims nothing is owed on, by id: the claim's own verifikat is reversed
  * (the storno took the debt back), or it has none (a reset of the fiscal year
@@ -214,7 +211,8 @@ export interface ExpenseClaimPayoutState {
 /**
  * The claims with their payout state. Only registered claims are looked up:
  * a paid claim waits for nothing, and its payout batch names how it was paid.
- * Read the claims with `journal_entry_id` and CLAIM_VERIFIKAT_EMBED wherever
+ * Read the claims with `journal_entry_id` and
+ * entry:journal_entries!expense_claims_journal_entry_id_fkey(status) wherever
  * awaits_payout is used.
  */
 export async function withExpenseClaimPayoutState<T extends { id: string; status: string } & WithClaimVerifikat>(
@@ -270,7 +268,7 @@ export async function listExpenseClaimsAwaitingPayout(
   const registered = await fetchAllRows<ExpenseClaimAwaitingPayout>(({ from, to }) => {
     let query = supabase
       .from('expense_claims')
-      .select(`id, employee_id, claimant_name, description, expense_date, amount_sek, liability_account, journal_entry_id, ${CLAIM_VERIFIKAT_EMBED}`)
+      .select('id, employee_id, claimant_name, description, expense_date, amount_sek, liability_account, journal_entry_id, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
       .eq('company_id', companyId)
       .eq('status', 'registered')
     if (options.employeeId) query = query.eq('employee_id', options.employeeId)
