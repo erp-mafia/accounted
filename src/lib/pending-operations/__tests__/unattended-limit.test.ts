@@ -308,6 +308,7 @@ describe('exceedsUnattendedLimit', () => {
 describe('priceOperation: operation-registry writes that move money', () => {
   it('reads a nested preview field by dotted path (a booking verifikat)', () => {
     expect(priceOperation('book_invoice', { journal_entry: { total_debit: 12500 } })).toBe(12500)
+    expect(priceOperation('credit_supplier_invoice', { ...supplier, original_journal_entry: null })).toBe(Number.POSITIVE_INFINITY)
     expect(priceOperation('book_supplier_invoice', { journal_entry: { total_debit: 800 } })).toBe(800)
     expect(priceOperation('mark_supplier_invoice_paid', { journal_entry: { total_debit: 1250 } })).toBe(1250)
   })
@@ -355,6 +356,18 @@ describe('priceOperation: operation-registry writes that move money', () => {
     expect(priceOperation('link_invoice_voucher', { payment_amount: 900, ...sale })).toBe(80000)
     expect(priceOperation('match_transaction_invoice', { transaction_amount: 900, ...sale })).toBe(80000)
     expect(priceOperation('match_transaction_invoice', { transaction_amount: 900 })).toBeNull()
+  })
+
+  it('counts the invoice a credit books first', () => {
+    // A supplier credit names the verifikat; a customer credit only the invoice's total.
+    const supplier = { total: 10000, currency: 'SEK', books_original_first: true }
+    expect(priceOperation('credit_supplier_invoice', { ...supplier, original_journal_entry: { total_debit: 12500 } })).toBe(12500)
+    expect(priceOperation('credit_supplier_invoice', { ...supplier, original_journal_entry: null })).toBe(Number.POSITIVE_INFINITY)
+    expect(priceOperation('credit_invoice', { total: 125000, currency: 'SEK', books_original_first: true })).toBe(125000)
+    // In another currency the total is not kronor: a person approves it.
+    expect(priceOperation('credit_invoice', { total: 100, currency: 'EUR', books_original_first: true })).toBe(Number.POSITIVE_INFINITY)
+    // Booked already: a credit has no price of its own, as before.
+    expect(priceOperation('credit_invoice', { total: 125000, currency: 'SEK', books_original_first: false })).toBeNull()
   })
 
   it('counts every invoice a batch allocation books first, together', () => {

@@ -174,13 +174,26 @@ function supplierVoucherLinkPrice(record: Record<string, unknown>): number | nul
 }
 
 /**
+ * A credit of an invoice that is not booked yet books the invoice first, on
+ * its own date: original_journal_entry on a supplier credit. A customer credit
+ * names no verifikat, only the invoice's total, which is that verifikat's
+ * debit side when it is in kronor.
+ */
+function originalBookedFirstPrice(record: Record<string, unknown>): number {
+  if ('original_journal_entry' in record) return readAmount(record, 'original_journal_entry.total_debit') ?? UNKNOWN_PRICE
+  if (typeof record.currency !== 'string' || !isLedgerCurrency(record.currency)) return UNKNOWN_PRICE
+  return readAmount(record, 'total') ?? UNKNOWN_PRICE
+}
+
+/**
  * The verifikat an approval books before its own: under "Registrera men
  * bokför inte" (defer_invoice_booking) an invoice that is not booked yet gets
  * its registration or its sale first, for the whole invoice also when the
  * payment is a small part of it. The previews name them the same way whatever
  * the type: registration_entry or sale_entry for one invoice,
  * registration_entries or sale_entries (a journal_entry each) for a batch,
- * whose sum is counted, as a bulk Bokför of the same invoices is.
+ * whose sum is counted, as a bulk Bokför of the same invoices is. A credit
+ * names it books_original_first (originalBookedFirstPrice).
  *
  * Null when the approval books none. One that is announced without a readable
  * total is over any ceiling, so a person approves it.
@@ -201,6 +214,7 @@ function bookedFirstPrice(record: Record<string, unknown>): number | null {
       amounts.push(readAmount(record, `${single}.total_debit`) ?? UNKNOWN_PRICE)
     }
   }
+  if (record.books_original_first === true) amounts.push(originalBookedFirstPrice(record))
   if (amounts.length === 0) return null
   return amounts.includes(UNKNOWN_PRICE) ? UNKNOWN_PRICE : roundOre(amounts.reduce((sum, amount) => sum + amount, 0))
 }
