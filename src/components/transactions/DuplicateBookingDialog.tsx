@@ -64,13 +64,13 @@ export interface DuplicatePayoutClaims {
  * additionally get "Ignorera transaktionen" via /api/transactions/[id]/ignore
  * when the caller supplies `onIgnored`.
  *
- * A payout of utlägg (`claims`) has one way on instead of those two: "Koppla
- * till verifikat" marks the claims paid by the candidate verifikat
- * (/api/expense-claims/payouts/link) and then settles the bank row, if there
- * is one: matched to the verifikat, or ignored when the verifikat already has
- * a bank row of its own. The body says which. When the claims are linked and
- * the row was not settled, the button does the rest, and there is no payout
- * left to book anyway.
+ * A payout of utlägg (`claims`) is asked about in two steps. "Koppla till
+ * verifikat" first marks the claims paid by the candidate verifikat
+ * (/api/expense-claims/payouts/link). The bank row, if there is one, is then
+ * matched to it. When the verifikat has a bank row of its own, the person
+ * chooses between the two actions above: this row is a copy, or a second leg.
+ * A verifikat the claims cannot be linked to still leaves the row's own
+ * actions, so booking twice is never the only way on.
  */
 export default function DuplicateBookingDialog({
   candidate,
@@ -116,7 +116,7 @@ export default function DuplicateBookingDialog({
   const [matching, setMatching] = useState(false)
   const [ignoring, setIgnoring] = useState(false)
   const [linkingClaims, setLinkingClaims] = useState(false)
-  const [claimsLinked, setClaimsLinked] = useState(false)
+  const [claimsStep, setClaimsStep] = useState<'ask' | 'linked' | 'refused'>('ask')
   const [claimsFailure, setClaimsFailure] = useDialogFailure(candidate !== null)
 
   // A sibling-transaction candidate: the twin bank row is already booked, so
@@ -217,34 +217,36 @@ export default function DuplicateBookingDialog({
     }
   }
 
-  // The verifikat has a bank row of its own, so this one is a copy of it.
-  const rowIsCopy = isSiblingCandidate && covering === null
+  // The verifikat has a bank row of its own: whether this one is a copy of it is the person's to say.
+  const askAboutRow = isSiblingCandidate && covering === null
+  // The claims are answered for, and the bank row is what is left.
+  const rowStep = claims !== undefined && claimsStep !== 'ask' && canMatch
 
   async function handleLinkClaims() {
     if (!candidate || !claims || busy) return
     setClaimsFailure(null)
     setLinkingClaims(true)
     try {
-      if (!claimsLinked) {
-        const { ok, status, result, lost } = await answerOf(
-          fetch('/api/expense-claims/payouts/link', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ claim_ids: claims.ids, journal_entry_id: candidate.journal_entry_id }),
-          }),
+      const { ok, status, result, lost } = await answerOf(
+        fetch('/api/expense-claims/payouts/link', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ claim_ids: claims.ids, journal_entry_id: candidate.journal_entry_id }),
+        }),
+      )
+      if (!ok) {
+        setClaimsFailure(
+          lost
+            ? t('dialog_duplicate_claims_no_answer')
+            : `${t('dialog_duplicate_claims_failed')}: ${getErrorMessage(result, { context: 'transaction', statusCode: status, locale })}`,
         )
-        if (!ok) {
-          setClaimsFailure(
-            lost
-              ? t('dialog_duplicate_claims_no_answer')
-              : `${t('dialog_duplicate_claims_failed')}: ${getErrorMessage(result, { context: 'transaction', statusCode: status, locale })}`,
-          )
-          return
-        }
-        setClaimsLinked(true)
-        claims.onLinked(candidate.voucher_label)
+        // No answer, or a server error: the same link can be tried again.
+        if (!lost && status < 500) setClaimsStep('refused')
+        return
       }
-      if (matchTransaction) await (rowIsCopy ? handleIgnore() : handleMatch())
+      setClaimsStep('linked')
+      claims.onLinked(candidate.voucher_label)
+      if (matchTransaction && !askAboutRow) await handleMatch()
     } finally {
       setLinkingClaims(false)
     }
@@ -318,12 +320,16 @@ export default function DuplicateBookingDialog({
           </p>
           {claims && (
             <p className="text-sm">
-              {claimsLinked
-                ? t('dialog_duplicate_claims_row_left')
+              {rowStep
+                ? claimsStep === 'refused'
+                  ? t('dialog_duplicate_claims_refused_row')
+                  : askAboutRow
+                    ? t('dialog_duplicate_claims_linked_row')
+                    : t('dialog_duplicate_claims_row_left')
                 : !matchTransaction
                   ? t('dialog_duplicate_claims')
-                  : rowIsCopy
-                    ? t('dialog_duplicate_claims_ignore')
+                  : askAboutRow
+                    ? t('dialog_duplicate_claims_then_row')
                     : t('dialog_duplicate_claims_match')}
             </p>
           )}
@@ -411,22 +417,24 @@ export default function DuplicateBookingDialog({
               <Button variant="ghost" onClick={onCancel} disabled={busy}>
                 {t('dialog_duplicate_cancel')}
               </Button>
-              {claims ? (
-                <>
-                  {!claimsLinked && (
-                    <Button variant="outline" onClick={onBookAnyway} disabled={busy}>
-                      {t('dialog_duplicate_book_anyway')}
-                    </Button>
-                  )}
-                  <Button onClick={() => void handleLinkClaims()} disabled={busy} loading={linkingClaims}>
-                    {t(claimsLinked ? 'dialog_duplicate_claims_row' : 'dialog_duplicate_claims_link')}
-                  </Button>
-                </>
-              ) : canMatch ? (
+              {claims && !rowStep ? (
                 <>
                   <Button variant="outline" onClick={onBookAnyway} disabled={busy}>
                     {t('dialog_duplicate_book_anyway')}
                   </Button>
+                  {/* No bank row to settle after a refused link: the reason stands above. */}
+                  <Button onClick={() => void handleLinkClaims()} disabled={busy || claimsStep !== 'ask'} loading={linkingClaims}>
+                    {t('dialog_duplicate_claims_link')}
+                  </Button>
+                </>
+              ) : canMatch ? (
+                <>
+                  {/* Linked claims are paid: there is no payout left to book. */}
+                  {claimsStep !== 'linked' && (
+                    <Button variant="outline" onClick={onBookAnyway} disabled={busy}>
+                      {t('dialog_duplicate_book_anyway')}
+                    </Button>
+                  )}
                   {/* Sibling candidates only: when the row is a duplicate
                       import of the already-booked twin, ignoring it is the
                       correct resolution (matching would double-count the bank

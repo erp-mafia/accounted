@@ -831,6 +831,10 @@ export default function PendingOperationsPage() {
         dropFromList(op.id)
         return
       }
+      // A refusal that closed the proposal: said on its way out of the list.
+      // Before the questions below, which only a waiting proposal can be asked.
+      const refusal = res.ok ? null : readApprovalRefusal(json, res.status)
+      if (refusal?.closed) return closeRefusedRow(op, refusal)
       // The ledger already seems to hold this affärshändelse. The proposal is
       // still pending; the person decides in the duplicate dialog.
       const candidate = json?.error?.details?.candidate as BookedDuplicateCandidate | undefined
@@ -838,9 +842,6 @@ export default function PendingOperationsPage() {
         setDuplicatePrompts((prev) => [...prev.filter((prompt) => prompt.op.id !== op.id), { op, candidate, acknowledgedWarnings }])
         return
       }
-      // A refusal that closed the proposal: said on its way out of the list.
-      const refusal = res.ok ? null : readApprovalRefusal(json, res.status)
-      if (refusal?.closed) return closeRefusedRow(op, refusal)
       // Still pending, and the person can fix it: the warnings to confirm,
       // or what to fix on the row.
       if (refusal && askToFixRefusal(op, refusal, expectedDuplicateJournalEntryId)) return

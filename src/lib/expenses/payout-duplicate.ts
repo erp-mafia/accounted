@@ -75,7 +75,7 @@ function possibleDuplicate(candidate: BookedDuplicateCandidate): PayoutDuplicate
     details: { candidate },
     messageSv:
       `Utbetalningen ser redan ut att vara bokförd på verifikat ${voucher}(${candidate.entry_date}). ` +
-      'Är det samma betalning: koppla utläggen till det verifikatet, så bokförs den inte två gånger. Är det en annan betalning kan du bokföra ändå.',
+      'Är det samma betalning: koppla utläggen till det verifikatet, så bokförs den inte två gånger. Är det en annan betalning: gör om utbetalningen och bekräfta att den ska bokföras ändå.',
     messageEn:
       `The payout already appears to be booked on voucher ${voucher}(${candidate.entry_date}). ` +
       'If it is the same payment, link the expense claims to that voucher so that it is not booked twice. ' +

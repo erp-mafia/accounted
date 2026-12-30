@@ -173,8 +173,18 @@ describe('duplicate-guard 409 routing parity', () => {
     expect(expensesPage).toMatch(/onBookAnyway=\{\(\) => void handlePayout\(payoutDuplicate\)\}\s+claims=\{\{/)
     const dialog = fs.readFileSync(path.resolve(__dirname, '../DuplicateBookingDialog.tsx'), 'utf8')
     expect(dialog).toContain("fetch('/api/expense-claims/payouts/link'")
-    // The claims first: a verifikat that cannot cover them leaves the bank row alone.
-    expect(dialog.indexOf("fetch('/api/expense-claims/payouts/link'")).toBeLessThan(dialog.indexOf('rowIsCopy ? handleIgnore() : handleMatch()'))
+    // A verifikat with a bank row of its own: the person says what this row is, it is never ignored for them.
+    expect(dialog).toContain('if (matchTransaction && !askAboutRow) await handleMatch()')
+    expect(dialog.match(/handleIgnore/g)).toHaveLength(2)
+    // A refused link leaves the bank row's own actions, not only Bokför ändå.
+    expect(dialog).toContain("const rowStep = claims !== undefined && claimsStep !== 'ask' && canMatch")
+  })
+
+  it('asks about a duplicate only while the proposal waits: a closed one cannot be booked anyway', () => {
+    const pendingPage = fs.readFileSync(path.resolve(__dirname, '../../../app/(dashboard)/pending/page.tsx'), 'utf8')
+    const approval = pendingPage.slice(pendingPage.indexOf('async function sendApproval'))
+    expect(approval.indexOf('if (refusal?.closed)')).toBeGreaterThan(0)
+    expect(approval.indexOf('if (refusal?.closed)')).toBeLessThan(approval.indexOf("code === 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE'"))
   })
 
   it('gives a parked row its own outcome so the batch tally never calls it failed', () => {
