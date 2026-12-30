@@ -5458,6 +5458,7 @@ export const YEAR_END_BLOCKER_KIND: Record<YearEndBlockerCode, string> = {
   // Same kind, the other direction: more than the prior result was moved off.
   // The message says which way to correct.
   PRIOR_RESULT_OVER_DISPOSED: 'prior_result_left',
+  PRIOR_RESULT_CHECK_FAILED: 'prior_result_left',
   // Same kind, one year on: this year's result is partly gone from the result
   // account in the next year, so the omföring would move too much. The message
   // names both amounts, and the blocker carries the remediation with the tool.
