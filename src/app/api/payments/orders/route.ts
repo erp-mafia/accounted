@@ -45,8 +45,8 @@ const PrepareSchema = z.object({
  * that may already pay what it pays (skattekontoOrdersDuplicates), for the
  * dialog to name before the BankID starts.
  * looks_paid: on a payment that can still be signed (a draft, or one the sign
- * dialog opens on), why the salary or the supplier invoice it pays looks paid
- * already (paymentsLookingPaid), for the row to say and the dialog to name.
+ * dialog opens on), why the salary, the supplier invoice or the tax it pays looks
+ * paid already (paymentsLookingPaid), for the row to say and the dialog to name.
  * not_paid_out: with ?salary_run_id=, the salary has not gone out and Att göra
  * asks for it (salaryPaymentsNotPaidOut), for the run to say.
  * approval_note: on an order approved through the API on behalf of a person in

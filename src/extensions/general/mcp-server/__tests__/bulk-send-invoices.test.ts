@@ -17,6 +17,7 @@ vi.mock('@/lib/email/service', async (importOriginal) => ({
   getEmailService,
 }))
 
+import { checkRecipientDomain } from '@/lib/email/recipient-domain'
 import { tools } from '../server'
 
 const bulkSend = tools.find((t) => t.name === 'gnubok_bulk_send_invoices')!
@@ -120,6 +121,34 @@ describe('gnubok_bulk_send_invoices', () => {
         { invoice_id: ID_A, customer_name: 'Kund AB', total: 12500 },
       ],
     })
+  })
+
+  it('names the drafts whose email goes to a domain that takes no mail, and stages them all the same', async () => {
+    vi.mocked(checkRecipientDomain).mockImplementation(async (domain) => ({ domain, status: domain === 'kund.example' ? 'ok' : 'no_mail' }))
+    const mistyped = draft(ID_B, { total: 900, total_sek: 900, customer: { ...CUSTOMER, name: 'Annan AB', email: 'faktura@exmaple.se' } })
+    const stageWith = async (copies: Record<string, string[]>) => {
+      const { supabase } = setup([draft(ID_A), mistyped], { ...SETTINGS, ...copies })
+      return (await call({ invoice_ids: [ID_A, ID_B] }, supabase)) as { staged: boolean; message: string; preview: Record<string, unknown> }
+    }
+
+    const result = await stageWith({})
+    expect(result.staged).toBe(true)
+    expect(result.message).toContain('RECIPIENT_DOMAIN_NO_MAIL')
+    expect(result.preview.compliance_warning).toMatch(/^RECIPIENT_DOMAIN_NO_MAIL: these invoices go to .*: Annan AB 900 SEK \(exmaple\.se\)\. Check/)
+    expect(result.preview.compliance_warning).not.toContain('Kund AB')
+
+    // The company's own copy, which every invoice goes to, is said once.
+    expect((await stageWith({ invoice_email_cc_addresses: ['arkiv@arkviet.se'] })).preview.compliance_warning).toMatch(
+      /Annan AB 900 SEK \(exmaple\.se\)\. every invoice in the batch also goes to arkviet\.se, which receives no email\./,
+    )
+    // A blind copy is not: every member reads the proposal.
+    expect((await stageWith({ invoice_email_bcc_addresses: ['arkiv@arkviet.se'] })).preview.compliance_warning).toBe(result.preview.compliance_warning)
+  })
+
+  it('says nothing about the domains when DNS gives no clear answer', async () => {
+    vi.mocked(checkRecipientDomain).mockImplementation(async (domain) => ({ domain, status: 'unknown' }))
+    const { supabase } = setup([draft(ID_A)])
+    expect(((await call({ invoice_ids: [ID_A] }, supabase)) as { preview: Record<string, unknown> }).preview.compliance_warning).toBeUndefined()
   })
 
   it("prices a foreign draft in SEK, and leaves the batch's SEK total unknown when a draft has no rate", async () => {

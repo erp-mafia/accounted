@@ -77,6 +77,7 @@ import {
 import { companyWriteRefusal, truncateIp, withApiV1 } from '../with-api-v1'
 import { getTraceId } from '@/lib/observability/trace-context'
 import { ok } from '../response'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { z } from 'zod'
 import { registerEndpoint } from '../registry'
 
@@ -904,6 +905,21 @@ describe('withApiV1: Idempotency-Key claim', () => {
     expect(res.status).toBe(500)
     expect(thrown.release).toHaveBeenCalledTimes(1)
     expect(thrown.complete).not.toHaveBeenCalled()
+  })
+
+  // Given back, the key let the client's own retry book the same thing again.
+  it('keeps the claim when what was thrown says a verifikat is posted, so a retry is answered and books nothing', async () => {
+    const posted = heldClaim()
+    const res = await route(() => {
+      throw new BookkeepingDatabaseError('fetch_committed_entry', 'fetch failed', undefined, 'je-1', 'A7')
+    })(keyedPost(), companyParams('c0ffee01-0000-4000-8000-000000000001'))
+
+    expect(res.status).toBe(409)
+    expect(posted.release).not.toHaveBeenCalled()
+    expect(posted.complete).toHaveBeenCalledWith('error', await res.json())
+    expect(posted.complete.mock.calls[0][1]).toMatchObject({
+      error: { code: 'VOUCHER_POSTED_THEN_FAILED', details: { journal_entry_id: 'je-1', voucher: 'A7' } },
+    })
   })
 
   it('answers 500 and runs nothing when claiming the key throws', async () => {

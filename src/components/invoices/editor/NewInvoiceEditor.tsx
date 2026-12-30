@@ -19,11 +19,12 @@ import type { InvoiceDocumentType } from '@/types'
 import { useViewerRedirect } from '@/components/ui/viewer-lock'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { INKORG_HREF } from '@/lib/inkorg/flag'
+import { onlySelfBillingCustomerId } from '@/lib/invoices/self-billed-customer'
 import { selfBilledFromReading, type SelfBilledInboxSource } from '@/components/invoices/editor/self-billed-reading'
 
 /** What the Inkorg document a självfaktura is registered from turned out to be. */
 type InboxLoad =
-  | { itemId: string; status: 'ready'; item: InboxItemRow }
+  | { itemId: string; status: 'ready'; item: InboxItemRow; onlyCustomerId: string | null }
   | { itemId: string; status: 'missing' }
   | { itemId: string; status: 'on_entry'; journalEntryId: string }
 
@@ -64,20 +65,24 @@ export default function NewInvoiceEditor({ copyFromId, selfBilled, inboxItemId, 
   const [inboxLoad, setInboxLoad] = useState<InboxLoad | null>(null)
 
   // A självfaktura registered from the Inkorg (PH 325): its document and its
-  // reading, before the form mounts filled in from them. A document already
-  // on a verifikat is registered, so the form does not open for it again.
+  // reading, before the form mounts filled in from them, and who the earlier
+  // ones came from, for a document that does not say. A document already on a
+  // verifikat is registered, so the form does not open for it again.
   useEffect(() => {
     if (!fromInboxId) return
     if (!company?.id) return
 
     let cancelled = false
     const loadInboxItem = async () => {
-      const { data, error } = await supabase
-        .from('invoice_inbox_items')
-        .select('id, document_id, extracted_data, created_at, email_received_at, document:document_attachments(file_name, journal_entry_id)')
-        .eq('id', fromInboxId)
-        .eq('company_id', company.id)
-        .maybeSingle()
+      const [{ data, error }, onlyCustomerId] = await Promise.all([
+        supabase
+          .from('invoice_inbox_items')
+          .select('id, document_id, extracted_data, created_at, email_received_at, document:document_attachments(file_name, journal_entry_id)')
+          .eq('id', fromInboxId)
+          .eq('company_id', company.id)
+          .maybeSingle(),
+        onlySelfBillingCustomerId(supabase, company.id),
+      ])
       if (cancelled) return
       const row = data as (Omit<InboxItemRow, 'file_name' | 'document_id'> & {
         document_id: string | null
@@ -100,6 +105,7 @@ export default function NewInvoiceEditor({ copyFromId, selfBilled, inboxItemId, 
             created_at: row.created_at,
             email_received_at: row.email_received_at ?? null,
           },
+          onlyCustomerId,
         })
       }
     }
@@ -122,6 +128,7 @@ export default function NewInvoiceEditor({ copyFromId, selfBilled, inboxItemId, 
       documentId: item.document_id,
       fileName: item.file_name,
       values: selfBilledFromReading(item, { vatRegistered: companySettings?.vat_registered ?? true }),
+      onlyCustomerId: inboxLoad.onlyCustomerId,
     }
   }, [companySettings?.vat_registered, fromInboxId, inboxLoad, settingsLoading])
   const [copyLoad, setCopyLoad] = useState<{

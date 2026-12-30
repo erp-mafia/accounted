@@ -25,7 +25,7 @@ import {
 
 // Mid-year reference date: the previous month is May, inside the same
 // calendar year, so this exercises the normal (non-January) path.
-const TODAY = new Date(2026, 5, 11) // 2026-06-11, local calendar
+const TODAY = new Date('2026-06-11T10:00:00Z')
 const USER_ID = 'user-1'
 const COMPANY_ID = 'company-1'
 
@@ -398,11 +398,11 @@ describe('sandbox salary run seed data', () => {
 
 describe('sandbox salary periods', () => {
   it('puts the booked run in the previous month during the rest of the year', () => {
-    expect(resolveSandboxSalaryPeriods(new Date(2026, 5, 11))).toEqual({
+    expect(resolveSandboxSalaryPeriods(TODAY)).toEqual({
       booked: { year: 2026, month: 5, paymentDate: '2026-05-25' },
       draft: { year: 2026, month: 6, paymentDate: '2026-06-25' },
     })
-    expect(resolveSandboxSalaryPeriods(new Date(2026, 11, 31))).toEqual({
+    expect(resolveSandboxSalaryPeriods(new Date('2026-12-31T10:00:00Z'))).toEqual({
       booked: { year: 2026, month: 11, paymentDate: '2026-11-25' },
       draft: { year: 2026, month: 12, paymentDate: '2026-12-25' },
     })
@@ -411,13 +411,14 @@ describe('sandbox salary periods', () => {
   it('keeps both January runs inside the current fiscal year', () => {
     // The sandbox seeds exactly one fiscal period, the current calendar year.
     // December of the previous year has no period to book against.
-    const periods = resolveSandboxSalaryPeriods(new Date(2026, 0, 3))
+    const thirdOfJanuary = new Date('2026-01-03T10:00:00Z')
+    const periods = resolveSandboxSalaryPeriods(thirdOfJanuary)
     expect(periods).toEqual({
       booked: { year: 2026, month: 1, paymentDate: '2026-01-25' },
       draft: { year: 2026, month: 2, paymentDate: '2026-02-25' },
     })
 
-    const january = runs(new Date(2026, 0, 3))
+    const january = runs(thirdOfJanuary)
     for (const run of january) {
       expect(run.period_year).toBe(2026)
       expect(run.payment_date as string).toMatch(/^2026-/)
@@ -726,8 +727,8 @@ describe('sandbox payroll parity with the former hand-written figures', () => {
   })
 
   it('in every month, January included', () => {
-    for (const month of [0, 3, 11]) {
-      const payroll = payrollFor(new Date(2026, month, 11))
+    for (const day of ['2026-01-11', '2026-04-11', '2026-12-11']) {
+      const payroll = payrollFor(new Date(`${day}T10:00:00Z`))
       expect(pick(payroll.anna)).toEqual(oldComputeFigures(38000))
       expect(pick(payroll.erik)).toEqual(oldComputeFigures(245 * 80))
     }

@@ -231,6 +231,7 @@ vi.mock('@/lib/bookkeeping/currency-revaluation', () => ({
     totalGain: 0,
     totalLoss: 0,
     netEffect: 0,
+    missingClosingRates: [],
   }),
   executeCurrencyRevaluation: vi.fn().mockResolvedValue(null),
   syncCurrencyRevaluationReversals: vi.fn().mockResolvedValue({ posted: [], stornoed: [] }),
@@ -936,6 +937,7 @@ describe('validateYearEndReadiness', () => {
     const result = await validateYearEndReadiness(supabase as never, 'company-1', 'user-1', 'fp-1')
     expect(result.ready).toBe(false)
     expect(result.errors.some((e: string) => e.includes('slutdatumet har inte passerat'))).toBe(true)
+    expect(result.errors.some((e: string) => e.includes('från och med 2100-01-01'))).toBe(true)
     expect(result.blockers.some((b) => b.code === 'PERIOD_NOT_ENDED')).toBe(true)
   })
 
@@ -2542,6 +2544,21 @@ describe('previewYearEndClosing', () => {
       { account_number: '8999', debit_amount: 0, credit_amount: 12000.25, line_description: 'Årets resultat' },
       expect.objectContaining({ account_number: '2010', debit_amount: 12000.25, credit_amount: 0 }),
     ])
+  })
+
+  it('keeps a revaluation whose closing rate is not out yet, so the year is not taken for an empty one', async () => {
+    results = [
+      { data: { entity_type: 'aktiebolag' }, error: null },
+      { data: { period_end: '2024-12-31' }, error: null },
+    ]
+    vi.mocked(generateTrialBalance).mockResolvedValue({ rows: [], isBalanced: true, totalDebit: 0, totalCredit: 0 } as never)
+    const missingClosingRates = [{ currency: 'EUR', date: '2024-12-31' }]
+    vi.mocked(previewCurrencyRevaluation).mockResolvedValueOnce({ items: [], netEffect: 0, missingClosingRates } as never)
+
+    const preview = await previewYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1')
+
+    expect(preview.closingLines).toEqual([])
+    expect(preview.currencyRevaluation).toMatchObject({ items: [], missingClosingRates })
   })
 
   it('books nothing when the result was already moved to equity by hand through 8999', async () => {

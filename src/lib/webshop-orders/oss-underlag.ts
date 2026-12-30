@@ -8,13 +8,14 @@ import { fetchEcbEuroRate, type EcbRateLookup } from '@/lib/currency/ecb'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { fetchAllRows, PAGE_SIZE } from '@/lib/supabase/fetch-all'
 import { isVatBoxAccount } from '@/lib/vat/account-vat-box'
 import { EU_COUNTRIES, isOtherEuCountry } from '@/lib/vat/eu-countries'
 import { OSS_ALL_EU_COUNTRIES, suggestOssAccount, type OssAccountKind } from '@/lib/vat/oss-accounts'
 import { fetchRegisteredVatAccounts } from '@/lib/vat/vat-registrations'
 import type { WebshopCountryAccountRule, WebshopOrder } from '@/types'
 import { bookingBreakdown } from './booking-lines'
+import { WEBSHOP_ORDER_HELD_STATUS } from './booking-status'
 import {
   COUNTRY_RULE_PLATFORMS,
   COUNTRY_SWEDEN,
@@ -291,6 +292,7 @@ export type OssOrder = Pick<
   | 'invoice_id'
   | 'legacy_transaction_id'
   | 'hidden_at'
+  | 'status'
   | 'is_paid'
   | 'paid_date'
   | 'order_date'
@@ -393,8 +395,8 @@ export interface OssClassification {
 
 const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
   unbooked_orders: {
-    sv: 'Ordrar till andra EU-länder som betalades under kvartalet är inte bokförda än och finns inte med i underlaget. Bokför dem på Ordrar först.',
-    en: 'Orders to other EU countries paid during the quarter are not booked yet and are not in the report. Book them on Orders first.',
+    sv: 'Ordrar till andra EU-länder som betalades under kvartalet är inte bokförda än och finns inte med i underlaget. Bokför dem på Ordrar först. En order vars betalsätt säger bokför manuellt bokför du som ett eget verifikat. Markera den sedan som bokförd på Ordrar och välj verifikatet där, annars saknas ordern här.',
+    en: 'Orders to other EU countries paid during the quarter are not booked yet and are not in the report. Book them on Orders first. An order whose payment method says to book it by hand (bokför manuellt) you book as a voucher of its own. Then mark it as booked on Orders and choose the voucher there, or the order is missing here.',
   },
   // Hidden (Dölj, or the store's Bokförs inte här for the payment method): the
   // row may be booked some other way, so nothing here says to book it.
@@ -891,7 +893,9 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
     const released = !!linked && !!input.releasedEntryIds?.has(linked) && !booked.has(order.id)
     if (!linked || released) {
       const handledElsewhere = !!order.manually_booked_at || !!order.invoice_id || !!order.legacy_transaction_id
-      if (order.is_paid && !handledElsewhere && carriesVat) {
+      // One held for booking by hand is stored as not paid, though it is.
+      const paid = order.is_paid || order.status === WEBSHOP_ORDER_HELD_STATUS
+      if (paid && !handledElsewhere && carriesVat) {
         ;(order.hidden_at ? hidden : unbooked).push(order.order_number)
       }
     } else if (
@@ -1376,31 +1380,51 @@ async function loadOssEntries(
         error: { message: string } | null
       }>,
   )
-  return paged.map(({ journal_entry_lines, ...entry }) => ({ ...entry, lines: journal_entry_lines }))
+  const entries = paged.map(({ journal_entry_lines, ...entry }) => ({ ...entry, lines: journal_entry_lines }))
+  // The embed holds at most PAGE_SIZE lines per verifikat and says nothing of the rest.
+  const cut = entries.filter((entry) => entry.lines.length >= PAGE_SIZE).map((entry) => entry.id)
+  if (cut.length === 0) return entries
+  const lines = await fetchLinesByEntryIds<OssEntry['lines'][number] & { id: string; journal_entry_id: string }>(
+    supabase,
+    cut,
+    'account_number, debit_amount, credit_amount',
+    (query) => query.in('account_number', accounts),
+  )
+  const linesOf = new Map<string, OssEntry['lines']>(cut.map((id) => [id, []]))
+  for (const line of lines) linesOf.get(line.journal_entry_id)!.push(line)
+  return entries.map((entry) => ({ ...entry, lines: linesOf.get(entry.id) ?? entry.lines }))
 }
 
-/** The orders linked (booked or marked as booked) to any of the verifikat. */
+/**
+ * The orders linked (booked or marked as booked) to any of the verifikat.
+ * Paged: a day's verifikat books hundreds of orders, so a chunk of verifikat
+ * can hold more than the 1000 rows one read answers.
+ */
 async function loadLinkedOrders(supabase: SupabaseClient, companyId: string, entryIds: string[]): Promise<OssOrder[]> {
+  type Page = PromiseLike<{ data: OssOrder[] | null; error: { message: string } | null }>
   const byId = new Map<string, OssOrder>()
-  const keep = (data: unknown, error: { message: string } | null) => {
-    if (error) throw new Error(`webshop_orders read failed: ${error.message}`)
-    for (const order of (data ?? []) as OssOrder[]) byId.set(order.id, order)
-  }
   // Literal selects and columns, one query per link: the phantom-column
   // guard (tests/schema/no-phantom-columns.test.ts) checks only what it can read.
   for (const chunk of chunks(entryIds, ID_CHUNK)) {
-    const booked = await supabase
-      .from('webshop_orders')
-      .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, hidden_at, is_paid, paid_date, order_date, ships_nothing, ships_everything')
-      .eq('company_id', companyId)
-      .in('journal_entry_id', chunk)
-    keep(booked.data, booked.error)
-    const marked = await supabase
-      .from('webshop_orders')
-      .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, hidden_at, is_paid, paid_date, order_date, ships_nothing, ships_everything')
-      .eq('company_id', companyId)
-      .in('manually_booked_journal_entry_id', chunk)
-    keep(marked.data, marked.error)
+    const booked = await fetchAllRows<OssOrder>(({ from, to }) =>
+      supabase
+        .from('webshop_orders')
+        .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, hidden_at, status, is_paid, paid_date, order_date, ships_nothing, ships_everything')
+        .eq('company_id', companyId)
+        .in('journal_entry_id', chunk)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as Page,
+    )
+    const marked = await fetchAllRows<OssOrder>(({ from, to }) =>
+      supabase
+        .from('webshop_orders')
+        .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, hidden_at, status, is_paid, paid_date, order_date, ships_nothing, ships_everything')
+        .eq('company_id', companyId)
+        .in('manually_booked_journal_entry_id', chunk)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as Page,
+    )
+    for (const order of [...booked, ...marked]) byId.set(order.id, order)
   }
   return Array.from(byId.values())
 }
@@ -1471,7 +1495,7 @@ async function loadQuarterOrders(supabase: SupabaseClient, companyId: string, st
     fetchAllRows<QuarterOrder>(({ from, to }) =>
       supabase
         .from('webshop_orders')
-        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, hidden_at, is_paid, paid_date, order_date, ships_nothing, ships_everything')
+        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, hidden_at, status, is_paid, paid_date, order_date, ships_nothing, ships_everything')
         .eq('company_id', companyId)
         .in('platform', [...COUNTRY_RULE_PLATFORMS])
         .in('customer_country', EU_DESTINATIONS)
@@ -1483,7 +1507,7 @@ async function loadQuarterOrders(supabase: SupabaseClient, companyId: string, st
     fetchAllRows<QuarterOrder>(({ from, to }) =>
       supabase
         .from('webshop_orders')
-        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, hidden_at, is_paid, paid_date, order_date, ships_nothing, ships_everything')
+        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, hidden_at, status, is_paid, paid_date, order_date, ships_nothing, ships_everything')
         .eq('company_id', companyId)
         .in('platform', [...COUNTRY_RULE_PLATFORMS])
         .in('customer_country', EU_DESTINATIONS)

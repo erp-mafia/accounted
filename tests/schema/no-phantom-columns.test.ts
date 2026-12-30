@@ -425,7 +425,12 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 //
 // 2026-12-29 -1: the v1 journal entry list (471 above) cuts its page before it
 // reads the lines, so each of its two selects is one constant string.
-const UNRESOLVED_CEILING = 481
+//
+// 2026-12-29 +1: the archived documents on no verifikat (lib/arkiv/documents/
+// loose-documents.ts) leave out the structured files with the constant every
+// Arkiv list uses, NOT_STRUCTURED_MIME_FILTER. Its one column, mime_type, is a
+// literal in the select of the route that lists them.
+const UNRESOLVED_CEILING = 482
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

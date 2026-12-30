@@ -400,6 +400,29 @@ describe('the standalone documents page', () => {
   })
 })
 
+// The server's run counts the copies over the whole run, new and skipped as one.
+describe('DocumentImportFollowUp, a run the server finished with copies on their invoice only', () => {
+  const panel = (invoiceOnly: number) =>
+    render(state({
+      phase: 'complete',
+      provider: 'visma',
+      found: 50,
+      result: result({ provider: 'visma', scanned: 50, total: 50, linked: 30, skipped: 20, dryRun: false, countedByServer: true, invoiceOnly }),
+    })).replace(/<!-- -->/g, '')
+
+  it('leads with those on a verifikat and says where the others are', () => {
+    expect(panel(46)).toContain('4 underlag ligger nu på verifikaten.')
+    expect(panel(46)).toMatch(/Kundfakturorna från [^<]*Visma[^<]* som PDF: 46 bara på fakturan\./)
+    expect(panel(46)).not.toContain('fanns redan')
+  })
+
+  it('leads with the new ones as before when every file is on a verifikat', () => {
+    expect(panel(0)).toContain('30 underlag ligger nu på verifikaten.')
+    expect(panel(0)).toContain('20 fanns redan och hoppades över.')
+    expect(panel(0)).not.toContain('bara på fakturan')
+  })
+})
+
 describe('DocumentImportFollowUp in English', () => {
   it.each(Object.keys(STATES))('renders %s without a missing key', (name) => {
     const html = render(STATES[name]!, { locale: 'en' })

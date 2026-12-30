@@ -96,6 +96,36 @@ describe('PATCH /api/cash-accounts/[id] (verifikationsserie per bankkonto)', () 
     expect((findCalls('cash_accounts', 'update')[0][0] as Record<string, unknown>)).toMatchObject({ bankgiro: '5050-1055', plusgiro: null, invoice_payee: true })
   })
 
+  it('card_last4: 400 on a number that is not four digits, and on a till or clearing account', async () => {
+    for (const card_last4 of [['366'], ['36a7'], []]) {
+      expect((await PATCH(patchReq({ card_last4 }), createMockRouteParams({ id: CA_1 }))).status).toBe(400)
+    }
+    for (const ledger_account of ['1910', '1686']) {
+      enqueue({ data: { id: CA_1, ledger_account } })
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await PATCH(patchReq({ card_last4: ['3667'] }), createMockRouteParams({ id: CA_1 })))
+      expect(status).toBe(400)
+      expect(body.error.code).toBe('VALIDATION_ERROR')
+    }
+    expect(findCalls('cash_accounts', 'update')).toHaveLength(0)
+  })
+
+  it('card_last4: 403 for a member, 404 for an account of another company', async () => {
+    getCompanyRoleMock.mockResolvedValueOnce({ ok: true, role: 'member', companyId: 'company-1' })
+    expect((await PATCH(patchReq({ card_last4: ['3667'] }), createMockRouteParams({ id: CA_1 }))).status).toBe(403)
+    enqueue({ data: null })
+    expect((await PATCH(patchReq({ card_last4: ['3667'] }), createMockRouteParams({ id: CA_OTHER }))).status).toBe(404)
+    expect(findCalls('cash_accounts', 'update')).toHaveLength(0)
+  })
+
+  it.each([['1939', ['3667', '3667', '1234'], ['3667', '1234']], ['2890', ['3667'], ['3667']], ['1930', null, null], ['1686', null, null]])(
+    'card_last4: an owner sets or clears the numbers on %s', async (ledger_account, sent, stored) => {
+      enqueue({ data: { id: CA_1, ledger_account } })
+      enqueue({ data: { id: CA_1, ledger_account, card_last4: stored } })
+      expect((await PATCH(patchReq({ card_last4: sent }), createMockRouteParams({ id: CA_1 }))).status).toBe(200)
+      expect(findCalls('cash_accounts', 'update')).toEqual([[{ card_last4: stored }]])
+      expect(findCalls('cash_accounts', 'eq')).toContainEqual(['company_id', 'company-1'])
+    })
+
   it('returns 401 when not authenticated', async () => {
     vi.mocked(requireAuth).mockResolvedValue({
       user: null as never,

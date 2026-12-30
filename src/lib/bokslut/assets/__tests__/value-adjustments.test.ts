@@ -403,6 +403,22 @@ describe('previewValueAdjustment', () => {
 })
 
 describe('postValueAdjustment', () => {
+  it('answers with the posted verifikat also when the asset cannot be read again', async () => {
+    const { supabase, setTable } = context(building(), yearly(20_000, ['2024', '2025', '2026']))
+    vi.mocked(createDraftEntry).mockResolvedValue({ id: 'draft-1', fiscal_period_id: 'fp-2026' } as never)
+    vi.mocked(commitAssetValueAdjustment).mockImplementation(async () => {
+      setTable('assets', { error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+      return { entry: { id: 'draft-1' } } as never
+    })
+    const result = await postValueAdjustment(supabase as never, COMPANY, 'user-1', 'asset-1', {
+      kind: 'impairment',
+      fiscal_period_id: 'fp-2026',
+      recoverable_amount: 700_000,
+      reason: 'Marknadsvärdet har fallit.',
+    })
+    expect(result).toMatchObject({ entry: { id: 'draft-1' }, asset: { id: 'asset-1' } })
+  })
+
   it('drafts a system voucher on the balansdag and commits it with the register rows', async () => {
     const { supabase } = context(building(), yearly(20_000, ['2024', '2025', '2026']))
     vi.mocked(createDraftEntry).mockResolvedValue({ id: 'draft-1', fiscal_period_id: 'fp-2026' } as never)

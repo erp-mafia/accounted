@@ -122,6 +122,7 @@ import { clearingBookingFor, releaseClearingAfterOrphan, settleClearing } from '
 import { invoiceMatchSide } from '@/lib/transactions/invoice-match-side'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
+import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { createLogger, type Logger } from '@/lib/logger'
@@ -2373,7 +2374,7 @@ export interface BulkBookInboxInput {
 
 export interface BulkBookInboxResult {
   booked: Array<{ item_id: string; transaction_id: string; journal_entry_id: string | null }>
-  /** `warning` rides with reason filed_vat_period: what the person is asked to confirm. */
+  /** `warning` rides with filed_vat_period (what the person is asked to confirm) and invoice_already_booked (the verifikat it is on). */
   skipped: Array<{
     item_id: string
     reason: string
@@ -2591,6 +2592,31 @@ export async function bulkBookMatchedInboxItems(
     const exclude: BookingDuplicateExclusions = {
       excludeTransactionIds: [...bookedTransactionIds],
       excludeJournalEntryIds: [...bookedJournalEntryIds],
+    }
+
+    // The same invoice or receipt is booked already from another copy of it:
+    // held back with that verifikat named, to be booked for itself when it is
+    // a purchase of its own. allow_duplicate does not answer it: that is about
+    // equal bank rows, for the whole batch.
+    const [bookedInvoice] = await bookedInvoiceWarnings(
+      supabase,
+      companyId,
+      {
+        inboxItemId: itemId,
+        transactionIds: [item.matched_transaction_id as string],
+        lines: async () => {
+          const dry = await categorizeTransaction(supabase, userId, companyId, item.matched_transaction_id as string, categorizeInputFromStaged(booking), {
+            ...matchedTransactionOptions(booking, exclude),
+            dryRun: true,
+          })
+          return dry.ok && dry.dryRun ? dry.preview.lines : null
+        },
+      },
+      log,
+    )
+    if (bookedInvoice) {
+      skipped.push({ item_id: itemId, reason: 'invoice_already_booked', detail: bookedInvoice.message_sv, warning: bookedInvoice })
+      continue
     }
 
     // A booking that changes the underlag for a momsdeklaration already filed

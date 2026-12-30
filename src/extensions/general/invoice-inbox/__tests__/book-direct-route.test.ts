@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+const bookedInvoiceWarningsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceWarningsMock(...args),
+}))
 // The pair guard (lib/operations/inbox-pair-guard.ts, tested there): here only that the door asks and obeys.
 const refuseWhenPairBookedMock = vi.hoisted(() => vi.fn())
 // The booking-time voucher warnings have their own tests
@@ -267,6 +273,51 @@ describe('POST /items/:id/book-direct', () => {
     expect(linkToJournalEntryMock).not.toHaveBeenCalled()
   })
 
+  // The payment side is given by who paid; the same account picked for what
+  // was bought booked D 2018 / K 2018, and the underlag read as booked.
+  describe('what was bought on the account that paid it', () => {
+    const line = (account_number: string, debit_amount: number, credit_amount: number) => ({ account_number, debit_amount, credit_amount })
+    const book = async (lines: ReturnType<typeof line>[]) => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: makeInvoiceInboxItem({ id: 'item-1', document_id: 'doc-1' }) })
+      enqueue({ data: CLAIMED }) // inbox item claim (compare-and-set)
+      const res = await route.handler(
+        createMockRequest('/items/item-1/book-direct', { method: 'POST', body: { ...VALID_BODY, lines }, searchParams: { _id: 'item-1' } }),
+        buildCtx(supabase),
+      )
+      return { ...(await parseJsonResponse<{ error: { code: string; message: string; message_en: string; details: unknown } }>(res)), findCalls }
+    }
+
+    it.each([
+      ['the owner of an enskild firma', '2018', [line('2018', 1000, 0), line('2018', 0, 1000)]],
+      ['the owner, with moms', '2018', [line('2018', 800, 0), line('2641', 200, 0), line('2018', 0, 1000)]],
+      ['the owner of an aktiebolag', '2893', [line('2893', 800, 0), line('2641', 200, 0), line('2893', 0, 1000)]],
+      ['a company card', '2890', [line('2890', 1000, 0), line('2890', 0, 1000)]],
+      ['the bank', '1930', [line('1930', 800, 0), line('2641', 200, 0), line('1930', 0, 1000)]],
+    ])('is refused before anything is posted: %s', async (_label, account, lines) => {
+      const { status, body, findCalls } = await book(lines)
+
+      expect(status).toBe(400)
+      expect(body.error.code).toBe('INBOX_BOOK_ON_PAYING_ACCOUNT')
+      expect(body.error.details).toEqual({ account })
+      expect(getErrorMessage(body, { context: 'journal_entry', statusCode: status })).toContain('Välj ett annat konto för köpet')
+      expect(getErrorMessage(body, { context: 'journal_entry', statusCode: status, locale: 'en' })).toContain('Choose another account for the purchase')
+      expect(createJournalEntryMock).not.toHaveBeenCalled()
+      expect(linkToJournalEntryMock).not.toHaveBeenCalled()
+      expect(findCalls('invoice_inbox_items', 'update')).toHaveLength(0)
+    })
+
+    // Nobody is paid from these lines, so a private part comes out right:
+    // the owner put in 800 for the cost.
+    it('books a private part beside the cost', async () => {
+      const lines = [line('5410', 640, 0), line('2641', 160, 0), line('2018', 200, 0), line('2018', 0, 1000)]
+      const { status } = await book(lines)
+
+      expect(status).toBe(200)
+      expect(createJournalEntryMock.mock.calls[0][3]).toMatchObject({ source_type: 'inbox_item', lines })
+    })
+  })
+
   it('refuses with the voucher warnings before anything is posted, passing the confirmed codes on', async () => {
     const warnings = [{ code: 'INPUT_VAT_ABOVE_RATE', message_sv: 'x', message_en: 'x', details: {} }]
     mockVoucherGuard.mockResolvedValue({ ok: false, code: 'VOUCHER_NEEDS_CONFIRMATION', details: { warnings } })
@@ -287,6 +338,34 @@ describe('POST /items/:id/book-direct', () => {
     expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
     expect(body.error.details.warnings).toEqual(warnings)
     expect(mockVoucherGuard.mock.calls[0][4]).toEqual({ acknowledged: ['REVERSE_CHARGE_ONE_SIDED'] })
+    expect(createJournalEntryMock).not.toHaveBeenCalled()
+  })
+
+  it('hands the guard the verifikat the same invoice is booked on already, and books nothing until confirmed', async () => {
+    const BOOKED = {
+      code: 'INVOICE_ALREADY_BOOKED',
+      message_sv: 'Fakturanummer 1042 från Exempel AB är redan bokfört på verifikat A123. Är det en kopia ska den inte bokföras igen.',
+      message_en: 'Invoice number 1042 from Exempel AB is already booked on voucher A123. If this is a copy, do not book it again.',
+      details: { journal_entry_id: 'je-123', voucher: 'A123', matched_on: 'number' },
+    }
+    bookedInvoiceWarningsMock.mockResolvedValueOnce([BOOKED])
+    mockVoucherGuard.mockResolvedValueOnce({ ok: false, code: 'VOUCHER_NEEDS_CONFIRMATION', details: { warnings: [BOOKED] } })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: makeInvoiceInboxItem({ id: 'item-1', document_id: 'doc-1' }) })
+    const request = createMockRequest('/items/item-1/book-direct', { method: 'POST', body: VALID_BODY, searchParams: { _id: 'item-1' } })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: { warnings: unknown[] } } }>(await route.handler(request, buildCtx(supabase)))
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+    expect(body.error.details.warnings).toEqual([BOOKED])
+    expect((mockVoucherGuard.mock.calls[0][4] as { extra?: unknown[] }).extra).toEqual([BOOKED])
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(
+      supabase,
+      'company-1',
+      { inboxItemId: 'item-1', transactionIds: [], lines: VALID_BODY.lines.map((line) => expect.objectContaining(line)) },
+      expect.anything(),
+    )
     expect(createJournalEntryMock).not.toHaveBeenCalled()
   })
 

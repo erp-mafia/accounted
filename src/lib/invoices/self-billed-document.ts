@@ -11,7 +11,9 @@
  *     (InvoiceUnderlagSection, POST /api/documents with
  *     self_billed_invoice_id), which is stored straight onto the verifikat,
  *     so Arkiv never files it in the Inkorg as work to book;
- *   - the Inkorg document a självfaktura is registered from (InvoiceEditor).
+ *   - the Inkorg document a självfaktura is registered from (InvoiceEditor);
+ *   - the document an agent registers one from (document_id on
+ *     gnubok_create_self_billed_invoice, self-billed-document-attach.ts).
  * A document picked from the archive stays a reference
  * (lib/invoices/invoice-underlag.ts): it may be a supplier invoice still to
  * be booked, and a link to a posted verifikat is for good.
@@ -69,4 +71,15 @@ export function selfBilledDocumentVoucherId(
   if (invoice.status && UNDONE_STATUSES.has(invoice.status)) return null
   if (credit.creditNoteStands) return null
   return selfBilledRegistrationVoucherId(invoice)
+}
+
+/**
+ * The file a självfaktura's page shows as the invoice itself, out of its
+ * underlag: what sits on the registration's verifikat, the oldest first as
+ * the list has it. Where nothing there says which file it is (kontantmetoden
+ * posts no registration), the only one, and none of several: the list names
+ * them all.
+ */
+export function selfBilledDocumentShown<T extends { on_registration_voucher: boolean }>(underlag: readonly T[]): T | null {
+  return underlag.find((row) => row.on_registration_voucher) ?? (underlag.length === 1 ? underlag[0] : null)
 }

@@ -13,10 +13,10 @@
  * cost of drafting the deed.
  */
 
+import { MIN_SHARE_CAPITAL } from '@/lib/bolaget/types'
 import {
   type FormationAnswers,
   type FormationParty,
-  MIN_SHARE_CAPITAL,
   boardMembers,
   deputies,
   founders,

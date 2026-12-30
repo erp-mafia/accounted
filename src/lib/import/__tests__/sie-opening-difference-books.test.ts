@@ -116,7 +116,7 @@ describe('a balance the source system split over other accounts', () => {
     expect((await books.shown(sieFile(2024, SPLIT), id))!.bookedByReplacedImport).toBeUndefined()
   })
 
-  it('is all the result tells of when the books cannot be read again at the end', async () => {
+  it('is told of when the books cannot be read again at the end, and so is that nothing more was compared', async () => {
     const books = booksWith2023()
     const file = sieFile(2024, SPLIT)
     const approved = (await books.shown(file))!.differences
@@ -124,9 +124,11 @@ describe('a balance the source system split over other accounts', () => {
       books.failing('rpc:compute_prior_opening_balances')
       return { results: [], warnings: [], notices: [] }
     })
-    const { state, result } = await books.import(file, { bookOpeningBalanceDifference: approved })
+    const first = await books.import(file, { bookOpeningBalanceDifference: approved })
+    const { state, result, booked } = await (await first.retried()).retried()
     expect(state).toBe('completed')
-    expect(result!.notices!.map((notice) => notice.code)).toEqual(['sie_opening_difference_booked'])
+    expect(booked).toHaveLength(2)
+    expect(result!.notices!.map((notice) => notice.code)).toEqual(['sie_ib_not_compared', 'sie_opening_difference_booked'])
     expect(result!.details!.openingBalanceDifferences).toBeUndefined()
   })
 
@@ -693,6 +695,16 @@ describe('last year changes after its difference was booked in the next', () => 
     ])
   })
 
+  it('one that leaves out a voucher on an account without a target books no adjustment to the file\'s closing balances', async () => {
+    const books = booksWith2023()
+    const file = sieFile(2023, {}, { mapped: { '0099': '' }, vouchers: [
+      { date: '2023-12-29', amounts: { '0099': 0 } }, { date: '2023-12-30', amounts: { 1930: -100, 2391: 100 } }] })
+    const text = `${file.text}\n#UB 0 1930 9000\n#UB 0 2391 -9000`
+    const { state, booked } = await books.import({ ...file, text }, { onExistingPeriod: 'append', importOpeningBalances: false })
+    expect(state).toBe('completed')
+    expect(booked.map((entry) => books.linesOf(entry))).toEqual([{ 1930: -100, 2391: 100 }])
+  })
+
   it('says nothing when last year ends as it did, or changed on accounts the verifikat never moved', async () => {
     const { books } = await booksWithBookedSplit()
     expect(await outdated(books)).toEqual([])
@@ -750,11 +762,11 @@ describe('last year changes after its difference was booked in the next', () => 
     expect(Object.fromEntries(whole!.lines.map((line) => [line.account_number, line.debit_amount - line.credit_amount]))).toEqual(SPLIT)
   })
 
-  it('costs an import nothing when it cannot be read', async () => {
+  it('is no "nothing found" when it cannot be read', async () => {
     const { books } = await booksWithBookedSplit()
     books.post('2023-12-31', { 2391: -40, 1930: 40 })
     expect(await outdated(books)).toHaveLength(1)
     books.failing('sie_imports')
-    expect(await outdated(books)).toEqual([])
+    await expect(outdated(books)).rejects.toThrow('down')
   })
 })

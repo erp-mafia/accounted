@@ -40,16 +40,18 @@ import { resolveFavorites } from '@/lib/navigation/favorites'
 import { menuAddress } from '@/lib/navigation/hem-address'
 import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { signOutAndNavigate } from '@/lib/auth/session-client'
-import { SettingsRail } from '@/components/settings/SettingsRail'
 import { readLastSettingsPath } from '@/lib/navigation/last-settings'
 import NewClientCompanyDialog from './NewClientCompanyDialog'
 import { AREA_SIDEBAR_ID, AreaSidebar, type AreaRow, type AreaRowGroup, type AreaSubRow } from './AreaSidebar'
 import { ShellRail, type RailEntry } from './ShellRail'
-import { useInboxCount, useNeedCount } from './need-count'
+import { useInboxCount, useInboxCountDue, useNeedCount, useNeedCountDue } from './need-count'
 import { useInboxPlaces } from './inbox-places'
-// The background read of the Inkorg's list loads after the page, never with the menu every page draws first.
+// The background reads of the Inkorg's list and of Hem's count load after the page, never with the menu every page draws first.
 const InboxListWarmup = dynamic(() => import('./InboxListWarmup').then((mod) => mod.InboxListWarmup), { ssr: false })
-import { DECISION_INBOX_PLACE_PARAM } from '@/lib/worklist/decision-inbox-address'
+const NeedCountRefresh = dynamic(() => import('./NeedCountRefresh').then((mod) => mod.NeedCountRefresh), { ssr: false })
+// The menu of Inställningar, which only its own pages draw: they load it with the page (SettingsShell), the others not at all.
+const SettingsRail = dynamic(() => import('@/components/settings/SettingsRail').then((mod) => mod.SettingsRail))
+import { DECISION_INBOX_PATH, DECISION_INBOX_PLACE_PARAM } from '@/lib/worklist/decision-inbox-address'
 import { useInboxUpload } from '@/components/inkorg/UploadButton'
 import { ShellUploadContext, type ShellUpload } from './HemPhoneUpload'
 import { NAV_LINK_BUSY_CLASS, NAV_ROW_ICON_CLASS } from './nav-row-class'
@@ -110,7 +112,7 @@ interface DashboardNavProps {
 
 /** The switches of a shell with no company open: all off but offerter, which is on unless a company switches it off. */
 const NAV_GATE_DEFAULTS = {
-  dimensionsEnabled: false, salesOrdersEnabled: false, quotesEnabled: true, hasWebshop: false, hasMileage: false, hasExpenseClaims: false,
+  dimensionsEnabled: false, salesOrdersEnabled: false, quotesEnabled: true, hasWebshop: false, hasMileage: false,
   hasPosSales: false, hasSpend: false, arkivEnabled: false, agentsEnabled: false, inkorgV2Enabled: false, autogiroEnabled: false,
 }
 
@@ -208,8 +210,12 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
   // Behöver dig's count: the number Hem's "Visa alla N som lista" shows,
   // published by the page that builds the rows (need-count.ts).
   const needCount = useNeedCount(company?.id)
+  // Both counts are read again when they are old; a badge that moved says something was just done.
+  const badgesNow = `${pendingOpsCount}:${inboxCount}`
+  const needCountDue = useNeedCountDue(company?.id, pathname, badgesNow)
   // Inkorg's count: the decisions its list says wait, published by the inbox (need-count.ts).
   const inboxDecisions = useInboxCount(company?.id)
+  const inboxCountDue = useInboxCountDue(company?.id, pathname, badgesNow)
   // Inkorg's groups, as the inbox lists them (inbox-places.ts): its rows while it is open.
   const inboxPlaces = useInboxPlaces(company?.id)
   const tPlaces = useTranslations('att_gora_list')
@@ -568,15 +574,20 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
   // browser tab and the sign-in page carry the brand.
   const brandMark = brand ? <BrandHomeLink showLabel /> : undefined
 
-  // Inkorg's count and groups before the Inkorg has been opened this session: read in the
-  // background, as the inbox reads them (InboxListWarmup), so the row says what waits.
+  // Inkorg's count and groups before the Inkorg has been opened this session, and again when they
+  // are old: read in the background, as the inbox reads them (InboxListWarmup), so the row says
+  // what waits. The Inkorg itself publishes its own while it is open.
+  const readInboxCount = inboxDecisions === null || (inboxCountDue && pathname !== DECISION_INBOX_PATH)
   const warmInbox =
-    hasCompany && !cockpitMode && !isInvoicerRole(role) && navGate.decisionInboxEnabled === true && inboxDecisions === null && company?.id
+    hasCompany && !cockpitMode && !isInvoicerRole(role) && navGate.decisionInboxEnabled === true && readInboxCount && company?.id
       ? company.id
       : null
+  // Hem's count, where the menu shows one (badgeFor); Hem publishes its own while it is open.
+  const rereadNeedCount = !cockpitMode && !isInvoicerRole(role) && !navGate.hemOverviewEnabled && needCountDue && pathname !== '/' && company?.id ? company.id : null
 
   return (
     <>
+      {rereadNeedCount && <NeedCountRefresh key={pathname} companyId={rereadNeedCount} />}
       {warmInbox && <InboxListWarmup companyId={warmInbox} questionsEnabled={navGate.companyQuestionsEnabled === true} />}
       {/* Desktop shell: the icon rail on the frame, and one panel holding the
           active area's sidebar and the page. In the byrå cockpit the rail

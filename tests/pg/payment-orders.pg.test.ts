@@ -706,6 +706,19 @@ describe('payment order batches (one signing)', () => {
     await expect(update(`status = 'created'`)).rejects.toThrow(/cannot move to/)
     await expect(update(`order_count = 3`)).rejects.toThrow(/immutable/)
   })
+
+  it('lets one run claim the report of a stopped signing that has ended', async () => {
+    const ctx = await seedCompany()
+    const id = await insertBatch(ctx.companyId, ctx.userId, 'basket', 2)
+    await getPool().query(`UPDATE public.payment_order_batches SET status = 'failed' WHERE id = $1`, [id])
+    const claim = async () =>
+      (await getPool().query(`UPDATE public.payment_order_batches SET stop_reported_at = now() WHERE id = $1 AND stop_reported_at IS NULL RETURNING id`, [id])).rowCount
+
+    expect(await claim()).toBe(1)
+    expect(await claim()).toBe(0)
+    await getPool().query(`UPDATE public.payment_order_batches SET stop_reported_at = NULL WHERE id = $1`, [id])
+    expect(await claim()).toBe(1)
+  })
 })
 
 describe('claim_payment_orders_for_signing', () => {

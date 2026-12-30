@@ -154,6 +154,33 @@ describe('runSalaryCalculation: pay inputs', () => {
     expect(sre.gross_salary).toBe((without.sre.gross_salary as number) + 385)
   })
 
+  it('saves an input beside a row the calculation derives itself, which names no dimensions', async () => {
+    const s = scenario({ inputs: [input('in-1', { dimensions: { '1': '100' } })] })
+    s.seed.employee_recurring_lines = [
+      {
+        id: 'rl-1',
+        company_id: C,
+        employee_id: 'emp-anna',
+        item_type: 'other',
+        description: 'Fast tillägg',
+        amount: 1200,
+        quantity: null,
+        unit_price: null,
+        account_number: null,
+        is_active: true,
+        valid_from: '2026-01-01',
+        valid_to: null,
+      },
+    ]
+    const { result, lines } = await calculate(s)
+
+    expect(result).toMatchObject({ ok: true })
+    const own = lines.find((li) => li.source_pay_input_id === 'in-1')
+    const recurring = lines.find((li) => li.description === 'Fast tillägg')
+    expect(own).toMatchObject({ amount: 385, dimensions: { '1': '100' } })
+    expect(recurring).toMatchObject({ amount: 1200, dimensions: {} })
+  })
+
   it('derives the line again on every calculation, never a second copy', async () => {
     const s = scenario({ inputs: [input('in-1')] })
     const db = createPayrollFakeDb(s.seed)

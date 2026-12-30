@@ -135,6 +135,11 @@ describe('deriveNextStep priority order', () => {
     expect(deriveNextStep(stepInput({ requiresPersonnummer: false }))).toEqual({ kind: 'ready' })
   })
 
+  it('stops at a ROT or RUT amount that cannot be used, after who gets it and before the property', () => {
+    expect(deriveNextStep(stepInput({ ownDeductionOpen: true, requiresHousing: true }))).toEqual({ kind: 'deduction_amount' })
+    expect(deriveNextStep(stepInput({ ownDeductionOpen: true, buyersOpen: true }))).toEqual({ kind: 'buyers' })
+  })
+
   it('asks for the buyers who share the deduction before the property', () => {
     expect(deriveNextStep(stepInput({ buyersOpen: true, requiresHousing: true }))).toEqual({ kind: 'buyers' })
     expect(deriveNextStep(stepInput({ buyersOpen: false }))).toEqual({ kind: 'ready' })

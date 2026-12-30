@@ -13,6 +13,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 
 export async function isIssuedInvoiceCopy(
   supabase: SupabaseClient,
@@ -27,4 +28,21 @@ export async function isIssuedInvoiceCopy(
     .limit(1)
   if (error) throw dbError(error, null)
   return Array.isArray(data) && data.length > 0
+}
+
+/** Which of the documents are such a copy. On the service role, as above, and a failed read throws. */
+export async function issuedInvoiceCopiesAmong(
+  serviceRole: SupabaseClient,
+  companyId: string,
+  documentIds: readonly string[],
+): Promise<Set<string>> {
+  const { data, error } = await readInSlices<{ document_attachment_id: string }>(documentIds, (ids) =>
+    serviceRole
+      .from('invoice_deliveries')
+      .select('document_attachment_id')
+      .eq('company_id', companyId)
+      .in('document_attachment_id', ids),
+  )
+  if (error) throw dbError(error, null)
+  return new Set(data.map((delivery) => delivery.document_attachment_id))
 }

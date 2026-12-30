@@ -5,6 +5,7 @@ import { validateBody } from '@/lib/api/validate'
 import { UpdateInvoiceSchema } from '@/lib/api/schemas'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
 import { storedDeductionBuyers, withDeductionBuyers } from '@/lib/invoices/deduction-buyers-stored'
+import { fetchOwnDeduction } from '@/lib/invoices/own-deduction-stored'
 import { storedVatOverride } from '@/lib/invoices/invoice-vat-override'
 import { resolveInvoicePayeeChoice, type InvoicePayeeFields } from '@/lib/invoices/invoice-payee'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
@@ -180,6 +181,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
         : null,
       customerChanged: existing.customer_id !== input.customer_id,
       existingDeductionBuyers: storedDeductionBuyers(await withDeductionBuyers(supabase, companyId!, existing)),
+      existingOwnDeduction: await fetchOwnDeduction(supabase, companyId!, existing),
       // The editor never sends vat_treatment / delivery_country, so a draft
       // that stated its own treatment over the API (#2906) keeps it here.
       existingVatOverride: storedVatOverride(existing),

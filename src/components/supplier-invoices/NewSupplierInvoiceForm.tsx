@@ -32,6 +32,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { exceedsHostedUploadLimit } from '@/lib/documents/upload-size'
 import { postDocumentForm, uploadViaSignedUrl } from '@/lib/documents/direct-upload'
 import { INBOX_UPLOAD_ACCEPT, isAllowedInboxFile } from '@/lib/documents/upload-types'
+import { withContentType } from '@/lib/documents/picked-file'
 import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import {
   invoiceTotalsCrosscheck,
@@ -107,6 +108,7 @@ import { VatRateCell, RcRateSelect, RegistrationRateSelect, AmountCell } from '@
 import { PurchaseRegistrationField } from '@/components/supplier-invoices/PurchaseRegistrationField'
 import { useSupplierInvoiceData } from '@/components/supplier-invoices/use-supplier-invoice-data'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
+import { prefillInvoiceRate } from '@/components/supplier-invoices/invoice-rate-prefill'
 import { isInvoiceTypeEnabled } from '@/lib/invoices/invoice-type-toggles'
 import { accountAfterInvoiceWords, ownRowAccrual, useInboxPrefill, type InboxItemData } from '@/components/supplier-invoices/use-inbox-prefill'
 import { accrualFrameworkOf, accrualThresholdSek } from '@/components/bookkeeping/accrual-k2-hint'
@@ -1094,36 +1096,31 @@ export default function NewSupplierInvoiceForm({
   // a manual edit when only the invoice date changes within the same currency.
   const userTouchedRateRef = useRef(false)
   const lastFxCurrencyRef = useRef<string | null>(null)
+  // The last lookup asked for: a registration waits for it (rateFor below).
+  const rateLookupRef = useRef<Promise<string>>(Promise.resolve(''))
   useEffect(() => {
     if (watchedCurrency === 'SEK') {
       setValue('exchange_rate', '')
       userTouchedRateRef.current = false
       lastFxCurrencyRef.current = null
+      rateLookupRef.current = Promise.resolve('')
       return
     }
     if (lastFxCurrencyRef.current !== watchedCurrency) {
-      // Currency switched: drop the previous currency's manual-edit flag.
+      // Currency switched: drop the previous currency's rate and manual-edit flag.
+      setValue('exchange_rate', '')
       userTouchedRateRef.current = false
       lastFxCurrencyRef.current = watchedCurrency
     }
     if (userTouchedRateRef.current) return
     let cancelled = false
-    ;(async () => {
-      try {
-        const url = `/api/currency/rate?currency=${watchedCurrency}${
-          watchedInvoiceDate ? `&date=${watchedInvoiceDate}` : ''
-        }`
-        const res = await fetch(url)
-        if (!res.ok) return
-        const { data } = await res.json()
-        if (cancelled || !data?.rate) return
-        // Don't clobber a value the user typed while we were fetching.
-        if (userTouchedRateRef.current) return
-        setValue('exchange_rate', String(Math.round(data.rate * 10000) / 10000))
-      } catch {
-        // Non-critical: user can type the rate manually.
-      }
-    })()
+    rateLookupRef.current = prefillInvoiceRate({
+      currency: watchedCurrency,
+      invoiceDate: watchedInvoiceDate,
+      setRate: (rate) => setValue('exchange_rate', rate),
+      // Don't clobber a value the user typed while we were fetching.
+      stopped: () => cancelled || userTouchedRateRef.current,
+    })
     return () => { cancelled = true }
   }, [watchedCurrency, watchedInvoiceDate, setValue])
 
@@ -1926,7 +1923,7 @@ export default function NewSupplierInvoiceForm({
     const result = await res.json()
 
     if (!res.ok) {
-      setNewSupplierFailure(`${t('create_supplier_failed_title')}: ${getErrorMessage(result, { context: 'supplier' })}`)
+      setNewSupplierFailure(`${t('create_supplier_failed_title')}: ${getErrorMessage(result, { context: 'supplier', locale })}`)
     } else {
       const created = result.data as Supplier
       // The shared supplier list feeds every picker: refresh it (awaited, so
@@ -2075,15 +2072,18 @@ export default function NewSupplierInvoiceForm({
     }
   }
 
-  async function handleUnderlagFile(file: File) {
-    const uploadKey = `underlag-${Date.now()}`
-    const entry: UploadedFile = {
-      file,
+  async function handleUnderlagFile(picked: File) {
+    const row: UploadedFile = {
+      file: picked,
       status: 'uploading',
-      fileName: file.name,
-      fileSize: file.size,
-      uploadKey,
+      fileName: picked.name,
+      fileSize: picked.size,
+      uploadKey: `underlag-${Date.now()}`,
     }
+    // Listed before the file is read: the form is not saved without it meanwhile.
+    setDocumentFiles([row])
+    const file = await withContentType(picked)
+    const entry: UploadedFile = { ...row, file }
     if (!isAllowedInboxFile(file)) {
       setDocumentFiles([{ ...entry, status: 'error', error: t('underlag_unsupported_type') }])
       return
@@ -2272,6 +2272,7 @@ export default function NewSupplierInvoiceForm({
     // The payable is not a form field: the one shown goes along, as with the debounced lookup.
     acknowledgesInReview: async (data) =>
       (await checkDuplicates({ ...data, total: figures.toPay }))?.reference?.needs_acknowledgement === true,
+    rateFor: async (data) => (userTouchedRateRef.current ? data.exchange_rate : rateLookupRef.current),
   })
 
   // Gone, or never there: nothing is left for the unmount cleanup to remove.
@@ -3387,6 +3388,8 @@ export default function NewSupplierInvoiceForm({
                       inputMode="decimal"
                       placeholder={t('exchange_rate_placeholder')}
                       className="h-8 w-36 text-right tabular-nums"
+                      // What is registered is settled while its rate is waited for.
+                      readOnly={isSubmitting}
                       {...register('exchange_rate', {
                         onChange: () => { userTouchedRateRef.current = true },
                       })}

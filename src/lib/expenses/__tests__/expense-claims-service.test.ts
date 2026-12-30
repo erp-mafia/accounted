@@ -1189,7 +1189,7 @@ describe('createPayoutBatch', () => {
       payout_date: '2026-09-05',
       cash_account: '1935',
     })
-    expect(result).toEqual({ ok: false, code: 'ALREADY_PAID', detail: '{"claim_id":"c1"}' })
+    expect(result).toEqual({ ok: false, code: 'ALREADY_PAID', detail: '{"claim_id":"c1"}', details: { claim_id: 'c1' } })
   })
 
   it('maps an unknown refusal code to BATCH_INSERT_FAILED', async () => {
@@ -1448,6 +1448,7 @@ describe('createPayoutBatch: claim scheduled on a payslip (#2331)', () => {
       ok: false,
       code: 'ON_PAYSLIP',
       detail: '{"claim_id":"c1","salary_run_id":"run-1","period":"2026-06"}',
+      details: { claim_id: 'c1', salary_run_id: 'run-1', period: '2026-06' },
     })
   })
 })

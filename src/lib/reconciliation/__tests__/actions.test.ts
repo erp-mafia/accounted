@@ -79,6 +79,8 @@ vi.mock('../skattekonto-split', () => ({
   undoSkattekontoSettlement: (...args: unknown[]) => undoSkvSettlementMock(...args),
 }))
 
+import { dbError } from '@/lib/errors/db-error'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { SkattekontoLinkError } from '@/lib/skatteverket/skattekonto-link'
 import { matchPairs, reconciliationRefusalCode, setItemIgnored, unmatchLink, unmatchRefusal } from '../actions'
 import { LINK_EVENT_CONCURRENCY } from '../limits'
@@ -1351,6 +1353,25 @@ describe('matchPairs: skattekonto rows against a summarised verifikat (allow_rem
     expect(result?.skipped[0].message).toContain('held-1, held-2')
     expect(result?.skipped[0].message).toContain('Inget står kvar på verifikatet')
     expect(result?.skipped[0].message).not.toContain('allow_remainder')
+  })
+
+  it('live: a pair skipped on a failed call says so in our words, never in the database\'s', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    const pairs = [{ external_ids: [R1], journal_entry_ids: [E1] }]
+    linkMock.mockRejectedValueOnce(
+      dbError({ code: '57014', message: 'canceling statement due to statement timeout' }, 'Kunde inte koppla skattekonto-transaktionen'),
+    )
+    const failed = await matchPairs(supabase as never, COMPANY, USER, 'skattekonto', { pairs })
+    expect(failed?.skipped).toEqual([{ pair: pairs[0], code: 'TRANSIENT_ERROR', message: 'Kunde inte koppla skattekonto-transaktionen.' }])
+
+    // A gateway's page: the database gave no answer, so no code either.
+    linkMock.mockRejectedValueOnce(dbError({ message: 'Supabase answered HTTP 502 without JSON' }, 'Kunde inte koppla skattekonto-transaktionen'))
+    const away = await matchPairs(supabase as never, COMPANY, USER, 'skattekonto', { pairs })
+    expect(away?.skipped).toEqual([{ pair: pairs[0], code: 'TRANSIENT_ERROR', message: 'Kunde inte koppla skattekonto-transaktionen.' }])
+
+    linkMock.mockRejectedValueOnce(new Error('unexpected data beyond EOF in block 4 of relation base/16384/16402'))
+    const unknown = await matchPairs(supabase as never, COMPANY, USER, 'skattekonto', { pairs })
+    expect(unknown?.skipped).toEqual([{ pair: pairs[0], code: 'UNKNOWN', message: getErrorMessage(null, { statusCode: 500 }) }])
   })
 
   it('live: the rows that hold the verifikat ride on the skip', async () => {

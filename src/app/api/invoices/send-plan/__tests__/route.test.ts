@@ -99,6 +99,26 @@ describe('GET /api/invoices/send-plan', () => {
     expect(invoiceFacts).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'company-1', [B, A, C])
   })
 
+  it.each([
+    ['owner', ['exmaple.se', 'byran.se', 'arkviet.se']],
+    // A blind copy is named only to those who see them.
+    ['member', ['exmaple.se', 'byran.se']],
+  ])("names the domains each invoice's email goes to, as the %s may see them", async (role, domains) => {
+    authed(role)
+    companyFacts.mockResolvedValue({
+      canEmail: true, isSandbox: false, peppol: null, mailboxProviders: [], sendOrder: null, sendsIssued: true,
+      emailCopies: { invoice_email_cc_addresses: ['kopia@byran.se'], invoice_email_bcc_addresses: ['arkiv@arkviet.se'] },
+    })
+    invoiceFacts.mockResolvedValue([
+      { id: A, status: 'draft', document_type: 'invoice', total: 100, currency: 'SEK', customer: { email: 'a@Exmaple.se' } },
+      { id: B, status: 'draft', document_type: 'invoice', total: 100, currency: 'SEK', customer: null },
+    ])
+
+    const { body } = await parseJsonResponse<{ data: { mail_domains: unknown } }>(await plan(`${A},${B}`))
+
+    expect(body.data.mail_domains).toEqual({ [A]: domains })
+  })
+
   it("plans for the person's role and counts down the e-fakturor earlier slices planned", async () => {
     authed('invoicer')
     companyFacts.mockResolvedValue({

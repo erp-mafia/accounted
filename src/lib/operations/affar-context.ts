@@ -260,6 +260,8 @@ export interface AffarState {
     question: DecisionQuestion
     actions: DecisionAction[]
     quiet_actions: DecisionAction[]
+    /** The verifikat the purchase looks booked on already (purchase_on_entry): a likeness a person confirms. */
+    looks_booked_on?: { journal_entry_id: string; voucher: string }
   } | null
   /** Att bokföra's row for the bank row (buildToBookRows), when its documents could be read. */
   to_book: { transaction_id: string; underlag: ToBookUnderlag; suggestion: ToBookSuggestion | null; door: ToBookDoor } | null
@@ -282,7 +284,14 @@ export type AffarNextStep =
   /** The bank row is marked ignored or private: nothing is booked from it. */
   | { kind: 'set_aside'; reason: 'ignored' | 'private' }
   /** The Inkorg's question for the document, and its answers (the first is the primary one). */
-  | { kind: 'inkorg'; inbox_item_id: string; question: DecisionQuestion; action: DecisionAction | null; other_actions: DecisionAction[] }
+  | {
+      kind: 'inkorg'
+      inbox_item_id: string
+      question: DecisionQuestion
+      action: DecisionAction | null
+      other_actions: DecisionAction[]
+      looks_booked_on?: { journal_entry_id: string; voucher: string }
+    }
   /** Att bokföra's door for the bank row, with the match it already has. */
   | { kind: 'bank_row'; transaction_id: string; door: ToBookDoor; suggestion: ToBookSuggestion['kind'] | null }
   /** What the app would say could not be reproduced here. */
@@ -436,7 +445,14 @@ export function nextStep(ctx: AffarContextCore): AffarNextStep {
     if (!inkorg) return { kind: 'unknown', reason: reasonFor('inkorg') }
     if (inkorg.question === 'booked') return { kind: 'done' }
     const [action = null, ...other] = inkorg.actions
-    return { kind: 'inkorg', inbox_item_id: inkorg.inbox_item_id, question: inkorg.question, action, other_actions: other }
+    return {
+      kind: 'inkorg',
+      inbox_item_id: inkorg.inbox_item_id,
+      question: inkorg.question,
+      action,
+      other_actions: other,
+      ...(inkorg.looks_booked_on ? { looks_booked_on: inkorg.looks_booked_on } : {}),
+    }
   }
   if ('inbox_item_id' in ctx.anchor) return followInkorg()
   if (state.booked) {
@@ -627,6 +643,8 @@ const ACTION_SV: Record<DecisionAction, string> = {
   open_skattekonto: 'öppna Skattekonto',
   attach_to_payment: 'lägg till dokumentet på verifikatet där betalningen redan är bokförd',
   pick_payment: 'välj vilken av bankraderna med beloppet som betalade köpet med företagets kort',
+  attach_to_entry: 'lägg till dokumentet på verifikatet som köpet ser ut att vara bokfört på, om det är samma köp',
+  other_purchase: 'det är ett annat köp, som bokförs för sig',
 }
 
 const DOOR_SV: Record<ToBookDoor, string> = {
@@ -921,8 +939,13 @@ function nextStepLine(step: AffarNextStep): string {
       return `Nästa steg: kan inte avgöras här (${UNKNOWN_SV[step.reason]}). Öppna affären i Accounted.`
     case 'inkorg': {
       if (!step.action) return 'Nästa steg: inget att göra i Inkorgen just nu.'
-      const others = step.other_actions.length > 0 ? ` Andra svar: ${step.other_actions.map((a) => ACTION_SV[a]).join('; ')}.` : ''
-      return `Nästa steg (Inkorgen): ${ACTION_SV[step.action]}.${others}`
+      // A likeness names its verifikat, and is never said as a fact.
+      const like = step.looks_booked_on
+      const answer = (action: DecisionAction) =>
+        like && action === 'open_booked_entry' ? `öppna verifikat ${like.voucher} och jämför det med dokumentet` : ACTION_SV[action]
+      const others = step.other_actions.length > 0 ? ` Andra svar: ${step.other_actions.map(answer).join('; ')}.` : ''
+      const booked = like ? ` Köpet ser ut att redan vara bokfört på verifikat ${like.voucher}.` : ''
+      return `Nästa steg (Inkorgen): ${answer(step.action)}.${booked}${others}`
     }
     case 'bank_row': {
       const suggestion = step.suggestion ? ` Förslaget: ${SUGGESTION_SV[step.suggestion]}.` : ''

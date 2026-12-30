@@ -130,12 +130,12 @@ describe('attachUnderlag', () => {
     expect(result.file_name).toBe(name)
   })
 
-  it('refuses unsupported types and content that does not match the declared type without uploading', async () => {
+  it('refuses a type the archive does not take, and content that is not its type, without uploading', async () => {
     const { supabase } = createQueuedMockSupabase()
     await expect(
       attachUnderlag(supabase as never, COMPANY, USER, 'manual:2350', {
         through_date: '2026-12-31',
-        file: { name: 'x.csv', type: 'text/csv', size: 10, buffer: new ArrayBuffer(10) },
+        file: { name: 'x.html', type: 'text/html', size: 10, buffer: new ArrayBuffer(10) },
       }),
     ).rejects.toBeInstanceOf(ReconciliationAttachmentError)
     await expect(
@@ -143,7 +143,7 @@ describe('attachUnderlag', () => {
         through_date: '2026-12-31',
         file: { name: 'x.pdf', type: 'application/pdf', size: 10, buffer: new ArrayBuffer(10) },
       }),
-    ).rejects.toMatchObject({ code: 'INVALID_FILE' })
+    ).rejects.toMatchObject({ code: 'DOC_UPLOAD_INVALID_CONTENT' })
     expect(supabase.storage.from('documents').upload).not.toHaveBeenCalled()
     expect(insertRowMock).not.toHaveBeenCalled()
   })

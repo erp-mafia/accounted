@@ -342,14 +342,6 @@ function engineLine(
   }
 }
 
-/**
- * The calendar-day long-leave convention is a five-day-week rule: true when
- * the policy uses it and the employee's week is not five days.
- */
-function calendarLeaveOffSchedule(longLeave: string, workdaysPerWeek: number | null | undefined): boolean {
-  return longLeave === 'calendar_after_five_workdays' && (workdaysPerWeek ?? 5) !== 5
-}
-
 function groupByEmployee<T extends { employee_id: string }>(rows: T[]): Map<string, T[]> {
   const byEmployee = new Map<string, T[]>()
   for (const row of rows) {
@@ -623,13 +615,6 @@ export async function runSalaryCalculation(
     }
     if (needsTaxTable(emp) && !emp.tax_table_number) {
       validationErrors.push(`${name}: Skattetabell saknas (krävs för A-skatt)`)
-    }
-    // The calendar-day long-leave convention is a five-day-week rule; the
-    // derivation would throw on any other schedule, so refuse up front with
-    // the employee named instead of a 500 mid-loop. Given lines price no
-    // leave, so the derivation reads their leave per working day instead (8a).
-    if (!payLinesAsGiven && calendarLeaveOffSchedule(calculationPolicy.long_leave, emp.workdays_per_week)) {
-      validationErrors.push(`${name}: Kalenderdagsavdrag kräver femdagarsvecka (arbetsdagar per vecka måste vara 5)`)
     }
     // Engångsskatt lines were validated when written, but the DB CHECK is
     // the only gate for rows that arrived another way. Same reason: name the
@@ -1215,6 +1200,8 @@ export async function runSalaryCalculation(
   const vacationPayIssues: Array<{ employee: string; message: string; message_en: string }> = []
   // Given lines that deduct an hourly employee's absence (8a), refused together (8z).
   const givenHourlyDeductionIssues: string[] = []
+  // Absence that cannot be priced (8a), refused together (8z).
+  const absenceInputIssues: string[] = []
   // Rows of semesterlön for rörliga lönedelar paid with the salary that the
   // calculation cannot accept (variable-vacation-pay.ts paidWithSalaryIssue).
   const variableVacationPayWithSalaryIssues: Array<{ employee: string; message: string; message_en: string }> = []
@@ -1286,25 +1273,14 @@ export async function runSalaryCalculation(
         hoursPerDay: scheduledHoursPerDay(emp.hours_per_week, emp.workdays_per_week),
         hoursPerWeek: emp.hours_per_week > 0 ? emp.hours_per_week : 40,
         workdaysPerWeek: emp.workdays_per_week > 0 ? emp.workdays_per_week : 5,
-        // The calendar convention is a five-day-week rule (refused above on
-        // an ordinary run). Given lines price no leave, so another schedule
-        // reads its leave per working day instead.
-        calculationPolicy:
-          payLinesAsGiven && calendarLeaveOffSchedule(calculationPolicy.long_leave, emp.workdays_per_week)
-            ? { ...calculationPolicy, long_leave: 'workdays' }
-            : calculationPolicy,
+        calculationPolicy,
       })
     } catch (err) {
-      // An input the sick pay cannot be priced without: refuse by name
-      // rather than pay 0 kr. Nothing has been written yet.
-      if (err instanceof AbsenceInputError) {
-        return {
-          ok: false,
-          code: 'VALIDATION_ERROR',
-          details: { issues: [`${emp.first_name} ${emp.last_name}: ${err.message}`], reason: 'absence_input_incomplete' },
-        }
-      }
-      throw err
+      // An input the absence cannot be priced without: refused by name (8z)
+      // rather than paid as 0 kr.
+      if (!(err instanceof AbsenceInputError)) throw err
+      absenceInputIssues.push(`${emp.first_name} ${emp.last_name}: ${err.message}`)
+      continue
     }
     // Hourly pay's semesterlönegrundande absence is valued at the timlön
     // (Semesterlagen 16 b §, the engine's absence vacation basis) under
@@ -2381,8 +2357,16 @@ export async function runSalaryCalculation(
     totalEmployerCost += effective.employer_cost
   }
 
-  // 8z. Given lines that deduct an hourly employee's absence (8a): refuse the
-  //     run, naming every employee, before anything is written.
+  // 8z. Absence that cannot be priced (8a): refuse the run, naming every
+  //     employee, before anything is written.
+  if (absenceInputIssues.length > 0) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { issues: absenceInputIssues, reason: 'absence_input_incomplete' },
+    }
+  }
+  //     Given lines that deduct an hourly employee's absence: the same.
   if (givenHourlyDeductionIssues.length > 0) {
     return {
       ok: false,
@@ -2558,10 +2542,15 @@ export async function runSalaryCalculation(
   }
 
   // 9d. Every derived row in one insert, employee by employee in roster
-  //     order. Rows without a back-link or provenance column get NULL there,
-  //     which is the column default.
+  //     order. The rows differ in which columns they name (only a pay input's
+  //     row carries dimensions), so a column a row leaves out takes the
+  //     column's default: PostgREST otherwise writes NULL there, which the
+  //     NOT NULL columns refuse.
   if (derivedLineRows.length > 0) {
-    const { error: insertError } = await heldToSave(supabase.from('salary_line_items').insert(derivedLineRows), token)
+    const { error: insertError } = await heldToSave(
+      supabase.from('salary_line_items').insert(derivedLineRows, { defaultToNull: false }),
+      token,
+    )
     if (insertError) {
       return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: insertError })
     }

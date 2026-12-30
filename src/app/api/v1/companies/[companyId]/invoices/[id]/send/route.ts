@@ -64,6 +64,7 @@ import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePartiesVerdict, simplifiedInvoiceWarning } from '@/lib/invoices/invoice-parties'
 import { applyPaymentLinkToInvoice } from '@/lib/extensions/payment-links'
+import { noMailDomains, noMailDomainsMeanwhile, noMailWarnings } from '@/lib/email/no-mail-domains'
 import { getEmailService } from '@/lib/email/service'
 import { sendOutcome } from '@/lib/email/send-outcome'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
@@ -173,7 +174,9 @@ registerEndpoint({
     'Idempotency-Key is mandatory.',
     'Email service must be configured: without RESEND_API_KEY + RESEND_FROM_EMAIL (or an SMTP relay via EMAIL_PROVIDER=smtp) the endpoint returns 503 INVOICE_SEND_EMAIL_NOT_CONFIGURED.',
     'Customer must have an email address. 400 INVOICE_SEND_NO_CUSTOMER_EMAIL otherwise.',
+    'warnings holds RECIPIENT_DOMAIN_NO_MAIL when the domain of the customer or of a CC address receives no email by DNS, a mistyped one for example. The invoice was sent anyway: check the address. The dry run says it before the send. A DNS lookup that is slow or fails adds nothing.',
     'A faktura states the seller\'s and the buyer\'s name and address (ML 17 kap 24 §): 400 INVOICE_SEND_SELLER_ADDRESS_MISSING or INVOICE_SEND_BUYER_ADDRESS_MISSING before a number is allocated, on the same rule as :mark-sent. A förenklad faktura (at most 4 000 kr including VAT, or any amount from a seller outside the VAT register; never where the buyer in another EU country pays the VAT) may leave them out and is sent with warning SELLER_ADDRESS_MISSING or BUYER_ADDRESS_MISSING, but it must still identify the seller (name, organisationsnummer or VAT number), or it is refused with INVOICE_SEND_SELLER_ADDRESS_MISSING. An invoice to a private person needs neither unless it is construction work (a ROT or grön teknik line), and neither does a domestic sale without VAT from a VAT-registered company (an exempt supply, ML 17 kap 12 §).',
+    'An invoice in a foreign currency states its Swedish VAT in SEK too (ML 17 kap 29 §). A draft that holds no exchange rate and none can be read returns 503 INVOICE_SEND_RATE_MISSING before a number is allocated, and stays a draft. When Riksbanken does not answer, retry shortly. A delivery or invoice date more than seven days ahead has no rate until at most seven days remain: wait, or change the date.',
     'An invoice without a customer (customer_id null, e.g. its customer was deleted) is refused with 409 INVOICE_CUSTOMER_MISSING before anything changes. Set customer_id on the draft or delete it.',
     'A draft that is changed while it is being issued is refused with 409 INVOICE_CHANGED_DURING_ISSUE: nothing is booked or sent and it stays a draft. Read it again, then retry with a new Idempotency-Key. A PATCH in that moment of nothing but the references, notes, delivery_address or qr_mode is not refused.',
     'A cancelled invoice is rejected (400 INVOICE_SEND_CANCELLED): its F-series number is preserved for compliance but the document is not a valid faktura.',
@@ -292,14 +295,16 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const { data: invoice, error: fetchErr } = await ctx.supabase
       .from('invoices')
       .select(
-        // Two more than the API projection (INVOICE_FULL_COLUMNS), for the
+        // Four more than the API projection (INVOICE_FULL_COLUMNS), for the
         // PDF, the email and the issue step only; the dry run leaves them out.
         // deduction_personnummer_encrypted: the PDF derives the masked
         // personnummer (YYYYMMDD-XXXX) from it. autogiro_payer_number: the
         // invoice says that the customer is debited and asks for no payment.
+        // delivery_address: where the goods go. is_late_interest_invoice: a
+        // räntefaktura states no dröjsmålsränta of its own.
         // The customer: every column the PDF and the email read
         // (__tests__/customer-columns.test.ts).
-        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, autogiro_payer_number, customer:customers(id, name, contact_person, customer_number, email, customer_type, language, country, address_line1, address_line2, postal_code, city, address_state, org_number, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
+        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, autogiro_payer_number, delivery_address, is_late_interest_invoice, customer:customers(id, name, contact_person, customer_number, email, customer_type, language, country, address_line1, address_line2, postal_code, city, address_state, org_number, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
       )
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)
@@ -538,7 +543,13 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       }
       // Dry-run stops here. Validated everything that doesn't have side
       // effects; preview the would-be sent state.
-      const { deduction_personnummer_encrypted: _personnummer, autogiro_payer_number: _payerNumber, ...previewFields } = typed
+      const {
+        deduction_personnummer_encrypted: _personnummer,
+        autogiro_payer_number: _payerNumber,
+        delivery_address: _deliveryAddress,
+        is_late_interest_invoice: _lateInterestInvoice,
+        ...previewFields
+      } = typed
       const response = dryRunPreview(
         {
           ...previewFields,
@@ -551,12 +562,17 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           would_create_journal_entry: issueBooksDocument(typed, settings),
           accounting_method: settings.accounting_method ?? 'accrual',
           preflight_pdf_render: 'ok',
+          ...noMailWarnings(await noMailDomains([...recipients.to, ...recipients.cc]), 'invoice'),
         },
         { requestId: ctx.requestId, log: ctx.log },
       )
       response.headers.set('Cache-Control', 'private, no-store')
       return response
     }
+
+    // Asked beside the send and read once the email has left: a warning never
+    // holds an invoice up. Never a blind copy: the answer names only the CC.
+    const knownNoMail = noMailDomainsMeanwhile([...recipients.to, ...recipients.cc])
 
     const extraAttachments = await loadInvoiceEmailAttachments(ctx.supabase, ctx.companyId!, invoiceId)
     if (!extraAttachments.ok) {
@@ -862,6 +878,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     if (paymentLinkFailure) {
       warnings.push({ code: 'PAYMENT_LINK_FAILED', message: paymentLinkFailure })
     }
+    warnings.push(...(noMailWarnings(knownNoMail(), 'invoice').warnings ?? []))
 
     const isRealInvoice = !typed.document_type || typed.document_type === 'invoice'
 

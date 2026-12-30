@@ -679,6 +679,15 @@ describe('gnubok_mark_invoice_as_sent / gnubok_send_invoice: what the approval a
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
 
+  it.each([['markSent', markSent], ['sendInvoice', sendInvoice]])('%s: a draft in euro without a rate is staged, the approval reads one', async (_name, tool) => {
+    const settings = { accounting_method: 'cash', invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466', bic: 'ESSESESS' } } }
+    const euro = draft({ invoice_date: '2026-06-15', currency: 'EUR', exchange_rate: null, subtotal_sek: null, vat_amount_sek: null, total_sek: null })
+
+    const { supabase, findCall } = setup(settings, euro)
+    expect(await refusalOf(tool, supabase)).toBeNull()
+    expect(findCall('pending_operations', 'insert')).toBeDefined()
+  })
+
   it('the account the invoice chose is read as the approval freezes it, and nothing is written', async () => {
     const chosen = { payment_cash_account_id: 'ca-1', payment_details: null }
     const account = { id: 'ca-1', ledger_account: '1930', enabled: true, invoice_payee: true, currency: 'SEK', bankgiro: '991-2346' }

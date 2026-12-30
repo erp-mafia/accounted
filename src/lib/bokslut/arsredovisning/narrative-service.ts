@@ -41,10 +41,10 @@ export interface NarrativeOverrides {
    *  än fem år." rendered in the note. */
   long_term_debt_over_five_years: number | null
   /** ÅRL 5:14 §: ställda säkerheter (panter, företagsinteckningar). Null
-   *  → "Inga." */
+   *  → no K2 note, "Inga." in K3 */
   securities_pledged: string | null
   /** ÅRL 5:15 §: eventualförpliktelser (borgensåtaganden, garantier).
-   *  Null → "Inga." */
+   *  Null → no K2 note, "Inga." in K3 */
   contingent_liabilities: string | null
   /** BFNAR 2016:10 kap. 19 / BFNAR 2012:1 kap. 8: moderföretagets namn.
    *  Note is emitted only when this is set; org_number and city are

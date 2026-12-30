@@ -121,6 +121,7 @@ import {
   IdempotencyKeyInProgressError,
   IdempotencyKeyReuseError,
 } from '@/lib/api/idempotency'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { startPackageForV1Endpoint } from '@/lib/modules/package-doors'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
 import { createLogger, type Logger } from '@/lib/logger'
@@ -1456,13 +1457,21 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
 
       return stampHeaders(response, requestId)
     } catch (err) {
-      // A thrown failure wrote nothing to replay: give the key back.
-      if (heldClaim) await heldClaim.release()
       // Resolve the envelope first so the log level can follow the mapped
       // status - thrown 4xx domain errors are expected outcomes (warn), only
       // 5xx are runtime errors. v1ErrorResponse logs the error itself at the
       // same threshold.
       const response = await v1ErrorResponse(err, log, { requestId })
+      if (heldClaim) {
+        // A thrown failure wrote nothing to replay: give the key back. Unless
+        // it says that a verifikat is posted: the client's own retry would
+        // book the same thing again, so it is answered with this.
+        if (err instanceof BookkeepingDatabaseError && err.postedEntryId) {
+          await heldClaim.complete('error', (await response.clone().json()) as Record<string, unknown>)
+        } else {
+          await heldClaim.release()
+        }
+      }
       settleShadow?.(response.status)
       const meta = { durationMs: Date.now() - start, status: response.status }
       // v1ErrorResponse logged the cause just above, as an Error (toError), at

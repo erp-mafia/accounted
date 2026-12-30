@@ -13,12 +13,12 @@
 
 import { expandPersonnummerTo12, validatePersonnummer } from '@/lib/salary/personnummer-format'
 import { luhnValidate } from '@/lib/bankgiro/luhn'
+import { MIN_SHARE_CAPITAL } from '@/lib/bolaget/types'
 import { orgNumberKey } from '@/lib/invariants/org-number'
 import {
   type FormationAnswers,
   type FormationParty,
   MAX_FOUNDERS,
-  MIN_SHARE_CAPITAL,
   boardMembers,
   deputies,
   founders,

@@ -911,6 +911,7 @@ describe('gnubok_update_invoice: ROT/RUT round trip (issue #1642)', () => {
     enqueue({ data: draftInvoice({ deduction_personnummer_encrypted: 'ROT-CIPHERTEXT' }) })
     enqueue({ data: CUSTOMER })
     enqueue({ data: [{ ...CURRENT_ROWS[0], deduction_type: 'rot' }] })
+    enqueue({ data: { vat_registered: true } }) // what the deduction is worked out on
     enqueue({ data: { id: 'op-invoice-3' } })
 
     const result = (await tool().execute(
@@ -1029,6 +1030,7 @@ describe('gnubok_update_invoice: ROT/RUT round trip (issue #1642)', () => {
     enqueue({ data: draftInvoice() }) // no stored ciphertext on the draft
     enqueue({ data: { customer_type: 'individual', vat_number_validated: false, personal_number: 'enc:v1:abc' } })
     enqueue({ data: CURRENT_ROWS })
+    enqueue({ data: { vat_registered: true } })
     enqueue({ data: { id: 'op-invoice-4' } })
 
     const result = (await tool().execute(

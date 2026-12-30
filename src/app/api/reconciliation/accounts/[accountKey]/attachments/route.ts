@@ -8,6 +8,7 @@ import {
   ReconciliationAttachmentError,
 } from '@/lib/reconciliation/attachments'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { errorResponse } from '@/lib/errors/get-structured-error'
 import { ISO_DATE_RE } from '@/lib/invariants'
 
 /**
@@ -40,7 +41,7 @@ export const GET = withRouteContext<{ params: Promise<{ accountKey: string }> }>
 
 export const POST = withRouteContext<{ params: Promise<{ accountKey: string }> }>(
   'reconciliation.accounts.attachments.create',
-  async (request, { supabase, user, companyId }, { params }) => {
+  async (request, { supabase, user, companyId, log, requestId }, { params }) => {
     const { accountKey } = await params
     if (!AccountKeySchema.safeParse(accountKey).success) {
       return NextResponse.json({ error: 'Okänt konto' }, { status: 404 })
@@ -75,6 +76,9 @@ export const POST = withRouteContext<{ params: Promise<{ accountKey: string }> }
     } catch (err) {
       if (err instanceof ReconciliationAttachmentError) {
         return NextResponse.json({ error: getErrorMessage(err), code: err.code }, { status: 400 })
+      }
+      if ((err as { code?: unknown } | null)?.code === 'DOC_UPLOAD_INVALID_CONTENT') {
+        return errorResponse(err, log, { requestId })
       }
       throw err
     }

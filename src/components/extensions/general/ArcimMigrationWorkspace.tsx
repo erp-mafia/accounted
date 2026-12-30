@@ -2,6 +2,7 @@
 
 import { SIEJobFailedError, waitForSIEJob } from '@/lib/import/sie-job-client'
 import InvoiceCompletionRecovery from './InvoiceCompletionRecovery'
+import { PaidSupplierInvoicesLine } from './PaidSupplierInvoicesLine'
 import { FortnoxTopupSwitch } from './FortnoxTopupSwitch'
 import { describeImportResponseFailure, formatImportFailure } from '@/lib/import/import-failure'
 import { createContext, useState, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react'
@@ -71,6 +72,7 @@ import {
   PROVIDER_CONNECTION_REFUSED_CODES,
   PROVIDER_DOCUMENT_SCOPES_UNAVAILABLE,
   PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER,
+  placedUnderlag,
   resumableDocumentImport,
   runArcimDocumentImportToCompletion,
   resolveArcimDocumentFollowUpProvider,
@@ -437,7 +439,10 @@ interface MigrationOptions {
   importSuppliers: boolean
   importSalesInvoices: boolean
   importSupplierInvoices: boolean
-  /** Fortnox: paid supplier invoices too, for this sync only (crm#1114). */
+  /**
+   * Fortnox: the paid supplier invoices too. On unless unticked: without them
+   * a supplier's page has no history from before the move.
+   */
   importPaidSupplierInvoices: boolean
   importAssets: boolean
   voucherSeries: string
@@ -460,7 +465,7 @@ export const DEFAULT_OPTIONS: MigrationOptions = {
   importSuppliers: true,
   importSalesInvoices: true,
   importSupplierInvoices: true,
-  importPaidSupplierInvoices: false,
+  importPaidSupplierInvoices: true,
   importAssets: true,
   voucherSeries: 'B',
   replaceImportedYears: [],
@@ -777,6 +782,12 @@ interface ConnectionStatus {
    * was never turned on; optional only for a server that predates the field.
    */
   fortnoxTopup?: FortnoxTopupView | null
+  /**
+   * Whether Fortnox's paid supplier invoices never came with a move
+   * (paidSupplierInvoicesLeft). Optional only for a server that predates the
+   * field.
+   */
+  paidSupplierInvoicesToFetch?: boolean
   entityCounts: {
     customers: number
     suppliers: number
@@ -911,6 +922,17 @@ function documentRunLeftOut(
   ].filter((item): item is string => item !== null)
 }
 
+/** The customer invoice copies a finished run put on the invoice only, which its count of verifikat leaves out. */
+function invoiceOnlyCopiesLine(
+  note: FinishedDocumentImportNote,
+  provider: string,
+  t: ReturnType<typeof useTranslations<'extensions'>>,
+): string | null {
+  if (note.invoiceOnly === 0) return null
+  const items = t('ext_arcim_documents_customer_invoice_pdfs_invoice_only', { count: note.invoiceOnly })
+  return t('ext_arcim_documents_customer_invoice_pdfs', { provider, items })
+}
+
 /**
  * A ledger import whose underlag never came: how many verifikat are in the
  * books without their files, and the two ways to get them (the row's "Hämta
@@ -975,11 +997,13 @@ export function DocumentImportRunLine({ run }: { run: DocumentImportRunStatus })
     provider,
     t,
   )
+  const invoiceOnly = invoiceOnlyCopiesLine(note, provider, t)
   return (
     <>
       <p className={line}>
         {t('ext_arcim_documents_last_run_complete', { date: formatDate(note.date), present: note.present, total: note.total })}
       </p>
+      {invoiceOnly && <p className={line}>{invoiceOnly}</p>}
       {left.length > 0 && <p className={line}>{t('ext_arcim_documents_last_run_left', { items: left.join(', ') })}</p>}
       <LeftOutUnderlagLists note={note} provider={provider} />
       {filesNeedReconnect && (
@@ -994,6 +1018,7 @@ export function ProviderStep({
   onResync,
   onFetchDocuments,
   onReconnectDocuments,
+  onFetchPaidSupplierInvoices,
   onDisconnect,
   onTopupChanged,
   connectionStatus,
@@ -1008,6 +1033,8 @@ export function ProviderStep({
    * look for underlag again. Without it the row falls back to onFetchDocuments.
    */
   onReconnectDocuments?: (consentId: string, provider: ArcimProvider) => void
+  /** Fetch Fortnox's paid supplier invoices on their own. Answers why it could not start, or null. */
+  onFetchPaidSupplierInvoices?: (consentId: string) => Promise<string | null>
   onDisconnect: (consentId: string) => void
   /** The nightly top-up was switched: read the connections again (the key's line depends on it). */
   onTopupChanged?: () => void
@@ -1129,9 +1156,12 @@ export function ProviderStep({
               const completedImports = connectionStatus?.sieImports.filter(i => i.status === 'completed') ?? []
               const lastImport = connectionStatus?.latestCompletedSieImport ?? completedImports[0]
               const underlagWaitsForLedger = !hasSieImport && supportsUnderlagImport(consent.provider)
-              // A row that asks for the reconnect still needs its connection:
-              // it does not offer to remove the key in the same breath.
-              const keyIdle = consent.keyUse === 'idle' && !reconnectsForDocuments(consent.provider)
+              const paidInvoicesToFetch = hasSieImport && consent.provider === 'fortnox'
+                && connectionStatus?.paidSupplierInvoicesToFetch === true && onFetchPaidSupplierInvoices !== undefined
+              // A row that asks for the reconnect, or offers the paid supplier
+              // invoices, still needs its connection: it does not offer to
+              // remove the key in the same breath.
+              const keyIdle = consent.keyUse === 'idle' && !reconnectsForDocuments(consent.provider) && !paidInvoicesToFetch
 
               return (
                 <div key={consent.id} className="flex flex-wrap items-center gap-3 py-3 sm:flex-nowrap sm:gap-4">
@@ -1176,6 +1206,12 @@ export function ProviderStep({
                         provider={providerInfo?.name ?? consent.provider}
                         vouchers={connectionStatus.underlagNotFetched.vouchers}
                       />
+                    )}
+                    {/* A move that took the unpaid ones only leaves a
+                        supplier's page without history. The rest comes from
+                        here, without running the migration again. */}
+                    {paidInvoicesToFetch && (
+                      <PaidSupplierInvoicesLine onFetch={() => onFetchPaidSupplierInvoices(consent.id)} />
                     )}
                     {/* What the stored key is for now (crm#1476): customers
                         asked whether it is still used and whether Accounted
@@ -2256,15 +2292,16 @@ export function OptionsStep({
         <div>
           <OptionRow
             label="Leverantörsfakturor"
-            description={provider === 'fortnox'
+            description={provider === 'fortnox' && !options.importPaidSupplierInvoices
               ? t('ext_arcim_supplier_invoices_unpaid_only')
               : 'Alla leverantörsfakturor (betalda och obetalda)'}
             checked={options.importSupplierInvoices}
             onChange={() => toggleOption('importSupplierInvoices')}
           />
-          {/* Deliberately quiet: the paid ones are already in the ledger as
-              verifikat, and listing them costs one Fortnox call each. For a
-              member who wants the whole register, e.g. when leaving Fortnox. */}
+          {/* On by default: whoever moves wants to look up what a supplier
+              charged last year. Listing them costs one Fortnox call each, so a
+              company with very many can leave them out; their verifikat come
+              with the ledger either way. */}
           {provider === 'fortnox' && options.importSupplierInvoices && (
             <label
               htmlFor="arcim-paid-supplier-invoices"
@@ -3110,6 +3147,7 @@ export function DocumentImportFollowUp({
     ]
     const finished = state.finished ?? null
     const leftOut = finished ? documentRunLeftOut(finished, provider, t) : []
+    const invoiceOnly = finished ? invoiceOnlyCopiesLine(finished, provider, t) : null
     // A run the server finished on this connection leads: its files are on
     // their verifikat, and fetching again (for files added in the source
     // since) is the quiet way on that says it only adds what is missing. An
@@ -3125,9 +3163,10 @@ export function DocumentImportFollowUp({
           present: finished.present,
           total: finished.total,
         })}
-        sub={leftOut.length > 0 ? (
+        sub={invoiceOnly || leftOut.length > 0 ? (
           <>
-            {t('ext_arcim_documents_last_run_left', { items: leftOut.join(', ') })}
+            {invoiceOnly && <span className="block">{invoiceOnly}</span>}
+            {leftOut.length > 0 && t('ext_arcim_documents_last_run_left', { items: leftOut.join(', ') })}
             <LeftOutUnderlagLists note={finished} provider={provider} />
           </>
         ) : undefined}
@@ -3191,12 +3230,12 @@ export function DocumentImportFollowUp({
       // The run is a success with exceptions, never a scoreboard: what landed
       // leads, and only the counts above zero follow, each with its own way
       // forward.
-      const { linked, skipped, unmatched, customerInvoicePdfs } = state.result
+      const { unmatched, customerInvoicePdfs } = state.result
       const apart = failedApart(state.result)
       // Customer invoice copies (Fortnox, Visma, Bokio) say where they went: a copy on the
       // invoice only is archived but not on a verifikat, so the lead, which
       // counts what is on the verifikat, leaves it out.
-      const invoiceOnly = customerInvoicePdfs?.invoiceOnly ?? 0
+      const { onVerifikat, alreadyThere, invoiceOnly } = placedUnderlag(state.result)
       const customerParts = [
         (customerInvoicePdfs?.linked ?? 0) > 0
           ? t('ext_arcim_documents_customer_invoice_pdfs_linked', { count: customerInvoicePdfs?.linked ?? 0 })
@@ -3209,11 +3248,11 @@ export function DocumentImportFollowUp({
       const customerSummary = customerParts.length > 0
         ? t('ext_arcim_documents_customer_invoice_pdfs', { provider, items: customerParts.join(', ') })
         : null
-      const skippedLine = skipped > 0 ? t('ext_arcim_documents_result_skipped', { count: skipped }) : null
+      const skippedLine = alreadyThere > 0 ? t('ext_arcim_documents_result_skipped', { count: alreadyThere }) : null
       body = (
         <DocumentState
           icon={<CheckCircleIcon className={cn(DOCUMENT_STATE_ICON, 'text-foreground')} aria-hidden="true" />}
-          lead={t('ext_arcim_documents_result_lead', { count: linked - invoiceOnly })}
+          lead={t('ext_arcim_documents_result_lead', { count: onVerifikat })}
           sub={skippedLine || customerSummary ? (
             <>
               {skippedLine}
@@ -3751,7 +3790,7 @@ export function ResultStep({
       const skipDetail = results.supplierInvoices.skipped > 0
         ? formatSkipReasons(results.supplierInvoices.skipReasons, 'invoice', results.supplierInvoices.errorSample) ?? `${results.supplierInvoices.skipped} hoppades över`
         : undefined
-      const scopeDetail = unpaidSupplierInvoicesOnly ? t('ext_arcim_supplier_invoices_unpaid_only') : undefined
+      const scopeDetail = unpaidSupplierInvoicesOnly ? t('ext_arcim_supplier_invoices_unpaid_fetched') : undefined
       entityLines.push({
         label: 'Leverantörsfakturor',
         value: `${results.supplierInvoices.imported} importerade`,
@@ -5101,6 +5140,34 @@ export default function ArcimMigrationWorkspace({
     return true
   }, [readLatestJob, t, toast])
 
+  /**
+   * Fetch Fortnox's paid supplier invoices on their own, as the register job
+   * the wizard starts: the page then shows its progress, as it does for one
+   * that was running when the page opened. An invoice already in is not
+   * brought in twice (migration_source_records).
+   */
+  const handleFetchPaidSupplierInvoices = useCallback(async (existingConsentId: string): Promise<string | null> => {
+    try {
+      const response = await fetch('/api/extensions/ext/arcim-migration/migration-jobs', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ consentId: existingConsentId, resources: ['supplierInvoices'], allSupplierInvoices: true }),
+      })
+      const body = await response.json().catch(() => null)
+      if (!response.ok) {
+        if (apiErrorCode(body) === 'MIGRATION_ALREADY_ACTIVE' && await openActiveProviderJob()) return null
+        return displayError(apiError(body, `HTTP ${response.status}`))
+      }
+      setError(null)
+      setMigrationResults(null)
+      setProviderReview(null)
+      setDocumentsOnly(false)
+      setProviderJobId(body.data.jobId)
+      return null
+    } catch (err) {
+      return displayError(err)
+    }
+  }, [openActiveProviderJob])
+
   const handleStartMigration = useCallback(async () => {
     if (!consentId) return
     if (migrationInFlightRef.current) return
@@ -5442,6 +5509,7 @@ export default function ArcimMigrationWorkspace({
           onResync={handleResync}
           onFetchDocuments={handleFetchDocuments}
           onReconnectDocuments={handleReconnectDocuments}
+          onFetchPaidSupplierInvoices={handleFetchPaidSupplierInvoices}
           onDisconnect={handleDisconnect}
           onTopupChanged={refreshStatusQuietly}
           connectionStatus={connectionStatus}

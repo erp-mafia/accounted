@@ -158,6 +158,22 @@ function isLookupMiss(error: { code?: string | null } | null): boolean {
   return !error || error.code === 'PGRST116' || error.code === '22P02'
 }
 
+/** The verifikat holding a document, read only to name it in a refusal: null when it cannot be found. */
+export async function readLinkHolder(
+  supabase: SupabaseClient,
+  companyId: string,
+  holderId: string,
+): Promise<DocumentLinkHolder | null> {
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('status, voucher_series, voucher_number')
+    .eq('id', holderId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (!isLookupMiss(error)) throw dbError(error, 'document link: holder lookup failed')
+  return data ? { journal_entry_id: holderId, ...(data as Omit<DocumentLinkHolder, 'journal_entry_id'>) } : null
+}
+
 /**
  * Every rule a link must pass, without writing anything: what a dry run, a
  * staging and the commit all ask first. Throws on a database failure.
@@ -215,17 +231,7 @@ export async function checkDocumentLink(
     document.journal_entry_line_id !== lineId
   if (!options.asCopy && (heldElsewhere || lineChange)) {
     const holderId = document.journal_entry_id as string
-    // Read only to name the holder: the refusal does not depend on it.
-    const { data: holderRow, error: holderError } = await supabase
-      .from('journal_entries')
-      .select('status, voucher_series, voucher_number')
-      .eq('id', holderId)
-      .eq('company_id', companyId)
-      .maybeSingle()
-    if (!isLookupMiss(holderError)) throw dbError(holderError, 'document link: holder lookup failed')
-    const holder = holderRow
-      ? { journal_entry_id: holderId, ...(holderRow as Omit<DocumentLinkHolder, 'journal_entry_id'>) }
-      : null
+    const holder = await readLinkHolder(supabase, companyId, holderId)
     return {
       ok: false,
       code: 'DOC_LINK_ALREADY_LINKED',

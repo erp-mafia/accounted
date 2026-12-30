@@ -82,6 +82,24 @@ function one<T>(value: Embedded<T>): T | null {
   return Array.isArray(value) ? (value[0] ?? null) : (value ?? null)
 }
 
+/** A claim read with its own verifikat, for claimVerifikatReversed. */
+export interface WithClaimVerifikat {
+  entry?: Embedded<{ status: string }>
+}
+
+/**
+ * Whether a claim's own verifikat is reversed: the storno took the debt back,
+ * so nothing is owed on the claim. The database asks the same before a payout,
+ * a bank payment and a link to a booked verifikat
+ * (create_expense_payout_batch, create_expense_payout_payment_order,
+ * expense_payout_link_verdict). Only a claim that is on a payslip already is
+ * still settled when the salary run is booked: the salary may be paid.
+ */
+export function claimVerifikatReversed(claim: WithClaimVerifikat): boolean {
+  const entry = one(claim.entry)
+  return entry !== null && entry.status !== 'posted'
+}
+
 /**
  * The payslip lines the given claims are on, by claim id. A claim that is on
  * no payslip has no entry. Lines of every run status count: draft, on its way
@@ -192,7 +210,7 @@ export async function withExpenseClaimPayoutState<T extends { id: string; status
 }
 
 /** A claim that waits for a payout, as the payout readers need it. */
-export interface ExpenseClaimAwaitingPayout {
+export interface ExpenseClaimAwaitingPayout extends WithClaimVerifikat {
   id: string
   employee_id: string | null
   claimant_name: string
@@ -216,7 +234,7 @@ export async function listExpenseClaimsAwaitingPayout(
   const registered = await fetchAllRows<ExpenseClaimAwaitingPayout>(({ from, to }) => {
     let query = supabase
       .from('expense_claims')
-      .select('id, employee_id, claimant_name, description, expense_date, amount_sek, liability_account')
+      .select('id, employee_id, claimant_name, description, expense_date, amount_sek, liability_account, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
       .eq('company_id', companyId)
       .eq('status', 'registered')
     if (options.employeeId) query = query.eq('employee_id', options.employeeId)

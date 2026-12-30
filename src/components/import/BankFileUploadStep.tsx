@@ -113,14 +113,9 @@ export default function BankFileUploadStep({
   // .txt, .bgm, .dat or with no extension at all: the content decides what it is.
   // Excel (.xls/.xlsx): some banks give account history only as a workbook,
   // Länsförsäkringar's kontoutdrag one file per month (crm#1236).
-  const acceptedExtensions = '.csv,.txt,.xml,.bgm,.bgmax,.dat,.xls,.xlsx'
+  const extensions = ['.csv', '.txt', '.xml', '.bgm', '.bgmax', '.dat', '.xls', '.xlsx', '']
 
-  // One rule for a dropped and a picked file: the picker's accept filter can
-  // be switched to "all files", and a dropped file never had it.
   const handleFile = useCallback((file: File) => {
-    const name = file.name.toLowerCase()
-    const extension = name.includes('.') ? name.slice(name.lastIndexOf('.')) : ''
-    if (!['.csv', '.txt', '.xml', '.bgm', '.bgmax', '.dat', '.xls', '.xlsx', ''].includes(extension)) return
     setSelectedFile(file)
     onFileSelect(file, formatOverride)
   }, [onFileSelect, formatOverride])
@@ -186,7 +181,7 @@ export default function BankFileUploadStep({
           {/* Drop zone */}
           <FileDropzone
             onFile={handleFile}
-            accept={acceptedExtensions}
+            extensions={extensions}
             disabled={isLoading}
             invalid={!!error}
             label={t('bank_upload_choose_file')}

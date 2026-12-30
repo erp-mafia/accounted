@@ -439,6 +439,34 @@ export class AbsenceInputError extends Error {
   }
 }
 
+/**
+ * Whether registered leave is at most five working days whatever weekdays the
+ * schedule holds, which are not on record for a week that is not five days:
+ * no more than five dates in the window and the month either side of it. Below
+ * two days a week five dates can be a whole month away, which the calendar
+ * convention deducts as the monthly salary, so nothing there is surely short.
+ */
+function surelyShortLeave(rows: AbsenceDay[], workdaysPerWeek: number | undefined): boolean {
+  return (workdaysPerWeek ?? 5) >= 2 && new Set(rows.map(d => d.absence_date)).size <= 5
+}
+
+/**
+ * Leave the calendar-day convention prices, or may price, for an employee
+ * whose week is not five days. The rate is only implemented for a five-day
+ * week: several agreements deduct per working day here instead, at any length
+ * (intermittent deltidsarbete), which is a convention of its own. Names the
+ * dates that were counted.
+ */
+function calendarLeaveRefusal(leave: string, rows: AbsenceDay[], workdaysPerWeek: number | undefined): AbsenceInputError {
+  const dates = [...new Set(rows.map(d => d.absence_date))].sort()
+  const span = dates.length === 1 ? `${dates[0]}, 1 dag` : `${dates[0]} till ${dates[dates.length - 1]}, ${dates.length} dagar`
+  return new AbsenceInputError(
+    `${leave} (${span}) kan behöva dras per kalenderdag enligt löneinställningen Längre frånvaro. ` +
+      `Kalenderdagsavdrag kräver femdagarsvecka, och den anställdas arbetsdagar per vecka är ${String(workdaysPerWeek).replace('.', ',')}. ` +
+      'Med avdrag per arbetsdag i löneinställningarna går körningen att räkna, men då ändras avdraget för alla anställda med längre frånvaro.',
+  )
+}
+
 export interface DeriveInput {
   /** The pay absence is deducted from (monthly pay only; 0 for hourly pay). */
   monthlySalary: number
@@ -494,8 +522,8 @@ export interface DeriveInput {
   hoursPerWeek?: number
   /** Working days per week; omitted = 5. A monthly salary on five days is
    *  read as Monday to Friday (module comment, "Days off").
-   *  long_leave = calendar_after_five_workdays is a five-day-week rule and
-   *  refuses any other schedule. */
+   *  long_leave = calendar_after_five_workdays is a five-day-week rule: on
+   *  any other schedule, leave it may price is refused (calendarLeaveRefusal). */
   workdaysPerWeek?: number
   /** Company calculation conventions (lib/salary/calculation-policy.ts).
    *  Omitted = every default = the historical derivation. */
@@ -569,10 +597,16 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
   // keeps the historical derivation; the branches below are pure opt-ins.
   const policy = input.calculationPolicy
   const annualHourly = policy?.sick_rate === 'annual_hourly'
-  const calendarLongLeave = policy?.long_leave === 'calendar_after_five_workdays'
-  if (calendarLongLeave && ((input.workdaysPerWeek ?? 5) !== 5 || !input.periodStart || !input.periodEnd)) {
-    throw new Error('Kalenderdagsavdrag kräver femdagarsvecka och en fullständig avvikelseperiod')
+  const calendarConvention = policy?.long_leave === 'calendar_after_five_workdays'
+  if (calendarConvention && (!input.periodStart || !input.periodEnd)) {
+    throw new Error('Kalenderdagsavdrag kräver en fullständig avvikelseperiod')
   }
+  // The calendar rate is implemented for a five-day week. On any other
+  // schedule leave it prices, or may price, is refused below, and the rest is
+  // derived as under long_leave = workdays.
+  const calendarLongLeave = calendarConvention && (input.workdaysPerWeek ?? 5) === 5
+  const refusesCalendarLeave =
+    calendarConvention && !calendarLongLeave && !hourlyPay && !input.amountsUnused && monthlySalary > 0
   const hoursPerWeek =
     typeof input.hoursPerWeek === 'number' && Number.isFinite(input.hoursPerWeek) && input.hoursPerWeek > 0
       ? input.hoursPerWeek
@@ -587,23 +621,33 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
    *  the scheduled hours per day at the timlön. */
   const shortLeaveDeduction = (weightedDays: number, dailyAmount: number) =>
     hourlyShortLeave ? roundOre(hourlyRate * weightedDays * hoursPerDay) : dailyAmount
-  /** Calendar-day deduction for one leave type over the in-window rows,
-   *  with the surrounding context deciding episode length. */
-  const calendarDeductionFor = (type: AbsenceType, calendarFromStart = false) => {
-    const context = (input.contextDays ?? []).filter(
+  /** One leave type's rows, in-window and context: what decides episode length. */
+  const episodeRowsFor = (type: AbsenceType) => [
+    ...(input.contextDays ?? []).filter(
       d => d.absence_type === type &&
         (policy?.leave_context !== 'through_deviation_end' || d.absence_date <= input.periodEnd!),
-    )
-    return calendarLeaveDeduction({
+    ),
+    ...periodDays.filter(d => d.absence_type === type),
+  ]
+  /** Calendar-day deduction for one leave type over the in-window rows,
+   *  with the surrounding context deciding episode length. */
+  const calendarDeductionFor = (type: AbsenceType, calendarFromStart = false) =>
+    calendarLeaveDeduction({
       monthlySalary,
       hoursPerDay,
       dailyDivisor: input.dailyDivisor ?? 21,
       periodStart: input.periodStart!,
       periodEnd: input.periodEnd!,
-      days: [...context, ...periodDays.filter(d => d.absence_type === type)],
+      days: episodeRowsFor(type),
       calendarFromStart,
       shortEpisodeHourlyRate: hourlyShortLeave ? hourlyRate : undefined,
     })
+  if (refusesCalendarLeave) {
+    const long = [
+      { days: parentalDays, type: 'parental' as const, name: 'Föräldraledighet' },
+      { days: unpaidLeaveDays, type: 'unpaid_leave' as const, name: 'Tjänstledighet utan lön' },
+    ].find(({ days, type }) => days.length > 0 && !surelyShortLeave(episodeRowsFor(type), input.workdaysPerWeek))
+    if (long) throw calendarLeaveRefusal(long.name, episodeRowsFor(long.type), input.workdaysPerWeek)
   }
   /** Split one calendar-rate total over the 120-date parts in proportion to
    *  their weighted days; the last part takes the öre remainder so the parts
@@ -722,6 +766,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
     let day2_14CountTotal = 0
     let day2_14Dates = 0
     let day15PlusCountTotal = 0
+    const day15PlusRows: AbsenceDay[] = []
 
     // Walk each segment that holds a period sick day. A segment of lookback
     // days alone was priced by an earlier run; it can lie after periodMin only
@@ -794,6 +839,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
           // A day off costs no pay at the daily rate; the calendar convention
           // prices calendar days, weekends included.
           if (calendarLongLeave || onWorkingDay(row)) day15PlusCountTotal += dayShare(row)
+          day15PlusRows.push(row)
           flagFkReporting = true
         }
       }
@@ -832,6 +878,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
     // Hourly pay: day 15+ is Försäkringskassan's and there is no full salary
     // to take it back from, so no row (the FK reporting flag still stands).
     if (day15PlusCountTotal > 0 && !hourlyPay) {
+      if (refusesCalendarLeave) throw calendarLeaveRefusal('Sjukfrånvaro från dag 15', day15PlusRows, input.workdaysPerWeek)
       // long_leave = calendar_after_five_workdays prices the Försäkringskassan
       // phase per calendar day from its first day: the rows on segment day
       // 15+ (lookback and period) form the episodes, the in-window days are

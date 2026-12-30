@@ -7,7 +7,7 @@ import { UUID_RE } from '@/lib/invariants/uuid'
 import { deleteRule, getRule, listRuleMatches, readPausedReason, updateRule } from '@/lib/rules/service'
 import { APP_SETTABLE_MODES, autopilotHindrance, PAUSED_REASON_MAX } from '@/lib/rules/model'
 import { readRuleRecentDecisions, readRuleTrackRecord, readRuleVersion, type RuleTrackRecord } from '@/lib/rules/track-record'
-import { ruleEarnsAutopilot, type AutopilotEarned } from '@/lib/rules/autopilot-gate'
+import { amountLimitOf, AUTOPILOT_AMOUNT_LIMITS, ruleEarnsAutopilot, type AutopilotEarned } from '@/lib/rules/autopilot-gate'
 import { companyAdminRequiredResponse, isCompanyAdmin } from '@/lib/auth/require-write'
 import { readDirectBookingSettings } from '@/lib/transactions/direct-booking-settings'
 
@@ -78,10 +78,13 @@ const PatchSchema = z
     // accounted#130: the rule asks for a review on every booking, so its
     // suggestion never books with one click. Audited by the table's trigger.
     always_review: z.boolean().optional(),
+    // How far from its earlier amounts the rule may book on its own, in
+    // percent; 0 is the same amount as the last time (autopilot-gate.ts).
+    auto_amount_limit: z.literal(AUTOPILOT_AMOUNT_LIMITS).optional(),
   })
   .strict()
-  .refine((body) => body.mode !== undefined || body.always_review !== undefined, {
-    message: 'Ange mode eller always_review',
+  .refine((body) => body.mode !== undefined || body.always_review !== undefined || body.auto_amount_limit !== undefined, {
+    message: 'Ange mode, always_review eller auto_amount_limit',
   })
   .refine((body) => body.mode !== 'paused' || body.paused_reason !== undefined, {
     message: 'Skriv varför regeln pausas.',
@@ -94,10 +97,13 @@ const PatchSchema = z
 
 /**
  * PATCH /api/rules/[id]
- * Move a rule on the ladder, or set whether it always asks for a review.
+ * Move a rule on the ladder, or set whether it always asks for a review or
+ * how far from its earlier amounts it may book on its own.
  * Body: { mode?: 'propose' | 'paused' | 'auto', paused_reason?: string,
- * always_review?: boolean }, mode or always_review at least. Pausing takes
- * why, 1 to 200 characters. 'auto' takes an owner or admin (403), a rule
+ * always_review?: boolean, auto_amount_limit?: 0 | 10 | 25 }, one of mode,
+ * always_review and auto_amount_limit at least. Pausing takes why, 1 to 200
+ * characters. A wider limit on a rule that books on its own takes an owner or
+ * admin (403), as letting it does; a narrower one does not. 'auto' takes an owner or admin (403), a rule
  * that proposes today (409 RULE_AUTOPILOT_NOT_FROM_MODE), that is not
  * reviewed on every hit (409 RULE_AUTOPILOT_ALWAYS_REVIEWED, with why) and
  * that has earned it (409 RULE_AUTOPILOT_NOT_EARNED, with the gate's verdict).
@@ -153,6 +159,14 @@ export const PATCH = withRouteContext<Params>(
             },
             { status: 409 },
           )
+        }
+      }
+      const limit = parsed.data.auto_amount_limit
+      if (limit !== undefined && parsed.data.mode === undefined) {
+        const current = await getRule(supabase, companyId, id)
+        if (!current) return NextResponse.json({ error: 'Regeln finns inte' }, { status: 404 })
+        if (current.mode === 'auto' && limit > amountLimitOf(current) && !(await isCompanyAdmin(supabase, companyId))) {
+          return companyAdminRequiredResponse(log, requestId)
         }
       }
       const rule = await updateRule(supabase, companyId, id, parsed.data)

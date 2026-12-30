@@ -18,7 +18,7 @@ import type { OperationContext, OperationOutcome } from './types'
 export const COMPANY_ADMIN_ROLES = ['owner', 'admin'] as const
 
 export async function requireCompanyAdmin(
-  ctx: OperationContext,
+  ctx: Pick<OperationContext, 'supabase' | 'companyId' | 'userId'>,
   messageSv: string,
 ): Promise<Extract<OperationOutcome<never>, { ok: false }> | null> {
   // The same membership read the dashboard's requireWrite/requireAdmin use.

@@ -1,4 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isCompanyAdmin } from '@/lib/auth/require-write'
+import { storeRegistryAnswer } from '@/lib/company/registry-snapshot'
 import { sameRegistration } from '@/lib/invariants/org-number'
 import { createLogger } from '@/lib/logger'
 import type { TicCallPurpose } from '@/lib/tic-budget/budget'
@@ -127,9 +129,32 @@ export function keepLastKnownSections(
   return merged
 }
 
+/**
+ * Whether the caller may have the company's stored answer replaced: the
+ * owner or an admin, the predicate the companies row policy evaluates. The
+ * server's client writes past that policy, so it is asked here. An answer
+ * that cannot be had is a no: the stored one stands.
+ */
+async function mayReplaceStored(supabase: SupabaseClient, companyId: string): Promise<boolean> {
+  try {
+    return await isCompanyAdmin(supabase, companyId)
+  } catch (err) {
+    log.warn('tic snapshot: company admin check failed', {
+      error: err instanceof Error ? err.message : String((err as { message?: unknown } | null)?.message ?? err),
+      companyId,
+    })
+    return false
+  }
+}
+
 export async function ensureTicSnapshot(opts: {
+  // The caller's own session: it says what they may read, and whether the
+  // stored snapshot is replaced (mayReplaceStored). The write is the server's.
   supabase: SupabaseClient
   companyId: string
+  // Ask again although the stored snapshot is fresh. For a caller who may not
+  // replace it, the stored one stands.
+  refetch?: boolean
   // When true, a cached snapshot still inside the 7-day window is
   // re-fetched if it's a pre-v2 (v1) shape. Gated to deliberate, bounded
   // callers so the v1→v2 upgrade doesn't fan out across
@@ -153,6 +178,7 @@ export async function ensureTicSnapshot(opts: {
   const {
     supabase,
     companyId,
+    refetch = false,
     upgradeV1 = false,
     timeoutMs = FETCH_TIMEOUT_MS,
     requireKeys = [],
@@ -174,11 +200,13 @@ export async function ensureTicSnapshot(opts: {
     cachedSnapshot != null && requireKeys.some((key) => !(key in cachedSnapshot))
   const maxAgeMs =
     incompleteSectionsOf(cachedSnapshot).length > 0 ? INCOMPLETE_RETRY_AFTER_MS : STALE_AFTER_MS
+  const mayReplace = await mayReplaceStored(supabase, companyId)
 
   // Fresh cache hit: nothing to do. (Unless the caller needs v2 fields and
   // the cache is still v1, in which case we fall through to a refetch.)
   if (
     cachedSnapshot &&
+    !(refetch && mayReplace) &&
     !isOlderThan(fetchedAt, maxAgeMs) &&
     !needsV2Upgrade &&
     !lacksRequiredKey
@@ -210,21 +238,10 @@ export async function ensureTicSnapshot(opts: {
   }
   const profile = keepLastKnownSections(outcome.profile, cachedSnapshot)
 
-  // Persist. Best-effort: if the update fails, we still return the profile
-  // we just fetched so the current request can use it.
-  const { error } = await supabase
-    .from('companies')
-    .update({
-      tic_snapshot: profile,
-      tic_snapshot_fetched_at: new Date().toISOString(),
-    })
-    .eq('id', companyId)
-  if (error) {
-    // Stale data is fine for the current request, but a silent write
-    // failure means the next caller re-fetches TIC unnecessarily and the
-    // monthly TIC budget bleeds. Surface it via the structured logger.
-    log.warn('tic snapshot persist failed', { error: error.message, companyId })
-  }
+  // Persist. Best-effort: if the update fails, or the caller may not replace
+  // the stored snapshot, we still return the profile we just fetched so the
+  // current request can use it.
+  if (mayReplace) await storeRegistryAnswer(companyId, profile)
 
   return { snapshot: profile, source: 'fetched' }
 }

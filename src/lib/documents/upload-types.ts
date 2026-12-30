@@ -172,7 +172,9 @@ export function isAllowedInboxUploadWithMail(file: { name?: string | null; type?
 
 /** The type a file name's extension implies, or null for a name that says none of these. */
 export function typeFromFileName(name: string | null | undefined): string | null {
-  return EXTENSION_TYPES[extensionOf(name)] ?? null
+  const extension = extensionOf(name)
+  // Own keys only: a file may be called "x.constructor".
+  return Object.hasOwn(EXTENSION_TYPES, extension) ? EXTENSION_TYPES[extension] : null
 }
 
 /**
@@ -192,4 +194,43 @@ export function declaredDocumentType(file: { name?: string | null; type?: string
 /** True when an upload of this file would pass the type allowlist. */
 export function isAllowedDocumentFile(file: { name?: string | null; type?: string | null }): boolean {
   return ALLOWED_DOCUMENT_TYPES.includes(declaredDocumentType(file))
+}
+
+/** Two names for one kind of file: a HEIC photo and an RTF text open under either extension. */
+const SAME_KIND: Record<string, string> = { 'image/heif': 'image/heic', 'text/rtf': 'application/rtf' }
+
+/** A JPEG's rarer extensions (Chrome on Windows saves one as .jfif). No picker offers them. */
+const RARE_JPEG_EXTENSIONS = new Set(['jfif', 'jpe'])
+
+const kindOf = (type: string) => SAME_KIND[type] ?? type
+
+function extensionFits(name: string, kind: string): boolean {
+  if (kind === 'image/jpeg' && RARE_JPEG_EXTENSIONS.has(extensionOf(name))) return true
+  const said = typeFromFileName(name)
+  return said !== null && kindOf(said) === kind
+}
+
+/**
+ * The name a stored document leaves Accounted under: the sender's own, with
+ * the extension of the type it is stored as. The archive stores a photo
+ * mailed as kvitto.pdf as the JPEG it is and keeps the name, so a computer
+ * that saved it as kvitto.pdf opened it as a damaged PDF. Every door that
+ * hands a stored document out names it here (a download, a signed link, a
+ * mail, an e-invoice, the archive); the stored name, and the one the app
+ * shows, stay what the sender called it.
+ *
+ * Only the end of the name changes, to an extension of EXTENSION_TYPES: the
+ * caller's own encoding (header, XML, ZIP path) still has to hold for the
+ * rest. A name that already fits and a type the app has no extension for are
+ * left alone. An extension of another type is replaced; anything else after a
+ * dot ("Kvitto 2026.12") belongs to the name, and the extension is added.
+ */
+export function downloadFileName(name: string, storedType: string | null | undefined): string {
+  const trimmed = name.trimEnd()
+  const kind = kindOf(declaredDocumentType({ name: trimmed, type: storedType }))
+  const extension = extensionForType(kind)
+  if (!extension || extensionFits(trimmed, kind)) return name
+  const stem = typeFromFileName(trimmed) ? trimmed.slice(0, trimmed.lastIndexOf('.')) : trimmed
+  // kvitto.jpg.pdf, a JPEG, is kvitto.jpg.
+  return extensionFits(stem, kind) ? stem : `${stem || 'dokument'}${extension}`
 }

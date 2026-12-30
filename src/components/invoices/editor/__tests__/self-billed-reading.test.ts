@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CustomerType } from '@/types'
-import { customerForReadBuyer, selfBilledFromReading } from '../self-billed-reading'
+import { customerForSelfBilled, selfBilledFromReading, type ReadBuyer } from '../self-billed-reading'
 
 /**
  * A självfaktura the customer issued in the company's name, as the Inkorg
@@ -115,18 +115,24 @@ describe('selfBilledFromReading', () => {
   })
 })
 
-describe('customerForReadBuyer', () => {
-  const card = (id: string, name: string, org_number: string | null = null, vat_number: string | null = null) => ({
-    id,
-    name,
-    customer_type: 'swedish_business' as CustomerType,
-    org_number,
-    vat_number,
-  })
-  const buyer = (name: string | null, orgNumber: string | null = null, vatNumber: string | null = null) => ({ name, orgNumber, vatNumber })
+const card = (id: string, name: string, org_number: string | null = null, vat_number: string | null = null) => ({
+  id,
+  name,
+  customer_type: 'swedish_business' as CustomerType,
+  org_number,
+  vat_number,
+})
+const buyer = (name: string | null, orgNumber: string | null = null, vatNumber: string | null = null) => ({ name, orgNumber, vatNumber })
 
-  const BROKER = card('broker', 'Mäklarbolaget Sverige AB', '556012-5790', '')
-  const OTHER = card('other', 'Annan Kund AB', '556677-8899', '')
+const BROKER = card('broker', 'Mäklarbolaget Sverige AB', '556012-5790', '')
+const OTHER = card('other', 'Annan Kund AB', '556677-8899', '')
+
+describe('the customer the document names', () => {
+  const customerForReadBuyer = <T extends typeof BROKER>(customers: T[], read: ReadBuyer) => {
+    const found = customerForSelfBilled(customers, { values: { buyer: read }, onlyCustomerId: null })
+    if (found) expect(found.from).toBe('document')
+    return found?.card ?? null
+  }
 
   it('finds the card on the organisationsnummer, however either side writes it or names the party', () => {
     expect(customerForReadBuyer([OTHER, BROKER], buyer('Mäklarbolaget', '5560125790'))?.id).toBe('broker')
@@ -180,5 +186,57 @@ describe('customerForReadBuyer', () => {
     const twins = [card('a', 'Mäklarbolaget AB'), card('b', 'Mäklarbolaget AB')]
     expect(customerForReadBuyer(twins, buyer('Mäklarbolaget AB'))).toBeNull()
     expect(customerForReadBuyer([], buyer('Mäklarbolaget AB', '5560125790'))).toBeNull()
+  })
+})
+
+describe('the only customer the company has had självfakturor from', () => {
+  const chosen = (customers: Array<typeof BROKER>, read: ReadBuyer | null, onlyCustomerId: string | null = 'broker') => {
+    const found = customerForSelfBilled(customers, { values: { buyer: read }, onlyCustomerId })
+    return found && [found.card.id, found.from]
+  }
+
+  it('is chosen for a document that names no buyer', () => {
+    expect(chosen([OTHER, BROKER], null)).toEqual(['broker', 'history'])
+  })
+
+  it('is chosen for a buyer the register does not know, when nothing says it is another party', () => {
+    // Part of the name, no number to go by.
+    expect(chosen([OTHER, BROKER], buyer('Mäklarbolaget'))).toEqual(['broker', 'history'])
+    // A number, but none on the card to hold it against.
+    const bare = card('broker', 'Mäklarbolaget Sverige AB')
+    expect(chosen([OTHER, bare], buyer('Mäklarbolaget', '5560125790'))).toEqual(['broker', 'history'])
+  })
+
+  it('comes with the name the document has when that is not the name on the card', () => {
+    const otherName = (read: ReadBuyer | null) =>
+      customerForSelfBilled([OTHER, BROKER], { values: { buyer: read }, onlyCustomerId: 'broker' })?.otherName
+    expect(otherName(buyer('Tredje Bolaget AB'))).toBe('Tredje Bolaget AB')
+    expect(otherName(null)).toBeNull()
+    expect(otherName(buyer(null))).toBeNull()
+  })
+
+  it('is not chosen when the document has another number than the card', () => {
+    expect(chosen([OTHER, BROKER], buyer('Mäklarbolaget Sverige AB', '5599887766'))).toBeNull()
+    expect(chosen([OTHER, BROKER], buyer(null, null, 'DE123456789'))).toBeNull()
+  })
+
+  it('never goes before the customer the document names', () => {
+    expect(chosen([OTHER, BROKER], buyer('Annan Kund AB', '5566778899'))).toEqual(['other', 'document'])
+    expect(chosen([OTHER, BROKER], buyer('Annan Kund AB'))).toEqual(['other', 'document'])
+    expect(chosen([OTHER, BROKER], buyer('Mäklarbolaget', '5560125790'))).toEqual(['broker', 'document'])
+  })
+
+  it('tells several cards the document could be apart, and is not chosen when it is none of them', () => {
+    const north = card('north', 'Regionen Norr', '556012-5790')
+    const south = card('south', 'Regionen Söder', '556012-5790')
+    expect(chosen([north, south, OTHER], buyer('Regionen', '5560125790'), 'south')).toEqual(['south', 'history'])
+    // The number is on two other cards: the document is one of those two.
+    const bare = card('bare', 'Tredje Kund AB')
+    expect(chosen([north, south, bare], buyer('Regionen', '5560125790'), 'bare')).toBeNull()
+  })
+
+  it('is not chosen without a history, or when its card is no longer in the list', () => {
+    expect(chosen([OTHER, BROKER], null, null)).toBeNull()
+    expect(chosen([OTHER], null)).toBeNull()
   })
 })

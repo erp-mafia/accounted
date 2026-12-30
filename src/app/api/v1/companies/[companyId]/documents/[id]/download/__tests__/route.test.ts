@@ -118,4 +118,11 @@ describe('GET /api/v1/companies/:companyId/documents/:id/download', () => {
     expect(body.data).toMatchObject({ id: DOC_ID, download_url: 'https://storage.test/signed', is_current_version: true })
     expect(createSignedUrl).toHaveBeenCalledWith(OWN_KEY, 900)
   })
+
+  it('has a photo called kvitto.pdf saved as the JPEG it is, and still answers the name it was sent under', async () => {
+    mockServiceClient.mockReturnValue(serviceClient({ ...row(OWN_KEY), mime_type: 'image/jpeg' }))
+    const body = await (await GET(request(), params())).json()
+    expect(createSignedUrl).toHaveBeenCalledWith(OWN_KEY, 900)
+    expect(body.data).toMatchObject({ file_name: 'kvitto.pdf', mime_type: 'image/jpeg', download_url: 'https://storage.test/signed?download=kvitto.jpg' })
+  })
 })

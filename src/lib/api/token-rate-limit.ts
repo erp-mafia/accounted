@@ -23,16 +23,20 @@ export function createTokenRateLimiter(options: { max: number; windowMs: number;
   }
 
   return {
-    /** Count one request for `token`; false when the window's budget is spent. */
-    allow(token: string): boolean {
+    /**
+     * Count one request for `token`, or `cost` when it asks for several things
+     * at once; false, counting nothing, when the window's budget does not cover it.
+     */
+    allow(token: string, cost = 1): boolean {
       cleanup()
       const nowMs = Date.now()
       const entry = entries.get(token)
       if (entry && nowMs < entry.resetAt) {
-        if (entry.count >= max) return false
-        entry.count++
+        if (entry.count + cost > max) return false
+        entry.count += cost
       } else {
-        entries.set(token, { count: 1, resetAt: nowMs + windowMs })
+        if (cost > max) return false
+        entries.set(token, { count: cost, resetAt: nowMs + windowMs })
       }
       return true
     },

@@ -29,7 +29,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
-import { listExpenseClaimsAwaitingPayout } from './expense-claim-payout-state'
+import { claimVerifikatReversed, listExpenseClaimsAwaitingPayout } from './expense-claim-payout-state'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { payslipLineFlags } from './line-item-roles'
 import { runNoLongerOpen, whileRunOpen } from './open-run'
@@ -56,6 +56,8 @@ export interface OpenExpenseClaim {
   expense_date: string
   amount_sek: number
   liability_account: string
+  /** Its own verifikat is reversed: nothing is owed on it. */
+  verifikat_reversed: boolean
 }
 
 /**
@@ -76,6 +78,7 @@ export async function listOpenExpenseClaimsForEmployee(
     expense_date: claim.expense_date,
     amount_sek: roundOre(Number(claim.amount_sek)),
     liability_account: claim.liability_account,
+    verifikat_reversed: claimVerifikatReversed(claim),
   }))
 }
 
@@ -91,7 +94,9 @@ export interface AddedExpenseClaimLines {
  * The open claims that may go on a payslip, and how many wait for their
  * attest: a claim the attest policy requires attest for stays off until it
  * has it (PAYMENT_ATTEST_GATE). Nothing open but claims that wait is its own
- * refusal, so the person is told why nothing was added.
+ * refusal, so the person is told why nothing was added. A claim whose own
+ * verifikat is reversed refuses the lot, as it refuses a payout: it is removed
+ * under Utlägg first.
  */
 async function claimsForPayslip(
   supabase: SupabaseClient,
@@ -100,6 +105,8 @@ async function claimsForPayslip(
 ): Promise<{ ok: true; claims: OpenExpenseClaim[]; awaiting: number } | { ok: false; code: string; details?: Record<string, unknown> }> {
   const open = await listOpenExpenseClaimsForEmployee(supabase, companyId, employeeId)
   if (open.length === 0) return { ok: false, code: 'SALARY_RUN_NO_OPEN_EXPENSE_CLAIMS' }
+  const reversed = open.find((claim) => claim.verifikat_reversed)
+  if (reversed) return { ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND', details: { claim_id: reversed.id } }
   const waiting = await PAYMENT_ATTEST_GATE.blockedExpenseClaimIds(supabase, companyId, open.map((claim) => claim.id))
   const claims = open.filter((claim) => !waiting.has(claim.id))
   if (claims.length === 0) return { ok: false, code: 'SALARY_RUN_EXPENSE_CLAIMS_AWAIT_ATTEST', details: { claim_count: open.length } }

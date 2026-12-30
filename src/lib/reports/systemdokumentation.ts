@@ -617,7 +617,7 @@ export async function loadSystemdokumentationFacts(
 
   // Vouchers only a switched rule writes (drafts are no vouchers). Required:
   // leaving a used series out would be a wrong document, not a degraded one.
-  const [settlementVouchers, customerLossVouchers, cashPartialVouchers, setoffVouchers] = await Promise.all([
+  const [settlementVouchers, customerLossVouchers, cashPartialVouchers, setoffVouchers, pooledInstallments] = await Promise.all([
     required<{ id: string }>('verifikationer', supabase.from('journal_entries').select('id').eq('company_id', companyId).eq('source_type', 'collection_settlement').neq('status', 'draft').limit(1)),
     required<{ id: string }>('verifikationer', supabase.from('journal_entries').select('id').eq('company_id', companyId).eq('source_type', 'customer_loss').neq('status', 'draft').limit(1)),
     required<{ id: string }>(
@@ -632,6 +632,14 @@ export async function loadSystemdokumentationFacts(
         .limit(1),
     ),
     required<{ id: string }>('verifikationer', supabase.from('journal_entries').select('id').eq('company_id', companyId).eq('source_type', 'counterparty_setoff').neq('status', 'draft').limit(1)),
+    // A part payment in a deposit stands in a samlingsverifikat, whose text
+    // does not say so: its payment row does. Optional: a database without the
+    // column (20261229155351) has none.
+    optional<{ id: string }>(
+      companyId,
+      'invoice_payments.cash_installment',
+      supabase.from('invoice_payments').select('id').eq('company_id', companyId).not('cash_installment', 'is', null).limit(1),
+    ),
   ])
   const switchedRules: SystemdokumentationSwitchedRules = {
     switches: {
@@ -641,7 +649,7 @@ export async function loadSystemdokumentationFacts(
       counterpartySetoff: counterpartySetoffEnabled(),
     },
     vouchers: {
-      cashPartialPayments: cashPartialVouchers.length > 0,
+      cashPartialPayments: cashPartialVouchers.length > 0 || pooledInstallments.length > 0,
       collectionSettlement: settlementVouchers.length > 0,
       customerLoss: customerLossVouchers.length > 0,
       counterpartySetoff: setoffVouchers.length > 0,

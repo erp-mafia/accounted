@@ -26,6 +26,7 @@
  * parts against them, so a batch never re-reads the invoices per part.
  */
 import type { MatchableInvoice } from '@/lib/invoices/invoice-matching'
+import { amountHeldAgainst } from '@/lib/invoices/amount-due'
 import { normalizeOcrReference } from '@/lib/invoices/duplicate-payment-guard'
 import { normalizeCurrencyCode } from '@/lib/invoices/duplicate-guard-currency'
 import { invoicesNamedByReference } from '@/lib/invoices/ocr-keys'
@@ -91,7 +92,7 @@ function suggestCustomerPart(
   const partAmount = Math.abs(part.amount)
   if (partAmount === 0) return null
   const currency = normalizeCurrencyCode(part.currency)
-  const remainingOf = (invoice: MatchableInvoice): number => Number(invoice.remaining_amount ?? invoice.total ?? 0)
+  const remainingOf = (invoice: MatchableInvoice): number => amountHeldAgainst(invoice, partAmount)
   const isOpen = (invoice: MatchableInvoice): boolean =>
     !taken.has(invoice.id) && normalizeCurrencyCode(invoice.currency) === currency && remainingOf(invoice) > 0
   const open = pool.filter(isOpen)

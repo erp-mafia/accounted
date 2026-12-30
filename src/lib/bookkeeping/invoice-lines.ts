@@ -787,7 +787,8 @@ function headerOreOf(
  *                      original's issue verifikat booked on 1510
  *                      (issueBookedOre: 0,25 for 999,75 booked at 1 000,
  *                      -0,50 for 1 000,50 booked at 1 000), a partial one
- *                      what it prints (credited_ore_rounding). Whatever its
+ *                      and a full one of a paid invoice what they print
+ *                      (credited_ore_rounding). Whatever its
  *                      own flag or the company setting says today, so they
  *                      net to zero on 1510 and 3740.
  *
@@ -1442,7 +1443,7 @@ export const CASH_PARTIAL_FIRST_DESCRIPTION = 'Kontant delbetalning kundfaktura'
  * and a later credit note (buildCreditNoteLines) reverses them exactly. Each
  * moms line of an installment is within one öre of the exact pro-rata share.
  *
- * Refuses foreign-currency and ROT/RUT/grön teknik invoices
+ * Refuses foreign-currency, ROT/RUT/grön teknik and periodiserade invoices
  * (cashProRataUnsupportedReason), an invoice whose lines do not add up to its
  * total, and an amount that is not positive or exceeds what is still owed.
  * Assumes the earlier installments were booked by this builder: the caller

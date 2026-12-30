@@ -4,11 +4,11 @@
  * through the v1 door. The rules are the page's own
  * (lib/invoices/create-from-webshop-order.ts, pinned in depth by the
  * dashboard route's tests); these pin the door: the scope (a new customer
- * card only with customers:write), the envelope, a kontantfaktura draft
+ * card, and a VAT number on an existing one, only with customers:write), the envelope, a kontantfaktura draft
  * linked to its order, and a dry run that writes nothing.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTableMockSupabase, type TableMockResult } from '@/tests/helpers'
+import { createTableMockSupabase } from '@/tests/helpers'
 
 // The same order from Kustom and from the shop's feed (#3810): the rule and
 // its reads are tested in lib/webshop-orders/__tests__/same-order.test.ts;
@@ -45,13 +45,19 @@ vi.mock('@/lib/invoices/build-invoice-write', () => ({
   buildInvoiceWriteData: (...a: unknown[]) => buildInvoiceWriteDataMock(...a),
 }))
 
+const mockValidateVatNumber = vi.fn()
+vi.mock('@/lib/vat/vies-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/vat/vies-client')>()),
+  validateVatNumber: (...args: unknown[]) => mockValidateVatNumber(...args),
+}))
+
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { POST } from '../[orderId]/create-invoice/route'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
 
-function makeClient(byTable: Record<string, TableMockResult | TableMockResult[]>) {
+function makeClient(byTable: Parameters<typeof createTableMockSupabase>[0]) {
   const { supabase, calls } = createTableMockSupabase(byTable)
   return Object.assign(supabase, { calls })
 }
@@ -230,6 +236,7 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/create-invoi
       invoice_status: 'draft',
       customer_id: CUSTOMER_ID,
       customer_created: false,
+      customer_vat_number_filled: false,
       invoice_date: '2026-10-14',
       due_date: '2026-11-13',
       currency: 'SEK',
@@ -378,6 +385,70 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/create-invoi
     expect(res.status).toBe(201)
     expect((await res.json()).data).toMatchObject({ customer_id: CUSTOMER_ID, customer_created: false })
     expect(wroteTo(client, 'customers')).toBe(false)
+  })
+
+  describe("the buyer's VAT number, for a customer in the register without one", () => {
+    const scoped = (...scopes: string[]) =>
+      mockValidate.mockResolvedValue({ userId: 'user-1', companyId: COMPANY_ID, apiKeyId: 'ak_1', apiKeyName: 'CI key', scopes, mode: 'live' })
+    const client = () => {
+      const made = makeClient({
+        company_members: MEMBER,
+        webshop_orders: [
+          {
+            data: order({
+              platform: 'woocommerce', customer_company: 'Beispiel GmbH', customer_country: 'DE', customer_country_taxed: true, customer_address_country: 'DE',
+              customer_vat_number: 'DE123456789', total_tax: 0, vat_breakdown: [{ rate: 0, net: 1250, tax: 0 }],
+              line_items: [{ name: 'Skidglasögon', quantity: 1, total: 1250, total_tax: 0, vat_rate: 0 }],
+            }),
+            error: null,
+          },
+          { data: [{ id: ORDER_ID }], error: null },
+        ],
+        recurring_invoice_schedules: { data: [], error: null },
+        sales_orders: { data: [], error: null },
+        pending_operations: { data: [], error: null },
+        customers: { data: { ...CUSTOMER, name: 'Beispiel GmbH', customer_type: 'eu_business', country: 'DE' }, error: null },
+        company_settings: { data: { vat_registered: true }, error: null },
+        // The customer has no other draft; the insert answers the new one.
+        invoices: (chain) =>
+          chain.some((c) => c.method === 'insert')
+            ? { data: { id: INVOICE_ID, company_id: COMPANY_ID, status: 'draft', invoice_number: null, ...BUILD.invoiceFields }, error: null }
+            : { data: [], error: null },
+        invoice_items: { data: null, error: null },
+      })
+      mockServiceClient.mockReturnValue(made)
+      return made
+    }
+    const stated = () => (buildInvoiceWriteDataMock.mock.calls[0][0] as { input: { delivery_country?: string } }).input.delivery_country
+
+    beforeEach(() => mockValidateVatNumber.mockResolvedValue({ valid: true, country_code: 'DE', vat_number: 'DE123456789' }))
+
+    it('is refused to a key without customers:write, which otherwise makes the draft as before', async () => {
+      const db = client()
+      const refused = await post({ fill_customer_vat_number: true })
+      expect(refused.status).toBe(403)
+      expect((await refused.json()).error).toMatchObject({ code: 'INSUFFICIENT_SCOPE', details: { required_scope: 'customers:write' } })
+      expect(wroteTo(db, 'invoices')).toBe(false)
+
+      const made = await post()
+      expect(made.status).toBe(201)
+      expect((await made.json()).data).toMatchObject({ customer_created: false, customer_vat_number_filled: false })
+      expect(mockValidateVatNumber).not.toHaveBeenCalled()
+      expect(wroteTo(db, 'customers')).toBe(false)
+      expect(stated()).toBeUndefined()
+    })
+
+    it('dry run: answers the draft it would give, and writes nothing', async () => {
+      scoped('invoices:write', 'customers:write')
+      const db = client()
+      const res = await post({ fill_customer_vat_number: true }, { query: '?dry_run=true' })
+      expect(res.status).toBe(200)
+      expect((await res.json()).data.preview).toMatchObject({
+        customer_id: CUSTOMER_ID, customer_created: false, customer_vat_number_filled: true, delivery_country: 'DE',
+      })
+      expect(buildInvoiceWriteDataMock.mock.calls[0][0]).toMatchObject({ customer: { vat_number: 'DE123456789', vat_number_validated: true } })
+      for (const table of ['customers', 'invoices', 'invoice_items', 'webshop_orders']) expect(wroteTo(db, table), table).toBe(false)
+    })
   })
 
   it('dry run: answers the draft and the customer it would create, and writes nothing', async () => {

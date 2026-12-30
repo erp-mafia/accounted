@@ -54,6 +54,11 @@ vi.mock('../lib/replaced-copy-underlag', () => ({
   countUnderlagOnReplacedCopies: vi.fn(),
 }))
 
+vi.mock('@/lib/invoices/invoice-deliveries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-deliveries')>()),
+  countImportedCopiesOnInvoiceOnly: vi.fn(async () => 0),
+}))
+
 vi.mock('../lib/underlag-not-fetched', () => ({
   countImportedVouchersWithoutUnderlag: vi.fn(),
 }))
@@ -64,6 +69,7 @@ import { readProviderKeyUseFacts } from '../lib/key-use'
 import { countUnderlagOnReplacedCopies } from '../lib/replaced-copy-underlag'
 import { countImportedVouchersWithoutUnderlag } from '../lib/underlag-not-fetched'
 import { DOCUMENT_IMPORT_RUN_KEY, queuedDocumentImportRun, type DocumentImportRunSummary } from '../lib/document-import-run'
+import { countImportedCopiesOnInvoiceOnly } from '@/lib/invoices/invoice-deliveries'
 import { createServiceClient } from '@/lib/supabase/server'
 import { SIE_IMPORT_IN_PLACE_JOB_FILTER } from '@/lib/bookkeeping/sie-import-in-place'
 
@@ -93,6 +99,8 @@ function buildSupabase(opts: {
   latestCompleted: Row | null
   user?: { id: string } | null
   counts?: Record<string, number>
+  /** The rows of migration_jobs. */
+  jobs?: Row[]
   unread?: string
 }) {
   const unread = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' }, count: null }
@@ -101,6 +109,7 @@ function buildSupabase(opts: {
     const q: RecordedQuery = { table, filters: [], single: false }
     queries.push(q)
     const resolve = () => {
+      if (table === 'migration_jobs' && opts.unread !== table) return { data: opts.jobs ?? [], error: null }
       if (table !== 'sie_imports') return opts.unread === table ? unread : { data: null, error: null, count: opts.counts?.[table] ?? 0 }
       const completedOnly = q.filters.some(([column, value]) => column === 'status' && value === 'completed')
       if (q.single && opts.unread === 'latestCompleted') return unread
@@ -475,7 +484,25 @@ describe('GET /status: latest underlag run (crm#1410)', () => {
     const { body, get } = await latestDocumentImport(STORED_RUN)
 
     expect(get).toHaveBeenCalledWith('document_import_run')
-    expect(body.latestDocumentImport).toEqual({ ...STORED_RUN, stalled: false, continuesOnServer: false })
+    expect(body.latestDocumentImport).toEqual({ ...STORED_RUN, stalled: false, continuesOnServer: false, invoiceOnly: 0 })
+  })
+
+  it('says how many copies of a finished run are on their invoice only, also for a run stored before', async () => {
+    ;(countImportedCopiesOnInvoiceOnly as Mock).mockResolvedValueOnce(46)
+    const { body } = await latestDocumentImport({ ...STORED_RUN, provider: 'visma', linked: 50, skipped: 0 })
+
+    expect(countImportedCopiesOnInvoiceOnly).toHaveBeenCalledWith('company-1', 'visma')
+    expect(body.latestDocumentImport).toMatchObject({ linked: 50, invoiceOnly: 46 })
+  })
+
+  it('shows no run whose copies could not be counted, and does not ask while one is unfinished', async () => {
+    ;(countImportedCopiesOnInvoiceOnly as Mock).mockRejectedValueOnce(new Error('statement timeout'))
+    expect((await latestDocumentImport(STORED_RUN)).body.latestDocumentImport).toBeNull()
+
+    ;(countImportedCopiesOnInvoiceOnly as Mock).mockClear()
+    const unfinished = { ...STORED_RUN, complete: false, scanned: 40, nextCursor: 'file-40' }
+    expect((await latestDocumentImport(unfinished)).body.latestDocumentImport).toMatchObject({ scanned: 40 })
+    expect(countImportedCopiesOnInvoiceOnly).not.toHaveBeenCalled()
   })
 
   it('says a finished run without the files on the verifikat needs the reconnect, and a missing licence does not', async () => {
@@ -729,6 +756,17 @@ describe('GET /status: underlag no run fetched', () => {
     expect(countImportedVouchersWithoutUnderlag).not.toHaveBeenCalled()
   })
 
+  // The copies of a finished run can all be on their invoices, so no imported
+  // verifikat has a file: only the run says that they were fetched.
+  it('does not call the files of a finished run unfetched when its copies could not be counted', async () => {
+    ;(listConsents as Mock).mockResolvedValue([consent('fortnox')])
+    ;(countImportedCopiesOnInvoiceOnly as Mock).mockRejectedValueOnce(new Error('statement timeout'))
+
+    const finished = keptRun({ complete: true, total: 50, scanned: 50, linked: 50 })
+    expect((await underlagNotFetched(completed, finished)).value).toBeNull()
+    expect(countImportedVouchersWithoutUnderlag).not.toHaveBeenCalled()
+  })
+
   // Its line said "0 av 0", which reads as nothing to fetch, in place of the
   // count and of the way in for the files without the previous program.
   it('names them when the run that was kept stopped before it had a file to fetch', async () => {
@@ -737,5 +775,54 @@ describe('GET /status: underlag no run fetched', () => {
     const { value } = await underlagNotFetched(completed, keptRun({ serverFailures: 5, licenseMissing: true }))
 
     expect(value).toEqual({ provider: 'fortnox', vouchers: 1240 })
+  })
+})
+
+/**
+ * GET /status `paidSupplierInvoicesToFetch`: Fortnox is listed unpaid only
+ * unless a job asked for the paid ones, so the Fortnox row offers them.
+ */
+describe('GET /status: paid supplier invoices left in Fortnox', () => {
+  const completed = sieRow('sie-1', 'completed', '2026-12-15T10:00:00Z')
+  const job = (overrides: Row = {}): Row => ({
+    provider: 'fortnox', resources: ['supplierInvoices'], phase: 'completed', refused_resources: {}, fiscal_year_scope: null, ...overrides,
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(listConsents as Mock).mockResolvedValue([{ id: 'consent-1', provider: 'fortnox', status: 1 }])
+    ;(createServiceClient as Mock).mockReturnValue(buildService({}))
+  })
+
+  async function toFetch(opts: Partial<Parameters<typeof buildSupabase>[0]> = {}) {
+    const { supabase, queries } = buildSupabase({ history: [completed], latestCompleted: completed, ...opts })
+    const res = await handler(statusRequest(), buildCtx(supabase))
+    const { status, body } = await parseJsonResponse<{ paidSupplierInvoicesToFetch: boolean }>(res)
+    expect(status).toBe(200)
+    return { value: body.paidSupplierInvoicesToFetch, asked: queries.filter((q) => q.table === 'migration_jobs') }
+  }
+
+  it('is true when no job fetched them, and asks for the company’s jobs only', async () => {
+    const { value, asked } = await toFetch({ jobs: [job()] })
+    expect(value).toBe(true)
+    expect(asked[0].filters).toEqual([['company_id', 'company-1'], ['provider', 'fortnox']])
+  })
+
+  it('is false once a job brought them', async () => {
+    expect((await toFetch({ jobs: [job(), job({ fiscal_year_scope: { allSupplierInvoices: true } })] })).value).toBe(false)
+  })
+
+  it('stays true when the job that asked for them was refused the register or stopped part-way', async () => {
+    const asked = { fiscal_year_scope: { allSupplierInvoices: true } }
+    expect((await toFetch({ jobs: [job({ ...asked, refused_resources: { supplierInvoices: 'forbidden' } })] })).value).toBe(true)
+    expect((await toFetch({ jobs: [job({ ...asked, phase: 'import' })] })).value).toBe(true)
+  })
+
+  it('is false without a Fortnox connection or a ledger import, and when the jobs cannot be read', async () => {
+    expect((await toFetch({ latestCompleted: null })).value).toBe(false)
+    expect((await toFetch({ unread: 'migration_jobs' })).value).toBe(false)
+    ;(listConsents as Mock).mockResolvedValue([{ id: 'consent-2', provider: 'visma', status: 1 }])
+    const other = await toFetch()
+    expect(other).toEqual({ value: false, asked: [] })
   })
 })

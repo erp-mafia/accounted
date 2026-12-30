@@ -22,6 +22,7 @@ import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { bookedEntryOf } from '@/lib/bookkeeping/booked-entry-of'
 import { createInvoiceJournalEntry } from '@/lib/bookkeeping/invoice-entries'
 import { eventBus } from '@/lib/events'
+import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
 import type { DocumentVatMismatch } from '@/lib/vat/document-vat'
 import { createLogger } from '@/lib/logger'
@@ -200,8 +201,10 @@ export async function resolveSelfBilledSaleDraft(
   const isMixedRate = uniqueRates.size > 1
   const vatRate = isMixedRate ? null : (uniqueRates.values().next().value ?? vatRules.rate)
 
-  // Foreign currency: convert using the rate on the INVOICE date (ML 7 kap 7§),
-  // not today's rate. Refuse rather than fall through to a silent 1:1 booking.
+  // Foreign currency: convert using the rate on the INVOICE date, which stands
+  // for the day of the supply (ML 8 kap. 21 §) as no delivery date is read
+  // here, or the latest known one for a day up to a week ahead
+  // (invoiceRateDay). Refuse rather than fall through to a silent 1:1 booking.
   let exchangeRate: number | null = null
   let exchangeRateDate: string | null = null
   let subtotalSek: number | null = null
@@ -210,7 +213,7 @@ export async function resolveSelfBilledSaleDraft(
   if (input.currency !== 'SEK') {
     const rateData = await fetchExchangeRate(
       input.currency as Parameters<typeof fetchExchangeRate>[0],
-      new Date(input.invoice_date),
+      new Date(invoiceRateDay({ invoice_date: input.invoice_date })),
     )
     if (!rateData) {
       return { ok: false, failure: { code: 'fx_rate_unavailable', currency: input.currency, invoiceDate: input.invoice_date } }

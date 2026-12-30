@@ -54,7 +54,16 @@ describe('refreshCompanyProfileAction', () => {
     const result = await refreshCompanyProfileAction('co-1', '5560125790')
 
     expect(result.ok).toBe(true)
-    expect(mock.payloads('companies', 'update')).toEqual([{ tic_snapshot_fetched_at: null }])
+    // Asked again although the stored answer is fresh, with no write of its
+    // own to the stored answer: that is the server's (ensureTicSnapshot).
+    expect(mocks.ensureTicSnapshot).toHaveBeenCalledWith({
+      supabase: mocks.client,
+      companyId: 'co-1',
+      refetch: true,
+      timeoutMs: 10_000,
+      purpose: 'refresh',
+    })
+    expect(mock.payloads('companies', 'update')).toEqual([])
     expect(mock.payloads('company_settings', 'update')).toEqual([])
   })
 
@@ -63,7 +72,7 @@ describe('refreshCompanyProfileAction', () => {
 
     await refreshCompanyProfileAction('co-1', '556012-5790')
 
-    expect(mock.payloads('companies', 'update')).toEqual([{ tic_snapshot_fetched_at: null, org_number: '5560125790' }])
+    expect(mock.payloads('companies', 'update')).toEqual([{ org_number: '5560125790' }])
     expect(mock.payloads('company_settings', 'update')).toEqual([])
   })
 
@@ -73,7 +82,7 @@ describe('refreshCompanyProfileAction', () => {
     const result = await refreshCompanyProfileAction('co-1', '19121212-1212')
 
     expect(result.ok).toBe(true)
-    expect(mock.payloads('companies', 'update')).toEqual([{ tic_snapshot_fetched_at: null, org_number: '1212121212' }])
+    expect(mock.payloads('companies', 'update')).toEqual([{ org_number: '1212121212' }])
     expect(mock.payloads('company_settings', 'update')).toEqual([{ org_number: '1212121212' }])
   })
 

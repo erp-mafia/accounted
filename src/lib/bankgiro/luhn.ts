@@ -120,3 +120,20 @@ export function validateOcrReference(ocr: string): boolean {
   if (ocr.length < 2 || ocr.length > 25) return false
   return luhnValidate(ocr)
 }
+
+/** The OCR number a reference is, spaces aside, or null when it is no OCR number: a message, an invoice number, the bank's own. */
+function ocrOf(reference: string | null | undefined): string | null {
+  const digits = (reference ?? '').replace(/\s/g, '')
+  return validateOcrReference(digits) ? digits : null
+}
+
+/**
+ * Whether a bank row's reference is another OCR number than the invoice's:
+ * two whole OCR numbers of one length that differ. A number of another length
+ * is the bank's own and says nothing, and neither does one that fails its
+ * check digit (misread, or no OCR number at all).
+ */
+export function isAnotherOcr(onRow: string | null | undefined, onInvoice: string | null | undefined): boolean {
+  const [paid, asked] = [ocrOf(onRow), ocrOf(onInvoice)]
+  return paid !== null && asked !== null && paid.length === asked.length && paid !== asked
+}

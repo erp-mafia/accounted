@@ -5,6 +5,12 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+const bookedInvoiceWarningsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceWarningsMock(...args),
+}))
 // The pair guard (lib/operations/inbox-pair-guard.ts, tested there): here only that the door asks and obeys.
 const refuseWhenPairBookedMock = vi.hoisted(() => vi.fn())
 // The booking-time voucher warnings have their own tests
@@ -1046,6 +1052,35 @@ const UNBOOKED_ITEM = { created_journal_entry_id: null, created_supplier_invoice
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('inbox-direct: asks the guard about an invoice booked already since it was staged', async () => {
+    const BOOKED = { code: 'INVOICE_ALREADY_BOOKED', message_sv: 'sv', message_en: 'en', details: { journal_entry_id: 'je-123', voucher: 'A123' } }
+    bookedInvoiceWarningsMock.mockResolvedValueOnce([BOOKED])
+    mockVoucherGuard.mockResolvedValueOnce({ ok: false, code: 'VOUCHER_NEEDS_CONFIRMATION', details: { warnings: [BOOKED] } })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: UNBOOKED_ITEM, error: null }) // inbox item read before posting
+    enqueue({ data: null, error: null }) // dispatcher's failure update
+
+    const lines = [
+      { account_number: '5410', debit_amount: 250, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 250 },
+    ]
+    const op = makePendingOp({
+      params: { entry_date: '2026-05-12', description: 'Exempel AB', fiscal_period_id: 'fp-1', inbox_item_id: 'inbox-1', document_id: 'doc-1', lines },
+    })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).not.toBe('committed')
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      expect.objectContaining({ inboxItemId: 'inbox-1', lines: [expect.objectContaining(lines[0]), expect.objectContaining(lines[1])] }),
+      expect.anything(),
+    )
+    expect((mockVoucherGuard.mock.calls[0][4] as { extra?: unknown[] }).extra).toEqual([BOOKED])
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('inbox-direct without document_id: links the inbox row but does not attempt document attach', async () => {
     vi.mocked(createJournalEntry).mockResolvedValueOnce(
       makeJournalEntry({ id: 'je-no-doc', voucher_number: 18 })
@@ -1145,6 +1180,35 @@ const UNBOOKED_ITEM = { created_journal_entry_id: null, created_supplier_invoice
     expect(result.status).toBe('failed')
     expect(result.http_status).toBe(400)
     expect(result.code).toBe('INBOX_BOOK_DIRECT_FX_FACE_AMOUNT')
+    expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
+  })
+
+  it('inbox-direct: refuses an underlag booked on the account that paid it, before posting', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null })
+    enqueue({ data: UNBOOKED_ITEM, error: null }) // inbox item read before posting
+    enqueue({ data: null, error: null }) // dispatcher's reject update
+
+    const op = makePendingOp({
+      params: {
+        entry_date: '2026-05-12',
+        description: 'Kvitto betalt privat',
+        fiscal_period_id: 'fp-1',
+        inbox_item_id: 'inbox-1',
+        document_id: 'doc-1',
+        lines: [
+          { account_number: '2018', debit_amount: 800, credit_amount: 0 },
+          { account_number: '2641', debit_amount: 200, credit_amount: 0 },
+          { account_number: '2018', debit_amount: 0, credit_amount: 1000 },
+        ],
+      },
+    })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).toBe('failed')
+    expect(result.http_status).toBe(400)
+    expect(result.code).toBe('INBOX_BOOK_ON_PAYING_ACCOUNT')
     expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
   })
 

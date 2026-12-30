@@ -10,6 +10,7 @@ import type { PendingOperation } from '@/types'
 const executor = vi.hoisted(() => ({
   setTransactionIgnored: vi.fn(),
   advanceAndBookSalaryRun: vi.fn(),
+  bookMileagePeriod: vi.fn(),
   closePeriod: vi.fn(),
   unmatchLink: vi.fn(),
   linkRotRutPayoutVoucher: vi.fn(),
@@ -24,6 +25,10 @@ vi.mock('@/lib/transactions/ignore', async (importOriginal) => ({
 vi.mock('@/lib/salary/book-run', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/salary/book-run')>()),
   advanceAndBookSalaryRun: executor.advanceAndBookSalaryRun,
+}))
+vi.mock('@/lib/mileage/mileage-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/mileage/mileage-service')>()),
+  bookMileagePeriod: executor.bookMileagePeriod,
 }))
 vi.mock('@/lib/core/bookkeeping/period-service', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/core/bookkeeping/period-service')>()),
@@ -48,7 +53,12 @@ vi.mock('@/lib/salary/employee-commands', async (importOriginal) => ({
 }))
 
 import { DimensionValidationError } from '@/lib/bookkeeping/dimension-errors'
-import { BookedSalaryRunStornoError, BookkeepingDatabaseError, JournalEntryNotBalancedError } from '@/lib/bookkeeping/errors'
+import {
+  AccountsNotInChartError,
+  BookedSalaryRunStornoError,
+  BookkeepingDatabaseError,
+  JournalEntryNotBalancedError,
+} from '@/lib/bookkeeping/errors'
 import { dbError } from '@/lib/errors/db-error'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -64,6 +74,10 @@ const UNEXPECTED_SV = 'Ett oväntat fel uppstod. Försök igen om en stund, och 
 
 const THROWS = { operation_type: 'ignore_transaction', params: { transaction_id: TX, ignored: true } } as const
 const BOOK_RUN = { operation_type: 'book_salary_run', params: { salary_run_id: 'run-1' } } as const
+const BOOK_MILEAGE = {
+  operation_type: 'book_mileage_period',
+  params: { from: '2026-01-01', to: '2026-01-31', entry_date: '2026-01-31' },
+} as const
 const CLOSE = { operation_type: 'close_period', params: { fiscal_period_id: 'fp-1' } } as const
 const UNMATCH = { operation_type: 'reconciliation_unmatch', params: { account_key: 'bank:1', external_id: 'x' } } as const
 
@@ -144,6 +158,28 @@ describe('an operation that throws an error the registry knows', () => {
     expect(row).toEqual({ status: 'pending' })
   })
 
+  it.each([
+    ['a salary run', BOOK_RUN, executor.advanceAndBookSalaryRun],
+    ['a milersättning', BOOK_MILEAGE, executor.bookMileagePeriod],
+  ])('%s waits, as every other booking does, for the accounts it needs to be activated', async (_name, proposal, books) => {
+    books.mockRejectedValue(new AccountsNotInChartError(['7331']))
+    const { answer, row } = await approve(proposal)
+    expect(answer).toMatchObject({ code: 'ACCOUNTS_NOT_IN_CHART', account_numbers: ['7331'], operation_status: 'pending' })
+    expect(row).toEqual({ status: 'pending' })
+  })
+
+  it('a milersättning whose verifikat is posted ends half done, with the verifikat named', async () => {
+    executor.bookMileagePeriod.mockResolvedValue({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1', voucher: 'A7' })
+    const { answer, row } = await approve(BOOK_MILEAGE)
+    const { message_sv, message_en } = getErrorEntry('MILEAGE_STAMP_FAILED')!
+    expect(answer).toMatchObject({
+      operation_status: 'failed_partial',
+      error: `${message_sv} Verifikationen är A7.`,
+      data: { posted_ids: { journal_entry_id: 'je-1' }, message_en: `${message_en} The voucher is A7.` },
+    })
+    expect(row).toMatchObject({ status: 'failed_partial', result_data: { posted_ids: { journal_entry_id: 'je-1' } } })
+  })
+
   it('a link that cannot be removed keeps its own sentence and code', async () => {
     executor.unmatchLink.mockRejectedValue(new SkattekontoLinkError('Transaktionen är inte kopplad till något verifikat.', 'NOT_LINKED'))
     const { answer } = await approve(UNMATCH)
@@ -182,6 +218,14 @@ describe.each([
     expect(refused.answer).toMatchObject({ error: 'Kunde inte läsa banktransaktionen.', http_status: 500, operation_status: 'rejected' })
     expect(refused.answer.code).toBeUndefined()
     expect(closedByRefusalReason(refused.row)).toBe('Kunde inte läsa banktransaktionen.')
+  })
+
+  it('leave an unlink that timed out open, to be approved again', async () => {
+    executor.unmatchLink.mockRejectedValue(dbError({ message: raw, code: '57014' }, 'Kunde inte koppla från'))
+    const waiting = await approve(UNMATCH)
+    expect(JSON.stringify(waiting)).not.toContain(raw.slice(0, 20))
+    expect(waiting.answer).toMatchObject({ code: 'TRANSIENT_ERROR', operation_status: 'pending' })
+    expect(waiting.row).toEqual({ status: 'pending' })
   })
 
   it.each([

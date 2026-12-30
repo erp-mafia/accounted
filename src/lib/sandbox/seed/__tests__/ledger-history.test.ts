@@ -52,7 +52,7 @@ const input = {
   userId: 'user-1',
   companyId: 'company-1',
   fiscalPeriodId: 'fp-1',
-  today: new Date(2026, 7, 6),
+  today: new Date('2026-08-06T10:00:00Z'),
   accountMap,
 }
 
@@ -109,7 +109,7 @@ describe('sandbox ledger history', () => {
   })
 
   it('produces no entries before the first full month has passed', () => {
-    const january = buildSandboxLedgerHistory({ ...input, today: new Date(2026, 0, 20) })
+    const january = buildSandboxLedgerHistory({ ...input, today: new Date('2026-01-20T10:00:00Z') })
 
     expect(january.entries).toEqual([])
     expect(january.linesByEntryIndex).toEqual([])
@@ -347,8 +347,8 @@ describe('sandbox ledger history', () => {
   })
 
   it('does not depend on the day of the month or the local clock', () => {
-    const early = buildSandboxLedgerHistory({ ...input, today: new Date(2026, 7, 1) })
-    const late = buildSandboxLedgerHistory({ ...input, today: new Date(2026, 7, 31) })
+    const early = buildSandboxLedgerHistory({ ...input, today: new Date('2026-08-01T10:00:00Z') })
+    const late = buildSandboxLedgerHistory({ ...input, today: new Date('2026-08-31T10:00:00Z') })
 
     expect(early).toEqual(late)
   })

@@ -84,9 +84,9 @@ describe('carriedForwardContinuity', () => {
   })
 
   it('does not take a failed read for no difference', async () => {
-    reads.differences.mockResolvedValue(null)
+    reads.differences.mockRejectedValue(new Error('down'))
 
-    expect(await carriedForwardContinuity(supabase, job(true), mappings)).toEqual({ differences: null, fileOpeningOff: false })
+    await expect(carriedForwardContinuity(supabase, job(true), mappings)).rejects.toThrow('down')
     expect(reads.closing).not.toHaveBeenCalled()
   })
 

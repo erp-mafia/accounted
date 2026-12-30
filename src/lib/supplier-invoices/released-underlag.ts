@@ -42,12 +42,13 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 /**
  * The registration stood but its copy of the released underlag could not be
  * made (the original could not be read, or failed its check): the invoice
- * keeps the original, and its verifikat waits for its underlag.
+ * keeps the original, and its verifikat waits for its underlag. A company
+ * that books in its own Bokför step has no verifikat yet.
  */
 export const RELEASED_UNDERLAG_COPY_FAILED_WARNING = {
   code: 'DOCUMENT_LINK_FAILED',
-  message_sv: 'Fakturan registrerades, men underlaget kunde inte kopplas till verifikationen.',
-  message_en: 'The invoice was registered, but the document could not be linked to the voucher.',
+  message_sv: 'Fakturan registrerades, men underlaget kunde inte kopieras till den. Bifoga underlaget på fakturans verifikat när den är bokförd.',
+  message_en: 'The invoice was registered, but its document could not be copied to it. Attach the document to the verifikat of the invoice once it is booked.',
 } as const
 
 /** The statuses of an original invoice that may no longer book its purchase. */

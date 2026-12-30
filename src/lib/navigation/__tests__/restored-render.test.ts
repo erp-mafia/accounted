@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createRenderTracker } from '../restored-render'
+import { createRenderTracker, renderIsOld, RENDER_MAX_AGE_MS } from '../restored-render'
 
 describe('createRenderTracker', () => {
   it('treats the first mount of a render as fresh', () => {
@@ -35,5 +35,16 @@ describe('createRenderTracker', () => {
     tracker.isRestored('render-1', restored)
     tracker.isRestored('render-2', restored)
     expect(tracker.isRestored('render-2', {})).toBe(true)
+  })
+})
+
+describe('renderIsOld', () => {
+  it('asks for a new render once the page has stood open long enough', () => {
+    expect(renderIsOld(1_000, 1_000 + RENDER_MAX_AGE_MS - 1)).toBe(false)
+    expect(renderIsOld(1_000, 1_000 + RENDER_MAX_AGE_MS)).toBe(true)
+  })
+
+  it('leaves a page alone when the clock was set back', () => {
+    expect(renderIsOld(10_000, 1_000)).toBe(false)
   })
 })

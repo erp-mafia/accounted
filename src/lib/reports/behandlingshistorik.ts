@@ -633,6 +633,8 @@ const CATEGORIZATION_TEMPLATE_FIELDS: Record<string, string> = {
   paused_reason: 'Skäl till paus',
   // accounted#130: the rule never books with one click.
   always_review: 'Granskas alltid',
+  // How far from its earlier amounts the rule books on its own (migration 20261229194000).
+  auto_amount_limit: 'Beloppsgräns när regeln bokför själv (%)',
 }
 
 const BOOKING_TEMPLATE_FIELDS: Record<string, string> = {

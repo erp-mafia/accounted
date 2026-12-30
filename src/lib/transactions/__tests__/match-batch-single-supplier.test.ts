@@ -202,6 +202,7 @@ describe('matchTransactionBatch: one unbooked kontantmetoden supplier invoice (P
       settledInvoice: { ...INVOICE, status: 'paid' },
       paidAt: '2026-10-20',
       registrationJournalEntryId: null,
+      warnings: [],
       paymentRowId: 'sip-1',
     })
 

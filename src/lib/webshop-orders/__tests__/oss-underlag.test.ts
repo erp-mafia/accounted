@@ -61,6 +61,7 @@ function order(id: string, overrides: Partial<OssOrder> = {}): OssOrder {
     legacy_transaction_id: null,
     hidden_at: null,
     is_paid: true,
+    status: 'paid',
     paid_date: '2026-08-15',
     order_date: '2026-08-15',
     ships_nothing: false,
@@ -656,6 +657,26 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     expect(result.warnings[0].message_en).toContain('not booked')
     // Orders known to be missing: an empty underlag is not a nil return yet.
     expect(result.rows).toEqual([])
+    expect(result.nil_return).toBe(false)
+  })
+
+  it('names an order the store holds for booking by hand, which the store connection stores as not paid', () => {
+    // Split between two payment methods, or paid with a gift card alone (no payment day).
+    const held = { is_paid: false, status: 'needs_review' }
+    const result = underlag(input({
+      quarterOrders: [
+        order('s1', held),
+        order('n1', { ...held, platform: 'nyehandel', paid_date: null }),
+        order('h1', { ...held, hidden_at: '2026-08-20T08:00:00Z' }),
+        order('m1', { ...held, manually_booked_at: '2026-08-20T08:00:00Z' }),
+        order('u1', { is_paid: false, status: 'pending' }),
+        order('c1', { is_paid: false, status: 'cancelled' }),
+      ],
+    }))
+    expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([
+      ['unbooked_orders', ['#n1', '#s1']],
+      ['hidden_orders', ['#h1']],
+    ])
     expect(result.nil_return).toBe(false)
   })
 

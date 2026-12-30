@@ -163,15 +163,16 @@ async function handleOAuthCallback(
     // builds in the background.
     after(async () => {
       try {
+        const supabase = backupRunClient()
         // Under the run claim: a new schedule is due at once, so the hourly
         // cron can start on the same destination while this first backup is
         // still uploading, and a first Drive upload has no file to update.
         const run = await withManualRunClaim(
-          ctx.supabase,
+          supabase,
           { companyId: ctx.companyId, scheduleKey: provider.keys.schedule },
           () =>
             performSync({
-              supabase: ctx.supabase,
+              supabase,
               companyId: ctx.companyId,
               userId: ctx.userId,
               origin,
@@ -203,6 +204,17 @@ async function handleOAuthCallback(
     )
   }
 }
+
+/**
+ * The client a backup run reads and writes with, the nightly cron's kind. A
+ * run takes minutes and outlives the page it was started from, while RLS only
+ * lets a session write to the company that is active at that moment: someone
+ * who switched company meanwhile (a byrå connecting one client after another)
+ * lost the run's result and its claim was never released, so the destination
+ * answered "sync in progress". Who may start a run is settled before it
+ * starts; every query in it names the company.
+ */
+const backupRunClient = () => createServiceClient()
 
 /**
  * Whether another company holds a connection to the same provider account.
@@ -483,12 +495,13 @@ export const cloudBackupExtension: Extension = {
           // One run per destination at a time (lib/run-claim.ts): while the
           // nightly backup is uploading, a second run would upload the same
           // archives next to it.
+          const supabase = backupRunClient()
           const run = await withManualRunClaim(
-            ctx.supabase,
+            supabase,
             { companyId: ctx.companyId, scheduleKey: resolved.provider.keys.schedule },
             () =>
               performSync({
-                supabase: ctx.supabase,
+                supabase,
                 companyId: ctx.companyId,
                 userId: ctx.userId,
                 origin,

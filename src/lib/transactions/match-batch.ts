@@ -34,11 +34,14 @@
  *   3. kontantmetoden: an invoice with no booking yet has no 1510/2440 to
  *      clear. Customer invoices of SEK paid in full book their sale in the
  *      samlingsverifikat instead, each with the single cash match's lines
- *      (lib/invoices/batch-cash-method-guard.ts, the RPC's p_cash_lines); one
+ *      (lib/invoices/batch-cash-method-guard.ts, the RPC's p_cash_lines), and
+ *      one paid in part books the share of its sale while
+ *      CASH_PARTIAL_PAYMENTS_ENABLED is set; one
  *      supplier invoice paid by the whole row is the single bank match
  *      (lib/invoices/batch-cash-single-supplier.ts, PH 243); anything
  *      else (several supplier invoices, a mix with booked invoices, a foreign
- *      currency, an installment) is refused, before anything is written;
+ *      currency, an installment while the switch is off or that no rule
+ *      splits) is refused, before anything is written;
  *   3r. Skatteverket's ROT/RUT payout in the same deposit (input.rot_rut_payouts,
  *      customer batches only): each begäran's payout lines, planned as the
  *      settle flow plans them (lib/invoices/batch-rot-rut-payouts.ts, handed
@@ -101,12 +104,15 @@ import {
   recordExplainedOverride,
 } from '@/lib/invoices/already-explained-guard'
 import {
+  batchCashInstallmentRefusal,
   findCashMethodUnbookedAllocations,
   planBatchCashLines,
   settleSingleSupplierPayment,
+  type BatchCashInstallment,
   type BatchCashLine,
   type SupplierAllocation,
 } from '@/lib/invoices/batch-cash-method-guard'
+import { installmentOutputVat } from '@/lib/bookkeeping/invoice-lines'
 import { backfillStandardBASAccounts } from '@/lib/bookkeeping/account-backfill'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
@@ -443,6 +449,7 @@ export async function matchTransactionBatch(
   // samlingsverifikat itself (crm#1539); what that entry cannot carry keeps
   // the refusal, with the reason.
   let cashLines: Record<string, BatchCashLine[]> | undefined
+  let installments: Record<string, BatchCashInstallment> | undefined
   if (cashCheck.unbooked.length > 0) {
     const plan = await planBatchCashLines(supabase, companyId, transactionId, allocations, cashCheck.unbooked)
     if (!plan.ok && 'error' in plan) {
@@ -450,6 +457,8 @@ export async function matchTransactionBatch(
       return failed(plan.error)
     }
     if (!plan.ok) {
+      const refusal = batchCashInstallmentRefusal(plan, cashCheck.unbooked)
+      if (refusal) return { ok: false, ...refusal }
       const numbers = cashCheck.unbooked.map((u) => u.invoice_number ?? u.id).join(', ')
       return {
         ok: false,
@@ -463,6 +472,7 @@ export async function matchTransactionBatch(
       }
     }
     cashLines = plan.cashLines
+    installments = plan.installments
     // The engine seeds a standard BAS account the chart lacks (3740 the
     // first time a payment lands a sub-krona off); the RPC cannot, and
     // refuses an account that is not active. A deactivated or non-BAS
@@ -623,7 +633,7 @@ export async function matchTransactionBatch(
     businessEvents = await postingPort.recordEventsForSql({
       supabase,
       companyId,
-      events: () => batchAllocationEvents(ctx, transactionId, allocations, payouts, payoutVat),
+      events: () => batchAllocationEvents(ctx, transactionId, allocations, { cashLines, payouts, payoutVat }),
     })
   } catch (err) {
     // strict: an event that could not be recorded stops the booking before any number.
@@ -644,7 +654,11 @@ export async function matchTransactionBatch(
     args: [
       {
         transactionId,
-        allocations,
+        // The lines of an installment hold for the paid_amount they were worked out from.
+        allocations: allocations.map((a) => {
+          const installment = a.kind === 'customer_invoice' ? installments?.[a.invoice_id] : undefined
+          return installment ? { ...a, cash_paid_before: installment.paidBefore } : a
+        }),
         ...(feeLines.length > 0 ? { feeLines } : {}),
         ...(cashLines ? { cashLines } : {}),
         ...(debtLines.length > 0 ? { debtLines } : {}),
@@ -766,16 +780,20 @@ function salePostedIds(byInvoice: Record<string, string>): Record<string, string
  * called as before, and refuses as before) when the bank line or an invoice
  * is not there or the allocations mix customer and supplier invoices. A
  * read error throws: the port logs it under shadow and stops the booking
- * under strict.
+ * under strict. Under kontantmetoden each states the moms its own lines book.
  */
 async function batchAllocationEvents(
   ctx: OperationContext,
   transactionId: string,
   allocations: MatchBatchAllocation[],
-  payouts: readonly BatchRotRutPayout[] = [],
-  payoutVat: Readonly<Record<string, number>> = {},
+  booked: {
+    cashLines?: Readonly<Record<string, BatchCashLine[]>>
+    payouts: readonly BatchRotRutPayout[]
+    payoutVat: Readonly<Record<string, number>>
+  },
 ): Promise<BusinessEventDraft[]> {
   const { supabase, companyId } = ctx
+  const { cashLines, payouts, payoutVat } = booked
   const kinds = new Set(allocations.map((a) => a.kind))
   if (kinds.size !== 1) return []
   const isCustomer = kinds.has('customer_invoice')
@@ -796,11 +814,11 @@ async function batchAllocationEvents(
     if (isCustomer) {
       const { data, error } = await supabase
         .from('invoices')
-        .select('id, customer_id, currency, remaining_amount, total')
+        .select('id, customer_id, currency, remaining_amount, total, vat_treatment')
         .in('id', part)
         .eq('company_id', companyId)
       if (error) throw error
-      for (const row of (data ?? []) as Array<{ id: string; customer_id: string; currency: string | null; remaining_amount: number | null; total: number }>) {
+      for (const row of (data ?? []) as Array<{ id: string; customer_id: string; currency: string | null; remaining_amount: number | null; total: number; vat_treatment: string | null }>) {
         invoices.set(row.id, { partyId: row.customer_id, invoice: row })
       }
     } else {
@@ -822,7 +840,8 @@ async function batchAllocationEvents(
     ...allocations.map((a) => {
       const invoiceId = a.kind === 'customer_invoice' ? a.invoice_id : a.supplier_invoice_id
       const { partyId, invoice } = invoices.get(invoiceId)!
-      return batchAllocationBusinessEvent({ kind: a.kind, invoiceId, partyId, amount: a.amount, invoice }, transaction, linkBasis)
+      const outputVatSek = installmentOutputVat(cashLines?.[invoiceId] ?? [])
+      return batchAllocationBusinessEvent({ kind: a.kind, invoiceId, partyId, amount: a.amount, invoice, outputVatSek }, transaction, linkBasis)
     }),
     // One payout event per begäran the row carried, as the settle flow
     // records a payout matched from a bank line.

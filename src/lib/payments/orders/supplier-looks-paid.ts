@@ -34,7 +34,7 @@
  * has another state.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { validateOcrReference } from '@/lib/bankgiro/luhn'
+import { isAnotherOcr } from '@/lib/bankgiro/luhn'
 import { OWN_TRANSFER_DAYS_APART, ownTransferPartner } from '@/lib/bookkeeping/own-account-detector'
 import { loadCounterLegTopology } from '@/lib/cash-accounts/service'
 import { inCreditPeriod } from '@/lib/dates/debit-window'
@@ -256,16 +256,8 @@ function mayPay(row: BankRow, { payment, invoice }: Asked): boolean {
   return sameAmount(row, payment) && sameCurrency(row, payment) && row.date >= invoice.invoice_date && !toAnotherOcr(row, invoice)
 }
 
-const ocrOf = (reference: string | null): string | null => {
-  const digits = (reference ?? '').replace(/\s/g, '')
-  return validateOcrReference(digits) ? digits : null
-}
-
-/** Paid to another of the supplier's OCR numbers: two whole numbers of one length that differ. Any other number on the row is the bank's own. */
-function toAnotherOcr(row: BankRow, invoice: InvoiceRow): boolean {
-  const [onRow, onInvoice] = [ocrOf(row.reference), ocrOf(invoice.payment_reference)]
-  return onRow !== null && onInvoice !== null && onRow.length === onInvoice.length && onRow !== onInvoice
-}
+/** Paid to another of the supplier's OCR numbers. */
+const toAnotherOcr = (row: BankRow, invoice: InvoiceRow): boolean => isAnotherOcr(row.reference, invoice.payment_reference)
 
 /**
  * The open rows that speak for an invoice, by date. The supplier's other

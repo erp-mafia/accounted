@@ -3,6 +3,7 @@
 import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { useState, useEffect, useRef, use } from 'react'
 import { useCompanySettings, useFiscalPeriods, useVatRegistrations } from '@/lib/reference-data/hooks'
+import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
@@ -57,6 +58,7 @@ import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { readCreditNoteCreditUsed } from '@/lib/invoices/credit-note-credit-used'
 import {
   creditNoteRefundedAmount,
+  refundLedgerAmount,
   earlierCreditNotes,
   planCreditNoteRefund,
   type RefundPlanOriginal,
@@ -83,13 +85,16 @@ import {
   type InvoicePdfRerenderReason,
   type InvoicePdfSource,
 } from '@/lib/invoices/invoice-pdf-source'
+import { readCreditNoteBookedOre } from '@/lib/invoices/credit-note-booked-ore'
 import { fetchPaymentOre, paidByCustomer, statesPaid } from '@/lib/invoices/paid-by-customer'
+import { fixedInvoiceEmailRecipients } from '@/lib/invoices/email-recipients'
 import { isPaymentConfirmationEligible } from '@/lib/invoices/payment-confirmation'
 import { invoiceCopyEmail } from '@/lib/invoices/resend-eligibility'
 import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
 import { hasOwnInvoicePdf } from '@/lib/invoices/own-invoice-pdf'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { hasRequiredInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
+import { NoMailDomainsNotice } from '@/components/invoices/NoMailDomainsNotice'
 import { InvoicePaymentDetailsPanel } from '@/components/invoices/InvoicePaymentDetailsPanel'
 import { failureDescription } from '@/lib/browser/action-failure'
 import {
@@ -123,7 +128,6 @@ import { useCompany, useEmailSending } from '@/contexts/CompanyContext'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import PaymentBookingDialog from '@/components/invoices/PaymentBookingDialog'
-import RefundCreditNoteDialog from '@/components/invoices/RefundCreditNoteDialog'
 import SendInvoiceDialog from '@/components/invoices/SendInvoiceDialog'
 import { InvoiceAttachmentsSection } from '@/components/invoices/InvoiceAttachmentsSection'
 import { InvoiceUnderlagSection } from '@/components/invoices/InvoiceUnderlagSection'
@@ -131,9 +135,6 @@ import { selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document
 import { InvoiceDueDate } from '@/components/invoices/InvoiceDueDate'
 import { offersInvoiceAttachments } from '@/lib/invoices/invoice-attachment-limits'
 import QuotePartDialog from '@/components/invoices/QuotePartDialog'
-import UncreditInvoiceDialog from '@/components/invoices/UncreditInvoiceDialog'
-import { LinkBookedVoucherDialog } from '@/components/invoices/LinkBookedVoucherDialog'
-import { CopyInvoiceToCustomersDialog } from '@/components/invoices/CopyInvoiceToCustomersDialog'
 import { quoteInvoicingProgress } from '@/lib/invoices/quote-partial-invoice'
 import { VatTreatmentNotice } from '@/components/invoices/VatTreatmentNotice'
 import {
@@ -148,6 +149,7 @@ import { listContextKey } from '@/lib/navigation/list-context'
 import { useListReturnHref } from '@/lib/hooks/use-detail-pager'
 import { clickKeepsLastRead, keepsLastRead } from '@/lib/lists/last-read'
 import { INVOICE_LIST_PATHS, INVOICE_RECORD_BASE, invoiceListLastRead } from '@/lib/invoices/invoice-list-last-read'
+import { invoicePageDoors } from '@/lib/invoices/invoice-page-doors'
 import {
   Dialog,
   DialogConsequence,
@@ -164,7 +166,6 @@ import { openDeferredTab } from '@/lib/browser/deferred-tab'
 import { useBranding } from '@/lib/branding/brand-context'
 import { getCountryName } from '@/lib/vat/country-codes'
 import { REMINDERS_SENDING_ENABLED, remindersActiveFor } from '@/lib/invoices/reminders-enabled'
-import { SendReminderDialog } from '@/components/reminders/SendReminderDialog'
 import { useInvoiceReminderLadder } from '@/components/reminders/use-invoice-reminder-ladder'
 import { DetailPageSkeleton } from '@/components/common/DetailPageSkeleton'
 import { CollectionCaseCard } from '@/components/collections/CollectionCaseCard'
@@ -202,6 +203,14 @@ import {
   type MailboxSendBlock,
 } from '@/lib/invoices/digital-mailbox-view'
 import { roundOre, sumOre } from '@/lib/money'
+
+// "Skicka påminnelse" opens on a click: loaded then, not with the invoice.
+const SendReminderDialog = dynamic(() => import('@/components/reminders/SendReminderDialog').then((m) => m.SendReminderDialog))
+// Dialogs few invoices open: loaded when the invoice can, or on the click, not with every invoice.
+const RefundCreditNoteDialog = dynamic(() => import('@/components/invoices/RefundCreditNoteDialog'), { ssr: false })
+const UncreditInvoiceDialog = dynamic(() => import('@/components/invoices/UncreditInvoiceDialog'), { ssr: false })
+const LinkBookedVoucherDialog = dynamic(() => import('@/components/invoices/LinkBookedVoucherDialog').then((m) => m.LinkBookedVoucherDialog), { ssr: false })
+const CopyInvoiceToCustomersDialog = dynamic(() => import('@/components/invoices/CopyInvoiceToCustomersDialog').then((m) => m.CopyInvoiceToCustomersDialog), { ssr: false })
 
 /** Minimized Peppol delivery projection from GET /api/invoices/[id]/peppol/deliveries. */
 interface PeppolDeliveryView {
@@ -309,6 +318,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // for it (collections, kundförlust, the reminder ladder, Peppol and
   // mailbox status, underlag, bilagor) are left out instead of failing.
   const isInvoicer = useIsInvoicer()
+  // An action whose route refuses the role is not offered.
+  const doors = invoicePageDoors(companyRole)
   const canEmail = useEmailSending()
   const { id } = use(params)
   const router = useRouter()
@@ -458,6 +469,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // The credit this credit note and the invoice's earlier ones paid other
   // invoices with; null until it is read, and no refund is offered before.
   const [creditUsed, setCreditUsed] = useState<Map<string, number> | null>(null)
+  // The öresavrundning this credit note booked: what is left to refund is told
+  // with it (refundLedgerAmount). null when it could not be read.
+  const [creditBookedOre, setCreditBookedOre] = useState<number | null>(null)
   const [convertedFromInvoice, setConvertedFromInvoice] = useState<Invoice | null>(null)
   // Offert: the invoice created from this quote (converted_from_id points
   // back here), and the accept/decline round trip.
@@ -854,12 +868,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         // Payment vouchers keyed on the invoice: what the Betalningar row
         // falls back to when the header reads paid but no row exists.
         fetchInvoicePaymentVouchers(supabase, id),
-        // The öre the customer paid beside each payment's amount: not read for
-        // Fakturering, which reads no payments.
+        // The öre beside each payment's amount, paid by the customer or back to
+        // them: not read for Fakturering, which reads no payments.
         invoiceRead
           .then(({ data }) => {
             if (isInvoicer) return null
-            return data && statesPaid(data) ? fetchPaymentOre(supabase, data.company_id, id) : new Map<string, number>()
+            return data && (statesPaid(data) || creditNoteRefundedAmount(data) > 0)
+              ? fetchPaymentOre(supabase, data.company_id, id)
+              : new Map<string, number>()
           })
           .catch(() => {
             // Said on the page: the payments could not be read (paymentGap).
@@ -1024,9 +1040,18 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           // Its credit notes ride along (credit_notes) for settledByCredits and the refund.
           const original = originalRes.data as unknown as Invoice & OriginalAfterCredits & RefundPlanOriginal
           setOriginalInvoice(original)
-          readCreditNoteCreditUsed(supabase, data.company_id, [data, ...earlierCreditNotes(data, original.credit_notes)]).then(
-            (used) => {
-              if (seq === fetchSeqRef.current) setCreditUsed(used)
+          Promise.all([
+            readCreditNoteCreditUsed(supabase, data.company_id, [data, ...earlierCreditNotes(data, original.credit_notes)]),
+            // Read before a first refund too, so the row is right at once after it.
+            readCreditNoteBookedOre(supabase, data.company_id, data).catch(() => {
+              // Not read: the row says so, and the refund dialog reads it itself.
+              return null
+            }),
+          ]).then(
+            ([used, bookedOre]) => {
+              if (seq !== fetchSeqRef.current) return
+              setCreditUsed(used)
+              setCreditBookedOre(bookedOre)
             },
             // Not read: no refund is offered, as when the original is not.
             () => {
@@ -2155,7 +2180,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const resendDelivery = copyEmail?.source === 'archived' ? copyEmail.delivery : null
   const resendFresh = copyEmail?.source === 'rendered'
   const resendFirst = copyEmail?.source === 'rendered' && copyEmail.firstEmail
-  const canResend = copyEmail !== null
+  const canResend = copyEmail !== null && doors.resend
   // Paid header but no payment row (#2213): the row must state where the
   // payment lives instead of implying none happened. When vouchers settled
   // the invoice here without a row, they stand in for the rows.
@@ -2182,7 +2207,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // crm#1435): the same rule the mark-paid door records the refund by.
   const refundPlan =
     isCreditNote && originalInvoice && creditUsed ? planCreditNoteRefund(invoice, originalInvoice, creditUsed) : null
-  const refundedAmount = creditNoteRefundedAmount(invoice)
+  // What left the bank, as paidAmount says what came in. Null when it could not be read.
+  const isRefunded = creditNoteRefundedAmount(invoice) > 0
+  const refundedAmount = paymentOre && roundOre(creditNoteRefundedAmount(invoice) - sumOre([...paymentOre.values()]))
   const booksOnIssue = isCreditNote
     ? !!originalInvoice && creditNoteNeedsJournalEntry(accountingMethod, originalInvoice)
     : accountingMethod === 'accrual' && !deferInvoiceBooking
@@ -2193,7 +2220,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const issuesByBooking = booksOnIssue && isRealInvoice
   // #967: sent under deferred booking; ekonomi books the revenue verifikat
   // from here afterwards.
-  const canBookAfterwards = accountingMethod === 'accrual' && invoiceAwaitsBooking(invoice)
+  const awaitsBooking = accountingMethod === 'accrual' && invoiceAwaitsBooking(invoice)
+  const canBookAfterwards = awaitsBooking && canWrite && doors.book
   const preferredSendMode = getCreditNoteSendMode({
     customerHasEmail,
     isSandbox,
@@ -2386,10 +2414,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // Ångra kreditering: the original of a credit note this app issued, or of
   // one already kept as undone by a run that stopped before the original was
   // restored. The server decides (lib/invoices/uncredit-invoice.ts).
-  const canUncredit = invoice.status === 'credited' && !!(creditNote ?? undoneCreditNote) && canWrite
+  const canUncredit = invoice.status === 'credited' && !!(creditNote ?? undoneCreditNote) && canWrite && doors.uncredit
   // Download/prepare need the F-number (the XML carries it); sending a draft
   // assigns the number server-side, so the menu shows once a provider is on.
-  const showPeppolActions = !isSelfBilled && isRealInvoice && !isCreditNote
+  const showPeppolActions = doors.peppol && !isSelfBilled && isRealInvoice && !isCreditNote
     && (!!invoice.invoice_number || peppolTransportAvailable)
   const peppolSendGranted = !!peppolAccess?.send_enabled
   const peppolSendsLeft = peppolAccess?.remaining_sends === null || peppolAccess?.remaining_sends === undefined
@@ -2543,7 +2571,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     invoice.status !== 'cancelled' &&
     invoice.status !== 'credited' &&
     (!invoice.credited_invoice_id || invoice.status === 'draft') &&
-    (isProforma || isQuote || invoice.status === 'draft')
+    (isProforma || isQuote ? doors.cancel : invoice.status === 'draft')
   // Skapa order is the alternative to the header's next step (Skapa
   // faktura / Konvertera), so it lives in the menu with the other
   // alternatives instead of adding a fourth header button.
@@ -2580,7 +2608,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const showRecoveryItem = customerLoss.view?.recovery?.available === true
   // Correcting the invoice's voucher (storno + rättelse) is a rare repair,
   // so it lives in the header menu rather than as a line in Detaljer.
-  const showCorrectionItem = canWrite && !!invoice.journal_entry_id
+  const showCorrectionItem = canWrite && doors.correctVoucher && !!invoice.journal_entry_id
   // A new due date on a sent invoice still owed (lib/invoices/due-date-change.ts,
   // which also refuses an open collection case and a sent Autogiro debit).
   const dueDateEditable = canWrite && !isInvoicer && isInvoiceOwed(invoice) && !collectionCaseOnTop
@@ -2599,7 +2627,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     canResend ||
     (canCreateCreditNote && canWrite) ||
     canUncredit ||
-    (canBookAfterwards && canWrite) ||
+    canBookAfterwards ||
     showPeppolActions ||
     mailboxActions.length > 0 ||
     showDestructive
@@ -2652,6 +2680,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         </Badge>
       )}
     </>
+  )
+
+  // A copy and a payment confirmation go to the customer and the fixed copies.
+  const noMailNotice = invoice.customer && (
+    <NoMailDomainsNotice recipients={fixedInvoiceEmailRecipients(companySettings, invoice.customer)} customerId={invoice.customer.id} />
   )
 
   return (
@@ -2809,7 +2842,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           )}
           {/* partially_paid included (#1717): completes a stuck partial, e.g.
               a sub-krona öresavrundning remaining, via the same dialog. */}
-          {isOwedInvoiceStatus(invoice.status) && isRealInvoice && !isCreditNote && (
+          {doors.markPaid && isOwedInvoiceStatus(invoice.status) && isRealInvoice && !isCreditNote && (
             <Button size="toolbar"
               onClick={() => setShowPaymentDialog(true)}
               disabled={isUpdating || !canWrite}
@@ -2819,7 +2852,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               {t('mark_as_paid')}
             </Button>
           )}
-          {refundPlan?.ok && (
+          {doors.markPaid && refundPlan?.ok && (
             <Button size="toolbar"
               onClick={() => setShowRefundDialog(true)}
               disabled={isUpdating || !canWrite}
@@ -2855,7 +2888,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                     <PageHeaderOverflowItems />
                     {/* PH 244: the page's actions live in this menu, so booking a
                         sent invoice is here too, not only on the Bokföring row. */}
-                    {canBookAfterwards && canWrite && (
+                    {canBookAfterwards && (
                       <>
                         <DropdownMenuItem onSelect={openBookConfirm} disabled={isUpdating}>
                           <DocumentCheckIcon className="h-4 w-4" />
@@ -3526,6 +3559,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             <InvoiceUnderlagSection
               invoiceId={invoice.id}
               canWrite={canWrite}
+              selfBilled={isSelfBilled}
               selfBilledVoucher={selfBilledDocumentVoucherId(invoice, { creditNoteStands: creditNote !== null }) !== null}
             />
           )}
@@ -3747,13 +3781,13 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                 </>
               )}
 
-              {canBookAfterwards && (
+              {awaitsBooking && (
                 <DefRow label={t('bookkeeping_label')}>
                   <span className="flex flex-wrap items-center gap-3">
                     <span className="text-muted-foreground">
                       {t(deferInvoiceBooking ? 'not_booked_yet_deferred' : 'not_booked_yet')}
                     </span>
-                    {canWrite && (
+                    {canBookAfterwards && (
                       <Button variant="outline" className="-my-1" onClick={openBookConfirm} loading={isUpdating}>
                         {t('book_action')}
                       </Button>
@@ -3802,17 +3836,28 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                   </Link>
                 </DefRow>
               )}
-              {refundedAmount > 0 && (
+              {/* The role Fakturering reads no payments and no verifikat, so it is told no amount. */}
+              {isRefunded && !isInvoicer && (
                 <DefRow label={t('def_refunded')}>
-                  <span className="tabular-nums">
-                    {formatCurrency(refundedAmount, invoice.currency)}
-                    {invoice.paid_at ? ` · ${formatDate(invoice.paid_at)}` : ''}
-                  </span>
+                  {refundedAmount === null ? (
+                    <span className="text-muted-foreground">{t('payment_status_unavailable')}</span>
+                  ) : (
+                    <span className="tabular-nums">
+                      {formatCurrency(refundedAmount, invoice.currency)}
+                      {invoice.paid_at ? ` · ${formatDate(invoice.paid_at)}` : ''}
+                    </span>
+                  )}
                 </DefRow>
               )}
-              {refundPlan?.ok && refundedAmount > 0 && (
+              {refundPlan?.ok && isRefunded && !isInvoicer && (
                 <DefRow label={t('def_refund_owed')}>
-                  <span className="tabular-nums">{formatCurrency(refundPlan.owed, invoice.currency)}</span>
+                  {creditBookedOre === null ? (
+                    <span className="text-muted-foreground">{t('payment_status_unavailable')}</span>
+                  ) : (
+                    <span className="tabular-nums">
+                      {formatCurrency(refundLedgerAmount(refundPlan, creditBookedOre), invoice.currency)}
+                    </span>
+                  )}
                 </DefRow>
               )}
               {convertedFromInvoice && (
@@ -3956,24 +4001,26 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                       {isDownloadingConfirmation && <SpinnerIcon className="h-3 w-3 animate-spin" />}
                       {t('payment_confirmation_download_short')}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmationSendDialog(true)}
-                      disabled={!canWrite || !customerHasEmail || !canEmail}
-                      title={
-                        !canWrite
-                          ? t('viewer_disabled_tooltip')
-                          : !customerHasEmail
-                            ? t('payment_confirmation_no_email')
-                            : !canEmail
-                              ? tShell('email_block_free_emails_sent')
-                              : t('payment_confirmation_hint')
-                      }
-                      className={ROW_ACTION_CLASS}
-                    >
-                      {t('payment_confirmation_send_short')}
-                    </button>
-                    {canWrite && customerHasEmail && !canEmail && (
+                    {doors.sendPaymentConfirmation && (
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmationSendDialog(true)}
+                        disabled={!canWrite || !customerHasEmail || !canEmail}
+                        title={
+                          !canWrite
+                            ? t('viewer_disabled_tooltip')
+                            : !customerHasEmail
+                              ? t('payment_confirmation_no_email')
+                              : !canEmail
+                                ? tShell('email_block_free_emails_sent')
+                                : t('payment_confirmation_hint')
+                        }
+                        className={ROW_ACTION_CLASS}
+                      >
+                        {t('payment_confirmation_send_short')}
+                      </button>
+                    )}
+                    {doors.sendPaymentConfirmation && canWrite && customerHasEmail && !canEmail && (
                       <span className="text-xs text-muted-foreground">
                         {tShell('email_block_free_emails_sent')}{' '}
                         <Link href="/settings/billing" className={ROW_ACTION_CLASS}>
@@ -4132,12 +4179,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       )}
 
       {/* After a send the invoice is read again: the Påminnelser card lists sent reminders. */}
-      {showReminderItem && company && (
+      {showReminderDialog && showReminderItem && company && (
         <SendReminderDialog
           invoiceId={invoice.id}
           companyId={company.id}
           canWrite={canWrite}
-          open={showReminderDialog}
+          open
           onOpenChange={setShowReminderDialog}
           onSent={() => void fetchInvoice()}
         />
@@ -4643,7 +4690,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         })}
         confirmLabel={t('payment_confirmation_confirm_action')}
         onConfirm={sendPaymentConfirmation}
-      />
+      >
+        {noMailNotice}
+      </ConfirmDialog>
 
       {resendDelivery && (
         <ConfirmDialog
@@ -4657,7 +4706,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           })}
           confirmLabel={t('resend_confirm_action')}
           onConfirm={() => resendInvoice()}
-        />
+        >
+          {noMailNotice}
+        </ConfirmDialog>
       )}
       {/* Never emailed from here: the PDF is made now, so the dialog says it
           may differ from the one issued if anything changed since. */}
@@ -4672,7 +4723,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           })}
           confirmLabel={t('resend_fresh_confirm_action')}
           onConfirm={() => resendInvoice()}
-        />
+        >
+          {noMailNotice}
+        </ConfirmDialog>
       )}
       {/* The customer's first email of it, so the due date is worth a look:
           the invoice may have waited since it was issued. */}
@@ -4688,7 +4741,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           })}
           confirmLabel={t('resend_fresh_action')}
           onConfirm={() => resendInvoice(true)}
-        />
+        >
+          {noMailNotice}
+        </ConfirmDialog>
       )}
 
       {canCopyToCustomers && showCopyToCustomers && (

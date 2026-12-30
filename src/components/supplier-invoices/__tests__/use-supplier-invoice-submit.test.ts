@@ -8,13 +8,20 @@
  * renderer. fetch is the only way out, and it is recorded.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
 import type { PayerChoice } from '@/lib/expenses/payer'
 import type { SupplierInvoiceFormData } from '@/lib/supplier-invoices/form-payload'
+import { visibleText } from '@/tests/i18n-render'
+import { TOAST_DEFAULT_MS, TOAST_MAX_MS } from '@/components/ui/toast-duration'
 
 const store = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, written: false }))
 /** Said when the place for a red line is gone (lost-failure.ts). */
 const lostToast = vi.hoisted(() => vi.fn())
 vi.mock('@/components/ui/use-toast', () => ({ toast: lostToast }))
+/** The language the person uses the app in. */
+const reads = vi.hoisted(() => ({ locale: 'sv' }))
+vi.mock('next-intl', async (importOriginal) => ({ ...(await importOriginal<typeof import('next-intl')>()), useLocale: () => reads.locale }))
 
 vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react')>()
@@ -117,6 +124,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   // The watch a red line starts (lost-failure.ts) must not outlive its test.
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  reads.locale = 'sv'
   store.slots.length = 0
   fetchMock.mockImplementation(async (url: string) => {
     const body = /register-and-settle$/.test(url)
@@ -154,6 +162,62 @@ describe('useSupplierInvoiceSubmit: under a VAT registration in another country'
     expect(onMissingField).toHaveBeenCalledWith('vat_registration')
     expect(render().showReview).toBe(false)
     expect(requests()).toEqual([])
+  })
+})
+
+describe('useSupplierInvoiceSubmit: a registration while the rate of a new invoice date is on its way', () => {
+  // The field still holds the rate of the date before when the person saves.
+  const invoice = (payer: PayerChoice): SupplierInvoiceFormData => ({ ...form(payer), currency: 'EUR', exchange_rate: '11.1' })
+  const sent = () => JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body)) as SupplierInvoiceFormData
+
+  it('waits for it, busy, and registers at it', async () => {
+    let answer = (_rate: string) => {}
+    const rateFor = vi.fn(() => new Promise<string>((resolve) => { answer = resolve }))
+    const hook = () => render({ isEF: true, acknowledgesInReview: async () => false, rateFor })
+    const saved = hook().onSubmit(invoice('unpaid'))
+
+    expect(rateFor).toHaveBeenCalledWith(invoice('unpaid'))
+    expect(hook().isSubmitting).toBe(true)
+    expect(requests()).toEqual([])
+
+    answer('11.2')
+    await saved
+    await vi.waitFor(() => expect(requests()).toEqual([CREATE, APPROVE]))
+    expect(sent().exchange_rate).toBe('11.2')
+  })
+
+  it('registers nothing once the form is left while it waits', async () => {
+    let answer = (_rate: string) => {}
+    const hook = () => render({
+      isEF: true,
+      acknowledgesInReview: async () => false,
+      rateFor: () => new Promise<string>((resolve) => { answer = resolve }),
+    })
+    const saved = hook().onSubmit(invoice('unpaid'))
+
+    leave()
+    answer('11.2')
+    await saved
+    expect(requests()).toEqual([])
+  })
+
+  it('shows it in the review, and registers at it', async () => {
+    const hook = () => render({ rateFor: async () => '11.2' })
+    await hook().onSubmit(invoice('unpaid'))
+    expect(hook()).toMatchObject({ showReview: true, isSubmitting: false, pendingData: { exchange_rate: '11.2' } })
+
+    await hook().handleConfirm()
+    expect(sent().exchange_rate).toBe('11.2')
+  })
+
+  it('has it when the bank row is picked', async () => {
+    const hook = () => render({ rateFor: async () => '11.2' })
+    await hook().onSubmit(invoice('company'))
+    expect(hook()).toMatchObject({ showBankPicker: true, isSubmitting: false })
+
+    await hook().handlePickTransaction('tx-X')
+    await hook().handleConfirm()
+    expect(sent().exchange_rate).toBe('11.2')
   })
 })
 
@@ -290,6 +354,20 @@ describe('useSupplierInvoiceSubmit: a registration without an answer ends, and s
     expect(hook().reviewFailure).toMatch(/^register_invoice_failed_title: /)
   })
 
+  it.each([
+    ['sv', 'Leverantörsfakturan kunde inte skapas.'],
+    ['en', 'Failed to create supplier invoice.'],
+  ])('a refusal is read in the language of the person: %s', async (locale, sentence) => {
+    reads.locale = locale
+    const error = { code: 'SI_CREATE_FAILED', message: 'Leverantörsfakturan kunde inte skapas.', message_en: 'Failed to create supplier invoice.' }
+    lostOn(/\/api\/supplier-invoices$/, async () => ({ ok: false, status: 500, json: async () => ({ error }) }))
+    const hook = () => render()
+    await hook().onSubmit(form('unpaid'))
+    await hook().handleConfirm()
+
+    expect(hook().reviewFailure).toBe(`register_invoice_failed_title: ${sentence}`)
+  })
+
   it('in the form, when it was to settle against a bank row', async () => {
     lostOn(/register-and-settle$/)
     const hook = () => render({ isEF: true, inboxItemId: 'item-1', settleTransactionId: 'tx-S' })
@@ -386,4 +464,161 @@ describe('useSupplierInvoiceSubmit: a registration without an answer ends, and s
       expect(finishCreate).toHaveBeenCalledWith('si-1')
     },
   )
+})
+
+/**
+ * The toaster shows one toast at a time (use-toast TOAST_LIMIT), and the
+ * registration's own is the last: what the server warned about is said in
+ * that one, or nobody reads it.
+ */
+describe('useSupplierInvoiceSubmit: what the server warned about is on screen once the invoice is registered', () => {
+  const WARNINGS = [
+    { code: 'ACCRUAL_SCHEDULE_FAILED', message: 'Periodiseringen kunde inte skapas.', message_en: 'The accrual schedule could not be created.' },
+    { code: 'SUPPLIER_PAYEE_CHANGED', message: 'Betalningen är spärrad.', message_en: 'The payment is held.' },
+    { code: 'NOT_KNOWN_TO_THE_FORM', message: 'Se över raden.', message_en: 'Look at the row again.' },
+  ]
+  const FAILED = async () => ({ ok: false, status: 409, json: async () => ({ error: { code: 'X', message: 'Gick inte' } }) })
+
+  /** The register doors answer their warnings; `others` answers another path another way. */
+  function warned(warnings: unknown[] = WARNINGS, others: (url: string) => Promise<unknown> | null = () => null) {
+    const answers = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string) => {
+      const other = others(url)
+      if (other) return other
+      const answer = await answers(url)
+      if (!/(supplier-invoices|\/convert|register-and-settle)$/.test(url)) return answer
+      const body = await answer.json()
+      return { ...answer, json: async () => ({ ...body, warnings }) }
+    })
+  }
+
+  /** What is left on screen after every toast the hook asked for, by the toaster's own reducer. */
+  async function onScreen(toast: ReturnType<typeof vi.fn>) {
+    const { reducer } = await vi.importActual<typeof import('@/components/ui/use-toast')>('@/components/ui/use-toast')
+    const shown = toast.mock.calls.reduce(
+      (state, [asked], index) => reducer(state, { type: 'ADD_TOAST', toast: { ...asked, id: String(index) } }),
+      { toasts: [] } as Parameters<typeof reducer>[0],
+    ).toasts
+    expect(shown).toHaveLength(1)
+    return { ...shown[0]!, text: visibleText(renderToString(createElement('div', null, shown[0]!.title, ' ', shown[0]!.description))) }
+  }
+
+  const inbox = { inboxItemId: 'item-1', settleTransactionId: 'tx-S' }
+  const PATHS: Array<[string, Partial<HookParams>, PayerChoice, string | null, string]> = [
+    ['an aktiebolag, nobody has paid yet', {}, 'unpaid', null, 'invoice_registered_title'],
+    ['an enskild firma, nobody has paid yet', { isEF: true }, 'unpaid', null, 'invoice_registered_title'],
+    ['a person paid', {}, 'owner', null, 'expense_registered_title'],
+    ['an aktiebolag, a picked bank row', {}, 'company', 'tx-X', 'invoice_registered_and_matched_title'],
+    ['an enskild firma, a picked bank row', { isEF: true }, 'company', 'tx-X', 'invoice_registered_and_matched_title'],
+    ['the bank row the Inkorg knows', inbox, 'company', null, 'invoice_registered_and_matched_title'],
+    ['an invoice from the Inkorg nobody has paid yet', inbox, 'unpaid', null, 'invoice_registered_title'],
+  ]
+
+  async function register(params: Partial<HookParams>, payer: PayerChoice, picked: string | null) {
+    const toast = vi.fn()
+    const hook = () => render({ ...params, toast: toast as never })
+    await hook().onSubmit(form(payer))
+    if (picked) await hook().handlePickTransaction(picked)
+    await hook().handleConfirm()
+    return onScreen(toast)
+  }
+
+  it.each(PATHS)('%s: every warning, in the reader\'s language', async (_name, params, payer, picked, title) => {
+    warned()
+    const sv = await register(params, payer, picked)
+    expect(sv.title).toBe(title)
+    expect(sv.text).toEqual(expect.arrayContaining(WARNINGS.map((warning) => warning.message)))
+
+    store.slots.length = 0
+    reads.locale = 'en'
+    const en = await register(params, payer, picked)
+    expect(en.text).toEqual(expect.arrayContaining(WARNINGS.map((warning) => warning.message_en)))
+  })
+
+  it.each<[string, Partial<HookParams>, PayerChoice, string | null, RegExp, string]>([
+    ['the match', {}, 'company', 'tx-X', /match-supplier-invoice$/, 'invoice_registered_match_failed_title'],
+    ['an enskild firma\'s attest', { isEF: true }, 'unpaid', null, /approve$/, 'warning_title'],
+  ])('beside what else went wrong: %s', async (_name, params, payer, picked, path, title) => {
+    warned(WARNINGS, (url) => (path.test(url) ? FAILED() : null))
+    const shown = await register(params, payer, picked)
+
+    expect(shown).toMatchObject({ title, variant: 'destructive' })
+    expect(shown.text).toEqual(expect.arrayContaining(WARNINGS.map((warning) => warning.message)))
+  })
+
+  it.each([
+    ['failed too', /(approve|match-supplier-invoice)$/, true],
+    ['went through', /match-supplier-invoice$/, false],
+  ])('an enskild firma whose match failed is told whether the attest %s', async (_name, path, says) => {
+    warned(WARNINGS, (url) => (path.test(url) ? FAILED() : null))
+    const shown = await register({ isEF: true }, 'company', 'tx-X')
+    expect(shown.title).toBe('invoice_registered_match_failed_title')
+    expect(shown.text.join(' ').includes('auto_approve_failed_description')).toBe(says)
+  })
+
+  it.each([['an aktiebolag', false], ['an enskild firma', true]])(
+    '%s that books at the match: what the match warned about',
+    async (_name, isEF) => {
+      const warning = { code: 'ACCRUAL_SCHEDULE_FAILED', message: 'Matchningens periodisering saknas.' }
+      warned([WARNINGS[2]!], (url) =>
+        /match-supplier-invoice$/.test(url) ? Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true, warnings: [warning] }) }) : null,
+      )
+      const shown = await register({ isEF }, 'company', 'tx-X')
+      expect(shown).toMatchObject({ title: 'invoice_registered_and_matched_title', variant: 'destructive' })
+      expect(shown.text).toEqual(expect.arrayContaining([WARNINGS[2]!.message, warning.message]))
+    },
+  )
+
+  it.each([['an aktiebolag', false], ['an enskild firma', true]])('%s whose match failed after it booked the registration: what that warned about', async (_name, isEF) => {
+    const warning = { code: 'ACCRUAL_SCHEDULE_FAILED', message: 'Matchningens periodisering saknas.' }
+    warned([WARNINGS[2]!], (url) =>
+      /match-supplier-invoice$/.test(url)
+        ? Promise.resolve({ ok: false, status: 500, json: async () => ({ error: { code: 'X', message: 'Gick inte' }, warnings: [warning] }) })
+        : null,
+    )
+    const shown = await register({ isEF }, 'company', 'tx-X')
+    expect(shown.title).toBe('invoice_registered_match_failed_title')
+    expect(shown.text).toEqual(expect.arrayContaining([WARNINGS[2]!.message, warning.message]))
+  })
+
+  it('after a credit was undone: what the undoing and the registration warned about', async () => {
+    const existing = { id: 'si-0', supplier_invoice_number: 'F-2002', status: 'credited', credit_note_id: 'cn-0' }
+    let taken = true
+    warned(WARNINGS, (url) => {
+      if (/uncredit$/.test(url)) {
+        taken = false
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ data: {}, warnings: [{ code: 'ACCRUAL_SCHEDULE_FAILED', message: 'Originalets periodisering startade inte om.' }] }) })
+      }
+      return taken && /supplier-invoices$/.test(url)
+        ? Promise.resolve({ ok: false, status: 409, json: async () => ({ error: { code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER', message: 'x', details: { existing } } }) })
+        : null
+    })
+    const toast = vi.fn()
+    const hook = () => render({ toast: toast as never })
+    await hook().onSubmit(form('unpaid'))
+    await hook().handleConfirm()
+    await hook().handleUncreditAndRetry()
+
+    const shown = await onScreen(toast)
+    expect(shown.title).toBe('uncredit_and_register_success_title')
+    expect(shown.text).toEqual(expect.arrayContaining(['Originalets periodisering startade inte om.', ...WARNINGS.map((warning) => warning.message)]))
+  })
+
+  it('a step that failed is in the red ink, a row to look at is not, and both stay for as long as they take to read', async () => {
+    warned([WARNINGS[0]!])
+    expect(await register({}, 'unpaid', null)).toMatchObject({ variant: 'destructive', duration: TOAST_DEFAULT_MS })
+
+    store.slots.length = 0
+    warned([{ ...WARNINGS[2]!, message: 'Se över raden. '.repeat(20) }])
+    const look = await register({}, 'unpaid', null)
+    expect(look.variant).toBeUndefined()
+    expect(look.duration).toBe(TOAST_MAX_MS)
+  })
+
+  it('says a registration with nothing to warn about as before', async () => {
+    const shown = await register({}, 'unpaid', null)
+    expect(shown).toMatchObject({ title: 'invoice_registered_title', description: 'arrival_number_label' })
+    expect(shown).not.toHaveProperty('duration')
+    expect(shown.variant).toBeUndefined()
+  })
 })

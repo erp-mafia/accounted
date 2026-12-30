@@ -152,6 +152,20 @@ describe('withPayeeAccountsInFull: the approval queue', () => {
     expect(db.calls).toContainEqual(expect.objectContaining({ table: 'payment_orders', method: 'eq', args: ['company_id', COMPANY] }))
   })
 
+  it('shows the banking day approving it today gives, which moves on while the proposal waits', async () => {
+    const line = (requested: string) => ({ payment_order_id: ORDER_A, payee_account: 'BG 5050-1055', requested_execution_date: requested, execution_date: '2026-12-11' })
+    db = createTableMockSupabase({ payment_orders: { data: [{ id: ORDER_A, ...SUPPLIER_BG, requested_execution_date: '2026-12-11' }] } })
+    const dayShown = async (requested: string, today: string) => {
+      const [listed] = await withPayeeAccountsInFull(db.supabase as never, COMPANY, [staged([line(requested)])], today)
+      return (listed.preview_data as { payment_orders: unknown[] }).payment_orders[0]
+    }
+    expect(await dayShown('2026-12-11', '2026-12-10')).toMatchObject({ execution_date: '2026-12-11' })
+    // Friday the 11th: the next banking day is Monday the 14th.
+    expect(await dayShown('2026-12-11', '2026-12-11')).toMatchObject({ execution_date: '2026-12-14' })
+    // A day changed on the payment since staging keeps the staged form: the approval refuses it.
+    expect(await dayShown('2026-12-10', '2026-12-11')).toMatchObject({ execution_date: '2026-12-11' })
+  })
+
   it('keeps the staged form of an account that changed since staging, which the approval refuses anyway', async () => {
     db = createTableMockSupabase({ payment_orders: { data: [{ id: ORDER_A, ...EMPLOYEE, payee_account: '9999999999' }] } })
     const [listed] = await withPayeeAccountsInFull(db.supabase as never, COMPANY, [staged([{ payment_order_id: ORDER_A, payee_account: '8327-****7890' }])])

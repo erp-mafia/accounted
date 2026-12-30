@@ -22,6 +22,7 @@ vi.mock('@/lib/email/brand-sender', () => ({
 
 import {
   InvoiceDeliverySnapshotError,
+  countImportedCopiesOnInvoiceOnly,
   fetchInvoicesWithImportedCopy,
   recordImportedInvoiceDelivery,
   recordManualInvoiceDelivery,
@@ -135,7 +136,26 @@ describe('invoice delivery tracking', () => {
     const attachments = sendEmail.mock.calls[0]![0].attachments as Array<{ filename: string; content: Buffer }>
     expect(attachments.map((a) => a.filename)).toEqual(['faktura-f-1001.pdf', 'tidrapport.pdf', 'kvitto tåg.jpg'])
     expect(attachments[0]!.content).toEqual(Buffer.from('exact-pdf'))
-    expect(attachments[2]).toBe(receipt)
+    expect(attachments[2]).toEqual(receipt)
+  })
+
+  it('sends each of the invoice\'s own files with the extension of what it is', async () => {
+    const { supabase } = makeSupabase()
+    const sendEmail = vi.fn().mockResolvedValue({ success: true, provider: 'resend', messageId: 'm-1' })
+    const photo = { filename: 'kvitto.pdf', content: Buffer.from('jpeg'), contentType: 'image/jpeg' }
+    const report = { filename: 'Tidrapport v.12', content: Buffer.from('report'), contentType: 'application/pdf' }
+    const unknown = { filename: 'underlag.dat', content: Buffer.from('?'), contentType: 'application/octet-stream' }
+
+    await sendTrackedInvoiceEmail({
+      ...makeInput(supabase, makeEmailService(sendEmail)),
+      extraAttachments: [photo, report, unknown],
+    })
+
+    expect(sendEmail.mock.calls[0]![0].attachments.slice(1)).toEqual([
+      { ...photo, filename: 'kvitto.jpg' },
+      { ...report, filename: 'Tidrapport v.12.pdf' },
+      unknown,
+    ])
   })
 
   it('sends only the PDF when the invoice carries no files', async () => {
@@ -589,5 +609,39 @@ describe('imported invoice originals', () => {
     expect([...invoiceIds]).toEqual(['invoice-1', 'invoice-2'])
     expect(from).toHaveBeenCalledWith('invoice_deliveries')
     expect(filters).toEqual([['company_id', 'company-1'], ['channel', 'import']])
+  })
+})
+
+describe('countImportedCopiesOnInvoiceOnly', () => {
+  const service = (answer: { count: number | null; error: { message: string; code: string } | null }) => {
+    const calls: unknown[][] = []
+    const node = {
+      select: (...args: unknown[]) => (calls.push(['select', ...args]), node),
+      eq: (...args: unknown[]) => (calls.push(['eq', ...args]), node),
+      is: (...args: unknown[]) => (calls.push(['is', ...args]), Promise.resolve(answer)),
+    }
+    const from = vi.fn(() => node)
+    mockCreateServiceClient.mockReturnValue({ from })
+    return { calls, from }
+  }
+
+  it("counts the provider's imported copies whose document is on no verifikat", async () => {
+    const { calls, from } = service({ count: 46, error: null })
+
+    expect(await countImportedCopiesOnInvoiceOnly('company-1', 'visma')).toBe(46)
+    expect(from).toHaveBeenCalledWith('invoice_deliveries')
+    expect(calls).toEqual([
+      ['select', 'id, document_attachments!inner(journal_entry_id)', { count: 'exact', head: true }],
+      ['eq', 'company_id', 'company-1'],
+      ['eq', 'channel', 'import'],
+      ['eq', 'provider', 'visma'],
+      ['is', 'document_attachments.journal_entry_id', null],
+    ])
+  })
+
+  it('never answers a failed read as none', async () => {
+    service({ count: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    await expect(countImportedCopiesOnInvoiceOnly('company-1', 'visma')).rejects.toThrow('statement timeout')
   })
 })

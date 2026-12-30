@@ -220,14 +220,17 @@ function invoiceFacts(data: Data): FactRow[][] {
   if (text(data.seller_vat_number)) {
     head.push(row('seller_vat_number', { key: 'preview_field.seller_vat_number' }, { kind: 'code', text: str(data.seller_vat_number) }))
   }
-  return [
-    head,
-    [
-      row('subtotal', { key: 'preview_field.subtotal' }, { kind: 'money', amount: finite(data.subtotal), currency }),
-      row('vat_amount', { key: 'preview_field.vat_amount' }, { kind: 'money', amount: finite(data.vat_amount), currency }),
-      row('total', { key: 'preview_field.total' }, { kind: 'money', amount: finite(data.total), currency }, true),
-    ],
+  const totals = [
+    row('subtotal', { key: 'preview_field.subtotal' }, { kind: 'money', amount: finite(data.subtotal), currency }),
+    row('vat_amount', { key: 'preview_field.vat_amount' }, { kind: 'money', amount: finite(data.vat_amount), currency }),
+    row('total', { key: 'preview_field.total' }, { kind: 'money', amount: finite(data.total), currency }, true),
   ]
+  // ROT, RUT or grön teknik: what of the total is asked of Skatteverket, not the customer.
+  const deduction = finite(data.deduction_total)
+  if (deduction) {
+    totals.push(row('deduction_total', { key: 'preview_field.deduction_total' }, { kind: 'money', amount: deduction, currency }))
+  }
+  return [head, totals]
 }
 
 /**

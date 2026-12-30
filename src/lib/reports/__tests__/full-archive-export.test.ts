@@ -1116,6 +1116,125 @@ describe('generateFullArchive', () => {
       expect(zip.file('dokument/2024/A5_kvitto_doc-coll.pdf')).not.toBeNull()
     })
 
+    // A photo mailed as kvitto.pdf lay in the ZIP as kvitto.pdf, and the PDF
+    // reader it opened in called it damaged.
+    it('names each file in the ZIP after the type it is stored as, and keeps every one of them', async () => {
+      const posted = { journal_entry_id: 'e-posted', journal_entries: { voucher_number: 5, voucher_series: 'A', entry_date: '2024-05-01' } }
+      const document = (id: string, file_name: string, mime_type: string | null) => ({
+        id, file_name, mime_type, storage_path: `documents/company-1/user-1/${id}`, ...posted,
+      })
+      const longName = `${'kvitto-'.repeat(20)}.pdf`
+      enqueueMany([
+        { data: COMPANY_ROW },
+        { data: [PERIOD_2024] },
+        {
+          data: [
+            document('11111111-photo', 'kvitto.pdf', 'image/jpeg'),
+            // Named as the photo above now is, in another case: one file on a
+            // disk that does not tell the two apart.
+            document('22222222-photo', 'Kvitto.JPG', 'image/jpeg'),
+            document('33333333-photo', 'kvitto.png', 'image/jpeg'),
+            document('44444444-pdf', 'kvitto.pdf', 'application/pdf'),
+            document('55555555-pdf', '../../faktura', 'application/pdf'),
+            document('66666666-long', longName, 'application/pdf'),
+            document('77777777-zip', 'avtal.docx', 'application/zip'),
+            document('88888888-none', 'underlag.bin', null),
+          ],
+        },
+        { data: [{ id: 'e-posted', fiscal_period_id: PERIOD_2024.id }] },
+      ])
+      supabase.storage.from = vi.fn().mockReturnValue({ download: vi.fn(async (path: string) => ({ data: new Blob([path]), error: null })) })
+
+      const zip = await JSZip.loadAsync(await generateFullArchive(supabase as any, 'company-1', { scope: 'all' }))
+      const manifest = JSON.parse(await zip.file('dokument/manifest.json')!.async('text')) as Array<{ document_id: string; file_name: string; storage_path: string; zip_path: string }>
+
+      expect(manifest.map((m) => [m.file_name, m.zip_path])).toEqual([
+        ['kvitto.pdf', 'dokument/2024/A5_kvitto.jpg'],
+        ['Kvitto.JPG', 'dokument/2024/A5_Kvitto_22222222.JPG'],
+        ['kvitto.png', 'dokument/2024/A5_kvitto_33333333.jpg'],
+        ['kvitto.pdf', 'dokument/2024/A5_kvitto.pdf'],
+        ['../../faktura', 'dokument/2024/A5_.._.._faktura.pdf'],
+        [longName, `dokument/2024/A5_${longName.slice(0, 120)}.pdf`],
+        ['avtal.docx', 'dokument/2024/A5_avtal.docx'],
+        ['underlag.bin', 'dokument/2024/A5_underlag.bin'],
+      ])
+      // The list of files names what is in the archive: each path holds that document.
+      for (const entry of manifest) expect(await zip.file(entry.zip_path)!.async('text')).toBe(entry.storage_path)
+      expect(new Set(manifest.map((m) => m.zip_path.toLowerCase())).size).toBe(manifest.length)
+    })
+
+    it('keeps a hostile name inside its folder, and a file whose path another file already has', async () => {
+      const orphan = (id: string, file_name: string, mime_type: string | null) => ({
+        id, file_name, mime_type, storage_path: `documents/company-1/user-1/${id}`, journal_entry_id: null, journal_entries: null,
+      })
+      enqueueMany([
+        { data: COMPANY_ROW },
+        { data: [PERIOD_2024] },
+        {
+          data: [
+            orphan('aaaaaaaa-1', '..', null),
+            orphan('bbbbbbbb-1', '..', 'image/jpeg'),
+            orphan('cccccccc-1', '..\\..\\kvitto.pdf', 'image/jpeg'),
+            orphan('dddddddd-1', 'kvitto.jpg', 'image/jpeg'),
+            orphan('eeeeeeee-1', 'kvitto_ffffffff.jpg', 'image/jpeg'),
+            orphan('ffffffff-1', 'kvitto.pdf', 'image/jpeg'),
+            // Every name its id gives is taken by files that came before it.
+            orphan('gggggggg-0', 'lunch.jpg', 'image/jpeg'),
+            orphan('gggggggg-1', 'lunch_hhhhhhhh.jpg', 'image/jpeg'),
+            orphan('gggggggg-2', 'lunch_hhhhhhhh-1.jpg', 'image/jpeg'),
+            orphan('hhhhhhhh-1', 'lunch.jpg', 'image/jpeg'),
+          ],
+        },
+        { data: [{ id: 'e-posted', fiscal_period_id: PERIOD_2024.id }] },
+      ])
+      supabase.storage.from = vi.fn().mockReturnValue({ download: vi.fn(async (path: string) => ({ data: new Blob([path]), error: null })) })
+
+      const zip = await JSZip.loadAsync(await generateFullArchive(supabase as any, 'company-1', { scope: 'all' }))
+      const manifest = JSON.parse(await zip.file('dokument/manifest.json')!.async('text')) as Array<{ storage_path: string; zip_path: string }>
+
+      expect(manifest.map((m) => m.zip_path)).toEqual([
+        'dokument/_okopplade/aaaaaaaa-1',
+        'dokument/_okopplade/bbbbbbbb-1.jpg',
+        'dokument/_okopplade/.._.._kvitto.jpg',
+        'dokument/_okopplade/kvitto.jpg',
+        'dokument/_okopplade/kvitto_ffffffff.jpg',
+        'dokument/_okopplade/kvitto_ffffffff-1.jpg',
+        'dokument/_okopplade/lunch.jpg',
+        'dokument/_okopplade/lunch_hhhhhhhh.jpg',
+        'dokument/_okopplade/lunch_hhhhhhhh-1.jpg',
+        'dokument/_okopplade/lunch_hhhhhhhh-1_2.jpg',
+      ])
+      for (const entry of manifest) expect(await zip.file(entry.zip_path)!.async('text')).toBe(entry.storage_path)
+    })
+
+    it('names the reconciliation underlag the same way, and keeps two that become the same', async () => {
+      const attachment = (id: string, file_name: string, mime_type: string) => ({
+        id, account_key: 'manual:2350', through_date: '2024-12-31', file_name, mime_type, size_bytes: 4, note: null, sha256: 'ab',
+        storage_bucket: 'documents', storage_path: `documents/company-1/reconciliation/manual_2350/2024-12-31/${id}`,
+        uploaded_by: 'user-1', uploaded_at: '2025-01-10T08:00:00Z', removed_at: null, removed_by: null, removed_reason: null,
+      })
+      enqueueMany([{ data: COMPANY_ROW }, { data: [PERIOD_2024] }, { data: [] }])
+      vi.mocked(listAttachmentRowsInRange).mockResolvedValueOnce([
+        attachment('11111111-a', 'kontoutdrag.pdf', 'image/jpeg'),
+        attachment('22222222-b', 'Kontoutdrag.JPG', 'image/jpeg'),
+        attachment('33333333-c', 'kontoutdrag.pdf', 'application/pdf'),
+        // A row written past the upload route, which takes the slashes out.
+        attachment('44444444-d', '../../../saldo.pdf', 'application/pdf'),
+      ] as any)
+      supabase.storage.from = vi.fn().mockReturnValue({ download: vi.fn(async (path: string) => ({ data: new Blob([path]), error: null })) })
+
+      const zip = await JSZip.loadAsync(await generateFullArchive(supabase as any, 'company-1', { scope: 'all' }))
+      const manifest = JSON.parse(await zip.file('bilagor/manifest.json')!.async('text')) as Array<{ file_name: string; storage_path: string; zip_path: string }>
+
+      expect(manifest.map((m) => [m.file_name, m.zip_path.replace(/^bilagor\/[^/]+\/manual_2350\//, '')])).toEqual([
+        ['kontoutdrag.pdf', '2024-12-31_kontoutdrag.jpg'],
+        ['Kontoutdrag.JPG', '2024-12-31_Kontoutdrag_22222222.JPG'],
+        ['kontoutdrag.pdf', '2024-12-31_kontoutdrag.pdf'],
+        ['../../../saldo.pdf', '2024-12-31_.._.._.._saldo.pdf'],
+      ])
+      for (const entry of manifest) expect(await zip.file(entry.zip_path)!.async('text')).toBe(entry.storage_path)
+    })
+
     it('keeps an archived company readable even before its first fiscal period', async () => {
       enqueueMany([
         { data: COMPANY_ROW },

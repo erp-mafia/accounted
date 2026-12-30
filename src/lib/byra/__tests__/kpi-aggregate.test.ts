@@ -32,7 +32,7 @@ const period = (
 })
 
 describe('resolvePeriodPreset', () => {
-  const today = new Date(2026, 7, 4) // 2026-08-04
+  const today = new Date('2026-08-04T10:00:00Z')
 
   it('resolves month to the first of the current month', () => {
     expect(resolvePeriodPreset('month', today).range).toEqual({
@@ -68,7 +68,7 @@ describe('resolvePeriodPreset', () => {
   })
 
   it('handles a January today for quarter and 12m', () => {
-    const january = new Date(2026, 0, 15)
+    const january = new Date('2026-01-15T10:00:00Z')
     expect(resolvePeriodPreset('quarter', january).range.fromDate).toBe('2026-01-01')
     expect(resolvePeriodPreset('12m', january).range.fromDate).toBe('2025-02-01')
   })

@@ -41,6 +41,13 @@ vi.mock('@/lib/reconciliation/unattended-sweep', () => ({
   toSweepSummary: () => ({ auto_linked: 0 }),
 }))
 
+// A new card's liability account is added to the chart before the save.
+const { mockEnsureChart } = vi.hoisted(() => ({ mockEnsureChart: vi.fn() }))
+vi.mock('@/lib/cash-accounts/invoice-payee', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/cash-accounts/invoice-payee')>()),
+  ensureChartAccount: (...args: unknown[]) => mockEnsureChart(...args),
+}))
+
 import { enableBankingExtension } from '../index'
 import { syncAccountTransactions } from '../lib/sync'
 import { eventBus } from '@/lib/events/bus'
@@ -84,6 +91,8 @@ interface SupabaseStub {
     currency?: string
     /** Mirrors the picker's checkbox in that row's connection; absent = live claim. */
     enabled?: boolean
+    is_primary?: boolean
+    invoice_payee?: boolean
     name?: string | null
     created_at?: string
     /** Embedded bank_connections(bank_name): names the holder in a conflict. */
@@ -1333,24 +1342,58 @@ describe('PATCH /accounts (enable-banking)', () => {
       expect(body.error).toMatch(/klass 19/)
     })
 
-    it('refuses making an account a company card in the picker', async () => {
-      const stub: SupabaseStub = {
+    describe('an account put on a card\'s liability account in the picker', () => {
+      const IBAN = 'SE0000000000000000000082'
+      const bound = { id: 'cash-1', external_uid: 'acc-1', bank_connection_id: 'conn-1', ledger_account: '1935', iban: IBAN, currency: 'SEK' }
+      const stubWith = (overrides: Partial<SupabaseStub> = {}): SupabaseStub => ({
         authUser: { id: 'user-1' },
-        chartAccountNumbers: ['1930', '2899'],
+        // 2899 is not in the chart yet: it is added with the card.
+        chartAccountNumbers: ['1930', '1935'],
+        membershipRow: { role: 'owner' },
+        cashAccountRows: [bound],
         connectionRow: {
           id: 'conn-1',
           status: 'pending_selection',
-          accounts_data: [{ uid: 'acc-1', currency: 'SEK', enabled: true }],
+          accounts_data: [{ uid: 'acc-1', currency: 'SEK', enabled: true, iban: IBAN, ledger_account: '1935' }, { uid: 'acc-2', currency: 'SEK', enabled: false }],
         },
-      }
-      const res = await accountsRoute.handler(
-        makeRequest({ connection_id: 'conn-1', enabled_uids: ['acc-1'], account_mappings: [{ uid: 'acc-1', ledger_account: '2899' }] }),
+        ...overrides,
+      })
+      const pick = (stub: SupabaseStub, enabled = ['acc-1']) => accountsRoute.handler(
+        makeRequest({ connection_id: 'conn-1', enabled_uids: enabled, account_mappings: [{ uid: 'acc-1', ledger_account: '2899' }] }),
         makeContext(buildSupabase(stub))
       )
 
-      expect(res.status).toBe(400)
-      expect((await res.json()).error).toBe('2899 är ett skuldkonto för företagskort och kan inte väljas här. Välj ett konto i 1900-1999.')
-      expect(stub.selectionCalls).toBeUndefined()
+      it('becomes a company card for an owner: the save moves its own row, so no reused row is named', async () => {
+        mockedSync.mockResolvedValue({ requestedFromDate: '2026-01-01', historyNarrowed: false, imported: 0, duplicates: 0, errors: 0 })
+        const stub = stubWith()
+        const res = await pick(stub)
+        expect(res.status).toBe(200)
+        expect(mockEnsureChart).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', '2899', 'Företagskort')
+        expect(stub.selectionCalls?.[0]?.p_selections).toContainEqual(expect.objectContaining({ uid: 'acc-1', enabled: true, ledger_account: '2899', reuse_cash_account_id: null }))
+      })
+
+      it.each([
+        ['a member', { membershipRow: { role: 'member' } }, 403, /ägare eller en administratör/],
+        ['another account on 2899', { cashAccountRows: [bound, { id: 'cash-2', external_uid: null, bank_connection_id: null, ledger_account: '2899', iban: null, currency: 'SEK' }] }, 400, /Ett annat konto bokförs redan på 2899/],
+        ['the primary account', { cashAccountRows: [{ ...bound, is_primary: true }] }, 400, /primära bankkontot/],
+        ['the account customers pay to', { cashAccountRows: [{ ...bound, invoice_payee: true }] }, 400, /betalar fakturor/],
+      ])('is refused for %s, and nothing is written', async (_case, overrides, status, message) => {
+        const stub = stubWith(overrides)
+        const res = await pick(stub)
+        expect(res.status).toBe(status)
+        const { error } = await res.json()
+        expect(typeof error === 'string' ? error : error.message).toMatch(message)
+        expect(mockEnsureChart).not.toHaveBeenCalled()
+        expect(stub.selectionCalls).toBeUndefined()
+      })
+
+      it('is refused for an account that is not fetched', async () => {
+        const stub = stubWith()
+        const res = await pick(stub, ['acc-2'])
+        expect(res.status).toBe(400)
+        expect((await res.json()).error).toBe('2899 är ett skuldkonto för företagskort och kan bara väljas för ett konto som ska hämtas.')
+        expect(stub.selectionCalls).toBeUndefined()
+      })
     })
 
     it('keeps a company card on its liability account when the selection is saved again', async () => {
@@ -1379,6 +1422,7 @@ describe('PATCH /accounts (enable-banking)', () => {
       const stubWith = (): SupabaseStub => ({
         authUser: { id: 'user-1' },
         chartAccountNumbers: ['1935', '1936', '2899'],
+        membershipRow: { role: 'owner' },
         // The card first: the account's own row decides, whatever order the rows come in.
         cashAccountRows: [
           { id: 'cash-left', external_uid: null, bank_connection_id: null, ledger_account: '2899', iban: IBAN, currency: 'SEK' },
@@ -1399,7 +1443,7 @@ describe('PATCH /accounts (enable-banking)', () => {
         )
 
         expect(res.status).toBe(400)
-        expect((await res.json()).error).toBe('2899 är ett skuldkonto för företagskort och kan inte väljas här. Välj ett konto i 1900-1999.')
+        expect((await res.json()).error).toMatchObject({ message: expect.stringContaining('Ett annat konto bokförs redan på 2899') })
         expect(stub.selectionCalls).toBeUndefined()
       })
 
