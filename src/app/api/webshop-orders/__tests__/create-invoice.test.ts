@@ -1503,10 +1503,24 @@ describe("POST /api/webshop-orders/[id]/create-invoice: another country's VAT", 
     enqueue({ data: ossStore })
     enqueue({ data: card('individual') })
 
-    const res = await parseJsonResponse<{ error: { code: string } }>(await postCreate(body))
+    const res = await parseJsonResponse<{ error: { code: string; message: string } }>(await postCreate(body))
 
     expect(res.body.error.code).toBe('WEBSHOP_ORDER_VAT_ABROAD')
+    // Whose card is in the way, and what to do when the buyer is a business.
+    expect(res.body.error.message).toContain('upplagd som privatperson')
+    expect(res.body.error.message).toContain('välj företaget som kund')
     nothingWritten()
+  })
+
+  it('does not advise a business customer for a rate no invoice can have', async () => {
+    enqueue({ data: abroad('FI', 25.5) })
+    enqueue({ data: ossStore })
+    enqueue({ data: card('individual') })
+
+    const { body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await postCreate())
+
+    expect(body.error.code).toBe('WEBSHOP_ORDER_VAT_ABROAD')
+    expect(body.error.message).not.toContain('välj företaget som kund')
   })
 
   it.each([

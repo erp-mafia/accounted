@@ -309,7 +309,15 @@ export async function createInvoiceFromWebshopOrder(
   const vatAbroad = orderVatAbroad({ ...order, customer_company: invoicedCompany || order.customer_company }, storeRules)
   if (vatAbroad) {
     const { country, rates, oss } = vatAbroad
-    return { ok: false, code: 'WEBSHOP_ORDER_VAT_ABROAD', details: { country, vat_rates: rates, oss } }
+    const refusal = { ok: false, code: 'WEBSHOP_ORDER_VAT_ABROAD', details: { country, vat_rates: rates, oss } } as const
+    // Only the private person's card is in the way when a business would get
+    // the draft: somebody who typed a company is told that, and what to change.
+    if (customer?.customer_type !== 'individual' || orderVatAbroad({ ...order, customer_company: 'AB' }, storeRules)) return refusal
+    return {
+      ...refusal,
+      messageSv: 'Kunden är upplagd som privatperson och ordern har ett annat lands moms, så ordern kan inte bli en faktura. Är köparen ett företag, välj företaget som kund eller ange en annan e-postadress. Bokför annars ordern med Granska och bokför under Ordrar när den är betald, eller manuellt om det inte går där.',
+      messageEn: 'The customer is registered as a private person and the order has another country\'s VAT, so the order cannot become an invoice. If the buyer is a business, choose the business as the customer or enter another email address. Otherwise book the order with Review and book under Orders once it is paid, or manually if it cannot be booked there.',
+    }
   }
 
   // Nobody in the register (above): the customer is created from the billing

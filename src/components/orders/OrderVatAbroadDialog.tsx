@@ -12,7 +12,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { getCountryName } from '@/lib/vat/country-codes'
 import { WEBSHOP_ORDER_HELD_STATUS } from '@/lib/webshop-orders/booking-status'
-import type { OrderVatAbroad } from '@/lib/webshop-orders/order-vat-abroad'
+import { isBusinessOrder, type OrderVatAbroad } from '@/lib/webshop-orders/order-vat-abroad'
 import type { WebshopOrder } from '@/types'
 
 interface OrderVatAbroadDialogProps {
@@ -47,6 +47,8 @@ export default function OrderVatAbroadDialog({
   const t = useTranslations('webshop_orders')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const { country, rates, oss } = vatAbroad
+  // A sale to a business is seldom one to report in OSS, so nothing says that it should be.
+  const countsInOss = oss && !isBusinessOrder(order)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -72,7 +74,7 @@ export default function OrderVatAbroadDialog({
               ? order.status === WEBSHOP_ORDER_HELD_STATUS
                 ? 'invoice_vat_abroad_held'
                 : 'invoice_vat_abroad_unpaid'
-              : oss
+              : countsInOss
                 ? 'invoice_vat_abroad_book_oss'
                 : 'invoice_vat_abroad_book',
           )}

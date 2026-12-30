@@ -113,6 +113,7 @@ async function instead(order: WebshopOrder, storeSettings: WebshopStoreSettings 
 it.each([
   ['Danish VAT in a store that reports OSS', danish, oss, 'invoice_vat_abroad_country Danmark', 'invoice_vat_abroad_book_oss'],
   ['Finnish VAT in a store without accounts for it', at(25.5, { customer_country: 'FI' }), null, 'invoice_vat_abroad_rate 25,5', 'invoice_vat_abroad_book'],
+  ['German VAT charged to a business, which OSS is seldom for', at(19, { customer_country: 'DE', customer_vat_number: 'DE123456789' }), oss, 'invoice_vat_abroad_rate 19', 'invoice_vat_abroad_book'],
   ['a foreign rate without a known country', at(25.5, { platform: 'zettle', customer_country: null }), null, 'invoice_vat_abroad_rate 25,5', 'invoice_vat_abroad_book'],
 ])('%s: says why there is no invoice, and Granska och bokför opens instead', async (_what, order, store, why, how) => {
   onBook.mockClear()

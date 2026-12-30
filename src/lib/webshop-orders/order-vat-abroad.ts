@@ -20,6 +20,11 @@ export interface OrderVatAbroad {
   oss: boolean
 }
 
+/** The order says that a business bought: a VAT number or a company name. One that says neither may still be from a business. */
+export function isBusinessOrder(order: Partial<Pick<WebshopOrder, 'customer_vat_number' | 'customer_company'>>): boolean {
+  return Boolean(order.customer_vat_number || order.customer_company?.trim())
+}
+
 /**
  * Whether the order carries another country's VAT, which an invoice made from
  * it cannot state: the draft takes Swedish rates only, and books on the
@@ -67,8 +72,7 @@ export function orderVatAbroad(
   const rules = routeOrderBuckets(order, asked, settings?.country_account_rules).buckets.flatMap(({ bucket, rule }) =>
     rule?.mode === 'accounts' && bucket.tax !== 0 ? [rule] : [],
   )
-  const businessBuyer = Boolean(order.customer_vat_number || order.customer_company?.trim())
-  if (rates.length === 0 && rules.every((rule) => businessBuyer && isEuRuleCountry(rule.country))) return null
+  if (rates.length === 0 && rules.every((rule) => isBusinessOrder(order) && isEuRuleCountry(rule.country))) return null
   return {
     country: routedCountryOf(order),
     rates,
