@@ -13,9 +13,9 @@
  * bank account) minus IBAN, which v1 does not pay to (SEK domestic only).
  */
 
-import { validateBankgiroNumber, validatePlusgiroNumber, validateOcrReference } from '@/lib/bankgiro/luhn'
+import { luhnValidate, validateBankgiroNumber, validatePlusgiroNumber, validateOcrReference } from '@/lib/bankgiro/luhn'
 import { normalizeIban } from '@/lib/cash-accounts/ledger-slots'
-import { resolveDomesticBankAccount } from '@/lib/payments/bank-account'
+import { isValidClearing, normalizeBankNumber, resolveDomesticBankAccount } from '@/lib/payments/bank-account'
 import { isValidBic, isValidIban } from '@/lib/payments/payment-details'
 
 export type SupplierPayee =
@@ -48,9 +48,11 @@ export const FREE_TEXT_BANK_ACCOUNT = /^(\d{4}|8\d{4})[-\s]+([\d\s-]{5,15})$/
  * form shows and payments read, for the imports: a provider's register
  * (arcim-migration) and a supplier file. Neither writes the free-text
  * bank_account, which the form does not show. An account typed with its
- * clearing number in front ("8327-9 123 456 789") is split the way
- * resolveSupplierPayee splits a free-text account; a clearing number without
- * an account names no account and is left out.
+ * clearing number in front is split after it. "8327-9 123 456 789" has a
+ * clearing number of five digits when the fifth is the check digit of the
+ * first four; kept in front of the account, that digit has to be told from
+ * the account's own later (swedbankFifthDigitMissing). A clearing number
+ * without an account names no account and is left out.
  */
 export function supplierBankAccount(source: { bankAccount?: string | null; clearingNumber?: string | null }): {
   clearing_number: string | null
@@ -60,6 +62,11 @@ export function supplierBankAccount(source: { bankAccount?: string | null; clear
   if (!account) return { clearing_number: null, account_number: null }
   const clearing = source.clearingNumber?.trim()
   if (clearing) return { clearing_number: clearing, account_number: account }
+  const [first, ...rest] = account.split(/\s+/)
+  const five = normalizeBankNumber(first)
+  if (rest.length > 0 && five.length === 5 && isValidClearing(five) && luhnValidate(five)) {
+    return { clearing_number: first, account_number: rest.join(' ') }
+  }
   const typed = FREE_TEXT_BANK_ACCOUNT.exec(account)
   return typed
     ? { clearing_number: typed[1], account_number: typed[2].trim() }

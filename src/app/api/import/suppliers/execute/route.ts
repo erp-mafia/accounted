@@ -15,7 +15,7 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { supplierPaymentTermsDays } from '@/lib/supplier-invoices/due-date'
 import { typeAndCountryForUpdate } from '@/lib/import/shared/stated-fields'
 import { checkCountryConsistency } from '@/lib/vat/country-codes'
-import { isValidClearing, normalizeBankNumber, resolveDomesticBankAccount } from '@/lib/bankgiro/domestic-account'
+import { normalizeBankNumber, resolveDomesticBankAccount } from '@/lib/bankgiro/domestic-account'
 import { supplierBankAccount } from '@/lib/payments/supplier-payee'
 
 interface ExistingSupplier {
@@ -35,24 +35,24 @@ interface ExistingSupplier {
  * Whether the file's account is the card's own, written with or without the
  * clearing number in front. Only whole accounts are compared: 23456789 is not
  * 123456789. An older card may hold its account only in the free-text
- * bank_account, where "8327-9 123456789" can be read with a clearing number of
- * four digits or five; both name the same account.
+ * bank_account, or a clearing number's fifth digit in front of the account
+ * ("8327" and "9 123456789"), so the card's pair is also read as the import
+ * reads it now (supplierBankAccount).
  */
 function sameAccount(
   account: string,
   card: Pick<ExistingSupplier, 'bank_account' | 'clearing_number' | 'account_number'>,
 ): boolean {
-  const readings = [card.account_number ? card : supplierBankAccount({ bankAccount: card.bank_account })]
-  const [first, ...rest] = card.account_number ? [] : (card.bank_account ?? '').trim().split(/\s+/)
-  if (isValidClearing(normalizeBankNumber(first))) readings.push({ clearing_number: first, account_number: rest.join('') })
+  const held = card.account_number ? card : supplierBankAccount({ bankAccount: card.bank_account })
+  const reread = supplierBankAccount({ bankAccount: `${normalizeBankNumber(held.clearing_number)}-${held.account_number ?? ''}` })
 
   const stated = normalizeBankNumber(account)
-  return stated !== '' && readings.some((held) => {
-    const own = normalizeBankNumber(held.account_number)
-    const resolved = resolveDomesticBankAccount(held.clearing_number, own)
+  return stated !== '' && [held, reread].some(({ clearing_number, account_number }) => {
+    const own = normalizeBankNumber(account_number)
+    const resolved = resolveDomesticBankAccount(clearing_number, own)
     return (
       stated === own ||
-      stated === normalizeBankNumber(held.clearing_number) + own ||
+      stated === normalizeBankNumber(clearing_number) + own ||
       // Without the clearing number that some accounts repeat in front.
       (resolved.ok && stated === resolved.account)
     )

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import * as XLSX from 'xlsx'
 import { resolveSupplierPayee } from '@/lib/payments/supplier-payee'
+import { swedbankFifthDigitMissing } from '@/lib/payments/swedbank'
 import { parseSuppliersFile } from '../parser'
 
 function buildXlsx(rows: (string | number)[][]): ArrayBuffer {
@@ -196,6 +197,17 @@ describe('a supplier file with a bank account', () => {
       expect(row).toMatchObject({ clearing_number: '3300', account_number: '1234567' })
     },
   )
+
+  it.each(['8327-9 123 456 78', '83279 123 456 78'])('keeps the fifth clearing digit out of the account (%s)', async (typed) => {
+    const [row] = await parse(['Namn', 'Bankkonto'], ['Leverantör AB', typed])
+    expect(row).toMatchObject({ clearing_number: typed.split(' ')[0], account_number: '123 456 78' })
+    expect(swedbankFifthDigitMissing(row.clearing_number, row.account_number)).toBe(false)
+  })
+
+  it('reads a digit that is not the clearing number\'s check digit as the account\'s first', async () => {
+    const [row] = await parse(['Namn', 'Bankkonto'], ['Leverantör AB', '8327-1 234 567'])
+    expect(row).toMatchObject({ clearing_number: '8327', account_number: '1 234 567' })
+  })
 
   it('never guesses a clearing number, and leaves out one without an account', async () => {
     const rows = await parse(['Namn', 'Clearing', 'Kontonummer'], ['A', '', '83279123456789'], ['B', '3300', ''])

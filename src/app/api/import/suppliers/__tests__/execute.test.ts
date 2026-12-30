@@ -184,6 +184,17 @@ describe('POST /api/import/suppliers/execute', () => {
     })
 
     it.each([
+      ['8327', '9 123456789', '123456789'],
+      ['8327', '9 123 456 789', '9123456789'],
+      ['8327-9', '123456789', '832791234567 89'],
+      ['8327-5', '123456789', '123456789'],
+    ])('knows the card\'s own %s and %s by "%s"', async (clearing_number, own, account_number) => {
+      const payload = await update({ clearing_number: null, account_number }, { ...card, clearing_number, account_number: own })
+      expect(payload).not.toHaveProperty('clearing_number')
+      expect(payload).not.toHaveProperty('account_number')
+    })
+
+    it.each([
       [{ clearing_number: '3300', account_number: '123456789' }, '23456789'],
       [{ clearing_number: null, account_number: null, bank_account: '3300-123456789' }, '23456789'],
       [{ clearing_number: null, account_number: null, bank_account: '8327-9 123456789' }, '23456789'],
