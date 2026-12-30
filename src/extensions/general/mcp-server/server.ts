@@ -26011,6 +26011,7 @@ export const tools: McpTool[] = [
       // validation every door runs. pending_operations.params never holds the
       // plaintext personnummer; previews and titles carry the masked form only.
       const { createEmployee, sealPersonnummer } = await import('@/lib/salary/employee-commands')
+      const { statedEmployeeTerms } = await import('@/lib/salary/employee-terms')
       const { personnummer, ...fields } = body
       const sealed = sealPersonnummer(personnummer)
       if (!sealed.ok) {
@@ -26045,15 +26046,7 @@ export const tools: McpTool[] = [
           hourly_rate: body.hourly_rate ?? null,
           tax_table_number: body.tax_table_number ?? null,
           tax_column: taxColumn.tax_column,
-          ...(body.regional_support ? { regional_support: true } : {}),
-          ...(body.rd_deduction ? { rd_deduction: true } : {}),
-          ...(body.sports_compensation ? { sports_compensation: true } : {}),
-          ...(body.foreign_social_insurance_to
-            ? {
-                foreign_social_insurance_from: body.foreign_social_insurance_from,
-                foreign_social_insurance_to: body.foreign_social_insurance_to,
-              }
-            : {}),
+          ...statedEmployeeTerms(body),
           bank_details_provided: !!(body.clearing_number && body.bank_account_number),
         },
         actor,
