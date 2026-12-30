@@ -12279,6 +12279,8 @@
     "picker_sweep_progress": "Attaching {done} of {total}…",
     "picker_sweep_done": "{count, plural, one {Document attached.} other {Document attached to # verifikat.}}",
     "picker_sweep_partial": "Attached to {success} of {total, plural, one {# verifikat} other {# verifikat}}",
+    "empty_file_badge": "Empty file",
+    "empty_file_note": "The file has no content and does not count as a document.",
     "struck_badge": "Struck",
     "struck_record": "Link struck on {date} by {who}: {reason}.",
     "struck_someone": "a user",

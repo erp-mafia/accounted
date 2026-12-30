@@ -12279,6 +12279,8 @@
     "picker_sweep_progress": "Kopplar {done} av {total}…",
     "picker_sweep_done": "{count, plural, one {Underlaget är kopplat.} other {Underlaget är kopplat till # verifikat.}}",
     "picker_sweep_partial": "Kopplat till {success} av {total, plural, one {# verifikat} other {# verifikat}}",
+    "empty_file_badge": "Tom fil",
+    "empty_file_note": "Filen har inget innehåll och räknas inte som underlag.",
     "struck_badge": "Struken",
     "struck_record": "Kopplingen ströks {date} av {who}: {reason}.",
     "struck_someone": "en användare",
