@@ -5464,7 +5464,6 @@
     "reset_blocker_other": "Företagets status tillåter inte återställning.",
     "reset_retained_heading": "Data som sparas i det arkiverade företaget",
     "reset_count_journal_entries": "Verifikat",
-    "reset_count_journal_entry_lines": "Verifikatrader",
     "reset_count_committed_import_entries": "Bokförda importverifikat",
     "reset_count_transactions": "Transaktioner",
     "reset_count_fiscal_periods": "Räkenskapsår",

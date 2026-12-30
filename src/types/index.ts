@@ -63,7 +63,6 @@ export interface Company {
 
 export const COMPANY_MIGRATION_RESET_COUNT_KEYS = [
   'journal_entries',
-  'journal_entry_lines',
   'committed_import_entries',
   'transactions',
   'fiscal_periods',

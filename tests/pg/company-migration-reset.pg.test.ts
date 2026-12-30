@@ -8,6 +8,7 @@ import {
   insertTransaction,
   seedCompany,
 } from './fixtures'
+import { nestedPlans, type PlanNode } from './nested-plans'
 
 interface RpcResult {
   ok: boolean
@@ -60,7 +61,37 @@ async function execute(
   })
 }
 
+function relationsRead(node: PlanNode): string[] {
+  return [
+    ...(node['Relation Name'] ? [node['Relation Name']] : []),
+    ...(node.Plans ?? []).flatMap(relationsRead),
+  ]
+}
+
 describe('company migration reset RPCs (pg)', () => {
+  // journal_entry_lines has no company_id: counting a company's lines looks up
+  // every one of its entries, and for a long imported history that alone took
+  // the preview past the API's statement timeout (20270101120830).
+  it('answers the preview without reading the voucher lines', async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    await insertDraftJournalEntry({ userId, companyId, fiscalPeriodId })
+
+    const read = new Set(
+      (await nestedPlans(
+        userId,
+        `SELECT public.get_company_migration_reset_eligibility($1)`,
+        [companyId],
+      )).flatMap(({ plan }) => relationsRead(plan)),
+    )
+    // The snapshot's own statements are in the plans, or the next line proves nothing.
+    expect(read).toContain('journal_entries')
+    expect(read).not.toContain('journal_entry_lines')
+
+    const { eligibility } = await preview(userId, companyId)
+    expect(eligibility?.counts.journal_entries).toBe(1)
+    expect(eligibility?.counts).not.toHaveProperty('journal_entry_lines')
+  })
+
   it('exposes only the two owner entry points to authenticated callers', async () => {
     const { rows } = await getPool().query<{
       preview_anon: boolean
@@ -1555,12 +1586,10 @@ describe('company migration reset RPCs (pg)', () => {
       const resetAudit = await client.query<{
         n: number
         source_documents: number
-        source_journal_lines: number
         source_sie_imports: number
       }>(
         `SELECT count(*)::int AS n,
                 max((source_counts ->> 'documents')::int)::int AS source_documents,
-                max((source_counts ->> 'journal_entry_lines')::int)::int AS source_journal_lines,
                 max((source_counts ->> 'sie_imports')::int)::int AS source_sie_imports
          FROM public.company_migration_resets
          WHERE id = $1
@@ -1571,7 +1600,6 @@ describe('company migration reset RPCs (pg)', () => {
       expect(resetAudit.rows[0]).toEqual({
         n: 1,
         source_documents: 1,
-        source_journal_lines: 0,
         source_sie_imports: 1,
       })
 
