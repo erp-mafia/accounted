@@ -4,11 +4,33 @@
  * one date here, so the person importing chooses: the rows by their months, as
  * one verifikat per month, or all of them on the voucher's date. The real
  * submit, job worker, writer and comparison of a later file with the books,
- * over a real PostgREST and Postgres; only the file archive is replaced.
+ * and the real attach route for the files named after those vouchers, over a
+ * real PostgREST and Postgres; only the file archive and the session are
+ * replaced.
  */
 import { describe, expect, it, vi } from 'vitest'
+
+const session = vi.hoisted(() => ({ userId: '', companyId: '', supabase: undefined as unknown }))
+// The attach route, as the owner of the company a test names.
+vi.mock('@/lib/api/with-route-context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api/with-route-context')>()),
+  withRouteContext: (_operation: string, handler: (...args: unknown[]) => unknown) => (request: Request, params: unknown) =>
+    handler(request, { supabase: session.supabase, companyId: session.companyId, user: { id: session.userId }, log, requestId: 'test' }, params),
+}))
+// What listens for an archived document asks for a client of its own.
+vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceClient: () => session.supabase }))
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/api-keys')>()),
+  createServiceClientNoCookies: () => session.supabase,
+}))
+
+import { POST as attachRoute } from '@/app/api/import/documents/attach/route'
+import { attachForm } from '@/components/import/UnderlagImportWizard'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { createJournalEntry, reverseEntry } from '@/lib/bookkeeping/engine'
+import { correctEntry } from '@/lib/core/bookkeeping/storno-service'
+import { strikeDocumentLink } from '@/lib/documents/strike-link'
+import { buildUnderlagPlan, type UnderlagPlanRow } from '@/lib/documents/underlag-import'
 import { previewSIEJob } from '@/lib/import/sie-job-preview'
 import { runSIEWorker } from '@/lib/import/sie-job-worker'
 import { getSIEJob, requestSIEJobAction, submitSIEJob } from '@/lib/import/sie-jobs'
@@ -23,15 +45,18 @@ import { clientDyingAfter } from './lost-answer'
 // The stack has no storage API: the archived files live here for the run.
 const archive = new Map<string, Blob>()
 const withArchive = (client: ReturnType<typeof createToolPgClient>) => Object.defineProperty(client, 'storage', { value: { from: () => ({
-  upload: async (path: string, file: Blob) => {
+  upload: async (path: string, file: Blob | ArrayBuffer) => {
     if (archive.has(path)) return { data: null, error: { message: 'The resource already exists' } }
-    archive.set(path, file)
+    archive.set(path, file instanceof Blob ? file : new Blob([file]))
     return { data: { path }, error: null }
   },
   download: async (path: string) => archive.has(path)
     ? { data: archive.get(path)!, error: null } : { data: null, error: { message: 'Object not found' } },
-}) } })
+  remove: async (paths: string[]) => ({ data: paths.filter((path) => archive.delete(path)), error: null }),
+}), getBucket: async () => ({ data: { name: 'documents' }, error: null }) } })
 const supabase = withArchive(createToolPgClient())
+session.supabase = supabase
+const log = { debug() {}, info() {}, warn() {}, error() {}, child: () => log } as never
 
 /** A voucher: its head ("T 1 20260531") and rows of account, amount and date. */
 const ver = (head: string, ...rows: Array<[account: string, amount: string, date: string]>) =>
@@ -49,6 +74,8 @@ const file = (...vouchers: string[][]) => ['#FLAGGA 0', '#PROGRAM "Kallsystem" "
 const mayAndJune = (june = '300.00') => ver('T 1 20260531', ['1790', '200.00', '20260531'], ['1930', '-200.00', '20260531'],
   ['1790', june, '20260610'], ['1930', `-${june}`, '20260605'])
 const JULY = ver('T 2 20260701', ['1790', '-500.00', '20260701'], ['1930', '500.00', '20260701'])
+const AUGUST_AND_SEPTEMBER = ver('T 3 20260831', ['1790', '7.00', '20260831'], ['1930', '-7.00', '20260831'],
+  ['1790', '8.00', '20260901'], ['1930', '-8.00', '20260901'])
 /** Booked in February for the year before, and in the new year for the old. */
 const FEBRUARY = ver('V 1 20251231', ['1790', '90.00', '20260201'], ['1930', '-90.00', '20260201'])
 const YEAR_END = ver('K 1 20261231', ['1790', '360.00', '20261231'], ['1930', '-360.00', '20261231'],
@@ -183,8 +210,6 @@ describe('SIE import: rows dated in another month than their voucher (tool-pg)',
 
   describe('a later file for the year', () => {
     const append = { onExistingPeriod: 'append' as const }
-    const AUGUST_AND_SEPTEMBER = ver('T 3 20260831', ['1790', '7.00', '20260831'], ['1930', '-7.00', '20260831'],
-      ['1790', '8.00', '20260901'], ['1930', '-8.00', '20260901'])
     const ADDED_IN_PARTS = [
       ['T4', 'T3', '2026-08-31', 'Hyra (del 1 av 2)', 7],
       ['T5', null, '2026-09-01', 'Hyra (T3 i filen, daterad 2026-08-31, del 2 av 2)', 8],
@@ -458,6 +483,149 @@ describe('SIE import: rows dated in another month than their voucher (tool-pg)',
       await reverseEntry(supabase, books.companyId, books.userId, june.id)
       await run(books, file(mayAndJune(), JULY, AUGUST_AND_SEPTEMBER), append)
       expect(await perMonth(books)).toEqual({ '2026-05': 200, '2026-07': -500, '2026-08': 7, '2026-09': 8 })
+    })
+  })
+
+  describe('a document named after a voucher', () => {
+    const yearOf = async ({ companyId }: Books) =>
+      (await getPool().query<{ id: string }>('SELECT id FROM public.fiscal_periods WHERE company_id = $1', [companyId])).rows[0].id
+    const preview = async (books: Books, ...names: string[]) =>
+      (await buildUnderlagPlan(supabase, books.companyId, names, await yearOf(books))).rows
+    /** What the preview shows of a file: the verifikat it could go on, each with the other parts and how many it did not find. */
+    const told = ({ candidates }: UnderlagPlanRow) => candidates.map((candidate) =>
+      [candidate.voucher_label, (candidate.other_parts ?? []).map((part) => part.voucher_label), candidate.parts_not_found ?? 0])
+
+    /** Approves a previewed file as it was shown, and sends it as the wizard does. */
+    async function attach(books: Books, { candidates, file_name }: UnderlagPlanRow, { manual = false, name = file_name } = {}) {
+      Object.assign(session, books)
+      const form = attachForm({ candidates, targetId: candidates[0].journal_entry_id, manual }, await yearOf(books))
+      form.append('file', new File([`%PDF-1.4 ${file_name}`], name, { type: 'application/pdf' }))
+      const response: Response = await attachRoute(new Request('http://localhost/api/import/documents/attach', { method: 'POST', body: form }),
+        { params: Promise.resolve({}) })
+      const body = await response.json()
+      return [response.status, body.error?.code ?? body.struck_on ?? 'attached']
+    }
+    /** What is underlag on each verifikat. */
+    async function underlag({ companyId }: Books) {
+      const { rows } = await getPool().query<{ on: string }>(
+        `SELECT e.voucher_series || e.voucher_number || ' ' || d.file_name AS on
+           FROM public.document_attachments d JOIN public.journal_entries e ON e.id = d.journal_entry_id
+          WHERE d.company_id = $1 AND d.link_struck_at IS NULL ORDER BY e.voucher_series, e.voucher_number, d.file_name`, [companyId])
+      return rows.map(({ on }) => on)
+    }
+    const numbered = async (books: Books, voucher: string) => (await verifikat(books)).find((entry) => entry.voucher === voucher)!.id
+    async function reworded({ companyId, userId }: Books, entryId: string, text: string) {
+      const { error } = await supabase.rpc('correct_entry_metadata', { p_company_id: companyId, p_entry_id: entryId, p_user_id: userId, p_description: text })
+      expect(error).toBeNull()
+    }
+
+    it('goes on every part of it, once, also of a voucher a later file added', { timeout: 120_000 }, async () => {
+      const books = await company()
+      await run(books, file(mayAndJune(), JULY, YEAR_END), BY_MONTH)
+      await run(books, file(mayAndJune(), JULY, AUGUST_AND_SEPTEMBER, YEAR_END), { onExistingPeriod: 'append' })
+      const rows = await preview(books, 'T1.pdf', 'T2.pdf', 'T3.pdf', 'K1.pdf')
+      expect(rows.map(told)).toEqual([[['T1', ['T3'], 0]], [['T2', [], 0]], [['T4', ['T5'], 0]], [['K1', [], 0]]])
+      for (const _run of ['first', 'again']) {
+        for (const row of rows) expect(await attach(books, row)).toEqual([200, 'attached'])
+        expect(await underlag(books)).toEqual(['K1 K1.pdf', 'T1 T1.pdf', 'T2 T2.pdf', 'T3 T1.pdf', 'T4 T3.pdf', 'T5 T3.pdf'])
+      }
+    })
+
+    it('goes on no part of another voucher, though it has the same number or reads the same', { timeout: 120_000 }, async () => {
+      const books = await company()
+      const other = (head: string, amount: string) => ver(`${head} 20260531`, ...rowsOf(mayAndJune(amount)))
+      await run(books, file(mayAndJune(), mayAndJune('301.00'), other('TR1 11', '302.00'), other('TR11 1', '303.00')), BY_MONTH)
+      const [t1, tr1, tr11] = await preview(books, 'T1.pdf', 'TR1-11.pdf', 'TR11-1.pdf')
+      expect([t1, tr1, tr11].map(told)).toEqual([[['T1', ['T3'], 0]], [['TR1-1', ['TR1-2'], 0]], [['TR11-1', ['TR11-2'], 0]]])
+
+      // With a new text on both it is still told from the other T1, and is not made another voucher's by it.
+      await reworded(books, await numbered(books, 'T1'), 'Lokalhyra maj')
+      await reworded(books, await numbered(books, 'T3'), 'Hyra (T4711 i filen, daterad 2026-05-31, del 2 av 2)')
+      await reworded(books, await numbered(books, 'T3'), 'Lokalhyra juni')
+      expect((await preview(books, 'T1.pdf')).map(told)).toEqual([[['T1', ['T3'], 0]]])
+      expect((await preview(books, 'T1.pdf', 'TR1-11.pdf')).map(told)).toEqual([[['T1', ['T3'], 0]], [['TR1-1', ['TR1-2'], 0]]])
+      expect(await attach(books, t1)).toEqual([200, 'attached'])
+      expect(await attach(books, tr1)).toEqual([200, 'attached'])
+      const { rows: amounts } = await getPool().query<{ amount: number }>(
+        `SELECT sum(l.debit_amount)::float8 AS amount FROM public.document_attachments d JOIN public.journal_entry_lines l ON l.journal_entry_id = d.journal_entry_id
+          WHERE d.company_id = $1 GROUP BY d.id ORDER BY 1`, [books.companyId])
+      expect(amounts.map(({ amount }) => amount)).toEqual([200, 200, 300, 302])
+    })
+
+    it('goes on to the parts that lack it after a run that stopped, also when one has been corrected since', { timeout: 120_000 }, async () => {
+      const books = await company()
+      const correct = async (voucher: string, amount: number) => {
+        const { rows: [{ id }] } = await getPool().query<{ id: string }>(
+          'SELECT id FROM public.journal_entries WHERE company_id = $1 AND voucher_series || voucher_number = $2', [books.companyId, voucher])
+        await correctEntry(supabase, books.companyId, books.userId, id,
+          [{ account_number: '1790', debit_amount: amount, credit_amount: 0 }, { account_number: '1930', debit_amount: 0, credit_amount: amount }])
+      }
+      await run(books, file(ver('T 1 20260531', ...rowsOf(mayAndJune()), ['1790', '400.00', '20260715'], ['1930', '-400.00', '20260715']), JULY), BY_MONTH)
+      const [row] = await preview(books, 'T1.pdf')
+      expect(told(row)).toEqual([['T1', ['T3', 'T4'], 0]])
+
+      const store = archive.set.bind(archive)
+      const stopped = vi.spyOn(archive, 'set').mockImplementationOnce(store).mockImplementationOnce(store)
+        .mockImplementationOnce(() => { throw new Error('the archive is away') })
+      expect(await attach(books, row)).toEqual([500, 'UNDERLAG_PARTS_INCOMPLETE'])
+      stopped.mockRestore()
+      expect(await underlag(books)).toEqual(['T1 T1.pdf', 'T3 T1.pdf'])
+
+      // Its storno is T5, and T6 has the file now.
+      await correct('T3', 301)
+      expect(await underlag(books)).toEqual(['T1 T1.pdf', 'T6 T1.pdf'])
+      for (const _run of ['the rest', 'again']) {
+        expect(await attach(books, row)).toEqual([200, 'attached'])
+        expect(await underlag(books)).toEqual(['T1 T1.pdf', 'T4 T1.pdf', 'T6 T1.pdf'])
+      }
+      // The first part too, and a correction of the correction.
+      await correct('T1', 201)
+      await correct('T6', 302)
+      const corrected = await underlag(books)
+      expect(corrected).toEqual(['T4 T1.pdf', 'T8 T1.pdf', 'T10 T1.pdf'])
+      for (const manual of [false, true]) {
+        expect(await attach(books, (await preview(books, 'T1.pdf'))[0], { manual })).toEqual([200, 'attached'])
+        expect(await underlag(books)).toEqual(corrected)
+      }
+    })
+
+    it('counts no part as missing of a voucher whose own text is that it is one of several', { timeout: 120_000 }, async () => {
+      const books = await company()
+      await run(books, file(mayAndJune(), ver('T 2 20260701', ...rowsOf(JULY)).map((row) => row.replace('"Hyra"', '"Försäkring (del 1 av 3)"'))), BY_MONTH)
+      expect((await preview(books, 'T1.pdf', 'T2.pdf')).map(told)).toEqual([[['T1', ['T3'], 0]], [['T2', [], 0]]])
+    })
+
+    it('goes on a part whatever has been done to it or the first, but not back where a person struck it unless placed there by hand', { timeout: 120_000 }, async () => {
+      const books = await company()
+      await run(books, file(mayAndJune(), JULY, AUGUST_AND_SEPTEMBER), BY_MONTH)
+      await reverseEntry(supabase, books.companyId, books.userId, await numbered(books, 'T5'))
+      await reworded(books, await numbered(books, 'T3'), 'Lokalhyra')
+      const [t1, t3] = await preview(books, 'T1.pdf', 'T3.pdf')
+      expect([t1, t3].map(told)).toEqual([[['T1', ['T4'], 0]], [['T3', ['T5'], 0]]])
+      for (const row of [t1, t3]) expect(await attach(books, row)).toEqual([200, 'attached'])
+      expect(await underlag(books)).toEqual(['T1 T1.pdf', 'T3 T3.pdf', 'T4 T1.pdf', 'T5 T3.pdf'])
+
+      const { rows: [{ id }] } = await getPool().query<{ id: string }>('SELECT id FROM public.document_attachments WHERE journal_entry_id = $1', [await numbered(books, 'T4')])
+      expect(await strikeDocumentLink(supabase, books.companyId, books.userId, { document_id: id, journal_entry_id: await numbered(books, 'T1'), reason: 'Hör bara till maj' }))
+        .toMatchObject({ ok: true })
+      expect(await attach(books, t1)).toEqual([200, ['T4']])
+      expect(await underlag(books)).toEqual(['T1 T1.pdf', 'T3 T3.pdf', 'T5 T3.pdf'])
+      expect(await attach(books, t1, { manual: true, name: 'kvitto.pdf' })).toEqual([200, 'attached'])
+      expect(await underlag(books)).toEqual(['T1 T1.pdf', 'T3 T3.pdf', 'T4 kvitto.pdf', 'T5 T3.pdf'])
+    })
+
+    it('goes on the voucher alone in a year booked on the vouchers\' dates, and by the import that stands', { timeout: 120_000 }, async () => {
+      const books = await company()
+      // The old program's own words for a rent paid in two.
+      const whole = await run(books, file(mayAndJune(), JULY).replace('"Hyra"', '"Hyra (del 1 av 2)"'))
+      expect((await verifikat(books))[0]).toMatchObject({ voucher: 'T1', text: 'Hyra (del 1 av 2)' })
+      expect((await preview(books, 'T1.pdf')).map(told)).toEqual([[['T1', [], 0]]])
+      await run(books, file(mayAndJune(), JULY), { ...BY_MONTH, onExistingPeriod: 'replace', supersedesImportId: whole.id })
+      const standing = (await verifikat(books)).map(({ voucher, date }) => [voucher, date])
+      const [row] = await preview(books, 'T1.pdf')
+      const named = row.candidates.filter((candidate) => standing.some(([voucher]) => voucher === candidate.voucher_label))
+      expect(named.map((candidate) => [candidate.entry_date, candidate.other_parts?.map((part) => part.entry_date)])).toEqual([['2026-05-31', ['2026-06-05']]])
+      expect(row.candidates.filter((candidate) => !named.includes(candidate)).every((candidate) => !candidate.other_parts && !candidate.parts_not_found)).toBe(true)
     })
   })
 

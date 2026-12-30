@@ -2,7 +2,7 @@ import { sumOre } from '@/lib/money'
 import { makeNotice, type ImportNotice } from './notices'
 import { isLeftOutWithoutTarget } from './sie-amounts-without-target'
 import { asBooked } from './sie-class9'
-import { formatDate, incompleteVoucherReason, sourceVoucherKey } from './sie-import'
+import { formatDate, incompleteVoucherReason, sourceNote, sourceVoucherKey } from './sie-import'
 import { hashSIEPayload } from './sie-job-contract'
 import { formatVoucherRef, opensTheYear } from './sie-parser'
 import type { ParsedSIEFile, SIETransactionLine, SIEVoucher, SIEVoucherMonths, SIEVoucherMonthsAsBooked } from './types'
@@ -221,6 +221,25 @@ export function splitVouchersByMonth(parsed: ParsedSIEFile, targets: Targets): P
   // Without spreading: a file can hold tens of thousands of vouchers.
   for (const voucher of further) vouchers.push(voucher)
   return { ...parsed, vouchers }
+}
+
+/** How sourceNote ends the text of a further part. */
+const FURTHER_PART = /(\d+) i filen, daterad (\d{4}-\d{2}-\d{2}), del (\d{1,2}) av (\d{1,2})\)$/
+
+/**
+ * Which part of which voucher a verifikat without a number of the file's is,
+ * read from its text and its series in the file, or null. Null too for a part
+ * of a voucher whose number the file had used before: the number is another
+ * voucher's, and the text says so.
+ */
+export function furtherPartOf(description: string, series: string): { number: number; part: number; parts: number } | null {
+  const said = FURTHER_PART.exec(description)
+  if (!said) return null
+  const number = Number(said[1])
+  const byMonth = { fileDate: said[2], part: Number(said[3]), parts: Number(said[4]) }
+  // Word for word what the import writes. A further part is always dated in another month than the file's voucher.
+  const note = sourceNote({ series, number, numberRepeated: true, byMonth }, '')
+  return byMonth.part > 1 && description.endsWith(`(${note})`) ? { number, part: byMonth.part, parts: byMonth.parts } : null
 }
 
 /** The first of the vouchers and how many more there are, as a notice counts them and as a text says them. */

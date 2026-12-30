@@ -10,7 +10,7 @@ import { prepareSIEVouchers } from '../sie-import'
 import { SIE_LIMITS } from '../sie-job-contract'
 import { SIEJobValidationError, validateSIEJobInput, type SIEJobOptions } from '../sie-jobs'
 import { getEffectiveOpeningBalances, parseSIEFile } from '../sie-parser'
-import { monthVouchersOf, outsideYearRefusal, splitVouchersByMonth, voucherMonthsOf, voucherMonthsTold } from '../sie-voucher-months'
+import { furtherPartOf, monthVouchersOf, outsideYearRefusal, splitVouchersByMonth, voucherMonthsOf, voucherMonthsTold } from '../sie-voucher-months'
 import type { AccountMapping, ParsedSIEFile } from '../types'
 
 const ACCOUNTS = ['1790', '1930', '3001', '5010']
@@ -45,6 +45,11 @@ const skipped = (content: string) => prepareSIEVouchers(split(parseSIEFile(conte
 
 const MAY_AND_JUNE = ver('T 1 20260531',
   ['1790', '200.00', '20260531'], ['1930', '-200.00', '20260531'], ['1790', '300.00', '20260610'], ['1930', '-300.00', '20260605'])
+/** The rows of such a voucher, for another head. */
+const rowsOf = (voucher: string[]) => voucher.slice(2, -1).map((row) => {
+  const [, account, , amount, date] = row.split(' ')
+  return [account, amount, date] as [string, string, string]
+})
 const NEXT = ver('T 2 20260701', ['1790', '-500.00', '20260701'], ['1930', '500.00', '20260701'])
 
 describe('a voucher with rows in several months', () => {
@@ -348,6 +353,48 @@ describe('the file', () => {
     expect(monthVouchersOf(file.vouchers[0], file, ACCOUNT_MAP)).toEqual([first, second])
     expect(monthVouchersOf(file.vouchers[1], file, ACCOUNT_MAP)).toBeNull()
     expect(monthVouchersOf(first, file, ACCOUNT_MAP)).toBeNull()
+  })
+})
+
+describe('a part, read back from what the books say of it', () => {
+  /** The same rent in every month of the year, in one voucher. */
+  const wholeYear = (head: string) => ver(`${head} 20260131`, ...Array.from({ length: 12 }, (_, month) => `2026${String(month + 1).padStart(2, '0')}15`)
+    .flatMap((date): Array<[string, string, string]> => [['5010', '10.00', date], ['1930', '-10.00', date]]))
+  /** Every verifikat the file is booked as, and the part its text and series say it is. */
+  const read = (...vouchers: string[][]) => {
+    const parsed = split(parseSIEFile(sie(...vouchers)))
+    const { preparedEntries } = prepareSIEVouchers(parsed, ACCOUNT_MAP, 'B', 'import-1', { startOrdinal: 0, accountIds: new Map() })
+    return preparedEntries.map(({ sourceSeries, sourceNumber, description }) =>
+      [sourceNumber, furtherPartOf(description, sourceSeries ?? '')])
+  }
+  const further = (number: number, parts: number) =>
+    Array.from({ length: parts - 1 }, (_, index) => [null, { number, part: index + 2, parts }])
+
+  it.each([['T 1', 1], ['TR11 1', 1], ['TR1 11', 11], ['"" 7', 7], ['"A(" 3', 3], ['B_ 205', 205]])('of the voucher %s', (head, number) => {
+    expect(read(ver(`${head} 20260531`, ...rowsOf(MAY_AND_JUNE)))).toEqual([[number, null], ...further(number, 2)])
+  })
+
+  it('of a voucher over the whole year, and of one with rows that stay', () => {
+    expect(read(wholeYear('T 1'))).toEqual([[1, null], ...further(1, 12)])
+    expect(read(ver('T 1 20260531', ...rowsOf(MAY_AND_JUNE), ['5010', '4.00', '20270101'], ['1930', '-4.00', '20270101'])))
+      .toEqual([[1, null], ...further(1, 2)])
+  })
+
+  it('of no voucher when the number is another\'s, or there is none', () => {
+    const [, , ofFirst, ...ofSecond] = read(MAY_AND_JUNE, MAY_AND_JUNE)
+    expect(ofFirst).toEqual([null, { number: 1, part: 2, parts: 2 }])
+    expect(ofSecond).toEqual([[null, null]])
+    expect(read(['#VER "" "" 20260531 "Hyra"', ...MAY_AND_JUNE.slice(1)])).toEqual([[null, null], [null, null]])
+  })
+
+  it('not of a text that only looks like it', () => {
+    const text = 'Hyra (T1 i filen, daterad 2026-05-31, del 2 av 2)'
+    expect(furtherPartOf(text, 'T')).toEqual({ number: 1, part: 2, parts: 2 })
+    for (const [other, series] of [
+      [text, ''], [text, 'AT'], [text.replace('T1', 'AT1'), 'T'], [text.replace('T1', 'TT1'), 'T'], [text.replace('(T1', '(se T1'), 'T'],
+      [`${text}, ändrad`, 'T'], [`${text} `, 'T'], [text.replace('del 2', 'del 1'), 'T'], [text.replace('del 2', 'del 02'), 'T'],
+      ['Hyra (del 2 av 2)', 'T'], ['Hyra (T1 i filen, del 2 av 2)', 'T'], ['Hyra', 'T'],
+    ]) expect(furtherPartOf(other, series), other).toBeNull()
   })
 })
 

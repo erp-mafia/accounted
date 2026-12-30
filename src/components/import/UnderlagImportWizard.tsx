@@ -102,6 +102,7 @@ interface ReviewRow extends UnderlagPlanRow {
 interface AttachOutcome {
   file_name: string
   ok: boolean
+  /** Why it was refused, or what an attached file was still kept off. */
   message?: string
   /** Refused on purpose: the file is already underlag on another verifikat, and the message names it. */
   elsewhere?: boolean
@@ -279,6 +280,52 @@ function candidateLabel(candidate: UnderlagPlanCandidate, t: Translate): string 
   return source ? t('underlag_target_with_source', { label: own, source }) : own
 }
 
+/** How many of a verifikat's other parts a row names. */
+const NAMED_PARTS = 3
+
+/**
+ * "även TP9, TP10": the other verifikat the file goes on, when the import booked
+ * its voucher as one per month, and how many more of them it does not reach.
+ */
+function otherPartsLabel(candidate: UnderlagPlanCandidate, t: Translate): string | null {
+  const parts = candidate.other_parts ?? []
+  return [
+    ...(parts.length > 0 ? [t('underlag_other_parts', {
+      vouchers: parts.slice(0, NAMED_PARTS).map((part) => part.voucher_label ?? '-').join(', '),
+      more: Math.max(0, parts.length - NAMED_PARTS),
+    })] : []),
+    ...(candidate.parts_not_found ? [t('underlag_parts_not_found', { count: candidate.parts_not_found })] : []),
+  ].join(', ') || null
+}
+
+const targetOf = (row: Pick<ReviewRow, 'candidates' | 'targetId'>) =>
+  row.candidates.find((candidate) => candidate.journal_entry_id === row.targetId)
+
+/** What the attach route is told of a row: the verifikat its person approved, and the year the plan was built against. */
+export function attachForm(row: Pick<ReviewRow, 'candidates' | 'targetId' | 'manual'>, planYearId: string): FormData {
+  const form = new FormData()
+  form.append('journal_entry_id', row.targetId as string)
+  // Echoed from the server: the route refuses any target outside it, overrides included.
+  form.append('fiscal_period_id', planYearId)
+  if (row.manual) form.append('override', 'true')
+  for (const part of targetOf(row)?.other_parts ?? []) form.append('other_part_id', part.journal_entry_id)
+  return form
+}
+
+/** An attached file, with a word for each part of its voucher that it did not reach. */
+export function attachedOutcome(
+  row: Pick<ReviewRow, 'file_name' | 'candidates' | 'targetId'>,
+  struckOn: readonly string[],
+  t: Translate,
+): AttachOutcome {
+  const notFound = targetOf(row)?.parts_not_found
+  const message = [
+    ...(struckOn.length > 0 ? [t('underlag_done_struck_parts', { vouchers: struckOn.join(', '), count: struckOn.length })] : []),
+    ...(notFound ? [t('underlag_done_parts_not_found', { count: notFound })] : []),
+  ].join(' ')
+  return { file_name: row.file_name, ok: true, ...(message ? { message } : {}) }
+}
+
 function badgeVariant(status: UnderlagPlanStatus): 'secondary' | 'warning' | 'destructive' {
   if (status === 'ambiguous' || status === 'needs_confirmation') return 'warning'
   if (status === 'period_locked') return 'destructive'
@@ -351,6 +398,8 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
     [rows],
   )
   const summary = useMemo(() => attachSummary(outcomes), [outcomes])
+  // Refused, or attached with something left to say of it.
+  const toRead = useMemo(() => outcomes.filter((o) => !o.companyChanged && (!o.ok || o.message)), [outcomes])
 
   const handleFilesSelected = useCallback(
     async (fileList: FileList | File[] | null) => {
@@ -506,6 +555,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
       description: t('underlag_confirm_body', {
         count: selectedRows.length,
         year: planPeriod?.name ?? '',
+        inParts: String(selectedRows.some((row) => targetOf(row)?.other_parts)),
       }),
       confirmLabel: t('underlag_confirm_action'),
       variant: 'warning',
@@ -523,23 +573,15 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
       // pool keeps the storage bucket and the browser bounded, the per-file
       // counter still ticks, and the outcomes keep plan order.
       results = await attachInPlanOrder(selectedRows, async (row) => {
-        const formData = new FormData()
-        formData.append('journal_entry_id', row.targetId as string)
-        // The year the plan was built against, echoed from the server. The
-        // route refuses any target outside it, overrides included.
-        formData.append('fiscal_period_id', plan.fiscal_period_id)
-        if (row.manual) formData.append('override', 'true')
-
         let outcome: AttachOutcome
         try {
           // Over the hosted body cap the file goes straight to Storage first
           // and the route reads it from there (postDocumentForm).
-          const res = await postDocumentForm('/api/import/documents/attach', formData, row.file)
-          if (!res.ok) {
-            outcome = refusedAttachOutcome(row.file_name, res.status, await res.json().catch(() => null))
-          } else {
-            outcome = { file_name: row.file_name, ok: true }
-          }
+          const res = await postDocumentForm('/api/import/documents/attach', attachForm(row, plan.fiscal_period_id), row.file)
+          const body = await res.json().catch(() => null) as { struck_on?: string[] } | null
+          outcome = res.ok
+            ? attachedOutcome(row, body?.struck_on ?? [], t)
+            : refusedAttachOutcome(row.file_name, res.status, body)
         } catch (err) {
           outcome = { file_name: row.file_name, ok: false, message: getErrorMessage(err) }
         }
@@ -698,6 +740,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
               {t('underlag_renumbered_hint')}
             </p>
           )}
+          <PartsHints rows={rows} />
           {anyPlacedByHand && (
             <p className="text-xs leading-5 text-muted-foreground">
               {t('underlag_manual_hint')}
@@ -803,7 +846,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
               <AttnLine>{t('underlag_done_company_changed', { count: summary.companyChanged })}</AttnLine>
             )}
 
-            {outcomes.some((o) => !o.ok && !o.companyChanged) ? (
+            {toRead.length > 0 ? (
               <div className="-mx-2 overflow-x-auto">
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
@@ -813,14 +856,12 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                     </tr>
                   </thead>
                   <tbody>
-                    {outcomes
-                      .filter((o) => !o.ok && !o.companyChanged)
-                      .map((o, index) => (
-                        <tr key={`${index}:${o.file_name}`}>
-                          <td className={TD_CLASS}>{o.file_name}</td>
-                          <td className={cn(TD_CLASS, 'text-muted-foreground')}>{o.message}</td>
-                        </tr>
-                      ))}
+                    {toRead.map((o, index) => (
+                      <tr key={`${index}:${o.file_name}`}>
+                        <td className={TD_CLASS}>{o.file_name}</td>
+                        <td className={cn(TD_CLASS, 'text-muted-foreground')}>{o.message}</td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -844,6 +885,21 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
       <DestructiveConfirmDialog {...dialogProps} />
     </div>
   )
+}
+
+/** What "även TP9" and "1 del hittades inte" mean, each when a row says it. */
+export function PartsHints({ rows }: { rows: readonly Pick<ReviewRow, 'candidates'>[] }) {
+  const t = useTranslations('import')
+  const anySays = (said: 'other_parts' | 'parts_not_found') => rows.some((row) => row.candidates.some((candidate) => candidate[said]))
+  const hints = [
+    ...(anySays('other_parts') ? [t('underlag_other_parts_hint')] : []),
+    ...(anySays('parts_not_found') ? [t('underlag_parts_not_found_hint')] : []),
+  ]
+  return hints.map((hint) => (
+    <p key={hint} className="text-xs leading-5 text-muted-foreground">
+      {hint}
+    </p>
+  ))
 }
 
 export function TargetCell({
@@ -880,10 +936,12 @@ export function TargetCell({
   // whether to unlock the year.
   if (row.candidates.length === 1 && !row.placing) {
     const only = row.candidates[0]
+    const otherParts = otherPartsLabel(only, t)
     return (
       <div className="flex items-center gap-2">
         <span className="tabular-nums">{candidateLabel(only, t)}</span>
         <span className="text-muted-foreground">{formatDate(only.entry_date)}</span>
+        {otherParts && <span className="tabular-nums text-muted-foreground">{otherParts}</span>}
         {row.status !== 'matched' && (
           <Badge variant={badgeVariant(row.status)} className="font-normal">
             {t(STATUS_KEY[row.status])}
@@ -914,7 +972,7 @@ export function TargetCell({
               value={candidate.journal_entry_id}
               disabled={candidate.period_locked}
             >
-              {candidateLabel(candidate, t)} {formatDate(candidate.entry_date)}
+              {[candidateLabel(candidate, t), formatDate(candidate.entry_date), otherPartsLabel(candidate, t)].filter(Boolean).join(' ')}
               {candidate.period_locked ? ` (${t('underlag_status_period_locked')})` : ''}
             </option>
           ))}

@@ -880,10 +880,14 @@ export function sourceVoucherKey(
  * What the booked text says of the file's voucher where the entry's number,
  * date or rows no longer do: a repeated number, and a voucher booked by its
  * rows' months (sie-voucher-months.ts). `date` is the entry's. The verifikat
- * search reads it, and an append compares it (sie_append_plan): with another
- * wording, a voucher that is already booked would look like a changed one.
+ * search reads it, an append compares it (sie_append_plan), and a voucher's
+ * parts are found by it (furtherPartOf): with another wording, a voucher that
+ * is already booked would look like a changed one.
  */
-function sourceNote({ series, number, numberRepeated, byMonth }: SIEVoucher, date: string): string | null {
+export function sourceNote(
+  { series, number, numberRepeated, byMonth }: Pick<SIEVoucher, 'series' | 'number' | 'numberRepeated' | 'byMonth'>,
+  date: string,
+): string | null {
   const notes: string[] = []
   // Said once, by the first note that tells of the file.
   const inFile = (note: string) => notes.push(notes.some((said) => said.endsWith(' i filen')) ? note : `${note} i filen`)
