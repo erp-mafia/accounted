@@ -104,7 +104,7 @@ export const GET = withRouteContext('report.journal_register.xlsx', async (reque
       return errorResponseFromCode('PERIOD_NOT_FOUND', log.child({ periodId }), { requestId })
     }
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera grundbok' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa grundboken' },
       { status: 500 }
     )
   }

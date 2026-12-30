@@ -6,6 +6,7 @@ import {
   listOrdersPage,
   listPayoutsPage,
   listOrderTransactions,
+  listRefundParts,
   isRevokedCredentialsError,
   testConnectionAndFetchShopInfo,
   fetchGrantedScopes,
@@ -13,6 +14,7 @@ import {
   ShopifyConnectError,
   SHOPIFY_API_VERSION,
   SHOPIFY_PAGE_SIZE,
+  SHOPIFY_REFUNDS_PER_REQUEST,
   SHOPIFY_TENDER_ORDERS_PER_REQUEST,
   SHOPIFY_TRANSACTIONS_PER_ORDER,
   INVALID_SHOP_DOMAIN_CODE,
@@ -500,6 +502,115 @@ describe('listOrderTransactions', () => {
     const error = await listOrderTransactions(SESSION, ['1042']).catch((e) => e)
     expect(error).toBeInstanceOf(ShopifyApiError)
     expect(isRevokedCredentialsError(error)).toBe(false)
+  })
+})
+
+describe('listRefundParts', () => {
+  function sent(call: number): { query: string; variables: { ids: string[] } } {
+    return JSON.parse((fetchMock.mock.calls[call][1] as RequestInit).body as string)
+  }
+  const money = (amount: string) => ({ shopMoney: { amount, currencyCode: 'SEK' } })
+  const taxLines = [{ ratePercentage: 6, priceSet: money('6.00') }]
+  const book = { subtotalSet: money('106.00'), totalTaxSet: money('6.00'), lineItem: { taxLines } }
+  const freight = {
+    subtotalAmountSet: money('49.00'),
+    taxAmountSet: money('9.80'),
+    shippingLine: { taxLines: [] },
+  }
+  const list = <T>(nodes: T[], hasNextPage = false) => ({ pageInfo: { hasNextPage }, nodes })
+
+  it('reads the goods and shipping each refund takes back, by global id, keyed by the numeric id', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        data: {
+          nodes: [
+            { legacyResourceId: '77', refundLineItems: list([book]), refundShippingLines: list([freight]) },
+            { legacyResourceId: '78', refundLineItems: list([]), refundShippingLines: list([]) },
+            null,
+          ],
+        },
+      }),
+    )
+    expect(await listRefundParts(SESSION, ['77', '78', '79'])).toEqual(
+      new Map([
+        [
+          '77',
+          [
+            { subtotalSet: money('106.00'), taxSet: money('6.00'), taxLines },
+            { subtotalSet: money('49.00'), taxSet: money('9.80'), taxLines: [] },
+          ],
+        ],
+        ['78', []],
+      ]),
+    )
+    expect(sent(0).variables.ids).toEqual([
+      'gid://shopify/Refund/77',
+      'gid://shopify/Refund/78',
+      'gid://shopify/Refund/79',
+    ])
+    const { query } = sent(0)
+    expect(query).toMatch(/refundLineItems\(first: 25\) \{\s+pageInfo \{ hasNextPage \}/)
+    expect(query).toMatch(/refundShippingLines\(first: 5\) \{\s+pageInfo \{ hasNextPage \}/)
+    for (const field of ['subtotalSet', 'totalTaxSet', 'subtotalAmountSet', 'taxAmountSet']) {
+      expect(query).toContain(`${field} { shopMoney { amount currencyCode } }`)
+    }
+    expect(query).toContain('lineItem { taxLines { ratePercentage')
+    expect(query).toContain('shippingLine { taxLines { ratePercentage')
+  })
+
+  it('leaves out a refund with more lines than one page, and one Shopify cannot answer for', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        data: {
+          nodes: [
+            { legacyResourceId: '77', refundLineItems: list([book], true), refundShippingLines: list([]) },
+            { legacyResourceId: '78', refundLineItems: list([book]), refundShippingLines: list([freight], true) },
+            null,
+            { legacyResourceId: '80', refundLineItems: list([book]), refundShippingLines: list([]) },
+          ],
+        },
+        errors: [{ message: 'Internal error', path: ['nodes', 2] }],
+      }),
+    )
+    const read = await listRefundParts(SESSION, ['77', '78', '79', '80'])
+    expect(Array.from(read.keys())).toEqual(['80'])
+  })
+
+  it('asks for a few refunds per request', async () => {
+    const ids = Array.from({ length: SHOPIFY_REFUNDS_PER_REQUEST + 1 }, (_, i) => String(70 + i))
+    fetchMock.mockImplementation(async () => jsonResponse({ data: { nodes: [] } }))
+    await listRefundParts(SESSION, ids)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(sent(1).variables.ids).toEqual([`gid://shopify/Refund/${70 + SHOPIFY_REFUNDS_PER_REQUEST}`])
+  })
+
+  it('leaves the refunds of a refused request unread, never as revoked credentials, and reads the rest', async () => {
+    const ids = Array.from({ length: SHOPIFY_REFUNDS_PER_REQUEST + 1 }, (_, i) => String(70 + i))
+    const last = ids[SHOPIFY_REFUNDS_PER_REQUEST]
+    for (const code of ['ACCESS_DENIED', 'MAX_COST_EXCEEDED', 'INTERNAL_SERVER_ERROR']) {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ errors: [{ message: 'Refused', extensions: { code } }] }))
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({
+          data: { nodes: [{ legacyResourceId: last, refundLineItems: list([book]), refundShippingLines: list([]) }] },
+        }),
+      )
+      expect(Array.from((await listRefundParts(SESSION, ids)).keys()), code).toEqual([last])
+    }
+  })
+
+  it('surfaces a failure that is not an answer, so the page is listed again', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ errors: [{ message: 'Internal error' }] }))
+    await expect(listRefundParts(SESSION, ['77'])).rejects.toBeInstanceOf(ShopifyApiError)
+    fetchMock.mockResolvedValueOnce(jsonResponse({}, 401))
+    await expect(listRefundParts(SESSION, ['77'])).rejects.toMatchObject({ status: 401 })
+  })
+
+  it('surfaces a refusal by our own URL guards, which Shopify never answered', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'https://example.com/' } }))
+    await expect(listRefundParts(SESSION, ['77'])).rejects.toMatchObject({ code: UNSAFE_SHOP_URL_CODE })
+    await expect(listRefundParts({ ...SESSION, shopDomain: 'example.com' }, ['77'])).rejects.toMatchObject({
+      code: INVALID_SHOP_DOMAIN_CODE,
+    })
   })
 })
 

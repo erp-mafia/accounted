@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { receiptImage } from '@/tests/fixtures/receipt-images'
 import {
   createEmployeeExpenseReport,
   decideEmployeeExpenseReport,
@@ -317,6 +318,10 @@ describe('createEmployeeExpenseReport', () => {
     it('a PDF of a receipt\'s few pages, and none longer: every page read is paid for', async () => {
       expect(await made(await pdfOfPages(RECEIPT_READING_MAX_PAGES))).toMatchObject({ ok: true, toRead: true })
       expect(await made(await pdfOfPages(RECEIPT_READING_MAX_PAGES + 1))).toMatchObject({ ok: true, toRead: false })
+    })
+
+    it('a photo its phone called a PDF: it has no pages to count', async () => {
+      expect(await made({ ...pdf(), buffer: receiptImage('jpeg') })).toMatchObject({ ok: true, toRead: true })
     })
 
     it('no PDF whose pages cannot be counted', async () => {
@@ -1314,6 +1319,15 @@ describe('decideEmployeeExpenseReport', () => {
     })
     expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('approve', { p_note: 'Ok' }))
     expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
+  })
+
+  it('answers what the approver should know about the claim it registered, beside the approval', async () => {
+    const warning = { code: 'PERSONBIL_VAT_ABOVE_HALF', message_sv: 'Högst hälften', message_en: 'At most half' }
+    reads()
+    service.enqueue({ data: claimed })
+    vi.mocked(createExpenseClaim).mockResolvedValueOnce({ ok: true, data: { id: CLAIM_ID }, warnings: [warning] } as never)
+    service.enqueue({ data: approvedRow })
+    expect(await decide(approval)).toEqual({ ...approved, warnings: [warning] })
   })
 
   it('takes the employee and the receipt from the report, whatever the request says about either', async () => {

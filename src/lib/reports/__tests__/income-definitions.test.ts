@@ -61,6 +61,13 @@ describe('income definitions', () => {
     expect(defs.net_result.definition).not.toMatch(/^Årets resultat/)
   })
 
+  it('defines the class 9 figure beside the net result that leaves it out', () => {
+    const { internal_accounting: class9, net_result: net } = INCOME_STATEMENT_DEFINITIONS
+    expect(class9.accounts).toBe('9000-9999')
+    expect(class9.definition).toMatch(/only when it is not zero/)
+    expect(net.accounts).toBe('3000-8989')
+  })
+
   it('describes every figure with accounts and a definition', () => {
     for (const [key, def] of Object.entries(INCOME_STATEMENT_DEFINITIONS)) {
       expect(def.accounts, key).toMatch(/^\d{4}-\d{4}$/)

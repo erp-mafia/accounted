@@ -422,7 +422,19 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // create.ts) insert what buildInvoiceWriteData() returns, header and rows, as
 // every other door that makes an invoice does. The rows it writes reach the
 // real tables in tests/tool-pg/byra-invoicing.tool.test.ts.
-const UNRESOLVED_CEILING = 482
+//
+// 2026-12-29 -1: the v1 journal entry list (471 above) cuts its page before it
+// reads the lines, so each of its two selects is one constant string.
+//
+// 2026-12-29 +1: the archived documents on no verifikat (lib/arkiv/documents/
+// loose-documents.ts) leave out the structured files with the constant every
+// Arkiv list uses, NOT_STRUCTURED_MIME_FILTER. Its one column, mime_type, is a
+// literal in the select of the route that lists them.
+//
+// 2026-12-30 +1: Hem's month (lib/hem/month.ts) selects with
+// CORRECTION_FOLD_JOINS, as the verifikat list's route does, so its figure
+// and that list fold the same corrections by one definition.
+const UNRESOLVED_CEILING = 483
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

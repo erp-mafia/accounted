@@ -14,7 +14,7 @@ const source = fs.readFileSync(path.resolve(__dirname, '../proposal-why.ts'), 'u
 
 describe('the reason on a suggestion with a disputed VAT box', () => {
   it('tells the person to check the VAT', () => {
-    expect(sv.tx_quick_review.rec_why_box_disputed).toBe('kontrollera momsen, assistenten läser den annorlunda')
+    expect(sv.tx_quick_review.rec_why_box_disputed).toBe('kontrollera momsen, assistenten tolkar den annorlunda')
     expect(en.tx_quick_review.rec_why_box_disputed).toBe('check the VAT, the assistant reads it differently')
   })
 

@@ -1,7 +1,7 @@
 /**
  * Which import a file belongs to, read from its name and its first bytes.
  *
- * The import page takes one dropped file and opens the import that reads it.
+ * The import page takes a dropped file and opens the import that reads it.
  * This only chooses the door: every claim below is made by the reader that
  * will parse the file (the SIE name rule, the skattekonto detector, the bank
  * format detectors, the deposit specification detectors), so a file is sent
@@ -95,4 +95,18 @@ export function classifyImportFile(input: {
   if (detectFileFormat(content, filename)) return { kind: 'bank' }
   if (BANK_ONLY_EXTENSIONS.includes(extension)) return { kind: 'bank' }
   return { kind: 'table', spreadsheet: false }
+}
+
+/**
+ * Where files chosen at the same time go. SIE files are a company's fiscal
+ * years, and their import takes them together (sie-batch.ts); underlag are
+ * chosen again in an import that takes any number. Every other import reads
+ * one file, so several files that are not all SIE or all underlag are refused:
+ * to open the first alone would lose the rest without a word.
+ */
+export function classifyImportFiles(verdicts: readonly ImportFileVerdict[]): ImportFileVerdict | { kind: 'several' } {
+  const [first, ...rest] = verdicts
+  if (rest.length === 0) return first
+  const together = first.kind === 'sie' || first.kind === 'underlag'
+  return together && rest.every((verdict) => verdict.kind === first.kind) ? first : { kind: 'several' }
 }

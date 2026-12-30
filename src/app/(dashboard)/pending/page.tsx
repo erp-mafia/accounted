@@ -101,6 +101,8 @@ import {
   type RejectFeedback,
   type ReviewPrimary,
 } from '@/components/pending-operations/ProposalReview'
+import { useStreakRule } from '@/components/pending-operations/use-streak-rule'
+import { LetRuleBookDialog } from '@/components/rules/LetRuleBookDialog'
 import { isAutoExpired, missingFields, periodStatusOf, stepAfterLeaving, stepPosition, type PeriodStatusShape } from '@/components/pending-operations/review-model'
 import { ProposalNumber, proposalNumberLabel } from '@/components/pending-operations/ProposalNumber'
 import { factLabelText } from '@/components/pending-operations/preview-parts'
@@ -123,7 +125,7 @@ import { originLabel } from '@/components/pending-operations/origin-label'
 import { afterCommitAnswer, bulkSendPartialToast, SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
 import { proposalReviewHref } from '@/lib/worklist/decision-inbox-address'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
-import { closedByRefusalReason, readApprovalRefusal, type ApprovalRefusal } from '@/lib/pending-operations/approval-refusal'
+import { closedByRefusalReason, halfDoneOutcome, readApprovalRefusal, type ApprovalRefusal } from '@/lib/pending-operations/approval-refusal'
 import { fixableRefusalFor } from '@/lib/pending-operations/fixable-refusals'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
@@ -136,7 +138,7 @@ import { reminderRunItems, wantsReminderBatchReview } from '@/lib/reminders/batc
 import { dailyBatchTypeOf, pendingDailyBatchTypeOf, type DailyBatchType } from '@/lib/pending-operations/daily-batches'
 import { HANDLED_ELSEWHERE_REASON, HANDLED_ELSEWHERE_TEXT, handledElsewhereReason, isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
 import { AVTAL_ACCEPTED_PREFIX, KONTROLL_WARNINGS_CONFIRMED } from '@/lib/bokslut/arsredovisning/bolagsverket-filing-types'
-import { matchedRuleId, walkDecisionOf, walkStreak } from '@/lib/pending-operations/walk-streak'
+import { walkDecisionOf, walkStreak, type StreakRule } from '@/lib/pending-operations/walk-streak'
 import {
   readWalkDecisions,
   serverWalkDecisions,
@@ -201,25 +203,15 @@ const LIST_PAGE_SIZE = 50
 const PENDING_API_MAX_LIMIT = 100
 
 /**
- * failed_partial rows (issue #842): the executor posted an irreversible
- * voucher/credit note and then failed a later step. The dispatcher persisted
- * the ids of what WAS posted in result_data.posted_ids; render them so the
- * reviewer can locate the orphaned entity.
- */
-function failedPartialPostedIds(op: PendingOperation): string | null {
-  const rd = op.result_data as { posted_ids?: Record<string, string> } | null
-  const entries = Object.entries(rd?.posted_ids ?? {})
-  if (entries.length === 0) return null
-  return entries.map(([key, value]) => `${key}: ${value}`).join(', ')
-}
-
-/**
  * What a failed_partial row says. A batch of reconciliation links that the
  * stuck-approval sweep closed part way (lib/pending-operations/
  * recover-stuck-committing.ts) booked nothing: it says how many of its pairs
- * stand linked, not that a posting was made.
+ * stand linked, not that a posting was made. A självfaktura that was saved
+ * says that it is registered: under kontantmetoden nothing was booked.
  */
 function failedPartialText(op: PendingOperation, t: (key: string, values?: Record<string, number>) => string): string {
+  const posted = (op.result_data as { posted_ids?: Record<string, string> } | null)?.posted_ids
+  if (op.operation_type === 'create_self_billed_invoice' && posted?.invoice_id) return t('failed_partial_self_billed_detail')
   const recovery = (op.result_data as { recovery?: Record<string, unknown> } | null)?.recovery
   const linked = recovery?.linked_pair_count
   const total = recovery?.pair_count
@@ -333,6 +325,7 @@ function stagedDay(op: PendingOperation): string {
 export default function PendingOperationsPage() {
   const t = useTranslations('pending')
   const tHem = useTranslations('hem')
+  const tRules = useTranslations('rules')
   // A proposal's title in the viewer's language (lib/pending-operations/staged-title.ts).
   const proposalTitle = useProposalTitle()
   const tCollections = useTranslations('collections')
@@ -428,8 +421,10 @@ export default function PendingOperationsPage() {
   // Approvals the booking's duplicate guard stopped: the proposal is still
   // pending, and the person answers the possible duplicate here (match it,
   // book anyway, or leave it). One dialog at a time, in the order they came.
+  // This prompt and the warnings' (voucherConfirms) each keep what the person
+  // answered in the other: sent without it, the two would ask in turns.
   const [duplicatePrompts, setDuplicatePrompts] = useState<
-    Array<{ op: PendingOperation; candidate: BookedDuplicateCandidate }>
+    Array<{ op: PendingOperation; candidate: BookedDuplicateCandidate; acknowledgedWarnings?: string[] }>
   >([])
   // Radix' onCheckedChange carries no mouse event: the preceding click records
   // whether shift was held, for range selection.
@@ -515,7 +510,9 @@ export default function PendingOperationsPage() {
   const showInWalk = (id: string) => window.dispatchEvent(new CustomEvent(SHOW_PROPOSAL_EVENT, { detail: id }))
   // One dialog at a time, in the order the approvals answered: the queue can
   // bring a second one while the first is being read.
-  const [voucherConfirms, setVoucherConfirms] = useState<Array<{ op: PendingOperation; warnings: VoucherWarning[] }>>([])
+  const [voucherConfirms, setVoucherConfirms] = useState<
+    Array<{ op: PendingOperation; warnings: VoucherWarning[]; expectedDuplicateJournalEntryId?: string }>
+  >([])
   // A salary run's bank payments where the pay may already have left
   // (SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED): the person answers here,
   // never the agent that staged it, and the approval goes again with the
@@ -545,9 +542,6 @@ export default function PendingOperationsPage() {
     if (!decision || !companyId) return
     storeWalkDecision(companyId, decision)
   }
-  // The rule of a counterparty whose run is long enough to name it, by the
-  // run's key (null when none matched), found once per counterparty.
-  const [streakRules, setStreakRules] = useState<Readonly<Record<string, string | null>>>({})
 
   // Read ?conversation= once on mount so deep-links from the agent context
   // strip filter the list automatically.
@@ -595,14 +589,21 @@ export default function PendingOperationsPage() {
   // approval, a realtime echo) reloads the whole grown window in chunks so it
   // never collapses back to the first page. A new tab or sort order starts
   // from one page again: the window belongs to the view it was grown in.
+  // The spot check stands before an approval of everything that waits, so
+  // it reads the whole queue, however far the list was grown.
   const viewKey = `${activeTab}:${sortOrder}`
   const [listWindow, setListWindow] = useState({ viewKey, size: LIST_PAGE_SIZE })
-  const windowSize = listWindow.viewKey === viewKey ? listWindow.size : LIST_PAGE_SIZE
+  const grownSize = listWindow.viewKey === viewKey ? listWindow.size : LIST_PAGE_SIZE
+  const windowSize = spotCheck && activeTab === 'pending' ? Infinity : grownSize
   const [hasMore, setHasMore] = useState(false)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const loadMore = () => {
     setIsLoadingMore(true)
-    setListWindow({ viewKey, size: windowSize + LIST_PAGE_SIZE })
+    // The next page is a step in the list: it lets go of a spot check whose
+    // read of the rest failed. That one asks for the whole queue whatever the
+    // window, so a larger window alone read nothing.
+    if (spotCheck) setSpotCheck(false)
+    setListWindow({ viewKey, size: grownSize + LIST_PAGE_SIZE })
   }
 
   const fetchOperations = useCallback(async () => {
@@ -722,7 +723,10 @@ export default function PendingOperationsPage() {
   // sync with whatever the API route returned, including all tab counts.
   // Trailing debounce: bulk actions emit one event per row, which previously
   // stampeded 4 requests per event (list + 3 counts); the burst now collapses
-  // into a single refetch after the last event.
+  // into a single refetch after the last event. While the spot check's
+  // approval runs the list waits: each approved proposal would read the whole
+  // queue again, and the run reads the list once when it is done.
+  const approvingAllRef = useRef(false)
   useEffect(() => {
     if (!companyId) return
     const supabase = createClient()
@@ -740,7 +744,7 @@ export default function PendingOperationsPage() {
         () => {
           if (debounce) clearTimeout(debounce)
           debounce = setTimeout(() => {
-            fetchOperations()
+            if (!approvingAllRef.current) fetchOperations()
             // The Granskning badge has no channel of its own any more.
             refreshWorklistBadges()
           }, 400)
@@ -830,7 +834,7 @@ export default function PendingOperationsPage() {
       // still pending; the person decides in the duplicate dialog.
       const candidate = json?.error?.details?.candidate as BookedDuplicateCandidate | undefined
       if (res.status === 409 && code === 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE' && candidate) {
-        setDuplicatePrompts((prev) => [...prev.filter((prompt) => prompt.op.id !== op.id), { op, candidate }])
+        setDuplicatePrompts((prev) => [...prev.filter((prompt) => prompt.op.id !== op.id), { op, candidate, acknowledgedWarnings }])
         return
       }
       // A refusal that closed the proposal: said on its way out of the list.
@@ -838,7 +842,7 @@ export default function PendingOperationsPage() {
       if (refusal?.closed) return closeRefusedRow(op, refusal)
       // Still pending, and the person can fix it: the warnings to confirm,
       // or what to fix on the row.
-      if (refusal && askToFixRefusal(op, refusal)) return
+      if (refusal && askToFixRefusal(op, refusal, expectedDuplicateJournalEntryId)) return
       // getErrorMessage handles both `{ error: string }` and the structured
       // `{ error: { code, message } }` envelope (the latter would otherwise
       // toast "[object Object]") and never surfaces raw English.
@@ -944,12 +948,12 @@ export default function PendingOperationsPage() {
   // booking-time warnings open for the person to confirm; anything else is
   // said on the row with the link to the fix. False when the refusal is not
   // one of those: the caller then reports it as a plain failure.
-  function askToFixRefusal(op: PendingOperation, refusal: ApprovalRefusal): boolean {
+  function askToFixRefusal(op: PendingOperation, refusal: ApprovalRefusal, expectedDuplicateJournalEntryId?: string): boolean {
     const fix = fixableRefusalFor(op.operation_type, refusal.code)
     if (!fix || !refusal.code) return false
     const warnings = refusal.details.warnings
     if (refusal.code === 'VOUCHER_NEEDS_CONFIRMATION' && Array.isArray(warnings) && warnings.length > 0) {
-      const prompt = { op, warnings: warnings as VoucherWarning[] }
+      const prompt = { op, warnings: warnings as VoucherWarning[], expectedDuplicateJournalEntryId }
       setVoucherConfirms((prev) => [...prev.filter((waiting) => waiting.op.id !== op.id), prompt])
       return true
     }
@@ -1026,7 +1030,7 @@ export default function PendingOperationsPage() {
         throw new Error(getErrorMessage(json, { statusCode: res.status }))
       }
       recordWalkDecision(target, false)
-      toast({ title: 'Avvisad', description: proposalTitle(target) })
+      toast({ title: t('badge_rejected'), description: proposalTitle(target) })
 
       afterRejected()
     } catch (err) {
@@ -1119,9 +1123,14 @@ export default function PendingOperationsPage() {
     ops: filteredOperations,
     allOps: operations,
     active: activeTab === 'pending',
-    spotCheck,
+    // Shown once the whole queue is read: what it approves is all of it.
+    spotCheck: spotCheck && !hasMore,
     setSpotCheck,
-    onSettled: afterResolve,
+    onSettled: (approved) => {
+      approved.forEach(dropFromList)
+      // The current one: the tab may have changed since the press that started the run.
+      afterResolveRef.current()
+    },
     onUndone: (failures) => setApprovalResults((prev) => recordFailures(prev, failures)),
     onRejected: afterRejected,
     rejectFailure,
@@ -1131,6 +1140,19 @@ export default function PendingOperationsPage() {
   const bulkEligible = bulk.eligible
   const excludedFromBulk = bulk.excluded
   const spotCheckOpen = bulk.spotCheckOpen
+  const approvingAll = spotCheckOpen && bulk.committing
+  useEffect(() => {
+    approvingAllRef.current = approvingAll
+  }, [approvingAll])
+  // The top bar's approve-all with more waiting than the list shows: the
+  // spot check opens when the rest is read (windowSize). A read that failed
+  // is asked for again.
+  const readingAll = spotCheck && hasMore && isRefreshing
+  const approveFromList = () => {
+    if (!hasMore) return bulk.pressFromList()
+    if (spotCheck) void fetchOperations()
+    else setSpotCheck(true)
+  }
   // A rejection is running: one proposal's or a selection's.
   const isRejecting = singleRejecting || bulk.rejecting
 
@@ -1243,26 +1265,12 @@ export default function PendingOperationsPage() {
   const detailLocked = detailPeriodLocked && detailOp?.status === 'pending'
   const reviewConversationId = reviewOp?.agent_metadata?.conversation_id ?? null
   // The run of approvals the counterparty on screen has, and its rule once
-  // the run is long enough to name it: the matcher the booking flows use
-  // (GET /api/settings/counterparty-templates?counterparty=) finds it.
+  // the run is long enough to name it.
   const reviewStreak = reviewOp ? walkStreak(walkDecisions, reviewOp) : null
-  const ruleLookup = reviewStreak?.namesRule && !(reviewStreak.key in streakRules) ? reviewStreak : null
-  const ruleLookupKey = ruleLookup?.key ?? null
-  const ruleLookupName = ruleLookup?.name ?? null
-  useEffect(() => {
-    if (!ruleLookupKey || !ruleLookupName) return
-    const controller = new AbortController()
-    fetch(`/api/settings/counterparty-templates?counterparty=${encodeURIComponent(ruleLookupName)}`, { signal: controller.signal })
-      .then(async (res) => {
-        const ruleId = res.ok ? matchedRuleId(await res.json()) : null
-        setStreakRules((prev) => ({ ...prev, [ruleLookupKey]: ruleId }))
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setStreakRules((prev) => ({ ...prev, [ruleLookupKey]: null }))
-      })
-    return () => controller.abort()
-  }, [ruleLookupKey, ruleLookupName])
-  const reviewStreakRule = reviewStreak?.namesRule ? (streakRules[reviewStreak.key] ?? null) : null
+  const { rule: streakRule, markBooksOnItsOwn } = useStreakRule(reviewStreak)
+  // Whether the "let it book on its own" dialog is open, and for which rule; kept while it closes so its text stays.
+  const [lettingRuleBook, setLettingRuleBook] = useState(false)
+  const [letRuleTarget, setLetRuleTarget] = useState<StreakRule['row']>(null)
   // The proposal on screen left the queue (approved, rejected, handled
   // elsewhere): on to the next one that is still waiting. A proposal linked
   // to but not loaded yet is looked for in the older pages first.
@@ -1340,7 +1348,11 @@ export default function PendingOperationsPage() {
                   ? {
                       name: reviewStreak.name,
                       count: reviewStreak.count,
-                      ruleHref: reviewStreakRule ? `/rules/${reviewStreakRule}` : null,
+                      rule: streakRule ? { href: `/rules/${streakRule.id}`, state: streakRule.state } : null,
+                      onLetRuleBook: () => {
+                        setLetRuleTarget(streakRule?.row ?? null)
+                        setLettingRuleBook(true)
+                      },
                     }
                   : null
               }
@@ -1380,10 +1392,12 @@ export default function PendingOperationsPage() {
                 {bulkEligible.length > 0 && (
                   <BulkApproveAllButton
                     bulk={bulk}
-                    idle={t('approve_proposals', { count: bulkEligible.length })}
-                    onPress={bulk.pressFromList}
+                    // No number until the whole queue is read: the page of it would be too low.
+                    idle={hasMore ? t('approve_proposals_open') : t('approve_proposals', { count: bulkEligible.length })}
+                    onPress={approveFromList}
                     canWrite={canWrite}
                     rejecting={isRejecting}
+                    reading={readingAll}
                     title={lockedTitle}
                   />
                 )}
@@ -1438,7 +1452,7 @@ export default function PendingOperationsPage() {
         <div>
           <h2 className="text-xl text-strong">{t('rutin_headline', { count: waitingCount })}</h2>
           {/* Why the top bar's number is lower than the headline's. */}
-          {bulkEligible.length > 0 && excludedFromBulk > 0 && (
+          {!hasMore && bulkEligible.length > 0 && excludedFromBulk > 0 && (
             <p className="mt-1 text-[13px] text-muted-foreground">
               {t('rutin_bulk_split', { together: bulkEligible.length, apart: excludedFromBulk })}
             </p>
@@ -1476,7 +1490,11 @@ export default function PendingOperationsPage() {
       <div className={cn('flex flex-wrap items-center gap-2', spotCheckOpen && 'hidden')}>
         <SegmentedControl
           value={activeTab}
-          onChange={setActiveTab}
+          onChange={(tab) => {
+            setActiveTab(tab)
+            // Left while the queue was still being read: coming back shows the list.
+            if (spotCheck) setSpotCheck(false)
+          }}
           options={[
             // The count stays whichever tab is open, as on every segmented
             // control: the headline stands on both tabs, so dropping it on
@@ -1650,11 +1668,8 @@ export default function PendingOperationsPage() {
                           : ''}
                       </div>
                       {op.status === 'failed_partial' && (
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {failedPartialText(op, t)}
-                          {failedPartialPostedIds(op) && (
-                            <span className="font-mono"> ({failedPartialPostedIds(op)})</span>
-                          )}
+                        <p className="mt-1 break-words text-xs text-muted-foreground" data-ph-mask="">
+                          {[halfDoneOutcome(op).reason, failedPartialText(op, t)].filter(Boolean).join(' ')}
                         </p>
                       )}
                       {op.status === 'unknown' && (
@@ -1961,12 +1976,16 @@ export default function PendingOperationsPage() {
                           <p className="text-muted-foreground">{t('auto_expired_detail')}</p>
                         )}
                         {detailOp.status === 'failed_partial' && (
-                          <p className="text-muted-foreground">
-                            {failedPartialText(detailOp, t)}
-                            {failedPartialPostedIds(detailOp) && (
-                              <span className="font-mono"> ({failedPartialPostedIds(detailOp)})</span>
-                            )}
-                          </p>
+                          <>
+                            <p className="break-words text-muted-foreground" data-ph-mask="">
+                              {[halfDoneOutcome(detailOp).reason, failedPartialText(detailOp, t)].filter(Boolean).join(' ')}
+                            </p>
+                            {halfDoneOutcome(detailOp).postedEntryIds.map((entryId) => (
+                              <Link key={entryId} href={`/bookkeeping/${entryId}`} className={cn(QUIET_LINK_CLASS, 'block')}>
+                                {t('preview_link_open_voucher')}
+                              </Link>
+                            ))}
+                          </>
                         )}
                         {detailOp.status === 'unknown' && (
                           <p className="text-muted-foreground">{unknownText(detailOp, t)}</p>
@@ -2059,7 +2078,7 @@ export default function PendingOperationsPage() {
         onBookAnyway={() => {
           if (!duplicatePrompt) return
           closeDuplicatePrompt()
-          void queueApproval(duplicatePrompt.op, duplicatePrompt.candidate.journal_entry_id)
+          void queueApproval(duplicatePrompt.op, duplicatePrompt.candidate.journal_entry_id, duplicatePrompt.acknowledgedWarnings)
         }}
         matchTransaction={duplicatePromptTransactionId ? { id: duplicatePromptTransactionId } : null}
         onMatched={(_transactionId, _journalEntryId, voucherLabel) => {
@@ -2079,9 +2098,9 @@ export default function PendingOperationsPage() {
         onCancel={closeVoucherConfirm}
         onConfirm={() => {
           if (!voucherConfirm) return
-          const { op, warnings } = voucherConfirm
+          const { op, warnings, expectedDuplicateJournalEntryId } = voucherConfirm
           closeVoucherConfirm()
-          void queueApproval(op, undefined, warnings.map((warning) => warning.code))
+          void queueApproval(op, expectedDuplicateJournalEntryId, warnings.map((warning) => warning.code))
         }}
       />
 
@@ -2091,6 +2110,18 @@ export default function PendingOperationsPage() {
           approval prepares, as the run page's own dialog lists them. The
           title is the dialog's own, not the proposal's: a staged title is
           Swedish in every locale. */}
+      {letRuleTarget && (
+        <LetRuleBookDialog
+          open={lettingRuleBook}
+          onOpenChange={setLettingRuleBook}
+          rule={letRuleTarget}
+          onAllowed={() => {
+            toast({ title: tRules('toast_auto_on') })
+            markBooksOnItsOwn(letRuleTarget.id)
+          }}
+        />
+      )}
+
       <ConfirmationDialog
         open={unpaidPayConfirm !== null}
         onOpenChange={(open) => {

@@ -260,12 +260,12 @@ export function registerRefusalMessageSv(
       case 'not_next': {
         const later = details.later_salary_run as RegisterRunRef | null | undefined
         return later
-          ? `Dagarna ${dates} dras i lönekörning ${runLabelSv(later, door)}, den första senare körningen med den anställde som varken är utbetald eller deklarerad. ` +
-              'Knyt dem till den, eller lägg först till den anställde på en tidigare körning som ska dra dem.'
-          : `Dagarna ${dates} dras i nästa lönekörning med den anställde som varken är utbetald eller deklarerad.`
+          ? `Dagarna ${dates} dras i lönekörning ${runLabelSv(later, door)}, den första senare körningen med den anställda som varken är utbetald eller deklarerad. ` +
+              'Knyt dem till den, eller lägg först till den anställda på en tidigare körning som ska dra dem.'
+          : `Dagarna ${dates} dras i nästa lönekörning med den anställda som varken är utbetald eller deklarerad.`
       }
       case 'employee_not_on_run':
-        return `Den anställde finns inte på ${run}. Lägg till den anställde på körningen först.`
+        return `Den anställda finns inte på ${run}. Lägg till den anställda på körningen först.`
       case 'calendar_long_leave':
         return (
           `Företaget drar lång frånvaro per kalenderdag. Föräldraledighet, tjänstledighet och sjukdagar från en tidigare period (${dates}) ` +
@@ -273,7 +273,7 @@ export function registerRefusalMessageSv(
         )
       case 'hourly_pay':
         return (
-          `Den anställde har timlön, så VAB och föräldraledighet ${dates} drar inget från lönen i en senare körning. ` +
+          `Den anställda har timlön, så VAB och föräldraledighet ${dates} drar inget från lönen i en senare körning. ` +
           'Frånvaron påverkade lönen i perioden då den var, och frånvarouppgiften hör inte till en senare arbetsgivardeklaration.'
         )
       case 'correction_period_filed': {
@@ -290,7 +290,7 @@ export function registerRefusalMessageSv(
         const later = details.later_salary_run as RegisterRunRef | null | undefined
         return (
           `${run.charAt(0).toUpperCase()}${run.slice(1)} är en rättelse. En rättelse tar bara emot sen frånvaro, och bara för att ersätta ` +
-          'ett avdrag för den som skrevs in för hand på den anställdes lönebesked i den utbetalda körningen. ' +
+          'ett avdrag för den som skrevs in för hand på den anställdas lönebesked i den utbetalda körningen. ' +
           (later
             ? `Dagarna ${dates} dras i lönekörning ${runLabelSv(later, door)}.`
             : `Dagarna ${dates} dras i nästa ordinarie lönekörning, som inte är skapad än.`)
@@ -299,13 +299,13 @@ export function registerRefusalMessageSv(
       case 'pay_type_changed': {
         const period = details.period_salary_run ? `lönekörning ${runLabelSv(details.period_salary_run as RegisterRunRef, door)}` : 'perioden de hör till'
         return (
-          `Den anställde hade en annan lönetyp (månadslön eller timlön) i ${period} än på ${run}. ` +
+          `Den anställda hade en annan lönetyp (månadslön eller timlön) i ${period} än på ${run}. ` +
           `Dagarna ${dates} kan då inte räknas om i en senare körning: lägg in skillnaden som en egen rad på lönebeskedet.`
         )
       }
       case 'not_paid_then': {
         const period = details.period_salary_run ? `lönekörning ${runLabelSv(details.period_salary_run as RegisterRunRef, door)}` : 'lönekörningen som dagarna hör till'
-        return `Den anställde fick ingen lön i ${period}, så det finns inget utbetalt för dagarna ${dates} att dra av i efterhand.`
+        return `Den anställda fick ingen lön i ${period}, så det finns inget utbetalt för dagarna ${dates} att dra av i efterhand.`
       }
     }
   }

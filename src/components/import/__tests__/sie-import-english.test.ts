@@ -13,7 +13,8 @@ import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
 import { looksSwedish } from '@/scripts/checks/swedish-ui-literal.mjs'
 import { renderInLocale as render, visibleText } from '@/tests/i18n-render'
-import type { AccountMapping, ImportPreview, ImportResult, ParseIssue } from '@/lib/import/types'
+import { makeNotice } from '@/lib/import/notices'
+import type { AccountMapping, ImportPreview, ImportResult, ParseIssue, SIEVoucherMonths } from '@/lib/import/types'
 import type { BASAccount } from '@/types'
 
 type Children = { children?: ReactNode }
@@ -72,6 +73,7 @@ import SIEPreviewStep from '../SIEPreviewStep'
 import AccountMappingStep from '../AccountMappingStep'
 import ImportReviewStep from '../ImportReviewStep'
 import ImportResultStep from '../ImportResultStep'
+import { RowMonthsChoice } from '../RowMonthsChoice'
 
 /**
  * Swedish on purpose in the English text: a BAS account name (BAS names stay
@@ -107,6 +109,28 @@ const preview: ImportPreview = {
   excludedSystemAccounts: [{ number: '0099', name: 'System' }],
   voucherSeriesInFile: ['A'],
   issues: [],
+}
+
+/** A year that opens on last year's closing balance where the file has split a loan. */
+const differingPreview: ImportPreview = {
+  ...preview,
+  openingBalanceContinuity: {
+    carriedForward: true,
+    booking: 'offered',
+    differences: [
+      { account: '2350', file: -600, books: -1000, difference: -400 },
+      { account: '2390', file: -400, books: 0, difference: 400 },
+    ],
+    sourceEdits: [],
+    missingYears: [],
+    noVouchers: false,
+  },
+}
+
+/** Rows dated in another month than their voucher, of every kind. */
+const rowMonths: SIEVoucherMonths = {
+  vouchers: 4, movable: 3, split: 2, added: 2, kept: 1, outside: 1, keptVouchers: ['A9'],
+  examples: [{ voucher: 'A1', date: '2025-05-31', rowDates: ['2025-06-01'] }],
 }
 
 const issues: ParseIssue[] = [
@@ -188,7 +212,15 @@ const successResult: ImportResult = {
     skippedVouchers: { unbalanced: 1, unmapped: 2, singleLine: 1, empty: 3, total: 7 },
     untransferredResults: [{ fiscal_period_id: 'p0', period_name: '2024', pl_net: 1000 }],
     resultTransfer: { entryId: 'e1', voucher: 'A2', date: '2025-01-01', from: '2099', to: '2091', amount: 11850 },
+    openingBalanceBooked: { entryId: 'e2', voucher: 'M1', date: '2025-01-01', accounts: 3, amount: 400 },
   },
+  notices: [
+    makeNotice('sie_rows_on_voucher_date', 'action', { count: 4, vouchers: 'A1, A9', more: 2 }),
+    makeNotice('sie_rows_only_by_month', 'action', { count: 2 }),
+    makeNotice('sie_rows_by_month', 'notice', { split: 2, whole: 1 }),
+    makeNotice('sie_rows_by_month_appended', 'notice', { split: 1, whole: 2 }),
+    makeNotice('sie_rows_kept', 'notice', { count: 1, vouchers: 'A9', more: 0 }),
+  ],
   nextPeriodIBResync: { nextPeriodId: 'p3', nextPeriodName: '2026', stornoEntryId: 's', newOpeningBalanceEntryId: 'n' },
   nextPeriodIBResyncSkipped: { reason: 'locked', nextPeriodName: '2027' },
   dimensionsImported: { dimensions: 1, values: 4, taggedLines: 20, toggleEnabled: true },
@@ -228,6 +260,18 @@ const STEPS: Array<[string, ReactElement]> = [
     }),
   ],
   [
+    'preview, opening balance that differs',
+    createElement(SIEPreviewStep, {
+      preview: differingPreview,
+      issues: [],
+      missingAccounts: [],
+      onCreateAccounts: async () => {},
+      isCreatingAccounts: false,
+      onContinue: noop,
+      onBack: noop,
+    }),
+  ],
+  [
     'mapping, all rows',
     createElement(AccountMappingStep, {
       mappings: settledMappings,
@@ -254,13 +298,19 @@ const STEPS: Array<[string, ReactElement]> = [
   [
     'review',
     createElement(ImportReviewStep, {
-      preview: { ...preview, fiscalYearEnd: '2020-12-31' },
+      preview: { ...preview, fiscalYearEnd: '2020-12-31', voucherMonths: rowMonths },
       mappings,
       onExecute: async () => {},
       onBack: noop,
       isLoading: false,
     }),
   ],
+  [
+    'review, opening balance that differs',
+    createElement(ImportReviewStep, { preview: differingPreview, mappings, onExecute: async () => {}, onBack: noop, isLoading: false }),
+  ],
+  ['review, rows by month', createElement(RowMonthsChoice, { months: rowMonths, byMonth: true, onChange: noop })],
+  ['adding, rows by month', createElement(RowMonthsChoice, { months: rowMonths, byMonth: false, onChange: noop, appending: true })],
   [
     'review, importing',
     createElement(ImportReviewStep, { preview, mappings, onExecute: async () => {}, onBack: noop, isLoading: true }),
@@ -293,6 +343,13 @@ describe('SIE import wizard under the English locale (crm#1356)', () => {
     expect(english).toContainEqual(expect.stringMatching(/^11\s850,00\skr transferred to 2091, voucher A2$/))
     expect(english).toContainEqual(expect.stringContaining('has it on 2091'))
     expect(visibleText(render(done, 'sv'))).toContainEqual(expect.stringMatching(/^11\s850,00\skr omfört till 2091, verifikat A2$/))
+  })
+
+  it('explains the two answers beside a difference that is asked about, not a correction by hand', () => {
+    const explained = visibleText(render(STEPS.find(([name]) => name === 'preview, opening balance that differs')![1], 'sv')).join(' ')
+    expect(explained).toContain('Bokför du skillnaden syns verifikatet i bokföringen')
+    expect(explained).toContain('innan året är avslutat och senast 50 dagar efter årets slut')
+    expect(explained).not.toContain('bokför en rättelse i innevarande år')
   })
 
   it('says the asset register and running accruals stay behind, with the pages that take them, in both languages', () => {

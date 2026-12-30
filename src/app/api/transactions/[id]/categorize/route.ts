@@ -12,12 +12,15 @@
  * that declaration reads, is asked about first: 409
  * TX_CATEGORIZE_VAT_PERIOD_FILED with the warning in details.warnings, until
  * the same request comes back with confirm_filed_vat_period
- * (lib/transactions/filed-vat-categorize.ts). A row dated after today is
- * asked as a typed verifikat is: 409 VOUCHER_NEEDS_CONFIRMATION with the
- * warning in details.warnings, until the same request names its code in
- * acknowledged_warnings (lib/transactions/dated-ahead-booking.ts). A booking
- * made past either is recorded on the verifikat, like a typed verifikat
- * booked past a warning.
+ * (lib/transactions/filed-vat-categorize.ts). A row dated after today,
+ * leasing or hire of a personbil booked with more than half its moms, and an
+ * underlag booked already from another copy of it, are asked about as a typed
+ * verifikat is: 409 VOUCHER_NEEDS_CONFIRMATION with the warnings in
+ * details.warnings, until the same request names their codes in
+ * acknowledged_warnings (lib/transactions/dated-ahead-booking.ts,
+ * lib/transactions/personbil-vat-booking.ts,
+ * lib/operations/booked-invoice-warning.ts). A booking made past any of them
+ * is recorded on the verifikat, like a typed verifikat booked past a warning.
  */
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
@@ -28,7 +31,11 @@ import { DashboardCategorizeSchema } from '@/lib/api/schemas'
 import { categorizeTransaction } from '@/lib/transactions/categorize-core'
 import { filedPeriodCategorizeWarning } from '@/lib/transactions/filed-vat-categorize'
 import { confirmVoucherWarnings, recordVoucherWarningsAcknowledged } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
+import { categorizeBookingLines } from '@/lib/transactions/categorize-booking-lines'
 import { categorizeDatedAheadWarning } from '@/lib/transactions/dated-ahead-booking'
+import { personbilVatCategorizeWarning } from '@/lib/transactions/personbil-vat-booking'
+import { duplicateCheckWarnings } from '@/lib/transactions/duplicate-check-warning'
 
 export const POST = withRouteContext(
   'transaction.categorize',
@@ -64,13 +71,37 @@ export const POST = withRouteContext(
       return errorResponseFromCode('TX_CATEGORIZE_VAT_PERIOD_FILED', log, { requestId, details: { warnings: [filedVat] } })
     }
 
-    // A row dated after today, asked on every send like the warning above.
-    // Not for a selection (in_bulk): one question for many rows, each on its
-    // own date, is not one the page asks.
-    const datedAhead = inBulk ? null : await categorizeDatedAheadWarning(supabase, companyId, id, log)
-    const dateGuard = confirmVoucherWarnings([datedAhead], acknowledgedWarnings)
-    if (!dateGuard.ok) {
-      return errorResponseFromCode(dateGuard.code, log, { requestId, details: dateGuard.details })
+    // A row dated after today, and leasing or hire of a personbil booked with
+    // more than half its moms: asked on every send like the warning above,
+    // both in one answer. Not for a selection (in_bulk): one question for many
+    // rows, each on its own date, is not one the page asks, and a selection
+    // books on a category's own account, which is never a personbil's. The
+    // row's underlag booked already is asked about in a selection too: that
+    // row is left unbooked with the verifikat named, to be booked for itself.
+    const [datedAhead, personbil, bookedInvoice] = await Promise.all([
+      inBulk ? null : categorizeDatedAheadWarning(supabase, companyId, id, log),
+      inBulk || !booking.is_business
+        ? null
+        : personbilVatCategorizeWarning(supabase, user.id, companyId, id, booking, { ...coreOptions, log }),
+      booking.is_business
+        ? bookedInvoiceWarnings(
+            supabase,
+            companyId,
+            {
+              transactionIds: [id],
+              inboxItemId: booking.inbox_item_id,
+              // Gone past in the row's own duplicate question. The booking below checks the
+              // verifikat named here only when no bank row is named to answer for it.
+              dismissedEntryId: booking.force && !booking.expected_duplicate_transaction_id ? booking.expected_duplicate_journal_entry_id : null,
+              lines: () => categorizeBookingLines(supabase, user.id, companyId, id, booking, { ...coreOptions, log }),
+            },
+            log,
+          )
+        : [],
+    ])
+    const voucherGuard = confirmVoucherWarnings([datedAhead, personbil, ...bookedInvoice], acknowledgedWarnings)
+    if (!voucherGuard.ok) {
+      return errorResponseFromCode(voucherGuard.code, log, { requestId, details: voucherGuard.details })
     }
 
     const outcome = await categorizeTransaction(supabase, user.id, companyId, id, booking, { ...coreOptions, log })
@@ -93,7 +124,7 @@ export const POST = withRouteContext(
     if (outcome.dryRun) throw new Error('categorize: unexpected dry-run outcome')
 
     const booked = outcome.booked
-    const confirmed = [...(filedVat ? [filedVat] : []), ...dateGuard.acknowledged]
+    const confirmed = [...(filedVat ? [filedVat] : []), ...voucherGuard.acknowledged]
     if (confirmed.length > 0 && booked.journal_entry_created && booked.journal_entry_id) {
       await recordVoucherWarningsAcknowledged({
         companyId,
@@ -113,6 +144,7 @@ export const POST = withRouteContext(
       journal_entry_error: null,
       category: booked.category,
       ...(booked.already_had_journal_entry ? { already_had_journal_entry: true } : {}),
+      ...duplicateCheckWarnings(booked.checks),
     })
   },
   { requireWrite: true },

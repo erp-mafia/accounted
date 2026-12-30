@@ -8,6 +8,7 @@ import {
   SV_ATTRIBUTION_WORDS,
 } from '../format-actor'
 import { credentialActor, OAUTH_MCP_KEY_NAME } from '@/lib/auth/api-keys'
+import { RULE_AUTOPILOT_ACTOR_LABEL } from '@/lib/rules/model'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
 
@@ -47,6 +48,12 @@ describe('agentDisplayName', () => {
     expect(agentDisplayName('agent_chat', 'Chatt 12')).toBe('Assistenten')
     expect(agentDisplayName('cron', 'avskrivningar')).toBe('Schemalagd körning')
     expect(agentDisplayName('system', null)).toBe('Systemet')
+  })
+
+  it('names the rule that booked on its own, not the system', () => {
+    expect(agentDisplayName('system', RULE_AUTOPILOT_ACTOR_LABEL)).toBe('En regel')
+    expect(formatActorAttribution({ actorType: 'system', actorLabel: RULE_AUTOPILOT_ACTOR_LABEL, personName: 'Jonas Ek' })).toBe('En regel')
+    expect(agentDisplayName('system', RULE_AUTOPILOT_ACTOR_LABEL, attributionWordsFrom(translator(en.attribution)), { inline: true })).toBe('a rule')
   })
 
   it('reads a person as their label', () => {

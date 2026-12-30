@@ -90,16 +90,68 @@ describe('gnubok_approve_pending_operation: operation_ids', () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [operation(ID.low), operation(ID.medium)], error: null })
     commitSpy
-      .mockResolvedValueOnce({ status: 'failed', error: 'Möjlig dubblettbokföring', code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', operation_status: 'rejected' })
+      .mockResolvedValueOnce({
+        status: 'failed',
+        error: 'Möjlig dubblettbokföring',
+        code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE',
+        data: { message_en: 'Possible duplicate booking', remediation: { description: 'Match the invoice instead.' }, candidates: [] },
+        operation_status: 'rejected',
+      })
       .mockResolvedValueOnce({ status: 'committed', data: {}, operation_status: 'committed' })
 
     const result = await run(supabase, { operation_ids: [ID.low, ID.medium] })
 
     expect(result).toMatchObject({ status: 'batch', committed: 1, skipped: 0, failed: 1 })
     expect(result.results).toEqual([
-      expect.objectContaining({ operation_id: ID.low, status: 'failed', error_code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE' }),
+      expect.objectContaining({
+        operation_id: ID.low,
+        status: 'failed',
+        error: 'Möjlig dubblettbokföring',
+        message_en: 'Possible duplicate booking',
+        remediation: { description: 'Match the invoice instead.' },
+        error_code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE',
+      }),
       expect.objectContaining({ operation_id: ID.medium, status: 'committed' }),
     ])
+  })
+
+  it('names the verifikat of an operation that ended half done', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [operation(ID.low)], error: null })
+    commitSpy.mockResolvedValueOnce({
+      status: 'failed',
+      error: 'En verifikation bokfördes, men sedan gick något fel.',
+      code: 'partial_commit',
+      data: { posted_ids: { journal_entry_id: 'je-1' }, message_en: 'A voucher was booked, but then something went wrong.' },
+      operation_status: 'failed_partial',
+    })
+
+    const result = await run(supabase, { operation_ids: [ID.low] })
+
+    expect(result.results).toEqual([
+      expect.objectContaining({
+        operation_id: ID.low,
+        status: 'failed',
+        error_code: 'partial_commit',
+        operation_status: 'failed_partial',
+        posted_ids: { journal_entry_id: 'je-1' },
+      }),
+    ])
+  })
+
+  it('says none of the database\'s words when an approval throws, and goes on with the rest', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [operation(ID.low), operation(ID.medium)], error: null })
+    commitSpy.mockRejectedValueOnce(new Error('free email count failed: canceling statement due to statement timeout'))
+
+    const result = await run(supabase, { operation_ids: [ID.low, ID.medium] })
+
+    expect(result).toMatchObject({ status: 'batch', committed: 1, failed: 1 })
+    const [first, second] = result.results as Array<Record<string, unknown>>
+    expect(first).toMatchObject({ operation_id: ID.low, status: 'failed', message_en: 'free email count failed.' })
+    expect(first!.error).toMatch(/^Ett oväntat fel uppstod/)
+    expect(JSON.stringify(first)).not.toContain('statement timeout')
+    expect(second).toMatchObject({ operation_id: ID.medium, status: 'committed' })
   })
 
   // crm#1908: the rows of this answer carry no data, so a retag that left

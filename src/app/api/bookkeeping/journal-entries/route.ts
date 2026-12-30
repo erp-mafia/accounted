@@ -8,6 +8,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody, validateQuery } from '@/lib/api/validate'
 import { CreateDashboardJournalEntrySchema, JournalEntryListQuerySchema } from '@/lib/api/schemas'
 import { applyVoucherWhoFilter } from '@/lib/bookkeeping/voucher-actor'
+import { CORRECTION_FOLD_JOINS, applyCorrectionFold } from '@/lib/bookkeeping/correction-fold'
 import { readReversingVouchers } from '@/lib/bookkeeping/reversed-by'
 import {
   applyVerifikatSearch,
@@ -220,7 +221,7 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
     const [reversedBy, counts, k3Transition] = await Promise.all([reversedByOf(data), countsOf(data), k3TransitionOf(data)])
     return NextResponse.json({ data, count, ...reversedBy, ...counts, ...k3Transition })
   }
-  // The rows of a page an RPC resolved to ids, read under the caller's RLS
+  // The rows of a page already resolved to ids, read under the caller's RLS
   // and put back in the page's order (the .in() read has none). In id chunks:
   // an "Alla" chunk puts up to MAX_LIMIT ids on a page, and a single .in()
   // with that many ids would blow PostgREST's URL length limit.
@@ -363,9 +364,21 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
     return pageResponse(page.ids ?? [], Number(page.total_count ?? 0), 'Journal entries by amount page rows')
   }
 
+  // PostgREST builds `lines` for every verifikat the database passes on its
+  // way to the page: all that the offset skips and, sorted by text (no index
+  // holds that order), all in scope. Each chunk of "Alla" read the lines of
+  // every verifikat before it, so on a large ledger the later chunks ran into
+  // the statement timeout. Such a page reads its ids first and its rows after,
+  // as the RPC pages above do. A page near the top of an indexed order skips
+  // little and stays one request.
+  const readsIdsFirst = offset >= MAX_ROWS_PER_REQUEST || sortKeys[0]?.column === 'description'
+  const rowColumns = readsIdsFirst ? 'id' : '*, lines:journal_entry_lines(*)'
+  // Folded only when not hidden: hide_reversed leaves out every such pair.
+  const foldsCorrections = collapseCorrections && !hideReversed
+  const joins = `${needle ? verifikatSearchJoins(needle) : ''}${foldsCorrections ? CORRECTION_FOLD_JOINS : ''}`
   let query = supabase
     .from('journal_entries')
-    .select(`*, lines:journal_entry_lines(*)${needle ? verifikatSearchJoins(needle) : ''}`, { count: 'exact' })
+    .select(`${rowColumns}${joins}`, { count: 'exact' })
     .eq('company_id', companyId)
 
   if (sortKeys.length > 0) {
@@ -449,39 +462,15 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
     query = applyVoucherWhoFilter(query, who)
   }
 
-  // Collapse correction groups (voucher-sort / search path): fold the reversed
-  // originals a posted correction replaced, and their stornos, leaving the live
-  // correction. A storno with no correction stays visible: it is the only row
-  // that carries its voucher number, so hiding it showed a hole in the series
-  // (#3149). Same rule as the RPC's p_collapse_corrections. Pagination/count
-  // stay correct because these are query filters.
   if (hideReversed) {
-    // Both halves of every makulerad pair, by their own columns: no prefetch,
-    // and count/pagination stay exact. The correction (posted) stays.
+    // Both halves of every makulerad pair, by their own columns, so count and
+    // pagination stay exact. The correction (posted) stays.
     query = query.neq('status', 'reversed').neq('source_type', 'storno')
-  } else if (collapseCorrections) {
-    const { data: corrections, error: correctionsError } = await supabase
-      .from('journal_entries')
-      .select('correction_of_id')
-      .eq('company_id', companyId)
-      .eq('source_type', 'correction')
-      .eq('status', 'posted')
-      .not('correction_of_id', 'is', null)
-    // Unread, the list would show every corrected original as live.
-    if (correctionsError) {
-      return errorResponse(dbError(correctionsError, 'Journal entry corrections'), listLog, { requestId: ctx.requestId })
-    }
-    const correctedOriginalIds = Array.from(
-      new Set((corrections ?? []).map((r) => r.correction_of_id).filter(Boolean) as string[])
-    )
-    if (correctedOriginalIds.length > 0) {
-      const idList = `(${correctedOriginalIds.join(',')})`
-      query = query.not('id', 'in', idList)
-      // PostgREST or=(...): a row survives unless it is a storno of a corrected
-      // original. `is.null` keeps an unlinked storno visible, since
-      // NULL NOT IN (...) is NULL and would otherwise drop it.
-      query = query.or(`source_type.neq.storno,reverses_id.is.null,reverses_id.not.in.${idList}`)
-    }
+  } else if (foldsCorrections) {
+    // Collapse correction groups (voucher-sort / search path) to the live
+    // correction, with the RPCs' p_collapse_corrections rule, as filters of
+    // this one request (lib/bookkeeping/correction-fold.ts).
+    query = applyCorrectionFold(query, companyId)
   }
 
   const { data, error, count } = await query
@@ -491,6 +480,10 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // message in the log line.
   if (error) return errorResponse(dbError(error, 'Journal entries'), listLog, { requestId: ctx.requestId })
 
+  if (readsIdsFirst) {
+    const pageIds = ((data ?? []) as unknown as { id: string }[]).map((row) => row.id)
+    return pageResponse(pageIds, count ?? 0, 'Journal entries page rows')
+  }
   return listResponse(data, count)
 })
 

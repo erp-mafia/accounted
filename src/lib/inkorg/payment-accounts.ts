@@ -17,11 +17,11 @@
  * or card ledger, and is kept in the ledger currency (a currency account's
  * ledger follows its own amounts, never a typed line in kronor).
  *
- * The card number read off the receipt picks the account when it is one of a
- * registered card's numbers, and only then: a read number is never snapped to
+ * The card number read off the receipt picks the account when it is one of the
+ * numbers registered on it, and only then: a read number is never snapped to
  * a card it resembles (lib/documents/bank-match/known-cards.ts). A number two
- * of the company's cards carry picks neither, also when the other card is not
- * offered here (it holds rows): the purchase may be that card's row.
+ * of the company's accounts carry picks neither, also when the other account
+ * is not offered here (it holds rows): the purchase may be that account's row.
  *
  * Pure: the page reads the rows once, the focus view decides from these.
  */
@@ -37,8 +37,10 @@ export interface InkorgPaymentAccount {
   name: string | null
   ledger_account: string
   kind: 'bank' | 'card'
-  /** A card's own numbers (last four digits) that no other card of the company carries; none for a bank account. */
+  /** The card numbers registered on it (last four digits) that no other account of the company carries. */
   card_last4: string[]
+  /** It says which cards pay from it: a card on 2xxx always, a bank account when a number is registered on it, shared or not. */
+  own_cards_only: boolean
 }
 
 type PaymentAccountRow = Pick<
@@ -56,7 +58,7 @@ export function inkorgPaymentAccounts(
   withRows: ReadonlySet<string>,
 ): InkorgPaymentAccount[] {
   const companyAccount = paymentBankRow(rows)
-  // Each number counted over every registered card, the ones left out below included.
+  // Each number counted over every account, the ones left out below included.
   const holders = new Map<string, number>()
   for (const row of rows) {
     for (const card of new Set(cardNumbers(row))) holders.set(card, (holders.get(card) ?? 0) + 1)
@@ -78,20 +80,21 @@ export function inkorgPaymentAccounts(
       ledger_account: row.ledger_account,
       kind: isCardCashAccount(row) ? ('card' as const) : ('bank' as const),
       card_last4: cardNumbers(row).filter((card) => holders.get(card) === 1),
+      own_cards_only: isCardCashAccount(row) || cardNumbers(row).length > 0,
     }))
     .sort((a, b) => (a.kind === b.kind ? a.ledger_account.localeCompare(b.ledger_account) : a.kind === 'card' ? -1 : 1))
 }
 
-/** A card's own numbers, normalised; none for a bank account. */
+/** The card numbers registered on the account, normalised. */
 function cardNumbers(row: PaymentAccountRow): string[] {
-  if (!isCardCashAccount(row)) return []
   return (row.card_last4 ?? []).map(normaliseCardLast4).filter((c): c is string => c !== null)
 }
 
 /**
- * The account the answer names: the registered card the read card number is
- * one of, else the company's one such account unless it is a card the read
- * number is not one of (that card did not pay, as far as the reading goes).
+ * The account the answer names: the one the read card number is registered on,
+ * else the company's one such account unless it says which cards pay from it
+ * and the read number is not one of them (then it did not pay, as far as the
+ * reading goes).
  * Null when the person picks from the list.
  */
 export function namedPaymentAccount(
@@ -103,13 +106,13 @@ export function namedPaymentAccount(
   if (accounts.length !== 1) return null
   const read = normaliseCardLast4(cardLast4 ?? null)
   const only = accounts[0]
-  return only.kind === 'card' && read !== null && !only.card_last4.includes(read) ? null : only
+  return only.own_cards_only && read !== null && !only.card_last4.includes(read) ? null : only
 }
 
 /**
- * The registered card the reading's card number is one of; null when the
- * reading names no card, the number is no registered card's, or two cards
- * carry it (then nobody can tell which paid).
+ * The account the reading's card number is registered on; null when the
+ * reading names no card, the number is on none, or two accounts carry it
+ * (then nobody can tell which paid).
  */
 export function paymentAccountOfCard(
   accounts: ReadonlyArray<InkorgPaymentAccount>,
@@ -117,6 +120,6 @@ export function paymentAccountOfCard(
 ): InkorgPaymentAccount | null {
   const card = normaliseCardLast4(cardLast4 ?? null)
   if (!card) return null
-  const holders = accounts.filter((account) => account.kind === 'card' && account.card_last4.includes(card))
+  const holders = accounts.filter((account) => account.card_last4.includes(card))
   return holders.length === 1 ? holders[0] : null
 }

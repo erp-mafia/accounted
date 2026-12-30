@@ -53,7 +53,7 @@ export default function SkattekontoStage({ skattekontoId, ctx }: { skattekontoId
             </Button>
           ) : (
             <Button className={STAGE_ACTION_WIDTH} onClick={() => setOpen('book')} disabled={!ctx.canWrite}>
-              {ruleAccount ? t('skv_book_on', { account: ruleAccount }) : t('book')}
+              {ruleAccount ? t('skv_book_on', { account: ruleAccount }) : t('review_and_book')}
             </Button>
           )}
         </StageActions>

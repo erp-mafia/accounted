@@ -109,7 +109,7 @@ export function sameBankWarning(input: SameBankWarningInput): SameBankWarning | 
       description:
         `${bank} är sedan tidigare ansluten i ${inOtherCompanies}${companyList}. ` +
         `${bank} tillåter bara en aktiv anslutning per inloggning: när du slutför den här slutar ` +
-        'de andra att synka och behöver förnyas.',
+        'hämtningen för de andra och de behöver förnyas.',
       confirmLabel: 'Fortsätt ändå',
       variant: 'warning',
     }

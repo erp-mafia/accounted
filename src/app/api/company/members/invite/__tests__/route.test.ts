@@ -168,7 +168,7 @@ describe('POST /api/company/members/invite', () => {
     }>(await post({ email: 'x@y.se' }))
 
     expect(status).toBe(403)
-    expect(body.error).toBe('Bjud in fler personer med betald plan.')
+    expect(body.error).toBe('Med en betald plan kan du bjuda in fler personer.')
     expect(body.capability_blocked).toBe(true)
     expect(body.capability).toBe('multi_user')
     expect(sendEmailMock).not.toHaveBeenCalled()

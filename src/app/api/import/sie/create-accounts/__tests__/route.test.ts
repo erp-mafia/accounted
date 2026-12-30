@@ -104,7 +104,7 @@ describe('POST /api/import/sie/create-accounts', () => {
     expect(response.status).toBe(400)
     const { error } = await response.json()
     expect(error.details.issues[0]).toMatchObject({ field: 'accounts.1.number', sourceAccount: number })
-    expect(error.message).toBe(`Källkonto ${number}: Kontot kunde inte skapas. Välj ett målkonto med exakt fyra siffror i kontomappningen.`)
+    expect(error.message).toBe(`Källkonto ${number}: Kontot kunde inte skapas. Välj ett målkonto med exakt fyra siffror i kontokopplingen.`)
     expect(error.message_en).toBe(`Source account ${number}: The account could not be created. Select a target account with exactly four digits in the account mapping step.`)
     expect(supabase.from).not.toHaveBeenCalled()
   })

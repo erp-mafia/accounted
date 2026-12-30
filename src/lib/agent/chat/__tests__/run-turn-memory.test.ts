@@ -45,7 +45,9 @@ vi.mock('@/lib/agent/tools/registry', () => ({
   },
 }))
 
+import { createRowsMockSupabase } from '@/tests/helpers'
 import { runChatTurn } from '../run-turn'
+import { buildSystemPrompt } from '../system-prompt'
 
 function fakeSupabase() {
   // Every chain method is a no-op that resolves to empty.
@@ -276,6 +278,40 @@ describe('runChatTurn: memory_captured emission', () => {
 
     expect(bumpCalled).not.toBeNull()
     expect(bumpCalled).toEqual(expect.arrayContaining(['mem-A', 'mem-B']))
+  })
+
+  it('hands the assistant the lasting facts, never an answer about a payment that is booked since', async () => {
+    messagesCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: 'OK.' }], stop_reason: 'end_turn' })
+    getManyMock.mockResolvedValue([])
+    const questionId = '70000000-0000-4000-8000-000000000001'
+    const memory = { company_id: 'company-1', kind: 'fact', is_active: true, is_pinned: false, relevance_score: 1, last_accessed_at: null }
+    const { supabase } = createRowsMockSupabase({
+      agent_memory: [
+        { ...memory, id: 'answer', content: 'Vad var kortköpet? Svar: Hotell', source_ref: `question:${questionId}` },
+        { ...memory, id: 'lasting', content: 'Hyresavtal löper till 2027.', source_ref: null },
+      ],
+      company_questions: [
+        { id: questionId, company_id: 'company-1', status: 'answered', question: 'Vad var kortköpet?', options: [], evidence: [{ kind: 'transaction', id: 'payment-1' }], answer_text: 'Hotell', fact_id: 'answer' },
+      ],
+      transactions: [{ id: 'payment-1', company_id: 'company-1', is_booked: true }],
+    })
+
+    await runChatTurn({
+      supabase: supabase as unknown as Parameters<typeof runChatTurn>[0]['supabase'],
+      userId: 'user-1',
+      companyId: 'company-1',
+      companyName: 'Acme AB',
+      firstName: 'Anna',
+      intent: makeIntent(),
+      conversationId: 'conv-1',
+      userMessage: 'hej',
+      persist: false,
+      emit: () => true,
+    })
+
+    const prompt = JSON.stringify(vi.mocked(buildSystemPrompt).mock.lastCall)
+    expect(prompt).toContain('Hyresavtal löper till 2027.')
+    expect(prompt).not.toContain('Hotell')
   })
 
   it('does NOT emit memory_captured for unrelated tools', async () => {

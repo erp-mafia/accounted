@@ -84,12 +84,7 @@ export const PROVIDER_RETRY_BATCH = 3
  * within about two hours of the upload, by the cap; the window is wider so an
  * operator can re-queue an outage's backlog by restamping its documents to
  * failed:provider_unavailable (on 2026-10-27, 130 untouched items from the
- * 10-19 and 10-26 outages). The bound keeps the selection on the inbox's
- * created_at index instead of a sequential scan of every document row
- * (measured read-only in production on 2026-10-27: the 14-day select is a
- * bitmap scan on idx_invoice_inbox_items_company_created, about 65 ms and
- * 20 000 shared buffers, against 140 ms and 27 500 buffers for the
- * document-side scan), so no index is added.
+ * 10-19 and 10-26 outages).
  */
 export const PROVIDER_RETRY_WINDOW_MS = 14 * 24 * 60 * MINUTE
 
@@ -149,16 +144,14 @@ interface Candidate {
   matched_supplier_id: string | null
   email_subject: string | null
   email_received_at: string | null
-  document_attachments: CandidateDocument | CandidateDocument[] | null
+  document: CandidateDocument
 }
+
+/** A document as the select answers it, with the items filed on it. */
+type WaitingDocument = CandidateDocument & { invoice_inbox_items: Omit<Candidate, 'document'>[] }
 
 const CANDIDATE_COLUMNS =
-  'id, company_id, document_id, correlation_id, created_at, updated_at, extracted_data, matched_supplier_id, email_subject, email_received_at, document_attachments!inner(id, company_id, storage_path, mime_type, file_name, extraction_model, extracted_at), companies!inner(archived_at)'
-
-function documentOf(row: Candidate): CandidateDocument | null {
-  const doc = row.document_attachments
-  return Array.isArray(doc) ? (doc[0] ?? null) : doc
-}
+  'id, company_id, storage_path, mime_type, file_name, extraction_model, extracted_at, companies!inner(archived_at), invoice_inbox_items!inner(id, company_id, document_id, correlation_id, created_at, updated_at, extracted_data, matched_supplier_id, email_subject, email_received_at)'
 
 /**
  * The items due a retry: still received, never booked, read by nothing but
@@ -167,29 +160,38 @@ function documentOf(row: Candidate): CandidateDocument | null {
  * provider failure older than that attempt's gap. One select per attempt
  * number, each with its own gap; nothing is selected at the cap, nor for an
  * archived company (lib/company/live-company.ts).
+ *
+ * The select reads the documents and embeds their items, never the other way
+ * round: PostgREST builds the embed as a lookup per row of the table it
+ * reads, so starting from the items reads every item in the window for the
+ * few whose document waits. The documents are found, longest waiting first,
+ * through idx_document_attachments_provider_retry (20261228110500), which
+ * holds the stamps below the cap: a higher cap needs its stamp added there.
  */
 async function selectCandidates(supabase: SupabaseClient, now: number): Promise<Candidate[]> {
   const since = new Date(now - PROVIDER_RETRY_WINDOW_MS).toISOString()
   const due: Candidate[] = []
   for (let attempt = 1; attempt < PROVIDER_RETRY_MAX_ATTEMPTS; attempt++) {
     const cutoff = new Date(now - PROVIDER_RETRY_GAPS_MS[attempt - 1]).toISOString()
-    const { data, error } = await ofLiveCompanies(supabase.from('invoice_inbox_items').select(CANDIDATE_COLUMNS))
-      .eq('status', 'received')
-      .eq('extraction_skipped', false)
-      .is('created_supplier_invoice_id', null)
-      .is('created_journal_entry_id', null)
-      .is('extracted_data->personFields', null)
-      .gt('created_at', since)
-      .eq('document_attachments.extraction_model', providerUnavailableStamp(attempt))
-      .is('document_attachments.extracted_data', null)
-      .lt('document_attachments.extracted_at', cutoff)
-      .order('created_at', { ascending: true })
+    const { data, error } = await ofLiveCompanies(supabase.from('document_attachments').select(CANDIDATE_COLUMNS))
+      .eq('extraction_model', providerUnavailableStamp(attempt))
+      .is('extracted_data', null)
+      .lt('extracted_at', cutoff)
+      .eq('invoice_inbox_items.status', 'received')
+      .eq('invoice_inbox_items.extraction_skipped', false)
+      .is('invoice_inbox_items.created_supplier_invoice_id', null)
+      .is('invoice_inbox_items.created_journal_entry_id', null)
+      .is('invoice_inbox_items.extracted_data->personFields', null)
+      .gt('invoice_inbox_items.created_at', since)
+      .order('extracted_at', { ascending: true })
       .limit(PROVIDER_RETRY_BATCH)
     if (error) {
       log.error('provider retry select failed', { attempt, error: error.message })
       continue
     }
-    due.push(...((data ?? []) as unknown as Candidate[]))
+    for (const { invoice_inbox_items: items, ...document } of (data ?? []) as unknown as WaitingDocument[]) {
+      due.push(...items.map((item) => ({ ...item, document })))
+    }
   }
   return due.sort((a, b) => a.created_at.localeCompare(b.created_at)).slice(0, PROVIDER_RETRY_BATCH)
 }
@@ -227,13 +229,13 @@ async function recordAttempt(row: Candidate, documentId: string, attempt: number
 }
 
 async function retryOne(supabase: SupabaseClient, row: Candidate): Promise<RetryOutcome> {
-  const doc = documentOf(row)
-  const selectedStamp = doc?.extraction_model ?? null
-  const selectedAt = doc?.extracted_at ?? null
+  const doc = row.document
+  const selectedStamp = doc.extraction_model
+  const selectedAt = doc.extracted_at
   const attempt = providerUnavailableAttempt(selectedStamp)
   // Belt and braces: the select asks for exactly this, and the cap holds even if it did not.
   // The item's file is read for the item's company only: a document of another company is not this item's.
-  if (!doc || doc.company_id !== row.company_id || !selectedStamp || !selectedAt || attempt == null || attempt >= PROVIDER_RETRY_MAX_ATTEMPTS) {
+  if (doc.company_id !== row.company_id || !selectedStamp || !selectedAt || attempt == null || attempt >= PROVIDER_RETRY_MAX_ATTEMPTS) {
     return 'ineligible'
   }
   const nextAttempt = attempt + 1

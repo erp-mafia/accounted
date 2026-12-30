@@ -53,6 +53,11 @@ vi.mock('@/lib/core/documents/supplier-invoice-underlag', () => ({
   reanchorOrphanedSupplierInvoiceDocuments: vi.fn().mockResolvedValue(0),
 }))
 
+const planAgainAfterStornoDeleted = vi.fn()
+vi.mock('@/lib/bookkeeping/accruals/supplier-invoice-plans', () => ({
+  planAgainAfterStornoDeleted: (...args: unknown[]) => planAgainAfterStornoDeleted(...args),
+}))
+
 import { reanchorOrphanedSupplierInvoiceDocuments } from '@/lib/core/documents/supplier-invoice-underlag'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import {
@@ -79,6 +84,7 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
     vi.clearAllMocks()
     reset()
     logRecords.length = 0
+    planAgainAfterStornoDeleted.mockResolvedValue({ created: 0, failed: 0 })
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } })
   })
 
@@ -105,6 +111,30 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
       'company-1',
       ['doc-1', 'doc-2'],
     )
+  })
+
+  it('plans the periodisering again for the verifikat a deleted storno posted again', async () => {
+    enqueue({ data: { id: 'je-1', status: 'posted', source_type: 'storno', source_id: null, import_batch_id: null, reverses_id: 'je-0' } })
+    enqueue({ data: { id: 'je-0', import_batch_id: null } })
+    enqueue({ data: [] })
+    enqueue({ data: { deleted: true, voucher_series: 'A', voucher_number: 12 } })
+    planAgainAfterStornoDeleted.mockResolvedValue({ created: 0, failed: 1 })
+
+    const { status } = await parseJsonResponse(await run())
+
+    // Deleted all the same; what could not be planned is an error in the log.
+    expect(status).toBe(200)
+    expect(planAgainAfterStornoDeleted).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', 'je-0')
+    expect(logRecords.filter((r) => r.level === 'error')).toHaveLength(1)
+  })
+
+  it('plans nothing again when a verifikat other than a storno is deleted', async () => {
+    enqueue({ data: { id: 'je-1', status: 'posted', source_type: 'manual', source_id: null, import_batch_id: null, reverses_id: null } })
+    enqueue({ data: [] })
+    enqueue({ data: { deleted: true, voucher_series: 'A', voucher_number: 12 } })
+
+    expect((await parseJsonResponse(await run())).status).toBe(200)
+    expect(planAgainAfterStornoDeleted).not.toHaveBeenCalled()
   })
 
   it('does not re-anchor when the RPC refused the delete', async () => {
@@ -349,6 +379,29 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
     expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
     expect(logRecords.filter((r) => r.level === 'error')).toEqual([])
     expect(logRecords.some((r) => r.level === 'warn' && r.msg === 'JOURNAL_ENTRY_DELETE_K3_TRANSITION')).toBe(true)
+  })
+
+  // A storno that stays (keptStornoCodeOf): refused by its registered name,
+  // and the message says what to do instead.
+  it.each([
+    ['JOURNAL_ENTRY_DELETE_EXPENSE_PAYOUT_STORNO', 'Bokför utbetalningen på nytt', 'gnubok_record_expense_payout'],
+    ['JOURNAL_ENTRY_DELETE_PAYMENT_STORNO', 'Registrera betalningen på fakturan igen', 'gnubok_match_transaction_to_invoice'],
+    ['JOURNAL_ENTRY_DELETE_DEPRECIATION_STORNO', 'Stornot står kvar', 'gnubok_propose_annual_depreciation'],
+  ])('answers a typed 409 for a storno the database keeps (%s)', async (code, says, tool) => {
+    enqueue({ data: { id: 'je-1', source_type: 'storno', source_id: 'source-1', import_batch_id: null, reverses_id: null } })
+    enqueue({ data: [] })
+    enqueue({ error: { code: 'PT409', message: code, details: 'je-0' } })
+
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: { entry_id?: string }; remediation?: { tool?: string } }
+    }>(await run())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe(code)
+    expect(body.error.message).toContain(says)
+    expect(body.error.details?.entry_id).toBe('je-1')
+    expect(body.error.remediation?.tool).toBe(tool)
+    expect(logRecords.filter((r) => r.level === 'error')).toEqual([])
   })
 
   // A card expense's verifikat (migration 20261214161513): the RPC refuses

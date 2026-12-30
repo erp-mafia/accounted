@@ -144,7 +144,7 @@ export default function ResultatrapportMonthsView({
     return <ReportErrorCard message={error} onRetry={refetch} />
   }
 
-  if (!data || data.groups.length === 0) {
+  if (!data || (data.groups.length === 0 && !data.internal_accounting)) {
     return <ReportEmptyState title={t('months_empty_title')} description={t('months_empty_description')} />
   }
 
@@ -153,9 +153,6 @@ export default function ResultatrapportMonthsView({
   // it read muted the same way and need no second one.
   const firstRunning = months.findIndex((m) => !m.complete)
   const columnCount = months.length + 2
-  // A cell opens its huvudbok lines, which are one dimension value's: over
-  // several values the cells are plain figures.
-  const cellsOpen = !dimensionFilter || dimensionFilter.codes.length === 1
 
   const choose = (cell: MonthGridCell, kind: 'open' | 'move') => {
     pending.current = { kind: selected === null ? 'open' : kind }
@@ -191,17 +188,7 @@ export default function ResultatrapportMonthsView({
           data-cell={`${account}-${index}`}
           className={cn(VTD_CLASS, 'p-0', isSelected && 'bg-secondary')}
         >
-          {shown && !cellsOpen ? (
-            <span
-              className={cn(
-                MONTH_CELL_CLASS,
-                'flex h-9 w-full items-center justify-end pointer-coarse:min-h-10',
-                !months[index].complete && 'text-muted-foreground',
-              )}
-            >
-              {formatWholeKr(amount)}
-            </span>
-          ) : shown ? (
+          {shown ? (
             <button
               type="button"
               onClick={() => choose({ account, month: index }, 'move')}
@@ -346,6 +333,12 @@ export default function ResultatrapportMonthsView({
               )
             })}
             {sumRow('net-result', t('months_net_result'), data.net_result)}
+            {data.internal_accounting && (
+              <>
+                {sumRow('internal-accounting', t('view_internal_accounting'), data.internal_accounting.amount)}
+                {sumRow('result-with-internal-accounting', t('view_result_with_internal_accounting'), data.internal_accounting.result)}
+              </>
+            )}
           </tbody>
         </table>
       </div>
@@ -409,8 +402,7 @@ function MonthCellPanel({
   })
   if (dimensionFilter) {
     params.set('dim_no', dimensionFilter.dimNo)
-    // One value: the view opens no cell over several (cellsOpen).
-    params.set('dim_code', dimensionFilter.codes[0])
+    for (const code of dimensionFilter.codes) params.append('dim_code', code)
   }
   const first = `/api/reports/general-ledger/lines?${params}`
   const { pages, loading, error, hasMore, loadMore, retry } = useReportPages<LedgerLinesPage>(

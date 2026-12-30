@@ -28,7 +28,6 @@ function rolloutsOff(overrides: Partial<NavGateContext> = {}): NavGateContext {
     quotesEnabled: true,
     hasWebshop: false,
     hasMileage: false,
-    hasExpenseClaims: false,
     hasPosSales: false,
     hasSpend: false,
     arkivEnabled: false,

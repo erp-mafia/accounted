@@ -48,8 +48,8 @@ export interface BulkApprovalOptions {
   /** The spot check before approving all, kept by the caller (the address may hold it). */
   spotCheck: boolean
   setSpotCheck: (on: boolean) => void
-  /** A run or a rejection is done: the list (and what counts it) is read again. */
-  onSettled: () => void
+  /** A run (with the proposals it approved) or a rejection is done: the list (and what counts it) is read again. */
+  onSettled: (approved: string[]) => void
   /** What a run left undone, per proposal, so its row says why. */
   onUndone: (failures: Array<{ id: string; failure: ApprovalFailure }>) => void
   /** The outcome's way to the first proposal the run left out on purpose. Defaults to its full review. */
@@ -125,7 +125,7 @@ export interface BulkApproval {
  */
 export function useBulkApproval(options: BulkApprovalOptions): BulkApproval {
   const { ops, allOps = ops, active, spotCheck, setSpotCheck, onSettled, onUndone } = options
-  const onRejected = options.onRejected ?? onSettled
+  const onRejected = options.onRejected ?? (() => onSettled([]))
   const t = useTranslations('pending')
   const tCommon = useTranslations('common')
   const router = useRouter()
@@ -279,7 +279,7 @@ export function useBulkApproval(options: BulkApprovalOptions): BulkApproval {
     selection.clear()
     // The spot check led here: the approval is given, back to the list.
     if (spotCheck) setSpotCheck(false)
-    onSettled()
+    onSettled(results.filter((r) => r.status === 'committed').map((r) => r.id))
     setCommitting(false)
     setProgress(null)
   }
@@ -302,6 +302,9 @@ export function useBulkApproval(options: BulkApprovalOptions): BulkApproval {
     setPanel(null)
     const chosen = opsFrom(from)
     setRunFrom(from)
+    // A selection is approved from the list: a spot check that still waits
+    // for its read is let go, so it never opens over the running approval.
+    if (from === 'bar') setSpotCheck(false)
     void commit(bulkCommitOrder(chosen), acknowledgedGroupsOf(chosen))
   }
   // Enter approves an armed bulk button wherever the focus is, bar on a

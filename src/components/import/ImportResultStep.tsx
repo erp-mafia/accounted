@@ -80,18 +80,23 @@ export default function ImportResultStep({
   // The omföring of last year's result the import booked the way the file's
   // #IB has it (sie-result-transfer.ts).
   const resultTransfer = result.details?.resultTransfer
+  // The difference from the file's #IB, booked as chosen (sie-opening-difference.ts).
+  const openingBooked = result.details?.openingBalanceBooked
   // The books open on the file's own previous year on every account: the
   // file's #IB is the side that is off (booksMatchFilePreviousYear).
   const ibFileOff = (result.notices ?? []).some((n) => n.code === 'sie_ib_file_differs_from_previous_year')
+  // Last year's result the import could not move: its own notice says what to do about the two accounts.
+  const resultNotMoved = (result.notices ?? []).some((n) => n.code === 'sie_result_not_transferred')
   // Outcome rows that show beside the reveal too (the reveal carries the counts).
   const hasOutcomeRows =
     !!result.nextPeriodIBResync ||
     !!result.dimensionsImported ||
     !!resultTransfer ||
+    !!openingBooked ||
     (!!skipped && skipped.total > 0)
 
-  // The skipped-voucher, untransferred-result, IB-difference, IB-resync and
-  // result-transfer rows and lines below render those facts with their own
+  // The skipped-voucher, untransferred-result, IB-difference, IB-resync,
+  // result-transfer and booked-difference rows and lines below render those facts with their own
   // explanations, so their notice codes are excluded here by code, never by
   // matching Swedish sentences.
   const notices = resolveNotices(result, [
@@ -102,6 +107,7 @@ export default function ImportResultStep({
     'sie_next_ib_resynced',
     'sie_next_period_locked',
     'sie_result_transferred',
+    'sie_opening_difference_booked',
   ])
 
   return (
@@ -271,6 +277,27 @@ export default function ImportResultStep({
             </DefRow>
           )}
 
+          {/* The opening balance difference the importer chose to have booked. */}
+          {openingBooked && (
+            <DefRow
+              labelWidth={180}
+              label={
+                <span className="inline-flex items-center gap-2">
+                  {t('ib_difference_result_label')}
+                  <HelpPopover className="shrink-0">
+                    {t('ib_difference_result_help', { date: openingBooked.date })}
+                  </HelpPopover>
+                </span>
+              }
+            >
+              {t('ib_difference_result_value', {
+                amount: formatCurrency(openingBooked.amount, 'SEK', { minimumFractionDigits: 2 }),
+                count: openingBooked.accounts,
+                voucher: openingBooked.voucher,
+              })}
+            </DefRow>
+          )}
+
           {/* Dimensions detected (lossless SIE round-trip, dimensions plan PR5) */}
           {result.dimensionsImported && (
             <DefRow
@@ -369,7 +396,7 @@ export default function ImportResultStep({
               <HelpPopover className="ml-2 inline-flex align-middle">
                 <div className="space-y-2">
                   <p>{t(ibFileOff ? 'ib_file_off_result_body' : 'ib_differs_result_body', { count: ibDifferences.length })}</p>
-                  <p>{t(ibFileOff ? 'ib_file_off_advice' : 'ib_continuity_advice')}</p>
+                  {!resultNotMoved && <p>{t(ibFileOff ? 'ib_file_off_advice' : 'ib_continuity_advice')}</p>}
                 </div>
               </HelpPopover>
             }

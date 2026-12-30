@@ -217,7 +217,7 @@ describe('commitPendingOperation: submit_vat_declaration / submit_agi', () => {
       code: 'AGI_KONTROLL_REJECTED',
       http_status: 422,
       recoverable: false,
-      error: `Skatteverket avvisade AGI-underlaget vid kontroll: Fel för ${PNR}. Åtgärda felen och generera om AGI:n.`,
+      error: `Skatteverket avvisade AGI-underlaget vid kontroll: Fel för ${PNR}. Åtgärda felen och skapa AGI:n på nytt.`,
       details: {
         kontrollrapport: {
           kontrollresultat_status: 'DONE_REJECTED',

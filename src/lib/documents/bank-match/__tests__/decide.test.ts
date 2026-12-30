@@ -534,6 +534,52 @@ describe('decideBankMatch: the card the document says paid it', () => {
   })
 })
 
+describe('a row paid to another OCR number is another invoice\'s payment', () => {
+  // One supplier, one sum every month: only the OCR number says which month was paid.
+  const [SEPTEMBER, OCTOBER] = ['4711000127', '4711000135']
+  const september = invoice({ reference: SEPTEMBER })
+
+  it.each([
+    ['the payee\'s giro', {}, { counterparty_account: '999-0003' }],
+    ['the payee\'s name', {}, { merchant_name: 'KONTORSBOLAGET' }],
+    ['the payee\'s name, late', {}, { merchant_name: 'KONTORSBOLAGET', date: '2026-10-20' }],
+    ['the card', { cardLast4: '3667' }, { description: 'KORTKÖP K3667', original_description: 'KORTKÖP K3667' }],
+  ])('never on the amount and %s', (_, facts, paid) => {
+    const item = { ...september, ...facts }
+    // The row without a number of its own pairs: the OCR number alone keeps it away.
+    expect(decideBankMatch(item, [row(paid)], RULES, 1250)).not.toBeNull()
+    expect(decideBankMatch(item, [row({ ...paid, reference: OCTOBER })], RULES, 1250)).toBeNull()
+  })
+
+  it('never on the amount alone', () => {
+    expect(amountAloneRows(september, [row()], RULES)).toHaveLength(1)
+    expect(amountAloneRows(september, [row({ reference: OCTOBER })], RULES)).toEqual([])
+  })
+
+  it('a number that is no other OCR number says nothing: the bank\'s own, or one that fails its check digit', () => {
+    for (const reference of ['5491234567890', '4711000131']) {
+      expect(decideBankMatch(september, [row({ counterparty_account: '999-0003', reference })], RULES, 1250)?.evidenceLevel).toBe('stark')
+    }
+  })
+
+  it('the payee\'s account beside another OCR number does not outweigh it', () => {
+    const item = { ...september, iban: 'SE4550000000058398257466' }
+    expect(decideBankMatch(item, [row({ counterparty_account: '58398257466', reference: null })], RULES, 1250)?.evidenceLevel).toBe('stark')
+    expect(decideBankMatch(item, [row({ counterparty_account: '58398257466', reference: OCTOBER })], RULES, 1250)).toBeNull()
+  })
+
+  it('of two rows alike, the one paid to another OCR number leaves the other alone', () => {
+    const [paid, other] = [row({ id: 'paid', counterparty_account: '999-0003' }), row({ id: 'other', counterparty_account: '999-0003', reference: OCTOBER })]
+    expect(answerBankMatch(september, [paid, { ...other, reference: null }], RULES, 1250)).toMatchObject({ reason: 'several_bank_rows' })
+    expect(decideBankMatch(september, [paid, other], RULES, 1250)?.transactionId).toBe('paid')
+  })
+
+  it('the payee\'s own account number as the reference says nothing either', () => {
+    const item = invoice({ reference: '12345678903', iban: 'SE4550000000058398257467' })
+    expect(decideBankMatch(item, [row({ reference: '58398257467' })], RULES, 1250)?.evidenceLevel).toBe('stark')
+  })
+})
+
 describe('answerBankMatch: why the claims gave nothing', () => {
   const giroRow = (overrides: Partial<ProposableBankRow> = {}) => row({ counterparty_account: '999-0003', ...overrides })
 

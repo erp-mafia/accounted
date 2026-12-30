@@ -100,9 +100,7 @@ Request body:
 
 Example request:
 ```json
-{
-  "collected_payment_id": "8a2b…"
-}
+{}
 ```
 
 Response `200`:
@@ -262,7 +260,6 @@ Request body:
 Example request:
 ```json
 {
-  "settlement_id": "5c1e…",
   "lines": [
     {
       "position": 1,
@@ -312,12 +309,79 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/invoice-designs`
+
+**List the looks the company's invoices and quotes can print in.**
+`scope:invoices:read · risk:low · idempotent`
+
+Returns the invoice designs the company has added besides its standard look: logo, colours, font, layout, header and footer line. A company that runs two businesses under one organisation number has one for each. Send invoice_design_id on POST /invoices, PATCH /invoices/{id} or a recurring schedule to print in one. The company name, organisation number, address and payment details are the same on every design.
+
+**Use when:** The user names a business or a look the invoice should go out in, and you need its id.
+**Do not use for:** The standard look (GET /settings: invoice_primary_color, invoice_layout and the like).
+
+**Pitfalls:**
+- A company with only the standard look gets an empty list. The standard look has no id: it is invoice_design_id null.
+- Designs are added and changed in the app, under Inställningar > Fakturor > Fakturamallar.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `include_archived` | query | `boolean \| "true" \| "false"` | no | true also lists archived designs. Default false. |
+
+Response `200`:
+```ts
+{
+  data: {
+    designs: { invoice_design_id: string, name: string, own_logo: boolean, show_logo: boolean, logo_size: "small" | "standard" | "large", primary_color: string, accent_color: string, font_family: string, layout: "standard" | "letter" | "centered", header_text: string | null, footer_text: string | null, archived: boolean }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "designs": [
+      {
+        "invoice_design_id": "4c2e…",
+        "name": "Webbutiken",
+        "own_logo": true,
+        "show_logo": true,
+        "logo_size": "standard",
+        "primary_color": "#1f4d3a",
+        "accent_color": "#666666",
+        "font_family": "Helvetica",
+        "layout": "centered",
+        "header_text": null,
+        "footer_text": "www.example.com",
+        "archived": false
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `GET /api/v1/companies/{companyId}/invoices`
 
 **List invoices for a company.**
 `scope:invoices:read · risk:low · idempotent`
 
-Cursor-paginated invoice list ordered by created_at DESC, id ASC (newest-registered first; the `invoice_date` column is the business date and is filterable via ?date_from / ?date_to but is not the sort key). Includes the customer name inline; pass ?expand=customer for the full customer record, ?expand=items for line items.
+Cursor-paginated invoice list ordered by created_at DESC, id ASC (newest-registered first; the `invoice_date` column is the business date and is filterable via ?date_from / ?date_to but is not the sort key). Includes the customer name inline; pass ?expand=customer for the main fields of the customer card, ?expand=items for line items.
 
 **Use when:** You need to enumerate invoices for a company: for AR reporting, payment matching, or building an invoice dashboard.
 **Do not use for:** Fetching a single invoice you already know the id of: use GET /api/v1/companies/{companyId}/invoices/{id}. Supplier invoices are a different resource (supplier-invoices).
@@ -352,7 +416,7 @@ Cursor-paginated invoice list ordered by created_at DESC, id ASC (newest-registe
 Response `200`:
 ```ts
 {
-  data: { id: string, handle?: string, invoice_number: string | null, external_invoice_number: string | null, is_self_billed: boolean, customer_id: string, customer_name: string, invoice_date: string, due_date: string, status: "draft" | "sent" | "paid" | "partially_paid" | "overdue" | "cancelled" | "credited" | "written_off", document_type: "invoice" | "proforma" | "delivery_note" | "quote", valid_until: string | null, quote_status: "open" | "accepted" | "declined" | "expired" | null, currency: string, subtotal: number, vat_amount: number, total: number, amount_to_pay: number, ore_rounding_amount: number, remaining_amount: number, payment_reference: string | null, payment_reference_type: "ocr" | "invoice_number" | null, reminder_level: number | null, reminder_sent_at: string | null, reminder_count: number, paid_at: string | null, created_at: string, updated_at: string }[],
+  data: { id: string, handle?: string, invoice_number: string | null, external_invoice_number: string | null, is_self_billed: boolean, customer_id: string, customer_name: string, invoice_date: string, due_date: string, status: "draft" | "sent" | "paid" | "partially_paid" | "overdue" | "cancelled" | "credited" | "written_off", document_type: "invoice" | "proforma" | "delivery_note" | "quote", valid_until: string | null, quote_status: "open" | "accepted" | "declined" | "expired" | null, currency: string, subtotal: number, vat_amount: number, total: number, amount_to_pay: number, ore_rounding_amount: number, remaining_amount: number, payment_reference: string | null, payment_reference_type: "ocr" | "invoice_number" | null, reminder_level: number | null, reminder_sent_at: string | null, reminder_count: number, paid_at: string | null, created_at: string, updated_at: string, customer?: { id: string, name: string, customer_type: string, email: string | null, country: string | null, archived_at: string | null }, items?: { id: string, sort_order: number | null, description: string, quantity: number | null, unit: string | null, unit_price: number | null, line_total: number | null, vat_rate: number, vat_amount: number, created_at: string }[] }[],
   meta: {
     request_id: string,
     api_version: string,
@@ -411,9 +475,9 @@ Example response `200`:
 ### `POST /api/v1/companies/{companyId}/invoices`
 
 **Create a draft invoice, proforma, or delivery note.**
-`scope:invoices:draft · risk:medium · idempotent · dry-run · reversible`
+`scope:invoices:draft|invoices:write · risk:medium · idempotent · dry-run · reversible`
 
-Creates an invoice in draft status. The F-series invoice_number is allocated atomically on the first send action (PR-B-2b). Per-item VAT rates are validated against the customer's allowed rates (mixed-rate invoices supported). Non-SEK invoices are converted to SEK at the Riksbanken exchange rate fetched at create time. An invoice can state its own VAT treatment (vat_treatment, delivery_country for goods shipped abroad: export ruta 36, intra-EU supply ruta 35; reverse_charge_domestic for construction services, ruta 41; outside_scope for a räntefaktura's dröjsmålsränta, no ruta) instead of the customer's, validated against the legal preconditions, or be made under the company's VAT registration in another country (vat_registration_id). Supports skattereduktion lines (items[].deduction_type = "rot"|"rut"|"gron_teknik" with invoice-level deduction_personnummer + deduction_housing_designation, or deduction_apartment_number + deduction_brf_org_number for bostadsrätt), article linkage (items[].article_id + optional revenue_account override from the artikelregister), and project/cost-centre tagging (default_dimensions / items[].dimensions). Idempotent (mandatory Idempotency-Key). Dry-runnable: the preview returns the validated would-be invoice + items with computed totals; no journal entry is involved at draft stage (posting happens on :send). Set is_self_billed=true (with external_invoice_number + received_date) to instead register a received self-billing invoice (mottagen självfaktura, ML 17 kap 15§): a sale booked immediately with the counterparty's number, not a draft.
+Creates an invoice in draft status. The F-series invoice_number is allocated atomically on the first send action (PR-B-2b). Per-item VAT rates are validated against the customer's allowed rates (mixed-rate invoices supported). Non-SEK invoices are converted to SEK at the Riksbanken exchange rate fetched at create time and read again when :send issues the invoice. An invoice can state its own VAT treatment (vat_treatment, delivery_country for goods shipped abroad: export ruta 36, intra-EU supply ruta 35; reverse_charge_domestic for construction services, ruta 41; outside_scope for a räntefaktura's dröjsmålsränta, no ruta) instead of the customer's, validated against the legal preconditions, or be made under the company's VAT registration in another country (vat_registration_id). Supports skattereduktion lines (items[].deduction_type = "rot"|"rut"|"gron_teknik" with invoice-level deduction_personnummer + deduction_housing_designation, or deduction_apartment_number + deduction_brf_org_number for bostadsrätt), article linkage (items[].article_id + optional revenue_account override from the artikelregister), and project/cost-centre tagging (default_dimensions / items[].dimensions). Idempotent (mandatory Idempotency-Key). Dry-runnable: the preview returns the validated would-be invoice + items with computed totals; no journal entry is involved at draft stage (posting happens on :send). Set is_self_billed=true (with external_invoice_number + received_date) to instead register a received self-billing invoice (mottagen självfaktura, ML 17 kap 15§): a sale booked immediately with the counterparty's number, not a draft.
 
 **Use when:** You need to issue a new invoice, proforma, or delivery note. Use dry-run first to confirm VAT calculations and currency conversion before committing.
 **Do not use for:** Updating an existing invoice (PATCH instead, drafts only). Issuing a credit note (use POST /:id:credit in PR-B-2b). Posting a previously-created draft to the journal (use POST /:id:send in PR-B-2b).
@@ -421,7 +485,7 @@ Creates an invoice in draft status. The F-series invoice_number is allocated ato
 **Pitfalls:**
 - Idempotency-Key is mandatory; calls without it return 400.
 - For mixed-rate invoices, set vat_rate per item explicitly. Items where vat_rate is omitted use the customer's default rate from getVatRules(), except for a customer with services_supplied_abroad: there only a service line takes the 0 % default, and a line of a goods article (type vara) or a ROT, RUT or grön teknik line takes the domestic 25 %.
-- Non-SEK currencies require an active Riksbanken exchange-rate fetch. Failure is non-fatal: the invoice is created with null SEK fields and the agent can recompute later.
+- Non-SEK currencies take Riksbanken's rate for the delivery date, else the invoice date. A day up to a week ahead takes the latest known rate. When there is none the invoice is still created, with null SEK fields, and :send and :mark-sent read one. :mark-sent keeps a rate the draft holds, since the customer may already have the invoice.
 - invoice_number is null on creation. The number is allocated atomically when the invoice transitions out of draft. Counting on a specific number at create time is a bug.
 - document_type='delivery_note' produces no VAT and a different number sequence (D-series). Most use cases want the default document_type='invoice'.
 - document_type='quote' (offert) requires valid_until (YYYY-MM-DD, the expiry; due_date mirrors it). A quote is numbered OF-nnn from its own series at create, starts as quote_status='open', never posts a journal entry, never emits invoice.created and cannot be sent-and-booked or paid: record the customer decision with POST /invoices/{id}/quote-status and convert an accepted quote to an invoice in the dashboard.
@@ -429,7 +493,9 @@ Creates an invoice in draft status. The F-series invoice_number is allocated ato
 - A self-billed sale books VAT per rate as the customer's document does: on the summed base of each rate, or the figure in vat_breakdown (percent rates, [{ vat_rate: 25, vat_amount: 1967.2 }]) when it lies within half an öre per line of that; else 400 VAT_BREAKDOWN_MISMATCH. vat_breakdown without is_self_billed returns 400 VALIDATION_ERROR.
 - A key whose membership in the company has the Invoicing role (invoicer) cannot register a self-billed sale: is_self_billed returns 403 FORBIDDEN (details.code INVOICER_ROUTE_NOT_ALLOWED) before anything is read, as in the dashboard.
 - Project/cost-center tagging: pass default_dimensions ({"6":"P001"} = project, {"1":"KS01"} = kostnadsställe) for the whole invoice and/or items[].dimensions per line (per-line wins per key). Tags are stored on the draft and applied to the journal entry lines when the invoice is sent. When the company has the dimension registry enabled, unknown or archived codes are rejected at :send with 400 DIMENSION_VALIDATION_FAILED — list valid codes via GET /dimensions.
-- ROT/RUT: set items[].deduction_type ("rot"|"rut") on labor lines plus labor_hours and work_type (Skatteverket arbetstypskod). The invoice must carry a personnummer AND housing info: deduction_housing_designation (fastighetsbeteckning) for småhus, or deduction_apartment_number + deduction_brf_org_number for bostadsrätt. Without deduction_personnummer, the personnummer on the customer card is used when the customer is an individual and the card holds a valid one; the response shows its last four digits (deduction_personnummer_last4) as for one you send, and the invoice PDF prints it as on every ROT/RUT invoice (birth date shown, last four digits hidden). deduction_amount is computed server-side and cannot be set by the caller; the response exposes deduction_total and remaining_amount = total - deduction_total (Skatteverket pays the rest via 1513). Validation failures return 400 INVOICE_CREATE_ROT_RUT_VALIDATION, as does a deduction line on a quote, proforma or delivery note (a skattereduktion exists on an invoice only).
+- ROT/RUT: set items[].deduction_type ("rot"|"rut") on labor lines plus labor_hours and work_type (Skatteverket arbetstypskod). The invoice must carry a personnummer AND housing info: deduction_housing_designation (fastighetsbeteckning) for småhus, or deduction_apartment_number + deduction_brf_org_number for bostadsrätt. Without deduction_personnummer, the personnummer on the customer card is used when the customer is an individual and the card holds a valid one; the response shows its last four digits (deduction_personnummer_last4) as for one you send, and the invoice PDF prints it as on every ROT/RUT invoice (birth date shown, last four digits hidden). The deduction is computed server-side: each line gets the full 30 % (ROT) or 50 % (RUT) unless you send deduction_amount (see below); the response exposes deduction_total and remaining_amount = total - deduction_total (Skatteverket pays the rest via 1513). Validation failures return 400 INVOICE_CREATE_ROT_RUT_VALIDATION, as does a deduction line on a quote, proforma or delivery note (a skattereduktion exists on an invoice only).
+- A lower ROT or RUT than the lines give: send the invoice-level deduction_amount in whole kronor, e.g. 12000 when the buyer has only that much of the year's ceiling left. The lines, the prices and the VAT stay as they are, the customer pays the rest, and the begäran om utbetalning asks for that amount. It is spread over the deduction lines in proportion (items[].deduction_amount in the response), never higher than they give together. SEK invoices whose deduction lines are all ROT or all RUT only, not grön teknik; anything else returns 400 INVOICE_CREATE_ROT_RUT_VALIDATION. Omit it, or send null, for the full deduction.
+- Several buyers who share the skattereduktion (ROT, RUT or grön teknik): send deduction_buyers, two to ten of { name, personnummer, share_percent }, in place of deduction_personnummer. share_percent has at most two decimals and totals 100; leave it out on every buyer to share equally. A buyer with the customer's name may leave out personnummer when the customer card has it. SEK invoices only. The invoice prints each buyer with their part in whole kronor, and the begäran om utbetalning has one ärende per buyer. The response shows deduction_buyers with id, name, personnummer_last4, share_percent and amount. A buyer who would get 0 kr, shares that do not total 100 and a repeated personnummer return 400 INVOICE_CREATE_ROT_RUT_VALIDATION.
 - Grön teknik: items[].deduction_type "gron_teknik" on the labor AND material lines of the installation, work_type INSTALLATION_SOLCELLER (15 %), INSTALLATION_LAGRING or INSTALLATION_LADDPUNKT (50 %) of the line total incl. VAT. Put labor and material on lines of their own (the invoice must show the cost of labor and of material); travel, freight, machinery, projektering and rented material stay on lines without a deduction. At a fixed price (totalentreprenad) Skatteverket counts labor and material as 97 % of the price: flag a line with 97 % of it and leave 3 % on an unflagged line. Selling material only gives no reduction. labor_hours (the hours actually worked, also at a fixed price) are required on at least one line per installation type, not on every line. Personnummer and housing info are required as for ROT. The yearly ceiling is 50 000 kr per person, separate from ROT/RUT (a warning, never an error). A grön teknik line cannot share an invoice with ROT/RUT lines (400 INVOICE_CREATE_ROT_RUT_VALIDATION). The payout file comes from POST /api/rot-rut/payout-file with deduction_type gron_teknik, uploaded in Skatteverket's e-tjänst for grön teknik.
 - Articles: pass items[].article_id (from the artikelregister, GET /articles) to link a line to a catalog article; price/description are still taken from the request body (the API never auto-fills from the article: send the values you want on the invoice). items[].revenue_account is the legacy wire name for an optional BAS class 1-3 posting-account override and is validated against the chart of accounts.
 - Per-invoice VAT treatment (vat_treatment + delivery_country): the customer decides by default; an invoice can state its own supply instead. delivery_country is the ISO code of the country the GOODS are transported to, and setting it makes the invoice a supply of goods. vat_treatment export + delivery_country outside the EU (e.g. a Swedish buyer, goods shipped to NO) = export of goods: 0 %, revenue 3105, moms_ruta 36, notice "Export, undantagen från skatteplikt, ML 10 kap. 64 §". vat_treatment reverse_charge + delivery_country in another EU member state = intra-EU supply of goods: 0 %, revenue 3108, moms_ruta 35, periodisk sammanställning, notice citing Article 138 / ML 10 kap. 42 §; it needs the customer's vat_number to be its VIES-validated number from a member state other than Sweden (a Swedish buyer qualifies when its card carries its number from that state; its SE number does not, and a per-invoice buyer VAT number is not supported yet). vat_treatment standard = Swedish VAT at the line rates, always allowed (e.g. no export evidence, or a consumer in another member state under the distance-sales threshold). Without delivery_country, export / reverse_charge are the services treatments (3305 ruta 40, notice "Tjänst tillhandahållen utomlands, ej svensk moms, ML 6 kap. 33 §" / 3308 ruta 39) and only accepted where the customer already gets them. delivery_country alone implies the treatment (SE = standard, EU = reverse_charge, elsewhere = export). Use XI for Northern Ireland. A goods treatment allows only 0 % on its priced lines (omit vat_rate); invoice a Swedish-VAT supply separately. Refusals are 400 INVOICE_VAT_TREATMENT_DELIVERY_COUNTRY_REQUIRED, _DELIVERY_COUNTRY_MISMATCH, _BUYER_VAT_NUMBER_REQUIRED (details.reason) and _NOT_VAT_REGISTERED: the invoice never gets 0 % without the facts. The dry run returns vat_treatment, moms_ruta, reverse_charge_text, vat_treatment_override and delivery_country: check them before sending. vat_treatment reverse_charge_domestic = omvänd betalningsskyldighet for construction services (ML 16 kap. 13 §: the buyer is a construction business and the supply a construction service, which only the seller can state): 0 %, revenue 3231, moms_ruta 41, notice "Omvänd betalningsskyldighet, byggtjänster, ML 16 kap. 13 §", the buyer's VAT number printed. It needs customer_type swedish_business and a Swedish vat_number (SE + 12 digits) on the customer, takes no delivery_country and allows only 0 % lines; refusals are 400 INVOICE_VAT_TREATMENT_DOMESTIC_BUYER_REQUIRED (details.reason: private_person, not_swedish_business, missing, not_swedish_vat_number) and _DELIVERY_COUNTRY_MISMATCH. vat_treatment outside_scope = no Swedish VAT and no ruta, for an amount that is not a supply: today the dröjsmålsränta of a räntefaktura (compensation for a late payment, ML 8 kap. 2-3 §§). Every priced line is 0 % with revenue_account on an interest-income account (825x, 826x, 831x or 836x, e.g. 8313), no delivery_country, notice "Utanför svensk mervärdesskatt: ingen omsättning i Sverige"; refusals are 400 INVOICE_VAT_TREATMENT_OUTSIDE_SCOPE_LINE (details.rows) and _DELIVERY_COUNTRY_MISMATCH. The Dröjsmålsränta page in the app makes such drafts from GET /invoices/late-payment-interest and marks the charged invoices; a draft made here does not.
@@ -466,7 +532,10 @@ Request body:
   payment_link_url?: string | "",
   payment_link_auto?: boolean,
   qr_mode?: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
+  invoice_design_id?: string | "" | null,
   deduction_personnummer?: string,
+  deduction_buyers?: { id?: string, name?: string, personnummer?: string, share_percent?: number | null }[],
+  deduction_amount?: number | null,
   deduction_housing_designation?: string,
   deduction_apartment_number?: string,
   deduction_brf_org_number?: string | "",
@@ -529,6 +598,7 @@ Response `200`:
     amount_to_pay: number,
     ore_rounding_amount: number,
     remaining_amount: number,
+    deduction_buyers?: { id: string, name: string, personnummer_last4: string, share_percent: number | null, amount: number | null }[],
     created_at: string
   },
   meta: {
@@ -583,7 +653,7 @@ Returns the full invoice record with the customer embedded. Pass ?expand=items f
 **Pitfalls:**
 - Returns 404 if the invoice does not belong to the company in the URL: does not leak existence across companies.
 - paid_at and remaining_amount can lag behind the latest payment by a few seconds during high-volume reconciliation.
-- total is the exact invoice total the books carry; amount_to_pay is what the invoice asks the customer for: total after öresavrundning (ore_rounding_amount), minus any ROT/RUT deduction. Reconcile payments against amount_to_pay. A credit note carries the credited invoice's rounding choice, so a whole credit has the same ore_rounding_amount with the opposite sign. An issued invoice keeps the rounding it was issued with: a later change of the company setting changes neither field.
+- total is the exact invoice total the books carry; amount_to_pay is what the invoice asks the customer for: total after öresavrundning (ore_rounding_amount), minus any ROT/RUT deduction. Reconcile payments against amount_to_pay. A credit note carries the credited invoice's rounding choice, so a whole credit of an unpaid invoice has the same ore_rounding_amount with the opposite sign; one of a paid invoice gives back what was paid, stated in credited_ore_rounding (null there: the same rounding as the invoice). An issued invoice keeps the rounding it was issued with: a later change of the company setting changes neither field.
 - payment_reference is the reference the invoice asks the payer to quote, the one its PDF prints; payment_reference_type says how it is built. ocr: the digits of invoice_number followed by a Luhn (10-modulen) check digit, 2 to 25 digits (invoice 2026-0042 gives 202600425). When the company setting invoice_ocr_length_digit is true, Bankgirot's length digit stands before the check digit (202600425 becomes 2026004206), for a bankgiro whose OCR control also checks the length; without it the reference fits a control of the check digit alone. invoice_number: the invoice number as it is, written as the message of the payment. An invoice carries ocr when it is printed in Swedish with a bankgiro or plusgiro and the company has not turned the OCR reference off, otherwise invoice_number; the value follows those settings, as the PDF does. Both are null when the document asks for no payment under a reference: no number yet (a draft), a credit note, a quote, a proforma, a delivery note, an invoice debited by Autogiro. An incoming payment is matched under either form.
 - reminder_level, reminder_sent_at and reminder_count are the payment reminders Accounted emailed for the invoice: the latest one's level (1 to 3) and time, and how many were sent. Level and time are null and the count 0 when none was sent; a paid invoice keeps the ones it got. These reminders add no fee and no interest, so amount_to_pay and remaining_amount are the same with or without them. Sent means the mail was handed over, not that it was read, and a reminder sent by a collections provider is not counted. A new reminder does not move updated_at: read these fields again instead of waiting for the invoice to show under ?updated_since.
 
@@ -617,14 +687,19 @@ Response `200`:
     amount_to_pay: number,
     ore_rounding_amount: number,
     ore_rounding?: boolean | null,
+    credited_ore_rounding?: number | null,
     remaining_amount: number,
     payment_reference?: string | null,
     payment_reference_type?: "ocr" | "invoice_number" | null,
     reminder_level?: number | null,
     reminder_sent_at?: string | null,
     reminder_count?: number,
+    deduction_buyers?: { id: string, name: string, personnummer_last4: string, share_percent: number | null, amount: number | null }[],
     paid_at: string | null,
-    created_at: string
+    created_at: string,
+    customer: { id: string, name: string, customer_type: string, email: string | null, phone: string | null, address_line1: string | null, address_line2: string | null, postal_code: string | null, city: string | null, address_state: string | null, country: string | null, org_number: string | null, vat_number: string | null, vat_number_validated: boolean, default_payment_terms: number | null, notes: string | null, archived_at: string | null, created_at: string, updated_at: string } | null,
+    items?: { id: string, sort_order: number | null, line_type: string, description: string, quantity: number | null, unit: string | null, unit_price: number | null, discount_percent: number, amount_only: boolean, line_total: number | null, vat_rate: number, vat_amount: number, article_id: string | null, article_number: string | null, revenue_account: string | null, vat_account: string | null, deduction_type: string | null, deduction_amount: number, labor_hours: number | null, work_type: string | null, housing_designation: string | null, apartment_number: string | null, brf_org_number: string | null, accrual_period_start: string | null, accrual_period_end: string | null, accrual_balance_account: string | null, dimensions: Record<string, string>, sales_order_item_id: string | null, created_at: string }[],
+    payments?: { id: string, payment_date: string, amount: number, currency: string | null, exchange_rate: number | null, exchange_rate_difference: number | null, journal_entry_id: string | null, transaction_id: string | null, notes: string | null, created_at: string }[]
   },
   meta: {
     request_id: string,
@@ -676,9 +751,9 @@ Example response `200`:
 ### `PATCH /api/v1/companies/{companyId}/invoices/{id}`
 
 **Update a draft invoice (metadata fields, optionally replacing line items).**
-`scope:invoices:draft · risk:low · idempotent · dry-run · reversible`
+`scope:invoices:draft|invoices:write · risk:low · idempotent · dry-run · reversible`
 
-Partial update for invoices in draft status. Allowed fields: invoice_date, due_date, delivery_date, your_reference, our_reference, notes, default_dimensions (project/cost-centre tags, e.g. {"6":"P001"}; replaces the whole bag), vat_treatment + delivery_country (the per-invoice VAT treatment) and vat_registration_id (a VAT registration in another country), same rules as POST /invoices, and an optional items array. When items is present, it fully REPLACES the draft's line items and subtotal / VAT / total are recomputed against the invoice's existing customer (same validation as POST /invoices); when omitted, items and totals are unchanged. customer_id, currency, and document_type are immutable: replace those by deleting the draft and recreating it. Returns 409 INVOICE_UPDATE_NOT_DRAFT if the invoice is no longer in draft status. Idempotent and dry-runnable.
+Partial update for invoices in draft status. Allowed fields: invoice_date, due_date, delivery_date, your_reference, our_reference, notes, default_dimensions (project/cost-centre tags, e.g. {"6":"P001"}; replaces the whole bag), vat_treatment + delivery_country (the per-invoice VAT treatment) and vat_registration_id (a VAT registration in another country), same rules as POST /invoices, deduction_amount (a lower ROT or RUT than the lines give), and an optional items array. When items is present, it fully REPLACES the draft's line items and subtotal / VAT / total are recomputed against the invoice's existing customer (same validation as POST /invoices); when omitted, items and totals are unchanged, but a draft in a foreign currency gets its exchange rate and *_sek amounts read again for its date. customer_id, currency, and document_type are immutable: replace those by deleting the draft and recreating it. Returns 409 INVOICE_UPDATE_NOT_DRAFT if the invoice is no longer in draft status. Idempotent and dry-runnable.
 
 **Use when:** You need to correct a typo, push the due date, update a customer reference, or rewrite the line items on a draft you have not sent yet. The invoice number stays null until the first :send action.
 **Do not use for:** Updating a sent / paid / credited invoice (those are immutable per ML 17 kap; issue a credit note via POST /:id:credit in PR-B-2b). Changing currency or customer: drafts are cheap to delete and recreate.
@@ -689,6 +764,7 @@ Partial update for invoices in draft status. Allowed fields: invoice_date, due_d
 - items is a FULL REPLACE (no per-line merge): send the complete new line set, minimum one item. Omitting items keeps the current lines untouched. VAT rates are re-validated against the customer type and totals are recomputed server-side.
 - items are always built against the invoice's EXISTING customer: customer_id cannot change on PATCH.
 - ROT/RUT lines (sent in items, or the draft's own lines rebuilt by a vat_treatment change) keep the personnummer stored on the draft. A draft without one takes the personnummer on the customer card when the customer is an individual and the card holds a valid one, as on POST /invoices; otherwise the update returns 400 INVOICE_CREATE_ROT_RUT_VALIDATION.
+- deduction_amount sets a lower ROT or RUT than the lines give, as on POST /invoices, with or without items; null goes back to the full deduction. Omitting it keeps the lower amount the draft has, also when items are replaced. New lines that give less than that amount return 400 INVOICE_CREATE_ROT_RUT_VALIDATION: send deduction_amount with them.
 - vat_treatment and delivery_country are a pair: sending either replaces both (null clears), omitting both keeps the draft's. Changing them re-decides the VAT of the lines even without items: the current lines are rebuilt, so a draft whose lines carry 25 % cannot become an export of goods until its lines are 0 % (send items with vat_rate 0 or omitted). A draft that states its own treatment keeps it across edits that do not mention it, and falls back to the customer's treatment (the statement cleared) if a later customer change no longer supports it.
 - vat_registration_id stands on its own: a new vat_treatment keeps the draft's registration. Another registration, or null (back to the Swedish number), drops a vat_treatment and delivery_country that are not sent again, because they mean another sale there: send vat_treatment with a new registration. Send items too: the rates on the current lines belong to the number they were written under, so a change without items returns 400 VALIDATION_ERROR (details.field items). Each line gets the new registration's accounts.
 - default_dimensions replaces the entire bag (no per-key merge): read the current value first if you want to add a tag. Send {} to clear all tags. Codes are validated against the dimension registry at :send, not at PATCH time.
@@ -705,10 +781,10 @@ Request body:
 {
   invoice_date?: string,
   due_date?: string,
-  delivery_date?: string | unknown,
-  your_reference?: string | unknown,
-  our_reference?: string | unknown,
-  notes?: string | unknown,
+  delivery_date?: string | null,
+  your_reference?: string | null,
+  our_reference?: string | null,
+  notes?: string | null,
   delivery_address?: {
     name?: string | null,
     address_line1?: string | null,
@@ -718,11 +794,13 @@ Request body:
     country?: string | "" | null
   } | null,
   default_dimensions?: Record<string, string>,
-  payment_cash_account_id?: string | unknown,
+  payment_cash_account_id?: string | null,
   qr_mode?: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
+  invoice_design_id?: string | "" | null,
   vat_treatment?: "standard" | "export" | "reverse_charge" | "reverse_charge_domestic" | "outside_scope" | null,
   delivery_country?: string | null,
   vat_registration_id?: string | null,
+  deduction_amount?: number | null,
   items?: { line_type?: "product" | "text", description: string, quantity: number, unit: string, unit_price: number, discount_percent?: number | null, amount_only?: boolean, vat_rate?: number, article_id?: string | null, revenue_account?: string | null, sales_order_item_id?: string | null, deduction_type?: "rot" | "rut" | "gron_teknik" | null, labor_hours?: number | null, work_type?: string | null, housing_designation?: string | null, apartment_number?: string | null, brf_org_number?: string | "" | null, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
 }
 ```
@@ -759,12 +837,14 @@ Response `200`:
     amount_to_pay: number,
     ore_rounding_amount: number,
     ore_rounding?: boolean | null,
+    credited_ore_rounding?: number | null,
     remaining_amount: number,
     payment_reference?: string | null,
     payment_reference_type?: "ocr" | "invoice_number" | null,
     reminder_level?: number | null,
     reminder_sent_at?: string | null,
     reminder_count?: number,
+    deduction_buyers?: { id: string, name: string, personnummer_last4: string, share_percent: number | null, amount: number | null }[],
     paid_at: string | null,
     created_at: string
   },
@@ -916,7 +996,7 @@ Example response `200`:
 ### `POST /api/v1/companies/{companyId}/invoices/{id}/attachments`
 
 **Attach archived documents to a draft customer invoice, to be emailed with it after its PDF.**
-`scope:invoices:draft · risk:low · idempotent · dry-run · reversible`
+`scope:invoices:draft|invoices:write · risk:low · idempotent · dry-run · reversible`
 
 Attaches each document in the order given; a document already attached stays once, so a repeat is harmless. Sends nothing: the invoice stays a draft to be checked and sent later. Answers the invoice's whole attachment list. Only a draft that has never been emailed takes changes: on any other invoice the call is 409 INVOICE_ATTACHMENTS_FIXED and nothing changes. Dry-runnable.
 
@@ -994,7 +1074,7 @@ Example response `200`:
 ### `DELETE /api/v1/companies/{companyId}/invoices/{id}/attachments/{documentId}`
 
 **Take one attached file off a draft customer invoice before it is sent.**
-`scope:invoices:draft · risk:low · idempotent · dry-run · reversible`
+`scope:invoices:draft|invoices:write · risk:low · idempotent · dry-run · reversible`
 
 Removes only the attachment: the document stays in the archive like any other upload. Only a draft that has never been emailed takes changes: on any other invoice the call is 409 INVOICE_ATTACHMENTS_FIXED and nothing changes. Dry-runnable.
 
@@ -1290,7 +1370,6 @@ Request body:
 Example request:
 ```json
 {
-  "invoice_id": "7d1e…",
   "expected_remaining": 12500,
   "start_step": "collection"
 }
@@ -1374,7 +1453,6 @@ Request body:
 Example request:
 ```json
 {
-  "invoice_id": "7d1e…",
   "action": "pause",
   "until": "2026-11-01"
 }
@@ -1421,7 +1499,7 @@ Example response `200`:
 **Issue a credit note (kreditfaktura) against an invoice.**
 `scope:invoices:write · risk:high · idempotent · dry-run`
 
-Creates and issues a credit note referencing the original invoice. The credit note mirrors the original line for line with reversed-sign amounts (the same VAT, revenue accounts, ROT/RUT and periodisering fields, and payee) and gets invoice_number=KR-<original> (a self-billed original: KR-<its external number>). Posts a reversing journal entry (Debit revenue + Debit output VAT / Credit AR 1510; on ROT/RUT Credit 1513 for Skatteverket's share and 1510 for the customer's; Debit 29xx where revenue is still deferred, and the accrual schedule stops) whenever the original sale reached the ledger: always under faktureringsmetoden, and under kontantmetoden once the original was paid or otherwise booked (status paid, a linked verifikat, a payment date, or a non-zero paid amount). Only a kontantmetod invoice carrying none of those signals is credited without an entry, because nothing has been recognised yet. Under deferred booking (defer_invoice_booking) an original that was never booked is booked first on its own invoice date, exactly as POST /invoices/{id}/book does (original_journal_entry_id), then credited; when that booking is refused the credit is refused before anything is written (400 INVOICE_CREDIT_ORIGINAL_PERIOD_LOCKED or INVOICE_CREDIT_ORIGINAL_BOOK_FAILED). The original transitions to status=credited once the entry exists. Partial credit: send lines=[{line_id, quantity}] (line_id is a row id of the original: items[].id from GET /invoices/{id}?expand=items) to credit only those rows for those quantities. Each credited row keeps the original row's price, discount, VAT rate and revenue account; its net and VAT are computed for the credited quantity by the same rules as any invoice row, and a quantity that takes all that is left of a row credits exactly what is left of it. The credit note is numbered KR-<original>-<n> (n counts the original's credit notes) and books its own reversing entry from its own rows. The original keeps its payment status and its remaining_amount drops to total - paid - every issued credit note (a draft does not count); payments and matching then take that open amount. The credit that makes the credit notes cover the whole total moves the original to status=credited. A quantity above what earlier credits left of a row returns 400 INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING; a full credit (no lines) of a partly credited invoice returns 400 INVOICE_CREDIT_PARTIALLY_CREDITED. This first version refuses partial credit (400 INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED, details.reason) of a foreign-currency invoice (foreign_currency), a ROT/RUT invoice (rot_rut), one with periodisering (accrual), an unpaid invoice under kontantmetoden (cash_method_unpaid), one whose issue entry booked an öresavrundning (ore_rounding_booked), one whose rows do not add up to its totals (lines_not_header), one with a negative row such as a rabatt (negative_rows) and one already carrying a full or unlinked credit note (unlinked_credit_note): credit those in full. A retry of a partial credit whose issue stopped (500 INVOICE_CREDIT_ISSUE_INCOMPLETE or INVOICE_CREDIT_REPAIR_REQUIRED) with the same lines finishes that same credit note; any other partial credit of the invoice meanwhile returns 409 INVOICE_CREDIT_PARTIAL_UNFINISHED naming it. Two partial credits of the same rows at the same moment cannot both be kept: the one that no longer fits returns 409 INVOICE_CREDIT_PARTIAL_CONCURRENT and keeps nothing. The credit note keeps the credited invoice's öresavrundning choice (ore_rounding), so its amount_to_pay and ore_rounding_amount mirror the original's with the opposite sign whatever the company setting is today. The credit note is dated today (Europe/Stockholm). When the credit posts a reversing entry, that date is checked before anything is written: a locked or closed period returns 400 INVOICE_CREDIT_PERIOD_LOCKED, and a day no fiscal year covers 400 INVOICE_BOOK_NO_FISCAL_PERIOD (details.invoiceDate), as POST /invoices/{id}/book answers that date: create the fiscal year (POST /fiscal-periods) and send the request again with a new Idempotency-Key. A credit without an entry (an unpaid kontantmetod original) needs no open period. Idempotent and dry-runnable. Emits credit_note.created. It delivers nothing and records no delivery: every response carries warning CREDIT_NOTE_NOT_DELIVERED, so fetch GET /invoices/{id}/pdf and send it to the customer yourself. When a ROT, RUT or grön teknik begäran om utbetalning carries the invoice, a second warning (Swedish message) says what the credit means there: ROT_RUT_PAYOUT_DECIDED (Skatteverket decided a payout on it: an amount paid back to the buyer must be reported to Skatteverket without delay, lag 2009:194 13 § and for grön teknik lag 2020:1066 12 §, in the same year most simply with form SKV 4533), ROT_RUT_PAYOUT_SUBMITTED (the begäran is marked as uploaded but not decided: Skatteverket takes corrections through Ställ en fråga eller lämna ett svar) or ROT_RUT_PAYOUT_NOT_UPLOADED (its file is not marked as uploaded: the begäran can be cancelled before it is).
+Creates and issues a credit note referencing the original invoice. The credit note mirrors the original line for line with reversed-sign amounts (the same VAT, revenue accounts, ROT/RUT and periodisering fields, and payee) and gets invoice_number=KR-<original> (a self-billed original: KR-<its external number>). Posts a reversing journal entry (Debit revenue + Debit output VAT / Credit AR 1510; on ROT/RUT Credit 1513 for Skatteverket's share and 1510 for the customer's; Debit 29xx where revenue is still deferred, and the accrual schedule stops) whenever the original sale reached the ledger: always under faktureringsmetoden, and under kontantmetoden once the original was paid or otherwise booked (status paid, a linked verifikat, a payment date, or a non-zero paid amount). Only a kontantmetod invoice carrying none of those signals is credited without an entry, because nothing has been recognised yet. Under deferred booking (defer_invoice_booking) an original that was never booked is booked first on its own invoice date, exactly as POST /invoices/{id}/book does (original_journal_entry_id), then credited; when that booking is refused the credit is refused before anything is written (400 INVOICE_CREDIT_ORIGINAL_PERIOD_LOCKED or INVOICE_CREDIT_ORIGINAL_BOOK_FAILED). The original transitions to status=credited once the entry exists. Partial credit: send lines=[{line_id, quantity}] (line_id is a row id of the original: items[].id from GET /invoices/{id}?expand=items) to credit only those rows for those quantities. Each credited row keeps the original row's price, discount, VAT rate and revenue account; its net and VAT are computed for the credited quantity by the same rules as any invoice row, and a quantity that takes all that is left of a row credits exactly what is left of it. The credit note is numbered KR-<original>-<n> (n counts the original's credit notes) and books its own reversing entry from its own rows. The original keeps its payment status and its remaining_amount drops to total - paid - every issued credit note (a draft does not count); payments and matching then take that open amount. The credit that makes the credit notes cover the whole total moves the original to status=credited. A quantity above what earlier credits left of a row returns 400 INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING; a full credit (no lines) of a partly credited invoice returns 400 INVOICE_CREDIT_PARTIALLY_CREDITED. This first version refuses partial credit (400 INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED, details.reason) of a foreign-currency invoice (foreign_currency), a ROT/RUT invoice (rot_rut), one with periodisering (accrual), an unpaid invoice under kontantmetoden (cash_method_unpaid), one whose rows do not add up to its totals (lines_not_header), one with a negative row such as a rabatt (negative_rows) and one already carrying a full or unlinked credit note (unlinked_credit_note): credit those in full. A retry of a partial credit whose issue stopped (500 INVOICE_CREDIT_ISSUE_INCOMPLETE or INVOICE_CREDIT_REPAIR_REQUIRED) with the same lines finishes that same credit note; any other partial credit of the invoice meanwhile returns 409 INVOICE_CREDIT_PARTIAL_UNFINISHED naming it. Two partial credits of the same rows at the same moment cannot both be kept: the one that no longer fits returns 409 INVOICE_CREDIT_PARTIAL_CONCURRENT and keeps nothing. The credit note keeps the credited invoice's öresavrundning choice (ore_rounding), so its amount_to_pay and ore_rounding_amount mirror the original's with the opposite sign whatever the company setting is today. A paid SEK invoice without a ROT/RUT deduction is credited with what was paid instead: 999.75 that asked for 1000 gives amount_to_pay -1000 when 1000 was paid and -999.75 when 999.75 was (credited_ore_rounding -0.25 and 0). When the payment does not settle it (credited_ore_rounding null), the original's amount_to_pay is mirrored. The credit note is dated today (Europe/Stockholm). When the credit posts a reversing entry, that date is checked before anything is written: a locked or closed period returns 400 INVOICE_CREDIT_PERIOD_LOCKED, and a day no fiscal year covers 400 INVOICE_BOOK_NO_FISCAL_PERIOD (details.invoiceDate), as POST /invoices/{id}/book answers that date: create the fiscal year (POST /fiscal-periods) and send the request again with a new Idempotency-Key. A credit without an entry (an unpaid kontantmetod original) needs no open period. Idempotent and dry-runnable. Emits credit_note.created. It delivers nothing and records no delivery: every response carries warning CREDIT_NOTE_NOT_DELIVERED, so fetch GET /invoices/{id}/pdf and send it to the customer yourself. When a ROT, RUT or grön teknik begäran om utbetalning carries the invoice, a second warning (Swedish message) says what the credit means there: ROT_RUT_PAYOUT_DECIDED (Skatteverket decided a payout on it: an amount paid back to the buyer must be reported to Skatteverket without delay, lag 2009:194 13 § and for grön teknik lag 2020:1066 12 §, in the same year most simply with form SKV 4533), ROT_RUT_PAYOUT_SUBMITTED (the begäran is marked as uploaded but not decided: Skatteverket takes corrections through Ställ en fråga eller lämna ett svar) or ROT_RUT_PAYOUT_NOT_UPLOADED (its file is not marked as uploaded: the begäran can be cancelled before it is).
 
 **Use when:** You need to legally cancel an issued invoice (ML 17 kap 22-23§). The original invoice cannot be edited once issued: credit it and reissue corrected.
 **Do not use for:** Cancelling a draft (DELETE the draft instead). Crediting an amount that is not a row of the invoice (a discount after the fact): not supported yet. Refunding a payment without crediting a sale (book the refund via the journal-entries API).
@@ -1431,7 +1509,7 @@ Creates and issues a credit note referencing the original invoice. The credit no
 - The original invoice must be in sent / paid / overdue status. Drafts, cancelled invoices, and already-credited invoices are rejected with specific error codes. A credit note cannot itself be credited (400 INVOICE_CREDIT_NOT_INVOICE).
 - Fails closed: when the reversing entry cannot be posted the request fails (500 INVOICE_CREDIT_ISSUE_INCOMPLETE with details.failure_steps), the credit note stays a draft and the original is untouched; retry once the cause is fixed and the same credit note is issued. A retry checks a draft kept from an earlier day on its own date first (400 INVOICE_CREDIT_PERIOD_LOCKED or INVOICE_BOOK_NO_FISCAL_PERIOD). When the entry itself finds no open fiscal year on the credit note's date (the year closed or missing after that check, or a retry of a partial credit made the same day), the answer is 400 INVOICE_BOOK_NO_FISCAL_PERIOD, or PERIOD_LOCKED for a closed year, once the credit note is a draft again; a credit note that could not be put back to draft answers 500 INVOICE_CREDIT_ISSUE_INCOMPLETE as above. 500 INVOICE_CREDIT_REPAIR_REQUIRED means the entry posted but a later step did not finish: retrying completes it.
 - Without lines the credit-note items mirror the original's lines with negated values. With lines, only those rows are credited, for the quantities given; read the row ids from GET /invoices/{id}?expand=items (items[].id). A partial credit leaves the original in its payment status with a lower remaining_amount, and only the credit that covers the rest moves it to credited.
-- A partial credit note has ore_rounding=false: it prints and books its exact amounts.
+- A partial credit note has ore_rounding=false: it prints and books its exact amounts, and its VAT is that of the credited rows. The öresavrundning of the invoice stays with what is left of it: with 299.93 of 999.75 invoiced as 1000 credited, remaining_amount is 699.82 and 1510 carries 700.07, and a payment of 699.82 clears both, with 0.25 on 3740. When the rest is credited instead, the partial credit that credits the last of the invoice (less than 1 krona is left) takes back the öre a payment has not, as a row of its own on 3740 without VAT (credited_ore_rounding, ore_rounding_amount): total -699.82, amount_to_pay -700.07.
 - Under kontantmetoden a journal entry is posted only when the original carries a booking signal (status paid, a linked verifikat, a payment date, or a non-zero paid amount): crediting an invoice with none of those creates the row without an entry (the deferral is correct, not a failure). Use the dry run to read `would_create_journal_entry` before committing.
 
 | Parameter | In | Type | Required | Notes |
@@ -1465,6 +1543,7 @@ Response `200`:
     amount_to_pay: number,
     ore_rounding_amount: number,
     ore_rounding: boolean | null,
+    credited_ore_rounding?: number | null,
     journal_entry_id: string | null,
     original_journal_entry_id?: string,
     warnings?: { code: string, message: string }[]
@@ -1612,6 +1691,7 @@ Marks a sent / overdue / partially_paid invoice as paid (or partially_paid). Boo
 - For foreign-currency invoices, supply `exchange_rate_difference` (SEK delta vs the invoice's booked rate) to book the FX adjustment correctly: the bank takes that figure plus the delta, 1510 clears what it carries and the gap lands on 3960/7960. Omitting it on a non-SEK invoice books the bank at what 1510 carries, with no FX gain/loss.
 - Custom `lines` are journal lines and therefore SEK, while `total` / `paid_amount` / `remaining_amount` are stored in the invoice currency. A line total equal to what 1510 carries pays the whole remainder, any other its share of that (at `invoice.exchange_rate` when the ledger cannot say); a non-SEK invoice with no exchange_rate on file returns 400 MATCH_INVOICE_BOOKING_RATE_MISSING rather than silently treating the SEK amount as invoice currency. When a SEK invoice's own verifikat booked its öresavrundning, lines that settle it in full credit 1510 what it carries for it: lines that would leave öre on 1510 return 400 INVOICE_PAID_ORE_LEFT with details.carried, the figure to credit.
 - Cash basis (kontantmetoden) recognizes revenue HERE, not at :mark-sent. The dashboard tracks this via company_settings.accounting_method.
+- Without custom `lines` the bank account takes the "Att betala" the invoice prints: a SEK total with öre is rounded to whole kronor and 3740 takes the öre (687.50 is booked as 688), unless öresavrundning is off (`ore_rounding` on the invoice, else the company setting), account 3740 is inactive or rounding would leave nothing to pay (0.40). An invoice whose own verifikat booked the rounding is paid at what 1510 carries for it. Any other is rounded only when Accounted has it on record as sent (from there, or marked as sent there, since 2026-07-24): one brought over from another system or registered from the books is booked at its exact total, as is a self-billed invoice. What is left of an invoice that is part-paid or credited in part is not rounded anew: 1510 is credited with what it still carries for the invoice, and of one credited in part the bank account takes `remaining_amount`, the öre between them on 3740. When another amount arrived, send it as `lines`, or match the bank transaction.
 - Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): an invoice sent without its verifikat is booked first by the :book step (Debit 1510 / Credit revenue + output VAT, dated on the invoice date), then the payment clears that 1510. sale_journal_entry_id in the response names it, and the dry run returns it as sale_entry. When the book step refuses (invoice date in a locked period PERIOD_LOCKED, no fiscal year INVOICE_BOOK_NO_FISCAL_PERIOD, a partially paid invoice INVOICE_BOOK_INVALID_STATUS), or the payment date is locked (PERIOD_LOCKED with details.payment_date), the payment is refused with that code, details.sale_first is true, and nothing is booked.
 - Credit notes: the refund is recorded for an issued SEK credit note with its verifikat and no ROT/RUT, up to what the customer has tillgodo (409 CREDIT_NOTE_REFUND_UNSUPPORTED or CREDIT_NOTE_REFUND_NOTHING_OWED otherwise). Custom `lines` must debit 1510 only. When the credit note's verifikat booked its öresavrundning, the refund that settles it pays back what 1510 carries for it, so refunded_amount can differ from the total by the öre; custom `lines` that would leave öre on 1510 return 400 CREDIT_NOTE_REFUND_ORE_LEFT with details.owed, the figure to send. 409 CREDIT_NOTE_REFUND_LIKELY_BOOKED when a manual verifikat already debits 1510 with the amount; `force: true` (fresh Idempotency-Key) books it anyway.
 - 409 VOUCHER_POSTED_NOT_LINKED: the books already hold a payment or refund verifikat for the document that it does not name (details.journal_entry_id, details.voucher). Nothing more is booked, under dry-run and with `force: true` too: link or reverse that verifikat first.
@@ -1711,9 +1791,10 @@ Marks a draft invoice as sent: for invoices delivered outside Accounted (an exte
 - A delivery note (document_type=delivery_note) keeps its own D-series number: mark-sent books nothing and takes no F-number. It is never emailed, so this is its only way to sent.
 - A momsfri sale (a company outside the VAT register, vat_treatment=exempt, vat_amount=0) states no moms_ruta. Any other invoice without one, an imported draft, returns 400 VALIDATION_ERROR (details.field moms_ruta): send its items again with PATCH /invoices/{id}, or re-create it.
 - A faktura states the seller's and the buyer's name and address (ML 17 kap 24 §) on a sale to a business or another legal person, and to a private person only for construction work (a ROT or grön teknik line). A domestic sale without VAT from a VAT-registered company is an exempt supply that needs no invoice (ML 17 kap 12 §) and is not asked either. A förenklad faktura may leave them out (ML 17 kap 26-28 §§): at most 4 000 kr including VAT, or any amount from a seller outside the VAT register, but never where the buyer in another EU country pays the VAT (reverse charge, or an EU business buying from a seller outside the VAT register). Otherwise a missing company name or address (company settings) returns 400 INVOICE_SEND_SELLER_ADDRESS_MISSING and a missing customer name or address (a street plus a postal code or town, or a postal code and town) 400 INVOICE_SEND_BUYER_ADDRESS_MISSING, both before a number is allocated. A förenklad faktura without them is issued with warning SELLER_ADDRESS_MISSING or BUYER_ADDRESS_MISSING, but it must still identify the seller (its name, organisationsnummer or VAT number): without any of them it returns 400 INVOICE_SEND_SELLER_ADDRESS_MISSING.
+- An invoice in a foreign currency states its Swedish VAT in SEK too (ML 17 kap 29 §). A draft that holds no exchange rate and none can be read returns 503 INVOICE_SEND_RATE_MISSING before a number is allocated, and stays a draft. When Riksbanken does not answer, retry shortly. A delivery or invoice date more than seven days ahead has no rate until at most seven days remain: wait, or change the date.
 - Idempotency-Key is mandatory. A retried mark-sent with the same key replays the cached response.
 - Fails closed: when the invoice's verifikat cannot be posted (no open or a locked period, a required dimension, an account outside the chart) the invoice stays a draft, keeps any number already allocated, and the request fails with the engine's code or 500 INVOICE_MARK_SENT_BOOK_FAILED (details.reason in Swedish). Two exceptions: 409 INVOICE_MARK_SENT_BOOKING_UNREAD, the booking failed and the books could not be read, so the invoice stays sent; book it with POST /invoices/{id}/book, which links the verifikat if it was posted (a paid_at_issue one with :mark-paid). And 409 VOUCHER_POSTED_NOT_LINKED, the books already hold a verifikat for it that the invoice does not name (details.journal_entry_id): nothing more is booked, the dry run answers it too, link or reverse that verifikat first. An invoice date in the fiscal year right after the latest one, at most three months ahead, creates that year with the booking, unless the latest is the company's first, is shorter than twelve months and can be extended. Any other date that no fiscal year covers is 400 INVOICE_BOOK_NO_FISCAL_PERIOD (details.invoiceDate): create the fiscal year (POST /fiscal-periods), extend the first one (PATCH /fiscal-periods/{id}) or change the invoice date. A date in a closed year is PERIOD_LOCKED (details.reason period_is_closed, details.invoice_date). Fix the cause and retry with a new Idempotency-Key (a 4xx is cached under the old one).
-- paid_at_issue is only for a plain faktura: a proforma or quote (details.reason not_invoice), a självfaktura (self_billed) or an invoice with periodised lines (periodisering) returns 400 INVOICE_PAID_AT_ISSUE_NOT_ALLOWED before anything changes; issue it without paid_at_issue and record the payment with :mark-paid. account_number must be a 19xx account, 1686, or an account a webshop store books a payment method to (400 INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED otherwise, details.provider_accounts lists the store accounts), and exist in the chart. It always settles the full amount on the invoice date: for a partial or later payment, issue without it and use :mark-paid.
+- paid_at_issue is only for a plain faktura: a proforma or quote (details.reason not_invoice), a självfaktura (self_billed) or an invoice with periodised lines (periodisering) returns 400 INVOICE_PAID_AT_ISSUE_NOT_ALLOWED before anything changes; issue it without paid_at_issue and record the payment with :mark-paid. account_number must be a 19xx account, 1686, or an account a webshop store books a payment method to (400 INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED otherwise, details.provider_accounts lists the store accounts), and exist in the chart. It always settles the invoice in full on the invoice date, at the "Att betala" it prints, öresavrundning on 3740 included. The exact total is booked when account 3740 is inactive, though the invoice then still prints whole kronor, and when rounding would leave nothing to pay (0.40). For a partial or later payment, issue without it and use :mark-paid.
 - A key whose membership in the company has the Invoicing role (invoicer) cannot issue an invoice paid: paid_at_issue returns 403 FORBIDDEN (details.code INVOICER_PAID_AT_ISSUE_NOT_ALLOWED) before the invoice is read, as in the dashboard. Issue it without paid_at_issue.
 
 | Parameter | In | Type | Required | Notes |
@@ -2081,7 +2162,9 @@ The full send pipeline: preflight PDF render → allocate F-series number atomic
 - Idempotency-Key is mandatory.
 - Email service must be configured: without RESEND_API_KEY + RESEND_FROM_EMAIL (or an SMTP relay via EMAIL_PROVIDER=smtp) the endpoint returns 503 INVOICE_SEND_EMAIL_NOT_CONFIGURED.
 - Customer must have an email address. 400 INVOICE_SEND_NO_CUSTOMER_EMAIL otherwise.
+- warnings holds RECIPIENT_DOMAIN_NO_MAIL when the domain of the customer or of a CC address receives no email by DNS, a mistyped one for example. The invoice was sent anyway: check the address. The dry run says it before the send. A DNS lookup that is slow or fails adds nothing.
 - A faktura states the seller's and the buyer's name and address (ML 17 kap 24 §): 400 INVOICE_SEND_SELLER_ADDRESS_MISSING or INVOICE_SEND_BUYER_ADDRESS_MISSING before a number is allocated, on the same rule as :mark-sent. A förenklad faktura (at most 4 000 kr including VAT, or any amount from a seller outside the VAT register; never where the buyer in another EU country pays the VAT) may leave them out and is sent with warning SELLER_ADDRESS_MISSING or BUYER_ADDRESS_MISSING, but it must still identify the seller (name, organisationsnummer or VAT number), or it is refused with INVOICE_SEND_SELLER_ADDRESS_MISSING. An invoice to a private person needs neither unless it is construction work (a ROT or grön teknik line), and neither does a domestic sale without VAT from a VAT-registered company (an exempt supply, ML 17 kap 12 §).
+- An invoice in a foreign currency states its Swedish VAT in SEK too (ML 17 kap 29 §). A draft that holds no exchange rate and none can be read returns 503 INVOICE_SEND_RATE_MISSING before a number is allocated, and stays a draft. When Riksbanken does not answer, retry shortly. A delivery or invoice date more than seven days ahead has no rate until at most seven days remain: wait, or change the date.
 - An invoice without a customer (customer_id null, e.g. its customer was deleted) is refused with 409 INVOICE_CUSTOMER_MISSING before anything changes. Set customer_id on the draft or delete it.
 - A draft that is changed while it is being issued is refused with 409 INVOICE_CHANGED_DURING_ISSUE: nothing is booked or sent and it stays a draft. Read it again, then retry with a new Idempotency-Key. A PATCH in that moment of nothing but the references, notes, delivery_address or qr_mode is not refused.
 - A cancelled invoice is rejected (400 INVOICE_SEND_CANCELLED): its F-series number is preserved for compliance but the document is not a valid faktura.
@@ -2280,6 +2363,7 @@ Emails the customer the paid copy of the invoice (stamped BETALD, nothing left t
 - Idempotency-Key is mandatory; each new key sends one more email.
 - A failed send says whether the email may have gone out: 502 INVOICE_SEND_PROVIDER_FAILED is a refusal (nothing was sent, safe to retry); 502 INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED is a send with no clear answer from the provider, so the customer may already have it: check with them before sending again.
 - The customer needs an email address (400 INVOICE_SEND_NO_CUSTOMER_EMAIL), and the email service must be configured (503 INVOICE_SEND_EMAIL_NOT_CONFIGURED).
+- warnings holds RECIPIENT_DOMAIN_NO_MAIL when the domain of the customer or of a CC address receives no email by DNS, a mistyped one for example. The confirmation was sent anyway: check the address. A DNS lookup that is slow or fails adds nothing.
 - There are no per-request recipients: the customer, plus the CC and BCC configured on the company and the customer card. Addresses an earlier send added with additional_cc or additional_bcc do not get the confirmation.
 - Refused with 403 from the sandbox company (INVOICE_PAYMENT_CONFIRMATION_SANDBOX). Without a subscription a company sends 25 emails a month, every kind together (invoices, credit notes, copies, reminders, payment confirmations, payslips): past that it is refused, dry run too (409 EMAIL_FREE_LIMIT_REACHED, details.left).
 
@@ -2297,7 +2381,8 @@ Response `200`:
     invoice_number: string | null,
     sent_to: string,
     message_id: string | null,
-    recipient_counts: { to: number, cc: number }
+    recipient_counts: { to: number, cc: number },
+    warnings?: { code: string, message: string }[]
   },
   meta: {
     request_id: string,
@@ -2432,10 +2517,10 @@ Example response `200`:
 
 ### `GET /api/v1/companies/{companyId}/invoices/{id}/underlag`
 
-**List the archived documents a customer invoice rests on (its underlag), oldest link first.**
+**List the archived documents a customer invoice rests on (its underlag).**
 `scope:invoices:read · risk:low · idempotent`
 
-Each row names the document, its own verifikat (journal_entry_id, voucher) when it has one, and when it was linked. Underlag is internal: it is never sent with the invoice. Files that go out with the invoice are its Bilagor (attachment_document_ids on the send endpoints).
+Each row names the document, its own verifikat (journal_entry_id, voucher) when it has one, and when it was linked, oldest link first. A received self-billed invoice (is_self_billed) also lists, first, what sits on the verifikat its registration posted (on_registration_voucher true): put the customer's PDF there and it is the invoice's underlag, with no link needed. Underlag is internal: it is never sent with the invoice. Files that go out with the invoice are its Bilagor (attachment_document_ids on the send endpoints).
 
 **Use when:** The end customer asks what an invoiced line rests on, or you need the documents filed behind an invoice.
 **Do not use for:** The files emailed with the invoice (attachment_document_ids on POST /invoices/{id}/send) or a verifikat's own underlag (GET /documents?journal_entry_id=).
@@ -2453,7 +2538,7 @@ Response `200`:
 {
   data: {
     invoice_id: string,
-    underlag: { document_id: string, file_name: string, mime_type: string | null, file_size_bytes: number | null, journal_entry_id: string | null, voucher: string | null, document_created_at: string | null, attached_at: string }[]
+    underlag: { document_id: string, file_name: string, mime_type: string | null, file_size_bytes: number | null, journal_entry_id: string | null, voucher: string | null, document_created_at: string | null, attached_at: string, on_registration_voucher: boolean }[]
   },
   meta: {
     request_id: string,
@@ -2481,7 +2566,8 @@ Example response `200`:
         "journal_entry_id": "9a7e…",
         "voucher": "B14",
         "document_created_at": "2026-10-02T08:12:44Z",
-        "attached_at": "2026-11-06T13:05:10Z"
+        "attached_at": "2026-11-06T13:05:10Z",
+        "on_registration_voucher": false
       }
     ]
   },
@@ -2535,7 +2621,7 @@ Response `200`:
   data: {
     invoice_id: string,
     attached_document_ids: string[],
-    underlag: { document_id: string, file_name: string, mime_type: string | null, file_size_bytes: number | null, journal_entry_id: string | null, voucher: string | null, document_created_at: string | null, attached_at: string }[]
+    underlag: { document_id: string, file_name: string, mime_type: string | null, file_size_bytes: number | null, journal_entry_id: string | null, voucher: string | null, document_created_at: string | null, attached_at: string, on_registration_voucher: boolean }[]
   },
   meta: {
     request_id: string,
@@ -2566,7 +2652,8 @@ Example response `200`:
         "journal_entry_id": "9a7e…",
         "voucher": "B14",
         "document_created_at": "2026-10-02T08:12:44Z",
-        "attached_at": "2026-11-06T13:05:10Z"
+        "attached_at": "2026-11-06T13:05:10Z",
+        "on_registration_voucher": false
       }
     ]
   },
@@ -2584,13 +2671,14 @@ Example response `200`:
 **Remove one document from a customer invoice's underlag.**
 `scope:invoices:write · risk:low · idempotent · dry-run · reversible`
 
-Removes only the link, in any state of the invoice: the document stays in the archive and keeps its own verifikat link. Dry-runnable.
+Removes only the link, in any state of the invoice: the document stays in the archive and keeps its own verifikat link. A document on the verifikat a received self-billed invoice was registered with (on_registration_voucher true) is still listed afterwards, since it stays on that verifikat. Dry-runnable.
 
 **Use when:** A document was linked to the wrong invoice.
 **Do not use for:** Deleting the document (DELETE /documents/{id}) or removing a file the invoice was sent with (fixed once sent).
 
 **Pitfalls:**
 - A document that is not underlag of the invoice is 404 INVOICE_UNDERLAG_NOT_FOUND.
+- So is one listed only because it sits on the self-billed invoice's own verifikat: there is no link to remove.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2638,7 +2726,7 @@ Example response `200`:
 **Book many customer invoices in one call, each with its own outcome.**
 `scope:invoices:write · risk:high · idempotent · dry-run`
 
-The bulk Bokför of the invoice list. Per invoice id (at most 200, duplicates processed once): a sent or overdue invoice without a verifikat gets the same revenue verifikat as POST /invoices/{id}/book; a draft is issued and booked like :mark-sent (F-series number allocated, marked sent WITHOUT email, verifikat posted, PDF archived, invoice.sent emitted), but only when the company books at issue: under defer_invoice_booking a draft fails with INVOICE_BOOK_DEFERRED_DRAFT and is not touched. Partial success: items are booked one by one in order, a failed item never stops the others and never undoes the ones before it, and the answer is 200 with one result per unique id plus a summary. Only whole-batch preconditions fail the request (kontantmetoden, unreadable settings). Idempotent. Dry-runnable: the dry run answers per item what would happen, with the lines, and writes nothing.
+The bulk Bokför of the invoice list. Per invoice id (at most 200, duplicates processed once): a sent or overdue invoice without a verifikat gets the same revenue verifikat as POST /invoices/{id}/book; a draft is issued and booked like :mark-sent (a foreign currency's rate read again, F-series number allocated, marked sent WITHOUT email, verifikat posted, PDF archived, invoice.sent emitted), but only when the company books at issue: under defer_invoice_booking a draft fails with INVOICE_BOOK_DEFERRED_DRAFT and is not touched. Partial success: items are booked one by one in order, a failed item never stops the others and never undoes the ones before it, and the answer is 200 with one result per unique id plus a summary. Only whole-batch preconditions fail the request (kontantmetoden, unreadable settings). Idempotent. Dry-runnable: the dry run answers per item what would happen, with the lines, and writes nothing.
 
 **Use when:** Several invoices are waiting to be booked (the unbooked list, or MCP-created drafts in a company that books at issue) and the user wants them booked together.
 **Do not use for:** Sending invoices to customers (no email is sent here: use :send), paid invoices, credit notes, or kontantmetoden companies.
@@ -2646,7 +2734,7 @@ The bulk Bokför of the invoice list. Per invoice id (at most 200, duplicates pr
 **Pitfalls:**
 - Check data.summary.failed and each data.results[].error_code: a 200 does not mean every invoice was booked.
 - Under kontantmetoden the whole request answers 400 INVOICE_BOOK_CASH_METHOD.
-- Per-item codes mirror POST /invoices/{id}/book (INVOICE_NOT_FOUND, INVOICE_BOOK_ALREADY_BOOKED, INVOICE_BOOK_INVALID_STATUS, INVOICE_BOOK_NOT_BOOKABLE, INVOICE_BOOK_DEFERRED_DRAFT, PERIOD_LOCKED, INVOICE_BOOK_NO_FISCAL_PERIOD, INVOICE_BOOK_CONFLICT, VOUCHER_POSTED_NOT_LINKED) plus the issuance codes for drafts (INVOICE_SEND_PAYMENT_ACCOUNT_MISSING, INVOICE_SEND_VAT_NUMBER_MISSING, INVOICE_SEND_SELLER_ADDRESS_MISSING, INVOICE_SEND_BUYER_ADDRESS_MISSING, INVOICE_MARK_SENT_*).
+- Per-item codes mirror POST /invoices/{id}/book (INVOICE_NOT_FOUND, INVOICE_BOOK_ALREADY_BOOKED, INVOICE_BOOK_INVALID_STATUS, INVOICE_BOOK_NOT_BOOKABLE, INVOICE_BOOK_DEFERRED_DRAFT, PERIOD_LOCKED, INVOICE_BOOK_NO_FISCAL_PERIOD, INVOICE_BOOK_CONFLICT, VOUCHER_POSTED_NOT_LINKED) plus the issuance codes for drafts (INVOICE_SEND_PAYMENT_ACCOUNT_MISSING, INVOICE_SEND_VAT_NUMBER_MISSING, INVOICE_SEND_SELLER_ADDRESS_MISSING, INVOICE_SEND_BUYER_ADDRESS_MISSING, INVOICE_SEND_RATE_MISSING, INVOICE_MARK_SENT_*).
 - A draft that is issued consumes its F-number even if a later step fails; a locked period is checked first, so a lock never costs a number.
 - A retried call with a new Idempotency-Key is safe: booked invoices answer INVOICE_BOOK_ALREADY_BOOKED per item.
 
@@ -2725,7 +2813,7 @@ Example response `200`:
 ### `POST /api/v1/companies/{companyId}/invoices/bulk-create`
 
 **Create up to 50 draft invoices in one call (partial-success).**
-`scope:invoices:draft · risk:medium · idempotent · dry-run · reversible`
+`scope:invoices:draft|invoices:write · risk:medium · idempotent · dry-run · reversible`
 
 Bulk-creation endpoint. Each invoice in the request array is validated and inserted independently. By default, individual failures do not roll back successes: the response carries a per-item results array with ok/error markers and a summary. Idempotent (the whole batch is keyed by the single Idempotency-Key). Dry-runnable.
 
@@ -2748,7 +2836,7 @@ Bulk-creation endpoint. Each invoice in the request array is validated and inser
 Request body:
 ```ts
 {
-  invoices: { customer_id: string, invoice_date: string, due_date: string, delivery_date?: string | "", currency: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD", document_type?: "invoice" | "proforma" | "delivery_note" | "quote", valid_until?: string | "", your_reference?: string, our_reference?: string, invoice_marking?: string, delivery_address?: { name?: string | null, address_line1?: string | null, address_line2?: string | null, postal_code?: string | null, city?: string | null, country?: string | "" | null } | null, notes?: string, payment_link_url?: string | "", payment_link_auto?: boolean, qr_mode?: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null, deduction_personnummer?: string, deduction_housing_designation?: string, deduction_apartment_number?: string, deduction_brf_org_number?: string | "", save_as_draft?: boolean, ore_rounding?: boolean, default_dimensions?: Record<string, string>, is_self_billed?: boolean, external_invoice_number?: string | "", self_billing_agreement_ref?: string, received_date?: string | "", vat_breakdown?: { vat_rate: 0 | 6 | 12 | 25, vat_amount: number }[], payment_cash_account_id?: string | "" | null, vat_treatment?: "standard" | "export" | "reverse_charge" | "reverse_charge_domestic" | "outside_scope" | null, delivery_country?: string | null, vat_registration_id?: string | null, items: { line_type?: "product" | "text", description: string, quantity: number, unit: string, unit_price: number, discount_percent?: number | null, amount_only?: boolean, vat_rate?: number, article_id?: string | null, revenue_account?: string | null, sales_order_item_id?: string | null, deduction_type?: "rot" | "rut" | "gron_teknik" | null, labor_hours?: number | null, work_type?: string | null, housing_designation?: string | null, apartment_number?: string | null, brf_org_number?: string | "" | null, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[] }[],
+  invoices: { customer_id: string, invoice_date: string, due_date: string, delivery_date?: string | "", currency: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD", document_type?: "invoice" | "proforma" | "delivery_note" | "quote", valid_until?: string | "", your_reference?: string, our_reference?: string, invoice_marking?: string, delivery_address?: { name?: string | null, address_line1?: string | null, address_line2?: string | null, postal_code?: string | null, city?: string | null, country?: string | "" | null } | null, notes?: string, payment_link_url?: string | "", payment_link_auto?: boolean, qr_mode?: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null, invoice_design_id?: string | "" | null, deduction_personnummer?: string, deduction_buyers?: { id?: string, name?: string, personnummer?: string, share_percent?: number | null }[], deduction_amount?: number | null, deduction_housing_designation?: string, deduction_apartment_number?: string, deduction_brf_org_number?: string | "", save_as_draft?: boolean, ore_rounding?: boolean, default_dimensions?: Record<string, string>, is_self_billed?: boolean, external_invoice_number?: string | "", self_billing_agreement_ref?: string, received_date?: string | "", vat_breakdown?: { vat_rate: 0 | 6 | 12 | 25, vat_amount: number }[], payment_cash_account_id?: string | "" | null, vat_treatment?: "standard" | "export" | "reverse_charge" | "reverse_charge_domestic" | "outside_scope" | null, delivery_country?: string | null, vat_registration_id?: string | null, items: { line_type?: "product" | "text", description: string, quantity: number, unit: string, unit_price: number, discount_percent?: number | null, amount_only?: boolean, vat_rate?: number, article_id?: string | null, revenue_account?: string | null, sales_order_item_id?: string | null, deduction_type?: "rot" | "rut" | "gron_teknik" | null, labor_hours?: number | null, work_type?: string | null, housing_designation?: string | null, apartment_number?: string | null, brf_org_number?: string | "" | null, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[] }[],
   all_or_nothing?: boolean
 }
 ```
@@ -2935,7 +3023,7 @@ Response `200`:
 ```ts
 {
   data: {
-    schedules: { recurring_schedule_id: string, name: string, status: "active" | "paused", customer_id: string, customer_name: string | null, day_of_month: number, interval_months: number, send_hour: number, payment_terms_days: number, currency: string, auto_send: boolean, next_run_date: string, end_date: string | null, period_start: string | null, last_run_at: string | null, last_invoice_id: string | null, last_run_warning: string | null, generated_count: number, monthly_total_excl_vat: number, default_dimensions: Record<string, string>, items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[], one_off_items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[], one_off_revision: string }[],
+    schedules: { recurring_schedule_id: string, name: string, status: "active" | "paused", customer_id: string, customer_name: string | null, day_of_month: number, interval_months: number, send_hour: number, payment_terms_days: number, currency: string, auto_send: boolean, invoice_design_id: string | null, next_run_date: string, end_date: string | null, period_start: string | null, last_run_at: string | null, last_invoice_id: string | null, last_run_warning: string | null, generated_count: number, monthly_total_excl_vat: number, default_dimensions: Record<string, string>, items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[], one_off_items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[], one_off_revision: string }[],
     count: number,
     total_count: number,
     has_more: boolean,
@@ -2970,6 +3058,7 @@ Example response `200`:
         "payment_terms_days": 30,
         "currency": "SEK",
         "auto_send": false,
+        "invoice_design_id": null,
         "next_run_date": "2026-12-25",
         "end_date": null,
         "period_start": null,
@@ -2993,7 +3082,7 @@ Example response `200`:
           }
         ],
         "one_off_items": [],
-        "one_off_revision": "cbe5cfdf7c2118a9"
+        "one_off_revision": "cbe5cfdf7c2118a9-SEK"
       }
     ],
     "count": 1,
@@ -3047,6 +3136,7 @@ Request body:
   notes?: string,
   auto_send?: boolean,
   default_dimensions?: Record<string, string>,
+  invoice_design_id?: string | "" | null,
   start_date?: string,
   period_start?: string | null,
   end_date?: string | null,
@@ -3142,7 +3232,8 @@ Changes only the fields given; items replaces every line, one_off_items the line
 - Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer's email address (400, details.field auto_send). Only a proposal that sets auto_send true is high risk; a customer move alone stays medium.
 - items replaces every line: send the ones to keep too, each with its article_id and accrue_to_period.
 - one_off_items sent again after the invoice they were for was created puts them on the next invoice too. Send expected_generated_count with them (the generated_count you read): 400 (details.field expected_generated_count) when an invoice was created since.
-- one_off_items replaces the lines waiting: send those too. expected_one_off_revision (the one_off_revision you read) answers 400 when other lines wait now.
+- one_off_items replaces the lines waiting: send those too. expected_one_off_revision (the one_off_revision you read) answers 400 when other lines wait now or the currency is another.
+- Another currency answers 400 VALIDATION_ERROR (details.field currency) while a one-off line with a price is on no issued invoice: send one_off_items with the new prices in the same change, and first send or remove a draft that has one.
 - An active schedule whose next run would fall after end_date answers 400 VALIDATION_ERROR (details.field end_date): move end_date later, set it to null, or pause the schedule.
 
 | Parameter | In | Type | Required | Notes |
@@ -3169,6 +3260,7 @@ Request body:
   status?: "active" | "paused",
   next_run_date?: string,
   default_dimensions?: Record<string, string>,
+  invoice_design_id?: string | "" | null,
   period_start?: string | null,
   end_date?: string | null,
   items?: { line_type?: "product" | "text", description: string, quantity: number, unit?: string, unit_price: number, vat_rate?: 0 | 6 | 12 | 25 | null, dimensions?: Record<string, string>, article_id?: string | null, accrue_to_period?: boolean }[],

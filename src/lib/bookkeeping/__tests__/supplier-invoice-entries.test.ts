@@ -1439,6 +1439,21 @@ describe('createSupplierInvoiceCashEntry', () => {
     assertBalanced(input)
   })
 
+  it('books a row with a period on its own account: kontantmetoden has no schedule to move it on', async () => {
+    const invoice = makeSupplierInvoice({ subtotal: 12000, vat_amount: 3000, total: 15000 })
+    const row = makeItem({ line_total: 12000, account_number: '6540', vat_rate: 0.25 })
+    const period = { accrual_period_start: '2024-07-01', accrual_period_end: '2025-06-30', accrual_balance_account: '1790' }
+
+    for (const item of [row, { ...row, ...period }]) {
+      await createSupplierInvoiceCashEntry(
+        null as never, 'company-1', 'user-1', invoice, [item], '2024-07-01', 'swedish_business', undefined, '1930')
+    }
+
+    const [plain, withPeriod] = mockedCreateEntry.mock.calls.map((call) => call[3])
+    expect(findByAccount(withPeriod.lines, '6540')[0].debit_amount).toBe(12000)
+    expect(withPeriod).toEqual(plain)
+  })
+
   it('credits the provided paymentAccount instead of 1930', async () => {
     const invoice = makeSupplierInvoice({
       subtotal: 8000, vat_amount: 2000, total: 10000,

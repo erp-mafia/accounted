@@ -230,7 +230,7 @@ describe('suggestColumnMapping', () => {
   it('skips a time-labelled column in the positional fallback even when no description keyword matches', () => {
     // 'Notering' is not a description keyword, so the label pass misses and
     // the fallback must step over Transaktionstid (time by label AND values).
-    const headers = ['Datum', 'Transaktionstid', 'Notering', 'Belopp']
+    const headers = ['Datum', 'Transaktionstid', 'Anteckning', 'Belopp']
     const dataRows = [
       ['2026-06-30', '12:11', 'Hyra juni', '-9 500,00'],
       ['2026-06-12', '05:47', 'Swish', '250,00'],

@@ -1349,6 +1349,7 @@ describe("the upload's answer: refused, or unknown whether it arrived", () => {
     ['a 5xx', new BolagsverketApiError('Bolagsverkets tjänst är tillfälligt otillgänglig.', 503, '')],
     ['a timeout', new BolagsverketApiError('Kunde inte nå Bolagsverket (timeout).', 0, '')],
     ['an answer that cannot be read', new BolagsverketApiError('Oväntat svar från Bolagsverket (inte JSON).', 200, '<html>')],
+    ["the firewall's page", new BolagsverketApiError('Bolagsverkets brandvägg svarade i stället för tjänsten.', 200, '<html><head><title>Request Rejected</title></head></html>')],
     ['a network failure', new Error('socket hang up')],
   ])('keeps %s as unknown: the document may have arrived', async (_case, failure) => {
     const { supabase, updates } = makeRecordingSupabase([...queueToUpload(), {} /* update → unknown */])

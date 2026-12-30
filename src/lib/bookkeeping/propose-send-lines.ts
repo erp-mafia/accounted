@@ -38,9 +38,9 @@ export interface ProposeSendLinesInput {
   /**
    * The öresavrundning the issue books (IssueOreRounding), as the server
    * decides it: for an invoice its own choice, else the company setting; for
-   * a full kreditfaktura { mirror } with exactly the öre its original's issue
-   * verifikat booked (creditNoteIssueOre). Absent: the stated total, and a
-   * 3740 row only for öre that total already holds (headerOreRounding).
+   * a kreditfaktura { mirror } with exactly the öre it takes back
+   * (creditNoteIssueOre). Absent: the stated total, and a 3740 row only for
+   * öre that total already holds (headerOreRounding).
    */
   oreRounding?: IssueOreRounding
 }
@@ -83,12 +83,13 @@ export function proposeSendLines(input: ProposeSendLinesInput): FormLine[] {
       : buildInvoiceRegistrationLines(invoice, entityType, undefined, { oreRounding: input.oreRounding })
   } catch (err) {
     // A foreign invoice with no SEK source: the builders refuse rather than
-    // relabel the foreign number as kronor, and the send itself is refused
-    // with INVOICE_FX_RATE_MISSING. This runs inside a useMemo during the
-    // dialog's render, where a throw takes out the page, so return no
-    // proposal: the dialog then hides the journal preview instead of showing
-    // fabricated amounts. `editable` is SEK-only, so an empty proposal cannot
-    // disable the submit button either.
+    // relabel the foreign number as kronor. The send reads the rate again
+    // (refreshDraftRate) and, where it books, is refused with
+    // INVOICE_FX_RATE_MISSING when there is none. This runs inside a useMemo
+    // during the dialog's render, where a throw takes out the page, so return
+    // no proposal: the dialog then hides the journal preview instead of
+    // showing fabricated amounts. `editable` is SEK-only, so an empty proposal
+    // cannot disable the submit button either.
     // A line at a foreign VAT rate is refused the same way (issuable,
     // INVOICE_BOOKING_FOREIGN_VAT_RATE), and one without its account under a
     // VAT registration in another country.

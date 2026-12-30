@@ -3,8 +3,10 @@
  * customer emails).
  *
  * The email deliberately carries NO salary data and NO attachment: just the
- * secure link. Names are user-authored input and get escaped.
+ * secure link. Names are user-authored input: they go through mailName and
+ * get escaped.
  */
+import { mailName } from '@/lib/email/mail-name'
 import { escapeHtml, sanitizeSubjectLine } from '@/lib/email/user-text'
 import { PAYSLIP_LINK_TTL_DAYS } from '@/lib/salary/payslips/links'
 import { swedishMonthName } from '@/lib/dates/swedish-months'
@@ -17,13 +19,15 @@ export function buildPayslipLinkEmail(params: {
   paymentDate: string
   url: string
 }): { subject: string; html: string; text: string } {
+  const employeeFirstName = mailName(params.employeeFirstName)
+  const employer = mailName(params.companyName)
   const monthName = swedishMonthName(params.periodMonth)
   const subject = sanitizeSubjectLine(
-    `Lönespecifikation ${monthName} ${params.periodYear} — ${params.companyName}`,
+    `Lönespecifikation ${monthName} ${params.periodYear} — ${employer}`,
   )
 
-  const firstName = escapeHtml(params.employeeFirstName)
-  const companyName = escapeHtml(params.companyName)
+  const firstName = escapeHtml(employeeFirstName)
+  const companyName = escapeHtml(employer)
   const url = escapeHtml(params.url)
 
   const html = `<p>Hej ${firstName},</p>
@@ -33,7 +37,7 @@ export function buildPayslipLinkEmail(params: {
 Länken är personlig och giltig i ${PAYSLIP_LINK_TTL_DAYS} dagar.</p>
 <p>Med vänliga hälsningar,<br>${companyName}</p>`
 
-  const text = `Hej ${params.employeeFirstName},
+  const text = `Hej ${employeeFirstName},
 
 Din lönespecifikation för ${monthName} ${params.periodYear} finns att hämta här:
 ${params.url}
@@ -42,7 +46,7 @@ Utbetalningsdag: ${params.paymentDate}
 Länken är personlig och giltig i ${PAYSLIP_LINK_TTL_DAYS} dagar.
 
 Med vänliga hälsningar,
-${params.companyName}`
+${employer}`
 
   return { subject, html, text }
 }

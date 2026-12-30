@@ -111,7 +111,7 @@ registerEndpoint({
   doNotUseFor:
     'The rendered PDF payslip: use GET /salary-runs/{id}/payslips/{employeeId}/pdf. Editing line items: POST/PATCH/DELETE on the lines endpoints.',
   pitfalls: [
-    'calculation_breakdown is null and aggregates are 0 until POST /calculate has run.',
+    'calculation_breakdown is null until POST /calculate has run, and again after a changed input or a recalled approval. Without it the aggregates are 0 or those of the previous calculation, so calculate before relying on them.',
     'On an ordinary run, line_items include engine-derived rows (absence, benefits) that are regenerated on every :calculate; manual rows survive recalculation.',
     'effective is what is booked, declared and paid; the plain columns are the calculation\'s values. A tax override also moves the net payout, and an avgifter override is ignored for an F-skatt payee, so read effective instead of applying the overrides yourself.',
     'personnummer is masked here (GDPR Art.5(1)(c)); GET /employees/{id} is the identity drill-in.',

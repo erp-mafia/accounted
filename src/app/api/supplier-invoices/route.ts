@@ -132,7 +132,11 @@ export const POST = withRouteContext(
     )
     if (!result.ok) {
       if (result.error) return errorResponse(result.error, log, { requestId })
-      return errorResponseFromCode(result.code, log, { requestId, details: result.details })
+      return errorResponseFromCode(result.code, log, {
+        requestId,
+        details: result.details,
+        ...(result.messageSv ? { messageSv: result.messageSv, messageEn: result.messageEn } : {}),
+      })
     }
     if (result.dryRun) {
       // Unreachable: this door never asks for a dry run.
@@ -148,7 +152,7 @@ export const POST = withRouteContext(
         expense_claim: result.expenseClaim,
       },
       ...(result.warnings.length > 0
-        ? { warnings: result.warnings.map((w) => ({ code: w.code, message: w.message_sv })) }
+        ? { warnings: result.warnings.map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en })) }
         : {}),
     })
   },

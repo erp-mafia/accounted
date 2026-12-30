@@ -197,7 +197,7 @@ function BlockerRow({
     // marked private, the two remedies the message names.
     href = '/transactions'
     actionLabel = t('show_transactions')
-  } else if (blocker.code === 'TRIAL_BALANCE_UNBALANCED') {
+  } else if (blocker.code === 'TRIAL_BALANCE_UNBALANCED' || blocker.code === 'CLASS_9_NOT_ZERO') {
     href = '/reports/trial-balance'
     actionLabel = t('open_trial_balance')
   } else if (blocker.code === 'CONTINUITY_MISMATCH') {

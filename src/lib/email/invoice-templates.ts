@@ -4,6 +4,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { companyWithInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { customerGreetingName } from '@/lib/invoices/customer-greeting-name'
+import { paidByCustomer } from '@/lib/invoices/paid-by-customer'
 import { sellerOrgNumber } from '@/lib/invoices/seller-org-number'
 import { sellerRegisteredOffice } from '@/lib/invoices/seller-registered-office'
 import { sellerVatNumber } from '@/lib/invoices/seller-vat-number'
@@ -42,12 +43,12 @@ const LABELS = {
     requestedDelivery: 'Önskad leverans:',
     orderSummary: 'Sammanfattning av ordern:',
     greeting: (firstName: string) => `Hej${firstName ? ` ${firstName}` : ''},`,
-    bodyCreditNote: 'Bifogat hittar du en kreditfaktura som korrigerar en tidigare faktura.',
-    bodyInvoice: 'Tack för ditt förtroende! Bifogat hittar du din faktura.',
-    bodyQuote: (validUntil: string) => `Tack för ditt intresse! Bifogat hittar du vår offert. Offerten är giltig till ${validUntil}.`,
-    questionsQuote: 'Har du frågor om offerten? Svara direkt på detta mejl så hjälper vi dig.',
-    bodyOrderConfirmation: 'Tack för din beställning! Bifogat hittar du vår orderbekräftelse.',
-    questionsOrderConfirmation: 'Har du frågor om ordern? Svara direkt på detta mejl så hjälper vi dig.',
+    bodyCreditNote: 'En kreditfaktura som rättar en tidigare faktura är bifogad.',
+    bodyInvoice: 'Tack för ditt förtroende! Fakturan är bifogad.',
+    bodyQuote: (validUntil: string) => `Tack för ditt intresse! Vår offert är bifogad. Offerten är giltig till ${validUntil}.`,
+    questionsQuote: 'Har du frågor om offerten? Svara direkt på det här mejlet så hjälper vi dig.',
+    bodyOrderConfirmation: 'Tack för din beställning! Orderbekräftelsen är bifogad.',
+    questionsOrderConfirmation: 'Har du frågor om ordern? Svara direkt på det här mejlet så hjälper vi dig.',
     toPay: 'Att betala:',
     // A quote or an order confirmation is not a payment request, so its grand
     // total is a neutral sum.
@@ -56,7 +57,7 @@ const LABELS = {
     // The payment rows carry their own labels, shared with the PDF
     // (lib/invoices/payment-rows.ts).
     paymentHeading: 'Betalningsinformation',
-    questions: 'Har du frågor om fakturan? Svara direkt på detta mejl så hjälper vi dig.',
+    questions: 'Har du frågor om fakturan? Svara direkt på det här mejlet så hjälper vi dig.',
     sincerely: 'Med vänliga hälsningar,',
     orgNo: 'Org.nr:',
     registeredOffice: 'Säte:',
@@ -73,10 +74,10 @@ const LABELS = {
     // Payment confirmation (#1693)
     confirmationSubject: (num: string, sender: string) => `Betalningsbekräftelse för faktura ${num} från ${sender}`,
     confirmationHeading: (sender: string) => `Betalningsbekräftelse från ${sender}`,
-    confirmationBody: (num: string) => `Tack för din betalning! Vi bekräftar att faktura ${num} är betald i sin helhet. Bifogat hittar du en betalningsbekräftelse.`,
+    confirmationBody: (num: string) => `Tack för din betalning! Vi bekräftar att faktura ${num} är betald i sin helhet. En betalningsbekräftelse är bifogad.`,
     confirmationPaidOn: 'Betald:',
     confirmationPaidAmount: 'Betalt belopp:',
-    confirmationQuestions: 'Har du frågor om betalningen? Svara direkt på detta mejl så hjälper vi dig.',
+    confirmationQuestions: 'Har du frågor om betalningen? Svara direkt på det här mejlet så hjälper vi dig.',
   },
   en: {
     docInvoice: 'Invoice',
@@ -267,7 +268,7 @@ export interface InvoiceEmailData {
   customer: Customer
   company: CompanySettings
   // The Reply-To the message is sent with (resolveInvoiceReplyTo). Without
-  // one the "Svara direkt på detta mejl" line is left out: a reply would
+  // one the "Svara direkt på det här mejlet" line is left out: a reply would
   // land in the platform noreply sender.
   replyTo?: string | null
   /**
@@ -285,8 +286,8 @@ export interface InvoiceEmailData {
    */
   copyOf?: { sentAt: string | null }
   /**
-   * The company logo under the sign-off, from resolveInvoiceEmailLogo
-   * (./invoice-email-logo.ts), which the send resolves before rendering.
+   * The company logo under the sign-off, from resolveInvoiceEmailLook
+   * (./invoice-email-look.ts), which the send resolves before rendering.
    * Drawn only while company.invoice_email_show_logo is on.
    */
   logo?: MailLogo | null
@@ -789,10 +790,11 @@ export function generateInvoiceEmailSubject(data: InvoiceEmailData): string {
 // are listed (nothing is due), and nothing here touches delivery history.
 // ---------------------------------------------------------------------------
 
-function paidAmountForCustomer(invoice: PrintedInvoice, company: CompanySettings): number {
-  // What the customer actually paid; the deduction-aware amount to pay is only
-  // the fallback for legacy rows marked paid before paid_amount was recorded.
-  return invoice.paid_amount ?? getAmountToPay(invoice, company).toPay
+/** The confirmation's data: the invoice with its payments' öre read (withPaymentOre), as the attached PDF has it. */
+export type PaymentConfirmationEmailData = InvoiceEmailData & { invoice: { payment_ore: number } }
+
+function paidAmountForCustomer(invoice: PaymentConfirmationEmailData['invoice'], company: CompanySettings): number {
+  return paidByCustomer(invoice, getAmountToPay(invoice, company).toPay)
 }
 
 function paidDateForCustomer(invoice: PrintedInvoice): string | null {
@@ -807,7 +809,7 @@ export function generatePaymentConfirmationEmailSubject(data: InvoiceEmailData):
   )
 }
 
-export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): string {
+export function generatePaymentConfirmationEmailHtml(data: PaymentConfirmationEmailData): string {
   const { invoice, customer, company } = data
   const orgNumber = sellerOrgNumber(company, customer, invoice)
   const vatNumber = identityVatNumber(data)
@@ -891,7 +893,7 @@ export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): st
 `
 }
 
-export function generatePaymentConfirmationEmailText(data: InvoiceEmailData): string {
+export function generatePaymentConfirmationEmailText(data: PaymentConfirmationEmailData): string {
   const { invoice, customer, company } = data
   const orgNumber = sellerOrgNumber(company, customer, invoice)
   const vatNumber = identityVatNumber(data)

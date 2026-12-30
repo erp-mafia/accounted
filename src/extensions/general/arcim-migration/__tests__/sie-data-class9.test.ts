@@ -194,10 +194,10 @@ describe('#3312: the onboarding provider step on a year with class 9 amounts', (
     expect((submitSIEJob as Mock).mock.calls[0][3]).toBe(FY2026)
   })
 
-  it('still refuses a class 9 target someone chose, naming it without sending the user out of the flow', async () => {
+  it('refuses half a class 9 pair someone chose, naming it without sending the user out of the flow', async () => {
     const ctx = buildCtx([])
     const data = await fetchSieData(ctx)
-    const chosen = data.mappings.map((m) => (m.sourceAccount === '9999' ? { ...m, targetAccount: '9998', targetName: 'Eget' } : m))
+    const chosen = data.mappings.map((m) => (m.sourceAccount === '9000' ? { ...m, targetAccount: '9998', targetName: 'Eget' } : m))
     const fy2026 = data.fileStatuses.find((f) => f.fiscalYear === 2026)!
     const res = await importSie(createMockRequest('http://localhost/api/extensions/ext/arcim-migration/import-sie', {
       method: 'POST', body: { storagePath: fy2026.storagePath, filename: fy2026.filename, mappings: chosen, options: {} },
@@ -205,7 +205,7 @@ describe('#3312: the onboarding provider step on a year with class 9 amounts', (
     const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; details: unknown } }>(res)
     expect(status).toBe(400)
     expect(body.error.code).toBe('SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS')
-    expect(body.error.details).toEqual({ account_numbers: ['9998'], class_9: { reason: 'not_zero', net: -500 } })
+    expect(body.error.details).toEqual({ account_numbers: ['9998'], class_9: { reason: 'partial', net: 5200 } })
   })
 })
 

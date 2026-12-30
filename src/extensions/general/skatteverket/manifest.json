@@ -40,7 +40,7 @@
   ],
   "npmDependencies": [],
   "definition": {
-    "name": "Skatteverket Integration",
+    "name": "Koppling till Skatteverket",
     "category": "operations",
     "icon": "FileCheck",
     "dataPattern": "core",

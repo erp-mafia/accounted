@@ -5,9 +5,14 @@ import { readVatRegistration } from '@/lib/bookkeeping/vat-registration'
 import { eventBus } from '@/lib/events/bus'
 import { isMomsAccount } from '@/lib/reports/vat-declaration'
 import type { EventPayload } from '@/lib/events/types'
+import { createLogger } from '@/lib/logger'
 import type { JournalEntry } from '@/types'
 
+const log = createLogger('bookkeeping/unlearn-on-reversal')
+
 type VerifikatLine = { account_number: string; debit_amount: number | string; credit_amount: number | string }
+/** A line as an inline rättelse states it: the side it does not book may be left out. */
+type StatedLine = { account_number: string; debit_amount?: number | string | null; credit_amount?: number | string | null }
 
 /**
  * A reversed bank booking takes back what it taught. Every way a verifikat is
@@ -67,7 +72,31 @@ export async function unlearnOnCorrection({ original, corrected, companyId, keep
   await unlearnReversedBankBooking(supabase, companyId, booking)
 }
 
-type ChainEntry = Pick<JournalEntry, 'id' | 'source_type' | 'source_id' | 'lines'> & { correction_of_id?: string | null }
+/**
+ * An inline rättelse of lines (strikeJournalEntryLines) posts no verifikat and
+ * emits no event. One that rejects the kontering, as unlearnOnCorrection reads
+ * it, takes a rule that books on its own ('auto') back to proposing: the next
+ * line would otherwise be booked the way this one was just corrected from. A
+ * learned habit keeps its count, as before: its next line asks anyway.
+ * Never throws: the rättelse stands.
+ */
+export async function stopAutoRuleOnInlineCorrection(
+  supabase: SupabaseClient,
+  companyId: string,
+  before: ChainEntry,
+  resulting: ReadonlyArray<StatedLine>,
+): Promise<void> {
+  if (before.source_type !== 'bank_transaction' && before.source_type !== 'correction') return
+  if (!rejectsKontering(konteringSides(before.lines ?? []), resulting)) return
+  try {
+    const chain = await correctionChain(supabase, companyId, before)
+    await unlearnReversedBankBooking(supabase, companyId, chain[chain.length - 1], { onlyAutoRule: true })
+  } catch (error) {
+    log.error('a rule on auto could not be checked after an inline rättelse', error as Error, { companyId, journalEntryId: before.id })
+  }
+}
+
+export type ChainEntry = Pick<JournalEntry, 'id' | 'source_type' | 'source_id' | 'lines'> & { correction_of_id?: string | null }
 
 /** Longer than any real run of corrections; a guard against a cycle in the links. */
 const MAX_CORRECTION_CHAIN = 50
@@ -122,7 +151,7 @@ async function entryLines(
 }
 
 /** The accounts a verifikat books, each with its side. */
-function konteringSides(lines: ReadonlyArray<VerifikatLine>): Set<string> {
+function konteringSides(lines: ReadonlyArray<StatedLine>): Set<string> {
   const sides = new Set<string>()
   for (const l of lines) {
     if (Number(l.debit_amount) > 0) sides.add(`D${l.account_number}`)
@@ -135,7 +164,7 @@ function konteringSides(lines: ReadonlyArray<VerifikatLine>): Set<string> {
  * Whether these lines reject the booking's kontering: they leave out an
  * account or side it taught, or book a moms account (26xx) it did not.
  */
-function rejectsKontering(taught: ReadonlySet<string>, lines: ReadonlyArray<VerifikatLine>): boolean {
+function rejectsKontering(taught: ReadonlySet<string>, lines: ReadonlyArray<StatedLine>): boolean {
   const kept = konteringSides(lines)
   for (const side of taught) if (!kept.has(side)) return true
   for (const side of kept) if (isMomsAccount(side.slice(1)) && !taught.has(side)) return true
@@ -146,6 +175,7 @@ export async function unlearnReversedBankBooking(
   supabase: SupabaseClient,
   companyId: string,
   entry: Pick<JournalEntry, 'id' | 'source_type' | 'source_id' | 'lines'>,
+  options: { onlyAutoRule?: boolean } = {},
 ): Promise<UnlearnOutcome | null> {
   if (entry.source_type !== 'bank_transaction' || !entry.source_id) return null
   const { data: transaction, error: transactionError } = await supabase
@@ -169,5 +199,5 @@ export async function unlearnReversedBankBooking(
   }
   // Registered or not decides whether a booking without moms says anything
   // against the moms the template holds (contradictsLearnedMoms).
-  return unlearnCounterpartyTemplate(supabase, companyId, transaction, lines, await readVatRegistration(supabase, companyId))
+  return unlearnCounterpartyTemplate(supabase, companyId, transaction, lines, await readVatRegistration(supabase, companyId), options)
 }

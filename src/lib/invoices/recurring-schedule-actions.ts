@@ -29,8 +29,9 @@
  *     like its template lines, and change through `one_off_items` alone. A
  *     change read or proposed before the schedule created another invoice is
  *     refused (expected_generated_count): it would bill their lines again. So
- *     is one made from other one-off lines than wait now
- *     (expected_one_off_revision): it would take them off.
+ *     is one made from other one-off lines than wait now, or from another
+ *     currency (expected_one_off_revision): it would take them off, or bill
+ *     its lines as the same numbers in the new one.
  *
  * The dashboard routes (app/api/invoices/recurring) keep their own envelope
  * and enforce the same rules with the same helpers (recurring-run-date,
@@ -44,6 +45,7 @@ import type { UpdateRecurringScheduleObjectSchema } from '@/lib/api/schemas'
 import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { roundOre } from '@/lib/money'
+import { invoiceDesignName } from './invoice-designs'
 import { applyRecurringScheduleUpdate } from './apply-recurring-schedule-update'
 import { periodPlaceholderProblem } from './recurring-placeholders'
 import { accrualPeriodProblem } from './recurring-accrual'
@@ -58,6 +60,8 @@ import {
   DRAFT_LINE_NEEDS_PERIOD_MESSAGE,
   RECURRING_ARTICLE_INVALID_MESSAGE,
   draftLineNeedsPeriod,
+  oneOffPricesKeepCurrency,
+  oneOffPricesNotBilled,
   findForeignRecurringArticleIds,
   insertRecurringScheduleItems,
   splitScheduleLines,
@@ -157,6 +161,7 @@ export interface RecurringScheduleListed {
   payment_terms_days: number
   currency: string
   auto_send: boolean
+  invoice_design_id: string | null
   next_run_date: string
   end_date: string | null
   period_start: string | null
@@ -224,21 +229,25 @@ function billedOneOffIds(row: { items?: Array<Record<string, unknown>> | null })
 }
 
 /**
- * Which one-off lines wait and which are billed: another value as soon as one
- * is added, replaced, billed or freed. The billed ones count, or a line added
- * and billed since would give back the value from before it.
+ * Which one-off lines wait, which are billed, and the currency a price is in:
+ * another value as soon as a line is added, replaced, billed or freed, or the
+ * currency is changed. The billed ones count, or a line added and billed since
+ * would give back the value from before it.
  */
-function oneOffRevision(row: { items?: Array<Record<string, unknown>> | null }): string {
+function oneOffRevision(row: { currency?: unknown; items?: Array<Record<string, unknown>> | null }): string {
   const lines = [waitingOneOffIds(row), billedOneOffIds(row)].map((ids) => ids.sort().join(',')).join('|')
-  return createHash('sha256').update(lines).digest('hex').slice(0, 16)
+  return `${createHash('sha256').update(lines).digest('hex').slice(0, 16)}-${row.currency}`
 }
 
-/** The refusal of a change made before a run, or from other one-off lines than the ones waiting. */
+/** Whether a change was made from this revision. A proposal staged before the currency counted has the lines' part alone. */
+const madeFrom = (expected: string, revision: string) => expected === revision || revision.startsWith(`${expected}-`)
+
+/** The refusal of a change made before a run, or from other one-off lines or another currency than now. */
 function oneOffLinesChanged(): Failure {
   return refused(
     'expected_one_off_revision',
-    'En körning av schemat har startat, eller så har dess engångsrader ändrats, sedan förslaget gjordes. En rad som lagts till kan då försvinna, eller en rad hamna på fel faktura. Inget ändrades. Gör ett nytt förslag.',
-    'A run of the schedule has started, or its one-off lines have changed, since it was read, so the change could remove a line added since, or bill one on the wrong invoice. Nothing was changed: read the schedule again and send every line its next invoice should have.',
+    'En körning av schemat har startat, eller så har dess engångsrader eller valuta ändrats, sedan förslaget gjordes. En rad som lagts till kan då försvinna, eller en rad få fel pris eller hamna på fel faktura. Inget ändrades. Gör ett nytt förslag.',
+    'A run of the schedule has started, or its one-off lines or currency have changed, since it was read, so the change could remove a line added since, or bill one in the wrong currency or on the wrong invoice. Nothing was changed: read the schedule again and send every line its next invoice should have.',
   )
 }
 
@@ -256,7 +265,7 @@ export async function listRecurringSchedules(
   let query = ctx.supabase
     .from('recurring_invoice_schedules')
     .select(
-      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, auto_send, default_dimensions, next_run_date, end_date, period_start, last_run_at, last_invoice_id, last_run_warning, generated_count, customer:customers(name), items:recurring_invoice_schedule_items(*)',
+      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, auto_send, invoice_design_id, default_dimensions, next_run_date, end_date, period_start, last_run_at, last_invoice_id, last_run_warning, generated_count, customer:customers(name), items:recurring_invoice_schedule_items(*)',
       { count: 'exact' },
     )
     .eq('company_id', ctx.companyId)
@@ -282,6 +291,7 @@ export async function listRecurringSchedules(
       payment_terms_days: row.payment_terms_days as number,
       currency: row.currency as string,
       auto_send: row.auto_send as boolean,
+      invoice_design_id: (row.invoice_design_id as string | null | undefined) ?? null,
       next_run_date: row.next_run_date as string,
       end_date: (row.end_date as string | null | undefined) ?? null,
       period_start: (row.period_start as string | null | undefined) ?? null,
@@ -305,6 +315,16 @@ export async function listRecurringSchedules(
       has_more: hasMore,
       ...(hasMore ? { next_offset: offset + schedules.length } : {}),
     },
+  }
+}
+
+/** The design's name for the preview (null: the standard look), or the refusal of one that is not the company's. */
+async function designName(ctx: OperationContext, designId: string | null | undefined): Promise<Failure | { ok: true; name: string | null }> {
+  try {
+    const name = await invoiceDesignName(ctx.supabase, ctx.companyId, designId)
+    return name === undefined ? { ok: false, code: 'INVOICE_DESIGN_NOT_FOUND' } : { ok: true, name }
+  } catch (error) {
+    return failed(error)
   }
 }
 
@@ -346,6 +366,8 @@ export async function createRecurringSchedule(
   if (!customer) return CUSTOMER_NOT_FOUND
   const articles = await foreignArticles(ctx, input.items)
   if (articles) return articles
+  const design = await designName(ctx, input.invoice_design_id)
+  if (!design.ok) return design
   // An auto-sending schedule without an email would degrade every run to a draft and a warning.
   if (input.auto_send && !customer.email) return NO_EMAIL('auto_send')
 
@@ -394,6 +416,7 @@ export async function createRecurringSchedule(
         payment_terms_days: input.payment_terms_days,
         currency: input.currency,
         auto_send: input.auto_send,
+        ...(input.invoice_design_id ? { invoice_design_id: input.invoice_design_id, invoice_design_name: design.name } : {}),
         projected_first_run_date: nextRunDate,
         end_date: input.end_date ?? null,
         monthly_total_excl_vat: totalExclVat(input.items),
@@ -477,6 +500,7 @@ const CHANGE_FIELDS = [
   'next_run_date',
   'end_date',
   'default_dimensions',
+  'invoice_design_id',
   'items',
 ] as const
 
@@ -504,6 +528,7 @@ interface CurrentSchedule {
   notes: string | null
   period_start: string | null
   auto_send: boolean
+  invoice_design_id: string | null
   default_dimensions: Record<string, string> | null
   next_run_date: string
   end_date: string | null
@@ -533,7 +558,7 @@ export async function updateRecurringSchedule(
   const { data, error } = await supabase
     .from('recurring_invoice_schedules')
     .select(
-      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, your_reference, our_reference, notes, period_start, auto_send, default_dimensions, next_run_date, end_date, last_run_at, generated_count, customer:customers(name, email), items:recurring_invoice_schedule_items(*)',
+      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, your_reference, our_reference, notes, period_start, auto_send, invoice_design_id, default_dimensions, next_run_date, end_date, last_run_at, generated_count, customer:customers(name, email), items:recurring_invoice_schedule_items(*)',
     )
     .eq('id', scheduleId)
     .eq('company_id', companyId)
@@ -552,7 +577,7 @@ export async function updateRecurringSchedule(
 
   const currentLines = listedLines(current)
   const revision = oneOffRevision(current)
-  if (input.expected_one_off_revision !== undefined && input.expected_one_off_revision !== revision) {
+  if (input.expected_one_off_revision !== undefined && !madeFrom(input.expected_one_off_revision, revision)) {
     return oneOffLinesChanged()
   }
 
@@ -597,6 +622,22 @@ export async function updateRecurringSchedule(
       )
     }
   }
+
+  if (fieldChanges.currency !== undefined && fieldChanges.currency !== current.currency) {
+    const notBilled = await oneOffPricesNotBilled(supabase, companyId, current.items, { replaced: Boolean(oneOffItems) })
+    if (notBilled.error) return failed(notBilled.error)
+    if (notBilled.descriptions.length > 0) {
+      const { messageSv, messageEn } = oneOffPricesKeepCurrency(notBilled.descriptions, current.currency)
+      return refused(
+        'currency',
+        messageSv,
+        `${messageEn} Or send one_off_items in the same change: it gives the lines that wait their new prices, or removes them ([]), but not a line on a draft invoice.`,
+      )
+    }
+  }
+
+  const design = await designName(ctx, fieldChanges.invoice_design_id)
+  if (!design.ok) return design
 
   // A schedule that sends by itself needs the email of the customer it bills;
   // a new customer must be this company's whatever auto_send says.
@@ -688,6 +729,8 @@ export async function updateRecurringSchedule(
   }
 
   if (dryRun) {
+    const currentDesign = await designName(ctx, current.invoice_design_id)
+    if (!currentDesign.ok) return currentDesign
     const currentPreview = {
       recurring_schedule_id: current.id,
       name: current.name,
@@ -703,6 +746,8 @@ export async function updateRecurringSchedule(
       our_reference: current.our_reference ?? null,
       notes: current.notes ?? null,
       auto_send: current.auto_send,
+      invoice_design_id: current.invoice_design_id ?? null,
+      invoice_design_name: currentDesign.name,
       default_dimensions: current.default_dimensions ?? {},
       next_run_date: current.next_run_date,
       end_date: current.end_date ?? null,
@@ -726,6 +771,7 @@ export async function updateRecurringSchedule(
           ...currentPreview,
           ...fieldChanges,
           ...(targetCustomerName !== undefined ? { customer_name: targetCustomerName } : {}),
+          ...(fieldChanges.invoice_design_id !== undefined ? { invoice_design_name: design.name } : {}),
           ...(updateRow.next_run_date !== undefined ? { next_run_date: updateRow.next_run_date } : {}),
           ...(items ? { items } : {}),
           ...(oneOffItems ? { one_off_items: oneOffItems } : {}),
@@ -765,7 +811,7 @@ export async function updateRecurringSchedule(
       return {
         ok: false,
         code: 'INVOICE_RECURRING_UPDATE_PARTIAL',
-        messageSv: `${partial?.message_sv ?? 'Ändringen kunde inte slutföras.'} (${result.error.message})`,
+        messageSv: partial?.message_sv ?? 'Ändringen kunde inte slutföras.',
         details: { stage: result.stage, items_restored: result.itemsRestored, header_restored: result.headerRestored },
       }
     }

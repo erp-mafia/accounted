@@ -75,7 +75,7 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
 
   if (!agi) {
     return NextResponse.json(
-      { error: `Ingen AGI för perioden ${period}. Generera AGI först.` },
+      { error: `Ingen AGI för perioden ${period}. Skapa AGI först.` },
       { status: 404 }
     )
   }
@@ -209,7 +209,7 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
           ? payingAccountMissingSv(missing, account)
           : {
               iban: 'Företagets IBAN saknas. Fyll i det under Inställningar → Fakturor för att skapa betalfil (ISO 20022).',
-              bic: 'Företagsbankens BIC saknas och kunde inte härledas. Fyll i BIC under Inställningar → Fakturor för att skapa betalfilen.',
+              bic: 'Företagsbankens BIC saknas och kunde inte räknas fram. Fyll i BIC under Inställningar → Fakturor för att skapa betalfilen.',
               org_number: 'Organisationsnummer saknas för företaget.',
               swedbank_ids: 'Swedbank kräver ditt SignerID och avtals-id (Corporate Pay) i betalfilen. Fyll i dem under Inställningar → Källor → Betalningar via banken.',
               nordea_signer_id: NORDEA_SIGNER_ID_MISSING_SV,

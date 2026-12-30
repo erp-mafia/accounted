@@ -25,12 +25,13 @@ vi.mock('@/lib/currency/riksbanken', async (importOriginal) => ({
 }))
 
 import { executeCurrencyRevaluation } from '@/lib/bookkeeping/currency-revaluation'
-import { reverseEntry } from '@/lib/bookkeeping/engine'
+import { createJournalEntry, reverseEntry } from '@/lib/bookkeeping/engine'
 import { CurrencyRevaluationAlreadyExistsError } from '@/lib/bookkeeping/errors'
 import { executeYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
+import { userFacingCode } from '@/lib/errors/user-facing'
 import { whenInitialized } from '@/lib/initialized'
 import { linkBasisColumns } from '@/lib/links/stamp'
-import { insertFiscalPeriod, seedCompany } from '@/tests/pg/fixtures'
+import { insertFiscalPeriod, insertTransaction, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
 
@@ -297,5 +298,198 @@ describe("the year's own currency revaluation, posted once", () => {
 
     expect(again?.entry.status).toBe('posted')
     expect(await yearRevaluations(company, company.year)).toEqual([{ entry_date: BALANSDAG, debit_1510: 1000 }])
+  })
+})
+
+/** A verifikat of 250 kr on class 9 against the bank, posted through the engine; `sign` -1 books it back. */
+function bookClass9(company: Company, sign: 1 | -1) {
+  const [debit, credit] = sign === 1 ? ['9110', '1930'] : ['1930', '9110']
+  return createJournalEntry(createToolPgClient(), company.companyId, company.userId, {
+    fiscal_period_id: company.year,
+    entry_date: '2025-12-30',
+    description: 'Internredovisning',
+    source_type: 'manual',
+    lines: [
+      { account_number: debit!, debit_amount: 250, credit_amount: 0 },
+      { account_number: credit!, debit_amount: 0, credit_amount: 250 },
+    ],
+  })
+}
+
+/** What the posted and reversed verifikat of `year` leave on each account that is not zero. */
+async function balances(company: Company, year: string): Promise<Record<string, number>> {
+  const { rows } = await getPool().query<{ account_number: string; net: number }>(
+    `SELECT l.account_number, sum(l.debit_amount - l.credit_amount)::float8 AS net
+       FROM public.journal_entry_lines l
+       JOIN public.journal_entries je ON je.id = l.journal_entry_id
+      WHERE je.company_id = $1 AND je.fiscal_period_id = $2 AND je.status IN ('posted', 'reversed')
+      GROUP BY l.account_number HAVING sum(l.debit_amount - l.credit_amount) <> 0
+      ORDER BY l.account_number`,
+    [company.companyId, year],
+  )
+  return Object.fromEntries(rows.map((row) => [row.account_number, row.net]))
+}
+
+describe('a close stopped after the revaluation is posted', () => {
+  const close = (client: ReturnType<typeof createToolPgClient>, company: Company) =>
+    executeYearEndClosing(client, company.companyId, company.userId, company.year, () => ({
+      linkBasis: linkBasisColumns('user_created'),
+    }))
+
+  /** The company, and a client under which a colleague posts on class 9 once the close has read the year as ready. */
+  async function closeWithLateClass9(beforeRequest?: (method: string, pathname: string) => void) {
+    const company = await companyWithEuroInvoice()
+    await getPool().query(
+      `INSERT INTO public.chart_of_accounts
+         (user_id, company_id, account_number, account_name, account_class, account_type, normal_balance)
+       VALUES ($1, $2, '1930', 'Företagskonto', 1, 'asset', 'debit'),
+              ($1, $2, '9110', 'Internredovisning', 9, 'expense', 'debit')
+       ON CONFLICT DO NOTHING`,
+      [company.userId, company.companyId],
+    )
+    let posted = false
+    const client = createToolPgClient({
+      beforeRequest: async (method, url) => {
+        const { pathname } = new URL(url)
+        if (!posted && method === 'POST' && pathname === '/journal_entries') {
+          posted = true
+          await bookClass9(company, 1)
+        }
+        beforeRequest?.(method, pathname)
+      },
+    })
+    return { company, client }
+  }
+
+  it('takes the revaluation and its återföring back with the closing entry, and the same close runs again once corrected', async () => {
+    const { company, client } = await closeWithLateClass9()
+
+    const stopped = await settle(close(client, company))
+
+    expect(stopped.ok === false && userFacingCode(stopped.error)).toBe('YEAR_END_CLASS_9_NOT_ZERO')
+    // Only the colleague's verifikat is left in effect, in either year.
+    expect(await balances(company, company.year)).toEqual({ '1930': -250, '9110': 250 })
+    expect(await balances(company, company.nextYear)).toEqual({})
+
+    await bookClass9(company, -1)
+    const again = await settle(close(createToolPgClient(), company))
+
+    expect(again).toMatchObject({ ok: true })
+    // The year valued once, closed, and turned back once in the next.
+    expect(await yearRevaluations(company, company.year)).toEqual([{ entry_date: BALANSDAG, debit_1510: 1000 }])
+    const standing = (await ledger(company)).filter((entry) => entry.year === '2026' && entry.status === 'posted' && entry.named)
+    expect(standing.filter((entry) => entry.source_type === 'currency_revaluation')).toHaveLength(1)
+    const { rows: closed } = await getPool().query<{ is_closed: boolean }>(
+      `SELECT is_closed FROM public.fiscal_periods WHERE id = $1`,
+      [company.year],
+    )
+    expect(closed[0]?.is_closed).toBe(true)
+  })
+
+  it('a closing entry whose storno fails keeps the revaluation it was measured with', async () => {
+    // The close's fourth verifikat is the storno of its closing entry, after
+    // the revaluation, the återföring and the closing entry itself.
+    let drafts = 0
+    const { company, client } = await closeWithLateClass9((method, pathname) => {
+      if (method === 'POST' && pathname === '/journal_entries' && (drafts += 1) === 4) throw new Error('connection lost')
+    })
+
+    const stopped = await settle(close(client, company))
+
+    expect(stopped.ok === false && userFacingCode(stopped.error)).toBe('YEAR_END_CLASS_9_NOT_ZERO')
+    expect((await ledger(company)).map((entry) => [entry.year, entry.source_type, entry.status])).toEqual(
+      expect.arrayContaining([
+        ['2025', 'currency_revaluation', 'posted'],
+        ['2025', 'year_end', 'posted'],
+        ['2026', 'currency_revaluation', 'posted'],
+      ]),
+    )
+    // The result accounts still net to zero beside the closing entry.
+    const left = await balances(company, company.year)
+    expect((left['3960'] ?? 0) + (left['8999'] ?? 0)).toBe(0)
+  })
+
+  /** How far the year has come: closed, locked, and linked to a closing entry. */
+  async function yearState(company: Company) {
+    const { rows } = await getPool().query<{ is_closed: boolean; locked: boolean; linked: boolean }>(
+      `SELECT is_closed, locked_at IS NOT NULL AS locked, closing_entry_id IS NOT NULL AS linked
+         FROM public.fiscal_periods WHERE id = $1`,
+      [company.year],
+    )
+    return rows[0]
+  }
+
+  /** The same close again: the year closed with one revaluation, turned back once in the next year. */
+  async function expectClosesAgain(company: Company) {
+    expect(await settle(close(createToolPgClient(), company))).toMatchObject({ ok: true })
+    expect(await yearState(company)).toEqual({ is_closed: true, locked: true, linked: true })
+    expect(await yearRevaluations(company, company.year)).toEqual([{ entry_date: BALANSDAG, debit_1510: 1000 }])
+    const standing = (await ledger(company)).filter(
+      (entry) => entry.year === '2026' && entry.status === 'posted' && entry.source_type === 'currency_revaluation',
+    )
+    expect(standing).toHaveLength(1)
+  }
+
+  it('a revaluation stornoed after the closing entry was checked stops the close before the year is closed', async () => {
+    const company = await companyWithEuroInvoice()
+    // As another close taking its revaluation back would: after the check of
+    // the result accounts, before the lock (the second change of the year).
+    let changes = 0
+    const client = createToolPgClient({
+      beforeRequest: async (method, url) => {
+        if (method !== 'PATCH' || new URL(url).pathname !== '/fiscal_periods' || (changes += 1) !== 2) return
+        const { rows } = await getPool().query<{ id: string }>(
+          `SELECT id FROM public.journal_entries
+            WHERE company_id = $1 AND fiscal_period_id = $2 AND source_type = 'currency_revaluation' AND status = 'posted'`,
+          [company.companyId, company.year],
+        )
+        await reverseEntry(createToolPgClient(), company.companyId, company.userId, rows[0]!.id)
+      },
+    })
+
+    const stopped = await settle(close(client, company))
+
+    expect(stopped.ok === false && String(stopped.error)).toContain('går inte jämnt ut')
+    expect(await yearState(company)).toEqual({ is_closed: false, locked: false, linked: false })
+    expect(await balances(company, company.year)).toEqual({})
+    expect(await balances(company, company.nextYear)).toEqual({})
+    await expectClosesAgain(company)
+  })
+
+  it('a bank row that arrives before the lock stops the close, and it runs again once the row is gone', async () => {
+    const company = await companyWithEuroInvoice()
+    let bankRow: string | undefined
+    let drafts = 0
+    const client = createToolPgClient({
+      beforeRequest: async (method, url) => {
+        const { pathname } = new URL(url)
+        // The first change of the year links the closing entry; the lock,
+        // which refuses a year with an unbooked bank row, comes after it.
+        if (method === 'PATCH' && pathname === '/fiscal_periods' && bankRow === undefined) {
+          bankRow = await insertTransaction({
+            userId: company.userId,
+            companyId: company.companyId,
+            date: '2025-12-30',
+            amount: -100,
+          })
+        }
+        // The storno of the återföring, after the revaluation, the
+        // återföring, the closing entry and the stornos of the closing entry
+        // and the revaluation.
+        if (method === 'POST' && pathname === '/journal_entries' && (drafts += 1) === 6) throw new Error('connection lost')
+      },
+    })
+
+    const stopped = await settle(close(client, company))
+
+    expect(stopped.ok === false && userFacingCode(stopped.error)).toBe('PERIOD_HAS_UNBOOKED_TRANSACTIONS')
+    expect(drafts).toBe(6)
+    expect(await yearState(company)).toEqual({ is_closed: false, locked: false, linked: false })
+    expect(await balances(company, company.year)).toEqual({})
+    // The återföring outlived its revaluation: the next close stornoes it.
+    expect(await balances(company, company.nextYear)).toEqual({ '1510': -1000, '3960': 1000 })
+
+    await getPool().query(`DELETE FROM public.transactions WHERE id = $1`, [bankRow])
+    await expectClosesAgain(company)
   })
 })

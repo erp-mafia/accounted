@@ -131,14 +131,18 @@ describe('filedPeriodBulkBookWarning', () => {
     expect(log.warn).not.toHaveBeenCalled()
   })
 
-  it('logs a dry run that failed on a read, which would otherwise let the booking through unasked and unseen', async () => {
+  it.each([
+    ['cash accounts unreadable', { code: 'UNKNOWN_ERROR', error: new Error('cash accounts unreadable') }],
+    ['BANK_ROW_READ_FAILED', { code: 'BANK_ROW_READ_FAILED' }],
+    ['BULK_BOOK_RPC_FAILED', { code: 'BULK_BOOK_RPC_FAILED', details: { message: 'chart unreadable' } }],
+  ])('logs a dry run that failed on a read (%s), which would otherwise let the booking through unasked and unseen', async (error, failure) => {
     const { client } = db([{ date: '2026-09-27' }])
-    core.bulkBookTransactions.mockResolvedValue({ ok: false, code: 'UNKNOWN_ERROR', error: new Error('cash accounts unreadable') })
+    core.bulkBookTransactions.mockResolvedValue({ ok: false, ...failure })
 
     expect(await filedPeriodBulkBookWarning(ctx(client), BODY)).toBeNull()
 
     expect(log.warn).toHaveBeenCalledTimes(1)
-    expect(log.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ error: 'cash accounts unreadable' }))
+    expect(log.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ error }))
   })
 
   it('asks nothing when the booking would be refused: the booking says why', async () => {

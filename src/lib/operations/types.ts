@@ -88,7 +88,9 @@ export interface OperationContext {
    * (KEY_SCOPE_TOOLS): for an operation whose input decides that a further
    * scope is needed (webshop-orders.create-invoice creates a customer card
    * only for a key that may create customers). Undefined on every other door,
-   * so an operation that asks must treat undefined as not granted.
+   * so an operation that asks must treat undefined as not granted. The one
+   * exception is what a preview may show: the in-app chat brings no key and
+   * runs as the signed-in member (lib/salary/overwritten-days.ts).
    */
   keyScopes?: readonly ApiKeyScope[]
   /**

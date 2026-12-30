@@ -85,7 +85,8 @@ import { UnansweredError, readFailed, writeFailed } from './unanswered'
 
 const log = createLogger('whatsapp-inbox/process-inbound')
 
-import { CHAT_ALLOWED_MIME_TYPES, normalizeChatMime } from './chat-mime'
+import { leavesTypeOpen, receivedFileType } from '@/lib/core/documents/file-type'
+import { CHAT_ALLOWED_MIME_TYPES, chatFileType } from './chat-mime'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { formatCurrency, formatDateLong } from '@/lib/utils'
 
@@ -608,14 +609,18 @@ async function processMediaMessage(
       replyBase.conversationId = conversation.id
     }
 
-    // ── MIME allowlist (before staging: never park junk) ───
-    const mime = normalizeChatMime(row.media_mime)
-    if (!CHAT_ALLOWED_MIME_TYPES.has(mime)) {
-      await sendText(supabase, { to, body: copy.m15Unsupported(), template: TEMPLATE.m15Unsupported, ...replyBase })
-      await markStatus(supabase, row.id, 'skipped', {
-        errorMessage: `Unsupported media type: ${mime || 'unknown'}`,
-      })
+    const replyTo = to
+    const refuseFile = async (type: string): Promise<ProcessOutcome> => {
+      await sendText(supabase, { to: replyTo, body: copy.m15Unsupported(), template: TEMPLATE.m15Unsupported, ...replyBase })
+      await markStatus(supabase, row.id, 'skipped', { errorMessage: `Unsupported media type: ${type || 'unknown'}` })
       return { kind: 'media_processed', conversationId: conversation?.id ?? null }
+    }
+
+    // ── MIME allowlist (before staging: never park junk) ───
+    // One whose type does not say which file it is waits for its bytes, below.
+    const called = chatFileType({ mime: row.media_mime, filename: row.media_filename })
+    if (!CHAT_ALLOWED_MIME_TYPES.has(called) && !leavesTypeOpen(called)) {
+      return await refuseFile(called)
     }
 
     // ── Company resolution ─────────────────────────────────
@@ -769,6 +774,10 @@ async function processMediaMessage(
 
     // ── Download (fresh URL per media id; 10 MB stream-checked cap) ──
     const media = await downloadMedia(row.media_id)
+    const type = receivedFileType(media.buffer, called)
+    if (!CHAT_ALLOWED_MIME_TYPES.has(type)) {
+      return await refuseFile(type)
+    }
 
     // ── Upload + extract (the shared invoice-inbox funnel) ──
     // A file the company already had is the funnel's to read, as for every
@@ -787,7 +796,7 @@ async function processMediaMessage(
         supabase,
         uploaderId,
         companyId,
-        { name: row.media_filename || fallbackFilename(mime, row), buffer: media.buffer, type: mime },
+        { name: row.media_filename || fallbackFilename(type, row), buffer: media.buffer, type },
         'whatsapp',
         undefined,
         undefined,
@@ -797,6 +806,10 @@ async function processMediaMessage(
         },
       )
     } catch (uploadErr) {
+      // The archive refused what the file holds. M18's "försök igen" can never come true for it.
+      if ((uploadErr as { code?: unknown } | null)?.code === 'DOC_UPLOAD_INVALID_CONTENT') {
+        return await refuseFile(`${type}, content unreadable`)
+      }
       // invoice_inbox_items_whatsapp_msg is a unique index: a concurrent
       // worker that got there first is a success, not a failure.
       const adopted = await existingInboxItemId(supabase, row.id)

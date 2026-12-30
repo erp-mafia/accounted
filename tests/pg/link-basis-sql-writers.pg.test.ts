@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { describe, expect, it } from 'vitest'
-import { insertCashAccount, insertPostedJournalEntry, insertTransaction, seedCompany } from '@/tests/pg/fixtures'
+import { bookExpenseClaims, insertCashAccount, insertPostedJournalEntry, insertTransaction, seedCompany } from '@/tests/pg/fixtures'
 import { getClient, getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
 
 /**
@@ -738,6 +738,7 @@ describe('create_expense_payout_batch records the link basis of the bank row', (
        VALUES ($1, $2, $3, 'Ägare', 'Kvitto', '2026-08-25', $4, 0, '5410', '2893', 'registered')`,
       [id, owner.companyId, owner.userId, amount],
     )
+    await bookExpenseClaims([id])
     return id
   }
 
@@ -1061,6 +1062,7 @@ describe('a garbage actor changes nothing the bookings did before', () => {
        VALUES ($1, $2, $3, 'Ägare', 'Kvitto', '2026-08-25', 250, 0, '5410', '2893', 'registered')`,
       [claimId, owner.companyId, owner.userId],
     )
+    await bookExpenseClaims([claimId])
     const payoutTx = await bankRow(owner, -250, '2026-08-31')
 
     const errors = await withUserContext(owner.userId, async (client) => {

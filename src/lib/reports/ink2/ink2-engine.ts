@@ -56,6 +56,7 @@ import {
   computePeriodiseringsfondUppraekning,
   fondMovementsFromTrialBalance,
   hasFondReversal,
+  movedBetweenFonder,
   loadTaxYearSpans,
   NO_UPPRAEKNING,
   type PeriodiseringsfondUppraekning,
@@ -452,10 +453,10 @@ export async function generateINK2Declaration(
         // on a field other figures miss.
         const fieldChoice = ink2rFieldChoice(accountNumber, entityType)
         const unmappedWarning =
-          `Konto ${accountNumber} (${accountNameMap.get(accountNumber) || 'okänt'}) kunde inte mappas till ett SRU-fält. ` +
+          `Konto ${accountNumber} (${accountNameMap.get(accountNumber) || 'okänt'}) kunde inte kopplas till ett SRU-fält. ` +
           (fieldChoice.rebook
-            ? 'Boka om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.'
-            : 'Ange kontots SRU-kod under Kontoplan, eller boka om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.')
+            ? 'Bokför om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.'
+            : 'Ange kontots SRU-kod under Kontoplan, eller bokför om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.')
         warnings.push(unmappedWarning)
         sruBlockers.push(unmappedWarning)
         unmappedAccounts.push({
@@ -493,7 +494,7 @@ export async function generateINK2Declaration(
 
   // BAS has no field for class 9: only an account the company gave an SRU code is on the form.
   const class9 = class9Warning(
-    closedTrialBalance.rows.filter(
+    preClosingTrialBalance.rows.filter(
       (row) => !findMappingForAccount(row.account_number, savedSruCodes.get(row.account_number)),
     ),
   )
@@ -638,6 +639,11 @@ export async function generateINK2Declaration(
         funds: fondMovements,
         periodStart: period.period_start as string,
         fiscalYears: await loadTaxYearSpans(supabase, companyId),
+        moved: movedBetweenFonder({
+          funds: fondMovements,
+          resultRows: preClosingTrialBalance.rows,
+          fiscalYear: Number(fyEnd.slice(0, 4)),
+        }),
       })
     : NO_UPPRAEKNING
   // 4.7 a, b, e, f and 4.8 a, c: the booked result of each share sale
@@ -782,7 +788,7 @@ export async function generateINK2Declaration(
 
   // Add warnings
   if (!(period as FiscalPeriod).is_closed) {
-    warnings.push('Räkenskapsåret är inte stängt; deklarationen kan genereras, men siffrorna kan ändras om fler bokföringar görs.')
+    warnings.push('Räkenskapsåret är inte stängt; deklarationen kan skapas, men siffrorna kan ändras om fler bokföringar görs.')
   } else if (partTransferred === null) {
     const resultLeft = resultLeftWarning(unclosedResult)
     if (resultLeft) warnings.push(resultLeft)

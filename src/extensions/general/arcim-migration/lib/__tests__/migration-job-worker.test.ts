@@ -11,7 +11,7 @@ import { mapBLToSalesInvoice, mapBLToSupplierInvoice } from '@/lib/providers/bjo
 import { mapVismaToSalesInvoice } from '@/lib/providers/visma/mapper'
 import { enrichBokioSupplierInvoice } from '@/lib/providers/bokio/supplier-evidence'
 import { encryptCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
-const mocks = vi.hoisted(() => ({ resolve: vi.fn(), page: vi.fn(), hydrate: vi.fn(), probe: vi.fn(), link: vi.fn(), reconcile: vi.fn(), warn: vi.fn(), error: vi.fn(),
+const mocks = vi.hoisted(() => ({ resolve: vi.fn(), page: vi.fn(), hydrate: vi.fn(), probe: vi.fn(), link: vi.fn(), reconcile: vi.fn(), attachPaid: vi.fn(), warn: vi.fn(), error: vi.fn(),
   dismissed: vi.fn(async (..._args: unknown[]): Promise<ReadonlyMap<string, ReadonlySet<string>>> => new Map()),
   // A provider whose customer list carries the terms: the pass hands the list form back untouched.
   hydrateCustomers: vi.fn(async (_provider: string, _token: string, _company: unknown, customers: unknown[], _budgetMs?: number) =>
@@ -26,6 +26,7 @@ vi.mock('@/lib/providers/provider-data-fetcher', () => ({ fetchMigrationPage: mo
   fetchCompanyInfoDirect: mocks.probe }))
 vi.mock('@/lib/invoices/link-migrated-registration-vouchers', () => ({ linkMigratedRegistrationVouchers: mocks.link }))
 vi.mock('@/lib/invoices/bulk-reconcile-supplier-vouchers', () => ({ reconcileSupplierInvoiceVouchers: mocks.reconcile }))
+vi.mock('@/lib/invoices/attach-migrated-supplier-payments', () => ({ attachMigratedSupplierPayments: mocks.attachPaid }))
 vi.mock('@/lib/reconciliation/rejected-pairs', () => ({ readRejectedInvoicesOfVouchers: mocks.dismissed }))
 // The phone rides along only when the record has one, so every other row stays { name }.
 type MappedParty = { party: { name: string; contact?: { telephone?: string } } }
@@ -1630,6 +1631,45 @@ describe('records the review lists', () => {
       expect(db.rpc).not.toHaveBeenCalledWith('commit_provider_migration_followup', expect.anything())
       expect(db.rows[0].state).toBe('planned')
       expect(db.job.state).toBe('retry_wait')
+    })
+  })
+  describe('an invoice that arrived paid', () => {
+    const arrived = (id: string) => ({ id, source_id: id, resource: 'supplierInvoices', state: 'planned',
+      target_id: `invoice-${id}`, payload: '', receipt: { payment: null } })
+
+    it('is tied to the verifikat that paid it before its batch is done, once the registrations are linked', async () => {
+      const db = database({ phase: 'settle', resources: ['supplierInvoices'] })
+      withFollowup(db, 'done')
+      db.rows.push(arrived('a'), arrived('b'))
+      let statesWhenTied: string[] = []
+      mocks.attachPaid.mockImplementationOnce(async () => { statesWhenTied = db.rows.map(row => row.state) })
+      await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+      expect(mocks.attachPaid).toHaveBeenCalledExactlyOnceWith({ supabase: db.supabase, companyId: 'company', userId: 'user',
+        invoiceIds: ['invoice-a', 'invoice-b'] })
+      expect(statesWhenTied).toEqual(['planned', 'planned'])
+      expect(db.job.state).toBe('completed')
+    })
+
+    it('has its batch tried again when the books cannot be read', async () => {
+      const db = database({ phase: 'settle', resources: ['supplierInvoices'] })
+      withFollowup(db, 'done')
+      db.rows.push(arrived('a'))
+      mocks.attachPaid.mockRejectedValueOnce(new Error('statement timeout'))
+      await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+      expect(db.rows[0].state).toBe('planned')
+      expect(db.job.state).toBe('retry_wait')
+    })
+
+    it('does not stop the import on the last try: the batch is done without it, and the log says so', async () => {
+      const db = database({ phase: 'settle', resources: ['supplierInvoices'], failures: 4 })
+      withFollowup(db, 'done')
+      db.rows.push(arrived('a'))
+      mocks.attachPaid.mockRejectedValueOnce(new Error('statement timeout'))
+      await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+      expect(db.rows[0].state).toBe('done')
+      expect(db.job.state).toBe('completed')
+      expect(mocks.error).toHaveBeenCalledWith('paid supplier invoices were not tied to their payment verifikat',
+        expect.objectContaining({ jobId: 'job', invoices: 1 }))
     })
   })
   it.each(['paid_before_invoice', 'names_other_invoice'] as const)(

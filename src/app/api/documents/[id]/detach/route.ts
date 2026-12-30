@@ -39,7 +39,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         )
       }
       log.error('detach_underlag_duplicate failed', new Error(error.message), { documentId: id })
-      return NextResponse.json({ error: 'Underlaget kunde inte kopplas bort' }, { status: 500 })
+      return NextResponse.json({ error: 'Underlaget kunde inte kopplas från' }, { status: 500 })
     }
 
     return NextResponse.json({ data })

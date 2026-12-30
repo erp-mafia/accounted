@@ -10,6 +10,7 @@
  * description) and a dry run that refuses exactly what the commit would,
  * without writing, so a staged booking previews the verifikat it posts.
  */
+import { createHash } from 'node:crypto'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { assertLinesWellFormed, findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
@@ -41,6 +42,7 @@ import {
   type OrderBookingPlacement,
 } from './book-order'
 import { whereWebshopOrderBooked } from './booking-status'
+import { derivationFingerprint } from './derivation-fingerprint'
 import { readCompanyReleasedWebshopBookings, readReleasedWebshopBookings } from './released-booking'
 import {
   WEBSHOP_PREFILL_ACCOUNTS,
@@ -75,7 +77,7 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
     en: 'The order has no destination country, and the store has chosen accounts for sales outside Sweden. The suggestion uses the Swedish accounts; check where the order went before booking it.',
   },
   zero_rate_foreign: {
-    sv: 'Ordern har momsfri försäljning till kund utanför Sverige. Förslaget använder 3004 (övrig momsfri); export- eller EU-försäljning ska normalt bokas på 31xx/33xx-konton. Justera raderna vid behov.',
+    sv: 'Ordern har momsfri försäljning till en kund utanför Sverige. Förslaget använder 3004 (övrig momsfri); export- eller EU-försäljning ska normalt bokföras på 31xx- eller 33xx-konton. Justera raderna vid behov.',
     en: 'The order has VAT-free sales to a customer outside Sweden. The suggestion uses 3004 (other VAT-free); export or EU sales normally belong on 31xx/33xx accounts. Adjust the lines if needed.',
   },
   foreign_vat: {
@@ -91,11 +93,11 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
     en: 'The store sent no VAT breakdown. The suggestion takes the VAT rates from the order lines and must be checked; when the lines show no VAT rate, the suggestion leaves out sales and VAT.',
   },
   vat_breakdown_gap: {
-    sv: 'Orderns belopp skiljer sig från momsuppdelningen med mer än öresavrundning, och skillnaden går inte att lägga på en enda momssats. Förslaget tar inte med skillnaden och balanserar inte: lägg till rader för den innan ordern bokförs.',
+    sv: 'Orderns belopp skiljer sig från momsuppdelningen med mer än öresavrundning, och skillnaden går inte att lägga på en enda momssats. Skillnaden är inte med i förslaget, så det balanserar inte. Lägg till rader för den innan ordern bokförs.',
     en: 'The order total differs from its VAT breakdown by more than öre rounding, and the difference cannot be put on a single VAT rate. The suggestion leaves the difference out and does not balance: add lines for it before booking the order.',
   },
   invoice_mode_method: {
-    sv: 'Betalsättet är markerat som fakturaflöde för butiken. Överväg Skapa faktura i stället för att bokföra direkt.',
+    sv: 'Butiken är inställd på att fakturera det här betalsättet. Välj hellre Skapa faktura än att bokföra direkt.',
     en: 'This payment method is marked as invoice flow for the store. Consider Create invoice instead of booking directly.',
   },
   not_booked_here_method: {
@@ -340,6 +342,8 @@ export interface BookWebshopOrderOperationInput {
   notes?: string
   /** The bank row that paid the order, linked to the verifikat once it is posted (crm#1993). */
   transaction_id?: string
+  /** The order the approver saw (stagedFingerprint), pinned when the booking was staged. */
+  order_fingerprint?: string
 }
 
 export interface BookWebshopOrderTransactionLink {
@@ -360,6 +364,11 @@ export interface BookWebshopOrderResult {
   transaction_link?: BookWebshopOrderTransactionLink
 }
 
+/** The derivationFingerprint a staged booking carries, hashed: a dry run answers it, and what it is made of is ours. */
+function stagedFingerprint(order: WebshopOrder): string {
+  return createHash('sha256').update(derivationFingerprint(order)).digest('hex')
+}
+
 /**
  * Everything the commit would refuse, checked without writing: the order's
  * state, its exchange rate, the lines, the period and its locks, and the
@@ -375,6 +384,8 @@ async function prepareBooking(
   | {
       ok: true
       order: WebshopOrder
+      /** The row as it was read, before a missing exchange rate was worked out. */
+      readAs: WebshopOrder
       fiscalPeriodId: string
       entryDate: string
       description: string
@@ -389,8 +400,15 @@ async function prepareBooking(
   const guard = await assertOrderBookable(supabase, companyId, order)
   if (guard) return { ok: false, code: guard.code, ...(guard.details ? { details: guard.details } : {}) }
 
-  const resolved = await resolveOrderFx(supabase, companyId, order, ctx.log, { persist: false })
-  if (!resolved) return { ok: false, code: 'WEBSHOP_ORDER_FX_UNRESOLVED', details: { currency: order.currency } }
+  const resolution = await resolveOrderFx(supabase, companyId, order, ctx.log, { persist: false })
+  if (!resolution.ok) return { ok: false, code: resolution.code, details: { currency: order.currency } }
+  const resolved = resolution.order
+
+  // Staged lines wait for a person, and a store sync can change the order
+  // meanwhile: the approval books the order the approver saw, or refuses.
+  if (input.order_fingerprint !== undefined && input.order_fingerprint !== stagedFingerprint(resolved)) {
+    return { ok: false, code: 'WEBSHOP_ORDER_CHANGED', details: { order_number: order.order_number } }
+  }
 
   try {
     assertLinesWellFormed(input.lines)
@@ -463,6 +481,7 @@ async function prepareBooking(
   return {
     ok: true,
     order: resolved,
+    readAs: order,
     fiscalPeriodId,
     entryDate,
     description: input.description ?? orderBookingDescription(resolved),
@@ -506,7 +525,7 @@ export async function bookWebshopOrderWithLines(
 ): Promise<OperationOutcome<BookWebshopOrderResult>> {
   const prepared = await prepareBooking(ctx, input)
   if (!prepared.ok) return prepared
-  const { order, fiscalPeriodId, entryDate, description, voucherSeries } = prepared
+  const { order, readAs, fiscalPeriodId, entryDate, description, voucherSeries } = prepared
 
   if (options.dryRun) {
     // The bank row the approval links: the same check the commit runs
@@ -537,6 +556,7 @@ export async function bookWebshopOrderWithLines(
         currency: order.currency,
         total: order.total,
         total_sek: order.total_sek,
+        order_fingerprint: stagedFingerprint(order),
         ...(bankRow
           ? {
               transaction_id: bankRow.transactionId,
@@ -579,7 +599,7 @@ export async function bookWebshopOrderWithLines(
       notes: input.notes,
     },
     ctx.log,
-    { transactionId: input.transaction_id },
+    { transactionId: input.transaction_id, readAs: derivationFingerprint(readAs) },
   )
   if (!outcome.ok) return bookFailure(outcome, ctx)
 

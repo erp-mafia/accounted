@@ -61,6 +61,7 @@ function order(id: string, overrides: Partial<OssOrder> = {}): OssOrder {
     legacy_transaction_id: null,
     hidden_at: null,
     is_paid: true,
+    status: 'paid',
     paid_date: '2026-08-15',
     order_date: '2026-08-15',
     ships_nothing: false,
@@ -657,6 +658,57 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     // Orders known to be missing: an empty underlag is not a nil return yet.
     expect(result.rows).toEqual([])
     expect(result.nil_return).toBe(false)
+  })
+
+  it('names an order the store holds for booking by hand, which the store connection stores as not paid', () => {
+    // Split between two payment methods, or paid with a gift card alone (no payment day).
+    const held = { is_paid: false, status: 'needs_review' }
+    const result = underlag(input({
+      quarterOrders: [
+        order('s1', held),
+        order('n1', { ...held, platform: 'nyehandel', paid_date: null }),
+        order('h1', { ...held, hidden_at: '2026-08-20T08:00:00Z' }),
+        order('m1', { ...held, manually_booked_at: '2026-08-20T08:00:00Z' }),
+        order('u1', { is_paid: false, status: 'pending' }),
+        order('c1', { is_paid: false, status: 'cancelled' }),
+      ],
+    }))
+    expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([
+      ['unbooked_orders', ['#n1', '#s1']],
+      ['hidden_orders', ['#h1']],
+    ])
+    expect(result.nil_return).toBe(false)
+  })
+
+  it('says of an order booked on the OSS accounts in a later quarter that it is counted there, not that its verifikat is wrong', () => {
+    const elsewhere = { journal_entry_id: 'elsewhere' }
+    const danish = { customer_country: 'DK', vat_breakdown: [{ rate: 25, net: 100, tax: 25 }] }
+    const named = (bookedOn: string | null, extra: Partial<OssClassifyInput> = {}) => {
+      const result = underlag(input({
+        quarterOrders: [order('b1', elsewhere), order('b2', { ...elsewhere, ...danish })],
+        ossBookingDates: new Map(bookedOn ? [['elsewhere', bookedOn]] : []),
+        ...extra,
+      }))
+      return { warnings: result.warnings.map((w) => [w.code, w.order_numbers]), nil: result.nil_return }
+    }
+    // Paid in Q3, booked in October: missing here whatever its rate, and no verifikat to correct.
+    expect(named('2026-10-05')).toEqual({ warnings: [['booked_later_quarter', ['#b1', '#b2']]], nil: false })
+    // Booked before the quarter: the earlier underlag has it.
+    expect(named('2026-06-30')).toEqual({ warnings: [], nil: true })
+    // Not on the OSS accounts at all: as before.
+    expect(named(null)).toEqual({ warnings: [['foreign_vat_not_oss', ['#b1']]], nil: false })
+    // Without a payment day it is here by its order day: only a held one is known to be paid.
+    const unpaid = (extra: Partial<OssOrder>) => underlag(input({
+      quarterOrders: [order('b4', { ...elsewhere, paid_date: null, ...extra })],
+      ossBookingDates: new Map([['elsewhere', '2026-10-05']]),
+    })).warnings.map((w) => w.code)
+    expect(unpaid({ is_paid: false, status: 'pending' })).toEqual([])
+    expect(unpaid({ is_paid: false, status: 'needs_review' })).toEqual(['booked_later_quarter'])
+    // Without VAT there is no OSS sale to miss.
+    expect(underlag(input({
+      quarterOrders: [order('b3', { ...elsewhere, vat_breakdown: [{ rate: 0, net: 100, tax: 0 }], total: 100, total_tax: 0 })],
+      ossBookingDates: new Map([['elsewhere', '2026-10-05']]),
+    })).warnings).toEqual([])
   })
 
   it('names a hidden order on its own, without the advice to book it', () => {

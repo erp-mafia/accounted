@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { getPool, withUserContext } from './setup'
+import { getPool, runAsServiceRole, withUserContext } from './setup'
 import { insertTransaction, seedCompany } from './fixtures'
 
 /**
@@ -10,8 +10,8 @@ import { insertTransaction, seedCompany } from './fixtures'
  *
  *   - each table takes a W3C trace-id (32 lowercase hex) or NULL, and its
  *     named CHECK refuses anything else (uppercase, wrong length, non-hex);
- *   - a member's own INSERT may carry it (business_events, suggestion_log:
- *     the table-level grant and the existing policies cover the column);
+ *   - a member's own INSERT may carry it (business_events), and so may the
+ *     server's (suggestion_log): the table-level grants cover the column;
  *   - the append-only rows keep it as written: UPDATE stays refused;
  *   - each table has the partial (company_id, trace_id) index.
  */
@@ -96,11 +96,11 @@ describe('trace_id format (migration 20261109090000)', () => {
 })
 
 describe('trace_id under the existing grants and triggers', () => {
-  it('a member records a business event and a receipt with a trace id and reads it back', async () => {
+  it('a member records a business event, the server a receipt, and the member reads both trace ids back', async () => {
+    const receiptId = await runAsServiceRole((client) => receipt(TRACE_ID, client))
     // withUserContext rolls back at the end: write and read in one scope.
     const read = await withUserContext(userId, async (client) => {
       const eventId = await recordEvent(TRACE_ID, client)
-      const receiptId = await receipt(TRACE_ID, client)
       return {
         event: (await client.query<{ trace_id: string }>(`SELECT trace_id FROM public.business_events WHERE id = $1`, [eventId]))
           .rows[0]?.trace_id,

@@ -11,7 +11,7 @@
  * and /sie-data (the years the user ticked).
  */
 
-import { FortnoxClient } from '@/lib/providers/fortnox/client'
+import { FortnoxClient, fortnoxErrorMessage } from '@/lib/providers/fortnox/client'
 import { BrioxClient } from '@/lib/providers/briox/client'
 import { BjornLundenClient } from '@/lib/providers/bjornlunden/client'
 import { WintClient } from '@/lib/providers/wint/client'
@@ -52,6 +52,11 @@ export interface SieFetchFailure {
   code: ProviderCallErrorCode | 'PROVIDER_SIE_FETCH_FAILED'
   /** PROVIDER_RESOURCE_FORBIDDEN only: a missing licence and a missing permission are fixed differently. */
   reason?: ProviderRefusalReason
+  /**
+   * PROVIDER_RESOURCE_FORBIDDEN only: the provider's own sentence, the one
+   * part that names what was refused. Fortnox is the provider that sends it.
+   */
+  providerMessage?: string
 }
 
 export function classifySieFetchFailure(
@@ -60,7 +65,14 @@ export function classifySieFetchFailure(
 ): SieFetchFailure {
   const code = classifyProviderError(error, options)
   if (!code) return { code: 'PROVIDER_SIE_FETCH_FAILED' }
-  return code === 'PROVIDER_RESOURCE_FORBIDDEN' ? { code, reason: providerRefusalReason(error) } : { code }
+  if (code !== 'PROVIDER_RESOURCE_FORBIDDEN') return { code }
+  const providerMessage = fortnoxErrorMessage(error)
+  return { code, reason: providerRefusalReason(error), ...(providerMessage ? { providerMessage } : {}) }
+}
+
+/** The thrown error for a log line, with the provider's own sentence when it sent one. */
+export function sieFailureForLog(message: string, { providerMessage }: Pick<SieFetchFailure, 'providerMessage'>): string {
+  return providerMessage ? `${message}: ${providerMessage}` : message
 }
 
 /**
@@ -249,7 +261,7 @@ export async function fetchProviderSieFiles(
       // export is the provider closing the ledger, not a dead connection.
       const failure = classifySieFetchFailure(err, { grantProven: true })
       log.warn(`Failed to fetch SIE for ${provider} fiscal year ${fy.year} (id ${fy.id})`, {
-        reason: message,
+        reason: sieFailureForLog(message, failure),
         code: failure.code,
       })
       failedYears.push({ year: fy.year, error: message, ...failure })

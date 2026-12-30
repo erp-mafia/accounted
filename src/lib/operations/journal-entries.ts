@@ -24,6 +24,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { z } from 'zod'
 import { AcknowledgedWarningsSchema, CreateJournalEntrySchema, InlineRattelseLineSchema } from '@/lib/api/schemas'
 import { isoDateSchema } from '@/lib/invariants/zod'
+import { linkPaymentToInvoiceStep, type PaymentUnderlagOnInvoices } from '@/lib/invoices/voucher-open-invoice-warning'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import {
   correctJournalEntryMetadata,
@@ -48,7 +49,7 @@ import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher
 import type { JournalEntry } from '@/types'
 import { postDraftEntry } from './draft-posting'
 import { defineOperation } from './types'
-import { datedAheadNote } from './preview-warnings-note'
+import { datedAheadNote, previewWarningsNote } from './preview-warnings-note'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 import { setEuSaleBuyer } from '@/lib/reports/eu-sale-buyer'
 
@@ -198,9 +199,10 @@ export const journalEntriesStrikeLines = defineOperation({
       'The resulting verifikat must balance (sum debit = sum credit > 0): 400 JOURNAL_ENTRY_NOT_BALANCED otherwise. Amounts are SEK with at most two decimals; account numbers are 4-digit strings.',
       'strike_line_ids must be ids of this verifikat\'s lines (GET /journal-entries/{id}); a line with a linked underlag cannot be struck (409 JOURNAL_RATTELSE_REFUSED).',
       'A line in a foreign currency needs currency (three letters), amount_in_currency and exchange_rate, both above zero; a line with no currency, or SEK, is kronor and stores neither. Striking a foreign-currency line needs currency on every added line (its code, or SEK to put it in kronor): 409 JOURNAL_RATTELSE_REFUSED otherwise.',
-      'A verifikat linked to a bank transaction may only change its bank-account net to the linked bank amount; linked customer/supplier payments keep their 15xx/24xx net. The dry run flags bank_anchor_check; the commit is authoritative.',
+      'A verifikat linked to a bank transaction may only change its bank-account net to the linked bank amount; linked customer/supplier payments keep their 15xx/24xx net. The dry run refuses anything else as the commit does (409 JOURNAL_RATTELSE_REFUSED): correct it with a storno instead (POST /journal-entries/{id}/correct).',
       'Striking and re-adding identical lines, currency facts included, answers 400 MEANINGLESS_CORRECTION.',
       "A booked payroll run's entry returns 409 SALARY_RUN_CORRECTION_OWN_FLOW (error.details.salaryRunId): correct the run through its own correction (error.recovery_hint). Refused only while that correction can act: once another entry of the run lies in a locked or closed period, or on or before the company lock date, the lines are struck here.",
+      'A verifikat left deducting more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) is still corrected, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.',
     ],
     example: {
       request: {
@@ -263,7 +265,7 @@ export const journalEntriesStrikeLines = defineOperation({
     description:
       'Stage an inline rättelse: strike lines of a posted verifikat and add balanced replacement lines in the same verifikat, originals kept in the rättelse log (BFL 5 kap 5 §). Open, unlocked periods; kronor amounts, a foreign line adds its currency facts. Locked: gnubok_correct_entry.',
     keywords: ['rättelse', 'stryk rad', 'ändra verifikat', 'fel konto', 'rätta konto', 'radrättelse'],
-    stage: { pendingType: 'correct_entry_lines_inline', title: () => stagedTitle('correct_entry_lines_inline')`Rättelse av rader i verifikat` },
+    stage: { pendingType: 'correct_entry_lines_inline', title: () => stagedTitle('correct_entry_lines_inline')`Rättelse av rader i verifikat`, extras: (_input, preview) => previewWarningsNote(preview) },
   },
   run: async (ctx, { journal_entry_id, strike_line_ids, lines }, { dryRun }) => {
     const outcome = await strikeJournalEntryLines(
@@ -373,6 +375,7 @@ export const journalEntriesRedate = defineOperation({
     'K3_TRANSITION_CORRECTION_OWN_FLOW',
     'ACCOUNTS_NOT_IN_CHART',
     'ENTRY_ALREADY_REVERSED',
+    'VOUCHER_POSTED_THEN_FAILED',
     'BOOKKEEPING_DATABASE_ERROR',
   ],
   http: {
@@ -647,14 +650,17 @@ export const journalEntriesPostDraft = defineOperation({
       preview: (_input, { draft_fingerprint: _pinned, ...shown }) => shown,
       extras: (_input, preview) => ({
         periodDate: typeof preview.entry_date === 'string' ? preview.entry_date : undefined,
-        next: {
-          description: 'After approval, confirm the verifikat with gnubok_query_journal.',
-          tool: 'gnubok_query_journal',
-        },
+        next: preview.underlag_on_invoices
+          ? linkPaymentToInvoiceStep(preview.underlag_on_invoices as PaymentUnderlagOnInvoices)
+          : {
+              description: 'After approval, confirm the verifikat with gnubok_query_journal.',
+              tool: 'gnubok_query_journal',
+            },
         // Advisory, as on gnubok_create_voucher (the approver decides): a
         // verifikat somebody typed for a received handling needs that
-        // handling as its underlag (BFL 5 kap 6 §).
-        ...(preview.source_type === 'manual' && preview.document_attached === false
+        // handling as its underlag (BFL 5 kap 6 §). The payment of an
+        // invoice that holds its underlag has it there.
+        ...(preview.source_type === 'manual' && preview.document_attached === false && !preview.underlag_on_invoices
           ? {
               complianceNote:
                 'No underlag attached (document_attached: false). For a received handling, BFL 5 kap 6§ requires the document itself to serve as the verifikation: link it to the posted verifikat with gnubok_link_document_to_voucher.',

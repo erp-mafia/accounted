@@ -61,6 +61,7 @@ import '@/app/api/v1/companies/[companyId]/documents/[id]/strike/route'
 
 // Phase 2 PR-A: invoice + customer reads.
 import '@/app/api/v1/companies/[companyId]/invoices/route'
+import '@/app/api/v1/companies/[companyId]/invoice-designs/route'
 import '@/app/api/v1/companies/[companyId]/invoices/[id]/route'
 import '@/app/api/v1/companies/[companyId]/customers/route'
 import '@/app/api/v1/companies/[companyId]/customers/[id]/route'
@@ -518,6 +519,7 @@ import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/book/route'
 import '@/app/api/v1/companies/[companyId]/expense-claims/route'
 import '@/app/api/v1/companies/[companyId]/expense-claims/[id]/route'
 import '@/app/api/v1/companies/[companyId]/expense-claims/payouts/route'
+import '@/app/api/v1/companies/[companyId]/expense-claims/payouts/link/route'
 
 // Deadlines: the list, the tick that completes one or puts it back, and the
 // fyllnadsinbetalning estimate (lib/operations/deadlines.ts).
@@ -542,6 +544,7 @@ import '@/app/api/v1/companies/[companyId]/accounts/deactivate/route'
 import '@/app/api/v1/companies/[companyId]/accounts/oss-countries/route'
 import '@/app/api/v1/companies/[companyId]/vat/registrations/route'
 import '@/app/api/v1/companies/[companyId]/vat/registrations/[id]/route'
+import '@/app/api/v1/companies/[companyId]/reports/vat-registration/route'
 import '@/app/api/v1/companies/[companyId]/settings/tax-profile/route'
 import '@/app/api/v1/companies/[companyId]/settings/bookkeeping-lock/route'
 import '@/app/api/v1/companies/[companyId]/settings/skattekonto-account/route'
@@ -549,8 +552,11 @@ import '@/app/api/v1/companies/[companyId]/dimensions/[id]/values/route'
 // #895: value lifecycle (rename/archive/end-date + delete-unreferenced).
 import '@/app/api/v1/companies/[companyId]/dimensions/[id]/values/[valueId]/route'
 
-// #895: articles read (artikelregister) for invoice line linkage.
+// #895: articles (artikelregister), first for invoice line linkage.
 import '@/app/api/v1/companies/[companyId]/articles/route'
+import '@/app/api/v1/companies/[companyId]/articles/[id]/route'
+import '@/app/api/v1/companies/[companyId]/articles/bulk-create/route'
+import '@/app/api/v1/companies/[companyId]/articles/bulk-update/route'
 
 // #1348: company-settings write (PATCH, MCP-tool-identical field set).
 import '@/app/api/v1/companies/[companyId]/settings/route'

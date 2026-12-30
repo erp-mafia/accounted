@@ -86,7 +86,7 @@ const DEFINITIONS: readonly PackageDefinition[] = [
   {
     id: 'pos-and-webshop',
     name: 'Point of sale and webshop',
-    nameSv: 'Kassa och webbshop',
+    nameSv: 'Kassa och webbutik',
     switchable: true,
     modules: ['pos', 'webshop'],
   },

@@ -138,6 +138,20 @@ export function firstRows<T extends NeedRowFacts>(rows: readonly T[], todayIso: 
   return dated.slice(0, Math.max(0, limit)).map((entry) => entry.row)
 }
 
+/** The rows whose things the Inkorg lists too, one by one (lib/worklist/decision-inbox.ts). */
+const IN_THE_INBOX: ReadonlySet<string> = new Set(['to-book', 'suggested-matches', 'company-questions', 'attested-to-pay'])
+
+/**
+ * The rows as Hem shows them where it is an overview: what is urgent, at most
+ * `limit`, in the order it falls due, and apart from it the rows no other
+ * page lists together. What the Inkorg holds is behind its one row, so it is
+ * in neither unless it is urgent.
+ */
+export function overviewRows<T extends NeedRowFacts>(rows: readonly T[], todayIso: string, limit = 3): { urgent: T[]; other: T[] } {
+  const urgent = firstRows(rows.filter((row) => isUrgentRow(row, todayIso)), todayIso, limit)
+  return { urgent, other: rows.filter((row) => !urgent.includes(row) && !IN_THE_INBOX.has(row.key)) }
+}
+
 /** The rows per group, in NEED_GROUPS order; a group without rows is left out. */
 export function groupRows<T extends NeedRowFacts>(rows: readonly T[]): Array<{ group: NeedGroup; rows: T[] }> {
   return NEED_GROUPS.map((group) => ({ group, rows: rows.filter((row) => row.group === group) })).filter(

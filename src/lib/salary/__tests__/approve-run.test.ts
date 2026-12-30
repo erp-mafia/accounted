@@ -75,11 +75,13 @@ describe('validateRunForApproval', () => {
     expect(verdict.blocking).toEqual(['Anna Svensson: Beräkning saknas, kör beräkning först'])
   })
 
-  it('blocks an avgift adjusted on a payslip calculated as idrottsersättning, and only there', () => {
+  it('blocks an avgift adjusted on a payslip calculated without underlag for it, and only there', () => {
     const sports = { avgifter_category: 'sports_compensation', avgifter_amount_override: 500 }
     const [problem] = validateRunForApproval([row(sports)]).blocking
     expect(problem).toContain('Anna Svensson: Lönebeskedet är beräknat som idrottsersättning')
     expect(problem).toContain('Rensa justeringen')
+    const [certificate] = validateRunForApproval([row({ ...sports, avgifter_category: 'foreign_social_insurance' })]).blocking
+    expect(certificate).toContain('Anna Svensson: Lönebeskedet är beräknat för en anställd som tillhör ett annat lands socialförsäkring')
     expect(validateRunForApproval([row({ ...sports, avgifter_amount_override: 0 })]).blocking).toEqual([])
     expect(validateRunForApproval([row({ ...sports, avgifter_amount_override: null })]).blocking).toEqual([])
     expect(validateRunForApproval([row({ ...sports, avgifter_category: 'standard' })]).blocking).toEqual([])
@@ -159,7 +161,7 @@ describe('validateRunForApproval', () => {
   it('warns about F-skatt not verified and a missing email', () => {
     const verdict = validateRunForApproval([row({}, { f_skatt_status: 'not_verified', email: null })])
     expect(verdict.warnings).toEqual([
-      'Anna Svensson: F-skatt ej verifierad: 30% skatteavdrag och fulla avgifter tillämpas (f-skatt.md)',
+      'Anna Svensson: F-skatten är inte kontrollerad: 30 % skatteavdrag och fulla avgifter tillämpas',
       'Anna Svensson: E-post saknas, lönebesked kan inte skickas',
     ])
     expect(verdict.blocking).toEqual([])

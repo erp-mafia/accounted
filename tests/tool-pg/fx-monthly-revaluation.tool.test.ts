@@ -19,7 +19,8 @@
  * rättelse of it is refused, and a storno of it while the pair cannot be
  * booked again; a refused run posts nothing.
  *
- * Riksbanken is the one thing faked: the month end's rate is set here.
+ * Two things are faked: Riksbanken, whose rates are set here, and that the days
+ * revalued are over.
  */
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -32,6 +33,13 @@ vi.mock('@/lib/currency/riksbanken', async (importOriginal) => ({
     const rate = currency === 'EUR' ? ({ '2026-06-30': 11.5, '2026-12-31': 11.8 } as Record<string, number>)[iso] : undefined
     return rate === undefined ? null : { currency: 'EUR', rate, date: iso }
   }),
+}))
+
+// The year revalued here is 2026, also while it runs: a balansdag is booked only
+// once it is over (assertRevaluationDayOver).
+vi.mock('@/lib/dates/iso', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/dates/iso')>()),
+  hasEnded: () => true,
 }))
 
 import {

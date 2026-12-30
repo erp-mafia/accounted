@@ -195,14 +195,8 @@ export function CounterpartyTemplatesPanel() {
                         {tt.credit_account}
                       </span>
                     )}
-                    {tt.vat_treatment && (
-                      <span>· {VAT_LABELS[tt.vat_treatment] || tt.vat_treatment}</span>
-                    )}
+                    {/* Moms, säkerhet and källa are in the opened row. */}
                     <span>· {t('times_count', { count: tt.occurrence_count })}</span>
-                    <span className={`tabular-nums ${confidenceColor(Number(tt.confidence))}`}>
-                      {Math.round(Number(tt.confidence) * 100)} %
-                    </span>
-                    <span>· {SOURCE_LABELS[tt.source] || tt.source}</span>
                   </span>
                 </div>
                 <ChevronDownIcon
@@ -264,6 +258,10 @@ export function CounterpartyTemplatesPanel() {
                       <span className={`tabular-nums ${confidenceColor(Number(tt.confidence))}`}>
                         {Math.round(Number(tt.confidence) * 100)} %
                       </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">{t('source_label')}</span>
+                      <span>{SOURCE_LABELS[tt.source] || tt.source}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">{t('last_seen_label')}</span>

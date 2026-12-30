@@ -42,6 +42,8 @@ export interface SameInvoice {
   item_ids: string[]
   /** The one of them registered as a supplier invoice or booked, when exactly one is. */
   handled_item_id: string | null
+  /** The number of the verifikat that one is booked on, where a list read it (lib/operations/booked-item-vouchers.ts). */
+  handled_voucher?: string
 }
 
 /** Supplier and invoice number as one key for an item (lib/documents/same-invoice-reading.ts). */

@@ -239,7 +239,7 @@ describe('DELETE /api/documents/[id]', () => {
     vi.mocked(requireWritePermission).mockResolvedValue({
       ok: false,
       response: NextResponse.json(
-        { error: 'Du har endast läsbehörighet i detta företag.' },
+        { error: 'Du har bara läsbehörighet i det här företaget.' },
         { status: 403 },
       ),
     })
@@ -271,7 +271,7 @@ describe('DELETE /api/documents/[id]', () => {
     const res = await DELETE(makeReq(), createMockRouteParams({ id: 'doc-1' }))
     const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
     expect(status).toBe(409)
-    expect(body.error.message).toContain('Bokföringslagen')
+    expect(body.error.message).toContain('bokföringslagen')
     expect(body.error.message).toContain('7 kap')
   })
 
@@ -401,7 +401,7 @@ describe('DELETE /api/documents/[id]', () => {
     const res = await DELETE(makeReq(), createMockRouteParams({ id: 'doc-1' }))
     const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
     expect(status).toBe(409)
-    expect(body.error.message).toContain('Bokföringslagen')
+    expect(body.error.message).toContain('bokföringslagen')
   })
 
   it('returns 409 DOC_DELETE_LINKED for a document linked only at a verifikat line, without deleting', async () => {

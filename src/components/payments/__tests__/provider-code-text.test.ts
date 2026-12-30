@@ -2,8 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createTranslator } from 'next-intl'
 import { describe, expect, it } from 'vitest'
-import type { BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
-import { PERMANENT_SIGNING_FAILURES } from '../payment-order-status'
+import { PERMANENT_SIGNING_FAILURES, type BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
 import { providerCodeText, signingFailureText, skipReasonText } from '../payments-client'
 
 /**
@@ -120,13 +119,13 @@ describe('skipReasonText: why an invoice was left out of a bank payment', () => 
     createTranslator({ locale, messages: { bank_payments: messages(locale) }, namespace: 'bank_payments' }) as unknown as BankPaymentsTranslator
 
   it('names the PlusGiro account Nordea takes the payment from, in both languages', () => {
-    expect(skipReasonText(tOf('sv'), 'plusgiro_account_required', 'Plusgirokonto (1920)')).toBe('kan bara betalas från Plusgirokonto (1920), företagets plusgirokonto hos Nordea')
+    expect(skipReasonText(tOf('sv'), 'plusgiro_account_required', 'Plusgirokonto (1920)')).toBe('kan bara betalas från Plusgirokonto (1920), företagets plusgirokonto i Nordea')
     expect(skipReasonText(tOf('en'), 'plusgiro_account_required', 'Plusgirokonto (1920)')).toBe("can only be paid from Plusgirokonto (1920), the company's PlusGiro account at Nordea")
   })
 
   it('says how to get one, or where to pay instead, when none is connected', () => {
     expect(skipReasonText(tOf('sv'), 'plusgiro_account_required', null)).toBe(
-      'kan bara betalas från företagets plusgirokonto hos Nordea: koppla det under Inställningar → Källor, eller betala i Nordeas egen app',
+      'kan bara betalas från företagets plusgirokonto i Nordea: koppla det under Inställningar → Källor, eller betala i Nordeas egen app',
     )
     expect(skipReasonText(tOf('en'), 'plusgiro_account_required', null)).toBe(
       "can only be paid from the company's PlusGiro account at Nordea: connect it under Settings → Sources, or pay in Nordea's own app",

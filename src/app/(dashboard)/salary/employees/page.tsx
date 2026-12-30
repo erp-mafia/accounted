@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
+import { HelpPopover } from '@/components/ui/help-popover'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { PlusIcon, UserCircleIcon } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -117,7 +118,7 @@ export default function EmployeesPage() {
       ) : (
         !loading &&
         withoutWorkplace.length > 0 && (
-          <AttnLine>
+          <AttnLine trailing={<HelpPopover className="ml-1.5 align-middle">{t('workplace_missing_help')}</HelpPopover>}>
             {t('workplace_missing', {
               names: new Intl.ListFormat(locale, { type: 'conjunction' }).format(withoutWorkplace),
             })}

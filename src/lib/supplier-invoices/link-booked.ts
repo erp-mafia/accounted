@@ -15,8 +15,10 @@
  *
  * Which invoices: the ones Bokför takes (book-service.ts), in SEK and under
  * faktureringsmetoden, without periodised rows. Not a självfaktura: its rows
- * are the document we issued. Nor a link that would let the invoice past a
- * förattest, which the project on its rows decides (preAttestCheck).
+ * are the document we issued. Not one under a VAT registration in another
+ * country: that VAT is read off its own rows. Nor a link that would let the
+ * invoice past a förattest, which the project on its rows decides
+ * (preAttestCheck).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
@@ -56,6 +58,7 @@ type LinkableInvoice = Pick<
   | 'status'
   | 'is_credit_note'
   | 'is_self_billed'
+  | 'vat_registration_id'
   | 'currency'
   | 'total'
   | 'total_sek'
@@ -78,7 +81,7 @@ async function readLinkableInvoice(
     supabase
       .from('supplier_invoices')
       .select(
-        'id, user_id, supplier_id, status, is_credit_note, is_self_billed, currency, total, total_sek, exchange_rate, supplier_invoice_number, payment_reference, invoice_date, registration_journal_entry_id, approved_at, default_dimensions, updated_at, items:supplier_invoice_items(dimensions, accrual_period_start, accrual_period_end)',
+        'id, user_id, supplier_id, status, is_credit_note, is_self_billed, vat_registration_id, currency, total, total_sek, exchange_rate, supplier_invoice_number, payment_reference, invoice_date, registration_journal_entry_id, approved_at, default_dimensions, updated_at, items:supplier_invoice_items(dimensions, accrual_period_start, accrual_period_end)',
       )
       .eq('id', supplierInvoiceId)
       .eq('company_id', companyId)
@@ -98,6 +101,16 @@ async function readLinkableInvoice(
       code: 'SI_BOOK_NOT_BOOKABLE',
       messageSv: 'En självfaktura kan inte kopplas till ett verifikat: dess rader är fakturan som leverantören har fått.',
       messageEn: 'A self-billing invoice cannot be linked to a voucher: its rows are the invoice the supplier received.',
+    }
+  }
+  // The link takes the verifikat's rows and its Swedish momsbehandling, and
+  // the other country's VAT is read off the invoice's own rows.
+  if (invoice.vat_registration_id) {
+    return {
+      ok: false,
+      code: 'SI_BOOK_NOT_BOOKABLE',
+      messageSv: 'En faktura under en momsregistrering i ett annat land kan inte kopplas till ett verifikat. Bokför fakturan här, och makulera det andra verifikatet.',
+      messageEn: 'An invoice under a VAT registration in another country cannot be linked to a voucher. Book the invoice here, and reverse the other voucher.',
     }
   }
   // Its periodisering is created with its own verifikat, from the rows a link replaces.

@@ -14,7 +14,6 @@ import { ArrowDownTrayIcon, ArrowTopRightOnSquareIcon, CheckCircleIcon } from '@
 import { cn } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { fetchCompanyLookup } from '@/lib/company-lookup/fetch-company-lookup'
-import type { CompanyLookupResult } from '@/lib/company-lookup/types'
 import { type FormationAnswers, founders, persons, primaryName } from '@/lib/formation/answers'
 import { BOLAGSVERKET_FEES, FORMATION_BOOKING_URL, VERKSAMT_REGISTER_AB_URL } from '@/lib/formation/constants'
 import { FORMATION_CATALOG } from '@/lib/formation/documents/catalog'
@@ -103,7 +102,6 @@ export function FormationPackage({
   // Registered
   const [orgNumber, setOrgNumber] = useState('')
   const [looking, setLooking] = useState(false)
-  const [lookup, setLookup] = useState<CompanyLookupResult | null>(null)
   const [manual, setManual] = useState(false)
   const [registeredName, setRegisteredName] = useState(primaryName(answers))
   const [registrationDate, setRegistrationDate] = useState(today)
@@ -123,7 +121,6 @@ export function FormationPackage({
     const outcome = await fetchCompanyLookup(orgNumber, { ticEnabled })
     setLooking(false)
     if (outcome.status === 'found') {
-      setLookup(outcome.result)
       setManual(false)
       setRegisteredName(outcome.result.companyName || primaryName(answers))
       if (outcome.result.registrationDate) setRegistrationDate(new Date(outcome.result.registrationDate).toISOString().slice(0, 10))
@@ -131,7 +128,6 @@ export function FormationPackage({
     } else {
       // Not in the registry data yet, or the lookup is off: the founder types
       // the two facts from the registreringsbevis.
-      setLookup(null)
       setManual(true)
       setLookupNote(outcome.status === 'not_found' ? t('org_not_found') : t('org_lookup_off'))
     }
@@ -153,7 +149,6 @@ export function FormationPackage({
             company_name: registeredName,
             registration_date: registrationDate,
             beneficial_owners_confirmed: ownersConfirmed,
-            lookup,
           }),
         },
         locale,

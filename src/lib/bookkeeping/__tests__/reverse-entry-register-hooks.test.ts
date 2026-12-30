@@ -335,14 +335,23 @@ describe('an expense claim verifikat', () => {
     expect(c.writes).toEqual([])
   })
 
-  it('Ta bort on the claim (expenseClaimRemoval): its storno passes, the claim is not read', async () => {
+  it('Ta bort on the claim (expenseClaimRemoval): its storno passes, asking only that the claim is unpaid', async () => {
     const c = clientFor(originalOf('expense_claim', 'claim-1'), { expense_claims: [claim('registered')], salary_line_items: [] })
     await expect(
       reverseEntry(c.supabase as never, 'company-1', 'user-1', 'entry-1', undefined, { expenseClaimRemoval: true }),
     ).resolves.toBeTruthy()
     expect(c.committed()).toBe(true)
-    expect(c.reads).toEqual([])
+    expect(c.reads).toEqual(['expense_claims'])
     expect(c.registerWrites()).toEqual([])
+  })
+
+  it('Ta bort on a claim paid out meanwhile: refused before anything is written', async () => {
+    const c = clientFor(originalOf('expense_claim', 'claim-1'), { expense_claims: [claim('paid')], salary_line_items: [] })
+    await expect(
+      reverseEntry(c.supabase as never, 'company-1', 'user-1', 'entry-1', undefined, { expenseClaimRemoval: true }),
+    ).rejects.toBeInstanceOf(PaidExpenseClaimStornoError)
+    expect(c.supabase.rpc).not.toHaveBeenCalled()
+    expect(c.writes).toEqual([])
   })
 
   it('a verifikat no claim points at (its claim points at a correction): passes', async () => {
@@ -609,7 +618,7 @@ describe('the storno of a correction: the rules of the verifikat it corrects', (
       expect(c.committed()).toBe(true)
     })
 
-    it('Ta bort on an utlägg stornos its corrected verifikat (expenseClaimRemoval): the claim is not read', async () => {
+    it('Ta bort on an utlägg stornos its corrected verifikat (expenseClaimRemoval), asking only that the claim is unpaid', async () => {
       const c = correctionClient('expense_claim', 'claim-1', {
         expense_claims: [{ id: 'claim-1', company_id: 'company-1', journal_entry_id: 'entry-1', status: 'registered' }],
         salary_line_items: [],
@@ -618,7 +627,7 @@ describe('the storno of a correction: the rules of the verifikat it corrects', (
         reverseEntry(c.supabase as never, 'company-1', 'user-1', 'entry-1', undefined, { expenseClaimRemoval: true }),
       ).resolves.toBeTruthy()
       expect(c.committed()).toBe(true)
-      expect(c.reads).toEqual([])
+      expect(c.reads).toEqual(['expense_claims'])
     })
 
     it('Ångra kreditering of a customer invoice stornos the credit note\'s corrected verifikat (credit_note)', async () => {

@@ -51,8 +51,8 @@ const OBLIGATION_PHRASES_SV: Record<string, string> = {
   active_assets: 'inventarier som fortfarande skrivs av',
   active_pos_connection: 'ett kopplat kassasystem',
   unbooked_pos_days: 'kassadagar som inte är bokförda',
-  active_webshop_connection: 'en kopplad webbshop',
-  unbooked_webshop_orders: 'webbshopsordrar som inte är bokförda',
+  active_webshop_connection: 'en kopplad webbutik',
+  unbooked_webshop_orders: 'ordrar från webbutiken som inte är bokförda',
 }
 
 function joinSv(parts: string[]): string {

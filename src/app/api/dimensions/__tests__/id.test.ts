@@ -169,7 +169,7 @@ describe('DELETE /api/dimensions/[id]', () => {
     const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await del())
     expect(status).toBe(400)
     expect(body.error.code).toBe('DIMENSION_SYSTEM_DELETE')
-    expect(body.error.message).toContain('avaktivera')
+    expect(body.error.message).toContain('inaktivera')
   })
 
   it('surfaces the DB guard verbatim as 409 DIMENSION_REFERENCED when posted lines carry the number', async () => {

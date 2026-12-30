@@ -309,10 +309,13 @@ const RISK_TIERS = {
   book_invoice: 'high',
   bulk_book_invoices: 'high',
   book_supplier_invoice: 'high',
+  // Posts the payment verifikat, as mark_invoice_paid does.
+  mark_supplier_invoice_paid: 'high',
   create_expense_claim: 'medium',
   delete_expense_claim: 'medium',
   record_expense_payout: 'medium',
   match_expense_payout: 'medium',
+  link_expense_payout: 'medium',
   // Operation registry, wave 1: setup capabilities.
   create_cash_account: 'low',
   update_cash_account: 'medium',
@@ -460,7 +463,7 @@ const RISK_TIERS = {
   // undone. It stays 'medium' on purpose: a kundreskontra of many open
   // invoices is approved in one bulk approval, and the MCP approve commits it
   // without confirmed=true. /pending says "kan inte ångras" on the row and in
-  // the bulk line instead (rowConsentSentence, registerBookedInvoiceBulkLine).
+  // the bulk line instead (rowConsentSentence, pending.bulk_line_register_booked_*).
   create_invoice: 'medium',
   create_self_billed_invoice: 'high', // registration posts under the accrual method
   // Rewrites a DRAFT in place (header + full item replace). Same tier as
@@ -840,6 +843,7 @@ const HIGH_TIER_CONSEQUENCES = {
   book_invoice: 'books',
   bulk_book_invoices: 'books',
   book_supplier_invoice: 'books',
+  mark_supplier_invoice_paid: 'books',
   mark_invoice_paid: 'books',
   mark_invoice_sent: 'books',
   credit_invoice: 'books',
@@ -903,13 +907,16 @@ const HIGH_TIER_CONSEQUENCES = {
  * What approving a high-risk operation does (ApprovalConsequence), read from
  * the risk_level stamped on it; null below high. A high-risk operation whose
  * type is not high in the table (a schedule that sends by its params, or a
- * type moved since it was staged) is 'final'.
+ * type moved since it was staged) is 'final'. A tillskott that is in the
+ * ledger already (already_booked) posts nothing and can be taken out again.
  */
 export function approvalConsequence(
   operationType: string,
   riskLevel: string | null | undefined,
+  params?: Record<string, unknown> | null,
 ): ApprovalConsequence | null {
   if (riskLevel !== 'high') return null
+  if (operationType === 'create_shareholder_contribution' && params?.already_booked === true) return 'changes'
   return (HIGH_TIER_CONSEQUENCES as Record<string, ApprovalConsequence>)[operationType] ?? 'final'
 }
 

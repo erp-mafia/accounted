@@ -1,5 +1,5 @@
 /**
- * "Härleds automatiskt" for an article row: the article type (tjänst/vara)
+ * "Väljs automatiskt" for an article row: the article type (tjänst/vara)
  * picks the company's own service/goods sales account for the line's VAT
  * rate when the company keeps one (crm#1661).
  *

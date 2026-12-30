@@ -341,9 +341,9 @@ export function isCredentialRejection(status: number, body: string): boolean {
  * land here: they belong in server logs only.
  */
 export const REAUTH_REQUIRED_MESSAGE =
-  'Bankanslutningen har löpt ut. Förnya anslutningen för att fortsätta synka.'
+  'Bankanslutningen har löpt ut. Förnya anslutningen för att fortsätta hämta transaktioner.'
 export const SYNC_FAILED_MESSAGE =
-  'Banksynkningen misslyckades. Försök igen, eller förnya anslutningen om felet kvarstår.'
+  'Hämtningen från banken misslyckades. Försök igen, eller förnya anslutningen om felet kvarstår.'
 /**
  * The bank is refusing right now and narrowing the window cannot help. Says
  * explicitly that the connection does NOT need renewing: a transient
@@ -473,7 +473,7 @@ export const CONNECTOR_UNAVAILABLE_MESSAGE =
  * for the user.
  */
 export const BANK_NOT_CONFIGURED_MESSAGE =
-  'Bankkoppling är inte konfigurerad i den här miljön. Importera kontoutdraget som fil så länge.'
+  'Bankkoppling är inte inställd i den här installationen. Importera kontoutdraget som fil så länge.'
 
 // API Helper
 

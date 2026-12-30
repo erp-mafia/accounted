@@ -22,6 +22,8 @@ Create keys in the accounted dashboard at **/settings/api**. Two kinds of key ar
 - \`gnubok_sk_<random>\` (live, no infix after \`gnubok_sk_\`): hits real customer data. Use in production.
 - \`gnubok_sk_test_*\`: reads real company data, but every write is forced into dry-run and nothing persists (responses carry \`X-Gnubok-Mode: test\`); a write to an endpoint without dry-run support, such as a document upload, is refused with \`403 TEST_KEY_WRITE_BLOCKED\`. Safe for evals, demos, and agent learning. Same surface, different blast radius.
 
+There is no separate sandbox. To test writes that are saved, create a second, empty company in the dashboard and a live key limited to that company, and never connect a bank or Skatteverket to it. Emails it sends are real.
+
 Each key carries one or more **scopes** (\`invoices:read\`, \`invoices:write\`, \`payroll:write\`, \`webhooks:manage\`, ...) that gate which endpoints it can call. Scopes are listed on every endpoint reference page.
 
 To check a key before relying on it, call \`GET /api/v1/api-key\`: any valid key may, whatever its scopes. It returns the key's mode, scopes, and every company it reaches with the role and whether writes are let through there.
@@ -97,6 +99,31 @@ Errors return an \`error\` object instead of \`data\` (and carry no \`meta\` blo
 \`\`\`
 
 Every error code is documented in the [error reference](/docs/api/errors).
+
+### Warnings on a write that went through
+
+A write that succeeded can carry \`meta.warnings\`: a list of things about it that deserve a look, each with a stable \`code\`, the text in Swedish (\`message_sv\`) and English (\`message_en\`), and often a \`remediation\` and \`details\`. The write stands. A dry run answers the warnings it can already see, so you can put the request right before you write. The list is absent when there is nothing to say.
+
+One of them can come from any write that answers JSON, a dry run included. **\`UNKNOWN_FIELDS_IGNORED\`** means that the JSON body held a field the endpoint does not have: misspelt, in the wrong place, or read only. The rest of the request was used and nothing was saved from that field. \`details.ignored_fields\` names it, and a field on the items of a list reads \`days[].start\`:
+
+\`\`\`json
+{
+  "data": { ... },
+  "meta": {
+    "request_id": "req_...",
+    "api_version": "${API_V1_VERSION}",
+    "warnings": [
+      {
+        "code": "UNKNOWN_FIELDS_IGNORED",
+        "message_en": "The request carried fields this endpoint does not have: days[].start. They were ignored, and nothing was saved from them.",
+        "details": { "ignored_fields": ["days[].start"] }
+      }
+    ]
+  }
+}
+\`\`\`
+
+Some endpoints refuse an unknown field with \`400 VALIDATION_ERROR\` and write nothing. While you build an integration, treat both as a mistake in the request.
 
 ## Ids and typed handles
 

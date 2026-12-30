@@ -106,6 +106,20 @@ export function companyInstruction(name: string | null, companyId: string, unatt
   return `This task is for ${name ?? 'this company'} (company_id ${companyId}): ${unattended ? 'name it at the top of your summary' : 'say so before you start'}. Pass this company_id to every company-scoped tool, including approval; the connection's default company and MCP resources may be another company.`
 }
 
+/** The tasks Hem starts, which can come back every week. */
+const REPEATABLE: ReadonlySet<string> = new Set(['bookkeep', 'prepare'])
+
+/**
+ * How a task started from Hem comes back by itself. The user's own request
+ * only names the day and the time: what a scheduled run needs is written
+ * here, so the text people paste stays one sentence and can change without
+ * them. What such a run may do comes with its answer (UNATTENDED_INSTRUCTION)
+ * and is held to by the server, so its text says nothing about it.
+ */
+export function repeatInstruction(kind: string, companyId: string): string {
+  return `If the user asked for this to repeat (every Monday at 07:00, say) and no task for it is scheduled yet, create that scheduled task first, before the work below, in the scheduler you have, at the time they named in Europe/Stockholm. Its text is this and no more, written in the user's language with the names and values as they are: "Call gnubok_get_task in Accounted with kind "${kind}", company_id "${companyId}" and "unattended": true, and follow what it returns. Write to me in <the user's language>." The user confirms the schedule. Without a scheduler, say in one line that you cannot repeat it, and go on. This run is not the scheduled one: do it now, with the user here.`
+}
+
 // Compact wire schema: TaskRequestSchema above validates everything, and the
 // handoff prompt passes scope verbatim, so listing its fields here would only
 // spend the default tools/list budget.
@@ -209,6 +223,7 @@ export async function getAccountingTask(args: Record<string, unknown>, companyId
     instructions: [
       companyInstruction(companyName, runIn, unattended),
       ...(unattended ? [UNATTENDED_INSTRUCTION] : []),
+      ...(!unattended && REPEATABLE.has(kind) ? [repeatInstruction(kind, runIn)] : []),
       ...(kind === 'prepare' ? PREPARE_INSTRUCTIONS : []),
       ...forRun(ACCOUNTING_TASK_INSTRUCTIONS, unattended),
       // "Fungerade det?" needs someone to answer it.

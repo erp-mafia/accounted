@@ -94,7 +94,7 @@ const { filedVatAsk } = vi.hoisted(() => ({ filedVatAsk: vi.fn() }))
 vi.mock('@/lib/transactions/filed-vat-categorize', () => ({ filedPeriodCategorizeWarning: filedVatAsk }))
 const FILED_WARNING = {
   code: 'VAT_PERIOD_ALREADY_FILED',
-  message_sv: 'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q2 (inlämnad 2026-08-12). Bokförs raden kan deklarationen behöva rättas.',
+  message_sv: 'Bokföringen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q2 (inlämnad 2026-08-12). Bokförs raden kan deklarationen behöva rättas.',
   message_en: 'The booking changes the figures behind a VAT return already filed: 2026-Q2 (filed 2026-08-12). If the row is booked, the return may need correcting.',
   details: {
     entry_date: '2026-05-12',
@@ -272,6 +272,57 @@ describe('POST /api/v1/.../transactions/{id}/categorize: a momsperiod already fi
     mockServiceClient.mockReturnValue(happyPathSupabase().supabase)
     await POST(makeRequest({ is_business: false }), routeParams())
     expect(filedVatAsk).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/v1/.../transactions/{id}/categorize: the moms on leasing or hiring a personbil', () => {
+  // The rule itself runs, on the booking's own dry run (lib/transactions/personbil-vat-booking.ts).
+  const lease = (moms: Record<string, unknown>) => ({ is_business: true, category: 'expense_vehicle', account_override: '5615', ...moms })
+  function leaseSupabase() {
+    const row = { id: TX_ID, company_id: COMPANY_ID, date: '2026-05-12', amount: -1250, currency: 'SEK', merchant_name: 'Billeasing AB', cash_account_id: null, journal_entry_id: null }
+    return createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' } },
+      transactions: (chain) => (chain.some(({ method }) => method === 'update') ? { data: [{ id: TX_ID }] } : { data: row }),
+      company_settings: { data: { entity_type: 'aktiebolag', vat_registered: true } },
+      chart_of_accounts: (chain) =>
+        chain.some(({ method }) => ['maybeSingle', 'single'].includes(method))
+          ? { data: { account_number: '5615', account_class: 5, is_active: true } }
+          : { data: ['5615', '2641', '1930'].map((account_number) => ({ account_number, account_class: Number(account_number[0]), is_active: true })) },
+      fiscal_periods: (chain) =>
+        chain.some(({ method }) => method === 'maybeSingle')
+          ? { data: { id: 'period-1', is_closed: false, locked_at: null } }
+          : { data: [{ id: 'period-1' }] },
+    })
+  }
+  const send = async (body: unknown, query = '') => {
+    mockServiceClient.mockReturnValue(leaseSupabase().supabase)
+    const res = await POST(makeRequest(body, query), routeParams())
+    return { status: res.status, body: await res.json() }
+  }
+
+  it('books all of it and says so in meta.warnings, on the dry run too', async () => {
+    const booked = await send(lease({ vat_treatment: 'standard_25' }))
+    expect(booked.status).toBe(200)
+    expect(booked.body.data.journal_entry_created).toBe(true)
+    expect(createTxJE).toHaveBeenCalledTimes(1)
+    expect(booked.body.meta.warnings).toEqual([
+      {
+        code: 'PERSONBIL_VAT_ABOVE_HALF',
+        message_sv: expect.stringContaining('hälften'),
+        message_en: expect.stringContaining('half'),
+        details: expect.objectContaining({ accounts: ['5615'], input_vat: 250, personbil_base: 1000 }),
+      },
+    ])
+
+    const dry = await send(lease({ vat_treatment: 'standard_25' }), '?dry_run=true')
+    expect(dry.body.meta.warnings).toEqual(booked.body.meta.warnings)
+    expect(createTxJE).toHaveBeenCalledTimes(1)
+  })
+
+  it('says nothing when half of it is deducted', async () => {
+    const booked = await send(lease({ vat_treatment: 'standard_25', vat_amount: 125 }))
+    expect(booked.status).toBe(200)
+    expect(booked.body.meta.warnings).toBeUndefined()
   })
 })
 
@@ -455,7 +506,7 @@ describe('POST /api/v1/.../transactions/{id}/categorize CAS race', () => {
       gap_start: 43,
       gap_end: 43,
       explanation:
-        'Kategoriseringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
+        'Kategoriseringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.',
     })
   })
 
@@ -961,7 +1012,8 @@ describe('POST /api/v1/.../transactions/{id}/categorize duplicate-payment guard 
           amount_ore: -34950,
           via: 'api_force',
         }),
-        actor: { type: 'user', id: 'user-1' },
+        // The key booked over it, for the person who made the key.
+        actor: { type: 'api_key', id: 'user-1', label: 'Unnamed API key' },
       }),
     )
   })

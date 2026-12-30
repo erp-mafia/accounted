@@ -200,6 +200,28 @@ describe('journal-entries.post-draft: staging', () => {
     expect(withDocument.extras.complianceNote).toBeUndefined()
   })
 
+  it('says nothing of a missing underlag for the payment of an invoice that holds its file', async () => {
+    const payment = { ...DRAFT, lines: [line('2440', 480, 0, 0), line('2893', 0, 480, 1)] }
+    const invoice = { id: 'si-1', supplier_invoice_number: 'F-77', arrival_number: 1, currency: 'SEK', registration_journal_entry_id: null }
+    const args = { ...input, acknowledged_warnings: ['OPEN_INVOICE_COVERS_POSTING'] }
+
+    const backed = await staged(
+      setup(payment, {
+        supplier_invoices: { data: [{ ...invoice, document_id: DOCUMENT_ID, document: { journal_entry_id: 'je-registration' } }] },
+      }).ctx,
+      args,
+    )
+    expect(backed.extras.complianceNote).toBeUndefined()
+    expect(backed.preview.underlag_on_invoices).toEqual({ kind: 'supplier', invoice_ids: ['si-1'] })
+    expect(backed.extras.next).toMatchObject({ tool: 'gnubok_link_supplier_invoice_to_voucher' })
+
+    const unbacked = await staged(
+      setup(payment, { supplier_invoices: { data: [{ ...invoice, document_id: null, document: null }] } }).ctx,
+      args,
+    )
+    expect(unbacked.extras.complianceNote).toMatch(/BFL 5 kap 6§/)
+  })
+
   it('answers JOURNAL_ENTRY_NOT_FOUND for an entry outside this company (404)', async () => {
     const { ctx } = setup(null)
 

@@ -120,7 +120,7 @@ describe('POST /api/salary/runs/[id]/review', () => {
     ])
     const { status, body } = await parseJsonResponse<{ warnings?: string[] }>(await review())
     expect(status).toBe(200)
-    expect(body.warnings?.[0]).toContain('F-skatt ej verifierad')
+    expect(body.warnings?.[0]).toContain('F-skatten är inte kontrollerad')
   })
 
   it('returns 400 when the run is missing or not a draft, and writes nothing', async () => {
@@ -128,7 +128,7 @@ describe('POST /api/salary/runs/[id]/review', () => {
     enqueueMany([{ data: null }]) // no draft row with this id in the company
     const { status, body } = await parseJsonResponse<{ error: string }>(await review())
     expect(status).toBe(400)
-    expect(body.error).toContain('utkaststatus')
+    expect(body.error).toContain('ett utkast')
     expect(findCalls('salary_runs', 'update')).toHaveLength(0)
   })
 
@@ -162,7 +162,7 @@ describe('POST /api/salary/runs/[id]/review', () => {
     ])
     const { status, body } = await parseJsonResponse<{ error: string }>(await review())
     expect(status).toBe(400)
-    expect(body.error).toContain('utkaststatus')
+    expect(body.error).toContain('ett utkast')
   })
 
   it("returns 409 while a calculation's save holds the draft, in flight or stopped half-way", async () => {

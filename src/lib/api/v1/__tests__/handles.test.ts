@@ -153,6 +153,19 @@ describe('normalizeV1Handles', () => {
     expect(await file.text()).toBe('%PDF-1.4')
   })
 
+  it('passes JSON under a form or binary type on as it came, and still says what it holds', async () => {
+    for (const type of ['application/x-www-form-urlencoded', 'application/octet-stream']) {
+      const request = new Request('https://x.test/api/v1/companies', {
+        method: 'POST',
+        headers: { 'content-type': type },
+        body: JSON.stringify({ customer_id: INV }),
+      })
+      const result = await normalizeV1Handles(request, {})
+      expect(result, type).toMatchObject({ ok: true, changed: false, json: { customer_id: INV } })
+      expect(result.ok && result.request).toBe(request)
+    }
+  })
+
   it('passes a multipart body without handles on as the same Request, and refuses a wrong-type one', async () => {
     const plain = new FormData()
     plain.set('journal_entry_id', JE_ID)

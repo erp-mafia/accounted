@@ -467,6 +467,6 @@ describe('POST /api/account/email', () => {
     const { status, body } = await parseJsonResponse<{ error?: string }>(await POST(req))
 
     expect(status).toBe(400)
-    expect(body.error).toBe('Något gick fel. Försök igen, och kontakta support om det fortsätter.')
+    expect(body.error).toBe('Något gick fel. Försök igen, och kontakta supporten om det fortsätter.')
   })
 })

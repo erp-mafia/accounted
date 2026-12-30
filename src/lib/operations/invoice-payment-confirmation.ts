@@ -37,6 +37,7 @@ export const invoicesSendPaymentConfirmation = defineOperation({
       'Idempotency-Key is mandatory; each new key sends one more email.',
       'A failed send says whether the email may have gone out: 502 INVOICE_SEND_PROVIDER_FAILED is a refusal (nothing was sent, safe to retry); 502 INVOICE_PAYMENT_CONFIRMATION_UNCONFIRMED is a send with no clear answer from the provider, so the customer may already have it: check with them before sending again.',
       'The customer needs an email address (400 INVOICE_SEND_NO_CUSTOMER_EMAIL), and the email service must be configured (503 INVOICE_SEND_EMAIL_NOT_CONFIGURED).',
+      'warnings holds RECIPIENT_DOMAIN_NO_MAIL when the domain of the customer or of a CC address receives no email by DNS, a mistyped one for example. The confirmation was sent anyway: check the address. A DNS lookup that is slow or fails adds nothing.',
       'There are no per-request recipients: the customer, plus the CC and BCC configured on the company and the customer card. Addresses an earlier send added with additional_cc or additional_bcc do not get the confirmation.',
       `Refused with 403 from the sandbox company (INVOICE_PAYMENT_CONFIRMATION_SANDBOX). Without a subscription a company sends ${FREE_EMAILS_PER_MONTH} emails a month, every kind together (invoices, credit notes, copies, reminders, payment confirmations, payslips): past that it is refused, dry run too (409 EMAIL_FREE_LIMIT_REACHED, details.left).`,
     ],
@@ -60,6 +61,10 @@ export const invoicesSendPaymentConfirmation = defineOperation({
     sent_to: z.string().describe('The customer email the confirmation went to.'),
     message_id: z.string().nullable().describe('The email provider\'s message id.'),
     recipient_counts: z.object({ to: z.number(), cc: z.number() }),
+    warnings: z
+      .array(z.object({ code: z.string(), message: z.string() }))
+      .optional()
+      .describe('Only when there is something to look at: RECIPIENT_DOMAIN_NO_MAIL.'),
   }),
   errorCodes: [
     'INVOICE_PAID_NOT_FOUND',

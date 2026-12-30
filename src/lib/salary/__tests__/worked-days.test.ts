@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
+  ApiWorkedDaySchema,
   WORKED_DAYS_RANGE_MAX_DAYS,
   WORKED_HOURS_CLAIM_HEADER,
   assertWorkedDaysEmployee,
@@ -19,8 +20,12 @@ import {
   listWorkedDays,
   mapWorkedDaysWriteError,
   replaceWorkedDay,
+  toWorkedDayResource,
   upsertWorkedDays,
+  withReplacedDay,
+  workedDayFromApi,
   workedDaysRangeSpan,
+  type WorkedDayRow,
 } from '@/lib/salary/worked-days'
 import { INPUT_HEADER } from '@/lib/salary/open-run'
 
@@ -101,6 +106,57 @@ describe('workedDaysRangeSpan', () => {
     expect(WORKED_DAYS_RANGE_MAX_DAYS).toBe(92)
     expect(workedDaysRangeSpan('2026-01-01', '2026-04-02')).toBe(92)
     expect(workedDaysRangeSpan('2026-01-01', '2026-04-03')).toBe(93)
+  })
+})
+
+describe('a day sent back as it was answered', () => {
+  const times = (start_time: string | null, end_time: string | null, shifts: WorkedDayRow['shifts'] = null) => ({ start_time, end_time, shifts })
+
+  it.each([
+    ['no times and no note', times(null, null)],
+    ['one shift', times('22:00:00', '06:00:00')],
+    ['two shifts', times('12:00:00', '21:00:00', [{ start_time: '12:00:00', end_time: '16:00:00' }, { start_time: '17:00:00', end_time: '21:00:00' }])],
+    ['a shift that ends at midnight', times('16:00:00', '24:00:00')],
+    ['a day and a night', times('08:00:00', '08:00:00')],
+    ['a day and a night from midnight', times('00:00:00', '00:00:00')],
+  ])('is the same day: %s', (_what, stored) => {
+    const row = { ...ROW, notes: null, ...stored } as WorkedDayRow
+    const answered = JSON.parse(JSON.stringify(toWorkedDayResource(row)))
+    const sent = ApiWorkedDaySchema.parse(answered)
+    expect(workedDayFromApi(sent)).toEqual({ work_date: row.work_date, hours: Number(row.hours), notes: null, ...stored })
+  })
+
+  it('counts no hours from a shift with the same time twice', () => {
+    const shifts = [{ start_time: '08:00', end_time: '08:00' }]
+    expect(ApiWorkedDaySchema.safeParse({ work_date: '2026-03-02', shifts }).error?.issues).toEqual([
+      expect.objectContaining({ path: ['shifts', 0], message: 'A shift cannot start and end at the same time (08:00).' }),
+    ])
+  })
+})
+
+describe('withReplacedDay', () => {
+  const shift = (start_time: string, end_time: string) => ({ start_time, end_time })
+  const registered = [{ ...ROW, hours: '8.00', shifts: null, notes: 'Inventering' } as unknown as WorkedDayRow]
+  const night = { work_date: '2026-03-02', hours: 8, start_time: null, end_time: null, shifts: [shift('22:00', '06:00')], notes: 'Inventering' }
+
+  it.each([
+    ['the date is free', { ...night, work_date: '2026-03-03', hours: 4 }],
+    ['the date holds the same', night],
+    ['its hours are stored as the same', { ...night, hours: 8.004 }],
+    ['its times read the same, and differ in seconds', { ...night, shifts: [shift('22:00:17', '06:00:09')] }],
+  ])('leaves the day as it is when %s', (_when, day) => {
+    expect(withReplacedDay(day, registered)).toEqual(day)
+  })
+
+  it.each([
+    ['other hours', { ...night, hours: 7.5 }],
+    ['other times', { ...night, shifts: [shift('22:00', '02:00'), shift('02:30', '06:00')] }],
+    ['no times', { ...night, shifts: [] }],
+    ['no note', { ...night, notes: null }],
+    ['another note', { ...night, notes: 'Natt' }],
+  ])('states the registered day in full when the new one has %s', (_what, day) => {
+    const replaces = { hours: 8, shifts: [shift('22:00', '06:00')], notes: 'Inventering' }
+    expect(withReplacedDay(day, registered)).toEqual({ ...day, replaces })
   })
 })
 
@@ -192,6 +248,15 @@ describe('listWorkedDays', () => {
     expect(mock.findCalls('salary_worked_days', 'eq')).toContainEqual(['company_id', COMPANY_ID])
   })
 
+  it('reads only the dates it is given, which can be years apart', async () => {
+    mock.enqueue({ data: { id: EMPLOYEE_ID } })
+    mock.enqueue({ data: [ROW] })
+    const dates = ['2022-01-03', '2026-03-02']
+    const result = await listWorkedDays(supabase, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, from: dates[0], to: dates[1], dates })
+    expect(result).toEqual({ ok: true, data: [ROW] })
+    expect(mock.findCall('salary_worked_days', 'in')).toEqual(['work_date', dates])
+  })
+
   it('maps a read failure to INTERNAL_ERROR with the pg message', async () => {
     mock.enqueue({ data: { id: EMPLOYEE_ID } })
     mock.enqueue({ data: null, error: { code: '57014', message: 'statement timeout' } })
@@ -259,6 +324,7 @@ describe('upsertWorkedDays', () => {
         salary_run_employee_id: null,
         start_time: '22:00',
         end_time: '06:00',
+        shifts: null,
         carried_to_run_id: null,
       },
       {
@@ -270,6 +336,7 @@ describe('upsertWorkedDays', () => {
         salary_run_employee_id: null,
         start_time: null,
         end_time: null,
+        shifts: null,
         carried_to_run_id: null,
       },
     ])
@@ -297,6 +364,7 @@ describe('upsertWorkedDays', () => {
         hours: 8,
         start_time: '22:00',
         end_time: '06:00',
+        shifts: [{ start_time: '22:00', end_time: '06:00' }],
         notes: null,
         carried_to_run_id: null,
       })
@@ -563,8 +631,35 @@ describe('upsertWorkedDays', () => {
           notes: null,
           start_time: '08:00',
           end_time: '16:00',
+          shifts: null,
         },
       ])
+    })
+
+    it('replaces the times as one: a day given one shift drops the shifts it had', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [ROW] })
+
+      await upsertWorkedDays(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        days: [
+          {
+            work_date: '2026-03-07',
+            hours: 8,
+            shifts: [
+              { start_time: '12:00', end_time: '16:00' },
+              { start_time: '17:00', end_time: '21:00' },
+            ],
+          },
+        ],
+        keepOmitted: true,
+      })
+
+      const [rows] = mock.findCall('salary_worked_days', 'upsert') as [Array<Record<string, unknown>>]
+      expect(rows[0]).toMatchObject({ start_time: '12:00:00', end_time: '21:00:00' })
+      expect(rows[0].shifts).toHaveLength(2)
     })
 
     it('refuses more than one day, whose rows would have to name the same columns', async () => {
@@ -707,6 +802,7 @@ describe('replaceWorkedDay', () => {
       salary_run_employee_id: null,
       start_time: '22:00',
       end_time: '06:00',
+      shifts: null,
       carried_to_run_id: null,
     })
   })

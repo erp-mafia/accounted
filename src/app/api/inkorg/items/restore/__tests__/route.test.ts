@@ -63,7 +63,7 @@ describe('POST /api/inkorg/items/restore', () => {
 
   it.each([
     ['INBOX_ITEM_RESTORE_IN_INBOX', undefined, 'Dokumentet ligger redan i inkorgen.'],
-    ['INBOX_ITEM_RESTORE_BOOKED', { journal_entry_id: 'je-1' }, 'Dokumentet sitter på en verifikation och kan inte läggas tillbaka i inkorgen.'],
+    ['INBOX_ITEM_RESTORE_BOOKED', { journal_entry_id: 'je-1' }, 'Dokumentet är kopplat till en verifikation och kan inte läggas tillbaka i inkorgen.'],
     [
       'INBOX_ITEM_RESTORE_LINKED',
       { linked_to: 'bank_transaction' },

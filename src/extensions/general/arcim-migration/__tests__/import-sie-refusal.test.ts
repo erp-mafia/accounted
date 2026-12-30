@@ -89,7 +89,7 @@ describe('POST /import-sie: job refusals', () => {
     const { status, body } = await parseJsonResponse<Envelope>(await post(BODY))
     expect(status).toBe(409)
     expect(body.error.code).toBe('SIE_IMPORT_PERIOD_ALREADY_IMPORTED')
-    expect(body.error.message).toBe('Den här filen har redan en import för räkenskapsåret, med en annan kontomappning eller andra ' +
+    expect(body.error.message).toBe('Den här filen har redan en import för räkenskapsåret, med en annan kontokoppling eller andra ' +
       'inställningar än de du valde nu. Ska filen läsas in med de nya valen: öppna importhistoriken och ångra den tidigare importen först.')
   })
 
@@ -173,7 +173,7 @@ describe('POST /import-sie: job refusals', () => {
     const { status, body } = await parseJsonResponse<Envelope>(await post(BODY))
     expect(status).toBe(409)
     expect(body.error.code).toBe('SIE_IMPORT_UNFINISHED')
-    expect(body.error.message).toMatch(/^En SIE-import för företaget är inte klar än\./)
+    expect(body.error.message).toMatch(/^En SIE-import för företaget är inte klar ännu\./)
   })
 
   it('503 TRANSIENT_ERROR for a lock that is not available: a retry, not an existing import', async () => {

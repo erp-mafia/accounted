@@ -65,9 +65,10 @@ function Pane({
 
 /** Monthly net result as plain SVG bars: muted months, the latest in sage
  *  (terracotta when negative). Every non-zero bar carries a compact value
- *  label when they fit side by side, otherwise only the latest does; the
- *  exact amounts always follow in a two-column list under the axis. */
-function ResultBarsPane({ report }: { report: KPIReport }) {
+ *  label when they fit side by side, otherwise only the latest does. The
+ *  exact amounts follow in a two-column list under the axis, unless the
+ *  month table under the bars already gives them (`amountsBelow`). */
+function ResultBarsPane({ report, amountsBelow }: { report: KPIReport; amountsBelow: boolean }) {
   const t = useTranslations('kpi')
   const months = report.months
   if (months.length === 0) return null
@@ -158,28 +159,30 @@ function ResultBarsPane({ report }: { report: KPIReport }) {
           <span key={m.label}>{m.label}</span>
         ))}
       </div>
-      <div className="mt-4 grid grid-cols-2 gap-x-6 border-t-hairline pt-3 text-xs">
-        {columns.map((column, c) => (
-          <dl key={c} className="space-y-1">
-            {column.map((m, j) => {
-              return (
-                <div key={`${m.label}-${c * half + j}`} className="flex items-baseline justify-between gap-3">
-                  <dt className="text-muted-foreground">{m.label}</dt>
-                  <dd
-                    className={cn(
-                      'tabular-nums',
-                      m.net < 0 && 'text-destructive',
-                      inactive(m) && 'text-muted-foreground',
-                    )}
-                  >
-                    {formatCurrency(m.net)}
-                  </dd>
-                </div>
-              )
-            })}
-          </dl>
-        ))}
-      </div>
+      {!amountsBelow && (
+        <div className="mt-4 grid grid-cols-2 gap-x-6 border-t-hairline pt-3 text-xs">
+          {columns.map((column, c) => (
+            <dl key={c} className="space-y-1">
+              {column.map((m, j) => {
+                return (
+                  <div key={`${m.label}-${c * half + j}`} className="flex items-baseline justify-between gap-3">
+                    <dt className="text-muted-foreground">{m.label}</dt>
+                    <dd
+                      className={cn(
+                        'tabular-nums',
+                        m.net < 0 && 'text-destructive',
+                        inactive(m) && 'text-muted-foreground',
+                      )}
+                    >
+                      {formatCurrency(m.net)}
+                    </dd>
+                  </div>
+                )
+              })}
+            </dl>
+          ))}
+        </div>
+      )}
     </Pane>
   )
 }
@@ -343,16 +346,19 @@ export function orderedVisibleKpiIds(preferences: KPIPreferences): string[] {
  * The instrument grid: result bars + one pane per visible preference KPI.
  * With `linked`, each figure opens the report it is read from. The page
  * turns it off under a dimension filter, where a figure is one part of the
- * company and its report would show the whole.
+ * company and its report would show the whole. With `monthsTable`, the month
+ * table follows on the page and the bars leave the exact amounts to it.
  */
 export function KPIPanes({
   report,
   preferences,
   linked = true,
+  monthsTable = false,
 }: {
   report: KPIReport
   preferences: KPIPreferences
   linked?: boolean
+  monthsTable?: boolean
 }) {
   const t = useTranslations('kpi')
   const tReports = useTranslations('reports')
@@ -432,7 +438,7 @@ export function KPIPanes({
           </Pane>
         ))}
       </div>
-      <ResultBarsPane report={report} />
+      <ResultBarsPane report={report} amountsBelow={monthsTable} />
     </div>
   )
 }

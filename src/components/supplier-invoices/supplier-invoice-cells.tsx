@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { rateInPercentText } from '@/lib/bookkeeping/registration-purchases'
 import { LEGAL_VAT_RATES } from '@/lib/vat/supplier-invoice-line-checks'
 import { rateToPctString } from '@/lib/supplier-invoices/form-payload'
 import { ChevronDownIcon } from '@/components/icons'
@@ -153,6 +154,39 @@ export function AmountCell({
         onChange(parseAmountInput(raw) ?? 0)
       }}
     />
+  )
+}
+
+/**
+ * The rate of a row under a VAT registration in another country: one the
+ * registration has, never typed. `selfAssessed` rows take one the company
+ * assesses the VAT at itself, the others the one the supplier charged (or 0).
+ */
+export function RegistrationRateSelect({
+  value,
+  rates,
+  selfAssessed,
+  onChange,
+}: {
+  value: number
+  rates: readonly number[]
+  selfAssessed: boolean
+  onChange: (v: number) => void
+}) {
+  const t = useTranslations('supplier_invoice_editor')
+  return (
+    <Select value={String(value)} onValueChange={(v) => onChange(parseFloat(v))}>
+      <SelectTrigger className="h-8 tabular-nums" aria-label={t(selfAssessed ? 'col_rc_vat_rate' : 'col_vat_rate')}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {(selfAssessed ? rates : [...rates, 0]).map((rate) => (
+          <SelectItem key={rate} value={String(rate)} className="tabular-nums">
+            {rateInPercentText(rate)} %
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 

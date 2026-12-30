@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { useEmployees } from '@/lib/reference-data/hooks'
+import { useEmployees, useVatRegistrations } from '@/lib/reference-data/hooks'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { EmptyNoFiscalYear } from '@/components/ui/empty-state'
@@ -38,6 +38,8 @@ export default function ReportsPage() {
   // them hidden.
   const { employees } = useEmployees({ includeInactive: true })
   const hasEmployees = employees.length > 0
+  // The same for Moms i andra länder (needsVatRegistration).
+  const { registrations } = useVatRegistrations()
 
   // Open a report. Route-owning reports (cash flow, annual report, KPI, SIE)
   // navigate to their own page; the rest open the focused /reports/[slug] route.
@@ -81,6 +83,7 @@ export default function ReportsPage() {
           entityType={company?.entity_type}
           hasEmployees={hasEmployees}
           dimensionsEnabled={settings?.dimensions_enabled === true}
+          hasVatRegistration={registrations.length > 0}
           openedAt={openedAt}
           onOpen={openReport}
         />

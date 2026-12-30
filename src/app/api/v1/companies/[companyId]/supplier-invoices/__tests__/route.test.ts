@@ -119,6 +119,9 @@ import { POST as approveSI } from '../[id]/approve/route'
 import { POST as markPaidSI } from '../[id]/mark-paid/route'
 import { POST as creditSI } from '../[id]/credit/route'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
+import { createIdempotencyKeysFake } from '@/tests/idempotency-fake'
+import { listEndpoints, responseJsonSchema } from '@/lib/api/v1/registry'
+import { peppolGoodsInvoiceJson } from '@/lib/documents/reading/__tests__/fixtures'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
@@ -327,7 +330,12 @@ describe('GET /api/v1/companies/:companyId/supplier-invoices/:id', () => {
     expect(body.error.code).toBe('SI_NOT_FOUND')
   })
 
-  it('?expand=items projects apply_slp so the flag is readable back', async () => {
+  it.each([
+    'apply_slp',
+    'accrual_period_start',
+    'accrual_period_end',
+    'accrual_balance_account',
+  ])('?expand=items projects %s so what was sent is readable back', async (column) => {
     const selectMock = supabaseFor({
       company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
       supplier_invoices: { data: { ...SAMPLE_SI, items: [] }, error: null },
@@ -340,7 +348,121 @@ describe('GET /api/v1/companies/:companyId/supplier-invoices/:id', () => {
     expect(res.status).toBe(200)
     const siSelect = selectedColumns(selectMock, 'supplier_invoices')
     expect(siSelect).toBeDefined()
-    expect(siSelect!).toMatch(/items:supplier_invoice_items\([^)]*apply_slp/)
+    expect(siSelect!).toMatch(new RegExp(`items:supplier_invoice_items\\([^)]*\\b${column}\\b`))
+  })
+})
+
+describe('GET /api/v1/companies/:companyId/supplier-invoices/:id?expand=reading', () => {
+  const DOC_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+  const ITEM_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+
+  /** The item the invoice was registered from, and then the items on its file: that one alone. */
+  function registeredFrom(item: Record<string, unknown>): TableResp[] {
+    const row = { id: ITEM_ID, document_id: DOC_ID, extracted_data: null, matched_supplier_id: null, ...item }
+    return [{ data: row, error: null }, { data: [{ ...row, supplier: null, e_invoices: [] }], error: null }]
+  }
+
+  /** An e-invoice registered from the inbox: one booked row, three articles in the document. */
+  const E_INVOICE: Record<string, TableResp | TableResp[]> = {
+    company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+    supplier_invoices: { data: { ...SAMPLE_SI, document_id: DOC_ID }, error: null },
+    invoice_inbox_items: registeredFrom({ source: 'peppol' }),
+    document_attachments: { data: { id: DOC_ID, sha256_hash: 'ab'.repeat(32), mime_type: 'application/pdf', upload_source: 'e_invoice' }, error: null },
+    peppol_inbound_documents: { data: { ubl_json: peppolGoodsInvoiceJson() }, error: null },
+  }
+
+  async function read(tables: Record<string, TableResp | TableResp[]>, scopes = ['suppliers:read', 'documents:read'], query = '?expand=reading') {
+    const mock = supabaseFor(tables)
+    mockServiceClient.mockReturnValue(mock.supabase)
+    mockValidate.mockResolvedValue({ userId: USER_ID, companyId: COMPANY_ID, apiKeyId: 'ak_1', apiKeyName: 'CI key', scopes, mode: 'live' })
+    const res = await getSI(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/supplier-invoices/${SI_ID}${query}`),
+      detailParams(COMPANY_ID, SI_ID),
+    )
+    return { status: res.status, body: await res.json(), mock }
+  }
+
+  it('answers the order number and every line the supplier sent, with its article number', async () => {
+    const { status, body, mock } = await read(E_INVOICE)
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ id: SI_ID, reading: { document_id: DOC_ID, inbox_item_id: ITEM_ID } })
+    expect(body.data.reading.fields.purchase_order_reference).toEqual({ value: 'PO-1042', source: 'xml', evidence: 'exakt' })
+    expect(
+      body.data.reading.fields.invoice_lines.value.map((line: Record<string, unknown>) => [
+        line.item_name,
+        line.item_sellers_identifier,
+        line.item_buyers_identifier,
+      ]),
+    ).toEqual([
+      ['Skruv 4x40', 'SKR-40', null],
+      ['Bläckpenna', null, 'VARA-7'],
+      ['Frakt', null, null],
+    ])
+    expect(body.meta.partial_expansions).toBeUndefined()
+    for (const table of ['invoice_inbox_items', 'document_attachments', 'peppol_inbound_documents']) {
+      expect(mock.calls.filter((c) => c.table === table && c.method === 'eq').map((c) => c.args)).toContainEqual([
+        'company_id',
+        COMPANY_ID,
+      ])
+    }
+  })
+
+  it('reads nothing of the document unless asked', async () => {
+    const { body, mock } = await read(E_INVOICE, ['suppliers:read'], '')
+    expect(body.data).not.toHaveProperty('reading')
+    expect(mock.calls.some((c) => c.table === 'invoice_inbox_items' || c.table === 'document_attachments')).toBe(false)
+  })
+
+  it('takes documents:read as well: 403 without it, before anything is read', async () => {
+    const { status, body, mock } = await read(E_INVOICE, ['suppliers:read'])
+    expect(status).toBe(403)
+    expect(body.error).toMatchObject({ code: 'INSUFFICIENT_SCOPE', details: { required_scope: 'documents:read' } })
+    expect(mock.calls.some((c) => c.table === 'supplier_invoices')).toBe(false)
+  })
+
+  it('answers the e-invoice too when the supplier mailed the PDF first and it joined that item', async () => {
+    const { body } = await read({
+      ...E_INVOICE,
+      invoice_inbox_items: registeredFrom({ source: 'email' }),
+    })
+    expect(body.data.reading.fields.purchase_order_reference).toEqual({ value: 'PO-1042', source: 'xml', evidence: 'exakt' })
+    expect(body.data.reading.fields.invoice_lines.value).toHaveLength(3)
+  })
+
+  it('is null for an invoice without a document', async () => {
+    const { status, body } = await read({
+      company_members: E_INVOICE.company_members,
+      supplier_invoices: { data: SAMPLE_SI, error: null },
+      invoice_inbox_items: { data: null, error: null },
+    })
+    expect(status).toBe(200)
+    expect(body.data.reading).toBeNull()
+    expect(body.meta).not.toHaveProperty('partial_expansions')
+    expect(body.meta).not.toHaveProperty('warnings')
+  })
+
+  it.each([
+    ['nothing read from the document is this invoice', [{ data: null, error: null }, { data: [], error: null }]],
+    ['the item it was registered from was never read', registeredFrom({ source: 'email', extraction_skipped: true })],
+    ['all that is known is the address it was mailed to', registeredFrom({ source: 'email', extraction_skipped: true, kind_hint: 'supplier_invoice' })],
+  ])('is null with READING_NOT_FOUND, never empty, when %s', async (_label, items) => {
+    const { status, body } = await read({
+      ...E_INVOICE,
+      invoice_inbox_items: items,
+      document_attachments: { data: { id: DOC_ID, sha256_hash: 'ab'.repeat(32), extracted_data: null }, error: null },
+      peppol_inbound_documents: { data: null, error: null },
+    })
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ id: SI_ID, reading: null })
+    expect(body.meta.warnings).toEqual([expect.objectContaining({ code: 'READING_NOT_FOUND', details: { document_id: DOC_ID } })])
+    expect(body.meta).not.toHaveProperty('partial_expansions')
+  })
+
+  it('still answers the invoice when the reading fails, and says which part is missing', async () => {
+    const { status, body } = await read({ ...E_INVOICE, document_attachments: { data: null, error: { message: 'statement timeout' } } })
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ id: SI_ID, reading: null })
+    expect(body.meta.partial_expansions).toEqual(['reading'])
   })
 })
 
@@ -668,6 +790,43 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
     expect(body.error.details.step).toBe('registration_journal_entry')
   })
 
+  it('keeps the Idempotency-Key of a registration whose invoice stays, so a retry registers no second one', async () => {
+    mockedReg.mockRejectedValue(new Error('engine boom'))
+    const keys = createIdempotencyKeysFake()
+    const mock = supabaseFor({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      suppliers: { data: SAMPLE_SUPPLIER, error: null },
+      company_settings: { data: { accounting_method: 'accrual' }, error: null },
+      fiscal_periods: { data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null },
+      supplier_invoices: (chain) => (chain.some((c) => c.method === 'delete') ? { error: { message: 'connection reset' } } : { data: SAMPLE_SI }),
+      'rpc:claim_idempotency_key': (chain) => keys.rpc('claim_idempotency_key', chain[0]!.args[0] as Record<string, unknown>),
+    })
+    const tableOf = mock.supabase.from.getMockImplementation()!
+    mock.supabase.from.mockImplementation(((table: string) =>
+      table === 'idempotency_keys' ? keys.table() : tableOf(table)) as never)
+    mockServiceClient.mockReturnValue(mock.supabase)
+
+    const register = async () => {
+      const res = await createSI(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/supplier-invoices`, {
+          method: 'POST',
+          body: JSON.stringify(validBody),
+        }),
+        companyParams(COMPANY_ID),
+      )
+      return { status: res.status, replayed: res.headers.get('Idempotent-Replayed'), error: (await res.json()).error }
+    }
+    const first = await register()
+    expect(first).toMatchObject({
+      status: 409,
+      replayed: null,
+      error: { code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: SI_ID } },
+    })
+    // A stored refusal replays as 400 (v1IdempotentReplay), with the body it had.
+    expect(await register()).toEqual({ status: 400, replayed: 'true', error: first.error })
+    expect(mock.payloads('supplier_invoices', 'insert')).toHaveLength(1)
+  })
+
   it('rolls back SI row and returns SI_CREATE_NO_FISCAL_PERIOD when no period covers invoice_date', async () => {
     // Engine returns null (not a throw) when no fiscal period covers the date.
     mockedReg.mockResolvedValueOnce(null)
@@ -740,7 +899,7 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
     }
     const FILED = {
       code: 'VAT_PERIOD_ALREADY_FILED',
-      message_sv: 'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q2 (inlämnad 2026-08-12). Görs bokningen kan deklarationen behöva rättas.',
+      message_sv: 'Bokföringen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q2 (inlämnad 2026-08-12). Bokför du ändå kan deklarationen behöva rättas.',
       message_en: 'The booking changes the figures behind a VAT return already filed: 2026-Q2 (filed 2026-08-12). If it is made, the return may need correcting.',
       details: {
         entry_date: '2026-05-10',
@@ -857,6 +1016,60 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
       const created = await post(validBody)
       expect(created.status).toBe(201)
       expect((await created.json()).meta.warnings).toEqual([filedWarning])
+    })
+
+    // ML 13 kap. 22 §. Under kontantmetoden the payment books the invoice, and nothing asks again then.
+    it.each(['accrual', 'cash'])('says that all the moms on a leased personbil is deducted, on the dry run and on the registration (%s)', async (accounting_method) => {
+      const leasing = { ...validBody, items: [{ description: 'Billeasing', amount: 1000, account_number: '5615', vat_rate: 0.25 }] }
+      const tables = {
+        company_settings: { data: { accounting_method, bookkeeping_locked_through: null }, error: null },
+        chart_of_accounts: chart(['5615', '2641', '2440']),
+        journal_entries: {
+          data: accounting_method === 'cash' ? [] : [
+            {
+              entry_date: '2026-05-10',
+              lines: [
+                { account_number: '5615', debit_amount: 1000, credit_amount: 0 },
+                { account_number: '2641', debit_amount: 250, credit_amount: 0 },
+                { account_number: '2440', debit_amount: 0, credit_amount: 1250 },
+              ],
+            },
+          ],
+          error: null,
+        },
+      }
+      const codes = async (res: Response) => ((await res.json()).meta.warnings ?? []).map((w: { code: string }) => w.code)
+
+      mockServiceClient.mockReturnValue(client(tables).supabase)
+      const dry = await post(leasing, '?dry_run=true')
+      expect(dry.status).toBe(200)
+      expect(await codes(dry)).toEqual(['PERSONBIL_VAT_ABOVE_HALF'])
+
+      mockServiceClient.mockReturnValue(client(tables).supabase)
+      const created = await post(leasing)
+      expect(created.status).toBe(201)
+      expect(await codes(created)).toEqual(['PERSONBIL_VAT_ABOVE_HALF'])
+
+      // Half the moms, the rest on the cost: nothing to say.
+      mockServiceClient.mockReturnValue(client(tables).supabase)
+      const half = await post({ ...leasing, items: [{ description: 'Billeasing', amount: 1125, account_number: '5615', vat_rate: 0.25, vat_amount: 125 }] }, '?dry_run=true')
+      expect(half.status).toBe(200)
+      expect(await codes(half)).toEqual([])
+    })
+
+    it('says it of an invoice in another currency too, in kronor at its own rate', async () => {
+      const inEuro = { ...validBody, currency: 'EUR', exchange_rate: 11, items: [{ description: 'Billeasing', amount: 100, account_number: '5615', vat_rate: 0.25 }] }
+      mockServiceClient.mockReturnValue(
+        client({
+          company_settings: { data: { accounting_method: 'cash', bookkeeping_locked_through: null }, error: null },
+          chart_of_accounts: chart(['5615', '2641', '2440']),
+        }).supabase,
+      )
+      const res = await post(inEuro, '?dry_run=true')
+      expect(res.status).toBe(200)
+      const [warning] = (await res.json()).meta.warnings ?? []
+      expect(warning).toMatchObject({ code: 'PERSONBIL_VAT_ABOVE_HALF' })
+      expect(warning.message_sv).toContain('275')
     })
 
     it("hands the notice the invoice's öresavrundning and whether a person paid it, as the editor reads them", async () => {
@@ -1546,7 +1759,7 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices: behaviour shared 
     ],
   }
 
-  function install(overrides: Record<string, TableResp | TableResp[]> = {}) {
+  function install(overrides: Parameters<typeof supabaseFor>[0] = {}) {
     mock = supabaseFor({
       company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
       suppliers: { data: SAMPLE_SUPPLIER, error: null },
@@ -1706,6 +1919,28 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices: behaviour shared 
     expect(item.accrual_period_end).toBe('2027-04-30')
     // Balance account defaulted from the cost account's BAS convention.
     expect(typeof item.accrual_balance_account).toBe('string')
+    // The answer is read back from the stored rows: the period comes with them.
+    expect(mock.payloads('supplier_invoices', 'select')).toContainEqual(
+      expect.stringMatching(
+        /items:supplier_invoice_items\([^)]*accrual_period_start, accrual_period_end, accrual_balance_account/,
+      ),
+    )
+  })
+
+  it('documents no more than it answers when the registered invoice cannot be read back', async () => {
+    const isRefetch = (chain: Parameters<TableMockResolver>[0]) =>
+      chain.some((c) => c.method === 'select' && String(c.args[0]).includes('items:supplier_invoice_items('))
+    install({ supplier_invoices: (chain) => ({ data: isRefetch(chain) ? null : SAMPLE_SI, error: null }) })
+
+    const res = await post(baseBody)
+
+    expect(res.status).toBe(201)
+    const [row] = (await res.json()).data.items
+    expect(row).not.toHaveProperty('id')
+    const create = listEndpoints().find((ep) => ep.operation === 'supplier-invoices.create')!
+    const documented = responseJsonSchema(create).properties!.data!.properties!.items!.items!
+    expect(documented.required).toContain('line_total')
+    expect(documented.required!.filter((field) => !(field in row))).toEqual([])
   })
 
   it('an upplupen kostnad (29xx) books, and a month that could not post comes back as a warning', async () => {

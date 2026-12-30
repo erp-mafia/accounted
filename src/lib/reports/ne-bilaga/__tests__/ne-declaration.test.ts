@@ -309,7 +309,7 @@ describe('generateNEDeclaration: the register names another legal form', () => {
     const text =
       'Registret anger företagsformen aktiebolag för organisationsnumret, men företaget är upplagt som enskild firma i Accounted. ' +
       'NE-bilagan här följer reglerna för enskild firma, inte för aktiebolag, så SRU-filen kan inte laddas ner. ' +
-      'Kontakta support om företagsformen behöver ändras.'
+      'Kontakta supporten om företagsformen behöver ändras.'
     expect(result.sruBlockers).toEqual([text])
     expect(result.warnings[0]).toBe(text)
     expect(result.registeredForm).toEqual({ text, stops: true })
@@ -603,6 +603,37 @@ describe('generateNEDeclaration: R11 equals the booked result', () => {
     expect(result.warnings.some((w) => w.startsWith('Konto 8860'))).toBe(true)
     expect(result.warnings.filter((w) => w.startsWith('Konto 8811'))).toHaveLength(1)
     expect(() => generateNESRUSubmission(result)).toThrow(NESruBlockedError)
+  })
+
+  it('refuses the SRU file for class 9 off zero, which no ruta takes, and not at zero', async () => {
+    const declaration = async (motkonto: number) => {
+      vi.mocked(generateTrialBalance).mockResolvedValue({
+        rows: [
+          row('3001', 'Försäljning', -400_000),
+          row('5010', 'Lokalhyra', 100_000),
+          row('9010', 'Maskintid', 700),
+          row('9091', 'Motkonto maskintid', motkonto),
+        ],
+        totalDebit: 0,
+        totalCredit: 0,
+        isBalanced: true,
+      })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return generateNEDeclaration(makeSupabase() as any, COMPANY_ID, PERIOD_ID)
+    }
+
+    const offZero = await declaration(-450)
+    // R11 and the booked result agree without it, so nothing else says it.
+    expect(offZero.rutor.R11).toBe(offZero.bookedResult)
+    expect(offZero.sruBlockers).toHaveLength(1)
+    expect(offZero.sruBlockers[0]).toMatch(/^Kontona 9010 Maskintid \(700,00\skr\), 9091 Motkonto maskintid \(\u2212450,00\skr\) i klass 9 kommer inte med/)
+    expect(offZero.warnings[0]).toBe(offZero.sruBlockers[0])
+    expect(() => generateNESRUSubmission(offZero)).toThrow(NESruBlockedError)
+
+    expect((await declaration(-700)).sruBlockers).toEqual([])
+    // Whole kronor: the 2 kr the books may be apart in the INK2 and the INK3 too.
+    expect((await declaration(-698)).sruBlockers).toEqual([])
+    expect((await declaration(-697.99)).sruBlockers).toHaveLength(1)
   })
 
   it('leaves 899x out of both R11 and the booked result', async () => {

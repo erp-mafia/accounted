@@ -27,6 +27,7 @@
  * see lib/bookkeeping/currency-utils.ts), never off the raw amount.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { fiscalYearStartMonthFor } from '@/lib/company/fiscal-year'
 import { eventBus } from '@/lib/events'
@@ -122,6 +123,7 @@ import { clearingBookingFor, releaseClearingAfterOrphan, settleClearing } from '
 import { invoiceMatchSide } from '@/lib/transactions/invoice-match-side'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
+import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { createLogger, type Logger } from '@/lib/logger'
@@ -167,7 +169,7 @@ import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 const log = createLogger('transactions/categorize-core')
 
 const ORPHAN_REVERSAL_NOTE =
-  'Kategoriseringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.'
+  'Kategoriseringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.'
 
 // ── The service's contract ───────────────────────────────────────────
 
@@ -309,7 +311,8 @@ export interface CategorizeOptions {
    * manual-booking.ts). The row and the verifikat carry this basis instead of
    * user_created, and nothing is recorded as a suggestion decision or learnt
    * as a mapping rule or counterparty template: nobody chose the kontering
-   * for this counterparty's next row.
+   * for this counterparty's next row. A duplicate check that could not be read
+   * leaves the row for a person (BANK_ROW_READ_FAILED).
    */
   unattended?: LinkBasisInput
   log?: Logger
@@ -1458,12 +1461,17 @@ export async function categorizeTransaction(
   // below; a force naming its candidate is bound there (deferredForce).
   let deferredForce: string | null = null
   let forcedOverBankCandidate = false
+  // Nobody is there to notice that the check could not be made.
+  const unreadForNobody = (verdict: DuplicateVerdict | null) =>
+    options.unattended && verdict?.kind === 'detection_failed' ? refuseFor('BANK_ROW_READ_FAILED', { read: 'duplicate_check' }) : null
   if (wouldBook) {
     if (input.allow_duplicate === true) {
       if (!dryRun) checks.push(duplicateCheck(await recordAllowedDuplicate(supabase, companyId, userId, target, options.exclude, txLog)))
     } else {
       const verdict = await (duplicateRead ?? duplicateGuard())
       if (!verdict.ok) return refuseFor(verdict.code, verdict.details as Record<string, unknown>)
+      const unread = unreadForNobody(verdict.verdict)
+      if (unread) return unread
       if (verdict.deferredForce) deferredForce = verdict.deferredForce
       else checks.push(duplicateCheck(verdict.verdict))
       forcedOverBankCandidate = verdict.verdict.kind === 'forced'
@@ -1536,12 +1544,16 @@ export async function categorizeTransaction(
   if (wouldBook && !forcedOverBankCandidate) {
     const tax = await (kontering.skattekontoRead ?? skattekontoGuard(mappingResult, deferredForce))
     if (!tax.ok) return refuseFor(tax.code, tax.details as Record<string, unknown>)
+    const unread = unreadForNobody(tax.verdict)
+    if (unread) return unread
     if (tax.verdict) {
       // One duplicate check per booking: this verdict replaces the bank-line
-      // halves' allow_duplicate record, or is the deferred force's.
+      // halves' allow_duplicate record, or is the deferred force's. A half that
+      // could not be read never replaces the record of a named verifikat.
       const at = checks.findIndex((c) => c.id === 'duplicate')
-      if (at >= 0) checks[at] = duplicateCheck(tax.verdict)
-      else checks.push(duplicateCheck(tax.verdict))
+      const keepsRecord = tax.verdict.kind === 'detection_failed' && checks[at]?.result === 'warn'
+      if (at < 0) checks.push(duplicateCheck(tax.verdict))
+      else if (!keepsRecord) checks[at] = duplicateCheck(tax.verdict)
     }
   }
 
@@ -1735,7 +1747,7 @@ export async function categorizeTransaction(
   // An unattended booking is nobody's decision on a suggestion. The record is
   // written beside the link below and is in place, whatever the link does,
   // before the booking answers.
-  const decisionRecorded = options.unattended ? null : startedAhead(recordDecisions(supabase, suggestionSnapshot, [{
+  const decisionRecorded = options.unattended ? null : startedAhead(recordDecisions(suggestionSnapshot, [{
     transactionId: txId,
     actedOn: input.proposal_id ?? null,
     // Only the dashboard says; every other door leaves review_shown null.
@@ -2106,7 +2118,7 @@ async function recordAllowedDuplicate(
         unverified_reason: dismissed.unverified_reason,
         via: 'allow_duplicate',
       },
-      actor: { type: 'user', id: userId },
+      actor: actingHistoryActor(userId),
       occurredAt: new Date(),
     })
   } catch (logErr) {
@@ -2217,14 +2229,14 @@ export function agentDuplicateMessage(
     // (gnubok_ignore_transaction) leaves it out of the books.
     return (
       `Möjlig dubblettbokföring: ${voucher} (${candidate.entry_date}) ${claim}. ` +
-      'Transaktionen ingår troligen redan i det samlingsverifikatet: länka den till verifikationen ' +
+      'Transaktionen ingår troligen redan i det samlingsverifikatet: koppla den till verifikationen ' +
       '(gnubok_reconcile_match) eller ignorera den (gnubok_ignore_transaction) i stället för att bokföra den igen. ' +
       'Om den verkligen inte ingår, kör om med allow_duplicate=true.'
     )
   }
   return (
     `Möjlig dubblettbokföring: ${voucher} (${candidate.entry_date}) ${claim}. ` +
-    'Den här affärshändelsen ser redan ut att vara bokförd: länka transaktionen till den befintliga ' +
+    'Den här affärshändelsen ser redan ut att vara bokförd: koppla transaktionen till den befintliga ' +
     'verifikationen i stället för att bokföra den igen. Om banktransaktionen verkligen är en separat ' +
     'affärshändelse, kör om med allow_duplicate=true.'
   )
@@ -2373,7 +2385,7 @@ export interface BulkBookInboxInput {
 
 export interface BulkBookInboxResult {
   booked: Array<{ item_id: string; transaction_id: string; journal_entry_id: string | null }>
-  /** `warning` rides with reason filed_vat_period: what the person is asked to confirm. */
+  /** `warning` rides with filed_vat_period (what the person is asked to confirm) and invoice_already_booked (the verifikat it is on). */
   skipped: Array<{
     item_id: string
     reason: string
@@ -2593,6 +2605,31 @@ export async function bulkBookMatchedInboxItems(
       excludeJournalEntryIds: [...bookedJournalEntryIds],
     }
 
+    // The same invoice or receipt is booked already from another copy of it:
+    // held back with that verifikat named, to be booked for itself when it is
+    // a purchase of its own. allow_duplicate does not answer it: that is about
+    // equal bank rows, for the whole batch.
+    const [bookedInvoice] = await bookedInvoiceWarnings(
+      supabase,
+      companyId,
+      {
+        inboxItemId: itemId,
+        transactionIds: [item.matched_transaction_id as string],
+        lines: async () => {
+          const dry = await categorizeTransaction(supabase, userId, companyId, item.matched_transaction_id as string, categorizeInputFromStaged(booking), {
+            ...matchedTransactionOptions(booking, exclude),
+            dryRun: true,
+          })
+          return dry.ok && dry.dryRun ? dry.preview.lines : null
+        },
+      },
+      log,
+    )
+    if (bookedInvoice) {
+      skipped.push({ item_id: itemId, reason: 'invoice_already_booked', detail: bookedInvoice.message_sv, warning: bookedInvoice })
+      continue
+    }
+
     // A booking that changes the underlag for a momsdeklaration already filed
     // waits for the person's word (the dashboard door only). Asked on the
     // confirmed send too, so the booking made past it is known as one.
@@ -2680,7 +2717,7 @@ export async function bulkBookMatchedInboxItems(
     // underlag. The item was checked unbooked above, so already_booked
     // covers both.
     const postedLines = await loadEntryLines(supabase, companyId, bookedJeId)
-    await recordInboxDecision(supabase, extractionSnapshot, {
+    await recordInboxDecision(extractionSnapshot, {
       journal_entry_id: bookedJeId,
       fields: postedLines.length > 0 ? bookedTotals(postedLines) : {},
       lines: postedLines,

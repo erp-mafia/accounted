@@ -52,9 +52,10 @@ const REFUSAL_ERRORS: Record<OrgNumberRefusalCode, string> = {
  * company without a valid number fills it in here (both stored copies); a
  * company that has one fetches with that number and no other. This fetch used
  * to overwrite both copies with whatever was typed, a side door past the lock
- * on the settings form. We then clear `tic_snapshot_fetched_at` to force
- * `ensureTicSnapshot` past its 7-day cache and let it do the live profile
- * fetch + write. All writes are RLS-scoped to the caller's company.
+ * on the settings form. `ensureTicSnapshot` is then asked to go past its 7-day
+ * cache (`refetch`), does the live profile fetch, and has the server store the
+ * answer for the owner or an admin. The number's own writes are RLS-scoped to
+ * the caller's company.
  */
 export async function refreshCompanyProfileAction(
   companyId: string,
@@ -85,18 +86,15 @@ export async function refreshCompanyProfileAction(
   const orgNumber = change.kind === 'fill' ? change.value : normalizeOrgNumber(orgNumberRaw)
   if (!orgNumber) return { error: 'org_number_invalid' }
 
-  // Force staleness so ensureTicSnapshot re-fetches instead of returning the
-  // poisoned cache. The TIC fetch reads the company row, so it gets the
-  // number too unless it already holds a valid one (never replaced).
-  // Two literal payloads (no spread), so the column guard checks both shapes.
-  const keepStoredNumber = normalizeOrgNumber(company?.org_number) !== null
-  const { error: updateError } = keepStoredNumber
-    ? await supabase.from('companies').update({ tic_snapshot_fetched_at: null }).eq('id', companyId)
-    : await supabase
-        .from('companies')
-        .update({ tic_snapshot_fetched_at: null, org_number: orgNumber })
-        .eq('id', companyId)
-  if (updateError) return { error: 'persist_failed' }
+  // The TIC fetch reads the company row, so it gets the number too unless it
+  // already holds a valid one (never replaced).
+  if (normalizeOrgNumber(company?.org_number) === null) {
+    const { error: updateError } = await supabase
+      .from('companies')
+      .update({ org_number: orgNumber })
+      .eq('id', companyId)
+    if (updateError) return { error: 'persist_failed' }
+  }
 
   // A fill-in goes to the settings copy too: it leads for the form and every
   // bank call, and its audit trigger records the change (who, when, old, new).
@@ -108,6 +106,8 @@ export async function refreshCompanyProfileAction(
   const { snapshot, source, reason } = await ensureTicSnapshot({
     supabase,
     companyId,
+    // The stored snapshot may be the wrong one: ask again however fresh it is.
+    refetch: true,
     // The user is watching a spinner; give the ~7-13 call Lens fan-out room to
     // finish (the 5s default aborted every fetch during the May quota incident).
     timeoutMs: 10_000,

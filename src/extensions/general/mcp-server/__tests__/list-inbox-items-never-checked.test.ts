@@ -92,14 +92,14 @@ describe('gnubok_list_inbox_items: never-checked items', () => {
   })
 
   it('schedules nothing for items that were checked, are handled, or while a check just landed', async () => {
-    await list([item('a', '2026-09-01T00:00:00Z', { bank_match_checked_at: '2026-10-01T00:00:00Z', bank_match_source_key: 'v1:0000abcd-r3' })])
+    await list([item('a', '2026-09-01T00:00:00Z', { bank_match_checked_at: '2026-10-01T00:00:00Z', bank_match_source_key: 'v1:0000abcd-r4' })])
     await list([
       item('b', '2026-09-01T00:00:00Z', { matched_transaction_id: 'tx-1' }),
       item('c', '2026-09-02T00:00:00Z', { document_hold: { journal_entry_id: 'je-1', entry: { status: 'posted' } } }),
     ])
     await list([
       item('d', '2026-09-01T00:00:00Z'),
-      item('e', '2026-09-02T00:00:00Z', { bank_match_checked_at: new Date(Date.now() - 1_000).toISOString(), bank_match_source_key: 'v1:0000abcd-r3' }),
+      item('e', '2026-09-02T00:00:00Z', { bank_match_checked_at: new Date(Date.now() - 1_000).toISOString(), bank_match_source_key: 'v1:0000abcd-r4' }),
     ])
     expect(scheduled).toHaveLength(0)
   })

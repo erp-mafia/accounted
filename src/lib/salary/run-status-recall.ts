@@ -23,7 +23,10 @@
  * 20261027100000); the run's bank payment drafts are cancelled with it. On success it clears the approver, the AGI generation
  * stamp and the payment-file tracking, and deletes an AGI declaration that is
  * only generated, which now carries stale amounts (a correction run's is
- * kept: it is the period's row).
+ * kept: it is the period's row). It also clears the run's calculation: what
+ * the run reads can have changed while it was approved, when a write to it
+ * clears nothing (invalidate-calculation.ts), so the run is calculated again
+ * before it can be approved again.
  *
  * Revert does the same with that declaration, since an AGI can be generated
  * from review: a draft holds none. Its figures are about to be recalculated,
@@ -56,6 +59,7 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { eventBus } from '@/lib/events'
 import { isSalaryInBankPaymentError, SALARY_BANK_PAYMENT_LIVE_STATUSES } from '@/lib/salary/payment/in-bank-payment'
 import { claimSalaryRunBooking, releaseSalaryRunBooking } from '@/lib/salary/book-run'
+import { clearsOpenRuns } from '@/lib/salary/open-run'
 import { PAYSLIP_SEND_UNCONFIRMED, PAYSLIP_SENT_STATUSES } from '@/lib/salary/payslips/delivery-status'
 
 /**
@@ -511,7 +515,7 @@ export async function unapproveSalaryRun(
         salary_run_id: salaryRunId,
         would_change_status_from: 'approved',
         would_change_status_to: 'review',
-        would_clear: ['approved_by', 'approved_at', 'agi_generated_at', 'payment_file_format', 'payment_file_generated_at'],
+        would_clear: ['approved_by', 'approved_at', 'agi_generated_at', 'payment_file_format', 'payment_file_generated_at', 'calculation_breakdown'],
         would_delete_agi_declaration_id: removeAgi?.id ?? null,
         payment_file_generated_at: runRow.payment_file_generated_at,
         payslips_already_sent: payslipsSent ?? 0,
@@ -545,7 +549,7 @@ export async function unapproveSalaryRun(
   // as current after re-approval even though the amounts may change. Whether
   // the file already reached the bank is outside the app's knowledge: the UI
   // makes the user confirm that before calling this.
-  const { data: updatedRun, error } = await supabase
+  const recall = supabase
     .from('salary_runs')
     .update({
       status: 'review',
@@ -564,6 +568,10 @@ export async function unapproveSalaryRun(
     .is('agi_submitted_at', null)
     .select()
     .single()
+  // The statement that opens the run again clears its calculation, for every
+  // employee: a write to what the run reads cleared nothing while it was
+  // approved, so nothing says that the figures are those of today's inputs.
+  const { data: updatedRun, error } = await clearsOpenRuns(recall)
 
   if (error || !updatedRun) {
     // Zero rows matched (PGRST116): the run moved on concurrently (marked

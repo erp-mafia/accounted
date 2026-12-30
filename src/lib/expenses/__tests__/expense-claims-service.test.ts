@@ -57,6 +57,7 @@ vi.mock('@/lib/bookkeeping/receipt-voucher-series', async (importOriginal) => ({
 }))
 
 import { registerExpenseClaim, createPayoutBatch, deleteExpenseClaim } from '../expense-claims-service'
+import { PaidExpenseClaimStornoError } from '@/lib/bookkeeping/errors'
 import { CreateExpenseClaimSchema } from '@/lib/api/schemas'
 import { claimExpenseAccount, receiptCostSplit } from '../receipt-rows'
 import { readingRowsPerRate } from '@/lib/supplier-invoices/reading-rate-rows'
@@ -783,6 +784,64 @@ describe('registerExpenseClaim', () => {
     expect(result).toMatchObject({ ok: false, code: 'INVALID_LINES' })
   })
 
+  /**
+   * The claim credits its liability account itself, with the whole amount, and
+   * the payout debits the same amount. Another row on that account moves what
+   * the books owe the person away from what they are paid: a cost row for the
+   * whole amount leaves nothing booked at all.
+   */
+  describe('a row on the account the claim itself is credited on', () => {
+    const claim = { description: 'Gymkort', expense_date: '2026-09-01', amount: 1000, vat_amount: 0, currency: 'SEK' as const, expense_account: '7699' }
+    const debit = (account_number: string, amount: number) => ({ account_number, debit_amount: amount, credit_amount: 0 })
+    const credit = (account_number: string, amount: number) => ({ account_number, debit_amount: 0, credit_amount: amount })
+    const employee = { claimant: { employee_id: 'emp-1' }, entityType: 'aktiebolag', account: '2820' }
+    const owner = (entityType: string, account: string) => ({ claimant: { claimant_name: 'Anna' }, entityType, account })
+
+    async function register(who: { claimant: object; entityType: string }, changes: object) {
+      enqueue({ data: { entity_type: who.entityType } }) // companies entity_type
+      if ('employee_id' in who.claimant) enqueue({ data: { id: 'emp-1', first_name: 'Sofie', last_name: 'Persson' } })
+      enqueue({ data: { id: 'claim-1' } }) // insert, when it gets that far
+      enqueue({ data: null }) // journal_entry_id update
+      return registerExpenseClaim(sb, COMPANY, USER, { ...claim, ...who.claimant, ...changes })
+    }
+
+    function expectRefused(result: unknown, account: string) {
+      expect(result).toEqual({ ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account })
+      expect(findCall('expense_claims', 'insert')).toBeUndefined()
+      expect(createJournalEntryMock).not.toHaveBeenCalled()
+    }
+
+    it.each([
+      ['an employee', employee],
+      ['the owner of an aktiebolag', owner('aktiebolag', '2893')],
+      ['the owner of an enskild firma', owner('enskild_firma', '2018')],
+      ['a member of an ideell förening', owner('ideell_forening', '2890')],
+    ])('is refused as the only cost row for %s, writing nothing', async (_who, who) => {
+      expectRefused(await register(who, { lines: [debit(who.account, 1000), credit(who.account, 1000)] }), who.account)
+    })
+
+    it('is refused as the cost account of the generated rows', async () => {
+      expectRefused(await register(employee, { expense_account: '2820' }), '2820')
+    })
+
+    it('is refused beside a cost row: the payout would pay the private part too', async () => {
+      expectRefused(await register(employee, { lines: [debit('7699', 800), debit('2820', 200), credit('2820', 1000)] }), '2820')
+    })
+
+    it('is refused as a second credit: the payout would leave a part of the debt standing', async () => {
+      expectRefused(await register(employee, { lines: [debit('7699', 1200), credit('2820', 200), credit('2820', 1000)] }), '2820')
+    })
+
+    it('leaves the one credit of the whole amount alone', async () => {
+      const result = await register(employee, { lines: [debit('7699', 1000), credit('2820', 1000)] })
+      expect(result.ok).toBe(true)
+      expect(createJournalEntryMock.mock.calls[0][3].lines).toEqual([
+        expect.objectContaining(debit('7699', 1000)),
+        expect.objectContaining(credit('2820', 1000)),
+      ])
+    })
+  })
+
   it('posts a receipt split per VAT rate as the expenses page sends it, the öresavrundning included', async () => {
     // A receipt read with goods at 25 % (80,00) and 6 % (18,70): moms 21,12,
     // 119,82 paid as 120,00. The page asks for the rows per sats, puts the
@@ -1131,7 +1190,7 @@ describe('createPayoutBatch', () => {
       payout_date: '2026-09-05',
       cash_account: '1935',
     })
-    expect(result).toEqual({ ok: false, code: 'ALREADY_PAID', detail: '{"claim_id":"c1"}' })
+    expect(result).toEqual({ ok: false, code: 'ALREADY_PAID', detail: '{"claim_id":"c1"}', details: { claim_id: 'c1' } })
   })
 
   it('maps an unknown refusal code to BATCH_INSERT_FAILED', async () => {
@@ -1301,6 +1360,38 @@ describe('deleteExpenseClaim', () => {
     expect(findCall('expense_claims', 'delete')).toBeTruthy()
   })
 
+  it('answers a claim paid out before its storno was written as paid, and keeps it', async () => {
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    enqueue({ data: { status: 'posted', reversed_by_id: null } })
+    reverseEntryMock.mockRejectedValue(new PaidExpenseClaimStornoError('c1'))
+
+    expect(await deleteExpenseClaim(sb, COMPANY, USER, 'c1')).toEqual({ ok: false, code: 'ALREADY_PAID' })
+    expect(findCall('expense_claims', 'delete')).toBeUndefined()
+  })
+
+  it('never deletes a claim that was paid out while its verifikat was reversed', async () => {
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    enqueue({ data: { status: 'posted', reversed_by_id: null } })
+    enqueue({ data: [] }) // the delete finds no registered row
+    enqueue({ data: { status: 'paid' } })
+
+    expect(await deleteExpenseClaim(sb, COMPANY, USER, 'c1')).toEqual({ ok: false, code: 'PAID_MEANWHILE', reversal_entry_id: 'je-storno' })
+    expect(findCalls('expense_claims', 'eq').slice(2, 5)).toEqual([
+      ['id', 'c1'],
+      ['company_id', COMPANY],
+      ['status', 'registered'],
+    ])
+  })
+
+  it('does not say removed when the row is still registered', async () => {
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    enqueue({ data: { status: 'reversed', reversed_by_id: 'je-storno-1' } })
+    enqueue({ data: [] })
+    enqueue({ data: { status: 'registered' } })
+
+    expect(await deleteExpenseClaim(sb, COMPANY, USER, 'c1')).toMatchObject({ ok: false, code: 'DELETE_FAILED' })
+  })
+
   it('refuses a paid claim', async () => {
     enqueue({ data: { id: 'c1', status: 'paid', journal_entry_id: 'je-1' } })
     const result = await deleteExpenseClaim(sb, COMPANY, USER, 'c1')
@@ -1390,6 +1481,7 @@ describe('createPayoutBatch: claim scheduled on a payslip (#2331)', () => {
       ok: false,
       code: 'ON_PAYSLIP',
       detail: '{"claim_id":"c1","salary_run_id":"run-1","period":"2026-06"}',
+      details: { claim_id: 'c1', salary_run_id: 'run-1', period: '2026-06' },
     })
   })
 })

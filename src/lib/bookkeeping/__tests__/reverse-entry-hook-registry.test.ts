@@ -157,13 +157,14 @@ describe('reverseEntry: running the registered hooks', () => {
     })
     await reverseEntry(client as never, 'company-1', 'user-1', 'entry-1')
     expect(seen).toHaveLength(2)
-    expect(seen[0]).toEqual({ supabase: client, companyId: 'company-1', userId: 'user-1', entry: original })
+    expect(seen[0]).toEqual({ supabase: client, companyId: 'company-1', userId: 'user-1', entry: original, recordsEntryId: 'entry-1' })
     // afterReversal also gets the storno it follows.
     expect(seen[1]).toEqual({
       supabase: client,
       companyId: 'company-1',
       userId: 'user-1',
       entry: original,
+      recordsEntryId: 'entry-1',
       // The mocked insert answers no entry_date.
       storno: { id: 'reversal-1', entry_date: undefined },
     })

@@ -27,7 +27,7 @@ export const OPEN_BANKING_FAILURE_TEXTS: Readonly<Record<string, FailureText>> =
     en: 'The bank needs to know which office the connection is for. Close, start again and pick the office in the list under the bank.',
   },
   ACCESS_EXCEEDED: {
-    sv: 'Åtkomsten till kontot har överskridit det tillåtna antalet per dag.',
+    sv: 'Kontot har hämtats så många gånger som banken tillåter per dag.',
     en: 'The account has been read more times today than the consent allows.',
   },
   ACCESS_EXPIRED: {
@@ -35,31 +35,31 @@ export const OPEN_BANKING_FAILURE_TEXTS: Readonly<Record<string, FailureText>> =
     en: 'Access to the bank has expired. Connect the bank again with BankID.',
   },
   AUTHENTICATION_FAILED: {
-    sv: 'Autentiseringen misslyckades. Försök igen.',
+    sv: 'Inloggningen misslyckades. Försök igen.',
     en: 'Authentication failed. Try again.',
   },
   AUTHENTICATION_SESSION_EXPIRED: {
-    sv: 'Autentiseringssessionen gick ut. Starta om och slutför BankID inom 30 sekunder.',
+    sv: 'Tiden för inloggningen gick ut. Börja om och slutför BankID inom 30 sekunder.',
     en: 'The authentication session expired. Start again and finish BankID within 30 seconds.',
   },
   AUTHENTICATION_SESSION_ONGOING: {
-    sv: 'En annan inloggningssession pågår redan. Vänta några minuter och försök igen.',
+    sv: 'En annan inloggning pågår redan. Vänta några minuter och försök igen.',
     en: 'Another login session is already in progress. Wait a few minutes and try again.',
   },
   AUTHENTICATION_SESSION_PSU_CANCELLED: {
-    sv: 'Användaren avbröt autentiseringen.',
+    sv: 'Inloggningen avbröts.',
     en: 'The user cancelled the authentication.',
   },
   AUTHENTICATION_STATUS_FAILED: {
-    sv: 'Misslyckades med att få autentiseringsstatus. Försök igen.',
+    sv: 'Kunde inte hämta status för inloggningen. Försök igen.',
     en: 'The authentication status could not be read. Try again.',
   },
   BANK_AGREEMENT_MISSING: {
-    sv: 'Avtal med internetbanken saknas. Logga in i internetbanken och kontrollera kontoinställningarna.',
+    sv: 'Avtal med internetbanken saknas. Logga in i internetbanken och kontrollera kontots inställningar.',
     en: 'The online bank agreement is missing. Log in to the online bank and check the account settings.',
   },
   BANK_INVALID_RESPONSE: {
-    sv: 'Banken returnerade ett oväntat svar och begäran kunde inte slutföras.',
+    sv: 'Banken skickade ett oväntat svar, så det gick inte att slutföra.',
     en: 'The bank returned an unexpected response and the request could not be completed.',
   },
   BANK_REQUEST_LIMIT_EXCEEDED: {
@@ -67,7 +67,7 @@ export const OPEN_BANKING_FAILURE_TEXTS: Readonly<Record<string, FailureText>> =
     en: 'Too many requests to the bank. Try again in a moment.',
   },
   BANK_SERVICE_UNAVAILABLE: {
-    sv: 'Problem med bankens API-tjänst. Försök igen om en stund.',
+    sv: 'Bankens tjänst har problem. Försök igen om en stund.',
     en: 'The bank\'s API service has problems. Try again in a moment.',
   },
   BANKID_EXTENDED_USE_REQUIRED: {
@@ -79,19 +79,19 @@ export const OPEN_BANKING_FAILURE_TEXTS: Readonly<Record<string, FailureText>> =
     en: 'BankID is not activated for the bank. Log in to the online bank with Mobile BankID first.',
   },
   CONSENT_EXPIRED: {
-    sv: 'Medgivandet har gått ut. Koppla banken igen med BankID.',
+    sv: 'Samtycket har gått ut. Koppla banken igen med BankID.',
     en: 'The consent has expired. Connect the bank again with BankID.',
   },
   CONSENT_INVALID: {
-    sv: 'Inget giltigt medgivande hittades. Koppla banken igen med BankID.',
+    sv: 'Det finns inget giltigt samtycke. Koppla banken igen med BankID.',
     en: 'No valid consent was found. Connect the bank again with BankID.',
   },
   CONSENT_REVOKED: {
-    sv: 'Medgivandet återkallades av användaren. Koppla banken igen med BankID.',
+    sv: 'Samtycket har återkallats. Koppla banken igen med BankID.',
     en: 'The consent was revoked by the user. Connect the bank again with BankID.',
   },
   INTERNAL_SERVER_ERROR: {
-    sv: 'Problem med API-tjänsten. Försök igen om en stund.',
+    sv: 'Tjänsten har problem. Försök igen om en stund.',
     en: 'The API service has problems. Try again in a moment.',
   },
   KYC_INVALID: {
@@ -114,31 +114,31 @@ export const OPEN_BANKING_FAILURE_TEXTS: Readonly<Record<string, FailureText>> =
     en: 'Nordea Corporate Netbank needs your logon ID. Fill it in and try again.',
   },
   PSU_CREDENTIALS_INVALID: {
-    sv: 'Det valda avtalet överensstämmer inte med företagets organisationsnummer. Kontrollera uppgifterna.',
+    sv: 'Det valda avtalet stämmer inte med företagets organisationsnummer. Kontrollera uppgifterna.',
     en: 'The selected agreement does not match the company\'s organisation number. Check the details.',
   },
   PSU_OPEN_BANKING_RIGHTS_MISSING: {
-    sv: 'Behörighet saknas för att utföra förfrågningar i Open Banking. Lägg till tredjepartstjänster (API/Open Banking) i internetbanken.',
+    sv: 'Behörighet saknas för Open Banking. Lägg till tredjepartstjänster (API/Open Banking) i internetbanken.',
     en: 'Not authorised to perform Open Banking requests. Add third-party services (API/Open Banking) in the online bank.',
   },
   PSU_RIGHTS_MISSING: {
-    sv: 'Misslyckades på grund av ogiltig eller saknad användar- eller åtkomsträttighet. Ändra användarens rättigheter i internetbanken.',
+    sv: 'Användaren saknar rätt behörighet. Ändra användarens behörigheter i internetbanken.',
     en: 'Failed because of an invalid or missing user or access right. Change the user\'s rights in the online bank.',
   },
   RESOURCE_UNKNOWN: {
-    sv: 'Resursen hittades inte. Den är felaktig, borttagen eller har gått ut.',
+    sv: 'Kopplingen hittades inte. Den är felaktig, borttagen eller har gått ut.',
     en: 'The resource was not found. It is incorrect, removed or expired.',
   },
   SCA_REDIRECT_UNSUPPORTED: {
-    sv: 'Banken vill att du signerar på sin egen sida. Starta om och välj att signera på bankens sida.',
+    sv: 'Banken vill att du signerar på sin egen sida. Börja om och välj att signera på bankens sida.',
     en: 'The bank wants you to sign on its own page. Start again and choose to sign on the bank\'s page.',
   },
   SIGNING_SESSION_EXPIRED: {
-    sv: 'Signeringssessionen gick ut. Starta om och signera inom 30 sekunder.',
+    sv: 'Tiden för signeringen gick ut. Börja om och signera inom 30 sekunder.',
     en: 'The signing session expired. Start again and sign within 30 seconds.',
   },
   SIGNING_SESSION_PSU_CANCELLED: {
-    sv: 'Användaren avbröt signeringen.',
+    sv: 'Signeringen avbröts.',
     en: 'The user cancelled the signing.',
   },
   SIGNING_UNSUCCESSFUL: {
@@ -146,11 +146,11 @@ export const OPEN_BANKING_FAILURE_TEXTS: Readonly<Record<string, FailureText>> =
     en: 'The signing was unsuccessful. Try again.',
   },
   STRONGER_AUTHENTICATION_NEEDED: {
-    sv: 'Starkare autentisering krävs.',
+    sv: 'Banken kräver en starkare inloggning.',
     en: 'Stronger authentication is needed.',
   },
   UNEXPECTED_ERROR: {
-    sv: 'Okänt felmeddelande från banken. Försök igen.',
+    sv: 'Okänt fel från banken. Försök igen.',
     en: 'Unknown error message from the bank. Try again.',
   },
 }

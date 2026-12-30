@@ -50,7 +50,7 @@ registerEndpoint({
     'Every figure is before bokslut: year-end entries (skatt, bokslutsdispositioner, year-end avskrivningar, kontantmetod cut-off) are excluded, so once they are booked the figures differ from the filed årsredovisning. `definitions.basis` says so in the response.',
     '`period_id` is required; `from_date`/`to_date` are optional and must lie within that fiscal period.',
     'Unknown query parameters are rejected with VALIDATION_ERROR, not silently ignored.',
-    'Net result on the income statement equals the period\'s equity-line delta on the balance sheet: they\'re derived from the same posted entries.',
+    'Net result on the income statement equals the period\'s equity-line delta on the balance sheet: they\'re derived from the same posted entries. When class 9 (internal accounting) is not zero the answer also has `internal_accounting`, and its `result` is then the figure that equals that delta.',
     'With `dim_no` + `dim_code` (always together) the figures cover only lines tagged with that value, `partial_view.complete` is false: never present them as the company\'s result. Statutory reports (balance sheet, VAT, INK2, NE, SIE) refuse the pair with 400.',
   ],
   example: {

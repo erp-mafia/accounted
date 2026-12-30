@@ -36,7 +36,7 @@ describe('SIE #VALUTA', () => {
     const validation = validateSIEFile(parseSIEFile(EUR_FIXTURE))
     expect(validation.valid).toBe(false)
     expect(validation.errors).toContain(
-      'SIE-filens belopp är i EUR (#VALUTA EUR). Accounted bokför bara i svenska kronor, och beloppen skulle bokföras som kronor utan omräkning, så filen importeras inte. Exportera bokföringen i SEK om källsystemet kan det.',
+      'SIE-filens belopp är i EUR (#VALUTA EUR). Accounted bokför bara i svenska kronor, och beloppen skulle bokföras som kronor utan omräkning, så filen importeras inte. Exportera bokföringen i SEK om det gamla programmet kan det.',
     )
   })
 

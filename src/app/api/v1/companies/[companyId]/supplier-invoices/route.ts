@@ -43,16 +43,23 @@ import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/l
 import { readV1JsonBody } from '@/lib/api/v1/body'
 import { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { createSupplierInvoice } from '@/lib/supplier-invoices/create'
+import {
+  SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS,
+  SupplierInvoiceItemRecordSchema,
+} from '@/lib/supplier-invoices/item-record'
 import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
-import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
+import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
+import { personbilVatAboveHalf, type PlausibilityLine, type VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import type { VoucherBlockWarningInput } from '@/lib/bookkeeping/voucher-block-warnings'
 import { scopeSatisfied } from '@/lib/auth/scope-catalog'
 import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-stages'
+import { rowsAsLines } from '@/lib/supplier-invoices/rows-as-lines'
 import { SETTLED_SUPPLIER_INVOICE_STATUSES } from '@/lib/supplier-invoices/stages'
 import { filterSupplierInvoicesByReportedStatus } from '@/lib/supplier-invoices/reported-status'
 import { PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
 import { ISO_DATE_MESSAGE, ISO_DATE_RE } from '@/lib/invariants/iso-date'
+import { REGISTRATION_PURCHASES, type RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
 
 const SupplierInvoiceStatus = z.enum([
   'registered',
@@ -116,6 +123,10 @@ const SupplierInvoiceSummary = z.object({
   total: z.number(),
   paid_amount: z.number(),
   remaining_amount: z.number(),
+  // The VAT registration in another country the purchase is reported under and
+  // its kind there. Null: the Swedish return.
+  vat_registration_id: z.string().uuid().nullable(),
+  registration_purchase: z.enum(REGISTRATION_PURCHASES).nullable(),
   is_credit_note: z.boolean(),
   // A self-billing invoice the company issued in the supplier's name
   // (crm#1367): supplier_invoice_number is from the company's own series.
@@ -139,7 +150,7 @@ const SupplierInvoicesListResponse = listEnvelope(SupplierInvoiceSummary)
 
 // Explicit projection.
 const SI_SUMMARY_COLUMNS =
-  'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, status, currency, subtotal, vat_amount, total, paid_amount, remaining_amount, is_credit_note, is_self_billed, self_billing_number, self_billing_agreement_ref, paid_at, approved_at, bank_entered_at, created_at, updated_at'
+  'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, status, currency, subtotal, vat_amount, total, paid_amount, remaining_amount, vat_registration_id, registration_purchase, is_credit_note, is_self_billed, self_billing_number, self_billing_agreement_ref, paid_at, approved_at, bank_entered_at, created_at, updated_at'
 
 const SUPPLIER_NAME_ONLY_COLUMNS = 'id, name'
 
@@ -206,6 +217,8 @@ registerEndpoint({
           total: 1250,
           paid_amount: 0,
           remaining_amount: 1250,
+          vat_registration_id: null,
+          registration_purchase: null,
           is_credit_note: false,
           paid_at: null,
           approved_at: null,
@@ -289,6 +302,8 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
       total: number
       paid_amount: number
       remaining_amount: number
+      vat_registration_id: string | null
+      registration_purchase: RegistrationPurchase | null
       is_credit_note: boolean
       is_self_billed: boolean | null
       self_billing_number: number | null
@@ -340,6 +355,8 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
         total: r.total,
         paid_amount: r.paid_amount,
         remaining_amount: r.remaining_amount,
+        vat_registration_id: r.vat_registration_id ?? null,
+        registration_purchase: r.registration_purchase ?? null,
         is_credit_note: r.is_credit_note,
         is_self_billed: r.is_self_billed === true,
         self_billing_number: r.self_billing_number ?? null,
@@ -373,10 +390,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
 // straight to createSupplierInvoiceRegistrationEntry, which reads the bag off
 // the row - dropping the column here silently untags the registration JE.
 const SI_RESPONSE_COLUMNS =
-  'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, received_date, delivery_date, status, currency, exchange_rate, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, reverse_charge_kind, payment_reference, paid_amount, remaining_amount, is_credit_note, credited_invoice_id, is_self_billed, self_billing_number, self_billing_agreement_ref, document_id, registration_journal_entry_id, payment_journal_entry_id, notes, default_dimensions, created_at, updated_at'
-
-const SI_ITEMS_RESPONSE_COLUMNS =
-  'id, sort_order, description, quantity, unit, unit_price, line_total, account_number, vat_code, vat_rate, vat_amount, reverse_charge_rate, reverse_charge_deduction_share, apply_slp, dimensions'
+  'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, received_date, delivery_date, status, currency, exchange_rate, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, reverse_charge_kind, vat_registration_id, registration_purchase, payment_reference, paid_amount, remaining_amount, is_credit_note, credited_invoice_id, is_self_billed, self_billing_number, self_billing_agreement_ref, document_id, registration_journal_entry_id, payment_journal_entry_id, notes, default_dimensions, created_at, updated_at'
 
 const SupplierInvoiceCreated = z.object({
   id: z.string().uuid(),
@@ -391,6 +405,8 @@ const SupplierInvoiceCreated = z.object({
   vat_amount: z.number(),
   total: z.number(),
   remaining_amount: z.number(),
+  vat_registration_id: z.string().uuid().nullable(),
+  registration_purchase: z.enum(REGISTRATION_PURCHASES).nullable(),
   is_credit_note: z.boolean(),
   is_self_billed: z.boolean(),
   self_billing_number: z.number().int().nullable(),
@@ -399,6 +415,13 @@ const SupplierInvoiceCreated = z.object({
   document_id: z.string().uuid().nullable(),
   registration_journal_entry_id: z.string().uuid().nullable(),
   created_at: z.string(),
+  // Partial for the answer below when the registered invoice cannot be read
+  // back: the rows as they were inserted, without what only the stored ones have.
+  items: z
+    .array(SupplierInvoiceItemRecordSchema.partial({ id: true, vat_account: true, self_assessed_vat_account: true }))
+    .describe(
+      'The rows as registered, in no set order: sort by sort_order. id is missing only when the invoice was registered and could not be read back: GET /supplier-invoices/{id}?expand=items has it.',
+    ),
 })
 
 registerEndpoint({
@@ -416,19 +439,21 @@ registerEndpoint({
     'Idempotency-Key is mandatory.',
     'A dry run answers the would-be verifikat in preview.verifikat (entry_date, lines with account_number, debit_amount, credit_amount), null when the registration posts none (kontantmetoden, defer_invoice_booking), and refuses what the commit refuses: a line account that is deactivated or not in BAS 2026 returns 400 ACCOUNTS_NOT_IN_CHART. A BAS account merely missing from the chart passes; the commit adds it.',
     'invoice_date must fall within an open fiscal period: a date covered by a locked period or the company-wide bookkeeping lock returns 400 PERIOD_LOCKED.',
-    'Under faktureringsmetoden the registration JE is posted atomically with the SI row. JE failure aborts the whole call and no SI row is left behind (strict-mode).',
+    'Under faktureringsmetoden the registration JE is posted with the SI row. A failed JE fails the call, and the SI row is taken out again (a JE that was posted is reversed, and its SI row stays with status reversed). When that cannot be done either, the answer is 409 SI_CREATE_KEPT_UNBOOKED with details.supplier_invoice_id: the invoice stays, so do not register it a second time. The message says what to do with it. To create it again after a delete, send a new Idempotency-Key: the old one replays the refusal. When the invoice was paid privately and its expense claim was refused with a code of its own, that code is the answer, and details.supplier_invoice_id says that the invoice stays.',
     'supplier_id must reference an existing, non-archived supplier in the same company: 404 SUPPLIER_NOT_FOUND otherwise.',
     'A payment_reference (OCR) already on one other live invoice of the supplier, or on one with the same invoice_date and amount, is registered anyway, never a 409: meta.warnings carries SUPPLIER_INVOICE_REFERENCE_REUSED, on the dry run too, with supplier_invoice_id and details.payment_reference_reused naming that invoice (number or arrival_number, invoice_date, total, voucher, and payment.state: paid, in_payment, partially_paid or unpaid). It may be the same invoice registered twice: check before it is paid. On two or more invoices with other dates or amounts nothing is said: that is how a supplier invoicing through a fakturaservice looks.',
     'A verifikat dated in a momsperiod whose declaration is already filed is posted anyway (filing locks nothing). Its date is the invoice_date, or for EU goods the 15th of the month after delivery_date when that is earlier, so an invoice dated after a filed period can still post into it. When the verifikat moves a ruta of that period, meta.warnings carries VAT_PERIOD_ALREADY_FILED with details.filed_periods, on the dry run too. The filed declaration may need a correction.',
+    'Rows that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still registered, and meta.warnings carries PERSONBIL_VAT_ABOVE_HALF, on the dry run too, also when the payment books the invoice (kontantmetoden): show the user its text, which says when the full VAT is right.',
     'Duplicate (supplier_id, supplier_invoice_number) returns 409 SI_CREATE_DUPLICATE_INVOICE_NUMBER. details.existing names the invoice that holds the number: id, status, paid_at (null until it is paid in full), remaining_amount and voucher (the verifikat it is booked on, e.g. label "A71"; null while it is not booked), so you can tell whether it is paid already. Use the credit flow on the original instead of re-registering with a tweaked number.',
-    'Foreign currency: omit exchange_rate and the server fetches Riksbanken\'s rate for invoice_date (ML 8 kap 21-23 §). If no rate can be resolved the create is refused with 400 SI_FX_RATE_MISSING rather than stored unconverted: pass exchange_rate explicitly to proceed. A SEK invoice needs no rate and gets total_sek = total.',
+    'Foreign currency: omit exchange_rate and the server fetches Riksbanken\'s rate for invoice_date (ML 8 kap 21-23 §); an invoice_date up to a week ahead takes the latest known rate. If no rate can be resolved the create is refused with 400 SI_FX_RATE_MISSING rather than stored unconverted: pass exchange_rate explicitly to proceed. A SEK invoice needs no rate and gets total_sek = total.',
     'exchange_rate is SEK per 1 unit of the invoice currency and must satisfy 0 < rate < 100000, the same bounds the supplier_invoices CHECK enforces. Out-of-range values return 400 VALIDATION_ERROR; passing an invoice total where a rate belongs is the usual cause.',
     'Project/cost-center tagging: pass default_dimensions ({"6":"P001"} = project, {"1":"KS01"} = kostnadsställe) for the whole invoice and/or items[].dimensions per line (per-line wins per key). Omitted default_dimensions takes the default_dimensions of the supplier; {} registers the invoice untagged. The registration JE lines are tagged accordingly. When the company has the dimension registry enabled, unknown or archived codes are rejected with 400 DIMENSION_VALIDATION_FAILED: list valid codes via GET /dimensions.',
     'Tjänstepension invoices (Avanza etc.): set items[].apply_slp=true on the 741x premium line and the registration JE also books särskild löneskatt (debit 7533 / credit 2514 at 24.26% of the line amount) beyond the payable: 2440 stays at the invoice total. apply_slp on a non-741x account returns 400 SI_CREATE_SLP_INVALID_ACCOUNT.',
     'Underlag: upload the invoice PDF with POST /documents first and pass its id as document_id. The document is stored on the invoice and linked to the registration verifikat. A document that is missing, belongs to another company, or is already linked returns 400 SI_CREATE_INVALID_INPUT.',
-    'Paid privately (eget utlägg): set paid_with_private_funds=true. The invoice is registered as paid and one verifikat books the expense against the payer: the owner (2893 AB, 2018 EF; claimant_name names them) or an employee (employee_id, 2820). payment_date is the out-of-pocket date (defaults to invoice_date). inbox_item_id takes the underlag from an inbox item and is only accepted on this path. With reverse charge the verifikat also books the fiktiv moms and basis pair the registration would, and the payer is owed the net. Not combinable with periodisering.',
+    'Paid privately (eget utlägg): set paid_with_private_funds=true. The invoice is registered as paid and one verifikat books the expense against the payer: the owner (2893 AB, 2018 EF; claimant_name names them) or an employee (employee_id, 2820). payment_date is the out-of-pocket date (defaults to invoice_date). inbox_item_id takes the underlag from an inbox item and is only accepted on this path. With reverse charge the verifikat also books the fiktiv moms and basis pair the registration would, and the payer is owed the net. A line on the payer\'s own account (2820, 2893, 2018, or 2890 for a förening member) returns 400 EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT (details.account): the verifikat credits that account itself, so put the line on the account for what was bought. Not combinable with periodisering.',
     'Begränsat avdrag under omvänd skattskyldighet (ML 2023:200 13 kap. 29 §, e.g. blandad verksamhet): items[].reverse_charge_deduction_share (0 to 1) is the share of the line\'s self-assessed moms deducted on 2645/2647 (ruta 48). The output moms on 2614/2624/2634 (ruta 30-32) and the basis pair stay whole, the rest of the moms is booked as cost on the line\'s account, and the payable stays the net. Omitted or 1 = all of it. On an invoice without reverse charge, on a line with an amount of 0 or below, or on a line whose account reports ruta 20-24 itself (4535 and the like) it returns 400 SI_CREATE_INVALID_INPUT (details.reason reverse_charge_deduction_share_without_reverse_charge or reverse_charge_deduction_share_row). Moms the supplier charged is limited with items[].vat_amount instead.',
     'Reverse charge from a supplier in another EU country books the basis pair as services (4535/4598, momsdeklaration ruta 21) unless reverse_charge_kind says "eu_goods" (4515/4598, ruta 20); the fiktiv moms on 2645/2614 is the same. reverse_charge_kind on an invoice without reverse charge, or from a supplier that is not eu_business, returns 400 SI_CREATE_INVALID_INPUT.',
+    'A purchase reported under the company\'s VAT registration in another country (GET /vat/registrations): send vat_registration_id and registration_purchase, never vat_treatment, reverse_charge or reverse_charge_kind (400 SI_VAT_REGISTRATION_TREATMENT). items[].vat_rate and items[].reverse_charge_rate are then that country\'s rates as fractions (0.21), and nothing reaches the Swedish momsdeklaration. local_vat: the VAT charged is debited on the registration\'s input VAT account; vat_rate omitted is its highest rate, vat_amount may be lower (the rest is cost), and a line with amount 0 and only vat_amount works (VAT paid to Customs). local_reverse_charge, eu_acquisition and import: the supplier charged no VAT, the payable is the net, and the VAT at reverse_charge_rate (omitted: the highest rate) is booked owed and deducted on the registration\'s accounts; eu_acquisition only for a registration in an EU country. On an import the VAT is worked out on the line amounts: where Customs has another value, book the VAT on the difference in a journal entry on the same two accounts. Services bought from abroad under the main rule stay in the Swedish return, whichever VAT number the seller was given: leave vat_registration_id out. Faktureringsmetoden only (400 SI_VAT_REGISTRATION_CASH_METHOD).',
     'Periodisering: items[].accrual_period_start + accrual_period_end (and optionally accrual_balance_account: omitted, 2990 (2960 for 84xx) for a period wholly before the invoice month, else a 17xx förutbetald kostnad by cost account) spread the cost over the period under faktureringsmetoden. A 17xx account for a period wholly before the invoice month returns 400 VALIDATION_ERROR: those months are an upplupen kostnad. Refused under kontantmetoden and with reverse charge. A 29xx accrual_balance_account (e.g. 2990) books an upplupen kostnad: a period wholly before the invoice month (a period reaching that month returns 400 VALIDATION_ERROR: split the line), each month booked on its last day (debit cost / credit 29xx) right after the registration, which debits 29xx on the invoice date. A month that is locked, closed, on or before the company lock date or without a fiscal year refuses the whole registration with 400 SI_ACCRUED_COST_PERIOD_LOCKED (details.blocked); nothing is written.',
     'A company that is not VAT-registered cannot book input VAT: a line with vat_rate or vat_amount above 0 returns 400 SI_CREATE_INVALID_INPUT, and an omitted vat_rate defaults to 0. items[].vat_amount overrides line_total × vat_rate (partial deduction, rounding on the supplier\'s side).',
     'VAT is booked per rate the way the invoice states it: on the summed base of each rate (not rounded line by line), or the per-rate figure in vat_breakdown ([{ vat_rate: 0.25, vat_amount: 3864.11 }]) when it lies within half an öre per line of that. The figure is spread over the lines (items[].vat_amount in the response, at most one öre from each line\'s own rounding) so they sum to it. A figure further off, a rate the lines do not carry or leave out, or a rate with an items[].vat_amount override returns 400 VAT_BREAKDOWN_MISMATCH.',
@@ -508,6 +533,12 @@ async function postedVerifikat(
  *   - VAT_PERIOD_ALREADY_FILED: the verifikat changes the underlag for a
  *     momsdeklaration already filed, as the editor's hint beside the date
  *     says (lib/vat/voucher-filed-period-warning.ts).
+ *   - PERSONBIL_VAT_ABOVE_HALF: the verifikat deducts more than half the moms
+ *     on leasing or hiring a personbil, as the editor's caption under the row
+ *     says (lib/bookkeeping/voucher-plausibility.ts). Judged on the rows
+ *     (`rowLines`) too: the verifikat has not the row's account when its cost
+ *     is periodiserad, and there is none before the payment under
+ *     kontantmetoden, which does not ask again.
  *
  * A check that cannot be made says nothing, logged.
  */
@@ -517,6 +548,7 @@ async function registrationAdvice(
   log: Logger,
   reference: Parameters<typeof referenceReuseNotice>[2],
   verifikat: VoucherBlockWarningInput[],
+  rowLines: PlausibilityLine[],
 ): Promise<ResponseWarning[]> {
   const [reuse, filed] = await Promise.all([
     referenceReuseNotice(supabase, companyId, reference, log),
@@ -527,6 +559,7 @@ async function registrationAdvice(
       },
     ),
   ])
+  const [personbil] = [rowLines, ...verifikat.map((entry) => entry.lines)].flatMap((lines) => personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount) ?? [])
   return [
     ...(reuse
       ? [
@@ -540,6 +573,7 @@ async function registrationAdvice(
         ]
       : []),
     ...filed.filter((warning): warning is VoucherWarning => warning !== null).map(filedVatResponseWarning),
+    ...(personbil ? [{ code: personbil.code, message_sv: personbil.message_sv, message_en: personbil.message_en }] : []),
   ]
 }
 
@@ -568,9 +602,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     if (!parsed.success) return v1ValidationError(ctx, parsed.error)
     const body = parsed.data
 
-    const badRate = body.items.findIndex(
-      (item) => item.vat_rate != null && !ALLOWED_SV_VAT_RATES.has(item.vat_rate),
-    )
+    // Under a VAT registration in another country its own rates decide.
+    const badRate = body.vat_registration_id
+      ? -1
+      : body.items.findIndex((item) => item.vat_rate != null && !ALLOWED_SV_VAT_RATES.has(item.vat_rate))
     if (badRate !== -1) {
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,
@@ -599,11 +634,13 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       return v1ErrorResponseFromCode(result.code, ctx.log, {
         requestId: ctx.requestId,
         details: result.details,
+        ...(result.messageSv ? { messageSv: result.messageSv, messageEn: result.messageEn } : {}),
       })
     }
     const advice = (
       invoice: { id?: string; supplier_invoice_number: string | null; invoice_date: string; total: number; currency: string },
       verifikat: VoucherBlockWarningInput[],
+      rowLines: PlausibilityLine[],
     ) =>
       registrationAdvice(
         ctx.supabase,
@@ -621,12 +658,13 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
           ...(invoice.id ? { excludeInvoiceId: invoice.id } : {}),
         },
         verifikat,
+        rowLines,
       )
 
     if (result.dryRun) {
       const warnings = [
         ...result.warnings,
-        ...(await advice(result.preview, result.preview.verifikat ? [result.preview.verifikat] : [])),
+        ...(await advice(result.preview, result.preview.verifikat ? [result.preview.verifikat] : [], rowsAsLines(result.preview, result.preview.items))),
       ]
       return dryRunPreview(result.preview, { requestId: ctx.requestId, log: ctx.log, ...(warnings.length > 0 ? { warnings } : {}) })
     }
@@ -636,7 +674,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     const [{ data: complete }, posted] = await Promise.all([
       ctx.supabase
         .from('supplier_invoices')
-        .select(`${SI_RESPONSE_COLUMNS}, items:supplier_invoice_items(${SI_ITEMS_RESPONSE_COLUMNS})`)
+        .select(`${SI_RESPONSE_COLUMNS}, items:supplier_invoice_items(${SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS})`)
         .eq('company_id', ctx.companyId!)
         .eq('id', result.invoice.id)
         .maybeSingle(),
@@ -654,6 +692,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
           currency: result.invoice.currency ?? 'SEK',
         },
         posted,
+        rowsAsLines(result.invoice, result.items),
       )),
     ]
 

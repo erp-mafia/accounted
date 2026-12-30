@@ -8,6 +8,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { BuildingLibraryIcon, PlusIcon } from '@/components/icons'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
+import { SplitButton } from '@/components/ui/split-button'
 import { Button } from '@/components/ui/button'
 import { BankMark } from '@/components/banks/BankMark'
 import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
@@ -28,9 +29,9 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { parsePaymentSigningReturn, stripPaymentSigningReturn, type PaymentSigningReturn } from '@/lib/payments/orders/return-url'
 import { ApprovePaymentOrdersDialog } from './ApprovePaymentOrdersDialog'
+import { LooksPaidLines } from './LooksPaidLines'
 import { PaymentOrderStatusMark } from './PaymentOrderStatusMark'
 import { ResolvePaymentOrderDialog } from './ResolvePaymentOrderDialog'
-import { SalaryPaidLines } from './SalaryPaidLines'
 import { SignPaymentOrdersDialog } from './SignPaymentOrdersDialog'
 import { RequestSigningLinkButton, RequestSigningLinkDialog, SigningLinkRowNote } from './RequestSigningLinkDialog'
 import { listOpenSigningLinks, openLinksByOrder, type OpenSigningLink } from './signing-links-client'
@@ -402,16 +403,13 @@ export function PaymentOrdersPage() {
       help={<HelpPopover>{t('help_body')}</HelpPopover>}
       action={
         available && canWrite ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="toolbar" variant="outline" onClick={() => setEnteringPayment(true)}>
-              <PlusIcon className="h-4 w-4" />
-              {t('new_manual_payment')}
-            </Button>
-            <Button size="toolbar" variant="outline" onClick={() => setPayingSkattekonto(true)}>
-              <PlusIcon className="h-4 w-4" />
-              {t('new_skattekonto_payment')}
-            </Button>
-          </div>
+          <SplitButton
+            variant="outline"
+            options={[
+              { key: 'payment', label: t('new_manual_payment'), icon: PlusIcon, onSelect: () => setEnteringPayment(true) },
+              { key: 'skattekonto', label: t('new_skattekonto_payment'), icon: PlusIcon, onSelect: () => setPayingSkattekonto(true) },
+            ]}
+          />
         ) : undefined
       }
     />
@@ -438,15 +436,12 @@ export function PaymentOrdersPage() {
   }
 
   const filesSection = (
-    <section className="space-y-3">
-      <h2 className="text-xs font-medium text-muted-foreground">{t('files_heading')}</h2>
-      <p className="text-[13px] text-muted-foreground">
-        {t('files_body')}{' '}
-        <Link href="/supplier-invoices/payment-files" className={QUIET_LINK_CLASS}>
-          {t('files_link')}
-        </Link>
-      </p>
-    </section>
+    <p className="text-[13px] text-muted-foreground">
+      {t('files_body')}{' '}
+      <Link href="/supplier-invoices/payment-files" className={QUIET_LINK_CLASS}>
+        {t('files_link')}
+      </Link>
+    </p>
   )
 
   return (
@@ -545,12 +540,12 @@ export function PaymentOrdersPage() {
               {section === 'in_progress' && rows.some((o) => o.sign_second) && (
                 <p className="text-xs text-muted-foreground">{t('second_signer_hint', { count: rows.filter((o) => o.sign_second).length })}</p>
               )}
-              {/* A stopped signing left payments unsigned at the bank that it could not cancel: nothing pays them, Avbryt lets them go. */}
+              {/* A stopped signing left payments unsigned at the bank that it could not cancel: nothing pays them. Most go back to Att signera by themselves, Avbryt lets the rest go. */}
               {section === 'in_progress' && rows.some((o) => o.signing_stopped) && (
                 <AttnLine>{t('signing_stopped_hint', { count: rows.filter((o) => o.signing_stopped).length })}</AttnLine>
               )}
-              {/* Hem asks nobody to sign a salary that has left another way (unsigned-payments.ts): why it still stands here is said here. */}
-              <SalaryPaidLines salaries={rows} />
+              {/* What looks paid already. Hem asks nobody to sign a salary that has left another way (unsigned-payments.ts): why it still stands here is said here. */}
+              <LooksPaidLines payments={rows} />
               <div className="-mx-2 overflow-x-auto">
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
@@ -590,7 +585,7 @@ export function PaymentOrdersPage() {
                         )
                       const looksPaid = order.looks_paid && (
                         <Badge variant="warning" className="ml-2 font-normal">
-                          {tStatus('salary_looks_paid_badge')}
+                          {tStatus('looks_paid_badge')}
                         </Badge>
                       )
                       const statusContent = showStatus && (

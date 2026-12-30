@@ -178,7 +178,7 @@ export function ReportSectionTable({
               {/* A one-account group gets no Summa row: it would repeat the line. */}
               {section.rows.length > 1 && (
                 <tr>
-                  <td colSpan={2} className={cn(cell, 'text-right text-muted-foreground')}>Summa</td>
+                  <td colSpan={2} className={cn(cell, 'text-right text-muted-foreground')}>{t('table_sum')}</td>
                   <td translate="no" className={cn(cell, 'text-right font-medium text-strong tabular-nums whitespace-nowrap')}>
                     {fmt(section.subtotal, negate)} kr
                   </td>
@@ -243,11 +243,12 @@ export function ReskontraErrorCard({
 }
 
 export function ReskontraToolbar({ asOfDate, onAsOfDateChange, inputId, exportBase }: ReskontraToolbarProps) {
+  const t = useTranslations('reports')
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="space-y-1">
         <Label htmlFor={inputId} className="text-xs text-muted-foreground">
-          Per datum
+          {t('reskontra_as_of')}
         </Label>
         <Input
           id={inputId}

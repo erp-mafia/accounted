@@ -42,7 +42,8 @@ import { offersRemoval, type InkorgStartable } from '@/lib/inkorg/decision'
 import { mailProviderOf, sourceKeyOf } from '@/lib/inkorg/items'
 import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
 import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
-import { LIST_SEARCH_KEY, readListSearch } from '@/lib/navigation/list-view-query'
+import { TX_SORT_COLUMNS } from '@/lib/lists/list-sort'
+import { LIST_SEARCH_KEY, listSortKeys, readListSearch, readListSort } from '@/lib/navigation/list-view-query'
 import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { ReadyMatch } from '@/lib/transactions/ready-matches'
@@ -80,7 +81,7 @@ import {
   proposalReviewHref,
   proposalRowKey,
 } from '@/lib/worklist/decision-inbox-address'
-import { exactTransactionIds, foldPreviousSystem, type NextStepPlace, type NextStepRow, type RowFold } from '@/lib/worklist/next-step-list'
+import { exactTransactionIds, foldPreviousSystem, ownSort, type NextStepPlace, type NextStepRow, type RowFold } from '@/lib/worklist/next-step-list'
 import type { RowOpenedVia } from '@/lib/worklist/inkorg-events'
 import type { PendingOperation } from '@/types'
 import { pickHemStep, type HemNextStepFacts } from '@/lib/worklist/hem-step'
@@ -94,6 +95,7 @@ import { trackInkorg } from './track'
 import { useInkorgTracking } from './use-inkorg-tracking'
 import type { RowFaceSources } from './row-face'
 import { searchPlace } from './row-search'
+import { pressedSort, sortPlace } from './row-sort'
 import type { StageContext } from './stage-context'
 import { useRowActions } from './use-row-actions'
 
@@ -245,7 +247,9 @@ function DecisionInboxInner({
   // The search over the shown group, kept from group to group as Att bokföra keeps it between its
   // tabs: a purchase that gets its receipt moves from Hitta to Bokför. The address follows it.
   const [search, setSearch] = useState(() => readListSearch(searchParams))
-  useListViewAddress(DECISION_INBOX_PATH, { [LIST_SEARCH_KEY]: search })
+  // The sort a head was pressed into, kept the same way; null lists each group in its own order.
+  const [sort, setSort] = useState(() => readListSort(searchParams, TX_SORT_COLUMNS))
+  useListViewAddress(DECISION_INBOX_PATH, { [LIST_SEARCH_KEY]: search, ...listSortKeys(sort) })
   // What the field says now, for a press made while the list still follows it.
   const typedSearch = useRef(search)
   // Every row of the group is drawn: as a transition, a long list never holds up the next key.
@@ -344,9 +348,12 @@ function DecisionInboxInner({
   const openListed = openRow === null || rowsByKey(shownList).has(openRow.key)
   // An open row shows its own place: the keys step through its group, and back lands on its tab.
   const shown = shownPlace(shownList, openRow?.place ?? wantedPlace)
-  // The shown group as the search leaves it: what is listed, stepped through and picked. The counts stay the whole group's.
+  // The shown group as the search and the sort leave it: what is listed, stepped through and picked. The counts stay the whole group's.
   const held = openKey === heldKey ? heldKey : null
-  const found = useMemo(() => searchPlace(shownList, shown, search, faceSources, held), [shownList, shown, search, faceSources, held])
+  const found = useMemo(
+    () => sortPlace(searchPlace(shownList, shown, search, faceSources, held), shown, sort, faceSources),
+    [shownList, shown, search, faceSources, held, sort],
+  )
   const openFound = openRow === null || rowsByKey(found).has(openRow.key)
   const keys = useMemo(() => openableKeys(placeRows(found, shown), unfolded), [found, shown, unfolded])
   // A row opened out of a fold keeps its fold unfolded, so the keys step through its neighbours and back lands beside it.
@@ -679,7 +686,7 @@ function DecisionInboxInner({
     rowActions,
     focusActions,
     // Back from a page opened here (the booking screen): this row, or once it has left, the one after it.
-    backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1), search),
+    backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1), search, sort),
     handled,
     close: back,
     skip: () => (neighbour(keys, row.key, 1) ? step(1) : back()),
@@ -753,6 +760,8 @@ function DecisionInboxInner({
           onOpen={open}
           search={search}
           onSearch={searchFor}
+          sort={sort ?? ownSort(shown)}
+          onSort={(column) => setSort(pressedSort(sort, column, shown))}
           proposalCount={proposalCount}
           proposalsRead={PROPOSALS_READ}
           notices={notices}

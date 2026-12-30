@@ -12,10 +12,13 @@
 
 import { exceedsFiscalYearCap, monthsBetween } from '@/lib/bookkeeping/validate-period-duration'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
+import { suggestVatTreatment } from '@/lib/vat/account-vat-treatment'
+import { asBooked } from './sie-class9'
 import {
   describeObjectBalancePlan,
   planObjectBalances,
+  REGISTRY_NAME_MAX,
   SIE_DEFAULT_ACCUMULATING_DIMENSIONS,
 } from './sie-object-balances'
 import type {
@@ -301,6 +304,10 @@ function leapYearFebruaryEnd(end: string): string | null {
 /**
  * Parse a quoted string field from SIE
  * Handles: "value" or value
+ *
+ * Every field may be quoted, numbers and dates included (SIE 4C, 5.7), so every
+ * field is read through this: compared or parsed raw, "1930" is another account
+ * than 1930, and a year index in quotes is no year.
  */
 function parseStringField(field: string): string {
   if (!field) return ''
@@ -439,6 +446,60 @@ function addIssue(
   issues.push({ severity, line, message, tag, ...details })
 }
 
+/**
+ * A #KONTO row that gives an account a second name. The number is the account
+ * and the name its label, so the first name stands, as when several years'
+ * files are merged: a program that writes out the whole BAS chart names 2087
+ * twice, as BAS does (Bunden överkursfond, Insatsemission). Names that do not
+ * give the same momskod are a real conflict, because the momskod proposed for
+ * an account is read from its name. The account is marked, so that the mapping
+ * step asks and the order of the rows does not decide which ruta it reaches.
+ */
+function addSecondName(issues: ParseIssue[], line: number, tag: string, account: SIEAccount, name: string): void {
+  const first = suggestVatTreatment(account.number, account.name)
+  const second = suggestVatTreatment(account.number, name)
+  const differ = first?.treatment !== second?.treatment || first?.rate !== second?.rate
+  if (differ) account.momskodInDoubt = true
+  addIssue(
+    issues,
+    'warning',
+    line,
+    `Konto ${account.number} heter redan "${account.name}" i filen. Namnet "${name}" på den här raden används inte. ` +
+      (differ
+        ? 'Beloppen påverkas inte, men momsen kan bero på vilket namn som stämmer. Kontrollera kontots momskod.'
+        : 'Beloppen påverkas inte.'),
+    tag
+  )
+}
+
+/**
+ * A dimension's or an object's name as the registry can hold it. SIE sets no
+ * length, the registry does (REGISTRY_NAME_MAX), and one longer name stopped
+ * the whole import. The code is what the lines carry, so the name is cut and
+ * the preview says so. Counted in characters, as the database counts.
+ */
+function registryName(issues: ParseIssue[], line: number, tag: string, what: string, name: string, max: number): string {
+  const characters = [...name]
+  if (characters.length <= max) return name
+  const kept = characters.slice(0, max).join('')
+  addIssue(
+    issues,
+    'warning',
+    line,
+    `Namnet på ${what} är ${characters.length} tecken långt, och högst ${max} får plats. Det kortas till "${kept}". ` +
+      'Koden och beloppen påverkas inte.',
+    tag
+  )
+  return kept
+}
+
+/**
+ * 2^40 kr, about 1 100 miljarder. A number holds every öre up to 2^46 kr; the
+ * room between is for sums, whose rounding errors add up row by row: with eight
+ * such rows a side they stay below half an öre.
+ */
+const MAX_EXACT_AMOUNT = 2 ** 40
+
 /** Keep preview tolerant without turning damaged financial records into zero. */
 function parseAmountField(
   field: string | undefined,
@@ -455,6 +516,14 @@ function parseAmountField(
   if (!Number.isFinite(amount)) {
     const message = cleaned ? `Ogiltigt belopp i #${tag}: raden hoppas över` : `Belopp saknas i #${tag}: raden hoppas över`
     addIssue(issues, 'warning', line, message, tag, { code: 'invalid_amount', account, yearIndex })
+    return null
+  }
+  // SIE sets no upper limit (5.9), so the reader has its own: with larger
+  // amounts, two sums one öre apart can be the same number, and debit and credit
+  // that agree here differ in the database, which refuses the voucher at its own chunk.
+  if (Math.abs(amount) >= MAX_EXACT_AMOUNT) {
+    addIssue(issues, 'warning', line, `Beloppet i #${tag} är för stort för att bokföras på öret: raden hoppas över`, tag,
+      { code: 'invalid_amount', account, yearIndex })
     return null
   }
   return amount
@@ -583,6 +652,54 @@ export function moveRepeatedVoucherNumbersLast(vouchers: SIEVoucher[]): string[]
   return repeated.map((voucher) => `${voucher.series.trim()}${voucher.number}`)
 }
 
+/** The most numbers the writer holds empty before one voucher (write_sie_job_entries: numberGap.count, five digits). */
+export const MAX_HELD_NUMBERS = 99_999
+
+/** Whether the import books the voucher when all its accounts have a target (the skips of prepareSIEVouchers). */
+function isBookable(voucher: SIEVoucher): boolean {
+  const rows = voucher.lines.filter((line) => line.amount !== 0).map((line) => asBooked(line.amount))
+  return rows.length > 1 && rows.some((row) => row !== 0) && Math.abs(sumOre(rows)) <= 1
+}
+
+export interface SIENumberJump {
+  series: string
+  /** The booked voucher before the jump, or the first of the series when none before it is booked. */
+  from: number
+  to: number
+}
+
+/**
+ * The jumps between two vouchers of a series that are too wide to hold empty:
+ * A12, then A900000. The writer refuses such a hold, which stopped the import
+ * at that voucher's chunk with the chunks before it booked. The import leaves
+ * that one hold out (prepareSIEVouchers) and the preview says so. A voucher
+ * the import leaves out is held too, so it does not shorten a jump, first in
+ * the series or between two. A series out of order holds no missing number and
+ * has none.
+ */
+export function jumpsTooWideToHold(vouchers: readonly SIEVoucher[]): SIENumberJump[] {
+  const last = new Map<string, number>()
+  const first = new Map<string, number>()
+  const booked = new Map<string, number>()
+  const disordered = new Set<string>()
+  const jumps: SIENumberJump[] = []
+  for (const voucher of vouchers) {
+    const series = voucher.series?.trim() ?? ''
+    if (!series || voucher.numberOmitted || voucher.numberRepeated || !Number.isFinite(voucher.number)) continue
+    if (voucher.number <= (last.get(series) ?? -Infinity)) disordered.add(series)
+    last.set(series, voucher.number)
+    if (!first.has(series)) first.set(series, voucher.number)
+    if (!isBookable(voucher)) continue
+    const after = booked.get(series)
+    const from = after ?? first.get(series)!
+    // With nothing booked before it, the first number of the series is held as well.
+    const held = voucher.number - from - (after === undefined ? 0 : 1)
+    if (held > MAX_HELD_NUMBERS) jumps.push({ series, from, to: voucher.number })
+    booked.set(series, voucher.number)
+  }
+  return jumps.filter((jump) => !disordered.has(jump.series))
+}
+
 /**
  * Parse a SIE file content string
  */
@@ -608,6 +725,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
   }
 
   const accounts: SIEAccount[] = []
+  const accountsByNumber = new Map<string, SIEAccount>()
   const openingBalances: SIEBalance[] = []
   const closingBalances: SIEBalance[] = []
   const resultBalances: SIEBalance[] = []
@@ -688,7 +806,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
     try {
       switch (tag) {
         case 'FLAGGA':
-          header.flagga = parseInt(fields[1], 10) || 0
+          header.flagga = parseInt(parseStringField(fields[1]), 10) || 0
           break
 
         case 'FORMAT':
@@ -696,9 +814,9 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           break
 
         case 'SIETYP':
-          header.sieType = parseInt(fields[1], 10) as SIEType
+          header.sieType = parseInt(parseStringField(fields[1]), 10) as SIEType
           if (![1, 2, 3, 4].includes(header.sieType)) {
-            addIssue(issues, 'warning', lineNum, `Okänd SIE-typ: ${fields[1]}. Filen tolkas som SIE4.`, tag)
+            addIssue(issues, 'warning', lineNum, `Okänd SIE-typ: ${parseStringField(fields[1])}. Filen tolkas som SIE4.`, tag)
             header.sieType = 4
           }
           break
@@ -710,7 +828,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'GEN':
           if (fields[1]) {
-            header.generatedDate = parseSIEDateString(fields[1])
+            header.generatedDate = parseSIEDateString(parseStringField(fields[1]))
           }
           break
 
@@ -750,9 +868,9 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           // the current year (#RAR 0) with a precise Swedish error that needs
           // the real dates, and dropping the record here would degrade that
           // message to "no fiscal year defined".
-          const yearIndex = parseInt(fields[1], 10)
-          const start = parseSIEDateString(fields[2])
-          const statedEnd = parseSIEDateString(fields[3])
+          const yearIndex = parseInt(parseStringField(fields[1]), 10)
+          const start = parseSIEDateString(parseStringField(fields[2]))
+          const statedEnd = parseSIEDateString(parseStringField(fields[3]))
 
           if (!Number.isInteger(yearIndex)) {
             addIssue(issues, 'warning', lineNum, `Ogiltigt årsindex i #RAR: "${fields[1] ?? ''}"`, tag)
@@ -803,11 +921,21 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'KONTO': {
           // #KONTO number "name"
-          const number = fields[1]
+          const number = parseStringField(fields[1])
           const name = parseStringField(fields[2])
 
           if (number && name) {
-            accounts.push({ number, name })
+            // A number named again is the same account, not another one.
+            const named = accountsByNumber.get(number)
+            if (!named) {
+              const account: SIEAccount = { number, name }
+              accounts.push(account)
+              accountsByNumber.set(number, account)
+            } else if (!named.name.trim()) {
+              named.name = name
+            } else if (name.trim() && name.trim() !== named.name.trim()) {
+              addSecondName(issues, lineNum, tag, named, name)
+            }
           } else {
             addIssue(issues, 'warning', lineNum, 'Invalid account definition', tag)
           }
@@ -816,14 +944,12 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'SRU': {
           // #SRU accountNumber sruCode
-          const accountNum = fields[1]
-          const sruCode = fields[2]
-          const account = accounts.find((a) => a.number === accountNum)
-          if (account) {
+          const accountNum = parseStringField(fields[1])
+          const sruCode = parseStringField(fields[2])
+          const account = accountsByNumber.get(accountNum)
+          if (account && sruCode) {
             account.sruCode = sruCode
-            // Some programs quote the code ("7241").
-            const code = parseStringField(sruCode)
-            if (code) (account.sruCodes ??= []).push(code)
+            ;(account.sruCodes ??= []).push(sruCode)
           }
           break
         }
@@ -832,9 +958,9 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           // #KTYP accountNumber type
           // Bollbok 2025 writes the type unquoted (T), Bollbok 2026 writes it
           // quoted ("T"). parseStringField strips the quotes in both cases.
-          const accountNum = fields[1]
+          const accountNum = parseStringField(fields[1])
           const accountType = parseStringField(fields[2])
-          const account = accounts.find((a) => a.number === accountNum)
+          const account = accountsByNumber.get(accountNum)
           if (account) {
             account.accountType = accountType
           }
@@ -843,8 +969,8 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'IB': {
           // #IB yearIndex accountNumber amount [quantity]
-          const yearIndex = parseInt(fields[1], 10)
-          const account = fields[2]
+          const yearIndex = parseInt(parseStringField(fields[1]), 10)
+          const account = parseStringField(fields[2])
           const amount = parseAmountField(fields[3], tag, issues, lineNum, account, yearIndex)
           if (amount === null) break
           const quantity = fields[4] ? parseNumberField(fields[4]) : undefined
@@ -857,8 +983,8 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'UB': {
           // #UB yearIndex accountNumber amount [quantity]
-          const yearIndex = parseInt(fields[1], 10)
-          const account = fields[2]
+          const yearIndex = parseInt(parseStringField(fields[1]), 10)
+          const account = parseStringField(fields[2])
           const amount = parseAmountField(fields[3], tag, issues, lineNum, account, yearIndex)
           if (amount === null) break
           const quantity = fields[4] ? parseNumberField(fields[4]) : undefined
@@ -871,8 +997,8 @@ export function parseSIEFile(content: string): ParsedSIEFile {
 
         case 'RES': {
           // #RES yearIndex accountNumber amount [quantity]
-          const yearIndex = parseInt(fields[1], 10)
-          const account = fields[2]
+          const yearIndex = parseInt(parseStringField(fields[1]), 10)
+          const account = parseStringField(fields[2])
           const amount = parseAmountField(fields[3], tag, issues, lineNum, account, yearIndex)
           if (amount === null) break
           const quantity = fields[4] ? parseNumberField(fields[4]) : undefined
@@ -1047,7 +1173,7 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           const dimNo = parseInt(parseStringField(fields[1]), 10)
           const name = parseStringField(fields[2])
           if (!isNaN(dimNo) && dimNo >= 1) {
-            dimensions.push({ sieDimNo: dimNo, name: name || '' })
+            dimensions.push({ sieDimNo: dimNo, name: registryName(issues, lineNum, tag, `dimension ${dimNo}`, name, REGISTRY_NAME_MAX.dimension) })
           } else {
             addIssue(issues, 'warning', lineNum, 'Ogiltig dimensionsdefinition: numret kunde inte tolkas', tag)
           }
@@ -1060,7 +1186,16 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           const name = parseStringField(fields[2])
           const parent = parseInt(parseStringField(fields[3]), 10)
           if (!isNaN(dimNo) && dimNo >= 1 && !isNaN(parent) && parent >= 1) {
-            dimensions.push({ sieDimNo: dimNo, name: name || '', parentSieDimNo: parent })
+            dimensions.push({
+              sieDimNo: dimNo,
+              name: registryName(issues, lineNum, tag, `dimension ${dimNo}`, name, REGISTRY_NAME_MAX.dimension),
+              // A dimension cannot be under itself: the registry refuses that row, and with it the whole import.
+              ...(parent !== dimNo ? { parentSieDimNo: parent } : {}),
+            })
+            if (parent === dimNo) {
+              addIssue(issues, 'warning', lineNum,
+                `Dimension ${dimNo} står som underdimension till sig själv och läses in som en vanlig dimension. Koder och belopp påverkas inte.`, tag)
+            }
           } else {
             addIssue(issues, 'warning', lineNum, 'Ogiltig underdimension: nummer eller överdimension kunde inte tolkas', tag)
           }
@@ -1073,7 +1208,11 @@ export function parseSIEFile(content: string): ParsedSIEFile {
           const code = parseStringField(fields[2]).trim()
           const name = parseStringField(fields[3])
           if (!isNaN(dimNo) && dimNo >= 1 && code) {
-            dimensionValues.push({ sieDimNo: dimNo, code, name: name || code })
+            dimensionValues.push({
+              sieDimNo: dimNo,
+              code,
+              name: registryName(issues, lineNum, tag, `objekt ${code} i dimension ${dimNo}`, name, REGISTRY_NAME_MAX.value) || code,
+            })
           } else {
             addIssue(issues, 'warning', lineNum, 'Ogiltigt objekt: dimension eller kod kunde inte tolkas', tag)
           }
@@ -1131,6 +1270,22 @@ export function parseSIEFile(content: string): ParsedSIEFile {
         'den senare får nästa lediga nummer sist i sin serie, och ingen annan verifikations nummer flyttas.',
       'VER'
     )
+  }
+
+  const jumps = jumpsTooWideToHold(vouchers)
+  for (const { series, from, to } of jumps.slice(0, REPEATED_REFS_NAMED)) {
+    addIssue(
+      issues,
+      'warning',
+      0,
+      `Verifikationsnumren i serie ${series} hoppar från ${from} till ${to}. Så många nummer kan inte hållas tomma: ` +
+        `${series}${to} får nästa lediga nummer i serien, som numreras vidare därifrån.`,
+      'VER'
+    )
+  }
+  if (jumps.length > REPEATED_REFS_NAMED) {
+    addIssue(issues, 'warning', 0,
+      `Verifikationsnumren hoppar för långt på ${jumps.length - REPEATED_REFS_NAMED} ställen till (${jumps.length} totalt). Även där numreras serien vidare utan tomma nummer.`, 'VER')
   }
 
   for (const accountNumber of referencedAccounts) {
@@ -1360,10 +1515,25 @@ export function hasOpeningBalanceVoucherCandidate(parsed: ParsedSIEFile): boolea
   const fyStart = parsed.stats.fiscalYearStart
   if (!fyStart) return false
 
-  return parsed.vouchers.some(
-    (v) => formatLocalDate(v.date) === fyStart.slice(0, 10) && isOpeningBalanceVoucherShape(v)
-  )
+  return parsed.vouchers.some((v) => isOpeningBalanceVoucherOn(fyStart, v))
 }
+
+const isOpeningBalanceVoucherOn = (fyStart: string, v: SIEVoucher) =>
+  formatLocalDate(v.date) === fyStart.slice(0, 10) && isOpeningBalanceVoucherShape(v)
+
+/** Whether the voucher is what the year opens on: such a candidate, in a file without #IB for the year (getEffectiveOpeningBalances). */
+export function opensTheYear(v: SIEVoucher, { stats, openingBalances }: Pick<ParsedSIEFile, 'stats' | 'openingBalances'>): boolean {
+  return !!stats.fiscalYearStart && isOpeningBalanceVoucherOn(stats.fiscalYearStart, v) && !openingBalances.some((b) => b.yearIndex === 0)
+}
+
+/**
+ * Whether the voucher is moved by its rows' months (sie-voucher-months.ts) and
+ * so no opening balance: one month of a voucher, which was none, or one the
+ * file dates later. One dated before the day it is booked whole on can be: an
+ * ingående balans dated 31 December with its rows on 1 January.
+ */
+export const isMovedByMonth = ({ byMonth, date }: Pick<SIEVoucher, 'byMonth' | 'date'>): boolean =>
+  !!byMonth && (byMonth.parts > 1 || byMonth.fileDate >= formatLocalDate(date))
 
 /**
  * The candidate's shape whatever its date: only balance-sheet accounts, IB
@@ -1372,6 +1542,7 @@ export function hasOpeningBalanceVoucherCandidate(parsed: ParsedSIEFile): boolea
  */
 export function isOpeningBalanceVoucherShape(v: SIEVoucher): boolean {
   return (
+    !isMovedByMonth(v) &&
     v.lines.length > 0 &&
     v.lines.every((l) => isBalanceSheetAccount(l.account)) &&
     OPENING_BALANCE_DESCRIPTION_RE.test(v.description || '') &&
@@ -1467,7 +1638,7 @@ export function selectObjectOpeningBalances(
 export function sieCurrencyRefusal(header: Pick<SIEHeader, 'currency'>): string | null {
   const currency = header.currency.trim().toUpperCase().slice(0, 10)
   if (isLedgerCurrency(currency)) return null
-  return `SIE-filens belopp är i ${currency} (#VALUTA ${currency}). Accounted bokför bara i svenska kronor, och beloppen skulle bokföras som kronor utan omräkning, så filen importeras inte. Exportera bokföringen i SEK om källsystemet kan det.`
+  return `SIE-filens belopp är i ${currency} (#VALUTA ${currency}). Accounted bokför bara i svenska kronor, och beloppen skulle bokföras som kronor utan omräkning, så filen importeras inte. Exportera bokföringen i SEK om det gamla programmet kan det.`
 }
 
 /**
@@ -1524,7 +1695,7 @@ export function validateSIEFile(
     const isBAS = planType.startsWith('BAS') || planType === 'EUBAS97' || planType === 'EUBAS' || planType === 'EU-BAS'
     if (!isBAS) {
       warnings.push(
-        `Kontoplanstyp "${parsed.header.kontoPlanType}" är inte BAS-baserad. Automatisk kontomappning kan bli felaktig: granska alla mappningar manuellt i nästa steg.`
+        `Kontoplanstyp "${parsed.header.kontoPlanType}" är inte BAS-baserad. Den automatiska kontokopplingen kan bli fel: granska alla kopplingar i nästa steg.`
       )
     }
   }
@@ -1543,7 +1714,7 @@ export function validateSIEFile(
     const shown = unbalancedVouchers.slice(0, 5)
     const remaining = unbalancedVouchers.length - shown.length
     errors.push(
-      `${unbalancedVouchers.length} verifikation(er) balanserar inte (debet ≠ kredit): ${shown.join(', ')}${remaining > 0 ? ` och ${remaining} till` : ''}. Kontrollera att exporten från källsystemet är komplett.`
+      `${unbalancedVouchers.length} ${unbalancedVouchers.length === 1 ? 'verifikation' : 'verifikationer'} balanserar inte (debet ≠ kredit): ${shown.join(', ')}${remaining > 0 ? ` och ${remaining} till` : ''}. Kontrollera att exporten från det gamla programmet är komplett.`
     )
   }
 
@@ -1571,7 +1742,7 @@ export function validateSIEFile(
     const shown = undefinedAccounts.slice(0, 10)
     const remaining = undefinedAccounts.length - shown.length
     warnings.push(
-      `${undefinedAccounts.length} konto(n) används i verifikationer men definieras inte i #KONTO: ${shown.join(', ')}${remaining > 0 ? ` och ${remaining} till` : ''}. Kontona skapas automatiskt vid import.`
+      `${undefinedAccounts.length} ${undefinedAccounts.length === 1 ? 'konto' : 'konton'} används i verifikationer men finns inte med under #KONTO: ${shown.join(', ')}${remaining > 0 ? ` och ${remaining} till` : ''}. Kontona skapas automatiskt vid import.`
     )
   }
 
@@ -1585,7 +1756,7 @@ export function validateSIEFile(
 
   if (importsOpeningBalances && effectiveIB.derivedFromPriorYearUB) {
     warnings.push(
-      'Filen saknar ingående balanser (#IB) för aktuellt räkenskapsår: de härleds från föregående års utgående balans (#UB -1) vid import.'
+      'Filen saknar ingående balanser (#IB) för aktuellt räkenskapsår: de hämtas från föregående års utgående balans (#UB -1) vid import.'
     )
   }
 
@@ -1631,7 +1802,7 @@ export function validateSIEFile(
   if (vouchersWithLostCharacters > 0) {
     warnings.push(
       `${vouchersWithLostCharacters === 1 ? '1 verifikation har' : `${vouchersWithLostCharacters} verifikationer har`} tecken som saknas redan i filen (visas som \uFFFD, oftast å, ä eller ö). ` +
-      'Texterna importeras som de står och kan inte återskapas vid import: exportera om filen från källsystemet om de ska bli hela.'
+      'Texterna importeras som de står och kan inte återskapas vid import: exportera om filen från det gamla programmet om de ska bli hela.'
     )
   }
 

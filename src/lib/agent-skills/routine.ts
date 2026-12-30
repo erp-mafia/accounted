@@ -1,3 +1,5 @@
+import { addDaysIso, timeOfDayStockholm, todayIsoStockholm } from '@/lib/dates/iso'
+
 /**
  * "Gör till rutin": a flow or an analysis run on a schedule by the user's own
  * Claude. Claude schedules recurring Cowork tasks that run in its cloud with
@@ -100,6 +102,20 @@ export function coworkLink(prompt: string): string {
 /** A time the time input can hold: HH:MM, else the fallback (the last valid time, or 07:00). */
 export function routineTime(value: string, fallback = '07:00'): string {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : fallback
+}
+
+/** The day and time of a weekly run, as the person chose them on Hem (ui_state.weekly_run_choice). */
+export type WeeklyRun = Pick<RoutineChoice, 'day' | 'time'>
+
+/**
+ * The Swedish calendar day (YYYY-MM-DD) a weekly run comes round next: today
+ * while its time is still ahead, else the coming one.
+ */
+export function nextWeeklyRunDay({ day, time }: WeeklyRun, now: Date): string {
+  const today = todayIsoStockholm(now)
+  const weekday = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7
+  const days = (ROUTINE_DAYS.indexOf(day) - weekday + 7) % 7
+  return addDaysIso(today, days === 0 && time <= timeOfDayStockholm(now) ? 7 : days)
 }
 
 const CADENCES: readonly RoutineCadence[] = ['daily', 'weekdays', 'weekly']

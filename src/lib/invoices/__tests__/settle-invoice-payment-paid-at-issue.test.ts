@@ -32,9 +32,17 @@ vi.mock('@/lib/invoices/sale-first', async (importOriginal) => ({
   planSaleBeforeSettlement: vi.fn(async () => ({ ok: true, required: false })),
 }))
 
+// Whose invoice it is has its own test (paid-as-printed.test.ts): here it went
+// out from Accounted, unless a test says otherwise.
+vi.mock('@/lib/invoices/paid-as-printed', () => ({ isPaidAsPrinted: vi.fn(async () => true) }))
+
 import { createJournalEntry, findFiscalPeriod } from '@/lib/bookkeeping/engine'
-import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
+import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
+import { proposePaymentLines } from '@/lib/bookkeeping/propose-payment-lines'
+import { isPaidAsPrinted } from '@/lib/invoices/paid-as-printed'
+import { settleInvoicePayment, type SettleInvoicePaymentParams } from '@/lib/invoices/settle-invoice-payment'
 import { eventBus } from '@/lib/events'
+import { roundOre, sumOre } from '@/lib/money'
 
 const item = {
   id: 'item-1',
@@ -221,5 +229,437 @@ describe('settleInvoicePayment: the kontantfaktura (paid at issue, crm#1281)', (
 
     expect(result).toMatchObject({ ok: false, code: 'INVOICE_PAID_CASH_PARTIAL_UNSUPPORTED' })
     expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * No bank row says what arrived: a person says that the invoice is paid, so
+ * the payment account takes the "Att betala" the invoice prints and 3740 the
+ * öre, as the payment dialog proposes and as 1510 carries under
+ * faktureringsmetoden (#4137).
+ */
+describe('settleInvoicePayment: a cash entry without a bank row books the invoice at its "Att betala"', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eventBus.clear()
+    vi.mocked(findFiscalPeriod).mockResolvedValue('fp-2026')
+    vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-cash' } as never)
+  })
+
+  function oreInvoice(net: number, overrides: Partial<Invoice> = {}, row: Partial<InvoiceItem> = {}) {
+    const vat = roundOre(net * 0.25)
+    const total = roundOre(net + vat)
+    return issuedUnbooked({
+      subtotal: net,
+      vat_amount: vat,
+      total,
+      remaining_amount: roundOre(total - (overrides.deduction_total ?? 0)),
+      ore_rounding: true,
+      items: [{ ...item, unit_price: net, line_total: net, vat_amount: vat, ...row } as InvoiceItem],
+      ...overrides,
+    })
+  }
+
+  /** `reads`: what the company's setting and its 3740 answer, in that order, before the payment is written. */
+  async function pay(
+    invoice: ReturnType<typeof oreInvoice>,
+    params: Partial<SettleInvoicePaymentParams> = {},
+    reads: { data: unknown; error?: unknown }[] = [{ data: { is_active: true } }],
+  ) {
+    const mock = createQueuedMockSupabase()
+    reads.forEach((read) => mock.enqueue(read))
+    mock.enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+    mock.enqueue({ data: [{ id: 'inv-1' }] }) // CAS update to paid
+    const result = await settleInvoicePayment(mock.supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      invoice,
+      paymentAmountInInvoiceCurrency: Number(invoice.remaining_amount),
+      paymentDate: '2026-10-17',
+      accountingMethod: 'cash',
+      entityType: 'enskild_firma',
+      settlementAccountNumber: '1930',
+      paymentSource: 'manual',
+      ...params,
+    })
+    return { result, mock }
+  }
+
+  const doors = [
+    ['a kontantfaktura under faktureringsmetoden', { accountingMethod: 'accrual', recognizeSaleAtPayment: true }],
+    ['a kontantfaktura under kontantmetoden', { accountingMethod: 'cash', recognizeSaleAtPayment: true }],
+    ['Markera som betald without own rows under kontantmetoden', { accountingMethod: 'cash' }],
+  ] as const
+
+  describe.each(doors)('%s', (_name, params) => {
+    it('687,50 is paid with 688: the 0,50 up is credited 3740, revenue and moms are untouched', async () => {
+      const { result, mock } = await pay(oreInvoice(550), params)
+
+      expect(result).toMatchObject({ ok: true, newStatus: 'paid', newRemaining: 0, newPaidAmount: 687.5 })
+      expect(shape(postedInput())).toEqual([
+        { account: '1930', debit: 688, credit: 0 },
+        { account: '2611', debit: 0, credit: 137.5 },
+        { account: '3001', debit: 0, credit: 550 },
+        { account: '3740', debit: 0, credit: 0.5 },
+      ])
+      // The invoice says it rounds: the company's setting is not asked.
+      expect(mock.findCall('company_settings', 'select')).toBeUndefined()
+    })
+
+    it('687,40 is paid with 687: the 0,40 down is debited 3740', async () => {
+      await pay(oreInvoice(549.92), params)
+
+      expect(shape(postedInput())).toEqual([
+        { account: '1930', debit: 687, credit: 0 },
+        { account: '2611', debit: 0, credit: 137.48 },
+        { account: '3001', debit: 0, credit: 549.92 },
+        { account: '3740', debit: 0.4, credit: 0 },
+      ])
+    })
+
+    it('an invoice that states its öre is paid with them', async () => {
+      await pay(oreInvoice(550, { ore_rounding: false }), params, [])
+
+      expect(shape(postedInput())).toEqual([
+        { account: '1930', debit: 687.5, credit: 0 },
+        { account: '2611', debit: 0, credit: 137.5 },
+        { account: '3001', debit: 0, credit: 550 },
+      ])
+    })
+
+    it("an invoice without a choice of its own follows the company's setting", async () => {
+      const invoice = oreInvoice(550, { ore_rounding: null })
+
+      await pay(invoice, params, [{ data: { ore_rounding: true } }, { data: null }])
+      expect(shape(postedInput())).toContainEqual({ account: '1930', debit: 688, credit: 0 })
+
+      vi.mocked(createJournalEntry).mockClear()
+      await pay(invoice, params, [{ data: { ore_rounding: false } }])
+      expect(shape(postedInput())).toContainEqual({ account: '1930', debit: 687.5, credit: 0 })
+    })
+
+    it.each([
+      ['688 that was shown rounded', true, 688],
+      ['687,50 that was shown with its öre', false, 687.5],
+    ] as const)('an approved payment is booked at the %s, whatever is set now', async (_name, shown, bank) => {
+      for (const ore_rounding of [null, true] as const) {
+        vi.mocked(createJournalEntry).mockClear()
+        const { result, mock } = await pay(oreInvoice(550, { ore_rounding }), { ...params, oreRoundingShown: shown }, [])
+
+        expect(result).toMatchObject({ ok: true, newStatus: 'paid' })
+        expect(shape(postedInput())).toContainEqual({ account: '1930', debit: bank, credit: 0 })
+        expect(mock.findCall('company_settings', 'select')).toBeUndefined()
+        expect(mock.findCall('chart_of_accounts', 'select')).toBeUndefined()
+      }
+    })
+
+    it('an invoice that states its öre is booked with them, also when an approver was shown whole kronor', async () => {
+      await pay(oreInvoice(550, { ore_rounding: false }), { ...params, oreRoundingShown: true }, [])
+
+      expect(shape(postedInput())).toEqual([
+        { account: '1930', debit: 687.5, credit: 0 },
+        { account: '2611', debit: 0, credit: 137.5 },
+        { account: '3001', debit: 0, credit: 550 },
+      ])
+    })
+
+    it('a company that has switched 3740 off books the exact total: the engine refuses the account', async () => {
+      const { result } = await pay(oreInvoice(550), params, [{ data: { is_active: false } }])
+
+      expect(result).toMatchObject({ ok: true, newStatus: 'paid' })
+      expect(shape(postedInput()).map((line) => line.account)).toEqual(['1930', '2611', '3001'])
+    })
+
+    it('never guesses the setting: a failed read books nothing', async () => {
+      const { result } = await pay(oreInvoice(550, { ore_rounding: null }), params, [
+        { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+      ])
+
+      expect(result).toMatchObject({ ok: false, code: 'INVOICE_PAID_BOOK_FAILED' })
+      expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
+    })
+
+    it.each([550, 549.92, 1000])('the payment account takes what the invoice prints, net %s', async (net) => {
+      const invoice = oreInvoice(net)
+      await pay(invoice, params, net === 1000 ? [] : undefined)
+
+      const bank = shape(postedInput()).find((line) => line.account === '1930')
+      expect(bank).toEqual({ account: '1930', debit: getAmountToPay(invoice, null).toPay, credit: 0 })
+    })
+
+    it('a ROT invoice: the customer pays the rounded total less the deduction', async () => {
+      const deduction = { deduction_type: 'rot', deduction_amount: 206.25, work_type: 'bygg' } as Partial<InvoiceItem>
+      const invoice = oreInvoice(550, { deduction_total: 206.25 }, deduction)
+      await pay(invoice, params)
+
+      const lines = shape(postedInput())
+      expect(getAmountToPay(invoice, null).toPay).toBe(481.75)
+      expect(lines).toContainEqual({ account: '1930', debit: 481.75, credit: 0 })
+      expect(lines).toContainEqual({ account: '3740', debit: 0, credit: 0.5 })
+      expect(sumOre(lines.map((line) => line.debit))).toBe(sumOre(lines.map((line) => line.credit)))
+    })
+  })
+
+  it('Markera som betald on an invoice that did not go out from here books its exact total', async () => {
+    vi.mocked(isPaidAsPrinted).mockResolvedValueOnce(false)
+    await pay(oreInvoice(550), {})
+
+    expect(isPaidAsPrinted).toHaveBeenCalledWith('company-1', 'inv-1')
+    expect(shape(postedInput())).toEqual([
+      { account: '1930', debit: 687.5, credit: 0 },
+      { account: '2611', debit: 0, credit: 137.5 },
+      { account: '3001', debit: 0, credit: 550 },
+    ])
+  })
+
+  it('never guesses whose invoice it is: a failed read books nothing', async () => {
+    vi.mocked(isPaidAsPrinted).mockRejectedValueOnce(new Error('statement timeout'))
+    const { result } = await pay(oreInvoice(550), {})
+
+    expect(result).toMatchObject({ ok: false, code: 'INVOICE_PAID_BOOK_FAILED' })
+    expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a kontantfaktura: it is issued with its payment', { recognizeSaleAtPayment: true }],
+    ['an approval: the person was shown what is booked', { oreRoundingShown: true }],
+    ['a payment the collections provider reports', { paymentSource: 'collections' }],
+  ] as const)('does not ask whose invoice it is for %s', async (_name, params) => {
+    await pay(oreInvoice(550), params)
+
+    expect(isPaidAsPrinted).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['without öre', oreInvoice(1000), []],
+    ['that states its öre', oreInvoice(550, { ore_rounding: false }), []],
+    ['of a company that has switched 3740 off', oreInvoice(550), [{ data: { is_active: false } }]],
+  ])('does not ask whose invoice it is for one %s: there is one amount to pay', async (_name, invoice, reads) => {
+    const { result } = await pay(invoice, {}, reads)
+
+    expect(result).toMatchObject({ ok: true, newStatus: 'paid' })
+    expect(isPaidAsPrinted).not.toHaveBeenCalled()
+  })
+
+  it('books what the payment dialog proposes for the same invoice', async () => {
+    for (const net of [550, 549.92, 1000]) {
+      vi.mocked(createJournalEntry).mockClear()
+      const invoice = oreInvoice(net)
+      await pay(invoice, {}, net === 1000 ? [] : undefined)
+
+      const proposed = proposePaymentLines({
+        invoice,
+        accountingMethod: 'cash',
+        entityType: 'enskild_firma',
+        paymentAccount: '1930',
+        companyOreRounding: true,
+      })
+        .map((line) => ({
+          account: line.account_number,
+          debit: Number(line.debit_amount) || 0,
+          credit: Number(line.credit_amount) || 0,
+        }))
+        .sort((a, b) => a.account.localeCompare(b.account))
+      expect(shape(postedInput())).toEqual(proposed)
+    }
+  })
+
+  it('a payment the collections provider reports is booked at what it collected, never rounded', async () => {
+    await pay(oreInvoice(550), { paymentSource: 'collections', settlementAccountNumber: '1681' }, [])
+
+    expect(shape(postedInput())).toEqual([
+      { account: '1681', debit: 687.5, credit: 0 },
+      { account: '2611', debit: 0, credit: 137.5 },
+      { account: '3001', debit: 0, credit: 550 },
+    ])
+  })
+
+  it('an invoice in euro has no öre to round', async () => {
+    const invoice = oreInvoice(550, { currency: 'EUR', exchange_rate: 11, total_sek: 7562.5 })
+    await pay(invoice, { recognizeSaleAtPayment: true }, [])
+
+    expect(shape(postedInput()).map((line) => line.account)).toEqual(['1930', '2611', '3001'])
+  })
+
+  it("a received självfaktura is paid as the buyer's document states it", async () => {
+    await pay(oreInvoice(550, { is_self_billed: true, invoice_number: null, external_invoice_number: 'S2263' }), {}, [])
+
+    expect(shape(postedInput())).toEqual([
+      { account: '1930', debit: 687.5, credit: 0 },
+      { account: '2611', debit: 0, credit: 137.5 },
+      { account: '3001', debit: 0, credit: 550 },
+    ])
+  })
+
+  /**
+   * An invoice with a verifikat of its own clears 1510. Its issue books the
+   * rounding there since 1510 follows the "Att betala"; the exact amount
+   * stands there for a ROT/RUT invoice, for one issued before that, and for a
+   * kontantmetod invoice carried over the year end.
+   */
+  describe('a payment that clears 1510', () => {
+    const DEDUCTION = { deduction_type: 'rot', deduction_amount: 206.25, work_type: 'bygg' } as Partial<InvoiceItem>
+    const ACCOUNT_ON = { data: { is_active: true } }
+    const clears = (sek: number) => ({ data: { ok: true, sek } })
+    const booked = (net: number, overrides: Partial<Invoice> = {}, row: Partial<InvoiceItem> = {}) =>
+      oreInvoice(net, { journal_entry_id: 'je-sale', ...overrides } as Partial<Invoice>, row)
+    const accrual = { accountingMethod: 'accrual' } as const
+
+    it.each([
+      [550, 687.5, [['1510', 0, 687.5], ['1930', 688, 0], ['3740', 0, 0.5]]],
+      [549.92, 687.4, [['1510', 0, 687.4], ['1930', 687, 0], ['3740', 0.4, 0]]],
+    ] as const)('net %s, 1510 at the exact %s: the payment account takes the "Att betala", 3740 the öre', async (net, carried, expected) => {
+      const { result } = await pay(booked(net), accrual, [clears(carried), ACCOUNT_ON])
+
+      expect(result).toMatchObject({ ok: true, newStatus: 'paid', newRemaining: 0, newPaidAmount: carried })
+      expect(shape(postedInput()).map((line) => [line.account, line.debit, line.credit])).toEqual(expected)
+    })
+
+    it('an invoice that did not go out from here is cleared at its exact total', async () => {
+      vi.mocked(isPaidAsPrinted).mockResolvedValueOnce(false)
+      await pay(booked(550), accrual, [clears(687.5), ACCOUNT_ON])
+
+      expect(shape(postedInput())).toEqual([
+        { account: '1510', debit: 0, credit: 687.5 },
+        { account: '1930', debit: 687.5, credit: 0 },
+      ])
+    })
+
+    it.each([
+      ['a total under half a krona', booked(0.32), 0.4],
+      ["a ROT invoice whose customer's share is under the öre that round away", booked(549.92, { deduction_total: 687.1 }, { ...DEDUCTION, deduction_amount: 687.1 }), 0.3],
+    ])('%s is paid with its öre: rounded, nothing would be left to pay', async (_name, invoice, carried) => {
+      await pay(invoice, accrual, [clears(carried), ACCOUNT_ON])
+
+      expect(shape(postedInput())).toEqual([
+        { account: '1510', debit: 0, credit: carried },
+        { account: '1930', debit: carried, credit: 0 },
+      ])
+    })
+
+    it('1510 at the rounded amount: the issue booked the öre, so the payment books none and nothing is asked', async () => {
+      const { mock } = await pay(booked(550), accrual, [clears(688)])
+
+      expect(shape(postedInput())).toEqual([
+        { account: '1510', debit: 0, credit: 688 },
+        { account: '1930', debit: 688, credit: 0 },
+      ])
+      expect(mock.findCall('chart_of_accounts', 'select')).toBeUndefined()
+      expect(isPaidAsPrinted).not.toHaveBeenCalled()
+    })
+
+    it('a ROT invoice: 1510 gives up the customer share, the payment account takes the rounded total less the deduction', async () => {
+      const invoice = booked(550, { deduction_total: 206.25 }, DEDUCTION)
+      await pay(invoice, accrual, [clears(481.25), ACCOUNT_ON])
+
+      expect(getAmountToPay(invoice, null).toPay).toBe(481.75)
+      expect(shape(postedInput())).toEqual([
+        { account: '1510', debit: 0, credit: 481.25 },
+        { account: '1930', debit: 481.75, credit: 0 },
+        { account: '3740', debit: 0, credit: 0.5 },
+      ])
+    })
+
+    it('a kontantmetod invoice carried over the year end is cleared the same way', async () => {
+      await pay(booked(550), { accountingMethod: 'cash' }, [clears(687.5), ACCOUNT_ON])
+
+      expect(shape(postedInput()).map((line) => [line.account, line.debit, line.credit])).toEqual([
+        ['1510', 0, 687.5], ['1930', 688, 0], ['3740', 0, 0.5],
+      ])
+    })
+
+    it('the rest of a part-paid invoice is paid as it stands, as the payment dialog proposes it', async () => {
+      await pay(booked(550, { paid_amount: 300, remaining_amount: 387.5, status: 'partially_paid' }), accrual, [clears(387.5)])
+
+      expect(shape(postedInput())).toEqual([
+        { account: '1510', debit: 0, credit: 387.5 },
+        { account: '1930', debit: 387.5, credit: 0 },
+      ])
+    })
+
+    it('the rest is paid as it stands when Skatteverket has refused the deduction, too', async () => {
+      const rest = { deduction_total: 100, paid_amount: 50, remaining_amount: 637.5, status: 'partially_paid' } as const
+      // Without the refused part the row does not say what is the customer's to pay: nothing is rounded on it.
+      for (const reclaimed of [{ deduction_reclaimed_total: 100 }, {}]) {
+        vi.mocked(createJournalEntry).mockClear()
+        await pay(booked(550, { ...rest, ...reclaimed } as Partial<Invoice>), accrual, [clears(637.5)])
+
+        expect(shape(postedInput())).toEqual([
+          { account: '1510', debit: 0, credit: 637.5 },
+          { account: '1930', debit: 637.5, credit: 0 },
+        ])
+      }
+    })
+
+    it('an approved payment is booked as it was shown, whatever is set now', async () => {
+      const paid = async (shown: boolean, overrides: Partial<Invoice> = {}, carried = 687.5) => {
+        vi.mocked(createJournalEntry).mockClear()
+        const { mock } = await pay(booked(550, overrides), { ...accrual, oreRoundingShown: shown }, [clears(carried)])
+        expect(mock.findCall('company_settings', 'select')).toBeUndefined()
+        expect(mock.findCall('chart_of_accounts', 'select')).toBeUndefined()
+        return shape(postedInput()).map((line) => [line.account, line.debit, line.credit])
+      }
+
+      for (const ore_rounding of [null, true] as const) {
+        expect(await paid(true, { ore_rounding })).toEqual([['1510', 0, 687.5], ['1930', 688, 0], ['3740', 0, 0.5]])
+        expect(await paid(false, { ore_rounding })).toEqual([['1510', 0, 687.5], ['1930', 687.5, 0]])
+      }
+      // Part-paid since it was shown: what is left has nothing to round.
+      const since = { paid_amount: 300, remaining_amount: 387.5, status: 'partially_paid' } as const
+      expect(await paid(true, since, 387.5)).toEqual([['1510', 0, 387.5], ['1930', 387.5, 0]])
+    })
+
+    it('what a credit note left of an unpaid invoice is paid as it stands: it lowers the remaining amount alone', async () => {
+      const { result } = await pay(booked(550, { remaining_amount: 500 }), accrual, [clears(500)])
+
+      expect(result).toMatchObject({ ok: true, newStatus: 'paid', newRemaining: 0 })
+      expect(shape(postedInput())).toEqual([
+        { account: '1510', debit: 0, credit: 500 },
+        { account: '1930', debit: 500, credit: 0 },
+      ])
+    })
+
+    it.each([
+      ['an invoice that states its öre', { ore_rounding: false }, {}, []],
+      ['a company that has switched 3740 off', {}, {}, [{ data: { is_active: false } }]],
+      ['a received självfaktura', { is_self_billed: true, invoice_number: null, external_invoice_number: 'S2263' }, {}, []],
+      ['a payment the card provider reports', {}, { paymentSource: 'stripe', externalRef: 'ch_1' }, []],
+    ] as const)('%s: the exact amount', async (_name, overrides, params, reads) => {
+      await pay(booked(550, overrides as Partial<Invoice>), { ...accrual, ...params }, [clears(687.5), ...reads])
+
+      expect(shape(postedInput())).toEqual([
+        { account: '1510', debit: 0, credit: 687.5 },
+        { account: '1930', debit: 687.5, credit: 0 },
+      ])
+    })
+
+    it('books what the payment dialog proposes for the same invoice', async () => {
+      const cases = [
+        { invoice: booked(550), carried: 687.5, reads: [ACCOUNT_ON] },
+        { invoice: booked(549.92), carried: 687.4, reads: [ACCOUNT_ON] },
+        { invoice: booked(550), carried: 688, reads: [] },
+        { invoice: booked(550, { deduction_total: 206.25 }, DEDUCTION), carried: 481.25, reads: [ACCOUNT_ON] },
+        { invoice: booked(550, { remaining_amount: 500 }), carried: 500, reads: [] },
+        { invoice: booked(550, { is_self_billed: true, invoice_number: null, external_invoice_number: 'S2263' }), carried: 687.5, reads: [] },
+      ]
+      for (const { invoice, carried, reads } of cases) {
+        vi.mocked(createJournalEntry).mockClear()
+        await pay(invoice, accrual, [clears(carried), ...reads])
+
+        const proposed = proposePaymentLines({
+          // The dialog asks carriedSekOf too: null unless the issue booked the öre.
+          invoice: { ...invoice, carried_sek: carried === 688 ? 688 : null },
+          accountingMethod: 'accrual',
+          entityType: 'enskild_firma',
+          paymentAccount: '1930',
+          companyOreRounding: true,
+        })
+          .map((line) => ({
+            account: line.account_number,
+            debit: Number(line.debit_amount) || 0,
+            credit: Number(line.credit_amount) || 0,
+          }))
+          .sort((a, b) => a.account.localeCompare(b.account))
+        expect(shape(postedInput())).toEqual(proposed)
+      }
+    })
   })
 })

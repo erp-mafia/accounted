@@ -102,4 +102,8 @@ export const INCOME_STATEMENT_DEFINITIONS = {
     accounts: '3000-8989',
     definition: `${NET_RESULT_LABEL}: rorelseresultat + total_financial. Not årets resultat once bokslut entries are booked; see basis.`,
   },
+  internal_accounting: {
+    accounts: '9000-9999',
+    definition: 'Internredovisning, in the answer only when it is not zero and in no other figure here. amount: what class 9 adds to the result, credit-positive. result: net_result with it, as the balance sheet counts class 9 in the year\'s result.',
+  },
 } as const satisfies Record<string, IncomeFigureDefinition>

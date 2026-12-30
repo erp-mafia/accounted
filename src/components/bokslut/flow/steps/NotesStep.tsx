@@ -337,7 +337,7 @@ export function NotesStep() {
             {hint}
           </div>
         ) : answer === false ? (
-          register ? registerNo : inNote ? null : <div className={FIELD_NOTE}>{t('prints_none')}</div>
+          register ? registerNo : null
         ) : null}
       </FlowQuestion>
     )
@@ -577,7 +577,7 @@ export function NotesStep() {
   return (
     <div className="space-y-6">
       <FlowStepHead step="notes" lead={t('lead')} />
-      {questionCount > 0 ? <p className={FIELD_NOTE}>{t('questions_left', { count: questionCount })}</p> : null}
+      {questionCount > 0 ? <p className={FIELD_NOTE}>{t(isK3 ? 'questions_left_k3' : 'questions_left', { count: questionCount })}</p> : null}
       <FlowStepIssues
         issues={issues.notes.deviations}
         // K3: the asset register the fixed-asset note is made from, and the

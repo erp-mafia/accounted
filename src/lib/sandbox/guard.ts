@@ -54,7 +54,7 @@ export async function isSandboxCompanyOrThrow(
 
 /** What a sandbox user is told, on every door. */
 export const SANDBOX_BLOCKED_MESSAGE_SV =
-  'Inte tillgängligt i sandlådan. Skapa ett konto för att använda AI-assistenten och externa tjänster.'
+  'Inte tillgängligt i testmiljön. Skapa ett konto för att använda AI-assistenten och externa tjänster.'
 
 /**
  * Standard 403 response for sandbox-blocked endpoints. The bilingual envelope

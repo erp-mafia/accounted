@@ -10,7 +10,7 @@
  * This is the register an external payroll operator drives for hourly
  * employees and OB/shift premiums. The calculation engine reads it by the
  * run's deviation window (avvikelseperiod), sums hours for hourly staff and
- * intersects start_time/end_time with the shift-premium rules.
+ * intersects the day's shifts with the shift-premium rules.
  */
 
 import { z } from 'zod'
@@ -30,6 +30,7 @@ import {
   listWorkedDays,
   toWorkedDayResource,
   upsertWorkedDays,
+  workedDayFromApi,
   workedDaysRangeSpan,
   type WorkedDayPreview,
   type WorkedDayRow,
@@ -71,7 +72,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/employees/:id/worked-days',
   summary: 'List worked days (hours per date) for an employee in a date range.',
   description:
-    'Returns the per-day worked-hours rows (tidrapport) between ?from and ?to (inclusive, max 92 days): hours, optional shift window (start_time/end_time) and notes. No cursor pagination: the bounded range is the page.',
+    'Returns the per-day worked-hours rows (tidrapport) between ?from and ?to (inclusive, max 92 days): hours, the shifts worked when the times are known, and notes. No cursor pagination: the bounded range is the page.',
   useWhen:
     'You need what is registered for an hourly employee before running payroll, to reconcile with an external time-tracking system, or to verify the hours the salary engine will pick up.',
   doNotUseFor:
@@ -79,17 +80,21 @@ registerEndpoint({
   pitfalls: [
     'Ranges over 92 days return 400 VALIDATION_ERROR with details.max_days = 92: iterate quarters instead.',
     'POST /salary-runs/{id}/calculate reads these rows by the run\'s deviation window (deviation_period_start..deviation_period_end), not the pay month: register hours on the dates they were worked and check the run\'s window.',
-    'One row per date: an hourly employee with two shifts on the same day has ONE row with the combined hours (and the shift window of the OB-relevant one).',
+    'One row per date: a day with a break or with two shifts is ONE row with the hours together and each shift in shifts. start_time and end_time are then the first start and the last end.',
   ],
   example: {
     response: {
       data: [
         {
           salary_worked_day_id: 'wd_91d2…',
-          work_date: '2026-03-02',
+          work_date: '2026-03-07',
           hours: 8,
-          start_time: '22:00:00',
-          end_time: '06:00:00',
+          start_time: '12:00:00',
+          end_time: '21:00:00',
+          shifts: [
+            { start_time: '12:00:00', end_time: '16:00:00' },
+            { start_time: '17:00:00', end_time: '21:00:00' },
+          ],
           notes: null,
         },
       ],
@@ -158,8 +163,8 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
 // ──────────────────────────────────────────────────────────────────
 
 /**
- * 1..92 explicit days (ApiWorkedDaySchema in lib/salary/worked-days.ts: hours
- * required, shift window both or neither, no salary_run_employee_id).
+ * 1..92 explicit days (ApiWorkedDaySchema in lib/salary/worked-days.ts: hours,
+ * or shifts to count them from, and no salary_run_employee_id).
  */
 const UpsertBody = ApiWorkedDaysUpsertSchema
 
@@ -174,15 +179,18 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/employees/:id/worked-days',
   summary: 'Register worked hours per day for an employee (bulk upsert).',
   description:
-    'Upserts 1..92 explicit per-day rows on the natural key (employee, work_date) in one atomic statement. A date already registered is overwritten with the new hours, shift window and notes (omitted optional fields are cleared, not carried forward). Idempotent by construction: replaying the same PUT converges on the same rows. Each work_date may appear once per request.',
+    'Upserts 1..92 explicit per-day rows on the natural key (employee, work_date) in one atomic statement. A date already registered is overwritten with the new hours, times and notes (omitted optional fields are cleared, not carried forward). Idempotent by construction: replaying the same PUT converges on the same rows. Each work_date may appear once per request.',
   useWhen:
-    'An external time-tracking or payroll system pushes an hourly employee\'s tidrapport for a period, including shift start/end times for OB (obekväm arbetstid) premiums, before the salary run is calculated.',
+    'An external time-tracking or payroll system pushes an hourly employee\'s tidrapport for a period, including when each shift started and ended for OB (obekväm arbetstid) premiums, before the salary run is calculated.',
   doNotUseFor:
     'Absence: PUT /employees/{id}/absence. Monthly-salaried staff without OB rules: their gross comes from the employee profile, not from this register.',
   pitfalls: [
     'POST /salary-runs/{id}/calculate reads these rows by the run\'s deviation window (deviation_period_start..deviation_period_end), not the pay month: register the hours on the dates they were actually worked, and check the run\'s window before calculating.',
     'For hourly employees the run\'s gross is derived from these rows (hourly_rate x sum(hours)): PATCH /salary-runs/{id}/employees/{employeeId} monthly_salary is irrelevant for them.',
-    'start_time/end_time feed the OB/shift-premium rules: a row without them is priced as an assumed 08:00-17:00 day, so a night or weekend shift earns no premium. Times are HH:MM or HH:MM:SS; end_time before start_time means the shift crosses midnight.',
+    'The times decide the OB and overtime premiums (GET /salary/premium-rules), hours decide the hourly pay. A break: send the shift before it and the shift after it in shifts, and the time between them gets no premium. Two shifts on a date go in shifts the same way.',
+    'No premium is paid for more than hours, nor for hours the times do not cover. Times longer than hours hold a break: the premium is counted as if it was taken when the premium was lowest. Times shorter than hours leave the rest without a premium. POST /salary-runs/{id}/calculate names the day in warnings when the two differ by at least 15 minutes and the premium depends on it.',
+    'A day without times is priced as 08:00-17:00, so an evening or a night earns no premium. On a date with a premium between 08:00 and 17:00, such as a Saturday, it gets that premium for at most hours and is named in the same warnings. A date with one premium around the clock, such as a Sunday, needs no times: all its hours get it.',
+    'Times are Swedish time, HH:MM or HH:MM:SS, and are answered as HH:MM:SS. An end_time at or before its start_time is the next day, and work past midnight stays on the work_date it started.',
     'Worked hours plus absence hours on one date may not exceed 24 (DB trigger, shared with absence): the whole PUT is rejected with 409 ABSENCE_HOURS_CONFLICT, nothing is written.',
     'Days a salary run that is already calculated (review), approved, paid or booked has read are locked: 409 SALARY_REGISTER_DATES_LOCKED_BY_RUN naming the run (details.salary_run_id, details.status, details.locked_dates, details.reason), nothing written, dry runs included. A run is read through its avvikelseperiod (deviation_period_start..deviation_period_end, NULL = the pay month). Draft runs never lock. Run in review or approved, neither paid nor declared: revert it to draft (POST /salary-runs/{id}/revert, after :unapprove for an approved run) and register the hours.',
     'Hours not registered yet on a date a paid, booked or declared run read are a late day (details.reason late_day_needs_later_run): register them on their real date with carried_to_run_id = the next ordinary run that is neither paid nor declared (details.later_salary_run), a draft with the employee on it, paid hourly as their own period was. That run pays them on top of its own period\'s hours and names the dates on the payslip. Do not correct the paid run for them: a correction run never takes late hours. A wrong carried_to_run_id returns 409 SALARY_REGISTER_LATE_DAY_REFUSED with details.reason.',
@@ -193,12 +201,20 @@ registerEndpoint({
     request: {
       days: [
         { work_date: '2026-03-02', hours: 8, start_time: '22:00', end_time: '06:00' },
-        { work_date: '2026-03-03', hours: 4, notes: 'Halvdag' },
+        {
+          work_date: '2026-03-07',
+          hours: 8,
+          shifts: [
+            { start_time: '12:00', end_time: '16:00' },
+            { start_time: '17:00', end_time: '21:00' },
+          ],
+        },
+        { work_date: '2026-03-09', hours: 4, notes: 'Halvdag' },
       ],
     },
     response: {
       data: {
-        count: 2,
+        count: 3,
         days: [
           {
             salary_worked_day_id: 'wd_91d2…',
@@ -206,6 +222,19 @@ registerEndpoint({
             hours: 8,
             start_time: '22:00:00',
             end_time: '06:00:00',
+            shifts: [{ start_time: '22:00:00', end_time: '06:00:00' }],
+            notes: null,
+          },
+          {
+            salary_worked_day_id: 'wd_4c0a…',
+            work_date: '2026-03-07',
+            hours: 8,
+            start_time: '12:00:00',
+            end_time: '21:00:00',
+            shifts: [
+              { start_time: '12:00:00', end_time: '16:00:00' },
+              { start_time: '17:00:00', end_time: '21:00:00' },
+            ],
             notes: null,
           },
         ],
@@ -245,13 +274,7 @@ export const PUT = withApiV1<{ params: Promise<{ companyId: string; id: string }
     const result = await upsertWorkedDays(ctx.supabase, {
       companyId: ctx.companyId!,
       employeeId: idParse.data,
-      days: body.days.map((d) => ({
-        work_date: d.work_date,
-        hours: d.hours,
-        start_time: d.start_time ?? null,
-        end_time: d.end_time ?? null,
-        notes: d.notes ?? null,
-      })),
+      days: body.days.map(workedDayFromApi),
       carriedToRunId: body.carried_to_run_id ?? null,
       dryRun: ctx.dryRun,
     })

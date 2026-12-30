@@ -1256,7 +1256,7 @@ export async function findLedgerTwinCandidatesForIds(
     .in('id', ids)
     .eq('is_ignored', false)
     .is('journal_entry_id', null)
-  if (error) throw searchFailed(error.message)
+  if (error) throw searchFailed(error)
   return findLedgerTwinCandidates(supabase, companyId, (data ?? []) as LedgerTwinProbe[], account)
 }
 
@@ -1286,7 +1286,7 @@ type CompanionGroup = {
 const SEARCH_FAILED_PREFIX = 'Kunde inte söka kandidater'
 
 function searchFailed(err: unknown): Error {
-  return new Error(`${SEARCH_FAILED_PREFIX}: ${err instanceof Error ? err.message : String(err)}`)
+  return dbError(err, SEARCH_FAILED_PREFIX)
 }
 
 /** An SKV row already linked to a verifikat, with its amount. */

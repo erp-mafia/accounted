@@ -782,21 +782,27 @@ function headerOreOf(
  *   { company }        an invoice: its own ore_rounding, else the company's
  *                      setting, read by getDisplayTotal exactly as the PDF and
  *                      "Att betala" read it;
- *   { mirror: number } a full kreditfaktura of an original whose issue
- *                      verifikat booked this öre on 1510 (issueBookedOre:
- *                      0,25 for 999,75 booked at 1 000, -0,50 for 1 000,50
- *                      booked at 1 000). The credit takes exactly that back,
- *                      whatever its own flag or the company setting says
- *                      today, so the pair nets to zero on 1510 and 3740.
+ *   { mirror: number } a kreditfaktura that takes this öre back from its
+ *                      original (creditNoteIssueOre): a full one what the
+ *                      original's issue verifikat booked on 1510
+ *                      (issueBookedOre: 0,25 for 999,75 booked at 1 000,
+ *                      -0,50 for 1 000,50 booked at 1 000), a partial one
+ *                      and a full one of a paid invoice what they print
+ *                      (credited_ore_rounding). Whatever its
+ *                      own flag or the company setting says today, so they
+ *                      net to zero on 1510 and 3740.
  *
  * Absent, 1510 carries the stated total: the kontantmetoden year-end carry,
  * and a kreditfaktura of an original booked at it (every invoice issued
  * before the issue verifikat booked the öre). The öre a stated total already
  * holds against its rows (headerOreOf) are booked either way.
  */
-export type IssueOreRounding =
-  | { company: Pick<CompanySettings, 'ore_rounding'> | null }
-  | { mirror: number }
+export type IssueOreRounding = StatedOreRounding | { mirror: number }
+
+/** The öresavrundning an invoice states: its own ore_rounding, else the company's setting. */
+export interface StatedOreRounding {
+  company: Pick<CompanySettings, 'ore_rounding'> | null
+}
 
 /**
  * The öresavrundning an issue verifikat books on 1510 and 3740: the rounded
@@ -916,11 +922,11 @@ export function creditNoteDeductionSplit(
  * pending or refused was never booked and is not reversed. Undefined, null
  * or the whole share: the full reversal.
  *
- * options.oreRounding: { mirror } for a full credit of an original whose
- * issue verifikat booked that öresavrundning on 1510 (IssueOreRounding): 1510
- * is credited what the original put there and 3740 takes exactly that öre
- * back, so the original and its credit net to zero on both. Never on the two
- * steps above: a kontantmetod original has no issue verifikat that rounded.
+ * options.oreRounding: { mirror } for a credit that takes the öresavrundning
+ * back that its original's verifikat booked (IssueOreRounding): 1510 is
+ * credited the total with it and 3740 takes exactly that öre back, so the
+ * original and its credits net to zero on both. Never on the two steps above:
+ * a kontantmetod original has no issue verifikat that rounded.
  * A header total that is the rows' rounded to whole kronor (headerOreOf) is
  * credited as stated, its öre on 3740, like the original's own entry, and the
  * mirror counts from it.
@@ -1198,6 +1204,12 @@ function headerRecognitionLines(
  * the customer's payment, and Skatteverket's share (1513, or the second step
  * below) is untouched.
  *
+ * `options.oreRounding`: no bank row says what arrived, and the customer paid
+ * the "Att betala" that the invoice prints (getDisplayTotal: the invoice's own
+ * öresavrundning, else the company's). The payment account takes that amount
+ * and 3740 the öre, as when a bank row brings it. A known bank amount wins,
+ * and a received självfaktura is paid as the buyer's document states it.
+ *
  * `options.deferDeductionShare` (kontantmetoden, i.e. bokslutsmetoden, only):
  * a ROT/RUT or grön teknik invoice books its first step only, the försäljning
  * and moms of what the customer pays, with no 1513 leg; Skatteverket's share
@@ -1214,7 +1226,7 @@ export function buildInvoiceCashLines(
   settlementAccountNumber: string,
   knownBankSek?: number,
   overpaymentAccount?: string,
-  options: { deferDeductionShare?: boolean; feeAccount?: string } = {},
+  options: { deferDeductionShare?: boolean; feeAccount?: string; oreRounding?: StatedOreRounding } = {},
 ): { description: string; lines: CreateJournalEntryLineInput[] } {
   const lines: CreateJournalEntryLineInput[] = []
   const isForeign = invoice.currency !== 'SEK'
@@ -1252,13 +1264,18 @@ export function buildInvoiceCashLines(
     ? roundOre(totalCredits)
     : headerToSekOrThrow(invoice.total, invoice.total_sek, invoice.currency, invoice.exchange_rate)
   const customerShare = roundOre(cashDebit - rotRut.totalSek)
-  const knowsBank = !isForeign && customerShare > 0 && knownBankSek != null && knownBankSek > 0
-  const oreGap = knowsBank ? oreSettlementResidual(customerShare, knownBankSek) : 0
-  const excess = knowsBank ? overpaymentExcess(customerShare, knownBankSek) : 0
+  const paidSek =
+    knownBankSek ??
+    (options.oreRounding && !invoice.is_self_billed
+      ? roundOre(customerShare + getDisplayTotal(invoice, options.oreRounding.company).roundingDelta)
+      : undefined)
+  const knowsBank = !isForeign && customerShare > 0 && paidSek != null && paidSek > 0
+  const oreGap = knowsBank ? oreSettlementResidual(customerShare, paidSek) : 0
+  const excess = knowsBank ? overpaymentExcess(customerShare, paidSek) : 0
   const overpayment =
     excess !== 0 && overpaymentAccount && overpaymentAllowed(overpaymentAccount, excess) ? excess : 0
   const { feeAccount } = options
-  const shortfall = knowsBank ? paymentFeeShortfall(customerShare, knownBankSek) : 0
+  const shortfall = knowsBank ? paymentFeeShortfall(customerShare, paidSek) : 0
   const fee =
     shortfall !== 0 && feeAccount && paymentFeeAllowed(feeAccount, shortfall, customerShare) ? shortfall : 0
   // A foreign invoice settled by a known SEK amount: the customer share is
@@ -1312,8 +1329,14 @@ export function buildInvoiceCashLines(
 export interface InvoiceCashInstallment {
   /** paid_amount before this payment. */
   priorPaid: number
-  /** This payment. */
+  /** This payment, as it counts toward the invoice. */
   amount: number
+  /**
+   * The kronor that arrived, when they are the last payment and off `amount`
+   * by öresavrundning: the payment account takes them and 3740 the öre,
+   * without moms, as on the whole payment.
+   */
+  received?: number
 }
 
 export type InvoiceCashPartialRefusal =
@@ -1426,7 +1449,7 @@ export const CASH_PARTIAL_FIRST_DESCRIPTION = 'Kontant delbetalning kundfaktura'
  * and a later credit note (buildCreditNoteLines) reverses them exactly. Each
  * moms line of an installment is within one öre of the exact pro-rata share.
  *
- * Refuses foreign-currency and ROT/RUT/grön teknik invoices
+ * Refuses foreign-currency, ROT/RUT/grön teknik and periodiserade invoices
  * (cashProRataUnsupportedReason), an invoice whose lines do not add up to its
  * total, and an amount that is not positive or exceeds what is still owed.
  * Assumes the earlier installments were booked by this builder: the caller
@@ -1454,6 +1477,7 @@ export function buildInvoiceCashPartialLines(
   }
   const settles = equalOre(paidAfterRaw, total)
   const paidAfter = settles ? total : paidAfterRaw
+  const oreGap = settles && installment.received !== undefined ? oreSettlementResidual(amount, installment.received) : 0
 
   const tag = invoiceTag(invoice)
   const defaultDimensions = coerceDimensionsBag(invoice.default_dimensions)
@@ -1476,7 +1500,7 @@ export function buildInvoiceCashPartialLines(
   const lines: CreateJournalEntryLineInput[] = [
     {
       account_number: settlementAccountNumber,
-      debit_amount: roundOre(paidAfter - priorPaid),
+      debit_amount: roundOre(paidAfter - priorPaid - oreGap),
       credit_amount: 0,
       line_description: description,
       dimensions: defaultDimensions,
@@ -1487,6 +1511,10 @@ export function buildInvoiceCashPartialLines(
     if (share === 0) return
     lines.push({ ...line, ...creditNatural(share) })
   })
+  // Last: in a samlingsverifikat the öre row follows the rows that name the
+  // invoice, which is how it is told to be this invoice's (paymentOre,
+  // ledger-carried-sek.ts).
+  if (oreGap !== 0) lines.push({ ...oreRoundingLine(oreGap, 'customer'), dimensions: defaultDimensions })
 
   const recognisedBefore: Record<string, number> = {}
   recognition.forEach((line, i) => {

@@ -25,9 +25,12 @@ export { splitBalanceLines, type ObjectBalanceSplit } from '@/lib/bookkeeping/di
 /**
  * The SIE convention (projekt, dimension 6, accumulates; everything else
  * resets), for the preview, which has no company registry to read. The
- * import reads `dimensions.resets_annually` (lib/bookkeeping/dimension-carry).
+ * import reads `dimensions.resets_annually` (resolveAccumulatingDimensions).
  */
 export { DEFAULT_ACCUMULATING_DIMENSIONS as SIE_DEFAULT_ACCUMULATING_DIMENSIONS } from '@/lib/bookkeeping/dimension-carry'
+
+/** The longest names the registry holds: the DB CHECKs on dimensions.name and dimension_values.name. */
+export const REGISTRY_NAME_MAX = { dimension: 80, value: 120 } as const
 
 /** dimension_values.code DB CHECK: 1-40 chars, none of `"{}`. */
 export function isValidRegistryCode(code: string): boolean {

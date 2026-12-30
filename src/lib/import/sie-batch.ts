@@ -241,11 +241,25 @@ export function sieBatchPreview(
     archivedOnlyAccounts: anyOf(previews.map((p) => p.archivedOnlyAccounts)),
     excludedSystemAccounts: anyOf(previews.map((p) => p.excludedSystemAccounts)),
     class9Years: previews.flatMap((p) => p.class9Years ?? []),
+    voucherMonths: voucherMonthsOfAll(previews),
     voucherSeriesInFile: [...new Set(previews.flatMap((p) => p.voucherSeriesInFile ?? []))].sort(),
     chart: planChartChanges(mappings, chartNumbers),
     chartUsedOnly: unused.size > 0
       ? planChartChanges(mappings.filter((m) => !unused.has(m.sourceAccount)), chartNumbers)
       : undefined,
+  }
+}
+
+/** The files' vouchers with rows in other months, counted as one: the review's answer is given for every file. */
+export function voucherMonthsOfAll(previews: Pick<ImportPreview, 'voucherMonths'>[]): ImportPreview['voucherMonths'] {
+  const files = previews.flatMap((p) => p.voucherMonths ?? [])
+  if (!files.length) return undefined
+  const sum = (key: 'vouchers' | 'movable' | 'split' | 'added' | 'kept' | 'outside') => files.reduce((total, months) => total + months[key], 0)
+  return {
+    vouchers: sum('vouchers'), movable: sum('movable'), split: sum('split'), added: sum('added'), kept: sum('kept'), outside: sum('outside'),
+    keptVouchers: files.flatMap((months) => months.keptVouchers),
+    // One of each file first: the years may come from different programs.
+    examples: [...files.flatMap((months) => months.examples.slice(0, 1)), ...files.flatMap((months) => months.examples.slice(1))].slice(0, 5),
   }
 }
 
@@ -312,6 +326,16 @@ export function sieBatchNextFileRefusal(
  */
 export function sieBatchYearOpenedOff(result: Pick<ImportResult, 'details'>): boolean {
   return (result.details?.openingBalanceDifferences?.length ?? 0) > 0
+}
+
+/**
+ * Whether a finished year's opening balance could not be compared with its
+ * file's (openingBalanceNotComparedNotice): whether it opened off is not
+ * known, so the run stops there too. A result that was not moved would else
+ * be moved with the next year's as one.
+ */
+export function sieBatchYearNotCompared(result: Pick<ImportResult, 'notices'>): boolean {
+  return (result.notices ?? []).some((notice) => notice.code === 'sie_ib_not_compared')
 }
 
 /** Every file's parser warnings, each led by the file it is in. */

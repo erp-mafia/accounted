@@ -77,6 +77,14 @@ export interface KnownPaymentRow {
   amount: number
 }
 
+/** What one group's payments take from the bank on one day. */
+export interface KnownPaymentStep {
+  date: string
+  group: KnownPaymentGroup
+  /** SEK, > 0. */
+  amount: number
+}
+
 export interface LeftAfterKnownPayments {
   /** The last day counted, inclusive. */
   through: string
@@ -88,10 +96,35 @@ export interface LeftAfterKnownPayments {
     reported_on: string | null
     /** The bank's balance is older than the forecast calls fresh (openingState). */
     stale: boolean
+    /** The accounts the banks reported on (cash_accounts ids); none for a booked balance. */
+    account_ids: string[]
   }
   payments: KnownPaymentRow[]
+  /**
+   * The same payments by the day the money leaves, one per group and day, for
+   * the course of the balance; they sum to what `payments` sums to. A supplier
+   * invoice past its due date is owed now, so it leaves today.
+   */
+  steps: KnownPaymentStep[]
   /** The bank balance less every known payment; negative when they are more than the bank holds. */
   left: number
+}
+
+/**
+ * The balance to start from as it is shown, or null when there is none. A
+ * booked balance of exactly nothing is none: no bank reports one and the books
+ * hold nothing on a bank account.
+ */
+export function openingBank(opening: ForecastOpening): LeftAfterKnownPayments['bank'] | null {
+  const state = openingState(opening)
+  if (state === 'unknown' || (state === 'booked' && opening.amount === 0)) return null
+  return {
+    amount: opening.amount,
+    source: state === 'booked' ? 'booked' : 'bank',
+    reported_on: state !== 'booked' && opening.as_of ? todayIsoStockholm(new Date(opening.as_of)) : null,
+    stale: state === 'bank_stale',
+    account_ids: opening.accounts.flatMap((account) => account.cash_account_id ?? []),
+  }
 }
 
 export function leftAfterKnownPayments(input: {
@@ -103,14 +136,15 @@ export function leftAfterKnownPayments(input: {
 }): LeftAfterKnownPayments | null {
   const { window, opening } = input
   if (!input.complete) return null
-  const state = openingState(opening)
-  if (state === 'unknown') return null
-  // A booked balance of exactly nothing: no bank reports one and the books
-  // hold nothing on a bank account, so there is no balance to start from.
-  if (state === 'booked' && opening.amount === 0) return null
+  const bank = openingBank(opening)
+  if (!bank) return null
 
   const rows = new Map<string, KnownPaymentRow>()
+  const steps = new Map<string, KnownPaymentStep>()
   const add = (group: KnownPaymentGroup, date: string, amount: number, period: string | null = null) => {
+    const step = steps.get(`${date}:${group}`) ?? { date, group, amount: 0 }
+    step.amount = roundOre(step.amount + amount)
+    steps.set(`${date}:${group}`, step)
     const counted = COUNTED_GROUPS.has(group)
     const key = counted ? group : `${group}:${date}:${period ?? ''}`
     const row = rows.get(key) ?? { group, date: counted ? null : date, period, count: counted ? 0 : null, amount: 0 }
@@ -127,19 +161,14 @@ export function leftAfterKnownPayments(input: {
     if (invoice.amount > 0) add('supplier_invoices', window.today, invoice.amount)
   }
 
-  const payments = [...rows.values()].sort(
-    (a, b) =>
-      KNOWN_PAYMENT_GROUPS.indexOf(a.group) - KNOWN_PAYMENT_GROUPS.indexOf(b.group) || (a.date ?? '').localeCompare(b.date ?? ''),
-  )
+  const byGroup = (a: { group: KnownPaymentGroup }, b: { group: KnownPaymentGroup }) =>
+    KNOWN_PAYMENT_GROUPS.indexOf(a.group) - KNOWN_PAYMENT_GROUPS.indexOf(b.group)
+  const payments = [...rows.values()].sort((a, b) => byGroup(a, b) || (a.date ?? '').localeCompare(b.date ?? ''))
   return {
     through: window.end,
-    bank: {
-      amount: opening.amount,
-      source: state === 'booked' ? 'booked' : 'bank',
-      reported_on: state !== 'booked' && opening.as_of ? todayIsoStockholm(new Date(opening.as_of)) : null,
-      stale: state === 'bank_stale',
-    },
+    bank,
     payments,
+    steps: [...steps.values()].sort((a, b) => a.date.localeCompare(b.date) || byGroup(a, b)),
     left: roundOre(opening.amount - payments.reduce((sum, p) => sum + p.amount, 0)),
   }
 }

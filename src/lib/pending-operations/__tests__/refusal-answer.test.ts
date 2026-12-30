@@ -19,8 +19,8 @@ describe('commitRefusalAnswer', () => {
   })
 
   it('gives nothing for a refusal that brings none, so the door answers the registry\'s for the code', () => {
-    expect(commitRefusalAnswer({ error: 'Bokföringen är låst för denna period.' })).toEqual({})
-    expect(commitRefusalAnswer({ error: 'Bokföringen är låst för denna period.', data: { journal_entry_id: 'je-1' } })).toEqual({})
+    expect(commitRefusalAnswer({ error: 'Bokföringen är låst för perioden.' })).toEqual({})
+    expect(commitRefusalAnswer({ error: 'Bokföringen är låst för perioden.', data: { journal_entry_id: 'je-1' } })).toEqual({})
   })
 
   it('never gives the English without its Swedish, or a Swedish error without its English', () => {

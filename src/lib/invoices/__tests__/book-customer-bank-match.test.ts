@@ -440,6 +440,38 @@ describe('bookCustomerBankMatch: a match nobody confirmed (crm#2226)', () => {
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('is left for a person when the duplicate check cannot be read; a person\'s own match books', async () => {
+    mockDetect.mockRejectedValue(new Error('statement timeout'))
+
+    expect(await book(world().supabase, { unattended })).toMatchObject({
+      ok: false,
+      code: 'BANK_ROW_READ_FAILED',
+      details: { read: 'duplicate_check' },
+    })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+
+    expect(await book(world().supabase)).toMatchObject({
+      ok: true,
+      journalEntryId: PAYMENT_JE,
+      saleWarnings: [{ code: 'DUPLICATE_CHECK_FAILED' }],
+    })
+  })
+
+  it('leaves an invoice without a rate, valued by its verifikat alone, to a person', async () => {
+    const foreign = {
+      row: { amount: 1000, currency: 'EUR', exchange_rate: 11.5, amount_sek: 11500 },
+      invoice: { currency: 'EUR', exchange_rate: null, total: 1000, remaining_amount: 1000, journal_entry_id: 'je-sale' },
+    }
+    const byRule = world(foreign)
+    byRule.setTable('rpc:document_carried_sek', { data: { ok: true, sek: 11300 } })
+    expect(await book(byRule.supabase, { unattended })).toMatchObject({ ok: false, code: 'MATCH_INVOICE_BOOKING_RATE_MISSING' })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+
+    const byPerson = world(foreign)
+    byPerson.setTable('rpc:document_carried_sek', { data: { ok: true, sek: 11300 } })
+    expect((await book(byPerson.supabase)).ok).toBe(true)
+  })
+
   it('keeps every refusal a person\'s match has: an excess of a krona or more is not booked', async () => {
     const { supabase } = world({ row: { amount: 1600 } })
 

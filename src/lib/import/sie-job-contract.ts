@@ -24,7 +24,12 @@ export const SIE_LIMITS = Object.freeze({
   voucherBytes: 8 * 1024 * 1024,
 })
 
-/** The source ordinals of the two entries a job writes after the file's vouchers. */
+/**
+ * The source ordinals of the two entries a job writes after the file's
+ * vouchers. A year that carries last year's balance forward has no IB entry,
+ * and its slot holds the booked difference from the file's #IB instead
+ * (source type 'import', sie-opening-difference.ts).
+ */
 export interface SIEFinalOrdinals { openingBalance: number; adjustment: number }
 
 const LEGACY_FINAL_ORDINALS: SIEFinalOrdinals = Object.freeze({ openingBalance: 50_000, adjustment: 50_001 })
@@ -89,6 +94,13 @@ export interface SIEPreparedEntry {
    * places the voucher, it is not its content.
    */
   numberGap?: { count: number; explanation: string }
+  /**
+   * The first part of a voucher booked by its rows' months
+   * (sie-voucher-months.ts): a hash of what the other parts hold. Inside
+   * source_content_hash, so that an append finds the voucher changed whichever
+   * part the change is in.
+   */
+  otherParts?: string
   lines: SIEPreparedLine[]
   corrections?: {
     struck: unknown[]

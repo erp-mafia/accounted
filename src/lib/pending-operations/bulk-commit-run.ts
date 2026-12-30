@@ -10,6 +10,10 @@
  * a proposal the server finished is done, one it is still committing is
  * running, one it never reached still waits.
  *
+ * A request answers only when it is done with every proposal it started,
+ * minutes later for a large batch. While it runs, the stored status of its
+ * proposals is read every few seconds, so the count follows them one by one.
+ *
  * Client-safe: no server imports. The page passes the request and the lookup.
  */
 import type { PendingOperationStatus } from '@/types'
@@ -53,9 +57,45 @@ export interface RunBulkCommitOptions {
   send: (ids: string[]) => Promise<BulkCommitSendResult>
   /** The stored status per id, or null when it could not be read. */
   readStatuses: (ids: string[]) => Promise<ReadonlyMap<string, PendingOperationStatus> | null>
-  /** Proposals with an outcome so far, after each request. */
+  /** Proposals with an outcome so far: while a request runs and after it. Only ever called with a higher count. */
   onProgress?: (done: number, total: number) => void
   chunkSize?: number
+}
+
+/** The pause between two reads of a running request's proposals. */
+export const PROGRESS_READ_MS = 3_000
+
+/**
+ * Tells how many proposals of a running request the server is done with, from
+ * their stored status. One read at a time, the next a pause after the last
+ * answered. A failed read is skipped: the request's own answer is what the
+ * run goes by, this only counts. Returns what stops it; a read still under
+ * way then tells nothing.
+ */
+function watchRound(
+  round: string[],
+  readStatuses: RunBulkCommitOptions['readStatuses'],
+  onSettled: (count: number) => void,
+): () => void {
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout>
+  const readAfterPause = () => {
+    timer = setTimeout(async () => {
+      const stored = await readStatuses(round).catch(() => null) // a failed read: the count stands until the next one
+      if (stopped) return
+      const settled = round.filter((id) => {
+        const status = stored?.get(id)
+        return status !== undefined && status !== 'pending' && status !== 'committing'
+      })
+      onSettled(settled.length)
+      readAfterPause()
+    }, PROGRESS_READ_MS)
+  }
+  readAfterPause()
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+  }
 }
 
 /**
@@ -94,13 +134,20 @@ export async function runBulkCommit({
 }: RunBulkCommitOptions): Promise<BulkCommitItemResult[]> {
   const outcomes = new Map<string, BulkCommitItemResult>()
   const queue = [...ids]
+  let told = 0
+  const tell = (done: number) => {
+    if (done <= told) return
+    told = done
+    onProgress?.(done, ids.length)
+  }
   const stopWith = (rest: readonly string[]) => {
     for (const id of rest) if (!outcomes.has(id)) outcomes.set(id, { id, status: 'not_started' })
   }
 
   while (queue.length > 0) {
     const round = queue.splice(0, chunkSize)
-    const answer = await send(round)
+    const stopWatching = watchRound(round, readStatuses, (settled) => tell(outcomes.size + settled))
+    const answer = await send(round).finally(stopWatching)
 
     if (!answer.ok) {
       const stored = answer.refused ? null : await readStatuses(round).catch(() => null) // a failed lookup: each proposal 'unconfirmed', never 'failed'
@@ -135,7 +182,7 @@ export async function runBulkCommit({
     }
     // The held proposals go first in the next request: commit order stays.
     queue.unshift(...held)
-    onProgress?.(outcomes.size, ids.length)
+    tell(outcomes.size)
   }
 
   return ids.map((id) => outcomes.get(id) ?? { id, status: 'not_started' })

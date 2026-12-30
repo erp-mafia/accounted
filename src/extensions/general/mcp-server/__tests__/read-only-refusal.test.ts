@@ -126,7 +126,7 @@ describe('a write refused to a viewer', () => {
       message_en: 'You only have read access in this company.',
       details: { code: 'ROLE_READ_ONLY' },
     })
-    expect(getErrorMessage(body, { statusCode: 403 })).toBe('Du har endast läsbehörighet i detta företag.')
+    expect(getErrorMessage(body, { statusCode: 403 })).toBe('Du har bara läsbehörighet i det här företaget.')
     expect(getErrorMessage(body, { statusCode: 403, locale: 'en' })).toBe('You only have read access in this company.')
   })
 
@@ -135,7 +135,7 @@ describe('a write refused to a viewer', () => {
     expect(status).toBe(403)
     expect(error).toMatchObject({
       code: 'FORBIDDEN',
-      message: 'Du har endast läsbehörighet i detta företag.',
+      message: 'Du har bara läsbehörighet i det här företaget.',
       details: { code: 'ROLE_READ_ONLY' },
     })
   })

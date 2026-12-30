@@ -21,8 +21,11 @@
  *     after, skipped on Korrigera lönekörning's own stornos
  *     (salaryRunCorrection);
  *   - expense_claim: assertExpenseClaimVerifikatReversible before, skipped
- *     on the storno of Ta bort on the claim (expenseClaimRemoval), and
- *     reopenSupplierInvoicesPaidByClaimVerifikat after the storno.
+ *     on the storno of Ta bort on the claim (expenseClaimRemoval), which asks
+ *     assertRemovedClaimIsUnpaid instead, and
+ *     reopenSupplierInvoicesPaidByClaimVerifikat after the storno;
+ *   - expense_payout: reopenExpenseClaimsAfterPayoutReversal after the
+ *     storno, with the verifikat that names the payout.
  * Every after-hook runs after the CAS to 'reversed', the bank-line release,
  * the IB unlink and the depreciation release, and before the emits. Nothing
  * catches a hook's throw: it propagates, the storno stands and the emits are
@@ -32,7 +35,7 @@
  * correction generation, before anything else) and runs, for that
  * verifikat's source type, only the hooks marked followsCorrection, with the
  * correction's own id: the payment, supplier invoice registration, customer
- * invoice and expense claim hooks. Every other hook and the engine's own
+ * invoice, expense claim and expense payout hooks. Every other hook and the engine's own
  * source-typed releases (the IB link, the depreciation row, the tax account
  * row) stay off for a correction.
  *
@@ -67,7 +70,9 @@ const h = vi.hoisted(() => {
     assertSalaryRunVerifikatReversible: hook('assertSalaryRunVerifikatReversible'),
     assertCorrectedSalaryRunVerifikatReversible: hook('assertCorrectedSalaryRunVerifikatReversible'),
     assertExpenseClaimVerifikatReversible: hook('assertExpenseClaimVerifikatReversible'),
+    assertRemovedClaimIsUnpaid: hook('assertRemovedClaimIsUnpaid'),
     reopenSupplierInvoicesPaidByClaimVerifikat: hook('reopenSupplierInvoicesPaidByClaimVerifikat'),
+    reopenExpenseClaimsAfterPayoutReversal: hook('reopenExpenseClaimsAfterPayoutReversal'),
     emit: vi.fn(async (event: { type: string }) => {
       trace.push(`emit ${event.type}`)
       return []
@@ -108,7 +113,11 @@ vi.mock('@/lib/salary/run-verifikat-reversal', () => ({
 }))
 vi.mock('@/lib/expenses/claim-verifikat-reversal', () => ({
   assertExpenseClaimVerifikatReversible: h.assertExpenseClaimVerifikatReversible,
+  assertRemovedClaimIsUnpaid: h.assertRemovedClaimIsUnpaid,
   reopenSupplierInvoicesPaidByClaimVerifikat: h.reopenSupplierInvoicesPaidByClaimVerifikat,
+}))
+vi.mock('@/lib/expenses/payout-reversal', () => ({
+  reopenExpenseClaimsAfterPayoutReversal: h.reopenExpenseClaimsAfterPayoutReversal,
 }))
 
 import { reverseEntry } from '../engine'
@@ -168,6 +177,7 @@ const HOOK_FUNCTIONS = [
   'assertCorrectedSalaryRunVerifikatReversible',
   'assertExpenseClaimVerifikatReversible',
   'reopenSupplierInvoicesPaidByClaimVerifikat',
+  'reopenExpenseClaimsAfterPayoutReversal',
 ] as const
 
 /** The before-hooks among HOOK_FUNCTIONS: each refuses before anything is written. */
@@ -391,6 +401,7 @@ describe('reverseEntry: reversal hooks per source type (characterisation)', () =
     const removed = await runReverse('expense_claim', {}, { expenseClaimRemoval: true })
     expect(removed.error).toBeUndefined()
     expect(h.assertExpenseClaimVerifikatReversible).not.toHaveBeenCalled()
+    expect(h.assertRemovedClaimIsUnpaid).toHaveBeenCalledOnce()
     expect(removed.trace).toContain('rpc commit_journal_entry')
 
     // The other storno options leave the check in place.
@@ -406,6 +417,7 @@ describe('reverseEntry: reversal hooks per source type (characterisation)', () =
     ['rot_rut_reclassification', 'syncMigratedDeductionAfterReversal'],
     ['supplier_invoice_registered', 'releaseSupplierInvoiceRegistrationAfterReversal'],
     ['expense_claim', 'reopenSupplierInvoicesPaidByClaimVerifikat'],
+    ['expense_payout', 'reopenExpenseClaimsAfterPayoutReversal'],
   ] as const)(
     'propagates a throw from the %s after-hook: the storno stands and the emits are skipped',
     async (sourceType, fn) => {
@@ -449,7 +461,7 @@ describe('reverseEntry: the storno of a correction runs the rules of the verifik
     const { trace } = await runReverseCorrection('supplier_invoice_registered')
     expect(trace.slice(0, 4)).toEqual([
       'read journal_entries (*, lines:journal_entry_lines(*))',
-      'read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)',
+      'read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)',
       'read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)',
       'assertSupplierInvoiceRegistrationReversible(<client>, "company-1", "entry-1")',
     ])
@@ -489,6 +501,8 @@ describe('reverseEntry: the storno of a correction runs the rules of the verifik
       // reads it by that verifikat.
       salary_payment: ['assertCorrectedSalaryRunVerifikatReversible'],
       expense_claim: ['assertExpenseClaimVerifikatReversible', 'reopenSupplierInvoicesPaidByClaimVerifikat'],
+      // The payout stays on the verifikat the correction corrects too.
+      expense_payout: ['reopenExpenseClaimsAfterPayoutReversal'],
     })
   })
 
@@ -518,6 +532,7 @@ describe('reverseEntry: the storno of a correction runs the rules of the verifik
     const removed = await runReverseCorrection('expense_claim', { expenseClaimRemoval: true })
     expect(removed.error).toBeUndefined()
     expect(h.assertExpenseClaimVerifikatReversible).not.toHaveBeenCalled()
+    expect(h.assertRemovedClaimIsUnpaid).toHaveBeenCalledOnce()
     expect(removed.trace).toContain('rpc commit_journal_entry')
   })
 

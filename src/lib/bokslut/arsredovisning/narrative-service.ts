@@ -21,6 +21,7 @@ import type { DisclosureAnswers } from './disclosures/types'
 import type { EquityMovementKind } from './equity-kinds'
 import { normalizeFixedAssetNoteRows, type FixedAssetNoteRows } from './k2-fixed-asset-note'
 import type { PreviousYearEquityMovements } from './balance-file-equity'
+import type { StatedOverviewYears } from './stated-overview-year'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 
 /** The user's classification of equity verifikat, by journal entry id. */
@@ -40,10 +41,10 @@ export interface NarrativeOverrides {
    *  än fem år." rendered in the note. */
   long_term_debt_over_five_years: number | null
   /** ÅRL 5:14 §: ställda säkerheter (panter, företagsinteckningar). Null
-   *  → "Inga." */
+   *  → no K2 note, "Inga." in K3 */
   securities_pledged: string | null
   /** ÅRL 5:15 §: eventualförpliktelser (borgensåtaganden, garantier).
-   *  Null → "Inga." */
+   *  Null → no K2 note, "Inga." in K3 */
   contingent_liabilities: string | null
   /** BFNAR 2016:10 kap. 19 / BFNAR 2012:1 kap. 8: moderföretagets namn.
    *  Note is emitted only when this is set; org_number and city are
@@ -101,6 +102,9 @@ export interface NarrativeOverrides {
   /** K2: the comparison figures stated in place of the books', by K2
    *  concept, whole kronor as printed (comparison-figures.ts). */
   comparison_figures: Record<string, number>
+  /** The years of the flerårsöversikt that are not in the books, as the
+   *  person states them, by each year's last day (flerarsoversikt-years.ts). */
+  flerarsoversikt_years: StatedOverviewYears
 }
 
 /**
@@ -155,6 +159,8 @@ export interface NarrativeRow {
   previous_year_equity_movements?: PreviousYearEquityMovements
   /** Absent until the column's migration has run (NEWER_COLUMNS). */
   comparison_figures?: Record<string, number>
+  /** Absent until the column's migration has run (NEWER_COLUMNS). */
+  flerarsoversikt_years?: StatedOverviewYears
   updated_at: string
 }
 
@@ -189,6 +195,8 @@ const NEWER_COLUMNS: Array<{ column: string; needs: (payload: Record<string, unk
   { column: 'previous_year_equity_movements', needs: (payload) => 'previous_year_equity_movements' in payload },
   // A save that names the stated comparison figures needs the column, as above.
   { column: 'comparison_figures', needs: (payload) => 'comparison_figures' in payload },
+  // A save that names the stated years of the flerårsöversikt needs the column, as above.
+  { column: 'flerarsoversikt_years', needs: (payload) => 'flerarsoversikt_years' in payload },
 ]
 
 const newerColumns = (count: number): string[] => NEWER_COLUMNS.slice(0, count).map((newer) => newer.column)

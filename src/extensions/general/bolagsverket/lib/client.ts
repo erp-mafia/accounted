@@ -20,6 +20,7 @@
 import { request as httpsRequest, type RequestOptions } from 'node:https'
 import { URL } from 'node:url'
 import type { ZodType } from 'zod'
+import { createLogger } from '@/lib/logger'
 import {
   InlamningSvarSchema,
   InlamningTokenSvarSchema,
@@ -140,6 +141,16 @@ interface HttpResponse {
   body: string
 }
 
+/**
+ * Whether this is the page Bolagsverket's web firewall answers with in place
+ * of the service: HTML titled "Request Rejected" with a support ID, sent as
+ * HTTP 200. It comes and goes for the same request, so it says nothing about
+ * what was sent. The support ID is what Bolagsverket needs to look it up.
+ */
+export function isFirewallRejection(body: string): boolean {
+  return /<title>\s*Request Rejected\s*<\/title>/i.test(body) || /<html[\s\S]*\bsupport ID is\b/i.test(body)
+}
+
 function rawRequest(
   config: BolagsverketClientConfig,
   method: 'GET' | 'POST' | 'DELETE',
@@ -155,6 +166,8 @@ function rawRequest(
       path: parsed.pathname + parsed.search,
       headers: {
         Accept: 'application/json',
+        // Names the client to Bolagsverket's web firewall and its logs.
+        'User-Agent': 'Accounted',
         ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
       },
       timeout: config.timeoutMs ?? 30_000,
@@ -290,7 +303,19 @@ interface RequestJsonOptions {
   schema?: ZodType<unknown>
   /** Human-readable endpoint name for error messages. */
   endpoint?: string
+  /**
+   * The call may be sent again when the firewall answered it: it reads, checks
+   * or hands out a token, or leaves the same result sent twice. Every GET is;
+   * a POST says so. Never the upload (lamnaIn): a firewall can also stop the
+   * answer to a request that went through, so the document may have arrived.
+   */
+  repeatable?: boolean
 }
+
+const log = createLogger('ext:bolagsverket')
+
+/** Before a call the firewall stopped is sent once more. */
+const FIREWALL_RETRY_DELAY_MS = 1_000
 
 async function requestJson<T>(
   config: BolagsverketClientConfig,
@@ -304,6 +329,25 @@ async function requestJson<T>(
   if (method === 'GET' && (res.status === 503 || res.status === 504)) {
     await new Promise((resolve) => setTimeout(resolve, 300))
     res = await rawRequest(config, method, url, jsonBody)
+  }
+  const repeatable = options.repeatable ?? method === 'GET'
+  if (repeatable && isFirewallRejection(res.body)) {
+    // Its support ID is what Bolagsverket finds the call by, and a second try
+    // that goes through leaves no other trace of it.
+    log.warn("Bolagsverket's firewall stopped a call: sending it once more", {
+      endpoint: options.endpoint,
+      upstreamBody: res.body.slice(0, 500),
+    })
+    await new Promise((resolve) => setTimeout(resolve, FIREWALL_RETRY_DELAY_MS))
+    res = await rawRequest(config, method, url, jsonBody)
+  }
+  if (isFirewallRejection(res.body)) {
+    // Kept on the submission row when it answered the upload, where trying
+    // again is not the advice.
+    const message = repeatable
+      ? 'Bolagsverkets brandvägg stoppade anropet. Vänta en stund och försök igen.'
+      : 'Bolagsverkets brandvägg svarade i stället för tjänsten.'
+    throw new BolagsverketApiError(message, res.status, res.body.slice(0, 500))
   }
   if (res.status < 200 || res.status >= 300) throw mapError(res.status, res.body)
   if (res.body.trim().length === 0) return undefined as T
@@ -357,6 +401,7 @@ export class BolagsverketClient {
     return requestJson(this.config, 'POST', this.url('hamta-arsredovisningsinformation/v1.1', '/skapa-inlamningtoken/'), { pnr, orgnr }, {
       schema: InlamningTokenSvarSchema,
       endpoint: 'skapa-inlamningtoken (kontrollsumma)',
+      repeatable: true,
     })
   }
 
@@ -364,6 +409,7 @@ export class BolagsverketClient {
     return requestJson(this.config, 'POST', this.url('hamta-arsredovisningsinformation/v1.1', `/skapa-kontrollsumma/${encodeURIComponent(token)}`), { fil: fileBase64 }, {
       schema: KontrollsummaSvarSchema,
       endpoint: 'skapa-kontrollsumma',
+      repeatable: true,
     })
   }
 
@@ -373,6 +419,7 @@ export class BolagsverketClient {
     return requestJson(this.config, 'POST', this.url('lamna-in-arsredovisning/v2.1', '/skapa-inlamningtoken/'), { pnr, orgnr }, {
       schema: InlamningTokenSvarSchema,
       endpoint: 'skapa-inlamningtoken',
+      repeatable: true,
     })
   }
 
@@ -382,6 +429,7 @@ export class BolagsverketClient {
     }, {
       schema: KontrolleraSvarSchema,
       endpoint: 'kontrollera',
+      repeatable: true,
     })
   }
 
@@ -419,7 +467,7 @@ export class BolagsverketClient {
     try {
       await requestJson(this.config, 'POST', this.url('hantera-arsredovisningsprenumerationer/v2.0', '/handelseprenumeration/'), {
         prenumerationer: [{ url, orgnr, authKey }],
-      })
+      }, { repeatable: true })
     } catch (err) {
       if (!(err instanceof BolagsverketApiError)) throw err
       // The answer is logged (bolagsverketErrorDetail): should it echo the
@@ -439,6 +487,6 @@ export class BolagsverketClient {
     fromtidpunkt?: string
     tomtidpunkt?: string
   }): Promise<HamtaHandelserSvar> {
-    return requestJson(this.config, 'POST', this.url('hamta-arsredovisningshandelser/v2.0', '/handelser/'), body)
+    return requestJson(this.config, 'POST', this.url('hamta-arsredovisningshandelser/v2.0', '/handelser/'), body, { repeatable: true })
   }
 }

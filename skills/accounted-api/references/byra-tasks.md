@@ -1283,7 +1283,6 @@ Request body:
 Example request:
 ```json
 {
-  "rule_id": "5b2d7c1e-3f0a-4e7b-9c5d-1a2b3c4d5e6f",
   "cadence": "weekly",
   "weekday": 3
 }
@@ -1428,7 +1427,6 @@ Request body:
 Example request:
 ```json
 {
-  "rule_id": "5b2d7c1e-3f0a-4e7b-9c5d-1a2b3c4d5e6f",
   "date": "2026-12-03",
   "is_completed": true
 }

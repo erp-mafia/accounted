@@ -24,7 +24,7 @@
  * register's own flow keeps it in step, and the generic rättelse is refused
  * only while that flow can make the correction:
  *
- *   - Korrigera ingående balanser (lib/import/opening-balance/service.ts and
+ *   - Rätta ingående balanser (lib/import/opening-balance/service.ts and
  *     the correct-inline route): refused in a closed or locked year, when the
  *     year's first day is on or before the company lock date, and once a
  *     year_end verifikat (a bokslut) is posted in the year;
@@ -106,7 +106,7 @@ export async function assertNoOwnCorrectionFlow(
   }
 }
 
-/** The verifikat the year names as its opening balance, while Korrigera ingående balanser can correct it. */
+/** The verifikat the year names as its opening balance, while Rätta ingående balanser can correct it. */
 async function refuseOpeningBalance(
   supabase: SupabaseClient,
   companyId: string,
@@ -122,10 +122,10 @@ async function refuseOpeningBalance(
   if (error) throw new BookkeepingDatabaseError(LOAD, error.message, error.code)
   const year = data as { id: string; period_start: string; opening_balances_set: boolean | null } | null
   // No year names it (an IB booked without the pointer, or one replaced):
-  // Korrigera ingående balanser corrects the IB the year names, not this one.
+  // Rätta ingående balanser corrects the IB the year names, not this one.
   if (!year?.opening_balances_set) return
 
-  // A bokslut posted in the year: Korrigera ingående balanser refuses until it is reversed.
+  // A bokslut posted in the year: Rätta ingående balanser refuses until it is reversed.
   const { count, error: closingError } = await supabase
     .from('journal_entries')
     .select('id', { count: 'exact', head: true })

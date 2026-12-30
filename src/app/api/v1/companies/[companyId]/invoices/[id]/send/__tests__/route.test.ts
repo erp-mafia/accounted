@@ -154,10 +154,17 @@ vi.mock('@/lib/sandbox/guard', () => ({
 // Every plan emails; the month's free emails are their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
 vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
+// No rate to be had unless a test gives one: a foreign draft keeps the one it holds.
+const mockFetchExchangeRate = vi.fn()
+vi.mock('@/lib/currency/riksbanken', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/riksbanken')>()),
+  fetchExchangeRate: (...args: unknown[]) => mockFetchExchangeRate(...args),
+}))
 import { InvoicePDF } from '@/lib/invoices/pdf-template'
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { ensureInvoiceNumber as mockedEnsureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
+import { checkRecipientDomain } from '@/lib/email/recipient-domain'
 import { POST as sendInvoice } from '../route'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 
@@ -198,6 +205,7 @@ function detailParams(companyId: string, id: string) {
 
 const DRAFT_INVOICE = {
   id: INVOICE_ID,
+  invoice_design_id: null,
   invoice_number: null,
   customer_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
   invoice_date: '2026-05-12',
@@ -533,6 +541,41 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send', () => {
         ],
       }),
     )
+  })
+
+  describe('a recipient domain that takes no mail', () => {
+    async function send(query = '') {
+      mockServiceClient.mockReturnValue(
+        createTableMockSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          invoices: [{ data: DRAFT_INVOICE, error: null }, { data: { invoice_number: '2026-0042' }, error: null }],
+          company_settings: { data: { ...COMPANY_SETTINGS, invoice_email_bcc_addresses: ['arkiv@hidden.se'] }, error: null },
+        }).supabase,
+      )
+      const res = await sendInvoice(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/send${query}`),
+        detailParams(COMPANY_ID, INVOICE_ID),
+      )
+      expect(res.status).toBe(200)
+      return (await res.json()).data
+    }
+
+    it('is a warning in the answer and in the dry run, the invoice sent, and a blind copy is not named', async () => {
+      vi.mocked(checkRecipientDomain).mockImplementation(async (domain) => ({ domain, status: domain === 'test-ab.example' ? 'ok' : 'no_mail' }))
+      const warning = { code: 'RECIPIENT_DOMAIN_NO_MAIL', message: expect.stringMatching(/^the domain acme\.test .*the invoice would not arrive/) }
+
+      expect((await send('?dry_run=true')).preview.warnings).toEqual([warning])
+      expect(mockSendEmail).not.toHaveBeenCalled()
+      expect(await send()).toMatchObject({ status: 'sent', warnings: [warning] })
+      expect(mockSendEmail).toHaveBeenCalledTimes(1)
+    })
+
+    it('never holds the send up: a lookup without an answer adds nothing', async () => {
+      vi.mocked(checkRecipientDomain).mockImplementation(() => new Promise(() => {}))
+
+      expect(await send()).not.toHaveProperty('warnings')
+      expect(mockSendEmail).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('attaches attachment_document_ids and emails them after the PDF (crm#1269)', async () => {
@@ -1054,6 +1097,50 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send', () => {
     expect(mock.payloads('invoices', 'update')).toEqual([{ status: 'sent' }, { status: 'draft' }])
   })
 
+  describe('a foreign draft saved without a rate', () => {
+    const atItsRate = { exchange_rate: 11.2465, exchange_rate_date: '2026-12-21', subtotal_sek: 112465, vat_amount_sek: 28116.25, total_sek: 140581.25 }
+    const tables = () =>
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        invoices: { data: { ...DRAFT_INVOICE, invoice_number: '2026-0042', currency: 'EUR', invoice_date: '2026-12-21', delivery_date: null }, error: null },
+        company_settings: { data: { ...COMPANY_SETTINGS, invoice_payment_accounts: { EUR: { iban: 'SE4550000000058398257466', bic: 'ESSESESS' } } }, error: null },
+      })
+
+    beforeEach(() => {
+      mockFetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 11.2465, date: '2026-12-21' })
+    })
+
+    it('is sent and booked at the one read now', async () => {
+      const db = tables()
+      mockServiceClient.mockReturnValue(db.supabase)
+
+      const res = await sendInvoice(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/send`),
+        detailParams(COMPANY_ID, INVOICE_ID),
+      )
+
+      expect(res.status).toBe(200)
+      expect(db.payloads('invoices', 'update')[0]).toEqual(atItsRate)
+      const { createInvoiceJournalEntry } = await import('@/lib/bookkeeping/invoice-entries')
+      expect(vi.mocked(createInvoiceJournalEntry).mock.calls[0]![3]).toMatchObject(atItsRate)
+      expect(vi.mocked(InvoicePDF).mock.calls.at(-1)![0].invoice).toMatchObject(atItsRate)
+    })
+
+    it('shows that rate in a dry run, which stores nothing', async () => {
+      const db = tables()
+      mockServiceClient.mockReturnValue(db.supabase)
+
+      const res = await sendInvoice(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/send?dry_run=true`),
+        detailParams(COMPANY_ID, INVOICE_ID),
+      )
+
+      expect(res.status).toBe(200)
+      expect((await res.json()).data.preview).toMatchObject(atItsRate)
+      expect(db.payloads('invoices', 'update')).toEqual([])
+    })
+  })
+
   it('dry-run validates the pipeline without sending email or allocating a number', async () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
@@ -1085,10 +1172,16 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send', () => {
   })
 
   it('dry-run leaves out what is read for the PDF and the issue step only', async () => {
+    const forThePdfOnly = {
+      deduction_personnummer_encrypted: 'ciphertext',
+      autogiro_payer_number: '556677',
+      delivery_address: { address_line1: 'Hamngatan 2' },
+      is_late_interest_invoice: false,
+    }
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        invoices: { data: { ...DRAFT_INVOICE, deduction_personnummer_encrypted: 'ciphertext', autogiro_payer_number: '556677' }, error: null },
+        invoices: { data: { ...DRAFT_INVOICE, ...forThePdfOnly }, error: null },
         company_settings: { data: COMPANY_SETTINGS, error: null },
       }).supabase,
     )
@@ -1101,8 +1194,7 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send', () => {
     expect(res.status).toBe(200)
     const { preview } = (await res.json()).data
     expect(preview).toMatchObject({ id: INVOICE_ID, total: DRAFT_INVOICE.total })
-    expect(preview).not.toHaveProperty('deduction_personnummer_encrypted')
-    expect(preview).not.toHaveProperty('autogiro_payer_number')
+    for (const column of Object.keys(forThePdfOnly)) expect(preview).not.toHaveProperty(column)
   })
 
   it('rejects credit notes (credited_invoice_id set) with VALIDATION_ERROR', async () => {

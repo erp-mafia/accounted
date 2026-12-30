@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { DimensionValidationError, MandatoryDimensionMissingError } from './dimension-errors'
-import { isCashAccountBusy } from './cash-account-busy'
 import { conflictCode, getErrorEntry } from '@/lib/errors/structured-errors'
 import { databaseRefusal, type DatabaseRefusalCode } from '@/lib/errors/database-refusal'
 
@@ -49,6 +48,8 @@ export const INVALID_MAPPING_RESULT = 'INVALID_MAPPING_RESULT' as const
 export const TX_MISSING_SEK_VALUE = 'TX_MISSING_SEK_VALUE' as const
 export const TX_LINES_NOT_BALANCED = 'TX_LINES_NOT_BALANCED' as const
 export const BOOKKEEPING_DATABASE_ERROR = 'BOOKKEEPING_DATABASE_ERROR' as const
+/** A verifikat is posted, and something after it failed. */
+export const VOUCHER_POSTED_THEN_FAILED = 'VOUCHER_POSTED_THEN_FAILED' as const
 /** guard_bank_booking_context's refusal of a bank row's verifikat that does not name its row (23514). */
 export const BANK_BOOKING_CONTEXT_REQUIRED = 'BANK_BOOKING_CONTEXT_REQUIRED' as const
 export const MEANINGLESS_CORRECTION = 'MEANINGLESS_CORRECTION' as const
@@ -78,6 +79,7 @@ export const FX_MONTHLY_REVALUATION_POSTED_IN_PAIR = 'FX_MONTHLY_REVALUATION_POS
 export const FX_MONTHLY_REVALUATION_CORRECTION_REFUSED = 'FX_MONTHLY_REVALUATION_CORRECTION_REFUSED' as const
 export const FX_MONTHLY_REVALUATION_STORNO_REFUSED = 'FX_MONTHLY_REVALUATION_STORNO_REFUSED' as const
 export const FX_MONTHLY_REVALUATION_HALF_STANDS = 'FX_MONTHLY_REVALUATION_HALF_STANDS' as const
+export const FX_REVALUATION_DAY_NOT_OVER = 'FX_REVALUATION_DAY_NOT_OVER' as const
 export const BOOKING_REVIEW_LIMIT = 'BOOKING_REVIEW_LIMIT' as const
 
 // ============================================================================
@@ -1052,7 +1054,7 @@ export class CutoffCarryCorrectionRefusedError extends Error {
 
 /**
  * A rättelse (storno plus a corrected verifikat) of the verifikat the year's
- * opening balance pointer names, while Korrigera ingående balanser can
+ * opening balance pointer names, while Rätta ingående balanser can
  * correct it: the pointer does not follow a rättelse, so the year would read
  * the struck verifikat (lib/core/bookkeeping/own-correction-flow.ts).
  */
@@ -1383,6 +1385,34 @@ export function monthlyRevaluationHalfStandsDetails(err: MonthlyRevaluationHalfS
 }
 
 /**
+ * A currency revaluation asked for before the day it values is over in
+ * Sweden (assertRevaluationDayOver, lib/bookkeeping/currency-revaluation.ts).
+ * Its rate can be out already: 31 December is never a bank day, so it takes
+ * the rate published on 30 December, while the payments and invoices of the
+ * days left still change what is valued. Refused before any write; both
+ * sentences name the first day it can be run.
+ */
+export class RevaluationDayNotOverError extends Error {
+  readonly code = FX_REVALUATION_DAY_NOT_OVER
+  readonly messageEn: string
+  constructor(
+    public readonly closingDate: string,
+    public readonly firstDay: string,
+  ) {
+    super(
+      `Valutaomvärderingen per ${closingDate} kan bokföras från och med ${firstDay}. Till dess kan betalningar och fakturor ändra det som omvärderas. Ingenting har bokförts.`,
+    )
+    this.messageEn = `The currency revaluation as of ${closingDate} can be booked from ${firstDay}. Until then payments and invoices can change what is revalued. Nothing was booked.`
+    this.name = 'RevaluationDayNotOverError'
+  }
+}
+
+/** The details a RevaluationDayNotOverError answers with, in every envelope. */
+export function revaluationDayNotOverDetails(err: RevaluationDayNotOverError) {
+  return { closing_date: err.closingDate, first_day: err.firstDay }
+}
+
+/**
  * A booking a booking review rule matches (booking_review_rules, accounted#130
  * step 2) that was about to be posted without a person's review: by a key,
  * an agent, a grant, cron, a bulk path or a one click. commit_journal_entry
@@ -1449,6 +1479,8 @@ export type BookkeepingOperation =
   | 'fetch_accrual_installment_entry'
   | 'commit_accrual_dissolution'
   | 'fetch_accrual_dissolution_entry'
+  | 'commit_supplier_credit_setoff'
+  | 'fetch_supplier_credit_setoff_entry'
   | 'commit_deferred_tax'
   | 'fetch_deferred_tax_entry'
   | 'commit_contract_revenue'
@@ -1497,6 +1529,9 @@ export type BookkeepingOperation =
   // link to the draft could not be written, so nothing was posted.
   | 'record_business_event'
   | 'link_business_event'
+  // The adjustment of a vacation year close, stored on its closure once it is
+  // posted (lib/salary/semesterberedning.ts).
+  | 'link_vacation_year_closure'
   // Reads before a write whose failure is not "not found" (engine.ts): the
   // open period for a date, the period an entry names, the draft an edit
   // loads and the verifikat a storno reverses.
@@ -1509,12 +1544,17 @@ export class BookkeepingDatabaseError extends Error {
   readonly code:
     | typeof BOOKKEEPING_DATABASE_ERROR
     | typeof BANK_BOOKING_CONTEXT_REQUIRED
+    | typeof VOUCHER_POSTED_THEN_FAILED
     | ReturnType<typeof conflictCode>
     | DatabaseRefusalCode
   constructor(
     public readonly operation: BookkeepingOperation,
     public readonly cause: string | undefined,
     public readonly pgCode?: string,
+    /** The verifikat that is posted all the same: what failed came after it. */
+    public readonly postedEntryId?: string,
+    /** Its voucher ("A7"), when it is known: the answer's sentence names it. */
+    public readonly postedVoucher?: string,
   ) {
     super(cause ? `Database operation "${operation}" failed: ${cause}` : `Database operation "${operation}" failed`)
     this.name = 'BookkeepingDatabaseError'
@@ -1525,9 +1565,11 @@ export class BookkeepingDatabaseError extends Error {
     // Försök igen." sent a person round that loop (2026-11-16). And so does a
     // write behind a period lock, a closed year or the lock date: the lock
     // holds, so it is PERIOD_LOCKED, not a retryable 500 (2026-11-22).
+    // A verifikat that is posted is never one that "kunde inte sparas".
     const refusal = cause ? databaseRefusal(cause) : null
-    this.code =
-      pgCode === 'PT409'
+    this.code = postedEntryId
+      ? VOUCHER_POSTED_THEN_FAILED
+      : pgCode === 'PT409'
         ? conflictCode(cause)
         : isBankBookingContextRefusal(pgCode, cause)
           ? BANK_BOOKING_CONTEXT_REQUIRED
@@ -1539,39 +1581,29 @@ export class BookkeepingDatabaseError extends Error {
 
 /**
  * What a storno answers when the compare-and-set that marks its original
- * reversed did not land (reverseEntry, correctEntry). A compare-and-set the
- * database refused changed nothing, so nothing reversed the original: the
- * busy bank-account lock still held when the shared waits ran out
- * (cash-account-busy.ts), or any other error Postgres raised, a statement
- * timeout for one. When every verifikat the attempt posted is cancelled
- * again, a retry can go through, so the answer is that refusal, retryable
- * (409 CASH_ACCOUNT_OPERATION_BUSY for the lock, 500
- * BOOKKEEPING_DATABASE_ERROR for a timeout), never "already reversed",
- * which the person reads as undone and several callers count as done. A
- * compare-and-set that matched no row met an original already reversed. A
- * storno or replacement left posted stands, and a retry would be refused by
- * it or post a second one; a failure with no SQLSTATE (the request never
- * answered, or a gateway's page) may have landed: those answers, like every
- * other failure here, are the ones they always were.
+ * reversed did not land (reverseEntry, correctEntry). "Already reversed" is
+ * read by the person as undone, and several callers count it as done, so it is
+ * answered only when it is so:
+ *
+ * - A compare-and-set that failed, with every verifikat the attempt posted
+ *   cancelled again, changed nothing: a refusal is rolled back, and the
+ *   cancel_orphaned_entry function refuses a storno its original points at, so
+ *   one that answered no request in time did not land either. A retry can go
+ *   through, and the answer is that failure, retryable (409
+ *   CASH_ACCOUNT_OPERATION_BUSY for the bank-account lock still held when the
+ *   shared waits ran out, else 500 BOOKKEEPING_DATABASE_ERROR).
+ * - A compare-and-set that matched no row met an original already reversed.
+ * - A storno left posted stands, and a retry would be refused by it
+ *   (correctEntry names what it leaves posted itself).
  */
 export function stornoCompareAndSetRefusal(
   casError: { message: string; code?: string } | null,
   postedVerifikatCancelled: boolean,
 ): BookkeepingDatabaseError | EntryAlreadyReversedError {
-  if (postedVerifikatCancelled && casError && refusedByDatabase(casError)) {
+  if (postedVerifikatCancelled && casError) {
     return new BookkeepingDatabaseError('mark_original_reversed', casError.message, casError.code)
   }
   return new EntryAlreadyReversedError()
-}
-
-/**
- * The database refused the statement: PostgREST answered with the SQLSTATE
- * Postgres raised (five characters, at least one digit: 57014, PT409), and
- * rolled its transaction back. postgrest-js gives a request that never got
- * an answer an empty code, and a gateway's page carries none.
- */
-function refusedByDatabase(error: { message: string; code?: string }): boolean {
-  return isCashAccountBusy(error) || /^(?=.*\d)[0-9A-Z]{5}$/.test(error.code ?? '')
 }
 
 /**
@@ -1688,6 +1720,7 @@ export function isBookkeepingError(err: unknown): boolean {
     err instanceof MonthlyRevaluationCorrectionRefusedError ||
     err instanceof MonthlyRevaluationStornoRefusedError ||
     err instanceof MonthlyRevaluationHalfStandsError ||
+    err instanceof RevaluationDayNotOverError ||
     err instanceof BookingReviewLimitError ||
     err instanceof BookkeepingDatabaseError ||
     err instanceof MeaninglessCorrectionError ||
@@ -2076,6 +2109,13 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
     )
   }
 
+  if (err instanceof RevaluationDayNotOverError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.message, message_en: err.messageEn, details: revaluationDayNotOverDetails(err) } },
+      { status: 409 }
+    )
+  }
+
   if (err instanceof BookingReviewLimitError) {
     return NextResponse.json(
       {
@@ -2276,12 +2316,20 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
     // A refusal the database raised on purpose answers with its code's
     // registry status: 409 for a conflict or the bank-booking guard, 400 for
     // a lock (PERIOD_LOCKED, as the doors that check the lock first answer).
+    // For a verifikat that stands, the sentence goes with it in both
+    // languages: a page names the voucher in it before it has the registry.
+    const posted = err.postedEntryId ? getErrorEntry(err.code) : undefined
     return NextResponse.json(
       {
         error: {
           code: err.code,
-          message: err.message,
-          details: { operation: err.operation },
+          message: posted?.message_sv ?? err.message,
+          ...(posted ? { message_en: posted.message_en } : {}),
+          details: {
+            operation: err.operation,
+            ...(err.postedEntryId ? { journal_entry_id: err.postedEntryId } : {}),
+            ...(err.postedVoucher ? { voucher: err.postedVoucher } : {}),
+          },
         },
       },
       { status: err.code === BOOKKEEPING_DATABASE_ERROR ? 500 : (getErrorEntry(err.code)?.httpStatus ?? 409) }

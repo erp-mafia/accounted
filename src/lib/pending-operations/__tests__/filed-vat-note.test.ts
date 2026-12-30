@@ -9,13 +9,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-const filed = vi.hoisted(() => ({ dates: new Set<string>() }))
-vi.mock('@/lib/vat/filed-period-for-date', () => ({
-  filedVatPeriodsOfDates: vi.fn(async (_s: unknown, _c: unknown, dates: readonly string[]) => {
+const filed = vi.hoisted(() => ({ dates: new Set<string>(), before: new Set<string>() }))
+vi.mock('@/lib/vat/filed-period-for-date', () => {
+  const filedVatPeriodsOfDates = vi.fn(async (_s: unknown, _c: unknown, dates: readonly string[]) => {
     const q3 = { tax_period: '2026-Q3', period_start: '2026-07-01', period_end: '2026-09-30', filed_on: '2026-11-11' }
     return new Map(dates.filter((d) => filed.dates.has(d)).map((d) => [d, q3]))
-  }),
-}))
+  })
+  return {
+    filedVatPeriodsOfDates,
+    filedVatPeriodsReached: async (s: unknown, c: unknown, dates: readonly string[]) =>
+      ({ filed: await filedVatPeriodsOfDates(s, c, dates), before: new Set(dates.filter((d) => filed.before.has(d))) }),
+  }
+})
 // The VAT block's one check has its own tests: here, what each judged
 // verifikat is, and (handedIn) the filing record read once and handed in.
 const leaf = vi.hoisted(() => ({ filedPeriodVoucherWarning: vi.fn(), handedIn: vi.fn(), filedPeriodVouchersWarning: vi.fn() }))
@@ -219,6 +224,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
       lines: bare(mirrored),
       opening_balance: true,
       storno: true,
+      reverses_id: 'e-1',
     })
   })
 
@@ -724,11 +730,13 @@ describe('stagedFiledVatNote: verifikat a customer or supplier invoice proposal 
     expect(leaf.handedIn).toHaveBeenCalledWith('voucher', { filed: expect.any(Map) })
   })
 
-  it('the deferred Bokför of a supplier invoice: the verifikat its preview states', async () => {
+  it('the deferred Bokför of a supplier invoice, and one marked as paid: the verifikat the preview states', async () => {
     leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning())
     const entry = { entry_date: '2026-09-27', lines: sale }
     const cases: Array<[string, Record<string, unknown>, string]> = [
       ['book_supplier_invoice', { journal_entry: entry }, 'leverantörsfakturans verifikation'],
+      // Kontantmetoden: the payment books the purchase and its moms.
+      ['mark_supplier_invoice_paid', { journal_entry: entry }, 'bokningen'],
     ]
     for (const [operation_type, preview_data, what] of cases) {
       leaf.filedPeriodVoucherWarning.mockClear()
@@ -1340,6 +1348,37 @@ describe('stagedFiledVatNote: the rest of what approvals post (#4176)', () => {
     expect(leaf.filedPeriodVoucherWarning).toHaveBeenLastCalledWith(expect.anything(), 'c-1', expect.objectContaining({ entry_date: '2026-09-27' }))
   })
 
+  it('verifikat on 242x of one approval together, since one delivers what another paid, and the rest one by one', async () => {
+    const paid = [{ account_number: '1930', debit_amount: 10000, credit_amount: 0 }, { account_number: '2420', debit_amount: 0, credit_amount: 8000 }, { account_number: '2611', debit_amount: 0, credit_amount: 2000 }]
+    const delivered = [{ account_number: '2420', debit_amount: 8000, credit_amount: 0 }, { account_number: '3001', debit_amount: 0, credit_amount: 8000 }]
+    const op = {
+      operation_type: 'import_sie',
+      params: { on_existing_year: 'append_if_imported' },
+      preview_data: { journal_entries: [
+        { entry_date: '2026-06-20', lines: paid }, { entry_date: '2026-09-27', lines: delivered }, { entry_date: '2026-09-27', lines: sale },
+      ] },
+    }
+    leaf.filedPeriodVouchersWarning.mockResolvedValue(null)
+    leaf.filedPeriodVoucherWarning.mockResolvedValue(null)
+
+    expect(await stagedNote(db().client, 'c-1', op, log)).toBeNull()
+
+    expect(leaf.filedPeriodVouchersWarning.mock.calls.map(([, , postings]) => postings)).toEqual([
+      [expect.objectContaining({ entry_date: '2026-06-20' }), expect.objectContaining({ entry_date: '2026-09-27' })],
+    ])
+    expect(leaf.filedPeriodVoucherWarning.mock.calls.map(([, , posting]) => (posting as { lines: unknown }).lines)).toEqual([sale])
+  })
+
+  it('the storno of an advance dated before a filed period, which can change the period of its delivery', async () => {
+    const reversal = { entry_date: '2026-06-20', lines: [{ account_number: '2420', debit_amount: 8000, credit_amount: 0 }] }
+    const op = { operation_type: 'reverse_entry', params: { entry_id: 'e-1' }, preview_data: { reversal } }
+    leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning({ ruta05: 8000 }))
+    expect(await stagedNote(db().client, 'c-1', op, log)).toBeNull()
+    filed.before = new Set(['2026-06-20'])
+    expect(await stagedNote(db().client, 'c-1', op, log)).toContain('2026-Q3')
+    filed.before = new Set()
+  })
+
   it('a bank row split over several invoices: the samlingsverifikation and a registration as stated, a sale first as Bokför books it', async () => {
     filed.dates = new Set(['2026-09-27', '2026-09-20', '2026-09-15'])
     leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning())
@@ -1524,6 +1563,37 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
     expect(reads()).toEqual([])
   })
 
+  it('an SIE file with rows dated in another month: judged in the month the import books them, an append\'s the vouchers it adds', async () => {
+    filed.dates = new Set(['2026-09-27'])
+    leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: 500 }))
+    const file = [...SIE_HEAD, '#RAR 0 20260101 20261231', ...SIE_ACCOUNTS, '#VER A 9 20261005 "September och oktober"', '{',
+      '#TRANS 1930 {} 1250.00', '#TRANS 3010 {} -1000.00', '#TRANS 2611 {} -250.00',
+      '#TRANS 1930 {} 625.00 20260927', '#TRANS 3010 {} -500.00 20260927', '#TRANS 2611 {} -125.00 20260927', '}'].join('\n')
+    /** `year`: what the year's last import did with such rows. `booked`: the voucher as a whole, or its first part, is in the books. */
+    const judged = async (params: Record<string, unknown>, { year, booked }: { year?: boolean; booked?: 'whole' | 'part' } = {}) => {
+      leaf.filedPeriodVouchersWarning.mockClear()
+      const { client, calls } = tables({
+        fiscal_periods: { id: 'fp-2026' },
+        sie_imports: year === undefined ? [] : [{ program: 'Fortnox', by_month: year }],
+        'rpc:sie_append_plan': () => ({ data: (calls('rpc:sie_append_plan', 'rpc').at(-1)![0] as { p_entries: Array<{ sourceOrdinal: number }> }).p_entries
+          .map(({ sourceOrdinal }) => ({ sourceOrdinal, entryId: null, voucher: null,
+            verdict: (booked === 'whole' && sourceOrdinal === 0) || (booked === 'part' && sourceOrdinal === -1) ? 'present' : 'new' })) }),
+      })
+      await stagedNote(client, 'c-1', { operation_type: 'import_sie', params: { ...sieParams, file_content: file, ...params }, preview_data: siePreview }, log)
+      return batchPostings()
+    }
+    // Booked on the voucher's date, in October, none of it is in the filed quarter.
+    expect(await judged({})).toEqual([])
+    expect(await judged({ split_vouchers_by_month: true })).toEqual([smallSale('2026-09-27')])
+    const append = { on_existing_year: 'append' }
+    expect(await judged(append)).toEqual([])
+    expect(await judged({ ...append, split_vouchers_by_month: true })).toEqual([smallSale('2026-09-27')])
+    expect(await judged(append, { year: true })).toEqual([smallSale('2026-09-27')])
+    expect(await judged({ ...append, split_vouchers_by_month: false }, { year: true })).toEqual([])
+    // Judged whole: a voucher the books hold, whichever way, adds nothing to the quarter.
+    for (const booked of ['whole', 'part'] as const) expect(await judged({ ...append, split_vouchers_by_month: true }, { booked })).toEqual([])
+  })
+
   it('an SIE file whose year holds no filed period is not even parsed again; one that imports no vouchers says nothing', async () => {
     filed.dates = new Set()
     const { client } = tables({})
@@ -1538,6 +1608,25 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
     const noVouchers = { ...sieParams, import_transactions: false }
     expect(await stagedNote(client, 'c-1', { operation_type: 'import_sie', params: noVouchers, preview_data: siePreview }, log)).toBeNull()
     expect(leaf.filedPeriodVouchersWarning).not.toHaveBeenCalled()
+  })
+
+  it('an SIE file of a year with no filed period: its advances on 242x only, which change the filed period they are delivered in', async () => {
+    filed.dates = new Set()
+    filed.before = new Set(['2026-10-05'])
+    leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: -500 }))
+    const { client } = tables({})
+    // The file's 3010 is booked on 2420: an advance with its moms. Its 3001 is not used.
+    const onAdvances = MAPPINGS.map((m) => (m.sourceAccount === '3010' ? { ...m, targetAccount: '2420' } : m))
+    const staged = (mappings: typeof MAPPINGS) =>
+      stagedNote(client, 'c-1', { operation_type: 'import_sie', params: { ...sieParams, mappings }, preview_data: siePreview }, log)
+
+    // Without an account for advances the file is not even parsed again.
+    expect(await staged(MAPPINGS)).toBeNull()
+    expect(sieParsed.files).toEqual([])
+
+    expect(await staged(onAdvances)).toBe(ONE_Q3('importen'))
+    expect((batchPostings() as Array<{ entry_date: string }>).map((posting) => posting.entry_date)).toEqual(['2026-09-27', '2026-10-05', '2026-09-30'])
+    filed.before = new Set()
   })
 
   it('an SIE file without #RAR topping up an imported year: the year staging resolved, and only the vouchers the books do not hold', async () => {
@@ -1633,6 +1722,30 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
     )
   })
 
+  it('a year its system closed with class 9, which goes to 2999: the omföringsverifikation is judged as the job books it, without the year\'s sales again', async () => {
+    filed.dates = new Set(['2026-12-31'])
+    leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: 0 }))
+    const mapped = (account: string, target: string) => ({ ...MAPPINGS[0], sourceAccount: account, targetAccount: target })
+    const file = [
+      ...SIE_HEAD, '#RAR 0 20260101 20261231', '#UB 0 1930 2000.00', '#UB 0 2099 -2000.00', '#RES 0 3001 -2050.00', '#RES 0 9010 50.00',
+      '#VER A 1 20260201 "Bidrag"', '{', '#TRANS 1930 {} 1100.00', '#TRANS 3001 {} -1000.00', '#TRANS 9010 {} -100.00', '}',
+      // 0099 has no target account: the job leaves this one out and makes up for it on the year's last day.
+      '#VER A 2 20260301 "Bidrag 2"', '{', '#TRANS 1930 {} 900.00', '#TRANS 3001 {} -1000.00', '#TRANS 9010 {} 100.00', '#TRANS 0099 {} 1.00', '#TRANS 0099 {} -1.00', '}',
+      '#VER A 3 20260401 "Maskintid"', '{', '#TRANS 9010 {} 50.00', '#TRANS 3001 {} -50.00', '}',
+      '#VER A 4 20261231 "Årets resultat"', '{', '#TRANS 3001 {} 2050.00', '#TRANS 9010 {} -50.00', '#TRANS 2099 {} -2000.00', '}',
+    ].join('\n')
+    const { client } = tables({})
+
+    await stagedNote(client, 'c-1', { operation_type: 'import_sie', params: { ...sieParams, mappings: [...MAPPINGS, mapped('2099', '2099'), mapped('9010', '2999')], file_content: file }, preview_data: siePreview }, log)
+    const [, omforing] = batchPostings() as Array<{ entry_date: string; lines: unknown[] }>
+    expect(omforing).toEqual({ entry_date: '2026-12-31', lines: expect.arrayContaining([
+      { account_number: '1930', debit_amount: 900, credit_amount: 0 },
+      { account_number: '3001', debit_amount: 0, credit_amount: 1000 },
+      { account_number: '2999', debit_amount: 100, credit_amount: 0 },
+    ]) })
+    expect(omforing.lines).toHaveLength(3)
+  })
+
   it('an SIE import undone: the storno of each verifikat it posted in a filed period, on its own date, with all its lines; its ingående balans never', async () => {
     leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: -1000, ruta10: -250, ruta49: -250 }))
     // A payroll voucher of more than one page of lines: its embed is cut short, so its lines are read again.
@@ -1655,7 +1768,7 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
 
     expect(note).toBe(ONE_Q3('ångrandet av importen'))
     const [first, second] = batchPostings() as Array<{ entry_date: string; lines: unknown[]; storno: boolean }>
-    expect(first).toEqual({ entry_date: '2026-09-27', lines: swapped(sale), storno: true })
+    expect(first).toEqual({ entry_date: '2026-09-27', lines: swapped(sale), storno: true, reverses_id: 'e-1' })
     expect(second.lines).toHaveLength(1002)
     // The import's own verifikat, posted, in the filed periods only.
     expect(calls('journal_entries', 'eq')).toEqual(
@@ -1664,6 +1777,26 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
     // Counted first, then read: both in the filed span only.
     expect(calls('journal_entries', 'gte')).toEqual([['entry_date', '2026-09-27'], ['entry_date', '2026-09-27']])
     expect(calls('journal_entries', 'lte')).toEqual([['entry_date', '2026-09-27'], ['entry_date', '2026-09-27']])
+  })
+
+  it('an SIE import undone: an advance on 242x dated before a filed period too, which was delivered in it; another import\'s never', async () => {
+    filed.dates = new Set()
+    filed.before = new Set(['2026-06-20'])
+    leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: 8000 }))
+    const paid = [{ account_number: '1930', debit_amount: 10000, credit_amount: 0 }, { account_number: '2420', debit_amount: 0, credit_amount: 8000 }, { account_number: '2611', debit_amount: 0, credit_amount: 2000 }]
+    const advance = (id: string, more: Record<string, unknown> = {}) => ({ id, entry_date: '2026-06-20', source_type: 'import', status: 'posted', reverses_id: null, correction_of_id: null, lines: paid, ...more })
+    const { client, calls } = tables({
+      sie_imports: { fiscal_year_start: '2026-01-01', fiscal_year_end: '2026-12-31' },
+      'rpc:get_entries_with_account_lines': [advance('a-1'), advance('a-2'), advance('a-3', { entry_date: '2026-06-21' }), advance('a-4', { status: 'reversed' })],
+      'rpc:vat_declaration_special_entries': [],
+      journal_entries: [{ id: 'a-1' }],
+    })
+
+    expect(await stagedNote(client, 'c-1', { operation_type: 'undo_sie_import', params: { import_id: 'imp-1' }, preview_data: {} }, log)).toBe(ONE_Q3('ångrandet av importen'))
+    expect(batchPostings()).toEqual([{ entry_date: '2026-06-20', lines: swapped(paid), storno: true, reverses_id: 'a-1' }])
+    expect(calls('journal_entries', 'eq')).toEqual([['company_id', 'c-1'], ['import_batch_id', 'imp-1']])
+    expect(calls('journal_entries', 'in')).toEqual([['id', ['a-1', 'a-2']]])
+    filed.before = new Set()
   })
 
   it('an SIE import undone: a year with no filed period reads none of its verifikat; too many to read says nothing', async () => {
@@ -2033,7 +2166,7 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
       ONE_Q3('ångrandet av krediteringen'),
     )
     expect(read).toHaveBeenCalledWith('journal_entries', expect.any(String), { id: 'e-9', company_id: 'c-1' })
-    expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledWith(client, 'c-1', { entry_date: '2026-09-27', lines: bare(purchase), storno: true })
+    expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledWith(client, 'c-1', { entry_date: '2026-09-27', lines: bare(purchase), storno: true, reverses_id: 'e-9' })
 
     read.mockClear()
     filed.dates = new Set()
@@ -2056,7 +2189,7 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
     expect(
       await stagedNote(client, 'c-1', { operation_type: 'delete_expense_claim', params: {}, preview_data: { action: 'storno', journal_entry_id: 'e-1' } }, log),
     ).toBe(ONE_Q3('borttagningen av utlägget'))
-    expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledWith(client, 'c-1', { entry_date: '2026-09-27', lines: swapped(bare(purchase)), storno: true })
+    expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledWith(client, 'c-1', { entry_date: '2026-09-27', lines: swapped(bare(purchase)), storno: true, reverses_id: 'e-1' })
 
     // A removal whose verifikat is gone, or already reversed, posts nothing.
     const none = tables({})
@@ -2140,6 +2273,7 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
       'approve_supplier_invoice',
       'record_expense_payout',
       'match_expense_payout',
+      'link_expense_payout',
       'reconciliation_residual',
       'undo_bank_import',
       'link_credit_note_to_invoice',

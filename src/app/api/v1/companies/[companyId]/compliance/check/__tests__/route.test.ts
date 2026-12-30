@@ -28,6 +28,11 @@ vi.mock('@supabase/supabase-js', async () => {
 const { mockComputeVatCloseCheck } = vi.hoisted(() => ({ mockComputeVatCloseCheck: vi.fn() }))
 vi.mock('@/lib/reports/vat-close-check', () => ({ computeVatCloseCheck: mockComputeVatCloseCheck }))
 
+// year_end_readiness composes these two, each covered where it lives.
+const { mockReadiness, mockFirstYearStart } = vi.hoisted(() => ({ mockReadiness: vi.fn(), mockFirstYearStart: vi.fn() }))
+vi.mock('@/lib/core/bookkeeping/year-end-service', () => ({ validateYearEndReadiness: mockReadiness }))
+vi.mock('@/lib/company/first-year-start', () => ({ firstYearStartWarnings: mockFirstYearStart }))
+
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { GET as complianceCheck } from '../route'
@@ -118,6 +123,26 @@ describe('GET /api/v1/companies/:companyId/compliance/check', () => {
     )
     const res = await call(makeRequest(`?type=voucher_gaps&fiscal_period_id=${PERIOD_ID}`))
     expect(res.status).toBe(404)
+  })
+
+  it('gives year_end_readiness the first-year start as a warning, never a blocker', async () => {
+    mockServiceClient.mockReturnValue(makeSupabase({ tables: { company_members: MEMBERSHIP, fiscal_periods: PERIOD } }))
+    mockReadiness.mockResolvedValue({
+      ready: true, blockers: [], errors: [], warnings: ['en annan varning'], draftCount: 0,
+      voucherGaps: [], unexplainedGaps: [], sequenceMismatches: [], trialBalanceBalanced: true,
+    })
+    mockFirstYearStart.mockResolvedValue(['fel startdatum'])
+
+    const res = await call(makeRequest(`?type=year_end_readiness&fiscal_period_id=${PERIOD_ID}`))
+
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.data.ready).toBe(true)
+    expect(body.data.findings).toEqual([
+      { severity: 'warning', code: 'YEAR_END_WARNING', message: 'en annan varning' },
+      { severity: 'warning', code: 'YEAR_END_WARNING', message: 'fel startdatum' },
+    ])
+    expect(mockFirstYearStart).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, PERIOD_ID)
   })
 
   it('reports clean when every series is continuous', async () => {

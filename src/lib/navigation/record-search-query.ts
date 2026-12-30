@@ -13,7 +13,7 @@
  * palette offers a handful of hits, and the voucher a number names is the one
  * people look for.
  */
-import { parseVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { MAX_VOUCHER_NUMBER, parseVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { readVerifikatSearch } from '@/lib/bookkeeping/verifikat-search'
 import { voucherPageHref } from '@/lib/bookkeeping/voucher-peek'
 import { invoiceReferenceKeys, MIN_REFERENCE_KEY_DIGITS } from '@/lib/invoices/ocr-keys'
@@ -113,9 +113,6 @@ export function recordHref(kind: RecordSearchKind, id: string): string {
   }
 }
 
-/** voucher_number is an integer column: a longer number is no voucher. */
-const MAX_VOUCHER_NUMBER = 2_147_483_647
-
 /** A term a person types for a number: digits, grouped by spaces or dashes. */
 const DIGITS_ONLY_TERM = /^[\d\s-]+$/
 
@@ -146,7 +143,7 @@ export interface RecordSearchNeedle {
 
 function readVoucher(text: string): RecordSearchNeedle['voucher'] {
   const labelled = parseVoucher(text)
-  if (labelled) return labelled.number <= MAX_VOUCHER_NUMBER ? labelled : null
+  if (labelled) return labelled
   if (!/^\d+$/.test(text)) return null
   const number = Number(text)
   return number > 0 && number <= MAX_VOUCHER_NUMBER ? { series: null, number } : null

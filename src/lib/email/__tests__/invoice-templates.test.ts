@@ -126,7 +126,7 @@ describe('invoice email templates', () => {
       const customer = makeCustomer({ language: 'sv' })
       const html = generateInvoiceEmailHtml({ invoice: creditInvoice, customer, company })
       expect(html).toContain('Kreditfaktura')
-      expect(html).toContain('Bifogat hittar du en kreditfaktura')
+      expect(html).toContain('En kreditfaktura som rättar en tidigare faktura')
     })
   })
 
@@ -340,7 +340,7 @@ describe('invoice email templates', () => {
         credited_invoice_id: 'inv-orig',
       })
       const html = generateInvoiceEmailHtml({ invoice: creditInvoice, customer: svCustomer, company: fullOverrides })
-      expect(html).toContain('Bifogat hittar du en kreditfaktura')
+      expect(html).toContain('En kreditfaktura som rättar en tidigare faktura')
       expect(html).not.toContain('H\u00e4r kommer m\u00e5nadens faktura.')
       expect(generateInvoiceEmailSubject({ invoice: creditInvoice, customer: svCustomer, company: fullOverrides }))
         .toBe('Kreditfaktura 1043 fr\u00e5n Acme AB')
@@ -371,7 +371,7 @@ describe('invoice email templates', () => {
         quote_status: 'open',
       })
       const html = generateInvoiceEmailHtml({ invoice: quote, customer: svCustomer, company: fullOverrides })
-      expect(html).toContain('Bifogat hittar du v\u00e5r offert')
+      expect(html).toContain('V\u00e5r offert \u00e4r bifogad')
       expect(html).not.toContain('H\u00e4r kommer m\u00e5nadens faktura.')
       expect(generateInvoiceEmailSubject({ invoice: quote, customer: svCustomer, company: fullOverrides }))
         .toBe('Offert OF-001 fr\u00e5n Acme AB')
@@ -448,7 +448,7 @@ describe('invoice email templates', () => {
     it('is the stock subject and message with the placeholders left in', () => {
       expect(invoiceEmailEditableTexts({ invoice, customer: svCustomer, company })).toEqual({
         subject: 'Faktura {fakturanummer} från {företag}',
-        body: 'Tack för ditt förtroende! Bifogat hittar du din faktura.',
+        body: 'Tack för ditt förtroende! Fakturan är bifogad.',
       })
       expect(invoiceEmailEditableTexts({ invoice, customer: enCustomer, company })).toEqual({
         subject: 'Invoice {fakturanummer} from {företag}',
@@ -471,7 +471,7 @@ describe('invoice email templates', () => {
       const data = { invoice, customer: svCustomer, company, overrides: { subject: ' Hej {förnamn} ', body: null } }
       expect(invoiceEmailEditableTexts(data)).toEqual({
         subject: 'Hej {förnamn}',
-        body: 'Tack för ditt förtroende! Bifogat hittar du din faktura.',
+        body: 'Tack för ditt förtroende! Fakturan är bifogad.',
       })
     })
 
@@ -490,7 +490,7 @@ describe('invoice email templates', () => {
 
     it('is the stock message for a faktura', () => {
       expect(invoiceEmailMessage({ invoice, customer: svCustomer, company })).toBe(
-        'Tack för ditt förtroende! Bifogat hittar du din faktura.',
+        'Tack för ditt förtroende! Fakturan är bifogad.',
       )
     })
 
@@ -534,7 +534,7 @@ describe('invoice email templates', () => {
 
     it('states the order and asks for no payment, in the HTML and the text alike', () => {
       for (const mail of [generateInvoiceEmailHtml(sv), generateInvoiceEmailText(sv)]) {
-        expect(mail).toContain('Tack för din beställning! Bifogat hittar du vår orderbekräftelse.')
+        expect(mail).toContain('Tack för din beställning! Orderbekräftelsen är bifogad.')
         expect(mail).toContain('Ordernummer:')
         expect(mail).toContain('Orderdatum:')
         expect(mail).toContain('Önskad leverans:')
@@ -571,7 +571,7 @@ describe('invoice email templates', () => {
         invoice_email_texts: { sv: { subject: 'Faktura från oss', body: 'Här är fakturan.' } },
       })
       expect(generateInvoiceEmailSubject({ ...sv, company: own })).toBe('Orderbekräftelse OR-7 från Acme AB')
-      expect(invoiceEmailMessage({ ...sv, company: own })).toBe('Tack för din beställning! Bifogat hittar du vår orderbekräftelse.')
+      expect(invoiceEmailMessage({ ...sv, company: own })).toBe('Tack för din beställning! Orderbekräftelsen är bifogad.')
       expect(generateInvoiceEmailText({ ...sv, company: own, overrides: { body: 'Vi har tagit emot ordern.' } }))
         .toContain('Vi har tagit emot ordern.')
     })
@@ -609,7 +609,7 @@ describe('invoice email templates', () => {
       expect(html).toContain('Offert fr\u00e5n Acme AB')
       expect(html).toContain('Offertnummer:')
       expect(html).toContain('Offertdatum:')
-      expect(html).toContain('Bifogat hittar du v\u00e5r offert. Offerten \u00e4r giltig till 2026-10-02.')
+      expect(html).toContain('V\u00e5r offert \u00e4r bifogad. Offerten \u00e4r giltig till 2026-10-02.')
       expect(html).toContain('Giltig till:')
       expect(html).toContain('2026-10-02')
       expect(html).not.toContain('F\u00f6rfallodatum:')
@@ -867,16 +867,19 @@ describe('invoice email templates', () => {
 // invoice mail, but it never lists payment details (nothing is due) and never
 // applies the company's custom invoice texts.
 describe('payment confirmation email templates', () => {
-  const paidInvoice = makeInvoice({
-    invoice_number: '1042',
-    invoice_date: '2026-05-22',
-    currency: 'SEK',
-    total: 12500,
-    status: 'paid',
-    paid_amount: 12500,
-    remaining_amount: 0,
-    paid_at: '2026-06-10T12:00:00+00:00',
-  })
+  const paidInvoice = {
+    ...makeInvoice({
+      invoice_number: '1042',
+      invoice_date: '2026-05-22',
+      currency: 'SEK',
+      total: 12500,
+      status: 'paid',
+      paid_amount: 12500,
+      remaining_amount: 0,
+      paid_at: '2026-06-10T12:00:00+00:00',
+    }),
+    payment_ore: 0,
+  }
   const customText = makeCompanySettings({
     company_name: 'Acme AB',
     invoice_email_texts: { sv: { subject: 'Egen rubrik {fakturanummer}', body: 'Egen text' } },
@@ -910,6 +913,14 @@ describe('payment confirmation email templates', () => {
       expect(text).toContain('Betald: 2026-06-10')
       expect(text).toContain('Betalt belopp: 12\u00a0500,00 SEK')
       expect(text).not.toContain('IBAN')
+    })
+
+    it('states the 688 kr the customer paid, not the 687,50 kr that took off the invoice', () => {
+      const rounded = { ...data, invoice: { ...paidInvoice, total: 687.5, paid_amount: 687.5, payment_ore: 0.5 } }
+      expect(generatePaymentConfirmationEmailText(rounded)).toContain('Betalt belopp: 688,00 SEK')
+      const html = generatePaymentConfirmationEmailHtml(rounded)
+      expect(html).toContain('688,00 SEK')
+      expect(html).not.toContain('687,50')
     })
 
     it('ignores the company custom invoice texts', () => {
@@ -1039,19 +1050,19 @@ describe('payment reference matches the PDF payment box', () => {
   })
 })
 
-describe('"Svara direkt på detta mejl" only when a Reply-To is set', () => {
+describe('"Svara direkt på det här mejlet" only when a Reply-To is set', () => {
   const customer = makeCustomer({ name: 'Erik Andersson', customer_type: 'individual', email: 'erik@example.se', language: 'sv' })
 
   it('prints the line when the message carries a reply address', () => {
-    const data = { invoice, customer, company, replyTo: 'faktura@acme.se' }
-    expect(generateInvoiceEmailHtml(data)).toContain('Svara direkt på detta mejl')
-    expect(generateInvoiceEmailText(data)).toContain('Svara direkt på detta mejl')
-    expect(generatePaymentConfirmationEmailHtml(data)).toContain('Svara direkt på detta mejl')
-    expect(generatePaymentConfirmationEmailText(data)).toContain('Svara direkt på detta mejl')
+    const data = { invoice: { ...invoice, payment_ore: 0 }, customer, company, replyTo: 'faktura@acme.se' }
+    expect(generateInvoiceEmailHtml(data)).toContain('Svara direkt på det här mejlet')
+    expect(generateInvoiceEmailText(data)).toContain('Svara direkt på det här mejlet')
+    expect(generatePaymentConfirmationEmailHtml(data)).toContain('Svara direkt på det här mejlet')
+    expect(generatePaymentConfirmationEmailText(data)).toContain('Svara direkt på det här mejlet')
   })
 
   it('drops the line when no reply address resolved (replies would hit the noreply sender)', () => {
-    const data = { invoice, customer, company }
+    const data = { invoice: { ...invoice, payment_ore: 0 }, customer, company }
     expect(generateInvoiceEmailHtml(data)).not.toContain('Svara direkt')
     expect(generateInvoiceEmailText(data)).not.toContain('Svara direkt')
     expect(generatePaymentConfirmationEmailHtml(data)).not.toContain('Svara direkt')
@@ -1090,7 +1101,7 @@ describe('greeting names are HTML-escaped', () => {
   })
 
   it('escapes the greeting in the payment confirmation', () => {
-    const html = generatePaymentConfirmationEmailHtml({ invoice, customer: hostileCustomer, company })
+    const html = generatePaymentConfirmationEmailHtml({ invoice: { ...invoice, payment_ore: 0 }, customer: hostileCustomer, company })
     expect(html).not.toContain('<b>Evil</b>')
   })
 })

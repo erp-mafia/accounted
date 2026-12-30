@@ -506,85 +506,6 @@ export function TaxSettingsForm({
         </SettingsRow>
       </SettingsGroup>
 
-      {/* Fiscal year & salaries */}
-      {/* Kontrolluppgifter (KU) */}
-      <SettingsGroup label={t('kontrolluppgifter_heading')}>
-        {kuTriggers.length > 0 && !kuEnabled && (
-          <SignalLine
-            text={kuTriggers
-              .map((trigger) =>
-                trigger.kind === 'owner_loan_interest'
-                  ? t('ku_suggestion_interest', {
-                      amount: formatAmount(trigger.amount),
-                      year: trigger.year,
-                      interest_accounts: trigger.interest_accounts.join(', '),
-                      loan_accounts: trigger.loan_accounts.join(', '),
-                    })
-                  : t(trigger.has_register ? 'ku_suggestion_dividend_register' : 'ku_suggestion_dividend', { amount: formatAmount(trigger.amount) }),
-              )
-              .join(' ')}
-            help={t('ku_suggestion_help')}
-          />
-        )}
-
-        <SettingsRow
-          label={t('kontrolluppgifter_label')}
-          htmlFor="kontrolluppgifter_enabled"
-          help={
-            <div className="space-y-2">
-              <p>{t('kontrolluppgifter_help')}</p>
-              {kuOutside.length > 0 && (
-                <>
-                  <p>{t('kontrolluppgifter_outside_lead')}</p>
-                  <ul className="space-y-1">
-                    {kuOutside.map((entry) => (
-                      <li key={entry.ku}>
-                        <span className="font-medium">{entry.ku}</span> ({t(`ku_outside_subject_${lowerKu(entry.ku)}`)}): &quot;{entry.trigger}&quot;
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </div>
-          }
-        >
-          <Switch
-            id="kontrolluppgifter_enabled"
-            checked={kuEnabled}
-            onCheckedChange={(v) => setKuEnabled(v === true)}
-          />
-          <input
-            type="hidden"
-            name="kontrolluppgifter_enabled"
-            value={kuEnabled ? 'true' : 'false'}
-          />
-        </SettingsRow>
-      </SettingsGroup>
-
-      {/* ROT/RUT */}
-      <SettingsGroup label={t('rot_rut_heading')}>
-        {rotRutSignalDetected && !rotRutEnabled && (
-          <SignalLine text={t('rot_rut_suggestion_title')} help={t('rot_rut_suggestion_help')} />
-        )}
-
-        <SettingsRow
-          label={t('rot_rut_label')}
-          htmlFor="rot_rut_enabled"
-          help={t('rot_rut_help')}
-        >
-          <Switch
-            id="rot_rut_enabled"
-            checked={rotRutEnabled}
-            onCheckedChange={(v) => setRotRutEnabled(v === true)}
-          />
-          <input
-            type="hidden"
-            name="rot_rut_enabled"
-            value={rotRutEnabled ? 'true' : 'false'}
-          />
-        </SettingsRow>
-      </SettingsGroup>
-
       {/* Preliminary tax */}
       <SettingsGroup label={t('preliminary_tax_heading')}>
         <SettingsRow
@@ -650,8 +571,82 @@ export function TaxSettingsForm({
         )}
       </SettingsGroup>
 
-      {/* Long-tail deadlines: explicit opt-in only */}
+      {/* Deadlines only some companies have: explicit opt-in, one switch each */}
       <SettingsGroup label={t('more_deadlines_heading')} help={t('more_deadlines_help')}>
+        {/* Kontrolluppgifter (KU) */}
+        {kuTriggers.length > 0 && !kuEnabled && (
+          <SignalLine
+            text={kuTriggers
+              .map((trigger) =>
+                trigger.kind === 'owner_loan_interest'
+                  ? t('ku_suggestion_interest', {
+                      amount: formatAmount(trigger.amount),
+                      year: trigger.year,
+                      interest_accounts: trigger.interest_accounts.join(', '),
+                      loan_accounts: trigger.loan_accounts.join(', '),
+                    })
+                  : t(trigger.has_register ? 'ku_suggestion_dividend_register' : 'ku_suggestion_dividend', { amount: formatAmount(trigger.amount) }),
+              )
+              .join(' ')}
+            help={t('ku_suggestion_help')}
+          />
+        )}
+
+        <SettingsRow
+          label={t('kontrolluppgifter_label')}
+          htmlFor="kontrolluppgifter_enabled"
+          help={
+            <div className="space-y-2">
+              <p>{t('kontrolluppgifter_help')}</p>
+              {kuOutside.length > 0 && (
+                <>
+                  <p>{t('kontrolluppgifter_outside_lead')}</p>
+                  <ul className="space-y-1">
+                    {kuOutside.map((entry) => (
+                      <li key={entry.ku}>
+                        <span className="font-medium">{entry.ku}</span> ({t(`ku_outside_subject_${lowerKu(entry.ku)}`)}): &quot;{entry.trigger}&quot;
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          }
+        >
+          <Switch
+            id="kontrolluppgifter_enabled"
+            checked={kuEnabled}
+            onCheckedChange={(v) => setKuEnabled(v === true)}
+          />
+          <input
+            type="hidden"
+            name="kontrolluppgifter_enabled"
+            value={kuEnabled ? 'true' : 'false'}
+          />
+        </SettingsRow>
+
+        {/* ROT/RUT */}
+        {rotRutSignalDetected && !rotRutEnabled && (
+          <SignalLine text={t('rot_rut_suggestion_title')} help={t('rot_rut_suggestion_help')} />
+        )}
+
+        <SettingsRow
+          label={t('rot_rut_label')}
+          htmlFor="rot_rut_enabled"
+          help={t('rot_rut_help')}
+        >
+          <Switch
+            id="rot_rut_enabled"
+            checked={rotRutEnabled}
+            onCheckedChange={(v) => setRotRutEnabled(v === true)}
+          />
+          <input
+            type="hidden"
+            name="rot_rut_enabled"
+            value={rotRutEnabled ? 'true' : 'false'}
+          />
+        </SettingsRow>
+
         {vatRegistered && (
           <>
             <SettingsRow label={t('oss_label')} htmlFor="oss_enabled" help={t('oss_help')}>

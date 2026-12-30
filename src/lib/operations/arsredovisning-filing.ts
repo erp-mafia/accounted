@@ -8,6 +8,7 @@
  * approval is web-only (risk-tiers.ts WEB_ONLY_APPROVAL_TYPES).
  */
 import { z } from 'zod'
+import { PROPOSALS_PLACE } from '@/lib/pending-operations/proposals-place'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 import { defineOperation } from './types'
 
@@ -135,7 +136,7 @@ export const arsredovisningFile = defineOperation({
         const signer = (preview.certificate_signer as { name?: string } | undefined)?.name ?? 'Den som undertecknar fastställelseintyget'
         return {
           next: {
-            description: `${signer} approves the filing in Accounted (Att göra › Att godkänna), signed in as themselves; then Bolagsverket mails them and they sign the fastställelseintyg with BankID. Follow with gnubok_get_arsredovisning_status.`,
+            description: `${signer} approves the filing in Accounted under ${PROPOSALS_PLACE}, signed in as themselves; then Bolagsverket mails them and they sign the fastställelseintyg with BankID. Follow with gnubok_get_arsredovisning_status.`,
             tool: 'gnubok_get_arsredovisning_status',
             args: { fiscal_period_id: input.fiscal_period_id },
           },

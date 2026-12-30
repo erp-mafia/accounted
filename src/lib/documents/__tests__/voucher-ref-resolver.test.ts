@@ -253,6 +253,15 @@ describe('labels', () => {
     expect(sourceVoucherLabel(entry)).toBe('A31')
   })
 
+  it('writes both labels alike, so a kept number in a series with a digit is not shown as a new one', () => {
+    const entry = makeVoucher({
+      id: 'je-1', voucher_series: 'TR11', voucher_number: 1, source_voucher_series: 'TR11', source_voucher_number: 1,
+    })
+
+    expect(voucherLabel(entry)).toBe('TR11-1')
+    expect(sourceVoucherLabel(entry)).toBe('TR11-1')
+  })
+
   it('returns null when a label is not fully populated', () => {
     expect(voucherLabel({ voucher_series: 'A', voucher_number: null })).toBeNull()
     expect(sourceVoucherLabel({ source_voucher_series: null, source_voucher_number: 31 })).toBeNull()

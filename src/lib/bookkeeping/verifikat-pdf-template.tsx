@@ -118,7 +118,7 @@ function day(iso: string): string {
 }
 
 function struckText(s: VerifikatPdfStruck): string {
-  if (s.imported) return s.by ? `Struken i källsystemet av ${s.by}` : 'Struken i källsystemet före importen'
+  if (s.imported) return s.by ? `Struken i det gamla programmet av ${s.by}` : 'Struken i det gamla programmet före importen'
   return s.by ? `Struken ${day(s.at)} av ${s.by}` : `Struken ${day(s.at)}`
 }
 
@@ -164,7 +164,7 @@ export function VerifikatPDF({ data: input }: { data: VerifikatPdfData }) {
           <Fact label="Datum" value={data.entryDate} />
           {data.postedOn && <Fact label="Bokförd" value={data.postedOn} />}
           {status && <Fact label="Status" value={status} />}
-          {data.sourceVoucher && <Fact label="Nummer i källsystemet" value={data.sourceVoucher} />}
+          {data.sourceVoucher && <Fact label="Nummer i det gamla programmet" value={data.sourceVoucher} />}
           {data.links.map((link) => (
             <Fact key={link} label="Hänvisning" value={link} />
           ))}
@@ -247,7 +247,7 @@ export function VerifikatPDF({ data: input }: { data: VerifikatPdfData }) {
               <View key={i} style={styles.listItem} wrap={false}>
                 <Text>
                   {r.imported
-                    ? `Från källsystemet (SIE)${r.by ? `, signatur ${r.by}` : ''}`
+                    ? `Från det gamla programmet (SIE)${r.by ? `, signatur ${r.by}` : ''}`
                     : `${day(r.at)}${r.by ? `, ${r.by}` : ''}`}
                   {': '}
                   {r.kind === 'metadata'

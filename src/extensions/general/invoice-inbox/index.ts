@@ -39,7 +39,9 @@ import { readInboxBookedPayments } from '@/lib/operations/inbox-booked-payments'
 import { readInboxCardPayments } from '@/lib/operations/inbox-card-payments'
 import { readInkorgPaymentAccounts } from '@/lib/inkorg/payment-accounts-read'
 import type { CardPayment } from '@/lib/inkorg/card-payment'
+import type { PurchaseOnEntry } from '@/lib/inkorg/purchase-on-entry'
 import { readSameFileOnEntry, type SameFileOnEntry } from '@/lib/inkorg/same-file'
+import { readPurchaseOnEntry } from '@/lib/operations/inbox-purchase-on-entry'
 import { readInboxBankMatch, readInboxBankMatches, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { readCardKnown, readCardOf, readKnownCards } from '@/lib/documents/bank-match/known-cards'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
@@ -56,7 +58,8 @@ import { fileReceivedMail } from './lib/file-received-mail'
 import { answerSavedMailFromStorage, answerSavedMailUpload, receivedMailFromEml, savedMailTooLargeResponse } from './lib/saved-mail'
 import { MAX_RAW_EMAIL_BYTES } from './lib/inbound-arrival'
 import { uploadRateLimitedResponse } from './lib/upload-rate-limited'
-import { isSavedMailFile, SAVED_MAIL_TYPE } from '@/lib/documents/upload-types'
+import { receivedFileType } from '@/lib/core/documents/file-type'
+import { declaredDocumentType, isSavedMailFile, SAVED_MAIL_TYPE } from '@/lib/documents/upload-types'
 import { RESEND_INBOUND_DOOR, receivedMailFromResend } from './lib/resend-received-mail'
 import { recordDocumentArrival } from '@/lib/intake/arrivals'
 import { withUploadPlace } from '@/lib/inkorg/underlag-place-read'
@@ -113,6 +116,7 @@ import { sessionFailureResponse } from '@/lib/operations/session'
 import { matchInboxItemTransaction } from '@/lib/documents/inbox-match'
 import { documentFitGate } from '@/lib/documents/bank-match/fit'
 import { bookInboxItemDirectly } from '@/lib/operations/inbox-book-direct'
+import { vouchersOfCopies } from '@/lib/operations/booked-item-vouchers'
 import type { OperationContext } from '@/lib/operations/types'
 import {
   deleteInboxItem,
@@ -184,16 +188,18 @@ function operationContext(ctx: ExtensionContext): OperationContext {
 // on completion, so this only refuses the obviously oversized before a URL
 // is handed out. file_name must be sent identically to both steps: it is
 // part of the reserved storage key.
+// mime_type is empty for a file the browser gave none (a HEIC on most
+// computers): its name then says (declaredDocumentType).
 const CreateSignedUploadSchema = z.object({
   file_name: z.string().trim().min(1).max(255),
-  mime_type: z.string().trim().min(1).max(120),
+  mime_type: z.string().trim().max(120),
   size_bytes: z.number().int().min(1),
 })
 
 const CompleteSignedUploadSchema = z.object({
   upload_id: z.string().uuid(),
   file_name: z.string().trim().min(1).max(255),
-  mime_type: z.string().trim().min(1).max(120),
+  mime_type: z.string().trim().max(120),
 })
 
 /**
@@ -237,8 +243,7 @@ async function findInboxItemForDocument(
  * viewer-role member's 42501 on the document insert (the storage policy
  * admits the bytes on membership alone), an expired or never-written
  * reservation, and the document service's content verdicts (empty object,
- * over the cap, bytes that are not the declared type; from a signed upload
- * that last one carries its authored Swedish sentence as `messageSv`).
+ * over the cap, content that is no PDF and no picture).
  * Everything else lands on INBOX_UPLOAD_FAILED with the registry copy: the
  * raw message goes to the log only. Only a fault of ours (a 5xx) is logged
  * as an error; a refusal of the person's own file or role is a 4xx, which
@@ -250,22 +255,13 @@ function uploadFailureResponse(
   step: 'upload' | 'upload/create' | 'upload/complete',
 ): NextResponse {
   const reason = error instanceof Error ? error.message : String(error)
-  const coded = (typeof error === 'object' && error !== null ? error : {}) as {
-    code?: unknown
-    messageSv?: unknown
-  }
+  const coded = (typeof error === 'object' && error !== null ? error : {}) as { code?: unknown }
   const code = typeof coded.code === 'string' ? coded.code : null
   const response =
     code === '42501'
       ? errorResponseFromCode('INBOX_UPLOAD_NOT_PERMITTED', ctx.log, { requestId: ctx.requestId, reason })
       : code && hasErrorEntry(code)
-        ? errorResponseFromCode(code, ctx.log, {
-            requestId: ctx.requestId,
-            reason,
-            ...(typeof coded.messageSv === 'string' && coded.messageSv.trim()
-              ? { messageSv: coded.messageSv }
-              : {}),
-          })
+        ? errorResponseFromCode(code, ctx.log, { requestId: ctx.requestId, reason })
         : errorResponseFromCode('INBOX_UPLOAD_FAILED', ctx.log, { requestId: ctx.requestId, reason })
   if (response.status >= 500) ctx.log.error(`[invoice-inbox/${step}] Failed`, error)
   return response
@@ -352,19 +348,20 @@ export const invoiceInboxExtension: Extension = {
         if (isSavedMailFile(file)) return answerSavedMailUpload(ctx, file)
         if (file.size > MAX_FILE_SIZE) {
           return errorResponseFromCode('INBOX_UPLOAD_TOO_LARGE', ctx.log, {
-            messageSv: `Filen är för stor. Maxstorlek är ${MAX_FILE_SIZE / 1024 / 1024} MB.`,
+            messageSv: `Filen är för stor. Den får vara högst ${MAX_FILE_SIZE / 1024 / 1024} MB.`,
             messageEn: `File exceeds the ${MAX_FILE_SIZE / 1024 / 1024} MB size limit.`,
-          })
-        }
-        if (!UPLOAD_ALLOWED_MIME_TYPES.has(file.type)) {
-          return errorResponseFromCode('INBOX_UPLOAD_UNSUPPORTED_TYPE', ctx.log, {
-            messageSv: `Filtypen stöds inte: ${file.type || 'okänd'}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
-            messageEn: `Unsupported file type: ${file.type || 'unknown'}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
           })
         }
 
         try {
           const buffer = await file.arrayBuffer()
+          const type = receivedFileType(buffer, declaredDocumentType(file))
+          if (!UPLOAD_ALLOWED_MIME_TYPES.has(type)) {
+            return errorResponseFromCode('INBOX_UPLOAD_UNSUPPORTED_TYPE', ctx.log, {
+              messageSv: `Filtypen stöds inte: ${type || 'okänd'}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
+              messageEn: `Unsupported file type: ${type || 'unknown'}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
+            })
+          }
           // Staged upload: the row lands as 'processing' and the response
           // returns before Bedrock runs; the deferred worker (or the sweep
           // cron) flips it to 'received'. Only this web route defers: email
@@ -374,7 +371,7 @@ export const invoiceInboxExtension: Extension = {
             ctx.supabase,
             ctx.userId,
             ctx.companyId,
-            { name: file.name, buffer, type: file.type },
+            { name: file.name, buffer, type },
             'upload',
             undefined,
             null,
@@ -392,8 +389,8 @@ export const invoiceInboxExtension: Extension = {
           // file, wherever the earlier item is for one the company already had.
           return NextResponse.json({ data: await withUploadPlace(ctx.supabase, ctx.companyId, result) })
         } catch (error) {
-          // A file whose bytes are not the type it claims is the person's,
-          // a 400 (DOC_UPLOAD_INVALID_CONTENT), not a failure of ours.
+          // A file whose content is no PDF and no picture is the person's, a
+          // 400 (DOC_UPLOAD_INVALID_CONTENT), not a failure of ours.
           return uploadFailureResponse(error, ctx, 'upload')
         }
       },
@@ -418,7 +415,8 @@ export const invoiceInboxExtension: Extension = {
 
         const parsed = await validateBody(request, CreateSignedUploadSchema)
         if (!parsed.success) return parsed.response
-        const { file_name: fileName, mime_type: mimeType, size_bytes: sizeBytes } = parsed.data
+        const { file_name: fileName, size_bytes: sizeBytes } = parsed.data
+        const mimeType = declaredDocumentType({ name: fileName, type: parsed.data.mime_type })
 
         // A saved mail over the platform's body limit goes this way too, under
         // its own limit (the intake address's for a whole mail), and is filed
@@ -428,13 +426,13 @@ export const invoiceInboxExtension: Extension = {
         } else if (!UPLOAD_ALLOWED_MIME_TYPES.has(mimeType)) {
           return errorResponseFromCode('INBOX_UPLOAD_UNSUPPORTED_TYPE', ctx.log, {
             requestId: ctx.requestId,
-            messageSv: `Filtypen stöds inte: ${mimeType}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
-            messageEn: `Unsupported file type: ${mimeType}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
+            messageSv: `Filtypen stöds inte: ${mimeType || 'okänd'}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
+            messageEn: `Unsupported file type: ${mimeType || 'unknown'}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
           })
         } else if (sizeBytes > MAX_FILE_SIZE) {
           return errorResponseFromCode('INBOX_UPLOAD_TOO_LARGE', ctx.log, {
             requestId: ctx.requestId,
-            messageSv: `Filen är för stor. Maxstorlek är ${MAX_FILE_SIZE / 1024 / 1024} MB.`,
+            messageSv: `Filen är för stor. Den får vara högst ${MAX_FILE_SIZE / 1024 / 1024} MB.`,
             messageEn: `File exceeds the ${MAX_FILE_SIZE / 1024 / 1024} MB size limit.`,
           })
         }
@@ -472,7 +470,8 @@ export const invoiceInboxExtension: Extension = {
       handler: async (request: Request, ctx: ExtensionContext) => {
         const parsed = await validateBody(request, CompleteSignedUploadSchema)
         if (!parsed.success) return parsed.response
-        const { upload_id: uploadId, file_name: fileName, mime_type: mimeType } = parsed.data
+        const { upload_id: uploadId, file_name: fileName } = parsed.data
+        const mimeType = declaredDocumentType({ name: fileName, type: parsed.data.mime_type })
 
         // A saved mail is read back and filed as the mail it is, never archived as one document.
         if (mimeType === SAVED_MAIL_TYPE) {
@@ -483,13 +482,13 @@ export const invoiceInboxExtension: Extension = {
           }
         }
 
-        // The declared type drives the magic-byte check on completion, so
-        // it is gated exactly like the multipart route's file.type.
+        // Gated as /upload/create gates it. The bytes, read back from Storage
+        // on completion, settle which type the file is (receivedFileType).
         if (!UPLOAD_ALLOWED_MIME_TYPES.has(mimeType)) {
           return errorResponseFromCode('INBOX_UPLOAD_UNSUPPORTED_TYPE', ctx.log, {
             requestId: ctx.requestId,
-            messageSv: `Filtypen stöds inte: ${mimeType}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
-            messageEn: `Unsupported file type: ${mimeType}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
+            messageSv: `Filtypen stöds inte: ${mimeType || 'okänd'}. Tillåtna format: PDF, JPEG, PNG, HEIC och WebP.`,
+            messageEn: `Unsupported file type: ${mimeType || 'unknown'}. Allowed: PDF, JPEG, PNG, HEIC, WebP.`,
           })
         }
 
@@ -764,16 +763,32 @@ export const invoiceInboxExtension: Extension = {
         // underlag (lib/inkorg/booked-payment.ts): read for the open items
         // nothing else answers yet (no bank-match proposal, no pair, no copy).
         // A read that fails is none: the items ask as before.
-        const bookedPayments = await readInboxBookedPayments(
-          ctx.supabase,
-          ctx.companyId,
-          (items as unknown as Array<BookedPaymentItem & { card: string | null }>)
-            .filter((i) => !bankMatches.has(i.id) && !pairings.has(i.id) && !isCopy(i.id))
-            .map((i) => ({ ...i, card: companyCardOf(i as unknown as (typeof items)[number]) })),
-        ).catch((err) => {
-          extensionLog.warn('inbox list booked payments read failed', { err: err instanceof Error ? err.message : String(err) })
-          return new Map<string, BookedPayment>()
-        })
+        // Beside it, the number of the verifikat each copy's purchase is on.
+        const [bookedPayments, copyVouchers] = await Promise.all([
+          readInboxBookedPayments(
+            ctx.supabase,
+            ctx.companyId,
+            (items as unknown as Array<BookedPaymentItem & { card: string | null }>)
+              .filter((i) => !bankMatches.has(i.id) && !pairings.has(i.id) && !isCopy(i.id))
+              .map((i) => ({ ...i, card: companyCardOf(i as unknown as (typeof items)[number]) })),
+          ).catch((err) => {
+            extensionLog.warn('inbox list booked payments read failed', { err: err instanceof Error ? err.message : String(err) })
+            return new Map<string, BookedPayment>()
+          }),
+          vouchersOfCopies(ctx.supabase, ctx.companyId, items, { invoices: sameInvoice, purchases: samePurchase }, extensionLog),
+        ])
+        const sameInvoiceOf = (id: string) => {
+          const copy = sameInvoice.get(id)
+          if (!copy) return null
+          // An invoice booked through its receipt is on the receipt's verifikat.
+          const companion = pairings.get(copy.handled_item_id ?? '')
+          const throughReceipt = companion?.role === 'booked_companion' ? (companion.voucher ?? undefined) : undefined
+          return { ...copy, handled_voucher: copyVouchers.get(copy.handled_item_id ?? '') ?? throughReceipt }
+        }
+        const samePurchaseOf = (id: string) => {
+          const copy = samePurchase.get(id)
+          return copy ? { ...copy, voucher: copyVouchers.get(copy.item_id) } : null
+        }
 
         // A purchase paid with one of the company's own cards
         // (lib/inkorg/card-payment.ts): the company paid it, so the Inkorg asks
@@ -808,8 +823,8 @@ export const invoiceInboxExtension: Extension = {
           ...i,
           logo_url: logos.get(i.id) ?? null,
           pairing: pairings.get(i.id) ?? null,
-          same_invoice: sameInvoice.get(i.id) ?? null,
-          same_purchase: samePurchase.get(i.id) ?? null,
+          same_invoice: sameInvoiceOf(i.id),
+          same_purchase: samePurchaseOf(i.id),
           booked_payment: bookedPayments.get(i.id) ?? null,
           card_payment: cardPayments.get(i.id) ?? null,
           payment_card_known: readCardKnown(i.extracted_data, knownCards),
@@ -992,6 +1007,19 @@ export const invoiceInboxExtension: Extension = {
           }
         }
 
+        // The purchase looks booked on a posted verifikat already, by hand or by
+        // a card service (lib/inkorg/purchase-on-entry.ts): the focus view asks
+        // whether it is that one. As for the same file, only before the first
+        // decision, and a failed read says nothing.
+        let purchaseOnEntry: PurchaseOnEntry | null = null
+        if (!sameFileOnEntry && row.document_id && stage === 'needs_action') {
+          try {
+            purchaseOnEntry = await readPurchaseOnEntry(ctx.supabase, ctx.companyId, row, releasedEntries)
+          } catch (err) {
+            extensionLog.warn('inbox item booked purchase read failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
+          }
+        }
+
         // What the underlag bought, computed at read time (null when ambiguous),
         // and what else the evidence points to for the picker.
         const purchaseCategory = await resolveInboxPurchaseCategoryChoices(ctx.supabase, ctx.companyId, row)
@@ -1025,6 +1053,7 @@ export const invoiceInboxExtension: Extension = {
             bank_match: bankMatch,
             bank_match_no_match_reason: noMatchReason,
             same_file_on_entry: sameFileOnEntry,
+            purchase_on_entry: purchaseOnEntry,
             ...(documentReading ? { reading: documentReading } : {}),
           },
         })
@@ -1208,7 +1237,7 @@ export const invoiceInboxExtension: Extension = {
 
         if (await isSandboxCompany(ctx.supabase, ctx.companyId)) {
           return NextResponse.json(
-            { error: 'AI-tolkning är inte tillgänglig i sandlådan.' },
+            { error: 'AI-tolkning är inte tillgänglig i testmiljön.' },
             { status: 409 },
           )
         }
@@ -1772,7 +1801,7 @@ export const invoiceInboxExtension: Extension = {
             inbox_item_id: outcome.data.inbox_item_id,
           },
           // A non-blocking note, e.g. bank details the supplier card lacks (lib/payments/payee-alerts.ts).
-          ...(outcome.warnings?.length ? { warnings: outcome.warnings.map((w) => ({ code: w.code, message: w.message_sv })) } : {}),
+          ...(outcome.warnings?.length ? { warnings: outcome.warnings.map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en })) } : {}),
         })
       },
     },
@@ -1928,7 +1957,7 @@ export const invoiceInboxExtension: Extension = {
         // 22P02: an id that is not a UUID names no item (as GET /items/:id).
         if (itemError && itemError.code !== '22P02') {
           ctx.log.error('suggest-booking: inbox lookup failed', { itemId: id, error: itemError.message })
-          return NextResponse.json({ error: 'Kunde inte läsa posten' }, { status: 500 })
+          return NextResponse.json({ error: 'Kunde inte hämta posten' }, { status: 500 })
         }
         if (!item) return NextResponse.json({ error: 'Posten hittades inte' }, { status: 404 })
 

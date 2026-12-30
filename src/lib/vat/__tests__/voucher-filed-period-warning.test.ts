@@ -102,8 +102,8 @@ describe('filedPeriodVoucherWarning: a new verifikat', () => {
     const warning = await filedPeriodVoucherWarning(supabase, 'c-1', { entry_date: '2026-09-27', lines: purchase(125) }, 'booking')
 
     expect(warning?.message_sv).toBe(
-      'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). ' +
-        'Görs bokningen kan deklarationen behöva rättas.',
+      'Bokföringen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). ' +
+        'Bokför du ändå kan deklarationen behöva rättas.',
     )
     expect(warning?.message_en).toBe(
       'The booking changes the figures behind a VAT return already filed: 2026-Q3 (filed 2026-11-11). ' +
@@ -352,8 +352,8 @@ describe('filedPeriodVouchersWarning: the many verifikat of one approval', () =>
     expect(filed.filedVatPeriodsOfDates).not.toHaveBeenCalled()
     expect(warning?.code).toBe('VAT_PERIOD_ALREADY_FILED')
     expect(warning?.message_sv).toBe(
-      'Bokningen ändrar underlaget för momsdeklarationer som redan är inlämnade: ' +
-        '2026-Q2 (inlämnad 2026-08-17) och 2026-Q3 (inlämnad 2026-11-11). Görs bokningen kan deklarationerna behöva rättas.',
+      'Bokföringen ändrar underlaget för momsdeklarationer som redan är inlämnade: ' +
+        '2026-Q2 (inlämnad 2026-08-17) och 2026-Q3 (inlämnad 2026-11-11). Bokför du ändå kan deklarationerna behöva rättas.',
     )
     expect(warning?.details.filed_periods).toEqual([
       { ...Q2, rutor_change: { ruta48: 10, ruta49: -10 } },

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { generateGeneralLedgerOverview } from '@/lib/reports/general-ledger'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { parseDimensionFilterParams } from '@/lib/reports/dimension-filter'
+import { parseDimensionSelectionParams } from '@/lib/reports/dimension-filter'
 import { parseReportDateRange } from '@/lib/reports/date-range'
 import { readReportPeriod } from '@/lib/reports/report-period'
 
@@ -26,7 +26,7 @@ export const GET = withRouteContext(
       return errorResponseFromCode('REPORT_PERIOD_REQUIRED', log, { requestId })
     }
 
-    const dimFilter = parseDimensionFilterParams(searchParams)
+    const dimFilter = parseDimensionSelectionParams(searchParams)
     if (!dimFilter.ok) {
       return NextResponse.json({ error: dimFilter.error }, { status: 400 })
     }

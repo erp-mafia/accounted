@@ -122,6 +122,7 @@ describe('GET /api/v1/companies/:companyId/employees/:id/worked-days', () => {
       hours: 8,
       start_time: '22:00:00',
       end_time: '06:00:00',
+      shifts: [{ start_time: '22:00:00', end_time: '06:00:00' }],
       notes: null,
       carried_to_run_id: null,
       created_at: SAMPLE_DAY.created_at,
@@ -264,11 +265,120 @@ describe('PUT /api/v1/companies/:companyId/employees/:id/worked-days', () => {
       hours: 8,
       start_time: '22:00',
       end_time: '06:00',
+      shifts: null,
       notes: null,
       salary_run_employee_id: null,
       carried_to_run_id: null,
     })
     expect(rows[1]).toMatchObject({ work_date: '2026-03-03', hours: 4, start_time: null, end_time: null, notes: 'Halvdag' })
+  })
+
+  const put = (days: unknown[], query = '') => {
+    const supabaseMock = createTableMockSupabase({
+      company_members: OWNER_MEMBERSHIP,
+      employees: { data: { id: EMPLOYEE_ID }, error: null },
+      salary_worked_days: { data: [], error: null },
+    })
+    mockServiceClient.mockReturnValue(supabaseMock.supabase)
+    return putWorkedDays(
+      makeRequest(`${BASE}${query}`, { method: 'PUT', body: JSON.stringify({ days }) }),
+      routeParams(COMPANY_ID, EMPLOYEE_ID),
+    ).then((res) => ({ res, stored: supabaseMock.findCall('salary_worked_days', 'upsert')?.[0] as Array<Record<string, unknown>> | undefined }))
+  }
+
+  it('takes a day with a break or two shifts, and counts the hours from them when none are sent', async () => {
+    const shifts = [
+      { start_time: '12:00', end_time: '16:00' },
+      { start_time: '17:00', end_time: '21:00' },
+    ]
+    const { res, stored } = await put([
+      { work_date: '2026-03-07', shifts },
+      // The hours sent are the ones paid.
+      { work_date: '2026-03-14', hours: 7.5, shifts },
+      // One shift is stored as start_time and end_time, however it was sent.
+      { work_date: '2026-03-21', shifts: [{ start_time: '22:00', end_time: '06:00' }] },
+    ])
+    expect(res.status).toBe(200)
+    expect(stored?.map((row) => [row.hours, row.start_time, row.end_time, (row.shifts as unknown[] | null)?.length ?? null])).toEqual([
+      [8, '12:00:00', '21:00:00', 2],
+      [7.5, '12:00:00', '21:00:00', 2],
+      [8, '22:00:00', '06:00:00', null],
+    ])
+  })
+
+  it('takes a day back as it answered it: both forms when they agree, and an empty list for no times', async () => {
+    const shifts = [{ start_time: '12:00:00', end_time: '16:00:00' }, { start_time: '17:00:00', end_time: '21:00:00' }]
+    const { res, stored } = await put([
+      { work_date: '2026-03-07', hours: 8, start_time: '12:00:00', end_time: '21:00:00', shifts },
+      { work_date: '2026-03-08', hours: 4, shifts: [] },
+      { work_date: '2026-03-09', hours: 24, start_time: '00:00:00', end_time: '24:00:00', shifts: [{ start_time: '00:00:00', end_time: '24:00:00' }] },
+    ])
+    expect(res.status).toBe(200)
+    expect(stored?.[0]).toMatchObject({ start_time: '12:00:00', end_time: '21:00:00', shifts })
+    expect(stored?.[1]).toMatchObject({ hours: 4, start_time: null, end_time: null, shifts: null })
+    expect(stored?.[2]).toMatchObject({ hours: 24, start_time: '00:00:00', end_time: '24:00:00', shifts: null })
+  })
+
+  it('refuses a time that does not exist with 400, on a dry run and for real', async () => {
+    for (const query of ['?dry_run=true', '']) {
+      for (const day of [
+        { work_date: '2026-03-02', hours: 8, start_time: '25:00', end_time: '06:00' },
+        { work_date: '2026-03-02', hours: 8, start_time: '12:60', end_time: '20:00' },
+        { work_date: '2026-03-02', shifts: [{ start_time: '08:00', end_time: '99:99' }] },
+        { work_date: '2026-03-02', shifts: [{ start_time: 'morning', end_time: '12:00' }] },
+        // The one time beside the shifts that has no such hour, and the shifts themselves are fine.
+        { work_date: '2026-03-02', start_time: '25:00', end_time: '16:00', shifts: [{ start_time: '08:00', end_time: '16:00' }] },
+      ]) {
+        const { res, stored } = await put([day], query)
+        expect(res.status).toBe(400)
+        const body = await res.json()
+        expect(body.error.code).toBe('VALIDATION_ERROR')
+        expect(JSON.stringify(body.error.details.issues)).toContain('from 00:00 to 24:00')
+        expect(stored).toBeUndefined()
+      }
+    }
+    // 24:00 is the end of the day, and was always taken.
+    expect((await put([{ work_date: '2026-03-02', hours: 8, start_time: '16:00', end_time: '24:00' }])).res.status).toBe(200)
+  })
+
+  it('refuses shifts it cannot place, times that say something else than the shifts, and a day without hours', async () => {
+    const shifts = [{ start_time: '17:00', end_time: '20:00' }, { start_time: '10:00', end_time: '13:00' }]
+    const issueOf = async (day: unknown) => {
+      const { res, stored } = await put([day])
+      expect(res.status).toBe(400)
+      expect(stored).toBeUndefined()
+      return (await res.json()).error.details.issues[0] as { field: string; message: string }
+    }
+    expect(await issueOf({ work_date: '2026-03-07', hours: 6, shifts })).toMatchObject({ field: 'days.0.shifts.1', message: expect.stringContaining('in the order they were worked') })
+    expect(await issueOf({ work_date: '2026-03-07', hours: 3, shifts: shifts.slice(0, 1), start_time: '17:00', end_time: '21:00' })).toMatchObject({ field: 'days.0.shifts' })
+    expect(await issueOf({ work_date: '2026-03-07' })).toMatchObject({ field: 'days.0.hours' })
+    expect(await issueOf({ work_date: '2026-03-07', shifts: [] })).toMatchObject({ field: 'days.0.hours' })
+  })
+
+  it('refuses hours counted from shifts that no day has: the nights the clocks change', async () => {
+    const counted = async (work_date: string, start_time: string, end_time: string, query: string) => {
+      const { res, stored } = await put([{ work_date, shifts: [{ start_time, end_time }] }], query)
+      return { status: res.status, stored, issue: res.status === 200 ? null : (await res.json()).error.details.issues[0] }
+    }
+    for (const query of ['?dry_run=true', '']) {
+      // 24 October to the 25th has an hour more than the clock shows, 29 March an hour that is not there.
+      for (const night of [['2026-10-24', '04:00', '03:30'], ['2026-03-29', '02:00', '03:00']]) {
+        const { status, stored, issue } = await counted(night[0], night[1], night[2], query)
+        expect(status).toBe(400)
+        expect(issue).toMatchObject({ field: 'days.0.hours', message: expect.stringContaining('the clocks change') })
+        expect(stored).toBeUndefined()
+      }
+    }
+    expect((await counted('2026-10-23', '04:00', '03:30', '')).stored?.[0]).toMatchObject({ hours: 23.5 })
+  })
+
+  it('refuses a date that is not in the calendar', async () => {
+    for (const query of ['?dry_run=true', '']) {
+      const { res, stored } = await put([{ work_date: '2026-02-30', shifts: [{ start_time: '08:00', end_time: '12:00' }] }], query)
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details.issues[0]).toMatchObject({ field: 'days.0.work_date' })
+      expect(stored).toBeUndefined()
+    }
   })
 
   it('rejects an empty days array with 400', async () => {
@@ -433,6 +543,7 @@ describe('PUT /api/v1/companies/:companyId/employees/:id/worked-days', () => {
       hours: 8,
       start_time: '22:00',
       end_time: '06:00',
+      shifts: [{ start_time: '22:00', end_time: '06:00' }],
       notes: null,
       carried_to_run_id: null,
     })
@@ -441,6 +552,7 @@ describe('PUT /api/v1/companies/:companyId/employees/:id/worked-days', () => {
       hours: 4,
       start_time: null,
       end_time: null,
+      shifts: [],
       notes: 'Halvdag',
       carried_to_run_id: null,
     })

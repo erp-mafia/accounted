@@ -13,6 +13,13 @@ import { STAGE_BRIDGE_TARGETS, tools } from '../server'
 // the tool's own.
 vi.mock('@/lib/pending-operations/filed-vat-note', () => ({ stagedFiledVatNote: async () => null }))
 
+// The rows are written with the server's own client (lib/suggestion-log/write.ts), never the caller's.
+const serverClient = vi.hoisted(() => ({ current: null as unknown }))
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/api-keys')>()),
+  createServiceClientNoCookies: () => serverClient.current,
+}))
+
 vi.mock('@/lib/bookkeeping/invoice-entries', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/bookkeeping/invoice-entries')>(),
   createInvoiceJournalEntry: vi.fn(),
@@ -159,7 +166,7 @@ describe('MCP received self-billed invoice', () => {
 
   it('records the posted voucher in the approval receipt when linking the invoice fails', async () => {
     const operation = await stageForApproval('accrual')
-    const { supabase, enqueueMany, findCall, findCalls } = createQueuedMockSupabase()
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
     const invoice = makeInvoice({ id: 'invoice-1', journal_entry_id: null })
     const journalEntry = makeJournalEntry({ id: '550e8400-e29b-41d4-a716-446655440000' })
     vi.mocked(createInvoiceJournalEntry).mockResolvedValue(journalEntry)
@@ -175,14 +182,16 @@ describe('MCP received self-billed invoice', () => {
       {},
       { data: [{ id: journalEntry.id }] },
       { data: [] },
-      {},
     ])
+    const server = createQueuedMockSupabase()
+    server.enqueue({})
+    serverClient.current = server.supabase
 
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', operation)
 
     expect(result).toMatchObject({ status: 'committed', data: { journal_entry_id: journalEntry.id } })
     expect(findCalls('invoices', 'delete')).toEqual([])
-    expect(findCall('suggestion_log', 'insert')?.[0]).toMatchObject([
+    expect(server.findCall('suggestion_log', 'insert')?.[0]).toMatchObject([
       { final: { journal_entry_id: journalEntry.id } },
     ])
   })

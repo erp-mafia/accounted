@@ -138,6 +138,19 @@ describe('GET /journal-entries?include=lines over PostgREST', () => {
     expect(listed.lines[1]).toMatchObject({ dimensions: { '1': 'KS01', '20': 'SYD' }, cost_center: 'KS01', line_description: 'Arvode' })
   })
 
+  it('gives each verifikat of a page its own lines', async () => {
+    const { data } = await (await listEntries(request('journal-entries?include=lines'), companyParams())).json()
+    expect(data.map((e: { id: string }) => e.id).sort()).toEqual([entry2025, entry2026].sort())
+    for (const listed of data) {
+      const detail = await (await getEntry(request(`journal-entries/${listed.id}`), {
+        params: Promise.resolve({ companyId: session.companyId, id: listed.id }),
+      })).json()
+      const ids = (lines: Array<{ id: string }>) => lines.map((l) => l.id).sort()
+      expect(listed.lines.length).toBeGreaterThan(0)
+      expect(ids(listed.lines)).toEqual(ids(detail.data.lines))
+    }
+  })
+
   it('without include stays the header only', async () => {
     const body = await (await listEntries(request(`journal-entries?fiscal_period_id=${year2025}`), companyParams())).json()
     expect(body.data).toHaveLength(1)

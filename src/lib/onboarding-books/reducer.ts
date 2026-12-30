@@ -10,6 +10,7 @@
  */
 
 import { takesNewConnections } from '@/lib/providers/catalog'
+import { addImportRemarks, type ImportRemark } from './import-remarks'
 
 export type BooksStep = 'source' | 'sie' | 'provider' | 'resume' | 'insight' | 'bank' | 'ai' | 'docs' | 'skv' | 'look' | 'done'
 export type BooksStation = 0 | 1 | 2 | 3 | 4 | 5 | 6
@@ -49,6 +50,14 @@ export interface BooksState {
   imported: boolean
   /** Account numbers the import brought in: the momskod check reads these. */
   importedAccounts: string[]
+  /** What the imports of this act found that needs a look (import-remarks.ts). Absent in a draft from before it was kept. */
+  importRemarks?: ImportRemark[]
+  /**
+   * The old system has more fiscal years than one run may fetch, and this
+   * many are still there after the latest one (fiscalYearsLeft): the last
+   * step links to the next run.
+   */
+  yearsLeft?: { provider: string; count: number } | null
   /** Something is running: the orb works. */
   working: boolean
   bankPhase: BankPhase
@@ -78,7 +87,9 @@ export type BooksAction =
   | { type: 'PICK_SIE' }
   | { type: 'PICK_FRESH'; flags: BooksFlags }
   | { type: 'BACK_TO_SOURCE' }
-  | { type: 'IMPORTED'; accounts?: string[] }
+  | { type: 'IMPORTED'; accounts?: string[]; yearsLeft?: BooksState['yearsLeft'] }
+  /** One year or file is in: what its import found. */
+  | { type: 'IMPORT_REMARKS'; remarks: ImportRemark[] }
   | { type: 'SET_WORKING'; working: boolean }
   | { type: 'TO_INSIGHT' }
   | { type: 'AFTER_BOOKS'; flags: BooksFlags }
@@ -221,7 +232,7 @@ export function initialState(entry: BooksEntry): BooksState {
     step: 'source',
     path: entry.freshStart ? 'fresh' : null,
     provider: entry.provider,
-    imported: false,
+    imported: entry.hasBooks,
     importedAccounts: [],
     working: false,
     bankPhase: 'pick',
@@ -253,7 +264,7 @@ export function initialState(entry: BooksEntry): BooksState {
   }
   if (entry.provider) return { ...base, step: 'sie', path: 'migration' }
   // Books in win over Kom igång's link and over a stored stop: no second import is invited.
-  if (entry.hasBooks) return { ...base, step: 'insight', path: base.path ?? 'migration', imported: true }
+  if (entry.hasBooks) return { ...base, step: 'insight', path: base.path ?? 'migration' }
   // Kom igång's Fortsätt for a move that waits on a SIE file from any program.
   if (entry.station === 'sie') return { ...base, step: 'sie', path: 'migration' }
   // A move that waits on its login or its file reopens there, as a reload does.
@@ -271,6 +282,7 @@ export function booksReducer(state: BooksState, action: BooksAction): BooksState
         ...restored,
         imported: state.imported || restored.imported,
         importedAccounts: Array.from(new Set([...state.importedAccounts, ...restored.importedAccounts])),
+        importRemarks: addImportRemarks(state.importRemarks, restored.importRemarks ?? []),
         working: false,
         // Completed work is read from findings; never replay a fetch animation.
         bankPhase: restored.bankPhase === 'authed' ? 'authed' : 'pick',
@@ -300,7 +312,11 @@ export function booksReducer(state: BooksState, action: BooksAction): BooksState
         importedAccounts: action.accounts
           ? Array.from(new Set([...state.importedAccounts, ...action.accounts]))
           : state.importedAccounts,
+        // The latest import's word: one that names none (a SIE file) may have brought them.
+        yearsLeft: action.yearsLeft ?? null,
       }
+    case 'IMPORT_REMARKS':
+      return action.remarks.length === 0 ? state : { ...state, importRemarks: addImportRemarks(state.importRemarks, action.remarks) }
     case 'SET_WORKING':
       return state.working === action.working ? state : { ...state, working: action.working }
     case 'TO_INSIGHT':

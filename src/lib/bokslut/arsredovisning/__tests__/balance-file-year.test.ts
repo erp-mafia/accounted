@@ -239,6 +239,28 @@ describe('loadBalanceFileYears', () => {
     expect((await loadBalanceFileYears(supabase([row]), 'co1', YEARS)).get('fp0')?.kind).toBe('read')
   })
 
+  it('reads a file with quoted account numbers whose import sealed them with the quotes on', async () => {
+    const content = file(IB, UB, RES).replace(/^(#(?:KONTO|IB 0|UB 0|RES 0)) (\d{4})/gm, '$1 "$2"')
+    expect(content).toContain('#RES 0 "3010" -100000.00')
+    const hash = createHash('sha256').update(content).digest('hex')
+    download.mockResolvedValue({ data: new Blob([content]), error: null })
+    const mappings = IMPORT.manifest.input.mappings.map((m) => ({ ...m, sourceAccount: `"${m.sourceAccount}"` }))
+    const row = { ...IMPORT, file_hash: hash, file_storage_path: `co1/sie-jobs/${hash}.se`,
+      manifest: { input: { ...IMPORT.manifest.input, sourceHash: hash, mappings } } }
+    // @ts-expect-error: partial client
+    const reading = (await loadBalanceFileYears(supabase([row]), 'co1', YEARS)).get('fp0')
+    expect(reading).toMatchObject({ kind: 'read', results: { current: 40_000, previous: null } })
+
+    // The same account with and without quotes was two to that import. The file
+    // read again has one, so two targets cannot both be followed.
+    const twice = (targetAccount: string) => [...mappings, { ...mappings[0], sourceAccount: '3010', targetAccount }]
+    const read = async (both: unknown[]) => (await loadBalanceFileYears(
+      // @ts-expect-error: partial client
+      supabase([{ ...row, manifest: { input: { ...row.manifest.input, mappings: both } } }]), 'co1', YEARS)).get('fp0')
+    expect(await read(twice('3010'))).toMatchObject({ kind: 'read', results: { current: 40_000 } })
+    expect(await read(twice('8999'))).toMatchObject({ kind: 'not_used', reason: expect.stringContaining('konto 3010') })
+  })
+
   it("allows the import's own difference on the account the manifest names", async () => {
     // The file opens 60 000 kr off (no 2091); the import booked the difference on 2099.
     const content = file(['#IB 0 1910 85000.00', '#IB 0 2081 -25000.00'],

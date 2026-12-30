@@ -1119,7 +1119,6 @@ Request body:
 Example request:
 ```json
 {
-  "share_class_id": "5d1c…",
   "votes_per_share": 10
 }
 ```

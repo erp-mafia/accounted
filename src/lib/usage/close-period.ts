@@ -26,9 +26,10 @@
  * kind ("Betalningar via banken, oktober 2026: 4 st à 2,00 kr", Stripe Tax,
  * prices exkl. moms). A monthly plan's lines wait for its next subscription
  * invoice; a yearly plan renews once a year, so its lines get an invoice for
- * the subscription each month instead of waiting. A subscription started
- * during the trial gets no invoice of its own: its lines wait for its first
- * payment, at the trial's end, whatever the plan.
+ * the subscription each month instead of waiting, paid the way the
+ * subscription is: charged to its card, or mailed with its days to pay. A
+ * subscription started during the trial gets no invoice of its own: its lines
+ * wait for its first payment, at the trial's end, whatever the plan.
  *
  * A byrå client's lines go on its byrå's own subscription where the byrå
  * pays for the client there (paying.ts readByraSubscriptions) and the lines
@@ -38,9 +39,13 @@
  * oktober 2026: 4 st à 2,00 kr"). No invoice is ever made for a byrå's
  * subscription here, so the lines of a client whose byrå's subscription
  * renews any other way (once a year) are billed to the byrå by hand, like
- * those of a byrå with an agreement. Where Stripe cannot be asked how it
- * renews, nothing is made and no statement is written for those lines: the
- * company is reported as failed and a rerun bills it.
+ * those of a byrå with an agreement.
+ *
+ * Where Stripe cannot be asked how a byrå's subscription renews, or how a
+ * yearly plan is paid, nothing is made and no statement is written for those
+ * lines: the company is reported as failed and a rerun bills it. Rerun the
+ * same day: live bank accounts and Peppol add-ons are counted as they are
+ * when it runs (counters.ts), not as they were when the month ended.
  *
  * A rerun is safe: a statement that is billed or manual is never touched again, the
  * Stripe calls carry idempotency keys, and a company left billing or failed
@@ -261,12 +266,30 @@ export class UsageBillingError extends Error {
   }
 }
 
+/** How an invoice is paid: charged to the card, or mailed with days to pay. */
+type InvoiceCollection = Pick<Stripe.InvoiceCreateParams, 'collection_method' | 'days_until_due'>
+
+/**
+ * How the invoice of its own that a yearly plan gets for the month is paid,
+ * or null for lines that wait: a monthly plan's for its next subscription
+ * invoice, and those of a subscription started during the trial, whatever its
+ * plan, for its first payment. The subscription says how: an invoice made
+ * here does not follow it by itself, it is charged automatically unless told
+ * otherwise, and Stripe mails no invoice that is charged automatically.
+ * Throws when Stripe cannot be asked.
+ */
+async function readOwnInvoice(stripe: Stripe, context: CompanyContext): Promise<InvoiceCollection | null> {
+  if (context.plan !== 'yearly' || context.subscriptionStatus === 'trialing') return null
+  const { collection_method, days_until_due } = await stripe.subscriptions.retrieve(context.subscriptionId!)
+  // Null for a subscription charged to its card: Stripe takes days to pay only for a mailed invoice.
+  return { collection_method, days_until_due: days_until_due ?? undefined }
+}
+
 /**
  * One company's lines on its subscription: one pending item per kind for the
- * subscription, then, for a yearly plan, an invoice for the subscription that
- * takes them and is charged at once. A monthly plan's items wait for its next
- * subscription invoice, and so do the items of a subscription started during
- * the trial, whatever its plan: they are charged with its first payment.
+ * subscription, then, with `ownInvoice` (readOwnInvoice), an invoice for the
+ * subscription that takes them and is charged at once or mailed. Without it
+ * the items wait for the next invoice Stripe makes for the subscription.
  *
  * With `byra`, the lines go on the byrå's subscription instead, each named
  * after the client and its statements marked byra_subscription: pending
@@ -280,9 +303,10 @@ async function billCompany(input: {
   context: CompanyContext
   period: string
   lines: UsageLine[]
+  ownInvoice: InvoiceCollection | null
   byra?: { subscription: ByraSubscription; client: string }
 }): Promise<{ amountOre: number; invoiceId: string | null }> {
-  const { service, stripe, companyId, context, period, lines, byra } = input
+  const { service, stripe, companyId, context, period, lines, ownInvoice, byra } = input
   const customer = byra ? byra.subscription.customerId : context.customerId!
   const subscription = byra ? byra.subscription.subscriptionId : context.subscriptionId!
   const mark = byra ? { reason: BYRA_SUBSCRIPTION } : {}
@@ -316,9 +340,7 @@ async function billCompany(input: {
       items.set(line.kind, item.id)
     }
 
-    const firstChargePending = context.subscriptionStatus === 'trialing'
-    // The plan and status are the company's own: they say nothing about its byrå's subscription.
-    if (!byra && context.plan === 'yearly' && !firstChargePending) {
+    if (ownInvoice) {
       // With `subscription`, the invoice takes every item pending on that
       // subscription, these among them. Stripe refuses it together with
       // pending_invoice_items_behavior, which only an invoice without one takes.
@@ -326,7 +348,7 @@ async function billCompany(input: {
         {
           customer,
           subscription,
-          collection_method: 'charge_automatically',
+          ...ownInvoice,
           auto_advance: true,
           automatic_tax: { enabled: true },
           description: `Styckavgifter ${swedishMonthName(period)} ${period.slice(0, 4)}`,
@@ -447,7 +469,7 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
       customerId: context.customerId,
       subscriptionId: context.subscriptionId,
     }
-    // A subscription started during the trial pays too: its lines wait for its first payment (billCompany).
+    // A subscription started during the trial pays too: its lines wait for its first payment (readOwnInvoice).
     const subscribed = subscriptionPays(facts) || subscriptionStarting(facts)
     const ownSubscription = !!deps.stripe && subscribed
     const byra = ownSubscription || context.isSandbox ? null : context.byra
@@ -503,8 +525,21 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
       result.manual.push({ companyId, teamId: null, teamName: null, lines: toBill })
       continue
     }
+    // The plan and status are the company's own: they say nothing about its byrå's subscription.
+    let ownInvoice: InvoiceCollection | null = null
+    if (!onByra) {
+      try {
+        ownInvoice = await readOwnInvoice(deps.stripe!, context)
+      } catch (err) {
+        // Nothing was made at Stripe, so no statement is written: these lines stay open and a rerun bills them.
+        const error = errorText(err)
+        deps.log.error('subscription not read: usage lines left for a rerun', { companyId, period, subscriptionId: context.subscriptionId, error })
+        result.failed.push({ companyId, error })
+        continue
+      }
+    }
     try {
-      const billed = await billCompany({ service, stripe: deps.stripe!, companyId, context, period, lines: toBill, byra: onByra })
+      const billed = await billCompany({ service, stripe: deps.stripe!, companyId, context, period, lines: toBill, ownInvoice, byra: onByra })
       result.billed.push({ companyId, ...billed })
       result.statements += toBill.length
     } catch (err) {

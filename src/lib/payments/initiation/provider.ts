@@ -83,9 +83,10 @@ export interface PaymentInstruction {
   endToEndId: string
   /**
    * Which create of this order this is: 1 (or absent) for the first, one more
-   * after every confirmed cancel of a payment created for it. The adapter
-   * keys the create by the end-to-end id and this number, so a new payment
-   * is made instead of the cancelled one being answered again.
+   * after every payment made for it that was let go (cancelled at the bank, or
+   * left there unsigned). The adapter keys the create by the end-to-end id and
+   * this number, so a new payment is made instead of that one being answered
+   * again.
    */
   attempt?: number
   amount: number

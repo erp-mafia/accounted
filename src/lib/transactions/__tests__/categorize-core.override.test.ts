@@ -207,7 +207,6 @@ describe('categorizeMatchedTransaction: accountOverride', () => {
     )
 
     expect(vi.mocked(recordDecisions)).toHaveBeenCalledWith(
-      supabase,
       expect.objectContaining({ companyId: 'company-1' }),
       [{
         transactionId: TX_ID,

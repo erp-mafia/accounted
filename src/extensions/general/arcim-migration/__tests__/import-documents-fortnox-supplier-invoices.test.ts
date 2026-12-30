@@ -31,6 +31,9 @@ vi.mock('@/lib/core/documents/document-service', () => ({
   computeSHA256: vi.fn(),
   detectFileMagic: vi.fn(),
   isArchivedForOwnJournalEntry: vi.fn(),
+  // The content check is import-documents-file-types.test.ts's, against the real archive.
+  validateDocumentMagicBytes: () => null,
+  resolveStoredMimeType: (_bytes: ArrayBuffer, type: string | undefined) => type ?? null,
   ALLOWED_DOCUMENT_TYPES: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'],
 }))
 

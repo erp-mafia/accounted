@@ -10,7 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { QUIET_LINK_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { bankFileIdsFix, type PaymentFileFix } from '@/lib/salary/payment/missing-bank-details'
-import { SalaryPaidLines } from '@/components/payments/SalaryPaidLines'
+import { LooksPaidLines } from '@/components/payments/LooksPaidLines'
 import { PaymentDetailsFix } from '@/components/salary/PaymentDetailsFix'
 import type { SalaryBankList } from '@/lib/salary/payment/bank-list'
 import type { OverpaidEmployee } from '@/lib/salary/payment/payable'
@@ -220,8 +220,8 @@ export function PaymentBankList({ salaryRunId, format }: PaymentBankListProps) {
         {/* Never paid, never deducted: the person handles it (one sentence, every name and amount). */}
         {overpaid.length > 0 && <AttnLine>{tc('overpaid', { list: overpaidList(overpaid), count: overpaid.length })}</AttnLine>}
         {/* Whom the file would pay twice, as far as the bank rows show. */}
-        <SalaryPaidLines
-          salaries={data.payees.map((payee) => ({
+        <LooksPaidLines
+          payments={data.payees.map((payee) => ({
             id: payee.employeeId,
             payee_name: payee.name,
             amount: payee.amount,

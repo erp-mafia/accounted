@@ -482,9 +482,6 @@ describe('fortnoxTopupErrorVerdict', () => {
     ['a member the database refused', new SIEJobDatabaseError('SIE import requires company write access', 'DB_PERMISSION_DENIED', '42501'), true],
     ['a statement that timed out', new SIEJobDatabaseError('canceling statement due to statement timeout', '57014', '57014'), false],
     ['a dropped connection', new SIEJobDatabaseError('fetch failed', '', undefined), false],
-    // The source books the motkonto later: tomorrow's file can be zero.
-    ['class 9 off zero in a year booked on it', new SIEJobValidationError('Klass 9', 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
-      { class_9: { reason: 'not_zero', net: 300 }, appending: true }), false],
     ['a target the reports do not take', new SIEJobValidationError('Klass 0', 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS', { account_numbers: ['0910'] }), true],
     ['a token Fortnox refused', new ProviderCallError('PROVIDER_AUTH_EXPIRED', 'fortnox', 'refused'), true],
     ['a register Fortnox closed', new ProviderCallError('PROVIDER_RESOURCE_FORBIDDEN', 'fortnox', 'Saknar behörighet'), true],

@@ -134,7 +134,7 @@ describe('POST /api/documents/[id]/versions', () => {
     vi.mocked(requireWritePermission).mockResolvedValue({
       ok: false,
       response: NextResponse.json(
-        { error: 'Du har endast läsbehörighet i detta företag.' },
+        { error: 'Du har bara läsbehörighet i det här företaget.' },
         { status: 403 },
       ),
     })
@@ -206,7 +206,7 @@ describe('POST /api/documents/[id]/versions', () => {
       const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
       expect(status).toBe(400)
       expect(body.error.code).toBe('DOC_UPLOAD_INVALID_CONTENT')
-      expect(body.error.message).toBe('Filen kunde inte läsas som en giltig PDF eller bild. Kontrollera att filen inte är skadad.')
+      expect(body.error.message).toBe(getErrorEntry('DOC_UPLOAD_INVALID_CONTENT')!.message_sv)
       expect(JSON.stringify(body)).not.toContain('file_content_base64')
       expect(consoleError).not.toHaveBeenCalled()
     } finally {

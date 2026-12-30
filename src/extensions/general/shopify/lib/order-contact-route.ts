@@ -69,7 +69,7 @@ export const shopifyOrderContactRoute: ContextApiRoute = {
 
     if (!isShopifyConfigured()) {
       return NextResponse.json(
-        { error: 'Shopify-integrationen är inte konfigurerad på den här installationen.' },
+        { error: 'Kopplingen till Shopify är inte inställd i den här installationen.' },
         { status: 503 },
       )
     }

@@ -47,26 +47,30 @@ const SELECTED_UPDATED_AT = '2026-10-26T09:00:01.456789+00:00'
 
 type Calls = { method: string; args: unknown[] }[]
 
+/** A waiting document as the select answers it, with the item filed on it; `over` is the item's. */
 function candidate(id: string, stamp = 'failed:provider_unavailable', over: Record<string, unknown> = {}) {
   return {
-    id,
+    id: `doc-${id}`,
     company_id: 'co-1',
-    document_id: `doc-${id}`,
-    correlation_id: `corr-${id}`,
-    created_at: `2026-10-26T08:${id.padStart(2, '0')}:00.000000+00:00`,
-    updated_at: SELECTED_UPDATED_AT,
-    extracted_data: emptyResult(),
-    matched_supplier_id: null,
-    document_attachments: {
-      id: `doc-${id}`,
-      company_id: 'co-1',
-      storage_path: `documents/co-1/user-1/${id}.pdf`,
-      mime_type: 'application/pdf',
-      file_name: `${id}.pdf`,
-      extraction_model: stamp,
-      extracted_at: SELECTED_AT,
-    },
-    ...over,
+    storage_path: `documents/co-1/user-1/${id}.pdf`,
+    mime_type: 'application/pdf',
+    file_name: `${id}.pdf`,
+    extraction_model: stamp,
+    extracted_at: SELECTED_AT,
+    companies: { archived_at: null },
+    invoice_inbox_items: [
+      {
+        id,
+        company_id: 'co-1',
+        document_id: `doc-${id}`,
+        correlation_id: `corr-${id}`,
+        created_at: `2026-10-26T08:${id.padStart(2, '0')}:00.000000+00:00`,
+        updated_at: SELECTED_UPDATED_AT,
+        extracted_data: emptyResult(),
+        matched_supplier_id: null,
+        ...over,
+      },
+    ],
   }
 }
 
@@ -78,7 +82,7 @@ function read(over: Partial<InboxReading> = {}): InboxReading {
 }
 
 function stampAsked(calls: Calls): unknown {
-  return calls.find((c) => c.method === 'eq' && c.args[0] === 'document_attachments.extraction_model')?.args[1]
+  return calls.find((c) => c.method === 'eq' && c.args[0] === 'extraction_model')?.args[1]
 }
 
 function setup(opts: {
@@ -89,17 +93,16 @@ function setup(opts: {
 } = {}) {
   const selects: Calls[] = []
   const mock = createTableMockSupabase({
-    invoice_inbox_items: (calls) => {
+    invoice_inbox_items: () => ({ data: opts.write ?? [{ id: 'written' }] }),
+    document_attachments: (calls) => {
       if (calls[0]?.method === 'select') {
         selects.push(calls)
         if (opts.selectError) return { error: opts.selectError }
         return { data: opts.due?.[String(stampAsked(calls))] ?? [] }
       }
-      return { data: opts.write ?? [{ id: 'written' }] }
+      // The claim is the update guarded on extracted_at; a restamp is not.
+      return calls.some((c) => c.method === 'eq' && c.args[0] === 'extracted_at') ? { data: opts.claim ?? [{ id: 'claimed' }] } : { data: null }
     },
-    // The claim is the update guarded on extracted_at; a restamp is not.
-    document_attachments: (calls) =>
-      calls.some((c) => c.method === 'eq' && c.args[0] === 'extracted_at') ? { data: opts.claim ?? [{ id: 'claimed' }] } : { data: null },
   })
   const download = vi.fn().mockResolvedValue({ data: new Blob(['%PDF-1.7']), error: null })
   const supabase = { ...mock.supabase, storage: { from: vi.fn(() => ({ download })) } }
@@ -139,16 +142,16 @@ describe('retryProviderUnavailableReadings: selection', () => {
     expect(selects.map(stampAsked)).toEqual(['failed:provider_unavailable', 'failed:provider_unavailable:2'])
     selects.forEach((calls, i) => {
       const filter = (method: string, column: string) => calls.find((c) => c.method === method && c.args[0] === column)?.args[1]
-      expect(filter('eq', 'status')).toBe('received')
-      expect(filter('eq', 'extraction_skipped')).toBe(false)
-      expect(filter('is', 'created_supplier_invoice_id')).toBeNull()
-      expect(filter('is', 'created_journal_entry_id')).toBeNull()
+      expect(filter('eq', 'invoice_inbox_items.status')).toBe('received')
+      expect(filter('eq', 'invoice_inbox_items.extraction_skipped')).toBe(false)
+      expect(filter('is', 'invoice_inbox_items.created_supplier_invoice_id')).toBeNull()
+      expect(filter('is', 'invoice_inbox_items.created_journal_entry_id')).toBeNull()
       // No person's correction on the item, no reading on the document.
-      expect(calls.some((c) => c.method === 'is' && c.args[0] === 'extracted_data->personFields' && c.args[1] === null)).toBe(true)
-      expect(calls.some((c) => c.method === 'is' && c.args[0] === 'document_attachments.extracted_data' && c.args[1] === null)).toBe(true)
-      expect(filter('gt', 'created_at')).toBe(new Date(NOW - PROVIDER_RETRY_WINDOW_MS).toISOString())
+      expect(calls.some((c) => c.method === 'is' && c.args[0] === 'invoice_inbox_items.extracted_data->personFields' && c.args[1] === null)).toBe(true)
+      expect(calls.some((c) => c.method === 'is' && c.args[0] === 'extracted_data' && c.args[1] === null)).toBe(true)
+      expect(filter('gt', 'invoice_inbox_items.created_at')).toBe(new Date(NOW - PROVIDER_RETRY_WINDOW_MS).toISOString())
       // The gap: 15 minutes after the upload's reading, two hours after the first retry.
-      expect(filter('lt', 'document_attachments.extracted_at')).toBe(new Date(NOW - PROVIDER_RETRY_GAPS_MS[i]).toISOString())
+      expect(filter('lt', 'extracted_at')).toBe(new Date(NOW - PROVIDER_RETRY_GAPS_MS[i]).toISOString())
       expect(calls.find((c) => c.method === 'limit')?.args[0]).toBe(PROVIDER_RETRY_BATCH)
     })
     expect(PROVIDER_RETRY_GAPS_MS).toEqual([15 * 60 * 1000, 120 * 60 * 1000])
@@ -213,8 +216,7 @@ describe('retryProviderUnavailableReadings: one retry', () => {
   })
 
   it('reads no file whose key is not inside the item company', async () => {
-    const elsewhere = candidate('1', 'failed:provider_unavailable:2')
-    elsewhere.document_attachments = { ...elsewhere.document_attachments, storage_path: 'documents/co-2/user-9/1.pdf' }
+    const elsewhere = { ...candidate('1', 'failed:provider_unavailable:2'), storage_path: 'documents/co-2/user-9/1.pdf' }
     const { supabase, download } = setup({ due: { 'failed:provider_unavailable:2': [elsewhere] } })
 
     const summary = await retryProviderUnavailableReadings(supabase, NOW)
@@ -225,8 +227,7 @@ describe('retryProviderUnavailableReadings: one retry', () => {
   })
 
   it('reads no document of another company, whatever its key', async () => {
-    const otherCompany = candidate('1', 'failed:provider_unavailable:2')
-    otherCompany.document_attachments = { ...otherCompany.document_attachments, company_id: 'co-2', storage_path: 'documents/user-9/1.pdf' }
+    const otherCompany = { ...candidate('1', 'failed:provider_unavailable:2'), company_id: 'co-2', storage_path: 'documents/user-9/1.pdf' }
     const { supabase, download, calls } = setup({ due: { 'failed:provider_unavailable:2': [otherCompany] } })
 
     await retryProviderUnavailableReadings(supabase, NOW)

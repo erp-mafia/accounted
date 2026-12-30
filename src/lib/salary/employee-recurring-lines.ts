@@ -243,16 +243,16 @@ async function paymentBenefitFailure(
     if (registered.has(args.benefitType)) return null
     return validationFailure(
       'benefit_type',
-      `Den anställde har ingen registrerad ${paymentBenefitLabel(args.benefitType)} som gäller från ${args.validFrom}. ` +
+      `Den anställda har ingen registrerad ${paymentBenefitLabel(args.benefitType)} som gäller från ${args.validFrom}. ` +
         (types.length > 0
-          ? `Ange en av den anställdes förmåner (${names}), eller lägg upp förmånen först.`
+          ? `Ange en av den anställdas förmåner (${names}), eller lägg upp förmånen först.`
           : 'Lägg upp förmånen först.'),
     )
   }
   if (types.length < 2) return null
   return validationFailure(
     'benefit_type',
-    `Den anställde har flera förmånstyper (${names}): ange vilken förmån avdraget betalar (benefit_type), annars går lönen inte att räkna.`,
+    `Den anställda har flera förmånstyper (${names}): ange vilken förmån avdraget betalar (benefit_type), annars går lönen inte att räkna.`,
   )
 }
 

@@ -327,6 +327,30 @@ describe('planOneClick: VAT by where the seller is', () => {
   })
 })
 
+// A document addressed to the company's own VAT number in another country: the
+// VAT may be owed there (local reverse charge, an acquisition), not here.
+describe('planOneClick: bought under the company\'s VAT number in another country', () => {
+  it('opens the editor for a purchase with no VAT on it, with no Swedish reverse charge proposed', () => {
+    const service = { kind: 'supplier_invoice', reading: WISPR, paidByReceipt: true } as const
+    expect(planOneClick(input(service)).vat.kind).toBe('reverse_charge')
+    const abroad = planOneClick(input({ ...service, boughtUnderNumberAbroad: true }))
+    expect([abroad.ask, abroad.reason]).toEqual(['editor', 'vat_registration_abroad'])
+    expect(abroad.byHand).toBeNull()
+    expect(pairs(abroad)).toEqual([['5420', 150, 0], ['1930', 0, 150]])
+  })
+
+  it('asks for a Swedish seller\'s sale without VAT too, and books the Swedish VAT it charged', () => {
+    const swedish = (totals: { subtotal: number; vatAmount: number; total: number }) =>
+      planOneClick(input({
+        category: 'expense.office.supplies', boughtUnderNumberAbroad: true,
+        reading: doc({ supplier: { orgNumber: '556035-8672' }, totals }), bank: { ...BANK, amountSek: -totals.total },
+      }))
+    expect(swedish({ subtotal: 125, vatAmount: 0, total: 125 }).reason).toBe('vat_registration_abroad')
+    const charged = swedish({ subtotal: 100, vatAmount: 25, total: 125 })
+    expect([charged.ask, charged.vat]).toEqual([null, { kind: 'input', amount: 25, rates: [0.25] }])
+  })
+})
+
 describe('planOneClick: where the seller is, when nothing says', () => {
   const unknown = doc({ supplier: { name: 'Acme', address: '12 Harbour Road, Unit 4' }, totals: { total: 150 } })
 

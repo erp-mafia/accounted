@@ -14,6 +14,7 @@ vi.mock('@/lib/composition/voucher-block-warnings', () => ({
 }))
 vi.mock('../voucher-duplicate-check', () => ({ detectVoucherDuplicates: vi.fn().mockResolvedValue([]) }))
 
+import { detectVoucherDuplicates } from '../voucher-duplicate-check'
 import { confirmVoucherWarnings, runVoucherWarningsGuard } from '../voucher-warnings-guard'
 
 const supabase = {} as SupabaseClient
@@ -70,6 +71,20 @@ describe('runVoucherWarningsGuard: the blocks\' warnings', () => {
     })
 
     expect(result.ok).toBe(false)
+  })
+
+  it('names one verifikat once: what the door found by the underlag, before the same date, text and amounts', async () => {
+    const onEntry = (code: 'POSSIBLE_DUPLICATE_VOUCHER' | 'INVOICE_ALREADY_BOOKED', journal_entry_id: string) => ({ code, message_sv: 'sv', message_en: 'en', details: { journal_entry_id } })
+    const twin = onEntry('POSSIBLE_DUPLICATE_VOUCHER', 'je-2')
+    const found = [onEntry('POSSIBLE_DUPLICATE_VOUCHER', 'je-1'), twin] as never
+    vi.mocked(detectVoucherDuplicates).mockResolvedValueOnce(found).mockResolvedValueOnce(found)
+    const extra = [onEntry('INVOICE_ALREADY_BOOKED', 'je-1')]
+    const input = { entry_date: '2026-09-27', description: 'Loopia', lines }
+
+    expect(await runVoucherWarningsGuard(supabase, 'c-1', input, log, { extra })).toMatchObject({ ok: false, details: { warnings: [twin, extra[0]] } })
+    // The one confirmed is not an answer to the other.
+    const half = await runVoucherWarningsGuard(supabase, 'c-1', input, log, { extra, acknowledged: ['POSSIBLE_DUPLICATE_VOUCHER'] })
+    expect(half.ok).toBe(false)
   })
 
   it('never lets a block that cannot tell stop a booking', async () => {
@@ -136,6 +151,20 @@ describe('runVoucherWarningsGuard: a date ahead and a personbil lease with all i
       personAdvice: false,
     })
     expect(result).toEqual({ ok: true, acknowledged: [] })
+  })
+
+  it('asks about the paying account on both sides, but not a door that posts without a person', async () => {
+    const itself = [
+      { account_number: '1930', debit_amount: 500, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 500 },
+    ]
+    const input = { entry_date: '2026-12-10', description: 'Köp', lines: itself }
+    const refused = await runVoucherWarningsGuard(supabase, 'c-1', input, log, { checkDuplicates: false })
+    expect(refused).toMatchObject({ ok: false, details: { warnings: [{ code: 'PAYING_ACCOUNT_BOTH_SIDES', details: { account: '1930' } }] } })
+    expect(await runVoucherWarningsGuard(supabase, 'c-1', input, log, { checkDuplicates: false, personAdvice: false })).toEqual({
+      ok: true,
+      acknowledged: [],
+    })
   })
 
   it('does not ask again about a rättelse on its original\'s date ahead', async () => {

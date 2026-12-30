@@ -3,11 +3,13 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 const listOrdersPage = vi.fn()
 const listOrderTransactions = vi.fn()
+const listRefundParts = vi.fn()
 const createShopifySession = vi.fn()
 
 vi.mock('../lib/api-client', () => ({
   listOrdersPage: (...args: unknown[]) => listOrdersPage(...args),
   listOrderTransactions: (...args: unknown[]) => listOrderTransactions(...args),
+  listRefundParts: (...args: unknown[]) => listRefundParts(...args),
   createShopifySession: (...args: unknown[]) => createShopifySession(...args),
   isRevokedCredentialsError: (error: unknown) =>
     error instanceof Error && error.message === 'REVOKED',
@@ -51,6 +53,7 @@ import type {
   ShopifyLineItem,
   ShopifyOrder,
   ShopifyRefund,
+  ShopifyRefundPart,
   ShopifyShippingLine,
   ShopifyTaxLine,
 } from '../types'
@@ -161,6 +164,27 @@ function makeRefund(overrides: Partial<ShopifyRefund> = {}): ShopifyRefund {
   }
 }
 
+/** One line of a refund: what it paid back, the VAT in it, and the taxes of the line it returns. */
+function refundPart(subtotal: string, tax: string, taxLines: ShopifyTaxLine[]): ShopifyRefundPart {
+  return { subtotalSet: money(subtotal), taxSet: money(tax), taxLines }
+}
+
+/**
+ * A tax-inclusive order of two goods at two rates: 125 kr at 25 % (25 kr VAT)
+ * and 106 kr at 6 % (6 kr VAT).
+ */
+function makeMixedOrder(overrides: Partial<ShopifyOrder> = {}): ShopifyOrder {
+  return makeOrder({
+    totalPriceSet: money('231.00'),
+    taxLines: [taxLine(25, '25.00'), taxLine(6, '6.00')],
+    lineItems: conn([
+      lineItem('Mugg', 1, '125.00', [taxLine(25, '25.00')]),
+      lineItem('Bok', 1, '106.00', [taxLine(6, '6.00')]),
+    ]),
+    ...overrides,
+  })
+}
+
 /** One-page result helper; the loop terminates on hasNextPage: false. */
 function page(
   orders: ShopifyOrder[],
@@ -208,6 +232,7 @@ beforeEach(() => {
   })
   listOrdersPage.mockResolvedValue(page([]))
   listOrderTransactions.mockResolvedValue(new Map())
+  listRefundParts.mockResolvedValue(new Map())
   vi.mocked(upsertWebshopOrders).mockResolvedValue({ ...emptyUpsertResult })
   syncShopifyPayouts.mockResolvedValue({ stored: 0, skipped: 0, scopeMissing: false })
 })
@@ -397,6 +422,122 @@ describe('buildRefundVatBreakdown', () => {
     expect(
       buildRefundVatBreakdown(makeOrder(), makeRefund({ totalRefundedSet: money('0') })),
     ).toEqual({ breakdown: [], totalTax: 0 })
+  })
+
+  it('takes back the VAT of the goods returned, not a share of every rate on the order', () => {
+    const refund = makeRefund({
+      totalRefundedSet: money('106.00'),
+      parts: [refundPart('106.00', '6.00', [taxLine(6, '6.00')])],
+    })
+    expect(buildRefundVatBreakdown(makeMixedOrder(), refund)).toEqual({
+      breakdown: [{ rate: 6, net: 100, tax: 6 }],
+      totalTax: 6,
+    })
+  })
+
+  it('splits a refund of goods and shipping per rate', () => {
+    const refund = makeRefund({
+      totalRefundedSet: money('165.00'),
+      parts: [
+        refundPart('106.00', '6.00', [taxLine(6, '6.00')]),
+        refundPart('49.00', '9.80', [taxLine(25, '9.80')]),
+        refundPart('10.00', '0.00', []),
+        refundPart('0.00', '0.00', [taxLine(25, '25.00')]),
+      ],
+    })
+    expect(buildRefundVatBreakdown(makeMixedOrder({ totalPriceSet: money('300.00') }), refund)).toEqual({
+      breakdown: [
+        { rate: 25, net: 39.2, tax: 9.8 },
+        { rate: 6, net: 100, tax: 6 },
+        { rate: 0, net: 10, tax: 0 },
+      ],
+      totalTax: 15.8,
+    })
+  })
+
+  it('tells from the rate whether the VAT is in the line or on top of it', () => {
+    const refund = makeRefund({
+      totalRefundedSet: money('106.00'),
+      parts: [refundPart('100.00', '6.00', [taxLine(6, '6.00')])],
+    })
+    expect(buildRefundVatBreakdown(makeMixedOrder(), refund).breakdown).toEqual([
+      { rate: 6, net: 100, tax: 6 },
+    ])
+  })
+
+  it('reads a line of a few kronor, where both readings fit its rate, so that the lines make up what was paid back', () => {
+    const refund = makeRefund({
+      totalRefundedSet: money('130.30'),
+      parts: [
+        refundPart('100.00', '25.00', [taxLine(25, '25.00')]),
+        refundPart('5.00', '0.30', [taxLine(6, '0.30')]),
+      ],
+    })
+    const split = [
+      { rate: 25, net: 100, tax: 25 },
+      { rate: 6, net: 5, tax: 0.3 },
+    ]
+    expect(buildRefundVatBreakdown(makeMixedOrder({ taxesIncluded: false }), refund).breakdown).toEqual(split)
+    // Read by the price mode of this order the lines make up 130.00: what was
+    // paid back tells that the VAT is on top of the small line too.
+    expect(buildRefundVatBreakdown(makeMixedOrder({ taxesIncluded: true }), refund).breakdown).toEqual(split)
+  })
+
+  it('takes a line an öre off, and leaves two for a person', () => {
+    const parts = [refundPart('106.00', '6.00', [taxLine(6, '6.00')])]
+    const paidBack = (amount: string) =>
+      buildRefundVatBreakdown(makeMixedOrder(), makeRefund({ totalRefundedSet: money(amount), parts })).breakdown
+    expect(paidBack('105.99')).toEqual([{ rate: 6, net: 100, tax: 6 }])
+    expect(paidBack('105.98')).toEqual([])
+  })
+
+  it('leaves the rates to a person when the lines do not tell them', () => {
+    const line = refundPart('106.00', '6.00', [taxLine(6, '6.00')])
+    const mug = [taxLine(25, '25.00')]
+    const unusable: Array<[string, Partial<ShopifyRefund>]> = [
+      ['the lines were not read', { totalRefundedSet: money('106.00') }],
+      ['an amount without a line, even the price of one', { totalRefundedSet: money('106.00'), parts: [] }],
+      ['a return fee was kept', { totalRefundedSet: money('77.00'), parts: [line] }],
+      ['more was paid back than the line, e.g. duties', { totalRefundedSet: money('146.00'), parts: [line] }],
+      ['the line has two rates', { totalRefundedSet: money('106.00'), parts: [{ ...line, taxLines: [taxLine(6, '3.00'), taxLine(25, '3.00')] }] }],
+      ['the rate is not reported', { totalRefundedSet: money('106.00'), parts: [{ ...line, taxLines: [taxLine(null, '6.00')] }] }],
+      ['VAT on an untaxed line', { totalRefundedSet: money('106.00'), parts: [{ ...line, taxLines: [] }] }],
+      ['no VAT on a taxed line', { totalRefundedSet: money('125.00'), parts: [refundPart('125.00', '0.00', mug)] }],
+      ['VAT that is not the rate of the amount', { totalRefundedSet: money('125.00'), parts: [refundPart('125.00', '20.00', mug)] }],
+      ['the VAT on top was not paid back', { totalRefundedSet: money('100.00'), parts: [refundPart('100.00', '25.00', mug)] }],
+      ['an amount that cannot be read', { totalRefundedSet: money('106.00'), parts: [{ ...line, taxSet: money('nope') }] }],
+    ]
+    for (const [why, refund] of unusable) {
+      const { breakdown, totalTax } = buildRefundVatBreakdown(makeMixedOrder(), makeRefund(refund))
+      expect(breakdown, why).toEqual([])
+      // VAT is still named, so nothing reads the row as a refund without any.
+      expect(totalTax, why).toBeGreaterThan(0)
+    }
+  })
+
+  it('takes back exactly the VAT charged when an order comes back in two refunds', () => {
+    const book = makeRefund({
+      totalRefundedSet: money('106.00'),
+      parts: [refundPart('106.00', '6.00', [taxLine(6, '6.00')])],
+    })
+    const mug = makeRefund({
+      legacyResourceId: '78',
+      totalRefundedSet: money('125.00'),
+      parts: [refundPart('125.00', '25.00', [taxLine(25, '25.00')])],
+    })
+    const order = makeMixedOrder({ refunds: [book, mug] })
+    expect(order.refunds.flatMap((refund) => buildRefundVatBreakdown(order, refund).breakdown)).toEqual([
+      { rate: 6, net: 100, tax: 6 },
+      { rate: 25, net: 100, tax: 25 },
+    ])
+  })
+
+  it('takes the whole order back at its own split, lines read or not', () => {
+    const { breakdown } = buildRefundVatBreakdown(makeMixedOrder(), makeRefund({ totalRefundedSet: money('231.00') }))
+    expect(breakdown).toEqual([
+      { rate: 25, net: 100, tax: 25 },
+      { rate: 6, net: 100, tax: 6 },
+    ])
   })
 })
 
@@ -1050,6 +1191,61 @@ describe('syncShopifyOrders', () => {
     expect(log.warn).toHaveBeenCalledWith(
       'order transactions not read; orders held for booking by hand',
       expect.objectContaining({ orderIds: ['1042'] }),
+    )
+  })
+
+  it('reads the lines only of partial refunds of orders with several rates', async () => {
+    const { client } = makeSupabaseMock()
+    const mixed = makeMixedOrder({
+      displayFinancialStatus: 'PARTIALLY_REFUNDED',
+      refunds: [makeRefund({ totalRefundedSet: money('106.00') })],
+    })
+    const oneRate = makeOrder({
+      legacyResourceId: '1043',
+      displayFinancialStatus: 'PARTIALLY_REFUNDED',
+      refunds: [makeRefund({ legacyResourceId: '78' })],
+    })
+    const whole = makeMixedOrder({
+      legacyResourceId: '1044',
+      displayFinancialStatus: 'REFUNDED',
+      refunds: [makeRefund({ legacyResourceId: '79', totalRefundedSet: money('231.00') })],
+    })
+    const test = makeMixedOrder({
+      legacyResourceId: '1045',
+      test: true,
+      refunds: [makeRefund({ legacyResourceId: '80', totalRefundedSet: money('106.00') })],
+    })
+    listOrdersPage.mockResolvedValueOnce(page([mixed, oneRate, whole, test]))
+    listRefundParts.mockResolvedValueOnce(
+      new Map([['77', [refundPart('106.00', '6.00', [taxLine(6, '6.00')])]]]),
+    )
+
+    await syncShopifyOrders(client, makeConnection())
+
+    expect(listRefundParts).toHaveBeenCalledTimes(1)
+    expect(listRefundParts.mock.calls[0][1]).toEqual(['77'])
+    const refunds = upsertedRows().filter((r) => r.row_type === 'refund')
+    expect(refunds.map((r) => [r.platform_order_id, r.total, r.total_tax])).toEqual([
+      ['77', -106, -6],
+      ['78', -250, -50],
+      ['79', -231, -31],
+    ])
+    expect(refunds[0].vat_breakdown).toEqual([{ rate: 6, net: 100, tax: 6 }])
+  })
+
+  it('stores a refund whose lines were not read without a VAT split, and says so in the log', async () => {
+    const { client } = makeSupabaseMock()
+    const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() }
+    listOrdersPage.mockResolvedValueOnce(
+      page([makeMixedOrder({ refunds: [makeRefund({ totalRefundedSet: money('106.00') })] })]),
+    )
+
+    await syncShopifyOrders(client, makeConnection(), log as never)
+
+    expect(upsertedRows()[1]).toMatchObject({ row_type: 'refund', total: -106, vat_breakdown: [] })
+    expect(log.warn).toHaveBeenCalledWith(
+      'refund lines not read; refunds stored without a VAT split',
+      expect.objectContaining({ refundIds: ['77'] }),
     )
   })
 

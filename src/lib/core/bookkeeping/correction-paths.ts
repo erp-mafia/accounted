@@ -23,7 +23,7 @@
  * Nothing generic applies to a draft, a storno, or a verifikat a posted
  * storno already reverses (moved to a later period, it stays 'posted' in its
  * own locked year), nor to an opening balance: it is corrected through its
- * own flows on the verifikat page (Korrigera ingående balanser, Dela upp IB
+ * own flows on the verifikat page (Rätta ingående balanser, Dela upp IB
  * per projekt), since a generic correction leaves the period pointing at the
  * stornoed IB.
  *

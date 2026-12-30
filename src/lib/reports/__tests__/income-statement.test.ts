@@ -402,6 +402,35 @@ describe('generateIncomeStatement', () => {
   })
 })
 
+describe('class 9, internredovisning', () => {
+  const books = (rows: TrialBalanceRow[], options?: { fromDate: string; toDate: string }) => {
+    mockTrialBalance.mockResolvedValue({ rows, totalDebit: 0, totalCredit: 0, isBalanced: true })
+    return generateIncomeStatement(supabase, 'company-1', 'period-1', options)
+  }
+  const SALES = makeRow({ account_number: '3001', account_class: 3, closing_credit: 3000, period_credit: 1000 })
+  const internal = (account_number: string, balance: number) => makeRow({
+    account_number, account_class: 9,
+    closing_debit: Math.max(balance, 0), closing_credit: Math.max(-balance, 0),
+    period_debit: Math.max(balance, 0) / 10, period_credit: Math.max(-balance, 0) / 10,
+  })
+
+  it('is given beside the result, which it is no part of', async () => {
+    const report = await books([SALES, internal('9010', 600), internal('9091', -850)])
+    expect(report.net_result).toBe(3000)
+    expect(report.internal_accounting).toEqual({ amount: 250, result: 3250 })
+    expect(report.financial_sections).toEqual([])
+  })
+
+  it('is not mentioned when it nets to zero', async () => {
+    expect(await books([SALES, internal('9010', 600), internal('9091', -600)])).not.toHaveProperty('internal_accounting')
+  })
+
+  it('follows the window of a ranged report', async () => {
+    const report = await books([SALES, internal('9010', 300)], { fromDate: '2026-07-01', toDate: '2026-07-31' })
+    expect(report.internal_accounting).toEqual({ amount: -30, result: 970 })
+  })
+})
+
 describe('generateIncomeStatement with a fromDate range', () => {
   // With fromDate > period_start, the trial balance rolls all pre-range
   // activity (P&L accounts included) into the opening columns, so closing

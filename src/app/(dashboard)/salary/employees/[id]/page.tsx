@@ -12,6 +12,7 @@ import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { Button } from '@/components/ui/button'
 import { PageHeaderParent, PageHeaderBelow } from '@/components/ui/page-header'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
+import { PageMoreItem, PageMoreMenu } from '@/components/ui/page-more-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -20,7 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, holdEscapeWhileUnsaved, useEditedSinceOpen } from '@/components/ui/dialog'
 import { DetailSection, DefRow, DefEmpty } from '@/components/ui/detail-section'
 import { AttnLine } from '@/components/ui/attn-line'
-import { ArrowDownOnSquareIcon } from '@/components/icons'
+import { ArrowDownOnSquareIcon, CheckCircleIcon, NoSymbolIcon } from '@/components/icons'
 import {
   DestructiveConfirmDialog,
   useDestructiveConfirm,
@@ -52,9 +53,11 @@ import { EmployeeRecurringLinesPanel } from '@/components/salary/EmployeeRecurri
 import { OpeningBalancesPanel } from '@/components/salary/OpeningBalancesPanel'
 import EmployeeTaxCard, { type EmployeeTaxValue } from '@/components/salary/EmployeeTaxCard'
 import SemestertillaggRateInput from '@/components/salary/SemestertillaggRateInput'
+import { foreignSocialInsurancePatch } from '@/lib/salary/foreign-social-insurance'
 import { jamkningPatch } from '@/lib/salary/jamkning-patch'
 import { extraTaxPatch } from '@/lib/salary/extra-tax'
 import { clearableField } from '@/lib/salary/clearable-field'
+import { validatePersonnummer } from '@/lib/salary/personnummer-format'
 import { companyWorkplaceOf, workplaceEditPatch, workplaceModeOf, type WorkplaceMode } from '@/lib/salary/agi/workplace'
 import { SAMMALONEREGELN_KOLLEKTIVAVTAL_KEY, sammaloneregelnDegreeChange } from '@/lib/salary/employee-update-rules'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
@@ -130,6 +133,17 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   const [account, setAccount] = useState('')
   // Suppress the soft check-digit warning while the bank fields are focused.
   const [bankFocused, setBankFocused] = useState(false)
+  // A corrected personnummer: empty keeps the stored one, which the page only
+  // ever has masked, so the field is never filled from the row.
+  const [personnummer, setPersonnummer] = useState('')
+  // The red line waits until the field is left or a save is tried on it.
+  const [personnummerChecked, setPersonnummerChecked] = useState(false)
+  const correctsPersonnummer = personnummer.trim() !== ''
+  const personnummerInvalid = correctsPersonnummer && !validatePersonnummer(personnummer).valid
+  // The birth year decides the arbetsgivaravgift, which an approved or booked
+  // run keeps as calculated (lib/salary/invalidate-calculation.ts).
+  const changesBirthYear = correctsPersonnummer && !personnummerInvalid
+    && personnummer.trim().slice(0, 4) !== employee?.personnummer_masked?.slice(0, 4)
   const [tax, setTax] = useState<EmployeeTaxValue | null>(null)
   // Default dimensions bag ({sie_dim_no: object_code}) proposed on the
   // employee's salary-cost lines at booking. The fields render only when
@@ -166,6 +180,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
     setKollektivavtalConfirmed(false)
     setClearing(data.clearing_number || '')
     setAccount(data.bank_account_number || '')
+    setPersonnummer('')
+    setPersonnummerChecked(false)
     setDimensions(data.default_dimensions ?? {})
   }
 
@@ -230,6 +246,13 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
       }
     }
 
+    if (personnummerInvalid) {
+      // Said under the field, which the focus scrolls into view.
+      setPersonnummerChecked(true)
+      document.getElementById('personnummer')?.focus()
+      return
+    }
+
     // Semesterlagen 16 § andra stycket 3-4: the server refuses this save
     // unless the rule moves to procentregeln or a kollektivavtal is confirmed.
     const sammaloneregelnChange = pendingSammaloneregelnChange()
@@ -261,6 +284,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
     const body: Record<string, unknown> = {
       first_name: form.get('first_name') as string,
       last_name: form.get('last_name') as string,
+      // Sent only when a new one was typed: an absent key keeps the stored one.
+      personnummer: correctsPersonnummer ? personnummer.replace(/\D/g, '') : undefined,
       employee_number: clearableField(form.get('employee_number'), employee?.employee_number),
       employment_type: employmentType,
       // Shown (and sent) for employees only: owners and board members book on
@@ -285,6 +310,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
       // Only when changed, like the stödområde tick below.
       sports_compensation:
         tax && tax.sports_compensation !== (employee?.sports_compensation === true) ? tax.sports_compensation : undefined,
+      ...(tax ? foreignSocialInsurancePatch(tax, employee) : {}),
       tax_table_number: tax?.tax_table_number ?? undefined,
       tax_column: tax?.tax_column ?? undefined,
       tax_municipality: tax?.tax_municipality || undefined,
@@ -534,31 +560,20 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
 
           {canWrite && (
             <PageHeaderActions className="page-header-action flex shrink-0 items-center gap-2">
-              {/* The quiet one first, the page's main action last (V7). */}
-              {employee.is_active ? (
-                <Button
-                  variant="ghost"
-                  size="toolbar"
-                  onClick={handleDeactivate}
-                  disabled={deactivating}
-                  className="text-muted-foreground hover:text-destructive"
-                >
-                  {t('detail_deactivate')}
-                </Button>
-              ) : (
-                <Button
-                  variant="ghost"
-                  size="toolbar"
-                  onClick={handleReactivate}
-                  loading={reactivating}
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  {t('detail_reactivate')}
-                </Button>
-              )}
               <Button variant="outline" size="toolbar" onClick={openEdit}>
                 {t('detail_edit')}
               </Button>
+              <PageMoreMenu loading={deactivating || reactivating}>
+                {employee.is_active ? (
+                  <PageMoreItem canWrite={canWrite} onSelect={handleDeactivate} icon={<NoSymbolIcon className="h-4 w-4" />}>
+                    {t('detail_deactivate')}
+                  </PageMoreItem>
+                ) : (
+                  <PageMoreItem canWrite={canWrite} onSelect={handleReactivate} icon={<CheckCircleIcon className="h-4 w-4" />}>
+                    {t('detail_reactivate')}
+                  </PageMoreItem>
+                )}
+              </PageMoreMenu>
             </PageHeaderActions>
           )}
         </div>
@@ -722,6 +737,16 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
             <span className="text-muted-foreground">{' · '}{t('tax_sports_label')}</span>
           )}
         </DefRow>
+        {employee.foreign_social_insurance_from && employee.foreign_social_insurance_to && (
+          <DefRow label={t('tax_a1_detail_label')}>
+            <span className="tabular-nums">
+              {t('tax_jamkning_detail_period', {
+                from: formatDate(employee.foreign_social_insurance_from),
+                to: formatDate(employee.foreign_social_insurance_to),
+              })}
+            </span>
+          </DefRow>
+        )}
         <DefRow label={t('tax_municipality_label')}>{employee.tax_municipality || <DefEmpty />}</DefRow>
         <DefRow label={t('tax_table_label')}>
           {employee.tax_table_number != null ? (
@@ -849,6 +874,40 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                     <div className="space-y-2">
                       <Label htmlFor="last_name">{t('form_last_name')}<RequiredMark /></Label>
                       <Input id="last_name" name="last_name" defaultValue={employee.last_name} required disabled={!canWrite} />
+                    </div>
+                    <div className="space-y-2 md:col-span-2">
+                      <Label htmlFor="personnummer">{t('form_personnummer')}</Label>
+                      <Input
+                        id="personnummer"
+                        name="personnummer"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder={t('new_personnummer_placeholder')}
+                        maxLength={13}
+                        className="max-w-[200px]"
+                        value={personnummer}
+                        onChange={(e) => {
+                          setPersonnummer(e.target.value)
+                          setPersonnummerChecked(false)
+                        }}
+                        onBlur={() => setPersonnummerChecked(true)}
+                        disabled={!canWrite}
+                        aria-invalid={personnummerInvalid && personnummerChecked}
+                        aria-describedby="personnummer_hint"
+                      />
+                      <div id="personnummer_hint" className="space-y-2">
+                        {personnummerInvalid && personnummerChecked && (
+                          <p className="text-xs text-destructive">{t('form_personnummer_invalid')}</p>
+                        )}
+                        <p className="text-xs text-muted-foreground">
+                          {correctsPersonnummer
+                            ? t('form_personnummer_filed_hint')
+                            : t('form_personnummer_kept_hint', { masked: employee.personnummer_masked })}
+                        </p>
+                        {changesBirthYear && (
+                          <p className="text-xs text-muted-foreground">{t('form_personnummer_birth_year_hint')}</p>
+                        )}
+                      </div>
                     </div>
                     <div className="space-y-2 md:col-span-2">
                       <Label htmlFor="employee_number">{t('form_employee_number')}</Label>
@@ -1205,6 +1264,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                       f_skatt_status: employee.f_skatt_status || 'a_skatt',
                       is_sidoinkomst: employee.is_sidoinkomst || false,
                       sports_compensation: employee.sports_compensation === true,
+                      foreign_social_insurance_from: employee.foreign_social_insurance_from ?? null,
+                      foreign_social_insurance_to: employee.foreign_social_insurance_to ?? null,
                       tax_table_number: employee.tax_table_number ?? null,
                       tax_column: employee.tax_column ?? 1,
                       tax_municipality: employee.tax_municipality || '',

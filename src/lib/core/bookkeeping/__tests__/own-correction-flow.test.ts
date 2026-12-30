@@ -75,7 +75,7 @@ describe('the year\'s opening balance', () => {
     expect(tables()).toEqual([])
   })
 
-  it('is allowed once a bokslut is posted in the year: Korrigera ingående balanser refuses until it is reversed', async () => {
+  it('is allowed once a bokslut is posted in the year: Rätta ingående balanser refuses until it is reversed', async () => {
     const { supabase } = createRowsMockSupabase({
       fiscal_periods: [{ ...YEAR_2026 }],
       journal_entries: [
@@ -374,14 +374,14 @@ describe('the verifikat a booked K3 transition was posted with', () => {
 
 describe('the refusals as every door answers them', () => {
   it.each([
-    [new OpeningBalanceCorrectionOwnFlowError('fp-2026'), { fiscalPeriodId: 'fp-2026' }, /Korrigera ingående balanser/, /Correct opening balances/],
+    [new OpeningBalanceCorrectionOwnFlowError('fp-2026'), { fiscalPeriodId: 'fp-2026' }, /Rätta ingående balanser/, /Correct opening balances/],
     [new SalaryRunCorrectionOwnFlowError('run-1'), { salaryRunId: 'run-1' }, /Korrigera lönekörning/, /Correct payroll run/],
     [new DepreciationCorrectionOwnFlowError('asset-1'), { assetId: 'asset-1' }, /Återför det.*Bokslut/, /Reverse it.*Year-end/],
     [
       new K3TransitionCorrectionOwnFlowError('je-k3'),
       { journal_entry_id: 'je-k3' },
       /övergången till K3.*Återför det med storno.*bokföras på nytt under Bokslut/,
-      /transition to K3.*Reverse it \(storno\).*posted again under Year-end/,
+      /transition to K3.*Reverse it \(storno\).*booked again under Year-end/,
     ],
   ])('%s: its own code, details, a 409 and the step that works', (error, details, sv, en) => {
     expect(classifyError(error)).toMatchObject({ code: error.code, details })

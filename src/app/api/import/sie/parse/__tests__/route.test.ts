@@ -94,7 +94,7 @@ type ParseResponse = {
   validation: { valid: boolean; warnings: string[] }
   preview: Pick<
     ImportPreview,
-    'chart' | 'fiscalYear' | 'mappingStatus' | 'orgNumberMismatch' | 'companyOrgNumber' | 'openingBalanceContinuity'
+    'chart' | 'fiscalYear' | 'mappingStatus' | 'orgNumberMismatch' | 'companyOrgNumber' | 'openingBalanceContinuity' | 'voucherMonths'
   >
 }
 
@@ -149,6 +149,20 @@ describe('POST /api/import/sie/parse', () => {
     expect(body.mappings.map((mapping: { sourceAccount: string }) => mapping.sourceAccount)).not.toContain('193000')
     expect(body.mappingStats.unmapped).toBe(0)
     expect(body.preview.accountCount).toBe(4)
+  })
+
+  it('counts the vouchers with rows dated in another month, for the review to ask about', async () => {
+    enqueueNewYear()
+    const dated = CLEAN_SIE.replace('#TRANS 1930 {} -100.00', '#TRANS 1930 {} -100.00 20240201').replace('#TRANS 4056 {} 100.00', '#TRANS 4056 {} 100.00 20240201')
+    const { preview } = (await (await POST(fileRequest(dated), emptyParams)).json()) as ParseResponse
+    expect(preview.voucherMonths).toEqual({ vouchers: 1, movable: 1, split: 0, added: 0, kept: 0, outside: 0, keptVouchers: [],
+      examples: [{ voucher: 'A1', date: '2024-01-15', rowDates: ['2024-02-01'] }] })
+
+    reset()
+    enqueue({ data: [] })
+    enqueueNewYear()
+    const without = (await (await POST(fileRequest(CLEAN_SIE), emptyParams)).json()) as ParseResponse
+    expect(without.preview).not.toHaveProperty('voucherMonths')
   })
 
   // #2546: SIE4I subsystem files carry the .si extension, which this route
@@ -408,7 +422,10 @@ describe('POST /api/import/sie/parse', () => {
   // stored-mappings select: chart_of_accounts page, fiscal_periods containing,
   // then the continuity check: fiscal_periods (the year's own IB verifikat,
   // crm#1272), journal_entries (prior activity), the
-  // compute_prior_opening_balances RPC, fiscal_periods (missing years).
+  // compute_prior_opening_balances RPC, sie_imports (a difference already
+  // booked), fiscal_periods (missing years), companies (the omföring's accounts),
+  // journal_entries (last year is not empty), fiscal_periods (is the year still
+  // being worked on: 2019 is not).
   describe('opening balance against the books', () => {
     const SECOND_YEAR = [
       '#FLAGGA 0',
@@ -441,12 +458,15 @@ describe('POST /api/import/sie/parse', () => {
           { account_number: '2990', debit: 0, credit: 1000 },
         ],
       })
+      enqueue({ data: [] }) // no import has booked the difference
       enqueue({
         data: [
           { id: 'p-2018', name: 'Räkenskapsår 2018', period_start: '2018-01-01', period_end: '2018-12-31' },
           { id: 'p-2019', name: 'Räkenskapsår 2019', period_start: '2019-01-01', period_end: '2019-12-31' },
         ],
       })
+      enqueue({ data: { entity_type: 'aktiebolag' } })
+      enqueue({ data: [{ id: 'entry-2018' }] }) // the year before is not empty
 
       const response = await POST(fileRequest(SECOND_YEAR), emptyParams)
       const body = (await response.json()) as ParseResponse
@@ -458,6 +478,8 @@ describe('POST /api/import/sie/parse', () => {
           { account: '1930', file: 1036, books: 1000, difference: -36 },
           { account: '2990', file: -1036, books: -1000, difference: 36 },
         ],
+        // The preview's own answer to whether the difference can be booked: 2019 is a finished year.
+        booking: 'finished_year',
         // The books open on the file's own #UB -1: the file's #IB is the side that is off.
         fileOpeningOff: true,
         sourceEdits: [

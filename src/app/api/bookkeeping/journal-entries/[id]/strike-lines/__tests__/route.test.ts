@@ -50,6 +50,18 @@ vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
   linkOpenBankRowsToCorrectedVoucher: (...args: unknown[]) => meetBankRowsMock(...args),
 }))
 
+// What a corrected booking says about a rule on auto (its own tests in
+// lib/bookkeeping/handlers/__tests__/unlearn-on-reversal.test.ts).
+const stopAutoRuleMock = vi.fn().mockResolvedValue(undefined)
+vi.mock('@/lib/bookkeeping/handlers/unlearn-on-reversal', () => ({
+  stopAutoRuleOnInlineCorrection: (...args: unknown[]) => stopAutoRuleMock(...args),
+}))
+
+const appendHistoryMock = vi.fn().mockResolvedValue(undefined)
+vi.mock('@/lib/processing-history/append', () => ({
+  appendProcessingHistory: (...args: unknown[]) => appendHistoryMock(...args),
+}))
+
 import { POST } from '../route'
 
 const LINE_ID = '11111111-1111-4111-8111-111111111111'
@@ -245,6 +257,76 @@ describe('POST /api/bookkeeping/journal-entries/[id]/strike-lines', () => {
     expect(body.error.code).toBe('JOURNAL_RATTELSE_FAILED')
     expect(backfillMock).not.toHaveBeenCalled()
     expect(rpcMock).not.toHaveBeenCalled()
+  })
+
+  it('tells the rule behind the booking what the rättelse left, once the lines are replaced', async () => {
+    rpcMock.mockResolvedValue({ data: { log_id: 'log-1', struck_count: 1, added_count: 1 }, error: null })
+    const bankLeg = { id: '22222222-2222-4222-8222-222222222222', account_number: '1930', debit_amount: 0, credit_amount: 500 }
+    const verifikat = {
+      id: 'entry-1',
+      source_type: 'bank_transaction',
+      source_id: 'tx-1',
+      correction_of_id: null,
+      lines: [{ id: LINE_ID, account_number: '6540', debit_amount: 500, credit_amount: 0 }, bankLeg],
+    }
+    enqueueMany([{ data: [] }, { data: verifikat }])
+
+    const response = await POST(
+      makeRequest({ strike_line_ids: [LINE_ID], lines: [{ account_number: '5420', debit_amount: 500 }] }),
+      params(),
+    )
+
+    expect(response.status).toBe(200)
+    expect(stopAutoRuleMock).toHaveBeenCalledTimes(1)
+    const [, companyId, before, resulting] = stopAutoRuleMock.mock.calls[0]
+    expect(companyId).toBe('company-1')
+    expect(before).toEqual(verifikat)
+    expect(resulting).toEqual([bankLeg, expect.objectContaining({ account_number: '5420', debit_amount: 500 })])
+  })
+
+  // ML 13 kap. 22 §: as on /correct, a person confirms the full moms on a personbil.
+  it('asks before a verifikat is left deducting all the moms on a leased personbil, and records the answer', async () => {
+    rpcMock.mockResolvedValue({ data: { log_id: 'log-1', struck_count: 1, added_count: 1 }, error: null })
+    const verifikat = {
+      id: 'entry-1',
+      source_type: 'manual',
+      lines: [
+        { id: LINE_ID, account_number: '5410', debit_amount: 4000, credit_amount: 0 },
+        { id: '22222222-2222-4222-8222-222222222222', account_number: '2641', debit_amount: 1000, credit_amount: 0 },
+        { id: '33333333-3333-4333-8333-333333333333', account_number: '1930', debit_amount: 0, credit_amount: 5000 },
+      ],
+    }
+    const toPersonbil = { strike_line_ids: [LINE_ID], lines: [{ account_number: '5615', debit_amount: 4000 }] }
+
+    enqueueMany([{ data: [] }, { data: verifikat }])
+    const asked = await parseJsonResponse<{ error: { code: string; details: { warnings: { code: string }[] } } }>(
+      await POST(makeRequest(toPersonbil), params()),
+    )
+    expect(asked.status).toBe(409)
+    expect(asked.body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+    expect(asked.body.error.details.warnings.map((w) => w.code)).toEqual(['PERSONBIL_VAT_ABOVE_HALF'])
+    expect(rpcMock).not.toHaveBeenCalled()
+    expect(backfillMock).not.toHaveBeenCalled()
+
+    enqueueMany([{ data: [] }, { data: verifikat }])
+    const answered = await POST(makeRequest({ ...toPersonbil, acknowledged_warnings: ['PERSONBIL_VAT_ABOVE_HALF'] }), params())
+    expect(answered.status).toBe(200)
+    expect(rpcMock).toHaveBeenCalledTimes(1)
+    expect(appendHistoryMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({ door: 'dashboard_strike_lines', codes: ['PERSONBIL_VAT_ABOVE_HALF'] }),
+      }),
+    )
+  })
+
+  it('tells the rule nothing when the rättelse is refused', async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { code: '57P01', message: 'connection refused' } })
+    enqueueMany([
+      { data: [] },
+      { data: { id: 'entry-1', source_type: 'bank_transaction', source_id: 'tx-1', lines: [{ id: LINE_ID, account_number: '6540', debit_amount: 500, credit_amount: 0 }] } },
+    ])
+    await POST(makeRequest({ strike_line_ids: [LINE_ID], lines: [{ account_number: '5420', debit_amount: 500 }] }), params())
+    expect(stopAutoRuleMock).not.toHaveBeenCalled()
   })
 
   it('maps the tenant guard (42501) to 403', async () => {

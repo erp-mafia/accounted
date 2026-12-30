@@ -20,7 +20,9 @@ import {
 import {
   DEFAULT_INVOICE_ACCENT_COLOR,
   DEFAULT_INVOICE_PRIMARY_COLOR,
+  brandingUploadMaxMb,
   INVOICE_FONT_FAMILIES,
+  INVOICE_FONT_UPLOAD_MAX_MB,
   INVOICE_FOOTER_TEXT_MAX_LENGTH,
   INVOICE_HEADER_TEXT_MAX_LENGTH,
   normalizeInvoiceColor,
@@ -31,10 +33,12 @@ import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/
 import { cn } from '@/lib/utils'
 import {
   INVOICE_LAYOUTS,
+  INVOICE_LOGO_SIZES,
   INVOICE_QR_MODES,
   type CompanySettings,
   type InvoiceFontFamily,
   type InvoiceLayout,
+  type InvoiceLogoSize,
   type InvoiceQrMode,
 } from '@/types'
 
@@ -312,6 +316,13 @@ export function PdfPrintSettings({ settings, onUpdate }: PdfPrintSettingsProps) 
     }
   }, [onUpdate, saveSettings, failedTitle, clearRowFailure, failRow])
 
+  const saveLogoSize = useCallback(async (size: InvoiceLogoSize) => {
+    clearRowFailure()
+    if (await saveSettings({ invoice_logo_size: size }, { failedTitle, onFailure: (line) => failRow('invoice_logo_size', line) })) {
+      onUpdate({ invoice_logo_size: size })
+    }
+  }, [onUpdate, saveSettings, failedTitle, clearRowFailure, failRow])
+
   const saveText = useCallback(async (field: string, value: string) => {
     clearRowFailure()
     const update = { [field]: value || null } as Partial<CompanySettings>
@@ -355,8 +366,15 @@ export function PdfPrintSettings({ settings, onUpdate }: PdfPrintSettingsProps) 
     setIsSavingFont(false)
   }, [onUpdate, saveSettings, failedTitle, clearRowFailure, failRow])
 
+  const fontMaxMb = brandingUploadMaxMb(INVOICE_FONT_UPLOAD_MAX_MB)
+
   async function uploadFont(file: File) {
     clearRowFailure()
+    if (file.size > fontMaxMb * 1024 * 1024) {
+      failRow(FONT_ROW, t('font_too_large', { max: fontMaxMb }))
+      if (fontInputRef.current) fontInputRef.current.value = ''
+      return
+    }
     setIsUploadingFont(true)
     try {
       const formData = new FormData()
@@ -466,7 +484,7 @@ export function PdfPrintSettings({ settings, onUpdate }: PdfPrintSettingsProps) 
         help={
           <div className="space-y-2">
             <p>{t('font_help')}</p>
-            <p>{t('font_file_help')}</p>
+            <p>{t('font_file_help', { max: fontMaxMb })}</p>
           </div>
         }
       >
@@ -587,6 +605,24 @@ export function PdfPrintSettings({ settings, onUpdate }: PdfPrintSettingsProps) 
           />
         ))}
       </div>
+
+      {/* Only while a logo prints: without one the size does nothing. */}
+      {settings.logo_url && (settings.invoice_show_logo ?? true) ? (
+        <SettingsRow label={t('logo_size_label')} htmlFor="invoice_logo_size" help={t('logo_size_help')}>
+          <SettingsSelect
+            id="invoice_logo_size"
+            value={settings.invoice_logo_size ?? 'standard'}
+            onChange={(event) => void saveLogoSize(event.target.value as InvoiceLogoSize)}
+          >
+            {INVOICE_LOGO_SIZES.map((size) => (
+              <option key={size} value={size}>
+                {t(`logo_size_${size}`)}
+              </option>
+            ))}
+          </SettingsSelect>
+          <RowFailure className="basis-full">{failureFor('invoice_logo_size')}</RowFailure>
+        </SettingsRow>
+      ) : null}
 
       <SettingsRow label={t('qr_mode_label')} help={t('qr_mode_help')} align="baseline">
         <QrModeRadioGroup

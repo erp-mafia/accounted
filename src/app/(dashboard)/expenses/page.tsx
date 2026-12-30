@@ -1,8 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
-import { useTranslations } from 'next-intl'
+import { hasOwners, isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
+import { useLocale, useTranslations } from 'next-intl'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
@@ -51,6 +51,7 @@ import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowanceNote'
 import { EmployeeExpenseReportsPanel } from '@/components/expenses/EmployeeExpenseReportsPanel'
 import { ExpenseSubmittersPanel } from '@/components/expenses/ExpenseSubmittersPanel'
@@ -65,18 +66,22 @@ import { isGeneratedVatAccount, isReverseChargeBasisLeg } from '@/lib/bookkeepin
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
-import { formatAmountInput } from '@/lib/money'
+import { formatAmountInput, sumOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { formatCurrency, formatDate, formatAmount, formatRowAmount } from '@/lib/utils'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { ATTEST_COMMENT_MAX } from '@/lib/supplier-invoices/attest-policy'
 import { postDocumentForm, uploadViaSignedUrl } from '@/lib/documents/direct-upload'
-import { expenseClaimantKey, outstandingByClaimant as groupOutstandingByClaimant } from '@/lib/expenses/expense-payout-candidates'
-import { lastOwnerClaimantName, takesExpenseSubmitters } from '@/lib/expenses/payer'
+import {
+  expenseClaimantKey,
+  expensePayoutDebits,
+  outstandingByClaimant as groupOutstandingByClaimant,
+} from '@/lib/expenses/expense-payout-candidates'
+import { lastOwnerClaimantName, ownerFallbackName, takesExpenseSubmitters } from '@/lib/expenses/payer'
 import { claimExpenseAccount, receiptCostSplit } from '@/lib/expenses/receipt-rows'
 import { readingRowsPerRate, type PartialReading } from '@/lib/supplier-invoices/reading-rate-rows'
 import {
@@ -92,6 +97,8 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 
 // The bank payment dialog and the payments client it uses load when it opens.
 const PayExpensesViaBankDialog = dynamic(() => import('@/components/expenses/PayExpensesViaBankDialog'), { ssr: false })
+const LinkExpensePayoutDialog = dynamic(() => import('@/components/expenses/LinkExpensePayoutDialog'), { ssr: false })
+const UnlinkExpensePayoutDialog = dynamic(() => import('@/components/expenses/UnlinkExpensePayoutDialog'), { ssr: false })
 
 interface ExpenseClaim {
   id: string
@@ -107,8 +114,10 @@ interface ExpenseClaim {
   liability_account: string
   status: 'registered' | 'paid'
   created_at: string
-  /** Registered, on no payslip and in no bank payment: the server's answer (lib/salary/expense-claim-payout-state.ts). */
+  /** Registered, booked, on no payslip and in no bank payment: the server's answer (lib/salary/expense-claim-payout-state.ts). */
   awaits_payout: boolean
+  /** Registered, but its verifikat is reversed or gone, so no debt is booked for it. */
+  without_debt: boolean
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run: { salary_run_id: string; payment_date: string } | null
   /**
@@ -163,9 +172,12 @@ interface PayoutBatch {
   id: string
   payout_date: string
   claimant_name: string
-  cash_account: string
+  /** null for a linked payout: its verifikat says it. */
+  cash_account: string | null
   total_sek: number
   journal_entry_id: string | null
+  /** The claims were linked to a verifikat already booked (Koppla till verifikat), which Koppla bort takes back. */
+  linked_entry: boolean
 }
 
 /** The inbox's reading of a receipt: what step 1 prefills, and its rows per moms sats (readingRowsPerRate). */
@@ -225,6 +237,7 @@ type UploadState =
 export default function ExpenseClaimsPage() {
   const t = useTranslations('expense_claims')
   const tCommon = useTranslations('common')
+  const locale = useLocale() as ErrorLocale
   // The document inbox (AI reading) is refused for a company without the AI
   // capability; the receipt is then stored through the plain documents upload.
   const receiptRoute = underlagUploadRoute({ hasAiCapability: useCapability(CAPABILITY.ai) })
@@ -253,6 +266,10 @@ export default function ExpenseClaimsPage() {
   const [step, setStep] = useState<1 | 2>(1)
   const [paying, setPaying] = useState(false)
   const [payingViaBank, setPayingViaBank] = useState(false)
+  /** Koppla till verifikat: the claims picked when it opened. */
+  const [linkingClaims, setLinkingClaims] = useState<ExpenseClaim[] | null>(null)
+  /** Koppla bort: the linked payout whose claims become unpaid again. */
+  const [unlinking, setUnlinking] = useState<PayoutBatch | null>(null)
   /** Whether the company pays through the bank from Accounted; null until read, false when it cannot be read. */
   const [bankPaymentsAvailable, setBankPaymentsAvailable] = useState<boolean | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -443,6 +460,13 @@ export default function ExpenseClaimsPage() {
   // Only an owner or admin releases the claims of an executed bank payment (the route requires it too).
   const isAdmin = companyContext?.role === 'owner' || companyContext?.role === 'admin'
   const ownerLiability = isEntityType(entityType) ? ownerSettlementAccount(entityType, 'contribution') : '2893'
+  // A förening has members where other forms have an owner. A claim without a
+  // typed name is stored under the same noun as from Underlag: claims group by name.
+  const ownerFallback = ownerFallbackName(entityType)
+  const ownerOptionLabel = t(
+    !isEntityType(entityType) || hasOwners(entityType) ? 'form_claimant_owner' : 'form_claimant_member',
+    { account: ownerLiability },
+  )
   const liabilityAccount = claimant === OWNER_VALUE ? ownerLiability : '2820'
   const parsedAmount = parseFloat(amount) || 0
   const parsedVat = parseFloat(vatAmount) || 0
@@ -794,7 +818,7 @@ export default function ExpenseClaimsPage() {
 
   const claimantDisplay =
     claimant === OWNER_VALUE
-      ? ownerName || t('owner_fallback_name')
+      ? ownerName || ownerFallback
       : (() => {
           const e = employees.find((x) => x.id === claimant)
           return e ? `${e.first_name} ${e.last_name}` : ''
@@ -953,7 +977,7 @@ export default function ExpenseClaimsPage() {
               phase: 'error',
               message: plainRes.ok
                 ? t('upload_failed')
-                : getErrorMessage(plainJson ?? {}, { statusCode: plainRes.status }),
+                : getErrorMessage(plainJson ?? {}, { statusCode: plainRes.status, locale }),
             })
             return
           }
@@ -983,7 +1007,7 @@ export default function ExpenseClaimsPage() {
           const err = await res.json().catch(() => null)
           setUpload({
             phase: 'error',
-            message: getErrorMessage(err ?? {}, { statusCode: res.status }),
+            message: getErrorMessage(err ?? {}, { statusCode: res.status, locale }),
           })
           return
         }
@@ -1067,7 +1091,7 @@ export default function ExpenseClaimsPage() {
         setUpload({ phase: 'error', message: t('upload_failed') })
       }
     },
-    [applyExtraction, receiptRoute, t],
+    [applyExtraction, receiptRoute, t, locale],
   )
 
   function onFileChosen(files: FileList | null) {
@@ -1092,7 +1116,7 @@ export default function ExpenseClaimsPage() {
         // account the next receipt from this seller opens with.
         expense_account: claimExpenseAccount(editorRows, expenseAccount),
       }
-      if (claimant === OWNER_VALUE) body.claimant_name = ownerName || t('owner_fallback_name')
+      if (claimant === OWNER_VALUE) body.claimant_name = ownerName || ownerFallback
       else body.employee_id = claimant
       // The booking editor's rows plus the locked liability line; amounts in
       // claim currency, converted by the service at the booking rate.
@@ -1119,14 +1143,15 @@ export default function ExpenseClaimsPage() {
         body: JSON.stringify(body),
       })
       if (res.ok) {
-        toast({ title: t('created') })
+        const answer = (await res.json().catch(() => null)) as { warnings?: AnswerWarning[] } | null
+        toast(outcomeToast({ title: t('created') }, answer?.warnings, locale))
         resetCreate()
         await Promise.all([load(), loadInbox()])
       } else {
         const result = await res.json()
         toast({
           title: t('create_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
+          description: getErrorMessage(result, { statusCode: res.status, locale }),
           variant: 'destructive',
         })
         // The claim was saved: it is in the list, to be taken out there, and never sent again from here.
@@ -1148,16 +1173,21 @@ export default function ExpenseClaimsPage() {
     try {
       const res = await fetch(`/api/expense-claims/${deleting.id}`, { method: 'DELETE' })
       if (res.ok) {
-        toast({ title: t('deleted') })
+        toast({ title: t(deleting.without_debt ? 'deleted_no_storno' : 'deleted') })
         setDeleting(null)
         await load()
       } else {
         const result = await res.json()
         toast({
           title: t('delete_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
+          description: getErrorMessage(result, { statusCode: res.status, locale }),
           variant: 'destructive',
         })
+        // The claim is not what the list showed (paid or planned meanwhile): show what it is now.
+        if (res.status === 409) {
+          setDeleting(null)
+          await load()
+        }
       }
     } catch {
       toast({ title: t('delete_failed'), variant: 'destructive' })
@@ -1183,7 +1213,7 @@ export default function ExpenseClaimsPage() {
         const result = await res.json().catch(() => null)
         toast({
           title: t('attest_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
+          description: getErrorMessage(result, { statusCode: res.status, locale }),
           variant: 'destructive',
         })
       }
@@ -1208,7 +1238,7 @@ export default function ExpenseClaimsPage() {
         const result = await res.json().catch(() => null)
         toast({
           title: t('release_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
+          description: getErrorMessage(result, { statusCode: res.status, locale }),
           variant: 'destructive',
         })
       }
@@ -1241,7 +1271,7 @@ export default function ExpenseClaimsPage() {
         const result = await res.json()
         toast({
           title: t('payout_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
+          description: getErrorMessage(result, { statusCode: res.status, locale }),
           variant: 'destructive',
         })
       }
@@ -1331,6 +1361,16 @@ export default function ExpenseClaimsPage() {
             onClick={() => setPaying(true)}
           >
             {t('payout_action', { count: selected.size, total: formatCurrency(selectedTotal) })}
+          </Button>
+        )}
+        {canWrite && selected.size > 0 && (
+          <Button size="toolbar"
+            variant="outline"
+            disabled={!selectionValid}
+            title={selectionValid ? undefined : t('payout_selection_invalid')}
+            onClick={() => setLinkingClaims(selectedClaims)}
+          >
+            {t('link_voucher')}
           </Button>
         )}
         {canWrite && bankPaymentsAvailable && selectionPaysViaBank && (
@@ -1476,6 +1516,29 @@ export default function ExpenseClaimsPage() {
                         </button>
                       )}
                     </>
+                  ) : c.without_debt ? (
+                    // An exception that names its way out: no payout is offered.
+                    <>
+                      <span className="text-xs text-attn">
+                        {t(c.journal_entry_id ? 'status_verifikat_reversed' : 'status_verifikat_missing')}
+                      </span>
+                      {/* The year may have been reset and imported again: the
+                          cost and the debt are then in the books under a
+                          verifikat no claim names, and the claim is settled by
+                          the verifikat that repaid it. */}
+                      {!c.journal_entry_id && canWrite && (
+                        <button
+                          type="button"
+                          className={`${QUIET_LINK_CLASS} mt-1 block text-left`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setLinkingClaims([c])
+                          }}
+                        >
+                          {t('link_missing_action')}
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <span className="text-xs text-muted-foreground">{t(`status_${c.status}`)}</span>
                   )}
@@ -1592,11 +1655,16 @@ export default function ExpenseClaimsPage() {
                 <tr key={b.id}>
                   <td className={`${TD_CLASS} tabular-nums`}>{formatDate(b.payout_date)}</td>
                   <td className={TD_CLASS}>{b.claimant_name}</td>
-                  <td className={`${TD_CLASS} hidden tabular-nums sm:table-cell`}>{b.cash_account}</td>
+                  <td className={`${TD_CLASS} hidden tabular-nums sm:table-cell`}>{b.cash_account ?? '-'}</td>
                   <td className={`${TD_CLASS} text-right font-medium tabular-nums`}>
                     {formatRowAmount(b.total_sek)}
                   </td>
-                  <td className={`${TD_CLASS} text-right`}>
+                  <td className={`${TD_CLASS} whitespace-nowrap text-right`}>
+                    {b.linked_entry && canWrite && (
+                      <button type="button" onClick={() => setUnlinking(b)} className={`${QUIET_LINK_CLASS} mr-3`}>
+                        {t('unlink_action')}
+                      </button>
+                    )}
                     {b.journal_entry_id && (
                       <Link
                         href={`/bookkeeping/${b.journal_entry_id}`}
@@ -1636,12 +1704,12 @@ export default function ExpenseClaimsPage() {
                   {step === 1 ? t('step_details') : t('step_booking')}
                 </span>
               </DialogTitle>
-              <HelpPopover className="shrink-0">{t('new_claim_help')}</HelpPopover>
+              <HelpPopover className="shrink-0">{t('new_claim_help', { account: ownerLiability })}</HelpPopover>
             </div>
             {step === 2 && bookingMode === 'book' ? (
               <DialogDescription>{t('step_booking_help')}</DialogDescription>
             ) : (
-              <DialogDescription className="sr-only">{t('new_claim_help')}</DialogDescription>
+              <DialogDescription className="sr-only">{t('new_claim_help', { account: ownerLiability })}</DialogDescription>
             )}
           </DialogHeader>
 
@@ -1812,7 +1880,7 @@ export default function ExpenseClaimsPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={OWNER_VALUE}>{t('form_claimant_owner', { account: ownerLiability })}</SelectItem>
+                      <SelectItem value={OWNER_VALUE}>{ownerOptionLabel}</SelectItem>
                       {employees.map((e) => (
                         <SelectItem key={e.id} value={e.id}>
                           {e.first_name} {e.last_name}
@@ -1830,7 +1898,7 @@ export default function ExpenseClaimsPage() {
                     id="ec_owner_name"
                     value={ownerName}
                     onChange={(e) => setOwnerName(e.target.value)}
-                    placeholder={t('owner_fallback_name')}
+                    placeholder={ownerFallback}
                   />
                 </div>
               )}
@@ -2371,7 +2439,7 @@ export default function ExpenseClaimsPage() {
             <DialogTitle>{t('delete_title')}</DialogTitle>
             <DialogDescription>
               {deleting &&
-                t('delete_help', {
+                t(deleting.without_debt ? (deleting.journal_entry_id ? 'delete_help_reversed' : 'delete_help_no_entry') : 'delete_help', {
                   description: deleting.description,
                   total: formatCurrency(deleting.amount_sek),
                 })}
@@ -2387,7 +2455,7 @@ export default function ExpenseClaimsPage() {
               {t('form_cancel')}
             </Button>
             <Button type="button" variant="destructive" onClick={handleDelete} loading={submitting}>
-              {t('delete_confirm')}
+              {t(deleting?.without_debt ? 'row_delete' : 'delete_confirm')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -2543,6 +2611,30 @@ export default function ExpenseClaimsPage() {
           claimIds={selectedClaims.map((c) => c.id)}
           claimantName={selectedClaims[0]?.claimant_name ?? ''}
           total={selectedTotal}
+        />
+      )}
+
+      {linkingClaims && (
+        <LinkExpensePayoutDialog
+          claimIds={linkingClaims.map((c) => c.id)}
+          claimantName={linkingClaims[0].claimant_name}
+          total={sumOre(linkingClaims.map((c) => c.amount_sek))}
+          debits={expensePayoutDebits(linkingClaims)}
+          onClose={() => setLinkingClaims(null)}
+          onLinked={async () => {
+            await load()
+            loadPayouts()
+          }}
+        />
+      )}
+      {unlinking && (
+        <UnlinkExpensePayoutDialog
+          payout={unlinking}
+          onClose={() => setUnlinking(null)}
+          onUnlinked={async () => {
+            await load()
+            loadPayouts()
+          }}
         />
       )}
     </div>

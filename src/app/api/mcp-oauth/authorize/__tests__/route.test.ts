@@ -79,6 +79,7 @@ vi.mock('@/lib/branding/resolve', async (importOriginal) => ({
 }))
 
 import { GET, POST } from '../route'
+import { PROPOSALS_PLACE_SV } from '@/lib/pending-operations/proposals-place'
 
 const CLAUDE: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'claude' }
 const CHATGPT: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'chatgpt' }
@@ -970,7 +971,7 @@ describe('approve is never pre-ticked (issue #3408, product decision 2026-10-03,
     // Bookkeeping always stages; a few non-ledger writes (document uploads,
     // quote status) commit directly, so the line does not promise more.
     expect(html).toContain(
-      '<strong>Skriv:</strong> Claude förbereder bokföring som förslag som du godkänner under Att göra &rsaquo; Att godkänna. Enklare saker, som att ladda upp underlag, görs direkt.',
+      `<strong>Skriv:</strong> Claude förbereder bokföring som förslag som du godkänner under ${PROPOSALS_PLACE_SV}. Enklare saker, som att ladda upp underlag, görs direkt.`,
     )
     expect(html).toContain('<strong>Godkänn:</strong> Claude får godkänna sina egna förslag och då bokförs det utan din granskning.')
     expect(html).toContain(

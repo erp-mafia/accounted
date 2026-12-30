@@ -50,8 +50,10 @@ export type DuplicatePaymentMatchReason =
    * but was never linked to this invoice: the money was booked straight from
    * the bank side, as an expense or an income. Marking the invoice paid now
    * books the same movement a second time (the 2026-09-04 case doubled both
-   * 6212 and 1930). The remedy is a rättelse, not a link: reverse one of the
-   * two vouchers with a storno entry and attach the underlag to the remaining one.
+   * 6212 and 1930). A customer invoice whose payment that verifikat is gets
+   * linked to it (booked-payment-link.ts). Otherwise the remedy is a rättelse:
+   * reverse one of the two vouchers with a storno entry and attach the
+   * underlag to the remaining one.
    */
   | 'already_booked'
 
@@ -270,9 +272,11 @@ export async function findDuplicatePaymentCandidatesForSupplierInvoice(
     /** The payment being booked, in `invoice.currency`. */
     paymentAmount: number
     paymentDate: string
+    /** Throw when the bank rows cannot be read, instead of answering none: nobody is looking when an agent's payment is booked. */
+    throwOnReadError?: boolean
   },
 ): Promise<DuplicatePaymentCandidate[]> {
-  const { companyId, invoice, paymentAmount, paymentDate } = params
+  const { companyId, invoice, paymentAmount, paymentDate, throwOnReadError } = params
   const needle = counterpartyNeedle(invoice.supplier_name)
   if (!needle) {
     // An invoice without a usable supplier name is arguably HIGHER risk for
@@ -306,6 +310,7 @@ export async function findDuplicatePaymentCandidatesForSupplierInvoice(
       }),
     },
     paymentDate,
+    throwOnReadError,
     logContext: { companyId, supplierInvoiceNumber: invoice.supplier_invoice_number },
   })
   if (rows.length === 0) return []
@@ -351,6 +356,7 @@ async function sweepByCounterparty(
     invoiceReferences: Array<string | null | undefined>
     reference: ComparableAmount
     paymentDate: string
+    throwOnReadError?: boolean
     logContext: Record<string, unknown>
   },
 ): Promise<Row[]> {
@@ -407,6 +413,7 @@ async function sweepByCounterparty(
 
   const merged = new Map<string, Row>()
   for (const res of responses) {
+    if (res.error && args.throwOnReadError) throw dbError(res.error)
     for (const row of (Array.isArray(res.data) ? res.data : []) as Row[]) {
       if (!merged.has(row.id)) merged.set(row.id, row)
     }

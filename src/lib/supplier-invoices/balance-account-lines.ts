@@ -1,8 +1,8 @@
 /**
  * A supplier invoice line on a balance sheet account a purchase is rarely
  * booked on (isBasUnusualPurchaseAccount: receivables, cash and bank, equity
- * and liabilities). Not refused: every account a company has is open to a
- * line. A warning, so the person or the agent looks again before the invoice
+ * and liabilities). Not refused: every account a company has but the payable
+ * (payable-row-account.ts) is open to a line. A warning, so the person or the agent looks again before the invoice
  * goes in.
  */
 import { isBasUnusualPurchaseAccount } from '@/lib/bookkeeping/result-account-ranges'

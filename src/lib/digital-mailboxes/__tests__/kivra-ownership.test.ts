@@ -43,13 +43,15 @@ function settings(companyId: string, orgNumber: string, extra: Row = {}): Row {
 }
 
 /** A proven BankID login whose register roles were read after it was linked. */
-function bankId(userId: string, positionTypes: string[], orgNumber = ORG, extra: { email_verified_at?: string | null; updated_at?: string } = {}) {
+function bankId(userId: string, positionTypes: string[], orgNumber = ORG, extra: { email_verified_at?: string | null; updated_at?: string; signatureDescription?: string } = {}) {
   return {
     identity: { user_id: userId, email_verified_at: 'email_verified_at' in extra ? extra.email_verified_at : LINKED, linked_at: LINKED },
     enrichment: {
       user_id: userId,
       updated_at: extra.updated_at ?? READ,
-      company_roles: [{ companyRegistrationNumber: orgNumber, positionTypes, positionDescriptions: [], positionEnd: null }],
+      company_roles: [
+        { companyRegistrationNumber: orgNumber, positionTypes, positionDescriptions: [], positionEnd: null, signatureDescription: extra.signatureDescription },
+      ],
     },
   }
 }
@@ -138,7 +140,23 @@ describe('connectKivraReceive: the admin must be a firmatecknare of the org numb
     expect(connectionWrites()).toEqual([])
   })
 
-  it('refuses a styrelsesuppleant or a revisor: neither signs for the company', async () => {
+  it('connects a styrelsesuppleant the registered firmateckning lets sign alone', async () => {
+    const { service, connectionWrites } = world({
+      settings: [settings(COMPANY, ORG)],
+      bankIds: [
+        bankId(ADMIN, ['SU'], ORG, {
+          signatureDescription: 'Firman tecknas av styrelsen Firman tecknas var för sig av >ledamoten >suppleanten',
+        }),
+      ],
+    })
+
+    const outcome = await connectKivraReceive(service, { companyId: COMPANY, userId: ADMIN, log })
+
+    expect(outcome.ok).toBe(true)
+    expect(connectionWrites().map((w) => w.row)).toContainEqual(expect.objectContaining({ company_id: COMPANY, receive_state: 'active' }))
+  })
+
+  it('refuses a styrelsesuppleant or a revisor: neither signs for the company by the position alone', async () => {
     const { service } = world({ settings: [settings(COMPANY, ORG)], bankIds: [bankId(ADMIN, ['SU', 'REV'])] })
     await expect(connectKivraReceive(service, { companyId: COMPANY, userId: ADMIN, log })).resolves.toEqual({
       ok: false,

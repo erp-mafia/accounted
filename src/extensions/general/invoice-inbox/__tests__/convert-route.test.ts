@@ -370,7 +370,6 @@ describe('POST /items/:id/convert', () => {
       supabase.rpc.mock.invocationCallOrder[0],
     )
     expect(vi.mocked(recordInboxDecision)).toHaveBeenCalledWith(
-      supabase,
       expect.objectContaining({ inboxItemId: inboxItem.id, documentId: 'doc-1' }),
       expect.objectContaining({
         supplier_invoice_id: 'invoice-1',

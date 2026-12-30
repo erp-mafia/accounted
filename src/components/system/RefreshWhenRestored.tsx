@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { renderTracker } from '@/lib/navigation/restored-render'
+import { renderIsOld, renderTracker } from '@/lib/navigation/restored-render'
 
 /**
  * Re-renders the current route from the server when the client router showed
@@ -18,5 +18,21 @@ export function RefreshWhenRestored({ renderId }: { renderId: string }) {
   useEffect(() => {
     if (renderTracker.isRestored(renderId, mount)) router.refresh()
   }, [renderId, mount, router])
+  // A new render has a new id, and starts a new age.
+  useEffect(() => {
+    let at = Date.now()
+    const comeBack = () => {
+      if (document.visibilityState !== 'visible' || !renderIsOld(at, Date.now())) return
+      at = Date.now()
+      router.refresh()
+    }
+    document.addEventListener('visibilitychange', comeBack)
+    // From another window beside it, where the tab was never hidden.
+    window.addEventListener('focus', comeBack)
+    return () => {
+      document.removeEventListener('visibilitychange', comeBack)
+      window.removeEventListener('focus', comeBack)
+    }
+  }, [renderId, router])
   return null
 }

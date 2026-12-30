@@ -43,6 +43,13 @@ vi.mock('@/lib/parties/scb/client', () => ({
   createScbClient: () => ({ lookupByOrgNumber: scbMocks.lookupByOrgNumber }),
 }))
 
+// The company register, as core asks it; knows nothing unless a test says so.
+const registryMocks = vi.hoisted(() => ({ lookup: vi.fn() }))
+
+vi.mock('@/lib/company-lookup/registry-lookup', () => ({
+  lookupCompanyInRegistry: (...a: unknown[]) => registryMocks.lookup(...a),
+}))
+
 // The byrå behind the done screen's client question; asks nothing by default.
 const byraMocks = vi.hoisted(() => ({ byraForNewCompany: vi.fn() }))
 
@@ -137,6 +144,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   deadlineMocks.regenerate.mockResolvedValue({ created: 1, deleted: 0 })
   scbMocks.configured = false
+  registryMocks.lookup.mockResolvedValue({ status: 'not_found' })
   byraMocks.byraForNewCompany.mockResolvedValue(null)
   brandMocks.resolveBrandByHost.mockResolvedValue(null)
   brandMocks.isEmailOnBrandAllowlist.mockResolvedValue(false)
@@ -526,66 +534,111 @@ describe('createCompanyFromOnboarding: a company the user already has', () => {
   })
 })
 
-describe('createCompanyFromOnboarding: TIC snapshot persistence', () => {
-  it('persists the supplied ticLookup to companies.tic_snapshot', async () => {
-    const { supabase, calls } = buildSupabase({
+// What the register said about the company (companies.tic_snapshot) is what the
+// server was answered: the journey's own copy only says that it looked.
+describe("createCompanyFromOnboarding: the register's answer", () => {
+  const journeyLookup = {
+    companyName: 'Acme AB',
+    isCeased: false,
+    address: { street: 'Storgatan 1', postalCode: '11122', city: 'Stockholm' },
+    registration: { fTax: true, vat: true },
+    bankAccounts: [],
+    email: null,
+    phone: null,
+    sniCodes: [{ code: '62010', name: 'Dataprogrammering' }],
+    fiscalYear: { startMonthDay: '01-01', endMonthDay: '12-31' },
+    legalEntityType: 'AB',
+    registrationDate: 0,
+  }
+  const params = {
+    teamId: 'team-1',
+    settings: {
+      entity_type: 'aktiebolag',
+      company_name: 'Acme AB',
+      org_number: '5560125790',
+    },
+    fiscalPeriod: {
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+      name: 'Räkenskapsår 2026',
+    },
+  }
+
+  /** The person's session and the server's own client, each with its log. */
+  function clients() {
+    const session = buildSupabase({
       user: { id: 'user-1' },
       rpcResults: {
         create_company_with_owner: { data: 'new-company-id' },
         seed_chart_of_accounts: { data: null },
       },
     })
-    mockCreateClient.mockResolvedValue(supabase as never)
+    mockCreateClient.mockResolvedValue(session.supabase as never)
+    const server = buildSupabase({ user: null })
+    vi.mocked(createServiceClient).mockReturnValue(server.supabase as never)
+    return { session, server }
+  }
 
-    const ticLookup = {
-      companyName: 'Acme AB',
-      isCeased: false,
-      address: { street: 'Storgatan 1', postalCode: '11122', city: 'Stockholm' },
-      registration: { fTax: true, vat: true },
-      bankAccounts: [],
-      email: null,
-      phone: null,
-      sniCodes: [{ code: '62010', name: 'Dataprogrammering' }],
-      fiscalYear: { startMonthDay: '01-01', endMonthDay: '12-31' },
-      legalEntityType: 'AB',
-      registrationDate: 0,
-    }
+  afterEach(() => {
+    vi.mocked(createServiceClient).mockReset()
+  })
 
-    const result = await createCompanyFromOnboarding({
-      teamId: 'team-1',
-      settings: {
-        entity_type: 'aktiebolag',
-        company_name: 'Acme AB',
-        org_number: '5560125790',
-      },
-      fiscalPeriod: {
-        startDate: '2026-01-01',
-        endDate: '2026-12-31',
-        name: 'Räkenskapsår 2026',
-      },
-      ticLookup,
-    })
+  /** The payloads of the companies updates that hold the register's answer. */
+  const answersWritten = (calls: CapturedCall[]) =>
+    calls
+      .filter((c) => c.table === 'companies' && c.method === 'update')
+      .map((c) => c.args[0] as Record<string, unknown>)
+      .filter((payload) => 'tic_snapshot' in payload || 'tic_snapshot_fetched_at' in payload)
+
+  it('keeps what the register answered the server, stored by the server', async () => {
+    const { session, server } = clients()
+    const registered = { ...journeyLookup, companyName: 'Acme i registret AB' }
+    registryMocks.lookup.mockResolvedValue({ status: 'found', result: registered })
+
+    const result = await createCompanyFromOnboarding({ ...params, ticLookup: journeyLookup })
 
     expect(result.companyId).toBe('new-company-id')
-
-    // The lookup must have been UPDATEd onto the freshly-created company row.
-    // Two updates run on `companies`: one for org_number, one for tic_snapshot.
-    const companyUpdates = calls.filter(
-      (c) => c.table === 'companies' && c.method === 'update',
-    )
-    const snapshotUpdate = companyUpdates.find((c) => {
-      const payload = c.args[0] as Record<string, unknown>
-      return 'tic_snapshot' in payload
-    })
-    expect(snapshotUpdate).toBeDefined()
-    const payload = snapshotUpdate!.args[0] as Record<string, unknown>
-    expect(payload.tic_snapshot).toEqual(ticLookup)
-    expect(payload.tic_snapshot_fetched_at).toBeDefined()
+    // One lookup of the number the company is created with, charged to
+    // onboarding.
+    expect(registryMocks.lookup.mock.calls).toEqual([['5560125790', { purpose: 'onboarding_lookup', subject: null }]])
+    const written = answersWritten(server.calls)
+    expect(written).toEqual([{ tic_snapshot: registered, tic_snapshot_fetched_at: expect.any(String) }])
+    expect(server.calls).toContainEqual({ table: 'companies', method: 'eq', args: ['id', 'new-company-id'] })
+    expect(answersWritten(session.calls)).toEqual([])
     expect(deadlineMocks.regenerate).toHaveBeenCalledWith(
-      supabase,
+      session.supabase,
       'new-company-id',
       expect.objectContaining({ entity_type: 'aktiebolag' }),
     )
+  })
+
+  it.each([
+    ['does not know the company', { status: 'not_found' }],
+    ['gives no answer', { status: 'unavailable', reason: 'rate_limited' }],
+  ])('creates the company with no answer stored when the register %s', async (_label, outcome) => {
+    const { session, server } = clients()
+    registryMocks.lookup.mockResolvedValue(outcome)
+
+    const result = await createCompanyFromOnboarding({ ...params, ticLookup: journeyLookup })
+
+    expect(result.companyId).toBe('new-company-id')
+    expect(answersWritten(server.calls)).toEqual([])
+    expect(answersWritten(session.calls)).toEqual([])
+  })
+
+  it('creates the company when the answer cannot be stored', async () => {
+    const { session } = clients()
+    const failing = buildSupabase({ user: null, results: { companies: { then: { error: { message: 'timeout' } } } } })
+    vi.mocked(createServiceClient).mockReturnValue(failing.supabase as never)
+    registryMocks.lookup.mockResolvedValue({ status: 'found', result: journeyLookup })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const result = await createCompanyFromOnboarding({ ...params, ticLookup: journeyLookup })
+
+    expect(result.companyId).toBe('new-company-id')
+    expect(answersWritten(failing.calls)).toHaveLength(1)
+    expect(session.calls.some((c) => c.method === 'delete')).toBe(false)
+    expect(failing.calls.some((c) => c.method === 'delete')).toBe(false)
   })
 
   it('rolls back company creation, as the server, when automatic deadlines cannot be created', async () => {
@@ -627,74 +680,32 @@ describe('createCompanyFromOnboarding: TIC snapshot persistence', () => {
     expect(mockSetActiveCompany).not.toHaveBeenCalled()
   })
 
-  it('skips the snapshot update when no ticLookup is supplied (manual signup)', async () => {
-    const { supabase, calls } = buildSupabase({
-      user: { id: 'user-1' },
-      rpcResults: {
-        create_company_with_owner: { data: 'new-company-id' },
-        seed_chart_of_accounts: { data: null },
-      },
-    })
-    mockCreateClient.mockResolvedValue(supabase as never)
+  it('asks and stores nothing when the journey found no company (manual signup)', async () => {
+    const { session, server } = clients()
 
-    const result = await createCompanyFromOnboarding({
-      teamId: 'team-1',
-      settings: {
-        entity_type: 'aktiebolag',
-        company_name: 'Manual AB',
-        // No org_number: exercises the path where the org_number UPDATE also
-        // doesn't run, so we can isolate the no-snapshot guarantee.
-      },
-      fiscalPeriod: {
-        startDate: '2026-01-01',
-        endDate: '2026-12-31',
-        name: 'Räkenskapsår 2026',
-      },
-      // ticLookup intentionally omitted
-    })
+    // ticLookup intentionally omitted
+    const result = await createCompanyFromOnboarding(params)
 
     expect(result.companyId).toBe('new-company-id')
-
-    // No update touched tic_snapshot at all.
-    const snapshotUpdate = calls.find((c) => {
-      if (c.table !== 'companies' || c.method !== 'update') return false
-      const payload = c.args[0] as Record<string, unknown>
-      return 'tic_snapshot' in payload
-    })
-    expect(snapshotUpdate).toBeUndefined()
+    expect(registryMocks.lookup).not.toHaveBeenCalled()
+    expect(answersWritten(session.calls)).toEqual([])
+    expect(answersWritten(server.calls)).toEqual([])
   })
 
   it('does NOT call the heavy /profile endpoint at signup (regression: was 13 calls/signup)', async () => {
     // The signup path used to call ensureTicSnapshot which fetches /profile.
     // We removed it because it timed out 100% of the time, costing 13 Lens
     // calls each. This test prevents anyone from re-adding it by checking
-    // that fetch is never invoked during the action.
+    // that fetch is never invoked during the action, and that what the
+    // register is asked is the single lookup, once.
     vi.stubGlobal('fetch', vi.fn())
+    clients()
+    registryMocks.lookup.mockResolvedValue({ status: 'found', result: journeyLookup })
 
-    const { supabase } = buildSupabase({
-      user: { id: 'user-1' },
-      rpcResults: {
-        create_company_with_owner: { data: 'new-company-id' },
-        seed_chart_of_accounts: { data: null },
-      },
-    })
-    mockCreateClient.mockResolvedValue(supabase as never)
-
-    await createCompanyFromOnboarding({
-      teamId: 'team-1',
-      settings: {
-        entity_type: 'aktiebolag',
-        company_name: 'Acme AB',
-        org_number: '5560125790',
-      },
-      fiscalPeriod: {
-        startDate: '2026-01-01',
-        endDate: '2026-12-31',
-        name: 'Räkenskapsår 2026',
-      },
-    })
+    await createCompanyFromOnboarding({ ...params, ticLookup: journeyLookup })
 
     expect(fetch).not.toHaveBeenCalled()
+    expect(registryMocks.lookup).toHaveBeenCalledTimes(1)
   })
 })
 

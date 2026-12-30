@@ -4,7 +4,9 @@ import { fiscalPeriodForBooking, fiscalPeriodForInvoiceIssue, type FiscalPeriodL
 import { findFiscalPeriod } from './engine'
 import { coerceDimensionsBag } from './dimension-resolver'
 import { clearedSek, creditNoteIssueOre, fetchOreRoundingAccountOff, statedSettlement } from './ledger-carried-sek'
-import { fxDifferenceLine, oreRoundingLine, oreSettlementResidual } from './ore-rounding'
+import { bookedOreRounding, fxDifferenceLine, oreRoundingLine, oreSettlementResidual } from './ore-rounding'
+import { invoiceCustomerShare } from './customer-share'
+import { partlyCredited } from './invoice-open-amount'
 import { getDisplayTotal, hasOreToRound } from './invoice-rounding'
 import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
@@ -54,6 +56,7 @@ import {
   splitDeductionShare,
   withInvoiceNumber,
   type IssueOreRounding,
+  type StatedOreRounding,
 } from './invoice-lines'
 export { buildInvoiceCashLines, buildInvoiceCashPartialLines } from './invoice-lines'
 
@@ -213,7 +216,33 @@ async function issueOreRoundingOf(
   companyId: string,
   invoice: Pick<Invoice, 'currency' | 'ore_rounding' | 'total' | 'is_self_billed' | 'deduction_total'>,
 ): Promise<IssueOreRounding | undefined> {
-  if (invoice.is_self_billed || (Number(invoice.deduction_total) || 0) > 0 || !hasOreToRound(invoice)) return undefined
+  if ((Number(invoice.deduction_total) || 0) > 0) return undefined
+  return statedOreRoundingOf(supabase, companyId, invoice)
+}
+
+/**
+ * The öresavrundning in the "Att betala" an invoice prints, for a verifikat
+ * that books it, undefined when it books none: no öre, rounding off, 3740
+ * switched off, or a received självfaktura, which is the buyer's document. A
+ * ROT/RUT invoice rounds here too: what the customer pays is the rounded total
+ * less the deduction (getAmountToPay).
+ *
+ * `shown`: a person approved the verifikat with the öresavrundning in it, or
+ * without. It is booked so, whatever has been set since; a 3740 switched off
+ * since is the engine's to refuse.
+ *
+ * `paysStatedAmount`: whether a payment is of that "Att betala". Asked last:
+ * without a rounding there is only one amount it can be of.
+ */
+export async function statedOreRoundingOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'currency' | 'ore_rounding' | 'total' | 'is_self_billed'>,
+  shown?: boolean,
+  paysStatedAmount?: () => Promise<boolean>,
+): Promise<StatedOreRounding | undefined> {
+  if (invoice.is_self_billed || !hasOreToRound(invoice)) return undefined
+  if (shown !== undefined) return shown ? { company: { ore_rounding: true } } : undefined
   let company: Pick<CompanySettings, 'ore_rounding'> | null = null
   if (invoice.ore_rounding == null) {
     const { data, error } = await supabase
@@ -226,7 +255,28 @@ async function issueOreRoundingOf(
   }
   if (!getDisplayTotal(invoice, company).applies) return undefined
   if (await fetchOreRoundingAccountOff(supabase, companyId)) return undefined
+  if (paysStatedAmount && !(await paysStatedAmount())) return undefined
   return { company }
+}
+
+/**
+ * statedOreRoundingOf for a payment that clears 1510 without a bank row
+ * (buildInvoicePaymentLines' `oreRounding`), undefined when the öre are not
+ * this payment's to book: the issue verifikat booked them, so 1510 carries the
+ * rounded amount (`carried_sek`), or a part payment or a credit note came
+ * before, which leaves a remainder that is paid as it stands (invoiceAmountDue).
+ */
+export async function paymentOreRoundingOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Invoice & { carried_sek?: number | null },
+  shown?: boolean,
+  paysStatedAmount?: () => Promise<boolean>,
+): Promise<StatedOreRounding | undefined> {
+  const outstanding = invoiceOutstandingAmount(invoice)
+  if (roundOre(invoiceCustomerShare(invoice) - outstanding) !== 0) return undefined
+  if (bookedOreRounding(outstanding, invoice.carried_sek) !== 0) return undefined
+  return statedOreRoundingOf(supabase, companyId, invoice, shown, paysStatedAmount)
 }
 
 /**
@@ -271,6 +321,14 @@ function invoiceOutstandingAmount(invoice: Invoice): number {
  * invoice. An exchange-rate difference is measured from the rate: the bank takes
  * that figure plus the difference and the gap to what 1510 gives up is the
  * 3960/7960 line (statedSettlement).
+ * `oreRounding` (paymentOreRoundingOf): no bank row says what arrived, and the
+ * customer paid the "Att betala" that the invoice prints. The payment account
+ * takes that amount, 1510 gives up its exact one and 3740 takes the öre, as
+ * the payment dialog proposes (proposePaymentLines). A stated
+ * `exchangeRateDifference` says what arrived, so nothing is rounded then.
+ * `receivedSek`: the kronor that arrived without a bank row (debt collection)
+ * when they settle a SEK invoice in full. The payment account takes them, 1510
+ * gives up all it carries, and 3740 takes the öre between the two.
  * Throws InvoiceFxRateMissingError for a foreign amount without a rate, like
  * the booking itself.
  */
@@ -280,8 +338,11 @@ export function buildInvoicePaymentLines(
   settlementAccountNumber: string,
   exchangeRateDifference?: number,
   paymentAmount?: number,
+  oreRounding?: StatedOreRounding,
+  receivedSek?: number,
 ): { description: string; lines: CreateJournalEntryLineInput[] } {
   const isPartial = paymentAmount != null
+  const received = isPartial || !isKronorCurrency(invoice.currency) ? undefined : receivedSek
   const desc = buildInvoiceDescription(
     isPartial ? 'Delbetalning kundfaktura' : 'Inbetalning kundfaktura',
     invoiceNumberOf(invoice),
@@ -329,23 +390,32 @@ export function buildInvoicePaymentLines(
   // On the settlement of a kronor remainder in whole kronor while 1510 still
   // carries the issue's öre (a part payment paid them), there is nothing to
   // round: the customer pays the kronor left, 1510 gives up what it carries
-  // and 3740 takes the gap, only öresavrundning (inside the öre band). A
-  // remainder with öre keeps the rounded figure 1510 carries on the bank, as
-  // before.
-  const wholeKronorLeft =
+  // and 3740 takes the gap, only öresavrundning (inside the öre band). So
+  // does the rest of an invoice credited in part, with öre or without: the
+  // exact rest is what the invoice asks for then (invoiceAmountDue). Any
+  // other remainder with öre keeps the rounded figure 1510 carries on the
+  // bank, as before.
+  const exactRest =
     invoice.carried_sek != null &&
     !kronorPart &&
     isKronorCurrency(invoice.currency) &&
     !exchangeRateDifference &&
-    Number.isInteger(roundOre(paymentAmount ?? outstanding)) &&
+    (Number.isInteger(roundOre(paymentAmount ?? outstanding)) || partlyCredited(invoice)) &&
     oreSettlementResidual(bookedSekAmount, paymentAmount ?? outstanding) !== 0
-  const { bankSek, gainSek } = wholeKronorLeft
-    ? { bankSek: roundOre(paymentAmount ?? outstanding), gainSek: 0 }
-    : statedSettlement({
-        cleared: bookedSekAmount,
-        sekAtRate,
-        difference: isPartial ? undefined : exchangeRateDifference,
-      })
+  const settled = received !== undefined
+    ? { bankSek: roundOre(received), gainSek: 0 }
+    : exactRest
+      ? { bankSek: roundOre(paymentAmount ?? outstanding), gainSek: 0 }
+      : statedSettlement({
+          cleared: bookedSekAmount,
+          sekAtRate,
+          difference: isPartial ? undefined : exchangeRateDifference,
+        })
+  const { gainSek } = settled
+  const statedOre = oreRounding && !isPartial && !exchangeRateDifference ? getDisplayTotal(invoice, oreRounding.company).roundingDelta : 0
+  const roundedSek = roundOre(settled.bankSek + statedOre)
+  // Öre that round down to nothing are paid as they are.
+  const bankSek = roundedSek > 0 ? roundedSek : settled.bankSek
 
   // Debit the settlement account (bank by default) at the SEK received, credit
   // kundfordringar at the SEK booked. Received more than booked is a gain
@@ -355,8 +425,14 @@ export function buildInvoicePaymentLines(
     { account_number: '1510', debit_amount: 0, credit_amount: roundOre(bookedSekAmount), line_description: desc },
   ]
   if (gainSek !== 0) lines.push(fxDifferenceLine(gainSek))
-  const issueOre = wholeKronorLeft ? oreSettlementResidual(bookedSekAmount, bankSek) : 0
-  if (issueOre !== 0) lines.push(oreRoundingLine(issueOre, 'customer'))
+  // What arrived is planned against the remainder (planInvoicePayment), so its
+  // gap to what 1510 carries is the payment's öre and any the issue booked.
+  const ore = received !== undefined
+    ? roundOre(bookedSekAmount - bankSek)
+    : exactRest || statedOre !== 0
+      ? oreSettlementResidual(bookedSekAmount, bankSek)
+      : 0
+  if (ore !== 0) lines.push(oreRoundingLine(ore, 'customer'))
 
   if (defaultDimensions) {
     // Copy per line: a shared bag object would let one line's mutation
@@ -385,6 +461,10 @@ export function buildInvoicePaymentLines(
  * what the door saw (its link basis and the debt the payment settles),
  * called only while the port is on: off, the engine gets the call it always
  * did.
+ *
+ * `options.paysStatedAmount` and `options.oreRoundingShown`, as
+ * createInvoiceCashEntry's: a person says that the invoice is paid
+ * (paymentOreRoundingOf). `options.receivedSek`: buildInvoicePaymentLines'.
  */
 export async function createInvoicePaymentJournalEntry(
   supabase: SupabaseClient,
@@ -398,6 +478,7 @@ export async function createInvoicePaymentJournalEntry(
   settlementAccountNumber: string,
   bankTransaction?: Pick<Transaction, 'id' | 'cash_account_id' | 'date' | 'amount' | 'currency'>,
   posting?: () => InvoicePaymentPostingContext,
+  options: { paysStatedAmount?: () => Promise<boolean>; oreRoundingShown?: boolean; receivedSek?: number } = {},
 ): Promise<JournalEntry | null> {
   const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, paymentDate)
   if (!fiscalPeriodId) {
@@ -407,6 +488,10 @@ export async function createInvoicePaymentJournalEntry(
 
   const { description: desc, lines } = buildInvoicePaymentLines(
     invoice, customerName, settlementAccountNumber, exchangeRateDifference, paymentAmount,
+    options.paysStatedAmount
+      ? await paymentOreRoundingOf(supabase, companyId, invoice, options.oreRoundingShown, options.paysStatedAmount)
+      : undefined,
+    options.receivedSek,
   )
 
   const input: CreateJournalEntryInput = {
@@ -441,12 +526,14 @@ export async function createInvoicePaymentJournalEntry(
  *   Debit  30xx Försäljning         [subtotal per rate]
  *   Debit  26xx Utgående moms       [vat per rate]
  *   Credit 1510 Kundfordringar      [total]
- *   Dr/Cr  3740 Öresavrundning      [only when the original's issue booked it]
+ *   Dr/Cr  3740 Öresavrundning      [only when the original's issue or payment booked it]
  *
- * A full credit mirrors exactly the öresavrundning its original's own issue
- * verifikat booked (creditNoteIssueOre, read from the ledger), so the pair
- * nets to zero on 1510 and 3740; an original booked at the exact total, and a
- * credit of part of an original, are credited at the exact amounts.
+ * A full credit mirrors exactly the öresavrundning its original booked, at
+ * issue or when it was paid (creditNoteIssueOre, read from the ledger), so
+ * the pair nets to zero on 1510 and 3740; an original that booked none is
+ * credited at the exact amounts. A partial credit, and a full one of a paid
+ * invoice, book what they print: the exact amounts, and the öre they take back
+ * (credited_ore_rounding).
  */
 export async function createCreditNoteJournalEntry(
   supabase: SupabaseClient,
@@ -517,14 +604,24 @@ export async function createCreditNoteJournalEntry(
  * the payment date. Returns null when no open period covers it.
  *
  * With a matched bank row, the bank leg is what arrived on it
- * (invoiceCashBankSek) and a sub-krona gap goes to 3740; the mark-paid doors
- * pass no row and book the customer share. `overpaymentAccount` books an
- * excess of a krona or more on that row, `options.feeAccount` a payment
- * provider's fee that left the row short of it (buildInvoiceCashLines).
+ * (invoiceCashBankSek) and a sub-krona gap goes to 3740; without one it is
+ * the customer share, or what the invoice asks for (`options.paysStatedAmount`).
+ * `overpaymentAccount` books an excess of a krona or more on that row,
+ * `options.feeAccount` a payment provider's fee that left the row short of it
+ * (buildInvoiceCashLines).
  *
  * `options.deferDeductionShare`: kontantmetoden's two steps for a ROT/RUT
  * or grön teknik invoice (buildInvoiceCashLines); only a kontantmetod
  * company passes true.
+ *
+ * `options.paysStatedAmount`: no bank row or payment sync says what arrived,
+ * a person says that the invoice is paid (a kontantfaktura, or Markera som
+ * betald without own rows). Where it answers yes the payment account takes the
+ * "Att betala" the invoice prints and 3740 the öre; what an approver was shown
+ * (`options.oreRoundingShown`) is booked without asking.
+ *
+ * `options.receivedSek`: the kronor that arrived without a bank row (debt
+ * collection), booked on the bank leg as a matched row's are.
  *
  * Posting port (step 2f-2), as createInvoicePaymentJournalEntry: the
  * sale.payment_received event, with the moms the sale books at payment, is
@@ -542,7 +639,14 @@ export async function createInvoiceCashEntry(
   bankTransaction?: Pick<Transaction, 'id' | 'cash_account_id' | 'date' | 'amount' | 'currency'>,
   overpaymentAccount?: string,
   posting?: () => InvoicePaymentPostingContext,
-  options: { deferDeductionShare?: boolean; feeAccount?: string; voucherSeries?: string } = {},
+  options: {
+    deferDeductionShare?: boolean
+    feeAccount?: string
+    voucherSeries?: string
+    paysStatedAmount?: () => Promise<boolean>
+    oreRoundingShown?: boolean
+    receivedSek?: number
+  } = {},
 ): Promise<JournalEntry | null> {
   const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, paymentDate)
   if (!fiscalPeriodId) {
@@ -555,9 +659,14 @@ export async function createInvoiceCashEntry(
     entityType,
     customerName,
     settlementAccountNumber,
-    invoiceCashBankSek(bankTransaction),
+    options.receivedSek ?? invoiceCashBankSek(bankTransaction),
     overpaymentAccount,
-    options,
+    {
+      ...options,
+      oreRounding: options.paysStatedAmount
+        ? await statedOreRoundingOf(supabase, companyId, invoice, options.oreRoundingShown, options.paysStatedAmount)
+        : undefined,
+    },
   )
   // Bokslutsmetoden's first step books only the moms of the customer's
   // share: the event states that, as an installment states its own.
@@ -657,7 +766,10 @@ export async function createInvoiceCashPartialEntry(
 export type PriorCashRecognitionRefusal =
   /** A read failed: unknown is never "matches". */
   | 'prior_payments_unreadable'
-  /** The payment rows do not add up to paid_amount, or one has no posted voucher. */
+  /**
+   * The payment rows do not add up to paid_amount, one has no posted voucher,
+   * or a rättelse changed the samlingsverifikat a deposit's installment is in.
+   */
   | 'prior_payments_untraceable'
   /** The vouchers recognised other revenue or moms than the pro-rata rule. */
   | 'prior_payments_not_pro_rata'
@@ -667,6 +779,17 @@ export type PriorCashRecognitionResult =
   | { ok: false; reason: PriorCashRecognitionRefusal; details?: Record<string, unknown> }
 
 /**
+ * What match_batch_allocate leaves on the payment row of an installment it
+ * booked (invoice_payments.cash_installment, 20261229155351): the net credit
+ * per account of this invoice's rows in the samlingsverifikat, and which
+ * verifikat that was.
+ */
+interface CashInstallmentRecord {
+  journal_entry_id: string
+  net_credit: Record<string, number | string>
+}
+
+/**
  * Whether the ledger holds exactly what the earlier installments of a
  * never-booked kontantmetoden invoice should have recognised, before the next
  * installment books on top of them.
@@ -674,14 +797,21 @@ export type PriorCashRecognitionResult =
  * The pro-rata builder computes an installment from paid_amount alone, which
  * is only right when every earlier payment was booked by the same rule. Some
  * were not: an import that set paid_amount without vouchers, a voucher linked
- * by hand, a batch voucher shared with other invoices, or a payment from
- * before the whole-payment guard existed that booked the whole invoice on its
- * first installment. Booking the next installment on top of those would count
- * revenue and moms twice, or never. So: the invoice's payment rows must add
- * up to paid_amount, each must point at a posted voucher, and those vouchers
- * must carry, per revenue and moms account, exactly `recognisedBefore` (net
- * credit). Struck lines of an inline rättelse are gone from the line table,
- * so the sum is the voucher as it stands.
+ * by hand, or a payment from before the whole-payment guard existed that
+ * booked the whole invoice on its first installment. Booking the next
+ * installment on top of those would count revenue and moms twice, or never.
+ * So: the invoice's payment rows must add up to paid_amount, each must point
+ * at a posted voucher, and together they must have recognised, per revenue
+ * and moms account, exactly `recognisedBefore` (net credit).
+ *
+ * What a voucher recognised is read off its lines. Struck lines of an inline
+ * rättelse are gone from the line table, so the sum is the voucher as it
+ * stands. An installment a deposit paid (match_batch_allocate) is in a
+ * samlingsverifikat that holds other invoices' sales on the same accounts:
+ * there it is the record on the payment row, which says what was booked and
+ * not what stands. So it counts only while the row still names the verifikat
+ * it was written for (a corrected one takes the row over) and no rättelse has
+ * changed the rows of that verifikat.
  */
 export async function checkPriorCashRecognition(
   supabase: SupabaseClient,
@@ -692,12 +822,16 @@ export async function checkPriorCashRecognition(
 ): Promise<PriorCashRecognitionResult> {
   const { data: rows, error: rowsError } = await supabase
     .from('invoice_payments')
-    .select('amount, journal_entry_id')
+    .select('amount, journal_entry_id, cash_installment')
     .eq('company_id', companyId)
     .eq('invoice_id', invoiceId)
   if (rowsError) return { ok: false, reason: 'prior_payments_unreadable' }
 
-  const paymentRows = (rows ?? []) as Array<{ amount: number | string | null; journal_entry_id: string | null }>
+  const paymentRows = (rows ?? []) as Array<{
+    amount: number | string | null
+    journal_entry_id: string | null
+    cash_installment?: CashInstallmentRecord | null
+  }>
   const rowTotal = sumOre(paymentRows.map((row) => Number(row.amount ?? 0)))
   if (!equalOre(rowTotal, priorPaid) || paymentRows.some((row) => !row.journal_entry_id)) {
     return {
@@ -723,22 +857,49 @@ export async function checkPriorCashRecognition(
     return { ok: false, reason: 'prior_payments_untraceable' }
   }
 
-  const { data: lines, error: linesError } = await supabase
-    .from('journal_entry_lines')
-    .select('journal_entry_id, account_number, debit_amount, credit_amount')
-    .in('journal_entry_id', entryIds)
-  if (linesError) return { ok: false, reason: 'prior_payments_unreadable' }
-
   const booked: Record<string, number> = {}
-  for (const line of (lines ?? []) as Array<{
-    account_number: string
-    debit_amount: number | string | null
-    credit_amount: number | string | null
-  }>) {
-    if (!(line.account_number in recognisedBefore)) continue
-    booked[line.account_number] = roundOre(
-      (booked[line.account_number] ?? 0) + Number(line.credit_amount ?? 0) - Number(line.debit_amount ?? 0),
-    )
+  const count = (account: string, netCredit: number) => {
+    if (!(account in recognisedBefore)) return
+    booked[account] = roundOre((booked[account] ?? 0) + netCredit)
+  }
+
+  // The installments of a deposit, by their record.
+  const recorded = paymentRows.filter((row) => row.cash_installment)
+  if (recorded.length > 0) {
+    const recordedIds = Array.from(new Set(recorded.map((row) => row.journal_entry_id as string)))
+    const { data: corrections, error: correctionsError } = await supabase
+      .from('journal_entry_rattelse_log')
+      .select('journal_entry_id')
+      .eq('company_id', companyId)
+      .eq('rattelse_type', 'lines')
+      .in('journal_entry_id', recordedIds)
+      .limit(1)
+    if (correctionsError) return { ok: false, reason: 'prior_payments_unreadable' }
+    const moved = recorded.find((row) => row.cash_installment!.journal_entry_id !== row.journal_entry_id)
+    const corrected = moved?.journal_entry_id ?? (corrections as Array<{ journal_entry_id: string }> | null)?.[0]?.journal_entry_id
+    if (corrected) {
+      return { ok: false, reason: 'prior_payments_untraceable', details: { corrected_journal_entry_id: corrected } }
+    }
+    for (const row of recorded) {
+      for (const [account, netCredit] of Object.entries(row.cash_installment!.net_credit ?? {})) count(account, Number(netCredit))
+    }
+  }
+
+  // Every other payment has a voucher of its own.
+  const ownIds = Array.from(new Set(paymentRows.filter((row) => !row.cash_installment).map((row) => row.journal_entry_id as string)))
+  if (ownIds.length > 0) {
+    const { data: lines, error: linesError } = await supabase
+      .from('journal_entry_lines')
+      .select('journal_entry_id, account_number, debit_amount, credit_amount')
+      .in('journal_entry_id', ownIds)
+    if (linesError) return { ok: false, reason: 'prior_payments_unreadable' }
+    for (const line of (lines ?? []) as Array<{
+      account_number: string
+      debit_amount: number | string | null
+      credit_amount: number | string | null
+    }>) {
+      count(line.account_number, Number(line.credit_amount ?? 0) - Number(line.debit_amount ?? 0))
+    }
   }
 
   const mismatches = Object.entries(recognisedBefore)

@@ -327,10 +327,12 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     // a company without webshop stores pays it to 19xx or 1686.
     // deadlines: a ROT/RUT or grön teknik begäran's last day is the deadline
     // calendar's rot_rut_begaran date (tax/deadline-config.ts).
-    uses: ['deadlines', 'payments', 'transactions', 'vat', 'webshop'],
+    // parties: whether two company names are the same (parties/registry-name.ts),
+    // before a webshop order's VAT number goes on a customer. Code only.
+    uses: ['deadlines', 'parties', 'payments', 'transactions', 'vat', 'webshop'],
     libFolders: ['invoices', 'customers', 'articles', 'sales-orders', 'customer-loss'],
-    operationPrefixes: ['invoices', 'peppol', 'customers', 'articles', 'recurring-invoice-schedules'],
-    v1Segments: ['invoices', 'customers', 'articles', 'peppol', 'setoffs', 'recurring-invoice-schedules'],
+    operationPrefixes: ['invoices', 'invoice-designs', 'peppol', 'customers', 'articles', 'recurring-invoice-schedules'],
+    v1Segments: ['invoices', 'invoice-designs', 'customers', 'articles', 'peppol', 'setoffs', 'recurring-invoice-schedules'],
     jurisdictions: SE,
   },
   {
@@ -640,7 +642,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     layer: 'composite',
     // payroll: the employee register import (lib/import/employees) checks and
     // seals personnummer and reads tax columns the way the employee commands do.
-    uses: ['bank-feed', 'invoicing', 'parties', 'payroll', 'skatteverket', 'transactions', 'vat'],
+    // deadlines: a finished import dates the company's helårsmoms from the
+    // books that arrived (lib/import/sie-job-worker.ts).
+    uses: ['bank-feed', 'deadlines', 'invoicing', 'parties', 'payroll', 'skatteverket', 'transactions', 'vat'],
     libFolders: ['import', 'providers', 'onboarding-books'],
     operationPrefixes: ['imports'],
     v1Segments: ['imports'],
@@ -812,6 +816,9 @@ export const INFRA_LIB_FOLDERS: readonly string[] = Object.freeze([
   // suggestions, for any key credential (not the in-app assistant's module).
   'grants',
   'handles',
+  // Hem as an overview: which blocks a person shows, the pages they link and
+  // the geometry of its charts. Reads across the blocks like the dashboard.
+  'hem',
   'hooks',
   'http',
   // Källor: which ways in the gallery shows (bank, mail, Kivra, shops,

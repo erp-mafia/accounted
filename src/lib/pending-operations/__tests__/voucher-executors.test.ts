@@ -5,6 +5,12 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+const bookedInvoiceWarningsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceWarningsMock(...args),
+}))
 // The pair guard (lib/operations/inbox-pair-guard.ts, tested there): here only that the door asks and obeys.
 const refuseWhenPairBookedMock = vi.hoisted(() => vi.fn())
 // The booking-time voucher warnings have their own tests
@@ -101,6 +107,7 @@ import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { createJournalEntry, findFiscalPeriod, reverseEntry } from '@/lib/bookkeeping/engine'
 import { correctEntry } from '@/lib/core/bookkeeping/storno-service'
 import { BookkeepingDatabaseError, K3TransitionCorrectionOwnFlowError, TargetPeriodClosedError } from '@/lib/bookkeeping/errors'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 
 function makePendingOp(overrides: Partial<PendingOperation>): PendingOperation {
@@ -639,12 +646,12 @@ describe('commitPendingOperation: create_voucher', () => {
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
-  it('opening_balance: fails closed with 500 when the existing-IB check cannot run', async () => {
+  it('opening_balance: posts nothing and stays pending when the existing-IB check cannot run', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
     enqueue({ data: { period_start: '2026-01-01', name: '2026' }, error: null }) // fiscal_periods lookup
     enqueue({ data: null, error: { message: 'connection reset' } })
-    enqueue({ data: null, error: null }) // dispatcher's reject update
+    enqueue({ data: null, error: null }) // dispatcher: back to pending
 
     const op = makePendingOp({
       params: {
@@ -661,7 +668,7 @@ describe('commitPendingOperation: create_voucher', () => {
 
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
-    expect(result.http_status).toBe(500)
+    expect(result).toMatchObject({ http_status: 503, code: 'TRANSIENT_ERROR', operation_status: 'pending' })
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
@@ -1045,6 +1052,35 @@ const UNBOOKED_ITEM = { created_journal_entry_id: null, created_supplier_invoice
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('inbox-direct: asks the guard about an invoice booked already since it was staged', async () => {
+    const BOOKED = { code: 'INVOICE_ALREADY_BOOKED', message_sv: 'sv', message_en: 'en', details: { journal_entry_id: 'je-123', voucher: 'A123' } }
+    bookedInvoiceWarningsMock.mockResolvedValueOnce([BOOKED])
+    mockVoucherGuard.mockResolvedValueOnce({ ok: false, code: 'VOUCHER_NEEDS_CONFIRMATION', details: { warnings: [BOOKED] } })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: UNBOOKED_ITEM, error: null }) // inbox item read before posting
+    enqueue({ data: null, error: null }) // dispatcher's failure update
+
+    const lines = [
+      { account_number: '5410', debit_amount: 250, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 250 },
+    ]
+    const op = makePendingOp({
+      params: { entry_date: '2026-05-12', description: 'Exempel AB', fiscal_period_id: 'fp-1', inbox_item_id: 'inbox-1', document_id: 'doc-1', lines },
+    })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).not.toBe('committed')
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      expect.objectContaining({ inboxItemId: 'inbox-1', lines: [expect.objectContaining(lines[0]), expect.objectContaining(lines[1])] }),
+      expect.anything(),
+    )
+    expect((mockVoucherGuard.mock.calls[0][4] as { extra?: unknown[] }).extra).toEqual([BOOKED])
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('inbox-direct without document_id: links the inbox row but does not attempt document attach', async () => {
     vi.mocked(createJournalEntry).mockResolvedValueOnce(
       makeJournalEntry({ id: 'je-no-doc', voucher_number: 18 })
@@ -1144,6 +1180,35 @@ const UNBOOKED_ITEM = { created_journal_entry_id: null, created_supplier_invoice
     expect(result.status).toBe('failed')
     expect(result.http_status).toBe(400)
     expect(result.code).toBe('INBOX_BOOK_DIRECT_FX_FACE_AMOUNT')
+    expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
+  })
+
+  it('inbox-direct: refuses an underlag booked on the account that paid it, before posting', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null })
+    enqueue({ data: UNBOOKED_ITEM, error: null }) // inbox item read before posting
+    enqueue({ data: null, error: null }) // dispatcher's reject update
+
+    const op = makePendingOp({
+      params: {
+        entry_date: '2026-05-12',
+        description: 'Kvitto betalt privat',
+        fiscal_period_id: 'fp-1',
+        inbox_item_id: 'inbox-1',
+        document_id: 'doc-1',
+        lines: [
+          { account_number: '2018', debit_amount: 800, credit_amount: 0 },
+          { account_number: '2641', debit_amount: 200, credit_amount: 0 },
+          { account_number: '2018', debit_amount: 0, credit_amount: 1000 },
+        ],
+      },
+    })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).toBe('failed')
+    expect(result.http_status).toBe(400)
+    expect(result.code).toBe('INBOX_BOOK_ON_PAYING_ACCOUNT')
     expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
   })
 
@@ -2078,14 +2143,16 @@ describe('commitPendingOperation: correct_entry', () => {
 
     expect(result.status).toBe('failed')
     expect(result.operation_status).toBe('rejected')
-    expect(result.error).toMatch(/closed/)
+    expect(result.code).toBe('TARGET_PERIOD_CLOSED')
+    expect(result.error).toBe(getErrorEntry('TARGET_PERIOD_CLOSED')!.message_sv)
+    expect(result.data?.message_en).toMatch(/closed/)
   })
 
   // The K3 transition's verifikat in its open year, staged before the
   // refusal or its year reopened since: correctEntry refuses it before
   // anything is written (own-correction-flow.ts), and the approval answers
-  // it as the typed refusal it is (a 400 with its sentence, as every typed
-  // bookkeeping refusal here), not a 500 executor failure.
+  // it as the typed refusal it is (its code, status and sentences), not a 500
+  // executor failure.
   it("rejects the operation as a typed refusal when correctEntry refuses the K3 transition's verifikat", async () => {
     vi.mocked(correctEntry).mockRejectedValueOnce(new K3TransitionCorrectionOwnFlowError('je-original'))
     const { supabase, enqueue } = createQueuedMockSupabase()
@@ -2108,8 +2175,10 @@ describe('commitPendingOperation: correct_entry', () => {
 
     expect(result.status).toBe('failed')
     expect(result.operation_status).toBe('rejected')
-    expect(result.http_status).toBe(400)
-    expect(result.error).toMatch(/transition to K3: reverse it/)
+    const refusal = new K3TransitionCorrectionOwnFlowError('je-original')
+    expect(result.code).toBe(refusal.code)
+    expect(result.http_status).toBe(getErrorEntry(refusal.code)!.httpStatus)
+    expect(result.data?.message_en).toMatch(/transition to K3: reverse it/)
     expect(mockCorrectedBankLink).not.toHaveBeenCalled()
   })
 
@@ -2329,7 +2398,7 @@ describe('commitPendingOperation: reverse_entry', () => {
       })
 
       expect(result).toMatchObject({ status: 'failed', http_status: 409, code: 'SIE_IMPORT_UNFINISHED', operation_status: 'pending' })
-      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar än\./)
+      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar ännu\./)
       const updates = findCalls('pending_operations', 'update')
       expect(updates).toContainEqual([{ status: 'pending' }])
       expect(updates.some((args) => (args[0] as { status?: string }).status === 'rejected')).toBe(false)
@@ -2341,7 +2410,7 @@ describe('commitPendingOperation: reverse_entry', () => {
       const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op, { commitMethod: 'bulk_accept' })
 
       expect(result).toMatchObject({ status: 'rejected', code: 'SIE_IMPORT_UNFINISHED', operation_status: 'rejected' })
-      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar än\./)
+      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar ännu\./)
     })
   })
 

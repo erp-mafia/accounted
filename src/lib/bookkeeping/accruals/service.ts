@@ -128,7 +128,9 @@ export interface PostDueResult {
 }
 
 type ScheduleRow = AccrualSchedule
-type DueSchedule = ScheduleRow & ScheduleInvoice
+/** The verifikat the schedule spreads, read with it. */
+type ScheduleOrigin = { origin?: { status: string } | null }
+type DueSchedule = ScheduleRow & ScheduleInvoice & ScheduleOrigin
 type InstallmentRow = AccrualScheduleInstallment & { schedule?: DueSchedule | null }
 
 function getErrorMessage(error: unknown): string {
@@ -488,24 +490,28 @@ export async function createAccrualSchedule(
 const UNFINISHED_UNDO_MESSAGE =
   'Periodiseringen är inte färdigt ångrad, så månaden bokförs inte. Ångra den igen under Periodiseringar.'
 
-const MANUAL_ORIGIN_REVERSED_MESSAGE =
+const ORIGIN_REVERSED_MESSAGE =
   'Verifikatet som periodiseringen utgår från är makulerat utan rättelse, så månaden bokförs inte. ' +
   'Ångra periodiseringen, och lägg vid behov upp en ny från det verifikat som står kvar.'
 
 /**
- * Whether a manual periodisering's origin verifikat still stands: posted, or
- * stornoed with a posted rättelse in its place (liveEntryOf). Reversing the
- * origin cancels its manual plans (cancel-accruals-on-origin-reversal); this
- * keeps a month from posting when that did not run. Invoice plans and plans
- * from an ingående balans have no origin to check. Cached per run.
+ * Whether the verifikat a periodisering spreads still stands, for a manual
+ * one and for a supplier invoice's: posted, or stornoed with a posted rättelse
+ * in its place (liveEntryOf). Reversing it cancels its plans
+ * (cancel-accruals-on-origin-reversal); this keeps a month from posting when
+ * that did not run. A customer invoice's verifikat is not reversed while its
+ * plans run, and a plan from an ingående balans has no origin. A supplier
+ * invoice's is followed only when it was read as reversed: the daily run goes
+ * over every company's plans. Cached per run.
  */
-async function manualOriginStands(
+async function originStands(
   supabase: SupabaseClient,
   companyId: string,
-  schedule: Pick<ScheduleRow, 'source_kind' | 'origin_journal_entry_id'>,
+  schedule: Pick<ScheduleRow, 'source_kind' | 'supplier_invoice_id' | 'origin_journal_entry_id'> & ScheduleOrigin,
   cache: Map<string, boolean>,
 ): Promise<boolean> {
-  const originId = schedule.source_kind === 'manual' ? schedule.origin_journal_entry_id : null
+  const followed = schedule.source_kind === 'manual' || (!!schedule.supplier_invoice_id && schedule.origin?.status === 'reversed')
+  const originId = followed ? schedule.origin_journal_entry_id : null
   if (!originId) return true
   const cached = cache.get(originId)
   if (cached !== undefined) return cached
@@ -656,7 +662,7 @@ export async function postDueInstallments(
   let query = supabase
     .from('accrual_schedule_installments')
     .select(
-      '*, schedule:accrual_schedules(*, installments:accrual_schedule_installments(status, last_error), supplier_invoice:supplier_invoices!supplier_invoice_id(status), invoice:invoices!invoice_id(status))',
+      '*, schedule:accrual_schedules(*, origin:journal_entries!origin_journal_entry_id(status), installments:accrual_schedule_installments(status, last_error), supplier_invoice:supplier_invoices!supplier_invoice_id(status), invoice:invoices!invoice_id(status))',
     )
     .eq('company_id', companyId)
     .eq('status', 'pending')
@@ -694,8 +700,8 @@ export async function postDueInstallments(
     const schedule = installment.schedule as DueSchedule
     try {
       if (hasUnfinishedUndo(schedule)) throw new Error(UNFINISHED_UNDO_MESSAGE)
-      if (!(await manualOriginStands(supabase, companyId, schedule, originStanding))) {
-        throw new Error(MANUAL_ORIGIN_REVERSED_MESSAGE)
+      if (!(await originStands(supabase, companyId, schedule, originStanding))) {
+        throw new Error(ORIGIN_REVERSED_MESSAGE)
       }
       const { entryDate, fiscalPeriodId } = isAccruedSchedule(schedule)
         ? await accruedPosting(supabase, companyId, installment.period_month, schedule.direction, lockFloor)
@@ -823,7 +829,7 @@ export async function dissolveScheduleNow(
 
   const { data: scheduleData, error: scheduleError } = await supabase
     .from('accrual_schedules')
-    .select('*, supplier_invoice:supplier_invoices!supplier_invoice_id(status), invoice:invoices!invoice_id(status)')
+    .select('*, origin:journal_entries!origin_journal_entry_id(status), supplier_invoice:supplier_invoices!supplier_invoice_id(status), invoice:invoices!invoice_id(status)')
     .eq('company_id', companyId)
     .eq('id', scheduleId)
     .maybeSingle()
@@ -833,7 +839,7 @@ export async function dissolveScheduleNow(
   if (!scheduleData) {
     throw new AccrualScheduleNotFoundError()
   }
-  const schedule = scheduleData as ScheduleRow & ScheduleInvoice
+  const schedule = scheduleData as DueSchedule
   if (schedule.status !== 'active') {
     throw new AccrualScheduleNotActiveError(schedule.status)
   }
@@ -851,8 +857,8 @@ export async function dissolveScheduleNow(
   const pending = installments.filter((i) => i.status === 'pending')
   // An undo that is not finished has stornos left to book, never months.
   if (hasUnfinishedUndo({ ...schedule, installments })) throw new AccrualNothingToDissolveError()
-  if (!(await manualOriginStands(supabase, companyId, schedule, new Map()))) {
-    throw new Error(MANUAL_ORIGIN_REVERSED_MESSAGE)
+  if (!(await originStands(supabase, companyId, schedule, new Map()))) {
+    throw new Error(ORIGIN_REVERSED_MESSAGE)
   }
   if (pending.length === 0) {
     await completeScheduleIfDone(supabase, companyId, scheduleId)

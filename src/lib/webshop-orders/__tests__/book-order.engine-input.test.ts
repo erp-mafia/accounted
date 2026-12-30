@@ -168,7 +168,7 @@ async function runScenarios(opts: { refuseEvent?: boolean } = {}): Promise<Run[]
     mockedDraft.mockImplementation(async (_sb, _c, _u, input: CreateJournalEntryInput) => ({ id: entryId, ...input }) as never)
     mockedCommit.mockImplementation(async () => ({ id: entryId, voucher_series: 'A', voucher_number: index + 1 }) as never)
     const { supabase, findCalls } = createTableMockSupabase({
-      webshop_orders: { data: [{ id: s.order.id }] },
+      webshop_orders: { data: [s.order] }, // the claim answers the row it froze
       business_events: opts.refuseEvent ? { error: { message: 'business_events refused', code: '42501' } } : { data: null },
     })
     const outcome = await bookOrderThroughEngine(supabase as never, COMPANY, USER, s.order, engineInput(s), log)

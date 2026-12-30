@@ -17,6 +17,7 @@ import type {
   commitInvoiceVoucherLink,
   commitMatchBatchAllocation,
   commitMonthlyCurrencyRevaluation,
+  commitSupplierCreditSetoff,
   commitSupplierInvoiceVoucherLink,
   CreateEntryOptions,
   replaceOpeningBalanceEntry,
@@ -267,7 +268,8 @@ export interface RecordSqlPostingEventsRequest {
  * arguments, as `businessEvents`); commit_asset_depreciation and
  * commit_asset_disposal commit a draft made through draftJournalEntry, which
  * linked its event already, as commit_accrual_installment does for a
- * periodisering month and commit_accrual_dissolution for the rest of one.
+ * periodisering month, commit_accrual_dissolution for the rest of one and
+ * commit_supplier_credit_setoff for a supplier's credit against its invoices.
  */
 export interface SqlPostingDoors {
   bulk_book_transactions: typeof commitBulkBooking
@@ -287,6 +289,7 @@ export interface SqlPostingDoors {
   commit_accrual_installment: typeof commitAccrualInstallment
   commit_accrual_dissolution: typeof commitAccrualDissolution
   commit_monthly_currency_revaluation: typeof commitMonthlyCurrencyRevaluation
+  commit_supplier_credit_setoff: typeof commitSupplierCreditSetoff
   book_counterparty_setoff: typeof commitCounterpartySetoff
 }
 

@@ -78,7 +78,7 @@ describe('getBankConnectionErrorMessage', () => {
 
   it('maps session-expiry descriptions to the expired-session message', () => {
     const msg = getBankConnectionErrorMessage('server_error', 'Session expired at ASPSP')
-    expect(msg).toContain('inloggningssession')
+    expect(msg).toContain('Inloggningen hos banken hann gå ut')
     expect(msg).toContain('(Session expired at ASPSP)')
   })
 

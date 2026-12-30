@@ -43,6 +43,10 @@
  * anchor from the verifikat date for a minority of rows. Flagged as an open
  * refinement rather than changed silently.
  *
+ * An invoice date up to a week ahead has no rate yet and takes the latest
+ * known one (invoiceRateDay, the rule for the invoices we issue). Not where
+ * the rate is staged for a later approval (`staged` below).
+ *
  * Failure semantics
  * -----------------
  * `fetchExchangeRate` already degrades gracefully (persistent `exchange_rates`
@@ -57,6 +61,7 @@
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchExchangeRate, isExchangeRateTemporarilyUnavailable } from '@/lib/currency/riksbanken'
+import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
 import { CURRENCIES, type Currency } from '@/types'
 
 /** Currencies a supplier invoice can be registered in; each has a Riksbanken series (currencies.test.ts). */
@@ -95,6 +100,12 @@ export interface ResolvedSupplierInvoiceRate {
   exchangeRateDate: string | null
   /** Where the rate came from. Diagnostics only; never affects the arithmetic. */
   source: 'sek' | 'supplied' | 'fetched'
+  /**
+   * An earlier day's rate standing in for a day whose own is not published yet
+   * (ExchangeRate.provisional). Books an invoice registered now; a rate kept
+   * for a later approval must not be one.
+   */
+  provisional?: true
 }
 
 export type SupplierInvoiceRateResult =
@@ -114,10 +125,18 @@ export type SupplierInvoiceRateResult =
 export interface SupplierInvoiceRateInput {
   /** `body.currency`; undefined/null means SEK (matches the column default). */
   currency?: string | null
-  /** ISO `YYYY-MM-DD` invoice date; the rate is fetched for this day. */
+  /** ISO `YYYY-MM-DD` invoice date; the rate is fetched for this day (invoiceRateDay). */
   invoiceDate: string
   /** `body.exchange_rate` when the caller supplied one. */
   suppliedRate?: number | null
+  /**
+   * The rate is for a staged operation, and one kept there is booked by the
+   * approval as it stands. The approval may come once the invoice date has its
+   * own rate, so the latest known one does not stand in here for a day the
+   * lookup has no rate for, and a `provisional` one is only shown: without a
+   * rate staged, the approval reads it.
+   */
+  staged?: boolean
 }
 
 /**
@@ -186,7 +205,7 @@ export async function resolveSupplierInvoiceExchangeRate(
     return { ok: false, currency, invoiceDate: input.invoiceDate }
   }
 
-  const parsedDate = new Date(input.invoiceDate)
+  const parsedDate = new Date(input.staged ? input.invoiceDate : invoiceRateDay({ invoice_date: input.invoiceDate }))
   if (Number.isNaN(parsedDate.getTime())) {
     return { ok: false, currency, invoiceDate: input.invoiceDate }
   }
@@ -215,6 +234,7 @@ export async function resolveSupplierInvoiceExchangeRate(
       exchangeRate: fetched.rate,
       exchangeRateDate: fetched.date ?? null,
       source: 'fetched',
+      ...(fetched.provisional ? { provisional: true } : {}),
     },
   }
 }

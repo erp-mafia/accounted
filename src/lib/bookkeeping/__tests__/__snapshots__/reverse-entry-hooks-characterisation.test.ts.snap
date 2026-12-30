@@ -368,6 +368,7 @@ exports[`reverseEntry: reversal hooks per source type (characterisation) > expen
     "rpc commit_journal_entry",
     "update journal_entries reversed_by_id=reversal-1 status=reversed",
     "rpc release_reversed_entry_transactions",
+    "reopenExpenseClaimsAfterPayoutReversal(<client>, "company-1", <original>)",
     "read journal_entries (*, lines:journal_entry_lines(*))",
     "emit journal_entry.committed",
     "emit journal_entry.reversed",
@@ -866,7 +867,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -885,7 +886,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -904,7 +905,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -923,7 +924,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -942,7 +943,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -961,7 +962,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -980,7 +981,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -999,7 +1000,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertExpenseClaimVerifikatReversible(<client>, "company-1", "entry-1")",
     "assertStornoTarget",
@@ -1020,7 +1021,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1028,6 +1029,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
     "rpc commit_journal_entry",
     "update journal_entries reversed_by_id=reversal-1 status=reversed",
     "rpc release_reversed_entry_transactions",
+    "reopenExpenseClaimsAfterPayoutReversal(<client>, "company-1", {"id":"orig-1","source_type":"expense_payout","source_id":"source-1"})",
     "read journal_entries (*, lines:journal_entry_lines(*))",
     "emit journal_entry.committed",
     "emit journal_entry.reversed",
@@ -1039,7 +1041,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1058,7 +1060,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1077,7 +1079,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1097,7 +1099,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertInvoiceVerifikatReversible(<client>, "company-1", "entry-1")",
     "assertStornoTarget",
@@ -1117,7 +1119,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1137,7 +1139,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1156,7 +1158,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1175,7 +1177,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1194,7 +1196,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1213,7 +1215,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1232,7 +1234,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1251,7 +1253,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1270,7 +1272,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1289,7 +1291,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertCorrectedSalaryRunVerifikatReversible(<client>, "company-1", {"id":"orig-1","source_type":"salary_payment","source_id":"source-1"})",
     "assertStornoTarget",
@@ -1309,7 +1311,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1328,7 +1330,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
@@ -1348,7 +1350,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1367,7 +1369,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1386,7 +1388,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1406,7 +1408,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1426,7 +1428,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1445,7 +1447,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertSupplierInvoiceRegistrationReversible(<client>, "company-1", "entry-1")",
     "assertStornoTarget",
@@ -1466,7 +1468,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1485,7 +1487,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1504,7 +1506,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1523,7 +1525,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",
@@ -1542,7 +1544,7 @@ exports[`reverseEntry: the storno of a correction runs the rules of the verifika
 {
   "trace": [
     "read journal_entries (*, lines:journal_entry_lines(*))",
-    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)",
+    "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)",
     "read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)",
     "assertStornoTarget",
     "insert journal_entries reverses_id=entry-1 source_type=storno status=draft",

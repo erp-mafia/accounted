@@ -34,6 +34,8 @@ vi.mock('@/lib/pending-operations/api-approval', () => ({
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { getEndpointForOperation } from '@/lib/api/v1/registry'
+import { BOOKED_MEANWHILE_NEXT } from '@/lib/pending-operations/booked-invoice-note'
 import type { CommitResult } from '@/lib/pending-operations/commit'
 import { POST } from '../route'
 
@@ -127,11 +129,27 @@ describe('POST .../pending-operations/:id/approve: a refused commit', () => {
     })
   })
 
+  it('says what to do about a bank row whose invoice was booked meanwhile: this body takes no acknowledged_warnings', async () => {
+    const { status, error } = await approveRefused({
+      status: 'failed',
+      error: 'Fakturanummer 1042 är redan bokfört på verifikat A1.',
+      http_status: 409,
+      code: 'VOUCHER_NEEDS_CONFIRMATION',
+      data: { warnings: [], message_en: 'Invoice number 1042 is already booked on voucher A1.', remediation: BOOKED_MEANWHILE_NEXT },
+      operation_status: 'pending',
+    })
+    expect(status).toBe(409)
+    expect(error.message).toBe('Fakturanummer 1042 är redan bokfört på verifikat A1.')
+    expect(error.recovery_hint).toBe(BOOKED_MEANWHILE_NEXT.description)
+    for (const said of [error.message_en, error.recovery_hint]) expect(said).not.toContain('acknowledged_warnings')
+    expect(getEndpointForOperation('pending-operations.approve', 'POST')?.response.errorCodes).toContain('VOUCHER_NEEDS_CONFIRMATION')
+  })
+
   it('answers the registry\'s message, message_en and recovery_hint for a refusal that brings none', async () => {
     const registry = getErrorEntry('PERIOD_LOCKED')!
     const { status, error } = await approveRefused({
       status: 'failed',
-      error: 'Bokföringen är låst för denna period.',
+      error: 'Bokföringen är låst för perioden.',
       http_status: 400,
       code: 'PERIOD_LOCKED',
       operation_status: 'rejected',

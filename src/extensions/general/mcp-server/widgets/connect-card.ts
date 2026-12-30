@@ -179,7 +179,7 @@ export const CONNECT_CARD_HTML = `<!DOCTYPE html>
         ? sc.provider_name + ' går inte att ansluta direkt just nu. Ta ut bokföringen därifrån som SIE-fil och importera den i stället.'
         : sc.api_connected
         ? 'Guiden loggar in hos ' + sc.provider_name + ' och hämtar bokföring, fakturor, kunder och underlag. Du behöver vara inloggad i Accounted i webbläsaren.'
-        : sc.provider_name + ' saknar API-export: importera SIE-filen här först; guiden kompletterar sedan med fakturor och kunder.';
+        : sc.provider_name + ' kan inte anslutas direkt: importera SIE-filen här först; guiden kompletterar sedan med fakturor och kunder.';
       if (connectUrl) {
         el('url').textContent = connectUrl;
         show('url');
@@ -189,7 +189,7 @@ export const CONNECT_CARD_HTML = `<!DOCTYPE html>
     }
 
     if (isSkv && !sc.available) {
-      el('lede').textContent = 'Skatteverket-kopplingen är inte aktiverad på den här installationen. Deklarationer kan fortfarande laddas ned som filer.';
+      el('lede').textContent = 'Kopplingen till Skatteverket är inte aktiverad i den här installationen. Deklarationer kan fortfarande laddas ner som filer.';
       hide('url'); hide('actions'); hide('status');
       return;
     }
@@ -199,7 +199,7 @@ export const CONNECT_CARD_HTML = `<!DOCTYPE html>
       if (isSkv && sc.can_file === false) {
         // Connected for the company, but filing runs on the user's own
         // BankID login (crm#1263): keep the link so they can connect.
-        el('lede').textContent = 'Skatteverket är anslutet för företaget och skattekontot synkas. Deklarationer lämnas med ditt eget BankID: anslut dig själv för att kunna lämna dem härifrån.';
+        el('lede').textContent = 'Skatteverket är anslutet för företaget och skattekontot uppdateras automatiskt. Deklarationer lämnas med ditt eget BankID: anslut dig själv för att kunna lämna dem härifrån.';
         if (connectUrl) {
           el('url').textContent = connectUrl;
           show('url');
@@ -208,13 +208,13 @@ export const CONNECT_CARD_HTML = `<!DOCTYPE html>
         return;
       }
       if (isSkv) {
-        el('lede').textContent = 'Skatteverket är anslutet. Skattekontot synkas automatiskt och deklarationer kan lämnas in härifrån.';
+        el('lede').textContent = 'Skatteverket är anslutet. Skattekontot uppdateras automatiskt och deklarationer kan lämnas in härifrån.';
         hide('url'); hide('actions');
         return;
       }
       const banks = (sc.connections || []).filter(function(c) { return c.status === 'active'; })
         .map(function(c) { return c.bank; }).filter(Boolean).join(', ');
-      el('lede').textContent = (banks ? banks + ' är ansluten. ' : 'Minst en bank är ansluten. ') + 'Vill du lägga till ytterligare en bank?';
+      el('lede').textContent = (banks ? banks + ' är ansluten. ' : 'Minst en bank är ansluten. ') + 'Vill du lägga till en bank till?';
       el('open').textContent = 'Lägg till bank';
     } else {
       el('lede').textContent = isSkv

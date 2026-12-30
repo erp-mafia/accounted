@@ -17,7 +17,7 @@ import { reasonText } from './format'
 import { regionName } from './region-name'
 
 // What named a reading, in the row's own words. A model reading has no key
-// here: it says "läst ur texten" in the same muted place.
+// here: it says "hämtat från texten" in the same muted place.
 const WHY_KEY = { document: 'cp_why_document', directory: 'cp_why_directory', anchor: 'cp_why_anchor' } as const
 
 function money(n: number): string {

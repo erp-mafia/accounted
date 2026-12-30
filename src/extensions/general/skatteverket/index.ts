@@ -8,7 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Extension, ExtensionContext } from '@/lib/extensions/types'
 import { NextResponse, after } from 'next/server'
 import { isTimeoutError, SKATTEVERKET_EXCHANGE_TIMEOUT_MS, TimeoutError } from '@/lib/http/fetch-with-timeout'
-import { capabilityBlockedResponse, requireCapability } from '@/lib/entitlements/has-capability'
+import { capabilityBlockedResponse, hasCapabilityOrThrow, requireCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isMembershipActive } from '@/lib/entitlements/multi-user'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
@@ -74,10 +74,12 @@ import {
   markConnectionRevoked,
   recordProbeResult,
 } from './lib/connection-store'
-import { errorResponseFromCode, extractBookkeepingDetails, isTransientFailure } from '@/lib/errors/get-structured-error'
+import { errorResponse, errorResponseFromCode, extractBookkeepingDetails, isTransientFailure } from '@/lib/errors/get-structured-error'
 import { toError } from '@/lib/errors/to-error'
 import { dbError } from '@/lib/errors/db-error'
 import { userFacingFailure } from '@/lib/errors/get-error-message'
+import { isOutage } from '@/lib/errors/outage'
+import { thrownRefusal, withoutDatabaseText } from '@/lib/pending-operations/thrown-refusal'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { currentSkvEnvironment, hasOmbudReadAccess, resolveReadAuth, resolveUserReadAuth } from './lib/resolve-auth'
 import { probeCompanyGrants } from './lib/grant-probe'
@@ -92,7 +94,23 @@ import { listSkattekontoPaymentDue } from '@/lib/worklist/categories'
 import { readSkattekontoOpeningDate, whereSkatteverketRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import { isSkattekontoNotInBooksRefusal, readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { getErrorEntry, type StructuredErrorEntry } from '@/lib/errors/structured-errors'
-import { createUtseOmbudDeepLink, OMBUD_COMPANY_GUIDE_URL, OMBUD_ROLE_KEYS, OmbudApiError } from './lib/ombud-client'
+import {
+  createUtseOmbudDeepLink,
+  OMBUD_COMPANY_GUIDE_URL,
+  OMBUD_ROLE_KEYS,
+  OmbudApiError,
+  ombudDeepLinkLastDay,
+  type UtseOmbudDeepLink,
+} from './lib/ombud-client'
+import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { ombudLinkEmail } from '@/lib/email/ombud-link-templates'
+import {
+  claimOmbudLinkMail,
+  draftOmbudLinkMail,
+  sendOmbudLinkMail,
+  type OmbudLinkMail,
+  type OmbudLinkMailDraft,
+} from '@/lib/email/send-ombud-link'
 import { createExtensionContext } from '@/lib/extensions/context-factory'
 import type {
   SkvSubmitResult,
@@ -243,7 +261,8 @@ const SKV_UNEXPECTED_FAILURE_MESSAGE =
  */
 function skvUnexpectedFailureMessage(err: unknown): string {
   if (isTimeoutError(err)) return skvUnavailableAnswer().messageSv
-  return userFacingFailure(err, SKV_UNEXPECTED_FAILURE_MESSAGE)
+  // A Swedish label in front of the database's words does not make them ours.
+  return withoutDatabaseText({ error: userFacingFailure(err, SKV_UNEXPECTED_FAILURE_MESSAGE), status: 500 }).error
 }
 
 /**
@@ -780,7 +799,7 @@ function readAuthFailureResponse(reason: 'no_token' | 'needs_reconsent'): NextRe
     return NextResponse.json(
       {
         error:
-          'Anslutningen mot Skatteverket har gått ut. Skatteverkets inloggning räcker i ungefär tio timmar, så detta är normalt. Anslut igen med BankID.',
+          'Anslutningen till Skatteverket har gått ut. Skatteverkets inloggning räcker i ungefär tio timmar, så det här är normalt. Anslut igen med BankID.',
         code: 'SESSION_EXPIRED',
       },
       { status: 401 },
@@ -1079,6 +1098,130 @@ async function requireSkvWriteRole(ctx: ExtensionContext): Promise<NextResponse 
   return null
 }
 
+/** The response a helper of a route ends it with, where it could not go on. */
+type Answered = { answer: NextResponse }
+
+/**
+ * What the deep link and the mailing of it ask of the signed-in person and
+ * their active company: no sandbox, the Skatteverket capability, a write
+ * role, system auth on, and an org number, given as Skatteverket writes it.
+ */
+async function ombudLinkCompany(ctx: ExtensionContext): Promise<{ orgNumber: string } | Answered> {
+  const blocked = (await requireSkvCapability(ctx)) ?? (await requireSkvWriteRole(ctx))
+  if (blocked) return { answer: blocked }
+
+  if (getSystemAuthMode() === 'off' || !isSystemAuthConfigured()) {
+    return {
+      answer: NextResponse.json(
+        { error: 'Systemanslutningen är inte aktiverad i den här installationen.' },
+        { status: 503 }
+      ),
+    }
+  }
+
+  const { data: settings, error: settingsError } = await ctx.supabase
+    .from('company_settings')
+    .select('org_number, entity_type')
+    .eq('company_id', ctx.companyId)
+    .maybeSingle()
+  // An unread row is not a missing number.
+  if (settingsError) return { answer: handleSkvError(dbError(settingsError, 'company_settings read failed')) }
+  // No number: the refusal every Skatteverket door gives for it, with
+  // where it is filled in (SKV_ORG_NUMBER_MISSING).
+  if (!settings?.org_number) return { answer: handleSkvError(orgNumberMissingRefusal()) }
+  try {
+    return { orgNumber: formatRedovisare(settings.org_number as string, parseEntityType(settings.entity_type)) }
+  } catch (err) {
+    return { answer: handleSkvError(err) }
+  }
+}
+
+/** A new deep link for the signed-in person's company, or the answer when there is none to hand out. */
+async function newOmbudLink(ctx: ExtensionContext, orgNumber: string): Promise<{ link: UtseOmbudDeepLink } | Answered> {
+  try {
+    const minted = await mintOmbudDeepLink(ctx.companyId, ctx.userId, orgNumber, { refuseNothingToSign: true })
+    if (minted.kind === 'refused') return { answer: errorResponseFromCode(minted.code, log) }
+    // Every behörighet already stands at Skatteverket: a link would only
+    // loop the person back, so the answer says what counts it instead.
+    if (minted.kind === 'nothing_to_sign') return { answer: errorResponseFromCode('SKV_OMBUD_NOTHING_TO_SIGN', log) }
+    if (minted.kind === 'appointed') {
+      return { answer: NextResponse.json({ data: { already_appointed: true, connection: minted.connection } }) }
+    }
+    if (minted.kind === 'opt_in_failed') {
+      return {
+        answer: NextResponse.json(
+          { error: 'Anslutningen kunde inte sparas. Försök igen.' },
+          { status: 500 }
+        ),
+      }
+    }
+    return { link: minted.link }
+  } catch (err) {
+    if (err instanceof OmbudApiError) {
+      log.warn('ombud deep link failed', { companyId: ctx.companyId, code: err.code, message: err.message })
+    }
+    // Ombudshantering itself unreachable: the person hears that it is
+    // Skatteverket's service and to try again in a while, not the
+    // upstream text (that stays in the log).
+    if (ombudServiceDown(err)) {
+      return {
+        answer: errorResponseFromCode('SKATTEVERKET_OMBUD_UNAVAILABLE', log, {
+          requestId: ctx.requestId,
+          reason: err instanceof Error ? err.message : undefined,
+        }),
+      }
+    }
+    if (err instanceof OmbudApiError) {
+      return { answer: NextResponse.json({ error: err.message, code: err.code }, { status: 502 }) }
+    }
+    return { answer: handleSkvError(err) }
+  }
+}
+
+/** The link as the deep link route and the mail route hand it out. */
+function ombudLinkFields(link: UtseOmbudDeepLink) {
+  return { djuplank: link.djuplank, roller: link.roller, expires_on: link.expiresOn }
+}
+
+/** One address, and nothing else of the mail. */
+const OmbudLinkMailSchema = z.object({ email: z.string().trim().toLowerCase().max(254).email() })
+const NOT_AN_ADDRESS = { message_sv: 'Ange en giltig mejladress.', message_en: 'Enter a valid email address.' }
+
+/**
+ * What mailing the link and showing the mail both ask first: the deep link's
+ * own gates, a paid plan, one address, and a sender the mail can name.
+ */
+async function readOmbudLinkMail(
+  request: Request,
+  ctx: ExtensionContext,
+): Promise<{ orgNumber: string; service: SupabaseClient; mail: OmbudLinkMail; draft: OmbudLinkMailDraft } | Answered> {
+  const company = await ombudLinkCompany(ctx)
+  if ('answer' in company) return company
+  try {
+    // Anyone can start a trial, for a company that is not theirs, and this
+    // mail reaches strangers in our name: a trial copies its link.
+    if (!(await hasCapabilityOrThrow(ctx.supabase, ctx.companyId, CAPABILITY.skatteverket, { excludeTrial: true }))) {
+      return { answer: errorResponseFromCode('OMBUD_LINK_MAIL_TRIAL', log) }
+    }
+    const body = OmbudLinkMailSchema.safeParse(await request.json().catch(() => null))
+    if (!body.success) {
+      return { answer: errorResponseFromCode('VALIDATION_ERROR', log, { details: { issues: [NOT_AN_ADDRESS] } }) }
+    }
+    const service = createServiceClientNoCookies()
+    const mail = { companyId: ctx.companyId, userId: ctx.userId, email: body.data.email }
+    const draft = await draftOmbudLinkMail(service, mail, company.orgNumber)
+    if (!draft) return { answer: errorResponseFromCode('OMBUD_LINK_MAIL_NO_ADDRESS', log) }
+    return { orgNumber: company.orgNumber, service, mail, draft }
+  } catch (err) {
+    return notMailed(err, ctx)
+  }
+}
+
+/** A read that failed before anything was made or sent: said as that, so the dialog does not wonder whether the mail went. */
+function notMailed(err: unknown, ctx: ExtensionContext): Answered {
+  return { answer: errorResponse(err, log, { requestId: ctx.requestId }) }
+}
+
 /**
  * Base URL for the OAuth redirect_uri registered with Skatteverket in
  * Utvecklarportalen. Registration changes there are slow, so after the
@@ -1097,7 +1240,7 @@ function getSkvOauthBaseUrl(): string {
 
 export const skatteverketExtension: Extension = {
   id: 'skatteverket',
-  name: 'Skatteverket Integration',
+  name: 'Koppling till Skatteverket',
   version: '1.0.0',
 
   apiRoutes: [
@@ -1208,7 +1351,7 @@ export const skatteverketExtension: Extension = {
             return NextResponse.json(
               {
                 error:
-                  'Kunde inte starta Skatteverket-anslutningen via connectorn. ' +
+                  'Kunde inte starta anslutningen till Skatteverket. ' +
                   'Kontrollera GNUBOK_CONNECTOR_KEY och anslutningsläget på /api/connector/status.',
               },
               { status: 502 },
@@ -1816,7 +1959,7 @@ export const skatteverketExtension: Extension = {
 
         if (getSystemAuthMode() === 'off' || !isSystemAuthConfigured()) {
           return NextResponse.json(
-            { error: 'Systemanslutningen är inte aktiverad i denna miljö.' },
+            { error: 'Systemanslutningen är inte aktiverad i den här installationen.' },
             { status: 503 }
           )
         }
@@ -1888,73 +2031,58 @@ export const skatteverketExtension: Extension = {
       method: 'POST',
       path: '/system-connection/deeplink',
       handler: async (_request: Request, ctx: ExtensionContext) => {
-        const blocked = await requireSkvCapability(ctx)
-        if (blocked) return blocked
-        const roleBlocked = await requireSkvWriteRole(ctx)
-        if (roleBlocked) return roleBlocked
+        const company = await ombudLinkCompany(ctx)
+        if ('answer' in company) return company.answer
+        const minted = await newOmbudLink(ctx, company.orgNumber)
+        if ('answer' in minted) return minted.answer
+        return NextResponse.json({ data: ombudLinkFields(minted.link) })
+      },
+    },
 
-        if (getSystemAuthMode() === 'off' || !isSystemAuthConfigured()) {
-          return NextResponse.json(
-            { error: 'Systemanslutningen är inte aktiverad i denna miljö.' },
-            { status: 503 }
-          )
+    // ── System connection: the same link, mailed to the signatory ───
+    // The caller names an address and nothing else: the link is made here,
+    // the words are the template's, and one press is one mail
+    // (lib/email/send-ombud-link.ts says what holds the rest back). The
+    // answer carries the link whatever came of the mail, to copy.
+    {
+      method: 'POST',
+      path: '/system-connection/deeplink/mail',
+      handler: async (request: Request, ctx: ExtensionContext) => {
+        const asked = await readOmbudLinkMail(request, ctx)
+        if ('answer' in asked) return asked.answer
+        const { service, mail, draft, orgNumber } = asked
+
+        const claim = await claimOmbudLinkMail(service, mail).catch((err: unknown) => notMailed(err, ctx))
+        if (!claim) return errorResponseFromCode('OMBUD_LINK_ALREADY_MAILED', log)
+        if ('answer' in claim) return claim.answer
+        const minted = await newOmbudLink(ctx, orgNumber)
+        if ('answer' in minted) {
+          await claim.release()
+          return minted.answer
         }
+        const { link } = minted
+        const outcome = await sendOmbudLinkMail(service, {
+          ...mail,
+          claim,
+          draft,
+          link: { url: link.djuplank, lastDay: link.expiresOn },
+          log,
+        })
+        return NextResponse.json({ data: { ...ombudLinkFields(link), mail: outcome } })
+      },
+    },
 
-        const { data: settings, error: settingsError } = await ctx.supabase
-          .from('company_settings')
-          .select('org_number, entity_type')
-          .eq('company_id', ctx.companyId)
-          .maybeSingle()
-        // An unread row is not a missing number.
-        if (settingsError) return handleSkvError(dbError(settingsError, 'company_settings read failed'))
-        // No number: the refusal every Skatteverket door gives for it, with
-        // where it is filled in (SKV_ORG_NUMBER_MISSING).
-        if (!settings?.org_number) return handleSkvError(orgNumberMissingRefusal())
-        try {
-          const orgNumber = formatRedovisare(
-            settings.org_number as string,
-            parseEntityType(settings.entity_type)
-          )
-
-          const minted = await mintOmbudDeepLink(ctx.companyId, ctx.userId, orgNumber, { refuseNothingToSign: true })
-          if (minted.kind === 'refused') return errorResponseFromCode(minted.code, log)
-          // Every behörighet already stands at Skatteverket: a link would only
-          // loop the person back, so the answer says what counts it instead.
-          if (minted.kind === 'nothing_to_sign') return errorResponseFromCode('SKV_OMBUD_NOTHING_TO_SIGN', log)
-          if (minted.kind === 'appointed') {
-            return NextResponse.json({ data: { already_appointed: true, connection: minted.connection } })
-          }
-          if (minted.kind === 'opt_in_failed') {
-            return NextResponse.json(
-              { error: 'Anslutningen kunde inte sparas. Försök igen.' },
-              { status: 500 }
-            )
-          }
-          return NextResponse.json({
-            data: {
-              djuplank: minted.link.djuplank,
-              roller: minted.link.roller,
-              expires_on: minted.link.expiresOn,
-            },
-          })
-        } catch (err) {
-          if (err instanceof OmbudApiError) {
-            log.warn('ombud deep link failed', { companyId: ctx.companyId, code: err.code, message: err.message })
-          }
-          // Ombudshantering itself unreachable: the person hears that it is
-          // Skatteverket's service and to try again in a while, not the
-          // upstream text (that stays in the log).
-          if (ombudServiceDown(err)) {
-            return errorResponseFromCode('SKATTEVERKET_OMBUD_UNAVAILABLE', log, {
-              requestId: ctx.requestId,
-              reason: err instanceof Error ? err.message : undefined,
-            })
-          }
-          if (err instanceof OmbudApiError) {
-            return NextResponse.json({ error: err.message, code: err.code }, { status: 502 })
-          }
-          return handleSkvError(err)
-        }
+    // The mail as it will be sent, before its link is made: makes, keeps and
+    // sends nothing. A POST so that the address stays out of URLs and logs.
+    {
+      method: 'POST',
+      path: '/system-connection/deeplink/mail/preview',
+      handler: async (request: Request, ctx: ExtensionContext) => {
+        const asked = await readOmbudLinkMail(request, ctx)
+        if ('answer' in asked) return asked.answer
+        const { data } = asked.draft
+        const { subject, html } = ombudLinkEmail({ ...data, url: null, lastDay: ombudDeepLinkLastDay() })
+        return NextResponse.json({ data: { subject, html, reply_to: data.requesterEmail } })
       },
     },
 
@@ -3162,7 +3290,7 @@ export const skatteverketExtension: Extension = {
           ])
         } catch (error) {
           log.error('skattekonto list read failed', toError(error))
-          return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 })
+          return NextResponse.json({ error: thrownRefusal(error).error }, { status: 500 })
         }
 
         const today = todayIsoStockholm()
@@ -3615,7 +3743,7 @@ export const skatteverketExtension: Extension = {
         try {
           await setSkattekontoRowIgnored(ctx.supabase, ctx.companyId, id, isIgnored)
         } catch (err) {
-          if (!(err instanceof SkattekontoLinkError)) throw err
+          if (!(err instanceof SkattekontoLinkError)) return handleSkvError(err)
           const status = err.code === 'TRANSACTION_NOT_FOUND' ? 404 : err.code === 'ALREADY_BOOKED' ? 409 : 500
           return NextResponse.json({ error: err.message }, { status })
         }
@@ -3979,7 +4107,7 @@ const EXTENSION_DISABLED_RESULT: Extract<SkvSubmitResult, { ok: false }> = {
   code: 'EXTENSION_DISABLED',
   http_status: 503,
   recoverable: true,
-  error: 'Skatteverket-integrationen är inte aktiverad i denna miljö.',
+  error: 'Kopplingen till Skatteverket är inte aktiverad i den här installationen.',
 }
 
 /**
@@ -4056,7 +4184,7 @@ async function commitBookSkattekontoRows(
     // is kept and approved again instead of used up.
     if (
       failedBeforeAnyBooking(err) &&
-      isTransientFailure(err, err instanceof Error ? err.message : String(err))
+      (isOutage(err) || isTransientFailure(err, err instanceof Error ? err.message : String(err)))
     ) {
       const transient = getErrorEntry('TRANSIENT_ERROR')!
       log.warn('a transient read stopped the skattekonto booking before any row; the operation stays pending', {
@@ -4081,7 +4209,7 @@ async function commitBookSkattekontoRows(
       code: 'SKATTEKONTO_BOOKING_FAILED',
       http_status: 500,
       recoverable: false,
-      error: 'Skattekonto-raderna kunde inte bokföras. Försök igen eller kontakta support.',
+      error: 'Skattekonto-raderna kunde inte bokföras. Försök igen eller kontakta supporten.',
     }
   }
 }

@@ -94,9 +94,10 @@ describe('bulk action keys', () => {
     ])
   })
 
-  it('describes a known kind in its own sentence, a registration in the vocabulary, any other by its label', () => {
+  it('describes a known kind and a registration in its own sentence, any other by its label', () => {
     expect(bulkActionLabel('create_transaction', 3, t)).toBe('bulk_line_create_transaction{"count":3}')
-    expect(bulkActionLabel('register_booked_invoice', 1, t)).toContain('kundreskontran')
+    expect(bulkActionLabel('register_booked_invoice', 1, t)).toBe('bulk_line_register_booked_invoice{"count":1}')
+    expect(bulkActionLabel('register_booked_supplier_invoice', 2, t)).toBe('bulk_line_register_booked_supplier_invoice{"count":2}')
     expect(bulkActionLabel('send_invoice', 2, t)).toBe('2 × type_send_invoice.')
   })
 })

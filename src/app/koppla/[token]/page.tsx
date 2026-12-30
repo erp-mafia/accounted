@@ -1,6 +1,7 @@
 import { StandaloneLinkUnread } from '@/components/standalone/StandaloneLinkUnread'
 import { StandaloneMessage } from '@/components/standalone/StandalonePage'
 import type { Metadata } from 'next'
+import { getTranslations } from 'next-intl/server'
 import { SignatoryConnectPage } from '@/components/bank-feed/SignatoryConnectPage'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { openBankFeedDoor } from '@/lib/bank-feed/door'
@@ -10,11 +11,12 @@ import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 
 // The token is the authentication: no session, no company context. The
-// firmatecknare has no account, so the page is never indexed and the error
-// shells speak plain Swedish, as the payslip page does.
-export const metadata: Metadata = {
-  title: 'Koppla banken',
-  robots: { index: false, follow: false },
+// firmatecknare has no account, so the page is never indexed. The error
+// shells read the same language as the connect flow they stand in for (the
+// locale cookie, Swedish when there is none), as /betala and /attest do.
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations('standalone_link')
+  return { title: t('meta_title_koppla'), robots: { index: false, follow: false } }
 }
 
 export const dynamic = 'force-dynamic'
@@ -35,8 +37,9 @@ export default async function KopplaPage({ params }: { params: Promise<{ token: 
 
   // Unknown, expired and consumed read the same: the link no longer opens
   // anything, and whoever sent it can make a new one.
+  const t = await getTranslations('standalone_link')
   if (!resolved.ok) {
-    return <MessageShell title="Länken är inte längre giltig" body="Länken är inte längre giltig. Be den som skickade länken om en ny." />
+    return <MessageShell title={t('gone_title')} body={t('gone_body')} />
   }
   const { invite } = resolved
 
@@ -46,10 +49,7 @@ export default async function KopplaPage({ params }: { params: Promise<{ token: 
   if (!door) return <StandaloneLinkUnread />
   if (!door.ok) {
     return (
-      <MessageShell
-        title="Bankkoppling med BankID är inte påslagen"
-        body="Företaget är inte påslaget för bankkoppling via Open Payments ännu. Be den som skickade länken att kontakta Accounted."
-      />
+      <MessageShell title={t('bank_feed_off_title')} body={t('bank_feed_off_body')} />
     )
   }
 

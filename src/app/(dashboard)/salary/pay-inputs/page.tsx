@@ -25,7 +25,7 @@ const ALL = '__all'
  * Löneunderlag: the pay-input register month by month, every sender's rows
  * (a time system's file, the API, an agent's approved proposal), which the
  * salary run whose avvikelseperiod holds a row's date makes payslip lines of.
- * "Läs in fil" reads a PAXml or CSV file in (the same dialog as on a draft
+ * "Importera fil" reads a PAXml or CSV file in (the same dialog as on a draft
  * run). One sender's rows for the month can be removed while no run past
  * draft has read them.
  */

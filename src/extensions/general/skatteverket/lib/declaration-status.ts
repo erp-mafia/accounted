@@ -58,7 +58,7 @@ export async function fetchVatDeclarationStatus(
       ok: false,
       code: 'EXTENSION_DISABLED',
       http_status: 503,
-      error: 'Skatteverket-integrationen är inte aktiverad i denna miljö.',
+      error: 'Kopplingen till Skatteverket är inte aktiverad i den här installationen.',
     }
   }
 
@@ -99,7 +99,7 @@ export async function fetchVatDeclarationStatus(
         http_status: 401,
         error:
           resolved.reason === 'needs_reconsent'
-            ? 'Anslutningen mot Skatteverket behöver förnyas: Skatteverkets personliga inloggning räcker i ungefär tio timmar, så detta är normalt. Be användaren ansluta igen med BankID under Inställningar → Källor → Skatteverket. Bara en person kan göra det; försök inte igen förrän användaren bekräftat.'
+            ? 'Anslutningen till Skatteverket behöver förnyas: Skatteverkets personliga inloggning räcker i ungefär tio timmar, så det här är normalt. Be användaren ansluta igen med BankID under Inställningar → Källor → Skatteverket. Bara en person kan göra det; försök inte igen förrän användaren bekräftat.'
             : 'Inte ansluten till Skatteverket. Be användaren ansluta med BankID under Inställningar → Källor → Skatteverket.',
       }
     }

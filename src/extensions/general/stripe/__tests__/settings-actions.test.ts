@@ -81,7 +81,7 @@ describe('stripeRequest', () => {
     expect(result).toEqual({
       ok: false,
       reason: 'network',
-      message: 'Något gick fel. Försök igen, och kontakta support om det fortsätter.',
+      message: 'Något gick fel. Försök igen, och kontakta supporten om det fortsätter.',
     })
   })
 
@@ -114,7 +114,7 @@ describe('stripeRequest', () => {
   })
 
   it('falls back to the status message when the error body carries no sentence', async () => {
-    // Previously this branch showed the hardcoded 'Något gick fel. Försök igen, och kontakta support om det fortsätter.'
+    // Previously this branch showed the hardcoded 'Något gick fel. Försök igen, och kontakta supporten om det fortsätter.'
     // for every status, so a 429 from the rate limiter and a 502 from a dead
     // upstream read identically.
     globalThis.fetch = vi.fn().mockResolvedValue(
@@ -225,16 +225,16 @@ describe('serverErrorMessage', () => {
   it('keeps the Swedish sentence for a Swedish UI even when error_en exists', () => {
     expect(
       serverErrorMessage(
-        { error: 'Synkroniseringen misslyckades. Försök igen.', error_en: 'Sync failed.' },
+        { error: 'Hämtningen misslyckades. Försök igen.', error_en: 'Sync failed.' },
         502,
         'sv',
       ),
-    ).toBe('Synkroniseringen misslyckades. Försök igen.')
+    ).toBe('Hämtningen misslyckades. Försök igen.')
   })
 
   it('ignores a blank error field', () => {
     expect(serverErrorMessage({ error: '   ' }, 500, 'sv')).toBe(
-      'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta support om det fortsätter.',
+      'Ett oväntat fel uppstod. Försök igen om en stund, och kontakta supporten om det fortsätter.',
     )
   })
 })
@@ -299,7 +299,7 @@ describe('syncSummary', () => {
     })
     for (const messages of [sv, en]) {
       expect(messages.settings_payments.sync_partial_title).toBeTruthy()
-      expect(messages.settings_payments.sync_partial).toContain('{fetched}')
+      expect(messages.settings_payments.sync_partial).toMatch(/\{fetched[,}]/)
       expect(messages.settings_payments.sync_partial).toContain('{imported}')
     }
   })

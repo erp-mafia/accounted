@@ -527,7 +527,12 @@ export function reverseChargeKindOf(p: BookingProposal): ReverseChargeKind | und
  * cost account whose own momskod is a reverse-charge purchase settles its box
  * at booking (reconcileRcBasisWithChart) and is not seen here.
  */
-export function reverseChargeBoxesOf(p: BookingProposal): ReverseChargeKind[] {
+export function reverseChargeBoxesOf(
+  p: Pick<
+    BookingProposal,
+    'booking' | 'debit_account' | 'credit_account' | 'transfer_account' | 'line_pattern' | 'vat_treatment' | 'remembered_reverse_charge_kind'
+  >,
+): ReverseChargeKind[] {
   if (p.booking.kind === 'counterparty' && p.line_pattern && p.line_pattern.length > 0) {
     const kinds = p.line_pattern
       .filter((l) => l.type === 'business')
@@ -795,7 +800,7 @@ export function categorizeBodyFor(
 }
 
 /** The catalog template behind a proposal, when it has one (rules text, AB accounts). */
-export function templateBehind(p: BookingProposal): BookingTemplate | undefined {
+export function templateBehind(p: Pick<BookingProposal, 'booking'>): BookingTemplate | undefined {
   return p.booking.kind === 'template' ? getTemplateById(p.booking.template_id) : undefined
 }
 
@@ -1092,7 +1097,7 @@ function sourceWhySv(p: BookingProposal): string {
         ? `${ownTransferReasonSv(p.transfer_pair)}: pengarna ser ut att ha flyttats mellan egna konton. Det är ingen regel, så bokningen granskas`
         : 'Överföring mellan egna konton'
     case 'assistant':
-      return p.has_underlag ? 'Assistentens läsning av underlaget' : 'Assistentens läsning av raden'
+      return p.has_underlag ? 'Assistentens tolkning av underlaget' : 'Assistentens tolkning av raden'
     default:
       return 'Vald av användaren'
   }

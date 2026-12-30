@@ -116,7 +116,7 @@ describe('POST /api/company/members/[id]/owner', () => {
   it.each([
     ['self', 'Du är redan ägare av företaget.'],
     ['not_admin', 'Bara en administratör kan bli ägare. Gör personen till administratör först.'],
-    ['team', 'Denna medlem läggs till via teamet och kan inte bli ägare.'],
+    ['team', 'Medlemmen är tillagd via teamet och kan inte bli ägare.'],
   ])('returns 400 when the database refuses the member (%s)', async (detail, message) => {
     enqueue({ error: { code: '22023', message: 'refused', details: detail } })
 

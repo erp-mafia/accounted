@@ -10,13 +10,14 @@ import {
   findCancelledEntryIds,
   type EntryForCancellation,
 } from '@/lib/skatteverket/skattekonto-cancelled-entries'
+import { dbError } from '@/lib/errors/db-error'
 import type { SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import type { SkattekontoLedgerTwin } from '@/types/skatteverket'
 import {
   ANY_CASH_ACCOUNT,
   isCashAccount,
   isSkatteverketSideAccount,
-  sameTaxEventAccounts,
+  taxDuplicateGroups,
 } from '@/lib/transactions/skattekonto-tax-accounts'
 
 /**
@@ -106,18 +107,16 @@ function monthEnd(month: string): string {
 }
 
 /**
- * The entry's net on `account` and every account that holds the same event
- * (2510 and 2518 for F-skatt, sameTaxEventAccounts): a bank line booked to
- * one before the seed rule moved still holds a row the rule now books to
- * the other.
+ * Does the entry net `want` on the accounts that can hold the tax booked on
+ * `account` (taxDuplicateGroups: 2510 and 2518 together for F-skatt, 2510 or
+ * 2512 for a slutlig skatt)? A bank line booked to one still holds a row the
+ * rule books to the other.
  */
-function netOn(entry: DirectCandidateEntry, account: string): number {
-  const accounts = sameTaxEventAccounts(account)
-  let sum = 0
-  for (const l of entry.lines) {
-    if (accounts.includes(l.account_number)) sum += ore(l.debit_amount) - ore(l.credit_amount)
-  }
-  return sum
+function netsOn(entry: DirectCandidateEntry, account: string, want: number): boolean {
+  return taxDuplicateGroups(account).some((accounts) => {
+    const lines = entry.lines.filter((l) => accounts.includes(l.account_number))
+    return lines.reduce((sum, l) => sum + ore(l.debit_amount) - ore(l.credit_amount), 0) === want
+  })
 }
 
 /**
@@ -128,7 +127,7 @@ function netOn(entry: DirectCandidateEntry, account: string): number {
  */
 function holdsEvent(entry: DirectCandidateEntry, counter: SkattekontoCounterLine): boolean {
   const want = ore(counter.net)
-  if (netOn(entry, counter.account) === want) return true
+  if (netsOn(entry, counter.account, want)) return true
   if (!isCashAccount(counter.account)) return false
   const net = (l: DirectCandidateEntry['lines'][number]) => ore(l.debit_amount) - ore(l.credit_amount)
   const onBank = entry.lines.filter((l) => isCashAccount(l.account_number)).reduce((sum, l) => sum + net(l), 0)
@@ -226,9 +225,9 @@ interface HeadLine {
   journal_entries: Omit<DirectCandidateEntry, 'lines'>
 }
 
+/** The database's words stay behind the colon, with its code: the log has them, and who answers a person cuts them (thrownRefusal). */
 function searchFailed(err: unknown): Error {
-  const detail = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err)
-  return new Error(`${SEARCH_FAILED_PREFIX}: ${detail}. Försök igen.`)
+  return dbError(err, SEARCH_FAILED_PREFIX)
 }
 
 /** One read for a cluster of probes: the verifikat in their months that move a counter account, or any bank account for a payment, by a probe amount. */
@@ -243,12 +242,12 @@ async function searchCluster(
   // outside the month (skattekonto-cancelled-entries.ts).
   const from = addDaysIso(monthStart(months[0]), -CANCELLATION_LOOKAROUND_DAYS)
   const to = addDaysIso(monthEnd(months[months.length - 1]), CANCELLATION_LOOKAROUND_DAYS)
-  const accounts = Array.from(new Set(probes.flatMap((p) => sameTaxEventAccounts(p.counter.account))))
+  const accounts = Array.from(new Set(probes.flatMap((p) => taxDuplicateGroups(p.counter.account).flat())))
   const amountsByAccount = new Map<string, Set<number>>()
   // A payment is looked for on every bank account (holdsEvent).
   const payments = new Set(probes.filter((p) => isCashAccount(p.counter.account)).map((p) => Math.abs(ore(p.counter.net))))
   for (const p of probes) {
-    for (const a of sameTaxEventAccounts(p.counter.account)) {
+    for (const a of taxDuplicateGroups(p.counter.account).flat()) {
       const set = amountsByAccount.get(a) ?? new Set<number>()
       set.add(Math.abs(ore(p.counter.net)))
       amountsByAccount.set(a, set)
@@ -375,7 +374,7 @@ export async function findDirectLedgerHoldersForIds(
     .in('id', ids)
     .eq('is_ignored', false)
     .is('journal_entry_id', null)
-  if (error) throw searchFailed(error.message)
+  if (error) throw searchFailed(error)
   const probes: DirectHolderProbe[] = []
   for (const row of (data ?? []) as DirectProbeRow[]) {
     const counter = await counterOf(row)

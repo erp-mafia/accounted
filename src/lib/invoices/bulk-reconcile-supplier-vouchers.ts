@@ -188,7 +188,9 @@ export function paidBeforeInvoice(
 }
 
 /** The number a Fortnox payment voucher cites last in its text: "Levbet Leverantör AB (487)". */
-const CITED_INVOICE_NUMBER = /\((\d+)\)\s*$/
+export function citedInvoiceNumber(description: string | null | undefined): string | null {
+  return /\((\d+)\)\s*$/.exec(description ?? '')?.[1] ?? null
+}
 
 /**
  * Whether the voucher text cites another invoice than this one. Fortnox ends
@@ -206,7 +208,7 @@ export function citesOtherInvoice(
 ): boolean {
   const own = invoice.fortnox_number?.trim()
   if (!own) return false
-  const cited = CITED_INVOICE_NUMBER.exec(candidate.description ?? '')?.[1]
+  const cited = citedInvoiceNumber(candidate.description)
   return !!cited && cited !== own
 }
 

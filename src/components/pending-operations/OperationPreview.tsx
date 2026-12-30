@@ -28,11 +28,15 @@ import { ReadySupplierPaymentsPreview } from './ReadySupplierPaymentsPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { VatRegistrationPreview } from './VatRegistrationPreview'
+import { AnnualReportChangePreview } from './AnnualReportChangePreview'
+import { WorkedDaysPreview, stagedWorkedDays } from './WorkedDaysPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
+import { LooksPaidLines, stagedLooksPaid } from '@/components/payments/LooksPaidLines'
 import { SupplierPayeeList, stagedOrderPayees, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
 import { PersonApprovalPayeeList, stagedPersonApproval } from '@/components/payments/PersonApprovalPayeeList'
 import { ProposalDocument } from './ProposalDocument'
 import { proposalDocumentRef } from './proposal-document'
+import { compactDays, compactText } from './compact'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { formatPeriodMonth } from '@/components/bookkeeping/AccrualPeriodControl'
@@ -43,9 +47,9 @@ import { voucherLineViews, type PostingLineLike } from '@/lib/bookkeeping/vouche
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { complianceWarningOf, type ComplianceWarning } from './vocabulary'
 import { formatPreviewNumber } from './preview-facts'
-import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, useIsTemplate } from './preview-parts'
+import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, ValueChange, factValueText, useIsTemplate } from './preview-parts'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
-import { proposalFacts, voucherFacts, withoutAccountsInChart } from './review-model'
+import { proposalFacts, recurringScheduleValue, voucherFacts, withoutAccountsInChart } from './review-model'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 // The subset of a PendingOperation the preview actually reads. operation_type
@@ -157,6 +161,7 @@ function RepresentationBasis({ value }: { value: unknown }) {
 }
 
 function CategorizePreview({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
   const template = useIsTemplate()
   // The exact journal lines the approval will post (net cost line, VAT line,
   // gross bank line, SEK): staged by the server since the preview-lines fix.
@@ -166,7 +171,7 @@ function CategorizePreview({ data }: { data: Record<string, unknown> }) {
   // amount beside the SEK lines: review-model's categorizeFacts.
   const facts = proposalFacts('categorize_transaction', data) ?? []
   // The template heads the block itself ("Det här bokförs").
-  const caption = template ? null : <p className="text-xs text-muted-foreground mb-1">Verifikat</p>
+  const caption = template ? null : <p className="text-xs text-muted-foreground mb-1">{t('preview_field.voucher')}</p>
 
   if (lines.length > 0) {
     return (
@@ -206,7 +211,7 @@ function CategorizePreview({ data }: { data: Record<string, unknown> }) {
       <div className="text-sm">
         <FactRows groups={facts} />
         <FactList className={facts.some((group) => group.length > 0) ? 'border-t-0' : undefined}>
-          <Fact label="Belopp" numeric>
+          <Fact label={t('preview_field.amount')} numeric>
             {legacyAmount === null ? '-' : formatCurrency(legacyAmount, (data.currency as string) || 'SEK')}
           </Fact>
         </FactList>
@@ -216,17 +221,17 @@ function CategorizePreview({ data }: { data: Record<string, unknown> }) {
   return (
     <div className="space-y-3 text-sm">
       <FactList>
-        <Fact label="Debetkonto" mono>{String(data.debit_account ?? '')}</Fact>
-        <Fact label="Kreditkonto" mono>{String(data.credit_account ?? '')}</Fact>
+        <Fact label={t('preview_debit_account')} mono>{String(data.debit_account ?? '')}</Fact>
+        <Fact label={t('preview_credit_account')} mono>{String(data.credit_account ?? '')}</Fact>
         {/* A preview with no usable amount used to render "NaN kr": show the
             gap as a gap instead of a number that isn't one. */}
-        <Fact label="Belopp" mono>
+        <Fact label={t('preview_field.amount')} mono>
           {legacyAmount === null ? '-' : formatCurrency(legacyAmount, (data.currency as string) || 'SEK')}
         </Fact>
       </FactList>
       {vatLines.length > 0 && (
         <div className={cn(!template && 'border-t-hairline pt-2')}>
-          <p className="text-xs text-muted-foreground mb-1">Momsrader</p>
+          <p className="text-xs text-muted-foreground mb-1">{t('preview_vat_lines')}</p>
           <StagedLinesTable lines={vatLines} />
         </div>
       )}
@@ -280,7 +285,7 @@ function InvoiceLineRows({ items, currency }: { items: PreviewInvoiceLine[]; cur
               {item.description}
               {item.line_type === 'text' ? null : ` (${item.quantity} ${item.unit})`}
               {typeof item.vat_rate === 'number' && item.line_type !== 'text' && (
-                <span className="text-muted-foreground"> · {item.vat_rate.toLocaleString('sv-SE')} % moms</span>
+                <span className="text-muted-foreground"> · {t('preview_line_vat_rate', { rate: item.vat_rate })}</span>
               )}
               {item.revenue_account && (
                 <span className="text-muted-foreground font-mono"> · {item.revenue_account}</span>
@@ -288,11 +293,11 @@ function InvoiceLineRows({ items, currency }: { items: PreviewInvoiceLine[]; cur
               {item.deduction_type && (
                 <span className="text-muted-foreground">
                   {' · '}
-                  {isDeductionType(item.deduction_type) ? DEDUCTION_TYPE_LABELS[item.deduction_type].ledger : 'skattereduktion'}
+                  {isDeductionType(item.deduction_type) ? DEDUCTION_TYPE_LABELS[item.deduction_type].ledger : t('preview_line_tax_reduction')}
                 </span>
               )}
               {item.accrual_period_start && item.accrual_period_end && (
-                <span className="text-muted-foreground"> · periodiseras {item.accrual_period_start} till {item.accrual_period_end}</span>
+                <span className="text-muted-foreground"> · {t('preview_line_accrual_range', { from: item.accrual_period_start, to: item.accrual_period_end })}</span>
               )}
               {item.accrue_to_period && <span className="text-muted-foreground"> · {t('preview_line_accrue_to_period')}</span>}
             </span>
@@ -337,6 +342,36 @@ function VatWarningLines({ data }: { data: Record<string, unknown> }) {
   )
 }
 
+/**
+ * The buyers who share the invoice's skattereduktion, as staged: who, the
+ * masked number and each one's kronor. The approver is the last to see them
+ * before each becomes a claim of their own to Skatteverket.
+ */
+function DeductionBuyerFacts({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
+  const template = useIsTemplate()
+  const buyers = Array.isArray(data.deduction_buyers) ? (data.deduction_buyers as unknown[]) : []
+  const rows = buyers.filter((row): row is Record<string, unknown> => row != null && typeof row === 'object')
+  if (rows.length === 0) return null
+  return (
+    <div className={cn('space-y-1', !template && 'border-t-hairline pt-2')}>
+      <div className="text-xs text-muted-foreground">{t('preview_deduction_buyers')}</div>
+      <FactList>
+        {rows.map((buyer, index) => (
+          <Fact
+            key={index}
+            label={[buyer.name, buyer.personnummer_masked].filter(Boolean).map(String).join(', ')}
+            numeric
+            alignEnd
+          >
+            {money(buyer.amount, 'SEK')}
+          </Fact>
+        ))}
+      </FactList>
+    </div>
+  )
+}
+
 function InvoicePreview({ data, selfBilled = false }: { data: Record<string, unknown>; selfBilled?: boolean }) {
   const template = useIsTemplate()
   const t = useTranslations('pending')
@@ -352,9 +387,12 @@ function InvoicePreview({ data, selfBilled = false }: { data: Record<string, unk
           <InvoiceLineRows items={items} currency={(data.currency as string) || 'SEK'} />
         </div>
       )}
+      <DeductionBuyerFacts data={data} />
       {selfBilled && typeof data.posts_on_approval === 'boolean' && (
         <p className="text-muted-foreground">
           {t(data.posts_on_approval ? 'preview_self_billed_posts' : 'preview_self_billed_cash')}
+          {isUuid(data.document_id) &&
+            ` ${t(data.posts_on_approval ? 'preview_self_billed_document_posts' : 'preview_self_billed_document_cash')}`}
         </p>
       )}
       <div className={cn(!template && 'border-t-hairline pt-2')}>
@@ -635,10 +673,10 @@ function AttachDocumentFacts({ data }: { data: Record<string, unknown> }) {
       <Fact label={t('preview_link_file')}>{textOrDash(data.document_file_name)}</Fact>
       <Fact label={t('review_bank_row')}>{textOrDash(data.transaction_description)}</Fact>
       {typeof data.transaction_date === 'string' && data.transaction_date && (
-        <Fact label="Datum" numeric>{data.transaction_date}</Fact>
+        <Fact label={t('preview_field.date')} numeric>{data.transaction_date}</Fact>
       )}
       {amount !== null && (
-        <Fact label="Belopp" numeric>{formatCurrency(amount, (data.transaction_currency as string) || 'SEK')}</Fact>
+        <Fact label={t('preview_field.amount')} numeric>{formatCurrency(amount, (data.transaction_currency as string) || 'SEK')}</Fact>
       )}
     </FactList>
   )
@@ -653,30 +691,38 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
   const currency = (data.currency as string) || 'SEK'
   const changes = (data.changes && typeof data.changes === 'object' ? (data.changes as Record<string, unknown>) : {})
   const headerEntries = Object.entries(changes).filter(
-    ([key, value]) => key !== 'items' && key !== 'default_dimensions' && value !== undefined,
+    // The deduction shows below as the amount the invoice gets.
+    ([key, value]) => key !== 'items' && key !== 'default_dimensions' && key !== 'deduction_amount' && key !== 'invoice_design_id' && value !== undefined,
   )
   const hasDimensionChange = 'default_dimensions' in changes
   const dimensionBag = changes.default_dimensions as Record<string, string> | undefined
   const newItems = isPreviewInvoiceLines(data.items) ? data.items : null
   const currentItems = isPreviewInvoiceLines(data.current_items) ? data.current_items : null
+  const showsTotals = newItems !== null && typeof data.total === 'number'
+  const showsDeduction = typeof data.deduction_total === 'number'
 
   return (
     <div className="space-y-3 text-sm">
       <VatWarningLines data={data} />
       <FactList>
-        <Fact label="Kund">{String(data.customer_name ?? '')}</Fact>
-        <Fact label="Faktura">{data.invoice_number ? String(data.invoice_number) : 'utkast'}</Fact>
+        <Fact label={t('preview_field.customer_name')}>{String(data.customer_name ?? '')}</Fact>
+        <Fact label={t('preview_field.invoice')}>{data.invoice_number ? String(data.invoice_number) : t('preview_invoice_draft')}</Fact>
         {headerEntries.map(([key, value]) => (
           // null is an explicit clear (delivery_date: null), not a missing value
           <Fact key={key} label={UPDATE_INVOICE_FIELDS.has(key) ? t(`update_invoice_field_${key}`) : key.replace(/_/g, ' ')}>
-            {value === null ? 'rensas' : renderValue(value)}
+            {value === null ? t('preview_value_cleared') : renderValue(value, (count) => t('preview_value_rows', { count }))}
           </Fact>
         ))}
+        {'invoice_design_id' in changes && (
+          <Fact label={t('preview_field.invoice_design_name')}>
+            {String(data.invoice_design_name ?? t('preview_invoice_design_standard'))}
+          </Fact>
+        )}
         {hasDimensionChange && (
-          <Fact label="Dimensioner" mono>
+          <Fact label={t('preview_dimensions')} mono>
             {dimensionBag && Object.keys(dimensionBag).length > 0
               ? Object.entries(dimensionBag).map(([dim, code]) => `${dim}: ${code}`).join(', ')
-              : 'rensas'}
+              : t('preview_value_cleared')}
           </Fact>
         )}
       </FactList>
@@ -693,15 +739,23 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
       )}
       {newItems && (
         <div className={cn('space-y-1', !template && 'border-t-hairline pt-2')}>
-          <div className="text-xs text-muted-foreground">Nya rader</div>
+          <div className="text-xs text-muted-foreground">{t('preview_new_lines')}</div>
           <InvoiceLineRows items={newItems} currency={currency} />
         </div>
       )}
-      {newItems && typeof data.total === 'number' && (
+      <DeductionBuyerFacts data={data} />
+      {(showsTotals || showsDeduction) && (
         <FactList className={cn(!template && 'border-t-hairline pt-2')}>
-          <Fact label="Netto" numeric alignEnd>{money(data.subtotal, currency)}</Fact>
-          <Fact label="Moms" numeric alignEnd>{money(data.vat_amount, currency)}</Fact>
-          <Fact label="Totalt" numeric alignEnd strong>{money(data.total, currency)}</Fact>
+          {showsTotals && (
+            <>
+              <Fact label={t('preview_field.subtotal')} numeric alignEnd>{money(data.subtotal, currency)}</Fact>
+              <Fact label={t('preview_field.vat_amount')} numeric alignEnd>{money(data.vat_amount, currency)}</Fact>
+              <Fact label={t('preview_field.total')} numeric alignEnd strong>{money(data.total, currency)}</Fact>
+            </>
+          )}
+          {showsDeduction && (
+            <Fact label={t('preview_field.deduction_total')} numeric alignEnd>{money(data.deduction_total, currency)}</Fact>
+          )}
         </FactList>
       )}
     </div>
@@ -821,6 +875,7 @@ function BulkBookPreview({ data }: { data: Record<string, unknown> }) {
 }
 
 function CorrectEntryPreview({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
   const original = (data.original as {
     voucher?: string
     entry_date?: string
@@ -838,14 +893,14 @@ function CorrectEntryPreview({ data }: { data: Record<string, unknown> }) {
     <div className="space-y-4 text-sm">
       <div>
         <p className="text-xs text-muted-foreground mb-1">
-          Originalverifikat V{original.voucher ?? ''}, {original.entry_date ?? ''}
+          {t('preview_original_voucher', { voucher: original.voucher ?? '', date: original.entry_date ?? '' })}
         </p>
         <p className="text-xs text-muted-foreground mb-2">{original.description ?? ''}</p>
         {original.lines && original.lines.length > 0 && <StagedLinesTable lines={original.lines} />}
       </div>
       <div>
         <p className="text-xs text-muted-foreground mb-1">
-          Korrigerat verifikat ({correction.line_count ?? correction.lines?.length ?? 0} rader)
+          {t('preview_corrected_voucher', { count: correction.line_count ?? correction.lines?.length ?? 0 })}
         </p>
         {correction.lines && correction.lines.length > 0 && (
           <StagedLinesTable lines={correction.lines} showTotals={correction.total_debit != null} />
@@ -864,9 +919,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 // (GenericPreview states only labelled plain values). A one-line
 // JSON.stringify has almost no break opportunities, so it ran out of the
 // dialog instead of wrapping.
-function renderValue(value: unknown): ReactNode {
+function renderValue(value: unknown, rows: (count: number) => string): ReactNode {
   if (value == null) return ''
-  if (Array.isArray(value)) return `${value.length} rader`
+  if (Array.isArray(value)) return rows(value.length)
   if (isPlainObject(value)) {
     return (
       <pre className="whitespace-pre-wrap break-words font-mono text-xs">
@@ -1007,6 +1062,81 @@ function newAccrualFacts(data: Record<string, unknown>): Record<string, unknown>
   return { ...data, release_day: isAccruedBalanceAccount(direction, balanceAccount) ? 'last' : releaseDayCode(releaseDay) }
 }
 
+// Employees named on a payslip card outside the review panel; more are counted.
+const PAYSLIP_NAMES_COMPACT = 10
+
+// The facts in the order they are read in. The database returns a stored
+// preview's keys in an order of its own. What is not named in the order follows.
+function inOrder(order: readonly string[], facts: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries([...new Set([...order, ...Object.keys(facts)])].map((key) => [key, facts[key]]))
+}
+
+// Absence, registered for an employee or reported by them: the decision,
+// whose, what and when, then what the two say to each other.
+const ABSENCE_FACT_ORDER = [
+  'decision',
+  'employee_name',
+  'absence_type',
+  'date_from',
+  'date_to',
+  'hours_per_day',
+  'day_count',
+  'days_to_register',
+  'notes',
+  'late_days',
+  'overwritten_days',
+  'employee_note',
+  'decision_note',
+]
+
+// Each registered day the absence writes over (overwrittenAbsence) reads as
+// one text: its date, its hours and its note, or its date alone when the key
+// that proposed the absence may not read them. Outside the review panel the
+// list stops after a week, as the one of worked days does.
+function AbsencePreview({ data, detail }: { data: Record<string, unknown>; detail: boolean }) {
+  const t = useTranslations('pending')
+  const { overwritten_days: overwritten, overwritten_dates: dates, ...facts } = data
+  const days = (Array.isArray(overwritten) ? overwritten : []).filter(isPlainObject)
+  const note = ({ notes }: Record<string, unknown>) => (typeof notes === 'string' && !detail ? compactText(notes) : notes)
+  const written = days.map((day) => [day.absence_date, t('preview_hours', { hours: Number(day.hours) }), note(day)].filter(Boolean).join(' · '))
+  const lines = compactDays([...written, ...(Array.isArray(dates) ? dates : [])], detail, (count) => t('preview_entries_more', { count }))
+  return <GenericPreview data={inOrder(ABSENCE_FACT_ORDER, { ...facts, ...(lines.length > 0 && { overwritten_days: lines }) })} detail={detail} />
+}
+
+// A salary run: which run, who, then from the gross pay to the net pay.
+const SALARY_RUN_FACT_ORDER = [
+  'salary_period',
+  'pay_day',
+  'employee_count',
+  'payslip_employees',
+  'employees_missing_email',
+  'total_gross',
+  'salary_tax',
+  'total_avgifter',
+  'rd_deduction_amount',
+  'regional_support_amount',
+  'avgifter_to_pay_amount',
+  'total_net',
+]
+
+// A salary run's proposal states the run in the payroll's own field names: the
+// month as one text or as two numbers, the payday, the run's totals and, for
+// payslips, one row per employee. They read here as the facts the approver
+// checks, under labels only a salary run uses (another preview's
+// payment_date or total_tax is not a payday or a skatteavdrag).
+function salaryRunFacts(data: Record<string, unknown>, detail: boolean): Record<string, unknown> {
+  const { period, period_year, period_month, payment_date, total_tax, recipients, ...rest } = data
+  const month =
+    period ?? (typeof period_year === 'number' && typeof period_month === 'number' ? `${period_year}-${String(period_month).padStart(2, '0')}` : null)
+  const names = (Array.isArray(recipients) ? recipients : []).flatMap((row) =>
+    isPlainObject(row) && typeof row.employee_name === 'string' && row.employee_name !== '' ? [row.employee_name] : [],
+  )
+  const facts: Record<string, unknown> = { ...rest, salary_period: month, pay_day: payment_date, salary_tax: total_tax }
+  if (detail || names.length <= PAYSLIP_NAMES_COMPACT) facts.payslip_employees = names
+  else facts.employee_count = names.length
+  return inOrder(SALARY_RUN_FACT_ORDER, facts)
+}
+
 // Keys a staging tool adds about the change itself, beside the record it
 // stages (update_supplier's payment_details_changed): stated even when the
 // record's own fields are not.
@@ -1032,24 +1162,11 @@ function isStructuredValue(value: unknown): boolean {
 
 // A changed text longer than this (an invoice footer, a late-fee text) shows
 // before and after on lines of their own, and outside the review panel is
-// cut at COMPACT_TEXT.
+// cut (compactText).
 const LONG_TEXT = 80
-const COMPACT_TEXT = 160
 
 function isLongText(value: unknown): value is string {
   return typeof value === 'string' && (value.length > LONG_TEXT || value.includes('\n'))
-}
-
-// What an update replaces, struck, then what it becomes: the reading of the
-// rättelse log on a verifikat.
-function ValueChange({ before, after }: { before: ReactNode; after: ReactNode }) {
-  return (
-    <>
-      <del className="text-muted-foreground">{before}</del>
-      {' → '}
-      <ins className="no-underline">{after}</ins>
-    </>
-  )
 }
 
 // Outside the detail panel (the chat card, the confirm dialog) a long list of
@@ -1058,7 +1175,11 @@ const ENTRY_LIST_COMPACT = 3
 
 // Free text a person wrote: a value shaped like a uuid is still their text,
 // not a database handle, and the approver sees it like any other.
-const FREE_TEXT_FIELDS = new Set(['voucher_description'])
+const FREE_TEXT_FIELDS = new Set(['voucher_description', 'employee_note', 'decision_note'])
+
+// Whom and when a proposal is about, and nothing of what it does: a card that
+// states no more says so as well.
+const CONTEXT_FIELDS = new Set(['employee_name', 'date_from', 'date_to'])
 
 function isHandle(key: string, value: unknown): boolean {
   return !FREE_TEXT_FIELDS.has(key) && isUuid(value)
@@ -1129,7 +1250,7 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
   // is cut outside the review panel, where the whole text is a click away.
   const changeValue = (field: string, value: unknown, scope: Record<string, unknown>): ReactNode => {
     if (!stated(field, value)) return '-'
-    if (!detail && isLongText(value) && value.length > COMPACT_TEXT) return `${value.slice(0, COMPACT_TEXT).trimEnd()}…`
+    if (!detail && isLongText(value)) return compactText(value)
     return fact(field, value, scope)
   }
   const changeRow = (field: string) => {
@@ -1170,10 +1291,13 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
       </Fact>
     )
   }
-  if (entryPreviews.length + entryLists.length + konteringEntries.length + facts.length + groups.length + changeFields.length === 0) {
-    // An empty box under the title reads as "nothing to review". Say so.
-    return <p className="text-sm text-muted-foreground">{t('preview_generic_none')}</p>
-  }
+  // An empty box under the title reads as "nothing to review", and so does one
+  // that only names whom it is about. Say so.
+  const statesWhat =
+    entryPreviews.length + entryLists.length + konteringEntries.length + groups.length + changeFields.length > 0 ||
+    facts.some(([key]) => !CONTEXT_FIELDS.has(key))
+  const nothingStated = !statesWhat && <p className="text-sm text-muted-foreground">{t('preview_generic_none')}</p>
+  if (nothingStated && facts.length === 0) return nothingStated
   return (
     <div className="space-y-3">
       {entryPreviews.map(([key, value]) => (
@@ -1220,29 +1344,74 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
           )}
         </FactList>
       )}
+      {nothingStated}
     </div>
   )
 }
 
-// A recurring schedule's change reads as any update's, except the lines for
-// its next invoice only: they are listed with their amounts, since an
-// auto-sending schedule sends them with no further approval.
-function RecurringSchedulePreview({ data, detail }: { data: Record<string, unknown>; detail: boolean }) {
+const lineTags = (row: PreviewInvoiceLine) => Object.entries(row.dimensions ?? {}).map(([dim, code]) => `${dim}: ${code}`).sort()
+
+/** The lines a recurring invoice bills, with their amounts, article and tags. */
+function ScheduleLines({ label, items, currency }: { label: string; items: PreviewInvoiceLine[]; currency: string }) {
   const t = useTranslations('pending')
-  const [changes, current, proposed] = [data.changes, data.current, data.proposed].map((part) => (isPlainObject(part) ? part : {}))
-  const lines = changes.one_off_items
-  const waiting = isPreviewInvoiceLines(current.one_off_items) ? current.one_off_items : []
-  if (!isPreviewInvoiceLines(lines) || lines.length + waiting.length === 0) return <GenericPreview data={data} detail={detail} />
-  const tags = (row: PreviewInvoiceLine) => Object.entries(row.dimensions ?? {}).map(([dim, code]) => `${dim}: ${code}`).sort()
-  const priced = (row: PreviewInvoiceLine) => ({
+  const priced = items.map((row) => ({
     ...row,
     line_total: computeLineNet(row.quantity, row.unit_price ?? 0),
     // A text row is saved without either.
     assigned:
-      row.line_type === 'text' ? '' : [...(row.article_name ? [t('preview_line_article', { name: row.article_name })] : []), ...tags(row)].join(' · '),
-  })
+      row.line_type === 'text' ? '' : [...(row.article_name ? [t('preview_line_article', { name: row.article_name })] : []), ...lineTags(row)].join(' · '),
+  }))
+  return (
+    <div className="space-y-1">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <InvoiceLineRows items={priced} currency={currency} />
+    </div>
+  )
+}
+
+// A new recurring invoice: when it bills, and the lines each invoice carries.
+function NewRecurringSchedulePreview({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
+  const [head = [], totals = []] = proposalFacts('create_recurring_schedule', data) ?? []
+  return (
+    <div className="space-y-3 text-sm">
+      <FactRows groups={[head]} />
+      {isPreviewInvoiceLines(data.items) && data.items.length > 0 && (
+        <ScheduleLines label={t('preview_schedule_lines')} items={data.items} currency={String(data.currency ?? 'SEK')} />
+      )}
+      <FactRows groups={[totals]} totalsFrom={0} />
+    </div>
+  )
+}
+
+// A recurring schedule's change reads as any update's, in the words of a new
+// one and with what moves along: the next run, the new customer's name. The
+// lines it replaces, and those for its next invoice only, are listed with
+// their amounts, since an auto-sending schedule sends them with no further
+// approval.
+function RecurringSchedulePreview({ data, detail }: { data: Record<string, unknown>; detail: boolean }) {
+  const t = useTranslations('pending')
+  const [changes, current, proposed] = [data.changes, data.current, data.proposed].map((part) => (isPlainObject(part) ? part : {}))
+  const before = String(current.currency ?? 'SEK')
+  const after = String(proposed.currency ?? before)
+  const { items, one_off_items: oneOff, ...fields } = changes
+  for (const field of ['customer_name', 'next_run_date', 'invoice_design_name']) {
+    if (field in current && field in proposed && proposed[field] !== current[field]) fields[field] = proposed[field]
+  }
+  const stated = (field: string, value: unknown) => (isPlainObject(value) ? value : factValueText(recurringScheduleValue(field, value), t))
+  const words = Object.fromEntries(
+    Object.keys(fields).map((field) => {
+      const to = stated(field, field in proposed ? proposed[field] : fields[field])
+      return [
+        t.has(`preview_field.schedule_${field}`) ? `schedule_${field}` : field,
+        field in current ? { from: stated(field, current[field]), to } : to,
+      ]
+    }),
+  )
+  const lines = isPreviewInvoiceLines(oneOff) ? oneOff : []
+  const waiting = isPreviewInvoiceLines(oneOff) && isPreviewInvoiceLines(current.one_off_items) ? current.one_off_items : []
   // What the card shows of a line. A text row is its text: the rest is stored as zeroes.
-  const shown = (row: PreviewInvoiceLine) =>
+  const shown = (row: PreviewInvoiceLine, currency: string) =>
     JSON.stringify(
       row.line_type === 'text'
         ? ['text', row.description]
@@ -1251,33 +1420,38 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
             row.quantity,
             row.unit,
             row.unit_price,
+            currency,
             row.vat_rate ?? null,
             Boolean(row.accrue_to_period),
             row.article_id ?? null,
-            tags(row),
+            lineTags(row),
           ],
     )
   // A proposed line keeps one waiting line like it: of two alike, the second comes off.
   const unmatched = [...lines]
   const removed = waiting.filter((row) => {
-    const kept = unmatched.findIndex((line) => shown(line) === shown(row))
+    const kept = unmatched.findIndex((line) => shown(line, after) === shown(row, before))
     if (kept >= 0) unmatched.splice(kept, 1)
     return kept < 0
   })
-  const block = (label: string, rows: PreviewInvoiceLine[]) => (
-    <div className="space-y-1">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <InvoiceLineRows items={rows.map(priced)} currency={String(proposed.currency ?? current.currency ?? 'SEK')} />
-    </div>
-  )
+  const blocks = [
+    { label: t('update_invoice_current_rows'), items: isPreviewInvoiceLines(items) && isPreviewInvoiceLines(current.items) ? current.items : [], currency: before },
+    { label: t('preview_new_lines'), items: isPreviewInvoiceLines(items) ? items : [], currency: after },
+    { label: t('preview_one_off_lines', { date: String(proposed.next_run_date ?? current.next_run_date ?? '') }), items: lines, currency: after },
+    { label: t('preview_one_off_lines_removed'), items: removed, currency: before },
+  ].filter((block) => block.items.length > 0)
+  const customer = 'customer_name' in fields ? null : proposed.customer_name ?? current.customer_name
   return (
     <div className="space-y-3 text-sm">
-      <FactList>
-        <Fact label={t('preview_field.customer_name')}>{String(proposed.customer_name ?? current.customer_name ?? '')}</Fact>
-      </FactList>
-      {Object.keys(changes).length > 1 && <GenericPreview data={data} detail={detail} />}
-      {lines.length > 0 && block(t('preview_one_off_lines', { date: String(proposed.next_run_date ?? current.next_run_date ?? '') }), lines)}
-      {removed.length > 0 && block(t('preview_one_off_lines_removed'), removed)}
+      {customer != null && (
+        <FactList>
+          <Fact label={t('preview_field.customer_name')}>{String(customer)}</Fact>
+        </FactList>
+      )}
+      {(Object.keys(fields).length > 0 || blocks.length === 0) && <GenericPreview data={{ changes: words }} detail={detail} />}
+      {blocks.map((block) => (
+        <ScheduleLines key={block.label} {...block} />
+      ))}
     </div>
   )
 }
@@ -1561,6 +1735,17 @@ export function OperationPreview({
         return <GenericPreview data={accrualReplanAsChanges(op.preview_data)} detail={detail} />
       case 'create_accrual_schedule':
         return <GenericPreview data={newAccrualFacts(op.preview_data)} detail={detail} />
+      case 'register_absence':
+      case 'decide_absence_request':
+        return <AbsencePreview data={op.preview_data} detail={detail} />
+      case 'create_salary_run':
+      case 'approve_salary_run':
+      case 'book_salary_run':
+      case 'mark_salary_run_paid':
+      case 'send_payslips':
+        return <GenericPreview data={salaryRunFacts(op.preview_data, detail)} detail={detail} />
+      case 'create_recurring_schedule':
+        return <NewRecurringSchedulePreview data={op.preview_data} />
       case 'update_recurring_schedule':
         return <RecurringSchedulePreview data={op.preview_data} detail={detail} />
       case 'update_account':
@@ -1601,6 +1786,15 @@ export function OperationPreview({
       case 'create_vat_registration':
       case 'update_vat_registration':
         return <VatRegistrationPreview data={op.preview_data} />
+      case 'update_arsredovisning_narrative':
+      case 'update_arsredovisning_compliance':
+        return <AnnualReportChangePreview data={op.preview_data} detail={detail} />
+      case 'set_worked_days':
+      case 'delete_worked_days':
+      case 'decide_worked_hours_report': {
+        const days = stagedWorkedDays(op.preview_data)
+        return days ? <WorkedDaysPreview data={op.preview_data} days={days} detail={detail} /> : <GenericPreview data={op.preview_data} detail={detail} />
+      }
       case 'prepare_salary_payment_orders': {
         // Each payment as the run page's Betala via banken lists it: the
         // staged preview is that dialog's dry run.
@@ -1612,8 +1806,22 @@ export function OperationPreview({
         // preview is that dialog's dry run. A payment in to the skattekonto
         // states no lines and keeps the plain review.
         const supplier = stagedSupplierPayees(op.preview_data)
-        return supplier ? <SupplierPayeeList payees={supplier.payees} total={supplier.total} /> : <GenericPreview data={op.preview_data} detail={detail} />
+        return (
+          <div className="space-y-3">
+            {supplier ? <SupplierPayeeList payees={supplier.payees} total={supplier.total} /> : <GenericPreview data={op.preview_data} detail={detail} />}
+            <LooksPaidLines payments={stagedLooksPaid(op.preview_data.lines)} />
+          </div>
+        )
       }
+      case 'create_supplier_payment_batch':
+        // The plain review, and under it what looks paid already, as Skapa
+        // betalfil says it: the items are a list, which the plain review leaves out.
+        return (
+          <div className="space-y-3">
+            <GenericPreview data={op.preview_data} detail={detail} />
+            <LooksPaidLines payments={stagedLooksPaid(op.preview_data.items)} />
+          </div>
+        )
       case 'approve_payment_orders': {
         // An agent's approval of drafts: each payment as the dry run of
         // gnubok_approve_payment_orders states it, payee, account and amount.

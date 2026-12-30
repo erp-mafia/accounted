@@ -6,7 +6,6 @@ export default {
   match: [/\.is\('superseded_by', null\)/],
   sanctioned: ['lib/agent-context/remembered-facts.ts'],
   allowed: {
-    'lib/agent-context/agent-picture.ts': 'the count on the company card writes the two filters itself.',
     'lib/agent-context/save-fact.ts': 'a write guard, not the read of given facts: the approval of a waiting fact activates it only while no later fact has replaced it.',
   },
   // agent_memory is read from these; superseded_by on a bank connection is another rule.

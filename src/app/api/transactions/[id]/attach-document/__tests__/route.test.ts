@@ -250,7 +250,7 @@ describe('POST /api/transactions/[id]/attach-document', () => {
     )
     const { status, body } = await parseJsonResponse<{ error: { message: string } }>(res)
     expect(status).toBe(500)
-    expect(body.error.message).toContain('idempotent')
+    expect(body.error.message).toContain('inget sparas dubbelt')
     spy.mockRestore()
   })
 

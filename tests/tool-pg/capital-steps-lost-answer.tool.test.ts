@@ -167,7 +167,7 @@ describe.each([
       [company.changeId, claim],
     )
     for (const dryRun of [true, false]) expect(await bookCapitalChange(whole, input, { dryRun })).toMatchObject({ ok: false, code: 'CAPITAL_VOUCHER_UNLINKED', details: { vouchers: [expect.stringContaining(date)] } })
-    await reverseCapitalEntry({ supabase: whole.supabase, companyId: company.companyId, userId: company.userId, entryId: booked.data.journal_entry_id })
+    await reverseCapitalEntry({ supabase: whole.supabase, companyId: company.companyId, userId: company.userId, entryId: booked.data.journal_entry_id! })
     expect(await bookCapitalChange(whole, input, { dryRun: false })).toMatchObject({ ok: true })
     expect(await standing(company, text)).toBe(1)
   })
@@ -285,7 +285,7 @@ describe('an aktieägartillskott', () => {
     // As the code before this one could leave it: posted, and never recorded.
     await withTriggersOff(`DELETE FROM public.shareholder_contributions WHERE company_id = $1`, [company.companyId])
     for (const dryRun of [true, false]) expect(await createShareholderContribution(whole, input(anna), { dryRun })).toMatchObject({ ok: false, code: 'CAPITAL_VOUCHER_UNLINKED' })
-    await reverseCapitalEntry({ supabase: whole.supabase, companyId: company.companyId, userId: company.userId, entryId: booked.data.journal_entry_id })
+    await reverseCapitalEntry({ supabase: whole.supabase, companyId: company.companyId, userId: company.userId, entryId: booked.data.journal_entry_id! })
     expect(await createShareholderContribution(whole, input(anna), { dryRun: false })).toMatchObject({ ok: true })
     expect(await standing(company, 'Villkorat aktieägartillskott')).toBe(1)
   })

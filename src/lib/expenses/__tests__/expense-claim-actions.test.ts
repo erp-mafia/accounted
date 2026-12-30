@@ -24,7 +24,7 @@ vi.mock('@/lib/expenses/expense-claims-service', async (importOriginal) => ({
   registerExpenseClaim: (...args: unknown[]) => registerMock(...args),
 }))
 
-import { createExpenseClaim, matchExpensePayout } from '../expense-claim-actions'
+import { createExpenseClaim, matchExpensePayout, recordExpensePayout } from '../expense-claim-actions'
 import { expenseClaimsCreate } from '@/lib/operations/expense-claims'
 
 const COMPANY = 'company-1'
@@ -99,6 +99,36 @@ describe('createExpenseClaim dry run (the staged preview)', () => {
 
     expect(outcome).toMatchObject({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: standing })
     expect(refuseWhenPairBookedMock).toHaveBeenCalledWith(supabase, COMPANY, 'inbox-1')
+  })
+})
+
+// ML 13 kap. 22 §: at most half the moms on hiring a personbil is deducted.
+describe('leasing or hire of a personbil with all its moms deducted', () => {
+  const HIRE = { ...INPUT, description: 'Hyrbil', amount: 1250, vat_amount: 250, expense_account: '5820', inbox_item_id: undefined }
+  const codes = (warnings: unknown) => (warnings as Array<{ code: string }> | undefined)?.map((w) => w.code)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+  })
+
+  it('warns in the preview, on the card and on the posted claim', async () => {
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    const preview = previewOf(await createExpenseClaim(ctx, HIRE, { dryRun: true }))
+    expect(codes(preview.warnings)).toEqual(['PERSONBIL_VAT_ABOVE_HALF'])
+    expect(expenseClaimsCreate.mcp?.stage?.extras?.(HIRE as never, preview).complianceNote).toContain('högst hälften avdragsgill')
+
+    const { lines } = preview.verifikat as { lines: unknown[] }
+    registerMock.mockResolvedValue({ ok: true, claim: { id: 'claim-1', employee_id: null }, lines })
+    const outcome = await createExpenseClaim(ctx, HIRE)
+    expect(outcome).toMatchObject({ ok: true, created: true })
+    expect(codes((outcome as { warnings?: unknown }).warnings)).toEqual(['PERSONBIL_VAT_ABOVE_HALF'])
+  })
+
+  it('says nothing when half the moms is deducted', async () => {
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    const preview = previewOf(await createExpenseClaim(ctx, { ...HIRE, vat_amount: 125 }, { dryRun: true }))
+    expect(preview).not.toHaveProperty('warnings')
   })
 })
 
@@ -199,7 +229,7 @@ describe("an employee's friskvård (7699)", () => {
   }
 
   it('carries the warning on the posted claim, which the register already holds', async () => {
-    registerMock.mockResolvedValue({ ok: true, claim: POSTED })
+    registerMock.mockResolvedValue({ ok: true, claim: POSTED, lines: [] })
     enqueue(CONFIG)
     enqueue({ data: [{ id: 'claim-1', amount_sek: 4000 }, { id: 'claim-2', amount_sek: 1060 }] })
 
@@ -211,13 +241,42 @@ describe("an employee's friskvård (7699)", () => {
   })
 
   it('answers the posted claim when the allowance cannot be read, and logs it', async () => {
-    registerMock.mockResolvedValue({ ok: true, claim: POSTED })
+    registerMock.mockResolvedValue({ ok: true, claim: POSTED, lines: [] })
     enqueue({ error: { message: 'connection lost' } })
 
     const outcome = await createExpenseClaim(ctx, GYM)
 
     expect(outcome).toEqual({ ok: true, data: POSTED, created: true })
     expect(log.error).toHaveBeenCalled()
+  })
+})
+
+describe('recordExpensePayout dry run', () => {
+  const claim = (id: string, entryStatus: string) => ({
+    id,
+    status: 'registered',
+    employee_id: null,
+    claimant_name: 'Joakim',
+    liability_account: '2893',
+    amount_sek: 100,
+    entry: { status: entryStatus },
+  })
+  const preview = async (rows: unknown[]) => {
+    const { supabase: db, enqueue: queue } = createQueuedMockSupabase()
+    queue({ data: rows })
+    queue({ data: [{ id: 'line-1', source_expense_claim_id: 'stands', salary_run_employee: null }] })
+    const payoutCtx = { ...ctx, supabase: db as unknown as SupabaseClient, log: createLogger('test') } as OperationContext
+    return recordExpensePayout(payoutCtx, { claim_ids: ['stands', 'reversed'], payout_date: '2026-11-30', cash_account: '1930' }, { dryRun: true })
+  }
+
+  it('refuses a claim whose own verifikat is reversed, and names it', async () => {
+    expect(await preview([claim('stands', 'posted'), claim('reversed', 'reversed')])).toEqual({
+      ok: false,
+      code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND',
+      details: { claim_id: 'reversed' },
+    })
+    // With both verifikat standing it goes on to the next check.
+    expect(await preview([claim('stands', 'posted'), claim('reversed', 'posted')])).toMatchObject({ code: 'EXPENSE_PAYOUT_ON_PAYSLIP' })
   })
 })
 

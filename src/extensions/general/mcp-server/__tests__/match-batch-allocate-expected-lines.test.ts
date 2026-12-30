@@ -79,9 +79,13 @@ const { mockFindCashUnbooked } = vi.hoisted(() => ({
 // planBatchCashLines: unbooked invoices the samlingsverifikat cannot book
 // (here: an installment); its lines are pinned by
 // lib/invoices/__tests__/batch-cash-method-lines.test.ts.
-vi.mock('@/lib/invoices/batch-cash-method-guard', () => ({
+const { mockPlanCashLines } = vi.hoisted(() => ({
+  mockPlanCashLines: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ ok: false, unsupported: 'partial_payment' })),
+}))
+vi.mock('@/lib/invoices/batch-cash-method-guard', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/batch-cash-method-guard')>()),
   findCashMethodUnbookedAllocations: mockFindCashUnbooked,
-  planBatchCashLines: vi.fn(async () => ({ ok: false, unsupported: 'partial_payment' })),
+  planBatchCashLines: mockPlanCashLines,
 }))
 
 import { tools } from '../server'
@@ -344,6 +348,26 @@ describe('gnubok_match_batch_allocate: expected_lines in the staged preview', ()
     ).rejects.toMatchObject({
       code: 'BATCH_CASH_METHOD_UNBOOKED_INVOICE',
       message: expect.stringMatching(/Obokförda fakturor: 231\..*gnubok_match_transaction_to_invoice/),
+    })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it('tells an agent which invoice cannot be paid in part, and why', async () => {
+    mockFindCashUnbooked.mockResolvedValueOnce({ ok: true, unbooked: [{ kind: 'customer_invoice', id: INV_A, invoice_number: '231' }] })
+    mockPlanCashLines.mockResolvedValueOnce({ ok: false, unsupported: 'tax_deduction', invoiceId: INV_A })
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: [{ id: INV_A, document_type: 'invoice' }], error: null })
+    await expect(
+      allocate.execute(
+        { transaction_id: TX_ID, allocations: [{ kind: 'customer_invoice', invoice_id: INV_A, amount: 400 }] },
+        'company-1',
+        'user-1',
+        supabase as never,
+        { type: 'api_key' } as never,
+      ),
+    ).rejects.toMatchObject({
+      code: 'BATCH_CASH_INSTALLMENT_UNSUPPORTED',
+      message: expect.stringMatching(/Faktura 231 har ROT- eller RUT-avdrag/),
     })
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })

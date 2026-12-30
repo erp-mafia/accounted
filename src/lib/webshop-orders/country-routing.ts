@@ -94,12 +94,13 @@ export type OrderSupply = 'goods' | 'services'
 
 /**
  * What an order sells, as its store states it: services when it says that
- * nothing on the order ships (ships_nothing: Shopify flags every line, an api
- * sender states it), goods when it says that every line does
- * (ships_everything: Shopify). Null for every other order, never goods:
- * ships_nothing is false both when something ships and when nobody knows (a
- * row stored before the column, an api sender who left it out, WooCommerce,
- * which does not say), and an order that holds both is neither one.
+ * nothing on the order ships (ships_nothing: Shopify flags every line,
+ * WooCommerce says it of downloadable products only, an api sender states
+ * it), goods when it says that every line does (ships_everything: Shopify).
+ * Null for every other order, never goods: ships_nothing is false both when
+ * something ships and when nobody knows (a row stored before the column, an
+ * api sender who left it out, every other WooCommerce order), and an order
+ * that holds both is neither one.
  *
  * Services is ships_nothing alone, which is all the country rules
  * (routeOrderBuckets) and the invoice draft (orderInvoiceDeliveryCountry) ask

@@ -20,11 +20,12 @@ export { TOOLBAR_FIELD_CLASS } from './field-classes'
 
 /**
  * The search field at the end of a list toolbar (V7 list toolbars: view
- * segments, then filters, then search and "more" on the right). One width on
- * every list (240px); on a phone it fills what is left of its row. Pass as
+ * segments, then filters, then search and "more" on the right). 240px where
+ * there is room; beside many views it gives way down to 160px before the row
+ * breaks. On a phone it fills what is left of its row. Pass as
  * `containerClassName`; anything after it in the row follows it to the right.
  */
-export const TOOLBAR_SEARCH_END_CLASS = 'min-w-40 max-w-none flex-1 sm:ml-auto sm:w-60 sm:flex-none'
+export const TOOLBAR_SEARCH_END_CLASS = 'min-w-40 max-w-none flex-1 sm:ml-auto sm:max-w-60'
 
 export const ToolbarSearch = React.forwardRef<HTMLInputElement, ToolbarSearchProps>(
   ({ containerClassName, className, ...props }, ref) => (

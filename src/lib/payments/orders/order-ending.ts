@@ -17,8 +17,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
-import { PAYMENT_REFUSAL_CODES, REASON_CODE } from './failed-payment-reason'
-import { PERMANENT_SIGNING_FAILURES } from './signing'
+import { PAYMENT_REFUSAL_CODES, PERMANENT_SIGNING_FAILURES, REASON_CODE } from './failed-payment-reason'
 
 /**
  * person: a user of the company asked for the cancel, in the app or through
@@ -57,8 +56,12 @@ export const NO_ENDING: PaymentOrderEnding = { cancelled_by: null, last_signing_
  */
 const READ_STATUSES: ReadonlySet<string> = new Set(['draft', 'approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'cancelled'])
 
-/** The order events that put it in a signing: each names the signing (batch_id). */
-const JOINS_SIGNING: ReadonlySet<string> = new Set(['submitted', 'rebatched'])
+/**
+ * The order events that put it in a signing, or up for signing again in the
+ * one it is in: each names the signing (batch_id). A cancel asked for before
+ * the latest of them is overtaken: the payment is wanted after all (release.ts).
+ */
+export const JOINS_SIGNING: ReadonlySet<string> = new Set(['submitted', 'rebatched'])
 
 interface HistoryRow {
   /** Null on a signing's own events. */
@@ -93,7 +96,7 @@ function cancelledByAccounted(detail: Record<string, unknown>): boolean {
  * error BANK_CANCEL_NOT_CONFIRMED naming the stop's reason; the one a
  * person's cancel writes names none, its cancel_requested comes first.
  */
-function cancelAskedBy(event: HistoryRow): 'person' | 'accounted' | null {
+export function cancelAskedBy(event: Pick<HistoryRow, 'event_type' | 'detail'>): 'person' | 'accounted' | null {
   if (event.event_type === 'cancel_requested') return event.detail?.source === 'invoice_closed' ? 'accounted' : 'person'
   const detail = event.detail ?? {}
   if (event.event_type === 'error' && detail.code === 'BANK_CANCEL_NOT_CONFIRMED' && typeof detail.reason === 'string') return 'accounted'
@@ -104,7 +107,7 @@ function cancelAskedBy(event: HistoryRow): 'person' | 'accounted' | null {
  * Whether the bank closed the payment for a reason about the payment itself
  * (PAYMENT_REFUSAL_CODES), by the codes applyProviderState keeps on the move.
  */
-function bankRefusedPayment(detail: Record<string, unknown>): boolean {
+export function bankRefusedPayment(detail: { messages?: unknown }): boolean {
   return Array.isArray(detail.messages) && detail.messages.some((code) => PAYMENT_REFUSAL_CODES.includes(code))
 }
 
@@ -141,9 +144,13 @@ export function signingFailureCode(detail: Record<string, unknown>): string | nu
   return detail.stage === 'signing' || detail.stage === 'second_signature' || detail.stage === 'start' ? byBank(detail.code) : null
 }
 
+/** A reason read from a payment once its signing had stopped (recordSigningReason, release.ts): it says why, not when, nor that another BankID ended. */
+export const isReasonReadLater = (detail: Record<string, unknown>): boolean => detail.read_from !== undefined
+
 /**
- * The code by which the bank refused for good to start BankID, or null. The
- * signing is stopped at once and has no event of its own for it: the code is
+ * The code by which the bank refused a signing for good before its BankID (a
+ * create, the basket or the start), or null. The signing is stopped at once
+ * and has no event of its own for it: the code is
  * the reason each of its orders was let go for (released), or of the cancel
  * the bank did not confirm.
  */
@@ -198,7 +205,8 @@ function endingOf(history: readonly HistoryRow[], cancelled: boolean): PaymentOr
       failure = null
     } else if (event.event_type === 'rebatched' || event.event_type === 'signing_started') {
       if (asked) asked.signedAgain = true
-      failure = null
+      // A restart of the same signing has no BankID yet: until one starts, how the last one ended stands.
+      if (detail.same_signing !== true) failure = null
     } else if (event.payment_order_id === null) {
       if (asked && detail.stage === 'start') asked.signedAgain = true
       const code = signingFailureCode(detail)

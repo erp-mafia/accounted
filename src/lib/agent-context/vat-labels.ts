@@ -16,6 +16,7 @@ const VAT_LABELS: Record<string, string> = {
   eu_reverse_charge_services: 'Omvänd moms (EU-tjänster)',
   eu_goods: 'EU-varor',
   export: 'Export',
+  foreign_registration: 'Moms i annat land',
   exempt: 'Momsfri',
   no_vat: 'Ingen moms',
 }

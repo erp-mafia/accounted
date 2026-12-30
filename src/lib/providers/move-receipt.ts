@@ -116,8 +116,20 @@ function sourceOf(row: Pick<ImportRow, 'filename' | 'program'>, registerProvider
 }
 
 /** Whether the job fetched the register to its end: the provider handed it out, and the job did not stop part-way. */
-const fetched = (job: JobRow, resource: MigrationResource): boolean =>
+const fetched = (job: Pick<JobRow, 'resources' | 'phase' | 'refused_resources'>, resource: MigrationResource): boolean =>
   job.resources.includes(resource) && job.phase === 'completed' && !job.refused_resources?.[resource]
+
+/**
+ * Whether Fortnox's paid supplier invoices are still only at the source: no
+ * job brought them, since Fortnox is listed unpaid only unless a job asks for
+ * the paid ones too (MigrationJobScope). Takes the company's jobs, of any
+ * provider.
+ */
+export function paidSupplierInvoicesLeft(
+  jobs: readonly (Pick<JobRow, 'provider' | 'resources' | 'phase' | 'refused_resources' | 'fiscal_year_scope'>)[],
+): boolean {
+  return !jobs.some((job) => job.provider === 'fortnox' && fetched(job, 'supplierInvoices') && job.fiscal_year_scope?.allSupplierInvoices)
+}
 
 /**
  * The latest job for each register of each provider, from the company's jobs
@@ -274,9 +286,8 @@ export async function readMoveReceipt(
     ...latest.flatMap(({ job, resource }) => (job.refused_resources?.[resource] ? [{ kind: 'refused' as const, provider: job.provider, resource }] : [])),
     ...left.flatMap(({ resource, skipped }) =>
       skipped.filter((gap) => gap.count > 0).map((gap) => ({ kind: 'skipped' as const, resource, ...gap }))),
-    // Fortnox is listed unpaid only unless the member asked for the paid ones too (MigrationJobScope).
     ...(settled.some(({ job, resource }) => job.provider === 'fortnox' && resource === 'supplierInvoices')
-      && !jobs.some((job) => job.provider === 'fortnox' && fetched(job, 'supplierInvoices') && job.fiscal_year_scope?.allSupplierInvoices)
+      && paidSupplierInvoicesLeft(jobs)
       ? [{ kind: 'paid_supplier_invoices' as const }]
       : []),
     ...(notInMove.length > 0 ? [{ kind: 'not_in_move' as const, resources: notInMove }] : []),

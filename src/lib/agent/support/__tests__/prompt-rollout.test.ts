@@ -45,6 +45,10 @@ describe('supportSystemPrompt', () => {
     expect(full).toContain('Hitta ALDRIG på en knapp')
   })
 
+  it('never takes a text that says something is off for how it is at the user', () => {
+    expect(full).toContain('Säg aldrig att något är avstängt eller inte går bara för att en sådan text finns på sidan')
+  })
+
   it('believes a user who says that something is not on the page', () => {
     expect(full).toContain('Säger användaren att något inte finns på sidan: tro användaren')
     expect(full).toContain('skriv aldrig att du har kontrollerat sidan eller att det ska finnas där')

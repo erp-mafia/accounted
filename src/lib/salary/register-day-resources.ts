@@ -39,12 +39,21 @@ export function toAbsenceDayResource(row: AbsenceDayRow) {
   }
 }
 
+/** One shift as the API answers it. */
+export const WorkedShiftResourceSchema = z.object({
+  start_time: z.string().describe('HH:MM:SS, Swedish time.'),
+  end_time: z.string().describe('HH:MM:SS, Swedish time. At or before start_time: the next day.'),
+})
+
 export const WorkedDayResourceSchema = z.object({
   salary_worked_day_id: z.string().uuid(),
-  work_date: z.string(),
-  hours: z.number(),
-  start_time: z.string().nullable(),
-  end_time: z.string().nullable(),
+  work_date: z.string().describe('YYYY-MM-DD. The date the work started.'),
+  hours: z.number().describe('Hours worked, breaks not counted.'),
+  start_time: z.string().nullable().describe('HH:MM:SS. The start of the first shift, or null when the times are not known.'),
+  end_time: z.string().nullable().describe('HH:MM:SS. The end of the last shift, or null when the times are not known.'),
+  shifts: z
+    .array(WorkedShiftResourceSchema)
+    .describe('When the day was worked, in order. One item for a day without a break; empty when the times are not known.'),
   notes: z.string().nullable(),
   carried_to_run_id: z
     .string()

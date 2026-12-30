@@ -1466,3 +1466,21 @@ export async function setVoucherSeries(
   if (error) throw new Error(`cash_accounts setVoucherSeries failed: ${error.message}`)
   return (data as CashAccount | null) ?? null
 }
+
+/** Set or clear (null) the last four digits of the cards that pay from the account (lib/inkorg/payment-accounts.ts reads them). */
+export async function setCardNumbers(
+  supabase: SupabaseClient,
+  companyId: string,
+  cashAccountId: string,
+  cardLast4: string[] | null,
+): Promise<CashAccount | null> {
+  const { data, error } = await supabase
+    .from('cash_accounts')
+    .update({ card_last4: cardLast4 })
+    .eq('company_id', companyId)
+    .eq('id', cashAccountId)
+    .select('*')
+    .maybeSingle()
+  if (error) throw new Error(`cash_accounts setCardNumbers failed: ${error.message}`)
+  return (data as CashAccount | null) ?? null
+}

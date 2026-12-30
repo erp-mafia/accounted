@@ -56,7 +56,8 @@ export interface InboundAttachmentShape {
 
 export function isSignatureImage(att: InboundAttachmentShape): boolean {
   const type = (att.content_type ?? '').toLowerCase().trim()
-  if (!type.startsWith('image/')) return false
+  // image/pdf is what some mail clients call a PDF.
+  if (!type.startsWith('image/') || type.startsWith('image/pdf')) return false
   const disposition = (att.content_disposition ?? '').toLowerCase().trim()
   // Resend leaves the raw header value unnormalised; mailparser lowercases.
   // A missing disposition with a content id is an inline part in practice.

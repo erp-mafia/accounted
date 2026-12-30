@@ -23,6 +23,7 @@ import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { roundOre } from '@/lib/money'
 import { assertStornoTarget, type StornoTarget } from '@/lib/core/bookkeeping/storno-target'
 import { isMomsAccount } from '@/lib/reports/vat-declaration'
+import { registeredVatAccountsAmong } from './registered-vat-accounts'
 import { previewVoucherVatDeclaration, type VoucherImpactLine } from './voucher-vat-impact'
 
 /**
@@ -64,6 +65,8 @@ export async function movedCorrectionVatWarning(
   },
 ): Promise<VoucherWarning | null> {
   const change = vatAccountChange(input.originalLines, input.correctedLines)
+  // VAT under a registration in another country is declared there: no Swedish return is corrected for it.
+  for (const account of await registeredVatAccountsAmong(supabase, companyId, Object.keys(change))) delete change[account]
   if (Object.keys(change).length === 0) return null
 
   // The original's momsperiod and whether it is on record as filed: the
@@ -72,6 +75,8 @@ export async function movedCorrectionVatWarning(
     entryDate: input.originalDate,
     lines: input.originalLines,
     isOpeningBalance: false,
+    // Only the period is read here: a failed read of the advances must not lose it.
+    withoutAdvances: true,
   })
   if (impact.status === 'not_vat_registered') return null
   const period = impact.status === 'ok' ? impact.vat_period : null

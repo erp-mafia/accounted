@@ -18,6 +18,7 @@ import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode } from '@/lib/api/v1/errors'
 import { eventBus } from '@/lib/events'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { downloadFileName } from '@/lib/documents/upload-types'
 import { isDocumentKeyOfCompany, signDocumentObject } from '@/lib/core/documents/storage-key'
 
 const DocumentDownloadResponse = z.object({
@@ -117,7 +118,17 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
       storage_path: string; is_current_version: boolean;
     }
 
-    const { data: signed, error: signErr } = await signDocumentObject(ctx.supabase, typed.storage_path, ctx.companyId!, SIGNED_URL_TTL_SECONDS)
+    // The link names the file after its key, which ends as the sender called
+    // it. Only a file called something else than it is gets a name of its own:
+    // Storage then answers an attachment, and every other link opens as before.
+    const savedAs = downloadFileName(typed.file_name, typed.mime_type)
+    const { data: signed, error: signErr } = await signDocumentObject(
+      ctx.supabase,
+      typed.storage_path,
+      ctx.companyId!,
+      SIGNED_URL_TTL_SECONDS,
+      savedAs === typed.file_name ? undefined : { download: savedAs },
+    )
 
     if (signErr || !signed?.signedUrl) {
       ctx.log.error('createSignedUrl failed', signErr as Error, { documentId })

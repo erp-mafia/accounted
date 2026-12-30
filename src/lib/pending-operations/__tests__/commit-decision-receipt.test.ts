@@ -8,7 +8,8 @@
  * Driven through the real commit and the real writer against a table double:
  * pending_operations with the claim's compare-and-set (its answer carries the
  * claim's updated_at, as the update_updated_at_column trigger stamps it),
- * journal_entries with committed_at, and suggestion_log. The executor is a
+ * journal_entries with committed_at, and suggestion_log, whose rows are
+ * inserted with the server's client. The executor is a
  * registered operation whose run posts one voucher. The SQL side (the
  * CHECKs, the reader through PostgREST) is pinned in
  * tests/pg/phase1-exit-check.pg.test.ts.
@@ -37,6 +38,13 @@ vi.mock('@/lib/operations/registry', async (importOriginal) => {
         : actual.operationForPendingType(pendingType),
   }
 })
+
+// The rows are written with the server's own client (lib/suggestion-log/write.ts), never the caller's.
+const serverClient = vi.hoisted(() => ({ current: null as unknown }))
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/api-keys')>()),
+  createServiceClientNoCookies: () => serverClient.current,
+}))
 
 import { commitPendingOperation } from '../commit'
 import { committingAgentReason } from '../commit-scope'
@@ -123,13 +131,20 @@ function tableDouble(opts: { insertError?: string } = {}) {
         range: () => builder,
         maybeSingle: async () => answer(),
         then: (resolve: (value: unknown) => void) => resolve(answer()),
+      }
+      return builder
+    },
+  }
+  serverClient.current = {
+    from(table: string) {
+      if (table !== 'suggestion_log') throw new Error(`unexpected table ${table}`)
+      return {
         async insert(rows: Array<Record<string, unknown>>) {
           if (opts.insertError) return { error: { message: opts.insertError } }
           for (const row of rows) receipts.push({ id: `receipt-${receipts.length + 1}`, ...row })
           return { error: null }
         },
       }
-      return builder
     },
   }
   return { client: client as never, operation, receipts }

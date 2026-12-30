@@ -43,8 +43,22 @@ export function memoryRowText(row: { content: string; answered_question?: Answer
   return { main: row.content, quiet: null }
 }
 
+/**
+ * Whether the row is a person's answer about a payment that is booked since:
+ * saved, but given to no agent (lib/questions/payment-answers.ts). Pinning it
+ * or wording it anew makes it a lasting fact, here as on the server.
+ */
+export function memoryRowPaymentBooked(row: { content: string; is_pinned: boolean; payment_booked?: boolean; answered_question?: AnsweredQuestionOfFact | null }): boolean {
+  // Without its question (that read failed) the row cannot be compared: the server's word stands.
+  return row.payment_booked === true && !row.is_pinned && (!row.answered_question || memoryRowText(row).quiet !== null)
+}
+
 /** What the line under a row is built from. */
 export interface MemoryLineRow {
+  content: string
+  is_pinned: boolean
+  payment_booked?: boolean
+  answered_question?: AnsweredQuestionOfFact | null
   kind: FactKind
   source: FactSource
   /** The MCP client label that wrote it; null outside MCP. */
@@ -65,6 +79,8 @@ export interface MemoryLineWords {
   creatorDeleted: string
   /** A row that is hidden. */
   hidden: string
+  /** An answer about a payment that is booked since. */
+  paymentBooked: string
   attribution: AttributionWords
 }
 
@@ -77,6 +93,7 @@ export function memoryLineWordsFrom(t: { settings: Translate; knowledge: Transla
     origin: (source) => t.knowledge(source === 'composer' ? 'source_composer' : 'source_derived'),
     creatorDeleted: t.settings('memory_creator_deleted'),
     hidden: t.settings('memory_hidden'),
+    paymentBooked: t.settings('memory_payment_booked'),
     attribution: attributionWordsFrom(t.attribution),
   }
 }
@@ -108,7 +125,7 @@ export function memoryRowWho(row: Pick<MemoryLineRow, 'source' | 'client' | 'cre
 /**
  * The line under a row, its parts joined by " · ": the kind (not on a plain
  * fact), where it came from (only when nobody saved it), who saved it, the
- * date it was saved and that it is hidden.
+ * date it was saved, and that it is hidden or answers a booked payment.
  */
 export function memoryRowLine(row: MemoryLineRow, words: MemoryLineWords, locale: string): string {
   const parts: string[] = []
@@ -118,5 +135,6 @@ export function memoryRowLine(row: MemoryLineRow, words: MemoryLineWords, locale
   else if (row.source === 'composer' || row.source === 'derived') parts.push(words.origin(row.source))
   parts.push(formatDateLong(row.created_at, locale))
   if (!row.is_active) parts.push(words.hidden)
+  else if (memoryRowPaymentBooked(row)) parts.push(words.paymentBooked)
   return parts.join(' · ')
 }

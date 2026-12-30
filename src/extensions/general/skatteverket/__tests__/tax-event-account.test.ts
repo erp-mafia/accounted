@@ -1,7 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { findTaxEventAccounts, pickTaxEventAccount, taxEventSide, type TaxEventEntry } from '../lib/tax-event-account'
+import {
+  findTaxEventAccounts,
+  findYearTaxLiabilityAccount,
+  pickTaxEventAccount,
+  taxEventSide,
+  type TaxEventEntry,
+} from '../lib/tax-event-account'
 
 const PRELIMINARY_TAX = {
   accounts: ['2510', '2518'],
@@ -213,6 +219,76 @@ describe('findTaxEventAccounts', () => {
     ])
 
     expect(Object.fromEntries(accounts)).toEqual({ '2026-12-05': { charge: null, credit: null } })
+  })
+})
+
+describe('findYearTaxLiabilityAccount', () => {
+  const yearTax = (entryDate: string, account: string, id = `je-${entryDate}-${account}`) => ({
+    id,
+    voucher_series: 'A',
+    voucher_number: 1,
+    entry_date: entryDate,
+    description: 'Årets skattekostnad',
+    status: 'posted',
+    source_type: 'import',
+    source_id: null,
+    reverses_id: null,
+    correction_of_id: null,
+    lines: [
+      { id: `${id}-1`, account_number: '8910', debit_amount: 40000, credit_amount: 0 },
+      { id: `${id}-2`, account_number: account, debit_amount: 0, credit_amount: 40000 },
+    ],
+  })
+  // Answers as the database does: only the verifikat inside the asked span.
+  const ask = async (entries: ReturnType<typeof yearTax>[], eventDate: string) => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      'rpc:get_entries_with_account_lines': () => {
+        const [args] = findCalls('rpc:get_entries_with_account_lines', 'rpc').at(-1) as [{ p_start: string; p_end: string }]
+        return { data: entries.filter((e) => e.entry_date >= args.p_start && e.entry_date <= args.p_end) }
+      },
+    })
+    const account = await findYearTaxLiabilityAccount(supabase as unknown as SupabaseClient, 'company-1', eventDate)
+    return { account, calls: findCalls('rpc:get_entries_with_account_lines', 'rpc') }
+  }
+
+  it('reads 16 months back, on 2512 and 2510, with every line', async () => {
+    expect(await ask([yearTax('2024-12-31', '2510')], '2026-03-12')).toEqual({
+      account: '2510',
+      calls: [
+        [
+          {
+            p_company_id: 'company-1',
+            p_start: '2024-11-12',
+            p_end: '2026-03-12',
+            p_accounts: ['2512', '2510'],
+            p_statuses: ['posted'],
+            p_all_lines: true,
+          },
+        ],
+      ],
+    })
+  })
+
+  // A bokslut date with the latest charge SFL allows: the besked on the 15th
+  // of the twelfth month after, 90 days, and the next förfallodag. The year
+  // before is on the other account and must stay out of the window.
+  it('reaches the year the charge closes at the latest date it can fall due, for a calendar year and broken years', async () => {
+    for (const [closing, yearBefore, charge] of [
+      ['2024-12-31', '2023-12-31', '2026-04-13'],
+      ['2025-04-30', '2024-04-30', '2026-08-17'],
+      ['2025-06-30', '2024-06-30', '2026-10-12'],
+      ['2025-08-31', '2024-08-31', '2026-12-14'],
+      ['2025-09-30', '2024-09-30', '2027-01-18'],
+    ]) {
+      const { account } = await ask([yearTax(yearBefore, '2512'), yearTax(closing, '2510')], charge)
+      expect(account, closing).toBe('2510')
+    }
+  })
+
+  it('answers nothing when the lookback holds both accounts, or the date cannot be read', async () => {
+    expect((await ask([yearTax('2024-12-31', '2510'), yearTax('2025-12-31', '2512')], '2026-03-12')).account).toBeNull()
+    expect((await ask([yearTax('2024-12-31', '2510'), yearTax('2024-12-31', '2512')], '2026-03-12')).account).toBeNull()
+    expect(await ask([yearTax('2024-12-31', '2510')], '20260312')).toEqual({ account: null, calls: [] })
   })
 })
 

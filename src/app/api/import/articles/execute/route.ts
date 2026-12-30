@@ -124,7 +124,7 @@ export const POST = withRouteContext(
         if (!validCurrencies || validCurrencies.has(code)) return code
         if (!droppedCurrencies.has(code)) {
           droppedCurrencies.add(code)
-          warnings.push(`Valutan ${code} stöds inte, ignorerades: priset importerades som SEK.`)
+          warnings.push(`Valutan ${code} stöds inte, så priset importerades som SEK.`)
           notices.push(makeNotice('articles_currency_unsupported', 'notice', { code }))
         }
         return null
@@ -141,8 +141,8 @@ export const POST = withRouteContext(
           droppedAccounts.add(acc)
           warnings.push(
             status === 'activatable'
-              ? `Försäljningskonto ${acc} är inte aktiverat i kontoplanen. Artiklar importerades utan kontoöverstyrning.`
-              : `Försäljningskonto ${acc} är ogiltigt, ignorerades.`,
+              ? `Försäljningskonto ${acc} är inte aktiverat i kontoplanen. Artiklarna importerades utan eget försäljningskonto.`
+              : `Försäljningskonto ${acc} är ogiltigt och hoppades över.`,
           )
           notices.push(
             status === 'activatable'

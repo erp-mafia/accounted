@@ -19,8 +19,9 @@ import {
   k3MatrixRefuses,
 } from '@/lib/bokslut/arsredovisning/equity-kinds'
 import { getConcept, type TaxonomyRegistry } from '../taxonomy/registry'
-import type { K3EquityInput } from '../types'
+import type { IxbrlArsredovisningInput, K3EquityInput } from '../types'
 import type { FactWriter } from './ix'
+import { openingBalanceContext } from './layout'
 import { el, escapeText, formatSekAbs } from './xml'
 
 /** How the movement concepts name each equity post (ForandringEgetKapital<Post><Movement>). */
@@ -165,10 +166,19 @@ function movementConcept(registry: TaxonomyRegistry, postKey: string, suffix: st
 interface EquityYearContexts {
   /** The year's duration context. */
   period: string
-  /** Balance at the year's start (the previous balance date), when declared. */
+  /** Balance at the year's start (the previous balance date); null when the year opens on nothing (openingBalanceContext). */
   opening: string | null
   /** Balance at the year's end. */
   closing: string
+}
+
+/** The context of the year's opening row: null when no post opens on anything. */
+export function equityOpeningContext(
+  writer: FactWriter,
+  input: Pick<IxbrlArsredovisningInput, 'period'>,
+  equity: Pick<K3EquityInput, 'posts'>,
+): string | null {
+  return openingBalanceContext(writer, input.period, equity.posts.some((post) => post.opening !== 0))
 }
 
 /**
@@ -199,7 +209,7 @@ export function renderEquityTable(
   const rows: string[] = [head]
   const total = (pick: (post: (typeof posts)[number]) => number) => posts.reduce((sum, post) => sum + pick(post), 0)
 
-  // A first year has no balance date before it: no opening row.
+  // A year that opens on nothing has no balance date before it: no opening row.
   const opening = ctx.opening
   if (opening) {
     rows.push(

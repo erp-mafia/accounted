@@ -296,6 +296,8 @@ describe('commitPendingOperation: match_transaction_invoice books the sale first
     expect(result.status).toBe('failed')
     expect(result.operation_status).toBe('failed_partial')
     expect(result.data).toMatchObject({ posted_ids: { sale_journal_entry_id: 'je-sale' } })
+    // What is booked, and why the rest is not.
+    expect(result.error).toMatch(/^The invoice's sale is booked, but .*: .*balance/i)
     expect(findCalls('invoices', 'update')).toHaveLength(0)
   })
 

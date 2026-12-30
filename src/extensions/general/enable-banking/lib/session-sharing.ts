@@ -365,7 +365,7 @@ export interface CrossCompanyAccountContext {
    */
   claims: Map<string, ForeignIbanClaim>
   /**
-   * Normalized IBANs the user has deselected ("Synkas ej") on other
+   * Normalized IBANs the user has deselected ("Hämtas inte") on other
    * connection rows, in any company, so a fresh connection row does not
    * resurrect an account the user already opted out of (the recurring
    * came-back-pre-checked complaint). Only rows whose selection the user has

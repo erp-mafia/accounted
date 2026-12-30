@@ -163,7 +163,6 @@ describe('setTransactionIgnored: suggestion_log', () => {
 
     expect(vi.mocked(snapshotSuggestions)).toHaveBeenCalledWith(supabase, 'company-1', [TX_ID])
     expect(vi.mocked(recordDecisions)).toHaveBeenCalledWith(
-      supabase,
       expect.objectContaining({ companyId: 'company-1' }),
       [{ transactionId: TX_ID, final: null, checks: [{ id: 'already_booked', result: 'pass', detail: null }] }],
       'user-1',

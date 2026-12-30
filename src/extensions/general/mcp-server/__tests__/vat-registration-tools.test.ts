@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
+import { ALL_SCOPES, TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
 import { tools, isDefaultCatalogTool } from '../server'
 
 const ID = '6f1d0000-0000-4000-8000-000000000001'
@@ -38,6 +38,7 @@ describe('VAT registration tools', () => {
       ['gnubok_list_vat_registrations', 'reports:read'],
       ['gnubok_create_vat_registration', 'bookkeeping:write'],
       ['gnubok_update_vat_registration', 'bookkeeping:write'],
+      ['gnubok_get_vat_registration_report', 'reports:read'],
     ] as const) {
       expect(tool(name), name).toBeDefined()
       expect(isDefaultCatalogTool(tool(name)), name).toBe(false)
@@ -45,6 +46,18 @@ describe('VAT registration tools', () => {
     }
     expect(tool('gnubok_create_vat_registration').description).toMatch(/\bStage\b/)
     expect(tool('gnubok_update_vat_registration').description).toMatch(/\bStage\b/)
+  })
+
+  it.each([
+    ['momsdeklaration', 'gnubok_get_vat_report'],
+    ['vat return', 'gnubok_get_vat_report'],
+    ['utländsk momsdeklaration', 'gnubok_get_vat_registration_report'],
+    ['moms utomlands', 'gnubok_list_vat_registrations'],
+  ])('a search for "%s" finds %s first', async (query, first) => {
+    const { tools: hits } = (await run('gnubok_search_tools', { query, detail: 'name', __keyScopes: ALL_SCOPES }, {})) as {
+      tools: Array<{ name: string }>
+    }
+    expect(hits[0]?.name).toBe(first)
   })
 
   it('lists the registrations with what is missing', async () => {
@@ -55,6 +68,20 @@ describe('VAT registration tools', () => {
       expect.objectContaining({ vat_registration_id: ID, country: 'NL', rates: [21, 9] }),
     ])
     expect(result.registrations[0]!.missing_accounts).toHaveLength(9)
+  })
+
+  it('reads the figures of a registration directly, monthly for France', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [{ ...ROW, country: 'FR', vat_number: 'FR12345678901', rates: ['20.00'] }] })
+    const result = await run('gnubok_get_vat_registration_report', { vat_registration_id: ID, year: 2026, period: 8 }, supabase)
+    expect(result).toMatchObject({
+      registration: { vat_registration_id: ID, country: 'FR' },
+      period: { period_type: 'monthly', start: '2026-08-01', end: '2026-08-31' },
+      return_form: { form: 'FR', vat_to_pay: 0 },
+      nil_return: true,
+    })
+    // No verifikat to read, and no invoice left to book: by the invoice date, and by the delivery.
+    expect(tables(supabase)).toEqual(['vat_registrations', 'invoices', 'supplier_invoices', 'supplier_invoices'])
   })
 
   it('stages a new one with the input as params and the accounts it would add in the preview', async () => {

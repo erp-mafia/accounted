@@ -14,7 +14,7 @@ import {
   invoiceEmailMessage,
   type InvoiceEmailData,
 } from '@/lib/email/invoice-templates'
-import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
+import { resolveInvoiceEmailLook } from '@/lib/email/invoice-email-look'
 import {
   EMAIL_PATTERN,
   exceedsInvoiceEmailRecipientLimit,
@@ -133,6 +133,7 @@ export function orderConfirmationDocument(
     your_reference: order.your_reference,
     our_reference: order.our_reference,
     invoice_marking: order.invoice_marking,
+    invoice_design_id: order.invoice_design_id ?? null,
     notes: null,
     default_dimensions: order.default_dimensions,
     payment_details: null,
@@ -300,7 +301,7 @@ export async function sendOrderConfirmation(
 
   const emailData = {
     ...confirmationEmailData(confirmation, params.senderEmail, params.overrides),
-    logo: await resolveInvoiceEmailLogo(company),
+    ...(await resolveInvoiceEmailLook(company, { supabase, companyId, invoice: confirmation.invoice })),
   }
   // The invoice mail's sender: the company by name, from its own verified
   // address, else the brand's, else the platform's.

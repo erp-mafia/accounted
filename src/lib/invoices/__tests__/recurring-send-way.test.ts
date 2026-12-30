@@ -189,7 +189,7 @@ describe('sendRecurringInvoiceByWay: a refused verifikat', () => {
     })
     await expect(sendRecurringInvoiceByWay(ctx, 'inv-1', 'peppol')).resolves.toEqual({
       kind: 'failed',
-      warning: `${STOPPED} Bokföringen är låst för denna period. ${FIX}`,
+      warning: `${STOPPED} Bokföringen är låst för perioden. ${FIX}`,
     })
   })
 })

@@ -7,21 +7,29 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { applyMetadata, jobInput, prepareSIEJob, readCheckpoint, readSIEClosingBalances, readSIESourceVouchers,
   SIE_CHECKPOINTS, sieJobRPC, type SIEAppendCounts } from './sie-job-preparation'
-import { getSIEJob, runsSIEJobs, SIEJobValidationError } from './sie-jobs'
+import { getSIEJob, runsSIEJobs, SIEJobValidationError, type SIEJobInput } from './sie-jobs'
 import { isSIEJobUnresolved, sealedSIEFinalOrdinals, type SIEChunkResult, type SIEJob } from './sie-job-contract'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { getMappingStats } from './account-mapper'
-import { computeVoucherNumberRanges } from './sie-import'
-import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile } from './types'
+import { yearClass9Mappings } from './sie-append'
+import { chosenClass9Accounts, usesClass9, type Class9Movements } from './sie-class9'
+import { computeVoucherNumberRanges, loadMappings } from './sie-import'
+import { voucherMonthsTold } from './sie-voucher-months'
+import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile, SIEBookedOpeningDifference,
+  SIEVoucherMonths } from './types'
 import type { SIELearningVoucher } from '@/lib/bookkeeping/counterparty-templates'
-import { legacyNotices } from './notices'
+import { legacyNotices, type ImportNotice } from './notices'
 import { openingBalanceSplitRefusedNotice, type OpeningBalanceSplitRefusal } from './sie-object-balances'
 import { buildSIEAccountNames, buildSIEVatDefaults } from './account-sync'
 import { isoDay, sweepBankRowsAfterSIEImport } from './sie-post-import-sweep'
-import { diagnoseUntransferredResults, learnFromCompletedSIEImport, vouchersForLearning } from './sie-import-learning'
+import { diagnoseFirstYearStart, diagnoseUntransferredResults, learnFromCompletedSIEImport, vouchersForLearning } from './sie-import-learning'
 import { booksMatchFilePreviousYear, continuityNotices, diagnoseCarriedForwardDifferences,
-  storedOpeningBalances } from './sie-continuity'
-import { bookFileResultTransfer, resultTransferNotice } from './sie-result-transfer'
+  findOutdatedOpeningDifferences, openingBalanceNotComparedNotice, openingDifferenceOvertaken, storedOpeningBalances } from './sie-continuity'
+import { differencesAfterBooking, openingDifferenceAmount, openingDifferenceNotice, openingDifferenceOvertakenReason,
+  openingDifferencesNotCheckedNotice, outdatedOpeningDifferenceNotice } from './sie-opening-difference'
+import { bookFileResultTransfer, resultNotTransferredNotice, ResultTransferNotBookedError, resultTransferNotCheckedNotice, resultTransferNotice } from './sie-result-transfer'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { alignYearlyVatDeadlinesWithBooks } from '@/lib/tax/deadline-generator'
 import type { CommitActor } from '@/lib/bookkeeping/actor-context'
 import { postingPort } from '@/lib/posting/port'
 import { fetchRegisteredVatAccounts } from '@/lib/vat/vat-registrations'
@@ -40,7 +48,7 @@ export interface FinalizeLearning { completed?:boolean; vouchers?:SIELearningVou
  * says so with the amounts (crm#1099), and names the file's #IB as the side
  * that is off when the books open on the file's own #UB -1. The #UB rows are
  * read back from the metadata groups: the root snapshot behind finalize's
- * parsed file carries none. A failed read costs that sentence, not the import.
+ * parsed file carries none, and without them only which side is off is not said.
  */
 export async function carriedForwardContinuity(
   supabase: SupabaseClient,
@@ -51,7 +59,7 @@ export async function carriedForwardContinuity(
   if (!job.manifest.prior_activity || !yearStart) return {differences:[],fileOpeningOff:false}
   const differences = await diagnoseCarriedForwardDifferences(supabase,job.company_id,yearStart,
     job.manifest.effectiveOpeningBalances,mappings,job.fiscal_period_id)
-  if (differences.length === 0) return {differences,fileOpeningOff:false}
+  if (!differences.length) return {differences,fileOpeningOff:false}
   let closing: ParsedSIEFile['closingBalances'] = []
   try { closing = await readSIEClosingBalances(supabase,job) }
   catch (err) {
@@ -62,8 +70,52 @@ export async function carriedForwardContinuity(
     {opening:storedOpeningBalances(job.manifest.effectiveOpeningBalances),closing},mappings)}
 }
 
+/** Something has come in between on the accounts of the approved difference. No retry gets past it. */
+class OpeningDifferenceOvertakenError extends Error {}
+
+/**
+ * The approved difference was measured before the file's vouchers went in, and
+ * the verifikat that books it is written after them. The year and the accounts
+ * are read once more in between: a split typed by hand since then, while the
+ * job stood still say, would be in the books twice.
+ */
+async function checkApprovedDifference(supabase: SupabaseClient, job: SIEJob, input: SIEJobInput): Promise<void> {
+  const approved = job.manifest.openingBalanceDifference as OpeningBalanceDifference[] | undefined
+  if (!approved) return
+  // The file's year, as when the list was measured: the company's may be longer.
+  const {start,end} = input.fiscalYear ?? {start:job.fiscal_year_start,end:job.fiscal_year_end}
+  const overtaken = await openingDifferenceOvertaken(supabase,job.company_id,{periodId:job.fiscal_period_id,start,end},approved,
+    job.manifest.effectiveOpeningBalances,input.mappings)
+  if (overtaken) throw new OpeningDifferenceOvertakenError(openingDifferenceOvertakenReason(overtaken))
+}
+
+/**
+ * Runs in a row that may fail on one of finalize's last steps. The third
+ * failure would pause the job for review (record_sie_job_failure), with the
+ * whole file booked by then.
+ */
+const LAST_STEP_RUNS = 3
+
+/**
+ * A step after the file's vouchers failed, which is no answer to what it asks.
+ * The job is tried again, as after any failure. Returns on the last run: the
+ * import completes, and its result says what was not done. A lost lease is no
+ * failure: the run that holds the job takes the step.
+ */
+function retryLastStep(job: SIEJob, notDone: string, err: unknown): void {
+  if (isLostLease(err)) throw err
+  const cause = err instanceof Error ? err : new Error(String(err))
+  const context = {companyId:job.company_id,importId:job.id,notDone}
+  if (job.consecutive_failures + 1 < LAST_STEP_RUNS) {
+    log.warn('SIE import: a last step failed; the job tries again',{...context,message:cause.message})
+    throw new Error(`${notDone} Ett nytt försök görs automatiskt.`,{cause})
+  }
+  log.error('SIE import completes without one of its last steps',cause,{alert:true,...context})
+}
+
 async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number, learning: FinalizeLearning): Promise<boolean> {
-  const { options, mappings } = jobInput(job)
+  const input = jobInput(job)
+  const { options, mappings } = input
   // An append books the file's new vouchers and nothing else: the year's
   // chart, VAT defaults and year-level diagnoses stay the base import's.
   const appending = options.onExistingPeriod === 'append'
@@ -74,14 +126,25 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
   const { data: chunks, error } = await supabase.from('sie_import_chunks').select('chunk_no,state')
     .eq('company_id',job.company_id).eq('import_id',job.id).eq('phase','finalize').order('chunk_no')
   if (error) throw new Error(error.message)
+  // Preparation puts it first in the first chunk.
+  if (chunks?.[0]?.state !== 'completed') await checkApprovedDifference(supabase,job,input)
   for (const chunk of chunks ?? []) {
     if (Date.now() > deadline) return false
-    if (chunk.state !== 'completed') await commitSIEImportChunk(supabase,job,chunk.chunk_no,'finalize')
+    if (chunk.state === 'completed') continue
+    await commitSIEImportChunk(supabase,job,chunk.chunk_no,'finalize')
+    // import_sie_chunk ended the row of failures: the last steps have all their runs (retryLastStep).
+    job.consecutive_failures = 0
   }
+  // In a year that has class 9 the year decides where an append books it (class9AsTheYear), which says nothing of where
+  // the person wants it in the next: a remembered choice stays. Left out of its batch, so the batches keep their numbers.
+  const class9IsTheYears = appending && usesClass9(job.manifest.class9Movements as Class9Movements | undefined ?? {}) &&
+    (await yearClass9Mappings(supabase,job.company_id,job.fiscal_period_id)).length > 0
+  const chosen = class9IsTheYears ? chosenClass9Accounts(await loadMappings(supabase,job.company_id)) : new Set<string>()
   for (let n = 0; n < mappings.length; n += 100) {
     if (Date.now() > deadline) return false
     if (completed.has(SIE_CHECKPOINTS.mappings+n/100)) continue
-    const batch = [...new Map(mappings.slice(n,n+100).map(mapping => [mapping.sourceAccount,mapping])).values()]
+    const batch = [...new Map(mappings.slice(n,n+100).filter(mapping => !chosen.has(mapping.sourceAccount))
+      .map(mapping => [mapping.sourceAccount,mapping])).values()]
     await applyMetadata(supabase,job,'mappings',SIE_CHECKPOINTS.mappings+n/100,batch.map(m => ({
       source_account:m.sourceAccount,source_name:m.sourceName,target_account:m.targetAccount,confidence:m.confidence,match_type:m.matchType,
     })))
@@ -126,8 +189,8 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     .reduce((sum,r) => sum+Number((r.result as Record<string,unknown>).created ?? 0),0)
   const opening = entries.filter(e => e.sourceType === 'opening_balance')
   if (opening.length > 1) throw new SIEJobValidationError('Importen innehåller flera ingående balansverifikationer. Granska och ångra importen.')
-  const adjustmentOrdinal = sealedSIEFinalOrdinals(job.manifest).adjustment
-  const adjustment = entries.find(e => e.sourceOrdinal === adjustmentOrdinal)
+  const ordinals = sealedSIEFinalOrdinals(job.manifest)
+  const adjustment = entries.find(e => e.sourceOrdinal === ordinals.adjustment)
   const warnings = [...(job.manifest.preparationWarnings as string[] ?? [])]
   if (skipped.total) warnings.push(`${skipped.total} verifikationer hoppades över. Behandlingshistoriken anger varje verifikation och orsak.`)
   const rounding = Number(job.manifest.openingBalanceRounding ?? 0)
@@ -146,6 +209,13 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     warnings.push(refused.text)
     notices.push(refused.notice)
   }
+  // Rows dated in another month than their voucher, and where they were booked.
+  const rowMonths = job.manifest.voucherMonths as SIEVoucherMonths | undefined
+  const voucherMonths = rowMonths && {...rowMonths,byMonth:options.splitVouchersByMonth === true}
+  for (const told of voucherMonths ? voucherMonthsTold(voucherMonths,appending) : []) {
+    warnings.push(told.text)
+    notices.push(told.notice)
+  }
   // The untransferred-results check (#2462) the one-shot writer ran after
   // every import. Its finding belongs in the stored result: before completion.
   if (Date.now() > deadline) return false
@@ -159,26 +229,67 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
   // year whose file held no vouchers is missing its bookkeeping.
   const yearStart = isoDay(job.fiscal_year_start)
   const yearEnd = parsed.stats.fiscalYearEnd
-  const {differences:carried,fileOpeningOff} = diagnoses ? await carriedForwardContinuity(supabase,job,mappings)
-    : {differences:[],fileOpeningOff:false}
+  const say = (told: {text:string;notice:ImportNotice}) => {
+    warnings.push(told.text)
+    notices.push(told.notice)
+  }
+  const {differences:fromFile,fileOpeningOff} = diagnoses ? await carriedForwardContinuity(supabase,job,mappings).catch(err => {
+    retryLastStep(job,'Årets ingående balans kunde inte jämföras med filens.',err)
+    say(openingBalanceNotComparedNotice())
+    return {differences:null,fileOpeningOff:false}
+  }) : {differences:[],fileOpeningOff:false}
+  // The part of it the submitter chose to have booked is in the books now
+  // (sie-opening-difference.ts): said as a verifikat, and only the rest differs.
+  const sealedDifference = job.manifest.openingBalanceDifference as OpeningBalanceDifference[] | undefined
+  const differenceEntry = sealedDifference && entries.find(e => e.sourceOrdinal === ordinals.openingBalance && e.sourceType === 'import')
+  const openingBalanceBooked: SIEBookedOpeningDifference | undefined = differenceEntry && {entryId:differenceEntry.id,
+    voucher:formatVoucher({voucher_series:differenceEntry.series,voucher_number:differenceEntry.voucherNumber}),date:parsed.stats.fiscalYearStart!,
+    accounts:sealedDifference.length,amount:openingDifferenceAmount(sealedDifference)}
+  const carried = openingBalanceBooked && fromFile ? differencesAfterBooking(fromFile,sealedDifference!) : fromFile ?? []
+  if (openingBalanceBooked) {
+    const told = openingDifferenceNotice(openingBalanceBooked)
+    warnings.push(told.text)
+    notices.push(told.notice)
+  }
   // Last year's result still on 2099 where the file's #IB has moved it: the
   // year-end's omföring, booked for the submitter and said, instead of a
   // difference to reconcile (sie-result-transfer.ts).
   const submitter = sieJobCommitActor(job)
   const resultTransfer = carried.length ? await bookFileResultTransfer(supabase,{companyId:job.company_id,
     fiscalPeriodId:job.fiscal_period_id,userId:job.user_id,actor:submitter ? {...submitter,userId:job.user_id} : null,
-    differences:carried}) : null
+    differences:carried,
+    // The one verifikat no job RPC writes, so nothing else asks whose job it is by now. An empty step of the job does
+    // (lock_sie_execution): it refuses a run whose lease has lapsed, and gives the one that has it two minutes more.
+    mayPost:() => applyMetadata(supabase,job,'no_documents',SIE_CHECKPOINTS.resultTransfer,[])}).catch(err => {
+    const due = err instanceof ResultTransferNotBookedError
+    retryLastStep(job,due ? 'Omföringen av föregående års resultat kunde inte bokföras.'
+      : 'Omföringen av föregående års resultat kunde inte kontrolleras.',err)
+    // Either way the two accounts are listed as what differs.
+    say(due ? resultNotTransferredNotice(err) : resultTransferNotCheckedNotice())
+    return null
+  }) : null
   const ibDifferences = resultTransfer ? [] : carried
-  if (resultTransfer) {
-    const told = resultTransferNotice(resultTransfer)
-    warnings.push(told.text)
-    notices.push(told.notice)
-  }
+  if (resultTransfer) say(resultTransferNotice(resultTransfer))
   const continuity = continuityNotices({differences:ibDifferences,fileOpeningOff,
     noVouchers:diagnoses && parsed.stats.totalVouchers === 0 && yearStart && yearEnd && yearEnd < todayIsoStockholm()
       ? {from:yearStart,to:yearEnd} : null})
   warnings.push(...continuity.warnings)
   notices.push(...continuity.notices)
+  // The file's year stands as the old program had it: said while its start can still be corrected.
+  if (diagnoses) {
+    const firstYear = await diagnoseFirstYearStart(supabase,job.company_id,job.fiscal_period_id)
+    warnings.push(...firstYear.warnings)
+    notices.push(...firstYear.notices)
+  }
+  // A later year's booked difference was measured from this year's closing
+  // balance as it stood then, and every import changes that, also one that
+  // only adds vouchers.
+  const outdated = isImport && yearStart ? await findOutdatedOpeningDifferences(supabase,job.company_id,yearStart).catch(err => {
+    retryLastStep(job,'Senare räkenskapsår kunde inte kontrolleras.',err)
+    say(openingDifferencesNotCheckedNotice())
+    return []
+  }) : []
+  for (const booked of outdated) say(outdatedOpeningDifferenceNotice(booked))
   const voucherMap = entries.map(e => ({sourceId:e.sourceId,series:e.series,targetNumber:e.voucherNumber}))
   const stats = getMappingStats(mappings)
   const documentation: MigrationDocumentation = {
@@ -190,6 +301,8 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
       skippedEmpty:skipped.empty,skippedSingleLine:skipped.singleLine,skippedUnbalanced:skipped.unbalanced,skippedUnmapped:skipped.unmapped},
     openingBalanceRounding:rounding || null,migrationAdjustment:{created:!!adjustment,entryId:adjustment?.id ?? null,
       deltaAccounts:Number(job.manifest.migrationAdjustmentAccounts ?? 0)},...(resultTransfer ? {resultTransfer} : {}),
+    ...(openingBalanceBooked ? {openingBalanceBooked} : {}),
+    ...(voucherMonths ? {voucherMonths} : {}),
     voucherSeriesUsed:[...new Set(entries.map(e=>e.series))],voucherNumberRanges:computeVoucherNumberRanges(voucherMap),
     // Full mapping is retained in per-chunk receipts. Bound the final RPC.
     voucherNumberMapping:voucherMap.slice(0,200),
@@ -202,6 +315,8 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
       openingBalanceSkipped:job.manifest.prior_activity && options.importOpeningBalances ? 'prior_activity' : undefined,
       openingBalanceDifferences:ibDifferences.length ? ibDifferences.slice(0,200) : undefined,
       resultTransfer:resultTransfer ?? undefined,
+      openingBalanceBooked,
+      ...(voucherMonths ? {voucherMonths} : {}),
       migrationAdjustment:{created:!!adjustment,accountsAdjusted:Number(job.manifest.migrationAdjustmentAccounts ?? 0)},
       untransferredResults:untransferred.results.length ? untransferred.results : undefined,
       ...(appending && job.base_import_id ? {append:{baseImportId:job.base_import_id,
@@ -373,12 +488,12 @@ export function reportRepeatedReclaim(job: SIEJob, logger: Pick<typeof log, 'err
  * import may use the first 40 of them.
  */
 export const SIE_AFTER_COMPLETION_GRACE_MS = 40_000
-/** Neither step after completion starts with less time than this left to it. */
+/** No step after completion starts with less time than this left to it. */
 export const SIE_AFTER_COMPLETION_MIN_MS = 30_000
 
 /**
- * The two steps that follow a completed import, inside the invocation's time.
- * Both ran after the job loop with no deadline at all, which is how one
+ * The steps that follow a completed import, inside the invocation's time.
+ * They ran after the job loop with no deadline at all, which is how one
  * invocation reached 274 s of its 300 (2026-11): the loop itself stops at
  * `deadline`.
  *
@@ -388,13 +503,20 @@ export const SIE_AFTER_COMPLETION_MIN_MS = 30_000
  * skipped only when even the grace after the deadline is nearly used up, and
  * that is reported as an error because it is lost for good.
  *
+ * Then the company's helårsmoms date, which is earlier when the year's books
+ * show EU trade and which nothing but the nightly pass read from them: the
+ * onboarding names the date minutes after the import. Without time left, or
+ * when it fails, the nightly pass reads it. An undone import may have been
+ * the EU trade a year is recorded with: both passes read a year again when an
+ * import was undone after its last read.
+ *
  * Then the bank sweep (issue #2835: the import is final and its period hold
  * released, so bank rows can be matched against the new verifikat). It starts
  * only with time left inside the budget. A sweep not started leaves no
  * receipt, and runPendingSIEBankSweeps, on the same cron every minute, runs
  * it for any import completed in the last 24 hours without one.
  *
- * Neither step throws.
+ * No step throws.
  */
 export async function finishCompletedSIEImport(
   supabase: SupabaseClient,
@@ -419,6 +541,18 @@ export async function finishCompletedSIEImport(
       learned = true
     }
   }
+  if (job.job_state === 'completed' || job.job_state === 'undone') {
+    const context = {companyId:job.company_id,importId:job.id,state:job.job_state}
+    if (deadline - Date.now() < SIE_AFTER_COMPLETION_MIN_MS) {
+      logger.info('helårsmoms date left to the nightly pass',context)
+    } else {
+      try {
+        await alignYearlyVatDeadlinesWithBooks(supabase,{ companyId: job.company_id, deadline })
+      } catch (err) {
+        logger.error('helårsmoms date not read after the import; the nightly pass reads it', err as Error, context)
+      }
+    }
+  }
   if (job.job_state === 'completed') {
     if (deadline - Date.now() < SIE_AFTER_COMPLETION_MIN_MS) {
       logger.info('post-import bank sweep left to the next cron run',{companyId:job.company_id,importId:job.id})
@@ -440,6 +574,7 @@ export async function finishCompletedSIEImport(
 const LOST_LEASE = 'SIE worker lease or attempt is stale'
 
 function isLostLease(err: unknown): boolean {
+  if (err instanceof ResultTransferNotBookedError) return isLostLease(err.cause)
   if (err instanceof BookkeepingDatabaseError) return err.cause === LOST_LEASE
   return err instanceof Error && err.message === LOST_LEASE
 }
@@ -462,9 +597,9 @@ export function takenSourceVoucherReason(err: SIESourceVoucherTakenError): strin
  * exists (code deployed ahead of migration 20261122224500) the failure is
  * recorded as any other, as before.
  */
-async function stopOnTakenSourceVoucher(supabase: SupabaseClient, job: SIEJob, err: SIESourceVoucherTakenError): Promise<void> {
+async function stopJob(supabase: SupabaseClient, job: SIEJob, reason: string, err: Error): Promise<void> {
   try {
-    await sieJobRPC(supabase,job,'stop_sie_import_job',{p_reason:takenSourceVoucherReason(err)})
+    await sieJobRPC(supabase,job,'stop_sie_import_job',{p_reason:reason})
   } catch (stopError) {
     const code = (stopError as { code?: unknown }).code
     if (code !== 'PGRST202' && code !== '42883') throw stopError
@@ -538,7 +673,9 @@ export async function runSIEWorker(options: { importId?:string; budgetMs?:number
         }
         try {
           if (err instanceof SIESourceVoucherTakenError) {
-            await stopOnTakenSourceVoucher(supabase,job,err)
+            await stopJob(supabase,job,takenSourceVoucherReason(err),err)
+          } else if (err instanceof OpeningDifferenceOvertakenError) {
+            await stopJob(supabase,job,reason,err)
           } else if (err instanceof SIEJobValidationError && job.job_phase === 'prepare') {
             await sieJobRPC(supabase,job,'fail_sie_preparation',{p_reason:reason})
           } else {

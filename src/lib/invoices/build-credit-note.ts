@@ -88,12 +88,16 @@ export function buildCreditNoteFields(
     // the customer paid (or was asked to pay) to.
     payment_cash_account_id: original.payment_cash_account_id ?? null,
     payment_details: original.payment_details ?? null,
+    // Same look as the document it corrects.
+    invoice_design_id: original.invoice_design_id ?? null,
     // Positive magnitude, unlike the negated amounts above: the DB has
     // CHECK (deduction_total >= 0), and every reader either recomputes the
     // ROT/RUT amount from the items or skips credit notes entirely.
     deduction_total: original.deduction_total ? Math.abs(original.deduction_total) : 0,
     deduction_personnummer_encrypted: original.deduction_personnummer_encrypted ?? null,
     deduction_personnummer_last4: original.deduction_personnummer_last4 ?? null,
+    // The same buyers; named only when several share the original.
+    ...(original.deduction_buyers ? { deduction_buyers: original.deduction_buyers } : {}),
     notes: options.reason || `Krediterar faktura ${options.originalReference}`,
     credited_invoice_id: original.id,
     // Copy the original's dimension bag so the credit-note verifikat nets

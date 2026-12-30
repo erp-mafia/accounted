@@ -90,6 +90,8 @@ export interface AnnualReportWorkflowInput {
 
 /** Emitted for every K3 report: Accounted's K3 document cannot be locked yet. */
 export const K3_DRAFT_ONLY_CODE = 'AR-K3-DRAFT-ONLY'
+/** The statements print without a comparison column because the year before is not in Accounted: importing it is the way out. */
+export const COMPARISON_YEAR_MISSING_CODE = 'AR-COMPARATIVE-YEAR-MISSING'
 const CONTENT_CONFIRMATION_CODE = 'AR-MANAGEMENT-UNCONFIRMED'
 /**
  * The size rests on a figure of an earlier year (eligibility.ts): no answer

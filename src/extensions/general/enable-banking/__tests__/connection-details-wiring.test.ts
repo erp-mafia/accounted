@@ -45,7 +45,7 @@ function blockAround(source: string, marker: string): string {
 }
 
 describe('bank connection details (crm#1097)', () => {
-  it('split accounts like the picker, so a card account is never a "Synkas ej" row', () => {
+  it('split accounts like the picker, so a card account is never a "Hämtas inte" row', () => {
     expect(STATUS).toContain('partitionAccounts(accounts)')
     expect(STATUS).not.toContain('partitionByClaim(')
     expect(PICKER).toContain('partitionAccounts(accounts)')
@@ -85,9 +85,9 @@ describe('bank connection details (crm#1097)', () => {
 
   it('count one account in the singular, now that a card account is not counted', () => {
     // A typical Svea connection is one main account plus the card account.
-    expect(ROW_SV.accounts_syncing).toBe('{enabled} av {total} {total, plural, one {konto} other {konton}} synkas')
+    expect(ROW_SV.accounts_syncing).toBe('{enabled} av {total} {total, plural, one {konto} other {konton}} hämtas')
     expect(ROW_SV.pending_accounts).toContain('{count, plural, one {konto tillgängligt} other {konton tillgängliga}}')
-    expect(PICKER_SV.saved_description).toContain('{total, plural, one {konto} other {konton}} kommer synkas')
+    expect(PICKER_SV.saved_description).toContain('{total, plural, one {konto} other {konton}} hämtas')
   })
 
   it('count the saved selection like the picker and the details, not the route total', () => {
@@ -103,7 +103,7 @@ describe('bank connection details (crm#1097)', () => {
     expect(line).toContain('!isInitialSelection && newAccountsSyncFrom && switchesAccountOn')
     expect(line).toContain("t.rich('new_accounts_sync'")
     expect(PICKER_SV.new_accounts_sync).toContain('bankfil')
-    expect(PICKER_SV.new_accounts_sync).toContain('Tryck Synka')
+    expect(PICKER_SV.new_accounts_sync).toContain('Klicka på Synka')
     expect(PICKER_SV.new_accounts_sync).toContain('120 dagar')
     expect(read('BankingSettingsPanel.tsx')).toContain(
       'newAccountsSyncFrom={hasBankSync ? nextScheduledSyncFrom(pickerConnection, stateNow) : null}',

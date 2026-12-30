@@ -83,7 +83,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string; employeeId: 
       }
       const message =
         loaded.reason === 'run_not_found'
-          ? 'Lönekörning hittades inte'
+          ? 'Lönekörningen hittades inte'
           : loaded.reason === 'employee_not_found'
             ? 'Anställd hittades inte i lönekörningen'
             : 'Företag hittades inte'

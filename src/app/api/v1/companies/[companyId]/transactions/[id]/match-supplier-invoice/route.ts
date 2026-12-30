@@ -185,6 +185,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       return v1ErrorResponseFromCode(outcome.code, txLog, { requestId: ctx.requestId, details: outcome.details })
     }
 
+    const warnings = [...bankPayments.warnings, ...outcome.warnings]
     return ok(
       {
         success: true,
@@ -197,7 +198,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         bank_fee_sek: customLines ? 0 : outcome.plan.bankFeeSek,
         registration_journal_entry_id: outcome.registrationJournalEntryId,
       },
-      { requestId: ctx.requestId, ...(bankPayments.warnings.length > 0 ? { warnings: bankPayments.warnings } : {}) },
+      { requestId: ctx.requestId, ...(warnings.length > 0 ? { warnings } : {}) },
     )
   },
   { requireIdempotencyKey: true },

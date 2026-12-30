@@ -105,7 +105,7 @@ describe('whether the return is filed', () => {
   it('says "not filed" where Skatteverket says the form was sent out, and when that was read', () => {
     const { text } = panel({ status: SENT_OUT })
     expect(text).toContain('Inte inlämnad enligt Skatteverket')
-    expect(text).toContain('Status hämtad 2026-05-05 08:00.')
+    expect(text).toContain('Statusen hämtades 2026-05-05 08:00.')
     // Skatteverket's own words read as if the company had sent the return.
     expect(text).not.toContain(SENT_OUT)
     expect(help({ status: SENT_OUT })).toContain('Deklaration utskickad enligt Skatteverket')
@@ -116,7 +116,7 @@ describe('whether the return is filed', () => {
   // avsnitt 4.4): whoever signed since sees "not filed", and must not be left
   // to think that the signature failed.
   it('says in view that a return just signed may not show, at whatever hour the status was read', () => {
-    const may = 'En ny inlämning syns kanske inte än.'
+    const may = 'En ny inlämning syns kanske inte ännu.'
     // Our own check runs at night too: at 00:40 in Sweden it may come before
     // Skatteverket's load, and yesterday's signature is not in yet.
     for (const checkedAt of [new Date().toISOString(), '2026-05-04T22:40:00.000Z', undefined]) {
@@ -329,7 +329,7 @@ describe('an attempt that was not saved', () => {
     expect(failed({ outcome: 'not_found' })).toContain('som slutar 2025-12-31')
     expect(failed({ outcome: 'not_open', opensOn: '2026-10-01' })).toContain('tar emot deklarationen från 2026-10-01')
     expect(failed({ outcome: 'not_open' })).toContain('tar inte emot deklarationer för perioden ännu')
-    expect(failed({ outcome: 'request_refused' })).toContain('inte i deklarationen. Kontakta support.')
+    expect(failed({ outcome: 'request_refused' })).toContain('inte i deklarationen. Kontakta supporten.')
   })
 
   it('never says it was not saved when no answer says so: where to look, and that a new one replaces it', () => {

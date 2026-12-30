@@ -72,6 +72,21 @@ export function isFSkattPayslip({ avgifter_basis, avgifter_category }: PayslipFS
   return avgifter_category === 'exempt' && Number(avgifter_basis) === 0
 }
 
+/** The stored columns that say whether a payslip's avgiftsunderlag is adjusted to 0 kr. */
+export interface AvgiftUnderlagColumns extends PayslipFSkattColumns {
+  avgifter_basis_override?: number | null
+}
+
+/**
+ * Whether the review step adjusted the payslip's avgiftsunderlag to 0 kr: the
+ * pay is no underlag for socialavgifter, so it carries no avgifter, on the
+ * pay or on its semesteravsättning. An F-skatt payslip ignores the
+ * adjustment, as it ignores every avgifter override (isFSkattPayslip).
+ */
+export function adjustedToNoAvgiftUnderlag(row: AvgiftUnderlagColumns): boolean {
+  return !isFSkattPayslip(row) && row.avgifter_basis_override != null && Number(row.avgifter_basis_override) === 0
+}
+
 /** One roster row, as stored on salary_run_employees. */
 export interface DeclaredAvgifterRow {
   /**
@@ -83,7 +98,8 @@ export interface DeclaredAvgifterRow {
   rate: number
   /**
    * DB avgifter_category ('standard' | 'reduced_65plus' | 'youth' |
-   * 'vaxa_stod' | 'exempt' | 'sports_compensation'), or null for legacy rows calculated before the
+   * 'vaxa_stod' | 'exempt' | 'sports_compensation' |
+   * 'foreign_social_insurance'), or null for legacy rows calculated before the
    * column existed (resolved by the same rate heuristic the AGI uses).
    */
   category: string | null
@@ -155,8 +171,9 @@ export function reportingCategory(row: Pick<DeclaredAvgifterRow, 'rate' | 'categ
     // avgift; the explicit case only keeps the bucket label independent of
     // the rate heuristic.
     case 'exempt':
-    // Idrottsersättning (sports-compensation.ts): basis and rate 0.
+    // No underlag for avgifter (no-underlag-category.ts): basis and rate 0.
     case 'sports_compensation':
+    case 'foreign_social_insurance':
       return 'standard'
     default:
       return row.rate <= 0.1022 ? 'reduced65plus' : row.rate <= 0.2082 ? 'youth' : 'standard'

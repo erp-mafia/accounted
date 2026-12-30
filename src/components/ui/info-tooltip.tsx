@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import * as TooltipPrimitive from '@radix-ui/react-tooltip'
+import { useTranslations } from 'next-intl'
 import { InformationCircleIcon, QuestionMarkCircleIcon } from '@/components/icons'
 import { cn } from '@/lib/utils'
 import { POPOVER_SURFACE_CLASS, RADIX_POPOVER_MOTION_CLASS } from '@/components/ui/popover-surface'
@@ -70,6 +71,7 @@ function InfoTooltip({
   variant = 'info',
   maxWidth = '280px',
 }: InfoTooltipProps) {
+  const t = useTranslations('common')
   const Icon = variant === 'help' ? QuestionMarkCircleIcon : InformationCircleIcon
   // A touch screen has no hover, and Radix opens a tooltip only on hover and
   // focus (its own click handler closes it), so a tap showed nothing. A tap,
@@ -141,7 +143,7 @@ function InfoTooltip({
               )}
             >
               <Icon className={cn('h-4 w-4', iconClassName)} />
-              <span className="sr-only">Mer information</span>
+              <span className="sr-only">{t('more_information')}</span>
             </button>
           )}
         </TooltipTrigger>

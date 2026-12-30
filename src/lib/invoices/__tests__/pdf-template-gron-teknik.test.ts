@@ -158,7 +158,7 @@ describe('invoice PDF: grön teknik', () => {
   it('replaces the labour-only notice with what the grön teknik base covers', () => {
     const text = render(gronInvoice(), gronItems())
     expect(text).toContain(GRON_TEKNIK_BASE_NOTICE)
-    expect(text).not.toContain('Endast arbetskostnad har inkluderats')
+    expect(text).not.toContain('Bara arbetskostnaden är medräknad')
   })
 
   it('says the seller requests the payout, never the buyer (fakturamodellen)', () => {
@@ -223,7 +223,7 @@ describe('invoice PDF: grön teknik', () => {
     expect(text).not.toContain('Skattereduktion grön teknik')
     expect(text).not.toContain('Arbete och material')
     expect(text).not.toContain(GRON_TEKNIK_BASE_NOTICE)
-    expect(text).toContain('Endast arbetskostnad har inkluderats')
+    expect(text).toContain('Bara arbetskostnaden är medräknad')
     expect(text).toContain('ROT, EL: Montage solceller')
   })
 

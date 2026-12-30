@@ -519,6 +519,10 @@ const SETTINGS_VALUE_LABELS: Record<string, Record<string, string>> = {
   moms_period: { monthly: 'Månad', quarterly: 'Kvartal', yearly: 'Helår', none: 'Ingen' },
   entity_type: { aktiebolag: 'Aktiebolag', enskild_firma: 'Enskild firma', ideell_forening: 'Ideell förening' },
   reverse_charge_kind: { eu_goods: 'ruta 20', eu_services: 'ruta 21', non_eu_services: 'ruta 22' },
+  // A counterpart rule's step on the rules ladder (categorization_templates.mode);
+  // 'auto' is an automatkontering BFNAR 2013:2 p. 9.16 asks to see dated. The
+  // attest policy's mode ('any' | 'all') shares the key and none of the values.
+  mode: { proposed: 'Föreslagen', propose: 'Föreslår', auto: 'Bokför själv', paused: 'Pausad' },
 }
 
 const PERIOD_FIELDS: Record<string, string> = {
@@ -622,10 +626,15 @@ const CATEGORIZATION_TEMPLATE_FIELDS: Record<string, string> = {
   line_pattern: 'Radmönster',
   default_dimensions: 'Dimensioner',
   is_active: 'Aktiv',
+  // The rules ladder: 'auto' books matching bank lines without a person
+  // (lib/rules/autopilot.ts), a behandlingsregel whose change is dated here.
+  mode: 'Läge',
   // Why a person paused the rule (migration 20261130150000), beside the pause itself.
   paused_reason: 'Skäl till paus',
   // accounted#130: the rule never books with one click.
   always_review: 'Granskas alltid',
+  // How far from its earlier amounts the rule books on its own (migration 20261229194000).
+  auto_amount_limit: 'Beloppsgräns när regeln bokför själv (%)',
 }
 
 const BOOKING_TEMPLATE_FIELDS: Record<string, string> = {
@@ -639,7 +648,7 @@ const BOOKING_TEMPLATE_FIELDS: Record<string, string> = {
 
 /**
  * An employee's pay basis: the columns audit_employee_pay_basis (migration
- * 20261220180537) writes to audit_log, in its order. A unit test holds this
+ * 20261229034000) writes to audit_log, in its order. A unit test holds this
  * list and the trigger's together.
  */
 export const EMPLOYEE_PAY_FIELDS: Record<string, string> = {
@@ -657,6 +666,8 @@ export const EMPLOYEE_PAY_FIELDS: Record<string, string> = {
   tax_column: 'Skattekolumn',
   is_sidoinkomst: 'Sidoinkomst (30 % skatteavdrag)',
   sports_compensation: 'Idrottsersättning',
+  foreign_social_insurance_from: 'A1-intyg gäller från',
+  foreign_social_insurance_to: 'A1-intyg gäller till',
   jamkning_percentage: 'Jämkning (%)',
   jamkning_valid_from: 'Jämkning gäller från',
   jamkning_valid_to: 'Jämkning gäller till',
@@ -676,7 +687,7 @@ export const EMPLOYEE_PAY_FIELDS: Record<string, string> = {
   regional_support: 'Arbetar i stödområdet (regionalt stöd)',
   rd_deduction: 'Arbetar med forskning eller utveckling (FoU-avdrag)',
   fora_fok_id: 'Fora-kod',
-  fora_fok_start_date: 'Fora-kod gäller från',
+  fora_fok_start_date: 'Forakoden gäller från',
   default_dimensions: 'Dimensioner (standard)',
   is_active: 'Aktiv',
 }
@@ -2041,7 +2052,7 @@ function mailConnectionAuditEvent(row: AuditLogEntry): RawBehandlingshistorikEve
  * status, health, run record) are not audited at all.
  */
 const COLLECTION_CONNECTION_FIELDS: Record<string, string> = {
-  minimum_amount: 'Lägsta belopp att skicka till inkasso',
+  minimum_amount: 'Lägsta belopp för inkasso',
   default_start_step: 'Första steget',
   reminder_fee_terms_since: 'Påminnelseavgift avtalad sedan',
   late_interest_percent: 'Avtalad dröjsmålsränta (procent)',
@@ -2257,9 +2268,14 @@ function guardBypassedEvent(
 
   const details: string[] = [
     `Kontroll: ${meta.check}${invoiceNumber ? ` ${invoiceNumber}` : ''}`,
+    // "Användaren" only for a person's own answer: for an agent the event names who acted.
     state.reason === 'seen'
-      ? 'Orsak: användaren hade sett den betalningen och bokförde en till'
-      : 'Orsak: användaren valde att bokföra ändå (force)',
+      ? row.actor_type && row.actor_type !== 'user'
+        ? 'Orsak: den betalningen hade visats och en till bokfördes'
+        : 'Orsak: användaren hade sett den betalningen och bokförde en till'
+      : row.actor_type && row.actor_type !== 'user'
+        ? 'Orsak: betalningen bokfördes ändå (force)'
+        : 'Orsak: användaren valde att bokföra ändå (force)',
   ]
   const amount = num(state.payment_amount)
   if (amount !== null) {
@@ -4166,7 +4182,7 @@ const ARKIV_ACTOR: RawActor = { type: 'system', user_id: null, actor_label: 'Ark
 
 const FACT_SOURCE_LABELS: Record<string, string> = {
   extraction: 'läst ur dokument',
-  ledger: 'härlett ur bokföringen',
+  ledger: 'hämtat från bokföringen',
   registry: 'från register',
   person: 'angivet av person',
   agent: 'föreslaget av agent, godkänt av person',

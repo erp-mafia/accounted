@@ -1,10 +1,16 @@
 'use client'
 
 import { useRef, useState, type ReactNode } from 'react'
+import { useTranslations } from 'next-intl'
+import { RowFailure } from '@/components/ui/row-failure'
 import { cn } from '@/lib/utils'
 
 interface FileDropzoneProps {
-  /** The dropped or picked file. The caller decides whether it is one it takes. */
+  /**
+   * The dropped or picked file. The caller decides whether it is one it takes.
+   * Of several dropped at once it gets none, and the zone says that it takes
+   * one: to pick the first for the person would lose the rest without a word.
+   */
   onFile: (file: File) => void
   /**
    * Every dropped or picked file, for a step that takes several at once: the
@@ -16,6 +22,13 @@ interface FileDropzoneProps {
    * valid files: it maps extensions to system types, and .sie/.se/.si have none.
    */
   accept?: string
+  /**
+   * The file name endings the step takes, '.csv' and so on, and '' for a file
+   * without one. The picker offers them, and a file with any other is not
+   * handed on: the zone says which it takes. A drop never had the picker's
+   * filter, and the picker's can be switched off.
+   */
+  extensions?: readonly string[]
   disabled?: boolean
   /** The zone's accessible name, e.g. "Välj SIE-fil". */
   label: string
@@ -25,6 +38,12 @@ interface FileDropzoneProps {
   children: ReactNode
 }
 
+/** The ending of a file's name with its dot, in lower case, or '' for a name without one. */
+function extensionOf({ name }: File): string {
+  const dot = name.lastIndexOf('.')
+  return dot < 0 ? '' : name.slice(dot).toLowerCase()
+}
+
 /**
  * The drop zone of an import step: drop a file on it, or click it, or focus
  * it and press Enter or Space, to pick one. The five import steps each wrote
@@ -32,15 +51,25 @@ interface FileDropzoneProps {
  * keyboard could not reach, three opened it through a page-global element id,
  * and every one dropped the drag tint whenever the pointer crossed a child.
  */
-export function FileDropzone({ onFile, onFiles, accept, disabled = false, label, invalid = false, className, children }: FileDropzoneProps) {
+export function FileDropzone({ onFile, onFiles, extensions, accept = extensions?.filter(Boolean).join(','), disabled = false, label, invalid = false, className, children }: FileDropzoneProps) {
+  const t = useTranslations('common')
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
+  // Why the last drop or pick was not taken: too many files, or one of another type.
+  const [refusal, setRefusal] = useState<string | null>(null)
   const open = () => {
     if (!disabled) inputRef.current?.click()
   }
   const take = (list: FileList | null | undefined) => {
     const files = Array.from(list ?? [])
     if (files.length === 0) return
+    const refused = !onFiles && files.length > 1
+      ? t('one_file_at_a_time')
+      : extensions && files.some((file) => !extensions.includes(extensionOf(file)))
+        ? t('file_type_not_taken', { extensions: extensions.filter(Boolean).join(', ') })
+        : null
+    setRefusal(refused)
+    if (refused) return
     if (onFiles) onFiles(files)
     else onFile(files[0])
   }
@@ -57,7 +86,7 @@ export function FileDropzone({ onFile, onFiles, accept, disabled = false, label,
         'rounded-lg border border-dashed transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-offset-2',
         dragging
           ? 'border-foreground/40 bg-secondary/60'
-          : invalid
+          : invalid || refusal
             ? 'bg-destructive/8'
             : 'border-foreground/20 hover:border-foreground/35 hover:bg-secondary/35',
         disabled ? 'pointer-events-none opacity-60' : 'cursor-pointer',
@@ -105,6 +134,7 @@ export function FileDropzone({ onFile, onFiles, accept, disabled = false, label,
         }}
       />
       {children}
+      {refusal && <RowFailure className="mt-2 text-center">{refusal}</RowFailure>}
     </div>
   )
 }

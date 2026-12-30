@@ -130,6 +130,17 @@ export function Fact({
   )
 }
 
+/** What an update replaces, struck, then what it becomes: the reading of the rättelse log on a verifikat. */
+export function ValueChange({ before, after }: { before: ReactNode; after: ReactNode }) {
+  return (
+    <>
+      <del className="text-muted-foreground">{before}</del>
+      {' → '}
+      <ins className="no-underline">{after}</ins>
+    </>
+  )
+}
+
 /** A heading over a group of fields inside one list (an update's "Ändringar"). */
 export function FactGroupLabel({ children }: { children: ReactNode }) {
   const template = useIsTemplate()
@@ -145,7 +156,7 @@ export function factLabelText(label: FactLabel, t: T): string {
   return typeof label === 'string' ? label : t(label.key)
 }
 
-function factValueNode(value: FactValue, t: T): ReactNode {
+export function factValueText(value: FactValue, t: T): string {
   switch (value.kind) {
     case 'money':
       return value.amount === null ? '-' : formatCurrency(value.amount, value.currency)
@@ -176,7 +187,7 @@ export function FactRows({ groups, totalsFrom = 1 }: { groups: FactRow[][]; tota
                 strong={fact.strong}
                 alignEnd={index >= totalsFrom && fact.value.kind === 'money'}
               >
-                {factValueNode(fact.value, t)}
+                {factValueText(fact.value, t)}
               </Fact>
             ))}
           </FactList>

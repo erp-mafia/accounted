@@ -1,7 +1,7 @@
 /**
  * A purchase from a connected mailbox that is not the receiving company's
  * (lib/operations/inbox-whose.ts decides) leaves its Inkorg, as the Inkorg's
- * own "Ta bort ur Inkorgen" done by the system: the document stays in the
+ * own "Ta bort från Inkorgen" done by the system: the document stays in the
  * archive and the item comes back from Senast borttagna, which says why.
  *
  *   - Another of the mailbox owner's companies': first filed in that company's
@@ -24,9 +24,11 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { downloadDocumentObject } from '@/lib/core/documents/storage-key'
 import { deleteInboxItem } from '@/lib/documents/inbox-item-actions'
+import { isInboxOneQuestionEnabled } from '@/lib/env/inbox-one-question-switch'
 import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { createLogger, type Logger } from '@/lib/logger'
-import { placeMailboxDocument, type MailboxPlace } from '@/lib/operations/inbox-whose'
+import { answerInboxDocument } from '@/lib/operations/inbox-question'
+import { placeMailboxDocument } from '@/lib/operations/inbox-whose'
 import type { DecisionCheck } from '@/lib/suggestion-log/checks'
 import type { InboxChannelContext } from '@/types'
 import type { InboxKindHint } from './resend-inbound'
@@ -72,7 +74,7 @@ async function fileThere(
   supabase: SupabaseClient,
   companyId: string,
   item: ItemRow & { document_id: string },
-  place: Extract<MailboxPlace, { kind: 'other_company' }>,
+  place: { companyId: string; ownerUserId: string },
   fileInto: FileIntoCompany,
 ): Promise<void> {
   const doc = await supabase
@@ -107,9 +109,30 @@ async function fileThere(
 }
 
 /**
+ * File `inboxItemId`'s document in another of the mailbox owner's companies,
+ * as the mailbox door would: the one question's answer (lib/operations/
+ * inbox-question.ts) moving it there. Throws when it cannot; the caller then
+ * leaves the item where it is.
+ */
+export async function fileInOtherCompany(
+  supabase: SupabaseClient,
+  companyId: string,
+  inboxItemId: string,
+  target: { companyId: string; ownerUserId: string },
+  fileInto: FileIntoCompany,
+): Promise<void> {
+  const { data, error } = await supabase.from('invoice_inbox_items').select(ITEM_COLUMNS).eq('id', inboxItemId).eq('company_id', companyId).maybeSingle()
+  if (error) throw new Error(error.message)
+  const item = data as ItemRow | null
+  if (!item?.document_id) throw new Error('no document to file')
+  await fileThere(supabase, companyId, { ...item, document_id: item.document_id }, target, fileInto)
+}
+
+/**
  * Place `inboxItemId` where it belongs when it is not the receiving company's:
  * filed in the other company and taken out here, or taken out. Null when it
- * stays here.
+ * stays here. `numberOnly` moves it only on the buyer's organisation number,
+ * asking no model.
  */
 export async function placeMailboxItem(
   supabase: SupabaseClient,
@@ -117,10 +140,11 @@ export async function placeMailboxItem(
   inboxItemId: string,
   fileInto: FileIntoCompany,
   log: Pick<Logger, 'warn' | 'info'> = defaultLog,
+  options: { numberOnly?: boolean } = {},
 ): Promise<MailboxItemPlaced | null> {
   if (!isInflowSorterEnabled(companyId)) return null
   try {
-    const place = await placeMailboxDocument(supabase, companyId, inboxItemId, log)
+    const place = await placeMailboxDocument(supabase, companyId, inboxItemId, log, options)
     if (!place) return null
 
     const { data, error } = await supabase.from('invoice_inbox_items').select(ITEM_COLUMNS).eq('id', inboxItemId).eq('company_id', companyId).maybeSingle()
@@ -150,4 +174,26 @@ export async function placeMailboxItem(
     log.warn('mailbox place: left here', { inboxItemId, reason: err instanceof Error ? err.message : String(err) })
     return null
   }
+}
+
+/**
+ * Where an arriving item goes before anything is proposed for it: the one
+ * question (lib/operations/inbox-question.ts) where its switch is on, which
+ * decides whose it is and whether the company has it already; the whose check
+ * (placeMailboxItem above) elsewhere. `asked` tells the sorter the question
+ * was asked, so it is not asked twice. Never throws.
+ */
+export async function placeOnArrival(
+  supabase: SupabaseClient,
+  companyId: string,
+  inboxItemId: string,
+  fileInto: FileIntoCompany,
+): Promise<{ left: boolean; asked: boolean }> {
+  if (isInboxOneQuestionEnabled(companyId)) {
+    const outcome = await answerInboxDocument(supabase, companyId, inboxItemId, {
+      fileElsewhere: (target) => fileInOtherCompany(supabase, companyId, inboxItemId, target, fileInto),
+    })
+    return { left: outcome !== null, asked: true }
+  }
+  return { left: (await placeMailboxItem(supabase, companyId, inboxItemId, fileInto)) !== null, asked: false }
 }

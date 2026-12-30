@@ -4,10 +4,13 @@ import { validateBody } from '@/lib/api/validate'
 import { DashboardBulkBookSchema } from '@/lib/api/schemas'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { sessionFailureResponse } from '@/lib/operations/session'
+import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
 import { bulkBookTransactions } from '@/lib/transactions/bulk-book'
+import { bulkBookLines } from '@/lib/transactions/bulk-book-lines'
 import { filedPeriodBulkBookWarning } from '@/lib/transactions/filed-vat-bulk-book'
 import { confirmVoucherWarnings, recordVoucherWarningsAcknowledged } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { bulkBookDatedAheadWarning } from '@/lib/transactions/dated-ahead-booking'
+import { personbilVatBulkBookWarning } from '@/lib/transactions/personbil-vat-booking'
 
 /**
  * POST /api/transactions/bulk-book
@@ -25,11 +28,15 @@ import { bulkBookDatedAheadWarning } from '@/lib/transactions/dated-ahead-bookin
  * BULK_BOOK_VAT_PERIOD_FILED with the warning in details.warnings, until the
  * same request comes back with confirm_filed_vat_period
  * (lib/transactions/filed-vat-bulk-book.ts). A new samlingsverifikat dated
- * after today is asked as a typed verifikat is: 409
- * VOUCHER_NEEDS_CONFIRMATION with the warning in details.warnings, until the
- * same request names its code in acknowledged_warnings
- * (lib/transactions/dated-ahead-booking.ts). A booking made past either is
- * recorded on the verifikat, like a typed verifikat booked past a warning.
+ * after today (lib/transactions/dated-ahead-booking.ts), one that deducts
+ * more than half the moms on leasing or hiring a personbil
+ * (lib/transactions/personbil-vat-booking.ts), and one of rows whose underlag
+ * is booked already from another copy of it
+ * (lib/operations/booked-invoice-warning.ts), are asked about as a typed
+ * verifikat is: 409 VOUCHER_NEEDS_CONFIRMATION with the warnings in
+ * details.warnings, until the same request names their codes in
+ * acknowledged_warnings. A booking made past any of them is recorded on the
+ * verifikat, like a typed verifikat booked past a warning.
  */
 export const POST = withRouteContext(
   'transaction.bulk_book',
@@ -51,17 +58,24 @@ export const POST = withRouteContext(
       return errorResponseFromCode('BULK_BOOK_VAT_PERIOD_FILED', log, { requestId, details: { warnings: [filedVat] } })
     }
 
-    // The rows' one date after today, asked on every send like the warning above.
-    const dateGuard = confirmVoucherWarnings([await bulkBookDatedAheadWarning(opCtx, body)], acknowledgedWarnings)
-    if (!dateGuard.ok) {
-      return errorResponseFromCode(dateGuard.code, log, { requestId, details: dateGuard.details })
+    // The rows' one date after today, lines that deduct too much of a
+    // personbil's moms, and an underlag booked already: asked on every send
+    // like the warning above.
+    const [datedAhead, personbil, bookedInvoice] = await Promise.all([
+      bulkBookDatedAheadWarning(opCtx, body),
+      personbilVatBulkBookWarning(opCtx, body),
+      bookedInvoiceWarnings(supabase, companyId!, { transactionIds: body.tx_ids, lines: () => bulkBookLines(opCtx, body) }, log),
+    ])
+    const voucherGuard = confirmVoucherWarnings([datedAhead, personbil, ...bookedInvoice], acknowledgedWarnings)
+    if (!voucherGuard.ok) {
+      return errorResponseFromCode(voucherGuard.code, log, { requestId, details: voucherGuard.details })
     }
 
     const outcome = await bulkBookTransactions(opCtx, body, { via: 'bulk_book_force' })
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
 
-    const confirmed = [...(filedVat ? [filedVat] : []), ...dateGuard.acknowledged]
+    const confirmed = [...(filedVat ? [filedVat] : []), ...voucherGuard.acknowledged]
     if (confirmed.length > 0 && outcome.data.mode === 'create_new') {
       await recordVoucherWarningsAcknowledged({
         companyId: companyId!,
@@ -73,7 +87,8 @@ export const POST = withRouteContext(
       })
     }
 
-    return NextResponse.json({ data: outcome.data })
+    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
+    return NextResponse.json({ data: outcome.data, ...(warnings.length > 0 ? { warnings } : {}) })
   },
   { requireWrite: true },
 )

@@ -273,7 +273,7 @@ describe('advanceAndBookSalaryRun', () => {
 
     const result = await advanceAndBookSalaryRun(supabase as never, ARGS)
 
-    expect(result.ok && result.data.warnings).toEqual([expect.stringMatching(/^Anna Svensson: F-skatt ej verifierad/)])
+    expect(result.ok && result.data.warnings).toEqual([expect.stringMatching(/^Anna Svensson: F-skatten är inte kontrollerad/)])
     expect(findCall('salary_run_employees', 'select')?.[0]).toMatch(/^\*, employee:employees\(.*\bf_skatt_status\b/)
   })
 

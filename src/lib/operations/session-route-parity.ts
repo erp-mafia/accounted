@@ -229,6 +229,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   ),
   'POST /api/settings/logo': gap('P3', 'invoice logo upload'),
   'DELETE /api/settings/logo': gap('P3'),
+  'POST /api/invoice-designs': gap('P3', 'a further invoice look, made where its logo is uploaded and the result seen; the API lists them (GET /invoice-designs)'),
+  'PATCH /api/invoice-designs/:id': gap('P3'),
+  'POST /api/invoice-designs/:id/logo': gap('P3'),
+  'DELETE /api/invoice-designs/:id/logo': gap('P3'),
   'POST /api/settings/invoice-font': gap('P3', 'invoice font upload'),
   'DELETE /api/settings/invoice-font': gap('P3'),
   'POST /api/settings/booking-templates': gap('P3', 'booking templates (konteringsmallar)'),
@@ -422,6 +426,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     'an owner or administrator says a downloaded KU31 or KU20 file was never filed, so the next file sends no borttag for what it carried; the files themselves are downloaded in the app only',
   ),
   'POST /api/bolaget/capital/contributions': covered([`POST ${V}/shareholder-contributions`, 'gnubok_create_shareholder_contribution']),
+  'POST /api/bolaget/capital/contributions/:id/cancel': gap(
+    'P3',
+    'takes one entered as already booked, by mistake, out of the register; it posted nothing',
+  ),
   'POST /api/bolaget/capital/changes': covered([`POST ${V}/capital-changes`, 'gnubok_create_capital_change']),
   'POST /api/bolaget/capital/changes/:id/book': covered([`POST ${V}/capital-changes/:id/book`, 'gnubok_book_capital_change']),
   // Bolaget owner tax: K10 underlag, owner loans, KU20 (lib/operations/bolaget-owner-tax.ts).
@@ -565,7 +573,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/import/suppliers/execute': covered([`POST ${V}/suppliers/bulk-create`, 'gnubok_create_supplier'], 'the tool takes one supplier per call'),
   'POST /api/import/articles/parse': uiOnly(PREVIEW),
   'POST /api/import/articles/match': uiOnly(PREVIEW),
-  'POST /api/import/articles/execute': covered(['gnubok_create_article'], 'one article per call, no bulk'),
+  'POST /api/import/articles/execute': covered(
+    [`POST ${V}/articles/bulk-create`, `POST ${V}/articles/bulk-update`, 'gnubok_create_article'],
+    'the tool takes one article per call',
+  ),
   'POST /api/import/employees/parse': uiOnly(PREVIEW),
   'POST /api/import/employees/execute': covered(
     [`POST ${V}/employees`, 'gnubok_create_employee', `PUT ${V}/employees/opening-balances`],
@@ -597,7 +608,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     '"Skicka aldrig påminnelser" on a customer; joins PATCH /api/v1/customers/:id when reminders leave the dark launch (accounted#104)',
   ),
   'POST /api/articles': covered([`POST ${V}/articles`, 'gnubok_create_article']),
-  'PATCH /api/articles/:id': covered(['gnubok_update_article']),
+  'PATCH /api/articles/:id': covered([`PATCH ${V}/articles/:id`, 'gnubok_update_article']),
   'DELETE /api/articles/:id': gap('P3'),
   'POST /api/sales-orders': covered(['gnubok_create_sales_order']),
   'PATCH /api/sales-orders/:id': gap('P3', 'edit a draft kundorder'),
@@ -739,7 +750,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/attest/:token/decision': uiOnly(ATTEST_LINK),
   'POST /api/attest/lista/:token/decisions': uiOnly(ATTEST_LIST_LINK),
   'POST /api/supplier-invoices/:id/book': covered([`POST ${V}/supplier-invoices/:id/book`, 'gnubok_book_supplier_invoice']),
-  'POST /api/supplier-invoices/:id/mark-paid': covered([`POST ${V}/supplier-invoices/:id/mark-paid`]),
+  'POST /api/supplier-invoices/:id/mark-paid': covered([`POST ${V}/supplier-invoices/:id/mark-paid`, 'gnubok_mark_supplier_invoice_as_paid']),
   'POST /api/supplier-invoices/:id/credit': covered([`POST ${V}/supplier-invoices/:id/credit`, 'gnubok_credit_supplier_invoice']),
   'POST /api/supplier-invoices/:id/uncredit': covered([`POST ${V}/supplier-invoices/:id/uncredit`, 'gnubok_uncredit_supplier_invoice']),
   'POST /api/supplier-invoices/:id/link-to-voucher': covered(['gnubok_link_supplier_invoice_to_voucher']),
@@ -854,6 +865,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/expense-claims/submitters/:id': uiOnly(PRIVILEGE),
   'DELETE /api/expense-claims/submitters/:id': uiOnly(PRIVILEGE),
   'POST /api/expense-claims/payouts': covered([`POST ${V}/expense-claims/payouts`, 'gnubok_record_expense_payout']),
+  'POST /api/expense-claims/payouts/link': covered([`POST ${V}/expense-claims/payouts/link`, 'gnubok_link_expense_payout']),
+  'POST /api/expense-claims/payouts/:id/unlink': gap('P3', 'taking back the link of utlägg to a verifikat, dashboard first; the rule sits in release_expense_payout_links, so a door only stages it'),
   'POST /api/expense-claims/suggest-template': uiOnly(PREVIEW),
   'POST /api/mileage/trips': covered([`POST ${V}/mileage-trips`, 'gnubok_log_mileage_trip']),
   'PATCH /api/mileage/trips/:id': gap('P3'),
@@ -1186,6 +1199,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/skatteverket/disconnect': gap('P3', 'connect is covered by gnubok_connect_skatteverket'),
   'POST /api/extensions/ext/skatteverket/system-connection/verify': uiOnly('Skatteverket system/ombud connection setup via the e-tjänst'),
   'POST /api/extensions/ext/skatteverket/system-connection/deeplink': uiOnly('Skatteverket system/ombud connection setup via the e-tjänst'),
+  'POST /api/extensions/ext/skatteverket/system-connection/deeplink/mail': uiOnly('Skatteverket system/ombud connection setup via the e-tjänst'),
+  'POST /api/extensions/ext/skatteverket/system-connection/deeplink/mail/preview': uiOnly('shows the person the mail before they send it'),
   'DELETE /api/extensions/ext/skatteverket/system-connection': uiOnly('Skatteverket system/ombud connection setup via the e-tjänst'),
   'POST /api/extensions/ext/skatteverket/declaration/validate': covered(['gnubok_vat_declaration_validate']),
   'POST /api/extensions/ext/skatteverket/declaration/draft': covered(['gnubok_vat_declaration_submit'], 'submit saves the draft and locks it for signing in one step'),
@@ -1501,5 +1516,11 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 186 -> 185: cancelling an open payment signing link has its doors.
  * 185 -> 186: Koppla till verifikat on an unbooked supplier invoice, the
  * dialog first; an agent registers a new invoice against the verifikat.
+ * 186 -> 187: taking an aktieägartillskott entered as already booked out of
+ * the register again, the app first.
+ * 187 -> 188: Koppla bort on utlägg linked to a verifikat, the payouts list
+ * first; linking them has its doors.
+ * 188 -> 192: adding, changing and archiving an invoice design and its logo
+ * file, gaps like the standard look's logo; listing them has its doors.
  */
-export const GAP_CEILING = 186
+export const GAP_CEILING = 192

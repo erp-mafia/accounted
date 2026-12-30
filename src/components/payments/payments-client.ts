@@ -17,11 +17,12 @@ import type { DocumentChecks, InvoiceDocumentFacts, InvoiceDocumentSource } from
 import type { PaymentOrderCancelledBy, PaymentOrderSigningFailure } from '@/lib/payments/orders/order-ending'
 // A warning on a payment in to the skattekonto: the shape the route answers with, one definition.
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
-import type { SalaryPaidSign } from '@/lib/payments/orders/salary-looks-paid'
+import type { PaidSign, ShownPaidSign } from '@/lib/payments/orders/looks-paid'
+import type { SkattekontoAmountPaid } from '@/lib/payments/orders/skattekonto-looks-paid'
 import type { PaymentPacksView, ScheduledPacks } from '@/lib/stripe/payment-packs'
 import type { OpenSupplierCredit } from '@/lib/supplier-invoices/open-credits'
 
-export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, SalaryPaidSign, ScheduledPacks, SkattekontoPaymentWarning }
+export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, PaidSign, ShownPaidSign, ScheduledPacks, SkattekontoPaymentWarning }
 
 export interface PayableAccount {
   id: string
@@ -164,7 +165,7 @@ export interface PaymentOrder {
   bank_confirming?: boolean
   /** Unsigned at the bank in a signing nobody is in, its payments not cancelled: Signera igen restarts it (isSignableAgain). Absent from servers before it. */
   sign_again?: boolean
-  /** Unsigned at the bank in a signing that stopped (the bank did not confirm its cancel, or takes no more BankID on it): not on its way, Avbryt lets it go (isKeptInStoppedSigning). Absent from servers before it. */
+  /** Unsigned at the bank in a signing that stopped (the bank did not confirm its cancel, or takes no more BankID on it): not on its way; it goes back to be signed by itself, or Avbryt lets it go (isKeptInStoppedSigning). Absent from servers before it. */
   signing_stopped?: boolean
   /** Refused or closed at the bank with what it was to pay still to pay (endedAtBank). Absent from servers before it. */
   ended_at_bank?: boolean
@@ -178,12 +179,12 @@ export interface PaymentOrder {
    */
   possible_duplicates?: SkattekontoPaymentWarning[]
   /**
-   * A salary payment that can still be signed: why the salary looks paid
-   * already, said on its row and before it is signed
-   * (lib/payments/orders/salary-looks-paid). Absent when nothing speaks for it,
-   * on other payments and from servers before it.
+   * A payment that can still be signed: why the salary, the supplier invoice or
+   * the tax it pays looks paid already, said on its row and before it is signed
+   * (lib/payments/orders/looks-paid). Absent when nothing speaks for it, on
+   * other payments and from servers before it.
    */
-  looks_paid?: SalaryPaidSign[]
+  looks_paid?: PaidSign[]
   /**
    * On one run's payments (salaryRunId): the bank refused or closed it, or
    * holds it unsigned in a signing that stopped, and the salary has not gone
@@ -238,6 +239,8 @@ export interface PreparedPreviewLine {
   alternative_payee: string | null
   /** What the invoice document states, and whether this line pays it. Absent from servers before it. */
   document?: InvoiceDocumentFacts & { checks: DocumentChecks }
+  /** The bank rows the invoice looks paid by already (lib/payments/orders/supplier-looks-paid); empty when none does. Absent from servers before it. */
+  looks_paid?: PaidSign[]
 }
 
 export interface PreparedPreview {
@@ -282,7 +285,7 @@ export interface SigningView {
   failure_code: string | null
   /** Which step the bank is at, when it says. */
   step: SigningStep | null
-  /** The signing is over and the bank is still confirming a payment of it: ask again (with a growing pause). Absent from servers before it. */
+  /** The signing is over and the bank has more to say: it is still confirming a payment of a signed one, or keeps a payment of a stopped one (followsStop). Ask again, with a growing pause. Absent from servers before it. */
   follow_up?: boolean
   /** The bank waits for another signatory (awaiting_second_signer) who signs here with BankID, not in its online bank. Absent from servers before it. */
   second_signature_here?: boolean
@@ -296,8 +299,8 @@ export interface SigningView {
    * (saysAccountHolderSigns); a poll does not repeat it (keepsAccountHolderSigns). Absent everywhere else.
    */
   account_holder_signs?: boolean
-  /** bank_confirming: signed, the bank has not confirmed it yet; nothing is left to sign. Absent from servers before it. */
-  orders: Array<{ id: string; status: string; provider_status: string | null; outcome_unknown: boolean; bank_confirming?: boolean }>
+  /** bank_confirming: signed, the bank has not confirmed it yet; nothing is left to sign. signing_stopped: unsigned, and still kept by the bank after its signing stopped. Absent from servers before them. */
+  orders: Array<{ id: string; status: string; provider_status: string | null; outcome_unknown: boolean; bank_confirming?: boolean; signing_stopped?: boolean }>
 }
 
 /** BankID in our screen (qr, same_device) or on the bank's own page (redirect); a bank that signs only there gets redirect whatever is asked. */
@@ -644,6 +647,8 @@ export interface SkattekontoPaymentPreview {
   payee: { type: 'bankgiro'; label: string; name: string }
   reference: { type: 'ocr'; value: string }
   warnings: SkattekontoPaymentWarning[]
+  /** What a bank row says is paid already: the payment's amount, or another it holds or pays towards. Absent when none is, and from servers before it. */
+  looks_paid?: SkattekontoAmountPaid[]
   /** Always 0 since crm#1485: a same-day order nobody signed is added to (merges_into), never replaced. */
   replaces_drafts: number
   /** The same day's order nobody signed yet that this amount is added to: its amount now and the total after. */

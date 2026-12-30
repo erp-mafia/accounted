@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { vatFilingTaxPeriod } from '../filing-record'
-import { resolveInitialVatPeriodSelection, vatReturnToSignFrom, vatReturnToSignHref } from '../period-selection'
+import { resolveInitialVatPeriodSelection, vatPeriodHref, vatReturnToSignFrom, vatReturnToSignHref } from '../period-selection'
 
 describe('the address of a period whose declaration waits for its signature', () => {
   it.each([
@@ -27,6 +27,20 @@ describe('the address of a period whose declaration waits for its signature', ()
 
   it.each([null, '', '1', '2026-13', '2026-Q5'])('%s names no period', (sign) => {
     expect(vatReturnToSignFrom(sign)).toBeNull()
+  })
+})
+
+describe('the address of the period a deadline names', () => {
+  it.each(['2026-10', '2026-Q3', '2026', '2025/2026'])('%s opens the Moms page on its period', (taxPeriod) => {
+    const address = new URL(vatPeriodHref(taxPeriod), 'https://app.example')
+    expect(address.pathname).toBe('/reports/vat-declaration')
+    expect(vatReturnToSignFrom(address.searchParams.get('tax_period'))).toEqual(vatReturnToSignFrom(taxPeriod))
+    // Not the address of one waiting for its signature, which opens on the step that signs.
+    expect(address.searchParams.get('sign')).toBeNull()
+  })
+
+  it.each([null, '', 'kvartal 3'])('%s leaves the period to the page', (taxPeriod) => {
+    expect(vatPeriodHref(taxPeriod)).toBe('/reports/vat-declaration')
   })
 })
 

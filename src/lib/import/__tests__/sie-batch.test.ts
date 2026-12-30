@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
-  mergeSIEBatchMappings, planSIEBatch, sieBatchIssues, sieBatchNextFileRefusal, sieBatchPreview, sieBatchYearOpenedOff, type SIEBatchFile,
+  mergeSIEBatchMappings, planSIEBatch, sieBatchIssues, sieBatchNextFileRefusal, sieBatchPreview, sieBatchYearNotCompared, sieBatchYearOpenedOff, type SIEBatchFile,
 } from '../sie-batch'
-import type { AccountMapping, ImportPreview } from '../types'
+import { openingBalanceNotComparedNotice } from '../sie-continuity'
+import type { AccountMapping, ImportPreview, SIEVoucherMonths } from '../types'
 
 function mapping(sourceAccount: string, targetAccount: string, partial: Partial<AccountMapping> = {}): AccountMapping {
   return {
@@ -167,6 +168,17 @@ describe('sieBatchPreview', () => {
     expect(merged.chart).toMatchObject({ toCreate: 1, existing: 1 })
   })
 
+  it('counts the vouchers with rows in other months over every file, since one answer goes to all', () => {
+    const months = (voucher: string, counts: Partial<SIEVoucherMonths> = {}): SIEVoucherMonths => ({ vouchers: 2, movable: 2, split: 1, added: 1, kept: 0, outside: 0,
+      keptVouchers: [], examples: [voucher, `${voucher}b`].map((name) => ({ voucher: name, date: '2022-05-31', rowDates: ['2022-06-01'] })), ...counts })
+    const files = [file(2022), file(2023, {}, { voucherMonths: months('T1') }),
+      file(2024, {}, { voucherMonths: months('K1', { vouchers: 3, movable: 0, split: 0, added: 0, kept: 3, outside: 1, keptVouchers: ['K1'] }) })]
+    const shown = sieBatchPreview(files, mergeSIEBatchMappings(files), new Set()).voucherMonths!
+    expect(shown).toMatchObject({ vouchers: 5, movable: 2, split: 1, added: 1, kept: 3, outside: 1, keptVouchers: ['K1'] })
+    expect(shown.examples.map(({ voucher }) => voucher)).toEqual(['T1', 'K1', 'T1b', 'K1b'])
+    expect(sieBatchPreview([file(2022), file(2023)], [], new Set()).voucherMonths).toBeUndefined()
+  })
+
   it('leaves out only the accounts no file uses', () => {
     const ordered = [
       file(2022, {}, { unusedAccounts: [{ number: '3010', name: 'Försäljning' }, { number: '6110', name: 'Kontorsmaterial' }] }),
@@ -327,6 +339,14 @@ describe('sieBatchYearOpenedOff', () => {
   })
 })
 
+describe('sieBatchYearNotCompared', () => {
+  it('stops the run after a year whose opening balance could not be compared with its file\'s', () => {
+    expect(sieBatchYearNotCompared({ notices: [openingBalanceNotComparedNotice().notice] })).toBe(true)
+    expect(sieBatchYearNotCompared({ notices: [] })).toBe(false)
+    expect(sieBatchYearNotCompared({ notices: undefined })).toBe(false)
+  })
+})
+
 describe('sieBatchIssues', () => {
   it('names the file each warning is in', () => {
     const issues = sieBatchIssues([
@@ -340,17 +360,18 @@ describe('sieBatchIssues', () => {
 describe('class 9 over several years', () => {
   const kept = (account: string) => mapping(account, account, { matchType: 'manual', isOverride: true })
   const obs = (account: string) => mapping(account, '2999', { matchType: 'class', confidence: 0.5 })
-  const year = (nets: Record<string, number>) =>
-    ({ start: null, end: null, vouchers: nets, results: {}, closing: {}, opening: [] })
+  const year = (nets: Record<string, number>, opening: string[] = []) =>
+    ({ start: null, end: null, vouchers: nets, opening })
   const targets = (files: SIEBatchFile[]) =>
     Object.fromEntries(mergeSIEBatchMappings(files).filter((m) => m.sourceAccount.startsWith('9')).map((m) => [m.sourceAccount, m.targetAccount]))
 
   it('is kept only when every file can keep it, so no year is booked before one is refused', () => {
     const zero = (y: number) => file(y, { mappings: [kept('9010'), kept('9091')] }, { class9Years: [year({ 9010: 100, 9091: -100 })] })
-    const off = file(2023, { mappings: [obs('9010'), obs('9091')] }, { class9Years: [year({ 9010: 100, 9091: -90 })] })
-    expect(targets([zero(2022), zero(2024)])).toEqual({ 9010: '9010', 9091: '9091' })
+    const off = file(2023, { mappings: [kept('9010'), kept('9091')] }, { class9Years: [year({ 9010: 100, 9091: -90 })] })
+    const opened = file(2023, { mappings: [obs('9010'), obs('9091')] }, { class9Years: [year({ 9010: 100, 9091: -100 }, ['9010'])] })
+    expect(targets([zero(2022), off, zero(2024)])).toEqual({ 9010: '9010', 9091: '9091' })
     // The newest file's own mapping keeps them; the year before cannot.
-    expect(targets([zero(2022), off, zero(2024)])).toEqual({ 9010: '2999', 9091: '2999' })
+    expect(targets([zero(2022), opened, zero(2024)])).toEqual({ 9010: '2999', 9091: '2999' })
   })
 
   it('gives the mapping step every file\'s amounts', () => {

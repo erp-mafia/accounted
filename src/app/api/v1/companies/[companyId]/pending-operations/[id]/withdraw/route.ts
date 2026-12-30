@@ -147,7 +147,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     )
     if (current.error) return v1ErrorResponse(current.error, ctx.log, { requestId: ctx.requestId })
     if (!current.data) return notFound()
-    const view = toPendingOperationView(current.data as unknown as PendingOperationViewRow)
+    const view = toPendingOperationView(current.data as unknown as PendingOperationViewRow, ctx.scopes)
 
     // withdrawn now, or by an earlier call of this key: the same answer.
     if (outcome === 'withdrawn' || outcome === 'already_withdrawn') return ok(view, { requestId: ctx.requestId })

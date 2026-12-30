@@ -214,6 +214,19 @@ describe('v1 reconciliation accounts', () => {
     expect(bad.status).toBe(400)
   })
 
+  it('GET items says when the skattekonto is kept outside the books, and says nothing of it otherwise', async () => {
+    authOk(['reconciliation:read'])
+    const page = { items: [{ item_id: ROW, actions: [] }], count: 1, total_count: 1, has_more: false, older_unmatched_count: 0 }
+    itemsMock.mockResolvedValue({ ...page, outside_books: { fetched_at: '2026-08-20T04:00:00.000Z' } })
+    const outside = await itemsGET(req(`${BASE}/skattekonto/items`), params({ accountKey: 'skattekonto' }))
+    expect(outside.status).toBe(200)
+    expect((await outside.json()).data.outside_books).toEqual({ fetched_at: '2026-08-20T04:00:00.000Z' })
+
+    itemsMock.mockResolvedValue(page)
+    const inBooks = await itemsGET(req(`${BASE}/skattekonto/items`), params({ accountKey: 'skattekonto' }))
+    expect((await inBooks.json()).data).not.toHaveProperty('outside_books')
+  })
+
   it('POST links requires reconciliation:write and an Idempotency-Key, applies, and previews on dry run', async () => {
     authOk(['reconciliation:read'])
     const forbidden = await linksPOST(req(`${BASE}/skattekonto/links`, { method: 'POST', body: { use_proposals: true } }), params({ accountKey: 'skattekonto' }))
@@ -417,6 +430,30 @@ describe('v1 reconciliation accounts', () => {
       unmatchMock.mockRejectedValueOnce(new Error('connection reset'))
       const res = await del()
       expect(res.status).toBe(500)
+    })
+
+    it('a write that timed out is TRANSIENT_ERROR, as a failed read is: the client may send it again', async () => {
+      authOk(['reconciliation:write'])
+      const actual = await vi.importActual<typeof import('@/lib/reconciliation/actions')>('@/lib/reconciliation/actions')
+      unmatchMock.mockImplementationOnce(actual.unmatchLink)
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { role: 'owner' } },
+          idempotency_keys: { data: null },
+          skattekonto_transactions: [
+            { data: { id: ROW, journal_entry_id: ENTRY } },
+            { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+          ],
+        }),
+      )
+      const res = await linkDELETE(
+        req(`${BASE}/skattekonto/links/${ROW}`, { method: 'DELETE' }),
+        params({ accountKey: 'skattekonto', linkId: ROW }),
+      )
+      expect(res.status).toBe(503)
+      const body = (await res.json()) as ErrorBody
+      expect(body.error.code).toBe('TRANSIENT_ERROR')
+      expect(JSON.stringify(body)).not.toContain('statement timeout')
     })
 
     it('POST ignore answers a booked row 409 TX_IGNORE_ALREADY_BOOKED and a bad body 400', async () => {

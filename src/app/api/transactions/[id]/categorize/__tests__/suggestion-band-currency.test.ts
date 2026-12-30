@@ -28,6 +28,10 @@ vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
 vi.mock('@/lib/transactions/dated-ahead-booking', () => ({
   categorizeDatedAheadWarning: async () => null,
 }))
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there) reads the row and its documents: nothing found here, so the
+// stubbed reads stay the booking's own.
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({ bookedInvoiceWarnings: vi.fn(async () => []) }))
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createMockRequest, parseJsonResponse, createMockRouteParams, makeTransaction } from '@/tests/helpers'
 

@@ -703,6 +703,31 @@ describe('generateAgiDeclaration: a filed IU the correction no longer repeats is
     expect(iuBlocks(result.xml)[1]).toContain('<gem:KontantErsattningUlagAG faltkod="011">41000</gem:KontantErsattningUlagAG>')
   })
 
+  it('withdraws the IU filed on a personnummer that was corrected since, and declares the person on the new one', async () => {
+    // Skatteverket, Rätta en arbetsgivardeklaration: a wrong personnummer takes
+    // an uppgift with the same identifiers and only the borttagsmarkering, and
+    // "en helt ny uppgift för rätt betalningsmottagare".
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    const renumbered = { ...EMP2_ROW, employee: { ...EMP2_ROW.employee, personnummer: 'emp3_encrypted' } }
+    enqueueCorrection(enqueueMany, [REGULAR_ROW, renumbered], FILED_ROW)
+
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const blocks = iuBlocks(result.xml)
+    expect(blocks).toHaveLength(3)
+    expect(blocks[1]).toContain('<gem:BetalningsmottagarId faltkod="215">197703031234</gem:BetalningsmottagarId>')
+    expect(blocks[1]).not.toContain('Borttag')
+    expect(blocks[2]).toContain(`<gem:BetalningsmottagarId faltkod="215">${EMP2}</gem:BetalningsmottagarId>`)
+    expect(blocks[2]).toContain('<gem:Specifikationsnummer faltkod="570">2</gem:Specifikationsnummer>')
+    expect(blocks[2]).toContain('<gem:Borttag faltkod="205">1</gem:Borttag>')
+    const update = findCall('agi_declarations', 'update')?.[0] as Record<string, unknown>
+    const snapshot = update.individuppgifter as AGIIndividuppgiftSnapshot[]
+    expect(snapshot[1]).not.toHaveProperty('onFile')
+    expect(snapshot[2]).toMatchObject({ specificationNumber: 2, removed: true, onFile: true })
+  })
+
   it("keeps withdrawing it when the correction regenerates its own unfiled declaration", async () => {
     const first = createQueuedMockSupabase()
     enqueueCorrection(first.enqueueMany, [REGULAR_ROW], FILED_ROW)
@@ -1183,13 +1208,32 @@ describe('generateAgiDeclaration: an avgiftsunderlag override of 0 is declared a
     expect(result.totals.totalAvgifterAmount).toBe(0)
   })
 
-  it('refuses an avgift typed in on idrottsersättning, and says what to do', async () => {
+  it('declares pay an A1 certificate covers in FK131 with its tax, also after the certificate is gone', async () => {
     const result = await generate([
-      { ...REGULAR_ROW, avgifter_basis: 0, avgifter_amount: 0, avgifter_amount_override: 500, avgifter_category: 'sports_compensation' },
+      { ...REGULAR_ROW, avgifter_basis: 0, avgifter_amount: 0, avgifter_rate: 0, avgifter_category: 'foreign_social_insurance' },
+    ])
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const iu = iuBlockFor(result.xml, '199001011234')
+    expect(iu).toContain(`<gem:KontantErsattningEjUlagSA faltkod="131">${REGULAR_ROW.gross_salary}</gem:KontantErsattningEjUlagSA>`)
+    expect(Number(REGULAR_ROW.tax_withheld)).toBeGreaterThan(0)
+    expect(iu).toContain(`<gem:AvdrPrelSkatt faltkod="001">${REGULAR_ROW.tax_withheld}</gem:AvdrPrelSkatt>`)
+    expect(iu).not.toContain('faltkod="011"')
+    expect(result.xml).not.toContain('faltkod="487"')
+    expect(result.totals.totalAvgifterBasis).toBe(0)
+    expect(result.totals.totalAvgifterAmount).toBe(0)
+  })
+
+  it.each([
+    ['sports_compensation', 'ta bort markeringen Idrottsersättning'],
+    ['foreign_social_insurance', 'ändra eller ta bort A1-intyget'],
+  ])('refuses an avgift typed in on %s, and says what to do', async (avgifter_category, wayOut) => {
+    const result = await generate([
+      { ...REGULAR_ROW, avgifter_basis: 0, avgifter_amount: 0, avgifter_amount_override: 500, avgifter_category },
     ])
     expect(result).toMatchObject({ ok: false, code: 'AGI_INCOMPLETE_DATA' })
     if (result.ok) return
-    expect((result.details as { message: string }).message).toContain('ta bort markeringen Idrottsersättning')
+    expect((result.details as { message: string }).message).toContain(wayOut)
   })
 
   it('refuses an underlag of 0 whose avgift is still charged, instead of filing both', async () => {

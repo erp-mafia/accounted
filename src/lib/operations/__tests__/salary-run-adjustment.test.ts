@@ -43,6 +43,7 @@ const accepts = (input: unknown) => op.input.safeParse(input).success
 // The payslip as the dry run read it (preview.as_read).
 const AS_READ = {
   gross_salary: 30000,
+  vacation_accrual: 3600,
   tax_withheld: 7000,
   net_salary: 23000,
   avgifter_amount: 9426,

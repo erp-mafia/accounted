@@ -254,6 +254,27 @@ describe('POST /api/import/opening-balance/correct', () => {
     expect((body.error as unknown as { code: string }).code).toBe('OB_UNBALANCED')
   })
 
+  it('returns 400 for a class 9 account entered by hand, and books nothing', async () => {
+    enqueue({ data: openPeriodWithOB() }) // period
+    enqueue({ data: { bookkeeping_locked_through: null } }) // company lock-date pre-flight
+    enqueue({ count: 0 }) // year-end check
+
+    const res = await POST(makeRequest({
+      fiscal_period_id: PERIOD_ID,
+      lines: [
+        { account_number: '9030', debit_amount: 50000, credit_amount: 0 },
+        { account_number: '2081', debit_amount: 0, credit_amount: 50000 },
+      ],
+      without_file: true,
+    }), { params: Promise.resolve({}) })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('OB_NON_BALANCE_SHEET_ACCOUNT')
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+    expect(mockReverseEntry).not.toHaveBeenCalled()
+  })
+
   it('books a corrected IB, relinks the year to it, then stornoes the old one', async () => {
     enqueue({ data: openPeriodWithOB() }) // period
     enqueue({ data: { bookkeeping_locked_through: null } }) // company lock-date pre-flight

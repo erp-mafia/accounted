@@ -84,7 +84,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
     return <ReportErrorCard message={error} onRetry={refetch} />
   }
 
-  if (!data || data.groups.length === 0) {
+  if (!data || (data.groups.length === 0 && !data.internal_accounting)) {
     return (
       <ReportEmptyState
         title={t('view_no_income_or_expenses')}
@@ -157,12 +157,12 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
               <thead>
                 <tr>
                   <th className={cn(VTH_CLASS, 'w-20')}>{t('months_col_account')}</th>
-                  <th className={VTH_CLASS}>Kontonamn</th>
+                  <th className={VTH_CLASS}>{t('table_account_name')}</th>
                   <th
                     className={cn(VTH_CLASS, 'w-32 text-right tabular-nums')}
-                    title={`${data.period.start} till ${data.period.end}`}
+                    title={t('view_range', { from: data.period.start, to: data.period.end })}
                   >
-                    Innevarande
+                    {t('view_current')}
                   </th>
                   {hasBudget && (
                     <>
@@ -213,7 +213,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
                       <>
                         {group.rows.map(renderRow)}
                         <SumRow
-                          label="Summa"
+                          label={t('table_sum')}
                           current={group.subtotal_current}
                           prior={group.subtotal_prior}
                           budget={group.subtotal_budget}
@@ -248,6 +248,19 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
             <span className="tabular-nums text-sm text-muted-foreground sm:w-32 text-right">
               {hasPrior ? formatCurrency(data.net_result_prior) : '-'}
             </span>
+            {data.internal_accounting && [
+              { label: t('view_internal_accounting'), current: data.internal_accounting.current, prior: data.internal_accounting.prior },
+              { label: t('view_result_with_internal_accounting'), current: data.internal_accounting.result_current, prior: data.internal_accounting.result_prior },
+            ].map((line) => (
+              <React.Fragment key={line.label}>
+                <span className="text-sm">{line.label}</span>
+                <span className="tabular-nums text-sm text-right sm:w-32">{formatCurrency(line.current)}</span>
+                {hasBudget && <span />}
+                <span className="tabular-nums text-sm text-muted-foreground sm:w-32 text-right">
+                  {hasPrior ? formatCurrency(line.prior) : '-'}
+                </span>
+              </React.Fragment>
+            ))}
           </div>
         </CardContent>
       </Card>

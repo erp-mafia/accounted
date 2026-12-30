@@ -105,7 +105,7 @@ const DEFINITIONS: readonly ProfileDefinition[] = [
     id: 'retail',
     version: 1,
     name: 'Retail with a till or webshop',
-    nameSv: 'Handel med kassa eller webbshop',
+    nameSv: 'Handel med kassa eller webbutik',
     packages: { ...ALL_ON, expenses: 'off', payroll: 'off' },
   },
   {

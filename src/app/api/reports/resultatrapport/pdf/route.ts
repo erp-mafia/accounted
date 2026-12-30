@@ -74,7 +74,7 @@ export const GET = withRouteContext('report.resultatrapport.pdf', async (request
   } catch (err) {
     if (err instanceof ReportBudgetError) return errorResponseFromCode(err.code, log, { requestId })
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera resultatrapport' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa resultatrapporten' },
       { status: 500 }
     )
   }

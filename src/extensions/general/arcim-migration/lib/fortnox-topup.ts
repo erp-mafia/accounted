@@ -59,7 +59,6 @@ import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { appendableSIEYears, type SIEAppendYear } from '@/lib/import/sie-append'
 import { loadMappings } from '@/lib/import/sie-import'
 import { parseSIEFile } from '@/lib/import/sie-parser'
-import type { Class9KeepRefusal } from '@/lib/import/sie-class9'
 import { suggestSIEMappings } from '@/lib/import/sie-preview-mappings'
 import { isSIEJobUnresolved, type SIEJob } from '@/lib/import/sie-job-contract'
 import { runSIEWorker } from '@/lib/import/sie-job-worker'
@@ -240,13 +239,7 @@ export function fortnoxTopupErrorVerdict(error: unknown): { stop: boolean; reaso
   // The file or the books refuse the top-up: an append refusal (a changed
   // voucher, an #IB that differs, an unbalanced or unmapped new voucher, a
   // closed period or the lock date), or a file the import does not take.
-  // Class 9 off zero is the one that passes by itself, when the source books
-  // the motkonto (sie-class9.ts).
-  if (error instanceof SIEJobValidationError) {
-    const class9 = error.details?.class_9 as Class9KeepRefusal | undefined
-    if (class9?.reason === 'not_zero') return { stop: false, reason: { ...registryReason(error.code), message: error.message } }
-    return { stop: true, reason: errorReason(error.code, error) }
-  }
+  if (error instanceof SIEJobValidationError) return { stop: true, reason: errorReason(error.code, error) }
   if (error instanceof SIEJobDatabaseError) {
     if (error.code && REFUSING_DATABASE_CODES.has(error.code)) return { stop: true, reason: errorReason(error.code, error) }
     // Another import of the company still going, a lock that was not free.

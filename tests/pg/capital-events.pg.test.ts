@@ -574,6 +574,42 @@ describe('tillskott and capital changes: frozen once booked', () => {
   })
 })
 
+describe('a tillskott that was in the ledger before the register (20261227151500)', () => {
+  const insert = (c: Company, holder: string, over: Record<string, unknown> = {}) => {
+    const row: Record<string, unknown> = { company_id: c.companyId, party_id: holder, kind: 'contribution', promised_on: '2024-03-01', amount: 500, conditional: true, origin: 'ledger', status: 'booked', counter_account: null, ...over }
+    const columns = Object.keys(row)
+    return getPool()
+      .query<{ id: string }>(`INSERT INTO public.shareholder_contributions (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id`, Object.values(row))
+      .then((res) => res.rows[0]!.id)
+  }
+  const cancel = (id: string) => getPool().query(`UPDATE public.shareholder_contributions SET status = 'cancelled' WHERE id = $1`, [id])
+
+  it('names no verifikat and no account, and is never only an attempt; one the register books names its account', async () => {
+    const c = await seedCompany()
+    const holder = await party(c, 'Anna Ek')
+    const entry = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    for (const over of [{ status: 'registered' }, { counter_account: '1930' }, { journal_entry_id: entry }, { origin: 'import' }, { origin: 'register' }]) {
+      await expect(insert(c, holder, over), JSON.stringify(over)).rejects.toMatchObject({ code: '23514' })
+    }
+    await insert(c, holder)
+    await insert(c, holder, { origin: 'register', counter_account: '1930', journal_entry_id: entry })
+  })
+
+  it('keeps its figures and its origin, and is cancelled once no repayment points at it', async () => {
+    const c = await seedCompany()
+    const holder = await party(c, 'Anna Ek')
+    const id = await insert(c, holder)
+    const repayment = await insert(c, holder, { kind: 'repayment', amount: 100, repays_contribution_id: id, decided_on: '2026-09-30', decided_by: 'arsstamma' })
+    await expect(getPool().query(`UPDATE public.shareholder_contributions SET amount = 1 WHERE id = $1`, [id])).rejects.toThrow(/CONTRIBUTION_FROZEN/)
+    await expect(getPool().query(`UPDATE public.shareholder_contributions SET origin = 'register', counter_account = '1930' WHERE id = $1`, [id])).rejects.toThrow(/CONTRIBUTION_FROZEN/)
+    await expect(cancel(id)).rejects.toThrow(/CONTRIBUTION_FROZEN/)
+    await cancel(repayment)
+    await expect(getPool().query(`UPDATE public.shareholder_contributions SET status = 'cancelled', amount = 1 WHERE id = $1`, [id])).rejects.toThrow(/CONTRIBUTION_FROZEN/)
+    await cancel(id)
+    await expect(getPool().query(`UPDATE public.shareholder_contributions SET status = 'booked' WHERE id = $1`, [id])).rejects.toThrow(/CONTRIBUTION_FROZEN/)
+  })
+})
+
 describe('capital_changes: the överkurs split (20261130161200)', () => {
   it('keeps the bunden part within the överkurs, and frozen once the payment is booked', async () => {
     const c = await seedCompany()

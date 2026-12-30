@@ -18,6 +18,7 @@
 
 import { z } from 'zod'
 import type { ZodTypeAny } from 'zod'
+import { acceptedScopes } from '@/lib/auth/scope-catalog'
 import type { V1RequiredScope } from '@/lib/auth/scopes'
 import { PendingOperationView } from '@/lib/pending-operations/view'
 import { MODULES, type ModuleId } from '@/lib/modules/manifest'
@@ -39,8 +40,8 @@ const ResponseAuditSchema = z.object({
 })
 
 /**
- * A non-blocking warning attached to a successful write (see `ResponseWarning`
- * in `lib/api/v1/response.ts`). The write went through; the warning says what
+ * A non-blocking warning attached to a successful answer (see `ResponseWarning`
+ * in `lib/api/v1/response.ts`). The request went through; the warning says what
  * deserves a look, in both languages, with an optional remediation.
  */
 export const ResponseWarningSchema = z.object({
@@ -67,15 +68,15 @@ export const ResponseWarningSchema = z.object({
  * The `meta` block echoed in every v1 response envelope (see
  * `lib/api/v1/response.ts`). List endpoints additionally populate
  * `next_cursor`; it is absent on the final page. Writes may surface an
- * `audit` block and a `warnings` list, and soft-degraded `?expand=` responses
- * a `partial_expansions` list: all optional, so reads and lists omit them.
+ * `audit` block, writes and some reads a `warnings` list, and soft-degraded
+ * `?expand=` responses a `partial_expansions` list: all optional.
  */
 export const ResponseMetaSchema = z.object({
   request_id: z.string(),
   api_version: z.string(),
   next_cursor: z.string().nullable().optional(),
   audit: ResponseAuditSchema.optional(),
-  // Non-blocking warnings about a write that succeeded (e.g. invoices.create
+  // Non-blocking warnings about a request that succeeded (e.g. invoices.create
   // EU_BUSINESS_VAT_NUMBER_NOT_VALIDATED). Absent when there are none.
   warnings: z.array(ResponseWarningSchema).optional(),
   partial_expansions: z.array(z.string()).optional(),
@@ -353,9 +354,11 @@ export interface JsonSchema {
 export function zodToJsonSchema(schema: ZodTypeAny): JsonSchema {
   const out = convertZod(schema)
   // `.describe()` text (Zod 4 keeps it in the global registry and reads it
-  // back through `.description`) documents a field or query parameter.
+  // back through `.description`) documents a field or query parameter. A text
+  // given where a shared schema is used says what the field does there, the
+  // schema's own text what its values mean: both are published, in that order.
   const description = (schema as unknown as { description?: string }).description
-  return description && !out.description ? { ...out, description } : out
+  return description ? { ...out, description: out.description ? `${description} ${out.description}` : description } : out
 }
 
 /**
@@ -394,6 +397,8 @@ function convertZod(schema: ZodTypeAny): JsonSchema {
     case 'boolean':
     case 'ZodBoolean':
       return { type: 'boolean' }
+    case 'null':
+      return { type: 'null' }
     case 'array':
     case 'ZodArray': {
       const inner = (def as { element?: ZodTypeAny; type?: ZodTypeAny }).element
@@ -688,6 +693,10 @@ export function generateOpenApiSpec(serverUrl: string): OpenApiSpec {
       }
     }
 
+    // 'authenticated' is not a scope: such an endpoint carries the global
+    // bearer requirement and no x-required-scope.
+    const scopes = def.scope && def.scope !== 'authenticated' ? acceptedScopes(def.scope) : []
+
     const operationDef: Record<string, unknown> = {
       operationId: def.operation,
       ...(mod ? { tags: [mod.id] } : {}),
@@ -706,9 +715,10 @@ export function generateOpenApiSpec(serverUrl: string): OpenApiSpec {
       ...(def.stageSupported ? { 'x-stage-supported': true } : {}),
       ...(def.previewTokenSupported ? { 'x-preview-token-supported': true } : {}),
       ...(mod ? { 'x-module': mod.id } : {}),
-      // 'authenticated' is not a scope: such an endpoint carries the global
-      // bearer requirement and no x-required-scope.
-      ...(def.scope && def.scope !== 'authenticated' ? { 'x-required-scope': def.scope } : {}),
+      ...(scopes.length > 0 ? { 'x-required-scope': scopes[0] } : {}),
+      // Any one of these opens the endpoint: the required scope, or a broader
+      // one that includes it.
+      ...(scopes.length > 1 ? { 'x-accepted-scopes': scopes } : {}),
       ...(parameters.length > 0 ? { parameters } : {}),
       ...(requestBody ? { requestBody } : {}),
       responses: {

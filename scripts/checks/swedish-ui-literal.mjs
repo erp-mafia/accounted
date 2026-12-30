@@ -71,6 +71,18 @@ const SWEDISH_LETTERS = /[åäöÅÄÖ]/
  */
 const SWEDISH_WORDS = /(?:^|[^\p{L}\p{N}_])(?:och|eller|inte|ej|alla|att|som|ska|ingen|inga|konto|konton|sida|sidan|visar|av|kunde|finns|spara|avbryt)(?=$|[^\p{L}\p{N}_])/iu
 
+/**
+ * Swedish label words without å/ä/ö: the column heads, buttons and amounts
+ * (Belopp, Summa, Debet, Fler alternativ) that slipped past SWEDISH_WORDS
+ * because none of them has a Swedish letter. Several double as identifiers
+ * in code ('betala', 'saldo', 'faktura' as modes or keys), so they count only
+ * in label text: more than one word, or one capitalised word. Left out on
+ * purpose: underlag, verifikat and moms, which the English catalogue uses as
+ * terms. Not after `{`, `-`, `@` or `.`, so an ICU argument ({saldo}), a
+ * hyphenated word (OCR-nummer) or an address (faktura@) is not a hit.
+ */
+const SWEDISH_LABEL_WORDS = /(?:^|[^\p{L}\p{N}_{\-@.])(?:belopp|beskrivning|debet|kredit|summa|totalt|netto|faktura|fakturan|fakturor|fakturadatum|kund|kunden|kunder|kundnr|kontonamn|kontonummer|innevarande|makulerad|obligatorisk|matchad|matchas|avvisad|rensa|avmarkera|markera|fler|alternativ|uppdatera|nummer|transaktion|transaktionen|transaktioner|saldo|valuta|redan|inget|ogiltigt|ogiltig|misslyckades|hittades|saknas|sparat|bifoga|skapa|skicka|betala|dimensioner|rader|nya|nytt|utan|samt|varje|detta|denna|dessa)(?=$|[^\p{L}\p{N}_@])/iu
+
 /** One token with path or identifier punctuation: 'av.', 'mitt_konto', '/konto/1930'. */
 const CODE_TOKEN = /^\S*[./:_#@=\\]\S*$/
 
@@ -78,7 +90,11 @@ const CODE_TOKEN = /^\S*[./:_#@=\\]\S*$/
 export function looksSwedish(text) {
   const trimmed = text.trim()
   if (!/\p{L}{2}/u.test(trimmed) || CODE_TOKEN.test(trimmed)) return false
-  return SWEDISH_LETTERS.test(trimmed) || SWEDISH_WORDS.test(trimmed)
+  if (SWEDISH_LETTERS.test(trimmed) || SWEDISH_WORDS.test(trimmed)) return true
+  // A single token is a label only when it is one capitalised word: 'Belopp',
+  // never 'betala' (a mode) or 'booking-screen-underlag' (a test id).
+  if (!/\s/.test(trimmed) && !/^\p{Lu}\p{Ll}+$/u.test(trimmed)) return false
+  return SWEDISH_LABEL_WORDS.test(trimmed)
 }
 
 function isConsoleArgument(node) {

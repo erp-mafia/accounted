@@ -3,7 +3,7 @@
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { createClient } from '@/lib/supabase/client'
 import { useCompany } from '@/contexts/CompanyContext'
 import {
@@ -32,8 +32,9 @@ import {
   POPOVER_SURFACE_CLASS,
 } from '@/components/ui/popover-surface'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { OtherPaymentQuestion } from './OtherPaymentQuestion'
 import { readOtherPayment, type OtherPayment } from './other-payment'
 import { formatAmount, formatCurrency, formatDate, cn, isValidExchangeRate, chunk } from '@/lib/utils'
@@ -64,8 +65,10 @@ import {
   type PasteSkipReason,
 } from '@/lib/invoices/invoice-number-paste'
 import { beslutFileIsForCompany, readBeslutFile } from '@/lib/invoices/rot-rut-beslut-file'
+import { openAmountAsked } from '@/lib/invoices/amount-due'
 import { loadOpenRotRutPayoutRequests, type OpenRotRutPayoutRequest } from '@/lib/invoices/open-rot-rut-payout-requests'
 import { expectedRotRutPayoutAmount } from '@/lib/invoices/rot-rut-payout-matching'
+import { isFilledInAmount, paysAskedAmounts } from '@/lib/transactions/split-match'
 import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { useAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
@@ -148,7 +151,9 @@ interface MatchAllocationDialogProps {
  * a single code path. The `kind` discriminator drives the underlying API
  * payload at submit time.
  *
- * `remaining` is in the invoice's own `currency` (USD, EUR, etc.).
+ * `remaining` is in the invoice's own `currency` (USD, EUR, etc.). `asked` is
+ * what the invoice asks to be paid of it (openAmountAsked): whole kronor under
+ * öresavrundning, else the same figure.
  * `exchangeRate` is the invoice's SEK-per-foreign-unit at invoicing time:
  * used to compute the default SEK amount for cross-currency rows so the
  * user doesn't have to mental-math the FX (PR #607).
@@ -159,6 +164,7 @@ interface AllocationCandidate {
   label: string
   counterpartyName: string
   remaining: number
+  asked: number
   total: number
   currency: string
   exchangeRate: number | null
@@ -272,6 +278,11 @@ function owedInRowCurrency(candidate: AllocationCandidate, rowCurrency: string):
   return isValidExchangeRate(candidate.exchangeRate) ? sekOfForeign(candidate.remaining, candidate.exchangeRate) : null
 }
 
+/** Whether the bank row is what the picked invoices ask for together (paysAskedAmounts), all in its currency. */
+function rowPaysWhatIsAsked(candidates: AllocationCandidate[], rowAmount: number, rowCurrency: string): boolean {
+  return candidates.every((c) => c.currency === rowCurrency) && paysAskedAmounts(rowAmount, candidates)
+}
+
 /** A pasted invoice as a dialog row: the same shape a click adds. */
 function pasteCandidate(kind: AllocationCandidate['kind'], invoice: PasteLookupInvoice, unknownName: string): AllocationCandidate {
   return {
@@ -280,6 +291,7 @@ function pasteCandidate(kind: AllocationCandidate['kind'], invoice: PasteLookupI
     label: invoice.label,
     counterpartyName: invoice.counterpartyName ?? unknownName,
     remaining: invoice.remaining,
+    asked: invoice.remaining,
     total: invoice.total,
     currency: invoice.currency ?? 'SEK',
     exchangeRate: invoice.exchangeRate,
@@ -298,6 +310,7 @@ export default function MatchAllocationDialog({
   const { toast } = useToast()
   const { company } = useCompany()
   const supabase = useMemo(() => createClient(), [])
+  const locale = useLocale() as ErrorLocale
   const t = useTranslations('tx_match_allocation')
   const tPicker = useTranslations('tx_invoice_picker')
 
@@ -390,6 +403,7 @@ export default function MatchAllocationDialog({
       label: invoiceNumberOf(r) ?? r.id.slice(0, 8),
       counterpartyName: r.customer?.name ?? t('unknown_customer'),
       remaining: Number(r.remaining_amount ?? r.total ?? 0),
+      asked: openAmountAsked(r),
       total: Number(r.total ?? 0),
       currency: r.currency,
       exchangeRate: r.exchange_rate != null ? Number(r.exchange_rate) : null,
@@ -405,6 +419,7 @@ export default function MatchAllocationDialog({
       label: r.supplier_invoice_number ?? `LF-${r.arrival_number}`,
       counterpartyName: r.supplier?.name ?? t('unknown_supplier'),
       remaining: Number(r.remaining_amount ?? r.total ?? 0),
+      asked: Number(r.remaining_amount ?? r.total ?? 0),
       total: Number(r.total ?? 0),
       currency: r.currency,
       exchangeRate: r.exchange_rate != null ? Number(r.exchange_rate) : null,
@@ -616,13 +631,12 @@ export default function MatchAllocationDialog({
   // that it is öresavrundning). Customer: every picked invoice paid in full,
   // less the row and the fees already there. Supplier: the row less the
   // invoices, the fees and the debt rows.
-  const owedTotal = useMemo(
-    () =>
-      sumOre(
-        Object.values(drafts).map((d) => owedInRowCurrency(d.candidate, txCurrency) ?? parseAmount(d.amount)),
-      ),
-    [drafts, txCurrency],
-  )
+  const owedTotal = useMemo(() => {
+    const picked = Object.values(drafts)
+    // Paid as asked, the row leaves no gap: the öre are not a fee or a receivable.
+    if (rowPaysWhatIsAsked(picked.map((d) => d.candidate), txAmountAbs, txCurrency)) return txAmountAbs
+    return sumOre(picked.map((d) => owedInRowCurrency(d.candidate, txCurrency) ?? parseAmount(d.amount)))
+  }, [drafts, txAmountAbs, txCurrency])
   const feeGap =
     kind === 'customer_invoice'
       ? roundOre(owedTotal - feeTotal - txAmountAbs)
@@ -841,13 +855,21 @@ export default function MatchAllocationDialog({
         defaultAmount = 0
       }
 
-      return {
+      const next: Record<string, AllocationDraft> = {
         ...prev,
         [candidate.id]: {
           candidate,
           amount: defaultAmount > 0 ? formatAmountInput(defaultAmount) : '',
         },
       }
+      // The row is what the invoices ask for together: each gets that. An
+      // amount someone typed is theirs, so then every row stays as it is.
+      const untouched = Object.values(prev).every((d) => isFilledInAmount(parseAmount(d.amount), d.candidate))
+      const picked = Object.values(next)
+      if (!hasExtraRows && untouched && rowPaysWhatIsAsked(picked.map((d) => d.candidate), txAmountAbs, txCurrency)) {
+        for (const draft of picked) next[draft.candidate.id] = { ...draft, amount: formatAmountInput(draft.candidate.asked) }
+      }
+      return next
     })
   }
 
@@ -1082,11 +1104,12 @@ export default function MatchAllocationDialog({
         return
       }
 
-      toast({
+      const answer = (await response.json().catch(() => null)) as { warnings?: AnswerWarning[] } | null
+      toast(outcomeToast({
         title: t('success_title'),
         description: t('success_description', { count: allocations.length }),
         variant: 'success',
-      })
+      }, answer?.warnings, locale))
       onSuccess()
       onOpenChange(false)
     } catch (err) {
@@ -1168,7 +1191,7 @@ export default function MatchAllocationDialog({
         .filter(
           (c) =>
             c.currency === txCurrency &&
-            parseAmount(drafts[c.id]?.amount ?? '') < roundOre(c.remaining) - TOLERANCE,
+            parseAmount(drafts[c.id]?.amount ?? '') < roundOre(Math.min(c.remaining, c.asked)) - TOLERANCE,
         )
         .map((c) => c.label)
     : []

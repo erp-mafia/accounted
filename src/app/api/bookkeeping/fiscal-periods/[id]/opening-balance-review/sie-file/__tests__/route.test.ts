@@ -68,7 +68,7 @@ describe('GET the IB stored from the year\'s SIE file', () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ data: {
       import_id: 'import-1', filename: '2019.SE', lines: file.lines, total_debit: 100, total_credit: 100,
-      previous_year_booked: false,
+      previous_year_booked: false, booked_difference: null,
     } })
     expect(readFile).toHaveBeenCalledWith(supabase, 'company-1', id)
     expect(previousBooked).toHaveBeenCalledWith(supabase, 'company-1', '2019-01-01')
@@ -91,8 +91,13 @@ describe('GET the IB stored from the year\'s SIE file', () => {
     year()
     readFile.mockResolvedValue(null)
     expect(await (await get()).json()).toEqual({ data: {
-      import_id: null, filename: null, lines: [], total_debit: 0, total_credit: 0, previous_year_booked: true,
+      import_id: null, filename: null, lines: [], total_debit: 0, total_credit: 0, previous_year_booked: true, booked_difference: null,
     } })
+  })
+  it('names the verifikat that already books a part of the file\'s IB', async () => {
+    year()
+    readFile.mockResolvedValue({ ...file, bookedDifference: { voucher: 'M3', date: '2019-01-01' } })
+    expect((await (await get()).json()).data.booked_difference).toEqual({ voucher: 'M3', date: '2019-01-01' })
   })
 })
 
@@ -169,6 +174,14 @@ describe('POST books the stored IB and signs off the review (crm#1099)', () => {
     expect(supabase.rpc).toHaveBeenCalledWith('acknowledge_sie_opening_balance_review', {
       p_company_id: 'company-1', p_period_id: id, p_actor: 'actor-1', p_review_token: token, p_expected_entry_id: entry,
     })
+  })
+  it('says in the verifikat which one books the rest of the file\'s IB', async () => {
+    openReview()
+    queued.enqueue({ data: null })
+    readFile.mockResolvedValue({ ...file, bookedDifference: { voucher: 'M3', date: '2019-01-01' } })
+    expect((await post()).status).toBe(200)
+    expect(setBalances.mock.calls[0][1]).toEqual({ fiscal_period_id: id, lines: file.lines,
+      description: 'Ingående balanser från SIE-filen 2019.SE, utom det som är bokfört med verifikation M3' })
   })
   it('keeps the booked IB when the sign-off is refused and says so', async () => {
     openReview()

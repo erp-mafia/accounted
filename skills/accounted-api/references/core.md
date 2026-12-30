@@ -485,7 +485,7 @@ Example response `200`:
 **List the company packages with their status and what keeps a switched-off one winding down.**
 `scope:companies:read · risk:low · idempotent`
 
-Every package (Bokföring, Bank, Kundfakturor, Leverantörsfakturor och betalningar, Kvitton och underlag, Utlägg, Lön, Inventarier, Kassa och webbshop) with its availability: on, off, winding_down, not_in_plan or not_in_country. A package switched off while something is still open in it (an unbooked salary run, an unfiled AGI, an unpaid invoice) is winding_down: its pages and tools stay, no new work starts in it (start doors answer PACKAGE_OFF), and open_obligations names what keeps it there. Also the profile the company started from.
+Every package (Bokföring, Bank, Kundfakturor, Leverantörsfakturor och betalningar, Kvitton och underlag, Utlägg, Lön, Inventarier, Kassa och webbutik) with its availability: on, off, winding_down, not_in_plan or not_in_country. A package switched off while something is still open in it (an unbooked salary run, an unfiled AGI, an unpaid invoice) is winding_down: its pages and tools stay, no new work starts in it (start doors answer PACKAGE_OFF), and open_obligations names what keeps it there. Also the profile the company started from.
 
 **Use when:** A call answered PACKAGE_OFF, or before proposing to switch a package on or off.
 **Do not use for:** The module report and resolutions (GET /capabilities).
@@ -1452,6 +1452,7 @@ Response `200`:
     peppol_gln: string | null,
     invoice_qr_mode: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
     invoice_layout: "standard" | "letter" | "centered" | null,
+    invoice_logo_size: "small" | "standard" | "large" | null,
     company_name: string | null,
     address_line1: string | null,
     address_line2: string | null,
@@ -1708,6 +1709,7 @@ Request body:
   invoice_header_text?: string | null,
   invoice_footer_text?: string | null,
   invoice_layout?: "standard" | "letter" | "centered",
+  invoice_logo_size?: "small" | "standard" | "large",
   send_invoice_reminders?: boolean,
   reminder_days_level_1?: number,
   reminder_days_level_2?: number,
@@ -1760,6 +1762,7 @@ Response `200`:
     peppol_gln: string | null,
     invoice_qr_mode: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
     invoice_layout: "standard" | "letter" | "centered" | null,
+    invoice_logo_size: "small" | "standard" | "large" | null,
     company_name: string | null,
     address_line1: string | null,
     address_line2: string | null,
@@ -1961,6 +1964,7 @@ Response `200`:
     peppol_gln: string | null,
     invoice_qr_mode: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
     invoice_layout: "standard" | "letter" | "centered" | null,
+    invoice_logo_size: "small" | "standard" | "large" | null,
     company_name: string | null,
     address_line1: string | null,
     address_line2: string | null,
@@ -2308,7 +2312,7 @@ Patches the settings that decide how the books are kept and declared: VAT regist
 - aktiekapital and antal_aktier are set or cleared together.
 - accounting_method=cash turns defer_invoice_booking off (deferred booking is accrual only).
 - defer_invoice_booking=true: sent customer invoices and registered supplier invoices get no verifikat until they are booked with POST /invoices/{id}/book (or /invoices/bulk-book) and POST /supplier-invoices/{id}/book.
-- accounting_method never changes while an open invoice has no verifikat of its own (409 ACCOUNTING_METHOD_CHANGE_OPEN_INVOICES). Otherwise it changes freely only while the current fiscal year has no posted verifikat; later it is a correction of a wrong setting: send accounting_method_correction_reason (else 409 ACCOUNTING_METHOD_CHANGE_MID_YEAR). The method governs the whole year (BFL 5 kap 2 §); a real move to bokslutsmetoden needs Skatteverket first (ML 7 kap 17 §).
+- accounting_method never changes while an open invoice has no verifikat of its own (409 ACCOUNTING_METHOD_CHANGE_OPEN_INVOICES). From cash to accrual it also waits for what only kontantmetoden can book: the cut-off of an ended year that is still open (409 ACCOUNTING_METHOD_CHANGE_CUTOFF_PENDING) and the payout of a paid ROT/RUT invoice (409 ACCOUNTING_METHOD_CHANGE_ROT_RUT_PENDING). Otherwise it changes freely only while the current fiscal year has no posted verifikat; later it is a correction of a wrong setting: send accounting_method_correction_reason (else 409 ACCOUNTING_METHOD_CHANGE_MID_YEAR). The method governs the whole year (BFL 5 kap 2 §); a real move to bokslutsmetoden needs Skatteverket first (ML 7 kap 17 §).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2376,6 +2380,7 @@ Response `200`:
     peppol_gln: string | null,
     invoice_qr_mode: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
     invoice_layout: "standard" | "letter" | "centered" | null,
+    invoice_logo_size: "small" | "standard" | "large" | null,
     company_name: string | null,
     address_line1: string | null,
     address_line2: string | null,

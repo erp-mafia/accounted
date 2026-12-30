@@ -179,6 +179,7 @@ describe('linkSupplierInvoiceToBookedVoucher', () => {
     ['a booked one', { invoices: [invoice({ registration_journal_entry_id: 'je-other' })] }, 'SI_BOOK_ALREADY_BOOKED'],
     ['a kreditfaktura', { invoices: [invoice({ is_credit_note: true })] }, 'SI_BOOK_NOT_BOOKABLE'],
     ['a självfaktura', { invoices: [invoice({ is_self_billed: true })] }, 'SI_BOOK_NOT_BOOKABLE'],
+    ['one under a VAT registration in another country', { invoices: [invoice({ vat_registration_id: 'reg-nl' })] }, 'SI_BOOK_NOT_BOOKABLE'],
     [
       'one with a periodised row',
       { invoices: [invoice({ items: [{ dimensions: {}, accrual_period_start: '2026-03-01', accrual_period_end: '2027-02-28' }] })] },

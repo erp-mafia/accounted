@@ -63,6 +63,7 @@ describe('gnubok_update_invoice: grön teknik', () => {
     enqueue({ data: draftInvoice() })
     enqueue({ data: CUSTOMER })
     enqueue({ data: [] }) // current rows snapshot
+    enqueue({ data: { vat_registered: true } })
     enqueue({ data: { id: 'op-1' } })
 
     const result = (await tool('gnubok_update_invoice').execute(

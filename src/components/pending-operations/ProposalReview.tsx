@@ -31,6 +31,7 @@ import { SECOND_PRESS_IDLE, SECOND_PRESS_WINDOW_MS, pressSecond, type SecondPres
 import { approvalLine } from '@/lib/pending-operations/approver'
 import { HANDLED_ELSEWHERE_TEXT } from '@/lib/pending-operations/handled-elsewhere'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
+import type { StreakRule } from '@/lib/pending-operations/walk-streak'
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import type { PendingOperation, PendingOperationRejectionCategory } from '@/types'
 import { OperationPreview, useComplianceWarningText } from './OperationPreview'
@@ -986,10 +987,16 @@ export function ReviewWalk({
   queueMarks?: ReadonlyMap<string, string>
   /**
    * The run of approvals without a change the counterparty on screen has
-   * (lib/pending-operations/walk-streak.ts), and the way to its rule once
-   * one was found.
+   * (lib/pending-operations/walk-streak.ts), and its rule once one was
+   * found: a press lets it book on its own where that is offered, else the
+   * way to it.
    */
-  streak?: { name: string; count: number; ruleHref: string | null } | null
+  streak?: {
+    name: string
+    count: number
+    rule: { href: string; state: StreakRule['state'] } | null
+    onLetRuleBook: () => void
+  } | null
 }) {
   const t = useTranslations('pending')
   const tHem = useTranslations('hem')
@@ -1186,15 +1193,22 @@ export function ReviewWalk({
               )}
             >
               {streak && (
-                <p className="min-w-0 flex-1 truncate" data-ph-mask="">
-                  {t('review_streak', { name: streak.name, count: streak.count })}
-                  {streak.ruleHref && (
-                    <>
-                      {' · '}
-                      <Link href={streak.ruleHref} className={QUIET_LINK_CLASS}>
-                        {t('review_streak_rule')}
-                      </Link>
-                    </>
+                // The name gives way before the rule does: on a phone the press stays in view.
+                <p className="flex min-w-0 flex-1 items-baseline gap-x-1" data-ph-mask="">
+                  <span className="min-w-0 truncate">{t('review_streak', { name: streak.name, count: streak.count })}</span>
+                  {streak.rule && (
+                    <span className="shrink-0">
+                      {'· '}
+                      {streak.rule.state === 'offered' ? (
+                        <button type="button" className={QUIET_LINK_CLASS} onClick={streak.onLetRuleBook}>
+                          {t('review_streak_let_rule')}
+                        </button>
+                      ) : (
+                        <Link href={streak.rule.href} className={QUIET_LINK_CLASS}>
+                          {streak.rule.state === 'auto' ? t('review_streak_rule_auto') : t('review_streak_rule')}
+                        </Link>
+                      )}
+                    </span>
                   )}
                 </p>
               )}

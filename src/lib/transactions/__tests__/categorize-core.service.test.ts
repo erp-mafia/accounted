@@ -676,7 +676,7 @@ describe('categorizeTransaction: refusals every door shares', () => {
 
       expect(outcome.ok).toBe(true)
       expect(createTxJE).toHaveBeenCalledTimes(1)
-      const checks = vi.mocked(recordDecisions).mock.calls[0]?.[2][0]?.checks
+      const checks = vi.mocked(recordDecisions).mock.calls[0]?.[1][0]?.checks
       expect(checks).toContainEqual({ id: 'reverse_charge_seller_vat', result: 'warn', detail: 'confirm_foreign_seller_vat' })
     })
 
@@ -1279,7 +1279,7 @@ describe('categorizeTransaction: the reverse-charge box at an agent or API door'
 
 describe('categorizeTransaction: the decision record', () => {
   const pass = (id: string) => ({ id, result: 'pass', detail: null })
-  const recordedChecks = () => vi.mocked(recordDecisions).mock.calls[0]?.[2][0]?.checks
+  const recordedChecks = () => vi.mocked(recordDecisions).mock.calls[0]?.[1][0]?.checks
 
   it('records the guards it ran, in order, and stamps the rules version on the voucher', async () => {
     vi.mocked(snapshotSuggestions).mockResolvedValueOnce({

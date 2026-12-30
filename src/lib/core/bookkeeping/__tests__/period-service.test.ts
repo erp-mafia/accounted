@@ -1,3 +1,4 @@
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { eventBus } from '@/lib/events/bus'
 import { makeFiscalPeriod } from '@/tests/helpers'
@@ -235,7 +236,7 @@ describe('lockPeriod: unbooked transaction guard', () => {
     })
 
     await expect(lockPeriod(client as never, 'company-1', 'user-1', 'fp-1')).rejects.toThrow(
-      /3 banktransaktion\(er\)[\s\S]*3 ej hanterade/,
+      /3 banktransaktion(?:er)? i perioden[\s\S]*3 ej hanterade/,
     )
   })
 
@@ -252,7 +253,7 @@ describe('lockPeriod: unbooked transaction guard', () => {
     })
 
     await expect(lockPeriod(client as never, 'company-1', 'user-1', 'fp-1')).rejects.toThrow(
-      /2 banktransaktion\(er\)[\s\S]*2 markerade som affärshändelse men utan verifikat/,
+      /2 banktransaktion(?:er)? i perioden[\s\S]*2 markerade som affärshändelse men utan verifikat/,
     )
   })
 
@@ -274,7 +275,7 @@ describe('lockPeriod: unbooked transaction guard', () => {
       thrown = e as Error
     }
     const message = thrown?.message ?? ''
-    expect(message).toContain('3 banktransaktion(er)')
+    expect(message).toContain('3 banktransaktioner i perioden')
     expect(message).toContain('2 ej hanterade')
     expect(message).toContain('1 markerade som affärshändelse men utan verifikat')
   })
@@ -339,7 +340,7 @@ describe('lockPeriod: unbooked transaction guard', () => {
     const { client, queries } = makeGuardClient({ open_bank_rows: rows })
 
     await expect(lockPeriod(client as never, 'company-1', 'user-1', 'fp-1')).rejects.toThrow(
-      /1500 banktransaktion\(er\)[\s\S]*1500 markerade som affärshändelse men utan verifikat/,
+      /1500 banktransaktion(?:er)? i perioden[\s\S]*1500 markerade som affärshändelse men utan verifikat/,
     )
     expect(queries.map((q) => q.head)).toEqual([true, true])
   })
@@ -355,7 +356,7 @@ describe('lockPeriod: unbooked transaction guard', () => {
     })
 
     await expect(lockPeriod(client as never, 'company-1', 'user-1', 'fp-1')).rejects.toThrow(
-      /1 banktransaktion\(er\)[\s\S]*1 markerade som affärshändelse men utan verifikat/,
+      /1 banktransaktion(?:er)? i perioden[\s\S]*1 markerade som affärshändelse men utan verifikat/,
     )
     expect(queries).toHaveLength(2)
     for (const read of queries) {
@@ -462,7 +463,7 @@ describe('lockPeriod: unbooked transaction guard', () => {
     // MCP/agent surfaces: inferCode() in lib/errors/get-structured-error.ts.
     expect(getStructuredError(thrown as Error).code).toBe('PERIOD_HAS_UNBOOKED_TRANSACTIONS')
     // Actionable: how many, why, and where to go.
-    expect(message).toContain('2 banktransaktion(er)')
+    expect(message).toContain('2 banktransaktioner i perioden')
     expect(message).toContain('Transaktioner')
   })
 })
@@ -853,7 +854,7 @@ describe('markPeriodClosedExternally', () => {
     const supabase = makeClient()
     await expect(
       markPeriodClosedExternally(supabase as never, 'company-1', 'user-1', 'fp-1')
-    ).rejects.toThrow('Kan inte klarmarkera period')
+    ).rejects.toThrow('Perioden kan inte klarmarkeras')
   })
 })
 
@@ -1433,7 +1434,7 @@ describe('a year whose underlag are still being fetched', () => {
 
   it('names first what the person can do something about: the unbooked bank transactions', async () => {
     results = [{ data: year, error: null }, { ...NO_UNBOOKED, count: 2 }, NO_UNBOOKED]
-    await expect(lockPeriod(makeClient() as never, 'company-1', 'user-1', 'fp-1')).rejects.toThrow('2 banktransaktion(er)')
+    await expect(lockPeriod(makeClient() as never, 'company-1', 'user-1', 'fp-1')).rejects.toThrow('2 banktransaktioner i perioden')
     expect(readUnderlagFetch).not.toHaveBeenCalled()
   })
 
@@ -1567,6 +1568,15 @@ describe('period decisions: the audit_log row', () => {
       new_state: d.newState,
     })
     expect(row.description).toMatch(d.description)
+  })
+
+  it.each(decisions)('$name names the agent that decided, and the person it acted for', async (d) => {
+    await runWithActor({ type: 'mcp_oauth', label: 'Claude (Anthropic)', userId: 'user-1' }, () => d.run(makeClient()))
+    expect(serviceInsert.mock.calls[0][0]).toMatchObject({
+      user_id: 'user-1',
+      actor_type: 'mcp_oauth',
+      actor_label: 'Claude (Anthropic)',
+    })
   })
 
   // The row is written only after the caller's own client has changed the

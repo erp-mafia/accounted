@@ -53,7 +53,7 @@ const mockOwnsFiscalPeriod = ownsFiscalPeriod as ReturnType<typeof vi.fn>
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const FISCAL_PERIOD_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
-const BOTH_SIDES_MESSAGE = 'En verifikationsrad kan inte ha både debet och kredit nollskilda.'
+const BOTH_SIDES_MESSAGE = 'En verifikationsrad kan inte ha belopp i både debet och kredit.'
 
 function makeSupabase() {
   const build = (table: string): unknown => {

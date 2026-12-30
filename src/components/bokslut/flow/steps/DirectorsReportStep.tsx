@@ -39,6 +39,7 @@ import {
   scrollToAnchor,
 } from '../k3-questions'
 import { useNarrativeSave, usePickedAnswers, useSavedField, type SavedField } from '../notes-report-save'
+import { OverviewYearsPanel, useOverviewYearForm } from '../OverviewYearsPanel'
 import { FlowFooter, FlowSection, FlowStepHead, FlowStepIssues, FlowStepQuestions } from '../parts'
 
 const FIELD_NOTE = 'text-xs leading-[18px] text-muted-foreground'
@@ -48,7 +49,8 @@ const FIELD_NOTE = 'text-xs leading-[18px] text-muted-foreground'
  * itself. What the business does and the year's väsentliga händelser save
  * as they are typed (the narrative route the one-page årsredovisning saves
  * through); the rest of the förvaltningsberättelse is shown as it prints:
- * the flerårsöversikt (in kronor or tkr), förändring av eget kapital and the
+ * the flerårsöversikt (in kronor or tkr, with the years that are not in the
+ * books entered by hand), förändring av eget kapital and the
  * resultatdisposition from steg 5. A K3 year asks here what its disclosure
  * questions add to the förvaltningsberättelse (flow/k3-questions.ts), and
  * under förändring av eget kapital the K3 equity questions, all saved as
@@ -58,7 +60,8 @@ const FIELD_NOTE = 'text-xs leading-[18px] text-muted-foreground'
 export function DirectorsReportStep() {
   const t = useTranslations('annualReportFlow.directors_report')
   const tK3 = useTranslations('annualReportFlow.k3_questions')
-  const { report, issues, tried, canWrite, lockedTitle, lockingVersion, goTo } = useAnnualReportFlow()
+  const tYears = useTranslations('annualReportFlow.overview_years')
+  const { report, compliance, issues, tried, canWrite, lockedTitle, lockingVersion, readFailed, goTo } = useAnnualReportFlow()
   const { save, saving } = useNarrativeSave()
   const disclosures = report.disclosures
   const k3 = useK3Answers(disclosures.disclosure_answers)
@@ -74,6 +77,8 @@ export function DirectorsReportStep() {
   // The switch shows the last pick until the report reads it; a refused one shows what is stored.
   const { picked, pick, undo } = usePickedAnswers<'tkr', boolean>()
   const thousands = picked.tkr ?? fb.flerarsoversikt_tkr ?? false
+  const overviewYears = compliance.overview_years ?? null
+  const yearForm = useOverviewYearForm(overviewYears)
   // The events text a suggestion did not fit into: said under the suggestions until the text changes.
   const [noRoomIn, setNoRoomIn] = useState<string | null>(null)
 
@@ -232,7 +237,20 @@ export function DirectorsReportStep() {
         ) : (
           <p className={FIELD_NOTE}>{t('overview.empty')}</p>
         )}
-        <p className={FIELD_NOTE}>{t('overview.note')}</p>
+        <p className={FIELD_NOTE}>{t(fb.flerarsoversikt.some((row) => row.stated) ? 'overview.note_stated' : 'overview.note')}</p>
+        {overviewYears ? (
+          <OverviewYearsPanel
+            state={overviewYears}
+            form={yearForm}
+            k3={isK3}
+            thousands={thousands}
+            canWrite={canWrite}
+            lockedTitle={lockedTitle}
+            registered={lockingVersion?.status === 'registered'}
+            stale={readFailed}
+            onSave={(patch) => save({ flerarsoversikt_years: patch })}
+          />
+        ) : null}
       </FlowSection>
 
       <FlowSection
@@ -324,7 +342,7 @@ export function DirectorsReportStep() {
 
       <FlowFooter
         step="directors_report"
-        disabled={saving || description.dirty || events.dirty || k3Dirty}
+        disabled={saving || description.dirty || events.dirty || k3Dirty || yearForm.editing !== null}
         note={
           showStated && stated.blocked.length > 0
             ? t('equity.previous_blocked')
@@ -332,7 +350,9 @@ export function DirectorsReportStep() {
               ? t('not_saved')
               : saving || description.dirty || events.dirty || k3Dirty
                 ? t('saving')
-                : undefined
+                : yearForm.editing !== null
+                  ? tYears('save_first')
+                  : undefined
         }
       />
     </div>

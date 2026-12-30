@@ -17,7 +17,7 @@ export const SKATTEKONTO_NOT_CONNECTED_MESSAGE =
   'Skattekontot är inte kopplat för bolaget. Koppla Skatteverket under Inställningar (eller gnubok_connect_skatteverket) så finns account_key skattekonto.'
 
 export const SKATTEKONTO_CONNECTION_EXPIRED_MESSAGE =
-  'Skatteverket-anslutningen har gått ut och inga skattekontohändelser har hämtats, så account_key skattekonto finns inte ännu. Be användaren ansluta igen med BankID (gnubok_connect_skatteverket ger länken): skattekontot hämtas direkt vid varje godkännande.'
+  'Anslutningen till Skatteverket har gått ut och inga skattekontohändelser har hämtats, så account_key skattekonto finns inte ännu. Be användaren ansluta igen med BankID (gnubok_connect_skatteverket ger länken): skattekontot hämtas direkt vid varje godkännande.'
 
 export const SKATTEKONTO_NOT_SYNCED_MESSAGE =
   'Skatteverket är kopplat men inga skattekontohändelser har hämtats ännu. account_key skattekonto finns när den första hämtningen är klar.'
@@ -56,6 +56,12 @@ export async function unknownAccountKeyError(
   supabase: SupabaseClient,
   companyId: string,
   accountKey: unknown,
+  /**
+   * The caller lists rows, which it also does for a skattekonto kept outside
+   * the books: its null then means nothing was fetched, so the connection is
+   * explained, never the choice.
+   */
+  options: { listsRows?: boolean } = {},
 ): Promise<Error> {
   // No host enforces `required`: a call without account_key reached here and
   // read back as Unknown account_key "undefined" (15 calls in
@@ -66,7 +72,9 @@ export async function unknownAccountKeyError(
   if (parsed?.kind === 'skattekonto') {
     // The company keeps its skattekonto outside the books: in_books false,
     // nothing to reconcile, book or link (lib/company/skattekonto-in-books.ts).
-    if (!(await readSkattekontoInBooksOrDefault(supabase, companyId))) return skattekontoNotInBooksRefusal()
+    if (!options.listsRows && !(await readSkattekontoInBooksOrDefault(supabase, companyId))) {
+      return skattekontoNotInBooksRefusal()
+    }
     let ombud: boolean
     let token: Awaited<ReturnType<typeof findCompanyTokenUserOrThrow>>
     let unavailable: SkattekontoUnavailableState | null

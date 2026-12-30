@@ -19,6 +19,7 @@
  *     legacy row with an incomplete beslut stays editable in unrelated ways.
  *   - förhöjt skatteavdrag (kronor or percentage, never both): only when the
  *     patch names either key.
+ *   - A1 certificate (both dates or neither): only when the patch names one.
  *   - bank details: only when the patch changes one of them, so legacy
  *     free-text bank data stays editable in unrelated ways.
  *   - sammalöneregeln after a changed employment degree: only when the patch
@@ -31,6 +32,10 @@
 
 import { touchesJamkning, validateJamkning, type JamkningFields } from '@/lib/salary/jamkning-rules'
 import { touchesExtraTax, validateExtraTax, type ExtraTaxFields } from '@/lib/salary/extra-tax'
+import {
+  touchesForeignSocialInsurance,
+  validateForeignSocialInsurance,
+} from '@/lib/salary/foreign-social-insurance'
 import { validateEmployeeBankAccount } from '@/lib/payments/bank-account'
 import { touchesForaMarkup, validateForaMarkup } from '@/lib/salary/fora/markup'
 import { workplaceAnswerIssue, type WorkplaceAnswer } from '@/lib/salary/agi/workplace'
@@ -45,7 +50,7 @@ export interface EmployeeUpdateIssue {
 }
 
 export const MONTHLY_SALARY_REQUIRED = 'Månadslön krävs och måste vara större än 0 för månadslöneform'
-export const HOURLY_RATE_REQUIRED = 'Timlön krävs och måste vara större än 0 för timlöneform'
+export const HOURLY_RATE_REQUIRED = 'Ange en timlön som är större än 0 för den som har timlön'
 export const TAX_TABLE_REQUIRED = 'Skattetabell krävs för A-skatt anställda'
 export const VAXA_START_REQUIRED = 'Startdatum för Växa-stöd måste anges när Växa-stöd är aktiverat'
 export const VACATION_DAYS_MINIMUM =
@@ -114,8 +119,8 @@ export function vacationDaysBelowMinimum(rule: unknown, days: unknown): boolean 
 
 /**
  * Every issue with the row an update would store, in a stable order (salary,
- * tax table, Växa-stöd, jämkning, extra tax, bank, Fora code, sammalöneregeln). Empty
- * when the update may be written.
+ * tax table, Växa-stöd, jämkning, extra tax, A1 certificate, bank, Fora code,
+ * sammalöneregeln). Empty when the update may be written.
  * Keys whose value is undefined count as absent, per the sparse contract.
  */
 export function validateEmployeeUpdate(
@@ -167,6 +172,10 @@ export function validateEmployeeUpdate(
 
   if (touchesExtraTax(sent)) {
     for (const issue of validateExtraTax(merged as ExtraTaxFields)) issues.push(issue)
+  }
+
+  if (touchesForeignSocialInsurance(sent)) {
+    for (const issue of validateForeignSocialInsurance(merged)) issues.push(issue)
   }
 
   if (changes(existing, sent, 'clearing_number') || changes(existing, sent, 'bank_account_number')) {

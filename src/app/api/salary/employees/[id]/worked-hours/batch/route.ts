@@ -10,6 +10,7 @@ import { runOfPayslip } from '@/lib/salary/late-days'
 import { planRegisterUpsert, registerRefusalMessageSv, type RegisterLockFailure } from '@/lib/salary/register-locks'
 import { defaultDayHours } from '@/lib/salary/work-schedule'
 import { assertWorkedDaysEmployee, mapWorkedDaysWriteError } from '@/lib/salary/worked-days'
+import { sentHoursOn, shiftColumns, type WorkedShift } from '@/lib/salary/worked-shifts'
 
 interface BatchConflict {
   date: string
@@ -23,6 +24,7 @@ interface ExistingWorkedDay {
   salary_run_employee_id: string | null
   start_time: string | null
   end_time: string | null
+  shifts: WorkedShift[] | null
 }
 
 /** The register lock's refusal as this route answers it. */
@@ -62,7 +64,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // Dedupe dates so the user can pass an array with accidental duplicates
     // (e.g. shift-clicking over the same date twice).
     const uniqueDates = Array.from(new Set(body.dates))
-    const hours = body.hours ?? defaultDayHours(employee.data.hours_per_week, employee.data.workdays_per_week)
+    const scheduledHours = defaultDayHours(employee.data.hours_per_week, employee.data.workdays_per_week)
 
     // This route keeps its own write algorithm, so it asks the register lock
     // itself: dates a run in review, approved, paid or booked has already
@@ -82,7 +84,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // days and every shift window that made OB-tillägg computable.
     const { data: existingRows, error: existingError } = await supabase
       .from('salary_worked_days')
-      .select('work_date, notes, salary_run_employee_id, start_time, end_time')
+      .select('work_date, notes, salary_run_employee_id, start_time, end_time, shifts')
       .eq('company_id', companyId)
       .eq('employee_id', employeeId)
       .in('work_date', uniqueDates)
@@ -112,13 +114,11 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         { employeeId, salaryRunIds: plan.carriedReaderRunIds },
       )
 
-    // A supplied shift window applies to every date in the batch; an omitted one
-    // leaves each day's stored window alone. Resolved as a pair so a body start
-    // time is never mixed with a stored end time (the schema pairs them too).
-    const bodyShiftWindow =
-      body.start_time != null && body.end_time != null
-        ? { start_time: body.start_time, end_time: body.end_time }
-        : null
+    // Supplied shifts apply to every date in the batch, and an empty list takes
+    // the times away; omitted ones leave each day's stored shifts alone.
+    // Resolved together so a body start time is never mixed with a stored end
+    // time (the schema pairs them too).
+    const bodyTimes = body.shifts || (body.start_time != null && body.end_time != null) ? shiftColumns(body) : null
 
     // One upsert per date on the natural key (employee, work_date), the write
     // upsertWorkedDays (lib/salary/worked-days.ts) makes for v1 and MCP: a
@@ -133,10 +133,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     for (let i = 0; i < uniqueDates.length; i++) {
       const date = uniqueDates[i]
       const existing = existingByDate.get(date)
-      const shiftWindow = bodyShiftWindow ?? {
-        start_time: existing?.start_time ?? null,
-        end_time: existing?.end_time ?? null,
-      }
+      const times = bodyTimes ?? shiftColumns(existing ?? {})
       const { error } = await clearsOpenRuns(
         supabase
           .from('salary_worked_days')
@@ -145,15 +142,17 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
               company_id: companyId,
               employee_id: employeeId,
               work_date: date,
-              // hours is the point of the batch: it always overwrites.
-              hours,
+              // hours is the point of the batch: it always overwrites. With
+              // shifts, the night the clocks change has its own.
+              hours: sentHoursOn(date, { ...body, dates: uniqueDates }) ?? scheduledHours,
               // Everything else: the body wins when it carries a value, otherwise
               // the day keeps what it already had.
               notes: body.notes ?? existing?.notes ?? null,
               salary_run_employee_id:
                 body.salary_run_employee_id ?? existing?.salary_run_employee_id ?? null,
-              start_time: shiftWindow.start_time,
-              end_time: shiftWindow.end_time,
+              start_time: times.start_time,
+              end_time: times.end_time,
+              shifts: times.shifts,
               // The carry the register lock decided: kept for a registered
               // day, the payslip's run for a late one, none otherwise.
               carried_to_run_id: plan.carriedTo.get(date) ?? null,

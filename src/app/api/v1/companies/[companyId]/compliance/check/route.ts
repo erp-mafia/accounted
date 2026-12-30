@@ -26,6 +26,7 @@ import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode } from '@/lib/api/v1/errors'
 import { ownsFiscalPeriod } from '@/lib/api/v1/owns-fiscal-period'
 import { validateYearEndReadiness } from '@/lib/core/bookkeeping/year-end-service'
+import { firstYearStartWarnings } from '@/lib/company/first-year-start'
 import { listVoucherGaps } from '@/lib/core/bookkeeping/voucher-gaps'
 import { computeVatCloseCheck } from '@/lib/reports/vat-close-check'
 import {
@@ -108,7 +109,8 @@ async function runYearEndReadinessCheck(
   for (const err of validation.errors ?? []) {
     findings.push({ severity: 'blocker', code: 'YEAR_END_BLOCKER', message: err })
   }
-  for (const w of validation.warnings ?? []) {
+  const firstYearStart = await firstYearStartWarnings(supabase, companyId, fiscalPeriodId)
+  for (const w of [...(validation.warnings ?? []), ...firstYearStart]) {
     findings.push({ severity: 'warning', code: 'YEAR_END_WARNING', message: w })
   }
   if ((validation.draftCount ?? 0) > 0) {

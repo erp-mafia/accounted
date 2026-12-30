@@ -149,4 +149,19 @@ describe('GET /api/reports/resultatrapport/xlsx', () => {
       ['Resultat', '', 'Beräknat resultat', 379000, 398000],
     ])
   })
+
+  it('ends with class 9 and the result with it when class 9 is not zero', async () => {
+    enqueue({ data: { company_name: 'Test AB' } }) // company_settings
+    enqueue({ data: PERIOD }) // fiscal_periods
+    mockGenerate.mockResolvedValue({ ...REPORT, internal_accounting: { current: -40, prior: 250, result_current: 378960, result_prior: 398250 } })
+
+    const res = await GET(request({ period_id: 'p1' }), noParams)
+    const book = XLSX.read(new Uint8Array(await res.arrayBuffer()), { type: 'array' })
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[book.SheetNames[0]!]!, { header: 1, blankrows: false })
+    expect(rows.slice(-3)).toEqual([
+      ['Resultat', '', 'Beräknat resultat', 379000, 398000],
+      ['Resultat', '', 'Internredovisning (klass 9)', -40, 250],
+      ['Resultat', '', 'Resultat inklusive klass 9', 378960, 398250],
+    ])
+  })
 })

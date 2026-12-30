@@ -18,7 +18,7 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { EmailTextRows, type EmailTextOverride } from '@/components/invoices/editor/EmailTextRows'
-import { useNoMailDomains } from '@/components/invoices/use-no-mail-domains'
+import { NoMailDomainsNotice } from '@/components/invoices/NoMailDomainsNotice'
 import { useCompany, useEmailSending } from '@/contexts/CompanyContext'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { resolveInvoiceEmailRecipients } from '@/lib/invoices/email-recipients'
@@ -101,10 +101,6 @@ export default function SendOrderConfirmationDialog({
     customerBcc: customer?.invoice_email_bcc_addresses,
   })
   const seesBcc = role === 'owner' || role === 'admin'
-  const noMailDomains = useNoMailDomains(
-    [...recipients.to, ...recipients.cc, ...(seesBcc ? recipients.bcc : [])],
-    open,
-  )
 
   async function handleSend() {
     setIsSending(true)
@@ -244,21 +240,7 @@ export default function SendOrderConfirmationDialog({
               )}
             </div>
 
-            {noMailDomains.length > 0 && (
-              <AttnLine
-                action={
-                  customer
-                    ? { label: tSend('recipient_domain_open_customer'), href: `/customers/${customer.id}` }
-                    : undefined
-                }
-              >
-                <span data-ph-mask="">
-                  {noMailDomains.length === 1
-                    ? tSend('recipient_domain_no_mail', { domain: noMailDomains[0] })
-                    : tSend('recipient_domains_no_mail', { domains: noMailDomains.join(', ') })}
-                </span>
-              </AttnLine>
-            )}
+            <NoMailDomainsNotice recipients={recipients} customerId={customer?.id} />
           </div>
         )}
 

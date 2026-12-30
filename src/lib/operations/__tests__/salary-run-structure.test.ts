@@ -668,7 +668,7 @@ describe('salary-runs.correct', () => {
       ok: true,
       dryRun: false,
       originalRunId: RUN_ID,
-      correctionRun: { ...CORRECTION, id: CORRECTION_RUN_ID, company_id: COMPANY_ID, notes: 'Korrigering' },
+      correctionRun: { ...CORRECTION, id: CORRECTION_RUN_ID, company_id: COMPANY_ID, notes: 'Rättelse' },
       reversedEntryIds: ENTRY_IDS,
       stampedAt: '2026-06-02T10:00:00.000Z',
       warnings: ['employee x was not copied to the correction run'],
@@ -763,7 +763,9 @@ describe('salary-runs.correct', () => {
     const error = !outcome.ok ? outcome.error : undefined
     expect(error).toBeInstanceOf(PartialCommitError)
     expect((error as PartialCommitError).postedIds).toEqual({ corrected_salary_run_id: RUN_ID })
-    expect((error as PartialCommitError).message).toContain('statement timeout')
+    // The database's words are the cause, for the log, and not in the sentence.
+    expect((error as PartialCommitError).message).toContain('the correction run was not created: an unexpected error.')
+    expect((error as PartialCommitError).cause).toBe(dbError)
   })
 
   it('hands a failed read of the run to the door as it is', async () => {

@@ -77,7 +77,7 @@ vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
 }))
 
 import { findFiscalPeriod, createDraftEntry, commitEntry, cancelOrphanedEntry } from '@/lib/bookkeeping/engine'
-import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
+import { AccountsNotInChartError, BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { findOpeningBalanceFloor, sumAccountBalance } from '@/lib/bookkeeping/ledger-balance'
 import {
@@ -126,6 +126,12 @@ const SEED_RULES = [
     amount_min: null, amount_max: null, company_type: 'all',
     counter_account: '2518', counter_account_ef: '2013',
     label: 'Preliminär skatt', active: true,
+  },
+  {
+    id: 'sys-10', priority: 20, pattern: 'slutlig skatt',
+    amount_min: null, amount_max: null, company_type: 'all',
+    counter_account: '2512', counter_account_ef: '2013',
+    label: 'Slutlig skatt', active: true,
   },
   {
     id: 'sys-8', priority: 30, pattern: 'kostnadsränta',
@@ -562,6 +568,29 @@ describe('bokforSkattekontoTransactionsBatch', () => {
       error_message: 'Bokföringen är låst',
     })
     expect(result.summary).toEqual({ total: 1, succeeded: 0, failed: 1 })
+  })
+
+  // The dialog shows error_message as it is.
+  it.each([
+    ['an account that is not in the chart', () => new AccountsNotInChartError(['8314']), /8314/],
+    ['a timeout', () => new BookkeepingDatabaseError('commit_entry', 'canceling statement due to statement timeout', '57014'), /kunde inte sparas/],
+    ['an error nobody knows', () => new Error('null value in column "x" of relation "journal_entries" violates not-null constraint'), /fel/],
+  ])('says in Swedish, without the engine\'s or the database\'s words, why a row failed: %s', async (_case, thrown, says) => {
+    for (const step of ['draft', 'commit'] as const) {
+      const { supabase, enqueue } = makeSupabase()
+      const row = makeSkvRow({ transaktionstext: 'Intäktsränta' })
+      enqueue({ data: SEED_RULES })
+      enqueue({ data: { entity_type: 'aktiebolag' } })
+      enqueue({ data: row })
+      enqueue({ data: [{ id: row.id }] })
+      vi.mocked(step === 'draft' ? createDraftEntry : commitEntry).mockRejectedValueOnce(thrown())
+
+      const { results } = await bokforSkattekontoTransactionsBatch(supabase as unknown as SupabaseClient, 'company-1', 'user-1', [row.id])
+
+      expect(results[0]).toMatchObject({ ok: false, error_code: step === 'draft' ? 'UNKNOWN' : 'COMMIT_FAILED' })
+      expect(results[0].error_message).toMatch(says)
+      expect(results[0].error_message).not.toMatch(/Accounts not enabled|Database operation|canceling statement|violates|null value/)
+    }
   })
 
   it('hands each committed verifikat to the bank matcher, so an inbetalning meets its open bank row', async () => {
@@ -2019,6 +2048,48 @@ describe('booking on the company skattekonto account', () => {
       expect.objectContaining({ account_number: '1630', debit_amount: 18852, credit_amount: 0 }),
       expect.objectContaining({ account_number: '2510', debit_amount: 0, credit_amount: 18852 }),
     ])
+  })
+})
+
+// The seed clears 2512; a company whose bokslut books the year's tax on 2510
+// (D 8910 / K 2510) gets the slutlig skatt booked there (tax-event-account.ts).
+describe('slutlig skatt books on the account that holds the year\'s tax', () => {
+  const book = async () => {
+    const { supabase, enqueue } = makeSupabase()
+    const row = makeSkvRow({ transaktionstext: 'Slutlig skatt', belopp_skatteverket: -45000, transaktionsdatum: '2026-03-12' })
+    enqueue({ data: SEED_RULES })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: row })
+    enqueue({
+      data: [
+        {
+          id: 'je-1', voucher_series: 'I', voucher_number: 4, entry_date: '2024-12-31',
+          description: 'Årets skattekostnad', status: 'posted', source_type: 'import',
+          source_id: null, reverses_id: null, correction_of_id: null,
+          lines: [
+            { id: 'l-1', account_number: '8910', debit_amount: 40000, credit_amount: 0 },
+            { id: 'l-2', account_number: '2510', debit_amount: 0, credit_amount: 40000 },
+          ],
+        },
+      ],
+    }) // get_entries_with_account_lines
+    enqueue({ data: [{ id: row.id }] })
+    const result = await bokforSkattekontoTransactionsBatch(supabase as unknown as SupabaseClient, 'company-1', 'user-1', [row.id])
+    return result.results[0]
+  }
+
+  it('debits 2510 when the bokslut booked the tax there', async () => {
+    expect(await book()).toMatchObject({ ok: true })
+    expect(vi.mocked(createDraftEntry).mock.calls[0][3].lines).toEqual([
+      expect.objectContaining({ account_number: '2510', debit_amount: 45000, credit_amount: 0 }),
+      expect.objectContaining({ account_number: '1630', debit_amount: 0, credit_amount: 45000 }),
+    ])
+  })
+
+  it('books nothing when the balance on 2512 cannot be read: the account would be a guess', async () => {
+    vi.mocked(sumAccountBalance).mockResolvedValue(null)
+    expect(await book()).toMatchObject({ ok: false, error_code: 'SKATTEKONTO_LEDGER_READ_FAILED' })
+    expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
   })
 })
 

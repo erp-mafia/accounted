@@ -53,6 +53,23 @@ export function needsSeveralRuns(
 }
 
 /**
+ * The source's fiscal years the books do not hold, oldest first, when the
+ * history is longer than one run may fetch: what a next run is for. A source
+ * that fits in one run has none, since every year could be ticked in it.
+ */
+export function fiscalYearsLeft(
+  sourceYears: readonly SelectableFiscalYear[],
+  max: number | null | undefined,
+  importedYears: readonly number[] = [],
+): number[] {
+  if (!needsSeveralRuns(sourceYears, max)) return []
+  const imported = new Set(importedYears)
+  return [...new Set(sourceYears.map((y) => y.year))]
+    .filter((year) => !imported.has(year))
+    .sort((a, b) => a - b)
+}
+
+/**
  * The years ticked when the picker opens, oldest first. A source that fits in
  * one run keeps the preview's default window (the newest three). A longer
  * history starts from the oldest years the books do not hold yet, at most
@@ -68,10 +85,7 @@ export function defaultFiscalYearSelection(
 ): number[] {
   const defaultWindow = [...new Set(sourceYears.filter((y) => y.inDefaultSelection).map((y) => y.year))].sort((a, b) => a - b)
   if (max == null || !needsSeveralRuns(sourceYears, max)) return defaultWindow
-  const imported = new Set(importedYears)
-  const missing = [...new Set(sourceYears.map((y) => y.year))]
-    .filter((year) => !imported.has(year))
-    .sort((a, b) => a - b)
+  const missing = fiscalYearsLeft(sourceYears, max, importedYears)
   return missing.length > 0 ? missing.slice(0, max) : defaultWindow
 }
 

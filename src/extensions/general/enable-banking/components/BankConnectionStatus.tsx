@@ -546,7 +546,7 @@ export function BankConnectionStatus({
               })}
               {/* A card account that only mirrors the main account is never
                   an account of its own (lib/bank-sync/mirror-card-account.ts)
-                  and can never be switched on. A "Synkas ej" row with a
+                  and can never be switched on. A "Hämtas inte" row with a
                   balance read as something to switch on or remove, and the
                   way to do that could not be found because there is none
                   (crm#1097). One muted line says what it is, in the picker's

@@ -29,6 +29,8 @@ import type { PurchaseCategoryCode } from '@/lib/categories/purchase-categories'
 import { loadCompanyCapabilities } from '@/lib/modules/capabilities'
 import { matchSupplierByIdentity, supplierIdentityFrom } from '@/lib/suppliers/match-supplier'
 import { lookupSupplierInvoiceDuplicates } from '@/lib/supplier-invoices/duplicate-lookup'
+import { buyerNumberAbroad, suggestedPurchaseRegistration } from '@/lib/supplier-invoices/registration-purchase-rules'
+import { fetchVatRegistrations } from '@/lib/vat/vat-registrations'
 import type { SellerRegion } from '@/lib/vat/seller-country'
 import { INBOX_ITEM_DOCUMENT_HOLD, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import type { PairableRow } from '@/lib/inkorg/pairs-read'
@@ -246,6 +248,24 @@ export async function readOneClickInput(
         )
       : false
 
+  // Whether the document is addressed to one of the company's VAT numbers in another country. Asked
+  // only of one with a buyer's number that is not Swedish; a lookup that fails opens the editor.
+  const buyerNumber = buyerNumberAbroad(reading?.buyer?.vatNumber)
+  const boughtUnderNumberAbroad =
+    buyerNumber !== null &&
+    (await hint(
+      log,
+      'the VAT registrations',
+      async () =>
+        suggestedPurchaseRegistration(await fetchVatRegistrations(supabase, companyId), {
+          invoiceDate: isoDate(reading?.invoice?.invoiceDate) ?? bank?.date ?? '',
+          supplierCountry: null,
+          chargesVat: null,
+          buyerVatNumber: buyerNumber,
+        }) !== null,
+      true,
+    ))
+
   // What was bought: the person's answer, else what the item reads as (their choice, the supplier's instruction, the proposal).
   const category =
     answers.purchaseCategory ??
@@ -317,6 +337,7 @@ export async function readOneClickInput(
       counterpartyAccount: counterpart?.account ?? null,
       counterpartyAlwaysReview: counterpart?.alwaysReview ?? false,
       referenceToAcknowledge,
+      ...(boughtUnderNumberAbroad ? { boughtUnderNumberAbroad } : {}),
       directBooking,
       bookingReview: {
         rules: bookingReviewRules,

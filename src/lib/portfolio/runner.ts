@@ -148,13 +148,21 @@ export const FULL_MAX_CHARS = 20_000
 export const SUMMARY_ROW_LIMIT = 5
 
 /**
+ * Objects a summary carries whole. data_status is what says that a report's
+ * figures are preliminary, or that nobody could tell
+ * (lib/reports/data-status.ts): without it every company's figures read as final.
+ */
+const KEPT_OBJECTS: ReadonlySet<string> = new Set(['summary', 'totals', 'period', 'data_status'])
+
+/**
  * Reduce one company's tool result to what a cross-company answer needs.
  *
- * summary mode: keep scalar fields, a `summary` object when the tool has one,
- * and the first SUMMARY_ROW_LIMIT rows of the first array (with the array's
+ * summary mode: keep scalar fields, the KEPT_OBJECTS the tool has, and the
+ * first SUMMARY_ROW_LIMIT rows of the first array (with the array's
  * total length as `<key>_count`). full mode: the result unchanged. Both
  * modes then cap the serialised size and set `truncated` when the cap hits,
  * because a chat host cuts a tool result mid-JSON past roughly 25K tokens.
+ * A trimmed result keeps its data_status whole beside the preview.
  */
 export function summarizeCompanyResult(
   value: unknown,
@@ -177,7 +185,7 @@ export function summarizeCompanyResult(
         continue
       }
       if (entry && typeof entry === 'object') {
-        if (key === 'summary' || key === 'totals' || key === 'period') compact[key] = entry
+        if (KEPT_OBJECTS.has(key)) compact[key] = entry
         continue
       }
       compact[key] = entry
@@ -186,8 +194,13 @@ export function summarizeCompanyResult(
   }
   const serialised = JSON.stringify(data) ?? ''
   if (serialised.length <= cap) return { data, truncated: false }
+  const dataStatus = data && typeof data === 'object' ? (data as Record<string, unknown>).data_status : undefined
   return {
-    data: { preview: serialised.slice(0, cap), note: 'Result trimmed to the per-company budget. Call the tool for this company alone for the full answer.' },
+    data: {
+      preview: serialised.slice(0, cap),
+      note: 'Result trimmed to the per-company budget. Call the tool for this company alone for the full answer.',
+      ...(dataStatus ? { data_status: dataStatus } : {}),
+    },
     truncated: true,
   }
 }

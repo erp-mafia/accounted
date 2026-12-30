@@ -114,7 +114,7 @@ beforeEach(() => {
 
 describe('the legend of the context graph', () => {
   it('names each family in Swedish and in English', () => {
-    expect(CHIP_FAMILIES.map((family) => familyLabel(family, wiki('sv') as unknown as (key: string) => string))).toEqual(['Minne', 'Ur bokföringen', 'Väntar', 'Kunskap'])
+    expect(CHIP_FAMILIES.map((family) => familyLabel(family, wiki('sv') as unknown as (key: string) => string))).toEqual(['Minne', 'Från bokföringen', 'Väntar', 'Kunskap'])
     expect(CHIP_FAMILIES.map((family) => familyLabel(family, wiki('en') as unknown as (key: string) => string))).toEqual(['Memory', 'From the books', 'Waiting', 'Knowledge'])
   })
 
@@ -143,7 +143,7 @@ describe('the legend of the context graph', () => {
   }
 
   it('draws each chip as its dot and its word, with no number', () => {
-    expect(chips('sv').map((chip) => chip.text)).toEqual(['Minne', 'Ur bokföringen', 'Väntar', 'Kunskap'])
+    expect(chips('sv').map((chip) => chip.text)).toEqual(['Minne', 'Från bokföringen', 'Väntar', 'Kunskap'])
     expect(chips('en').map((chip) => chip.text)).toEqual(['Memory', 'From the books', 'Waiting', 'Knowledge'])
     for (const chip of chips('sv')) {
       // One element, the dot, then the word: nothing after it.
@@ -158,7 +158,7 @@ describe('the legend of the context graph', () => {
       atoms: Array.from({ length: GRAPH_CAPS.skills + 5 }, (_, i) => ({ atom_id: `horizontal/area-${i}`, title: `Area ${i}` })),
       memory: Array.from({ length: GRAPH_CAPS.facts + 30 }, (_, i) => ({ fact_id: `f${i}`, kind: 'fact', content: `Fakta nummer ${i}.` })),
     }
-    expect(chips('sv', much).map((chip) => chip.text)).toEqual(['Minne', 'Ur bokföringen', 'Väntar', 'Kunskap'])
+    expect(chips('sv', much).map((chip) => chip.text)).toEqual(['Minne', 'Från bokföringen', 'Väntar', 'Kunskap'])
     expect(chips('en', much).map((chip) => chip.text)).toEqual(['Memory', 'From the books', 'Waiting', 'Knowledge'])
   })
 

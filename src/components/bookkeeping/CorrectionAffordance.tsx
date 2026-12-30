@@ -16,11 +16,14 @@
  * behind a deep-link the customer never reached.
  */
 import { useState } from 'react'
+import dynamic from 'next/dynamic'
 import { useLocale, useTranslations } from 'next-intl'
-import CorrectionEntryDialog from '@/components/bookkeeping/CorrectionEntryDialog'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { JournalEntry } from '@/types'
+
+// Loaded when a correction is opened, not with the invoice or the transactions.
+const CorrectionEntryDialog = dynamic(() => import('@/components/bookkeeping/CorrectionEntryDialog'))
 
 interface Props {
   journalEntryId: string

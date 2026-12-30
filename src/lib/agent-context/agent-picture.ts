@@ -21,6 +21,7 @@ import { packFitsForm, type KnowledgeOption } from '@/lib/agent-skills/knowledge
 import { catalogueKnowledge, chosenKnowledge, isActiveKnowledge } from '@/lib/agent-skills/knowledge-list'
 import { loadProfileKnowledge } from '@/lib/agent-skills/profile-knowledge'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
+import { countGivenFacts } from './remembered-facts'
 import { agentCards, tallyWork, type CardConnection, type StagerRef } from './agent-cards'
 
 const log = createLogger('agent-picture')
@@ -675,13 +676,6 @@ async function loadCounts(supabase: SupabaseClient, companyId: string): Promise<
   return { vouchers, bank_rows: bankRows, documents, customers, suppliers }
 }
 
-/** The facts the briefing sends: active, and not replaced by a later one. */
-async function loadMemoryFacts(supabase: SupabaseClient, companyId: string): Promise<number | null> {
-  return headCount(
-    supabase.from('agent_memory').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('is_active', true).is('superseded_by', null),
-  )
-}
-
 /**
  * The items the company installed, its own rows and its team's: only which
  * item each row points at, which is all the count reads of them. The
@@ -893,7 +887,7 @@ const ACTIVITY_MAX_PAGES = 5
 export async function loadAgentActivity(supabase: SupabaseClient, companyId: string, now: Date = new Date()): Promise<PictureActivity> {
   const [calls, memoryFacts, work] = await Promise.all([
     readToolCalls(supabase, companyId, now),
-    loadMemoryFacts(supabase, companyId),
+    countGivenFacts(supabase, companyId),
     workTodayOrUnknown(supabase, companyId, now),
   ])
   return { ...calls, memory_facts: memoryFacts, work }
@@ -1274,7 +1268,7 @@ export async function loadAgentPicture(
     // Not counted without the door's counters: nothing is said about what waits.
     part('waiting', async () => (ports.waiting ? await ports.waiting() : null)),
     part('counts', () => loadCounts(supabase, companyId)),
-    part('memory', async () => ({ facts: await loadMemoryFacts(supabase, companyId) })),
+    part('memory', async () => ({ facts: await countGivenFacts(supabase, companyId) })),
     part('knowledge', () => loadKnowledge(supabase, companyId)),
     part('checks', async () => ({ checks: await loadChecks(supabase, companyId, ports, now) }), CHECKS_DEADLINE_MS),
     part('agents', () => loadAgents(supabase, companyId, userId, now)),

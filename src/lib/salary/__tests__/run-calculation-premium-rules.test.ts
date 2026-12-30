@@ -159,6 +159,78 @@ describe('runSalaryCalculation with premium rules', () => {
     expect(anna.gross_salary).toBe(40467.52)
   })
 
+  it('pays the shifts and not the break between them, and names the days whose premium rests on a guess', async () => {
+    const tables = seed()
+    const day = (date: string, hours: number, start: string | null, end: string | null) => worked(COMPANY, 'emp-timo', [[date, hours, start, end]])[0]
+    tables.salary_worked_days = [
+      // Saturday 11 April, 27 kr an hour all day: 12-16 and 17-21, eight hours and nothing to ask.
+      {
+        ...day('2026-04-11', 8, '12:00:00', '21:00:00'),
+        shifts: [
+          { start_time: '12:00:00', end_time: '16:00:00' },
+          { start_time: '17:00:00', end_time: '21:00:00' },
+        ],
+      },
+      // Friday to Saturday, eight hours of nine and a half: two of them after midnight are weekend.
+      day('2026-04-10', 8, '16:30:00', '02:00:00'),
+      // Saturday without times.
+      day('2026-04-18', 4, null, null),
+      // Saturday, eight hours of which the times cover four.
+      day('2026-04-25', 8, '08:00:00', '12:00:00'),
+    ]
+    tables.shift_premium_rules = [
+      premiumRule('rule-helg', { name: 'OB helg', day_of_week: [6], start_time: '00:00:00', end_time: '20:00:00', amount_form: 'sek_per_hour', sek_per_hour: '27.00', item_type: 'ob_weekend' }),
+    ]
+    const db = createPayrollFakeDb(tables)
+    const result = await runSalaryCalculation({
+      supabase: db.supabase,
+      companyId: COMPANY,
+      salaryRunId: RUN,
+      log: createLogger('test/run-calculation-premium-rules'),
+      requestId: 'req_premium',
+    })
+    if (!result.ok) throw new Error(result.code)
+
+    const lines = db
+      .rows('salary_line_items')
+      .filter((row) => row.source_premium_rule_id)
+      .sort((a, b) => Number(a.sort_order) - Number(b.sort_order))
+    expect(lines.map((row) => [row.description, row.quantity, row.amount])).toEqual([
+      ['OB helg (2026-04-10, 2 h)', 2, 54],
+      // 12-16 and 17-20: seven hours. The hour between the shifts is not paid.
+      ['OB helg (2026-04-11, 7 h)', 7, 189],
+      ['OB helg (2026-04-18, 4 h)', 4, 108],
+      ['OB helg (2026-04-25, 4 h)', 4, 108],
+    ])
+
+    const premiumWarnings = result.warnings.filter((text) => text.startsWith('OB och övertid'))
+    expect(premiumWarnings).toHaveLength(3)
+    expect(premiumWarnings[0]).toContain('det framgår inte när rasten togs')
+    expect(premiumWarnings[0]).toContain('(2026-04-10)')
+    expect(premiumWarnings[1]).toContain('dagarna har fler timmar än vad tiderna täcker')
+    expect(premiumWarnings[1]).toContain('(2026-04-25)')
+    expect(premiumWarnings[2]).toContain('dagarna saknar tider')
+    expect(premiumWarnings[2]).toContain('(2026-04-18)')
+    expect(result.warnings.join(' ')).not.toContain('2026-04-11')
+    const english = result.warningsEn!.filter((text) => text.startsWith('OB and overtime'))
+    expect(english).toHaveLength(3)
+    expect(english[0]).toContain('nothing says when the break was taken')
+    expect(english[1]).toContain('more hours than their times cover')
+  })
+
+  it('says nothing about breaks in a month where every premium is certain', async () => {
+    const db = createPayrollFakeDb(seed())
+    const result = await runSalaryCalculation({
+      supabase: db.supabase,
+      companyId: COMPANY,
+      salaryRunId: RUN,
+      log: createLogger('test/run-calculation-premium-rules'),
+      requestId: 'req_premium',
+    })
+    if (!result.ok) throw new Error(result.code)
+    expect(result.warnings.filter((text) => text.startsWith('OB och övertid'))).toEqual([])
+  })
+
   it('replaces the derived premium lines on a recalculation instead of adding to them', async () => {
     const db = createPayrollFakeDb(seed())
     const args = {

@@ -1,4 +1,5 @@
 import { IMAGE_MIME_TYPES, OFFICE_MIME_TYPES } from '@/lib/documents/read/types'
+import { declaredDocumentType } from '@/lib/documents/upload-types'
 
 /**
  * Chat intake accepts every document the pipe can read: photos and PDFs as
@@ -14,7 +15,10 @@ import { IMAGE_MIME_TYPES, OFFICE_MIME_TYPES } from '@/lib/documents/read/types'
  */
 export const CHAT_ALLOWED_MIME_TYPES: ReadonlySet<string> = new Set(['application/pdf', ...IMAGE_MIME_TYPES, ...OFFICE_MIME_TYPES, 'text/plain'])
 
-/** Normalize a raw MIME header value to what the allowlist stores. */
-export function normalizeChatMime(mime: string | null | undefined): string {
-  return (mime ?? '').split(';')[0].trim().toLowerCase()
+/**
+ * The type a chat file is called, as the allowlist stores it: the message's
+ * MIME type, or what the file's name says when that names no format.
+ */
+export function chatFileType(file: { mime: string | null | undefined; filename: string | null | undefined }): string {
+  return declaredDocumentType({ name: file.filename, type: file.mime })
 }

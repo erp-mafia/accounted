@@ -52,6 +52,9 @@ import type { BatchRotRutPayout } from '@/lib/invoices/batch-rot-rut-payouts'
  * follow the rows from before with the payout's own lines, the bank row
  * carries them too, and a single invoice with a payout row keeps the
  * "Samlingsinbetalning <date>" header.
+ * Since 20261229155351 those handed lines may be one installment of such an
+ * invoice (cash_paid_before): the preview takes the same lines, so nothing
+ * here changed.
  * When the RPC changes, this file changes with it; the pg-real suites (tests/pg/match-batch-allocate.pg.test.ts,
  * tests/pg/match-batch-preview-parity.pg.test.ts,
  * tests/pg/match-batch-allocate-series-description.pg.test.ts) are the

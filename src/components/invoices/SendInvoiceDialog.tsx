@@ -28,6 +28,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { KonteringLinesEditor } from '@/components/bookkeeping/KonteringLinesEditor'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { proposeSendLines } from '@/lib/bookkeeping/propose-send-lines'
 import { fiscalYearOpenedBy } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -50,7 +51,7 @@ import { InvoicePartiesNotice } from '@/components/invoices/InvoicePartiesNotice
 import { invoicePartiesVerdict } from '@/lib/invoices/invoice-parties'
 import { InvoiceAttachmentsSection } from '@/components/invoices/InvoiceAttachmentsSection'
 import { EmailTextRows, type EmailTextOverride } from '@/components/invoices/editor/EmailTextRows'
-import { useNoMailDomains } from '@/components/invoices/use-no-mail-domains'
+import { NoMailDomainsNotice } from '@/components/invoices/NoMailDomainsNotice'
 import { offersInvoiceAttachments } from '@/lib/invoices/invoice-attachment-limits'
 import { ChevronDownIcon } from '@/components/icons'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -113,10 +114,10 @@ interface SendInvoiceDialogProps {
   createsInvoice?: boolean
   /**
    * The invoice may have changed without being sent (created but not sent, a
-   * series continued, its VAT treatment by the VIES check): the caller reads
-   * it again.
+   * series continued, its VAT treatment by the VIES check, its exchange
+   * rate): the caller reads it again.
    */
-  onInvoiceChanged?: () => void
+  onInvoiceChanged?: () => void | Promise<void>
 }
 
 /** Refusals of a send that leave the invoice issued: it is no longer a draft to send. */
@@ -164,6 +165,7 @@ export default function SendInvoiceDialog({
   const tShell = useTranslations('invoice_editor_shell')
   const tEditor = useTranslations('invoice_editor')
   const tDetail = useTranslations('invoice_detail')
+  const tForm = useTranslations('invoice_editor_form')
   const locale = useLocale() as 'sv' | 'en'
   const isCreditNote = !!invoice.credited_invoice_id
   const isCreditRepair = isCreditNote && invoice.status === 'sent'
@@ -171,6 +173,9 @@ export default function SendInvoiceDialog({
   // must not title it "Skicka faktura" or show a verifikat it will not post.
   const isQuote = invoice.document_type === 'quote'
   const isRealInvoice = !invoice.document_type || invoice.document_type === 'invoice'
+  // The send reads a foreign draft's rate again before it books (refreshDraftRate).
+  const readsRateAtIssue =
+    isRealInvoice && !isCreditNote && invoice.status === 'draft' && !isKronorCurrency(invoice.currency)
 
   const [isSubmitting, setIsSubmitting] = useState(false)
   // A file still uploading to the invoice's attachments holds the send.
@@ -264,8 +269,8 @@ export default function SendInvoiceDialog({
   // A kontantmetod ROT/RUT original whose Skatteverket share is not booked
   // yet: its credit reverses the customer's share alone.
   const [deductionBookedSek, setDeductionBookedSek] = useState<number | null>(null)
-  // A full kreditfaktura mirrors the öresavrundning its original's issue
-  // booked (creditNoteIssueOre), as createCreditNoteJournalEntry books it.
+  // A kreditfaktura that takes all of its original mirrors the öresavrundning
+  // booked for it (creditNoteIssueOre), as createCreditNoteJournalEntry books it.
   const [creditIssueOre, setCreditIssueOre] = useState(0)
   // 3740 switched off in the kontoplan: the issue books the exact total
   // (oreRoundingAccountOff), so the preview shows no rounding row.
@@ -386,6 +391,19 @@ export default function SendInvoiceDialog({
         if (!company?.id) throw new Error(t('no_active_company'))
         if (settingsError) throw new Error(t('company_settings_failed'))
         if (periodsError) throw new Error(t('fiscal_period_failed'))
+
+        // Read here first, so the kronor below are the ones that book. With no
+        // answer they are at the stored rate, as on the page.
+        if (readsRateAtIssue) {
+          const rate = await fetch(`/api/invoices/${invoice.id}/refresh-exchange-rate?draft=true`, {
+            method: 'POST',
+            signal: AbortSignal.timeout(5000),
+          })
+            .then(async (response) => (response.ok ? ((await response.json()).data.exchange_rate as number) : null))
+            .catch(() => null) // The send reads it again itself.
+          if (cancelled) return
+          if (rate !== invoice.exchange_rate) await onInvoiceChanged?.()
+        }
 
         const originalResult = invoice.credited_invoice_id
           ? await supabase
@@ -559,19 +577,6 @@ export default function SendInvoiceDialog({
     : exceedsInvoiceEmailRecipientLimit(resolvedRecipients)
       ? t('recipient_too_many', { count: MAX_INVOICE_EMAIL_RECIPIENTS })
       : null
-  // The domains this send goes to that DNS says take no mail: a mistyped
-  // domain is said before the send, never refused. By hand, the customer's
-  // address is the one the person will have used. Bcc only where it shows.
-  const noMailDomains = useNoMailDomains(
-    mode === 'email'
-      ? [
-          ...resolvedRecipients.to,
-          ...resolvedRecipients.cc,
-          ...(canCustomizeRecipients ? resolvedRecipients.bcc : []),
-        ]
-      : [invoice.customer?.email ?? ''],
-    open,
-  )
 
   // Seed the editable grid from the proposal, and follow the proposal while
   // the user has not edited it (a refreshed company setting can change the
@@ -1205,24 +1210,7 @@ export default function SendInvoiceDialog({
               </div>
             )}
 
-            {/* A recipient domain that takes no mail (DNS): said here, under
-                who gets it; the send still goes. data-ph-mask: the domain
-                is the customer's. */}
-            {noMailDomains.length > 0 && (
-              <AttnLine
-                action={
-                  invoice.customer?.id
-                    ? { label: t('recipient_domain_open_customer'), href: `/customers/${invoice.customer.id}` }
-                    : undefined
-                }
-              >
-                <span data-ph-mask="">
-                  {noMailDomains.length === 1
-                    ? t('recipient_domain_no_mail', { domain: noMailDomains[0] })
-                    : t('recipient_domains_no_mail', { domains: noMailDomains.join(', ') })}
-                </span>
-              </AttnLine>
-            )}
+            <NoMailDomainsNotice recipients={resolvedRecipients} byHand={mode !== 'email'} customerId={invoice.customer?.id} />
 
             {showAttachments && (
               <InvoiceAttachmentsSection
@@ -1311,6 +1299,9 @@ export default function SendInvoiceDialog({
             )}
             {showJournalPreview && booksBeforePayment && (
               <p className="text-[13px] text-muted-foreground">{t('explain_eu_sale_cash')}</p>
+            )}
+            {readsRateAtIssue && !!invoice.exchange_rate && (
+              <p className="text-[13px] text-muted-foreground">{tForm('rate_pending')}</p>
             )}
 
             {/* Extra copies for this send only (owner/admin), behind "Fler

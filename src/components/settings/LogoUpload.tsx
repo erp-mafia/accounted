@@ -12,7 +12,7 @@ import {
   SettingsRow,
 } from '@/components/settings/SettingsRows'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { LOGO_UPLOAD_MAX_BYTES } from '@/lib/invoices/branding-constants'
+import { brandingUploadMaxMb, LOGO_UPLOAD_MAX_MB } from '@/lib/invoices/branding-constants'
 
 const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 const LOGO_ACCEPT = LOGO_TYPES.join(',')
@@ -31,6 +31,7 @@ export function LogoUpload({ logoUrl, onUpdate }: LogoUploadProps) {
   // A logo that could not be used, uploaded or removed says so under the row (RowFailure), never in a toast.
   const [failure, setFailure] = useState<string | null>(null)
   const [preview, setPreview] = useState<string | null>(logoUrl)
+  const maxMb = brandingUploadMaxMb(LOGO_UPLOAD_MAX_MB)
 
 
   function validateAndUpload(file: File) {
@@ -39,8 +40,8 @@ export function LogoUpload({ logoUrl, onUpdate }: LogoUploadProps) {
       setFailure(`${t('logo_disallowed_type_title')}: ${t('logo_disallowed_type_description')}`)
       return
     }
-    if (file.size > LOGO_UPLOAD_MAX_BYTES) {
-      setFailure(t('logo_too_large'))
+    if (file.size > maxMb * 1024 * 1024) {
+      setFailure(t('logo_too_large', { max: maxMb }))
       return
     }
     handleUpload(file)
@@ -95,7 +96,7 @@ export function LogoUpload({ logoUrl, onUpdate }: LogoUploadProps) {
 
   return (
     <SettingsGroup>
-      <SettingsRow label={t('logo_heading')} help={t('logo_help')}>
+      <SettingsRow label={t('logo_heading')} help={t('logo_help', { max: maxMb })}>
         {preview ? (
           <>
             {/* The logo itself is the change control: click it, or drop a new one on it. */}

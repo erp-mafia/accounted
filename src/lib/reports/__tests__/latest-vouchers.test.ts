@@ -151,6 +151,6 @@ describe('formatLatestVouchers', () => {
 
   it('keeps the web label explicit in both supported locales', () => {
     expect(svMessages.reports.latest_posted_vouchers).toBe(LATEST_VOUCHERS_LABEL)
-    expect(enMessages.reports.latest_posted_vouchers).toBe('Latest posted vouchers')
+    expect(enMessages.reports.latest_posted_vouchers).toBe('Latest booked vouchers')
   })
 })

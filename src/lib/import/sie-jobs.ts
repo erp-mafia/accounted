@@ -3,7 +3,7 @@ import { userFacing, userFacingCode } from '@/lib/errors/user-facing'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { AccountMapping, ParsedSIEFile, SIEVoucher } from './types'
+import type { AccountMapping, ParsedSIEFile, SIEVoucher, SIEVoucherMonthsAsBooked } from './types'
 import { calculateFileHash, getEffectiveOpeningBalances, hasOpeningBalanceVoucherCandidate, isBalanceSheetAccount, parseSIEFile, sieCurrencyRefusal } from './sie-parser'
 import { ensureFiscalPeriod } from './sie-import'
 import { NO_MATCHING_FISCAL_YEAR, type SIEAdmissionRefusal } from './sie-admission'
@@ -11,19 +11,23 @@ import { exceedsSIEEntryLimits, SIE_JOB_VERSION, SIE_LIMITS, sieEntryTooLargeSen
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { isAccountNumber } from '@/lib/invariants/account-number'
 import { isBasInternalAccount } from '@/lib/bookkeeping/result-account-ranges'
-import { isZeroOre, sumOre } from '@/lib/money'
-import { isValidBASRange } from './account-mapper'
-import { class9KeepRefusalSentence, class9RefusalOf, class9YearOf, type Class9KeepRefusal } from './sie-class9'
+import { isValidBASRange, mappingsToMap } from './account-mapper'
+import { class9KeepRefusalSentence, class9MovementsOf, class9RefusalOf, class9YearOf, type Class9Movements } from './sie-class9'
 import { onlyUsedSIEMappings } from './sie-preview-mappings'
-import { findSIEAmountsWithoutTarget, sieAmountsWithoutTargetSentence } from './sie-amounts-without-target'
+import { findSIEAmountsWithoutTarget, isLeftOutWithoutTarget, sieAmountsWithoutTargetSentence } from './sie-amounts-without-target'
 import { SIELegacyReviewRequiredError } from './sie-legacy-recovery'
+import { outsideYearRefusal, splitVouchersByMonth, voucherMonthsOf } from './sie-voucher-months'
 import { checkSourceOrgNumber, type SourceOrgNumberCheck } from '@/lib/company/org-number'
 import { isVoucherOnlySIE } from './sie-voucher-only'
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { appSIEArrivalDoor, recordSIEImportArrival, type SIEArchivedOriginal, type SIEArrivalDoor } from './sie-arrival'
 import { findLiveCorrections, liveCorrectionSentence } from './sie-live-corrections'
-import { planSIEAppend, sieAppendMappings, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendRefusal } from './sie-append'
+import { appendBooksByMonth, planSIEAppend, sieAppendMappings, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendRefusal } from './sie-append'
+import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { diagnoseOpeningBalanceContinuity } from './sie-continuity'
+import { sieLockDateRefusal } from './sie-lock-date'
+import { OPENING_DIFFERENCE_NEEDS_OPENING_BALANCE, openingDifferenceRefusal, type ApprovedOpeningDifference } from './sie-opening-difference'
 import { migrationRestartSentence } from './migration-restart'
 import { readMigrationRestart } from './migration-restart-read'
 
@@ -34,6 +38,15 @@ export interface SIEJobOptions {
   importTransactions: boolean
   voucherSeries?: string
   openingBalanceSeries?: string
+  /**
+   * The differences between last year's closing balance and the file's #IB that
+   * the submitter saw and approved: booked when they are still exactly these,
+   * else the import stops before it books anything (sie-opening-difference.ts).
+   */
+  bookOpeningBalanceDifference?: ApprovedOpeningDifference[]
+  /** Book a voucher's rows in the month the file dates them (sie-voucher-months.ts). Left out, an append does as the
+   *  year's last import of the same program did; an import books them on the voucher's date. */
+  splitVouchersByMonth?: boolean
   updateAccountNames?: boolean
   markImportedNoDocRequired?: boolean
   /** Create only the accounts the file uses (#63). The mappings of every
@@ -151,35 +164,17 @@ export function assertSIEReportingAccounts(accounts: Iterable<string>): void {
   if (unsupported.length) {
     throw new SIEJobValidationError(
       `Målkonton ${unsupported.slice(0, 5).join(', ')} stöds inte i balans- och resultatrapporterna. ` +
-      'Mappa konton med belopp till konton 1000-8999 innan importen startas. Oanvända kontodefinitioner kan behållas.',
+      'Koppla konton med belopp till konton 1000-8999 innan importen startas. Konton som inte används kan behållas.',
       'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
       { account_numbers: unsupported },
     )
   }
 }
 
-function class9RefusalError(targets: string[], refusal: Class9KeepRefusal, appending = false): SIEJobValidationError {
-  return new SIEJobValidationError(class9KeepRefusalSentence(targets, refusal, appending), 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
-    { account_numbers: targets, class_9: refusal, ...(appending ? { appending } : {}) })
-}
-
-/**
- * What the job is about to post on class 9 nets to zero. The file was judged
- * at submit; this is the last look, at the prepared entries themselves, since
- * a skipped voucher or the omföringsverifikation changes the sum. Not for an
- * append: it posts the part of the year the books do not hold, and only with
- * them is that part zero.
- */
-export function assertClass9NetsToZero(movements: Iterable<readonly [account: string, amount: number]>): void {
-  const internal = [...movements].filter(([account]) => isBasInternalAccount(account))
-  const net = sumOre(internal.map(([, amount]) => amount))
-  if (!isZeroOre(net)) throw class9RefusalError([...new Set(internal.map(([account]) => account))].sort(), { reason: 'not_zero', net })
-}
-
 /**
  * Format validation admits chart-only definitions; financial use needs a
  * reportable target. `wholeYear: false` for one group of the year's vouchers,
- * whose class 9 lines need not net to zero on their own.
+ * which says nothing about the year's class 9.
  */
 export function validateSIEReportingMappings(parsed: ParsedSIEFile, accountMap: ReadonlyMap<string, string>,
   selection: Pick<SIEJobOptions, 'importTransactions' | 'importOpeningBalances' | 'onExistingPeriod'>, { wholeYear = true } = {},
@@ -203,14 +198,18 @@ export function validateSIEReportingMappings(parsed: ParsedSIEFile, accountMap: 
     .map(account => [account, accountMap.get(account)] as const)
     .filter(([account, target]) => target && !(isBasInternalAccount(account) && isBasInternalAccount(target)))
     .map(([, target]) => target!))
-  const year = wholeYear && class9YearOf(parsed)
+  // An append books class 9 where the year has it (class9AsTheYear).
+  const year = wholeYear && selection.onExistingPeriod !== 'append' && class9YearOf(parsed)
   if (!year) return
   const refused = class9RefusalOf([...accountMap].map(([sourceAccount, targetAccount]) => ({ sourceAccount, targetAccount })), [{
     ...year,
     vouchers: selection.importTransactions ? year.vouchers : {},
     opening: selection.importOpeningBalances ? year.opening : [],
   }])
-  if (refused) throw class9RefusalError(refused.targets, refused.refusal, selection.onExistingPeriod === 'append')
+  if (refused) {
+    throw new SIEJobValidationError(class9KeepRefusalSentence(refused.targets, refused.refusal), 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
+      { account_numbers: refused.targets, class_9: refused.refusal })
+  }
 }
 
 /**
@@ -261,7 +260,7 @@ const JOB_REFUSALS: Record<string,string> = {
 const PREFIXED_REFUSALS = ['SIE_IMPORT_PERIOD_LOCKED','SIE_IMPORT_PERIOD_HAS_OPENING_BALANCE'] as const
 
 const CHANGED_RETRY_RAISE = 'SIE retry has different mapping or options'
-const CHANGED_RETRY_SENTENCE = 'Den här filen har redan en import för räkenskapsåret, med en annan kontomappning eller andra ' +
+const CHANGED_RETRY_SENTENCE = 'Den här filen har redan en import för räkenskapsåret, med en annan kontokoppling eller andra ' +
   'inställningar än de du valde nu. Ska filen läsas in med de nya valen: öppna importhistoriken och ångra den tidigare importen först.'
 
 export function jobDatabaseError(error:{code?:string;message:string}):SIEJobDatabaseError {
@@ -420,7 +419,12 @@ export function validateSIEAccountingAmounts(parsed: ParsedSIEFile, accountMap: 
   }
 }
 
-export function validateSIEJobInput(content: string, parsed: ParsedSIEFile, mappings: AccountMapping[], options: SIEJobOptions): void {
+/** `file` as it was read, not split by month: what is checked of a voucher's parts is split here. */
+export function validateSIEJobInput(content: string, file: ParsedSIEFile, mappings: AccountMapping[], options: SIEJobOptions): void {
+  const targets = new Map(mappings.filter(m => isAccountNumber(m.targetAccount)).map(m => [m.sourceAccount, m.targetAccount]))
+  const mapped = new Set(targets.keys())
+  const parsed = options.splitVouchersByMonth ? splitVouchersByMonth(file, targets) : file
+  const append = options.onExistingPeriod === 'append'
   if (!content || Buffer.byteLength(content, 'utf8') > SIE_LIMITS.fileBytes) {
     throw new SIEJobValidationError('SIE-filen måste vara högst 50 MB och får inte vara tom.')
   }
@@ -441,9 +445,12 @@ export function validateSIEJobInput(content: string, parsed: ParsedSIEFile, mapp
   }
   if (!parsed.stats.fiscalYearStart || !parsed.stats.fiscalYearEnd) throw new SIEJobValidationError('SIE-filen saknar räkenskapsår.')
   if (!options.importOpeningBalances && !options.importTransactions) throw new SIEJobValidationError('Välj vad som ska importeras.')
-  const mapped = new Set(mappings.filter(m => isAccountNumber(m.targetAccount)).map(m => m.sourceAccount))
+  if (options.bookOpeningBalanceDifference && !options.importOpeningBalances) {
+    throw new SIEJobValidationError(OPENING_DIFFERENCE_NEEDS_OPENING_BALANCE)
+  }
   const required = new Set<string>()
-  if (options.importTransactions) for (const voucher of parsed.vouchers) {
+  // An append stores the vouchers whole, and splits the ones it adds (sie-job-preparation.ts): their size is checked so.
+  if (options.importTransactions) for (const voucher of (append ? file : parsed).vouchers) {
     // A voucher without lines (#BTRANS only, or an empty block) is skipped at
     // preparation as empty and never posted, so neither its size nor its date
     // can refuse the file. One such voucher dated in the previous year refused
@@ -455,9 +462,10 @@ export function validateSIEJobInput(content: string, parsed: ParsedSIEFile, mapp
       throw new SIEJobValidationError(sieEntryTooLargeSentence(source,voucher.lines.length))
     }
     const date = voucherDate(voucher)
-    if (date < parsed.stats.fiscalYearStart || date > parsed.stats.fiscalYearEnd) {
-      throw new SIEJobValidationError(`SIE-verifikation ${source} (${date}) ligger utanför räkenskapsåret.`)
-    }
+    // An append is refused for the ones it adds (appendOutsideYearRefusal): the books can hold this one already, by its rows' months.
+    const outside = append ? null
+      : outsideYearRefusal(voucher, date, parsed, options.splitVouchersByMonth === true || isLeftOutWithoutTarget(voucher, mapped))
+    if (outside) throw new SIEJobValidationError(outside.message, undefined, outside.details)
   }
   if (options.importOpeningBalances) for (const balance of getEffectiveOpeningBalances(parsed).balances) required.add(balance.account)
   if (required.size && ![...required].some(a => mapped.has(a))) throw new SIEJobValidationError('Kontomappningarna täcker inga konton i SIE-filen.')
@@ -465,15 +473,17 @@ export function validateSIEJobInput(content: string, parsed: ParsedSIEFile, mapp
   // Every amount the file states has a target, or the import stops and names
   // the accounts (sie-amounts-without-target.ts). A voucher that moves no
   // balance may still go without one: it is skipped and nothing is lost.
-  const withoutTarget = findSIEAmountsWithoutTarget(parsed, mapped, options)
-  if (withoutTarget.length) {
-    throw userFacing(new SIEJobValidationError(sieAmountsWithoutTargetSentence(withoutTarget), 'SIE_IMPORT_UNMAPPED_ACCOUNTS', {
+  // Asked of the file's vouchers: a month of one that moves a balance needs
+  // the voucher's targets, whether that month moves one or not.
+  const missing = findSIEAmountsWithoutTarget(file, mapped, options)
+  if (missing.length) {
+    throw userFacing(new SIEJobValidationError(sieAmountsWithoutTargetSentence(missing), 'SIE_IMPORT_UNMAPPED_ACCOUNTS', {
       // Not `unmappedAccounts`: the wizard lists that key per account under
       // the sentence, which already names them.
-      accounts_without_target: withoutTarget.slice(0, 200).map(({ account, name, vouchers, firstVoucher, openingBalance }) => ({
+      accounts_without_target: missing.slice(0, 200).map(({ account, name, vouchers, firstVoucher, openingBalance }) => ({
         account, name, vouchers, first_voucher: firstVoucher, opening_balance: openingBalance,
       })),
-      accounts_without_target_count: withoutTarget.length,
+      accounts_without_target_count: missing.length,
     }), 'SIE_IMPORT_UNMAPPED_ACCOUNTS')
   }
   // Spaces and tabs before the record, nothing else: \s (and [^\S\r\n], which
@@ -556,12 +566,15 @@ export async function getSIEJob(supabase: SupabaseClient, companyId: string, imp
 
 /** A submission nothing in the file or the options refuses, as the job would seal it. */
 export interface CheckedSIEJob {
+  /** The file as an import books it, split by month when so chosen. An append's is as it was read: its plan says what is added. */
   parsed: ParsedSIEFile
   mappings: AccountMapping[]
   options: SIEJobOptions
   orgCheck: SourceOrgNumberCheck
   /** Set when the job appends to an imported year. */
   appendPlan: SIEAppendPlan | null
+  /** The vouchers with rows dated in another month, and how they are booked: the file's, or the ones an append adds. */
+  voucherMonths: SIEVoucherMonthsAsBooked | null
 }
 
 /**
@@ -579,11 +592,15 @@ export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
   if (!acceptsSIEJobs()) throw new SIEJobValidationError(sieAdmissionRefusal())
   const checkedOptions = SIEJobOptionsSchema.safeParse(options)
   const checkedMappings = SIEJobMappingsSchema.safeParse(mappings)
-  if (!checkedOptions.success || !checkedMappings.success) throw new SIEJobValidationError('Importinställningarna eller kontomappningen är ogiltiga.')
+  if (!checkedOptions.success || !checkedMappings.success) {
+    // Our own sentence says which account conflicts and what to do; the rest are Zod's.
+    const conflict = checkedMappings.error?.issues.find(issue => issue.code === 'custom')
+    throw new SIEJobValidationError(conflict?.message ?? 'Importinställningarna eller kontokopplingen är ogiltiga.')
+  }
   const { confirmOrgNumberMismatch, ...jobOptions } = checkedOptions.data
   options = {...jobOptions,filename:options.filename}
   mappings = checkedMappings.data
-  const parsed = parseSIEFile(content)
+  let parsed = parseSIEFile(content)
   // Decided here, before the input is sealed, so the job's account pass and
   // every resumed checkpoint read the same mappings (#63).
   if (options.onlyUsedAccounts) mappings = onlyUsedSIEMappings(parsed, mappings)
@@ -608,9 +625,15 @@ export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
   const reviewed = mappings
   if (appending) {
     options = appendJobOptions(options, parsed)
-    // Sealed as the year has it, so the job plans on what this checks.
+    options.splitVouchersByMonth = await appendBooksByMonth(supabase, companyId, parsed, options.splitVouchersByMonth)
     mappings = await sieAppendMappings(supabase, companyId, parsed, mappings)
-  } else { delete options.includePossibleDuplicates; delete options.seriesMap }
+  } else {
+    delete options.includePossibleDuplicates; delete options.seriesMap
+  }
+  const mapped = mappingsToMap(mappings)
+  // Sealed only when it books otherwise than without it.
+  const byMonth = options.importTransactions && options.splitVouchersByMonth === true && voucherMonthsOf(parsed, { mapped }) !== null
+  if (!byMonth) delete options.splitVouchersByMonth
   validateSIEJobInput(content, parsed, mappings, options)
   // Every door passes here (dashboard, onboarding, v1, MCP approval, provider
   // migration), so this is where another organisation's books are stopped.
@@ -627,9 +650,46 @@ export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
   }
   // The append's verdicts, refused before anything is archived or queued.
   // The job plans again per voucher group and writes what that plan keeps.
-  const appendPlan = appending ? await planSIEAppend(supabase, companyId, parsed, reviewed, { ...options, ...shown }) : null
+  const appendPlan = appending
+    ? await planSIEAppend(supabase, companyId, parsed, reviewed, { ...options, splitVouchersByMonth: byMonth, ...shown }) : null
   if (appendPlan?.refusal) throw sieAppendRefusalError(appendPlan.refusal)
-  return { parsed, mappings, options, orgCheck, appendPlan }
+  if (appendPlan) return { parsed, mappings, options, orgCheck, appendPlan, voucherMonths: appendPlan.voucherMonths ?? null }
+  const months = options.importTransactions ? voucherMonthsOf(parsed, { mapped }) : null
+  if (byMonth) parsed = splitVouchersByMonth(parsed, mapped)
+  return { parsed, mappings, options, orgCheck, appendPlan, voucherMonths: months && { ...months, byMonth } }
+}
+
+/**
+ * What a job seals of a checked submission: the identity an identical retry
+ * matches, and all its preparation reads. A dry run prepares from the same.
+ */
+export async function sieJobInput(content: string, { parsed, mappings, options }: CheckedSIEJob, arrival?: SIEArrivalDoor): Promise<SIEJobInput> {
+  const input: SIEJobInput = { version: SIE_JOB_VERSION, sourceHash: await calculateFileHash(content), mappings, options,
+    fiscalYear:{start:parsed.stats.fiscalYearStart!,end:parsed.stats.fiscalYearEnd!},
+    ...(arrival?.via === 'email' ? { mailedFile: true as const } : {}) }
+  if (Buffer.byteLength(JSON.stringify(input),'utf8') > 900_000) throw new SIEJobValidationError('Kontomappningen är för stor. Dela upp importen.')
+  return input
+}
+
+/**
+ * A replacement undoes the year's import before its job reads the books. A
+ * list of approved differences the job would then refuse is refused here,
+ * while that import still stands. An identical retry finds it undone, or being
+ * undone, and goes on to the job it already has.
+ */
+async function refuseReplacementOnOldList(supabase: SupabaseClient, companyId: string, { parsed, mappings, options }: CheckedSIEJob): Promise<void> {
+  const { bookOpeningBalanceDifference: approved, supersedesImportId: replaced } = options
+  if (!approved || !replaced || options.onExistingPeriod !== 'replace') return
+  const { data: standing, error } = await whereSieImportInPlace(supabase.from('sie_imports').select('id')
+    .eq('company_id', companyId).eq('id', replaced)).maybeSingle()
+  if (error) throw new Error(error.message)
+  if (!standing) return
+  const found = await diagnoseOpeningBalanceContinuity(supabase, companyId, parsed, mappings, { replacesImportId: replaced })
+  if (!found) throw new Error('SIE replacement: the opening balance could not be compared with the books')
+  // The advice of a refusal is to import without the difference, which here takes away the one that is booked.
+  const refusal = openingDifferenceRefusal(approved, found, parsed.stats.fiscalYearStart!, 'Importen som skulle ersättas står kvar.' +
+    (found.bookedByReplacedImport ? ' Den har bokfört en skillnad i ingående balans, och det verifikatet återförs om importen ersätts utan att skillnaden bokförs.' : ''))
+  if (refusal) throw new SIEJobValidationError(refusal)
 }
 
 /**
@@ -642,13 +702,13 @@ export async function submitSIEJob(supabase: SupabaseClient, companyId: string, 
   content: string, submittedMappings: AccountMapping[], submittedOptions: SIEJobOptions,
   originalFile?: File, source: SIEImportSource = 'sie_file', arrival?: SIEArrivalDoor,
 ): Promise<SIEJob> {
-  const { parsed, mappings, options, orgCheck, appendPlan } =
-    await checkSIEJob(supabase, companyId, content, submittedMappings, submittedOptions)
-  const sourceHash = await calculateFileHash(content)
-  const input: SIEJobInput = { version: SIE_JOB_VERSION, sourceHash, mappings, options,
-    fiscalYear:{start:parsed.stats.fiscalYearStart!,end:parsed.stats.fiscalYearEnd!},
-    ...(arrival?.via === 'email' ? { mailedFile: true as const } : {}) }
-  if (Buffer.byteLength(JSON.stringify(input),'utf8') > 900_000) throw new SIEJobValidationError('Kontomappningen är för stor. Dela upp importen.')
+  const checked = await checkSIEJob(supabase, companyId, content, submittedMappings, submittedOptions)
+  await refuseReplacementOnOldList(supabase, companyId, checked)
+  const locked = await sieLockDateRefusal(supabase, companyId, checked)
+  if (locked) throw sieAppendRefusalError(locked)
+  const { parsed, options, orgCheck, appendPlan } = checked
+  const input = await sieJobInput(content, checked, arrival)
+  const { sourceHash } = input
   const path = `${companyId}/sie-jobs/${sourceHash}.se`
   const { error: uploadError } = await supabase.storage.from('sie-files').upload(path, new Blob([content],{type:'text/plain'}),{upsert:false})
   if (uploadError) {
@@ -769,15 +829,18 @@ export function appendJobOptions(options: SIEJobOptions, parsed: Pick<ParsedSIEF
   // first import, and the series map moves a series after that (crm#1751).
   // Sealed only where it changes what is booked: B is the job's own fallback,
   // and a file whose every voucher has a series uses none.
-  const { supersedesImportId: _replaced, voucherSeries, openingBalanceSeries: _ibSeries, ...rest } = options
+  const { supersedesImportId: _replaced, voucherSeries, openingBalanceSeries: _ibSeries,
+    bookOpeningBalanceDifference: _ibDifference, ...rest } = options
   const fallback = voucherSeries && voucherSeries !== 'B' && parsed.vouchers.some(v => !v.series?.trim())
     ? { voucherSeries } : {}
   return { ...rest, ...fallback, onExistingPeriod: 'append', createFiscalPeriod: false, importOpeningBalances: false,
     importTransactions: true, updateAccountNames: false }
 }
 
+type SIEJobSource = Pick<SIEJob, 'company_id' | 'file_hash' | 'file_storage_path'>
+
 /** A worker never downloads a caller-selected arbitrary storage path. */
-export async function readSIEJobSource(supabase: SupabaseClient, job: SIEJob): Promise<string> {
+export async function readSIEJobSource(supabase: SupabaseClient, job: SIEJobSource): Promise<string> {
   const expected = `${job.company_id}/sie-jobs/${job.file_hash}.se`
   if (job.file_storage_path !== expected || !/^[a-f0-9]{64}$/.test(job.file_hash)) throw new SIEJobValidationError('Importens arkivlänk är ogiltig.')
   const { data, error } = await supabase.storage.from('sie-files').download(expected)
@@ -785,4 +848,9 @@ export async function readSIEJobSource(supabase: SupabaseClient, job: SIEJob): P
   const content = await data.text()
   if (createHash('sha256').update(content).digest('hex') !== job.file_hash) throw new SIEJobValidationError('Importens arkivfil har ändrats.')
   return content
+}
+
+/** class9MovementsOf an archived file, for a job that did not seal it with its source (manifest.class9Movements). */
+export async function readClass9Movements(supabase: SupabaseClient, job: SIEJobSource): Promise<Class9Movements> {
+  return class9MovementsOf(parseSIEFile(await readSIEJobSource(supabase, job)))
 }

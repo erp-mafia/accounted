@@ -3,7 +3,8 @@ import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { recordRecoveredLoss } from '@/lib/customer-loss/recovered'
 import { settleInvoicePayment, type SettleInvoicePaymentResult } from '@/lib/invoices/settle-invoice-payment'
 import { createLogger, type Logger } from '@/lib/logger'
-import { roundOre } from '@/lib/money'
+import { equalOre, roundOre } from '@/lib/money'
+import { invoiceCustomerShare, type CustomerShareInvoice } from '@/lib/bookkeeping/customer-share'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { normalizeCollectedPaymentRow, type CollectedPaymentRow, type CollectedPaymentStatus } from './collected-payment-record'
 import { normalizeConnectionRow, type CollectionConnectionRow } from './connection'
@@ -24,7 +25,10 @@ import { requireAccountingMethod } from '@/lib/company/accounting-method'
  *
  * so the receivable is cleared at the gross capital reduction (Dr 1689 /
  * Cr 1510 under faktureringsmetoden; revenue and VAT on the receipt date
- * under kontantmetoden, pro rata for a part payment). The payout later
+ * under kontantmetoden, pro rata for a part payment). The claim is handed
+ * over at the amount the invoice prints (collectionClaim), so the payment that
+ * takes the last of it settles the invoice, with any öre on 3740
+ * (settlesClaim). The payout later
  * clears 1689 (settlements.ts). Payment rows with source 'collections' are
  * never reported back to the provider (the forwarding triggers skip them)
  * and cannot be removed outside the rebook (block_delete_collected_payment).
@@ -167,10 +171,10 @@ async function removeStrandedPaymentRow(db: SupabaseClient, companyId: string, p
 async function loadCaseConnection(
   db: SupabaseClient,
   row: Pick<CollectedPaymentRow, 'company_id' | 'case_id'>,
-): Promise<{ openedBy: string | null; caseNumber: string | null; connection: CollectionConnectionRow }> {
+): Promise<{ openedBy: string | null; caseNumber: string | null; claimAmount: number; connection: CollectionConnectionRow }> {
   const { data: caseRow, error: caseError } = await db
     .from('collection_cases')
-    .select('connection_id, opened_by, provider_case_number, provider_case_ref')
+    .select('connection_id, opened_by, provider_case_number, provider_case_ref, claim_amount')
     .eq('company_id', row.company_id)
     .eq('id', row.case_id)
     .maybeSingle()
@@ -181,7 +185,8 @@ async function loadCaseConnection(
     opened_by: openedBy,
     provider_case_number: caseNumber,
     provider_case_ref: caseRef,
-  } = caseRow as { connection_id: string; opened_by: string | null; provider_case_number?: string | null; provider_case_ref?: string | null }
+    claim_amount: claimAmount,
+  } = caseRow as { claim_amount: number | string; connection_id: string; opened_by: string | null; provider_case_number?: string | null; provider_case_ref?: string | null }
   const { data, error } = await db
     .from('collection_connections')
     .select('*')
@@ -190,7 +195,7 @@ async function loadCaseConnection(
     .maybeSingle()
   if (error) throw new Error(`collection_connections lookup failed: ${error.message}`)
   if (!data) throw new Error(`collections connection ${connectionId} not found`)
-  return { openedBy, caseNumber: caseNumber ?? caseRef ?? null, connection: normalizeConnectionRow(data as Record<string, unknown>) }
+  return { openedBy, caseNumber: caseNumber ?? caseRef ?? null, claimAmount: Number(claimAmount), connection: normalizeConnectionRow(data as Record<string, unknown>) }
 }
 
 /**
@@ -227,6 +232,18 @@ function failureReason(result: Extract<SettleInvoicePaymentResult, { ok: false }
     return (code ?? 'BOOKKEEPING_ERROR').slice(0, 200)
   }
   return result.code
+}
+
+type ClaimedInvoice = CustomerShareInvoice & { remaining_amount: number }
+
+/**
+ * Whether `capital` is all that is left of the claim the provider was given:
+ * what is left of the invoice, and the öre by which the claim, as it was
+ * handed over, differs from the customer's share of the invoice.
+ */
+function settlesClaim(invoice: ClaimedInvoice, claimAmount: number, capital: number): boolean {
+  const claimOre = claimAmount - invoiceCustomerShare(invoice)
+  return equalOre(capital, roundOre(Number(invoice.remaining_amount) + claimOre))
 }
 
 interface RecordInvoice {
@@ -500,7 +517,7 @@ export async function bookCollectedPayment(
     const capital = roundOre(row.capital_paid)
     if (!(capital > 0)) return await review('NO_CAPITAL')
 
-    const { openedBy, caseNumber, connection } = await loadCaseConnection(db, row)
+    const { openedBy, caseNumber, claimAmount, connection } = await loadCaseConnection(db, row)
     const { data: invoice, error: invoiceError } = await db
       .from('invoices')
       .select('*, customer:customers(name), items:invoice_items(*)')
@@ -565,6 +582,7 @@ export async function bookCollectedPayment(
       settlementAccountNumber: connection.clearing_account,
       paymentSource: 'collections',
       externalRef: row.provider_payment_ref,
+      settlesClaim: settlesClaim(invoice as ClaimedInvoice, claimAmount, capital),
     })
     // The record stays archived on the row, unlinked: the next attempt uses it.
     if (!result.ok) return await review(failureReason(result))

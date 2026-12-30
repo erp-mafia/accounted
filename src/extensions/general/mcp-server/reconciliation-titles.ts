@@ -137,11 +137,11 @@ export function reconciliationMatchTitle(
 /** `row`: the outside row's label, null when it could not be read; 'settlement' for verifikat settled against each other. */
 export function reconciliationUnmatchTitle(account: AccountTitleLabel, row: string | null | 'settlement'): StagedTitle {
   if (row === 'settlement') {
-    return stagedTitle('reconciliation_unmatch_settled')`Koppla bort verifikat som kopplats mot varandra på ${account}`
+    return stagedTitle('reconciliation_unmatch_settled')`Koppla från verifikat som kopplats mot varandra på ${account}`
   }
   return row
-    ? stagedTitle('reconciliation_unmatch_row')`Koppla bort rad på ${account}: ${row}`
-    : stagedTitle('reconciliation_unmatch')`Koppla bort en rad på ${account}`
+    ? stagedTitle('reconciliation_unmatch_row')`Koppla från rad på ${account}: ${row}`
+    : stagedTitle('reconciliation_unmatch')`Koppla från en rad på ${account}`
 }
 
 export function reconciliationSignoffTitle(account: AccountTitleLabel, throughDate: string): StagedTitle {

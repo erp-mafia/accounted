@@ -524,7 +524,7 @@ describe('commitPendingOperation: retag approved before the proposal that create
       operation_status: 'pending',
       data: { approve_first: [{ operation_id: 'create-NORD', operation_number: 12, creates: { sie_dim_no: '1', code: 'NORD' } }] },
     })
-    expect(result.error).toBe('Förslaget väntar kvar: godkänn först förslag 12 som skapar NORD (Kostnadsställe), och sedan det här.')
+    expect(result.error).toBe('Förslaget väntar fortfarande: godkänn först förslag 12 som skapar NORD (Kostnadsställe), och sedan det här.')
   })
 
   it('stays refused when no waiting proposal creates the value', async () => {

@@ -103,7 +103,8 @@ const { mockFindCashUnbooked } = vi.hoisted(() => ({
 // planBatchCashLines: unbooked invoices the samlingsverifikat cannot book
 // (here: an installment); its lines are pinned by
 // lib/invoices/__tests__/batch-cash-method-lines.test.ts.
-vi.mock('@/lib/invoices/batch-cash-method-guard', () => ({
+vi.mock('@/lib/invoices/batch-cash-method-guard', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/batch-cash-method-guard')>()),
   findCashMethodUnbookedAllocations: mockFindCashUnbooked,
   planBatchCashLines: vi.fn(async () => ({ ok: false, unsupported: 'partial_payment' })),
 }))

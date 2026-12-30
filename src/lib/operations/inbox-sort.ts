@@ -44,12 +44,14 @@ import { isArkivSectionEnabled } from '@/lib/arkiv/flag'
 import { UNDERLAG_DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 import { storedBankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
+import { isInboxOneQuestionEnabled } from '@/lib/env/inbox-one-question-switch'
 import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sources'
 import { LINK_BY_ITSELF_REASONS, placedByAPerson, whereNotPlacedByAPerson, type SortedItemFields } from '@/lib/intake/sorted-place'
 import {
   doorContextOf,
   putInUnderlagByAPerson,
+  registerLookupInput,
   sortLookups,
   sortReading,
   SORT_RULES_VERSION,
@@ -63,6 +65,7 @@ import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { lookupSupplierInvoiceDuplicates } from '@/lib/supplier-invoices/duplicate-lookup'
 import { proposeSupplierInvoiceForInboxItem } from './inbox-supplier-invoice-proposal'
 import { removeCopyOfBookedPurchase } from './inbox-copy'
+import { answerInboxDocument } from './inbox-question'
 import { takeOutNoDocument } from './inbox-no-document'
 import { takeOutPrivatePurchase } from './inbox-private'
 import type { ProcessingHistoryActor } from '@/types'
@@ -117,18 +120,6 @@ export function linkOf(decision: SortDecision): string | null {
   return decision.target.supplierInvoiceId
 }
 
-/** What the reading's figures say for the duplicate lookup. */
-function lookupInputOf(reading: SortableReading) {
-  const total = reading.totals?.total
-  return {
-    number: reading.invoice?.invoiceNumber ?? null,
-    reference: reading.invoice?.paymentReference ?? null,
-    invoiceDate: reading.invoice?.invoiceDate ?? null,
-    total: typeof total === 'number' && Number.isFinite(total) ? total : null,
-    currency: reading.invoice?.currency ?? null,
-  }
-}
-
 /** The facts the sorter's rules read for the item, each looked up only when a rule reads it (sortLookups). */
 async function factsFor(supabase: SupabaseClient, companyId: string, item: ItemRow, document: DocumentRow | null): Promise<SortFacts> {
   const reading = item.extracted_data as SortableReading | null
@@ -136,7 +127,7 @@ async function factsFor(supabase: SupabaseClient, companyId: string, item: ItemR
   const asks = sortLookups(reading, item.kind_hint, doorContextOf(item.channel_context))
   const [registeredInvoice, creditTarget] = await Promise.all([
     asks.registeredInvoice && supplierId && reading
-      ? lookupSupplierInvoiceDuplicates(supabase, companyId, { supplierId, ...lookupInputOf(reading) })
+      ? lookupSupplierInvoiceDuplicates(supabase, companyId, { supplierId, ...registerLookupInput(reading) })
       : Promise.resolve(null),
     asks.creditTarget ? resolveInboxCreditTarget(supabase, companyId, item) : Promise.resolve(null),
   ])
@@ -228,6 +219,8 @@ export async function sortInboxItem(
   companyId: string,
   inboxItemId: string,
   log: Pick<Logger, 'warn'> = defaultLog,
+  /** `asked`: the one question was asked where the reading landed (placeOnArrival), so it is not asked again. */
+  options: { asked?: boolean } = {},
 ): Promise<InboxSortOutcome | null> {
   if (!isInflowSorterEnabled(companyId)) return null
   try {
@@ -236,14 +229,20 @@ export async function sortInboxItem(
     if (place.error) throw new Error(place.error.message)
     if (!place.data || placedByAPerson(place.data as SortedItemFields)) return null
 
-    // A mail from the connected mailbox that reads as no business document leaves first (./inbox-no-document.ts):
-    // nothing to sort, and no model asked whether it is private.
-    if (await takeOutNoDocument(supabase, companyId, inboxItemId, log)) return null
-    // A copy of a purchase booked already leaves the Inkorg as it is read
-    // (./inbox-copy.ts): nothing is left to sort.
-    if (await removeCopyOfBookedPurchase(supabase, companyId, inboxItemId, log)) return null
-    // A private purchase out of the owner's own mailbox leaves it too (./inbox-private.ts).
-    if (await takeOutPrivatePurchase(supabase, companyId, inboxItemId, log)) return null
+    if (isInboxOneQuestionEnabled(companyId)) {
+      // One question decides whose it is and whether the company has it already (./inbox-question.ts),
+      // in place of the three checks below.
+      if (!options.asked && (await answerInboxDocument(supabase, companyId, inboxItemId))) return null
+    } else {
+      // A mail from the connected mailbox that reads as no business document leaves first (./inbox-no-document.ts):
+      // nothing to sort, and no model asked whether it is private.
+      if (await takeOutNoDocument(supabase, companyId, inboxItemId, log)) return null
+      // A copy of a purchase booked already leaves the Inkorg as it is read
+      // (./inbox-copy.ts): nothing is left to sort.
+      if (await removeCopyOfBookedPurchase(supabase, companyId, inboxItemId, log)) return null
+      // A private purchase out of the owner's own mailbox leaves it too (./inbox-private.ts).
+      if (await takeOutPrivatePurchase(supabase, companyId, inboxItemId, log)) return null
+    }
 
     const { data, error } = await supabase.from('invoice_inbox_items').select(ITEM_COLUMNS).eq('id', inboxItemId).eq('company_id', companyId).maybeSingle()
     if (error) throw new Error(error.message)

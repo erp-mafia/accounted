@@ -22,7 +22,7 @@ import { shopifyOrderContactRoute } from './lib/order-contact-route'
 const RATE_LIMIT_CONNECT = { maxRequests: 10, windowMs: 60_000 }
 
 const NOT_CONFIGURED_MESSAGE =
-  'Shopify-integrationen är inte konfigurerad på den här installationen.'
+  'Kopplingen till Shopify är inte inställd i den här installationen.'
 
 /**
  * Status, sync, backfill, the nightly toggle and disconnect: the shared feed

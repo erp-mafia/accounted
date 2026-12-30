@@ -32,6 +32,8 @@ import type { Transaction } from '@/types'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { refuseImportVatWithoutBase } from '@/lib/bookkeeping/import-vat-base'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
+import { duplicateCheckWarnings } from '@/lib/transactions/duplicate-check-warning'
 
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'transaction.book',
@@ -312,10 +314,15 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     // The lines are the person's own: the booking-time VAT and revenue
     // warnings apply (lib/bookkeeping/voucher-warnings-guard.ts). Duplicates
-    // are this door's own guard above, so only the plausibility half runs.
+    // are this door's own guard above, so only the plausibility half runs,
+    // and the row's underlag booked already from another copy of it
+    // (lib/operations/booked-invoice-warning.ts), which that guard cannot see:
+    // on any other verifikat than the one the person just went past there.
+    const dismissedEntryId = duplicateVerdict.kind === 'forced' ? duplicateVerdict.journal_entry_id : null
     const voucherGuard = await runVoucherWarningsGuard(supabase, companyId, { entry_date, description, lines }, log, {
       acknowledged: acknowledged_warnings,
       checkDuplicates: false,
+      extra: await bookedInvoiceWarnings(supabase, companyId, { transactionIds: [id], lines, dismissedEntryId }, log),
     })
     if (!voucherGuard.ok) {
       return errorResponseFromCode(voucherGuard.code, log, { requestId, details: voucherGuard.details })
@@ -441,7 +448,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         companyId,
         user.id,
         journalEntry.id,
-        'Bokföringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
+        'Bokföringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.',
         stornoEvent,
       )
       if (clearingBooking && clearing_ref) {
@@ -460,7 +467,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         companyId,
         user.id,
         journalEntry.id,
-        'Bokföringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
+        'Bokföringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.',
         stornoEvent,
       )
       if (clearingBooking && clearing_ref) {
@@ -475,7 +482,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // A hunt- or hand-matched inbox item is consumed by this booking even
     // though the dialog never saw it: link its underlag to the verifikat and
     // stamp it so it leaves the active inbox (best-effort, logged inside).
-    await recordDecisions(supabase, suggestionSnapshot, [{
+    await recordDecisions(suggestionSnapshot, [{
       transactionId: id,
       final: finalFromLines(journalEntry.id, linesOf(journalEntry), [settlementAccount]),
       checks,
@@ -527,6 +534,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       data: journalEntry,
       journal_entry_id: journalEntry.id,
       success: true,
+      ...duplicateCheckWarnings(checks),
     })
   },
   { requireWrite: true },

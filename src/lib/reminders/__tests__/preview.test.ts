@@ -57,6 +57,19 @@ describe('renderReminderPreview', () => {
     expect(preview.html).toContain('https://app.accounted.se/invoice-action/exempel')
   })
 
+  it.each([
+    ['owner', ['exmaple.se', 'byran.se']],
+    ['member', ['exmaple.se']],
+  ])('names the domains it goes to, a blind copy only to those who see them: %s', async (role, mailDomains) => {
+    const mistyped = context({ company: makeCompanySettings({ invoice_email_bcc_addresses: ['kopia@byran.se'] }) })
+    mistyped.facts = { ...mistyped.facts, recipient: 'kund@exmaple.se' }
+    vi.mocked(loadReminderContext).mockResolvedValue(mistyped)
+    expect(await renderReminderPreview(db({ data: [] }), 'company-1', { invoiceId: 'inv-1', now: NOW, role })).toMatchObject({
+      mailDomains,
+      customerId: mistyped.customer!.id,
+    })
+  })
+
   it('says when a pick would send nothing, and why, beside the mail it shows', async () => {
     const sent = (level: 1 | 2 | 3, sentOn: string) => ({ level, status: 'sent' as const, sentOn, providerStatus: null, responseType: null, legacy: false })
     // Level 1 went out two days ago: level 2 waits for its day.

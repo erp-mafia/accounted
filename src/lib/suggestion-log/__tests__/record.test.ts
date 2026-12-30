@@ -17,6 +17,13 @@ vi.mock('@/lib/company/entity-type', () => ({
   resolveCompanyEntityType: vi.fn(async () => 'aktiebolag'),
 }))
 
+// The rows are written with the server's own client (../write.ts), never the caller's.
+const serverClient = vi.hoisted(() => ({ current: null as unknown }))
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/api-keys')>()),
+  createServiceClientNoCookies: () => serverClient.current,
+}))
+
 const mockGetActor = vi.fn()
 vi.mock('@/lib/bookkeeping/actor-context', () => ({
   getActor: () => mockGetActor(),
@@ -58,6 +65,7 @@ function fakeClient(
       }
     },
   }
+  serverClient.current = client
   return { client, inserts }
 }
 
@@ -197,9 +205,9 @@ describe('recordDecisions', () => {
   ])
 
   it('writes one bank_line row per decision, classified, as the deciding user', async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
-    await recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', actedOn: 'assistant:tx-1', final: booked }], 'user-1')
+    await recordDecisions(snapshot, [{ transactionId: 'tx-1', actedOn: 'assistant:tx-1', final: booked }], 'user-1')
 
     expect(inserts).toHaveLength(1)
     expect(inserts[0].table).toBe('suggestion_log')
@@ -227,12 +235,12 @@ describe('recordDecisions', () => {
       ...snapshot,
       byTransaction: new Map([['tx-1', { proposals: [ownRule, assistant], read: null, documentId: 'doc-1', inputHash: null }]]),
     }
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
-    await recordDecisions(client as never, withRule, [
+    await recordDecisions(withRule, [
       { transactionId: 'tx-1', actedOn: 'rule:r1', final: finalFromLines('je-1', [{ account: '5410', debit: 500, credit: 0 }, { account: '1930', debit: 0, credit: 500 }]) },
     ], 'user-1')
-    await recordDecisions(client as never, withRule, [{ transactionId: 'tx-1', actedOn: 'assistant:tx-1', final: booked }], 'user-1')
+    await recordDecisions(withRule, [{ transactionId: 'tx-1', actedOn: 'assistant:tx-1', final: booked }], 'user-1')
 
     // A company rule of its own books from the row; an assistant read without a receipt behind it opens a review.
     expect(inserts[0].rows).toEqual([expect.objectContaining({ confidence_band: 'direct', policy_version: DIRECT_BOOKING_POLICY_VERSION })])
@@ -240,9 +248,9 @@ describe('recordDecisions', () => {
   })
 
   it('records no band and no policy when no suggestion was acted on', async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
-    await recordDecisions(client as never, snapshot, [
+    await recordDecisions(snapshot, [
       { transactionId: 'tx-1', final: booked },
       { transactionId: 'tx-1', final: null },
     ], 'user-1')
@@ -254,22 +262,22 @@ describe('recordDecisions', () => {
   })
 
   it('records the guards the door ran, as it reported them', async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
     const checks = [passed('already_booked'), warned('duplicate', 'force:journal_entry:je-0'), passed('period_lock')]
 
-    await recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', final: booked, checks }], 'user-1')
+    await recordDecisions(snapshot, [{ transactionId: 'tx-1', final: booked, checks }], 'user-1')
 
     expect(inserts[0].rows).toEqual([expect.objectContaining({ checks })])
   })
 
   it('stamps the trace id of the request that recorded the decision, and none outside a request scope', async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
     const traceId = '4bf92f3577b34da6a3ce929d0e0e4736'
 
     await runWithTrace(traceId, () =>
-      recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1'),
+      recordDecisions(snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1'),
     )
-    await recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1')
+    await recordDecisions(snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1')
 
     expect(inserts[0].rows).toEqual([expect.objectContaining({ trace_id: traceId })])
     expect(inserts[1].rows).toHaveLength(1)
@@ -277,24 +285,24 @@ describe('recordDecisions', () => {
   })
 
   it('names the pending operation whose approval carried the decision', async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
     await runInOperationCommit('op-1', () =>
-      recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1'),
+      recordDecisions(snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1'),
     )
 
     expect(inserts[0].rows).toEqual([expect.objectContaining({ pending_operation_id: 'op-1' })])
   })
 
   it("copies the approved operation's agent_reason, and names no such column outside one", async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
     await runInOperationCommit(
       'op-1',
-      () => recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1'),
+      () => recordDecisions(snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1'),
       'Telia every month on 6212; this one has the same OCR series.',
     )
-    await recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1')
+    await recordDecisions(snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1')
 
     expect(inserts[0].rows).toEqual([
       expect.objectContaining({ pending_operation_id: 'op-1', agent_reason: 'Telia every month on 6212; this one has the same OCR series.' }),
@@ -303,11 +311,11 @@ describe('recordDecisions', () => {
   })
 
   it('records whether the review was shown when the door says, and names no such column when it does not', async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
-    await recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', actedOn: 'assistant:tx-1', final: booked, reviewShown: false }], 'user-1')
-    await recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', actedOn: 'assistant:tx-1', final: booked, reviewShown: true }], 'user-1')
-    await recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1')
+    await recordDecisions(snapshot, [{ transactionId: 'tx-1', actedOn: 'assistant:tx-1', final: booked, reviewShown: false }], 'user-1')
+    await recordDecisions(snapshot, [{ transactionId: 'tx-1', actedOn: 'assistant:tx-1', final: booked, reviewShown: true }], 'user-1')
+    await recordDecisions(snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1')
 
     expect(inserts[0].rows).toEqual([expect.objectContaining({ review_shown: false })])
     expect(inserts[1].rows).toEqual([expect.objectContaining({ review_shown: true })])
@@ -320,9 +328,9 @@ describe('recordDecisions', () => {
       directBooking: { enabled: false },
       byTransaction: new Map([['tx-1', { proposals: [ownRule], read: null, documentId: 'doc-1', inputHash: null }]]),
     }
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
-    await recordDecisions(client as never, off, [
+    await recordDecisions(off, [
       { transactionId: 'tx-1', actedOn: 'rule:r1', final: finalFromLines('je-1', [{ account: '5410', debit: 500, credit: 0 }, { account: '1930', debit: 0, credit: 500 }]) },
     ], 'user-1')
 
@@ -331,7 +339,7 @@ describe('recordDecisions', () => {
 
   it('records the decision without review_shown while that column is not there yet', async () => {
     const inserts: Array<Array<Record<string, unknown>>> = []
-    const client = {
+    serverClient.current = {
       from: () => ({
         insert: async (rows: Array<Record<string, unknown>>) => {
           inserts.push(rows)
@@ -340,7 +348,7 @@ describe('recordDecisions', () => {
       }),
     }
 
-    await recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', actedOn: 'assistant:tx-1', final: booked, reviewShown: false }], 'user-1')
+    await recordDecisions(snapshot, [{ transactionId: 'tx-1', actedOn: 'assistant:tx-1', final: booked, reviewShown: false }], 'user-1')
 
     expect(inserts).toHaveLength(2)
     expect(inserts[1][0]).toMatchObject({ outcome: 'accepted' })
@@ -349,7 +357,7 @@ describe('recordDecisions', () => {
 
   it('records the decision without the reason while the agent_reason column is not there yet', async () => {
     const inserts: Array<Array<Record<string, unknown>>> = []
-    const client = {
+    serverClient.current = {
       from: () => ({
         insert: async (rows: Array<Record<string, unknown>>) => {
           inserts.push(rows)
@@ -360,7 +368,7 @@ describe('recordDecisions', () => {
 
     await runInOperationCommit(
       'op-1',
-      () => recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1'),
+      () => recordDecisions(snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1'),
       'why',
     )
 
@@ -374,9 +382,9 @@ describe('recordDecisions', () => {
       ...snapshot,
       byTransaction: new Map([['tx-1', { proposals: [assistant], read: read as never, documentId: 'doc-1', inputHash: null }]]),
     }
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
-    await recordDecisions(client as never, withRead, [{ transactionId: 'tx-1', final: booked }], 'user-1')
+    await recordDecisions(withRead, [{ transactionId: 'tx-1', final: booked }], 'user-1')
 
     const [row] = inserts[0].rows as Array<{ suggestions: Array<Record<string, unknown>> }>
     expect(row.suggestions[0]).toMatchObject({
@@ -392,17 +400,17 @@ describe('recordDecisions', () => {
 
   it('takes the actor from the commit scope (an API key relaying the decision)', async () => {
     mockGetActor.mockReturnValue({ type: 'api_key', label: 'Bokföringsagent' })
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
-    await recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', final: null }], 'user-1')
+    await recordDecisions(snapshot, [{ transactionId: 'tx-1', final: null }], 'user-1')
 
     expect(inserts[0].rows).toEqual([expect.objectContaining({ actor_type: 'api_key', outcome: 'dismissed', final: null })])
   })
 
   it('records a row without suggestions, rules or inputs for a transaction the snapshot missed', async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
-    await recordDecisions(client as never, snapshot, [{ transactionId: 'tx-2', final: booked }], 'user-1')
+    await recordDecisions(snapshot, [{ transactionId: 'tx-2', final: booked }], 'user-1')
 
     expect(inserts[0].rows).toEqual([
       expect.objectContaining({ transaction_id: 'tx-2', suggestions: [], outcome: 'manual', rule_version: null, input_hash: null }),
@@ -410,10 +418,10 @@ describe('recordDecisions', () => {
   })
 
   it('never throws: a refused insert is logged and the booking stands', async () => {
-    const { client } = fakeClient({ insertError: 'permission denied' })
+    fakeClient({ insertError: 'permission denied' })
 
     await expect(
-      recordDecisions(client as never, snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1'),
+      recordDecisions(snapshot, [{ transactionId: 'tx-1', final: booked }], 'user-1'),
     ).resolves.toBeUndefined()
   })
 })
@@ -425,7 +433,7 @@ describe('snapshot and record together', () => {
     const { client, inserts } = fakeClient({ transactions: [tx], documents: [{ id: 'doc-1', sha256_hash: sha }] })
 
     const snapshot = await snapshotSuggestions(client as never, 'company-1', ['tx-1'])
-    await recordDecisions(client as never, snapshot, [
+    await recordDecisions(snapshot, [
       { transactionId: 'tx-1', actedOn: 'rule:r1', final: finalFromLines('je-1', [{ account: '5410', debit: 500, credit: 0 }, { account: '1930', debit: 0, credit: 500 }]) },
     ], 'user-1')
 

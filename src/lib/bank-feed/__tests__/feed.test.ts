@@ -930,7 +930,7 @@ describe('runOpenPaymentsSync', () => {
     const { supabase } = stub({ bank_connections: [{ data: row({ status: 'error' }), error: null }], sie_imports: [{ data: null, error: null }] })
     expect(await run(supabase, { trigger: 'cron', unattended: true })).toMatchObject({ ok: false, code: 'BANK_SESSION_EXPIRED', status: 'expired' })
     const message = consentRefusedMessage('PSU_CREDENTIALS_INVALID')
-    expect(message).toBe('Det valda avtalet överensstämmer inte med företagets organisationsnummer. Kontrollera uppgifterna. Förnya kopplingen med BankID för att fortsätta synka.')
+    expect(message).toBe('Det valda avtalet stämmer inte med företagets organisationsnummer. Kontrollera uppgifterna. Förnya kopplingen med BankID för att fortsätta hämta transaktioner.')
     expect(mocks.persistFailure).toHaveBeenCalledWith(supabase, expect.objectContaining({ status: 'expired', message }))
     expect(mocks.holdLease).not.toHaveBeenCalled()
     expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.sync_failed', payload: expect.objectContaining({ errorClass: 'consent_refused', status: 'expired', ebCode: 'PSU_CREDENTIALS_INVALID' }) }))

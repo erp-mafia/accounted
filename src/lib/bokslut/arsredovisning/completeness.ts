@@ -28,7 +28,9 @@ import type { ShareCapitalReconciliation } from '@/lib/bolaget/reconcile'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { signatureDate } from './signature-pages'
 import { agmDateIssues, parseIsoDate } from './agm-date-checks'
+import { k2PrinciplesMissing } from './note-overrides'
 import { isAuditorRole } from './workflow-schemas'
+import { COMPARISON_YEAR_MISSING_CODE } from './workflow-steps'
 import { holdsMissingMedelantal, MEDELANTAL_UNKNOWN_REASON } from '@/lib/salary/medelantal'
 
 function push(
@@ -287,8 +289,28 @@ function openYearIssues(
     'statements',
     `Räkenskapsåret är inte avslutat i bokföringen: årets resultat (${kr(pending.result)}) står kvar på resultatkontona. Balansräkningen visar det som Årets resultat, så att den går ihop. Siffrorna är preliminära: bokslutstransaktioner som inte är bokförda än (till exempel avskrivningar, periodiseringar, bokslutsdispositioner och skatt) och bokslutets omräkning av poster i utländsk valuta på balansdagen ändrar dem.${carriedIn}`,
     stage === 'draft'
-      ? 'Inget att rätta i årsredovisningen. Boka bokslutstransaktionerna och genomför bokslutet innan årsredovisningen låses för underskrift.'
-      : correctInTheBooks('Boka bokslutstransaktionerna, genomför bokslutet för räkenskapsåret'),
+      ? 'Inget att rätta i årsredovisningen. Bokför bokslutstransaktionerna och genomför bokslutet innan årsredovisningen låses för underskrift.'
+      : correctInTheBooks('Bokför bokslutstransaktionerna, genomför bokslutet för räkenskapsåret'),
+  )
+  return issues
+}
+
+/**
+ * The years of the flerårsöversikt the person stated (flerarsoversikt-years.ts).
+ * Said every time, as for the comparison figures below: the amounts are to be
+ * those of each year's own adopted report, and Accounted cannot check that.
+ */
+export function statedOverviewYearIssues(report: ArsredovisningData): AnnualReportComplianceIssue[] {
+  const years = report.forvaltningsberattelse.flerarsoversikt.filter((row) => row.stated).map((row) => row.year)
+  if (years.length === 0) return []
+  const issues: AnnualReportComplianceIssue[] = []
+  push(
+    issues,
+    'AR-OVERVIEW-STATED',
+    'warning',
+    'management_report',
+    `Beloppen för ${years.join(' och ')} i flerårsöversikten är inskrivna för hand. Stäm av dem mot den fastställda årsredovisningen för ${years.length === 1 ? 'det året' : 'varje år'}.`,
+    'Ändra eller ta bort ett inskrivet år under Flerårsöversikt.',
   )
   return issues
 }
@@ -386,6 +408,8 @@ export interface ValidateAnnualReportInput {
   todayIso?: string
   /** The aktiebok against the settings the aktiekapital note prints; absent when the form keeps no aktiebok. */
   shareRegister?: ShareCapitalReconciliation | null
+  /** The year before is not in Accounted though there was one (OverviewYearsState.previous_year_missing). */
+  previousYearMissing?: boolean
 }
 
 export function validateAnnualReportCompleteness(
@@ -405,7 +429,7 @@ export function validateAnnualReportCompleteness(
       'error',
       'company',
       'Räkenskapsårets start- och slutdatum är ogiltiga.',
-      'Korrigera räkenskapsåret i företagsinställningarna.',
+      'Rätta räkenskapsåret i företagsinställningarna.',
     )
   } else if (exceedsFiscalYearCap(report.fiscal_period.period_start, report.fiscal_period.period_end)) {
     push(
@@ -414,7 +438,7 @@ export function validateAnnualReportCompleteness(
       'error',
       'company',
       'Räkenskapsåret är längre än 18 månader.',
-      'Korrigera räkenskapsåret innan årsredovisningen upprättas.',
+      'Rätta räkenskapsåret innan årsredovisningen upprättas.',
     )
   }
 
@@ -502,6 +526,7 @@ export function validateAnnualReportCompleteness(
 
   issues.push(...openYearIssues(report, stage))
   issues.push(...statedComparisonIssues(report))
+  issues.push(...statedOverviewYearIssues(report))
   issues.push(...validateStatementIntegrity(report))
   if (
     report.previous_period &&
@@ -514,6 +539,20 @@ export function validateAnnualReportCompleteness(
       'error',
       'statements',
       'Jämförelsetal saknas trots att ett föregående räkenskapsår finns.',
+    )
+  }
+  // A company that moved here in the middle of its life: the statements print
+  // one year alone, as a first year's do, so the check says what is missing.
+  // A warning like the other gaps in the comparison column (build-data.ts):
+  // that there was a year before is read from the opening balances.
+  if (input.previousYearMissing) {
+    push(
+      issues,
+      COMPARISON_YEAR_MISSING_CODE,
+      'warning',
+      'statements',
+      `Räkenskapsåret före ${report.fiscal_period.name} finns inte i Accounted, så resultaträkningen och balansräkningen visas utan jämförelsetal. ÅRL 3 kap. 5 § kräver föregående års belopp för varje post.`,
+      'Importera det året från en SIE-fil, så hämtas jämförelsetalen därifrån.',
     )
   }
   if (report.noter.length === 0) {
@@ -562,6 +601,18 @@ export function validateAnnualReportCompleteness(
       'notes',
       `Medelantalet anställda går inte att räkna fram: ${MEDELANTAL_UNKNOWN_REASON}.`,
       'Ange antalet under Medelantal anställda, omräknat till heltid.',
+    )
+  }
+
+  // K2 punkt 18.3 a: an own text of note 1 still names the law and the allmänna råd.
+  if (k2PrinciplesMissing(report.noter)) {
+    push(
+      issues,
+      'AR-NOTE-PRINCIPLES-FRAMEWORK',
+      'error',
+      'notes',
+      'Er egen text i noten Redovisnings- och värderingsprinciper säger inte att årsredovisningen följer årsredovisningslagen och BFNAR 2016:10 (K2 punkt 18.3).',
+      'Skriv in årsredovisningslagen och BFNAR 2016:10 i noten, eller återställ den automatiska texten.',
     )
   }
 
@@ -629,7 +680,7 @@ export function validateAnnualReportCompleteness(
         'AR-SIGNERS-MISSING',
         'error',
         'signatures',
-        'Styrelsens och eventuell VD:s undertecknare är inte registrerade.',
+        'De som ska skriva under för styrelsen och en eventuell vd är inte registrerade.',
       )
     }
     if (!profile.signer_roster_confirmed_at) {
@@ -638,7 +689,7 @@ export function validateAnnualReportCompleteness(
         'AR-SIGNER-ROSTER-UNCONFIRMED',
         'error',
         'signatures',
-        'Det är inte bekräftat att samtliga aktuella styrelseledamöter och eventuell VD finns med.',
+        'Det är inte bekräftat att samtliga aktuella styrelseledamöter och en eventuell vd finns med.',
         'Kontrollera namn och roller mot Bolagsverket och bekräfta undertecknarlistan.',
       )
     }

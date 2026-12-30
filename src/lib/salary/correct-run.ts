@@ -389,10 +389,11 @@ type RosterRow = Record<string, unknown> & {
  * the backfill migration's rule) is not carried either: the correction books
  * on the default resolved at its own booking, like any unbooked run.
  *
- * source_expense_claim_id is the one line column not carried: a partial unique
+ * Two line columns are not carried. source_expense_claim_id: a partial unique
  * index keeps a claim on one payslip line, the original run's line keeps it,
  * and the original salary verifikat's payout batch already settled the
  * claim. The copied line still repays the amount on its 2820 account.
+ * source_mileage_trip_ids: the trips stay booked on the original run.
  */
 async function copyRosterToCorrection(
   supabase: SupabaseClient,
@@ -443,7 +444,7 @@ async function copyRosterToCorrection(
         employmentType,
       )
       lineItems.push({
-        ...copyColumns(li, ['salary_run_employee_id']),
+        ...copyColumns(li, ['salary_run_employee_id', 'source_mileage_trip_ids']),
         salary_run_employee_id: copiedId,
         company_id: companyId,
         source_expense_claim_id: null,

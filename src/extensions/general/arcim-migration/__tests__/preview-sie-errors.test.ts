@@ -65,7 +65,7 @@ const previewHandler = (arcimMigrationExtension.apiRoutes ?? []).find(
 
 interface PreviewBody {
   sieAvailable: boolean
-  sieError: { code: string; reason?: string } | null
+  sieError: { code: string; reason?: string; providerMessage?: string } | null
   companyInfo: { company_name: string | null } | null
   importedFiscalYears: number[]
   hasSieData: boolean
@@ -122,12 +122,12 @@ describe('GET /preview: a failed SIE fetch says why (crm#1118)', () => {
     [
       'a permission the connecting user lacks',
       fortnoxError(403, 2000663, 'Har inte behörighet för scope.'),
-      { code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission' },
+      { code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission', providerMessage: 'Har inte behörighet för scope.' },
     ],
     [
       'a module the plan lacks',
       fortnoxError(400, 2001101, 'Det finns ingen aktiv licens för önskat scope.'),
-      { code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'license' },
+      { code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'license', providerMessage: 'Det finns ingen aktiv licens för önskat scope.' },
     ],
     ['a missing integration licence', fortnoxError(400, 2001103, 'Api-licens saknas.'), { code: 'PROVIDER_LICENSE_MISSING' }],
     ['a rate limit', fortnoxError(429), { code: 'PROVIDER_RATE_LIMITED' }],
@@ -152,6 +152,27 @@ describe('GET /preview: a failed SIE fetch says why (crm#1118)', () => {
     // Soft: the rest of the preview is still there.
     expect(body.companyInfo?.company_name).toBe('Bolaget AB')
     expect(loggedClass(log)).toBe(expected.code)
+  })
+
+  // Fortnox refused the list of fiscal years with a 400 whose sentence was
+  // read for the class and then dropped: the screen, the answer and the log
+  // all said "400 Bad Request", so nobody could tell what was refused.
+  it('hands on and logs the sentence Fortnox refused the year list with', async () => {
+    ;(fetchCompanyInfoDirect as Mock).mockResolvedValue({ companyName: 'Bolaget AB' })
+    ;(fetchProviderSieFiles as Mock).mockRejectedValue(
+      new FortnoxApiError('Fortnox API error: 400 Bad Request', 400,
+        JSON.stringify({ ErrorInformation: { Error: 1, Message: 'Saknar behörighet för räkenskapsår.', Code: 2009999 } })),
+    )
+
+    const { body, log } = await preview()
+
+    expect(body.sieError).toEqual({
+      code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission', providerMessage: 'Saknar behörighet för räkenskapsår.',
+    })
+    expect(log.info).toHaveBeenCalledWith(
+      'SIE export failed (PROVIDER_RESOURCE_FORBIDDEN):',
+      'Fortnox API error: 400 Bad Request: Saknar behörighet för räkenskapsår.',
+    )
   })
 
   it('reads a 403 on the year list as a refused ledger once the company card came back on the same token', async () => {
@@ -179,7 +200,10 @@ describe('GET /preview: a failed SIE fetch says why (crm#1118)', () => {
       files: [],
       sourceYears: [CURRENT_YEAR],
       failedYears: [
-        { year: CY, error: 'Fortnox API error: 403', code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission' },
+        {
+          year: CY, error: 'Fortnox API error: 403', code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission',
+          providerMessage: 'Saknar rättighet för att använda verifikationer.',
+        },
       ],
       omittedYears: [],
     })
@@ -188,7 +212,9 @@ describe('GET /preview: a failed SIE fetch says why (crm#1118)', () => {
 
     expect(status).toBe(200)
     expect(body.sieAvailable).toBe(false)
-    expect(body.sieError).toEqual({ code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission' })
+    expect(body.sieError).toEqual({
+      code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission', providerMessage: 'Saknar rättighet för att använda verifikationer.',
+    })
   })
 
   it('logs the class when every export failed, as it does for a failed year list', async () => {

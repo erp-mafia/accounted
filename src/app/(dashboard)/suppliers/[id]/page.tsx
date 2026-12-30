@@ -11,6 +11,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { PageHeader } from '@/components/ui/page-header'
+import { PageMoreItem, PageMoreMenu } from '@/components/ui/page-more-menu'
 import { RecordAction, RecordHeader } from '@/components/ui/record-header'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { TrashIcon } from '@/components/icons'
@@ -263,15 +264,17 @@ export default function SupplierDetailPage() {
           actions={<>
             <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={() => setIsEditOpen(true)}>{t('edit')}</RecordAction>
             {/* A supplier with invoices is kept with them: said here, not as a refusal after a confirm that promised a removal. */}
-            <RecordAction
-              canWrite={canWrite && !supplier.stats?.invoice_count}
-              lockedTitle={t(canWrite ? 'delete_has_invoices' : 'viewer_disabled_tooltip')}
-              onClick={handleDelete}
-              destructive
-              icon={<TrashIcon className="h-4 w-4" />}
-            >
-              {t('delete')}
-            </RecordAction>
+            <PageMoreMenu>
+              <PageMoreItem
+                canWrite={canWrite}
+                blocked={supplier.stats?.invoice_count ? t('delete_has_invoices') : null}
+                onSelect={handleDelete}
+                destructive
+                icon={<TrashIcon className="h-4 w-4" />}
+              >
+                {t('delete')}
+              </PageMoreItem>
+            </PageMoreMenu>
           </>}
         />
       </div>

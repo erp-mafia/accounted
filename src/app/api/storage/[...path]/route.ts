@@ -2,6 +2,7 @@ import { createLogger } from '@/lib/logger'
 import { createServiceClient } from '@/lib/supabase/server'
 import { withStorageAnswerLimit } from '@/lib/supabase/storage-answer-limit'
 import { contentDisposition } from '@/lib/api/content-disposition'
+import { downloadFileName } from '@/lib/documents/upload-types'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import {
   OPAQUE_DOCUMENT_CSP,
@@ -131,6 +132,7 @@ function objectPathOf(request: Request): string {
 interface ServedDocument {
   /** Canonical inline-safe type from the document row, or null when the row is missing or its type is not inline-safe. */
   mimeType: string | null
+  /** The name it leaves under (downloadFileName), or null when the row is missing. */
   fileName: string | null
 }
 
@@ -156,7 +158,10 @@ async function lookupServedDocument(objectPath: string): Promise<ServedDocument>
     }
     const row = (data as { mime_type: string | null; file_name: string | null }[] | null)?.[0]
     if (!row) return { mimeType: null, fileName: null }
-    return { mimeType: inlineSafeMimeType(row.mime_type), fileName: row.file_name }
+    return {
+      mimeType: inlineSafeMimeType(row.mime_type),
+      fileName: row.file_name && downloadFileName(row.file_name, row.mime_type),
+    }
   } catch (error) {
     log.warn('storage proxy document lookup threw', { message: (error as Error).message })
     return { mimeType: null, fileName: null }

@@ -37,7 +37,12 @@ const UnderlagOut = z.object({
     .describe('The verifikat the document is underlag of in its own right (a supplier invoice\'s), or null. The link never changes it.'),
   voucher: z.string().nullable().describe('That verifikat\'s number, e.g. "A12".'),
   document_created_at: z.string().nullable().describe('When the document reached the archive.'),
-  attached_at: z.string().describe('When it was linked to this invoice.'),
+  attached_at: z
+    .string()
+    .describe('When it was linked to this invoice. For a document that no link ties here, only the self-billed invoice\'s own verifikat: when it reached the archive.'),
+  on_registration_voucher: z
+    .boolean()
+    .describe('True for a document on the verifikat a received self-billed invoice was registered with: listed with or without a link, and removing a link leaves it listed.'),
 })
 
 const EXAMPLE_UNDERLAG = {
@@ -49,6 +54,7 @@ const EXAMPLE_UNDERLAG = {
   voucher: 'B14',
   document_created_at: '2026-10-02T08:12:44Z',
   attached_at: '2026-11-06T13:05:10Z',
+  on_registration_voucher: false,
 }
 
 const SENT_NOTE =
@@ -73,8 +79,8 @@ export const invoicesUnderlagList = defineOperation({
   risk: 'low',
   reversible: false,
   docs: {
-    summary: 'List the archived documents a customer invoice rests on (its underlag), oldest link first.',
-    description: `Each row names the document, its own verifikat (journal_entry_id, voucher) when it has one, and when it was linked. ${SENT_NOTE}`,
+    summary: 'List the archived documents a customer invoice rests on (its underlag).',
+    description: `Each row names the document, its own verifikat (journal_entry_id, voucher) when it has one, and when it was linked, oldest link first. A received self-billed invoice (is_self_billed) also lists, first, what sits on the verifikat its registration posted (on_registration_voucher true): put the customer's PDF there and it is the invoice's underlag, with no link needed. ${SENT_NOTE}`,
     useWhen: 'The end customer asks what an invoiced line rests on, or you need the documents filed behind an invoice.',
     doNotUseFor: 'The files emailed with the invoice (attachment_document_ids on POST /invoices/{id}/send) or a verifikat\'s own underlag (GET /documents?journal_entry_id=).',
     pitfalls: ['Works in every state of the invoice, drafts included.'],
@@ -170,10 +176,13 @@ export const invoicesUnderlagDetach = defineOperation({
   docs: {
     summary: 'Remove one document from a customer invoice\'s underlag.',
     description:
-      'Removes only the link, in any state of the invoice: the document stays in the archive and keeps its own verifikat link. Dry-runnable.',
+      'Removes only the link, in any state of the invoice: the document stays in the archive and keeps its own verifikat link. A document on the verifikat a received self-billed invoice was registered with (on_registration_voucher true) is still listed afterwards, since it stays on that verifikat. Dry-runnable.',
     useWhen: 'A document was linked to the wrong invoice.',
     doNotUseFor: 'Deleting the document (DELETE /documents/{id}) or removing a file the invoice was sent with (fixed once sent).',
-    pitfalls: ['A document that is not underlag of the invoice is 404 INVOICE_UNDERLAG_NOT_FOUND.'],
+    pitfalls: [
+      'A document that is not underlag of the invoice is 404 INVOICE_UNDERLAG_NOT_FOUND.',
+      'So is one listed only because it sits on the self-billed invoice\'s own verifikat: there is no link to remove.',
+    ],
     example: { response: { data: { invoice_id: '1d2e…', document_id: '4f1c…', detached: true }, meta: META } },
   },
   input: z.object({ invoice_id: INVOICE_ID, document_id: DOCUMENT_ID }),

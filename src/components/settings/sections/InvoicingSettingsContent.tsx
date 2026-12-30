@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { collectionsEntryShown, useCollectionsAvailability } from '@/components/collections/collections-client'
 import { InvoiceSettingsForm } from '@/components/settings/InvoiceSettingsForm'
 import { InvoiceTypesSettings } from '@/components/settings/InvoiceTypesSettings'
+import { InvoiceDesignsSettings } from '@/components/settings/InvoiceDesignsSettings'
 import { InvoicePaymentLinkSettings } from '@/components/settings/InvoicePaymentLinkSettings'
 import { InvoicePaymentAccountsSettings } from '@/components/settings/InvoicePaymentAccountsSettings'
 import { InvoicePreviewCard } from '@/components/settings/InvoicePreviewCard'
@@ -84,14 +85,15 @@ export function InvoicingSettingsContent() {
         <SettingsFormWrapper onSave={handleSave}>
           <InvoiceSettingsForm
             settings={settings}
-            // Invoice kinds on/off, right after Fakturainställningar: each
+            // Invoice kinds on/off, right after Grunder: each
             // switch saves itself, independent of the form's Spara. Kundorder
             // sits beside them: its menu row lives under Fakturering, where
             // people look for the switch (crm#1513).
             afterInvoiceSettings={
               <>
                 <InvoiceTypesSettings />
-                <SettingsGroup>
+                {/* The last row under the invoice types, not a section of its own. */}
+                <SettingsGroup className="pt-0">
                   <NavGateToggle setting="sales_orders_enabled" namespace="sales_orders" href="/sales-orders" />
                 </SettingsGroup>
               </>
@@ -109,6 +111,11 @@ export function InvoicingSettingsContent() {
         {/* PDF settings: saves individually via toggle switches */}
         <SettingsViewerScope>
           <PdfPrintSettings settings={settings} onUpdate={updateSettings} />
+        </SettingsViewerScope>
+
+        {/* Further looks beside the one above, each chosen per invoice. */}
+        <SettingsViewerScope>
+          <InvoiceDesignsSettings settings={settings} />
         </SettingsViewerScope>
 
         {/* Påminnelser och inkasso is a section of its own under Försäljning;

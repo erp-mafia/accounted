@@ -308,7 +308,8 @@ export async function correctedSalariesToSettle(supabase: SupabaseClient, compan
     if (!chain.ok) throw chain.error
     if (!chain.paidBefore) continue
     for (const { employee_id, name, net, own, by_bank, left, ended } of (await readAsked(supabase, companyId, run, chain.paidBefore)).asked) {
-      if (ended.length === 0) continue
+      // One no payment had ended for is asked about on the page alone. Once they have got all of it, the correction waits to pay them nothing.
+      if (ended.length === 0 && (left === null || left > 0)) continue
       settled.asked.add(payKey({ salary_run_id: run.id, employee_id }))
       // Until somebody has said, the most that can be left.
       const amount = left ?? roundOre(net - by_bank - (own?.amount ?? 0))
