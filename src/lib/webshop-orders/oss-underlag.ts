@@ -348,12 +348,18 @@ export interface OssClassifyInput {
    */
   replacedBy?: ReadonlyMap<string, string>
   /**
-   * The date of each posted verifikat outside `entries` that an order of
-   * `quarterOrders` is linked to and that is on the OSS accounts. None for
-   * one a rättelse has replaced: the underlag of the rättelse's quarter does
-   * not find the order through it.
+   * The date of each posted verifikat outside `entries` that is on the OSS
+   * accounts and that an order of `quarterOrders` is linked to, or that has
+   * replaced the one it is linked to (`replacedBy`).
    */
   ossBookingDates?: ReadonlyMap<string, string>
+  /**
+   * The rättelse in `entries` by each verifikat outside them that it has
+   * replaced, directly or through rättelser outside them (loadCorrectedHere).
+   */
+  correctedHere?: ReadonlyMap<string, string>
+  /** The orders linked to a verifikat of `correctedHere`. */
+  correctedOrders?: readonly OssOrder[]
 }
 
 /** Sums in one currency, before the conversion to euro. */
@@ -418,6 +424,10 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
   booked_later_quarter: {
     sv: 'Ordrar och återbetalningar från kvartalet är bokförda på OSS-konton med ett datum i ett senare kvartal. De räknas i det kvartalet och finns inte med i det här underlaget. Kontrollera vilket kvartal de hör till innan du deklarerar.',
     en: 'Orders and refunds from the quarter are booked on OSS accounts with a date in a later quarter. They count in that quarter and are not in this report. Check which quarter they belong to before you file.',
+  },
+  moved_by_correction: {
+    sv: 'En rättelse har flyttat verifikaten för de här ordrarna och återbetalningarna till ett annat kvartal. Underlaget tar inga belopp från ordern då. I rättelsens kvartal står verifikatet bland verifikaten utan order, eller räknas efter sina konton när de anger land och momssats. Kontrollera vilket kvartal ordern hör till och att den deklareras en gång.',
+    en: 'A correction has moved the vouchers of these orders and refunds to another quarter. The report then takes no amounts from the order. In the correction\'s quarter the voucher is listed among the vouchers without an order, or counts by its accounts when they state a country and a VAT rate. Check which quarter the order belongs to and that it is declared once.',
   },
   orders_not_placeable: {
     sv: 'Ordrar bokförda på OSS-konton saknar ett annat EU-land, en växelkurs eller en momsuppdelning och finns inte med i underlaget.',
@@ -660,6 +670,10 @@ function byVoucher(a: OssUnaccountedVoucher, b: OssUnaccountedVoucher): number {
  *   all counts as no order: its verifikat is handled like one that books none.
  * - A verifikat reversed in a LATER quarter still counts here: in this
  *   quarter the books held it, and the storno is that later quarter's matter.
+ * - An order whose verifikat a rättelse has moved to another quarter is in no
+ *   row of either: the storno cancels the verifikat in the first, and nothing
+ *   links the order to the rättelse in the other. Both name it
+ *   (`moved_by_correction`).
  * - An order its verifikat books on the accounts of a VAT registration in the
  *   country it is sent to is declared there: it is neither placed nor named,
  *   also on a day's verifikat that books OSS orders too.
@@ -688,9 +702,9 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
     if (entry.correction_of_id) correctionOf.set(entry.correction_of_id, entry)
   }
 
-  /** The verifikat that books an order in this quarter, following rättelser of cancelled ones. */
-  const bookingEntryOf = (order: OssOrder): OssEntry | null => {
-    let current = byId.get(linkedEntryId(order) ?? '') ?? null
+  /** The verifikat that stands for this one in the quarter, following rättelser of cancelled ones. */
+  const standingEntry = (entryId: string | null | undefined): OssEntry | null => {
+    let current = byId.get(entryId ?? '') ?? null
     const seen = new Set<string>()
     while (current && cancelled.has(current.id) && !seen.has(current.id)) {
       seen.add(current.id)
@@ -698,6 +712,8 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
     }
     return current && !cancelled.has(current.id) ? current : null
   }
+  /** The verifikat that books an order in this quarter. */
+  const bookingEntryOf = (order: OssOrder): OssEntry | null => standingEntry(linkedEntryId(order))
 
   const declaredAbroad = (order: OssOrder, entryId: string): boolean => {
     const country = destinationOf(order)
@@ -895,12 +911,29 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
   const hidden: string[] = []
   const foreignNotOss: string[] = []
   const bookedLater: string[] = []
+  const moved: string[] = []
+  // The order's own total too: the split can be missing, or have lost its VAT.
+  const hasVat = (order: OssOrder) =>
+    bookingBreakdown(order).some((bucket) => bucket.tax !== 0) || amount(order.total_tax) !== 0
+  const reversedHere = new Set(entries.map((entry) => entry.reverses_id))
+  for (const order of input.correctedOrders ?? []) {
+    if (booked.has(order.id) || !destinationOf(order) || !hasVat(order)) continue
+    const correction = byId.get(input.correctedHere?.get(linkedEntryId(order) ?? '') ?? '')
+    // With the storno in this quarter too, the quarter before still counts
+    // the order, and the two take each other out here.
+    if (!correction || reversedHere.has(correction.correction_of_id)) continue
+    const entry = standingEntry(correction.id)
+    if (entry && !declaredAbroad(order, entry.id)) moved.push(order.order_number)
+  }
   for (const order of input.quarterOrders) {
     if (!destinationOf(order)) continue
     const linked = linkedEntryId(order)
     const vatBuckets = bookingBreakdown(order).filter((bucket) => bucket.tax !== 0)
-    // The order's own total too: the split can be missing, or have lost its VAT.
-    const carriesVat = vatBuckets.length > 0 || amount(order.total_tax) !== 0
+    const carriesVat = hasVat(order)
+    // A row without a payment day is here by its order day: only a held one
+    // is known to be paid.
+    const paidHere = !!order.paid_date || order.status === WEBSHOP_ORDER_HELD_STATUS
+    const replacement = input.replacedBy?.get(linked ?? '')
     // A verifikat reversed in a later quarter still books the order here.
     const released = !!linked && !!input.releasedEntryIds?.has(linked) && !booked.has(order.id)
     if (!linked || released) {
@@ -910,15 +943,20 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
       if (paid && !handledElsewhere && carriesVat) {
         ;(order.hidden_at ? hidden : unbooked).push(order.order_number)
       }
+    } else if (
+      replacement
+      && !booked.has(order.id)
+      && !declaredAbroad(order, replacement)
+      && (standingEntry(replacement) || input.ossBookingDates?.has(replacement))
+    ) {
+      if (carriesVat && (paidHere || byId.has(linked))) moved.push(order.order_number)
     } else if (!byId.has(linked)) {
-      if (declaredAbroad(order, input.replacedBy?.get(linked) ?? linked)) continue
+      if (declaredAbroad(order, replacement ?? linked)) continue
       const bookedOn = input.ossBookingDates?.get(linked)
       if (bookedOn) {
         // On the OSS accounts, so its accounts are right, and the underlag of
         // its own quarter has it. Named when that is a later one and the
-        // order was paid in this one: a row without a payment day is here by
-        // its order day, and only a held one is known to be paid.
-        const paidHere = !!order.paid_date || order.status === WEBSHOP_ORDER_HELD_STATUS
+        // order was paid in this one.
         if (carriesVat && paidHere && bookedOn > bounds.end) bookedLater.push(order.order_number)
       } else if (vatBuckets.some((bucket) => !isSwedishRate(bucket.rate))) {
         foreignNotOss.push(order.order_number)
@@ -929,6 +967,7 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
   if (hidden.length > 0) warnings.push(warning('hidden_orders', hidden))
   if (foreignNotOss.length > 0) warnings.push(warning('foreign_vat_not_oss', foreignNotOss))
   if (bookedLater.length > 0) warnings.push(warning('booked_later_quarter', bookedLater))
+  if (moved.length > 0) warnings.push(warning('moved_by_correction', moved))
   if (notPlaceable.length > 0) warnings.push(warning('orders_not_placeable', notPlaceable))
   if (refundsWithoutOssParent.length > 0) warnings.push(warning('refund_parent_not_oss', refundsWithoutOssParent))
   if (unaccounted.length > 0) warnings.push(warning('vouchers_without_order'))
@@ -1349,6 +1388,42 @@ async function loadReplacements(
   return replacedBy
 }
 
+/**
+ * For each verifikat that a rättelse among `entries` has replaced, back to the
+ * first one and outside the entries: that rättelse. An order keeps its link to
+ * the first one.
+ */
+async function loadCorrectedHere(
+  supabase: SupabaseClient,
+  companyId: string,
+  entries: readonly OssEntry[],
+): Promise<Map<string, string>> {
+  const here = new Set(entries.map((entry) => entry.id))
+  const correctedHere = new Map<string, string>()
+  let replaced = new Map(
+    entries.flatMap((entry) =>
+      entry.correction_of_id && !here.has(entry.correction_of_id) ? [[entry.correction_of_id, entry.id] as const] : [],
+    ),
+  )
+  for (let hop = 0; hop < MAX_CHAIN_WALK && replaced.size > 0; hop++) {
+    const next = new Map<string, string>()
+    for (const [id, correction] of replaced) correctedHere.set(id, correction)
+    for (const chunk of chunks(Array.from(replaced.keys()), ID_CHUNK)) {
+      const { data, error } = await supabase
+        .from('journal_entries')
+        .select('id, correction_of_id')
+        .eq('company_id', companyId)
+        .in('id', chunk)
+      if (error) throw new Error(`journal_entries read failed: ${error.message}`)
+      for (const entry of (data ?? []) as Array<{ id: string; correction_of_id: string | null }>) {
+        if (entry.correction_of_id) next.set(entry.correction_of_id, replaced.get(entry.id)!)
+      }
+    }
+    replaced = next
+  }
+  return correctedHere
+}
+
 /** The date of each of the verifikat, for the ones that exist. */
 async function loadEntryDates(
   supabase: SupabaseClient,
@@ -1592,12 +1667,13 @@ export async function generateOssUnderlag(
   const linkedEntryDates = await loadEntryDates(supabase, companyId, linkedIds)
 
   const orderEntryIds = quarterOrders.map(linkedEntryId).filter((id): id is string => !!id)
-  const replacedBy =
-    registeredAbroad.size > 0 ? await loadReplacements(supabase, companyId, orderEntryIds) : new Map<string, string>()
+  const replacedBy = await loadReplacements(supabase, companyId, orderEntryIds)
+  const correctedHere = await loadCorrectedHere(supabase, companyId, entries)
+  const correctedOrders = await loadLinkedOrders(supabase, companyId, Array.from(correctedHere.keys()))
   const ossBookingDates = await loadOssEntryDates(
     supabase,
     companyId,
-    Array.from(new Set(orderEntryIds.filter((id) => !entryIds.has(id)))),
+    Array.from(new Set([...orderEntryIds, ...replacedBy.values()].filter((id) => !entryIds.has(id)))),
     accounts,
     ['posted'],
   )
@@ -1621,6 +1697,8 @@ export async function generateOssUnderlag(
     registrationCountries,
     replacedBy,
     ossBookingDates,
+    correctedHere,
+    correctedOrders,
   })
 
   const needs = ossRateNeeds(classification, ref)
