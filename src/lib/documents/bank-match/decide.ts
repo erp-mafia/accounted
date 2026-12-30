@@ -46,6 +46,10 @@
  *     name; without the name it never reaches stark;
  *   - the row names another card: another payment, never proposed below
  *     exakt.
+ * A row paid to another OCR number than the document's (isAnotherOcr) is another
+ * invoice's payment at every level: the giro, the name and the amount of a
+ * monthly invoice are those of the next one too, and the OCR number says which
+ * of them was paid.
  * A card never helps a converted amount (another currency, the tolerance)
  * or a row it does not name: it identifies the payer's card, not the payee.
  * A receipt is paid the day it is dated: never late.
@@ -75,8 +79,8 @@
  *           the only one both ways: the document has exactly one bank row
  *           whose amount, to the öre in one currency, is its own, money out
  *           inside the payment window, with nothing on the row naming another
- *           card or another payee's giro; and that row could be no other open
- *           document's payment, at any level. A subscription billed by
+ *           card, another payee's giro or another OCR number; and that row
+ *           could be no other open document's payment, at any level. A subscription billed by
  *           another name than the one the bank prints (a card network's
  *           descriptor, a payment provider) pairs this way, and a person
  *           confirms it: a proposal is never a link or a booking, and Att
@@ -94,6 +98,7 @@ import {
 } from '@/lib/documents/core-receipt-matcher'
 import type { BankMatchBasis, BankMatchEvidenceLevel, BankMatchNoMatchReason, ProposableBankRow } from '@/lib/documents/inbox-bank-match'
 import { bankAmountGoesTheWay } from '@/lib/documents/underlag-bank-candidates'
+import { isAnotherOcr } from '@/lib/bankgiro/luhn'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { daysBetweenIso } from '@/lib/dates/iso'
 import type { SupplierInvoiceMatch } from '@/lib/invoices/supplier-invoice-matching'
@@ -207,12 +212,18 @@ function swedishAccountInIban(iban: string | null | undefined): string | null {
  * so it counts as one.
  */
 function accountAgrees(facts: BankMatchFacts, row: ProposableBankRow): boolean {
+  return isPayeesAccount(facts, row.reference) || isPayeesAccount(facts, row.counterparty_account)
+}
+
+function isPayeesAccount(facts: BankMatchFacts, value: string | null | undefined): boolean {
   const account = swedishAccountInIban(facts.iban)
-  if (!account) return false
-  return [row.reference, row.counterparty_account].some((value) => {
-    const text = (value ?? '').trim()
-    return /^[\d\s-]+$/.test(text) && text.replace(/\D/g, '').replace(/^0+/, '') === account
-  })
+  const text = (value ?? '').trim()
+  return account !== null && /^[\d\s-]+$/.test(text) && text.replace(/\D/g, '').replace(/^0+/, '') === account
+}
+
+/** The row was paid to another OCR number than the document's: another invoice's payment. Not where the reference is the payee's own account. */
+function paidToAnotherOcr(facts: BankMatchFacts, row: ProposableBankRow): boolean {
+  return isAnotherOcr(row.reference, facts.reference) && !isPayeesAccount(facts, row.reference)
 }
 
 /** What the bank row says about itself in words: the merchant and the bank's texts. */
@@ -260,6 +271,8 @@ function scoreRow(facts: BankMatchFacts, row: ProposableBankRow, rules: BankMatc
       return { row, level: 'exakt', basis: 'rule_ocr_reference', distance, late: false }
     }
   }
+
+  if (paidToAnotherOcr(facts, row)) return null
 
   // Nothing before the window (the last period's payment to the same payee),
   // and a receipt is paid the day it is dated, never late.
@@ -408,7 +421,7 @@ export function answerBankMatch(
 /**
  * The rows the amount alone points at, for mojlig: money out, the same amount
  * to the öre in one currency, inside the payment window, and nothing on the
- * row naming another card or another payee's giro. None for money coming in
+ * row naming another card, another payee's giro or another OCR number. None for money coming in
  * (a refund reads like any customer's payment), none without a window (only
  * the OCR pairs a document with no date), and none late.
  */
@@ -423,7 +436,8 @@ export function amountAloneRows(facts: BankMatchFacts, rows: readonly Proposable
       row.date >= window.start &&
       row.date <= window.end &&
       cardEvidence(facts.cardLast4, rowTexts(row)) !== 'contradicts' &&
-      !giroContradicts(facts, row, rules),
+      !giroContradicts(facts, row, rules) &&
+      !paidToAnotherOcr(facts, row),
   )
 }
 
