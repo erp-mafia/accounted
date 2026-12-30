@@ -2007,7 +2007,7 @@ describe('generateINK2Declaration: uppräkning on återförda periodiseringsfond
       [...CLOSED_ROWS, ...returned],
       [...PRE_CLOSING_ROWS, ...returned, row('8819', 'Återföring från periodiseringsfond', -60_000)],
     )
-    const head = { id: 'move', entry_date: '2025-06-30', voucher_number: 7, reverses_id: null }
+    const head = { id: 'move', entry_date: '2025-06-30', voucher_series: 'A', voucher_number: 7, reverses_id: null }
     vi.mocked(fetchEntryLines).mockResolvedValueOnce([
       { account_number: '2121', debit_amount: 60_000, credit_amount: 0, journal_entries: head },
       { account_number: '2120', debit_amount: 0, credit_amount: 60_000, journal_entries: head },

@@ -22,88 +22,102 @@ describe('loadFondMoves', () => {
       closing_credit: opening + credited,
     }
   }
-  /** A verifikat's lines on the fond accounts, debit positive. */
-  function verifikat(id: string, date: string, balances: Record<string, number>, reversesId: string | null = null) {
+  /** A verifikat's lines on the fond accounts and 881x, debit positive. `number` is its series and number. */
+  function verifikat(id: string, date: string, number: string, balances: Record<string, number>, reversesId: string | null = null) {
     return Object.entries(balances).map(([account_number, balance]) => ({
       account_number,
       debit_amount: Math.max(0, balance),
       credit_amount: Math.max(0, -balance),
-      journal_entries: { id, entry_date: date, voucher_number: 1, reverses_id: reversesId },
+      journal_entries: {
+        id,
+        entry_date: date,
+        voucher_series: number[0],
+        voucher_number: Number(number.slice(1)),
+        reverses_id: reversesId,
+      },
     }))
   }
-  const held2021 = [fondRow('2121', 60_000, 0), fondRow('2120', 0, 60_000)]
-  const load = (rows: TrialBalanceRow[], lines: ReturnType<typeof verifikat> = []) => {
-    vi.mocked(fetchEntryLines).mockResolvedValue(lines as never)
+  const load = (rows: TrialBalanceRow[], ...lines: Array<ReturnType<typeof verifikat>>) => {
+    vi.mocked(fetchEntryLines).mockResolvedValue(lines.flat() as never)
     return loadFondMoves({} as SupabaseClient, 'company-1', 'period-1', 2026, rows)
   }
   beforeEach(() => {
     vi.mocked(fetchEntryLines).mockReset()
   })
 
-  it('reads a move, and not the återföring after it', async () => {
-    const lines = [
-      ...verifikat('return', '2026-12-31', { '2120': 60_000, '8819': -60_000 }),
-      ...verifikat('move', '2026-06-30', { '2121': 60_000, '2120': -60_000 }),
-    ]
-    expect(await load(held2021, lines)).toEqual([{ from: '2121', to: '2120', amount: 60_000 }])
+  const held2021 = [fondRow('2121', 60_000, 0), fondRow('2120', 0, 60_000)]
+  const move = { '2121': 60_000, '2120': -60_000 }
+  const returned = { '2120': 60_000, '8819': -60_000 }
+
+  it.each([
+    ['on a later day', '2026-06-30', '2026-12-31'],
+    ['on the same day', '2026-12-31', '2026-12-31'],
+  ])('reads a move when the återföring from the new account came after it, %s', async (_name, moved, back) => {
+    const found = await load(held2021, verifikat('return', back, 'A8', returned), verifikat('move', moved, 'A7', move))
+    expect(found).toEqual([{ from: '2121', to: '2120', amount: 60_000 }])
   })
 
-  it('lists several in the order they were booked', async () => {
-    const lines = [
-      ...verifikat('second', '2026-07-01', { '2120': 60_000, '2122': -60_000 }),
-      ...verifikat('first', '2026-06-30', { '2121': 50_000, '2123': 10_000, '2120': -60_000 }),
-    ]
-    const rows = [fondRow('2121', 50_000, 0), fondRow('2123', 10_000, 0), fondRow('2120', 0, 60_000), fondRow('2122', 0, 60_000)]
-    expect(await load(rows, lines)).toEqual([
-      { from: '2121', to: '2120', amount: 50_000 },
-      { from: '2123', to: '2120', amount: 10_000 },
-      { from: '2120', to: '2122', amount: 60_000 },
-    ])
+  it('takes only what was left of the fond held at the start of the year', async () => {
+    const rows = [fondRow('2121', 100_000, 0), fondRow('2120', 0, 70_000)]
+    const found = await load(
+      rows,
+      verifikat('part', '2026-03-31', 'A1', { '2121': 40_000, '8819': -40_000 }),
+      verifikat('avsattning', '2026-04-30', 'A2', { '2121': -10_000, '8811': 10_000 }),
+      verifikat('move', '2026-06-30', 'A3', { '2121': 70_000, '2120': -70_000 }),
+    )
+    expect(found).toEqual([{ from: '2121', to: '2120', amount: 60_000 }])
   })
 
-  it('leaves out a move that was reversed, an avsättning put right and one booked net on this year\'s fond', async () => {
-    const lines = [
-      ...verifikat('move', '2026-06-30', { '2121': 60_000, '2120': -60_000 }),
-      ...verifikat('storno', '2026-07-01', { '2121': -60_000, '2120': 60_000 }, 'move'),
-      ...verifikat('wrong', '2026-12-30', { '2125': -80_000, '8811': 80_000 }),
-      ...verifikat('put-right', '2026-12-31', { '2125': 80_000, '8811': -80_000 }, 'wrong'),
-      ...verifikat('renewal', '2026-12-31', { '2121': 40_000, '2126': -40_000 }),
-    ]
-    expect(await load([...held2021, fondRow('2125', 0, 80_000), fondRow('2126', 0, 40_000)], lines)).toEqual([])
+  it('reads a move after an återföring that was undone by hand', async () => {
+    const found = await load(
+      held2021,
+      verifikat('undone', '2026-02-01', 'A2', { '2120': -60_000, '8819': 60_000 }),
+      verifikat('move', '2026-06-30', 'A3', move),
+      verifikat('return', '2026-12-31', 'A4', returned),
+    )
+    expect(found).toEqual([{ from: '2121', to: '2120', amount: 60_000 }])
   })
 
-  it('takes an återföring and an avsättning in one verifikat for what they are', async () => {
-    const rows = [fondRow('2120', 60_000, 0), fondRow('2125', 0, 80_000)]
-    const both = verifikat('both', '2026-06-30', { '2120': 60_000, '8819': -60_000, '8811': 80_000, '2125': -80_000 })
-    expect(await load(rows, both)).toEqual([])
-  })
+  describe('leaves it to the balances', () => {
+    const rows = ['2120', '2121', '2122', '2125', '2126', '2130'].map((account) => fondRow(account, 60_000, 60_000))
+    const wrongFond = { '2121': 60_000, '8819': -60_000 }
+    const putRight = { '2120': 60_000, '2121': -60_000 }
 
-  it('reads the move in a verifikat that also books an återföring', async () => {
-    const rows = [fondRow('2120', 40_000, 0), fondRow('2121', 60_000, 0), fondRow('2122', 0, 60_000)]
-    const mixed = verifikat('mixed', '2026-06-30', { '2120': 40_000, '8819': -40_000, '2121': 60_000, '2122': -60_000 })
-    expect(await load(rows, mixed)).toEqual([{ from: '2121', to: '2122', amount: 60_000 }])
-  })
+    it.each([
+      ['a move and its storno', [verifikat('move', '2026-06-30', 'A1', move), verifikat('storno', '2026-07-01', 'A2', { '2121': -60_000, '2120': 60_000 }, 'move')]],
+      ['a move and its way back booked by hand', [verifikat('move', '2026-06-30', 'A1', move), verifikat('back', '2026-07-01', 'A2', putRight)]],
+      ['a renewal on this year\'s fond', [verifikat('renewal', '2026-12-31', 'A1', { '2120': 60_000, '2126': -60_000 })]],
+      ['an återföring and an avsättning in one verifikat', [verifikat('both', '2026-06-30', 'A1', { '2120': 60_000, '8819': -60_000, '8811': 80_000, '2125': -80_000 })]],
+      ['an återföring on the wrong fond put right', [verifikat('wrong', '2026-06-30', 'A1', wrongFond), verifikat('right', '2026-07-31', 'A2', putRight)]],
+      ['the same on one day in two series, which have no order', [verifikat('wrong', '2026-12-31', 'B5', wrongFond), verifikat('right', '2026-12-31', 'A9', putRight)]],
+      ['a verifikat with several fonder', [verifikat('mixed', '2026-06-30', 'A1', { '2120': 60_000, '2121': 60_000, '8819': -60_000, '2122': -60_000 })]],
+      ['a move beside an avsättning', [verifikat('mixed', '2026-06-30', 'A1', { '2120': 60_000, '2130': -60_000, '8811': 80_000, '2125': -80_000 })]],
+    ])('%s', async (_name, lines) => {
+      expect(await load(rows, ...lines)).toEqual([])
+    })
 
-  it('does not call it a move when an återföring booked on the wrong fond is put right', async () => {
-    const rows = [fondRow('2120', 50_000, 0), fondRow('2121', 50_000, 50_000)]
-    const lines = [
-      ...verifikat('wrong-fond', '2026-06-30', { '2121': 50_000, '8819': -50_000 }),
-      ...verifikat('put-right', '2026-07-31', { '2120': 50_000, '2121': -50_000 }),
-    ]
-    expect(await load(rows, lines)).toEqual([])
+    it('an återföring on a wrong account that held nothing, put right', async () => {
+      const found = await load(
+        [fondRow('2120', 60_000, 0), fondRow('2121', 0, 60_000)],
+        verifikat('wrong', '2026-06-30', 'A1', wrongFond),
+        verifikat('right', '2026-07-31', 'A2', putRight),
+      )
+      expect(found).toEqual([])
+    })
   })
 
   it('leaves out a move of what was set aside during the year', async () => {
-    const rows = [fondRow('2125', 0, 80_000), fondRow('2124', 0, 80_000)]
-    const lines = [
-      ...verifikat('avsattning', '2026-06-30', { '2125': -80_000, '8811': 80_000 }),
-      ...verifikat('to-start-year', '2026-07-31', { '2125': 80_000, '2124': -80_000 }),
-    ]
-    expect(await load(rows, lines)).toEqual([])
+    const found = await load(
+      [fondRow('2125', 0, 80_000), fondRow('2124', 0, 80_000)],
+      verifikat('avsattning', '2026-06-30', 'A1', { '2125': -80_000, '8811': 80_000 }),
+      verifikat('to-start-year', '2026-07-31', 'A2', { '2125': 80_000, '2124': -80_000 }),
+    )
+    expect(found).toEqual([])
   })
 
   it('reads no verifikat when nothing was put on another year\'s fond', async () => {
-    expect(await load([fondRow('2126', 0, 80_000), fondRow('2110', 0, 10_000), fondRow('2120', 60_000, 0), fondRow('1930', 0, 500)])).toEqual([])
+    const rows = [fondRow('2126', 0, 80_000), fondRow('2110', 0, 10_000), fondRow('2120', 60_000, 0), fondRow('1930', 0, 500)]
+    expect(await load(rows)).toEqual([])
     expect(fetchEntryLines).not.toHaveBeenCalled()
   })
 })
