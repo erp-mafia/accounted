@@ -184,6 +184,18 @@ describe('bulkOutcome', () => {
     })
     expect(outcome.description).toBe('bulk_summary_committed{"count":1}. payslips_unclear_description{"count":2}')
   })
+
+  it('says once what several approvals that went through left to look at', () => {
+    const warning = { code: 'DUPLICATE_CHECK_FAILED', message: 'sv', message_en: 'en' }
+    const outcome = bulkOutcome({
+      results: [{ id: 'a', status: 'committed', warnings: [warning] }, { id: 'b', status: 'committed', warnings: [{ ...warning }] }, done('c')],
+      ops: [op('a'), op('b'), op('c')],
+      t,
+      invoiceDraftsCtaUseful: false,
+    })
+    expect(outcome.warnings).toEqual([warning])
+    expect(outcome.failures).toEqual([])
+  })
 })
 
 describe('bulkRejectToast', () => {

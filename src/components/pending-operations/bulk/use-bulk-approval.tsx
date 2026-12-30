@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { useRouter } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
+import { outcomeToast } from '@/components/common/outcome-toast'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import { useRowFailure } from '@/components/ui/row-failure'
@@ -128,6 +129,7 @@ export function useBulkApproval(options: BulkApprovalOptions): BulkApproval {
   const onRejected = options.onRejected ?? (() => onSettled([]))
   const t = useTranslations('pending')
   const tCommon = useTranslations('common')
+  const locale = useLocale() === 'en' ? 'en' : 'sv'
   const router = useRouter()
   const { toast } = useToast()
   const companyId = useCompanyOptional()?.company?.id ?? null
@@ -273,7 +275,7 @@ export function useBulkApproval(options: BulkApprovalOptions): BulkApproval {
           {t('review_one_by_one')}
         </ToastAction>
       ) : null
-    toast({ title: outcome.title, description: outcome.description, ...(action ? { action } : {}) })
+    toast({ ...outcomeToast({ title: outcome.title, description: outcome.description }, outcome.warnings, locale), ...(action ? { action } : {}) })
 
     setRunFrom(null)
     selection.clear()

@@ -4241,6 +4241,7 @@ async function commitMatchTransactionInvoice(
       ...(outcome.fee ? { fee: outcome.fee } : {}),
       // The sale verifikat this match booked first (defer_invoice_booking).
       ...(outcome.saleJournalEntryId ? { sale_journal_entry_id: outcome.saleJournalEntryId } : {}),
+      ...(outcome.saleWarnings.length > 0 ? { warnings: outcome.saleWarnings } : {}),
     },
   }
 }
@@ -7315,7 +7316,7 @@ async function commitBulkBookInboxItems(
     return { error: `Invalid bulk_book_inbox_items params: ${parsed.error.message}`, status: 400 }
   }
 
-  const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, userId, companyId, parsed.data)
+  const { booked, skipped, warnings } = await bulkBookMatchedInboxItems(supabase, userId, companyId, parsed.data)
 
   log.info('bulk_book_inbox_items committed', {
     companyId,
@@ -7356,6 +7357,7 @@ async function commitBulkBookInboxItems(
       skipped_count: skipped.length,
       booked,
       skipped,
+      ...(warnings ? { warnings } : {}),
     },
   }
 }

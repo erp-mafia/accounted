@@ -110,6 +110,8 @@ import {
   type BookingTarget,
 } from '@/lib/transactions/booking-duplicate-detection'
 import { runBookingDuplicateGuard, runSkattekontoTaxGuard } from '@/lib/transactions/booking-duplicate-guard'
+import { unreadDuplicateWarnings } from '@/lib/transactions/duplicate-check-warning'
+import type { OperationWarning } from '@/lib/operations/types'
 import { bookingTargetOf } from '@/lib/transactions/booking-target'
 import {
   isSkattekontoTaxDouble,
@@ -2296,8 +2298,13 @@ export async function categorizeMatchedTransaction(
   )
   if (outcome.ok) {
     const booked = outcome.dryRun ? null : outcome.booked
+    const warnings = unreadDuplicateWarnings(booked?.checks ?? [])
     return {
-      data: { journal_entry_id: booked?.journal_entry_id ?? null, category: booked?.category ?? opts.category },
+      data: {
+        journal_entry_id: booked?.journal_entry_id ?? null,
+        category: booked?.category ?? opts.category,
+        ...(warnings.length > 0 ? { warnings } : {}),
+      },
       ...(booked ? { checks: booked.checks } : {}),
     }
   }
@@ -2394,6 +2401,8 @@ export interface BulkBookInboxResult {
     /** A verifikat this item posted that stands, tied to neither its bank row nor its underlag. */
     standing_journal_entry_id?: string
   }>
+  /** The duplicate check that could not be made for one or more booked items: said once. */
+  warnings?: OperationWarning[]
 }
 
 /**
@@ -2454,6 +2463,7 @@ export async function bulkBookMatchedInboxItems(
 
   const booked: BulkBookInboxResult['booked'] = []
   const skipped: BulkBookInboxResult['skipped'] = []
+  let warnings: OperationWarning[] = []
 
   // Ids booked so far in THIS batch. Passed as exclusions to each subsequent
   // booking so two DISTINCT bank movements the user selected that share a
@@ -2704,6 +2714,7 @@ export async function bulkBookMatchedInboxItems(
     // Record this booking so it is excluded from the NEXT item's duplicate guard.
     bookedTransactionIds.push(bookedTxId)
     if (bookedJeId) bookedJournalEntryIds.push(bookedJeId)
+    if (warnings.length === 0) warnings = unreadDuplicateWarnings(result.checks ?? [])
     booked.push({
       item_id: itemId,
       transaction_id: bookedTxId,
@@ -2724,7 +2735,7 @@ export async function bulkBookMatchedInboxItems(
     }, userId, [passed('already_booked'), ...(result.checks ?? []).filter((c) => c.id !== 'already_booked')])
   }
 
-  return { booked, skipped }
+  return { booked, skipped, ...(warnings.length > 0 ? { warnings } : {}) }
 }
 
 /** A document's reading, as far as the seller's charge and country go (the extraction's shape fits). */
