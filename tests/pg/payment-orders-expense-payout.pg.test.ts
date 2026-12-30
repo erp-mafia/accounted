@@ -10,6 +10,7 @@ import {
   insertPostedJournalEntry,
   insertTransaction,
   seedCompany,
+  bookExpenseClaims,
 } from './fixtures'
 
 // pg-real coverage for 20261213235400_payment_orders_expense_payout.sql:
@@ -84,6 +85,7 @@ async function insertClaim(
      VALUES ($1, $2, $3, $4, 'Anna Andersson', 'Kvitto', '2026-08-25', $5, 0, '5410', $6, $7)`,
     [id, s.companyId, s.userId, overrides.employeeId === undefined ? null : overrides.employeeId, amount, overrides.liability ?? '2820', overrides.status ?? 'registered'],
   )
+  await bookExpenseClaims([id])
   return id
 }
 

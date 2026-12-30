@@ -884,7 +884,7 @@ export async function listExpenseClaims(
   const claims = await fetchAllRows<ExpenseClaimRow>(({ from, to }) => {
     let query = supabase
       .from('expense_claims')
-      .select('*, document:document_attachments(id, file_name), batch:expense_payout_batches(id, payout_date, journal_entry_id)')
+      .select('*, document:document_attachments(id, file_name), batch:expense_payout_batches(id, payout_date, journal_entry_id), entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
       .eq('company_id', companyId)
       .order('expense_date', { ascending: false })
       .order('created_at', { ascending: false })

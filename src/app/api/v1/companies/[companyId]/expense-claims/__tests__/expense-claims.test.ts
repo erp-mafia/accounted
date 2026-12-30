@@ -264,6 +264,22 @@ describe('GET /api/v1/companies/:companyId/expense-claims', () => {
     })
   })
 
+  it('says a registered claim whose verifikat is reversed waits for no payout', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      expense_claims: {
+        data: [{ ...claimRow(), entry: { status: 'posted' } }, { ...claimRow({ id: CLAIM_B }), entry: { status: 'reversed' } }],
+        error: null,
+      },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const claims = (await (await list('?status=registered')).json()).data.expense_claims
+    expect(claims.map((c: { expense_claim_id: string; awaits_payout: boolean }) => [c.expense_claim_id, c.awaits_payout])).toEqual([
+      [CLAIM_ID, true],
+      [CLAIM_B, false],
+    ])
+  })
+
   it('500 when the payslip lines cannot be read: never an answer that reads as "waits for a payout"', async () => {
     mockServiceClient.mockReturnValue(
       makeClient({

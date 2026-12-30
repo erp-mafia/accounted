@@ -74,7 +74,7 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { cascadeOpeningBalanceCorrection } from '@/lib/import/opening-balance/cascade'
 import { bulkBookTransactions } from '@/lib/transactions/bulk-book'
 import { matchTransactionBatch } from '@/lib/transactions/match-batch'
-import { insertFiscalPeriod, seedCompany, setActiveCompany } from './fixtures'
+import { bookExpenseClaims, insertFiscalPeriod, seedCompany, setActiveCompany } from './fixtures'
 import { getPool } from './setup'
 import { swedishDaysOf } from './swedish-days'
 import type { PgRest } from './postgrest-over-pg'
@@ -441,6 +441,7 @@ async function expenseClaim(seed: Seed, p: { description: string; date: string; 
      VALUES ($1, $2, $3, 'Ägaren', $4, $5, $6, 0, '5410', '2893', 'registered')`,
     [id, seed.companyId, seed.userId, p.description, p.date, p.amount],
   )
+  await bookExpenseClaims([id])
   return id
 }
 

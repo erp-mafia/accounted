@@ -49,6 +49,11 @@ const ExpenseClaimOut = z.object({
     .describe('Who is owed: 2893 AB owner, 2018 EF owner (egen insättning), 2890 förening member, 2820 employee. Follows the verifikat: when a correction moves the whole debt to another 28xx account, the claim names that account and the payout debits it.'),
   document_id: z.string().uuid().nullable(),
   status: z.enum(['registered', 'paid']),
+  awaits_payout: z
+    .boolean()
+    .describe(
+      'Whether the claim waits for a payout of its own: registered, booked, on no payslip and in no bank payment. false on a registered claim with neither salary_run_id nor payment_order_id: its verifikat is reversed or gone, so nothing is owed on it, a payout is refused, and what is left is to remove the claim.',
+    ),
   journal_entry_id: z.string().uuid().nullable().describe('The verifikat that booked the claim.'),
   payout_batch_id: z.string().uuid().nullable().describe('The payout that repaid it, once paid.'),
   salary_run_id: z
@@ -56,7 +61,7 @@ const ExpenseClaimOut = z.object({
     .uuid()
     .nullable()
     .describe(
-      'The salary run whose payslip repays the claim, while its status is registered: it is paid with that salary, and a separate payout is refused. null: a registered claim still waits for a payout.',
+      'The salary run whose payslip repays the claim, while its status is registered: it is paid with that salary, and a separate payout is refused. null: on no payslip.',
     ),
   payment_order_id: z
     .string()
@@ -85,6 +90,7 @@ const EXAMPLE_CLAIM = {
   liability_account: '2893',
   document_id: null,
   status: 'registered',
+  awaits_payout: true,
   journal_entry_id: '9c1e…',
   payout_batch_id: null,
   salary_run_id: null,
@@ -107,7 +113,7 @@ export const expenseClaimsList = defineOperation({
     doNotUseFor:
       'Supplier invoices (GET /supplier-invoices) or salary (the payroll endpoints).',
     pitfalls: [
-      'A registered claim waits for a payout only while salary_run_id and payment_order_id are both null. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment\'s debit with the payment\'s other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT).',
+      'A registered claim waits for a payout only while awaits_payout is true. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment\'s debit with the payment\'s other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT). One in neither has a reversed or missing verifikat: nothing is owed on it (404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND).',
       'amount_sek is gross incl. VAT: the amount owed, not the cost.',
       'A claim on 2018 (enskild firma owner) is an egen insättning, not a debt; it is listed but is not normally paid back.',
       'The page is in data.expense_claims with data.next_cursor; a cursor that no longer decodes starts from the first page.',
@@ -131,7 +137,7 @@ export const expenseClaimsList = defineOperation({
     name: 'gnubok_list_expense_claims',
     title: 'List Expense Claims',
     description:
-      'List utlägg (private purchases the company owes an owner or employee for), newest first, with status registered (owed) or paid, amounts in SEK and the liability account. A claim with salary_run_id is repaid with that salary. Filter by status or employee_id; paginate with cursor.',
+      'List utlägg (private purchases by an owner or employee), newest first, with status registered or paid, SEK amounts and the liability account. Pay out only where awaits_payout is true; salary_run_id is repaid with that salary. Filter by status or employee_id; paginate with cursor.',
     keywords: ['utlägg', 'utläggsregister', 'privat betalt', 'skuld till ägare', 'skuld till anställd', 'kvitto privat kort'],
   },
   run: (ctx, input) => listExpenseClaimsPage(ctx, input),

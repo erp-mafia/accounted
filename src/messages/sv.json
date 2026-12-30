@@ -21110,6 +21110,8 @@
     "status_on_salary_run": "Betalas ut med lönen {date}",
     "status_in_bank_payment": "Betalas via banken {date}",
     "status_bank_paid_unbooked": "Betald via banken {date}, inte bokförd",
+    "status_verifikat_reversed": "Verifikatet är återfört, ta bort utlägget",
+    "status_verifikat_missing": "Verifikat saknas, ta bort utlägget",
     "release_action": "Släpp",
     "release_title": "Ta bort kopplingen till bankbetalningen?",
     "release_help": "Banken har betalat {count} utlägg till {name} ({date}), men dragningen har inte bokförts mot dem. Tar du bort kopplingen bokför du utbetalningen själv, till exempel från bankraden. Gör det bara när du har kontrollerat betalningen i banken.",

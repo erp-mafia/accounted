@@ -31,7 +31,7 @@ import { POST as matchSupplierInvoiceRoute } from '@/app/api/transactions/[id]/m
 import { POST as v1MatchInvoiceRoute } from '@/app/api/v1/companies/[companyId]/transactions/[id]/match-invoice/route'
 import { POST as v1MatchSupplierInvoiceRoute } from '@/app/api/v1/companies/[companyId]/transactions/[id]/match-supplier-invoice/route'
 import { testRoutes } from '../helpers'
-import { insertCashAccount, seedCompany } from './fixtures'
+import { bookExpenseClaims, insertCashAccount, seedCompany } from './fixtures'
 import { getPool } from './setup'
 import type { PgRest } from './postgrest-over-pg'
 
@@ -441,6 +441,7 @@ describe('an expense payout matched to a bank row carries the row\'s underlag on
        VALUES ($1, $2, $3, 'Anställd', 'Utlägg', '2026-03-01', 1500, 0, '5410', '2893', 'registered')`,
       [claim, s.companyId, s.userId],
     )
+    await bookExpenseClaims([claim])
 
     await expectOk(
       await runWithActor({ type: 'user' }, () =>

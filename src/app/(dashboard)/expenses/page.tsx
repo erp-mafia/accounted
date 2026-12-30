@@ -113,8 +113,10 @@ interface ExpenseClaim {
   liability_account: string
   status: 'registered' | 'paid'
   created_at: string
-  /** Registered, on no payslip and in no bank payment: the server's answer (lib/salary/expense-claim-payout-state.ts). */
+  /** Registered, booked, on no payslip and in no bank payment: the server's answer (lib/salary/expense-claim-payout-state.ts). */
   awaits_payout: boolean
+  /** Registered, but its verifikat is reversed or gone, so no debt is booked for it. */
+  without_debt: boolean
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run: { salary_run_id: string; payment_date: string } | null
   /**
@@ -1507,6 +1509,11 @@ export default function ExpenseClaimsPage() {
                         </button>
                       )}
                     </>
+                  ) : c.without_debt ? (
+                    // An exception that names its way out: no payout is offered.
+                    <span className="text-xs text-attn">
+                      {t(c.journal_entry_id ? 'status_verifikat_reversed' : 'status_verifikat_missing')}
+                    </span>
                   ) : (
                     <span className="text-xs text-muted-foreground">{t(`status_${c.status}`)}</span>
                   )}
