@@ -4986,6 +4986,11 @@ function directCallAdvice(requestedToolName: string, target: McpTool, keyScopes:
  */
 const MAX_INLINE_SIE_CHARS = 120_000
 
+/** Swedish, user-facing: gnubok_year_end_readiness when the booked skatt and fond could not be held against the year's figures. */
+const BOOKED_DISPOSITIONS_NOT_CHECKED =
+  'Det gick inte att kontrollera att bokförd bolagsskatt och periodiseringsfond stämmer med årets resultat (gäller bara företag som bokför dem). ' +
+  'Försök igen, eller stäm av dem för hand innan året stängs.'
+
 /** How many draft verifikat gnubok_year_end_readiness lists by id; draft_count is the total. */
 const YEAR_END_READINESS_DRAFT_LIMIT = 20
 
@@ -28181,7 +28186,7 @@ export const tools: McpTool[] = [
       // avsättning to periodiseringsfond above the cap, closes into the
       // årsredovisning and 2512 as it stands: the Dispositioner card says so in
       // the wizard, this says it before gnubok_run_year_end. Advisory: a
-      // failed check adds nothing.
+      // failed check stops nothing, and is said.
       const warnings = [
         ...validation.warnings,
         ...(await firstYearStartWarnings(supabase, companyId, fiscalPeriodId)),
@@ -28189,9 +28194,13 @@ export const tools: McpTool[] = [
       try {
         const { bookedDispositionCorrections } = await import('@/lib/bokslut/dispositions-proposal-builder')
         warnings.push(...(await bookedDispositionCorrections(supabase, companyId, fiscalPeriodId)))
-      } catch {
-        // Safe to ignore: the check is advisory and the readiness answer
-        // stands without it; the Dispositioner step shows the same verdict.
+      } catch (err) {
+        log.warn('booked dispositions check failed; the readiness says it was not made', {
+          companyId,
+          fiscalPeriodId,
+          message: err instanceof Error ? err.message : String(err),
+        })
+        warnings.push(BOOKED_DISPOSITIONS_NOT_CHECKED)
       }
 
       // Readiness lists only what blocks the close; the bokslut's own work

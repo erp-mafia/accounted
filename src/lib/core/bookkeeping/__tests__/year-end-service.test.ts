@@ -373,6 +373,22 @@ describe('validateYearEndReadiness', () => {
     expect(result.errors).toEqual(result.blockers.map((b) => b.message))
   })
 
+  it('says that the posted verifikat could not be counted, not that there are none', async () => {
+    vi.mocked(generateTrialBalance).mockResolvedValue({ rows: [], isBalanced: true, totalDebit: 0, totalCredit: 0 } as never)
+    const NONE = 'Inga bokförda verifikationer i perioden'
+    const NOT_CHECKED = 'Kontrollen av om perioden har bokförda verifikationer kunde inte genomföras'
+    const warningsWith = async (posted: unknown) => {
+      resultIdx = 0
+      results = noGapResults(makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null }))
+      results[6] = posted as (typeof results)[number]
+      const { warnings } = await validateYearEndReadiness(makeClient() as never, 'company-1', 'user-1', 'fp-1')
+      return warnings.filter((warning) => warning === NONE || warning === NOT_CHECKED)
+    }
+
+    expect(await warningsWith({ data: null, error: null, count: 0 })).toEqual([NONE])
+    expect(await warningsWith({ data: null, error: { code: '57014', message: 'timeout' }, count: null })).toEqual([NOT_CHECKED])
+  })
+
   it('returns a coded PERIOD_NOT_FOUND blocker when the period is missing', async () => {
     results = [{ data: null, error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' } }]
 
