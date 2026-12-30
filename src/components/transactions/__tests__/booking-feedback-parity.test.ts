@@ -156,12 +156,25 @@ describe('duplicate-guard 409 routing parity', () => {
    */
   it('parks a batch row instead of clobbering the single-row modal slot', () => {
     // The silent branch sits inside the duplicate handler and parks, never
-    // opens. One writer of the single-row slot, and it is the branch the
-    // silent rows never reach.
+    // opens. Two writers of the single-row slot: the branch the silent rows
+    // never reach, and the payout of utlägg, which is always one row.
     expect(PAGE_SRC).toMatch(
       /TRANSACTION_BOOK_POSSIBLE_DUPLICATE'[\s\S]{0,1600}if \(silent\) \{[\s\S]{0,600}batchDuplicatesRef\.current\.push\(\{ transactionId: id, candidate, retry \}\)/,
     )
-    expect(PAGE_SRC.match(/setDuplicateWarning\(\{/g) ?? []).toHaveLength(1)
+    expect(PAGE_SRC.match(/setDuplicateWarning\(\{/g) ?? []).toHaveLength(2)
+    expect(PAGE_SRC).toMatch(/function askExpensePayoutDuplicate\([\s\S]{0,400}setDuplicateWarning\(\{/)
+  })
+
+  it('asks the same of a payout of utlägg, and links the claims to the verifikat as the way on', () => {
+    // Both dialogs a bank row is matched to utlägg from, and Bokför utbetalning on the Utlägg page.
+    expect(PAGE_SRC).toContain('onPossibleDuplicate={askExpensePayoutDuplicate}')
+    expect(PAGE_SRC).toMatch(/const duplicate = bookedDuplicateOf\(result\)\s+if \(duplicate\) \{\s+askExpensePayoutDuplicate\(/)
+    const expensesPage = fs.readFileSync(path.resolve(__dirname, '../../../app/(dashboard)/expenses/page.tsx'), 'utf8')
+    expect(expensesPage).toMatch(/onBookAnyway=\{\(\) => void handlePayout\(payoutDuplicate\)\}\s+claims=\{\{/)
+    const dialog = fs.readFileSync(path.resolve(__dirname, '../DuplicateBookingDialog.tsx'), 'utf8')
+    expect(dialog).toContain("fetch('/api/expense-claims/payouts/link'")
+    // The claims first: a verifikat that cannot cover them leaves the bank row alone.
+    expect(dialog.indexOf("fetch('/api/expense-claims/payouts/link'")).toBeLessThan(dialog.indexOf('rowIsCopy ? handleIgnore() : handleMatch()'))
   })
 
   it('gives a parked row its own outcome so the batch tally never calls it failed', () => {

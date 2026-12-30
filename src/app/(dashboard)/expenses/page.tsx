@@ -52,6 +52,8 @@ import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookke
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
+import { bookedDuplicateOf } from '@/lib/transactions/booked-duplicate-answer'
+import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowanceNote'
 import { EmployeeExpenseReportsPanel } from '@/components/expenses/EmployeeExpenseReportsPanel'
 import { ExpenseSubmittersPanel } from '@/components/expenses/ExpenseSubmittersPanel'
@@ -98,6 +100,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 // The bank payment dialog and the payments client it uses load when it opens.
 const PayExpensesViaBankDialog = dynamic(() => import('@/components/expenses/PayExpensesViaBankDialog'), { ssr: false })
 const LinkExpensePayoutDialog = dynamic(() => import('@/components/expenses/LinkExpensePayoutDialog'), { ssr: false })
+const DuplicateBookingDialog = dynamic(() => import('@/components/transactions/DuplicateBookingDialog'), { ssr: false })
 const UnlinkExpensePayoutDialog = dynamic(() => import('@/components/expenses/UnlinkExpensePayoutDialog'), { ssr: false })
 
 interface ExpenseClaim {
@@ -265,6 +268,7 @@ export default function ExpenseClaimsPage() {
   const [creating, setCreating] = useState(false)
   const [step, setStep] = useState<1 | 2>(1)
   const [paying, setPaying] = useState(false)
+  const [payoutDuplicate, setPayoutDuplicate] = useState<BookedDuplicateCandidate | null>(null)
   const [payingViaBank, setPayingViaBank] = useState(false)
   /** Koppla till verifikat: the claims picked when it opened. */
   const [linkingClaims, setLinkingClaims] = useState<ExpenseClaim[] | null>(null)
@@ -1249,7 +1253,7 @@ export default function ExpenseClaimsPage() {
     }
   }
 
-  async function handlePayout() {
+  async function handlePayout(seen?: BookedDuplicateCandidate) {
     setSubmitting(true)
     try {
       const res = await fetch('/api/expense-claims/payouts', {
@@ -1259,16 +1263,24 @@ export default function ExpenseClaimsPage() {
           claim_ids: selectedClaims.map((c) => c.id),
           payout_date: payoutDate,
           cash_account: cashAccount,
+          ...(seen ? { force: true, expected_duplicate_journal_entry_id: seen.journal_entry_id } : {}),
         }),
       })
+      setPayoutDuplicate(null)
       if (res.ok) {
-        toast({ title: t('payout_created') })
+        const { warnings } = (await res.json().catch(() => ({}))) as { warnings?: AnswerWarning[] }
+        toast(outcomeToast({ title: t('payout_created') }, warnings, locale))
         setSelected(new Set())
         setPaying(false)
         await load()
         loadPayouts()
       } else {
         const result = await res.json()
+        const duplicate = bookedDuplicateOf(result)
+        if (duplicate) {
+          setPayoutDuplicate(duplicate)
+          return
+        }
         toast({
           title: t('payout_failed'),
           description: getErrorMessage(result, { statusCode: res.status, locale }),
@@ -2590,12 +2602,33 @@ export default function ExpenseClaimsPage() {
             >
               {t('form_cancel')}
             </Button>
-            <Button type="button" onClick={handlePayout} disabled={!cashAccount} loading={submitting}>
+            <Button type="button" onClick={() => void handlePayout()} disabled={!cashAccount} loading={submitting}>
               {t('payout_confirm')}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* A verifikat already seems to book the payout: link the claims to it, or book anyway. */}
+      {payoutDuplicate && (
+        <DuplicateBookingDialog
+          candidate={payoutDuplicate}
+          processing={submitting}
+          onCancel={() => setPayoutDuplicate(null)}
+          onBookAnyway={() => void handlePayout(payoutDuplicate)}
+          claims={{
+            ids: selectedClaims.map((c) => c.id),
+            onLinked: (voucher) => {
+              toast({ title: t('link_voucher_done', { count: selectedClaims.length, voucher }) })
+              setPayoutDuplicate(null)
+              setPaying(false)
+              setSelected(new Set())
+              void load()
+              loadPayouts()
+            },
+          }}
+        />
+      )}
 
       {/* Betala via banken: one bank payment of the picked claims, approved
           and signed under Betalningar. Mounted only while open, so each

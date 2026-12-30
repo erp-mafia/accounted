@@ -2212,6 +2212,11 @@ const GUARD_LABELS: Record<string, { code: string; event: string; check: string;
     check: 'återbetalningen kan redan vara bokförd, kreditfaktura',
     invoiceLabel: 'Kreditfaktura',
   },
+  expense_payout_duplicate: {
+    code: 'expense_payout.duplicate_guard_bypassed',
+    event: 'Dubbelbetalningskontroll förbikopplad',
+    check: 'utbetalningen av utlägg kan redan vara bokförd',
+  },
   payment_already_recorded: {
     code: 'payment.already_recorded_guard_bypassed',
     event: 'Dubbelbetalningskontroll förbikopplad',

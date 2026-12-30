@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Expense payouts: a transfer already in the books is asked about first (2026-12)
+
+- **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
+
 ### Staged operations: a skipped duplicate check is said on the approval (2026-12)
 
 - **Fix: a proposal staged with \`allow_duplicate\` or \`force\` says so to the person who approves it** (2026-12-31). \`preview_data.compliance_warning\` names the verifikat or bank transaction the duplicate check found when it was staged, or says that it found nothing or could not be read. It covers invoice payments, credit note refunds, categorizations, underlag booked in bulk and \`POST /transactions/bulk-book\`, whose dry run also answers \`skipped_duplicate_check\`. What approving does is unchanged.

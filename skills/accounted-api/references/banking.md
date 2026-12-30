@@ -5229,7 +5229,7 @@ Example response `200`:
 **Book an outgoing bank transaction as the repayment of one person's expense claims.**
 `scope:transactions:write · risk:medium · idempotent · dry-run`
 
-Books the bank row as the payout of the given registered claims: Debit their liability account (2013 for an enskild firma owner's 2018), Credit the transaction's own cash account, dated the transaction date, and links the row to the verifikat in the same transaction, so it can never be booked twice. The claims' total must equal the outflow to the öre. Idempotent. Dry-runnable.
+Books the bank row as the payout of the given registered claims: Debit their liability account (2013 for an enskild firma owner's 2018), Credit the transaction's own cash account, dated the transaction date, and links the row to the verifikat in the same transaction, so the row can never be booked twice. The claims' total must equal the outflow to the öre. Idempotent. Dry-runnable.
 
 **Use when:** An unbooked SEK outflow is the transfer that paid an owner or employee back for their utlägg.
 **Do not use for:** A transfer with no bank row in Accounted (POST /expense-claims/payouts), partial repayments, or salary.
@@ -5238,6 +5238,7 @@ Books the bank row as the payout of the given registered claims: Debit their lia
 - The sum of the picked claims must equal |amount| exactly: 400 EXPENSE_PAYOUT_MATCH_AMOUNT otherwise.
 - Only unbooked outgoing SEK rows: incoming returns EXPENSE_PAYOUT_MATCH_NOT_EXPENSE, another currency EXPENSE_PAYOUT_MATCH_CURRENCY, an already booked row EXPENSE_PAYOUT_MATCH_TX_ALREADY_LINKED.
 - All claims must belong to one person.
+- A transfer another verifikat already seems to book returns 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE naming it (details.candidate). When it is the same payment, link the claims to that verifikat (POST /expense-claims/payouts/link). Only when the person says it is another payment, resend with force=true and expected_duplicate_journal_entry_id; that is recorded in the behandlingshistorik.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -5248,7 +5249,7 @@ Books the bank row as the payout of the given registered claims: Debit their lia
 
 Request body:
 ```ts
-{ claim_ids: string[] }
+{ claim_ids: string[], force?: boolean, expected_duplicate_journal_entry_id?: string }
 ```
 
 Example request:

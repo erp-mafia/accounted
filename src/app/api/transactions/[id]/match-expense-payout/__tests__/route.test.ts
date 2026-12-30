@@ -37,6 +37,14 @@ vi.mock('@/lib/bookkeeping/settlement-account', () => ({
   resolveSettlementAccount: (...args: unknown[]) => mockResolveSettlementAccount(...args),
 }))
 
+// The check itself is tested in lib/expenses/__tests__/payout-duplicate.test.ts.
+const checkDuplicateMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/expenses/payout-duplicate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/expenses/payout-duplicate')>()),
+  checkPayoutDuplicate: (...args: unknown[]) => checkDuplicateMock(...args),
+  recordPayoutDuplicateBypass: vi.fn(),
+}))
+
 import { POST } from '../route'
 
 const TX_ID = '11111111-1111-4111-8111-111111111111'
@@ -70,6 +78,7 @@ beforeEach(() => {
   reset()
   requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase })
   mockResolveSettlementAccount.mockResolvedValue('1930')
+  checkDuplicateMock.mockResolvedValue({ ok: true, dismissed: null, unread: false })
   mockCreatePayoutBatch.mockResolvedValue({
     ok: true,
     batch_id: 'batch-1',
@@ -182,6 +191,23 @@ describe('POST /api/transactions/[id]/match-expense-payout', () => {
       cash_account: '1920',
       transaction_id: TX_ID,
     })
+  })
+
+  it('passes on the word past the duplicate question', async () => {
+    const seen = { force: true, expected_duplicate_journal_entry_id: '7a0a4c86-0000-4000-8000-000000000009' }
+    enqueue({ data: makeTxRow() })
+    const response = await POST(makeReq({ claim_ids: [CLAIM_A], ...seen }), routeParams)
+    expect(response.status).toBe(200)
+    expect(checkDuplicateMock.mock.calls[0]![2]).toMatchObject(seen)
+  })
+
+  it('says it when the duplicate check could not be made', async () => {
+    checkDuplicateMock.mockResolvedValue({ ok: true, dismissed: null, unread: true })
+    enqueue({ data: makeTxRow() })
+    const response = await POST(makeReq(), routeParams)
+    const { status, body } = await parseJsonResponse<{ warnings: unknown }>(response)
+    expect(status).toBe(200)
+    expect(body.warnings).toEqual([{ code: 'DUPLICATE_CHECK_FAILED', message: expect.any(String), message_en: expect.any(String) }])
   })
 
   it('maps an amount mismatch onto the structured envelope', async () => {

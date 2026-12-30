@@ -3,12 +3,13 @@
 import { useState } from 'react'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { useTranslations, useLocale } from 'next-intl'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFailure, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { useToast } from '@/components/ui/use-toast'
 import { ExclamationTriangleIcon } from '@/components/icons'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
@@ -21,6 +22,13 @@ export interface DuplicateMatchTransaction {
   id: string
   cash_account_id?: string | null
   currency?: string | null
+}
+
+/** The utlägg a payout would mark paid, when a payout is what looks booked. */
+export interface DuplicatePayoutClaims {
+  ids: string[]
+  /** The claims are paid by the candidate verifikat. Called before the bank row is settled. */
+  onLinked: (voucherLabel: string) => void
 }
 
 /**
@@ -55,6 +63,14 @@ export interface DuplicateMatchTransaction {
  * real movement (where matching would double-count the bank side), they
  * additionally get "Ignorera transaktionen" via /api/transactions/[id]/ignore
  * when the caller supplies `onIgnored`.
+ *
+ * A payout of utlägg (`claims`) has one way on instead of those two: "Koppla
+ * till verifikat" marks the claims paid by the candidate verifikat
+ * (/api/expense-claims/payouts/link) and then settles the bank row, if there
+ * is one: matched to the verifikat, or ignored when the verifikat already has
+ * a bank row of its own. The body says which. When the claims are linked and
+ * the row was not settled, the button does the rest, and there is no payout
+ * left to book anyway.
  */
 export default function DuplicateBookingDialog({
   candidate,
@@ -64,6 +80,7 @@ export default function DuplicateBookingDialog({
   matchTransaction,
   onMatched,
   onIgnored,
+  claims,
   subject,
 }: {
   /** The already-booked sibling, or null to keep the dialog closed. */
@@ -84,6 +101,8 @@ export default function DuplicateBookingDialog({
    *  The caller owns the refresh and closes the dialog by clearing
    *  `candidate`. Omit to hide the ignore action. */
   onIgnored?: (transactionId: string) => void
+  /** Set when the booking is a payout of utlägg. */
+  claims?: DuplicatePayoutClaims
   /**
    * What is being booked, in the caller's words, for a caller whose dialog
    * does not open on the row itself (Granskning names the proposal: its
@@ -96,6 +115,9 @@ export default function DuplicateBookingDialog({
   const { toast } = useToast()
   const [matching, setMatching] = useState(false)
   const [ignoring, setIgnoring] = useState(false)
+  const [linkingClaims, setLinkingClaims] = useState(false)
+  const [claimsLinked, setClaimsLinked] = useState(false)
+  const [claimsFailure, setClaimsFailure] = useDialogFailure(candidate !== null)
 
   // A sibling-transaction candidate: the twin bank row is already booked, so
   // the target is either a duplicate import (ignore), the second leg of an
@@ -195,7 +217,40 @@ export default function DuplicateBookingDialog({
     }
   }
 
-  const busy = processing || matching || ignoring
+  // The verifikat has a bank row of its own, so this one is a copy of it.
+  const rowIsCopy = isSiblingCandidate && covering === null
+
+  async function handleLinkClaims() {
+    if (!candidate || !claims || busy) return
+    setClaimsFailure(null)
+    setLinkingClaims(true)
+    try {
+      if (!claimsLinked) {
+        const { ok, status, result, lost } = await answerOf(
+          fetch('/api/expense-claims/payouts/link', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ claim_ids: claims.ids, journal_entry_id: candidate.journal_entry_id }),
+          }),
+        )
+        if (!ok) {
+          setClaimsFailure(
+            lost
+              ? t('dialog_duplicate_claims_no_answer')
+              : `${t('dialog_duplicate_claims_failed')}: ${getErrorMessage(result, { context: 'transaction', statusCode: status, locale })}`,
+          )
+          return
+        }
+        setClaimsLinked(true)
+        claims.onLinked(candidate.voucher_label)
+      }
+      if (matchTransaction) await (rowIsCopy ? handleIgnore() : handleMatch())
+    } finally {
+      setLinkingClaims(false)
+    }
+  }
+
+  const busy = processing || matching || ignoring || linkingClaims
 
   // Issue #50: the skattekonto already booked this tax. Nothing to match or
   // ignore (the verifikat found has no bank leg): the payment belongs on the
@@ -231,16 +286,20 @@ export default function DuplicateBookingDialog({
               there). */}
           <div className="flex items-center gap-2">
             <DialogTitle>{t('dialog_duplicate_title')}</DialogTitle>
-            <HelpPopover className="shrink-0">
-              {covering
-                ? t('dialog_duplicate_help_covering')
-                : isSiblingCandidate
-                  ? t('dialog_duplicate_help_sibling')
-                  : t('dialog_duplicate_help')}
-              {canIgnore && (
-                <> {covering ? t('dialog_duplicate_ignore_hint_covering') : t('dialog_duplicate_ignore_hint')}</>
-              )}
-            </HelpPopover>
+            {claims ? (
+              <HelpPopover className="shrink-0">{t('dialog_duplicate_help_claims')}</HelpPopover>
+            ) : (
+              <HelpPopover className="shrink-0">
+                {covering
+                  ? t('dialog_duplicate_help_covering')
+                  : isSiblingCandidate
+                    ? t('dialog_duplicate_help_sibling')
+                    : t('dialog_duplicate_help')}
+                {canIgnore && (
+                  <> {covering ? t('dialog_duplicate_ignore_hint_covering') : t('dialog_duplicate_ignore_hint')}</>
+                )}
+              </HelpPopover>
+            )}
           </div>
         </DialogHeader>
         <div className="space-y-4">
@@ -257,6 +316,17 @@ export default function DuplicateBookingDialog({
                 ? t('dialog_duplicate_body_sibling')
                 : t('dialog_duplicate_body')}
           </p>
+          {claims && (
+            <p className="text-sm">
+              {claimsLinked
+                ? t('dialog_duplicate_claims_row_left')
+                : !matchTransaction
+                  ? t('dialog_duplicate_claims')
+                  : rowIsCopy
+                    ? t('dialog_duplicate_claims_ignore')
+                    : t('dialog_duplicate_claims_match')}
+            </p>
+          )}
           {candidate && (
             <div className="space-y-1 rounded-lg p-3 bg-control shadow-raised">
               <div className="flex items-center justify-between gap-3 text-sm">
@@ -324,6 +394,7 @@ export default function DuplicateBookingDialog({
               )}
             </div>
           )}
+          {claimsFailure && <DialogFailure>{claimsFailure}</DialogFailure>}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
             {candidate && (
               <Button asChild variant="ghost" className="text-muted-foreground sm:mr-auto">
@@ -340,7 +411,18 @@ export default function DuplicateBookingDialog({
               <Button variant="ghost" onClick={onCancel} disabled={busy}>
                 {t('dialog_duplicate_cancel')}
               </Button>
-              {canMatch ? (
+              {claims ? (
+                <>
+                  {!claimsLinked && (
+                    <Button variant="outline" onClick={onBookAnyway} disabled={busy}>
+                      {t('dialog_duplicate_book_anyway')}
+                    </Button>
+                  )}
+                  <Button onClick={() => void handleLinkClaims()} disabled={busy} loading={linkingClaims}>
+                    {t(claimsLinked ? 'dialog_duplicate_claims_row' : 'dialog_duplicate_claims_link')}
+                  </Button>
+                </>
+              ) : canMatch ? (
                 <>
                   <Button variant="outline" onClick={onBookAnyway} disabled={busy}>
                     {t('dialog_duplicate_book_anyway')}
