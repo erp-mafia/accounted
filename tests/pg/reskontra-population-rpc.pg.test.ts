@@ -772,6 +772,37 @@ describe('get_invoice_register_coverage', () => {
       client.release()
     }
   })
+
+  it('reads each candidate once, wherever the boundary falls among the verifikat', async () => {
+    const s = await seedCompany()
+    // 60 receivables the probe has to reject, half of them before the boundary.
+    for (let i = 0; i < 60; i += 1) {
+      await voucher(s, '1510', 100 + i, { sourceType: 'storno', entryDate: i % 2 === 0 ? '2026-02-10' : '2026-08-10' })
+    }
+    // Rows of journal_entries one call fetches, in this session's own
+    // counters. Reading the date range once per candidate would be 30 x 30.
+    const client = await getPool().connect()
+    try {
+      await client.query('BEGIN')
+      for (const off of ['seqscan', 'bitmapscan', 'hashjoin', 'mergejoin']) await client.query(`SET LOCAL enable_${off} = off`)
+      const fetched = async (): Promise<number> => {
+        const { rows } = await client.query<{ n: string }>(
+          `SELECT coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) AS n
+           FROM pg_stat_xact_user_tables WHERE relid = 'public.journal_entries'::regclass`,
+        )
+        return Number(rows[0]?.n ?? 0)
+      }
+      const before = await fetched()
+      const { rows } = await client.query('SELECT public.get_invoice_register_coverage($1, $2, $3, $4) AS data', [
+        s.companyId, AR, ['storno'], '2026-06-01',
+      ])
+      expect(rows[0].data).toEqual({ covers_from: '2026-06-01', has_pre_register_invoices: false, pre_register_in_period: false })
+      expect((await fetched()) - before).toBeLessThan(200)
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
+  })
 })
 
 describe('get_paid_invoice_days and get_kpi_supplier_invoices', () => {

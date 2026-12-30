@@ -25,7 +25,9 @@
 -- through the company's own part of the (company_id, id) index. By id alone
 -- the planner takes the primary key, where each random id is a page of its
 -- own; for a company whose whole import was undone (every candidate reversed)
--- that is thousands of pages.
+-- that is thousands of pages. The other conditions are asked of the row found
+-- (OFFSET 0 keeps them out of the lookup): with the date among them the
+-- planner can read the company's whole date range once per candidate.
 --
 -- The boundary walk, the answer, SECURITY INVOKER and the grants are
 -- unchanged (CREATE OR REPLACE keeps grants and comment). The rest of the
@@ -89,9 +91,13 @@ BEGIN
           AND (x.debit > 0 OR x.debit IS NULL OR x.line_count > 1)
         OFFSET 0
       ) c
-      JOIN public.journal_entries e
-        ON e.company_id = p_company_id
-       AND e.id BETWEEN c.journal_entry_id AND c.journal_entry_id
+      CROSS JOIN LATERAL (
+        SELECT j.id, j.status, j.entry_date, j.source_type
+        FROM public.journal_entries j
+        WHERE j.company_id = p_company_id
+          AND j.id BETWEEN c.journal_entry_id AND c.journal_entry_id
+        OFFSET 0
+      ) e
       WHERE e.status = 'posted'
         AND e.entry_date < v_covers_from
         AND NOT (e.source_type = ANY (p_engine_source_types))
@@ -117,9 +123,13 @@ BEGIN
             AND (x.debit > 0 OR x.debit IS NULL OR x.line_count > 1)
           OFFSET 0
         ) c
-        JOIN public.journal_entries e
-          ON e.company_id = p_company_id
-         AND e.id BETWEEN c.journal_entry_id AND c.journal_entry_id
+        CROSS JOIN LATERAL (
+          SELECT j.id, j.status, j.entry_date, j.source_type, j.fiscal_period_id
+          FROM public.journal_entries j
+          WHERE j.company_id = p_company_id
+            AND j.id BETWEEN c.journal_entry_id AND c.journal_entry_id
+          OFFSET 0
+        ) e
         WHERE e.fiscal_period_id = p_fiscal_period_id
           AND e.status = 'posted'
           AND e.entry_date < v_covers_from
