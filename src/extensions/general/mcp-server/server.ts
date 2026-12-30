@@ -166,6 +166,7 @@ import {
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
+import { overwrittenAbsenceFor, storedPreviewFor } from '@/lib/salary/overwritten-days'
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { UnusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
@@ -6400,7 +6401,8 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   'gnubok_load_skill',
   // Its already-explained refusal names the link tool this key can call.
   'gnubok_match_batch_allocate',
-  // Says whether this key can approve, so the widget can hide its buttons.
+  // Says whether this key can approve, so the widget can hide its buttons, and
+  // what a payroll proposal writes over only with payroll:read (storedPreviewFor).
   'gnubok_list_pending_operations',
   // Names employees and their pay only for a key with payroll:read.
   'gnubok_propose_accruals',
@@ -6424,6 +6426,12 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // Names an unmatched underlag by its file name only for a key with
   // documents:read.
   'gnubok_connect_migration',
+  // Answer what the registered days they write over hold, and what the
+  // employee wrote, only to a key with payroll:read (readsPayrollCalendar).
+  'gnubok_set_worked_days',
+  'gnubok_register_absence',
+  'gnubok_decide_absence_request',
+  'gnubok_decide_worked_hours_report',
 ])
 
 /** May this call name documents by their file name? As mayNameBankRows for the in-app chat. */
@@ -25713,7 +25721,7 @@ export const tools: McpTool[] = [
 
       // Preflight in dry-run: verifies the employee and expands the range so
       // the approver sees exactly which days would be written.
-      const { upsertAbsenceRange } = await import('@/lib/salary/absence')
+      const { listAbsenceDays, upsertAbsenceRange } = await import('@/lib/salary/absence')
       const preflight = await upsertAbsenceRange(supabase, {
         companyId,
         employeeId: employee_id,
@@ -25749,6 +25757,9 @@ export const tools: McpTool[] = [
           'Alla dagar är lördag eller söndag, och helger hoppas över.',
         )
       }
+
+      const registered = await listAbsenceDays(supabase, { companyId, employeeId: employee_id, from, to, absenceType: absence_type })
+      if (!registered.ok) throw serviceRefusal('Cannot register absence', registered)
 
       // read-error-ignored: the employee's name only labels the title; it falls back to the employee id
       const { data: emp } = await supabase
@@ -25786,6 +25797,7 @@ export const tools: McpTool[] = [
           to,
           day_count: preflight.data.count,
           hours_per_day: preflight.data.hours_per_day,
+          notes: notes ?? null,
           dates_sample: preflight.data.days.slice(0, 10).map((d) => (d as { absence_date: string }).absence_date),
           // The late days among them and the run that deducts them.
           late_days: preflight.data.days
@@ -25794,6 +25806,12 @@ export const tools: McpTool[] = [
           carried_to_run_id: carried_to_run_id ?? null,
           // Saturdays and Sundays of the range that are not registered.
           ...(skippedWeekend.length > 0 ? { skipped_weekend_dates: skippedWeekend } : {}),
+          // The registered days of the same type that get other hours or lose their note.
+          ...overwrittenAbsenceFor(args.__keyScopes as ApiKeyScope[] | undefined, registered.data, {
+            dates: preflight.data.days.map((d) => d.absence_date),
+            hours: preflight.data.hours_per_day,
+            notes,
+          }),
         },
         actor,
         next: {
@@ -32522,6 +32540,10 @@ export const tools: McpTool[] = [
         const approvedBy = approval ? approverAttribution(approval, approverId ? personNames.get(approverId) : null) : null
         return {
           ...row,
+          // What a payroll proposal writes over: only a key with payroll:read is told what it holds.
+          ...(row.preview_data
+            ? { preview_data: storedPreviewFor(keyScopes, String(row.operation_type), row.preview_data as Record<string, unknown>) }
+            : {}),
           result_data: withoutApprover(row.result_data as Record<string, unknown> | null),
           proposed_by: formatActorAttribution({
             actorType: row.actor_type as string | null,

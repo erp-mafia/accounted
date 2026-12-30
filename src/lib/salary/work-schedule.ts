@@ -29,6 +29,9 @@ export const LEGACY_DAILY_DIVISOR = 21
 export const DEFAULT_HOURS_PER_WEEK = 40
 export const DEFAULT_WORKDAYS_PER_WEEK = 5
 
+/** Whether two lengths of a day are stored as the same: the registers hold two decimals. */
+export const sameHours = (a: number, b: number): boolean => roundOre(a) === roundOre(b)
+
 /** Monthly-salary -> hourly-rate divisor for a weekly hours schedule. */
 export function hourlyDivisor(hoursPerWeek: number | null | undefined): number {
   const hours = hoursPerWeek ?? DEFAULT_HOURS_PER_WEEK
