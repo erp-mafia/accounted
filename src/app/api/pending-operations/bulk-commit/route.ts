@@ -13,6 +13,7 @@ import { createAttestDecisionBatch } from '@/lib/supplier-invoices/attest-decisi
 import { personRefusalText, refusalForPerson } from '@/lib/pending-operations/approval-refusal'
 import { commitRefusalAnswer } from '@/lib/pending-operations/refusal-answer'
 import { unconfirmedPayslipsOf } from '@/lib/salary/payslips/delivery-status'
+import { unfinishedWarningsOf } from '@/lib/pending-operations/unfinished-warnings'
 import { createStartBudget } from '@/lib/pending-operations/bulk-commit-budget'
 import { countBulkResults, type BulkCommitItemResult } from '@/lib/pending-operations/bulk-commit-run'
 import type { PendingOperation } from '@/types'
@@ -146,7 +147,13 @@ export const POST = withRouteContext(
         if (result.status === 'committed') {
           // Approved, and yet something to check: the page says so once, for the run.
           const unconfirmedPayslips = unconfirmedPayslipsOf(op.operation_type, result.data)
-          results.push({ id, status: 'committed', ...(unconfirmedPayslips > 0 ? { unconfirmed_payslips: unconfirmedPayslips } : {}) })
+          const warnings = unfinishedWarningsOf(result.data)
+          results.push({
+            id,
+            status: 'committed',
+            ...(unconfirmedPayslips > 0 ? { unconfirmed_payslips: unconfirmedPayslips } : {}),
+            ...(warnings.length > 0 ? { warnings } : {}),
+          })
         } else {
           // The executor's error strings mix Swedish user messages with raw
           // Supabase/Zod English and wording for an agent (tool names,

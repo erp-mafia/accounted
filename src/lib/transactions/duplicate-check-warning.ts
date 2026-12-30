@@ -12,9 +12,15 @@ export const DUPLICATE_CHECK_FAILED_WARNING: OperationWarning = {
   message_en: 'We could not check whether the payment was already booked. Make sure it is not booked twice.',
 }
 
-/** The session doors' `warnings` field, for a door that keeps the checks it ran (lib/suggestion-log/checks.ts). */
+/** The warning of a booking whose checks say the duplicate read failed (lib/suggestion-log/checks.ts); none otherwise. */
+export function unreadDuplicateWarnings(checks: readonly DecisionCheck[]): OperationWarning[] {
+  const unread = checks.some((check) => check.id === 'duplicate' && check.detail === ('detection_failed' satisfies DuplicateVerdict['kind']))
+  return unread ? [DUPLICATE_CHECK_FAILED_WARNING] : []
+}
+
+/** The session doors' `warnings` field, for a door that keeps the checks it ran. */
 export function duplicateCheckWarnings(checks: readonly DecisionCheck[]): { warnings?: Array<{ code: string; message: string; message_en: string }> } {
-  if (!checks.some((check) => check.id === 'duplicate' && check.detail === ('detection_failed' satisfies DuplicateVerdict['kind']))) return {}
-  const { code, message_sv, message_en } = DUPLICATE_CHECK_FAILED_WARNING
-  return { warnings: [{ code, message: message_sv, message_en }] }
+  const warnings = unreadDuplicateWarnings(checks)
+  if (warnings.length === 0) return {}
+  return { warnings: warnings.map(({ code, message_sv, message_en }) => ({ code, message: message_sv, message_en })) }
 }

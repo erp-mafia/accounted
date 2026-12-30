@@ -135,6 +135,17 @@ describe('proposeBeneficialOwners', () => {
   })
 
   it('concludes no beneficial owner when nobody holds more than a quarter', () => {
+    const replay = replayShareRegister(
+      ['anna', 'bo', 'cia', 'dan'].map((to_party_id, i) =>
+        ev({ id: `n${i}`, event_number: i + 1, kind: 'bildande', event_date: '2020-01-01', to_party_id, share_class_id: 'class-a', range_start: i * 25 + 1, range_end: (i + 1) * 25 }),
+      ),
+    )
+    const p = proposeBeneficialOwners(summarizeHoldings(replay.ranges, [A]), parties, '2026-01-01')
+    expect([p.owners, p.indirect]).toEqual([[], []])
+    expect(p.conclusion).toBe('no_beneficial_owner')
+  })
+
+  it('leaves the conclusion open when only a company holds more than a quarter: someone may control it', () => {
     const replay = replayShareRegister([
       ev({ id: 'x1', event_number: 1, kind: 'bildande', event_date: '2020-01-01', to_party_id: 'anna', share_class_id: 'class-a', range_start: 1, range_end: 25 }),
       ev({ id: 'x2', event_number: 2, kind: 'bildande', event_date: '2020-01-01', to_party_id: 'bo', share_class_id: 'class-a', range_start: 26, range_end: 100 }),
@@ -142,7 +153,7 @@ describe('proposeBeneficialOwners', () => {
     const p = proposeBeneficialOwners(summarizeHoldings(replay.ranges, [A]), parties, '2026-01-01')
     expect(p.owners).toEqual([])
     expect(p.indirect.map((o) => o.name)).toEqual(['Bo Holding AB'])
-    expect(p.conclusion).toBe('no_beneficial_owner')
+    expect(p.conclusion).toBe('companies_to_investigate')
   })
 })
 

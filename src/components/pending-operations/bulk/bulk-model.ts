@@ -9,9 +9,11 @@
  * sends; the bulk-commit route re-derives every rule a client could widen.
  */
 import type { PendingOperation } from '@/types'
+import type { AnswerWarning } from '@/components/common/outcome-toast'
 import { registerBookedLedgerOf } from '@/lib/invoices/register-booked-invoice-mode'
 import { countBulkResults, type BulkCommitItemResult, type BulkCommitItemStatus } from '@/lib/pending-operations/bulk-commit-run'
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
+import { oncePerText } from '@/lib/pending-operations/unfinished-warnings'
 import { sharedAcknowledgmentGroup, type SharedAcknowledgmentGroup } from '@/lib/pending-operations/shared-acknowledgment'
 import type { ApprovalFailure } from '../approval-results'
 import { missingFields, periodStatusOf } from '../review-model'
@@ -157,6 +159,8 @@ export type BulkOutcomeCta = { kind: 'invoice_drafts' } | { kind: 'review_one'; 
 export interface BulkOutcome {
   title: string
   description: string
+  /** What approvals that went through left to look at, in the server's words. */
+  warnings: AnswerWarning[]
   /** What the run left undone, per proposal, as its row says it (approval-results.ts). */
   failures: Array<{ id: string; failure: ApprovalFailure }>
   cta: BulkOutcomeCta
@@ -251,6 +255,7 @@ export function bulkOutcome({
       .filter((line): line is string => Boolean(line))
       .map((line) => line.replace(/\.$/, ''))
       .join('. '),
+    warnings: oncePerText(results.flatMap((r) => r.warnings ?? [])),
     failures,
     cta,
   }

@@ -1,6 +1,7 @@
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
+import { isEmptyFile } from '@/lib/core/documents/empty-file'
 import { chunk } from '@/lib/utils'
 
 /**
@@ -40,6 +41,7 @@ interface DocumentVersion {
 
 interface DocumentVersionRow extends DocumentVersion {
   journal_entry_id: string
+  file_size_bytes: number | null
 }
 
 /**
@@ -60,10 +62,10 @@ export function currentDocumentsInOrder<T extends DocumentVersion>(versions: rea
 /**
  * The first current document on each verifikat, by upload time (then id):
  * what a hänvisning to that verifikat hands over. A superseded version is no
- * underlag, and neither is a struck link (lib/documents/strike-link.ts). A
- * document replaced by a new version keeps its place
- * (currentDocumentsInOrder). Only the company's own documents. Throws the
- * first read error.
+ * underlag, and neither is a struck link (lib/documents/strike-link.ts) or an
+ * empty file (lib/core/documents/empty-file.ts). A document replaced by a new
+ * version keeps its place (currentDocumentsInOrder). Only the company's own
+ * documents. Throws the first read error.
  */
 export async function firstDocumentOnEntries(
   supabase: SupabaseDataClient,
@@ -78,7 +80,7 @@ export async function firstDocumentOnEntries(
       fetchAllRows<DocumentVersionRow>(({ from, to }) =>
         supabase
           .from('document_attachments')
-          .select('id, original_id, journal_entry_id, is_current_version, created_at')
+          .select('id, original_id, journal_entry_id, is_current_version, file_size_bytes, created_at')
           .eq('company_id', companyId)
           .is('link_struck_at', null)
           .in('journal_entry_id', slice)
@@ -91,7 +93,7 @@ export async function firstDocumentOnEntries(
   const byEntry = new Map<string, DocumentVersionRow[]>()
   for (const doc of pages.flat()) byEntry.set(doc.journal_entry_id, [...(byEntry.get(doc.journal_entry_id) ?? []), doc])
   for (const [entryId, versions] of byEntry) {
-    const [current] = currentDocumentsInOrder(versions)
+    const current = currentDocumentsInOrder(versions).find((version) => !isEmptyFile(version))
     if (current) first.set(entryId, current.id)
   }
   return first

@@ -29,7 +29,7 @@ Response `200`:
 ```ts
 {
   data: {
-    proposal: { as_of: string, owners: { party_id: string, name: string, kind: "person" | "company", votes_pct: number, capital_pct: number, extent: string }[], indirect: { party_id: string, name: string, kind: "person" | "company", votes_pct: number, capital_pct: number, extent: string }[], conclusion: "owners_identified" | "no_beneficial_owner" },
+    proposal: { as_of: string, owners: { party_id: string, name: string, kind: "person" | "company", votes_pct: number, capital_pct: number, extent: string }[], indirect: { party_id: string, name: string, kind: "person" | "company", votes_pct: number, capital_pct: number, extent: string }[], conclusion: "owners_identified" | "companies_to_investigate" | "no_beneficial_owner" },
     confirmed: { company_role_id: string, party_id: string, name: string, extent: string | null, valid_from: string | null }[],
     assessments: { beneficial_owner_assessment_id: string, assessed_on: string, basis: string, conclusion: "owners_identified" | "no_beneficial_owner", owners: (Record<string, unknown>)[], family_aggregation_checked: boolean, family_note: string | null, control_agreements: boolean, control_note: string | null, changed: boolean, created_at: string }[],
     differs: boolean,

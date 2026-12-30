@@ -58,6 +58,7 @@ import { userFacingCode } from '@/lib/errors/user-facing'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { appendableSIEYears, type SIEAppendYear } from '@/lib/import/sie-append'
+import { isFortnoxTopupStopped } from '@/lib/import/fortnox-topup-stopped'
 import { loadMappings } from '@/lib/import/sie-import'
 import { parseSIEFile } from '@/lib/import/sie-parser'
 import { suggestSIEMappings } from '@/lib/import/sie-preview-mappings'
@@ -312,7 +313,7 @@ function parseRun(value: unknown): FortnoxTopupRun | null {
 export function fortnoxTopupView(setting: FortnoxTopupSetting | null, run: FortnoxTopupRun | null): FortnoxTopupView | null {
   if (!setting) return null
   const lastRun = setting.enabled && run && run.settingChangedAt === setting.changedAt ? run : null
-  return { consentId: setting.consentId, enabled: setting.enabled && lastRun?.outcome !== 'stopped', lastRun }
+  return { consentId: setting.consentId, enabled: setting.enabled && !isFortnoxTopupStopped(setting, run), lastRun }
 }
 
 /** What the vouchers of a completed append job came to. */
