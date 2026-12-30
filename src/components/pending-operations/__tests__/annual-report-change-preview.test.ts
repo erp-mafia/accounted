@@ -136,7 +136,7 @@ describe('the approval card of an edit of the årsredovisning', () => {
   it('names each note by its title, and says which framework a note 1 is for', async () => {
     const html = await narrativeCard(
       { note_overrides: { redovisningsprinciper: 'Bolaget följer K3.' } },
-      { note_overrides: { redovisningsprinciper_k2: 'Bolaget följer K2.', vasentliga_handelser_efter_balansdagen: 'En ny butik.' } },
+      { note_overrides: { redovisningsprinciper: null, redovisningsprinciper_k2: 'Bolaget följer K2.', vasentliga_handelser_efter_balansdagen: 'En ny butik.' } },
     )
     expect(html).toContain('Redovisnings- och värderingsprinciper (K3) Bolaget följer K3. → Ingen egen text')
     expect(html).toContain('Redovisnings- och värderingsprinciper (K2) Ingen egen text → Bolaget följer K2.')
