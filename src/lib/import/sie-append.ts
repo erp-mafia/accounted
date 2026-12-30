@@ -2,9 +2,12 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { roundOre, sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { distinctFiledVatPeriods, filedVatPeriodsOfDates } from '@/lib/vat/filed-period-for-date'
 import { resolveCompanyEntityType, resultClosingAccounts } from '@/lib/company/entity-type'
 import { isYearEndAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
+import { fetchOtherParts, vouchersById, type VoucherRow } from '@/lib/documents/voucher-ref-resolver'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { internalAccountingNet } from '@/lib/reports/internal-accounting'
@@ -41,7 +44,10 @@ const log = createLogger('sie-append')
  *   present             same source series and number, same content: skipped
  *   conflict            same source series and number, other content: the
  *                       whole append is refused with the list (a top-up
- *                       cannot change history; replacing the year can)
+ *                       cannot change history; replacing the year can). Also
+ *                       one the file has no amounts on any more, unless the
+ *                       company has reversed it in the books too
+ *                       (changedLeftOutVouchers)
  *   possible_duplicate  no such source number, but a posted entry on the
  *                       same date with the same lines: skipped unless the
  *                       user includes it
@@ -355,13 +361,22 @@ function verdictOfVoucher(whole: SIEAppendVerdictRow, parts: SIEAppendVerdictRow
   return whole.verdict === 'new' && parts.every(({ verdict }) => verdict === 'possible_duplicate') ? parts[0] : whole
 }
 
+/** A file voucher whose number the books hold with other content. */
+export interface SIEAppendConflict {
+  sourceId: string
+  /** The booked verifikat, or several: one booked by its rows' months. */
+  voucher: string | null
+  /** The file has no amount on it any more, as on one the source system has cancelled. */
+  emptied?: true
+}
+
 export interface SIEAppendGroupResult {
   /** The entries to write, the series map applied. */
   entries: SIEPreparedEntry[]
   present: number
   possibleDuplicatesSkipped: number
   possibleDuplicatesIncluded: number
-  conflicts: Array<{ sourceId: string; voucher: string | null }>
+  conflicts: SIEAppendConflict[]
   invalid: Array<{ sourceId: string; reason: 'unbalanced' | 'unmapped' }>
   /** Of the vouchers added: those without a number of their own that some booked verifikat look like a part of. */
   partlyBooked: SIEPartlyBooked[]
@@ -435,20 +450,77 @@ export function invalidSkippedVouchers(skipped: ReturnType<typeof prepareSIEVouc
 
 /**
  * The vouchers left out of an append (`leftOut`) whose number the books hold: booked with amounts, and since changed in
- * the source to move none. Asked for without lines, so one that is booked never reads as the same.
+ * the source to move none, or cancelled there. Asked for without lines, so one that is booked never reads as the same.
+ * One the company has reversed itself, with no correction standing in its place, moves nothing in the books either: no
+ * conflict.
  */
 export async function changedLeftOutVouchers(
   supabase: SupabaseClient, companyId: string, periodId: string, program: string | null,
   skipped: ReturnType<typeof prepareSIEVouchers>['skippedDetails'],
 ): Promise<SIEAppendGroupResult['conflicts']> {
-  const asked = skipped.flatMap((s): SIEPreparedEntry[] => s.leftOut
-    ? [{ ...s.leftOut, sourceId: s.voucherId, date: s.date, description: s.description, sourceType: 'import', sieImportId: PREVIEW_IMPORT_ID, lines: [] }] : [])
+  const left = skipped.filter(s => s.leftOut)
+  const asked = left.map((s): SIEPreparedEntry => ({ ...s.leftOut!, sourceId: s.voucherId, date: s.date, description: s.description,
+    sourceType: 'import', sieImportId: PREVIEW_IMPORT_ID, lines: [] }))
   const verdicts = await readSIEAppendVerdicts(supabase, companyId, periodId, program, asked)
-  return asked.flatMap(({ sourceOrdinal, sourceId }) => {
-    const row = verdicts.get(sourceOrdinal)
-    if (!row) throw new Error(`SIE append plan has no verdict for ${sourceId}`)
-    return row.verdict === 'new' ? [] : [{ sourceId, voucher: row.voucher }]
+  const booked = left.flatMap((s) => {
+    const row = verdicts.get(s.leftOut!.sourceOrdinal)
+    if (!row) throw new Error(`SIE append plan has no verdict for ${s.voucherId}`)
+    return row.verdict === 'new' ? [] : [{ row, sourceId: s.voucherId,
+      emptied: (s.sourceLines ?? []).every(line => roundOre(line.amount) === 0) }]
   })
+  const standing = await standingVerifikat(supabase, companyId, booked.flatMap(({ row }) => row.entryId ?? []))
+  return booked.flatMap(({ row, sourceId, emptied }): SIEAppendConflict[] => {
+    const stands = row.entryId ? standing.get(row.entryId) : undefined
+    // A month of it that is not found may still stand: reversing those that are would not be enough.
+    if (!stands?.all) return [{ sourceId, voucher: row.voucher }]
+    if (!stands.vouchers.length) return []
+    return [{ sourceId, voucher: stands.vouchers.join(', '), ...(emptied ? { emptied: true } : {}) }]
+  })
+}
+
+type BookedEntry = Pick<VoucherRow, 'id' | 'status' | 'voucher_series' | 'voucher_number'>
+
+/**
+ * What still stands in the books of the source voucher each entry was booked
+ * from: the entry, or the correction in its place, and the same for the other
+ * months of one booked by its rows' months (fetchOtherParts). `all` is false
+ * when some of those months are not found.
+ */
+async function standingVerifikat(
+  supabase: SupabaseClient, companyId: string, entryIds: string[],
+): Promise<Map<string, { vouchers: string[]; all: boolean }>> {
+  const standing = new Map<string, { vouchers: string[]; all: boolean }>()
+  if (!entryIds.length) return standing
+  /** The posted or reversed verifikat that point at one of these. */
+  const pointingAt = async (column: 'reverses_id' | 'correction_of_id', ids: string[]) => {
+    const rows = await readInSlices<BookedEntry & Record<typeof column, string>>(ids, (slice) => supabase.from('journal_entries')
+      .select('id, status, voucher_series, voucher_number, reverses_id, correction_of_id')
+      .eq('company_id', companyId).in('status', ['posted', 'reversed']).in(column, slice))
+    if (rows.error) throw new Error(rows.error.message)
+    return rows.data
+  }
+  const booked = await vouchersById(supabase, companyId, entryIds)
+  if (booked.error) throw new Error(booked.error.message)
+  const otherParts = await fetchOtherParts(supabase, companyId, booked.data)
+  // Each entry on the way, with the one it is asked for.
+  let entries: Array<{ entry: BookedEntry; asked: string }> = []
+  for (const entry of booked.data) {
+    const others = otherParts.get(entry.id)
+    standing.set(entry.id, { vouchers: [], all: !others?.notFound })
+    for (const each of [entry, ...others?.parts ?? []]) entries.push({ entry: each, asked: entry.id })
+  }
+  while (entries.length > 0) {
+    // One reversed out of a locked month stays posted, with its storno against it (postedStornosOf, correction-chain.ts).
+    const stornos = await pointingAt('reverses_id', entries.flatMap(({ entry }) => entry.status === 'posted' ? entry.id : []))
+    const stornoed = new Set(stornos.flatMap((storno) => storno.status === 'posted' ? storno.reverses_id : []))
+    const reversed = new Map<string, string>()
+    for (const { entry, asked } of entries) {
+      if (entry.status === 'posted' && !stornoed.has(entry.id)) standing.get(asked)!.vouchers.push(formatVoucher(entry))
+      else reversed.set(entry.id, asked)
+    }
+    entries = (await pointingAt('correction_of_id', [...reversed.keys()])).map((entry) => ({ entry, asked: reversed.get(entry.correction_of_id)! }))
+  }
+  return standing
 }
 
 /** What a preview says of the vouchers left out because an account on them has no target; none of them moves a balance. */
@@ -492,12 +564,27 @@ export function appendOutsideYearRefusal(
   return null
 }
 
+const conflictRef = (c: SIEAppendConflict) => c.voucher && c.voucher !== c.sourceId ? `${c.sourceId} (bokförd som ${c.voucher})` : c.sourceId
+
+/** The booked verifikat the file has no amounts on any more, and what to do about them. Null when there are none. */
+export function emptiedSentence(conflicts: readonly SIEAppendConflict[]): string | null {
+  const emptied = conflicts.filter(c => c.emptied)
+  if (!emptied.length) return null
+  const one = emptied.length === 1
+  return `${one ? 'En bokförd verifikation' : `${emptied.length} bokförda verifikationer`} har inga belopp längre i filen: ${namedRefs(emptied.map(conflictRef))}. ` +
+    `Är ${one ? 'den makulerad' : 'de makulerade'} i det gamla programmet: återför ${one ? 'den' : 'dem'} i bokföringen också och försök igen.`
+}
+
 export function appendConflictRefusal(conflicts: SIEAppendGroupResult['conflicts']): SIEAppendRefusal {
+  const changed = conflicts.filter(c => !c.emptied)
   return {
     code: 'SIE_IMPORT_APPEND_CONFLICT',
-    message: `${conflicts.length} av filens verifikationer har samma nummer som bokförda verifikationer men annat innehåll: ` +
-      `${namedRefs(conflicts.map(c => c.voucher && c.voucher !== c.sourceId ? `${c.sourceId} (bokförd som ${c.voucher})` : c.sourceId))}. ` +
-      'En påfyllnad lägger bara till nya verifikationer och ändrar aldrig bokförda. Är filen den rätta: ersätt räkenskapsårets import i stället.',
+    message: [
+      changed.length ? `${changed.length} av filens verifikationer har samma nummer som bokförda verifikationer men annat innehåll: ` +
+        `${namedRefs(changed.map(conflictRef))}. ` +
+        'En påfyllnad lägger bara till nya verifikationer och ändrar aldrig bokförda. Är filen den rätta: ersätt räkenskapsårets import i stället.' : null,
+      emptiedSentence(conflicts),
+    ].filter(Boolean).join(' '),
     details: { conflicts: conflicts.slice(0, 200) },
   }
 }
@@ -847,7 +934,7 @@ export async function planSIEAppend(
     ...(addedMonths ? { voucherMonths: { ...addedMonths, byMonth } } : {}),
     yearSeries: [...existingSeries].sort((a, b) => a.localeCompare(b, 'sv')), warnings: [
       ...class9Warning(mappings, reviewedMappings),
-      ...leftOutWithoutTargetWarnings(prepared.skippedDetails.filter(s => s.leftOut).map(s => s.voucherId)),
+      ...leftOutWithoutTargetWarnings(prepared.skippedDetails.filter(s => s.reason === 'unmapped' && s.leftOut).map(s => s.voucherId)),
       ...partlyBookedWarning(countPartlyBooked(selection.partlyBooked)),
     ], refusal: null }
 
