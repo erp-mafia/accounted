@@ -197,9 +197,12 @@ describe('SIE import: rows dated in another month than their voucher (tool-pg)',
     expect(codes(result)).toEqual(['sie_rows_by_month', 'sie_rows_kept'])
   })
 
-  it('opens the year once when its opening balance is a voucher, whatever month its rows are dated in', { timeout: 120_000 }, async () => {
+  it.each([
+    ['whatever month its rows are dated in', '20260101', '20260201'],
+    ['dated the day before the year with its rows on the first', '20251231', '20260101'],
+  ])('opens the year once when its opening balance is a voucher, %s', { timeout: 120_000 }, async (_which, date, rowDate) => {
     const books = await company()
-    const opening = ['#VER A 1 20260101 "Ingående balans"', '{', '#TRANS 1930 {} 1000.00 20260201', '#TRANS 2081 {} -1000.00 20260201', '}']
+    const opening = [`#VER A 1 ${date} "Ingående balans"`, '{', `#TRANS 1930 {} 1000.00 ${rowDate}`, `#TRANS 2081 {} -1000.00 ${rowDate}`, '}']
     await run(books, file(opening, mayAndJune(), JULY).replaceAll('#IB 0 ', '#UB -1 '), BY_MONTH)
     const { rows } = await getPool().query(
       `SELECT e.entry_date::text AS date, e.source_type, (l.debit_amount - l.credit_amount)::float8 AS amount

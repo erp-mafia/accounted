@@ -1149,7 +1149,8 @@ async function sieImportWarnings(ctx: FiledVatNoteContext, params: Bag, preview:
   const accountMap = mappingsToMap(mappings)
   if (byMonth) parsed = splitVouchersByMonth(file, accountMap)
   const series = typeof params.voucher_series === 'string' ? params.voucher_series : 'B'
-  const hasCurrentYearIb = getEffectiveOpeningBalances(file).balances.length > 0
+  // An append reads its file whole (planSIEAppend), an import as it is split (snapshotSource).
+  const hasCurrentYearIb = getEffectiveOpeningBalances(append ? file : parsed).balances.length > 0
   const prepare = (vouchers: SIEVoucher[], startOrdinal: number) =>
     sie.prepareSIEVouchers({ ...file, vouchers }, accountMap, series, JUDGED_IMPORT_ID, { startOrdinal, hasCurrentYearIb, accountIds: new Map() })
   const prepared = prepare(parsed.vouchers, 0)

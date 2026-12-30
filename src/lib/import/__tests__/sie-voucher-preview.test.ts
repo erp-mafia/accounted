@@ -133,6 +133,13 @@ describe('previewSIEVouchers', () => {
     expect(booked(shown.flat())).toEqual([...job.file.map((e) => asBooked(e, true)), ...job.generated.map((e) => asBooked(e, false))])
   })
 
+  it('books the opening balance once when it is a voucher dated before the year with its rows on the first day', async () => {
+    const content = [...HEAD, '#UB -1 1930 1000.00', '#UB -1 2081 -1000.00', '#VER A 1 20251231 "Ingående balans"', '{',
+      '#TRANS 1930 {} 1000.00 20260101', '#TRANS 2081 {} -1000.00 20260101', '}'].join('\n')
+    const { vouchers } = await page(company(), content, {}, { splitVouchersByMonth: true })
+    expect(vouchers.map((v) => [v.source_voucher, v.source_type, v.date, v.amount])).toEqual([['A1', 'opening_balance', '2026-01-01', 1000]])
+  })
+
   it('lists the file in the job\'s order with the ones left out in their place, then what the import adds itself', async () => {
     const { voucher_counts, vouchers, nextCursor } = await page(company(), SMALL)
     expect(vouchers.map((v) => [v.source_voucher, v.source_voucher_series, v.source_voucher_number, v.source_type, v.series, v.amount, v.skip_reason]))
