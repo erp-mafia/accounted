@@ -4529,16 +4529,20 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   // POST /api/invoices/{id}/refresh-exchange-rate: the repair path for a
   // foreign-currency invoice whose SEK conversion is missing. It works on sent
   // invoices (PATCH does not), but stops at the verifikat.
+  // VAT stated in kronor on the invoice is what the seller declares (ML
+  // (2023:200) 7 kap. 28 §), so a verifikat rebooked at another rate would
+  // disagree with it: other kronor take a credit note and a new invoice (17 kap.
+  // 22 §). An invoice that states none has only its verifikat to correct.
   INVOICE_FX_REFRESH_BOOKED: {
     httpStatus: 409,
     message_sv:
-      'Fakturan är redan bokförd, så växelkursen kan inte räknas om här. Beloppen i kronor finns i verifikatet och får bara ändras genom rättelse: makulera med storno och bokför om, eller rätta raderna i verifikatet (BFL 5 kap. 5 §).',
+      'Fakturan är redan bokförd, så växelkursen kan inte räknas om här. Står momsen i kronor på fakturan och är fel: kreditera fakturan och skapa en ny. Annars: rätta verifikatet.',
     message_en:
-      'The invoice already has a verifikat, so its SEK conversion cannot be re-rated here. The SEK amounts are booked entries and may only be changed through one of the two sanctioned rättelse tracks (BFL 5 kap 5 §): storno + correcting entry, or the inline rättelse RPCs on an open unlocked period.',
+      'The invoice already has a verifikat, so its SEK conversion cannot be re-rated here. If the invoice states its VAT in kronor and that amount is wrong, credit the invoice and create a new one. Otherwise, correct the verifikat.',
     remediation: {
       description:
-        'Reverse the invoice verifikat (gnubok_reverse_journal_entry) and rebook it with the correct rate, or correct it inline via gnubok_correct_entry while the period is still open and unlocked. Never update invoice.exchange_rate behind a posted entry.',
-      tool: 'gnubok_reverse_journal_entry',
+        'The invoice prints its VAT in kronor and that amount is wrong: credit it (gnubok_credit_invoice) and create a new one, never rebook the verifikat at another rate than the invoice states (ML 7 kap 28 §). It prints none, or only the verifikat is wrong: gnubok_correct_entry. Never update invoice.exchange_rate behind a posted entry.',
+      tool: 'gnubok_correct_entry',
     },
   },
   INVOICE_FX_REFRESH_PERIOD_LOCKED: {
