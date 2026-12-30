@@ -74,6 +74,7 @@ import {
 } from '@/components/invoices/line-vat-rates'
 import { VatTreatmentNotice, pickVatWarningMessage } from '@/components/invoices/VatTreatmentNotice'
 import { GoodsDestinationField } from '@/components/invoices/GoodsDestinationField'
+import { InvoiceDesignField, useOfferedInvoiceDesigns } from '@/components/invoices/InvoiceDesignField'
 import { InvoiceVatRegistrationField } from '@/components/invoices/InvoiceVatRegistrationField'
 import { AttnLine } from '@/components/ui/attn-line'
 import { LoadError } from '@/components/ui/empty-state'
@@ -790,6 +791,8 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       // This invoice's own QR code (Betalning och utseende, "Bara den här");
       // null = the company's invoice_qr_mode.
       qr_mode: z.enum(INVOICE_QR_MODES).nullable().optional(),
+      // The look it prints in; null = the standard one.
+      invoice_design_id: z.string().nullable().optional(),
       document_type: z.enum(['invoice', 'proforma', 'delivery_note', 'quote']),
       your_reference: z.string().optional(),
       our_reference: z.string().optional(),
@@ -1236,6 +1239,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
           currency: initial.currency,
           payment_cash_account_id: initial.payment_cash_account_id ?? '',
           qr_mode: initial.qr_mode ?? null,
+          invoice_design_id: initial.invoice_design_id ?? null,
           document_type: (initial.document_type ?? 'invoice') as InvoiceDocumentType,
           your_reference: initial.your_reference ?? '',
           our_reference: initial.our_reference ?? '',
@@ -1285,6 +1289,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
             currency: copyInitial.currency,
             payment_cash_account_id: copyInitial.payment_cash_account_id ?? '',
             qr_mode: null,
+            invoice_design_id: copyInitial.invoice_design_id,
             document_type: 'invoice' as InvoiceDocumentType,
             your_reference: '',
             our_reference: copyInitial.our_reference,
@@ -1311,6 +1316,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
           currency: fromInbox?.values.currency ?? 'SEK',
           payment_cash_account_id: '',
           qr_mode: null,
+          invoice_design_id: null,
           document_type: createDocumentType,
           delivery_address: { ...EMPTY_DELIVERY_ADDRESS_FORM },
           payment_link_url: '',
@@ -1377,6 +1383,8 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   const watchItems = watch('items')
   const watchCurrency = watch('currency')
   const watchPayeeAccount = watch('payment_cash_account_id')
+  const watchDesignId = watch('invoice_design_id')
+  const offeredDesigns = useOfferedInvoiceDesigns(watchDesignId)
   // The company's bank accounts that may be printed as payee, and the default
   // per currency. Loaded once; the select only renders when there is a real
   // choice (two or more usable accounts for the invoice currency).
@@ -7047,6 +7055,17 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
               className={NOTE_INPUT_CLASS}
             />
           </EditorSection>
+
+          {/* ===== Design: for a company with more than the standard look ===== */}
+          {!isSelfBilled && offeredDesigns.length > 0 && (
+            <EditorSection label={tForm('design_title')}>
+              <InvoiceDesignField
+                value={watchDesignId}
+                onChange={(designId) => setValue('invoice_design_id', designId, { shouldDirty: true })}
+                labelClassName={FIELD_LABEL_CLASS}
+              />
+            </EditorSection>
+          )}
 
           {/* ===== Betalning: one summary line, the panel behind "Ändra" ===== */}
           {paymentSummary && (

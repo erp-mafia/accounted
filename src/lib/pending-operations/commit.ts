@@ -248,7 +248,7 @@ import {
   generateInvoiceEmailText,
   generateInvoiceEmailSubject,
 } from '@/lib/email/invoice-templates'
-import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
+import { resolveInvoiceEmailLook } from '@/lib/email/invoice-email-look'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { resolveInvoicePayeeChoice, resolveInvoicePaymentAccount, snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
@@ -2769,6 +2769,7 @@ async function commitUpdateInvoice(
     ore_rounding: existing.ore_rounding ?? undefined,
     // Omitted = the builder leaves the column alone; null clears it.
     qr_mode: changes.qr_mode,
+    invoice_design_id: changes.invoice_design_id,
     deduction_housing_designation: firstDeduction?.housing_designation ?? undefined,
     deduction_apartment_number: firstDeduction?.apartment_number ?? undefined,
     deduction_brf_org_number: firstDeduction?.brf_org_number ?? undefined,
@@ -3296,9 +3297,8 @@ async function emailCustomerDocument(
   const emailData = {
     invoice: mail.invoice,
     customer: mail.customer,
-    company: mail.company,
+    ...(await resolveInvoiceEmailLook(mail.company, { supabase, companyId: mail.companyId, invoice: mail.invoice })),
     replyTo,
-    logo: await resolveInvoiceEmailLogo(mail.company),
   }
   return sendTrackedInvoiceEmail({
     supabase,

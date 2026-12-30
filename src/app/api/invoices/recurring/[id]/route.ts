@@ -4,6 +4,7 @@ import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structure
 import { UpdateRecurringScheduleSchema } from '@/lib/api/schemas'
 import { periodPlaceholderProblem } from '@/lib/invoices/recurring-placeholders'
 import { accrualPeriodProblem } from '@/lib/invoices/recurring-accrual'
+import { isCompanyInvoiceDesign } from '@/lib/invoices/invoice-designs'
 import { applyRecurringScheduleUpdate } from '@/lib/invoices/apply-recurring-schedule-update'
 import {
   DRAFT_LINE_NEEDS_PERIOD_MESSAGE,
@@ -355,6 +356,10 @@ export const PATCH = withRouteContext(
           { status: 400 },
         )
       }
+    }
+
+    if (!(await isCompanyInvoiceDesign(supabase, companyId, input.invoice_design_id))) {
+      return errorResponseFromCode('INVOICE_DESIGN_NOT_FOUND', log, { requestId })
     }
 
     // Items are replaced wholesale. Cheaper than diffing for a small list and
