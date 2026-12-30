@@ -26,7 +26,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
-import { formatAmount } from '@/lib/utils'
+import { chunk, formatAmount } from '@/lib/utils'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { isBankRangeAccount } from '@/lib/transactions/booking-duplicate-detection'
 import { CASH_OR_CARD_LEDGER_PATTERN } from '@/lib/cash-accounts/card-ledger'
@@ -51,8 +53,13 @@ const PARTNER_TWIN_WINDOW_DAYS = 3
 const PARTNER_TWIN_LIMIT = 50
 /** Posted verifikat on one date read for the same-voucher comparison. */
 const SAME_DAY_LIMIT = 500
-/** Rows of one amount on one account inside the window, booked or not. */
-const BANK_ROW_LIMIT = 20
+/**
+ * Rows of one amount on one account read inside the window, booked or not:
+ * far past what a company has, there so that one voucher's work is bounded.
+ * Without a booked row among them, reaching it is a check that failed, never
+ * "not booked".
+ */
+const BANK_ROW_CEILING = 5000
 
 function normalizedText(text: string): string {
   return text.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -102,6 +109,36 @@ async function findSameVoucher(
   }
 }
 
+type BankRow = { id: string; date: string }
+
+/**
+ * The first of the rows a live verifikat books, however it is anchored. A
+ * slice of rows at a time, so the reads stop at the slice that answers; paged,
+ * because a row several verifikat book has one anchor per verifikat.
+ */
+async function firstBookedRow(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: readonly BankRow[],
+): Promise<{ row: BankRow; journalEntryId: string } | null> {
+  for (const slice of chunk(rows, ID_READ_CHUNK)) {
+    const anchors = await fetchAllRows<{ transaction_id: string; journal_entry_id: string }>(({ from, to }) =>
+      supabase
+        .from('bank_row_anchors')
+        .select('transaction_id, journal_entry_id')
+        .eq('company_id', companyId)
+        .in('transaction_id', slice.map((row) => row.id))
+        .order('transaction_id', { ascending: true })
+        .order('journal_entry_id', { ascending: true })
+        .range(from, to),
+    )
+    const anchorOf = new Map(anchors.map((a) => [a.transaction_id, a.journal_entry_id]))
+    const row = slice.find((candidate) => anchorOf.has(candidate.id))
+    if (row) return { row, journalEntryId: anchorOf.get(row.id)! }
+  }
+  return null
+}
+
 async function findBookedBankRow(
   supabase: SupabaseClient,
   companyId: string,
@@ -125,31 +162,29 @@ async function findBookedBankRow(
       .map((c) => c.id)
     if (signed === 0 || cashIds.length === 0) continue
 
-    const { data: rows, error } = await supabase
-      .from('transactions')
-      .select('id, date, amount, description')
-      .eq('company_id', companyId)
-      .in('cash_account_id', cashIds)
-      .eq('amount', signed)
-      .or('currency.is.null,currency.eq.SEK')
-      .gte('date', addDaysIso(input.entry_date, -BANK_ROW_WINDOW_DAYS))
-      .lte('date', addDaysIso(input.entry_date, BANK_ROW_WINDOW_DAYS))
-      .limit(BANK_ROW_LIMIT)
-    if (error) throw new Error(`bank rows: ${error.message}`)
-    const candidates = (rows ?? []) as Array<{ id: string; date: string; amount: number; description: string | null }>
-    if (candidates.length === 0) continue
-
-    // The live verifikat that book these rows, however they are anchored.
-    const { data: anchors, error: anchorError } = await supabase
-      .from('bank_row_anchors')
-      .select('transaction_id, journal_entry_id')
-      .eq('company_id', companyId)
-      .in('transaction_id', candidates.map((c) => c.id))
-    if (anchorError) throw new Error(`bank row anchors: ${anchorError.message}`)
-    const anchorOf = new Map(((anchors ?? []) as Array<{ transaction_id: string; journal_entry_id: string }>).map((a) => [a.transaction_id, a.journal_entry_id]))
-    const hit = candidates.find((c) => anchorOf.has(c.id))
-    if (!hit) continue
-    const journalEntryId = anchorOf.get(hit.id)!
+    // Every such row: a shop with one price has far more of them in two weeks
+    // than one answer should assume, and the booked one can be any of them.
+    const candidates = await fetchAllRows<BankRow>(({ from, to }) =>
+      supabase
+        .from('transactions')
+        .select('id, date')
+        .eq('company_id', companyId)
+        .in('cash_account_id', cashIds)
+        .eq('amount', signed)
+        .or('currency.is.null,currency.eq.SEK')
+        .gte('date', addDaysIso(input.entry_date, -BANK_ROW_WINDOW_DAYS))
+        .lte('date', addDaysIso(input.entry_date, BANK_ROW_WINDOW_DAYS))
+        .order('date', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+      { maxRows: BANK_ROW_CEILING },
+    )
+    const booked = await firstBookedRow(supabase, companyId, candidates)
+    if (!booked) {
+      if (candidates.length >= BANK_ROW_CEILING) throw new Error('bank rows: more of one amount than one check reads')
+      continue
+    }
+    const { row: hit, journalEntryId } = booked
 
     const { data: entry, error: entryError } = await supabase
       .from('journal_entries')
