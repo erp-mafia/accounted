@@ -21661,6 +21661,7 @@
     "preview_transferred_to": "The net result is transferred to {account} {name}",
     "preview_bolagsskatt_missing": "The year shows a profit and the tax on what is booked comes to more than 0 kr, but no corporate tax (account 8910) is booked. Book the corporate tax, or the appropriations that lower it, in the appropriations step. The warning does not stop you from executing.",
     "preview_to_dispositions": "To the appropriations step",
+    "preview_missing_rates": "The Riksbanken rate for {date} is missing for {currencies}. What is to be revalued at that rate is not included here, and the year cannot be closed until the rate is available.",
     "preview_revaluation_title": "Currency revaluation (ÅRL 4:13)",
     "preview_revaluation_hint": "Receivables and liabilities in foreign currency that were open on the balance sheet date, and reconciled currency accounts, are revalued at the balance sheet date's rate. The rows below are booked as part of executing: check them before you go on.",
     "preview_fx_gain": "Exchange gain",

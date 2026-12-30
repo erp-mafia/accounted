@@ -4775,7 +4775,10 @@ export interface YearEndPreview {
   closingAccountName: string
   closingLines: CreateJournalEntryLineInput[]
   resultAccountSummary: { account_number: string; account_name: string; amount: number }[]
-  currencyRevaluation: CurrencyRevaluationPreview | null
+  /** `missingClosingRates`: the currencies the preview could not value, which stop the close until their rate is there. */
+  currencyRevaluation:
+    | (CurrencyRevaluationPreview & { missingClosingRates: { currency: Currency; date: string }[] })
+    | null
   /**
    * True when an aktiebolag is about to close a profit year with no tax
    * account (89xx except 8999) among the accounts being closed. Advisory
