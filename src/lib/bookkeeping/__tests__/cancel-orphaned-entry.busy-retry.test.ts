@@ -57,12 +57,15 @@ describe('reverseOrphanedJournalEntry: busy bank-account lock', () => {
     expect(reverseEntryMock).toHaveBeenCalledTimes(2)
   })
 
-  it('tries again after a compare-and-set nobody answered when nothing reversed it', async () => {
+  it.each([
+    ['a lost connection', 'TypeError: fetch failed', ''],
+    ['no connection in the pool', 'Timed out acquiring connection from connection pool.', 'PGRST003'],
+  ])('tries again after a compare-and-set met by %s when nothing reversed it', async (_what, message, code) => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { status: 'posted' } })
     enqueue({ data: [] })
     reverseEntryMock
-      .mockRejectedValueOnce(new BookkeepingDatabaseError('mark_original_reversed', 'TypeError: fetch failed', ''))
+      .mockRejectedValueOnce(new BookkeepingDatabaseError('mark_original_reversed', message, code))
       .mockResolvedValueOnce({ id: 'storno-1' })
 
     expect(await run(supabase)).toBe('reversed')

@@ -100,7 +100,7 @@ export async function recordVoucherGapExplanation(
  * engine tries each again itself and, when its waits run out, cancels its
  * own reversal and answers CASH_ACCOUNT_OPERATION_BUSY) changed nothing, nor
  * did one whose compare-and-set got no answer (mark_original_reversed without
- * a code), so it is tried again while the original still stands: posted, with
+ * an SQLSTATE), so it is tried again while the original still stands: posted, with
  * no posted storno pointing at it. Given up on the first refusal, the
  * verifikat stayed posted beside a bank row that still read as unbooked, and
  * the row was then booked a second time.
@@ -153,13 +153,14 @@ export async function reverseOrphanedJournalEntry(
       })
     }
 
-    // A refusal with a code of its own is not tried again: each attempt draws a number.
+    // Unanswered: no code, or PostgREST without a connection. What Postgres
+    // itself refused is not tried again: each attempt draws a number.
     const busyRefusal =
       isCashAccountBusy(reverseError) ||
       reverseError instanceof EntryAlreadyReversedError ||
       (reverseError instanceof BookkeepingDatabaseError &&
         reverseError.operation === 'mark_original_reversed' &&
-        !reverseError.pgCode)
+        (!reverseError.pgCode || /^PGRST00[0-3]$/.test(reverseError.pgCode)))
     const delayMs = retryDelays[attempt]
     if (busyRefusal && delayMs !== undefined && (await orphanStillStands(supabase, companyId, journalEntryId))) {
       log.warn('storno of orphaned journal entry refused by a busy bank-account lock; retrying', {
