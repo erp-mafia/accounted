@@ -237,7 +237,7 @@ const BoOut = z.object({
       created_at: z.string(),
     }),
   ),
-  differs: z.boolean().describe('A new assessment is due: a proposed person is not confirmed, or the votes in the aktiebok have changed since a person beyond the proposal was assessed.'),
+  differs: z.boolean().describe('A new assessment is due: a proposed person is not confirmed, the persons in force are not those the latest assessment names, or the votes in the aktiebok have changed since a person beyond the proposal was assessed.'),
   register_empty: z.boolean().describe('The aktiebok holds no shares yet: the conclusion no_beneficial_owner is refused until it does.'),
   filing_url: z.string(),
 })

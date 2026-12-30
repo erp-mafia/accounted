@@ -59,15 +59,16 @@ interface Confirmed { id: string; control: string; votes_pct?: number }
 /**
  * The persons in force and the assessment that confirmed them, which records
  * each one's own share of the votes on that day. `assessed` is given when the
- * assessment names others than the roles in force.
+ * assessment names others than the roles in force, `madeOn` when it was made
+ * later than the day it is dated.
  */
-function enqueueConfirmed(owners: Confirmed[], assessed: Confirmed[] = owners) {
+function enqueueConfirmed(owners: Confirmed[], assessed: Confirmed[] = owners, madeOn = '2026-03-01') {
   const assessedOn = '2026-03-01'
   enqueue({
     data: owners.map((o) => ({ id: `role-${o.id}`, party_id: o.id, role: 'verklig_huvudman', valid_from: assessedOn, valid_to: null, source: 'person', details: { control: o.control } })),
   })
   enqueue({
-    data: [{ id: 'as-1', assessed_on: assessedOn, basis: 'Aktieboken', conclusion: assessed.length > 0 ? 'owners_identified' : 'no_beneficial_owner', owners: assessed.map((o) => ({ party_id: o.id, control: o.control, votes_pct: o.votes_pct ?? null })), changed: false, created_at: `${assessedOn}T12:00:00.000Z` }],
+    data: [{ id: 'as-1', assessed_on: assessedOn, basis: 'Aktieboken', conclusion: assessed.length > 0 ? 'owners_identified' : 'no_beneficial_owner', owners: assessed.map((o) => ({ party_id: o.id, control: o.control, votes_pct: o.votes_pct ?? null })), changed: false, created_at: `${madeOn}T12:00:00.000Z` }],
   })
 }
 
@@ -139,8 +140,31 @@ describe('loadBeneficialOwnerView: when a new assessment is due', () => {
     expect((await loadBeneficialOwnerView(ctx)).differs).toBe(false)
   })
 
+  it('is due when the votes per share were changed between the day assessed and the day the assessment was made', async () => {
+    events.push(votesNote(2, '2026-06-01'))
+    enqueueConfirmed([{ id: 'anna', control: 'indirect' }], undefined, '2026-09-01')
+    expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
+  })
+
+  it('is due when one share less takes a person from just above a quarter to exactly a quarter', async () => {
+    events = [entry(1, 'bildande', '2020-01-10', null, 'anna', [1, 25_001]), entry(2, 'bildande', '2020-01-10', null, 'holding', [25_002, 100_000]), entry(3, 'overlatelse', '2026-06-01', 'anna', 'holding', [25_001, 25_001])]
+    enqueueConfirmed([{ id: 'anna', control: 'votes', votes_pct: 25 }])
+    expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
+  })
+
   it('is due when a person in force is not in the latest assessment: ending the role did not go through', async () => {
     enqueueConfirmed([{ id: 'anna', control: 'indirect' }], [])
+    expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
+
+    // The same for a person the aktiebok itself proposes.
+    reset()
+    events = [entry(1, 'bildande', '2020-01-10', null, 'anna', [1, 100])]
+    enqueueConfirmed([{ id: 'anna', control: 'votes', votes_pct: 100 }], [])
+    expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
+  })
+
+  it('is due when a person the latest assessment names is no longer in force', async () => {
+    enqueueConfirmed([{ id: 'anna', control: 'indirect' }], [{ id: 'anna', control: 'indirect' }, { id: 'bo', control: 'indirect' }])
     expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
   })
 

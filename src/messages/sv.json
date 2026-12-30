@@ -29401,7 +29401,7 @@
     "bo_failed": "Kunde inte spara utredningen",
     "bo_history": "Tidigare utredningar",
     "bo_none": "ingen verklig huvudman",
-    "attn_bo_differs": "Aktieboken har ändrats eller visar andra verkliga huvudmän än de som är bekräftade. Gör en ny utredning.",
+    "attn_bo_differs": "Aktieboken har ändrats, eller så stämmer de bekräftade verkliga huvudmännen inte med aktieboken eller den senaste utredningen. Gör en ny utredning.",
     "attn_bo_first": "Verkliga huvudmän är inte utredda ännu. Kontrollera förslaget från aktieboken och bekräfta.",
     "attn_bo_file": "De verkliga huvudmännen har ändrats och ska anmälas till Bolagsverket utan dröjsmål.",
     "attn_bo_file_action": "Anmäl hos Bolagsverket",
