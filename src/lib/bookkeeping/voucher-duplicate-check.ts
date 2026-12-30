@@ -54,10 +54,10 @@ const PARTNER_TWIN_LIMIT = 50
 /** Posted verifikat on one date read for the same-voucher comparison. */
 const SAME_DAY_LIMIT = 500
 /**
- * Rows of one amount on one account read inside the window, booked or not:
- * far past what a company has, there so that one voucher's work is bounded.
- * Without a booked row among them, reaching it is a check that failed, never
- * "not booked".
+ * Rows read inside the window for all the lines of one voucher, booked or
+ * not: far past what a company has of its amounts, there so that one check's
+ * work is bounded. Without a booked row among them, reaching it is a check
+ * that failed, never "not booked".
  */
 const BANK_ROW_CEILING = 5000
 
@@ -155,8 +155,14 @@ async function findBookedBankRow(
     .in('ledger_account', accounts)
   if (cashError) throw new Error(`cash accounts: ${cashError.message}`)
 
+  let rowsLeft = BANK_ROW_CEILING
+  const asked = new Set<string>()
   for (const line of bankLines) {
     const signed = roundOre((Number(line.debit_amount) || 0) - (Number(line.credit_amount) || 0))
+    // Two lines of one account and amount ask the same question.
+    const question = `${line.account_number}:${signed}`
+    if (asked.has(question)) continue
+    asked.add(question)
     const cashIds = ((cashAccounts ?? []) as Array<{ id: string; ledger_account: string }>)
       .filter((c) => c.ledger_account === line.account_number)
       .map((c) => c.id)
@@ -177,11 +183,12 @@ async function findBookedBankRow(
         .order('date', { ascending: true })
         .order('id', { ascending: true })
         .range(from, to),
-      { maxRows: BANK_ROW_CEILING },
+      { maxRows: rowsLeft },
     )
     const booked = await firstBookedRow(supabase, companyId, candidates)
     if (!booked) {
-      if (candidates.length >= BANK_ROW_CEILING) throw new Error('bank rows: more of one amount than one check reads')
+      rowsLeft -= candidates.length
+      if (rowsLeft <= 0) throw new Error('bank rows: more of the same amounts than one check reads')
       continue
     }
     const { row: hit, journalEntryId } = booked

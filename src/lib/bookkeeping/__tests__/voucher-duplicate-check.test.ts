@@ -111,7 +111,24 @@ describe('detectVoucherDuplicates', () => {
     }
     for (let slice = 0; slice < 50; slice++) enqueue({ data: [] }) // no anchors
 
-    await expect(detectVoucherDuplicates(db, 'company-1', REPOST)).rejects.toThrow('more of one amount than one check reads')
+    await expect(detectVoucherDuplicates(db, 'company-1', REPOST)).rejects.toThrow('more of the same amounts than one check reads')
+  })
+
+  it('asks once for lines of one account and amount, and reads one share of rows for the whole voucher', async () => {
+    const line = (credit_amount: number) => ({ account_number: '1930', debit_amount: 0, credit_amount })
+    enqueue({ data: [] }) // same-day vouchers
+    enqueue({ data: [{ id: 'ca-1', ledger_account: '1930' }] }) // cash accounts
+    enqueue({ data: [{ id: 'tx-1', date: '2026-08-28' }] }) // rows of 100
+    enqueue({ data: [] }) // no anchors
+    for (let page = 0; page < 5; page++) {
+      enqueue({ data: Array.from({ length: 1000 }, (_, i) => ({ id: `tx-${page}-${i}`, date: '2026-08-28' })) }) // rows of 200
+    }
+    for (let slice = 0; slice < 50; slice++) enqueue({ data: [] }) // no anchors
+
+    const voucher = { ...REPOST, lines: [line(100), line(100), line(200), line(300)] }
+    await expect(detectVoucherDuplicates(db, 'company-1', voucher)).rejects.toThrow('more of the same amounts than one check reads')
+    // 100 once, then 200 up to the share that was left; 300 is never asked for.
+    expect(new Set((findCalls('transactions', 'eq') as Array<[string, unknown]>).filter(([column]) => column === 'amount').map(([, amount]) => amount))).toEqual(new Set([-100, -200]))
   })
 
   it('keeps the warning it has when the bank rows cannot be read', async () => {
