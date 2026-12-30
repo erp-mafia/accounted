@@ -343,6 +343,18 @@ describe('commitVacationYearClose', () => {
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('books nothing when the answer was lost and the closure cannot be looked for', async () => {
+    queuePreview()
+    mock.enqueue({ data: { id: 'fp-2025' } }) // fiscal period for adjustment
+    mock.enqueue({ data: null, error: { code: '', message: 'TypeError: fetch failed' } })
+    mock.enqueue({ data: null, error: { code: '', message: 'TypeError: fetch failed' } })
+
+    const result = await commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
   // The next attempt would meet a closed year and never book the adjustment.
   it('goes on with the adjustment when the close landed but its answer was lost', async () => {
     queuePreview()
@@ -355,7 +367,11 @@ describe('commitVacationYearClose', () => {
     const result = await commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
 
     const [, args] = mock.supabase.rpc.mock.calls[0]
-    expect(mock.findCalls('vacation_year_closures', 'eq')).toContainEqual(['id', args.p_closure_id])
+    // By its id, before the entry is linked to it: another close of the year is not ours.
+    const onClosures = mock.calls.filter((c) => c.table === 'vacation_year_closures')
+    const byId = onClosures.findIndex((c) => c.method === 'eq' && c.args[0] === 'id' && c.args[1] === args.p_closure_id)
+    expect(byId).toBeGreaterThan(-1)
+    expect(byId).toBeLessThan(onClosures.findIndex((c) => c.method === 'update'))
     expect(result).toMatchObject({ ok: true, data: { closure_id: args.p_closure_id, adjustment_entry_id: 'je-adjust-1' } })
   })
 
