@@ -128,7 +128,7 @@ interface Verdict { sourceOrdinal: number; verdict: string; entryId: string | nu
 async function plan(fn: 'sie_append_plan' | 'sie_append_plan_previous', periodId: string, program: string | null, entries: unknown[]) {
   const { rows } = await client.query<{ plan: Verdict[] }>(
     `SELECT public.${fn}($1, $2, $3, $4) AS plan`, [company, periodId, program, JSON.stringify(entries)])
-  // Named since 20261230162000 (sie-append-import.pg.test.ts); the verdicts are the ones to compare.
+  // Named since 20261230181938 (sie-append-import.pg.test.ts); the verdicts are the ones to compare.
   return rows[0].plan.map(({ alikeSources: _named, ...row }) => row)
 }
 
