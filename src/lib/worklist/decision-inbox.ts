@@ -260,12 +260,10 @@ export function removableItemId(row: NextStepRow): string | null {
   return row.subject.kind === 'to_book' && row.subject.row.kind === 'document' ? row.subject.row.inboxItemId : null
 }
 
-/** The key of the row an inbox item stands in, or null when none does. */
+/** The key of the row an inbox item stands in: its own, or the proposal's that took it in. Null when none does. */
 export function rowKeyOfItem(list: NextStepList, itemId: string): string | null {
-  for (const row of [...list.groups.flatMap((entry) => entry.rows), ...list.onTheWay]) {
-    if (rowInboxItemId(row) === itemId) return row.key
-  }
-  return null
+  const standsIn = (row: NextStepRow) => rowInboxItemId(row) === itemId || row.takenIn.some((taken) => taken.inboxItemId === itemId)
+  return [...list.groups.flatMap((entry) => entry.rows), ...list.onTheWay].find(standsIn)?.key ?? null
 }
 
 /**
