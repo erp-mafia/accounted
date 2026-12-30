@@ -35,6 +35,9 @@ import { useToast } from '@/components/ui/use-toast'
 import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { bookedDuplicateOf } from '@/lib/transactions/booked-duplicate-answer'
+import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
+import DuplicateBookingDialog from './DuplicateBookingDialog'
 import { OtherPaymentQuestion } from './OtherPaymentQuestion'
 import { readOtherPayment, type OtherPayment } from './other-payment'
 import { formatAmount, formatCurrency, formatDate, cn, isValidExchangeRate, chunk } from '@/lib/utils'
@@ -343,6 +346,9 @@ export default function MatchAllocationDialog({
   // The bank names another payment on the row than one of the invoices picked:
   // asked after the refusal, and "Matcha ändå" puts the answer in the request.
   const [otherPayment, setOtherPayment] = useState<(OtherPayment & { answered: boolean }) | null>(null)
+  // The payment looks booked from another copy of its bank row
+  // (TRANSACTION_BOOK_POSSIBLE_DUPLICATE): asked over the split, which stays as it is.
+  const [bookedDuplicate, setBookedDuplicate] = useState<{ candidate: BookedDuplicateCandidate; cashAccountId: string | null } | null>(null)
   const [linking, setLinking] = useState(false)
   // Paste a list of invoice numbers (#75): hundreds picked in one go.
   const [pasteOpen, setPasteOpen] = useState(false)
@@ -561,6 +567,7 @@ export default function MatchAllocationDialog({
       setAppliedSearch('')
       setExplaining(null)
       setExplainingAcknowledged(false)
+      setBookedDuplicate(null)
       setPasteOpen(false)
       setPasteText('')
       setPasteResult(null)
@@ -1052,7 +1059,8 @@ export default function MatchAllocationDialog({
   }, [previewBody, transactionId, kind])
   const shownPreview = previewBody && voucherPreview?.body === previewBody ? voucherPreview : null
 
-  async function handleConfirm() {
+  /** `seen`: the verifikat the person has answered is another payment (Bokför ändå). */
+  async function handleConfirm(seen?: BookedDuplicateCandidate) {
     if (!transaction) return
     // PR #607 round-1 review: require balanced. Undershoot is no longer
     // allowed because it leaves the bank line short of tx_abs and breaks
@@ -1075,11 +1083,19 @@ export default function MatchAllocationDialog({
       const response = await fetch(`/api/transactions/${transaction.id}/match-batch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody),
+        body: JSON.stringify(
+          seen ? { ...requestBody, force: true, expected_duplicate_journal_entry_id: seen.journal_entry_id } : requestBody,
+        ),
       })
 
       if (!response.ok) {
         const body = await response.json().catch(() => null)
+        const candidate = bookedDuplicateOf(body)
+        if (candidate) {
+          const { cash_account_id } = (body as { error: { details: { cash_account_id?: string | null } } }).error.details
+          setBookedDuplicate({ candidate, cashAccountId: cash_account_id ?? null })
+          return
+        }
         const code = (body as { error?: { code?: string; details?: unknown } } | null)?.error?.code
         if (code === 'BATCH_TX_POSSIBLE_DUPLICATE') {
           // The pre-flight missed it (or the set changed since): show the
@@ -1121,6 +1137,14 @@ export default function MatchAllocationDialog({
     } finally {
       setSubmitting(false)
     }
+  }
+
+  /** The row was linked or ignored from the duplicate question: nothing is left to split. */
+  function settledElsewhere(title: string, description: string) {
+    setBookedDuplicate(null)
+    toast({ title, description, variant: 'success' })
+    onSuccess()
+    onOpenChange(false)
   }
 
   /**
@@ -2029,7 +2053,7 @@ export default function MatchAllocationDialog({
             {t('cancel')}
           </Button>
           <Button
-            onClick={handleConfirm}
+            onClick={() => void handleConfirm()}
             // Confirm requires sum == tx_abs exactly (within rounding).
             // Anything else lets the JE diverge from the bank line and
             // breaks reconciliation. PR #607 round-1 review fix.
@@ -2040,6 +2064,22 @@ export default function MatchAllocationDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      {bookedDuplicate && (
+        <DuplicateBookingDialog
+          candidate={bookedDuplicate.candidate}
+          processing={submitting}
+          onCancel={() => setBookedDuplicate(null)}
+          onBookAnyway={() => {
+            setBookedDuplicate(null)
+            void handleConfirm(bookedDuplicate.candidate)
+          }}
+          matchTransaction={{ id: transaction.id, cash_account_id: bookedDuplicate.cashAccountId, currency: transaction.currency }}
+          onMatched={(_transactionId, _journalEntryId, label) =>
+            settledElsewhere(t('already_booked_link_success_title'), t('already_booked_link_success_description', { labels: label }))
+          }
+          onIgnored={() => settledElsewhere(t('duplicate_ignored_title'), t('duplicate_ignored_description'))}
+        />
+      )}
     </Dialog>
   )
 }
