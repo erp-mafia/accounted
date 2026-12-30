@@ -57,6 +57,7 @@ import { foreignSocialInsurancePatch } from '@/lib/salary/foreign-social-insuran
 import { jamkningPatch } from '@/lib/salary/jamkning-patch'
 import { extraTaxPatch } from '@/lib/salary/extra-tax'
 import { clearableField } from '@/lib/salary/clearable-field'
+import { validatePersonnummer } from '@/lib/salary/personnummer-format'
 import { companyWorkplaceOf, workplaceEditPatch, workplaceModeOf, type WorkplaceMode } from '@/lib/salary/agi/workplace'
 import { SAMMALONEREGELN_KOLLEKTIVAVTAL_KEY, sammaloneregelnDegreeChange } from '@/lib/salary/employee-update-rules'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
@@ -132,6 +133,17 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   const [account, setAccount] = useState('')
   // Suppress the soft check-digit warning while the bank fields are focused.
   const [bankFocused, setBankFocused] = useState(false)
+  // A corrected personnummer: empty keeps the stored one, which the page only
+  // ever has masked, so the field is never filled from the row.
+  const [personnummer, setPersonnummer] = useState('')
+  // The red line waits until the field is left or a save is tried on it.
+  const [personnummerChecked, setPersonnummerChecked] = useState(false)
+  const correctsPersonnummer = personnummer.trim() !== ''
+  const personnummerInvalid = correctsPersonnummer && !validatePersonnummer(personnummer).valid
+  // The birth year decides the arbetsgivaravgift, which an approved or booked
+  // run keeps as calculated (lib/salary/invalidate-calculation.ts).
+  const changesBirthYear = correctsPersonnummer && !personnummerInvalid
+    && personnummer.trim().slice(0, 4) !== employee?.personnummer_masked?.slice(0, 4)
   const [tax, setTax] = useState<EmployeeTaxValue | null>(null)
   // Default dimensions bag ({sie_dim_no: object_code}) proposed on the
   // employee's salary-cost lines at booking. The fields render only when
@@ -168,6 +180,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
     setKollektivavtalConfirmed(false)
     setClearing(data.clearing_number || '')
     setAccount(data.bank_account_number || '')
+    setPersonnummer('')
+    setPersonnummerChecked(false)
     setDimensions(data.default_dimensions ?? {})
   }
 
@@ -232,6 +246,13 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
       }
     }
 
+    if (personnummerInvalid) {
+      // Said under the field, which the focus scrolls into view.
+      setPersonnummerChecked(true)
+      document.getElementById('personnummer')?.focus()
+      return
+    }
+
     // Semesterlagen 16 § andra stycket 3-4: the server refuses this save
     // unless the rule moves to procentregeln or a kollektivavtal is confirmed.
     const sammaloneregelnChange = pendingSammaloneregelnChange()
@@ -263,6 +284,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
     const body: Record<string, unknown> = {
       first_name: form.get('first_name') as string,
       last_name: form.get('last_name') as string,
+      // Sent only when a new one was typed: an absent key keeps the stored one.
+      personnummer: correctsPersonnummer ? personnummer.replace(/\D/g, '') : undefined,
       employee_number: clearableField(form.get('employee_number'), employee?.employee_number),
       employment_type: employmentType,
       // Shown (and sent) for employees only: owners and board members book on
@@ -851,6 +874,40 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                     <div className="space-y-2">
                       <Label htmlFor="last_name">{t('form_last_name')}<RequiredMark /></Label>
                       <Input id="last_name" name="last_name" defaultValue={employee.last_name} required disabled={!canWrite} />
+                    </div>
+                    <div className="space-y-2 md:col-span-2">
+                      <Label htmlFor="personnummer">{t('form_personnummer')}</Label>
+                      <Input
+                        id="personnummer"
+                        name="personnummer"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder={t('new_personnummer_placeholder')}
+                        maxLength={13}
+                        className="max-w-[200px]"
+                        value={personnummer}
+                        onChange={(e) => {
+                          setPersonnummer(e.target.value)
+                          setPersonnummerChecked(false)
+                        }}
+                        onBlur={() => setPersonnummerChecked(true)}
+                        disabled={!canWrite}
+                        aria-invalid={personnummerInvalid && personnummerChecked}
+                        aria-describedby="personnummer_hint"
+                      />
+                      <div id="personnummer_hint" className="space-y-2">
+                        {personnummerInvalid && personnummerChecked && (
+                          <p className="text-xs text-destructive">{t('form_personnummer_invalid')}</p>
+                        )}
+                        <p className="text-xs text-muted-foreground">
+                          {correctsPersonnummer
+                            ? t('form_personnummer_filed_hint')
+                            : t('form_personnummer_kept_hint', { masked: employee.personnummer_masked })}
+                        </p>
+                        {changesBirthYear && (
+                          <p className="text-xs text-muted-foreground">{t('form_personnummer_birth_year_hint')}</p>
+                        )}
+                      </div>
                     </div>
                     <div className="space-y-2 md:col-span-2">
                       <Label htmlFor="employee_number">{t('form_employee_number')}</Label>
