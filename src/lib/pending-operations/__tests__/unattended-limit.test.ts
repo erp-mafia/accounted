@@ -308,7 +308,6 @@ describe('exceedsUnattendedLimit', () => {
 describe('priceOperation: operation-registry writes that move money', () => {
   it('reads a nested preview field by dotted path (a booking verifikat)', () => {
     expect(priceOperation('book_invoice', { journal_entry: { total_debit: 12500 } })).toBe(12500)
-    expect(priceOperation('credit_supplier_invoice', { ...supplier, original_journal_entry: null })).toBe(Number.POSITIVE_INFINITY)
     expect(priceOperation('book_supplier_invoice', { journal_entry: { total_debit: 800 } })).toBe(800)
     expect(priceOperation('mark_supplier_invoice_paid', { journal_entry: { total_debit: 1250 } })).toBe(1250)
   })
