@@ -176,8 +176,8 @@ function supplierVoucherLinkPrice(record: Record<string, unknown>): number | nul
 /**
  * A credit of an invoice that is not booked yet books the invoice first, on
  * its own date: original_journal_entry on a supplier credit. A customer credit
- * names no verifikat, only the invoice's total, which is that verifikat's
- * debit side when it is in kronor.
+ * names no verifikat, only the invoice's total. In kronor that is what the
+ * verifikat debits, less a rabatt row booked on the debit side of its own.
  */
 function originalBookedFirstPrice(record: Record<string, unknown>): number {
   if ('original_journal_entry' in record) return readAmount(record, 'original_journal_entry.total_debit') ?? UNKNOWN_PRICE
