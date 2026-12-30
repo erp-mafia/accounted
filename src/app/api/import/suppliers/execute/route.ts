@@ -15,7 +15,7 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { supplierPaymentTermsDays } from '@/lib/supplier-invoices/due-date'
 import { typeAndCountryForUpdate } from '@/lib/import/shared/stated-fields'
 import { checkCountryConsistency } from '@/lib/vat/country-codes'
-import { normalizeBankNumber, resolveDomesticBankAccount } from '@/lib/bankgiro/domestic-account'
+import { isValidClearing, normalizeBankNumber, resolveDomesticBankAccount } from '@/lib/bankgiro/domestic-account'
 import { supplierBankAccount } from '@/lib/payments/supplier-payee'
 
 interface ExistingSupplier {
@@ -31,9 +31,6 @@ interface ExistingSupplier {
   account_number: string | null
 }
 
-/** A free-text account that starts with a Swedbank clearing number of five digits: "8327-9 123456789". */
-const FIVE_DIGIT_CLEARING_FIRST = /^(8\d{3}-?\d)[-\s]+([\d\s-]+)$/
-
 /**
  * Whether the file's account is the card's own, written with or without the
  * clearing number in front. Only whole accounts are compared: 23456789 is not
@@ -46,8 +43,8 @@ function sameAccount(
   card: Pick<ExistingSupplier, 'bank_account' | 'clearing_number' | 'account_number'>,
 ): boolean {
   const readings = [card.account_number ? card : supplierBankAccount({ bankAccount: card.bank_account })]
-  const fiveDigit = card.account_number ? null : FIVE_DIGIT_CLEARING_FIRST.exec(card.bank_account?.trim() ?? '')
-  if (fiveDigit) readings.push({ clearing_number: fiveDigit[1], account_number: fiveDigit[2] })
+  const [first, ...rest] = card.account_number ? [] : (card.bank_account ?? '').trim().split(/\s+/)
+  if (isValidClearing(normalizeBankNumber(first))) readings.push({ clearing_number: first, account_number: rest.join('') })
 
   const stated = normalizeBankNumber(account)
   return stated !== '' && readings.some((held) => {
