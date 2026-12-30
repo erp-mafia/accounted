@@ -83,7 +83,7 @@ export async function insertLedgerSettlement(
     settled_by: string
     entries: Array<{ journal_entry_id: string; amount: number }>
   },
-): Promise<{ ok: true } | { ok: false; duplicate: boolean; message: string }> {
+): Promise<{ ok: true } | { ok: false; duplicate: boolean; error: unknown }> {
   // One statement, so the settlement lands whole or not at all. A settlement
   // is always named verifikat by verifikat (no matcher proposes one); the
   // request scope says whether a person or an approved agent named it.
@@ -104,7 +104,7 @@ export async function insertLedgerSettlement(
     ok: false,
     // The partial unique index: one of the verifikat was settled in between.
     duplicate: pg.code === '23505' || /ux_account_reconciliation_settlements_active|duplicate key/i.test(pg.message ?? ''),
-    message: pg.message ?? 'okänt fel',
+    error,
   }
 }
 

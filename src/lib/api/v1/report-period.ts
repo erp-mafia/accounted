@@ -13,6 +13,7 @@ import type { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import { parseReportDateRange, type DateRange } from '@/lib/reports/date-range'
+import { MAX_DIMENSION_FILTER_CODES } from '@/lib/reports/dimension-filter'
 import type { StructuredErrorRemediation } from '@/lib/errors/structured-errors'
 import { v1ErrorResponse, v1ErrorResponseFromCode } from './errors'
 import type { EndpointDefinition } from './registry'
@@ -50,6 +51,17 @@ export const ReportDimensionFilterQueryShape = {
     .optional()
     .describe('SIE dimension number to filter on: "1" kostnadsställe, "6" projekt, 20+ custom. Send with dim_code.'),
   dim_code: z.string().optional().describe('The dimension value code, e.g. "P001". Send with dim_no.'),
+}
+
+/** The pair on a report that adds several values up (parseDimensionSelectionParams): dim_code may be repeated. */
+export const ReportDimensionSelectionQueryShape = {
+  ...ReportDimensionFilterQueryShape,
+  dim_code: z
+    .union([z.string(), z.array(z.string()).max(MAX_DIMENSION_FILTER_CODES)])
+    .optional()
+    .describe(
+      `The dimension value code, e.g. "P001". Send with dim_no. Repeat it for several values together: dim_code=P001&dim_code=P002, at most ${MAX_DIMENSION_FILTER_CODES}.`,
+    ),
 }
 
 export interface FiscalPeriodRow {

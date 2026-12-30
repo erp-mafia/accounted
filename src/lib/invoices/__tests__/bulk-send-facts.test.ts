@@ -24,9 +24,11 @@ import { planBulkSend } from '../bulk-send-plan'
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() } as never
 const service = {} as SupabaseClient
 
+const EMAIL_COPIES = { invoice_email_cc_addresses: ['kopia@example.test'], invoice_email_bcc_addresses: null }
+
 function settings(order: unknown = ['peppol', 'email']) {
   const mock = createQueuedMockSupabase()
-  mock.enqueue({ data: { invoice_send_order: order } })
+  mock.enqueue({ data: { invoice_send_order: order, ...EMAIL_COPIES } })
   return mock
 }
 
@@ -55,6 +57,7 @@ describe('loadBulkSendCompanyFacts', () => {
       mailboxProviders: ['kivra'],
       sendOrder: ['peppol', 'email'],
       sendsIssued: true,
+      emailCopies: expect.objectContaining(EMAIL_COPIES),
     })
   })
 
@@ -68,6 +71,7 @@ describe('loadBulkSendCompanyFacts', () => {
       mailboxProviders: [],
       sendOrder: ['peppol', 'email'],
       sendsIssued: false,
+      emailCopies: expect.objectContaining(EMAIL_COPIES),
     })
     expect(permission).not.toHaveBeenCalled()
     expect(connections).not.toHaveBeenCalled()

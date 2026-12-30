@@ -1,6 +1,12 @@
 import { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { CreateInvoiceItemSchema, CurrencySchema, InvoiceQrModeSchema, InvoiceVatOverrideShape } from '@/lib/api/schemas'
+import {
+  CreateInvoiceItemSchema,
+  CurrencySchema,
+  InvoiceQrModeSchema,
+  InvoiceVatOverrideShape,
+  OwnDeductionAmountSchema,
+} from '@/lib/api/schemas'
 import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -59,6 +65,8 @@ export const CreateInvoiceParamsSchema = z
     qr_mode: InvoiceQrModeSchema.nullable().optional().catch(null),
     // The buyers who share the skattereduktion, numbers sealed at staging.
     deduction_buyers: StagedDeductionBuyersSchema.optional(),
+    // A lower ROT or RUT than the lines give.
+    deduction_amount: OwnDeductionAmountSchema.nullable().optional(),
     // The invoice's own VAT treatment (goods shipped abroad and the rest of
     // the v1 vocabulary): the web API's wire shape, judged by the builder.
     ...InvoiceVatOverrideShape,
@@ -143,6 +151,7 @@ export async function buildStagedInvoice(args: {
     deduction_apartment_number: firstDeduction?.apartment_number ?? undefined,
     deduction_brf_org_number: firstDeduction?.brf_org_number ?? undefined,
     deduction_buyers: staged.deduction_buyers,
+    deduction_amount: staged.deduction_amount,
     default_dimensions: coerceDimensionsBag(staged.default_dimensions) ?? {},
     items,
   }

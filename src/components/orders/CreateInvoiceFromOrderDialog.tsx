@@ -15,6 +15,7 @@ import {
   useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -24,6 +25,7 @@ import CustomerCombobox from '@/components/customers/CustomerCombobox'
 import { useCustomers } from '@/lib/reference-data/hooks'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { defaultEntryDate } from '@/lib/webshop-orders/booking-lines'
+import { orderVatNumberForCard } from '@/lib/webshop-orders/invoice-buyer-vat'
 import type { WebshopOrder } from '@/types'
 
 interface CreateInvoiceFromOrderDialogProps {
@@ -84,6 +86,8 @@ function needsCustomerInput(order: WebshopOrder): boolean {
  * to review before sending. The customer is matched by e-mail or created from
  * the order's billing snapshot server-side; the scraped orgnr is shown here
  * for the user to eyeball since it never auto-lands on legal invoice fields.
+ * An EU buyer's VAT number goes on the customer only with the box ticked: the
+ * route then fills an empty one, once VIES confirms it.
  *
  * For a Shopify order the billing contact is fetched from the store when the
  * dialog opens (core calls the extension route by URL, never by import; with
@@ -148,6 +152,12 @@ export default function CreateInvoiceFromOrderDialog({
     }
   }, [open, confirmCustomer, order.id, lookupAttempt])
 
+  const vatNumberForCard = orderVatNumberForCard(order)
+  const [fillVatNumber, setFillVatNumber] = useState(true)
+  useEffect(() => {
+    if (open) setFillVatNumber(true)
+  }, [open, order.id])
+
   const customerLabel =
     order.customer_company || order.customer_name || t('invoice_no_customer')
 
@@ -157,7 +167,10 @@ export default function CreateInvoiceFromOrderDialog({
   const blocked = (newCustomer && lookup === 'loading') || draftMissingName || draftEmailInvalid
 
   function requestBody(): Record<string, unknown> {
-    const kind = paidAtIssue ? { paid_at_issue: true } : {}
+    const kind = {
+      ...(paidAtIssue ? { paid_at_issue: true } : {}),
+      ...(vatNumberForCard ? { fill_customer_vat_number: fillVatNumber } : {}),
+    }
     if (!confirmCustomer) return kind
     if (customerId) return { ...kind, customer_id: customerId }
     return {
@@ -181,19 +194,28 @@ export default function CreateInvoiceFromOrderDialog({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(requestBody()),
       })
-      const json = (await res.json()) as { invoice_id?: string }
+      const json = (await res.json()) as { invoice_id?: string; customer_vat_number_filled?: boolean; customer_has_vat_number?: boolean }
       if (!res.ok || !json.invoice_id) {
         setFailure(`${t('invoice_create_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale })}`)
         return
       }
       onCreated()
+      // What became of the ticked box; a card that had a number, or got it when created, needs no word.
+      const vatNumberNote = !vatNumberForCard || !fillVatNumber
+        ? undefined
+        : json.customer_vat_number_filled
+          ? t('invoice_vat_number_filled', { vatNumber: vatNumberForCard })
+          : json.customer_has_vat_number === false
+            ? t('invoice_vat_number_not_filled')
+            : undefined
       if (paidAtIssue) {
+        if (vatNumberNote) toast({ title: vatNumberNote })
         // The draft with the kontantfaktura confirm open: nothing is issued
         // or booked until the user confirms there.
         router.push(`/invoices/${json.invoice_id}/edit?intent=issue_paid`)
         return
       }
-      toast({ title: t('invoice_created') })
+      toast({ title: t('invoice_created'), description: vatNumberNote })
       router.push(`/invoices/${json.invoice_id}`)
     } catch {
       setFailure(t('invoice_create_failed'))
@@ -248,6 +270,12 @@ export default function CreateInvoiceFromOrderDialog({
                 <div className="text-muted-foreground">
                   {t('invoice_vat_number_hint', { vatNumber: order.customer_vat_number })}
                 </div>
+              )}
+              {vatNumberForCard && (
+                <label className="flex cursor-pointer items-start gap-2 pt-2">
+                  <Checkbox checked={fillVatNumber} onCheckedChange={(checked) => setFillVatNumber(checked === true)} className="mt-0.5" />
+                  <span>{t('invoice_vat_number_fill')}</span>
+                </label>
               )}
             </div>
           )}

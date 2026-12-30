@@ -39,7 +39,9 @@ import { readInboxBookedPayments } from '@/lib/operations/inbox-booked-payments'
 import { readInboxCardPayments } from '@/lib/operations/inbox-card-payments'
 import { readInkorgPaymentAccounts } from '@/lib/inkorg/payment-accounts-read'
 import type { CardPayment } from '@/lib/inkorg/card-payment'
+import type { PurchaseOnEntry } from '@/lib/inkorg/purchase-on-entry'
 import { readSameFileOnEntry, type SameFileOnEntry } from '@/lib/inkorg/same-file'
+import { readPurchaseOnEntry } from '@/lib/operations/inbox-purchase-on-entry'
 import { readInboxBankMatch, readInboxBankMatches, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { readCardKnown, readCardOf, readKnownCards } from '@/lib/documents/bank-match/known-cards'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
@@ -114,6 +116,7 @@ import { sessionFailureResponse } from '@/lib/operations/session'
 import { matchInboxItemTransaction } from '@/lib/documents/inbox-match'
 import { documentFitGate } from '@/lib/documents/bank-match/fit'
 import { bookInboxItemDirectly } from '@/lib/operations/inbox-book-direct'
+import { vouchersOfCopies } from '@/lib/operations/booked-item-vouchers'
 import type { OperationContext } from '@/lib/operations/types'
 import {
   deleteInboxItem,
@@ -760,16 +763,32 @@ export const invoiceInboxExtension: Extension = {
         // underlag (lib/inkorg/booked-payment.ts): read for the open items
         // nothing else answers yet (no bank-match proposal, no pair, no copy).
         // A read that fails is none: the items ask as before.
-        const bookedPayments = await readInboxBookedPayments(
-          ctx.supabase,
-          ctx.companyId,
-          (items as unknown as Array<BookedPaymentItem & { card: string | null }>)
-            .filter((i) => !bankMatches.has(i.id) && !pairings.has(i.id) && !isCopy(i.id))
-            .map((i) => ({ ...i, card: companyCardOf(i as unknown as (typeof items)[number]) })),
-        ).catch((err) => {
-          extensionLog.warn('inbox list booked payments read failed', { err: err instanceof Error ? err.message : String(err) })
-          return new Map<string, BookedPayment>()
-        })
+        // Beside it, the number of the verifikat each copy's purchase is on.
+        const [bookedPayments, copyVouchers] = await Promise.all([
+          readInboxBookedPayments(
+            ctx.supabase,
+            ctx.companyId,
+            (items as unknown as Array<BookedPaymentItem & { card: string | null }>)
+              .filter((i) => !bankMatches.has(i.id) && !pairings.has(i.id) && !isCopy(i.id))
+              .map((i) => ({ ...i, card: companyCardOf(i as unknown as (typeof items)[number]) })),
+          ).catch((err) => {
+            extensionLog.warn('inbox list booked payments read failed', { err: err instanceof Error ? err.message : String(err) })
+            return new Map<string, BookedPayment>()
+          }),
+          vouchersOfCopies(ctx.supabase, ctx.companyId, items, { invoices: sameInvoice, purchases: samePurchase }, extensionLog),
+        ])
+        const sameInvoiceOf = (id: string) => {
+          const copy = sameInvoice.get(id)
+          if (!copy) return null
+          // An invoice booked through its receipt is on the receipt's verifikat.
+          const companion = pairings.get(copy.handled_item_id ?? '')
+          const throughReceipt = companion?.role === 'booked_companion' ? (companion.voucher ?? undefined) : undefined
+          return { ...copy, handled_voucher: copyVouchers.get(copy.handled_item_id ?? '') ?? throughReceipt }
+        }
+        const samePurchaseOf = (id: string) => {
+          const copy = samePurchase.get(id)
+          return copy ? { ...copy, voucher: copyVouchers.get(copy.item_id) } : null
+        }
 
         // A purchase paid with one of the company's own cards
         // (lib/inkorg/card-payment.ts): the company paid it, so the Inkorg asks
@@ -804,8 +823,8 @@ export const invoiceInboxExtension: Extension = {
           ...i,
           logo_url: logos.get(i.id) ?? null,
           pairing: pairings.get(i.id) ?? null,
-          same_invoice: sameInvoice.get(i.id) ?? null,
-          same_purchase: samePurchase.get(i.id) ?? null,
+          same_invoice: sameInvoiceOf(i.id),
+          same_purchase: samePurchaseOf(i.id),
           booked_payment: bookedPayments.get(i.id) ?? null,
           card_payment: cardPayments.get(i.id) ?? null,
           payment_card_known: readCardKnown(i.extracted_data, knownCards),
@@ -988,6 +1007,19 @@ export const invoiceInboxExtension: Extension = {
           }
         }
 
+        // The purchase looks booked on a posted verifikat already, by hand or by
+        // a card service (lib/inkorg/purchase-on-entry.ts): the focus view asks
+        // whether it is that one. As for the same file, only before the first
+        // decision, and a failed read says nothing.
+        let purchaseOnEntry: PurchaseOnEntry | null = null
+        if (!sameFileOnEntry && row.document_id && stage === 'needs_action') {
+          try {
+            purchaseOnEntry = await readPurchaseOnEntry(ctx.supabase, ctx.companyId, row, releasedEntries)
+          } catch (err) {
+            extensionLog.warn('inbox item booked purchase read failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
+          }
+        }
+
         // What the underlag bought, computed at read time (null when ambiguous),
         // and what else the evidence points to for the picker.
         const purchaseCategory = await resolveInboxPurchaseCategoryChoices(ctx.supabase, ctx.companyId, row)
@@ -1021,6 +1053,7 @@ export const invoiceInboxExtension: Extension = {
             bank_match: bankMatch,
             bank_match_no_match_reason: noMatchReason,
             same_file_on_entry: sameFileOnEntry,
+            purchase_on_entry: purchaseOnEntry,
             ...(documentReading ? { reading: documentReading } : {}),
           },
         })
@@ -1768,7 +1801,7 @@ export const invoiceInboxExtension: Extension = {
             inbox_item_id: outcome.data.inbox_item_id,
           },
           // A non-blocking note, e.g. bank details the supplier card lacks (lib/payments/payee-alerts.ts).
-          ...(outcome.warnings?.length ? { warnings: outcome.warnings.map((w) => ({ code: w.code, message: w.message_sv })) } : {}),
+          ...(outcome.warnings?.length ? { warnings: outcome.warnings.map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en })) } : {}),
         })
       },
     },

@@ -20,6 +20,7 @@ import { CloseImportedYearsOffer } from '@/components/import/CloseImportedYearsO
 import { ImportWizardRail } from '@/components/import/ImportWizardRail'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { postDocumentForm } from '@/lib/documents/direct-upload'
+import { filesOfTypes } from '@/lib/documents/picked-file'
 import { sourceRefText } from '@/lib/documents/filename-voucher-ref'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
@@ -411,11 +412,13 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
   // the attach route takes before planning; the plan keys on file.name, so
   // subfolders flatten harmlessly.
   const handleFolderSelected = useCallback(
-    (fileList: FileList | null) => {
+    async (fileList: FileList | null) => {
       if (!fileList || fileList.length === 0) return
-      const files = Array.from(fileList).filter(
-        (f) => ACCEPTED_MIME.has(f.type) && !f.name.startsWith('.'),
-      )
+      const picked = Array.from(fileList).filter((f) => !f.name.startsWith('.'))
+      // The year stands still while the files are read: the plan is made for the one shown.
+      setIsLoading(true)
+      const files = await filesOfTypes(picked, ACCEPTED_MIME)
+      setIsLoading(false)
       if (files.length === 0) {
         setError(t('underlag_folder_no_documents'))
         return
@@ -638,7 +641,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
               type="file"
               multiple
               className="hidden"
-              onChange={(e) => handleFolderSelected(e.target.files)}
+              onChange={(e) => void handleFolderSelected(e.target.files)}
               {...({ webkitdirectory: '' } as Record<string, string>)}
             />
 

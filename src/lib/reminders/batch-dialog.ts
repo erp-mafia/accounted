@@ -25,6 +25,12 @@ import { sumOre } from '@/lib/money'
  * honest.
  */
 
+/** An item as the dialog gets it (batch-recipients.ts). */
+export interface ReminderBatchViewItem extends ReminderBatchItem {
+  /** The domains its reminder is emailed to, as the person may see them; left out when they could not be read. */
+  mail_domains?: string[]
+}
+
 /** GET or PATCH /api/pending-operations/[id]/items for a reminder_daily_batch. */
 export interface ReminderBatchView {
   id: string
@@ -33,7 +39,7 @@ export interface ReminderBatchView {
   /** The day the batch was gathered (Europe/Stockholm). */
   batch_date: string
   /** The staged items less the ones a person took out. */
-  items: ReminderBatchItem[]
+  items: ReminderBatchViewItem[]
   excluded: ReminderBatchExcluded[]
   removed_invoice_ids: string[]
 }
@@ -113,7 +119,7 @@ function oldestDueFirst(a: Ordered, b: Ordered): number {
 }
 
 /** The items in the order the review lists them. */
-export function sortReminderItems(items: readonly ReminderBatchItem[]): ReminderBatchItem[] {
+export function sortReminderItems<Item extends ReminderBatchItem>(items: readonly Item[]): Item[] {
   return [...items].sort(oldestDueFirst)
 }
 

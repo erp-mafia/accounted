@@ -1,9 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import { equalOre, roundOre } from '@/lib/money'
 import { dbError } from '@/lib/errors/db-error'
 import { getOpeningBalances } from './opening-balances'
+import { dimensionFilterBags, type DimensionSelection } from './dimension-filter'
 import { arrangeLedgerRows, type LedgerRowSort } from './general-ledger-rows'
+import { addActivity, type AccountSums } from './trial-balance'
 import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 export interface GeneralLedgerLine {
@@ -99,11 +102,11 @@ export async function generateGeneralLedger(
   accountFrom?: string,
   accountTo?: string,
   options?: {
-    /** SIE dim → code filter ({"6":"P001"}). Opening balances are scoped
-     *  to it too: the IB lines tagged with the object (issue #3313), so a
-     *  project's ledger opens at the project's IB. A dimension that resets
-     *  annually (registry flag) opens at zero. */
-    dimensions?: Record<string, string>
+    /** SIE dim → code filter ({"6":"P001"}, or several codes together).
+     *  Opening balances are scoped to it too: the IB lines tagged with the
+     *  object (issue #3313), so a project's ledger opens at the project's IB.
+     *  A dimension that resets annually (registry flag) opens at zero. */
+    dimensions?: DimensionSelection
     /** Inclusive date sub-range within the fiscal period (kontoanalys).
      *  Lines before fromDate roll into each account's opening balance so
      *  the running balance at the range start matches the full-year ledger;
@@ -115,17 +118,12 @@ export async function generateGeneralLedger(
     readLimits?: LedgerReadLimits
   }
 ): Promise<GeneralLedgerReport> {
-  const dimensionFilter =
-    options?.dimensions && Object.keys(options.dimensions).length > 0
-      ? options.dimensions
-      : undefined
-
   // Get fiscal period dates and opening_balance_entry_id
   const period = await fetchLedgerPeriod(supabase, companyId, periodId)
 
   // ── Opening balances (IB) ──────────────────────────────────────
-  const { balances: openingByAccount, obEntryId } = await getOpeningBalances(
-    supabase, companyId, period, { dimensions: dimensionFilter }
+  const { balances: openingByAccount, obEntryId } = await ledgerOpeningBalances(
+    supabase, companyId, period, options?.dimensions
   )
 
   // Convert to net balance (debit - credit) for GL running balance
@@ -139,15 +137,14 @@ export async function generateGeneralLedger(
   // the OB entry between the period query and this query, the entry could
   // be missed. The window is the read's length (seconds for a ledger read in
   // pages) and the consequence is a single stale report: acceptable.
-  const rawLines = await fetchLedgerLines(supabase, {
+  const rawLines = await fetchLedgerLines(supabase, scopePerCode({
     companyId,
     periodId,
     accountFrom,
     accountTo,
     toDate: options?.toDate,
     obEntryId,
-    dimensions: dimensionFilter,
-  }, options?.readLimits ?? LEDGER_READ_LIMITS)
+  }, options?.dimensions), options?.readLimits ?? LEDGER_READ_LIMITS)
 
   if (rawLines.length === 0 && openingBalances.size === 0) {
     return {
@@ -293,7 +290,63 @@ interface LedgerLinesScope {
   fromDate?: string
   toDate?: string
   obEntryId: string | null
+  /** One code per dimension, the filter a ledger RPC takes. */
   dimensions?: Record<string, string>
+}
+
+/** How many codes of a several-code filter are read at once (each is a call or two). */
+const CODES_IN_FLIGHT = 3
+
+/**
+ * The reads a filter takes: the scope once per code. A line carries one code
+ * per dimension, so the codes' lines are disjoint and their sums add up to
+ * the chosen codes' together, as in the trial balance; mergeLedgerRows puts
+ * the lines back into one ledger. One code, or no filter, is one read.
+ */
+function scopePerCode(
+  scope: Omit<LedgerLinesScope, 'dimensions'>,
+  dimensions: DimensionSelection | undefined,
+): LedgerLinesScope[] {
+  const bags = dimensionFilterBags(dimensions)
+  return bags.length === 0 ? [scope] : bags.map((bag) => ({ ...scope, dimensions: bag }))
+}
+
+/**
+ * The codes' lines as one ledger, in report order (account, date, voucher
+ * number, line id; a uuid orders as its text). Each line once: one retagged
+ * from one chosen code to another between their reads comes with both.
+ */
+function mergeLedgerRows(reads: LedgerLineRow[][]): LedgerLineRow[] {
+  if (reads.length === 1) return reads[0]
+  const rows = new Map<string, LedgerLineRow>()
+  for (const read of reads) {
+    for (const row of read) rows.set(row.line_id, row)
+  }
+  return [...rows.values()].sort((a, b) => {
+    if (a.account_number !== b.account_number) return a.account_number < b.account_number ? -1 : 1
+    if (a.entry_date !== b.entry_date) return a.entry_date < b.entry_date ? -1 : 1
+    if (a.voucher_number !== b.voucher_number) return a.voucher_number - b.voucher_number
+    return a.line_id < b.line_id ? -1 : 1
+  })
+}
+
+/** getOpeningBalances under the filter, the codes' added up: each code's IB lines are its own. */
+async function ledgerOpeningBalances(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { period_start: string; opening_balance_entry_id: string | null },
+  dimensions: DimensionSelection | undefined,
+): Promise<{ balances: AccountSums; obEntryId: string | null }> {
+  const bags = dimensionFilterBags(dimensions)
+  if (bags.length <= 1) return getOpeningBalances(supabase, companyId, period, { dimensions: bags[0] })
+
+  const reads = await mapWithConcurrency(bags, CODES_IN_FLIGHT, (bag) =>
+    getOpeningBalances(supabase, companyId, period, { dimensions: bag }))
+  const balances: AccountSums = new Map()
+  for (const read of reads) {
+    for (const [account, sums] of read.balances) addActivity(balances, account, sums.debit, sums.credit)
+  }
+  return { balances, obEntryId: reads[0].obEntryId }
 }
 
 /** Accounts whose pages are read side by side in a large ledger. */
@@ -301,32 +354,37 @@ const ACCOUNTS_IN_FLIGHT = 3
 
 /**
  * Every line of the posted period in [fromDate, toDate] in report order,
- * without the OB entry: in one call when the scope holds at most
- * `limits.singleRead` lines, otherwise account by account a page at a time,
- * the accounts in the order the single call sorts them.
+ * without the OB entry, over the scopes of one filter (scopePerCode): in one
+ * call each when the window holds at most `limits.singleRead` lines,
+ * otherwise account by account a page at a time, the accounts in the order
+ * the single call sorts them.
  *
- * The one call reads one state of the ledger. Pages are separate statements,
- * so a verifikat booked, corrected or retagged while they run could show one
- * way in some accounts' pages and another way in others'. readWasWhole says
- * whether that happened; if it did, the ledger is read again, and a second
- * time is a retryable conflict (40001).
+ * One call reads one state of the ledger. Pages, and the calls of several
+ * codes, are separate statements, so a verifikat booked, corrected or
+ * retagged while they run could show one way in some of them and another way
+ * in others. readWasWhole says whether that happened; if it did, the ledger
+ * is read again, and a second time is a retryable conflict (40001).
  */
 async function fetchLedgerLines(
   supabase: SupabaseClient,
-  scope: LedgerLinesScope,
+  scopes: LedgerLinesScope[],
   limits: LedgerReadLimits,
 ): Promise<LedgerLineRow[]> {
+  // Counts and marks leave the filter out, so any of the scopes gives them.
+  const [scope] = scopes
   const planned = await ledgerLineCountsInScope(supabase, scope)
   const total = planned.reduce((sum, account) => sum + account.lines, 0)
-  if (total <= limits.singleRead) return readLedgerLinesAtOnce(supabase, scope)
+  const atOnce = total <= limits.singleRead
+  if (atOnce && scopes.length === 1) return readLedgerLinesAtOnce(supabase, scope)
 
   for (let attempt = 1; ; attempt++) {
     // The marks first, then the accounts to read: an account booked after
     // the marks were read moves them, one booked before is in the list.
     const marks = await ledgerMarks(supabase, scope)
-    const accounts = await ledgerLineCountsInScope(supabase, scope)
-    const rows = await readLedgerLinesByAccount(supabase, scope, accounts, limits.page)
-    if (await readWasWhole(supabase, scope, rows, marks)) return rows
+    const rows = mergeLedgerRows(atOnce
+      ? await readScopesAtOnce(supabase, scopes)
+      : await readScopesByAccount(supabase, scopes, limits.page))
+    if (await readWasWhole(supabase, scopes, rows, marks)) return rows
     if (attempt === 2) {
       throw dbError({ code: '40001', message: 'the ledger changed while its pages were read' }, 'general ledger read')
     }
@@ -334,22 +392,22 @@ async function fetchLedgerLines(
 }
 
 /**
- * Whether the pages are one state of the ledger: no write to it landed while
- * they were read. The marks (ledgerMarks) must be as before the pages. Under
- * no filter or one dimension value the summaries answer the filter too, and
- * each account's lines read, debit and credit must equal them, which also
- * catches a page cut short.
+ * Whether the reads are one state of the ledger: no write to it landed while
+ * they ran. The marks (ledgerMarks) must be as before them. Under no filter,
+ * or one on a single dimension, the summaries answer the filter too, and each
+ * account's lines read, debit and credit must equal them, which also catches
+ * a page cut short.
  */
 async function readWasWhole(
   supabase: SupabaseClient,
-  scope: LedgerLinesScope,
+  scopes: LedgerLinesScope[],
   rows: LedgerLineRow[],
   marksBefore: LedgerMarks,
 ): Promise<boolean> {
-  const summariesAnswer = !scope.dimensions || Object.keys(scope.dimensions).length === 1
+  const summariesAnswer = scopes.every(({ dimensions }) => !dimensions || Object.keys(dimensions).length === 1)
   const [marks, totals] = await Promise.all([
-    ledgerMarks(supabase, scope),
-    summariesAnswer ? ledgerTotalsInScope(supabase, scope) : null,
+    ledgerMarks(supabase, scopes[0]),
+    summariesAnswer ? ledgerTotalsInScopes(supabase, scopes) : null,
   ])
   if (!sameMarks(marks, marksBefore)) return false
   return totals === null || sameTotals(totalsOfLines(rows), totals)
@@ -402,6 +460,21 @@ async function ledgerMarks(supabase: SupabaseClient, scope: LedgerLinesScope): P
 
 function sameMarks(a: LedgerMarks, b: LedgerMarks): boolean {
   return a.entries === b.entries && a.lastWritten === b.lastWritten && a.rattelser === b.rattelser && a.retags === b.retags
+}
+
+/**
+ * Each scope's lines read account by account, one scope after the other. The
+ * accounts are listed without the filter, so they are the same for them all.
+ */
+async function readScopesByAccount(
+  supabase: SupabaseClient,
+  scopes: LedgerLinesScope[],
+  pageLines: number,
+): Promise<LedgerLineRow[][]> {
+  const accounts = await ledgerLineCountsInScope(supabase, scopes[0])
+  const reads: LedgerLineRow[][] = []
+  for (const scope of scopes) reads.push(await readLedgerLinesByAccount(supabase, scope, accounts, pageLines))
+  return reads
 }
 
 /** The accounts' lines in the accounts' order, ACCOUNTS_IN_FLIGHT accounts read side by side. */
@@ -465,29 +538,47 @@ interface AccountTotals {
   credit: number
 }
 
+interface LedgerSummaries {
+  counts: Array<{ account_number?: unknown; line_count?: unknown }>
+  sums: Array<{ bucket?: unknown; account_number?: unknown; debit?: unknown; credit?: unknown }>
+}
+
 /**
- * Per account in the scope's range: its lines, debit and credit in the
- * window, under the filter, from the summaries (the counts, and the trial
- * balance with the closing included).
+ * The window's lines, debit and credit per account under the filter, from
+ * the summaries: the counts, and the trial balance with the closing included.
+ * An account under several codes has a row for each: the reader adds them up.
  */
-async function ledgerTotalsInScope(
-  supabase: SupabaseClient,
-  scope: LedgerLinesScope,
-): Promise<Map<string, AccountTotals>> {
-  const window = {
-    p_company_id: scope.companyId,
-    p_fiscal_period_id: scope.periodId,
-    p_from_date: scope.fromDate ?? null,
-    p_to_date: scope.toDate ?? null,
-    p_exclude_entry_id: scope.obEntryId,
-    p_dimensions: scope.dimensions ?? null,
+async function readLedgerSummaries(supabase: SupabaseClient, scopes: LedgerLinesScope[]): Promise<LedgerSummaries> {
+  const reads = await mapWithConcurrency(scopes, CODES_IN_FLIGHT, async (scope) => {
+    const window = {
+      p_company_id: scope.companyId,
+      p_fiscal_period_id: scope.periodId,
+      p_from_date: scope.fromDate ?? null,
+      p_to_date: scope.toDate ?? null,
+      p_exclude_entry_id: scope.obEntryId,
+      p_dimensions: scope.dimensions ?? null,
+    }
+    const [counts, sums] = await Promise.all([
+      supabase.rpc('get_ledger_line_counts', window),
+      supabase.rpc('get_trial_balance_aggregates', { ...window, p_closing_mode: 'include' }),
+    ])
+    if (counts.error) throw dbError(counts.error, 'get_ledger_line_counts failed')
+    if (sums.error) throw dbError(sums.error, 'get_trial_balance_aggregates failed')
+    return { counts: counts.data, sums: sums.data }
+  })
+  return {
+    counts: reads.flatMap(({ counts }) => (Array.isArray(counts) ? counts : [])),
+    sums: reads.flatMap(({ sums }) => (Array.isArray(sums) ? sums : [])),
   }
-  const [counts, sums] = await Promise.all([
-    supabase.rpc('get_ledger_line_counts', window),
-    supabase.rpc('get_trial_balance_aggregates', { ...window, p_closing_mode: 'include' }),
-  ])
-  if (counts.error) throw dbError(counts.error, 'get_ledger_line_counts failed')
-  if (sums.error) throw dbError(sums.error, 'get_trial_balance_aggregates failed')
+}
+
+/** Per account in the scopes' range: its lines, debit and credit in the window (readLedgerSummaries). */
+async function ledgerTotalsInScopes(
+  supabase: SupabaseClient,
+  scopes: LedgerLinesScope[],
+): Promise<Map<string, AccountTotals>> {
+  const { counts, sums } = await readLedgerSummaries(supabase, scopes)
+  const [scope] = scopes
 
   const totals = new Map<string, AccountTotals>()
   const totalsOf = (accNum: string) => {
@@ -495,16 +586,11 @@ async function ledgerTotalsInScope(
     if (!account) totals.set(accNum, (account = { lines: 0, debit: 0, credit: 0 }))
     return account
   }
-  for (const raw of (Array.isArray(counts.data) ? counts.data : []) as Array<{ account_number?: unknown; line_count?: unknown }>) {
+  for (const raw of counts) {
     const accNum = String(raw.account_number ?? '')
     if (inAccountRange(scope, accNum)) totalsOf(accNum).lines += Number(raw.line_count) || 0
   }
-  for (const raw of (Array.isArray(sums.data) ? sums.data : []) as Array<{
-    bucket?: unknown
-    account_number?: unknown
-    debit?: unknown
-    credit?: unknown
-  }>) {
+  for (const raw of sums) {
     const accNum = String(raw.account_number ?? '')
     if (raw.bucket !== 'period' || !inAccountRange(scope, accNum)) continue
     const account = totalsOf(accNum)
@@ -612,6 +698,11 @@ async function readLedgerLinesAtOnce(
   return (Array.isArray(data) ? data : []) as LedgerLineRow[]
 }
 
+/** Each scope's lines, one call a scope. */
+function readScopesAtOnce(supabase: SupabaseClient, scopes: LedgerLinesScope[]): Promise<LedgerLineRow[][]> {
+  return mapWithConcurrency(scopes, CODES_IN_FLIGHT, (scope) => readLedgerLinesAtOnce(supabase, scope))
+}
+
 // ── The huvudbok view: an overview, then one account's lines a page at a time ──
 
 /** At most this many lines in the whole overview come with it, so a small ledger reads as one page. */
@@ -653,7 +744,8 @@ export interface GeneralLedgerAccountPage {
 }
 
 interface LedgerScopeOptions {
-  dimensions?: Record<string, string>
+  /** SIE dim → code filter, one code or several together, as in generateGeneralLedger. */
+  dimensions?: DimensionSelection
   fromDate?: string
   toDate?: string
 }
@@ -670,10 +762,6 @@ async function fetchLedgerPeriod(
     .eq('company_id', companyId)
     .single()
   return requireFiscalPeriod(periodRead)
-}
-
-function dimensionScope(options?: LedgerScopeOptions): Record<string, string> | undefined {
-  return options?.dimensions && Object.keys(options.dimensions).length > 0 ? options.dimensions : undefined
 }
 
 /**
@@ -694,32 +782,24 @@ export async function generateGeneralLedgerOverview(
   accountTo?: string,
   options?: LedgerScopeOptions,
 ): Promise<GeneralLedgerOverview> {
-  const dimensionFilter = dimensionScope(options)
   const period = await fetchLedgerPeriod(supabase, companyId, periodId)
   const window = { start: options?.fromDate ?? period.period_start, end: options?.toDate ?? period.period_end }
 
-  const { balances: openingByAccount, obEntryId } = await getOpeningBalances(
-    supabase, companyId, period, { dimensions: dimensionFilter }
+  const { balances: openingByAccount, obEntryId } = await ledgerOpeningBalances(
+    supabase, companyId, period, options?.dimensions
   )
+  const scopes = scopePerCode({
+    companyId,
+    periodId,
+    accountFrom,
+    accountTo,
+    fromDate: options?.fromDate,
+    toDate: options?.toDate,
+    obEntryId,
+  }, options?.dimensions)
 
-  const [activity, counts, names] = await Promise.all([
-    supabase.rpc('get_trial_balance_aggregates', {
-      p_company_id: companyId,
-      p_fiscal_period_id: periodId,
-      p_closing_mode: 'include',
-      p_from_date: options?.fromDate ?? null,
-      p_to_date: options?.toDate ?? null,
-      p_exclude_entry_id: obEntryId,
-      p_dimensions: dimensionFilter ?? null,
-    }),
-    supabase.rpc('get_ledger_line_counts', {
-      p_company_id: companyId,
-      p_fiscal_period_id: periodId,
-      p_from_date: options?.fromDate ?? null,
-      p_to_date: options?.toDate ?? null,
-      p_exclude_entry_id: obEntryId,
-      p_dimensions: dimensionFilter ?? null,
-    }),
+  const [{ counts, sums }, names] = await Promise.all([
+    readLedgerSummaries(supabase, scopes),
     fetchAllRows<{ account_number: string; account_name: string }>(({ from, to }) =>
       supabase
         .from('chart_of_accounts')
@@ -729,8 +809,6 @@ export async function generateGeneralLedgerOverview(
         .range(from, to)
     ),
   ])
-  if (activity.error) throw dbError(activity.error, 'get_trial_balance_aggregates failed')
-  if (counts.error) throw dbError(counts.error, 'get_ledger_line_counts failed')
 
   // Opening at the window start: the IB plus the period's movement before it.
   const opening = new Map<string, number>()
@@ -738,12 +816,7 @@ export async function generateGeneralLedgerOverview(
     opening.set(accNum, debit - credit)
   }
   const movement = new Map<string, { debit: number; credit: number }>()
-  for (const raw of (Array.isArray(activity.data) ? activity.data : []) as Array<{
-    bucket?: unknown
-    account_number?: unknown
-    debit?: unknown
-    credit?: unknown
-  }>) {
+  for (const raw of sums) {
     const accNum = String(raw.account_number ?? '')
     const debit = Number(raw.debit) || 0
     const credit = Number(raw.credit) || 0
@@ -755,8 +828,9 @@ export async function generateGeneralLedgerOverview(
     }
   }
   const lineCount = new Map<string, number>()
-  for (const raw of (Array.isArray(counts.data) ? counts.data : []) as Array<{ account_number?: unknown; line_count?: unknown }>) {
-    lineCount.set(String(raw.account_number ?? ''), Number(raw.line_count) || 0)
+  for (const raw of counts) {
+    const accNum = String(raw.account_number ?? '')
+    lineCount.set(accNum, (lineCount.get(accNum) || 0) + (Number(raw.line_count) || 0))
   }
   const nameByAccount = new Map(names.map((a) => [a.account_number, a.account_name]))
 
@@ -789,19 +863,8 @@ export async function generateGeneralLedgerOverview(
     return { accounts, period: window, lines_included: false }
   }
 
-  // At most GENERAL_LEDGER_INLINE_LINES lines, counted above: one call.
-  const rows = totalLines === 0
-    ? []
-    : await readLedgerLinesAtOnce(supabase, {
-        companyId,
-        periodId,
-        accountFrom,
-        accountTo,
-        fromDate: options?.fromDate,
-        toDate: options?.toDate,
-        obEntryId,
-        dimensions: dimensionFilter,
-      })
+  // At most GENERAL_LEDGER_INLINE_LINES lines, counted above: one call a code.
+  const rows = totalLines === 0 ? [] : mergeLedgerRows(await readScopesAtOnce(supabase, scopes))
   const linesByAccount = new Map<string, LedgerLineRow[]>()
   for (const row of rows) {
     const list = linesByAccount.get(row.account_number)
@@ -838,36 +901,41 @@ export async function generateGeneralLedgerAccountPage(
   accountNumber: string,
   options?: LedgerScopeOptions & { after?: GeneralLedgerCursor; limit?: number },
 ): Promise<GeneralLedgerAccountPage> {
-  const dimensionFilter = dimensionScope(options)
   const period = await fetchLedgerPeriod(supabase, companyId, periodId)
 
-  const { balances: openingByAccount, obEntryId } = await getOpeningBalances(
-    supabase, companyId, period, { dimensions: dimensionFilter }
+  const { balances: openingByAccount, obEntryId } = await ledgerOpeningBalances(
+    supabase, companyId, period, options?.dimensions
   )
   const limit = options?.limit ?? GENERAL_LEDGER_PAGE_SIZE
-  const { data, error } = await supabase.rpc('get_general_ledger_account_page', {
-    p_company_id: companyId,
-    p_fiscal_period_id: periodId,
-    p_account_number: accountNumber,
-    p_from_date: options?.fromDate ?? null,
-    p_to_date: options?.toDate ?? null,
-    p_exclude_entry_id: obEntryId,
-    p_dimensions: dimensionFilter ?? null,
-    p_after_date: options?.after?.date ?? null,
-    p_after_voucher: options?.after?.voucher_number ?? null,
-    p_after_line_id: options?.after?.line_id ?? null,
-    p_limit: limit,
+  // One page a code, all from the same cursor: the first `limit` lines of
+  // the codes together are each among the first `limit` of their own code.
+  const scopes = scopePerCode({ companyId, periodId, obEntryId }, options?.dimensions)
+  const pages = await mapWithConcurrency(scopes, CODES_IN_FLIGHT, async (scope) => {
+    const { data, error } = await supabase.rpc('get_general_ledger_account_page', {
+      p_company_id: companyId,
+      p_fiscal_period_id: periodId,
+      p_account_number: accountNumber,
+      p_from_date: options?.fromDate ?? null,
+      p_to_date: options?.toDate ?? null,
+      p_exclude_entry_id: obEntryId,
+      p_dimensions: scope.dimensions ?? null,
+      p_after_date: options?.after?.date ?? null,
+      p_after_voucher: options?.after?.voucher_number ?? null,
+      p_after_line_id: options?.after?.line_id ?? null,
+      p_limit: limit,
+    })
+    if (error) throw dbError(error, 'get_general_ledger_account_page failed')
+    return (data ?? {}) as { before_debit?: unknown; before_credit?: unknown; lines?: LedgerLineRow[] }
   })
-  if (error) throw dbError(error, 'get_general_ledger_account_page failed')
 
-  const page = (data ?? {}) as { before_debit?: unknown; before_credit?: unknown; lines?: LedgerLineRow[] }
   const ib = openingByAccount.get(accountNumber)
   // The account's balance before the page's first line: IB plus every
   // earlier line of the period (before the window and before the cursor).
-  const start = roundOre(
-    (ib ? ib.debit - ib.credit : 0) + (Number(page.before_debit) || 0) - (Number(page.before_credit) || 0)
-  )
-  const rows = Array.isArray(page.lines) ? page.lines : []
+  const start = roundOre(pages.reduce(
+    (balance, page) => balance + (Number(page.before_debit) || 0) - (Number(page.before_credit) || 0),
+    ib ? ib.debit - ib.credit : 0,
+  ))
+  const rows = mergeLedgerRows(pages.map((page) => (Array.isArray(page.lines) ? page.lines : []))).slice(0, limit)
   const last = rows[rows.length - 1]
   return {
     lines: withBalances(start, rows),

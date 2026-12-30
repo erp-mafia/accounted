@@ -188,6 +188,35 @@ describe('a daily reminder batch', () => {
     expect(body.data.removed_invoice_ids).toEqual([B])
   })
 
+  /** The queue after the batch and its removals: the role, the company's copies, the invoices' customers. */
+  function enqueueRecipients(role: string, invoices: Parameters<typeof enqueue>[0]) {
+    enqueue({ data: REMINDER_BATCH, error: null })
+    enqueue({ data: [], error: null })
+    enqueue({ data: { role }, error: null })
+    enqueue({ data: { invoice_email_cc_addresses: null, invoice_email_bcc_addresses: ['arkiv@arkviet.se'] }, error: null })
+    enqueue(invoices)
+  }
+  type Items = { data: { items: Array<{ invoice_id: string; recipient: string; mail_domains?: string[] }> } }
+
+  it("says where each reminder goes today: the customer's address now, not the morning's", async () => {
+    enqueueRecipients('member', { data: [{ id: A, customer: { email: 'ny@Exmaple.se' } }, { id: B, customer: { email: null } }], error: null })
+    const { body } = await parseJsonResponse<Items>(await get())
+    expect(body.data.items[0]).toMatchObject({ invoice_id: A, recipient: 'ny@Exmaple.se', mail_domains: ['exmaple.se'] })
+    expect(body.data.items[1]).toEqual(reminderItem(B))
+  })
+
+  it('names the domain of a blind copy only to an owner or administrator', async () => {
+    enqueueRecipients('owner', { data: [{ id: A, customer: { email: 'a@example.se' } }], error: null })
+    expect((await parseJsonResponse<Items>(await get())).body.data.items[0].mail_domains).toEqual(['example.se', 'arkviet.se'])
+  })
+
+  it('still shows the batch when the addresses cannot be read', async () => {
+    enqueueRecipients('owner', { data: null, error: { message: 'down' } })
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect((await parseJsonResponse<Items>(res)).body.data.items).toEqual([reminderItem(A), reminderItem(B)])
+  })
+
   it('takes items out through the same database function', async () => {
     enqueue({ data: { id: OP_ID, operation_type: 'reminder_daily_batch' }, error: null })
     enqueue({ data: { removed: 1, remaining: 1 }, error: null })

@@ -157,14 +157,12 @@ describe('renderUiGrounding: the menu', () => {
         arkivEnabled: false,
         agentsEnabled: false,
         capabilities: [],
-        hasExpenseClaims: false,
       }),
       labels: SV_LABELS,
     })
     expect(out).not.toContain('(/arkiv)')
     expect(out).not.toContain('(/skills)')
     expect(out).not.toContain('(/salary)')
-    expect(out).not.toContain('(/expenses)')
     expect(out).not.toContain('(/reports/ink2-declaration)')
     expect(out).toContain('(/reports/ne-declaration)')
   })
@@ -302,7 +300,7 @@ function supabaseReturning(tables: Record<string, Row>): SupabaseClient {
 describe('loadNavGateContext', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    getDashboardNavFlags.mockResolvedValue({ hasWebshop: false, hasMileageTrips: true, hasExpenseClaims: false, hasPosSales: false })
+    getDashboardNavFlags.mockResolvedValue({ hasWebshop: false, hasMileageTrips: true, hasPosSales: false })
     getCompanyEntitlements.mockResolvedValue({ capabilities: ['ai'] })
   })
 
@@ -331,7 +329,6 @@ describe('loadNavGateContext', () => {
       hasWebshop: false,
       // Existing trips keep Körjournal visible even with the toggle off.
       hasMileage: true,
-      hasExpenseClaims: false,
       hasPosSales: false,
       capabilities: ['ai'],
     })
@@ -361,7 +358,7 @@ describe('loadNavGateContext', () => {
 describe('buildUiGrounding', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    getDashboardNavFlags.mockResolvedValue({ hasWebshop: false, hasMileageTrips: false, hasExpenseClaims: false, hasPosSales: false })
+    getDashboardNavFlags.mockResolvedValue({ hasWebshop: false, hasMileageTrips: false, hasPosSales: false })
     getCompanyEntitlements.mockResolvedValue({ capabilities: ['ai'] })
   })
 

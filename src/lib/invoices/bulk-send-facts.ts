@@ -9,6 +9,7 @@ import type { PeppolSending } from '@/lib/invoices/editor/channel'
 import { checkPeppolSendPermission } from '@/lib/invoices/peppol-access'
 import { getPeppolTransportAvailability } from '@/lib/invoices/peppol-transport'
 import type { BulkSendCompanyFacts, BulkSendDeliveryRow, BulkSendInvoiceFacts } from '@/lib/invoices/bulk-send-plan'
+import type { InvoiceEmailCopies } from '@/lib/invoices/email-recipients'
 import type { Logger } from '@/lib/logger'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
@@ -73,15 +74,16 @@ export async function loadBulkSendCompanyFacts(args: {
   const isSandbox = await isSandboxCompany(supabase, companyId)
   const { data: settings, error: settingsError } = await supabase
     .from('company_settings')
-    .select('invoice_send_order')
+    .select('invoice_send_order, invoice_email_cc_addresses, invoice_email_bcc_addresses')
     .eq('company_id', companyId)
     .maybeSingle()
   // As the editor without a saved order: its default order. Each send route
   // checks its own way again.
   if (settingsError) log.warn('send plan: the saved send order could not be read', { reason: settingsError.message })
   const sendOrder = (settings as { invoice_send_order?: unknown } | null)?.invoice_send_order ?? null
+  const emailCopies = settings as InvoiceEmailCopies | null
   // The sandbox sends nothing out: no email, no e-faktura, no mailbox.
-  if (isSandbox) return { canEmail: false, isSandbox, peppol: null, mailboxProviders: [], sendOrder, sendsIssued }
+  if (isSandbox) return { canEmail: false, isSandbox, peppol: null, mailboxProviders: [], sendOrder, sendsIssued, emailCopies }
 
   // Every plan emails: without email_send, while the month's free emails
   // last (lib/usage/free-email.ts); each send asks again, so a batch past
@@ -103,7 +105,7 @@ export async function loadBulkSendCompanyFacts(args: {
   } catch (err) {
     log.warn('send plan: mailbox sending could not be read', { reason: err instanceof Error ? err.message : String(err) })
   }
-  return { canEmail, isSandbox, peppol, mailboxProviders: providers, sendOrder, sendsIssued }
+  return { canEmail, isSandbox, peppol, mailboxProviders: providers, sendOrder, sendsIssued, emailCopies }
 }
 
 /** A delivery the e-faktura network holds: submitted, and not a delivery that failed or found no route. */
@@ -133,7 +135,7 @@ export async function loadBulkSendInvoiceFacts(
     supabase
       .from('invoices')
       .select(
-        'id, status, document_type, credited_invoice_id, is_self_billed, total, currency, vat_registration_id, invoice_number, journal_entry_id, created_at, items:invoice_items(id), customer:customers(email, invoice_send_way, customer_type, org_number, personal_number)',
+        'id, status, document_type, credited_invoice_id, is_self_billed, total, currency, vat_registration_id, invoice_number, journal_entry_id, created_at, items:invoice_items(id), customer:customers(email, invoice_email_cc_addresses, invoice_email_bcc_addresses, invoice_send_way, customer_type, org_number, personal_number)',
       )
       .eq('company_id', companyId)
       .in('id', slice),

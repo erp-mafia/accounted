@@ -25,9 +25,10 @@ const SelectSchema = z.object({
         uid: z.string().min(1),
         enabled: z.boolean(),
         /**
-         * A BAS 19xx account, or the liability account a company card the
-         * connection reads already books on (the service refuses any other
-         * card ledger); null (an unselected account, or "let the allocator choose").
+         * A BAS 19xx account, or a company card's liability account: the one
+         * the account already books on, or from an owner or admin one that
+         * makes it a card (the service asks); null (an unselected account, or
+         * "let the allocator choose").
          */
         ledger_account: z.string().regex(CASH_OR_CARD_LEDGER_PATTERN).nullish(),
       }),
@@ -66,6 +67,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         returnOrigin: returnTo ? await returnOriginFor(request) : null,
         signer: signerFromRequest(request, validation.data.personal_number),
         keepAlive: (work) => after(() => work.catch((err) => log.error('initial bank import failed after the answer', err as Error, { connectionId: id }))),
+        mayMakeCards: true,
       },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)

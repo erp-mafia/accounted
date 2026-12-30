@@ -13,8 +13,11 @@
  *   - a read returns at most 1000 rows unless `.range()` pages it;
  *   - SQL comparison semantics: NULL never matches eq/neq/gt/lt/in;
  *   - a multi-row insert or upsert sends the union of the rows' keys, and a
- *     row without one of them writes NULL (supabase-js `defaultToNull`);
- *     `undefined` values are dropped like JSON drops them;
+ *     row without one of them writes NULL, or the column's default when the
+ *     insert says `defaultToNull: false`; `undefined` values are dropped like
+ *     JSON drops them;
+ *   - that NULL is refused in a column that is NOT NULL with a default
+ *     (NOT_NULL_DEFAULTS), as Postgres refuses it;
  *   - an upsert checks NOT NULL on the proposed row before it resolves the
  *     conflict, so a partial upsert payload fails as it does in Postgres;
  *   - salary_run_employees.updated_at is stamped on insert and on every
@@ -83,6 +86,9 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
       foreignKey: 'id',
     },
   },
+  expense_claims: {
+    journal_entries: { table: 'journal_entries', kind: 'one', localKey: 'journal_entry_id', foreignKey: 'id' },
+  },
 }
 
 /** NOT NULL columns without a default, checked on every proposed row. */
@@ -96,6 +102,23 @@ const NOT_NULL: Record<string, string[]> = {
     'salary_type',
   ],
   salary_line_items: ['salary_run_employee_id', 'company_id', 'item_type', 'description', 'amount'],
+}
+
+/**
+ * NOT NULL columns with a default: an insert may leave the column out, never
+ * send NULL in it. A column no row names is not filled in here.
+ */
+const NOT_NULL_DEFAULTS: Record<string, Row> = {
+  salary_line_items: {
+    is_taxable: true,
+    is_avgift_basis: true,
+    is_vacation_basis: true,
+    is_gross_deduction: false,
+    is_net_deduction: false,
+    sort_order: 0,
+    settles_variable_vacation_pay: false,
+    dimensions: {},
+  },
 }
 
 /**
@@ -299,19 +322,22 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
   }
 
   const notNullViolation = (table: string, row: Row) => {
-    const column = (NOT_NULL[table] ?? []).find((c) => row[c] === null || row[c] === undefined)
+    const column =
+      (NOT_NULL[table] ?? []).find((c) => row[c] === null || row[c] === undefined) ??
+      Object.keys(NOT_NULL_DEFAULTS[table] ?? {}).find((c) => row[c] === null)
     return column
       ? { code: '23502', message: `null value in column "${column}" of relation "${table}" violates not-null constraint` }
       : null
   }
 
-  /** The rows a multi-row write proposes: union of keys, missing = NULL. */
-  const proposedRows = (values: Row | Row[]): Row[] => {
+  /** The rows a multi-row write proposes: union of keys, missing = NULL, or the column's default when asked for. */
+  const proposedRows = (table: string, values: Row | Row[], defaultToNull: boolean): Row[] => {
     if (!Array.isArray(values)) return [wire(values)]
     const columns = [...new Set(values.flatMap((row) => Object.keys(row)))]
+    const missing = (c: string) => (defaultToNull ? null : structuredClone(NOT_NULL_DEFAULTS[table]?.[c] ?? null))
     return values.map((row) => {
       const sent = wire(row)
-      return Object.fromEntries(columns.map((c) => [c, sent[c] === undefined ? null : sent[c]]))
+      return Object.fromEntries(columns.map((c) => [c, sent[c] === undefined ? missing(c) : sent[c]]))
     })
   }
 
@@ -342,6 +368,7 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
     let selectItems: SelectItem[] | null = null
     let payload: Row | Row[] | null = null
     let onConflict = 'id'
+    let defaultToNull = true
     const filters: Filter[] = []
     const orders: Array<{ column: string; ascending: boolean }> = []
     let range: [number, number] | null = null
@@ -478,7 +505,7 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
       }
 
       if (op === 'insert' || op === 'upsert') {
-        const allProposed = proposedRows(payload as Row | Row[])
+        const allProposed = proposedRows(table, payload as Row | Row[], defaultToNull)
         const held = holds(allProposed)
         if (held.error) return refused(held.error)
         const proposed = allProposed.filter((row) => !held.closed.has(row))
@@ -553,9 +580,10 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
         selectItems = parseSelect(columns ?? '*')
         return builder
       },
-      insert(values: Row | Row[]) {
+      insert(values: Row | Row[], options?: { defaultToNull?: boolean }) {
         op = 'insert'
         payload = values
+        defaultToNull = options?.defaultToNull !== false
         return builder
       },
       upsert(values: Row | Row[], options?: { onConflict?: string }) {

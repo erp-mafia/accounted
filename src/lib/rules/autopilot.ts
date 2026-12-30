@@ -18,7 +18,8 @@
  *      disputes, moms of no one rate).
  *   3. The evidence on the day (lib/rules/autopilot-gate.ts): the rule's
  *      newest decisions were all booked as it proposed, and this line looks
- *      like them (who it names, direction and amount).
+ *      like them (who it names, direction, and an amount within the limit
+ *      chosen for the rule).
  *
  * Then the line is booked through categorizeTransaction exactly as the row's
  * one click books it (review_shown false, so the one-click check runs again
@@ -30,7 +31,11 @@
  * possible duplicate, an open invoice the row may pay, a closed or locked
  * period, a booking review rule (withoutReview). A line dated in a
  * momsperiod whose declaration is filed is never booked here: that question
- * is a person's (filedPeriodCategorizeWarning).
+ * is a person's (filedPeriodCategorizeWarning). Nor is one that deducts more
+ * than half the moms of a personbil's leasing or hire: whether the exceptions
+ * hold is a person's to say too (personbilVatOfCategorize; a check that fails
+ * or gives no lines leaves the line as well). Nor one whose invoice or receipt
+ * is on a verifikat already (bookedInvoiceWarnings).
  *
  * Undo is the bank line's own Ångra (a storno through the engine; the row
  * goes back to Att bokföra). A booking on the rule's accounts that is
@@ -47,13 +52,17 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { categorizeBodyFor, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { createLogger, type Logger } from '@/lib/logger'
+import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
 import { offeredSuggestions } from '@/lib/suggestion-log/classify'
 import { snapshotSuggestions } from '@/lib/suggestion-log/record'
+import { categorizeBookingLines } from '@/lib/transactions/categorize-booking-lines'
 import { categorizeTransaction, type CategorizeInput } from '@/lib/transactions/categorize-core'
 import { reviewReason } from '@/lib/transactions/direct-booking'
 import { filedPeriodCategorizeWarning } from '@/lib/transactions/filed-vat-categorize'
+import { personbilVatOfCategorize } from '@/lib/transactions/personbil-vat-booking'
 import { AUTOPILOT_GATE_VERSION, lineFitsRule, ruleEarnsAutopilot } from './autopilot-gate'
 import { RULE_AUTOPILOT_ACTOR_LABEL } from './model'
+import { readRuleAmountLimit } from './service'
 import { lineCounterparty, readRuleRecentDecisions, type LineTexts } from './track-record'
 
 const moduleLog = createLogger('rules/autopilot')
@@ -125,7 +134,9 @@ export async function autoBookByRule(
     const decisions = await readRuleRecentDecisions(supabase, companyId, templateId)
     const earned = ruleEarnsAutopilot(decisions, top.template_version ?? null)
     if (!earned.earned) return { booked: false, reason: `not_earned_${earned.reason}`, templateId }
-    const fit = lineFitsRule(decisions, { amount: Number(tx.amount), counterparty: lineCounterparty(tx) })
+    // A limit that cannot be read is not guessed: the line waits (the catch below).
+    const amountLimit = await readRuleAmountLimit(supabase, companyId, templateId)
+    const fit = lineFitsRule(decisions, { amount: Number(tx.amount), counterparty: lineCounterparty(tx) }, amountLimit)
     if (!fit.fits) return { booked: false, reason: `line_${fit.reason}`, templateId }
 
     const input: CategorizeInput = {
@@ -137,16 +148,25 @@ export async function autoBookByRule(
       withoutReview: true as const,
       unattended: { basis: 'system_derived' as const, evidence: { rule_id: top.template_id } },
     }
-    const filedVat = await filedPeriodCategorizeWarning(supabase, userId, companyId, tx.id, input, { ...coreOptions, log })
+    // The questions are asked as the booking is made, by the same actor: a sync
+    // an API key started has a ceiling of its own, which would refuse their dry
+    // run and say nothing about the lines the booking posts.
+    const asAutopilot = <T>(run: () => Promise<T>) =>
+      runWithActor({ type: 'system', label: RULE_AUTOPILOT_ACTOR_LABEL, userId, withoutReview: true }, run)
+    const filedVat = await asAutopilot(() => filedPeriodCategorizeWarning(supabase, userId, companyId, tx.id, input, { ...coreOptions, log }))
     if (filedVat) return { booked: false, reason: 'filed_vat_period', templateId }
+    const personbilVat = await asAutopilot(() => personbilVatOfCategorize(supabase, userId, companyId, tx.id, input, { ...coreOptions, log }))
+    if (personbilVat) return { booked: false, reason: personbilVat === 'no_lines' ? 'personbil_vat_unread' : 'personbil_vat', templateId }
+    const lines = () => categorizeBookingLines(supabase, userId, companyId, tx.id, input, { ...coreOptions, log })
+    const bookedInvoice = await asAutopilot(() => bookedInvoiceWarnings(supabase, companyId, { transactionIds: [tx.id], lines }, log))
+    if (bookedInvoice.length > 0) return { booked: false, reason: 'invoice_already_booked', templateId }
 
-    const outcome = await runWithActor(
-      { type: 'system', label: RULE_AUTOPILOT_ACTOR_LABEL, userId, withoutReview: true },
-      () => categorizeTransaction(supabase, userId, companyId, tx.id, input, { ...coreOptions, suggestionSnapshot: snapshot, log }),
+    const outcome = await asAutopilot(() =>
+      categorizeTransaction(supabase, userId, companyId, tx.id, input, { ...coreOptions, suggestionSnapshot: snapshot, log }),
     )
     if (!outcome.ok) return { booked: false, reason: `refused_${outcome.code}`, templateId }
     if (outcome.dryRun) return { booked: false, reason: 'dry_run', templateId }
-    log.info('bank line booked by its rule', { templateId, journalEntryId: outcome.booked.journal_entry_id, gate: AUTOPILOT_GATE_VERSION })
+    log.info('bank line booked by its rule', { templateId, journalEntryId: outcome.booked.journal_entry_id, gate: AUTOPILOT_GATE_VERSION, amountLimit })
     return { booked: true, journalEntryId: outcome.booked.journal_entry_id, templateId }
   } catch (error) {
     log.warn('rule autopilot failed; the line keeps its suggestion', {

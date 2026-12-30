@@ -428,7 +428,8 @@ async function fetchLinkedRows(
     .select('id, belopp_skatteverket')
     .eq('company_id', companyId)
     .eq('journal_entry_id', journalEntryId)
-  if (error) throw new Error(LINKED_ROWS_READ_FAILED)
+  // Our sentence, with the code that says whether asking again can help.
+  if (error) throw Object.assign(dbError(error), { message: LINKED_ROWS_READ_FAILED })
   if (Array.isArray(data)) return data as Array<{ id: string; belopp_skatteverket: number | string }>
   return data ? [data as { id: string; belopp_skatteverket: number | string }] : []
 }
@@ -481,7 +482,9 @@ export interface LinkSkattekontoRowResult {
 /**
  * Link one open SKV row to one verifikat. Throws SkattekontoLinkError with a
  * stable code on every refusal; the write is guarded on journal_entry_id IS
- * NULL so a concurrent link loses cleanly (LINK_RACE).
+ * NULL so a concurrent link loses cleanly (LINK_RACE). A read or a write that
+ * fails is no refusal: it is thrown as the database error, here and below, so
+ * no door answers in the database's words.
  */
 export async function linkSkattekontoRow(
   supabase: SupabaseClient,
@@ -574,9 +577,7 @@ export async function linkSkattekontoRow(
   // the rule read the row.
   if (isRuleLinkBasis(linkBasis.basis)) write = write.is('link_removed_at', null)
   const { data: updated, error: updateError } = await write.select('id')
-  if (updateError) {
-    throw new SkattekontoLinkError(`Kunde inte koppla: ${updateError.message}`, 'LINK_RACE')
-  }
+  if (updateError) throw dbError(updateError, 'Kunde inte koppla skattekonto-transaktionen')
   if (!updated || (Array.isArray(updated) && updated.length === 0)) {
     throw new SkattekontoLinkError('Transaktionen kopplades av någon annan samtidigt.', 'LINK_RACE')
   }
@@ -621,9 +622,7 @@ export async function unlinkSkattekontoRow(
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .eq('journal_entry_id', row.journal_entry_id)
-  if (updateError) {
-    throw new SkattekontoLinkError(`Kunde inte koppla från: ${updateError.message}`, 'LINK_RACE')
-  }
+  if (updateError) throw dbError(updateError, 'Kunde inte koppla från skattekonto-transaktionen')
   return { skattekonto_transaction_id: transactionId, previous_journal_entry_id: row.journal_entry_id }
 }
 
@@ -692,9 +691,7 @@ export async function unlinkSkattekontoRowsFromEntry(
     .eq('journal_entry_id', journalEntryId)
     .in('id', transactionIds)
     .select('id')
-  if (error) {
-    throw new SkattekontoLinkError(`Kunde inte koppla från: ${error.message}`, 'LINK_RACE')
-  }
+  if (error) throw dbError(error, 'Kunde inte koppla från skattekonto-transaktionerna')
   return ((data ?? []) as Array<{ id: string }>).map((r) => r.id)
 }
 
@@ -750,9 +747,7 @@ export async function setSkattekontoRowIgnored(
         .eq('id', transactionId)
         .eq('company_id', companyId)
         .select('id')
-  if (updateError) {
-    throw new SkattekontoLinkError(`Kunde inte uppdatera: ${updateError.message}`, 'LINK_RACE')
-  }
+  if (updateError) throw dbError(updateError, 'Kunde inte uppdatera skattekonto-transaktionen')
   if (!updated || updated.length === 0) {
     throw new SkattekontoLinkError('En kopplad händelse kan inte ignoreras. Koppla från den först.', 'ALREADY_BOOKED')
   }
@@ -867,9 +862,7 @@ export async function linkSkattekontoRows(
     .is('journal_entry_id', null)
     .eq('is_ignored', false)
     .select('id')
-  if (updateError) {
-    throw new SkattekontoLinkError(`Kunde inte koppla: ${updateError.message}`, 'LINK_RACE')
-  }
+  if (updateError) throw dbError(updateError, 'Kunde inte koppla skattekonto-transaktionerna')
   const updatedIds = ((updated ?? []) as Array<{ id: string }>).map((r) => r.id)
   if (updatedIds.length !== ids.length) {
     // Roll the partial hit back: the group's sum no longer settles the entry.

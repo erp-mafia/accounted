@@ -636,6 +636,17 @@ describe('describePaymentSigningLink', () => {
     expect((await describePaymentSigningLink(db.supabase as never, linkRow())).orders.map((o) => o.looks_paid)).toEqual([undefined, undefined])
   })
 
+  it('says of a tax payment in the basket that the same amount with the same OCR has left the bank, by the day alone', async () => {
+    const OCR = '1655446688087'
+    db.setTable('payment_orders', { data: [order('o1', { purpose: 'skattekonto', reference_type: 'ocr', reference: OCR, requested_execution_date: '2026-10-23', created_at: '2026-10-20T08:00:00Z' }), order('o2')] })
+    db.setTable('transactions', { data: [{ id: 'tx-1', date: '2026-10-23', value_date: '2026-10-23', amount: -737.5, currency: 'SEK', cash_account_id: 'acct-1', description: 'Bg-bet.', reference: OCR, is_ignored: false }] })
+
+    const page = await describePaymentSigningLink(db.supabase as never, linkRow())
+
+    expect(page.orders.map((o) => o.looks_paid)).toEqual([[{ code: 'same_ocr_bank_row', date: '2026-10-23' }], undefined])
+    for (const column of ['purpose', 'reference_type', 'reference', 'requested_execution_date', 'created_at']) expect(db.findCall('payment_orders', 'select')?.[0]).toContain(column)
+  })
+
   it('leaves out every number of four digits or more that a bank row carries, and keeps the words', async () => {
     db.setTable('payment_orders', { data: [order('o1', { supplier_invoice_id: 'inv-1' })] })
     db.setTable('supplier_invoices', { data: [{ id: 'inv-1', supplier_id: 'supplier-1', invoice_date: '2026-10-01', due_date: '2026-10-31', payment_reference: null, total: 737.5, currency: 'SEK', payments: [] }] })

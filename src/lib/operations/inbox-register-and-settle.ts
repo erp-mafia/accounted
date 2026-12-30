@@ -46,7 +46,7 @@ import { checkPaymentRowNames } from '@/lib/payments/orders/row-names-payment'
 import type { SupplierInvoice } from '@/types'
 import { convertInboxItemToSupplierInvoice, type ConvertInboxItemInput } from './inbox-convert'
 import { sessionFailureResponse } from './session'
-import type { OperationContext } from './types'
+import type { OperationContext, OperationWarning } from './types'
 
 export interface RegisterAndSettleContext extends OperationContext {
   requestId: string
@@ -64,7 +64,7 @@ export interface RegisterAndSettleResult {
 }
 
 export type RegisterAndSettleOutcome =
-  | { ok: true; data: RegisterAndSettleResult; warnings: Array<{ code: string; message: string }> }
+  | { ok: true; data: RegisterAndSettleResult; warnings: Array<{ code: string; message: string; message_en: string }> }
   | { ok: false; response: NextResponse }
 
 export async function registerAndSettleInboxItem(
@@ -126,7 +126,8 @@ export async function registerAndSettleInboxItem(
   if (!registered.ok) return refused(sessionFailureResponse(registered, log, requestId))
   if (registered.dryRun) return refused(NextResponse.json({ data: registered.preview }))
   const supplierInvoiceId = registered.data.invoice.id
-  const warnings = (registered.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv }))
+  const said = (list: readonly OperationWarning[]) => list.map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
+  const warnings = said(registered.warnings ?? [])
   const registration = {
     supplier_invoice_id: supplierInvoiceId,
     arrival_number: registered.data.invoice.arrival_number,
@@ -135,7 +136,7 @@ export async function registerAndSettleInboxItem(
 
   // 2. Settle against the bank row. From here on the invoice stays registered whatever happens.
   const settleLog = log.child({ transactionId, supplierInvoiceId })
-  const unsettled = async (failure: NextResponse): Promise<RegisterAndSettleOutcome> => {
+  const unsettled = async (failure: NextResponse, left: readonly OperationWarning[] = []): Promise<RegisterAndSettleOutcome> => {
     const envelope = (await failure.json()) as ErrorEnvelope
     settleLog.warn('inkorg register-and-settle: registered, not settled', { code: envelope.error.code })
     return {
@@ -146,7 +147,7 @@ export async function registerAndSettleInboxItem(
         invoice_status: 'registered',
         settlement_error: envelope.error,
       },
-      warnings,
+      warnings: [...warnings, ...said(left)],
     }
   }
 
@@ -186,6 +187,7 @@ export async function registerAndSettleInboxItem(
       settled.error !== undefined
         ? errorResponse(settled.error, settleLog, { requestId })
         : errorResponseFromCode(settled.code, settleLog, settled.details ? { requestId, details: settled.details } : { requestId }),
+      settled.warnings,
     )
   }
 
@@ -200,6 +202,7 @@ export async function registerAndSettleInboxItem(
       payment_journal_entry_id: settled.journalEntryId,
       settlement_error: null,
     },
-    warnings,
+    // A deferring company's registration was booked by the settlement: what it left undone is said there.
+    warnings: [...warnings, ...said(settled.warnings)],
   }
 }

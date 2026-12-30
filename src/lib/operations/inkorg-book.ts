@@ -96,7 +96,10 @@ export interface InkorgBooked {
   settlement_error: { code: string; message: string; message_en?: string } | null
 }
 
-export type InkorgBookOutcome = { ok: true; data: InkorgBooked } | { ok: false; response: NextResponse }
+type SaidWarning = { code: string; message: string; message_en: string }
+
+/** `warnings`: what the registration left for a person, such as bank details that differ from the supplier's card. */
+export type InkorgBookOutcome = { ok: true; data: InkorgBooked; warnings: SaidWarning[] } | { ok: false; response: NextResponse }
 
 type Planned =
   | { ok: true; plan: OneClickPlan; token: string; item: OneClickItem; accountingCash: boolean; input: OneClickInput }
@@ -261,8 +264,12 @@ async function bookInkorgItemOneClick(
     supplierCreated = supplier.created
   }
 
-  const booked = (rest: Partial<InkorgBooked> & Pick<InkorgBooked, 'journal_entry_id' | 'voucher'>): InkorgBookOutcome => ({
+  const booked = (
+    rest: Partial<InkorgBooked> & Pick<InkorgBooked, 'journal_entry_id' | 'voucher'>,
+    warnings: SaidWarning[] = [],
+  ): InkorgBookOutcome => ({
     ok: true,
+    warnings,
     data: {
       form,
       supplier_id: supplierId,
@@ -312,12 +319,15 @@ async function bookInkorgItemOneClick(
     if (!registered.ok) return refused(sessionFailureResponse(registered, log, requestId))
     if (registered.dryRun) return refused(errorResponseFromCode('UNKNOWN_ERROR', log, { requestId }))
     const entryId = registered.data.registration_journal_entry_id
-    return booked({
-      journal_entry_id: entryId,
-      voucher: await voucherOf(ctx, entryId),
-      supplier_invoice_id: registered.data.invoice.id,
-      transaction_id: null,
-    })
+    return booked(
+      {
+        journal_entry_id: entryId,
+        voucher: await voucherOf(ctx, entryId),
+        supplier_invoice_id: registered.data.invoice.id,
+        transaction_id: null,
+      },
+      (registered.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en })),
+    )
   }
 
   const outcome = await registerAndSettleInboxItem(ctx, itemId, { transaction_id: plan.transactionId as string, invoice })
@@ -327,11 +337,14 @@ async function bookInkorgItemOneClick(
   const entryId = planned.accountingCash
     ? (result.payment_journal_entry_id ?? result.registration_journal_entry_id)
     : (result.registration_journal_entry_id ?? result.payment_journal_entry_id ?? null)
-  return booked({
-    journal_entry_id: entryId ?? null,
-    voucher: await voucherOf(ctx, entryId ?? null),
-    supplier_invoice_id: result.supplier_invoice_id,
-    settled: result.settled,
-    settlement_error: result.settlement_error,
-  })
+  return booked(
+    {
+      journal_entry_id: entryId ?? null,
+      voucher: await voucherOf(ctx, entryId ?? null),
+      supplier_invoice_id: result.supplier_invoice_id,
+      settled: result.settled,
+      settlement_error: result.settlement_error,
+    },
+    outcome.warnings,
+  )
 }

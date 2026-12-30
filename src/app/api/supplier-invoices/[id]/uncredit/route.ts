@@ -18,7 +18,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
     // Idempotent no-op on an invoice that is not credited: the bare row, as before.
     if (!outcome.data.changed) return NextResponse.json({ data: outcome.data.supplier_invoice })
-    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv }))
+    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
     return NextResponse.json({
       data: outcome.data.supplier_invoice,
       reversal_entry_id: outcome.data.reversal_entry_id,

@@ -1,9 +1,10 @@
 /**
- * An invoice with öresavrundning credited in parts, over a real PostgREST and
- * Postgres. Ten hours at 79,98 kr and 25 % moms are 799,80 + 199,95 = 999,75,
- * asked for as 1 000: the verifikat puts 1 000 on 1510 and the 0,25, without
- * moms, on 3740. A credit of some of the hours takes back their own net and
- * moms to the öre, and whatever settles the rest takes the 0,25, once.
+ * An invoice with öresavrundning credited in parts or whole, over a real
+ * PostgREST and Postgres. Ten hours at 79,98 kr and 25 % moms are 799,80 +
+ * 199,95 = 999,75, asked for as 1 000: the verifikat puts 1 000 on 1510 and
+ * the 0,25, without moms, on 3740. A credit of some of the hours takes back
+ * their own net and moms to the öre, and whatever settles the rest takes the
+ * 0,25, once. A credit of all of a paid invoice gives back what was paid.
  *
  * Every step goes through the application's own doors: the invoice is issued,
  * credited, paid (the app, the API, the agent, a bank row), refunded and
@@ -64,7 +65,7 @@ import { POST as v1MarkPaid } from '@/app/api/v1/companies/[companyId]/invoices/
 import { tools } from '@/extensions/general/mcp-server/server'
 import { reverseEntry } from '@/lib/bookkeeping/engine'
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import { creditInvoice, draftPartialCredit } from '@/lib/invoices/credit-invoice'
+import { createCreditNoteDraft, creditInvoice, draftPartialCredit } from '@/lib/invoices/credit-invoice'
 import { refundCreditNote, type RefundCreditNoteRow } from '@/lib/invoices/refund-credit-note'
 import { sumOre } from '@/lib/money'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
@@ -765,6 +766,154 @@ describe('a paid invoice with öresavrundning, credited in parts', () => {
     const last = await hours(7)
     expect(await voucherOf(last)).toEqual([['1510', 0, 700.07], ['2611', 139.96, 0], ['3001', 559.86, 0], ['3740', 0.25, 0]])
     expect(await refund(c, last)).toBe(700.07)
+    expect(await ledger(c)).toEqual({})
+  })
+})
+
+describe('an invoice with öresavrundning, credited whole', () => {
+  /** All of the invoice, made and issued in one, as the API and the agent do it. */
+  async function creditAll(c: Company, invoiceId: string): Promise<string> {
+    const result = await creditInvoice({ supabase, companyId: c.companyId, userId: c.userId, log }, invoiceId, {})
+    if (!result.ok || !('creditNoteId' in result)) throw new Error(JSON.stringify(result))
+    return result.creditNoteId
+  }
+
+  /** Its draft alone, as the app's credit page makes it. */
+  async function draftAll(c: Company, invoiceId: string): Promise<string> {
+    const { data, error } = await supabase.from('invoices').select('*, items:invoice_items(*)').eq('id', invoiceId).single()
+    if (error) throw error
+    const result = await createCreditNoteDraft(supabase, c.companyId, c.userId, data as never, {}, log)
+    if (!result.ok) throw new Error(JSON.stringify(result))
+    return result.creditNote.id
+  }
+
+  // `ore`: what 3740 still holds of the rounding once the invoice is paid,
+  // with the other sign. The credit note prints and books its total and that.
+  it.each([
+    ['asked for 1 000 and paid with it', 'accrual', TEN_HOURS, 1000, -0.25],
+    // The payment took the 0,25 back off 3740: the credit note does not again.
+    ['asked for 1 000 and paid with the exact 999,75', 'accrual', TEN_HOURS, 999.75, 0],
+    ['1 000,40 asked for as 1 000 and paid with it', 'accrual', ROUNDED_DOWN, 1000, 0.4],
+    ['1 000,40 asked for as 1 000 and paid to the öre', 'accrual', ROUNDED_DOWN, 1000.4, 0],
+    // 0,50 up at the issue and 1,00 down at the payment.
+    ['500,50 asked for as 501 and paid with 500', 'accrual', FIVE_HOURS, 500, 0.5],
+    ['kontantmetoden, paid with 1 000', 'cash', TEN_HOURS, 1000, -0.25],
+    ['kontantmetoden, paid with the exact 999,75', 'cash', TEN_HOURS, 999.75, 0],
+  ] as const)('%s (%s): that goes back, and every account ends at zero', async (_label, method, sale, paid, ore) => {
+    const c = await company(method)
+    const { id } = await issued(c, sale)
+    await payByBank(c, id, paid)
+    const note = await creditAll(c, id)
+    expect(await invoice(note)).toMatchObject({ status: 'sent', total: -sale.total, ore })
+    expect(sumOre([sale.total, -ore])).toBe(paid)
+    expect(await owed(c)).toEqual(both(-paid))
+    expect(await refund(c, note)).toBe(paid)
+    expect(await owed(c)).toEqual(both(0))
+    expect(await ledger(c)).toEqual({})
+  })
+
+  it('without öresavrundning and paid in whole kronor: the document says the 1 000 its verifikat books', async () => {
+    const c = await company()
+    await getPool().query('UPDATE public.company_settings SET ore_rounding = false WHERE company_id = $1', [c.companyId])
+    const { id } = await issuedExact(c)
+    await getPool().query('UPDATE public.invoices SET ore_rounding = false WHERE id = $1', [id])
+    await payByBank(c, id, 1000)
+    const note = await creditAll(c, id)
+    expect(await invoice(note)).toMatchObject({ total: -999.75, ore: -0.25 })
+    expect(await voucherOf(note)).toEqual([['1510', 0, 1000], ['2611', 199.95, 0], ['3001', 799.8, 0], ['3740', 0.25, 0]])
+    expect(await refund(c, note)).toBe(1000)
+    expect(await ledger(c)).toEqual({})
+  })
+
+  it('unpaid: the mirror of the invoice, as before, with no figure of its own', async () => {
+    const c = await company()
+    const { id } = await issued(c, TEN_HOURS)
+    const note = await creditAll(c, id)
+    expect(await invoice(note)).toMatchObject({ total: -999.75, ore: null })
+    expect(await voucherOf(note)).toEqual([['1510', 0, 1000], ['2611', 199.95, 0], ['3001', 799.8, 0], ['3740', 0.25, 0]])
+    expect(await owed(c)).toEqual(both(0))
+    expect(await ledger(c)).toEqual({})
+  })
+
+  it('paid to the öre in one verifikat with another invoice: only its own 0,25 counts', async () => {
+    const c = await company()
+    const [{ id }, other] = [await issued(c, TEN_HOURS), await issued(c, TEN_HOURS)]
+    await payTogether(c, [[id, 999.75], [other.id, 999.75]])
+    const note = await creditAll(c, id)
+    expect(await invoice(note)).toMatchObject({ total: -999.75, ore: 0 })
+    expect(await refund(c, note)).toBe(999.75)
+    // The other invoice, sold and paid.
+    expect(await ledger(c)).toEqual({ '1930': 999.75, '2611': -199.95, '3001': -799.8 })
+    expect(await owed(c)).toEqual(both(0))
+  })
+
+  // Paid what was asked, but 3740 does not say so: the payment beside another
+  // invoice's leaves the second one to book the 0,25 again.
+  it('500 in a deposit with another invoice and 500 alone: the 1 000 that was paid goes back', async () => {
+    const c = await company()
+    const [{ id }, other] = [await issued(c, TEN_HOURS), await issued(c, TEN_HOURS)]
+    await payTogether(c, [[id, 500], [other.id, 999.75]])
+    await payByBank(c, id, 500)
+    const note = await creditAll(c, id)
+    expect(await invoice(note)).toMatchObject({ total: -999.75, ore: null })
+    expect(await refund(c, note)).toBe(1000)
+  })
+
+  it('a provider kept a fee of the 1 000: the 1 000 goes back, not less', async () => {
+    const c = await company()
+    const { id } = await issued(c, TEN_HOURS)
+    const response = await v1MarkPaid(
+      new Request(`http://localhost/api/v1/companies/${c.companyId}/invoices/${id}/mark-paid`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer test-fixture-not-a-real-key', 'Idempotency-Key': randomUUID(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payment_date: TODAY,
+          lines: [
+            { account_number: '1930', debit_amount: 985 },
+            { account_number: '6570', debit_amount: 14.75 },
+            { account_number: '3740', debit_amount: 0.25 },
+            { account_number: '1510', credit_amount: 1000 },
+          ],
+        }),
+      }),
+      { params: Promise.resolve({ companyId: c.companyId, id }) },
+    )
+    expect(response.status, await response.clone().text()).toBe(200)
+    const note = await creditAll(c, id)
+    expect(await invoice(note)).toMatchObject({ total: -999.75, ore: null })
+    expect(await refund(c, note)).toBe(1000)
+  })
+
+  it('over the API: the amount to pay is what goes back', async () => {
+    const c = await company()
+    const { id } = await issued(c, TEN_HOURS)
+    await payByBank(c, id, 999.75)
+    const response = await v1Credit(
+      new Request(`http://localhost/api/v1/companies/${c.companyId}/invoices/${id}/credit`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer test-fixture-not-a-real-key', 'Idempotency-Key': randomUUID() },
+      }),
+      { params: Promise.resolve({ companyId: c.companyId, id }) },
+    )
+    expect(response.status, await response.clone().text()).toBe(201)
+    expect(((await response.json()) as { data: unknown }).data).toMatchObject({
+      total: -999.75,
+      credited_ore_rounding: 0,
+      ore_rounding_amount: 0,
+      amount_to_pay: -999.75,
+    })
+  })
+
+  it('the payment stornoed while the draft lay unsent: the credit note of an unpaid invoice after all', async () => {
+    const c = await company()
+    const { id } = await issued(c, TEN_HOURS)
+    await payByBank(c, id, 999.75)
+    const note = await draftAll(c, id)
+    expect(await invoice(note)).toMatchObject({ status: 'draft', total: -999.75, ore: 0 })
+    await reversePayment(c, id)
+    await markSent(note)
+    expect(await invoice(note)).toMatchObject({ status: 'sent', total: -999.75, ore: null })
+    expect(await owed(c)).toEqual(both(0))
     expect(await ledger(c)).toEqual({})
   })
 })

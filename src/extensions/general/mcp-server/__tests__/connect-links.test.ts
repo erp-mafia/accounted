@@ -4,7 +4,13 @@ import { eventBus } from '@/lib/events/bus'
 import { MCP_TOOL_CAPABILITY_MAP } from '@/lib/entitlements/keys'
 import { setBankFeedConnectForTests, type BankFeedConnect } from '@/lib/bank-feed/connect'
 import { companyMembersChain, createTableMockSupabase } from '@/tests/helpers'
+import { countImportedCopiesOnInvoiceOnly } from '@/lib/invoices/invoice-deliveries'
 import { tools } from '../server'
+
+vi.mock('@/lib/invoices/invoice-deliveries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-deliveries')>()),
+  countImportedCopiesOnInvoiceOnly: vi.fn(async () => 0),
+}))
 
 // The filing readiness reads on the service role whichever client the tool
 // gets (skv-connection-health.ts), as on MCP: it reads the same rows here.
@@ -480,6 +486,41 @@ describe('gnubok_connect_migration', () => {
         status: 'complete', updated_at: '2026-11-03T13:07:02.863Z', on_verifikat: 48, total: 50,
         unmatched: 2, failed: 0, locked: 0, left_out: ['connectfile:permission'],
       })
+    })
+
+    it('counts the customer invoice PDFs on no verifikat apart from those on one', async () => {
+      vi.mocked(countImportedCopiesOnInvoiceOnly).mockResolvedValueOnce(46)
+      const result = (await migrationTool.execute(
+        { provider: 'visma' }, COMPANY_ID, 'user-1',
+        run({
+          provider: 'visma', complete: true, updatedAt: '2026-11-03T13:07:02.863Z', total: 50,
+          linked: 50, skipped: 0, unmatched: 0, failed: 0, locked: 0, unreachableSources: [],
+        }) as never
+      )) as { underlag: Record<string, unknown>; instructions: string }
+
+      expect(countImportedCopiesOnInvoiceOnly).toHaveBeenCalledWith(COMPANY_ID, 'visma')
+      expect(result.underlag).toMatchObject({ on_verifikat: 4, on_invoice_only: 46, total: 50 })
+      expect(result.instructions).toContain('underlag.on_invoice_only')
+    })
+
+    // A slice archives its copies before the run counts them: ten files on
+    // their verifikat read as none once the next slice had archived twenty.
+    it('takes no copies away from a run that is still going', async () => {
+      vi.mocked(countImportedCopiesOnInvoiceOnly).mockClear()
+      const value = {
+        provider: 'visma', complete: false, total: 50, scanned: 10, nextCursor: 'file-10',
+        linked: 10, skipped: 0, unmatched: 0, failed: 0, locked: 0, unreachableSources: [],
+      }
+      const { supabase } = createTableMockSupabase({
+        extension_data: { data: { value, updated_at: new Date().toISOString() } },
+      })
+      const result = (await migrationTool.execute(
+        { provider: 'visma' }, COMPANY_ID, 'user-1', supabase as never
+      )) as { underlag: Record<string, unknown> }
+
+      expect(result.underlag).toMatchObject({ status: 'incomplete', on_verifikat: 10 })
+      expect(result.underlag).not.toHaveProperty('on_invoice_only')
+      expect(countImportedCopiesOnInvoiceOnly).not.toHaveBeenCalled()
     })
 
     // The page named the failed files ("Visa vilka"); an agent saw only the count.

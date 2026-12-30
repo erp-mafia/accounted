@@ -40,9 +40,9 @@ interface SignPaymentOrdersDialogProps {
  * not be who approved, or prepared, them. A payment to the
  * skattekonto names, before it is signed, the other payments of the same
  * amount that may already pay what it pays (possible_duplicates, as the
- * payment dialog names them), also one signed in the same BankID. A salary or
- * a supplier invoice that looks paid already is named with its amount and why
- * (looks_paid).
+ * payment dialog names them), also one signed in the same BankID. A salary, a
+ * supplier invoice or a tax payment that looks paid already is named with its
+ * amount and why (looks_paid).
  */
 export function SignPaymentOrdersDialog({
   orders,

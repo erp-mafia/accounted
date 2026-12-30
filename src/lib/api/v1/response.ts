@@ -84,6 +84,20 @@ export function filedVatResponseWarning(warning: VoucherWarning): ResponseWarnin
   }
 }
 
+/**
+ * A question the dashboard asks a person before a booking (more than half the
+ * moms on leasing or hiring a personbil, lib/bookkeeping/voucher-plausibility.ts),
+ * as a v1 answer carries it: the booking goes through and says so.
+ */
+export function voucherResponseWarning(warning: VoucherWarning): ResponseWarning {
+  return {
+    code: warning.code,
+    message_sv: warning.message_sv,
+    message_en: warning.message_en,
+    details: warning.details,
+  }
+}
+
 export interface ResponseMeta {
   request_id: string
   api_version: string

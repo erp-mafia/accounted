@@ -27,6 +27,7 @@ import {
 } from './invoice-candidate-ranking'
 import { expectedRotRutPayoutAmount } from '@/lib/invoices/rot-rut-payout-matching'
 import { loadOpenRotRutPayoutRequests } from '@/lib/invoices/open-rot-rut-payout-requests'
+import { amountHeldAgainst, openAmountAsked } from '@/lib/invoices/amount-due'
 import { PICKER_LIMIT, loadOpenInvoicesForMatch } from '@/lib/invoices/open-invoice-search'
 import { invoiceStatusDisplay } from '@/lib/invoices/status-display'
 import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
@@ -208,8 +209,10 @@ export default function InvoicePicker(props: InvoicePickerProps) {
           currency: transaction.currency,
           amountSek: transaction.amount_sek,
         },
+        // A customer who paid what the invoice asks for is an exact match.
+        isSupplier ? undefined : (row) => amountHeldAgainst(row as OpenInvoice, transaction.amount),
       ),
-    [invoices, pickedInvoices, transaction.amount, transaction.currency, transaction.amount_sek],
+    [invoices, pickedInvoices, isSupplier, transaction.amount, transaction.currency, transaction.amount_sek],
   )
 
   // What covers each supplier invoice and whether the attest holds it: the
@@ -226,6 +229,7 @@ export default function InvoicePicker(props: InvoicePickerProps) {
           kind: isSupplier ? ('supplier_invoice' as const) : ('customer_invoice' as const),
           id: row.id,
           remaining: Number(row.remaining_amount ?? row.total ?? 0),
+          ...(isSupplier ? {} : { asked: openAmountAsked(row as OpenInvoice) }),
           dueDate: row.due_date ?? null,
         })),
       ),

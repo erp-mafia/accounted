@@ -13,6 +13,7 @@ import {
   listCalendarMonths,
   maxIsoDate,
 } from '@/lib/bookkeeping/accruals/compute'
+import { computeLineDeductions } from '@/lib/bookkeeping/rot-rut-rules'
 import { roundOre } from '@/lib/money'
 import {
   buildCreditNoteFields,
@@ -73,6 +74,8 @@ export interface DraftVoucherInput {
    * shows that row; absent, no rounding is previewed.
    */
   oreRounding?: boolean
+  /** The invoice's own ROT or RUT amount, when it is below what the lines give. */
+  ownDeduction?: number | null
 }
 
 /**
@@ -186,6 +189,14 @@ function draftInvoice(input: DraftVoucherInput) {
   })
   const priced = items.filter((item) => item.line_type !== 'text')
   if (priced.length === 0) return null
+  // The amount per line as the write path stores it, which is what books.
+  const deductions = computeLineDeductions(
+    items.map((item) => ({ ...item, work_type: item.work_type })),
+    { currency: input.currency, ownAmount: input.ownDeduction },
+  )
+  items.forEach((item, index) => {
+    if (item.deduction_type) item.deduction_amount = deductions[index]
+  })
   const subtotal = roundOre(priced.reduce((sum, item) => sum + item.line_total, 0))
   const vatAmount = roundOre(priced.reduce((sum, item) => sum + item.vat_amount, 0))
   return {
@@ -220,8 +231,9 @@ export function proposeCreditNoteSendLines(
     /**
      * The öresavrundning a full credit mirrors: what the original's issue
      * verifikat booked, or will book when the credit books it first
-     * (creditPreviewIssueOre). For a partial credit the öre it takes back
-     * (creditedOreRounding). 0 or absent: the exact amounts.
+     * (creditPreviewIssueOre). For a partial credit and for the whole of a
+     * paid invoice the öre it takes back (creditedOreRounding,
+     * readPaidInvoiceOreRounding). 0 or absent: the exact amounts.
      */
     issueOre?: number
     /**

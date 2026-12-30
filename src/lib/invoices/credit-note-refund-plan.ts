@@ -129,6 +129,26 @@ export function earlierCreditNotes(
 }
 
 /**
+ * What was open on the original when `creditNote` was made: its total less
+ * what is paid and less what its earlier credit notes took off, which grows
+ * again by what those paid other invoices (`creditUsed`, keyed by credit note
+ * id). The credit settles this first; only what it exceeds is the customer's,
+ * to be paid back (planCreditNoteRefund) or set off against another invoice
+ * (creditNoteVoucherUses). Signed: below zero is money the customer paid.
+ */
+export function originalOpenBefore(
+  creditNote: Pick<RefundPlanCreditNote, 'id'>,
+  original: RefundPlanOriginal,
+  creditUsed: ReadonlyMap<string, number> = new Map(),
+): number {
+  const earlier = earlierCreditNotes(creditNote, original.credit_notes)
+  return roundOre(
+    invoiceOpenAmount({ total: num(original.total) }, num(original.paid_amount), earlier) +
+      sumOre(earlier.map((note) => creditUsed.get(note.id) ?? 0)),
+  )
+}
+
+/**
  * The refund still owed on a credit note.
  *
  * Both documents are read the reskontra's way, outstanding = total -
@@ -172,11 +192,7 @@ export function planCreditNoteRefund(
   const refunded = creditNotePaidBack(creditNote) + 0
   const ownUsed = creditUsed.get(creditNote.id ?? '') ?? 0
   const creditOpen = roundOre(num(creditNote.total) - num(creditNote.paid_amount) + ownUsed)
-  const earlier = earlierCreditNotes(creditNote, original.credit_notes)
-  const originalOpen = roundOre(
-    invoiceOpenAmount({ total: num(original.total) }, num(original.paid_amount), earlier) +
-      sumOre(earlier.map((note) => creditUsed.get(note.id) ?? 0)),
-  )
+  const originalOpen = originalOpenBefore(creditNote, original, creditUsed)
   const owed = roundOre(Math.min(-creditOpen, -(originalOpen + creditOpen)))
   if (!(owed > 0.005)) {
     return { ok: false, code: 'CREDIT_NOTE_REFUND_NOTHING_OWED', details: { refunded, credit_used: ownUsed } }

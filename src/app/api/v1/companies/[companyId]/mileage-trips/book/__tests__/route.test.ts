@@ -202,12 +202,12 @@ describe('POST /api/v1/companies/:companyId/mileage-trips/book', () => {
   })
 
   it('names the verifikat when it was created but the trips could not all be stamped (500)', async () => {
-    bookMock.mockResolvedValue({ ok: false, code: 'STAMP_FAILED', journalEntryId: JE_ID })
+    bookMock.mockResolvedValue({ ok: false, code: 'STAMP_FAILED', journalEntryId: JE_ID, voucher: 'A7' })
     const res = await post(OCTOBER)
     expect(res.status).toBe(500)
     const body = await res.json()
     expect(body.error.code).toBe('MILEAGE_STAMP_FAILED')
-    expect(body.error.details).toMatchObject({ journal_entry_id: JE_ID })
+    expect(body.error.details).toMatchObject({ journal_entry_id: JE_ID, voucher: 'A7' })
   })
 
   it('a dry run previews the trips, amounts and accounts with a preview_token and books nothing', async () => {

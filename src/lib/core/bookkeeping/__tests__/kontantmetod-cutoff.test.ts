@@ -59,6 +59,7 @@ import { correctEntry } from '@/lib/core/bookkeeping/storno-service'
 import type { Invoice, InvoiceItem, SupplierInvoice, SupplierInvoiceItem } from '@/types'
 import { roundOre } from '@/lib/money'
 import { createJournalEntry, reverseEntry } from '@/lib/bookkeeping/engine'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import {
   buildCreditNoteLines,
   buildInvoiceRegistrationLines,
@@ -3143,6 +3144,23 @@ describe('postKontantmetodCutoff: correcting payments booked before the cut-off'
     }))
     expect(createJournalEntry).not.toHaveBeenCalled()
     expect(rerun.corrected.map((c) => c.correctionEntryId)).toEqual(['k-1'])
+  })
+
+  // The cash verifikat still reads as not corrected, so a re-run would post the rättelse once more.
+  it('stops, and names the verifikat, when a rättelse is left posted halfway', async () => {
+    vi.mocked(correctEntry)
+      .mockResolvedValueOnce({ reversal: { id: 'storno-e' }, corrected: { id: 'k-0' } } as never)
+      .mockRejectedValueOnce(new BookkeepingDatabaseError('post_corrected_entry', 'left posted', undefined, 'k-1', 'A14'))
+    const t = tables()
+    t.journal_entries.push({ ...t.journal_entries[0]!, id: 'je-cash-0' })
+    const stopped = await postKontantmetodCutoff(makeTableSupabase(t) as never, 'co-1', 'user-1', opts({
+      paidBeforePosting: [item({ invoiceId: 'inv-0', reference: 'INV-0', entryId: 'je-cash-0', carryEntryId: 'je-1' }), item()],
+    })).catch((err: unknown) => err)
+    expect(stopped).toBeInstanceOf(KontantmetodCutoffPartialError)
+    expect(stopped).toMatchObject({
+      message: expect.stringMatching(/INV-1 .*A14 .*innan du kör om/),
+      postedIds: { 'carry_inv-1': 'je-1', 'correction_je-cash-0': 'k-0', 'correction_je-cash': 'k-1' },
+    })
   })
 
   it('skips a cash verifikat that is no longer posted (already corrected)', async () => {

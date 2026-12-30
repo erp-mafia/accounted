@@ -37,7 +37,13 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { deleteInboxItem, resolveInboxBookedState } from '@/lib/documents/inbox-item-actions'
 import { INBOX_ITEM_DOCUMENT_HOLD, itemStage, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
-import { purchaseFingerprint, samePurchaseBasis, SURE_PURCHASE_BASES, type SamePurchaseBasis } from '@/lib/documents/same-purchase-reading'
+import {
+  PURCHASE_BASIS_RANK,
+  purchaseFingerprint,
+  samePurchaseBasis,
+  SURE_PURCHASE_BASES,
+  type SamePurchaseBasis,
+} from '@/lib/documents/same-purchase-reading'
 import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { placedByAPerson } from '@/lib/intake/sorted-place'
 import { purchaseAgreement, purchaseFacts, type PurchaseFacts } from '@/lib/inkorg/pairs'
@@ -51,8 +57,8 @@ export const INBOX_COPY_ACTOR_LABEL = 'inflow-sorter'
 
 const ITEM_COLUMNS = `id, user_id, status, created_at, document_id, kind_hint, email_subject, resend_email_id, extracted_data, routed_to_arkiv_at, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, ${INBOX_ITEM_DOCUMENT_HOLD}`
 
-/** The most candidates one amount brings back: a copy is read against at most this many items of the same total. */
-const CANDIDATES_READ = 200
+/** The most candidates one amount brings back, the newest: a copy is read against at most this many items of the same total. */
+export const CANDIDATES_READ = 200
 
 interface ItemRow {
   id: string
@@ -125,19 +131,27 @@ export function copyProof(
   return !sameMail || sameMailTwin(item, twin, basis) ? basis : null
 }
 
+/** A booked item another one is a copy of, and what proves it. */
+export interface BookedTwin {
+  twin: ItemRow
+  basis: SamePurchaseBasis
+}
+
 /**
- * The booked item `item` is a copy of, on a sure proof, or null. Reads the
- * company's items of the same total; a booked half of the item's own mail is
- * no twin here (it is the pair's).
+ * The booked items `item` is a copy of, on one of the proofs in `bases`: the
+ * strongest proof first, then the oldest item. Reads the company's items of
+ * the same total; a booked half of the item's own mail is no twin here (it is
+ * the pair's).
  */
-export async function bookedTwinOf(
+export async function bookedTwinsOf(
   supabase: SupabaseClient,
   companyId: string,
-  item: ItemRow,
-): Promise<{ twin: ItemRow; basis: SamePurchaseBasis } | null> {
+  item: Pick<ItemRow, 'id' | 'kind_hint' | 'email_subject' | 'resend_email_id' | 'extracted_data'>,
+  bases: ReadonlySet<SamePurchaseBasis>,
+): Promise<BookedTwin[]> {
   const print = purchaseFingerprint(item)
   const total = totalText(item.extracted_data)
-  if (!print || total === null) return null
+  if (!print || total === null) return []
 
   const { data, error } = await supabase
     .from('invoice_inbox_items')
@@ -146,11 +160,11 @@ export async function bookedTwinOf(
     .neq('id', item.id)
     .is('routed_to_arkiv_at', null)
     .eq('extracted_data->totals->>total', total)
-    .order('created_at', { ascending: true })
+    .order('created_at', { ascending: false })
     .limit(CANDIDATES_READ)
   if (error) throw new Error(`copy candidates read failed: ${error.message}`)
-  const rows = ((data ?? []) as unknown as Array<ItemRow & DocumentHoldRow>).map(withDocumentHold) as ItemRow[]
-  if (rows.length === 0) return null
+  const rows = ((data ?? []) as unknown as Array<ItemRow & DocumentHoldRow>).map(withDocumentHold).reverse() as ItemRow[]
+  if (rows.length === 0) return []
 
   const booked = await resolveInboxBookedState(supabase, companyId, rows as unknown as Parameters<typeof resolveInboxBookedState>[2])
   const candidates = rows
@@ -159,9 +173,9 @@ export async function bookedTwinOf(
     .flatMap((row) => {
       const other = purchaseFingerprint(row)
       const basis = other ? samePurchaseBasis(print, other) : null
-      return basis && SURE_PURCHASE_BASES.has(basis) ? [{ twin: row, basis }] : []
+      return basis && bases.has(basis) ? [{ twin: row, basis }] : []
     })
-  if (candidates.length === 0) return null
+  if (candidates.length === 0) return []
 
   // A booked half of the item's own mail is the pair's (sameMailTwin): added to its booking, never removed as a copy.
   const arrivals = await readArrivalIds(supabase, companyId, [item.id, ...candidates.map((c) => c.twin.id)])
@@ -169,10 +183,7 @@ export async function bookedTwinOf(
   const twins = candidates.filter(
     (c) => !(arrivals.get(c.twin.id) ?? []).some((arrival) => own.has(arrival)) || sameMailTwin(item, c.twin, c.basis),
   )
-  // The strongest proof, then the oldest booking.
-  const rank = { number: 0, subject: 1, time: 2, date: 3 } as const
-  twins.sort((a, b) => rank[a.basis] - rank[b.basis])
-  return twins[0] ?? null
+  return twins.sort((a, b) => PURCHASE_BASIS_RANK[a.basis] - PURCHASE_BASIS_RANK[b.basis])
 }
 
 /**
@@ -193,7 +204,7 @@ export async function removeCopyOfBookedPurchase(
     const item = withDocumentHold(data as unknown as ItemRow & DocumentHoldRow) as ItemRow
     if (item.routed_to_arkiv_at || itemStage(item) !== 'needs_action' || !item.user_id) return null
 
-    const found = await bookedTwinOf(supabase, companyId, item)
+    const [found] = await bookedTwinsOf(supabase, companyId, item, SURE_PURCHASE_BASES)
     if (!found) return null
 
     const ctx = { supabase, companyId, userId: item.user_id, log: defaultLog }

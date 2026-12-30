@@ -15,6 +15,7 @@ import { invoiceOcrReference } from '@/lib/invoices/ocr-reference'
 import { unitCodeOf } from '@/lib/invoices/unit-codes'
 import { buyerPeppolParticipant, CUSTOMER_PEPPOL_ID_MESSAGES, peppolSenderParticipant } from '@/lib/invoices/peppol-identifiers'
 import { isPeppolInvoiceLine } from '@/lib/invoices/peppol-lines'
+import { downloadFileName } from '@/lib/documents/upload-types'
 import { toSingleLine } from '@/lib/utils'
 import { normalizeDeliveryAddress } from '@/lib/invoices/delivery-address'
 import { equalOre, ORE_TOLERANCE, roundOre } from '@/lib/money'
@@ -768,20 +769,24 @@ function sellersItemIdentification(company: CompanySettings, item: InvoiceItem):
 }
 
 /**
- * One cac:AdditionalDocumentReference per file (BG-24): BT-122 the file name,
+ * One cac:AdditionalDocumentReference per file (BG-24): BT-122 the name the
+ * file leaves under (downloadFileName),
  * BT-125 the content base64-embedded with its mimeCode and filename. No
  * DocumentTypeCode: in BIS Billing 3 that code marks an invoiced object
  * (BT-18), not an attachment.
  */
 function renderAttachments(attachments: PeppolAttachmentFile[]): string[] {
-  return attachments.flatMap((file) => [
-    '  <cac:AdditionalDocumentReference>',
-    `    <cbc:ID>${escapeXml(toSingleLine(file.filename))}</cbc:ID>`,
-    '    <cac:Attachment>',
-    `      <cbc:EmbeddedDocumentBinaryObject mimeCode="${escapeXml(file.contentType)}" filename="${escapeXml(toSingleLine(file.filename))}">${file.content.toString('base64')}</cbc:EmbeddedDocumentBinaryObject>`,
-    '    </cac:Attachment>',
-    '  </cac:AdditionalDocumentReference>',
-  ])
+  return attachments.flatMap((file) => {
+    const name = escapeXml(toSingleLine(downloadFileName(file.filename, file.contentType)))
+    return [
+      '  <cac:AdditionalDocumentReference>',
+      `    <cbc:ID>${name}</cbc:ID>`,
+      '    <cac:Attachment>',
+      `      <cbc:EmbeddedDocumentBinaryObject mimeCode="${escapeXml(file.contentType)}" filename="${name}">${file.content.toString('base64')}</cbc:EmbeddedDocumentBinaryObject>`,
+      '    </cac:Attachment>',
+      '  </cac:AdditionalDocumentReference>',
+    ]
+  })
 }
 
 function renderInvoiceXml(input: PeppolInvoiceInput, prepared: PreparedInvoice): string {

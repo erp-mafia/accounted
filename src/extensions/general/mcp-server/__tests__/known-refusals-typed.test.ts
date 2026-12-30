@@ -165,15 +165,15 @@ describe('gnubok_create_supplier_invoice_from_inbox', () => {
 })
 
 describe('gnubok_create_document_upload and gnubok_upload_document', () => {
-  const PNG = Buffer.from('89504e470d0a1a0a', 'hex').toString('base64')
+  const STATEMENT = Buffer.from('datum;belopp\n2026-10-01;100\n').toString('base64')
   const reserve = (args: Record<string, unknown>) =>
     tool('gnubok_create_document_upload').execute(args, 'company-1', 'user-1', createQueuedMockSupabase().supabase as never)
   const upload = (args: Record<string, unknown>) =>
-    tool('gnubok_upload_document').execute({ file_content_base64: PNG, ...args }, 'company-1', 'user-1', createQueuedMockSupabase().supabase as never)
+    tool('gnubok_upload_document').execute({ file_content_base64: STATEMENT, ...args }, 'company-1', 'user-1', createQueuedMockSupabase().supabase as never)
 
   it.each([
     ['a CSV bank statement', () => upload({ file_name: 'kontoutdrag.csv', mime_type: 'text/csv' }), 'Unsupported file type: text/csv. Allowed: PDF, JPEG, PNG, HEIC, WebP'],
-    ['an Excel file by extension', () => reserve({ file_name: 'kontoutdrag.xls' }), 'Cannot infer MIME type from extension: .xls. Allowed: PDF, JPEG, PNG, HEIC, WebP'],
+    ['an Excel file by extension', () => reserve({ file_name: 'kontoutdrag.xls' }), 'Unsupported file type: application/vnd.ms-excel. Allowed: PDF, JPEG, PNG, HEIC, WebP'],
     ['a text file', () => reserve({ file_name: 'anteckning.txt', mime_type: 'text/plain' }), 'Unsupported file type: text/plain. Allowed: PDF, JPEG, PNG, HEIC, WebP'],
   ])('%s: DOC_UPLOAD_UNSUPPORTED_TYPE, with where a bank file goes', async (_label, call, message) => {
     const error = await refusal(call())

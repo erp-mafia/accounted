@@ -477,6 +477,58 @@ describe('PATCH /api/invoices/[id]', () => {
     })
   })
 
+  describe('a lower ROT than the lines give', () => {
+    const ROT_ITEM = { description: 'Takarbete', quantity: 10, unit: 'tim', unit_price: 1000, vat_rate: 25, deduction_type: 'rot', labor_hours: 10, work_type: 'BYGG' }
+    const BODY = { ...VALID_BODY, items: [ROT_ITEM], deduction_personnummer: '199001012385', deduction_housing_designation: 'Exempelby 1:1' }
+
+    /** Saves over a draft whose one ROT line of 10 000 kr carries 1 200 kr. */
+    async function save(sent: object, stated: number | null = 1200) {
+      enqueue({
+        data: { id: 'inv-1', status: 'draft', customer_id: VALID_BODY.customer_id, invoice_number: null, journal_entry_id: null, is_self_billed: false, deduction_total: 1200 },
+        error: null,
+      })
+      enqueue({ data: makeCustomer({ id: 'customer-1', customer_type: 'individual' }), error: null })
+      enqueue({ data: { deduction_buyers: null }, error: null }) // withDeductionBuyers
+      enqueue({ data: { deduction_own_amount: stated }, error: null }) // fetchOwnDeduction
+      enqueue({ data: { vat_registered: true }, error: null })
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // update
+      enqueue({ data: [], error: null }) // snapshot, delete and insert of the lines
+      enqueue({ data: [], error: null })
+      enqueue({ data: null, error: null })
+      enqueue({ data: makeInvoice({ id: 'inv-1', status: 'draft' }), error: null })
+      const { status, body } = await parseJsonResponse(await patch('inv-1', { ...BODY, ...sent }))
+      return { status, body, stored: findCall('invoices', 'update')?.[0] as Record<string, unknown> | undefined }
+    }
+
+    it('is kept by a save that does not mention it', async () => {
+      const { status, stored } = await save({})
+      expect(status).toBe(200)
+      expect(stored).toMatchObject({ deduction_total: 1200, deduction_own_amount: 1200, total: 12500, remaining_amount: 11300 })
+    })
+
+    // Saved under an older rule: less than today's lines give, and nobody chose it.
+    it('is not read into a draft that only stores less than its lines give', async () => {
+      const { stored } = await save({}, null)
+      expect(stored).toMatchObject({ deduction_total: 3750 })
+      expect(stored).not.toHaveProperty('deduction_own_amount')
+    })
+
+    it('is replaced by the one sent, and null is the full deduction', async () => {
+      expect((await save({ deduction_amount: 900 })).stored).toMatchObject({ deduction_total: 900, deduction_own_amount: 900 })
+      reset()
+      expect((await save({ deduction_amount: null })).stored).toMatchObject({ deduction_total: 3750, deduction_own_amount: null })
+    })
+
+    it('returns 400 above what the lines give, and for öre, with nothing written', async () => {
+      const high = await save({ deduction_amount: 3751 })
+      expect(high.status).toBe(400)
+      expect(JSON.stringify(high.body)).toContain('INVOICE_CREATE_ROT_RUT_VALIDATION')
+      expect(high.stored).toBeUndefined()
+      const { status } = await parseJsonResponse(await patch('inv-1', { ...BODY, deduction_amount: 100.5 }))
+      expect(status).toBe(400)
+    })
+  })
+
   it('returns 409 when the draft is sent/finalized concurrently (0-row update)', async () => {
     enqueue({
       data: { id: 'inv-1', status: 'draft', invoice_number: null, journal_entry_id: null, is_self_billed: false },

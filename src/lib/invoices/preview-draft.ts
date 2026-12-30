@@ -45,6 +45,7 @@ import {
   planPartialCredit,
   readCreditedOreRounding,
   readEarlierCreditNotes,
+  readPaidInvoiceOreRounding,
   unfinishedPartialCredit,
   type EarlierCreditNote,
 } from '@/lib/invoices/partial-credit'
@@ -331,7 +332,7 @@ async function buildCreditNotePreview(params: {
   const nowIso = new Date().toISOString()
   // The credit page sends its reason as the note.
   const reason = optionalTrimmed(input.notes)
-  let fields = buildCreditNoteFields(original, { originalReference, reason, today: params.today })
+  let fields: ReturnType<typeof buildCreditNoteFields> & { credited_ore_rounding?: number } = buildCreditNoteFields(original, { originalReference, reason, today: params.today })
   let invoiceNumber = creditNoteNumber(originalReference)
   let creditRows = [...(original.items ?? [])]
     .sort((a, b) => a.sort_order - b.sort_order)
@@ -392,6 +393,15 @@ async function buildCreditNotePreview(params: {
     fields = partialCreditNoteFields(original, plan, { originalReference, reason, today: params.today, oreRounding })
     invoiceNumber = unfinished?.invoice_number ?? partialCreditNoteNumber(originalReference, earlier.length + 1)
     creditRows = partialCreditNoteItems('preview', plan).sort((a, b) => a.sort_order - b.sort_order)
+  } else {
+    // All of a paid invoice says what it takes back of its öresavrundning,
+    // as the draft is written (createCreditNoteDraft).
+    try {
+      const oreRounding = await readPaidInvoiceOreRounding(supabase, companyId, original)
+      if (oreRounding !== null) fields = { ...fields, credited_ore_rounding: oreRounding }
+    } catch {
+      return { ok: false, code: 'UNKNOWN_ERROR' }
+    }
   }
   const items = creditRows.map((row, index) => ({
     ...row,
@@ -412,7 +422,6 @@ async function buildCreditNotePreview(params: {
     paid_at: null,
     paid_amount: null,
     qr_mode: null,
-    ore_rounding: partialLines ? false : null,
     payment_link_url: null,
     valid_until: null,
     created_at: nowIso,
@@ -529,7 +538,7 @@ async function buildDraftPreview(params: {
                 vat_rate: zeroVat ? 0 : (item.vat_rate ?? vatRules.rate),
               },
         ),
-        { currency },
+        { currency, ownAmount: input.deduction_amount },
       )
     : []
 

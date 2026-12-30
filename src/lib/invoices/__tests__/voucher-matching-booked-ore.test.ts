@@ -14,7 +14,7 @@ import { makeInvoice, createQueuedMockSupabase } from '@/tests/helpers'
 
 // The refund of a kreditfaktura's own credit is read in its own module, tested
 // in credit-note-voucher-use.test.ts; no voucher here is a credit note's.
-vi.mock('@/lib/invoices/credit-note-voucher-use', () => ({ creditNoteRefundUses: vi.fn(async () => new Map()) }))
+vi.mock('@/lib/invoices/credit-note-voucher-use', () => ({ creditNoteVoucherUses: vi.fn(async () => new Map()) }))
 
 // invoice_settlement_side and document_carried_sek are rpc calls: each takes
 // a queue slot like a table read.

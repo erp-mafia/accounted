@@ -1,6 +1,6 @@
-import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { isLedgerCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { formatAmount } from '@/lib/utils'
-import { roundOre, truncateToWholeKronor } from '@/lib/money'
+import { multiplyDivideOre, roundOre, truncateToWholeKronor } from '@/lib/money'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import type { ArticleType, DeductionType } from '@/types'
 
@@ -551,10 +551,52 @@ export function gronTeknikClaimCeiling(percent: number, priceInclVat: number): n
  *
  * Other currencies keep the per-line öre amounts: their claim converts each
  * line to SEK first and is rounded at the payout.
+ *
+ * `ownAmount` is a lower ROT or RUT than the lines give (ownDeductionIssue),
+ * spread over them in proportion. One that cannot be used changes nothing
+ * here: a door that saves refuses it first, and a preview of a half-typed
+ * amount shows the full deduction.
  */
 export function computeLineDeductions(
   items: readonly ItemForDeduction[],
-  options: { currency: string | null | undefined },
+  options: DeductionOptions,
+): number[] {
+  const full = fullLineDeductions(items, options)
+  const own = options.ownAmount ?? null
+  return own === null || ownDeductionIssue(items, { ...options, ownAmount: own }) !== null
+    ? full
+    : spreadOverLines(own, full)
+}
+
+/** What decides an invoice's deduction besides its lines. */
+export interface DeductionOptions {
+  currency: string | null | undefined
+  /** The invoice's own ROT or RUT amount; null or absent is the full share. */
+  ownAmount?: number | null
+}
+
+/**
+ * `total` over the lines in proportion to what each would carry, in whole öre
+ * that add up to it. Rounding the running sum keeps every line at or below
+ * its own full amount, since `total` is at most their sum.
+ */
+function spreadOverLines(total: number, full: readonly number[]): number[] {
+  const all = roundOre(full.reduce((sum, amount) => sum + amount, 0))
+  let seen = 0
+  let given = 0
+  return full.map((amount) => {
+    seen = roundOre(seen + amount)
+    const upTo = multiplyDivideOre(total, seen, all)
+    const part = roundOre(upTo - given)
+    given = upTo
+    return part
+  })
+}
+
+/** Each line at its kind's full rate: computeLineDeductions without an own amount. */
+function fullLineDeductions(
+  items: readonly ItemForDeduction[],
+  options: Pick<DeductionOptions, 'currency'>,
 ): number[] {
   const amounts = items.map((item) => computeDeduction(item))
   if ((options.currency ?? 'SEK') !== 'SEK') return amounts
@@ -616,9 +658,58 @@ export function computeLineDeductions(
  */
 export function computeInvoiceDeductionTotal(
   items: readonly ItemForDeduction[],
-  options: { currency: string | null | undefined },
+  options: DeductionOptions,
 ): number {
   return roundOre(computeLineDeductions(items, options).reduce((total, amount) => total + amount, 0))
+}
+
+/**
+ * Why an invoice's own ROT or RUT amount cannot be used, or null when it can.
+ *
+ * What the lines give is a ceiling. The seller is paid what it asks for (lag
+ * 2009:194, 9 § 5: "det belopp som utföraren begär som utbetalning"), at most
+ * as much as the buyer paid for RUT and three sevenths of it for ROT (7 §:
+ * 50 and 30 percent of the price), and the buyer's skattereduktion is what
+ * was paid out (IL 67 kap. 19 § 1). A buyer with little of the year's ceiling
+ * left can therefore get a lower amount and pay the rest. Whole kronor, since
+ * the begäran drops the öre (5 §).
+ *
+ * One amount says nothing about how to divide it between ROT and RUT, so the
+ * invoice carries one of them. Grön teknik has a claim per installation type
+ * and takes no own amount.
+ */
+export function ownDeductionIssue(
+  items: readonly ItemForDeduction[],
+  options: { currency: string | null | undefined; ownAmount: number },
+): OwnDeductionIssue | null {
+  const [kind, ...others] = deductionKindsOf(items)
+  if (!kind) return { code: 'noLines' }
+  if (kind === 'gron_teknik' || others.length > 0) return { code: 'kind' }
+  if (!isLedgerCurrency(options.currency)) return { code: 'currency' }
+  if (!Number.isInteger(options.ownAmount) || options.ownAmount < 1) return { code: 'wholeKronor' }
+  const max = roundOre(fullLineDeductions(items, options).reduce((total, amount) => total + amount, 0))
+  return options.ownAmount > max ? { code: 'tooHigh', max } : null
+}
+
+export type OwnDeductionIssue =
+  | { code: 'noLines' | 'kind' | 'currency' | 'wholeKronor' }
+  /** `max` is the full deduction the lines give, in whole kronor. */
+  | { code: 'tooHigh'; max: number }
+
+/** ownDeductionIssue in words, in Swedish like the other claim errors. */
+export function ownDeductionError(issue: OwnDeductionIssue): string {
+  switch (issue.code) {
+    case 'noLines':
+      return 'Ett eget avdragsbelopp kan bara anges på en faktura som har rader med ROT eller RUT.'
+    case 'kind':
+      return 'Ett eget avdragsbelopp kan bara anges när alla rader med skattereduktion är ROT, eller alla är RUT.'
+    case 'currency':
+      return 'Ett eget avdragsbelopp kan bara anges på en faktura i svenska kronor.'
+    case 'wholeKronor':
+      return 'Ange avdragsbeloppet i hela kronor, minst 1 kr.'
+    case 'tooHigh':
+      return `Avdraget kan vara högst ${issue.max.toLocaleString('sv-SE')} kr med de här raderna. Ange ett lägre belopp, eller ta bort beloppet för att dra av så mycket som raderna ger.`
+  }
 }
 
 /**

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
@@ -10,6 +10,7 @@ import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -17,10 +18,11 @@ import { ruleCategoryAccount, ruleDirection, ruleOrigin, ruleSettlementAccount, 
 import { canChooseOwn, ruleWay, ruleWays, type RuleWay } from '@/lib/rules/way'
 import type { RuleMatch } from '@/lib/rules/service'
 import type { RuleTrackRecord } from '@/lib/rules/track-record'
-import type { AutopilotEarned } from '@/lib/rules/autopilot-gate'
+import { amountLimitOf, type AutopilotAmountLimit, type AutopilotEarned } from '@/lib/rules/autopilot-gate'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { useViewerLock } from '@/components/ui/viewer-lock'
+import { AmountLimitSelect } from './AmountLimitSelect'
 import { LetRuleBookDialog } from './LetRuleBookDialog'
 import { PauseRuleDialog } from './PauseRuleDialog'
 import { RuleTestRunDifferences, RuleTestRunValue, useRuleTestRun } from './RuleTestRun'
@@ -53,7 +55,8 @@ async function fetchRule(url: string): Promise<Payload> {
  * by, with a test run over the last 12 months on request. Booking on its own
  * is there to choose once the rule has earned it (lib/rules/autopilot-gate.ts)
  * and only for an owner or admin, after a confirmation that says what it will
- * do. The top bar pauses the rule, which asks why, or resumes it; a paused
+ * do; a rule that does it says how far an amount may differ before it waits
+ * for a person. The top bar pauses the rule, which asks why, or resumes it; a paused
  * rule says since when and why where the choice stood.
  */
 export default function RuleDetail({ id }: { id: string }) {
@@ -68,6 +71,8 @@ export default function RuleDetail({ id }: { id: string }) {
   const { canWrite } = useCanWrite()
   const { lockedTitle } = useViewerLock()
   const testRun = useRuleTestRun(id)
+  const limitLabelId = useId()
+  const [limitFailure, setLimitFailure] = useState<string | null>(null)
 
   async function resume() {
     setBusy(true)
@@ -84,6 +89,30 @@ export default function RuleDetail({ id }: { id: string }) {
       }
       toast({ title: t('toast_resumed') })
       await mutate()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function chooseLimit(limit: AutopilotAmountLimit) {
+    setBusy(true)
+    setLimitFailure(null)
+    try {
+      const res = await fetch(`/api/rules/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ auto_amount_limit: limit }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok || body.error) {
+        setLimitFailure(getErrorMessage(body, { statusCode: res.status }))
+        return
+      }
+      toast({ title: t('toast_way_changed') })
+      await mutate()
+    } catch {
+      // No answer from the server: said beside the choice, which still shows the limit that stands.
+      setLimitFailure(t('toast_failed'))
     } finally {
       setBusy(false)
     }
@@ -143,6 +172,7 @@ export default function RuleDetail({ id }: { id: string }) {
     canManage,
     evidence,
   })
+  const way = ruleWay(rule, directBooking)
   const vatKey = rule.vat_treatment ? vatLabelKey(rule.vat_treatment) : null
 
   return (
@@ -199,13 +229,30 @@ export default function RuleDetail({ id }: { id: string }) {
               {rule.paused_reason && <span data-ph-mask>: {rule.paused_reason}</span>}
             </AttnLine>
           ) : (
-            <RuleWayChoice
-              way={ruleWay(rule, directBooking)}
-              options={options}
-              disabled={!canWrite || busy}
-              lockedTitle={lockedTitle}
-              onChoose={(way) => void chooseWay(rule, way)}
-            />
+            <div className="space-y-4">
+              <RuleWayChoice
+                way={way}
+                options={options}
+                disabled={!canWrite || busy}
+                lockedTitle={lockedTitle}
+                onChoose={(way) => void chooseWay(rule, way)}
+              />
+              {way === 'own' && (
+                <div className="flex flex-col gap-x-3 gap-y-1.5 text-[13px] sm:flex-row sm:flex-wrap sm:items-center" title={lockedTitle}>
+                  <span id={limitLabelId} className="shrink-0 text-muted-foreground">
+                    {t('limit_label')}
+                  </span>
+                  <AmountLimitSelect
+                    value={amountLimitOf(rule)}
+                    onChange={(limit) => void chooseLimit(limit)}
+                    labelledBy={limitLabelId}
+                    disabled={!canWrite || busy}
+                    widest={canManage ? undefined : amountLimitOf(rule)}
+                  />
+                  {limitFailure && <RowFailure className="basis-full">{limitFailure}</RowFailure>}
+                </div>
+              )}
+            </div>
           )}
 
           <section>

@@ -318,7 +318,7 @@ function bookRefusal(
         entityType: 'journal_entry',
         entityId: result.journalEntryId,
       })
-      return { ok: false, code: 'MILEAGE_STAMP_FAILED', details: { journal_entry_id: result.journalEntryId } }
+      return { ok: false, code: 'MILEAGE_STAMP_FAILED', details: { journal_entry_id: result.journalEntryId, voucher: result.voucher } }
   }
 }
 

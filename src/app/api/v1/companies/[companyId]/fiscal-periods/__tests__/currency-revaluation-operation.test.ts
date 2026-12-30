@@ -36,6 +36,7 @@ vi.mock('@/lib/api/v1/operations', async (importOriginal) => ({
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { completeOperation, failOperation, startOperation } from '@/lib/api/v1/operations'
 import { ClosingRateUnavailableError, executeCurrencyRevaluation } from '@/lib/bookkeeping/currency-revaluation'
+import { RevaluationDayNotOverError } from '@/lib/bookkeeping/errors'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createRowsMockSupabase } from '@/tests/helpers'
 import { POST } from '../[id]/currency-revaluation/route'
@@ -88,6 +89,22 @@ describe('POST /fiscal-periods/:id/currency-revaluation', () => {
         code: 'FX_CLOSING_RATE_UNAVAILABLE',
         message: getErrorEntry('FX_CLOSING_RATE_UNAVAILABLE')!.message_en,
         details: { missingRates },
+      },
+    })
+    expect(completeOperation).not.toHaveBeenCalled()
+  })
+
+  it('fails it with FX_REVALUATION_DAY_NOT_OVER and names the first day it can be run', async () => {
+    vi.mocked(executeCurrencyRevaluation).mockRejectedValue(new RevaluationDayNotOverError('2026-12-31', '2027-01-01'))
+
+    expect((await revalue()).status).toBe(202)
+
+    expect(vi.mocked(failOperation).mock.calls[0]?.[1]).toEqual({
+      id: OPERATION_ID,
+      error: {
+        code: 'FX_REVALUATION_DAY_NOT_OVER',
+        message: expect.stringContaining('from 2027-01-01'),
+        details: { closing_date: '2026-12-31', first_day: '2027-01-01' },
       },
     })
     expect(completeOperation).not.toHaveBeenCalled()

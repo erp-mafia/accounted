@@ -76,6 +76,24 @@ describe('oreBesideAmount: the only payment on its verifikat', () => {
   })
 })
 
+describe('oreBesideAmount: a refund of a credit note', () => {
+  it.each<[string, number, Row[], number]>([
+    ['1 000 kr for a credit of 999,75 kr', -999.75, [['1510', 1000], ['1930', -1000]], -0.25],
+    ['700,07 kr for 699,82 kr, the last part of an invoice asked for as 1 000 kr', -699.82, [['1510', 700.07], ['1930', -700.07]], -0.25],
+    ['the exact 999,75 kr', -999.75, [['1510', 999.75], ['1930', -999.75]], 0],
+    ['1 000 kr for 1 000,40 kr', -1000.4, [['1510', 1000], ['1930', -1000]], 0.4],
+    ['a part of 400 kr', -400, [['1510', 400], ['1930', -400]], 0],
+    ['the rest after it, with the öre', -599.75, [['1510', 600], ['1930', -600]], -0.25],
+    ['700 kr where 1510 held 700,07 kr', -699.82, [['1510', 700.07], ['1930', -700], ['3740', -0.07]], -0.18],
+    ['a fee drawn with it', -999.75, [['1510', 1000], ['6570', 5], ['1930', -1005]], -0.25],
+    ['998 kr for 1 000 kr, the 2 kr kept on 3740', -1000, [['1510', 1000], ['1930', -998], ['3740', -2]], 2],
+    ['998 kr where 1510 held 1 000 kr for 999,75 kr', -999.75, [['1510', 1000], ['1930', -998], ['3740', -2]], 1.75],
+    ['more paid back on the verifikat than the credit note', -999.75, [['1510', 1500], ['1930', -1500]], 0],
+  ])('says what left the bank: %s', (_name, amount, rows, ore) => {
+    expect(oreBesideAmount(amount, [amount], linesOf(rows))).toBe(ore)
+  })
+})
+
 describe('oreBesideAmount: several payments on one verifikat', () => {
   it.each<[string, number[], Row[], number[]]>([
     ['1510 held whole kronor', [687.5, 1000.4], [['1930', 1688], ['1510', -688], ['1510', -1000]], [0.5, -0.4]],

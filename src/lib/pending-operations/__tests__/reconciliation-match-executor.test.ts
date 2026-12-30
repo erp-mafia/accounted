@@ -199,6 +199,25 @@ describe('commitPendingOperation: reconciliation_match with a bank 1:N pair (#15
     ])
   })
 
+  it('stays open when nothing was linked only because the database did not answer', async () => {
+    const pair = { external_ids: [T1], journal_entry_ids: [E1] }
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // back to pending
+    matchMock.mockResolvedValue({
+      dry_run: false,
+      considered: 1,
+      applied: [],
+      settled: [],
+      skipped: [{ pair, code: 'TRANSIENT_ERROR', message: 'Kunde inte koppla skattekonto-transaktionen.' }],
+    })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', makePendingOp({}))
+
+    expect(result).toMatchObject({ code: 'TRANSIENT_ERROR', operation_status: 'pending' })
+    expect(findCalls('pending_operations', 'update').at(-1)).toEqual([{ status: 'pending' }])
+  })
+
   it('an approval that linked some of its pairs says none of the database\'s words of the others', async () => {
     const pair = { external_ids: [T1], journal_entry_ids: [E1] }
     const native = 'unexpected data beyond EOF in block 4 of relation base/16384/16402'

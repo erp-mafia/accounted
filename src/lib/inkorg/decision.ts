@@ -56,6 +56,15 @@
  *     the verifikat, the purchase is booked. Taking the copy out of the Inkorg
  *     is the first answer and open_booked_entry the second; nothing is removed
  *     by itself, and the verifikat editor stays reachable under them.
+ *   - a posted verifikat looks like it books this purchase already, by hand or
+ *     by a connected card service (./purchase-on-entry.ts, read with the item's
+ *     detail). attach_to_entry puts the document on that verifikat
+ *     (POST /api/documents/:id/link), open_booked_entry shows it first, and
+ *     other_purchase says it is another purchase: the item then asks its usual
+ *     question, and nothing is stored. Adding it leads only when the amount
+ *     agrees; otherwise, and when the verifikat holds an underlag already (the
+ *     document here may be a copy), looking at the verifikat comes first.
+ *     Taking the document out never leads: the likeness can be wrong;
  *   - attach_to_payment: an invoice or a receipt whose bank row is booked already,
  *     without underlag (./booked-payment.ts): matched to that row
  *     (POST /items/:id/match-transaction with the fit check), which completes
@@ -121,6 +130,7 @@ import { roundOre } from '@/lib/money'
 import { isUnderlagDivergent, itemStage, removalCanBePutBack } from '@/lib/documents/inbox-item-state'
 import { doorOf, itemHeadline, type InkorgItem, type ReadingRetry, type UnderlagStatus } from './items'
 import type { SameFileOnEntry } from './same-file'
+import type { PurchaseOnEntry, PurchaseOnEntryBasis } from './purchase-on-entry'
 import type { SamePurchaseBasis } from '@/lib/documents/same-purchase-reading'
 import { linksToItsDocument, nothingToBook, readsAsNoBusinessDocument } from '@/lib/intake/nothing-to-book'
 import { skatteverketLetter, type SkattekontoPayment } from './skatteverket-letter'
@@ -157,6 +167,8 @@ export type DecisionAction =
   | 'open_skattekonto'
   | 'attach_to_payment'
   | 'pick_payment'
+  | 'attach_to_entry'
+  | 'other_purchase'
 
 export type DecisionQuestion =
   | 'already_paid'
@@ -174,6 +186,7 @@ export type DecisionQuestion =
   | 'supplier_invoice_done'
   | 'already_booked_with'
   | 'same_file_booked'
+  | 'purchase_on_entry'
   | 'same_invoice_handled'
   | 'same_purchase_booked'
   | 'same_purchase_open'
@@ -209,6 +222,8 @@ export type DecisionEvidence =
       kind: 'same_purchase'
       basis: SamePurchaseBasis
       booked: boolean
+      /** The verifikat it is booked on, when known (A12). */
+      voucher: string | null
     }
   | {
       /** Read, and nothing on it to book: no amount anywhere (none, or 0), no due date, no OCR and no account to pay to. */
@@ -244,6 +259,20 @@ export type DecisionEvidence =
       kind: 'same_file_on'
       voucher: string
       journalEntryId: string
+    }
+  | {
+      /**
+       * This posted verifikat looks like it books the purchase already (./purchase-on-entry.ts), what tied them, and
+       * the verifikat's own text to judge by. place: the document can be added to it (add), its period is locked
+       * (locked), a reversed or cancelled verifikat keeps the document (held), or it has an underlag already (copy).
+       */
+      kind: 'on_entry'
+      voucher: string
+      journalEntryId: string
+      date: string
+      basis: PurchaseOnEntryBasis
+      text: string
+      place: 'add' | 'locked' | 'held' | 'copy'
     }
   | {
       /** The bank row that paid it is booked already, on this verifikat, without underlag (./booked-payment.ts). */
@@ -425,6 +454,39 @@ function paymentBookedDecision(paid: BookedPaymentRowShown): FocusDecision {
 }
 
 /**
+ * A posted verifikat looks like it books the purchase already
+ * (./purchase-on-entry.ts). A proposal, so "another purchase" is always one of
+ * the answers, and taking the document out only a quiet one: when the likeness
+ * is wrong, the purchase would be left unbooked.
+ */
+function purchaseOnEntryDecision(found: PurchaseOnEntry): FocusDecision {
+  const place = found.has_underlag ? 'copy' : found.attach === 'ok' ? 'add' : found.attach
+  const answers = (): Pick<FocusDecision, 'actions' | 'quietActions'> => {
+    if (place !== 'add') {
+      return { actions: ['open_booked_entry', 'other_purchase'], quietActions: found.attach === 'ok' ? ['attach_to_entry', 'not_underlag'] : ['not_underlag'] }
+    }
+    const actions: DecisionAction[] = found.amount_agrees
+      ? ['attach_to_entry', 'open_booked_entry', 'other_purchase']
+      : ['open_booked_entry', 'attach_to_entry', 'other_purchase']
+    return { actions, quietActions: ['not_underlag'] }
+  }
+  return {
+    question: 'purchase_on_entry',
+    evidence: {
+      kind: 'on_entry',
+      voucher: found.voucher,
+      journalEntryId: found.journal_entry_id,
+      date: found.date,
+      basis: found.basis,
+      text: found.text,
+      place,
+    },
+    ...answers(),
+    editorEscape: true,
+  }
+}
+
+/**
  * A purchase paid with one of the company's own cards (./card-payment.ts):
  * the company's account paid it, so the question is which bank row, never
  * who paid.
@@ -598,6 +660,7 @@ const PURCHASE_QUESTIONS: ReadonlySet<DecisionQuestion> = new Set<DecisionQuesti
   'credit_note',
   'book_purchase',
   'payment_booked',
+  'purchase_on_entry',
   'which_payment',
   'company_card',
   'underlag_off_entry',
@@ -648,6 +711,8 @@ function focusDecisionOf(
     today?: string
     /** The posted verifikat the same file sits on already (./same-file.ts), from the item's detail read. */
     sameFileOnEntry?: SameFileOnEntry | null
+    /** The posted verifikat the purchase looks booked on already (./purchase-on-entry.ts), from the item's detail read. */
+    purchaseOnEntry?: PurchaseOnEntry | null
     /** The company's cards and other accounts no bank feed brings rows in for (./payment-accounts.ts). */
     paymentAccounts?: readonly InkorgPaymentAccount[]
   } = {},
@@ -827,10 +892,10 @@ function focusDecisionOf(
   // the purchase. Taking the copy out is the one answer; the editor stays
   // reachable for the rare second purchase at the same price on the same day.
   if (item.same_purchase) {
-    const { basis, booked } = item.same_purchase
+    const { basis, booked, voucher } = item.same_purchase
     return {
       question: booked ? 'same_purchase_booked' : 'same_purchase_open',
-      evidence: { kind: 'same_purchase', basis, booked },
+      evidence: { kind: 'same_purchase', basis, booked, voucher: voucher ?? null },
       actions: ['not_underlag'],
       quietActions: [],
       editorEscape: true,
@@ -866,6 +931,17 @@ function focusDecisionOf(
   // check proposes (an open one) comes first.
   if (!context.bankMatch && item.booked_payment && !item.pairing) {
     return paymentBookedDecision(item.booked_payment)
+  }
+
+  // A verifikat with no tie to the Inkorg looks like it books the purchase
+  // already (./purchase-on-entry.ts). With the document's own number and
+  // amount on it, it comes before a bank row that looks like the payment:
+  // registering or booking against that row would book the purchase twice.
+  // With less, an open bank row says more: that purchase is not booked yet.
+  const onEntry = context.purchaseOnEntry
+  const paymentFound = !!context.bankMatch || (!!item.card_payment && item.card_payment.kind !== 'none')
+  if (onEntry && (!paymentFound || (onEntry.basis === 'number' && onEntry.amount_agrees))) {
+    return purchaseOnEntryDecision(onEntry)
   }
 
   // Waiting for the first decision.

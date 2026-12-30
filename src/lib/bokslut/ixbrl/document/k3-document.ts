@@ -35,7 +35,7 @@ import { getEntryPoint } from '../taxonomy/entry-points'
 import { getConcept, getRegistry, type TaxonomyRegistry } from '../taxonomy/registry'
 import type { IxbrlArsredovisningInput, K3CashFlowInput, K3EquityInput } from '../types'
 import { cashFlowRowPrinted, K3_CASH_FLOW_RESULT_LINES, k3ConceptAmounts } from '../k3-adapters'
-import { flowFact, renderEquityTable, signedSek } from './equity-table'
+import { equityOpeningContext, flowFact, renderEquityTable, signedSek } from './equity-table'
 import { FactWriter } from './ix'
 import { assembleXhtml, fmtRange, registerContexts, type Ctx, type GeneratedIxbrl } from './layout'
 import { divideTable, paginate, printBlock, textBlocks, type PrintBlock, type PrintPage } from './print-model'
@@ -83,7 +83,7 @@ function renderEquity(
     registry,
     equity,
     equity.posts,
-    { period: ctx.period0, opening: ctx.balans1, closing: ctx.balans0 },
+    { period: ctx.period0, opening: equityOpeningContext(writer, input, equity), closing: ctx.balans0 },
     warnings,
   )
   // The user's comment under the year's table, as the K3 example

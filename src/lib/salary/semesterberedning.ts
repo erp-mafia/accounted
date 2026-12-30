@@ -80,6 +80,8 @@ import {
   type VacationLiabilityChangeAccount,
 } from './account-mapping'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { categoryForTemplateGroup } from '@/lib/posting/categories'
@@ -797,19 +799,20 @@ export async function commitVacationYearClose(
           .update({ adjustment_entry_id: entry.id })
           .eq('id', closureId)
         if (linkError) {
-          // The verifikat IS posted; only the closure link failed. Surface
-          // it with the entry id so nobody re-posts the adjustment manually.
-          return {
-            ok: false,
-            code: 'VACATION_CLOSE_ADJUSTMENT_FAILED',
-            details: {
-              closure_id: closureId,
-              adjustment_entry_id: entry.id,
-              message: `Justeringsverifikatet är bokfört men kunde inte kopplas till semesterårsavslutet: ${linkError.message}`,
-            },
-          }
+          // The verifikat IS posted; only the closure link failed. Thrown with
+          // the verifikat it names, so nobody books the adjustment again.
+          throw new BookkeepingDatabaseError(
+            'link_vacation_year_closure',
+            linkError.message,
+            linkError.code,
+            entry.id,
+            entry.voucher_number ? formatVoucher(entry) : undefined,
+          )
         }
       } catch (err) {
+        // Posted all the same: never the answer below, which asks for the
+        // adjustment to be booked by hand.
+        if (err instanceof BookkeepingDatabaseError && err.postedEntryId) throw err
         // The days roll committed; the adjustment did not. Surface loudly:
         // the closure row (sans adjustment_entry_id) shows exactly what is
         // missing, and the entry can be posted manually from the report.

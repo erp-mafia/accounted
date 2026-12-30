@@ -55,6 +55,15 @@ describe('GET /api/bookkeeping/accounts/bas-catalog', () => {
     expect(typeof it.description).toBe('string')
   })
 
+  it('gives an account the words for what is booked on it', async () => {
+    mockAuth.mockResolvedValue({ data: { user: { id: 'user-1' } } })
+    const { data } = await (await GET(mkReq(), mkParams())).json()
+    const words = (number: string) =>
+      data.find((a: { account_number: string }) => a.account_number === number).search_words
+    expect(words('7690')).toContainEqual({ word: 'julklapp till anställda', place: 0 })
+    expect(words('1930')).toBeUndefined()
+  })
+
   it('sets a client cache header (static reference data)', async () => {
     mockAuth.mockResolvedValue({ data: { user: { id: 'user-1' } } })
     const res = await GET(mkReq(), mkParams())

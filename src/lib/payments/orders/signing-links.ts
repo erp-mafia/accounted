@@ -608,7 +608,7 @@ export interface SigningLinkPageOrder {
   reference_type: 'ocr' | 'message'
   reference: string
   status: PaymentOrderStatus
-  /** Why the salary or the supplier invoice looks paid already, while the link can be signed and the bank has not accepted the payment (paymentsLookingPaid). Absent when nothing speaks for it. */
+  /** Why the salary, the supplier invoice or the tax looks paid already, while the link can be signed and the bank has not accepted the payment (paymentsLookingPaid). Absent when nothing speaks for it. */
   looks_paid?: ShownPaidSign[]
 }
 

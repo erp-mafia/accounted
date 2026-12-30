@@ -5,6 +5,7 @@ import {
   isSwedishUserMessage,
   looksLikeUserFacingSwedish,
 } from '../get-error-message'
+import { getErrorMessageAfter } from '../get-error-message-after'
 import { getErrorEntry, listErrorCodes, SI_CREATE_INVALID_INPUT_REASONS } from '../structured-errors'
 import { errorResponse, errorResponseFromCode, getStructuredError } from '../get-structured-error'
 import {
@@ -14,6 +15,7 @@ import {
   CannotReverseStornoError,
   JournalEntryNotBalancedError,
   TargetPeriodClosedError,
+  bookkeepingErrorResponse,
 } from '@/lib/bookkeeping/errors'
 import { OPEN_BANKING_FAILURE_TEXTS } from '@/lib/bank-feed/failure-text'
 
@@ -248,6 +250,72 @@ describe('getErrorMessage: a verifikat that is posted and not linked', () => {
   it('leaves a sentence that names it already, and one without a number, as they are', () => {
     expect(getErrorMessage(body('Verifikation A7 är bokförd.', { voucher: 'A7' }), { locale: 'sv' })).toBe('Verifikation A7 är bokförd.')
     expect(getErrorMessage(body(entry.message_sv, {}), { locale: 'sv' })).toBe(entry.message_sv)
+  })
+})
+
+describe('getErrorMessage: a voucher to confirm, where no dialog shows its warnings', () => {
+  const refusal = (warnings: unknown) => ({ error: { code: 'VOUCHER_NEEDS_CONFIRMATION', message: 'generell', message_en: 'generic', details: { warnings } } })
+  const booked = { code: 'INVOICE_ALREADY_BOOKED', message_sv: 'Fakturanummer 1042 är redan bokfört på verifikat A123.', message_en: 'Invoice number 1042 is already booked on voucher A123.', details: {} }
+
+  it('says what the warnings say, in the reader\'s language', () => {
+    expect(getErrorMessage(refusal([booked]))).toBe(booked.message_sv)
+    expect(getErrorMessage(refusal([booked]), { locale: 'en' })).toBe(booked.message_en)
+  })
+
+  it('keeps the general sentence when the refusal names none', () => {
+    const general = getErrorEntry('VOUCHER_NEEDS_CONFIRMATION')!
+    expect(getErrorMessage(refusal([]))).toBe(general.message_sv)
+    expect(getErrorMessage(refusal(undefined), { locale: 'en' })).toBe(general.message_en)
+  })
+})
+
+describe('getErrorMessage: a verifikat posted before something after it failed', () => {
+  const entry = getErrorEntry('VOUCHER_POSTED_THEN_FAILED')!
+
+  it("names it in the registry's sentence, never in the engine's English", async () => {
+    const error = new BookkeepingDatabaseError('post_reversal_entry', 'fetch failed', undefined, 'je-1', 'A7')
+    const body = await bookkeepingErrorResponse(error)!.json()
+
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(`${entry.message_sv} Verifikationen är A7.`)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(`${entry.message_en} The voucher is A7.`)
+  })
+
+  it('names it when the error itself is given', () => {
+    const error = new BookkeepingDatabaseError('post_reversal_entry', 'fetch failed', undefined, 'je-1', 'A7')
+
+    expect(getErrorMessage(error, { locale: 'sv' })).toBe(`${entry.message_sv} Verifikationen är A7.`)
+    expect(getErrorMessage(error, { locale: 'en' })).toBe(`${entry.message_en} The voucher is A7.`)
+  })
+
+  // The browser has the registry's sentences only a moment after the page.
+  it('is answered with the sentence itself, for a page that does not have the registry yet', async () => {
+    const error = new BookkeepingDatabaseError('post_reversal_entry', 'fetch failed', undefined, 'je-1', 'A7')
+    const body = await bookkeepingErrorResponse(error)!.json()
+
+    expect(body.error).toMatchObject({ message: entry.message_sv, message_en: entry.message_en })
+  })
+
+  it('names both when a rättelse left its storno and the corrected one', async () => {
+    const body = await bookkeepingErrorResponse(new BookkeepingDatabaseError('post_corrected_entry', 'x', undefined, 'je-1', 'A13, A14'))!.json()
+
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(`${entry.message_sv} Verifikationerna är A13, A14.`)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(`${entry.message_en} The vouchers are A13, A14.`)
+  })
+
+  it("comes without the page's lead, which says that nothing was saved", async () => {
+    const posted = await bookkeepingErrorResponse(new BookkeepingDatabaseError('post_corrected_entry', 'x', undefined, 'je-1', 'A7'))!.json()
+    const refused = await bookkeepingErrorResponse(new BookkeepingDatabaseError('post_corrected_entry', 'x'))!.json()
+
+    expect(getErrorMessageAfter('Kunde inte spara', posted)).toBe(`${entry.message_sv} Verifikationen är A7.`)
+    expect(getErrorMessageAfter('Kunde inte spara', refused)).toBe(`Kunde inte spara: ${getErrorMessage(refused)}`)
+  })
+
+  it('says it without a number when none is known', async () => {
+    const error = new BookkeepingDatabaseError('post_reversal_entry', 'fetch failed', undefined, 'je-1')
+    const body = await bookkeepingErrorResponse(error)!.json()
+
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(entry.message_sv)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(entry.message_en)
   })
 })
 

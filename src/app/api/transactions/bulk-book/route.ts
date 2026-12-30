@@ -4,7 +4,9 @@ import { validateBody } from '@/lib/api/validate'
 import { DashboardBulkBookSchema } from '@/lib/api/schemas'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { sessionFailureResponse } from '@/lib/operations/session'
+import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
 import { bulkBookTransactions } from '@/lib/transactions/bulk-book'
+import { bulkBookLines } from '@/lib/transactions/bulk-book-lines'
 import { filedPeriodBulkBookWarning } from '@/lib/transactions/filed-vat-bulk-book'
 import { confirmVoucherWarnings, recordVoucherWarningsAcknowledged } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { bulkBookDatedAheadWarning } from '@/lib/transactions/dated-ahead-booking'
@@ -26,9 +28,11 @@ import { personbilVatBulkBookWarning } from '@/lib/transactions/personbil-vat-bo
  * BULK_BOOK_VAT_PERIOD_FILED with the warning in details.warnings, until the
  * same request comes back with confirm_filed_vat_period
  * (lib/transactions/filed-vat-bulk-book.ts). A new samlingsverifikat dated
- * after today (lib/transactions/dated-ahead-booking.ts), and one that deducts
+ * after today (lib/transactions/dated-ahead-booking.ts), one that deducts
  * more than half the moms on leasing or hiring a personbil
- * (lib/transactions/personbil-vat-booking.ts), are asked about as a typed
+ * (lib/transactions/personbil-vat-booking.ts), and one of rows whose underlag
+ * is booked already from another copy of it
+ * (lib/operations/booked-invoice-warning.ts), are asked about as a typed
  * verifikat is: 409 VOUCHER_NEEDS_CONFIRMATION with the warnings in
  * details.warnings, until the same request names their codes in
  * acknowledged_warnings. A booking made past any of them is recorded on the
@@ -54,12 +58,15 @@ export const POST = withRouteContext(
       return errorResponseFromCode('BULK_BOOK_VAT_PERIOD_FILED', log, { requestId, details: { warnings: [filedVat] } })
     }
 
-    // The rows' one date after today, and lines that deduct too much of a
-    // personbil's moms: asked on every send like the warning above.
-    const voucherGuard = confirmVoucherWarnings(
-      await Promise.all([bulkBookDatedAheadWarning(opCtx, body), personbilVatBulkBookWarning(opCtx, body)]),
-      acknowledgedWarnings,
-    )
+    // The rows' one date after today, lines that deduct too much of a
+    // personbil's moms, and an underlag booked already: asked on every send
+    // like the warning above.
+    const [datedAhead, personbil, bookedInvoice] = await Promise.all([
+      bulkBookDatedAheadWarning(opCtx, body),
+      personbilVatBulkBookWarning(opCtx, body),
+      bookedInvoiceWarnings(supabase, companyId!, { transactionIds: body.tx_ids, lines: () => bulkBookLines(opCtx, body) }, log),
+    ])
+    const voucherGuard = confirmVoucherWarnings([datedAhead, personbil, ...bookedInvoice], acknowledgedWarnings)
     if (!voucherGuard.ok) {
       return errorResponseFromCode(voucherGuard.code, log, { requestId, details: voucherGuard.details })
     }

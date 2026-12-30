@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateQuery } from '@/lib/api/validate'
+import { getCompanyRole } from '@/lib/auth/require-write'
 import { loadReminderOverview, loadReminderSummary } from '@/lib/reminders/overview'
 import { createServiceClient } from '@/lib/supabase/server'
 
@@ -21,16 +22,14 @@ const QuerySchema = z.object({
  * only the switches and the count the invoice list's offer needs: no pick
  * list, so a visit to the list costs a handful of queries.
  */
-export const GET = withRouteContext('reminders.overview', async (request, { companyId, log }) => {
+export const GET = withRouteContext('reminders.overview', async (request, { supabase, user, companyId, role, log }) => {
   const query = validateQuery(request, QuerySchema, { log, operation: 'reminders.overview' })
   if (!query.success) return query.response
   // Service role, filtered by the active company the wrapper resolved: the
   // facts span tables a member reads only in part (delivery evidence, cases).
   const db = createServiceClient()
   const now = new Date()
-  const data =
-    query.data.view === 'summary'
-      ? await loadReminderSummary(db, companyId, { now })
-      : await loadReminderOverview(db, companyId, { now })
-  return NextResponse.json({ data })
+  if (query.data.view === 'summary') return NextResponse.json({ data: await loadReminderSummary(db, companyId, { now }) })
+  const resolved = await getCompanyRole(supabase, user.id, { companyId, role })
+  return NextResponse.json({ data: await loadReminderOverview(db, companyId, { now, role: resolved.ok ? resolved.role : null }) })
 })

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react'
 import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import {
   Dialog,
   DialogContent,
@@ -36,7 +36,7 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessageAfter } from '@/lib/errors/get-error-message-after'
 import { SpinnerIcon } from '@/components/icons'
 import { formatAmount, formatDate } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -69,6 +69,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
   const { toast } = useToast()
   const t = useTranslations('journal_detail')
   const tCommon = useTranslations('common')
+  const locale = useLocale() === 'en' ? 'en' : 'sv'
   // The full chart (deactivated rows included) comes from the session cache
   // (lib/reference-data); only the static BAS catalogue is loaded per open,
   // and it is module-cached after the first time.
@@ -333,7 +334,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
       onCorrected()
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
-      setDialogFailure(`${t('correction_failed')}: ${getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status })}`)
+      setDialogFailure(getErrorMessageAfter(t('correction_failed'), anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status, locale }))
     } finally {
       setIsSubmitting(false)
     }

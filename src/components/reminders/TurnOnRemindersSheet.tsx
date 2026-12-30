@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
+import { NoMailInvoicesNotice } from '@/components/invoices/NoMailInvoicesNotice'
 import { Button } from '@/components/ui/button'
 import { RowFailure } from '@/components/ui/row-failure'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -346,6 +347,14 @@ function TurnOnRemindersSheetContent({ open, onOpenChange, onChanged }: TurnOnRe
                       {overview.pickableTruncated && <> {t('pick_truncated')}</>}
                     </p>
                     <PickList invoices={pickable} picked={picked} onToggle={togglePick} disabled={!canWrite || busy !== null} />
+                    <NoMailInvoicesNotice
+                      emails={pickable.map((invoice) => ({
+                        id: invoice.invoice_id,
+                        name: [invoice.invoice_number, invoice.customer_name].filter(Boolean).join(' '),
+                        domains: invoice.mail_domains ?? [],
+                        goes: picked.has(invoice.invoice_id),
+                      }))}
+                    />
                   </section>
                 )}
 

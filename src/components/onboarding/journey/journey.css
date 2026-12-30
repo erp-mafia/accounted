@@ -221,7 +221,9 @@
 .jny-pick.is-sel { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); border-color: hsl(var(--primary)); }
 .jny-pick .jny-rec { font-size: 11px; color: hsl(var(--muted-foreground)); display: block; }
 .jny-pick.is-sel .jny-rec { color: hsl(var(--primary-foreground) / 0.7); }
-.jny-qactions { display: flex; gap: 18px; align-items: center; justify-content: center; margin-top: 30px; }
+/* Wraps: three buttons are wider than a phone, and a centred row that does not
+   fit is cut at both edges, where nothing scrolls it back. */
+.jny-qactions { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; justify-content: center; margin-top: 30px; }
 /* Actions in the journey are <Button> (the app primitive). The quiet text
    class below is only for the design sandbox (app/sandbox/journey), which
    still renders it on plain buttons. */

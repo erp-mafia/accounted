@@ -7,6 +7,7 @@ import { getAttachmentRow } from '@/lib/reconciliation/attachments-store'
 import { downloadUnderlag, ReconciliationAttachmentError, removeUnderlag } from '@/lib/reconciliation/attachments'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { fileResponse } from '@/lib/api/file-response'
+import { downloadFileName } from '@/lib/documents/upload-types'
 import { isCompanyFolderObject } from '@/lib/core/documents/storage-key'
 
 const UUID = z.string().uuid()
@@ -38,7 +39,7 @@ export const GET = withRouteContext<{ params: Promise<{ accountKey: string; atta
       return NextResponse.json({ error: 'Kunde inte hämta underlaget. Försök igen om en stund.' }, { status: 500 })
     }
     return fileResponse(blob, {
-      filename: row.file_name,
+      filename: downloadFileName(row.file_name, row.mime_type),
       contentType: row.mime_type,
       disposition: 'inline',
       cacheControl: 'private, no-store',

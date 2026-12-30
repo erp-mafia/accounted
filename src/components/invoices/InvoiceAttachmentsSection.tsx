@@ -12,6 +12,7 @@ import { postDocumentForm } from '@/lib/documents/direct-upload'
 import { prepareDocumentUpload } from '@/lib/documents/shrink-image'
 import { isHostedDeployment } from '@/lib/documents/upload-size'
 import { DOCUMENT_UPLOAD_ACCEPT, isAllowedDocumentFile } from '@/lib/documents/upload-types'
+import { withContentType } from '@/lib/documents/picked-file'
 import {
   MAX_INVOICE_ATTACHMENTS,
   MAX_INVOICE_ATTACHMENTS_TOTAL_BYTES,
@@ -190,8 +191,15 @@ export function InvoiceAttachmentsSection({
       setError(null)
       let count = attached.length + pending.length
       let bytes = usedBytes + pending.reduce((sum, p) => sum + p.file_size_bytes, 0)
+      // Listed before the files are read: the invoice is not sent without them meanwhile.
+      const picked = files.map((file) => ({ file, key: `invoice-attachment-${++pendingCounter}` }))
+      setPending((current) => [
+        ...current,
+        ...picked.map(({ file, key }) => ({ key, file_name: file.name, file_size_bytes: file.size })),
+      ])
+      const read = await Promise.all(picked.map(async ({ file, key }) => ({ file: await withContentType(file), key })))
       const accepted: Array<{ file: File; key: string }> = []
-      for (const file of files) {
+      for (const { file, key } of read) {
         if (!isAllowedDocumentFile(file)) {
           setError(t('unsupported_type', { name: file.name }))
           continue
@@ -217,14 +225,10 @@ export function InvoiceAttachmentsSection({
         }
         count += 1
         bytes += uploadBytes
-        accepted.push({ file, key: `invoice-attachment-${++pendingCounter}` })
+        accepted.push({ file, key })
       }
-      if (accepted.length === 0) return
-
-      setPending((current) => [
-        ...current,
-        ...accepted.map(({ file, key }) => ({ key, file_name: file.name, file_size_bytes: file.size })),
-      ])
+      const refused = picked.filter((p) => !accepted.some((a) => a.key === p.key))
+      setPending((current) => current.filter((p) => !refused.some((r) => r.key === p.key)))
       // One at a time: the order they were picked is the order they are emailed.
       for (const { file, key } of accepted) {
         let failure: string | null

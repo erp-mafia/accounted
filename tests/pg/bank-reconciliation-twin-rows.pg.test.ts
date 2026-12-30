@@ -685,7 +685,7 @@ function previousFunction(name: keyof typeof PREVIOUS): string {
 /**
  * The three reads now and before this migration for one cash account, over
  * each window, with the ledger summaries built and not: the same answers, but
- * for gl.balance_sheet, which 20261229172900 adds to the first.
+ * for gl.balance_sheet, which 20261230071245 adds to the first.
  * Returns how many pairs of answers it compared.
  */
 async function expectReadsUnchanged(b: Books, account: { id: string | null; ledger: string; primary: boolean }) {

@@ -7,6 +7,8 @@ import {
   type ChartAccountLike,
   type SearchableAccount,
 } from '../account-search'
+import { SE_ACCOUNT_SEARCH_WORDS } from '../bas-data/account-search-words'
+import { BAS_REFERENCE } from '../bas-reference'
 
 // Synthetic fixtures: `active` is a minimal chart, `catalog` is the full BAS
 // superset (and includes the active rows, as the real catalog does).
@@ -104,6 +106,95 @@ describe('searchAccounts', () => {
   it('honours the result limit', () => {
     expect(searchAccounts(idx, '', 2)).toHaveLength(2)
     expect(searchAccounts(idx, '6', 2)).toHaveLength(2)
+  })
+})
+
+// What was bought, in everyday words. The real catalogue here: which words are
+// in no BAS text is the point.
+describe('searchAccounts by what was bought', () => {
+  const catalogue: SearchableAccount[] = BAS_REFERENCE.map((a) => ({
+    ...a,
+    search_words: SE_ACCOUNT_SEARCH_WORDS.get(a.account_number),
+  }))
+  // A chart row as the company has it: no words, and no description.
+  const chartOf = (...rows: [string, string][]): SearchableAccount[] =>
+    rows.map(([account_number, account_name]) => ({ account_number, account_name, account_class: Number(account_number[0]), description: null }))
+  const bas = buildAccountIndex({ active: [], catalog: catalogue })
+  const found = (query: string, index = bas) =>
+    searchAccounts(index, query).map((i) => [i.account_number, i.matchedWord] as const)
+
+  it('finds the accounts for friskvård, a julklapp and a påminnelse, which no BAS name or description says', () => {
+    expect(found('friskvård')).toEqual([['7699', 'friskvård till anställda'], ['7690', 'friskvård till anställda']])
+    for (const query of ['påminnelse', 'påminnelseavgift']) expect(found(query)).toEqual([['6991', 'påminnelseavgift från leverantör']])
+    expect(numbers(searchAccounts(bas, 'julklapp')).sort()).toEqual(['5960', '6072', '7690', '7699'])
+  })
+
+  it('says who a gift is for, since the account depends on it', () => {
+    const words = new Map(found('julklapp'))
+    expect(words.get('7690')).toBe('julklapp till anställda')
+    expect(words.get('6072')).toBe('julklapp till kund')
+    expect(found('julklapp till personalen').map(([n]) => n)).toEqual(['7690', '7699'])
+  })
+
+  it('never suggests the deductible 6071 for a julklapp to a customer, not even when the chart has it', () => {
+    const index = buildAccountIndex({ active: chartOf(['6071', 'Representation, avdragsgill']), catalog: catalogue })
+    for (const query of ['julklapp', 'julklapp till kund', 'julklappar', 'julgåva']) {
+      expect(found(query, index).map(([n]) => n)).not.toContain('6071')
+    }
+    expect(found('julklapp till kund', index).map(([n]) => n)).toEqual(['6072', '5960'])
+    // A gift at a customer's jubilee can be deductible.
+    expect(found('present till kund', index).map(([n]) => n)).toEqual(['6071', '6072', '5960'])
+  })
+
+  it('says whose course it is: 7610 is for staff, the owner of an enskild firma books on 6991', () => {
+    const words = new Map(found('kurs'))
+    expect(words.get('7610')).toBe('kurs för anställda')
+    expect(words.get('6991')).toBe('kurs för ägaren i enskild firma')
+  })
+
+  it('lists a meal on the accounts that are not deductible, and a medlemsavgift on 6982 alone', () => {
+    const suggested = (query: string) => found(query).filter(([, word]) => word).map(([n]) => n)
+    expect(suggested('kundlunch')).toEqual(['6072'])
+    expect(suggested('lunch')).toEqual(['6072', '7632'])
+    expect(suggested('medlemsavgift')).toEqual(['6982'])
+  })
+
+  it("lists the company's own account that says the word first, then the suggestions, then the accidental hits", () => {
+    const index = buildAccountIndex({ active: chartOf(['1930', 'Företagskonto'], ['5811', 'Tågresor'], ['5810', 'Biljetter']), catalog: catalogue })
+    // "tåg" is inside "företag".
+    expect(found('tåg', index).slice(0, 3)).toEqual([['5811', undefined], ['5810', 'tåg'], ['1930', undefined]])
+    expect(found('tåg')[0]).toEqual(['5810', 'tåg'])
+  })
+
+  it('leaves the order alone when the query is no such word', () => {
+    const chart = chartOf(['5460', 'Förbrukningsmaterial'])
+    const index = buildAccountIndex({ active: chart, catalog: catalogue })
+    expect(found('material', index)[0]).toEqual(['5460', undefined])
+    // On the way to a word its accounts come last.
+    const partly = searchAccounts(bas, 'bank')
+    const byText = partly.filter((i) => !i.matchedWord)
+    expect(byText.length).toBeGreaterThan(0)
+    expect(partly.slice(0, byText.length)).toEqual(byText)
+  })
+
+  it('matches from the start of a word', () => {
+    expect(numbers(searchAccounts(bas, 'gym'))).toEqual(['7699', '7690'])
+    // "ymkort" is inside gymkort, not the start of a word.
+    expect(searchAccounts(bas, 'ymkort')).toEqual([])
+  })
+
+  it('lists an account in the chart before one to be added', () => {
+    const index = buildAccountIndex({ active: chartOf(['7690', 'Övriga personalkostnader']), catalog: catalogue })
+    expect(found('friskvård', index).map(([n]) => n)).toEqual(['7690', '7699'])
+  })
+
+  it('finds nothing by a word when there is no catalogue', () => {
+    expect(searchAccounts(buildAccountIndex({ active }), 'friskvård')).toEqual([])
+  })
+
+  it('knows every account a word is booked on', () => {
+    const known = new Set(BAS_REFERENCE.map((a) => a.account_number))
+    expect([...SE_ACCOUNT_SEARCH_WORDS.keys()].filter((n) => !known.has(n))).toEqual([])
   })
 })
 

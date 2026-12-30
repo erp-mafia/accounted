@@ -2,7 +2,7 @@
  * A fiscal year without an IB verifikat of its own opens on the closing
  * balance of the year before it, as that year's own reports show it (ÅRL
  * 2 kap. 4 §), through the app's reports on a real PostgREST
- * (migration 20261229172800).
+ * (migration 20261230070916).
  *
  * The books are those of tests/pg/opening-balance-chain.pg.test.ts, where the
  * figures are worked out by hand, and random ones. Here the judge is the year

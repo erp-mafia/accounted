@@ -28,6 +28,7 @@ import { ReadySupplierPaymentsPreview } from './ReadySupplierPaymentsPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { VatRegistrationPreview } from './VatRegistrationPreview'
+import { AnnualReportChangePreview } from './AnnualReportChangePreview'
 import { WorkedDaysPreview, stagedWorkedDays } from './WorkedDaysPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
 import { LooksPaidLines, stagedLooksPaid } from '@/components/payments/LooksPaidLines'
@@ -45,7 +46,7 @@ import { voucherLineViews, type PostingLineLike } from '@/lib/bookkeeping/vouche
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { complianceWarningOf, type ComplianceWarning } from './vocabulary'
 import { formatPreviewNumber } from './preview-facts'
-import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, factValueText, useIsTemplate } from './preview-parts'
+import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, ValueChange, factValueText, useIsTemplate } from './preview-parts'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { proposalFacts, recurringScheduleValue, voucherFacts, withoutAccountsInChart } from './review-model'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
@@ -389,6 +390,8 @@ function InvoicePreview({ data, selfBilled = false }: { data: Record<string, unk
       {selfBilled && typeof data.posts_on_approval === 'boolean' && (
         <p className="text-muted-foreground">
           {t(data.posts_on_approval ? 'preview_self_billed_posts' : 'preview_self_billed_cash')}
+          {isUuid(data.document_id) &&
+            ` ${t(data.posts_on_approval ? 'preview_self_billed_document_posts' : 'preview_self_billed_document_cash')}`}
         </p>
       )}
       <div className={cn(!template && 'border-t-hairline pt-2')}>
@@ -687,12 +690,15 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
   const currency = (data.currency as string) || 'SEK'
   const changes = (data.changes && typeof data.changes === 'object' ? (data.changes as Record<string, unknown>) : {})
   const headerEntries = Object.entries(changes).filter(
-    ([key, value]) => key !== 'items' && key !== 'default_dimensions' && value !== undefined,
+    // The deduction shows below as the amount the invoice gets.
+    ([key, value]) => key !== 'items' && key !== 'default_dimensions' && key !== 'deduction_amount' && value !== undefined,
   )
   const hasDimensionChange = 'default_dimensions' in changes
   const dimensionBag = changes.default_dimensions as Record<string, string> | undefined
   const newItems = isPreviewInvoiceLines(data.items) ? data.items : null
   const currentItems = isPreviewInvoiceLines(data.current_items) ? data.current_items : null
+  const showsTotals = newItems !== null && typeof data.total === 'number'
+  const showsDeduction = typeof data.deduction_total === 'number'
 
   return (
     <div className="space-y-3 text-sm">
@@ -732,11 +738,18 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
         </div>
       )}
       <DeductionBuyerFacts data={data} />
-      {newItems && typeof data.total === 'number' && (
+      {(showsTotals || showsDeduction) && (
         <FactList className={cn(!template && 'border-t-hairline pt-2')}>
-          <Fact label={t('preview_field.subtotal')} numeric alignEnd>{money(data.subtotal, currency)}</Fact>
-          <Fact label={t('preview_field.vat_amount')} numeric alignEnd>{money(data.vat_amount, currency)}</Fact>
-          <Fact label={t('preview_field.total')} numeric alignEnd strong>{money(data.total, currency)}</Fact>
+          {showsTotals && (
+            <>
+              <Fact label={t('preview_field.subtotal')} numeric alignEnd>{money(data.subtotal, currency)}</Fact>
+              <Fact label={t('preview_field.vat_amount')} numeric alignEnd>{money(data.vat_amount, currency)}</Fact>
+              <Fact label={t('preview_field.total')} numeric alignEnd strong>{money(data.total, currency)}</Fact>
+            </>
+          )}
+          {showsDeduction && (
+            <Fact label={t('preview_field.deduction_total')} numeric alignEnd>{money(data.deduction_total, currency)}</Fact>
+          )}
         </FactList>
       )}
     </div>
@@ -1113,18 +1126,6 @@ const COMPACT_TEXT = 160
 
 function isLongText(value: unknown): value is string {
   return typeof value === 'string' && (value.length > LONG_TEXT || value.includes('\n'))
-}
-
-// What an update replaces, struck, then what it becomes: the reading of the
-// rättelse log on a verifikat.
-function ValueChange({ before, after }: { before: ReactNode; after: ReactNode }) {
-  return (
-    <>
-      <del className="text-muted-foreground">{before}</del>
-      {' → '}
-      <ins className="no-underline">{after}</ins>
-    </>
-  )
 }
 
 // Outside the detail panel (the chat card, the confirm dialog) a long list of
@@ -1733,6 +1734,9 @@ export function OperationPreview({
       case 'create_vat_registration':
       case 'update_vat_registration':
         return <VatRegistrationPreview data={op.preview_data} />
+      case 'update_arsredovisning_narrative':
+      case 'update_arsredovisning_compliance':
+        return <AnnualReportChangePreview data={op.preview_data} detail={detail} />
       case 'set_worked_days':
       case 'delete_worked_days':
       case 'decide_worked_hours_report': {

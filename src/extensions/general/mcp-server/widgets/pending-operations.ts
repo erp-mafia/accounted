@@ -438,6 +438,14 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
     return null;
   }
 
+  // A question this view has no answer to (the invoice was booked from another
+  // copy meanwhile) is answered in Accounted, where the proposal waits.
+  function whereToAnswer(result) {
+    return result.error_code === 'VOUCHER_NEEDS_CONFIRMATION' && result.operation_status === 'pending'
+      ? ' Ska den bokf\\u00f6ras \\u00e4nd\\u00e5: godk\\u00e4nn f\\u00f6rslaget i Accounted under ${PROPOSALS_PLACE_SV}.'
+      : '';
+  }
+
   // ── Actions ──
   function approve(idx) {
     const op = operations[idx];
@@ -465,7 +473,7 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
         handled++;
         notifyProgress('Godk\\u00e4nde "' + (op.title || op.operation_type) + '" via widgeten.');
       } else {
-        op._error = err || 'Kunde inte godk\\u00e4nna operationen (status: ' + (result.status || 'ok\\u00e4nd') + ').';
+        op._error = (err || 'Kunde inte godk\\u00e4nna operationen (status: ' + (result.status || 'ok\\u00e4nd') + ').') + whereToAnswer(result);
       }
       render();
     }).catch(function(err) {

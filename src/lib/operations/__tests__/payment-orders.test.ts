@@ -933,20 +933,36 @@ describe('the banking day a staged approval showed', () => {
     return operation.run({ ...ctx, userId: 'person-1' }, params as never, { dryRun: false })
   }
 
-  for (const { tool, operation, order } of TYPES) {
-    it(`${tool}: refuses an approval a banking day after staging, which would pay on another day than shown, before any write`, async () => {
-      const row = orderRow(ORDER_A, { ...order, requested_execution_date: '2026-12-11' })
-      const params = await stageOn(operation, row, THURSDAY)
-      expect(params.expected_orders).toEqual([expect.objectContaining({ requested_execution_date: '2026-12-11', execution_date: '2026-12-11' })])
-      expect(await commitOn(operation, row, params, FRIDAY)).toMatchObject({
-        ok: false,
-        code: 'PAYMENT_ORDERS_CHANGED_SINCE_STAGED',
-        details: { orders: [{ id: ORDER_A, requested_execution_date: '2026-12-11', execution_date: '2026-12-14', staged_execution_date: '2026-12-11' }] },
-      })
-      expect(db.findCalls('payment_orders', 'update')).toEqual([])
-      expect(db.findCalls('payment_order_events', 'insert')).toEqual([])
+  it('a skattekonto payment: refuses an approval a banking day after staging, which may pay after its due date, before any write', async () => {
+    const operation = paymentOrdersAttest
+    const row = orderRow(ORDER_A, { ...skattekonto, requested_execution_date: '2026-12-11' })
+    const params = await stageOn(operation, row, THURSDAY)
+    expect(params.expected_orders).toEqual([expect.objectContaining({ requested_execution_date: '2026-12-11', execution_date: '2026-12-11' })])
+    expect(await commitOn(operation, row, params, FRIDAY)).toMatchObject({
+      ok: false,
+      code: 'PAYMENT_ORDERS_CHANGED_SINCE_STAGED',
+      details: { orders: [{ id: ORDER_A, requested_execution_date: '2026-12-11', execution_date: '2026-12-14', staged_execution_date: '2026-12-11' }] },
     })
+    expect(db.findCalls('payment_orders', 'update')).toEqual([])
+    expect(db.findCalls('payment_order_events', 'insert')).toEqual([])
+  })
 
+  for (const { tool, operation } of TYPES) {
+    it(`${tool}: a payment to a supplier approved a banking day after staging gets the next banking day, and its history says so`, async () => {
+      const row = orderRow(ORDER_A, {
+        ...(operation === paymentOrdersRequestApproval ? { payee_check: 'new', debtor_snapshot: SNAPSHOT } : {}),
+        requested_execution_date: '2026-12-11',
+      })
+      const params = await stageOn(operation, row, THURSDAY)
+      expect(params.expected_orders).toEqual([expect.objectContaining({ execution_date: '2026-12-11' })])
+      expect(await commitOn(operation, row, params, FRIDAY)).toMatchObject({ ok: true, data: { approved_payment_order_ids: [ORDER_A] } })
+      expect(db.findCalls('payment_orders', 'update')).toEqual([[{ requested_execution_date: '2026-12-14' }], [expect.objectContaining({ status: 'approved' })]])
+      const [events] = db.findCall('payment_order_events', 'insert') as [Array<Record<string, unknown>>]
+      expect(events[0]).toMatchObject({ detail: { date_moved_from: '2026-12-11', date_moved_to: '2026-12-14' } })
+    })
+  }
+
+  for (const { tool, operation, order } of TYPES) {
     it(`${tool}: approves on the day it was staged, for the day shown`, async () => {
       const row = orderRow(ORDER_A, { ...order, requested_execution_date: '2026-12-11' })
       const params = await stageOn(operation, row, THURSDAY)

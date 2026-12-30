@@ -32,6 +32,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntriesWithAccountLines, fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
+import { MIN_SHARE_CAPITAL } from '@/lib/bolaget/types'
 import { equalOre, isZeroOre, roundOre, sumOre } from '@/lib/money'
 import {
   K2_BR_LAYOUT,
@@ -194,6 +195,8 @@ export interface EquityYearInput {
   tbRows: ReadonlyArray<Pick<TrialBalanceRow, 'account_number' | 'opening_debit' | 'opening_credit' | 'closing_debit' | 'closing_credit'>>
   /** The year's verifikat that touch equity, the ingående balans verifikat excluded. */
   entries: readonly EquityEntry[]
+  /** The company's first räkenskapsår: it opens on the share capital it was formed with (formationCapital). */
+  firstYear?: boolean
   /**
    * The balance sheet's closing per concept for this year (the mapping). When
    * the mapper presents something the books do not hold (a comparison year
@@ -372,7 +375,8 @@ const OWNER_SETTLEMENT_ACCOUNTS: readonly AccountRange[] = [
 /** Anläggningstillgångar: the counter side of an uppskrivning. */
 const FIXED_ASSET_ACCOUNTS: readonly AccountRange[] = [{ start: '1000', end: '1399' }]
 
-const SHARE_ISSUE_CONCEPTS = new Set(['Aktiekapital', 'EjRegistreratAktiekapital', 'OverkursfondBunden', 'Overkursfond'])
+const UNREGISTERED_CONCEPT = 'EjRegistreratAktiekapital'
+const SHARE_ISSUE_CONCEPTS = new Set(['Aktiekapital', UNREGISTERED_CONCEPT, 'OverkursfondBunden', 'Overkursfond'])
 const MEMBER_CAPITAL_CONCEPTS = new Set(['Medlemsinsatser', 'Forlagsinsatser'])
 
 interface EntryAnalysis {
@@ -778,8 +782,68 @@ function addMovement(target: Partial<Record<EquityMovementKind, number>>, kind: 
 }
 
 /**
+ * The share capital a company was formed with, as a first räkenskapsår's
+ * verifikat book it: what each of them put on the share capital's posts,
+ * which the year opens on. BFN's answer for K2 and K3 ("Hur redovisas
+ * inbetalt aktiekapital vid bolagets bildande i specifikationen av
+ * förändringar i eget kapital?", updated 2025-07-02): the capital is paid in
+ * before the registration, so it is in the öppningsbalansräkning (BFL 4 kap.
+ * 3 §) and "redovisas som Belopp vid årets ingång", never as a nyemission.
+ *
+ * Which verifikat they are: an aktiebolag is registered with at least the
+ * lowest aktiekapital (ABL 1 kap. 5 §), so until the books show that much
+ * the formation is not booked in full. The day they do completes it, however
+ * late and in however many parts; a booking taken back to nothing starts it
+ * over. What comes later is a nyemission. On that day and before:
+ *   - a verifikat with a storno in the year never happened;
+ *   - one the person has classified is what they say, but still counts as capital booked;
+ *   - of one that also holds an aktieägartillskott only the capital is taken;
+ *   - ej registrerat aktiekapital still standing on that day is a pågående
+ *     nyemission (K2 kapitel 4), no part of a formation.
+ */
+function formationCapital(
+  input: EquityYearInput,
+  posts: readonly EquityPostDefinition[],
+  opening: ReadonlyMap<string, number>,
+  overrides: EquityMovementOverrides,
+): Map<string, ConceptAmountsMap> {
+  if (!input.firstYear || [...SHARE_ISSUE_CONCEPTS].some((concept) => !isZeroOre(opening.get(concept) ?? 0))) return new Map()
+  const undone = new Set(input.entries.flatMap((entry) => (entry.reverses_id ? [entry.id, entry.reverses_id] : [])))
+  const booked = input.entries.flatMap((entry) => {
+    const amounts = undone.has(entry.id) ? undefined : analyse(entry, posts)?.byConcept
+    return amounts ? [{ entry, amounts }] : []
+  })
+
+  const addedOn = new Map<string, number>()
+  for (const { entry, amounts } of booked) {
+    addedOn.set(entry.entry_date, roundOre((addedOn.get(entry.entry_date) ?? 0) + (amounts.get('Aktiekapital') ?? 0)))
+  }
+  let formedOn = ''
+  let aktiekapital = 0
+  let complete = false
+  for (const [date, added] of [...addedOn].sort(([a], [b]) => a.localeCompare(b))) {
+    if (added > 0 && !complete) formedOn = date
+    aktiekapital = roundOre(aktiekapital + added)
+    // Three founders' 8 333,33 kr are the lowest aktiekapital too: within a krona.
+    complete = aktiekapital > MIN_SHARE_CAPITAL - 1 || (complete && aktiekapital > 0)
+  }
+
+  const taken = booked.flatMap(({ entry, amounts }): Array<[string, ConceptAmountsMap]> => {
+    if (entry.entry_date > formedOn || entry.recorded_kind || overrides[entry.id]) return []
+    const moved = [...amounts].filter(([, amount]) => !isZeroOre(amount))
+    const capital = moved.filter(([concept]) => SHARE_ISSUE_CONCEPTS.has(concept))
+    // Beside another post only when both were paid in, or both taken back: else it is a transfer between them.
+    const separate = capital.length === moved.length || new Set(moved.map(([, amount]) => Math.sign(amount))).size === 1
+    return capital.length > 0 && separate ? [[entry.id, new Map(capital)]] : []
+  })
+  const pending = sumOre(taken.map(([, amounts]) => amounts.get(UNREGISTERED_CONCEPT) ?? 0))
+  return new Map(isZeroOre(pending) ? taken : taken.filter(([, amounts]) => !amounts.has(UNREGISTERED_CONCEPT)))
+}
+
+/**
  * One year of the specification, pure. Opening and closing per post from the
- * trial balance; movements from the verifikat; whatever the verifikat do not
+ * trial balance, the opening of a first year with the share capital of the
+ * formation; movements from the verifikat; whatever the verifikat do not
  * explain (it should be nothing) lands in 'ovrigt' with a warning.
  * `rowLabels` 'k3' reads the rows K3's eget kapital matrix has of its own
  * (K3_ONLY_KINDS); any other year never shows one, and ignores a user's
@@ -801,6 +865,10 @@ export function computeEquitySpecificationYear(
     opening.set(post.concept, roundOre((opening.get(post.concept) ?? 0) + netCredit({ debit: row.opening_debit, credit: row.opening_credit })))
     booked.set(post.concept, roundOre((booked.get(post.concept) ?? 0) + netCredit({ debit: row.closing_debit, credit: row.closing_credit })))
   }
+  const formation = formationCapital(input, posts, opening, overrides)
+  for (const amounts of formation.values()) {
+    for (const [concept, amount] of amounts) opening.set(concept, roundOre((opening.get(concept) ?? 0) + amount))
+  }
 
   const movements = new Map<string, Partial<Record<EquityMovementKind, number>>>(posts.map((p) => [p.concept, {}]))
   const kindByEntry = new Map<string, EquityMovementKind>()
@@ -809,7 +877,11 @@ export function computeEquitySpecificationYear(
   const userClassified: Array<UnclassifiedEquityEntry & { kind: EquityMovementKind }> = []
   const lossCoverTransfers: LossCoverTransfer[] = []
   // Originals before their storno, so a reversal takes the kind of what it reverses.
-  const ordered = [...input.entries].sort((a, b) =>
+  const isCapital = (account: string) => SHARE_ISSUE_CONCEPTS.has(postOf(account, posts)?.concept ?? '')
+  const ofTheYear = input.entries.map((entry) =>
+    formation.has(entry.id) ? { ...entry, lines: entry.lines.filter((line) => !isCapital(line.account_number)) } : entry,
+  )
+  const ordered = ofTheYear.sort((a, b) =>
     a.reverses_id && !b.reverses_id ? 1 : !a.reverses_id && b.reverses_id ? -1 : a.entry_date.localeCompare(b.entry_date),
   )
   const recordedEntries = new Set(input.entries.flatMap((entry) => (entry.recorded_kind ? [entry.id] : [])))
@@ -1852,6 +1924,8 @@ export interface ReportEquityYear {
   tbRows: EquityYearInput['tbRows']
   /** The year came in as an SIE balance file (balance-file-year.ts). */
   balanceFile?: BalanceFileYearInput
+  /** The company's first räkenskapsår (EquityYearInput.firstYear). */
+  firstYear?: boolean
   /** The year's verifikat as the report reads them beside tbRows (result-before-disposition.ts). As booked when absent. */
   readEntries?: (entries: EquityEntry[]) => EquityEntry[]
 }
@@ -1916,6 +1990,7 @@ export async function loadEquitySpecification(
       return recorded ? { ...entry, recorded_kind: recorded } : entry
     }),
     ...(year.balanceFile ? { balanceFile: year.balanceFile } : {}),
+    ...(year.firstYear ? { firstYear: true } : {}),
   })
   return buildEquitySpecification({
     posts: input.posts,

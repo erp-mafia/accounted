@@ -23,6 +23,7 @@ import {
   fetchResumableDocumentImport,
   finishedDocumentImport,
   parseArcimDocumentResumeMarker,
+  placedUnderlag,
   mergeArcimDocumentImportResults,
   requestArcimDocumentImport,
   resolveArcimDocumentFollowUpProvider,
@@ -966,6 +967,7 @@ describe('the latest run under its connection (crm#1410)', () => {
       kind: 'complete',
       date: '2026-10-22T09:20:11Z',
       present: 2971,
+      invoiceOnly: 0,
       total: 3003,
       unmatched: 27,
       unmatchedFiles: [],
@@ -980,6 +982,21 @@ describe('the latest run under its connection (crm#1410)', () => {
       refusedAnswers: [],
       unreachable: [],
     })
+  })
+
+  // The line said that all 50 were on their verifikat, and the verifikat stood
+  // without a file: the copies had gone on the invoices.
+  it('leaves the invoice copies that are on their invoice only out of the count of verifikat', () => {
+    const copies = { ...run, provider: 'visma', total: 50, scanned: 50, unmatched: 0, locked: 0, lockedPeriods: [] }
+
+    expect(documentImportRunNote({ ...copies, linked: 50, skipped: 0, invoiceOnly: 46 }))
+      .toMatchObject({ present: 4, invoiceOnly: 46, total: 50 })
+    // Fetched again: every copy was found in place, and is where it was.
+    expect(documentImportRunNote({ ...copies, linked: 0, skipped: 50, invoiceOnly: 46 }))
+      .toMatchObject({ present: 4, invoiceOnly: 46, total: 50 })
+    // Copies of an earlier run beyond what this one went through never make it negative.
+    expect(documentImportRunNote({ ...copies, linked: 3, skipped: 0, invoiceOnly: 46 }))
+      .toMatchObject({ present: 0, invoiceOnly: 3 })
   })
 
   it('tells the files a new run can bring from the invoices the provider will not hand out', () => {
@@ -1352,6 +1369,57 @@ describe('a slice answer this tab never got', () => {
 
     expect(importBodies(fetcher)).toHaveLength(2)
     expect(final).toMatchObject({ scanned: 640, linked: 0, skipped: 637, unmatched: 3, total: 640, partial: false, nextCursor: null })
+  })
+
+  // The panel said that all 640 were on their verifikat; the server's run knew
+  // that 600 of them were copies on their invoice only.
+  it('says which copies are on their invoice only after the server finished the run', async () => {
+    const fetcher = server(null, [
+      {
+        kept: rerun({}),
+        answer: result({
+          dryRun: false, scanned: 92, linked: 0, skipped: 92, unmatched: 0, total: 640, partial: true,
+          nextCursor: 'file-092', run: '2026-12-01T18:50:30Z',
+        }),
+      },
+      { kept: rerun({ complete: true, scanned: 640, linked: 548, nextCursor: null, driver: 'server', invoiceOnly: 600 }) },
+    ])
+
+    expect(placedUnderlag(await run(fetcher))).toEqual({ onVerifikat: 40, alreadyThere: 0, invoiceOnly: 600 })
+  })
+
+  it('says so too of the slices the server ran before this tab went on', async () => {
+    const steps = () => [
+      { kept: rerun({}) },
+      {
+        kept: rerun({ complete: true, scanned: 640, linked: 548, nextCursor: null, invoiceOnly: 600 }),
+        answer: result({
+          dryRun: false, scanned: 548, linked: 548, skipped: 0, unmatched: 0, total: 640, run: '2026-12-01T18:50:30Z',
+          customerInvoicePdfs: { scanned: 548, linked: 40, invoiceOnly: 508, skipped: 0, locked: 0, failed: 0, refused: 0 },
+        }),
+      },
+    ]
+
+    expect(placedUnderlag(await run(server(null, steps())))).toEqual({ onVerifikat: 40, alreadyThere: 0, invoiceOnly: 600 })
+
+    // The run cannot be read at the end: the import still ends, on what the tab knows.
+    const [lost, last] = steps()
+    const final = await run(server(null, [lost, { ...last, statusDown: true }]))
+    expect(final).toMatchObject({ scanned: 640, linked: 548, skipped: 92, partial: false })
+  })
+
+  it('keeps the new and the skipped apart in an import this tab saw all of', async () => {
+    const fetcher = server(null, [
+      {
+        kept: rerun({ complete: true, scanned: 640, linked: 548, nextCursor: null, invoiceOnly: 600 }),
+        answer: result({
+          dryRun: false, scanned: 640, linked: 548, skipped: 92, unmatched: 0, total: 640, run: '2026-12-01T18:50:30Z',
+          customerInvoicePdfs: { scanned: 640, linked: 40, invoiceOnly: 508, skipped: 92, locked: 0, failed: 0, refused: 0 },
+        }),
+      },
+    ])
+
+    expect(placedUnderlag(await run(fetcher))).toEqual({ onVerifikat: 40, alreadyThere: 92, invoiceOnly: 508 })
   })
 
   it('never takes a run kept before this import began for its own: the retry starts from the top as before', async () => {

@@ -28,6 +28,7 @@ import type { ShareCapitalReconciliation } from '@/lib/bolaget/reconcile'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { signatureDate } from './signature-pages'
 import { agmDateIssues, parseIsoDate } from './agm-date-checks'
+import { k2PrinciplesMissing } from './note-overrides'
 import { isAuditorRole } from './workflow-schemas'
 import { COMPARISON_YEAR_MISSING_CODE } from './workflow-steps'
 import { holdsMissingMedelantal, MEDELANTAL_UNKNOWN_REASON } from '@/lib/salary/medelantal'
@@ -600,6 +601,18 @@ export function validateAnnualReportCompleteness(
       'notes',
       `Medelantalet anställda går inte att räkna fram: ${MEDELANTAL_UNKNOWN_REASON}.`,
       'Ange antalet under Medelantal anställda, omräknat till heltid.',
+    )
+  }
+
+  // K2 punkt 18.3 a: an own text of note 1 still names the law and the allmänna råd.
+  if (k2PrinciplesMissing(report.noter)) {
+    push(
+      issues,
+      'AR-NOTE-PRINCIPLES-FRAMEWORK',
+      'error',
+      'notes',
+      'Er egen text i noten Redovisnings- och värderingsprinciper säger inte att årsredovisningen följer årsredovisningslagen och BFNAR 2016:10 (K2 punkt 18.3).',
+      'Skriv in årsredovisningslagen och BFNAR 2016:10 i noten, eller återställ den automatiska texten.',
     )
   }
 

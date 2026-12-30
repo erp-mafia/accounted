@@ -16,6 +16,12 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+const bookedInvoiceWarningsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceWarningsMock(...args),
+}))
 // The pair guard (lib/operations/inbox-pair-guard.ts, tested there): here only that the door asks and obeys.
 const refuseWhenPairBookedMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/operations/inbox-pair-guard', () => ({
@@ -24,6 +30,8 @@ vi.mock('@/lib/operations/inbox-pair-guard', () => ({
 
 
 const mockCreateJE = vi.fn()
+// The lines of a booking previewed, not made (categorizeTransaction's dry run).
+const mockBuildLines = vi.fn()
 const mockDetectDup = vi.fn()
 const mockMapping = vi.fn()
 const mockUpsertTemplate = vi.fn()
@@ -54,6 +62,7 @@ vi.mock('@/lib/suggestion-log/record', async (importOriginal) => ({
 
 vi.mock('@/lib/bookkeeping/transaction-entries', () => ({
   createTransactionJournalEntry: (...args: unknown[]) => mockCreateJE(...args),
+  buildTransactionEntryLines: (...args: unknown[]) => mockBuildLines(...args),
 }))
 // The other accounts' rows a booking links (its own reads) are covered in
 // lib/reconciliation, not by this file's queued client.
@@ -117,6 +126,7 @@ function queuedSupabase(results: Array<{ data?: unknown; error?: unknown }>) {
 beforeEach(() => {
   vi.clearAllMocks()
   eventBus.clear()
+  bookedInvoiceWarningsMock.mockResolvedValue([])
   mockDetectDup.mockResolvedValue(null)
   mockMapping.mockReturnValue({
     rule: null,
@@ -1158,6 +1168,74 @@ describe('bulkBookMatchedInboxItems: the filed-momsperiod question', () => {
 
     expect(skipped.map((s) => [s.item_id, s.reason])).toEqual([['i0', 'filed_vat_period']])
     expect(booked.map((b) => b.item_id)).toEqual(['i1'])
+  })
+})
+
+describe('bulkBookMatchedInboxItems: an invoice booked already', () => {
+  const WARNING: VoucherWarning = {
+    code: 'INVOICE_ALREADY_BOOKED',
+    message_sv: 'Fakturanummer 1042 från Exempel AB är redan bokfört på verifikat A123. Är det en kopia ska den inte bokföras igen.',
+    message_en: 'Invoice number 1042 from Exempel AB is already booked on voucher A123. If this is a copy, do not book it again.',
+    details: { journal_entry_id: 'je-123', voucher: 'A123', matched_on: 'number' },
+  }
+  const ITEM = {
+    data: { id: 'i1', matched_transaction_id: 'tx-1', created_journal_entry_id: null, created_supplier_invoice_id: null, extracted_data: null },
+  }
+  // An inbox item and the categorize chain of its booking, as above.
+  const CHAIN = [
+    { data: { id: 'tx-1', date: '2026-09-27', amount: -500, currency: 'SEK', cash_account_id: null, journal_entry_id: null } },
+    { data: [] },
+    { data: { entity_type: 'aktiebolag', fiscal_year_start_month: 1 } },
+    { data: [] },
+    { data: [{ id: 'fp-1' }] },
+    { data: [{ id: 'tx-1' }], error: null },
+    { data: { document_id: null } }, // propagation: tx pin lookup
+    { data: [] }, // propagation: matched inbox items
+  ]
+  const INPUT = { item_ids: ['i1'], category: 'expense_software' as const, vat_treatment: 'standard_25' as const }
+
+  it('holds the underlag back with the verifikat named, and books nothing', async () => {
+    bookedInvoiceWarningsMock.mockResolvedValueOnce([WARNING])
+
+    const { booked, skipped } = await bulkBookMatchedInboxItems(queuedSupabase([ITEM]), 'u1', 'c1', INPUT)
+
+    expect(booked).toEqual([])
+    expect(skipped).toEqual([{ item_id: 'i1', reason: 'invoice_already_booked', detail: WARNING.message_sv, warning: WARNING }])
+    expect(mockCreateJE).not.toHaveBeenCalled()
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'c1',
+      { inboxItemId: 'i1', transactionIds: ['tx-1'], lines: expect.any(Function) },
+      expect.anything(),
+    )
+  })
+
+  it('hands it the lines the booking itself would post', async () => {
+    const posted = [
+      { account_number: '5420', debit_amount: 500, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 500 },
+    ]
+    mockBuildLines.mockReturnValue(posted)
+    let lines: unknown
+    bookedInvoiceWarningsMock.mockImplementationOnce(async (_supabase, _companyId, asked) => {
+      lines = await (asked as { lines: () => Promise<unknown> }).lines()
+      return [WARNING]
+    })
+
+    await bulkBookMatchedInboxItems(queuedSupabase([ITEM, ...CHAIN]), 'u1', 'c1', INPUT)
+
+    expect(lines).toEqual(posted)
+    expect(mockCreateJE).not.toHaveBeenCalled()
+  })
+
+  it('holds it back when the batch is told to pass duplicates too: that is about equal bank rows', async () => {
+    bookedInvoiceWarningsMock.mockResolvedValueOnce([WARNING])
+
+    const { booked, skipped } = await bulkBookMatchedInboxItems(queuedSupabase([ITEM, ...CHAIN]), 'u1', 'c1', { ...INPUT, allow_duplicate: true })
+
+    expect(booked).toEqual([])
+    expect(skipped).toEqual([expect.objectContaining({ item_id: 'i1', reason: 'invoice_already_booked' })])
+    expect(mockCreateJE).not.toHaveBeenCalled()
   })
 })
 

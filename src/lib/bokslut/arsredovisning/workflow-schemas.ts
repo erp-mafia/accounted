@@ -98,7 +98,8 @@ export const narrativeShape = {
     .optional()
     .describe('Årsstämmans datum, YYYY-MM-DD (fills the fastställelseintyg).'),
   // Disclosure fields per ÅRL 5:13-15 § + BFNAR koncernförhållanden. Null
-  // clears the override and the builder falls back to boilerplate ("Inga.").
+  // clears the override: with no register text either, K2 prints no note and
+  // K3 "Inga.".
   // Capped at 1 trillion SEK against overflow in PDF formatting.
   long_term_debt_over_five_years: z
     .number()
@@ -174,7 +175,7 @@ export const narrativeShape = {
     .nullable()
     .optional()
     .describe('The årsstämma\'s alternative decision, required with alternative_decision.'),
-  // K3 note texts replacing the generated ones, keyed by the stable note key
+  // Note texts replacing the generated ones, keyed by the stable note key
   // (note-overrides.ts). The whole object is replaced on save; a null or
   // blank value resets that note to the generated text. Unknown keys are a
   // 400: only text notes are editable, never notes computed from the books.
@@ -182,7 +183,7 @@ export const narrativeShape = {
     .partialRecord(z.enum(EDITABLE_NOTE_KEYS), sanitizedText(NOTE_OVERRIDE_MAX_LENGTH).nullable())
     .optional()
     .transform((value) => (value === undefined ? undefined : normalizeNoteOverrides(value)))
-    .describe('K3 note texts by note key; the whole object is replaced, blank or null resets a note. Read only for a K3 year: a K2 year takes no note of its own and no rewritten note text.'),
+    .describe('Own note texts by note key; the whole object is replaced, blank or null resets a note. A K3 year reads redovisningsprinciper and vasentliga_handelser_efter_balansdagen. A K2 year reads only redovisningsprinciper_k2 (note 1), which must still name årsredovisningslagen and BFNAR 2016:10; it takes no note of its own and no other rewritten note text.'),
   // K3: leave the kassaflödesanalys out. Honoured only when the company is
   // not a större företag (ÅRL 2 kap. 1 §, 1 kap. 3 §), see cash-flow-omission.ts.
   omit_kassaflodesanalys: z.boolean().optional(),

@@ -49,9 +49,12 @@ import type { StoredAccount } from './types'
 import { createServiceClient } from '@/lib/supabase/server'
 import { attachSharedBankSession, readBankConfiguration, saveBankAccountSelection } from '@/lib/cash-accounts/configuration'
 import { physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
-import { CASH_OR_CARD_LEDGER_PATTERN, cardLedgerOfListedAccount, cardRowOfAccount, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { refuseNewCardAtConnect, requireCardDecision } from '@/lib/cash-accounts/card-decision'
+import { CARD_LEDGER_RANGE_TEXT, CASH_OR_CARD_LEDGER_PATTERN, cardLedgerOfListedAccount, cardRowOfAccount, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { ensureChartAccount } from '@/lib/cash-accounts/invoice-payee'
 import { bankAccountLabel, ibanLast4, ledgerSyncedElsewhereMessage } from '@/lib/cash-accounts/selection-refusal'
 import { errorResponse } from '@/lib/errors/get-structured-error'
+import { sessionFailureResponse } from '@/lib/operations/session'
 import { aggregatorOf, ENABLE_BANKING_AGGREGATOR } from '@/lib/bank-sync/aggregator'
 import {
   enableBankingClosedMessage,
@@ -1220,10 +1223,10 @@ export const enableBankingExtension: Extension = {
         // below is necessary but not sufficient: those accounts likely do
         // exist in the chart, but they're the wrong class.
         // A company card's liability account (2480-2489, 2890, 2894, 2896,
-        // 2899) is accepted only for the account that already books there,
-        // checked once the company's rows are read below: a card the bank
-        // connection reads keeps its ledger through a renewal, and only the
-        // ledger change makes an account a card (lib/cash-accounts/ledger-change.ts).
+        // 2899) is accepted for the account that already books there, and from
+        // an owner or admin for an account that becomes a card
+        // (lib/cash-accounts/card-decision.ts). Both are checked once the
+        // company's rows are read below.
         const BAS_ACCOUNT_PATTERN = CASH_OR_CARD_LEDGER_PATTERN
         type AccountMapping = { uid: string; ledger_account?: string | null }
         let mappings: AccountMapping[] = []
@@ -1243,7 +1246,7 @@ export const enableBankingExtension: Extension = {
             }
             if (m.ledger_account != null && (typeof m.ledger_account !== 'string' || !BAS_ACCOUNT_PATTERN.test(m.ledger_account))) {
               return NextResponse.json(
-                { error: 'account_mappings: ledger_account måste vara ett BAS-konto i klass 19 (1900-1999), eller skuldkontot ett företagskort redan bokförs på' },
+                { error: `account_mappings: ledger_account måste vara ett BAS-konto i klass 19 (1900-1999), eller ett skuldkonto för företagskort (${CARD_LEDGER_RANGE_TEXT})` },
                 { status: 400 }
               )
             }
@@ -1349,10 +1352,12 @@ export const enableBankingExtension: Extension = {
 
         // Verify any provided ledger_account values actually exist in the
         // company's chart of accounts. Prevents users from typing arbitrary
-        // numbers via the API and breaking journal entry creation later.
+        // numbers via the API and breaking journal entry creation later. A
+        // card's liability account is one of a fixed few, and is added to the
+        // chart with the account that becomes a card there.
         const requestedLedgerAccounts = mappings
           .map(m => m.ledger_account)
-          .filter((a): a is string => typeof a === 'string')
+          .filter((a): a is string => typeof a === 'string' && !isCardLedgerAccount(a))
         if (requestedLedgerAccounts.length > 0) {
           const { data: chartRows, error: chartReadError } = await supabase
             .from('chart_of_accounts')
@@ -1420,7 +1425,7 @@ export const enableBankingExtension: Extension = {
         // a conflict names the bank account that holds the ledger.
         const { data: companyCashRows, error: cashReadError } = await supabase
           .from('cash_accounts')
-          .select('id, external_uid, bank_connection_id, ledger_account, iban, currency, enabled, name, created_at, bank_connection:bank_connections(bank_name)')
+          .select('id, external_uid, bank_connection_id, ledger_account, iban, currency, enabled, is_primary, invoice_payee, payee_iban, clearing_number, account_number, name, created_at, bank_connection:bank_connections(bank_name)')
           .eq('company_id', companyId)
         if (cashReadError) return errorResponse(cashReadError, log)
         // The client types the many-to-one embed as an array; PostgREST returns
@@ -1433,6 +1438,11 @@ export const enableBankingExtension: Extension = {
           iban: string | null
           currency: string
           enabled: boolean | null
+          is_primary?: boolean | null
+          invoice_payee?: boolean | null
+          payee_iban?: string | null
+          clearing_number?: string | null
+          account_number?: string | null
           name?: string | null
           created_at?: string | null
           bank_connection?: { bank_name: string | null } | null
@@ -1482,14 +1492,26 @@ export const enableBankingExtension: Extension = {
             { status: 400 }
           )
         }
-        // A card's liability account only for the account already on it: the
-        // picker never makes a card (only the ledger change does).
-        const newCardLedger = mappings.find(m => isCardLedgerAccount(m.ledger_account) && cardLedgerOf(m.uid) !== m.ledger_account)
-        if (newCardLedger) {
+        // Another account put on a card's liability account becomes a card:
+        // an owner or admin decides that, by the rule every door shares, and
+        // only for an account that is fetched.
+        const newCards = updatedAccounts.flatMap(account => {
+          const ledger = mappingsByUid.get(account.uid)?.ledger_account
+          return isCardLedgerAccount(ledger) && cardLedgerOf(account.uid) !== ledger ? [{ account, ledger }] : []
+        })
+        const cardNotFetched = newCards.find(({ account }) => !enabledSet.has(account.uid))
+        if (cardNotFetched) {
           return NextResponse.json(
-            { error: `${newCardLedger.ledger_account} är ett skuldkonto för företagskort och kan inte väljas här. Välj ett konto i 1900-1999.` },
+            { error: `${cardNotFetched.ledger} är ett skuldkonto för företagskort och kan bara väljas för ett konto som ska hämtas.` },
             { status: 400 }
           )
+        }
+        if (newCards.length > 0) {
+          let refused = await requireCardDecision({ supabase, companyId, userId: ctx.userId })
+          for (const { account, ledger } of newCards) {
+            refused ??= refuseNewCardAtConnect({ connectionId: connection.id, account, ledger, rows: cashRows })
+          }
+          if (refused) return sessionFailureResponse(refused, log, ctx.requestId)
         }
         // Slots held by OTHER connections' PSD2 accounts - an explicit mapping
         // onto one of those would violate the unique constraint. Manual rows
@@ -1675,6 +1697,12 @@ export const enableBankingExtension: Extension = {
         // refuses the complete save if its configuration snapshot changed.
         let saved: Awaited<ReturnType<typeof saveBankAccountSelection>>
         try {
+          // The save adds 19xx bank accounts to the chart only, so the
+          // liability account of a new card is added first, as when a card is
+          // added by hand. Kept if the save refuses.
+          for (const { account, ledger } of newCards) {
+            await ensureChartAccount(supabase, companyId, ctx.userId, ledger, account.name?.trim() || 'Företagskort')
+          }
           saved = await saveBankAccountSelection(supabase, companyId, ctx.userId, connection.id, snapshot.token,
             updatedAccounts.map(account => {
               const reuse = reuseRowByUid.get(account.uid)

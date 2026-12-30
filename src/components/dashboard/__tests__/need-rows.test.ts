@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { WORKLIST_CATEGORIES, type WorklistCategory } from '@/lib/worklist/types'
-import { countRowSpecs, type CountRowInput } from '../need-rows'
+import { countRowSpecs, needCountBasis, needCountNow, type CountRowInput } from '../need-rows'
 import { NEED_GROUPS } from '../need-model'
 
 const zero = () => Object.fromEntries(WORKLIST_CATEGORIES.map((c) => [c, 0])) as Record<WorklistCategory, number>
@@ -147,5 +147,40 @@ describe('countRowSpecs: which count rows Att göra has', () => {
     for (const c of ['pending_operations', 'collection_batch_ready', 'reminder_batch_ready', 'attested_to_pay', 'payments_to_sign', 'payment_paid_twice', 'return_to_sign', 'overdue_invoice', 'suggestion'] as const) {
       expect(categories.has(c)).toBe(false)
     }
+  })
+})
+
+describe("Hem's count read again without drawing Hem", () => {
+  const read = (counts: Partial<Record<WorklistCategory, number>>, overdue = 0) => ({
+    counts: { ...zero(), ...counts },
+    overdueInvoices: overdue > 0 ? { count: overdue, remaining_sek: 1, oldest_due_date: '2026-12-01', oldest_days_overdue: 1, unconverted_count: 0 } : null,
+  })
+  const basisInput = { inboxHref: '/inkorg', invoiceSetRows: 0, personAttestRows: 0, bookingScreen: false }
+
+  it('follows what was booked, handled and paid since, and keeps what only Hem reads', () => {
+    // 30 bank rows, 9 documents, 2 invoices to pay, one batch of reminders, and 3 rows of Hem's own reads.
+    const seen = read({ book_transaction: 30, inbox_document: 9, attested_to_pay: 2, reminder_batch_ready: 5 })
+    const basis = needCountBasis(45, seen, basisInput)
+    expect(basis.other).toBe(3)
+    expect(needCountNow(basis, seen)).toBe(45)
+    expect(needCountNow(basis, read({ book_transaction: 3, inbox_document: 1, attested_to_pay: 1 }))).toBe(8)
+  })
+
+  it('counts each overdue customer invoice, and a backlog without underlag as one thing, as Hem does', () => {
+    const basis = needCountBasis(0, read({}), basisInput)
+    expect(needCountNow(basis, read({ verifikat_missing_document: 400 }, 4))).toBe(5)
+  })
+
+  it("leaves the person's own attest rows out of the company's, as Hem does", () => {
+    const seen = read({ supplier_invoice_approval: 5 })
+    // Two rows of the person's own, and the three others as one row of three.
+    const basis = needCountBasis(5, seen, { ...basisInput, personAttestRows: 2 })
+    expect(basis.other).toBe(2)
+    expect(needCountNow(basis, seen)).toBe(5)
+  })
+
+  it('is never less than nothing', () => {
+    const basis = needCountBasis(1, read({ book_transaction: 3 }), basisInput)
+    expect(needCountNow(basis, read({}))).toBe(0)
   })
 })

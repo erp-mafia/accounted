@@ -83,6 +83,7 @@ export function buildServerInstructionParts(o: ServerInstructionsOptions): { hea
         ]
       : [
           `• APPROVAL ON THIS CONNECTION: the user connected without Godkänn (pending_operations:approve), so you cannot approve or reject agent proposals; gnubok_approve_pending_operation and gnubok_reject_pending_operation are not available to this key. When you have staged a proposal, tell the user it waits for them in Accounted under ${PROPOSALS_PLACE}, or at /pending, where they approve or reject it. If they want you to approve in chat, they disconnect under Agenter › Koppla en agent (/settings/api) and connect again with Godkänn ticked: permissions cannot be added to an existing connection.`,
+          '• TAKING ONE BACK: when the user says a proposal you staged is wrong, or you see it yourself, withdraw it before you stage the corrected one, so only the right one waits for them: gnubok_stage_tool({tool: "gnubok_withdraw_pending_operation", arguments: {operation_id, reason}}). It leaves their queue at once. Only your own, only while pending.',
         ]),
     '• Year-end: gnubok_year_end_readiness first, then gnubok_run_year_end on the OPEN period. Never gnubok_lock_period or gnubok_close_period before it: run_year_end closes and locks the period itself.',
     '• When a report returns data_status.preliminary = true, say the figures are preliminary.',
@@ -140,7 +141,7 @@ export function buildServerInstructionParts(o: ServerInstructionsOptions): { hea
           'The web-app path (/pending) remains valid for users who prefer to approve there or who want to adjust fields before committing; offer it as an option, never as a substitute for chat approval the user already asked for.',
         ]
       : [
-          '• Reviewing agent proposals: gnubok_list_pending_operations shows the queue (each write tool stages a pending_operation, an agent proposal). A proposal you staged by mistake (a duplicate, a wrong amount) you take back yourself, before staging the corrected one: gnubok_stage_tool({tool: "gnubok_withdraw_pending_operation", arguments: {operation_id, reason}}). Only your own, only while pending.',
+          '• Reviewing agent proposals: gnubok_list_pending_operations shows the queue (each write tool stages a pending_operation, an agent proposal).',
         ]),
     '• Naming a proposal: a staged answer and each row of gnubok_list_pending_operations carry operation_number, the proposal\'s number in its company (counts up, never changes). The user sees it in Accounted as "Förslag 128", so say the number when you talk about a proposal and read it as operation_number when the user names one; tools take operation_id. A proposal decided before numbers were introduced has none.',
     'A tool whose tools/list `_meta.requires_approval` is true stages for approval; `_meta.preflight` (when present) names a read-only check to run first (e.g. gnubok_year_end_readiness before gnubok_run_year_end, gnubok_vat_declaration_validate before _submit). Only some tools accept dry_run / idempotency_key: check the tool schema; do not assume either is universal.',
