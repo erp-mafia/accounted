@@ -2194,7 +2194,7 @@ function globalActionEvent(row: AuditLogEntry): RawBehandlingshistorikEvent | nu
  * `new_state.guard` on a GUARD_BYPASSED row; an unknown guard renders nothing
  * rather than a half-labelled event.
  */
-const GUARD_LABELS: Record<string, { code: string; event: string; check: string }> = {
+const GUARD_LABELS: Record<string, { code: string; event: string; check: string; invoiceLabel?: string }> = {
   supplier_invoice_duplicate_payment: {
     code: 'supplier_invoice.duplicate_payment_guard_bypassed',
     event: 'Dubbelbetalningskontroll förbikopplad',
@@ -2209,6 +2209,7 @@ const GUARD_LABELS: Record<string, { code: string; event: string; check: string 
     code: 'invoice.refund_likely_booked_guard_bypassed',
     event: 'Dubbelbetalningskontroll förbikopplad',
     check: 'återbetalningen kan redan vara bokförd, kreditfaktura',
+    invoiceLabel: 'Kreditfaktura',
   },
   payment_already_recorded: {
     code: 'payment.already_recorded_guard_bypassed',
@@ -2268,7 +2269,7 @@ function guardBypassedEvent(
   const object = entry
     ? voucherLabel(entry.voucher_series, entry.voucher_number)
     : invoiceNumber
-      ? `${state.supplier_invoice_number ? 'Leverantörsfaktura' : 'Kundfaktura'} ${invoiceNumber}`
+      ? `${meta.invoiceLabel ?? (state.supplier_invoice_number ? 'Leverantörsfaktura' : 'Kundfaktura')} ${invoiceNumber}`
       : null
 
   const details: string[] = [

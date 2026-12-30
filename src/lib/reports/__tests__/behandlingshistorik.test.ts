@@ -525,6 +525,10 @@ describe('auditRowToEvent: bypassed guards (issue #2366)', () => {
     expect(ev).toMatchObject({ code: 'invoice.refund_likely_booked_guard_bypassed', object: 'B4' })
     expect(ev.details[0]).toBe('Kontroll: återbetalningen kan redan vara bokförd, kreditfaktura KR-7')
     expect(ev.details[3]).toContain('verifikation A9')
+
+    // The refund's verifikat lies outside the report.
+    const elsewhere = bypassRow({ guard: 'credit_note_refund_likely_booked', supplier_invoice_number: undefined, invoice_number: 'KR-7' })
+    expect(auditRowToEvent(elsewhere, ctxWithEntries([]))!.object).toBe('Kreditfaktura KR-7')
   })
 
   it('names each flagged bank row, and the verifikat an already-booked row carries', () => {
