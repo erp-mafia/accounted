@@ -95,8 +95,10 @@ describe('detectVoucherDuplicates', () => {
 
     const warnings = await detectVoucherDuplicates(db, 'company-1', REPOST)
 
+    // The mock answers every row whatever was asked for: no limit may cut the read short.
+    expect(findCalls('transactions', 'limit')).toEqual([])
     expect(warnings).toMatchObject([{ code: 'BANK_MOVEMENT_ALREADY_BOOKED', details: { transaction_id: 'tx-170', voucher: 'A12' } }])
-    // Every row is asked about, a slice at a time, and the reads stop at the answer.
+    // The rows are asked about a slice at a time, up to the answer.
     const asked = findCalls('bank_row_anchors', 'in') as Array<[string, string[]]>
     expect(asked.flatMap(([, ids]) => ids)).toEqual(rows.slice(0, 200).map((row) => row.id))
   })
@@ -110,6 +112,12 @@ describe('detectVoucherDuplicates', () => {
     for (let slice = 0; slice < 50; slice++) enqueue({ data: [] }) // no anchors
 
     await expect(detectVoucherDuplicates(db, 'company-1', REPOST)).rejects.toThrow('more of one amount than one check reads')
+  })
+
+  it('keeps the warning it has when the bank rows cannot be read', async () => {
+    enqueue({ data: [FIRST_RUN] }) // same-day vouchers
+    enqueue({ error: { message: 'boom' } }) // cash accounts
+    expect((await detectVoucherDuplicates(db, 'company-1', REPOST)).map((w) => w.code)).toEqual(['POSSIBLE_DUPLICATE_VOUCHER'])
   })
 
   it('leaves a bank row alone when no live verifikat anchors it', async () => {

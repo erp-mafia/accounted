@@ -281,15 +281,25 @@ export async function detectVoucherDuplicates(
   input: DuplicateCheckInput,
   options: { excludeJournalEntryId?: string } = {},
 ): Promise<VoucherWarning[]> {
+  // What could not be read. A warning found beside it is still given.
+  const failed: unknown[] = []
+  const keepOthers = (err: unknown): null => {
+    failed.push(err)
+    return null
+  }
   const [sameVoucher, bankRow, partnerTwin] = await Promise.all([
-    findSameVoucher(supabase, companyId, input, options.excludeJournalEntryId),
-    findBookedBankRow(supabase, companyId, input),
+    findSameVoucher(supabase, companyId, input, options.excludeJournalEntryId).catch(keepOthers),
+    findBookedBankRow(supabase, companyId, input).catch(keepOthers),
     // On its own: a failed read here never costs the two checks above.
     findTwinOfPartnerDraft(supabase, companyId, input, options.excludeJournalEntryId).catch((err) => {
       log.warn('partner draft duplicate check failed (continuing)', err as Error)
       return null
     }),
   ])
+  if (failed.length > 0) {
+    if (!sameVoucher && !bankRow && !partnerTwin) throw failed[0]
+    log.warn('one voucher duplicate check failed (the others warned)', failed[0] as Error)
+  }
   // One verifikat is named once: the two other checks say more about it.
   const named = [sameVoucher, bankRow].map((w) => w?.details.journal_entry_id)
   const twin = partnerTwin && !sameVoucher && !named.includes(partnerTwin.details.journal_entry_id) ? partnerTwin : null
