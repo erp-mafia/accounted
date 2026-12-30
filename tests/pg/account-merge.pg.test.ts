@@ -332,10 +332,33 @@ describe('account merge (pg)', () => {
       )
       const teamId = team[0]!.id
       await getPool().query(`INSERT INTO public.team_members (team_id, user_id, role) VALUES ($1, $2, 'owner')`, [teamId, lead])
+      const [open, hidden, added, read] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+      for (const id of [open, hidden, added, read]) {
+        await getPool().query(
+          `INSERT INTO public.companies (id, name, entity_type, created_by, team_id) VALUES ($1, 'Klient AB', 'aktiebolag', $2, $3)`,
+          [id, lead, teamId],
+        )
+        await insertCompanyMember({ companyId: id, userId: lead })
+      }
       await getPool().query(
         `INSERT INTO public.team_members (team_id, user_id, role, all_companies) VALUES ($1, $2, 'admin', false), ($1, $3, 'member', true)`,
         [teamId, admin, member],
       )
+      await asService((c) =>
+        c.query(
+          `SELECT public.set_team_member_companies(id, $3::uuid[]) FROM public.team_members WHERE team_id = $1 AND user_id = $2`,
+          [teamId, admin, [open]],
+        ),
+      )
+      // Added on the client itself, not through the team: the merge keeps it.
+      await getPool().query(
+        `UPDATE public.company_members SET source = 'direct' WHERE company_id = $1 AND user_id = $2`,
+        [added, member],
+      )
+      // The admin only reads this one: the member's team row there is no way to more.
+      await insertCompanyMember({ companyId: read, userId: admin, role: 'viewer' })
+      expect(await membership(hidden, member)).toEqual({ role: 'member', source: 'team' })
+      expect(await membership(read, member)).toEqual({ role: 'member', source: 'team' })
 
       const [into, fromEmail] = survivor === 'the member' ? [member, emails.admin] : [admin, emails.member]
       const token = randomUUID()
@@ -347,6 +370,10 @@ describe('account merge (pg)', () => {
         [teamId, admin, member],
       )
       expect(rows).toEqual([{ user_id: into, role: 'admin', all_companies: false }])
+      expect(await membership(open, into)).toEqual({ role: 'admin', source: 'team' })
+      expect(await membership(hidden, into)).toBeNull()
+      expect(await membership(added, into)).toEqual({ role: 'member', source: 'direct' })
+      expect(await membership(read, into)).toEqual({ role: 'viewer', source: 'direct' })
     },
   )
 

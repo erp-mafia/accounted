@@ -30,7 +30,8 @@
 --   5. accept_company_team_transfer(): the person who asked for the company
 --      reaches it, also when the team sync leaves them out.
 --   6. merge_user_accounts(): two logins of one person in one team keep the
---      limit of the stronger role, so a merge does not lift an admin's limit.
+--      limit of the stronger role and only the clients it reaches, so a merge
+--      does not lift an admin's limit.
 --
 -- No row changes: every owner and admin has all_companies = true today, so
 -- every rule answers as before until an owner limits an admin.
@@ -602,8 +603,8 @@ $$;
 -- 6. Merging two logins does not lift an admin's limit
 -- =============================================================================
 
--- As in 20261223142355; only all_companies in step 2 changes. CREATE OR
--- REPLACE keeps the grants (service role only).
+-- As in 20261223142355; step 0 is new and all_companies in step 2 changes.
+-- CREATE OR REPLACE keeps the grants (service role only).
 CREATE OR REPLACE FUNCTION public.merge_user_accounts(p_token_hash text, p_into uuid)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -644,6 +645,33 @@ BEGIN
   END IF;
 
   v_from := v_req.from_user_id;
+
+  -- 0. A limited admin whose other login is a member of the same team: the
+  --    member's team-sourced rows that give more than the admin has on that
+  --    client go before anything is copied. Kept, step 1 would hand them to
+  --    the admin, or the role sync in step 2 make the member an admin there.
+  --    A membership added directly on a client stays. The team rows are held
+  --    first, so a limit set meanwhile waits for the merge.
+  PERFORM 1 FROM public.team_members WHERE user_id IN (v_from, p_into) ORDER BY id FOR UPDATE;
+
+  DELETE FROM public.company_members cm
+   USING public.companies c, public.team_members weaker, public.team_members stronger
+   WHERE c.id = cm.company_id
+     AND weaker.team_id = c.team_id
+     AND stronger.team_id = c.team_id
+     AND ((weaker.user_id = v_from AND stronger.user_id = p_into)
+       OR (weaker.user_id = p_into AND stronger.user_id = v_from))
+     AND weaker.role = 'member'
+     AND stronger.role = 'admin'
+     AND NOT stronger.all_companies
+     AND cm.user_id = weaker.user_id
+     AND cm.source = 'team'
+     AND NOT EXISTS (
+       SELECT 1 FROM public.company_members reached
+        WHERE reached.company_id = cm.company_id
+          AND reached.user_id = stronger.user_id
+          AND public.account_merge_company_role_rank(reached.role) >= public.account_merge_company_role_rank(cm.role)
+     );
 
   -- 1. Company memberships, copied first: a team membership removed below
   --    takes its team-sourced company rows with it.
