@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { DetailSection, DefRow, DefEmpty } from '@/components/ui/detail-section'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -13,7 +13,7 @@ import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { PageHeader } from '@/components/ui/page-header'
 import { PageMoreItem, PageMoreMenu } from '@/components/ui/page-more-menu'
 import { RecordAction, RecordHeader } from '@/components/ui/record-header'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { TrashIcon } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { formatAmount, formatDate } from '@/lib/utils'
@@ -59,6 +59,7 @@ export default function SupplierDetailPage() {
   const router = useRouter()
   const { toast } = useToast()
   const t = useTranslations('supplier_detail')
+  const errorLocale = useLocale() as ErrorLocale
   const tSuppliers = useTranslations('suppliers')
   const tCommon = useTranslations('common')
   const tParties = useTranslations('parties')
@@ -139,14 +140,14 @@ export default function SupplierDetailPage() {
         setLoadError(
           res.status === 404
             ? { kind: 'not_found' }
-            : { kind: 'failed', description: getErrorMessage(body, { statusCode: res.status, context: 'supplier' }) },
+            : { kind: 'failed', description: getErrorMessage(body, { statusCode: res.status, context: 'supplier', locale: errorLocale }) },
         )
       } else {
         setSupplier(body.data)
         setLoadError(null)
       }
     } catch (err) {
-      setLoadError({ kind: 'failed', description: getErrorMessage(err, { context: 'supplier' }) })
+      setLoadError({ kind: 'failed', description: getErrorMessage(err, { context: 'supplier', locale: errorLocale }) })
     } finally {
       setIsLoading(false)
     }
@@ -187,7 +188,7 @@ export default function SupplierDetailPage() {
       })
       const result = await res.json().catch(() => null)
       if (!res.ok) {
-        setEditFailure(`${t('update_failed_title')}: ${getErrorMessage(result, { context: 'supplier', statusCode: res.status })}`)
+        setEditFailure(`${t('update_failed_title')}: ${getErrorMessage(result, { context: 'supplier', locale: errorLocale, statusCode: res.status })}`)
       } else {
         toast({ title: t('saved_title'), description: t('saved_description') })
         // Every supplier picker reads the cached roster: refresh it now, not
@@ -197,7 +198,7 @@ export default function SupplierDetailPage() {
         setIsEditOpen(false)
       }
     } catch (err) {
-      setEditFailure(`${t('update_failed_title')}: ${getErrorMessage(err, { context: 'supplier' })}`)
+      setEditFailure(`${t('update_failed_title')}: ${getErrorMessage(err, { context: 'supplier', locale: errorLocale })}`)
     } finally {
       setIsSaving(false)
     }
@@ -215,7 +216,7 @@ export default function SupplierDetailPage() {
       async () => {
         const res = await fetch(`/api/suppliers/${params.id}`, { method: 'DELETE' })
         const result = await res.json()
-        if (!res.ok) return `${t('delete_failed_title')}: ${getErrorMessage(result, { context: 'supplier' })}`
+        if (!res.ok) return `${t('delete_failed_title')}: ${getErrorMessage(result, { context: 'supplier', locale: errorLocale })}`
         toast({ title: t('deleted_title'), description: t('deleted_description') })
         void invalidateReferenceData('ref:suppliers')
         router.push('/suppliers')
