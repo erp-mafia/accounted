@@ -1975,6 +1975,22 @@ describe('generateINK2Declaration: uppräkning on återförda periodiseringsfond
     expect(result.warnings.join(' ')).not.toMatch(/4\.6d/)
   })
 
+  it('files nothing on 7673 for a fond moved to another fond account', async () => {
+    // Booked on 2020 by mistake, moved to 2021 this year: nothing on 8819.
+    const moved = [
+      { ...row('2120', 'Periodiseringsfond 2020', 0), opening_credit: 60_000, period_debit: 60_000 },
+      row('2121', 'Periodiseringsfond 2021', -60_000),
+    ]
+    stubTrialBalances([...CLOSED_ROWS, ...moved], [...PRE_CLOSING_ROWS, ...moved])
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.ink2r['7420']).toBe(0)
+    expect(result.ink2s['7673']).toBe(0)
+    expect(sruOf(result).blanketterSru).not.toContain('#UPPGIFT 7673')
+    expect(plain(result.warnings)).toContainEqual(expect.stringContaining('60000 kr har flyttats till ett annat fondkonto'))
+  })
+
   it('leaves 4.6d to the user when the fond year cannot be told, and says so', async () => {
     stubTrialBalances(withReturnedFond(CLOSED_ROWS, false), withReturnedFond(PRE_CLOSING_ROWS, true))
 

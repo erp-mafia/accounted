@@ -109,4 +109,14 @@ describe('bokslutsdispositioner: the booked amount is the previewed amount', () 
     const bases = vi.mocked(calculateBolagsskatt).mock.calls.map(([input]) => input.resultBeforeTax)
     expect(bases[1]).toBe(bases[0])
   })
+
+  it('adds no uppräkning to the tax for a fond moved to another fond account', () => {
+    const moved = stateWith({
+      existingFonder: [
+        { account_number: '2120', cohort_year: 2020, balance: 0, opening_balance: 60_000, must_return_this_year: false },
+        { account_number: '2121', cohort_year: 2021, balance: 60_000, opening_balance: 0, must_return_this_year: false },
+      ],
+    })
+    expect(fondUppraekning(moved).amount).toBe(0)
+  })
 })

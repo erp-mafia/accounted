@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { cohortYearFromAccount } from './periodiseringsfond-cohort'
-import { roundOre, truncateToWholeKronor } from '@/lib/money'
+import { cohortYearFromAccount, fondAccountNames } from './periodiseringsfond-cohort'
+import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
 import { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping } from './account-mappings'
 import { fileInEtjanstInstead } from './filing-path'
@@ -32,6 +32,8 @@ import { fileInEtjanstInstead } from './filing-path'
  *     number (211x), so the oldest-first order is unknown.
  *   - The beskattningsår a fond was set aside for cannot be told apart
  *     between two readings that give different rates (see taxYearStartFor).
+ *   - Part of the fall was a fond moved to another fond account
+ *     (movedBetweenFonder): which fond the rest came from is then unknown.
  *
  * A missing figure the declaration says must be entered by hand is better
  * than a wrong one in a tax return.
@@ -149,7 +151,53 @@ export const NO_UPPRAEKNING: PeriodiseringsfondUppraekning = { amount: 0, revers
 
 /** True when a fond held at the year's start fell over the year: there is an återföring to look at. */
 export function hasFondReversal(funds: readonly FondMovement[]): boolean {
-  return funds.some((fund) => fund.opening >= 0.005 && fund.opening - Math.max(0, fund.closing) >= 0.005)
+  return funds.some((fund) => fell(fund) >= 0.005)
+}
+
+/** Each account the fonder have on the result (BAS 8810-8819): a cost is positive, an income negative. */
+export function fondCostsOnResult(rows: readonly TrialBalanceRow[]): number[] {
+  return rows
+    .filter((row) => row.account_number.startsWith('881'))
+    .map((row) => row.closing_debit - row.closing_credit)
+}
+
+/** What was taken off a fond over the year, whether återförd or moved. */
+function fell(fund: FondMovement): number {
+  return fund.opening >= 0.005 ? Math.max(0, fund.opening - Math.max(0, fund.closing)) : 0
+}
+
+/**
+ * How much of the year's fall on the fond accounts was only moved to another
+ * fond account (a fond booked under the wrong year and put right). Nothing was
+ * återförd to taxation by that, so 4.6d takes none of it.
+ *
+ * Two signs must agree. The fall is not in the result: an återföring is an
+ * income on BAS 8810-8819. And an account that names another year than this one
+ * grew: this year's avsättning goes on this year's fond, so growth there,
+ * where an avsättning is booked net with an återföring, is never taken for a
+ * move. Growth on an account that names no year (211x) can be either, and is
+ * left as it was read before: as an avsättning.
+ */
+export function movedBetweenFonder(input: {
+  funds: readonly FondMovement[]
+  /** The year's trial balance before the resultatavslut empties the 88xx accounts. */
+  resultRows: readonly TrialBalanceRow[]
+  /** The year the räkenskapsår ends in. */
+  fiscalYear: number
+  /** Återföringar in `funds` that are proposed and not booked yet. */
+  pendingReturns?: number
+}): number {
+  const income = sumOre([
+    input.pendingReturns ?? 0,
+    ...fondCostsOnResult(input.resultRows).map((cost) => Math.max(0, -cost)),
+  ])
+  const notInResult = sumOre([...input.funds.map(fell), -income])
+  const grewOnOtherYears = sumOre(
+    input.funds
+      .filter((fund) => fondAccountNames(fund.accountNumber, input.fiscalYear) === 'another year')
+      .map((fund) => Math.max(0, Math.max(0, fund.closing) - Math.max(0, fund.opening))),
+  )
+  return Math.max(0, Math.min(notInResult, grewOnOtherYears))
 }
 
 /** Whole kronor, öre dropped; integer öre math so no float product lands under a krona. */
@@ -165,13 +213,24 @@ export function computePeriodiseringsfondUppraekning(input: {
   funds: readonly FondMovement[]
   periodStart: string
   fiscalYears: readonly TaxYearSpan[]
+  /** What movedBetweenFonder found: part of the fall, and no återföring. */
+  moved: number
 }): PeriodiseringsfondUppraekning {
   const held = input.funds.filter((fund) => fund.opening >= 0.005)
   // A fond is a credit balance; what fell over the year is what was återförd.
   // A fond set aside this year opens at 0 and adds nothing here.
-  const reversedTotal = held.reduce((sum, fund) => sum + Math.max(0, fund.opening - Math.max(0, fund.closing)), 0)
+  const reversedTotal = sumOre([...held.map(fell), -input.moved])
   const reversed = truncateToWholeKronor(reversedTotal)
-  if (reversedTotal < 0.005) return { amount: 0, reversed: 0, rows: [], warnings: [] }
+  if (reversedTotal < 0.005) {
+    return {
+      amount: 0,
+      reversed: 0,
+      rows: [],
+      warnings: input.moved < 0.005
+        ? []
+        : [`Periodiseringsfonder på ${truncateToWholeKronor(input.moved)} kr har flyttats till ett annat fondkonto i år. En flytt är ingen återföring och ger inget uppräknat belopp i punkt 4.6d. Var det en återföring ska den bokföras på konto 8819.`],
+    }
+  }
 
   const notComputed = (reason: string): PeriodiseringsfondUppraekning => ({
     amount: 0,
@@ -182,6 +241,12 @@ export function computePeriodiseringsfondUppraekning(input: {
 
   if (input.periodStart < FIRST_START_OF_CURRENT_RULE) {
     return notComputed('. Uppräkningen räknas inte ut automatiskt för räkenskapsår som börjat före 2021.')
+  }
+
+  if (input.moved >= 0.005) {
+    return notComputed(
+      `, och ${truncateToWholeKronor(input.moved)} kr har flyttats till ett annat fondkonto, så det går inte att avgöra vilken fond som har återförts.`,
+    )
   }
 
   const undated = held.filter((fund) => cohortYearFromAccount(fund.accountNumber) === null)
@@ -226,7 +291,7 @@ export function computePeriodiseringsfondUppraekning(input: {
   // tax than its account says, which moves its sexårsgräns.
   const bookedOutOfOrder = rows.some((row) => {
     const fund = dated.find((f) => f.accountNumber === row.accountNumber)
-    const bookedReversal = fund ? Math.max(0, fund.opening - Math.max(0, fund.closing)) : 0
+    const bookedReversal = fund ? fell(fund) : 0
     return Math.abs(bookedReversal - row.reversed) >= 0.005
   })
   if (bookedOutOfOrder) {
