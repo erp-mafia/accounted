@@ -45,7 +45,8 @@ export const POST = withRouteContext(
     const outcome = await op.run(ctx, input, { dryRun: false })
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) throw new Error('reconcile commit answered a dry run')
-    return NextResponse.json({ data: outcome.data, ...(outcome.warnings ? { warnings: outcome.warnings } : {}) })
+    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
+    return NextResponse.json({ data: outcome.data, ...(warnings.length > 0 ? { warnings } : {}) })
   },
   { requireWrite: true },
 )

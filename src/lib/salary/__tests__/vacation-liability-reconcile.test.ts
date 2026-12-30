@@ -222,6 +222,16 @@ describe('setVacationLiabilityMethod', () => {
     expect(table.payloads('company_settings', 'update')).toEqual([{ salary_vacation_liability_method: 'remeasure' }])
   })
 
+  it('to remeasure: says it when the calculation behind the catch-up was not stored', async () => {
+    table.setTable('vacation_liability_remeasurements', { data: null, error: { message: 'timeout' } })
+    const outcome = await setVacationLiabilityMethod(ctx, { method: 'remeasure' }, { dryRun: false })
+    expect(outcome).toMatchObject({
+      ok: true,
+      data: { method: 'remeasure' },
+      warnings: [{ code: 'VACATION_LIABILITY_REPORT_NOT_STORED' }],
+    })
+  })
+
   it('to remeasure in a locked period: refused, the method stays', async () => {
     mocks.checkPeriodLock.mockResolvedValue({ locked: true, reason: 'company_lock_date_covers' })
     const outcome = await setVacationLiabilityMethod(ctx, { method: 'remeasure' }, { dryRun: false })
